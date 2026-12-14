@@ -901,6 +901,15 @@ app = FastAPI(
     }
 )
 
+from core.utils.optional_deps import OptionalCapabilityUnavailable  # noqa: E402
+
+
+@app.exception_handler(OptionalCapabilityUnavailable)
+async def _optional_capability_handler(_request: Request, exc: OptionalCapabilityUnavailable):
+    """PRD-305: return HTTP 501 with capability name and upgrade hint on slim image profiles."""
+    return JSONResponse(status_code=exc.status_code, content=exc.to_payload())
+
+
 # Pilot fallback health log — platform OpenRouter key kicks in when a user has no BYOK.
 # If this is missing, new users without a key cannot run agents/chat.
 _platform_or_key = bool((config.OPENROUTER_API_KEY or "").strip())

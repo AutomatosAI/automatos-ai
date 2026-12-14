@@ -24,6 +24,14 @@ class PageRankRanker:
         """
         self.alpha = alpha
 
+    def _compute_ranks(self, graph: nx.DiGraph) -> Dict[Any, float]:
+        try:
+            return nx.pagerank(graph, alpha=self.alpha)
+        except (nx.PowerIterationFailedConvergence, ImportError):
+            logger.warning("PageRank unavailable or did not converge; falling back to degree ranking")
+            total_deg = sum(dict(graph.degree()).values()) or 1
+            return {n: (graph.degree(n) + 1) / (total_deg + len(graph)) for n in graph.nodes()}
+
     def rank_symbols(
         self,
         symbols: List[Dict[str, Any]],
@@ -69,11 +77,7 @@ class PageRankRanker:
                 sym['importance_rank'] = 1.0 / max(len(symbols), 1)
             return symbols[:self._estimate_count_for_budget(symbols, token_budget)]
 
-        try:
-            ranks = nx.pagerank(G, alpha=self.alpha)
-        except nx.PowerIterationFailedConvergence:
-            logger.warning("PageRank did not converge, using uniform distribution")
-            ranks = {n: 1.0 / len(G) for n in G.nodes()}
+        ranks = self._compute_ranks(G)
 
         # Sort symbols by rank (descending)
         for sym in symbols:

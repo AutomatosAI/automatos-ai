@@ -256,13 +256,15 @@ def test_every_third_party_compose_image_is_pinned_as_tag_at_digest():
 
 
 def test_this_repositorys_own_compose_images_are_its_published_and_dev_names():
-    """docker-compose.yml names the three published images, docker-compose.dev.yml their dev builds."""
+    """docker-compose.yml names the three published images, docker-compose.lite.yml reuses the
+    published frontend, and docker-compose.dev.yml names their dev builds."""
     own = {where: image for where, image in _compose_images().items() if FIRST_PARTY.match(image)}
     # The registry is the reference's host, the part before its first slash.
     published = {where for where, image in own.items() if urlparse(f"//{image}").netloc == "ghcr.io"}
     dev = {where for where, image in own.items() if image.endswith(":dev")}
     services = ("backend", "frontend", "workspace-worker")
-    assert published == {f"docker-compose.yml:{service}" for service in services}
+    expected_published = {f"docker-compose.yml:{service}" for service in services} | {"docker-compose.lite.yml:frontend"}
+    assert published == expected_published
     assert dev == {f"docker-compose.dev.yml:{service}" for service in services}
 
 

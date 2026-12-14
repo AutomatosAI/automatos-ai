@@ -313,6 +313,9 @@ class Config:
     # PRD-279 US-303: the version this API reports (/, /health, /api/system/health, OpenAPI):
     # the tag's version on a release, the commit id on any other images.yml build.
     AUTOMATOS_VERSION: str = _build_version(os.getenv("AUTOMATOS_VERSION"))
+    # PRD-305: image build profile ("full" default, "lite" for Dockerfile.lite).
+    _IMAGE_PROFILE_RAW = (os.getenv("AUTOMATOS_IMAGE_PROFILE", "full") or "full").strip().lower()
+    AUTOMATOS_IMAGE_PROFILE: str = _IMAGE_PROFILE_RAW if _IMAGE_PROFILE_RAW in ("full", "lite") else "full"
 
     # The `local` edition *implies* the no-login posture: REQUIRE_AUTH is forced
     # false so operators set ONE flag, not three that can silently contradict

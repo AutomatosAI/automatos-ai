@@ -334,11 +334,15 @@ class ImageProcessor:
 
     def _page_images(self, page: Any, page_num: int) -> List[ImageExtraction]:
         """The images on one pdfplumber page. One that fails to extract is logged and skipped."""
+        from core.utils.optional_deps import OptionalCapabilityUnavailable
+
         extracted = []
         for i, img_info in enumerate(getattr(page, 'images', [])):
             try:
                 extracted.append(self._process_pdf_image(page, img_info, page_num, i))
                 logger.info(f"Extracted image from page {page_num+1}, index {i}")
+            except OptionalCapabilityUnavailable:
+                raise
             except Exception:
                 logger.exception(f"Failed to extract image {i} from page {page_num+1}")
         return extracted
@@ -351,7 +355,9 @@ class ImageProcessor:
         index: int
     ) -> ImageExtraction:
         """Process a single PDF image"""
-        from PIL import Image
+        from core.utils.optional_deps import require_optional_module
+
+        Image = require_optional_module("PIL.Image", capability="PDF image extraction", package="pillow")
 
         # Get image object from page
         # Note: This is simplified - actual implementation depends on PDF structure
@@ -408,7 +414,9 @@ class ImageProcessor:
     
     def _extract_text_with_ocr(self, image: Image.Image) -> Optional[str]:
         """Extract text from image using OCR"""
-        import pytesseract
+        from core.utils.optional_deps import require_optional_module
+
+        pytesseract = require_optional_module("pytesseract", capability="Image OCR", package="pytesseract")
 
         try:
             text = pytesseract.image_to_string(image)

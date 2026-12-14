@@ -1030,6 +1030,8 @@ class SystemHealthResponse(BaseModel):
     timestamp: datetime
     # PRD-222 US-007 — booleans-only capability report (no secret values).
     capabilities: Optional[Dict[str, bool]] = None
+    # PRD-305 — top-level image profile ("full" or "lite"), never inside capabilities.
+    image_profile: str = "full"
 
 class AgentStatistics(BaseModel):
     """Agent statistics for dashboard"""

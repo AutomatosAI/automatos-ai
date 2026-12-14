@@ -1,0 +1,285 @@
+"""PRD-305: Personal :lite 3-container local profile verification suite.
+
+Covers:
+- Wave 1: ``split_lock.py --profile lite``, ``orchestrator/Dockerfile.lite``,
+  ``docker-compose.lite.yml`` invariants (WEB_CONCURRENCY=1, empty sidecar
+  overrides, loopback bindings, pinned pgvector digest, no hardcoded password).
+- Wave 2: boot-import guard verifying ``main:app`` and ``core.jobs.worker``
+  never import ``LITE_EXCLUDED`` packages at load time.
+- Wave 3: ``OptionalCapabilityUnavailable`` -> HTTP 501 handler, lazy/optional
+  guards on Leiden / PageRank / PDF image extraction, and top-level
+  ``image_profile`` on ``GET /api/system/health`` and ``GET /api/settings/edition``
+  while keeping ``onboarding_capabilities()`` strictly ``dict[str, bool]``.
+"""
+from __future__ import annotations
+
+import importlib.util
+import re
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import networkx as nx
+import pytest
+import yaml
+from fastapi.testclient import TestClient
+
+ROOT = Path(__file__).resolve().parents[2]
+ORCH = ROOT / "orchestrator"
+LOCK_TEXT = (ORCH / "requirements.lock").read_text(encoding="utf-8")
+DOCKERFILE_FULL = (ORCH / "Dockerfile").read_text(encoding="utf-8")
+DOCKERFILE_LITE = (ORCH / "Dockerfile.lite").read_text(encoding="utf-8")
+COMPOSE_FULL = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+COMPOSE_LITE = yaml.safe_load((ROOT / "docker-compose.lite.yml").read_text(encoding="utf-8"))
+
+
+def _load_split_lock():
+    spec = importlib.util.spec_from_file_location("split_lock_prd305", ORCH / "scripts" / "split_lock.py")
+    assert spec and spec.loader
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["split_lock_prd305"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+split_lock = _load_split_lock()
+
+
+# ── Wave 1: split_lock.py --profile lite ────────────────────────────────────
+
+
+def test_split_lock_lite_omits_excluded_and_preserves_hashes():
+    stable_text, rest_text = split_lock.split_lite(LOCK_TEXT)
+    stable_blocks = split_lock.blocks(stable_text)
+    rest_blocks = split_lock.blocks(rest_text)
+    assert stable_blocks and rest_blocks
+
+    kept_names = {b.name for b in stable_blocks} | {b.name for b in rest_blocks}
+    forbidden = split_lock.LEFT_OUT | split_lock.DEVELOPMENT_ONLY | split_lock.LITE_EXCLUDED
+    assert not (kept_names & forbidden), f"lite output kept excluded packages: {kept_names & forbidden}"
+    assert all(split_lock.HASH in b.text for b in (*stable_blocks, *rest_blocks))
+    assert not (split_lock.LITE_EXCLUDED & split_lock.LEFT_OUT)
+    assert not (split_lock.LITE_EXCLUDED & split_lock.DEVELOPMENT_ONLY)
+
+
+def test_split_lock_cli_lite_mode(tmp_path):
+    stable_out = tmp_path / "stable.txt"
+    rest_out = tmp_path / "rest.txt"
+    rc = split_lock.main(["--profile", "lite", str(ORCH / "requirements.lock"), str(stable_out), str(rest_out)])
+    assert rc == 0
+    assert stable_out.read_text(encoding="utf-8").strip()
+    assert rest_out.read_text(encoding="utf-8").strip()
+
+
+# ── Wave 1: Dockerfile.lite & docker-compose.lite.yml invariants ────────────
+
+
+def test_dockerfile_lite_matches_base_pins_and_hardening():
+    full_froms = set(re.findall(r"^FROM\s+(\S+)", DOCKERFILE_FULL, flags=re.M))
+    lite_froms = re.findall(r"^FROM\s+(\S+)", DOCKERFILE_LITE, flags=re.M)
+    external_lite = [img for img in lite_froms if img not in {"base", "compile"}]
+    assert external_lite
+    for img in external_lite:
+        assert "@sha256:" in img, f"Dockerfile.lite base must be digest-pinned: {img}"
+        assert img in full_froms, f"Dockerfile.lite pin diverged from orchestrator/Dockerfile: {img}"
+
+    assert "split_lock.py --profile lite" in DOCKERFILE_LITE
+    assert "--only-binary :all:" in DOCKERFILE_LITE
+    assert "--require-hashes" in DOCKERFILE_LITE
+    assert "--invalidation-mode unchecked-hash" in DOCKERFILE_LITE
+    assert "ENV AUTOMATOS_IMAGE_PROFILE=lite" in DOCKERFILE_LITE
+    assert "ENV WEB_CONCURRENCY=1" in DOCKERFILE_LITE
+    non_comments = "\n".join(line for line in DOCKERFILE_LITE.splitlines() if not line.lstrip().startswith("#"))
+    assert "gcc" not in non_comments and "g++" not in non_comments
+
+
+def test_compose_lite_is_three_containers_with_safe_defaults():
+    services = COMPOSE_LITE["services"]
+    assert set(services.keys()) == {"postgres", "backend", "frontend"}
+
+    assert services["postgres"]["image"] == COMPOSE_FULL["services"]["postgres"]["image"]
+
+    env = services["backend"]["environment"]
+    assert str(env["WEB_CONCURRENCY"]) == "1", "WEB_CONCURRENCY must be 1 (never 0)"
+    assert env["AUTH_EDITION"] == "local"
+    assert env["AUTOMATOS_IMAGE_PROFILE"] == "lite"
+    assert env["LOCAL_REMOTE_ACCESS"] == "${LOCAL_REMOTE_ACCESS:-off}"
+    assert "API_PUBLISH_ADDRESS" in env and "WEB_PUBLISH_ADDRESS" in env
+    assert str(env["MCP_SERVER_ENABLED"]).lower() == "true"
+    assert env["TASK_RUNNER_BACKEND"] == "local"
+    for cleared in ("REDIS_URL", "REDIS_HOST", "REDIS_PORT", "QDRANT_URL", "S3_ENDPOINT_URL"):
+        assert env[cleared] == "", f"{cleared} must be explicitly cleared on :lite"
+    assert env["DOCUMENT_UPLOAD_DIR"] == "/app/data/uploads"
+    assert env["DOCUMENT_STORAGE_DIR"] == "/app/data/documents"
+    assert "DATABASE_URL" in env
+
+    # Secrets must not be hardcoded; require .env substitution.
+    assert "POSTGRES_PASSWORD:?" in str(services["postgres"]["environment"]["POSTGRES_PASSWORD"])
+    assert "POSTGRES_PASSWORD:?" in str(env["POSTGRES_PASSWORD"])
+    assert "API_KEY:?" in str(env["API_KEY"])
+
+    # Loopback-only binding by default for every published port.
+    for svc in ("postgres", "backend", "frontend"):
+        for mapping in services[svc].get("ports", []):
+            assert "127.0.0.1" in str(mapping), f"{svc} port must bind 127.0.0.1 by default: {mapping}"
+
+
+# ── Wave 2: boot-import guard ───────────────────────────────────────────────
+
+
+def test_boot_and_worker_handler_modules_do_not_import_lite_excluded():
+    """Verify ``main`` and ``core.jobs.worker`` do not eagerly import any LITE_EXCLUDED package."""
+    from scripts.split_lock import LITE_EXCLUDED
+
+    # Map every LITE_EXCLUDED distribution name to its top-level Python import name(s).
+    dist_to_imports = {
+        "pillow": "PIL",
+        "fonttools": "fontTools",
+        "python-telegram-bot": "telegram",
+        "googleapis-common-protos": "google.rpc",
+        "json-schema-to-pydantic": "json_schema_to_pydantic",
+        "websocket-client": "websocket",
+    }
+    blocked = sorted({
+        dist_to_imports.get(pkg, pkg.replace("-", "_"))
+        for pkg in LITE_EXCLUDED
+    } | {
+        "opentelemetry.exporter.otlp",
+        "opentelemetry.instrumentation.fastapi",
+        "opentelemetry.instrumentation.httpx",
+        "opentelemetry.instrumentation.sqlalchemy",
+        "opentelemetry.instrumentation.redis",
+        "opentelemetry.instrumentation.botocore",
+        "opentelemetry.instrumentation.asgi",
+        "opentelemetry.propagators.aws",
+    })
+    probe = (
+        "import os, sys\n"
+        "os.environ.setdefault('AUTH_EDITION', 'local')\n"
+        "os.environ.setdefault('AUTOMATOS_IMAGE_PROFILE', 'lite')\n"
+        "os.environ.setdefault('REQUIRE_AUTH', 'false')\n"
+        "os.environ.setdefault('SKIP_DB_INIT', 'true')\n"
+        f"BLOCKED = set({blocked!r})\n"
+        "class _Blocker:\n"
+        "    def find_spec(self, fullname, path=None, target=None):\n"
+        "        root = fullname.split('.', 1)[0]\n"
+        "        if root in BLOCKED or fullname in BLOCKED or any(fullname.startswith(b + '.') for b in BLOCKED):\n"
+        "            raise ImportError(f'blocked optional package for :lite test: {fullname}')\n"
+        "        return None\n"
+        "sys.meta_path.insert(0, _Blocker())\n"
+        "import config\n"
+        "import core.utils.optional_deps\n"
+        "import modules.knowledge.leiden_partition\n"
+        "import modules.codegraph.ranking.pagerank_ranker\n"
+        "import modules.codegraph.analysis.architecture_analyzer\n"
+        "import core.image_read\n"
+        "import core.math.probability_theory\n"
+        "import api.system\n"
+        "import api.settings_overview\n"
+        "import core.jobs.worker\n"
+        "import main\n"
+        "assert hasattr(main, 'app')\n"
+        "print('OK')\n"
+    )
+    proc = subprocess.run(
+        [sys.executable, "-c", probe],
+        cwd=str(ORCH),
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert proc.returncode == 0, f"Boot import guard failed:\nSTDOUT: {proc.stdout}\nSTDERR: {proc.stderr}"
+    assert "OK" in proc.stdout
+
+
+# ── Wave 3: honest degradation & image_profile surfacing ────────────────────
+
+
+def test_optional_capability_unavailable_returns_501_payload():
+    from core.utils.optional_deps import OptionalCapabilityUnavailable, require_optional_module
+    from fastapi import FastAPI
+    from fastapi.responses import JSONResponse
+
+    with pytest.raises(OptionalCapabilityUnavailable) as exc_info:
+        require_optional_module("nonexistent_lite_only_pkg_xyz", capability="PDF export")
+    exc = exc_info.value
+    assert exc.status_code == 501
+    payload = exc.to_payload()
+    assert payload["capability"] == "PDF export"
+    assert "docker-compose.yml" in payload["upgrade_hint"]
+
+    app = FastAPI()
+
+    @app.exception_handler(OptionalCapabilityUnavailable)
+    async def _handler(_req, err: OptionalCapabilityUnavailable):
+        return JSONResponse(status_code=err.status_code, content=err.to_payload())
+
+    @app.get("/probe")
+    def _probe():
+        require_optional_module("nonexistent_lite_only_pkg_xyz", capability="OCR")
+
+    resp = TestClient(app).get("/probe")
+    assert resp.status_code == 501
+    assert resp.json()["capability"] == "OCR"
+
+
+def test_leiden_partition_raises_optional_capability_when_native_missing(monkeypatch):
+    from core.utils.optional_deps import OptionalCapabilityUnavailable
+    from modules.knowledge import leiden_partition
+
+    monkeypatch.setattr(leiden_partition, "graspologic_native", None)
+    monkeypatch.setitem(sys.modules, "graspologic_native", None)
+
+    graph = nx.Graph()
+    graph.add_edge("a", "b")
+    with pytest.raises(OptionalCapabilityUnavailable) as exc_info:
+        leiden_partition.partition(graph)
+    assert "Leiden" in exc_info.value.capability
+
+
+def test_pagerank_ranker_falls_back_gracefully_without_scipy(monkeypatch):
+    from modules.codegraph.ranking.pagerank_ranker import PageRankRanker
+
+    def _missing_scipy(*_args, **_kwargs):
+        raise ImportError("No module named 'scipy'")
+
+    monkeypatch.setattr(nx, "pagerank", _missing_scipy)
+    ranker = PageRankRanker()
+    symbols = [
+        {"id": 1, "name": "core_fn", "signature": "def core_fn()", "file_path": "a.py"},
+        {"id": 2, "name": "helper", "signature": "def helper()", "file_path": "b.py"},
+    ]
+    rels = [{"from_symbol_id": 2, "to_symbol_id": 1, "relationship_type": "calls"}]
+    ranked = ranker.rank_symbols(symbols, rels, token_budget=500)
+    assert len(ranked) == 2
+    assert all(s["importance_rank"] > 0 for s in ranked)
+
+
+def test_multimodal_pdf_image_raises_optional_capability_without_pillow(monkeypatch):
+    from core.utils.optional_deps import OptionalCapabilityUnavailable
+    from modules.rag.ingestion.multimodal.processors import ImageProcessor
+
+    monkeypatch.setitem(sys.modules, "PIL", None)
+    monkeypatch.setitem(sys.modules, "PIL.Image", None)
+    proc = ImageProcessor()
+    with pytest.raises(OptionalCapabilityUnavailable) as exc_info:
+        proc._process_pdf_image(SimpleNamespace(), {"x0": 0, "top": 0, "x1": 1, "bottom": 1}, 0, 0)
+    assert "PDF image" in exc_info.value.capability
+
+
+def test_image_profile_top_level_and_capabilities_booleans_only(monkeypatch):
+    from api import settings_overview
+    from config import config as app_config
+    from core.models.core import SystemHealthResponse
+
+    assert "image_profile" in SystemHealthResponse.model_fields
+    monkeypatch.setattr(app_config, "AUTOMATOS_IMAGE_PROFILE", "lite")
+    facts = settings_overview.edition_facts()
+    assert facts["image_profile"] == "lite"
+
+    # onboarding_capabilities must stay strictly dict[str, bool].
+    from services import capability_report
+
+    caps_src = Path(capability_report.__file__).read_text(encoding="utf-8")
+    assert "image_profile" not in caps_src

@@ -54,7 +54,9 @@ def _refuse_fetch(url: str, *args: object, **kwargs: object) -> dict:
 
 def html_to_pdf(page: str) -> bytes:
     """Print ``page`` to PDF with WeasyPrint, fetching no URL."""
-    from weasyprint import HTML
+    from core.utils.optional_deps import require_optional_module
+
+    HTML = require_optional_module("weasyprint", capability="HTML-to-PDF preview rendering", package="weasyprint").HTML
 
     return HTML(string=page, url_fetcher=_refuse_fetch).write_pdf()
 
@@ -81,7 +83,9 @@ def pdf_first_page_png(
 ) -> bytes:
     """Page ``page_number`` (page 1 by default) of a PDF as a PNG ``width_px`` wide, cut at
     ``max_height_px`` (``None``: the whole page)."""
-    import pypdfium2 as pdfium
+    from core.utils.optional_deps import require_optional_module
+
+    pdfium = require_optional_module("pypdfium2", capability="PDF thumbnail rendering", package="pypdfium2")
 
     with _pdfium_lock:
         try:

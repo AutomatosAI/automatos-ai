@@ -53,7 +53,9 @@ def _csv_text(content: bytes) -> str:
 def _sheets_as_csv(content: bytes) -> List[Tuple[str, str]]:
     """(sheet name, CSV text) for each sheet of an Excel workbook, values as the
     workbook last computed them."""
-    import openpyxl
+    from core.utils.optional_deps import require_optional_module
+
+    openpyxl = require_optional_module("openpyxl", capability="Excel spreadsheet parsing", package="openpyxl")
 
     workbook = openpyxl.load_workbook(io.BytesIO(content), read_only=True, data_only=True)
     try:
