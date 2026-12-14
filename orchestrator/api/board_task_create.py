@@ -124,6 +124,10 @@ def file_ticket(db: Session, ctx: RequestContext, columns: Dict[str, Any],
         sla_deadline=datetime.now(timezone.utc) + timedelta(hours=PRIORITY_SLA_HOURS.get(columns["priority"], 24)),
         **with_module_tag(ctx, columns),
     )
+    if task.status != "inbox" or task.assigned_agent_id is not None:
+        from api.board_task_patch import mark_left_inbox
+
+        mark_left_inbox(task)
     db.add(task)
     db.flush()  # the id the consent and the notice carry
     if attach is not None:

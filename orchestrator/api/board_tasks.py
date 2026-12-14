@@ -566,6 +566,8 @@ async def update_task(
     if "assigned_agent_id" in body:
         board_task_patch.note_the_assign(db, task, agent, ctx=ctx)  # F294: the card says who it went to
         task.assigned_agent_id = agent
+        if agent is not None:
+            board_task_patch.mark_left_inbox(task)
     board_task_patch.patch_fields(task, body, ctx=ctx)
     task.lock_version = int(task.lock_version or 1) + 1
     moved = _move_by_hand(db, ctx, task, new_status, body.get("blocked_reason")) if new_status else None
@@ -639,6 +641,8 @@ def delete_task(
 def _is_editor_own_unstarted_inbox_draft(db: Session, ctx: RequestContext, task: BoardTask) -> bool:
     """True only when ``task`` is an unexecuted ``inbox`` draft created by the authenticated caller."""
     planning = task.planning_data if isinstance(task.planning_data, dict) else {}
+    runtime = task.runtime_ref if isinstance(task.runtime_ref, dict) else {}
+    has_runtime_history = any(runtime.get(k) for k in ("run_id", "cancelled", "session_notes", "host_id"))
     return (
         task.status == "inbox"
         and task.created_by_type == "user"
@@ -647,7 +651,11 @@ def _is_editor_own_unstarted_inbox_draft(db: Session, ctx: RequestContext, task:
         and task.completed_at is None
         and (task.attempts or 0) == 0
         and not (task.result or "").strip()
+        and not (task.error_message or "").strip()
+        and not (task.review_feedback or "").strip()
         and not planning.get("previous_runs")
+        and not planning.get(board_task_patch.EVER_LEFT_INBOX_KEY)
+        and not has_runtime_history
         and _caller_owns_board_task(db, ctx, task)
     )
 
@@ -1132,6 +1140,7 @@ def _redispatch_task(db: Session, task: BoardTask) -> bool:
         return False
     task.runtime_ref = {**(task.runtime_ref or {}), RUN_ID_KEY: None}
     task.planning_data = with_link(getattr(task, "planning_data", None))  # PRD-256 O4: linked to this request too
+    board_task_patch.mark_left_inbox(task)
     task.status = "assigned"
     task.lease_until = None
     task.attempts = 0
@@ -1363,6 +1372,8 @@ def _set_status_by_hand(task: BoardTask, new_status: str, blocked_reason: Any, *
         task.error_message = None
         task.result = None
     task.status = new_status
+    if new_status != "inbox":
+        board_task_patch.mark_left_inbox(task)
     end_session_claim(task, old_status, new_status)
     if new_status in ("done", "review") and not task.completed_at:
         task.completed_at = datetime.now(timezone.utc)

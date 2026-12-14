@@ -405,3 +405,90 @@ def test_actor_role_helpers_fail_closed(db_session, seed_workspace):
     assert _driving_actor_role(db_session, ws, {}, 1) == "admin"
     # Unmapped human driver fails closed ("" not None).
     assert _driving_actor_role(db_session, ws, {"_driving_user_id": 999999}, 999999) == ""
+
+
+def test_non_admin_actor_roles_rejected_for_role_change_and_invite(db_session, seed_workspace):
+    import asyncio
+    from core.workspaces.invitations import invite_member_to_workspace
+
+    db = db_session
+    ws = seed_workspace()
+    suffix = uuid4().hex[:8]
+    uid = int(
+        db.execute(
+            text("INSERT INTO users (email, username, is_active) VALUES (:e, :u, TRUE) RETURNING id"),
+            {"e": f"target_{suffix}@example.test", "u": f"target_{suffix}"},
+        ).scalar()
+    )
+    member_row = int(
+        db.execute(
+            text(
+                "INSERT INTO workspace_members (workspace_id, user_id, role, is_active) "
+                "VALUES (CAST(:ws AS uuid), :uid, 'editor', TRUE) RETURNING id"
+            ),
+            {"ws": ws, "uid": uid},
+        ).scalar()
+    )
+    db.flush()
+
+    for bad_actor in ("", "editor", "viewer"):
+        with pytest.raises(people.MembershipRefused):
+            people.change_member_role(db, ws, member_row, "viewer", actor_role=bad_actor)
+        with pytest.raises(ValueError, match="Only workspace owners or admins can invite members"):
+            asyncio.run(
+                invite_member_to_workspace(
+                    db=db,
+                    workspace_id=str(ws),
+                    email=f"invitee_{bad_actor}_{suffix}@example.test",
+                    role="editor",
+                    inviter_internal_id=uid,
+                    actor_role=bad_actor,
+                )
+            )
+
+
+def test_editor_cannot_launder_left_inbox_task_via_planning_data_reset(db_session, seed_workspace):
+    from api.board_task_patch import EVER_LEFT_INBOX_KEY, mark_left_inbox, patch_fields
+    from api.board_tasks import delete_task
+    from core.models.core import BoardTask
+
+    db = db_session
+    ws = seed_workspace()
+    suffix = uuid4().hex[:8]
+    ed = int(
+        db.execute(
+            text("INSERT INTO users (email, username, is_active) VALUES (:e, :u, TRUE) RETURNING id"),
+            {"e": f"launder_{suffix}@example.test", "u": f"launder_{suffix}"},
+        ).scalar()
+    )
+    db.execute(
+        text(
+            "INSERT INTO workspace_members (workspace_id, user_id, role, is_active) "
+            "VALUES (CAST(:ws AS uuid), :uid, 'editor', TRUE)"
+        ),
+        {"ws": ws, "uid": ed},
+    )
+    task = BoardTask(
+        workspace_id=ws, title="Completed then reset", status="inbox",
+        created_by_type="user", created_by_id=str(ed),
+        planning_data={"previous_runs": [{"result": "done"}]},
+    )
+    mark_left_inbox(task)
+    db.add(task)
+    db.flush()
+
+    # Attempt to wipe server markers by PATCHing planning_data to {} or None.
+    patch_fields(task, {"planning_data": {}})
+    assert task.planning_data.get(EVER_LEFT_INBOX_KEY) is True
+    assert task.planning_data.get("previous_runs") == [{"result": "done"}]
+    patch_fields(task, {"planning_data": None})
+    assert task.planning_data.get(EVER_LEFT_INBOX_KEY) is True
+
+    ctx = SimpleNamespace(
+        user=SimpleNamespace(id=ed, email=None, role="user", system_role="user", clerk_user_id=None),
+        workspace_id=ws,
+        auth_type="clerk",
+    )
+    with pytest.raises(HTTPException) as exc:
+        delete_task(task.id, ctx=ctx, db=db)
+    assert exc.value.status_code == 403

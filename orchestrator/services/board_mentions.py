@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 _MENTION_RE = re.compile(r"(?<![A-Za-z0-9._+-])@([A-Za-z0-9][A-Za-z0-9._-]{1,63})")
 MAX_HANDLES_PER_UPDATE = 20
 BOARD_MENTION_EVENT = "board_mention"
-BOARD_LINK_TYPE = "board_task"
+BOARD_LINK_TYPE = "task"
 
 _RESOLVE_MEMBERS_SQL = text(
     "SELECT DISTINCT u.id "
@@ -44,7 +44,7 @@ _INSERT_NOTIFICATION_SQL = text(
     "(workspace_id, user_id, event_type, title, message, "
     " link_type, link_id, agent_id, agent_name, status, created_at) "
     "VALUES (CAST(:ws_id AS uuid), :user_id, :event_type, :title, :message, "
-    " :link_type, :link_id, NULL, NULL, 'unread', clock_timestamp())"
+    " :link_type, :link_id, NULL, NULL, 'ok', clock_timestamp())"
 )
 
 

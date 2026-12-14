@@ -411,6 +411,8 @@ def change_member_role(
     if role not in SETTABLE_MEMBER_ROLES:
         raise MembershipRefused(f"Invalid role: {role}")
     if actor_role is not None and actor_role not in (OWNER_ROLE, "super_admin"):
+        if actor_role != WorkspaceRole.ADMIN.value:
+            raise MembershipRefused("Only workspace owners or admins can change member roles.")
         if member.role not in ADMIN_SETTABLE_MEMBER_ROLES or role not in ADMIN_SETTABLE_MEMBER_ROLES:
             raise MembershipRefused(ADMIN_ROLE_BOUNDARY_MESSAGE)
     old_role = member.role

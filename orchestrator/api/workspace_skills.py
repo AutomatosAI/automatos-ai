@@ -639,6 +639,52 @@ def _update_workspace_skill_fork(
     }
 
 
+def _authorize_and_lock_skill(
+    db: Session,
+    workspace_id: UUID,
+    skill_id: int,
+    body: UpdateSkillBody,
+    if_match: Optional[str],
+):
+    """Authorize access to ``skill_id`` before acquiring FOR UPDATE on workspace-owned skills."""
+    from core.models.core import Skill
+    from core.models.marketplace_plugins import WorkspaceEnabledSkill
+    from services.optimistic_lock import assert_lock_version, first_for_update, parse_expected_version
+
+    target = db.query(Skill).filter(Skill.id == skill_id, Skill.is_active == True).first()
+    if not target:
+        raise HTTPException(status_code=404, detail="Skill not found")
+    if target.workspace_id is not None and target.workspace_id != workspace_id:
+        raise HTTPException(status_code=403, detail="Skill does not belong to this workspace")
+    if target.workspace_id is None:
+        enabled = db.query(WorkspaceEnabledSkill).filter(
+            WorkspaceEnabledSkill.workspace_id == workspace_id,
+            WorkspaceEnabledSkill.skill_id == skill_id,
+        ).first()
+        if not enabled:
+            raise HTTPException(status_code=403, detail="Skill is not enabled for this workspace")
+        return target
+
+    locked = first_for_update(
+        db.query(Skill).filter(
+            Skill.id == skill_id,
+            Skill.workspace_id == workspace_id,
+            Skill.is_active == True,
+        )
+    )
+    if not locked:
+        raise HTTPException(status_code=404, detail="Skill not found")
+    expected_version = parse_expected_version(body.expected_version, if_match)
+    assert_lock_version(
+        locked.lock_version,
+        expected_version,
+        resource=f"Skill '{locked.name}'",
+        updated_by=None,
+        updated_at=locked.updated_at,
+    )
+    return locked
+
+
 @router.patch("/{workspace_id}/skills/{skill_id}", dependencies=[Depends(require_workspace_permission("agents:update"))])
 def update_workspace_skill(
     workspace_id: UUID,
@@ -659,37 +705,7 @@ def update_workspace_skill(
     Returns the (possibly new) skill_id of the workspace-owned record.
     """
     _assert_workspace_access(ctx, workspace_id)
-
-    from core.models.core import Skill
-    from core.models.marketplace_plugins import WorkspaceEnabledSkill
-    from services.optimistic_lock import assert_lock_version, first_for_update, parse_expected_version
-
-    target = first_for_update(db.query(Skill).filter(Skill.id == skill_id, Skill.is_active == True))
-    if not target:
-        raise HTTPException(status_code=404, detail="Skill not found")
-
-    # Authorization
-    if target.workspace_id is not None and target.workspace_id != workspace_id:
-        raise HTTPException(status_code=403, detail="Skill does not belong to this workspace")
-
-    if target.workspace_id is None:
-        # Must be enabled for this workspace to be forkable
-        enabled = db.query(WorkspaceEnabledSkill).filter(
-            WorkspaceEnabledSkill.workspace_id == workspace_id,
-            WorkspaceEnabledSkill.skill_id == skill_id,
-        ).first()
-        if not enabled:
-            raise HTTPException(status_code=403, detail="Skill is not enabled for this workspace")
-
-    if target.workspace_id is not None:
-        expected_version = parse_expected_version(body.expected_version, if_match)
-        assert_lock_version(
-            target.lock_version,
-            expected_version,
-            resource=f"Skill '{target.name}'",
-            updated_by=None,
-            updated_at=target.updated_at,
-        )
+    target = _authorize_and_lock_skill(db, workspace_id, skill_id, body, if_match)
 
     findings = _scan_or_raise(body.content, filename=f"{target.name}.md", acknowledge_warnings=body.acknowledge_warnings)
 

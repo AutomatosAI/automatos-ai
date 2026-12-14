@@ -135,7 +135,8 @@ async def invite_member(db: Session, workspace_id: UUID, params: Dict[str, Any])
     try:
         # F148: the person the call is made for sends the invitation (as REST
         # records its caller); the owner only when a lane names nobody.
-        inviter_internal_id = params.get("_driving_user_id") or owner_member_user_id(db, workspace_id)
+        driver = params.get("_driving_user_id")
+        inviter_internal_id = driver if driver is not None else owner_member_user_id(db, workspace_id)
         if inviter_internal_id is None:
             return {
                 "success": False,

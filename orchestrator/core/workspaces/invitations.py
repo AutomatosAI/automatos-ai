@@ -202,12 +202,11 @@ async def invite_member_to_workspace(
     valid_roles = [r.value for r in WorkspaceRole if r != WorkspaceRole.OWNER]
     if role not in valid_roles:
         raise ValueError(f"Invalid role: {role}. Must be one of {valid_roles}")
-    if (
-        actor_role is not None
-        and actor_role not in (WorkspaceRole.OWNER.value, "super_admin")
-        and role not in (WorkspaceRole.EDITOR.value, WorkspaceRole.VIEWER.value)
-    ):
-        raise ValueError("Only the workspace owner can invite an admin.")
+    if actor_role is not None and actor_role not in (WorkspaceRole.OWNER.value, "super_admin"):
+        if actor_role != WorkspaceRole.ADMIN.value:
+            raise ValueError("Only workspace owners or admins can invite members.")
+        if role not in (WorkspaceRole.EDITOR.value, WorkspaceRole.VIEWER.value):
+            raise ValueError("Only the workspace owner can invite an admin.")
 
     invitation_service = InvitationService(db)
     clerk_invite_data = {}
