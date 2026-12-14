@@ -10,6 +10,9 @@
  * that from what the renderer holds for it (`context.componentModel.properties.of`, the property as the message gave
  * it, before any binding is resolved), with no second reading of the message.
  *
+ * More chart kinds (14 Dec 2026): a `Stat` hands on its `trend` (its points, written or bound and resolved as `value`
+ * is) for the line under its figure, and a `Progress` its `ring`, a plain boolean, to draw its share as a ring.
+ *
  * Bound properties arrive resolved, and are `undefined` while the data model holds nothing at their path: every
  * view checks what it draws. The component's id comes from the binder's component context (the library's own
  * `context.componentModel.id`), so the page can say which tile is changed, selected or asked about.
@@ -113,6 +116,7 @@ export const DashboardStat = createComponentImplementation(StatApi, ({ props, co
             changeLabel={props.changeLabel}
             good={props.good}
             format={props.format}
+            trend={props.trend}
             showsFigures={showsFigures}
           />
         )}
@@ -174,6 +178,7 @@ export const DashboardProgress = createComponentImplementation(ProgressApi, ({ p
             unit={props.unit}
             format={props.format}
             targetOnTile={targetOnTile(context.componentModel.properties)}
+            ring={props.ring}
             showsFigures={showsFigures}
           />
         )}

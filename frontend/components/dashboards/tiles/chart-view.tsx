@@ -1,22 +1,41 @@
 'use client'
 
 /**
- * PRD-300 §5.2 (US-210) — a `Chart`'s content. Every chart has a text alternative: one `role="img"` whose label
- * names the tile, its span and its kind (and for parts, each part and its share). Two or more series are named in a
- * legend, each with its colour and its dash, so a line is told apart without colour. A chart with no figures (its
- * tile shows its state's line alone) draws an empty box with the same alternative. A bar chart of one series may
- * colour each bar (`colourEachBar`); its bars are still named by their x, never by colour alone.
+ * PRD-300 §5.2 (US-210) — a `Chart`'s content, for each of its fifteen kinds (more chart kinds, 14 Dec 2026).
+ *
+ * - Every chart has a text alternative: one `role="img"` whose label names the tile and what the chart holds, by its
+ *   kind (./chart-alt.ts), and beside it, out of sight, a table of every value for a screen reader (./chart-table.tsx).
+ * - Two or more series are named in a legend (./chart-legend.tsx); the wholes list their parts beside the picture.
+ * - The height rule: every kind's box keeps the chart height at least, the wholes, the funnel and the heatmap centred
+ *   in it. Tiles side by side stretch to one height, so a parts tile used to sit short beside a chart (its bar and
+ *   list are about 145 px against the chart's 190) and left an empty band under its list; now every chart tile
+ *   reserves the same box, whatever its kind. Bars across past seven categories draw taller.
+ * - States: a chart with no figures (its tile shows its state's line alone) draws an empty box with the same
+ *   alternative; kept figures (partial, stale, failed) are drawn quieter by the frame; figures that cannot be drawn as
+ *   the kind (./chart-unfit.ts) say why in the box.
+ * - "Show the figures" in the tile's menu (./tile-figures.tsx) swaps the chart for a table of its figures, drawn by the
+ *   Table's own view, and back.
+ * - A footer says when a chart draws fewer figures than it holds (./chart-notes.ts).
+ * - A bar chart of one series may colour each bar (`colourEachBar`); its bars are still named by their x.
  */
 import { useRef } from 'react'
 
 import type { ChartKind } from '@/lib/a2ui/limits'
 import type { ValueFormat } from '@/lib/dashboards/format'
-import { showing } from '@/lib/dashboards/labels'
-import { cn } from '@/lib/utils'
+import type { FeedData } from '@/lib/dashboards/types'
 
-import { CHART_HEIGHT, CartesianChart } from './chart-cartesian'
-import { chartAltOf, hasPoints, partsInAll, partsOf, seriesOf, type ChartSeries } from './chart-data'
-import { PartsChart } from './chart-parts'
+import { chartAltOf } from './chart-alt'
+import { hasPoints, seriesOf, type ChartSeries } from './chart-data'
+import { figuresOf } from './chart-figures'
+import { drawnSeries } from './chart-folds'
+import { ChartLegend } from './chart-legend'
+import { CHART_HEIGHT } from './chart-marks'
+import { ChartMarks } from './chart-marks-view'
+import { chartNoteOf } from './chart-notes'
+import { ChartScreenTable } from './chart-table'
+import { unfitReason } from './chart-unfit'
+import { TableView } from './table-view'
+import { useTileFigures } from './tile-figures'
 import { useElementWidth } from './use-element-width'
 
 export interface ChartViewProps {
@@ -29,63 +48,63 @@ export interface ChartViewProps {
   readonly showsFigures: boolean
 }
 
-const SWATCH_COLOURS: readonly string[] = ['border-chart-1', 'border-chart-2', 'border-chart-3', 'border-chart-4', 'border-chart-5']
-const BOX_COLOURS: readonly string[] = ['bg-chart-1', 'bg-chart-2', 'bg-chart-3', 'bg-chart-4', 'bg-chart-5']
-/** The legend's dash for each series, as the lines draw them (dash-dot and long dash show as dashed). */
-const SWATCH_DASHES: readonly string[] = ['border-solid', 'border-dashed', 'border-dotted', 'border-dashed', 'border-dashed']
+const BOX_STYLE = { minHeight: CHART_HEIGHT }
+const NOTE = 'font-mono text-[10.5px] text-muted-foreground'
 
-function Legend({ kind, series }: { kind: ChartKind; series: readonly ChartSeries[] }) {
-  if (series.length < 2) return null
-  return (
-    <ul className="flex flex-wrap gap-x-3.5 gap-y-1 text-xs">
-      {series.map((one, index) => (
-        <li key={index} className="inline-flex items-center gap-1.5">
-          {kind === 'bar' ? (
-            <span aria-hidden className={cn('inline-block h-2.5 w-2.5 rounded-sm', BOX_COLOURS[index])} />
-          ) : (
-            <span aria-hidden className={cn('inline-block h-0 w-[18px] border-t-2', SWATCH_COLOURS[index], SWATCH_DASHES[index])} />
-          )}
-          {one.label}
-        </li>
-      ))}
-    </ul>
-  )
-}
-
-interface MarksProps {
+interface PictureProps {
+  readonly label: string
   readonly kind: ChartKind
   readonly series: readonly ChartSeries[]
   readonly format?: ValueFormat
-  readonly width: number | null
   readonly colourEachBar?: boolean
+  readonly width: number | null
+  readonly data: FeedData | null | undefined
 }
 
-function Marks({ kind, series, format, width, colourEachBar }: MarksProps) {
-  if (!hasPoints(series)) return null
-  if (kind === 'parts') return <PartsChart parts={partsOf(series, format)} />
-  if (width === null) return null
-  return <CartesianChart kind={kind} series={series} format={format} width={width} colourEachBar={colourEachBar} />
+/** The chart itself: its legend, its box (or the sentence saying why it cannot be drawn) and its footer. */
+function ChartPicture({ label, kind, series, format, colourEachBar, width, data }: PictureProps) {
+  const unfit = hasPoints(series) ? unfitReason(kind, series) : null
+  if (unfit !== null) {
+    return (
+      <div data-chart-box={kind} className="flex w-full min-w-0 items-center justify-center" style={BOX_STYLE}>
+        <p className="max-w-[40ch] text-center text-[12.5px] text-muted-foreground">{unfit}</p>
+      </div>
+    )
+  }
+  const note = chartNoteOf(kind, series, width, data)
+  return (
+    <>
+      <ChartLegend kind={kind} series={drawnSeries(kind, series)} />
+      <div
+        role="img"
+        aria-label={chartAltOf(label, kind, series, format)}
+        data-chart-box={kind}
+        data-mark-tips
+        className="relative flex w-full min-w-0 flex-col justify-center gap-1.5"
+        style={BOX_STYLE}
+      >
+        <ChartMarks kind={kind} series={series} format={format} width={width} colourEachBar={colourEachBar} />
+      </div>
+      {note !== null && <p className={NOTE}>{note}</p>}
+    </>
+  )
 }
 
 export function ChartView({ label, kind, series, format, colourEachBar, showsFigures }: ChartViewProps) {
   const box = useRef<HTMLDivElement>(null)
   const width = useElementWidth(box)
   const read = showsFigures ? seriesOf(series) : []
-  const inAll = kind === 'parts' ? partsInAll(read) : 0
-  const drawn = kind === 'parts' ? partsOf(read, format).length : 0
+  const drawable = hasPoints(read)
+  const { asTable, data } = useTileFigures(drawable)
+  const figures = figuresOf(kind, read, format)
   return (
-    <>
-      {kind !== 'parts' && <Legend kind={kind} series={read} />}
-      <div
-        ref={box}
-        role="img"
-        aria-label={chartAltOf(label, kind, read, format)}
-        className={cn('flex min-w-0 flex-col gap-1.5', kind !== 'parts' && 'w-full')}
-        style={kind === 'parts' ? undefined : { minHeight: CHART_HEIGHT }}
-      >
-        <Marks kind={kind} series={read} format={format} width={width} colourEachBar={colourEachBar} />
-      </div>
-      {inAll > drawn && <p className="font-mono text-[10.5px] text-muted-foreground">{showing(drawn, inAll)}</p>}
-    </>
+    <div ref={box} className="flex min-w-0 flex-col gap-1.5">
+      {asTable ? (
+        <TableView columns={figures.columns} rows={figures.rows} data={{ total: figures.rows.length }} showsFigures />
+      ) : (
+        <ChartPicture label={label} kind={kind} series={read} format={format} colourEachBar={colourEachBar} width={width} data={data} />
+      )}
+      {drawable && !asTable && <ChartScreenTable label={label} figures={figures} />}
+    </div>
   )
 }

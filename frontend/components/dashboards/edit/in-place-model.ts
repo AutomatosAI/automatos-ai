@@ -101,7 +101,8 @@ export function titleEditOf(component: PageComponent): TitleEdit | null {
 export const FRAME_PADDING_PX = 12
 export const LEFT_TOOLS_PX = 112
 export const WIDTH_CHIPS_PX = 176
-export const KIND_CHIPS_PX = 184
+/** The kind chooser (./kind-select.tsx): one select of fixed width, in place of fifteen chips. */
+export const KIND_SELECT_PX = 132
 export const BAR_COLOUR_CHIPS_PX = 152
 export const BAND_GAP_PX = 8
 const MIN_ROOM_PX = 96
@@ -122,11 +123,11 @@ export function barColouringOf(component: PageComponent): BarColouring {
   return component.colourEachBar === true ? 'each' : 'one'
 }
 
-/** The chip groups a part's frame draws on its right: its widths (not in a row), a chart's kinds, and a bar chart's
- * colours. */
+/** The chip groups a part's frame draws on its right: its widths (not in a row), a chart's kind chooser, and a bar
+ * chart's colours. */
 export function chipGroups(component: PageComponent, inRow: boolean): readonly number[] {
   const widths = inRow ? [] : [WIDTH_CHIPS_PX]
-  const kinds = component.component === CHART ? [KIND_CHIPS_PX] : []
+  const kinds = component.component === CHART ? [KIND_SELECT_PX] : []
   const colours = takesBarColours(component) ? [BAR_COLOUR_CHIPS_PX] : []
   return [...widths, ...kinds, ...colours]
 }

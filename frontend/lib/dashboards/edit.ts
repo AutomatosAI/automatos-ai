@@ -10,10 +10,10 @@
  *
  * Wave 2b (US-230, US-231): a list's number of items shown, as a table's rows; a target typed for a figure against its
  * target, kept in the page as the number `of` (D21). A section's own edits are ./section-edit.ts, built on the ones
- * exported here. A chart colours each bar or not (`setColourEachBar`, 12 Dec).
+ * exported here. A chart colours each bar or not (`setColourEachBar`, 12 Dec). A chart's kind, a target's ring and a
+ * figure's trend line are ./chart-edit.ts (14 Dec).
  */
 import {
-  CHART_KINDS,
   COLUMNS_CHILDREN,
   COMPONENTS_MAX,
   EVERY,
@@ -29,7 +29,6 @@ import {
   STACK_CHILDREN,
   TABLE_LIMIT,
   TEXT_MAX,
-  type ChartKind,
   type GoodDirection,
 } from '@/lib/a2ui/limits'
 import { isRecord } from '@/lib/described-pages/guards'
@@ -59,7 +58,6 @@ import {
   LIST_LIMIT_RANGE,
   NEW_HEADING_TEXT,
   NEW_TEXT_TEXT,
-  NOT_A_CHART,
   NOT_A_FIGURE,
   NOT_A_LIST,
   NOT_A_PROGRESS,
@@ -317,16 +315,6 @@ export function setText(message: PageMessage, id: string, text: string): Edited 
       return heading ? HEADING_LENGTH : TEXT_LENGTH
     },
     (component) => ({ ...component, text }),
-  )
-}
-
-/** A chart's kind. */
-export function setChartKind(message: PageMessage, id: string, kind: ChartKind): Edited {
-  return changePart(
-    message,
-    id,
-    (component) => (component.component === 'Chart' && CHART_KINDS.includes(kind) ? null : NOT_A_CHART),
-    (component) => ({ ...component, kind }),
   )
 }
 

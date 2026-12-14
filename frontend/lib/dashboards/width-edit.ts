@@ -17,7 +17,7 @@
  *   row that could be taken apart, and `refused` says that some stayed. The server never converts a stored version;
  *   the editor calls this when editing starts.
  *
- * A chart's kind and a tile's label have their edits already (./edit.ts `setChartKind`, `setLabel`).
+ * A chart's kind and a tile's label have their edits already (./chart-edit.ts `setChartKind`, ./edit.ts `setLabel`).
  */
 import {
   COMPONENTS_MAX,

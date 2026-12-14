@@ -2,7 +2,7 @@
  * PRD-300 US-230 to US-233 — the components page's samples of the three components Wave 2b adds: `List` with and
  * without a total and a limit, its times as a moment, a day and plain text, and its status colours (D22): a word
  * marked bad, one marked as needing attention, one marked good, and one with no colour; `Progress` with a target typed on the
- * tile and one bound to another source, past its target; `Section` holding a row and a figure; and states 1 to 9 on
+ * tile and one bound to another source, past its target, and one drawn as a ring (14 Dec); `Section` holding a row and a figure; and states 1 to 9 on
  * a `List` (figures kept where a state keeps them) and a `Progress` (the line alone). Neutral sample values. Pure: the
  * clock is given.
  */
@@ -56,13 +56,15 @@ export function listSample(now: Date): PageMessage {
 
 export function progressSample(now: Date): PageMessage {
   return sampleMessage('sample_progress', ['targets'], [
-    row('targets', ['month', 'hours']),
+    row('targets', ['month', 'hours', 'signups']),
     progress('month', 'Orders this month', 'month', 200),
     progress('hours', 'Hours logged this week', 'hours', bound('goal', 'value'), 'hours'),
+    { ...progress('signups', 'Sign-ups this month', 'signups', 500), ring: true },
   ], {
     month: feedState(now, { status: 'ok', source: SHOP, data: { value: 164 } }),
     hours: feedState(now, { status: 'ok', source: BOARD, data: { value: 130 } }),
     goal: feedState(now, { status: 'ok', source: BOARD, data: { value: 100 } }),
+    signups: feedState(now, { status: 'ok', source: SHOP, data: { value: 320 } }),
   })
 }
 

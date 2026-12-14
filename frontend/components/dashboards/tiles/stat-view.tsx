@@ -5,6 +5,9 @@
  * in words, the size in mono, the change's label). The line takes `success` or `destructive` only by the `good`
  * direction, the text colour when there is none, and a screen reader hears "better" or "worse". No change given
  * draws no line. No value draws a dash, which a screen reader hears as "No figure".
+ *
+ * More chart kinds (14 Dec 2026): a `trend` (literal points, or bound to the tile's own feed's `/data/trend`) draws the
+ * figure's recent course under it as a small line (./stat-sparkline.tsx); without one, nothing more is drawn.
  */
 import { ArrowDown, ArrowUp } from 'lucide-react'
 
@@ -14,6 +17,7 @@ import { NO_FIGURE, NO_VALUE } from '@/lib/dashboards/labels'
 import { cn } from '@/lib/utils'
 
 import { statChangeOf, type ChangeTone, type StatChange } from './stat-change'
+import { StatSparkline } from './stat-sparkline'
 
 export interface StatViewProps {
   readonly value: unknown
@@ -21,6 +25,8 @@ export interface StatViewProps {
   readonly changeLabel?: string
   readonly good?: GoodDirection
   readonly format?: ValueFormat
+  /** The figure's recent course: points, drawn as a small line under it. */
+  readonly trend?: unknown
   /** False while the tile shows its state's line alone: the figure is a dash. */
   readonly showsFigures: boolean
 }
@@ -57,13 +63,14 @@ export function Figure({ text }: { text: string }) {
   return <div className="font-mono text-[32px] font-medium leading-[1.05] tracking-[-0.02em] tabular-nums">{text}</div>
 }
 
-export function StatView({ value, change, changeLabel, good, format, showsFigures }: StatViewProps) {
+export function StatView({ value, change, changeLabel, good, format, trend, showsFigures }: StatViewProps) {
   const text = showsFigures ? formatValue(value, format) : ''
   const line = showsFigures ? statChangeOf(change, good, format) : null
   return (
     <>
       <Figure text={text} />
       {line && <ChangeLine change={line} changeLabel={changeLabel} />}
+      {showsFigures && trend !== undefined && <StatSparkline trend={trend} format={format} />}
     </>
   )
 }
