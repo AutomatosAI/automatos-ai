@@ -11,6 +11,9 @@ routes hold back, nothing a team limits and nothing private to a person. Through
 - platform_board_summary and platform_board_snapshot answer the counts with the busiest agents and the
   failed cards; never the owner's scheduled routines and never what waits for the owner (approvals and
   questions are approvals:read's, a room's card is its asker's);
+- platform_board_snapshot with no limit lists a key its newest open tickets, fewer than it lists Auto,
+  and counts every open one; asked for more than one reply holds, it is answered whole, its list
+  ending early (tests/test_prd299_a_keys_answer_fits_the_route.py);
 - platform_wait_for_task is not offered: it holds the call for up to a minute and a half;
 - a widget turn holding tasks:read keeps the visitor's view.
 
@@ -39,6 +42,7 @@ from tests.helpers_prd299 import (
 
 BOARD = ("mcp:connect", "tasks:read")
 PRIVATE = "£42k"
+FIRST_MORE = 100  # the first board number of the tickets a test adds to the two the fixture seeds
 OWNER_TASK_KEYS = {"title", "description", "raw_prompt", "status", "priority", "review_mode", "assigned_agent",
                    "tags", "result", "error_message", "created_at", "started_at", "completed_at", "number"}
 
@@ -127,6 +131,44 @@ def test_a_key_reads_the_boards_counts_agents_and_failures_never_the_owners_list
     assert snapshot["open_tasks"][0]["agent"] == "Recruiter" and "busiest_agents" in snapshot["counts"]
     for answer in (summary, snapshot):
         assert "waiting_for_you" not in answer and "scheduled" not in answer
+
+
+def _open_tickets(new_session, ws, count):
+    """``count`` more open tickets in ``ws``, each title as long as the snapshot lists one."""
+    s = new_session()
+    s.execute(text(
+        "INSERT INTO board_tasks (workspace_id, title, status, priority, workspace_seq, created_by_type, "
+        "created_by_id) SELECT CAST(:w AS uuid), rpad('Ticket ' || n, 120, ' wide'), 'inbox', 'high', n, "
+        "'api_key', 'sdk:test' FROM generate_series(:first, :last) AS n"),
+        {"w": ws, "first": FIRST_MORE, "last": FIRST_MORE + count - 1})
+    s.commit()
+    s.close()
+
+
+def test_a_keys_snapshot_lists_its_newest_open_tickets_and_counts_every_one(new_session, board):
+    from modules.tools.discovery.handlers_analytics import BOARD_SNAPSHOT_KEY_TASK_LIMIT as KEY_LIMIT
+
+    more = KEY_LIMIT + 10
+    _open_tickets(new_session, board["ws"], more)
+    snapshot = _call(board, "run_action", {"action": "platform_board_snapshot", "params": {}})
+    assert snapshot["open_task_count"] == len(snapshot["open_tasks"]) == KEY_LIMIT
+    assert snapshot["open_task_total"] == more + 1  # and the failed #0008
+    asked = _call(board, "run_action", {"action": "platform_board_snapshot", "params": {"limit": KEY_LIMIT + 5}})
+    assert len(asked["open_tasks"]) == KEY_LIMIT + 5 and asked["open_task_total"] == more + 1
+
+
+def test_a_snapshot_longer_than_one_reply_is_answered_whole_with_its_list_ending_early(new_session, board):
+    from modules.tools.discovery.handlers_analytics import BOARD_SNAPSHOT_TASK_LIMIT as MOST
+    from services.session_tools import MAX_TOOL_RESULT_CHARS
+
+    _open_tickets(new_session, board["ws"], MOST)
+    reply = call_tool(board["client"], board["key"], "run_action",
+                      {"action": "platform_board_snapshot", "params": {"limit": MOST}})
+    snapshot = tool_json(reply)  # read as JSON: before, the text was cut part-way and marked a success
+    listed = snapshot["shortened"]["lists"]["open_tasks"]
+    assert reply["isError"] is False and len(tool_text(reply)) <= MAX_TOOL_RESULT_CHARS
+    assert listed["of"] == MOST and len(snapshot["open_tasks"]) == listed["listed"] < MOST
+    assert snapshot["open_task_total"] == MOST + 1 and snapshot["counts"]["by_status"]["inbox"] == MOST
 
 
 def test_waiting_on_a_ticket_is_not_offered(board):

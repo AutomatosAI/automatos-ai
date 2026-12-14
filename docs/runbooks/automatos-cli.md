@@ -221,7 +221,9 @@ runs against a deployed install (PRD-302 §10).
   the mutation so you never fire a side effect you cannot wait on. Grant `approvals:read` to the server key or omit
   `--wait`.
 - **Exit `8` (truncated output):** the server caps tool output at `40,000` characters. Narrow your query/page filters,
-  or re-run with `--raw` if you explicitly want the truncated text.
+  or re-run with `--raw` if you explicitly want the truncated text. A current server shortens a long list instead
+  and says so under `shortened` in the answer, so this exit is an older server's. `tasks snapshot` asks for 50 open
+  tickets unless `--limit` says otherwise (at most 200).
 - **`automatos chat` exits `1`, `7`, `8`, or `130` while a turn may still be running:** `chat` never auto-polls or
   silently re-runs. Re-running with the printed `--idempotency-key` and the **exact same arguments and message source**
   (do not add `--chat-id`) replays only a turn that **completed** within the last 15 minutes. Repeating after a

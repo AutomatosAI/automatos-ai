@@ -253,7 +253,7 @@ def _register_board_snapshot(registry: ActionRegistry) -> None:
             "properties": {
                 "limit": {
                     "type": "integer",
-                    "description": "Maximum open tickets to list. Defaults to 200.",
+                    "description": "Maximum open tickets to list, 200 at the most.",
                 },
             },
             "required": [],
