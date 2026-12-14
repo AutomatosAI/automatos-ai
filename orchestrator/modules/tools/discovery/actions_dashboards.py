@@ -42,8 +42,8 @@ FROM_THE_READ = ("To change a dashboard, start from the document platform_read_d
 # When a change needs no document (13 Dec 2026): a change to tiles already there goes through the change tool.
 CHANGE_TOOL = "platform_change_dashboard"
 USE_THE_CHANGE_TOOL = ("For a change to tiles already on a dashboard (a chart's kind, a width, a label, a colour for "
-                       "each bar, a ring, a trend line, a place, a removal), use " + CHANGE_TOOL + " instead: write a whole document only "
-                       "to add a tile or make a new dashboard.")
+                       "each bar, a ring, a trend line, a place, a removal), use " + CHANGE_TOOL + " instead: write a "
+                       "whole document only to add a tile or make a new dashboard.")
 # One tile in the chat (13 Dec 2026): named where Auto is told what can read and try a feed.
 TILE_TOOL = "platform_show_dashboard_tile"
 OR_ONE_TILE = "For one figure, chart or table in the chat instead of a dashboard, call " + TILE_TOOL + " with the feed."

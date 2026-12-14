@@ -5,98 +5,115 @@
  * categories) and its rows down the side (group), each cell coloured by its step of five equal steps between the least
  * and the most, on ONE hue: `chart-1` at stepped alpha over the card (./chart-colours.ts `rampStep`), never a rainbow
  * and never a hex. The cells stand apart by the 2 px surface gap and carry no text; the scale under the grid names
- * the edges of the steps, and the pointer over a cell shows its row, column and value. A tile too narrow for every
- * column keeps the newest (the chart's footer says how many); a cell is never narrower than 12 px nor shorter than 12
- * or taller than 24. Unmeasured, every column is drawn. Plain markup.
+ * the edges of the steps, each name as wide as it needs; the pointer over a cell shows its row, column and value.
+ *
+ * Width (./chart-heatmap-fit.ts): date columns keep the newest that fit (the chart's footer says how many); any other
+ * columns (weekdays, hours) are all kept, narrowing to a floor, and past it the grid scrolls sideways inside the tile,
+ * a keyboard reaching it by Tab. A cell is never shorter than 12 px or taller than 24. Unmeasured, every column is
+ * drawn. Plain markup.
  */
 import { formatValue, type ValueFormat } from '@/lib/dashboards/format'
-import { cellTitle } from '@/lib/dashboards/labels-chart-view'
+import { HEATMAP_SCROLLS, cellTitle } from '@/lib/dashboards/labels-chart-view'
 
 import { rampStep } from './chart-colours'
+import type { PointKey } from './chart-data'
 import { cellKey, type HeatGrid } from './chart-folds'
-import { BAR_RADIUS, CHART_HEIGHT, NARROW_UNDER, SURFACE_GAP } from './chart-marks'
+import { columnFit, rowLabelWidth, type ColumnFit } from './chart-heatmap-fit'
+import { BAR_RADIUS, CHART_HEIGHT, SURFACE_GAP } from './chart-marks'
 import { MarkTip, useMarkTip } from './chart-tip'
 
-const CELL_MIN_WIDTH = 12
 const CELL_MIN_HEIGHT = 12
 const CELL_MAX_HEIGHT = 24
-/** The row names' column: wider from medium width up. */
-const ROW_LABEL_WIDE = 72
-const ROW_LABEL_NARROW = 48
 /** Room the column names and the scale take from the chart's height. */
 const FRAME_ROOM = 48
 /** A column name needs about this much room; names in between are left out. */
 const COLUMN_NAME_PX = 40
-
-function rowLabelWidth(width: number | null): number {
-  return width !== null && width < NARROW_UNDER ? ROW_LABEL_NARROW : ROW_LABEL_WIDE
-}
-
-/** How many of `total` columns a tile `width` wide draws (all when unmeasured). */
-export function columnsShown(total: number, width: number | null): number {
-  if (width === null) return total
-  const room = width - rowLabelWidth(width)
-  return Math.max(Math.min(total, Math.floor((room + SURFACE_GAP) / (CELL_MIN_WIDTH + SURFACE_GAP))), 1)
-}
 
 function cellHeight(rows: number): number {
   const fit = Math.floor((CHART_HEIGHT - FRAME_ROOM) / Math.max(rows, 1)) - SURFACE_GAP
   return Math.min(Math.max(fit, CELL_MIN_HEIGHT), CELL_MAX_HEIGHT)
 }
 
-function nameEvery(columns: number, width: number | null): number {
+/** Every how many columns a name is written: as many as fit their room at the width a cell is drawn. */
+function nameEvery(fit: ColumnFit, width: number | null): number {
   if (width === null) return 1
-  const fits = Math.max(Math.floor((width - rowLabelWidth(width)) / COLUMN_NAME_PX), 1)
-  return Math.max(Math.ceil(columns / fits), 1)
+  const spread = (width - rowLabelWidth(width) + SURFACE_GAP) / Math.max(fit.shown, 1) - SURFACE_GAP
+  const cell = fit.scrolls ? fit.cell : Math.max(spread, fit.cell)
+  return Math.max(Math.ceil(COLUMN_NAME_PX / (cell + SURFACE_GAP)), 1)
 }
 
 function Scale({ grid, format }: { grid: HeatGrid; format?: ValueFormat }) {
   return (
-    <div aria-hidden className="flex items-start gap-0.5 pt-1.5 font-mono text-[10.5px] text-muted-foreground">
+    <div aria-hidden className="flex flex-wrap items-start gap-x-2 gap-y-1 pt-1.5 font-mono text-[10.5px] text-muted-foreground">
       {grid.edges.slice(0, -1).map((edge, step) => (
-        <div key={step} className="flex w-9 flex-col gap-0.5">
+        <div key={step} className="flex min-w-[24px] flex-col gap-0.5">
           <span className="block h-2" style={{ background: rampStep(step), borderRadius: BAR_RADIUS }} />
-          <span>{formatValue(edge, format)}</span>
+          <span className="whitespace-nowrap">{formatValue(edge, format)}</span>
         </div>
       ))}
-      <span className="self-end">{formatValue(grid.most, format)}</span>
+      <span className="self-end whitespace-nowrap">{formatValue(grid.most, format)}</span>
+    </div>
+  )
+}
+
+interface CellsProps {
+  readonly grid: HeatGrid
+  readonly columns: readonly PointKey[]
+  readonly fit: ColumnFit
+  readonly every: number
+  readonly width: number | null
+  readonly format?: ValueFormat
+  readonly marks: ReturnType<typeof useMarkTip>['marks']
+}
+
+function Cells({ grid, columns, fit, every, width, format, marks }: CellsProps) {
+  const height = cellHeight(grid.rows.length)
+  const label = rowLabelWidth(width)
+  const template = `${label}px repeat(${columns.length}, minmax(${fit.cell}px, 1fr))`
+  const least = fit.scrolls ? label + columns.length * (fit.cell + SURFACE_GAP) : undefined
+  return (
+    <div aria-hidden className="grid text-[10.5px]" style={{ gridTemplateColumns: template, gap: SURFACE_GAP, minWidth: least }}>
+      <span />
+      {columns.map((column, at) => (
+        <span key={`c${at}`} className="overflow-visible whitespace-nowrap font-mono text-muted-foreground">
+          {at % every === 0 ? String(column) : ''}
+        </span>
+      ))}
+      {grid.rows.map((row) => [
+        <span key={`r${String(row)}`} className="truncate pr-1.5 text-muted-foreground" style={{ height, lineHeight: `${height}px` }} title={String(row)}>
+          {String(row)}
+        </span>,
+        ...columns.map((column) => {
+          const cell = grid.cells.get(cellKey(row, column))
+          const tip = { title: cellTitle(String(row), String(column)), lines: [{ colour: rampStep(cell?.step ?? 0), name: String(row), value: formatValue(cell?.value, format) }] }
+          return (
+            <span
+              key={cellKey(row, column)}
+              className="block"
+              style={{ height, borderRadius: BAR_RADIUS, background: cell === undefined ? 'transparent' : rampStep(cell.step) }}
+              {...(cell === undefined ? {} : marks(tip))}
+            />
+          )
+        }),
+      ])}
     </div>
   )
 }
 
 export function HeatmapChart({ grid, width, format }: { grid: HeatGrid; width: number | null; format?: ValueFormat }) {
   const { placed, marks } = useMarkTip()
-  const columns = grid.columns.slice(grid.columns.length - columnsShown(grid.columns.length, width))
-  const every = nameEvery(columns.length, width)
-  const height = cellHeight(grid.rows.length)
-  const template = `${rowLabelWidth(width)}px repeat(${columns.length}, minmax(${CELL_MIN_WIDTH}px, 1fr))`
+  const fit = columnFit(grid.columns, width)
+  const columns = grid.columns.slice(grid.columns.length - fit.shown)
+  const cells = <Cells grid={grid} columns={columns} fit={fit} every={nameEvery(fit, width)} width={width} format={format} marks={marks} />
   return (
     <>
-      <div aria-hidden className="grid text-[10.5px]" style={{ gridTemplateColumns: template, gap: SURFACE_GAP }}>
-        <span />
-        {columns.map((column, at) => (
-          <span key={`c${at}`} className="overflow-visible whitespace-nowrap font-mono text-muted-foreground">
-            {at % every === 0 ? String(column) : ''}
-          </span>
-        ))}
-        {grid.rows.map((row) => [
-          <span key={`r${String(row)}`} className="truncate pr-1.5 text-muted-foreground" style={{ height, lineHeight: `${height}px` }} title={String(row)}>
-            {String(row)}
-          </span>,
-          ...columns.map((column) => {
-            const cell = grid.cells.get(cellKey(row, column))
-            const tip = { title: cellTitle(String(row), String(column)), lines: [{ colour: rampStep(cell?.step ?? 0), name: String(row), value: formatValue(cell?.value, format) }] }
-            return (
-              <span
-                key={cellKey(row, column)}
-                className="block"
-                style={{ height, borderRadius: BAR_RADIUS, background: cell === undefined ? 'transparent' : rampStep(cell.step) }}
-                {...(cell === undefined ? {} : marks(tip))}
-              />
-            )
-          }),
-        ])}
-      </div>
+      {fit.scrolls ? (
+        <div tabIndex={0} role="group" aria-label={HEATMAP_SCROLLS} data-heatmap-scrolls className="min-w-0 overflow-x-auto focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring">
+          {cells}
+        </div>
+      ) : (
+        cells
+      )}
       <Scale grid={grid} format={format} />
       <MarkTip placed={placed} />
     </>

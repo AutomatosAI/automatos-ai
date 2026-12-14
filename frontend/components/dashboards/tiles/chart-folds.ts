@@ -93,24 +93,38 @@ function summedByX(points: readonly ChartPoint[]): readonly ChartPoint[] {
   return xsOf([{ label: '', points }]).map((x) => ({ x, y: sumOf(points.filter((point) => point.x === x)) }))
 }
 
+/** The points of `points` in any of the groups `keys`. */
+function inGroups(points: readonly ChartPoint[], keys: readonly { readonly key: string }[]): readonly ChartPoint[] {
+  const wanted = new Set(keys.map((group) => group.key))
+  return points.filter((point) => point.group !== undefined && wanted.has(String(point.group)))
+}
+
+/** A grouped series split into one series per group, EVERY group, in order: a stack's figures as a table reads them. */
+export function groupedSeries(series: readonly ChartSeries[]): readonly ChartSeries[] {
+  if (!isGrouped(series)) return series
+  const points = series[0].points
+  return groupsOf(points).map((group) => ({ label: group.key, points: summedByX(inGroups(points, [group])) }))
+}
+
 /** The series a stacked chart draws: as given, or one per group of a grouped series, five at most, then Other. */
 export function stackedSeries(series: readonly ChartSeries[]): readonly ChartSeries[] {
   if (!isGrouped(series)) return series
   const points = series[0].points
   const groups = groupsOf(points)
   const [kept, rest] = groups.length <= PARTS_MOST ? [groups, []] : largestOf(groups, PARTS_MOST - 1)
-  const inGroup = (keys: readonly { key: string }[]) => {
-    const wanted = new Set(keys.map((group) => group.key))
-    return points.filter((point) => point.group !== undefined && wanted.has(String(point.group)))
-  }
-  const drawn = kept.map((group) => ({ label: group.key, points: summedByX(inGroup([group])) }))
+  const drawn = kept.map((group) => ({ label: group.key, points: summedByX(inGroups(points, [group])) }))
   if (rest.length === 0) return drawn
-  return [...drawn, { label: otherParts(rest.length), points: summedByX(inGroup(rest)), other: true }]
+  return [...drawn, { label: otherParts(rest.length), points: summedByX(inGroups(points, rest)), other: true }]
 }
 
-/** The series a chart of `kind` draws: a stacked kind splits a grouped series into its stacks. */
+/** True for the kinds that stack, and so split a grouped series. */
+export function isStacked(kind: ChartKind): boolean {
+  return kind === 'bar-stacked' || kind === 'area-stacked'
+}
+
+/** The series a chart of `kind` draws: a stacked kind splits a grouped series into its stacks, folding past five. */
 export function drawnSeries(kind: ChartKind, series: readonly ChartSeries[]): readonly ChartSeries[] {
-  return kind === 'bar-stacked' || kind === 'area-stacked' ? stackedSeries(series) : series
+  return isStacked(kind) ? stackedSeries(series) : series
 }
 
 export interface HeatCell {

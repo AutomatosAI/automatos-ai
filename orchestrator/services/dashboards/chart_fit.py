@@ -9,8 +9,9 @@ tool and its tile tool are held to it. Each refusal is a ``PageProblem`` (422) w
 * **One scale**: the series of a kind that draws them on one axis (bars and a line, the stacked kinds, a radar)
   measure the same thing: all a count, or all an agg of the same field. A chart has one scale and no second axis,
   so two measures of different units or size are two tiles side by side.
-* **A figure's trend** binds to ``/feeds/<its own feed>/data/trend``, and that feed's shape has a ``trend``: one
-  tile, one feed, so the frame never shows one feed's state above another feed's line.
+* **A figure's trend** binds to ``/feeds/<its own feed>/data/trend`` (``figure_feed.own_feed``: its ``feed``, else the
+  feed its ``value`` reads), and that feed's shape has a ``trend``: one tile, one feed, so the frame never shows
+  one feed's state above another feed's line.
 
 The four kinds a page could be before (``FIRST_KINDS``: bar, line, area, parts) are never refused here, whatever
 they bind, so every dashboard saved before still passes; nor is a series written as literal points (it has no feed).
@@ -19,25 +20,23 @@ cannot see.
 """
 from __future__ import annotations
 
-import re
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from services.a2ui_pages.chart_kinds import (
-    FIRST_KINDS, GRID_DATA, PAIRS_DATA, SHAPES_FOR_DATA, ChartKindRule, data_of, rule_of,
+    FIRST_KINDS, GRID_DATA, PAIRS_DATA, SHAPES_FOR_DATA, ChartKindRule, agreeing, data_of, rule_of,
 )
-from services.a2ui_pages.kinds import PATH_KEY, is_binding
 from services.dashboards.feeds.definition import Feed
 from services.dashboards.feeds.describe import AGGREGATE_SAID, field_said
+from services.dashboards.figure_feed import bound_feed, own_feed
 from services.dashboards.shapes.check import NUMBER_KINDS, SERIES
 from services.module_host.errors import shown
 from services.module_host.module_pages import UNFIT, PageProblem
 
 CHART, STAT = "Chart", "Stat"
-COMPONENT_KEY, ID_KEY, LABEL_KEY, KIND_KEY, SERIES_KEY, FEED_KEY = (
-    "component", "id", "label", "kind", "series", "feed")
-POINTS_KEY, TREND_KEY, VALUE_KEY, SHAPE_KIND, AGG, FIELD, Y = "points", "trend", "value", "kind", "agg", "field", "y"
+COMPONENT_KEY, ID_KEY, LABEL_KEY, KIND_KEY, SERIES_KEY = "component", "id", "label", "kind", "series"
+POINTS_KEY, TREND_KEY, SHAPE_KIND, AGG, FIELD, Y = "points", "trend", "kind", "agg", "field", "y"
 COUNT = "count"
-FEED_PATH = re.compile(r"^/feeds/([a-z][a-z0-9_]{0,31})/data/([^/]+)$")
+READS = "reads"
 POINTS_PATH, TREND_PATH = "points", "trend"
 NEEDS_WORDS: Mapping[str, str] = {
     "points": "a series shape",
@@ -46,7 +45,7 @@ NEEDS_WORDS: Mapping[str, str] = {
 }
 
 WRONG_SHAPE = ("The chart {tile} is {said}, and its series {n} reads the feed '{key}', a {shape} shape: {said} "
-               "reads {needs}.")
+               "{verb} {needs}.")
 NOT_POINTS = "The chart {tile} binds its series {n} to {path}: a chart's points are at /feeds/<key>/data/points."
 NOT_ONE_SCALE = ("The chart {tile} is {said}, and its series measure different things ({first} and {second}): a "
                  "chart has one scale and no second axis, so give each measure its own tile, side by side.")
@@ -71,16 +70,6 @@ def _tile(item: Mapping[str, Any]) -> str:
     return f"{shown(label)} ({item.get(ID_KEY)})" if isinstance(label, str) else shown(item.get(ID_KEY))
 
 
-def _bound(value: Any) -> Optional[Tuple[str, str, str]]:
-    """A binding as ``(its path, the feed's key, the name after data/)``; the key and name empty when the path is
-    not ``/feeds/<key>/data/<name>``; None for a value written in the page."""
-    if not is_binding(value):
-        return None
-    path = str(value[PATH_KEY])
-    found = FEED_PATH.fullmatch(path)
-    return (path, found.group(1), found.group(2)) if found else (path, "", "")
-
-
 def _measure(shape: Mapping[str, Any]) -> Measure:
     """What a series shape measures: ``(None, "count")`` for a count, else ``(its field, its agg)``."""
     y = shape.get(Y) if isinstance(shape.get(Y), Mapping) else {}
@@ -100,7 +89,7 @@ def _series_feeds(item: Mapping[str, Any], rule: ChartKindRule,
     needs = data_of(rule, len(series))
     shapes = []
     for n, entry in enumerate(series, start=1):
-        bound = _bound(entry.get(POINTS_KEY)) if isinstance(entry, Mapping) else None
+        bound = bound_feed(entry.get(POINTS_KEY)) if isinstance(entry, Mapping) else None
         if bound is None:
             continue
         path, key, name = bound
@@ -108,8 +97,8 @@ def _series_feeds(item: Mapping[str, Any], rule: ChartKindRule,
             raise _refused(NOT_POINTS.format(tile=_tile(item), n=n, path=shown(path)))
         shape = feeds[key].shape
         if shape.get(SHAPE_KIND) not in SHAPES_FOR_DATA[needs]:
-            raise _refused(WRONG_SHAPE.format(tile=_tile(item), said=rule.said, n=n, key=key,
-                                              shape=shape.get(SHAPE_KIND), needs=NEEDS_WORDS[needs]))
+            raise _refused(WRONG_SHAPE.format(tile=_tile(item), said=rule.said, verb=agreeing(rule, READS), n=n,
+                                              key=key, shape=shape.get(SHAPE_KIND), needs=NEEDS_WORDS[needs]))
         shapes.append(shape)
     return shapes
 
@@ -133,24 +122,14 @@ def _check_chart(item: Mapping[str, Any], feeds: Mapping[str, Feed]) -> None:
         _check_one_scale(item, rule, shapes)
 
 
-def _own_feed(item: Mapping[str, Any]) -> Optional[str]:
-    """A figure's own feed: its feed property, else the feed its value reads."""
-    if isinstance(item.get(FEED_KEY), str):
-        return item[FEED_KEY]
-    bound = _bound(item.get(VALUE_KEY))
-    if bound is None or not bound[1]:
-        return None
-    return bound[1]
-
-
 def _check_trend(item: Mapping[str, Any], feeds: Mapping[str, Feed]) -> None:
-    bound = _bound(item.get(TREND_KEY))
+    bound = bound_feed(item.get(TREND_KEY))
     if bound is None:
         return
     path, key, name = bound
     if name != TREND_PATH or key not in feeds:
         raise _refused(TREND_NOT_TREND.format(tile=_tile(item), path=shown(path)))
-    own = _own_feed(item)
+    own = own_feed(item)
     if own is None:
         raise _refused(TREND_NO_FEED.format(tile=_tile(item), key=key))
     if own != key:

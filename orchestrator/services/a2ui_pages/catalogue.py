@@ -239,8 +239,9 @@ TARGET_PROP = Prop("of", Bindable(Number()), True,
                    "target a manager types is kept here as the number.")
 # A Stat's recent course (more chart kinds, 14 Dec 2026), drawn as a small line under the figure.
 TREND_PROP = Prop(TREND, Bindable(ListOf(POINT, 0, TREND_POINTS_MAX)), False,
-                  f"The figure's recent course, drawn as a small line under it: up to {TREND_POINTS_MAX} {{x, y}}, or a "
-                  "binding to .../data/trend of the tile's own feed, a count, sum, avg, min or max shape with a trend.")
+                  f"The figure's recent course, drawn as a small line under it: up to {TREND_POINTS_MAX} {{x, y}}, "
+                  "or a binding to .../data/trend of the tile's own feed, a count, sum, avg, min or max shape with a "
+                  "trend.")
 # A Progress drawn as a ring (more chart kinds, 14 Dec 2026), chosen per tile, as colourEachBar is.
 RING_PROP = Prop(RING, Flag(), False,
                  "True or false, never a binding: true draws the share of the target as a ring, false (or left out) as "
@@ -475,6 +476,6 @@ __all__ = [
     "DOCUMENT_MAX_BYTES", "FEED_COMPONENTS", "FEED_KEY", "FEED_KEY_PATTERN", "FEEDS_EXTENSION", "FEEDS_MAX",
     "FEEDS_ROOT", "FULL_WIDTH", "GRID_COLUMNS", "ID_KEY", "LAYOUT_COMPONENTS", "LOCKED_KEY", "MODULE_PAGE", "ON_ANY",
     "ON_MODULE", "PAGE_EXTENSION", "PAGE_KINDS", "PART_WIDTHS", "POINTS_MAX", "Prop", "RECORD_COMPONENTS", "RING",
-    "ROOT_ID", "RULES", "SECTION", "STATUS_TONES", "TONES_MAX", "TREND", "WIDTH_SPANS", "catalog_document", "component_named",
-    "describe_catalogue", "either",
+    "ROOT_ID", "RULES", "SECTION", "STATUS_TONES", "TONES_MAX", "TREND", "WIDTH_SPANS", "catalog_document",
+    "component_named", "describe_catalogue", "either",
 ]

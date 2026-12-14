@@ -47,6 +47,9 @@ GRID_COLUMNS_MAX = 31      # a grid shape keeps the newest (or last) this many c
 GRID_GROUPS_MAX = 12       # and the this many rows with the largest totals
 
 ONE_SERIES = "one series"
+# A kind's words name one thing ("a pie") or many ("stacked bars"): a verb agrees with them (``agreeing``).
+ONE_THING = ("a ", "an ")
+ONE_THING_ENDING = "s"
 SERIES_RANGE = "{least} to {most} series"
 OR_GRID_WORDS = ", or one series whose points carry a group"
 
@@ -113,6 +116,13 @@ def series_words(rule: ChartKindRule) -> str:
     return words + (OR_GRID_WORDS if rule.or_grid else "")
 
 
+def agreeing(rule: ChartKindRule, verb: str) -> str:
+    """``verb``, written as one thing takes it ("takes"), as the kind's words take it: "a pie takes", "stacked bars
+    take". Read from the words themselves, so no kind needs a verb of its own."""
+    one = rule.said.startswith(ONE_THING)
+    return verb if one or not verb.endswith(ONE_THING_ENDING) else verb[:-len(ONE_THING_ENDING)]
+
+
 def data_of(rule: ChartKindRule, count: int) -> str:
     """The data a chart of this kind with ``count`` series draws: a one-series ``or_grid`` chart draws a grid."""
     return GRID_DATA if rule.or_grid and count == 1 else rule.data
@@ -122,5 +132,5 @@ __all__ = [
     "CHART_KINDS", "CHART_KIND_RULES", "ChartKindRule", "DATA_KINDS", "FIRST_KINDS", "GRID_COLUMNS_MAX", "GRID_DATA",
     "GRID_GROUPS_MAX", "GRID_SHAPE", "PAIRS_DATA", "PAIRS_MAX", "PAIRS_SHAPE", "POINTS_DATA", "POINT_GROUP",
     "POINT_KEYS", "POINT_LABEL", "POINT_X", "POINT_Y", "RULES_BY_NAME", "SERIES_SHAPE", "SHAPES_FOR_DATA",
-    "TREND_POINTS", "TREND_POINTS_MAX", "data_of", "rule_of", "series_words",
+    "TREND_POINTS", "TREND_POINTS_MAX", "agreeing", "data_of", "rule_of", "series_words",
 ]

@@ -1,7 +1,7 @@
 /**
  * PRD-300, more chart kinds (14 Dec 2026) — the footer under a chart that draws fewer figures than it holds: bars across
- * past twelve categories, a radar past twelve, a funnel past eight stages, a scatter whose feed held more points than
- * it gave (its shaped data's `total`), a heatmap too narrow for every column. A whole that folds into "Other" needs
+ * past twelve categories, a radar past twelve, a funnel past eight stages, a scatter of one series whose feed held more
+ * points than it gave (its shaped data's `total`), a heatmap too narrow for every date column. A whole that folds into "Other" needs
  * none: Other says how many it holds. Pure.
  */
 import type { ChartKind } from '@/lib/a2ui/limits'
@@ -12,7 +12,7 @@ import type { FeedData } from '@/lib/dashboards/types'
 import { HORIZONTAL_MOST } from './chart-cartesian'
 import { xsOf, type ChartSeries } from './chart-data'
 import { FUNNEL_MOST, funnelStages, gridOf } from './chart-folds'
-import { columnsShown } from './chart-heatmap'
+import { columnFit } from './chart-heatmap-fit'
 import { RADAR_MOST } from './chart-unfit'
 import { totalOf } from './table-data'
 
@@ -33,14 +33,16 @@ const NOTES: Readonly<Partial<Record<ChartKind, Note>>> = {
     return inAll > FUNNEL_MOST ? showing(FUNNEL_MOST, inAll) : null
   },
   scatter: (series, _width, data) => {
-    const given = series.reduce((sum, one) => sum + one.points.length, 0)
+    // The feed's `total` is one feed's: it says nothing true of several series, each from its own feed.
+    if (series.length !== 1) return null
+    const given = series[0].points.length
     const total = totalOf(data)
     return total !== null && total > given ? showing(given, total) : null
   },
   heatmap: (series, width) => {
-    const all = gridOf(series)?.columns.length ?? 0
-    const shown = columnsShown(all, width)
-    return shown < all ? showingColumns(shown, all) : null
+    const columns = gridOf(series)?.columns ?? []
+    const { shown } = columnFit(columns, width)
+    return shown < columns.length ? showingColumns(shown, columns.length) : null
   },
 }
 

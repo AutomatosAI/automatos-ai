@@ -46,8 +46,8 @@ const SCATTER: ChartKind = 'scatter'
 const PATH_KEY = '@path'
 const TREND_KEY = 'trend'
 const RING_KEY = 'ring'
-/** A binding to a feed's data: `/feeds/<key>/…`. */
-const FEED_PATH = new RegExp(`^/${FEEDS_ROOT}/([a-z][a-z0-9_]*)/`)
+/** A binding to a feed's data: `/feeds/<key>/data/<name>`, the server's figure_feed.FEED_PATH. */
+const FEED_PATH = new RegExp(`^/${FEEDS_ROOT}/([a-z][a-z0-9_]*)/data/[^/]+$`)
 /** The data family each feed shape gives; any other shape gives points. */
 const DATA_OF_SHAPE: Readonly<Record<string, ChartData>> = { pairs: PAIRS_DATA, grid: GRID_DATA }
 
@@ -60,6 +60,11 @@ export function chartKindOf(component: PageComponent): ChartKind {
 export function boundFeedKey(value: unknown): string | null {
   if (!isRecord(value) || !isString(value[PATH_KEY])) return null
   return FEED_PATH.exec(value[PATH_KEY])?.[1] ?? null
+}
+
+/** A figure's own feed: its `feed`, else the feed its `value` binding reads (the server's figure_feed.own_feed). */
+function ownFeedOf(component: PageComponent): string | null {
+  return feedKeyOf(component) ?? boundFeedKey(component.value)
 }
 
 /** A feed's shape kind, or null. */
@@ -134,16 +139,16 @@ export function setProgressRing(message: PageMessage, id: string, on: boolean): 
   )
 }
 
-/** True when a figure's own feed has a shape with a trend: only then can its trend line be shown. */
+/** True when a figure's own feed (`ownFeedOf`) has a shape with a trend: only then can its trend line be shown. */
 export function hasTrendFeed(message: PageMessage, component: PageComponent): boolean {
-  const key = feedKeyOf(component)
+  const key = ownFeedOf(component)
   const shape = key === null ? undefined : feedsOf(message)[key]?.shape
   return isRecord(shape) && isRecord(shape[TREND_KEY])
 }
 
-/** The binding of a figure's trend to its own feed. */
+/** The binding of a figure's trend to its own feed (`ownFeedOf`); written only once `hasTrendFeed` holds. */
 function trendBinding(component: PageComponent): Readonly<Record<string, string>> {
-  return { [PATH_KEY]: `/${FEEDS_ROOT}/${feedKeyOf(component)}/data/${TREND_KEY}` }
+  return { [PATH_KEY]: `/${FEEDS_ROOT}/${ownFeedOf(component)}/data/${TREND_KEY}` }
 }
 
 /**

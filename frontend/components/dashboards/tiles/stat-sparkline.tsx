@@ -5,7 +5,8 @@
  * the full width of the tile and 32 px tall, in the quiet ink (`muted-foreground`, the chart line's 2 px), its last
  * point, the current one, a dot in `chart-1` with a ring in the card's colour. No axis and no grid: the figure above it
  * is the number. The pointer shows each point's readout; a screen reader hears its span and where it went, "Trend, 28
- * Sep to 14 Dec: from 120 to 186". Fewer than two points draw nothing. Drawn at the tile's measured width.
+ * Sep to 14 Dec: from 120 to 186". Fewer than two points draw no line (the measured box stays, hidden). Drawn at the
+ * tile's measured width.
  */
 import { useRef } from 'react'
 import { Line, LineChart, ReferenceDot, Tooltip, XAxis, YAxis } from 'recharts'
@@ -40,24 +41,38 @@ export function trendAltOf(points: readonly ChartPoint[], format?: ValueFormat):
   return trendAlt(String(first.x), String(last.x), formatValue(first.y, format), formatValue(last.y, format))
 }
 
+interface LineProps {
+  readonly points: readonly ChartPoint[]
+  readonly width: number
+  readonly format?: ValueFormat
+}
+
+function TrendLine({ points, width, format }: LineProps) {
+  const last = points[points.length - 1]
+  return (
+    <LineChart width={width} height={SPARKLINE_HEIGHT} data={points.map((point) => ({ x: point.x, y: point.y }))} margin={MARGIN} accessibilityLayer>
+      <XAxis dataKey="x" hide />
+      <YAxis hide domain={['dataMin', 'dataMax']} />
+      <Tooltip content={<ChartTip format={format} />} cursor={{ stroke: BORDER, strokeWidth: 1 }} isAnimationActive={false} />
+      <Line type="linear" dataKey="y" stroke={MUTED} strokeWidth={LINE_WIDTH} dot={false} isAnimationActive={false} />
+      <ReferenceDot x={last.x} y={last.y} r={DOT_RADIUS} fill={ACCENT} stroke={SURFACE_COLOUR} strokeWidth={SURFACE_GAP} />
+    </LineChart>
+  )
+}
+
+/**
+ * The measured box is always drawn, hidden while there is no line: the width is measured once, when the box first
+ * mounts, so a box that came only with the points would never learn its width and the line would stay blank.
+ */
 export function StatSparkline({ trend, format }: { trend: unknown; format?: ValueFormat }) {
   const box = useRef<HTMLDivElement>(null)
   const width = useElementWidth(box)
   const points = trendPointsOf(trend)
   const alt = trendAltOf(points, format)
-  if (alt === null) return null
-  const last = points[points.length - 1]
+  if (alt === null) return <div ref={box} hidden data-stat-trend className="w-full" />
   return (
     <div ref={box} role="img" aria-label={alt} data-stat-trend className="w-full" style={{ height: SPARKLINE_HEIGHT }}>
-      {width !== null && (
-        <LineChart width={width} height={SPARKLINE_HEIGHT} data={points.map((point) => ({ x: point.x, y: point.y }))} margin={MARGIN} accessibilityLayer>
-          <XAxis dataKey="x" hide />
-          <YAxis hide domain={['dataMin', 'dataMax']} />
-          <Tooltip content={<ChartTip format={format} />} cursor={{ stroke: BORDER, strokeWidth: 1 }} isAnimationActive={false} />
-          <Line type="linear" dataKey="y" stroke={MUTED} strokeWidth={LINE_WIDTH} dot={false} isAnimationActive={false} />
-          <ReferenceDot x={last.x} y={last.y} r={DOT_RADIUS} fill={ACCENT} stroke={SURFACE_COLOUR} strokeWidth={SURFACE_GAP} />
-        </LineChart>
-      )}
+      {width !== null && <TrendLine points={points} width={width} format={format} />}
     </div>
   )
 }

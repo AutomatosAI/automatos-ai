@@ -70,6 +70,8 @@ export function showingColumns(count: number, total: number): string {
 }
 /** The heatmap's scale, for a screen reader. */
 export const HEATMAP_SCALE = 'Scale, from least to most'
+/** A heatmap too wide for its tile scrolls sideways: the name of the part a keyboard scrolls. */
+export const HEATMAP_SCROLLS = 'Heatmap cells, scroll sideways for every column'
 /** One step of the scale: "12 to 24". */
 export function scaleStep(from: string, to: string): string {
   return `${from} to ${to}`

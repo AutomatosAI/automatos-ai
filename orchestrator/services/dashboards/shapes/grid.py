@@ -5,8 +5,9 @@
 
 * **An axis** reads each row's value at its field: with a dated bucket the key of the bucket its date is in
   (``buckets.bucket_key``), with a cyclic bucket (``weekday``, ``hour_of_day``) the day of the week or the hour of
-  the day (``buckets.cyclic_key``), and without one the value as text (``values.key_text``). A row with nothing
-  there is left out.
+  the day (``buckets.cyclic_key``), and without one the value as text (``values.key_text``), cut to the
+  catalogue's ``POINT_X_MAX`` characters (a point's x and group take no more). A row with nothing there is left
+  out.
 * **The columns**: dated ones from the first to the last, each empty bucket between filled, the newest
   ``GRID_COLUMNS_MAX`` kept; cyclic ones every key of the cycle, in its order; any others in ``natural_order``, the
   last ``GRID_COLUMNS_MAX`` kept.
@@ -21,6 +22,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
+from services.a2ui_pages.catalogue import POINT_X_MAX
 from services.a2ui_pages.chart_kinds import GRID_COLUMNS_MAX, GRID_GROUPS_MAX, POINT_GROUP, POINT_X, POINT_Y
 from services.dashboards.shapes.aggregate import aggregate
 from services.dashboards.shapes.buckets import (
@@ -42,7 +44,8 @@ def _key_of(row: Any, axis: Mapping[str, Any]) -> Optional[str]:
     found = read_pointer(row, axis[FIELD])
     bucket = axis.get(BUCKET)
     if bucket is None:
-        return key_text(found)
+        text = key_text(found)
+        return None if text is None else text[:POINT_X_MAX]
     moment = date_of(found)
     if moment is None:
         return None

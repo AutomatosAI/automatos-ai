@@ -23,12 +23,10 @@ reads a clock.
 """
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional
 
 from services.a2ui_pages.chart_kinds import POINT_GROUP, POINT_LABEL
-
 from services.dashboards.shapes import aggregate as aggregate_keys
 from services.dashboards.shapes import groups as group_keys
 from services.dashboards.shapes import table as table_keys
@@ -43,11 +41,11 @@ from services.dashboards.shapes.grid import grid_points
 from services.dashboards.shapes.groups import series_points, top_rows
 from services.dashboards.shapes.pairs import pairs_points
 from services.dashboards.shapes.pointers import MISSING, read_pointer
+from services.dashboards.shapes.size import SHAPED_MAX_BYTES, shaped_size
 from services.dashboards.shapes.table import table_data
 from services.dashboards.shapes.trend import trend_points
 from services.dashboards.shapes.values import NOTHING, OBJECT, OTHER, TEXT, as_utc, cell_of, type_name
 
-SHAPED_MAX_BYTES = 64 * 1024
 SHAPE_WHERE = "the shape"
 COUNT = "count"
 
@@ -57,7 +55,6 @@ VALUE_NOT_ONE = ("The answer has {found} at {pointer}: a value shape shows one t
                  "point its \"field\" at one.")
 TOO_LARGE = (f"The shaped data is over {SHAPED_MAX_BYTES // 1024} KiB: lower the shape's \"limit\" or narrow the "
              "feed with \"where\" or the action's own parameters.")
-NOT_JSON = "The shaped data holds a value that JSON cannot carry: point the shape at plain text and numbers."
 NOTHING_THERE = "nothing"
 TYPE_WORDS = {OBJECT: "an object", TEXT: "text", NOTHING: "nothing (null)", OTHER: "a value of another kind"}
 
@@ -132,12 +129,7 @@ def _value_data(answer: Any, field: str) -> Dict[str, Any]:
 
 def _check_size(data: Mapping[str, Any]) -> None:
     """The shaped data, as canonical JSON, is at most ``SHAPED_MAX_BYTES``."""
-    try:
-        text = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-        size = len(text.encode("utf-8"))
-    except (TypeError, ValueError) as error:
-        raise ShapeRefused(NOT_JSON) from error
-    if size > SHAPED_MAX_BYTES:
+    if shaped_size(data) > SHAPED_MAX_BYTES:
         raise ShapeRefused(TOO_LARGE)
 
 

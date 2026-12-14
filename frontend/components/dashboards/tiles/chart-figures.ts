@@ -1,8 +1,10 @@
 /**
  * PRD-300, more chart kinds (14 Dec 2026) — a chart's figures as a table: what "Show the figures" swaps the chart for
  * (the 14 Dec ruling 4, through the Table's own view) and what the screen reader's table reads (./chart-table.tsx).
- * Every value the chart holds, never folded: a row per point (x along the bars, lines and areas, or category of a
- * radar) with a column per series as drawn; a row per part of a whole with its value and its share of the true whole;
+ * Every value the chart holds, never folded: only the picture folds into "Other". A row per point (x along the bars,
+ * lines and areas, or category of a radar) with a column per series, and for a stack drawn from one grouped series a
+ * column per group, every group; a row per part of a whole (parts, pie, donut, treemap), every part above zero, with
+ * its value and its share of the true whole;
  * a row per funnel stage with its share of the first; a row per scatter point with its series, name and two numbers;
  * a row per heatmap cell. Figure columns carry the chart's format, so they are written and aligned as a Table's are.
  * Pure.
@@ -13,7 +15,7 @@ import { FIGURE_HEADS } from '@/lib/dashboards/labels-chart-view'
 import type { Fields } from '@/lib/described-pages/guards'
 
 import { rowsOf, seriesKey, type ChartSeries } from './chart-data'
-import { drawnSeries, funnelStages } from './chart-folds'
+import { funnelStages, groupedSeries, isStacked } from './chart-folds'
 import type { TableColumn } from './table-data'
 
 export interface ChartFigures {
@@ -36,7 +38,7 @@ function figureFormat(format?: ValueFormat): ValueFormat {
 }
 
 function pointFigures(kind: ChartKind, series: readonly ChartSeries[], format?: ValueFormat): ChartFigures {
-  const drawn = drawnSeries(kind, series)
+  const drawn = isStacked(kind) ? groupedSeries(series) : series
   const head = kind === 'radar' ? FIGURE_HEADS.category : FIGURE_HEADS.point
   const columns = [{ key: X, label: head }, ...drawn.map((one, index) => ({ key: seriesKey(index), label: one.label, format: figureFormat(format) }))]
   return { columns, rows: rowsOf(drawn) }

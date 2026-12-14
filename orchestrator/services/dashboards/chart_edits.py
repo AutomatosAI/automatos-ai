@@ -23,21 +23,22 @@ from typing import Any, Dict, List, Mapping, Optional
 
 from services.a2ui_pages.catalogue import CHART_KINDS, COMPONENT_KEY, FEEDS_ROOT, RING, TREND
 from services.a2ui_pages.chart_kinds import (
-    GRID_DATA, PAIRS_DATA, POINTS_DATA, ChartKindRule, rule_of, series_words,
+    GRID_DATA, PAIRS_DATA, POINTS_DATA, ChartKindRule, agreeing, rule_of, series_words,
 )
 from services.a2ui_pages.document import feeds_of
 from services.a2ui_pages.kinds import PATH_KEY, is_binding
 from services.dashboards.edits import NOT_A_CHART, Edited, change_part, without_key
+from services.dashboards.figure_feed import own_feed
 
 CHART, STAT, PROGRESS = "Chart", "Stat", "Progress"
-KIND_KEY, SERIES_KEY, POINTS_KEY, FEED_KEY, SHAPE_KEY, SHAPE_KIND = (
-    "kind", "series", "points", "feed", "shape", "kind")
+KIND_KEY, SERIES_KEY, POINTS_KEY, SHAPE_KEY, SHAPE_KIND = "kind", "series", "points", "shape", "kind"
 SCATTER = "scatter"
+TAKES = "takes"
 FEED_PREFIX = f"/{FEEDS_ROOT}/"
 DATA_OF_SHAPE: Mapping[str, str] = {"pairs": PAIRS_DATA, "grid": GRID_DATA}
 
 # The server's sentences, written for Auto: the same rules as the page's, which words its own for a person.
-KIND_SERIES = "{Said} takes {takes}, and this chart has {count}: keep {takes}, or choose bars, lines or an area."
+KIND_SERIES = "{Said} {verb} {takes}, and this chart has {count}: keep {takes}, or choose bars, lines or an area."
 KIND_NEEDS_PAIRS = "A scatter plots pairs of numbers, which this chart's feed does not give: ask Auto for a scatter."
 KIND_NEEDS_GRID = "A heatmap needs rows and columns, which this chart's feed does not give: ask Auto for a heatmap."
 KIND_KEEPS_PAIRS = "This chart's feed gives pairs of numbers, so it stays a scatter: ask Auto for another chart."
@@ -50,7 +51,7 @@ TREND_NEEDS_DATES = "This figure's feed does not count by date, so it has no tre
 def kind_series(rule: ChartKindRule, count: int) -> str:
     """``KIND_SERIES`` for ``rule`` and a chart of ``count`` series."""
     said = rule.said[:1].upper() + rule.said[1:]
-    return KIND_SERIES.format(Said=said, takes=series_words(rule), count=count)
+    return KIND_SERIES.format(Said=said, verb=agreeing(rule, TAKES), takes=series_words(rule), count=count)
 
 
 def _series_of(part: Mapping[str, Any]) -> List[Any]:
@@ -139,9 +140,10 @@ def set_progress_ring(document: Mapping[str, Any], part_id: str, on: bool) -> Ed
 
 
 def has_trend_feed(document: Mapping[str, Any], part: Mapping[str, Any]) -> bool:
-    """Whether the figure's own feed has a shape with a trend (``hasTrendFeed``): only then is its line shown."""
-    key = part.get(FEED_KEY)
-    feed = feeds_of(document).get(key) if isinstance(key, str) else None
+    """Whether the figure's own feed (``figure_feed.own_feed``: its ``feed``, else the feed its ``value`` reads) has
+    a shape with a trend: only then is its line shown."""
+    key = own_feed(part)
+    feed = feeds_of(document).get(key) if key is not None else None
     shape = feed.get(SHAPE_KEY) if isinstance(feed, Mapping) else None
     return isinstance(shape, Mapping) and isinstance(shape.get(TREND), Mapping)
 
@@ -159,7 +161,7 @@ def set_stat_trend(document: Mapping[str, Any], part_id: str, on: bool) -> Edite
         rest = without_key(part, TREND)
         if not on:
             return rest
-        return {**rest, TREND: {PATH_KEY: f"{FEED_PREFIX}{part.get(FEED_KEY)}/data/{TREND}"}}
+        return {**rest, TREND: {PATH_KEY: f"{FEED_PREFIX}{own_feed(part)}/data/{TREND}"}}
 
     return change_part(document, part_id, lambda part: _trend_refusal(document, part, on), edit)
 
