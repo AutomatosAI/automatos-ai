@@ -112,7 +112,7 @@ SHAPE_REFUSALS: Dict[str, Tuple[Edit, Tuple[str, ...]]] = {
     "a table limit over 50": (_set("best", "limit", 51), ('limit of the component "best"', "over 50")),
     "six series": (_set("by_day", "series", [{"label": "s", "points": []}] * 6),
                    ('series of the component "by_day"', "more than 5")),
-    "a chart kind not in the list": (_set("by_day", "kind", "pie"), ('kind of the component "by_day"', "bar")),
+    "a chart kind not in the list": (_set("by_day", "kind", "spiral"), ('kind of the component "by_day"', "bar")),
     "a Stat with no value": (lambda document: h.component(document, "tasks").pop("value"),
                              ('value of the component "tasks"', "is missing")),
     "a currency style with no currency": (_set("revenue", "format", {"style": "currency"}),

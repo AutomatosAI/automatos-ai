@@ -32,7 +32,7 @@ def _refused(value: Any) -> str:
 
 
 def test_the_nine_kinds_are_the_closed_list_of_the_prd():
-    assert SHAPE_KINDS == ("value", "count", "sum", "avg", "min", "max", "series", "top", "table")
+    assert SHAPE_KINDS == ("value", "count", "sum", "avg", "min", "max", "series", "top", "table", "pairs", "grid")
 
 
 def test_a_count_with_where_and_compare_comes_back_new_and_in_the_tables_order():

@@ -95,7 +95,8 @@ def test_the_caps_of_the_table_are_in_the_catalog_document():
     assert _prop("Text", "text")["oneOf"][0]["maxLength"] == 2000
     assert _prop("Stat", "value")["oneOf"][1] == BINDING
     assert _prop("Stat", "good")["enum"] == ["up", "down", "none"]
-    assert _prop("Chart", "kind")["enum"] == ["bar", "line", "area", "parts"]
+    assert _prop("Chart", "kind")["enum"][:4] == ["bar", "line", "area", "parts"]   # the first four kept first
+    assert len(_prop("Chart", "kind")["enum"]) == 15
     series = _prop("Chart", "series")
     assert (series["minItems"], series["maxItems"]) == (1, 5)
     assert series["items"]["properties"]["points"]["oneOf"][1] == BINDING
@@ -188,7 +189,7 @@ def test_the_words_and_the_document_name_the_same_components_and_properties():
             assert prop["what"].endswith(".") and prop["what"] == schema["properties"][prop["name"]]["description"]
     binds = {(entry["name"], prop["name"]) for entry in described["components"] for prop in entry["properties"]
              if prop["binds"]}
-    assert binds == {("Heading", "text"), ("Text", "text"), ("Stat", "value"), ("Stat", "change"),
+    assert binds == {("Heading", "text"), ("Text", "text"), ("Stat", "value"), ("Stat", "change"), ("Stat", "trend"),
                      ("Chart", "series"), ("Table", "rows"), ("List", "items"), ("Progress", "value"),
                      ("Progress", "of")}
     assert all(rule.endswith(".") for rule in described["rules"])

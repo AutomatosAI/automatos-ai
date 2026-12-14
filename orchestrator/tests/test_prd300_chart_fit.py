@@ -1,0 +1,136 @@
+"""PRD-300 more chart kinds (14 Dec 2026): a dashboard's charts and figures fit the feeds they read
+(``services/dashboards/chart_fit.py``). Pure, no database.
+
+* A chart of a new kind reads the shape its data needs: a series shape for points, a pairs shape for a scatter, a
+  grid shape for a heatmap and a one-series stacked chart; each refusal is its sentence.
+* Its points bind to .../data/points.
+* One scale: bars and a line, the stacked kinds and a radar measure one thing (a count against a sum is refused).
+* A figure's trend binds to .../data/trend of its own feed, whose shape has a trend.
+* A document of each kind that fits passes; the four first kinds are never refused, whatever they bind.
+"""
+from __future__ import annotations
+
+import pytest
+
+from services.a2ui_pages.chart_kinds import FIRST_KINDS, rule_of
+from services.dashboards.chart_fit import (
+    NOT_ONE_SCALE, NOT_POINTS, TREND_NO_FEED, TREND_NO_TREND, TREND_NOT_OWN, TREND_NOT_TREND, WRONG_SHAPE,
+    check_chart_fits,
+)
+from services.dashboards.feeds.definition import checked_feed
+from services.module_host.module_pages import PageProblem
+
+SOURCE = {"kind": "automatos", "read": "board.stats"}
+SHAPES = {
+    "orders_day": {"kind": "series", "rows": "/orders", "x": {"field": "/at", "bucket": "day"}, "y": {"agg": "count"}},
+    "orders_last": {"kind": "series", "rows": "/orders", "x": {"field": "/at", "bucket": "day"},
+                    "y": {"agg": "count"}},
+    "revenue_day": {"kind": "series", "rows": "/orders", "x": {"field": "/at", "bucket": "day"},
+                    "y": {"agg": "sum", "field": "/total"}},
+    "revenue_avg": {"kind": "series", "rows": "/orders", "x": {"field": "/at", "bucket": "day"},
+                    "y": {"agg": "avg", "field": "/total"}},
+    "by_product": {"kind": "series", "rows": "/orders", "x": {"field": "/product"},
+                   "y": {"agg": "sum", "field": "/total"}},
+    "customers": {"kind": "pairs", "rows": "/customers", "x": {"field": "/orders"}, "y": {"field": "/spent"}},
+    "tickets": {"kind": "grid", "rows": "/tickets", "x": {"field": "/at", "bucket": "day"},
+                "group": {"field": "/status"}, "y": {"agg": "count"}},
+    "orders": {"kind": "count", "rows": "/orders", "trend": {"field": "/at", "bucket": "week"}},
+    "orders_flat": {"kind": "count", "rows": "/orders"},
+}
+FEEDS = tuple(checked_feed(key, {"source": SOURCE, "shape": shape}) for key, shape in SHAPES.items())
+
+
+def _series(*keys, name="points"):
+    return [{"label": key, "points": {"@path": f"/feeds/{key}/data/{name}"}} for key in keys]
+
+
+def _chart(kind, *keys, name="points"):
+    return {"id": "chart", "component": "Chart", "label": "Sales", "kind": kind, "series": _series(*keys, name=name)}
+
+
+def _refusal(component):
+    with pytest.raises(PageProblem) as refused:
+        check_chart_fits([component], FEEDS)
+    assert refused.value.status == 422
+    return refused.value.message
+
+
+TILE = '"Sales" (chart)'
+
+
+@pytest.mark.parametrize("kind, keys", [
+    ("pie", ("by_product",)), ("donut", ("by_product",)), ("treemap", ("by_product",)), ("funnel", ("by_product",)),
+    ("bar-horizontal", ("by_product",)), ("radar", ("by_product",)), ("bar-line", ("orders_day", "orders_last")),
+    ("bar-stacked", ("orders_day", "orders_last")), ("area-stacked", ("revenue_day", "revenue_avg")),
+    ("bar-stacked", ("tickets",)), ("area-stacked", ("tickets",)), ("heatmap", ("tickets",)),
+    ("scatter", ("customers",))])
+def test_a_chart_of_each_kind_that_fits_its_feeds_passes(kind, keys):
+    check_chart_fits([_chart(kind, *keys)], FEEDS)
+
+
+@pytest.mark.parametrize("kind, key, shape, needs", [
+    ("scatter", "by_product", "series", "a pairs shape (each row a point of two numbers)"),
+    ("heatmap", "by_product", "series", "a grid shape"),
+    ("bar-stacked", "by_product", "series", "a grid shape"),
+    ("pie", "customers", "pairs", "a series shape"),
+    ("funnel", "tickets", "grid", "a series shape")])
+def test_a_chart_that_reads_the_wrong_shape_is_refused_naming_what_it_reads(kind, key, shape, needs):
+    said = rule_of(kind).said
+
+    assert _refusal(_chart(kind, key)) == WRONG_SHAPE.format(tile=TILE, said=said, n=1, key=key, shape=shape,
+                                                             needs=needs)
+
+
+def test_a_new_kinds_points_bind_to_data_points():
+    assert _refusal(_chart("pie", "by_product", name="rows")) == NOT_POINTS.format(
+        tile=TILE, n=1, path='"/feeds/by_product/data/rows"')
+
+
+@pytest.mark.parametrize("kind", ["bar-line", "bar-stacked", "area-stacked", "radar"])
+def test_a_count_against_a_sum_is_two_scales_and_refused(kind):
+    message = _refusal(_chart(kind, "orders_day", "revenue_day"))
+
+    assert message == NOT_ONE_SCALE.format(tile=TILE, said=rule_of(kind).said, first="how many rows",
+                                           second="the sum of total")
+
+
+def test_two_aggs_of_one_field_are_one_scale():
+    check_chart_fits([_chart("bar-line", "revenue_day", "revenue_avg")], FEEDS)
+
+
+@pytest.mark.parametrize("kind", FIRST_KINDS)
+def test_the_first_kinds_are_never_refused_whatever_they_bind(kind):
+    check_chart_fits([_chart(kind, "orders_day", "revenue_day", "customers", "tickets")], FEEDS)
+    check_chart_fits([_chart(kind, "orders", name="value")], FEEDS)
+
+
+def test_a_written_series_has_no_feed_to_fit():
+    chart = {**_chart("heatmap", "tickets"), "series": [{"label": "x", "points": [{"x": "Mon", "y": 1, "group": "a"}]}]}
+
+    check_chart_fits([chart], FEEDS)
+
+
+def _stat(trend, feed="orders", value="orders"):
+    stat = {"id": "count", "component": "Stat", "label": "Orders", "value": {"@path": f"/feeds/{value}/data/value"},
+            "trend": trend}
+    return {**stat, "feed": feed} if feed else stat
+
+
+def test_a_figures_trend_from_its_own_feed_passes():
+    check_chart_fits([_stat({"@path": "/feeds/orders/data/trend"})], FEEDS)
+    check_chart_fits([_stat({"@path": "/feeds/orders/data/trend"}, feed=None)], FEEDS)   # its value's feed
+    check_chart_fits([_stat([{"x": "2026-12-07", "y": 4}], feed=None, value="orders_flat")], FEEDS)
+
+
+@pytest.mark.parametrize("stat, sentence", [
+    (_stat({"@path": "/feeds/orders/data/value"}),
+     TREND_NOT_TREND.format(tile='"Orders" (count)', path='"/feeds/orders/data/value"')),
+    (_stat({"@path": "/feeds/orders/data/trend"}, feed="orders_flat", value="orders_flat"),
+     TREND_NOT_OWN.format(tile='"Orders" (count)', key="orders", own="orders_flat")),
+    (_stat({"@path": "/feeds/orders_flat/data/trend"}, feed="orders_flat", value="orders_flat"),
+     TREND_NO_TREND.format(tile='"Orders" (count)', key="orders_flat")),
+    ({"id": "count", "component": "Stat", "label": "Orders", "value": 3,
+      "trend": {"@path": "/feeds/orders/data/trend"}},
+     TREND_NO_FEED.format(tile='"Orders" (count)', key="orders"))])
+def test_a_trend_from_another_feed_or_a_shape_without_one_is_refused(stat, sentence):
+    assert _refusal(stat) == sentence
