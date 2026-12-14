@@ -8,7 +8,8 @@ is written (``runner.run_tool``):
 
 - its lists are shortened from the end, the longest first, until the text fits. A list is answered
   newest or best first, so the rows left out are the oldest or the weakest. ``shortened`` in the
-  answer says, list by list, how many rows are listed and of how many, and how to read the rest;
+  answer says, list by list, how many rows are listed and of how many, and how to read the rest (a
+  smaller limit would only answer fewer of the same rows);
 - an answer no shortening fits (one long text, a bare list, or one that already holds a ``shortened``
   of its own) is not shown. The call is answered as a failure that says how long its answer was, and
   that the call itself ran.
@@ -31,8 +32,9 @@ logger = logging.getLogger(__name__)
 
 BODY = "result"  # where the route finds the body of an answer that carries one (``written_text``)
 SHORTENED = "shortened"
-SHORTENED_NOTE = ("This answer was too long for one reply, so each list named here ends early. "
-                  "Ask again with a filter or a smaller limit to read the rest.")
+SHORTENED_NOTE = ("This answer was too long for one reply, so each list named here ends early. To read the "
+                  "rest, ask again with a narrower filter or for the next page (an offset), or call an action "
+                  "that lists those records a page at a time.")
 TOO_LONG = ("The call ran, and its answer is too long for one reply: {chars:,} characters, "
             "and a reply holds {bound:,}.")
 TOO_LONG_HINT = ("Ask a read again for less: a smaller limit, a narrower filter, or one record at a time. "

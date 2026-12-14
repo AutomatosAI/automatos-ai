@@ -124,10 +124,12 @@ parameter's allowed values and an array's items.
 The route answers at most 40,000 characters. When the matches do not fit, `find_action` leaves out the
 lowest-ranked ones and its note says how many: narrow the query, or ask for fewer with `limit`.
 Any other answer that is too long is still answered whole: its longest list ends early, and `shortened` in the
-answer says, list by list, how many rows are listed and of how many. Ask again with a filter or a smaller
-`limit` for the rest. An answer with no list to shorten (one long text) is answered as an error that says how
-long it was; the call itself ran. `platform_board_snapshot` lists a key its 50 most recently updated open
-tickets unless `limit` asks for more (at most 200), and `open_task_total` counts every open one.
+answer says, list by list, how many rows are listed and of how many. To read the rest, ask again with a narrower
+filter or for the next page, where the action takes an `offset`. An answer with no list to shorten (one long
+text) is answered as an error that says how long it was; the call itself ran. `platform_board_snapshot` lists a
+key its 50 most recently updated open tickets unless `limit` asks for more (at most 200), and `open_task_total`
+counts every open one. The snapshot takes no filter or offset: read the other open tickets with
+`platform_list_tasks`, a page at a time.
 A category the workspace itself is not shown (Socials while it is off, for example) is neither listed nor found.
 
 **A call that waits for a person.** What deletes, publishes, installs, spends with nobody asking, or sets work
