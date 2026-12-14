@@ -410,6 +410,7 @@ def init_db():
                 preview_type      VARCHAR(30) NULL,
                 extra             JSONB NOT NULL DEFAULT '{}'::jsonb,
                 status            VARCHAR(20) NOT NULL DEFAULT 'ready',
+                created_by_user_id INTEGER NULL REFERENCES users(id) ON DELETE SET NULL,
                 deleted_at        TIMESTAMPTZ NULL,
                 created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
                 updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW()

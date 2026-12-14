@@ -553,7 +553,8 @@ async def update_task(
     if not isinstance(body, dict):
         raise HTTPException(status_code=422, detail="Request body must be a JSON object")
 
-    task = _lock_task_for_patch(db, ctx, task_id, body, request.headers.get("if-match"))
+    if_match = (getattr(request, "headers", None) or {}).get("if-match")
+    task = _lock_task_for_patch(db, ctx, task_id, body, if_match)
     was = task.status
     new_status = board_task_patch.patch_status(db, task, body)
     agent = board_task_patch.patch_agent(db, ctx.workspace_id, task, body)
@@ -1277,7 +1278,8 @@ async def update_task_status(
     if not isinstance(body, dict):
         raise HTTPException(status_code=422, detail="Request body must be a JSON object")
 
-    task = _lock_task_for_patch(db, ctx, task_id, body, request.headers.get("if-match"))
+    if_match = (getattr(request, "headers", None) or {}).get("if-match")
+    task = _lock_task_for_patch(db, ctx, task_id, body, if_match)
     new_status = _text_of(body.get("status"), "status")
     if new_status == "in_progress" and task.status != "in_progress":
         _hold_before_starting(db, task)  # F209: a claim that landed while the body arrived wins

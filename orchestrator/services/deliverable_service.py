@@ -356,22 +356,25 @@ class DeliverableService:
 
     def _upsert_deliverable_row(self, params: Dict[str, Any]) -> Tuple[Optional[str], bool]:
         """Run the idempotent INSERT ... ON CONFLICT upsert; return (id, was_insert)."""
+        with_creator = params.get("created_by_user_id") is not None
+        creator_col = ", created_by_user_id" if with_creator else ""
+        creator_val = ", :created_by_user_id" if with_creator else ""
         result = self.db.execute(
-            text("""
+            text(f"""
                 INSERT INTO deliverables (
                     workspace_id, source_type, source_id,
                     agent_id, agent_name,
                     artifact_type, title, summary,
                     storage_type, file_path, file_name, file_type, file_size_bytes,
                     preview_url, preview_type,
-                    extra, status, created_by_user_id, created_at, updated_at
+                    extra, status{creator_col}, created_at, updated_at
                 ) VALUES (
                     :workspace_id, :source_type, :source_id,
                     :agent_id, :agent_name,
                     :artifact_type, :title, :summary,
                     :storage_type, :file_path, :file_name, :file_type, :file_size_bytes,
                     :preview_url, :preview_type,
-                    CAST(:extra AS JSONB), :status, :created_by_user_id, NOW(), NOW()
+                    CAST(:extra AS JSONB), :status{creator_val}, NOW(), NOW()
                 )
                 ON CONFLICT (workspace_id, file_path)
                     WHERE deleted_at IS NULL
