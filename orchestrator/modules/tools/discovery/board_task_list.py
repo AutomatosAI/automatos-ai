@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 
 from modules.tools.discovery.handlers_board_tasks import _visitor_view, _widget_turn, task_visitor_view
 from services.deliverable_tags import CARD_SOURCE_TYPE
-from services.mission_card_key_view import stop_texts_this_turn_reads
+from services.mission_card_key_view import stop_fields_this_turn_reads
 from services.named_work import search_patterns
 from services.ticket_refs import by_ticket_number
 
@@ -195,7 +195,8 @@ async def list_board_tasks(db: Session, workspace_id: UUID, params: Dict[str, An
     tasks = query.order_by(BoardTask.created_at.desc(), BoardTask.id.desc()).offset(offset).limit(limit).all()
     if _visitor_view():  # PRD-299 US-103: a server key holding tasks:read reads the owner's rows
         return _envelope([task_visitor_view(t) for t in tasks], total, offset, limit)
-    # A server key reads why a Mission stopped as one fixed sentence, as GET /api/v1/tasks gives it.
-    agents, errors = agent_names(db, tasks), stop_texts_this_turn_reads(db, workspace_id, tasks)
-    rows = [{**_owner_row(t, agents), "error_message": errors[t.id]} for t in tasks]
+    # A server key reads why a Mission stopped as one fixed sentence, as GET /api/v1/tasks gives it;
+    # a card that waits says what for (blocked_reason), on a row that has one.
+    agents, stops = agent_names(db, tasks), stop_fields_this_turn_reads(db, workspace_id, tasks)
+    rows = [{**_owner_row(t, agents), **stops[t.id]} for t in tasks]
     return _envelope(rows, total, offset, limit)

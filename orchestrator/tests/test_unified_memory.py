@@ -23,6 +23,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from modules.memory.failed_read import read_failed
+
 # ---------------------------------------------------------------------------
 # Direct module loading (bypasses modules.memory.__init__ pgvector import)
 # ---------------------------------------------------------------------------
@@ -384,6 +386,36 @@ class TestL3:
         mock_redis_conn.get.return_value = None
         mock_durable.search.side_effect = Exception("boom")
         assert await service.search_long_term(WS_ID, "x") == []
+
+    @pytest.mark.asyncio
+    async def test_a_failed_search_is_an_empty_list_that_says_it_failed(self, service, mock_durable, mock_redis_conn):
+        """Recall is best effort, so a failed search stays an empty list; the memory tools ask
+        ``read_failed`` so they never answer "0 results" for a search nobody could make."""
+        mock_redis_conn.get.return_value = None
+        mock_durable.search.side_effect = Exception("boom")
+
+        results = await service.search_long_term(WS_ID, "x")
+
+        assert results == [] and read_failed(results)
+
+    @pytest.mark.asyncio
+    async def test_a_search_that_finds_nothing_did_not_fail(self, service, mock_durable, mock_redis_conn):
+        mock_redis_conn.get.return_value = None
+        mock_durable.search.return_value = []
+
+        results = await service.search_long_term(WS_ID, "x")
+
+        assert results == [] and not read_failed(results)
+
+    @pytest.mark.asyncio
+    async def test_a_failed_listing_says_it_failed_and_an_empty_one_does_not(self, service, mock_durable):
+        mock_durable.get_all.return_value = []
+        assert not read_failed(await service.get_all_memories(WS_ID))
+
+        mock_durable.get_all.side_effect = Exception("boom")
+        results = await service.get_all_memories(WS_ID)
+
+        assert results == [] and read_failed(results)
 
     @pytest.mark.asyncio
     async def test_is_durable_configured(self, service):
