@@ -19,7 +19,7 @@ from datetime import datetime
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from services.dashboards.shapes.aggregate import aggregate
-from services.dashboards.shapes.buckets import bucket_key, bucket_start, previous_start
+from services.dashboards.shapes.buckets import bucket_key, bucket_start, bucket_starts
 from services.dashboards.shapes.pointers import read_pointer
 from services.dashboards.shapes.values import Number, date_of, key_text, number_of
 
@@ -48,29 +48,25 @@ def _bucketed_points(rows: Sequence[Any], field: str, bucket: str, y: Mapping[st
             groups.setdefault(bucket_start(moment, bucket), []).append(row)
     if not groups:
         return []
-    first, start = min(groups), max(groups)
-    starts = [start]
-    while start > first and len(starts) < POINTS_MAX:
-        start = previous_start(start, bucket)
-        starts.append(start)
-    return [{X: bucket_key(each, bucket), Y: _y_of(groups.get(each, []), y)} for each in reversed(starts)]
+    starts = bucket_starts(min(groups), max(groups), bucket, POINTS_MAX)
+    return [{X: bucket_key(each, bucket), Y: y_of(groups.get(each, []), y)} for each in starts]
 
 
 def _keyed_points(rows: Sequence[Any], field: str, y: Mapping[str, Any]) -> List[Dict[str, Any]]:
     """One point for each value at ``field``, as text, in the order of the module docstring, the last kept."""
-    groups = _grouped(rows, field)
+    groups = grouped(rows, field)
     keys = sorted(groups, key=natural_order)[-POINTS_MAX:]
-    return [{X: key, Y: _y_of(groups[key], y)} for key in keys]
+    return [{X: key, Y: y_of(groups[key], y)} for key in keys]
 
 
 def top_rows(rows: Sequence[Any], by: str, y: Mapping[str, Any], limit: int) -> Dict[str, Any]:
     """A ``top``'s shaped data (module docstring)."""
-    groups = _grouped(rows, by)
-    ranked = sorted(((key, _y_of(members, y)) for key, members in groups.items()), key=_largest_first)
+    groups = grouped(rows, by)
+    ranked = sorted(((key, y_of(members, y)) for key, members in groups.items()), key=largest_first)
     return {ROWS: [{KEY: key, VALUE: value} for key, value in ranked[:limit]]}
 
 
-def _grouped(rows: Sequence[Any], field: str) -> Dict[str, List[Any]]:
+def grouped(rows: Sequence[Any], field: str) -> Dict[str, List[Any]]:
     """The rows by the value at ``field`` as text; a row with no such value is left out."""
     groups: Dict[str, List[Any]] = {}
     for row in rows:
@@ -80,7 +76,7 @@ def _grouped(rows: Sequence[Any], field: str) -> Dict[str, List[Any]]:
     return groups
 
 
-def _y_of(members: Sequence[Any], y: Mapping[str, Any]) -> Optional[Number]:
+def y_of(members: Sequence[Any], y: Mapping[str, Any]) -> Optional[Number]:
     """A group's ``y``: its aggregate over its rows."""
     return aggregate(members, y[AGG], y.get(FIELD))
 
@@ -91,10 +87,10 @@ def natural_order(key: str) -> SortKey:
     return (0, number, key) if number is not None else (1, 0, key)
 
 
-def _largest_first(item: Tuple[str, Optional[Number]]) -> SortKey:
+def largest_first(item: Tuple[str, Optional[Number]]) -> SortKey:
     """How ``top`` orders its groups: the largest value first, then by key; a group whose value is nothing last."""
     key, value = item
     return (0, -value, key) if value is not None else (1, 0, key)
 
 
-__all__ = ["POINTS_MAX", "natural_order", "series_points", "top_rows"]
+__all__ = ["POINTS_MAX", "grouped", "largest_first", "natural_order", "series_points", "top_rows", "y_of"]

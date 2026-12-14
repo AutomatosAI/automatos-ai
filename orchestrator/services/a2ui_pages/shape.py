@@ -10,6 +10,9 @@ Run on a ``createSurface`` whose envelope passed (``envelope.py``). In this orde
 4. every property it must have is there, and each is of its kind and within its caps (``kinds.py``): a function
    call or a template child list is refused here, wherever it is written, and a label shows something;
 5. every id is once in the page.
+
+A Chart then fits its kind (``chart_rules.check_chart``, more chart kinds, 14 Dec 2026): its number of series and
+the points it writes.
 """
 from __future__ import annotations
 
@@ -18,9 +21,12 @@ from typing import Any, Mapping, Sequence, Set
 from services.a2ui_pages.catalogue import (
     CATALOGUE, COMPONENT_ID, COMPONENT_KEY, COMPONENT_NAMES, COMPONENTS_MAX, COMPONENTS_MIN, ID_KEY, Component,
 )
+from services.a2ui_pages.chart_rules import check_chart
 from services.a2ui_pages.errors import SHAPE, PageRefused, component_label
 from services.a2ui_pages.kinds import ValueOff
 from services.module_host.errors import shown
+
+CHART = "Chart"
 
 NO_COMPONENTS = "{where}: createSurface has no components: a page is a list of 1 to 40 components."
 NOT_A_LIST = "{where}: components is not a list: a page is a flat list of 1 to 40 components."
@@ -49,6 +55,8 @@ def check_components(components: Any, where: str) -> None:
         raise PageRefused(SHAPE, TOO_MANY.format(where=where))
     for index, item in enumerate(components):
         _check_component(item, index, where)
+        if item[COMPONENT_KEY] == CHART:
+            check_chart(item, component_label(item, index), where)
     _check_ids_once(components, where)
 
 

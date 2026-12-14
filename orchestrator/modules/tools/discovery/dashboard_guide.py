@@ -173,7 +173,8 @@ def _source_rules() -> List[str]:
 def _shape_rules() -> List[str]:
     """The sentences on shapes and on binding a tile to a feed's data."""
     return [
-        f"A shape turns the answer into the small data a tile binds to. Its kind is one of {_words(SHAPE_KINDS)}. "
+        f"A shape turns the answer into the small data a tile binds to. Its kind is one of {_words(SHAPE_KINDS)} "
+        "(pairs, grid and a trend: the charts part). "
         "rows is a JSON Pointer to a list in the answer; field, by and x.field are JSON Pointers inside one row.",
         "value {field} gives {value}. count {rows, where?, compare?} gives {value}. sum, avg, min and max {rows, "
         "field, where?, compare?} give {value}. With compare {field, bucket}, they give {value, previous, change}: "

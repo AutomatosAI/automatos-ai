@@ -8,13 +8,22 @@
 * ``columns``: ``COLUMNS_MIN`` to ``COLUMNS_MAX`` of ``{key, field}``; a key matches ``COLUMN_KEY_PATTERN``, each
   once.
 * ``sort`` ``{by, order}``: ``by`` names a column's key; ``order`` is one of ``ORDERS``.
+
+More chart kinds (14 Dec 2026):
+
+* a ``grid``'s ``x`` (its columns) and ``group`` (its rows) are each ``{field, bucket?}``, and a grid's bucket may also
+  be one of the cyclic buckets (``weekday``, ``hour_of_day``); the group never by ``hour_of_day`` (24 rows, more
+  than a grid's ``GRID_GROUPS_MAX``): that goes on ``x``;
+* a ``pairs``' ``x`` and ``y`` are each ``{field}`` alone: two numbers a row gives, never a bucket or an aggregate;
+* ``trend`` ``{field, bucket}`` on a count, sum, avg, min or max: the date field and the size of its buckets.
 """
 from __future__ import annotations
 
 import re
-from typing import Any, Dict, List, Sequence
+from typing import Any, Dict, List, Sequence, Tuple
 
-from services.dashboards.shapes.buckets import BUCKETS
+from services.a2ui_pages.chart_kinds import GRID_GROUPS_MAX
+from services.dashboards.shapes.buckets import BUCKETS, GRID_BUCKETS, HOUR_OF_DAY
 from services.dashboards.shapes.check_common import (
     checked_choice, checked_object, checked_pointer, checked_whole, listed,
 )
@@ -32,6 +41,8 @@ FIELD, BUCKET, AGG, KEY, BY, ORDER = "field", "bucket", "agg", "key", "by", "ord
 X_KEYS = ((FIELD,), (BUCKET,))
 Y_KEYS = ((AGG,), (FIELD,))
 COMPARE_KEYS = ((FIELD, BUCKET), ())
+TREND_KEYS = ((FIELD, BUCKET), ())
+PAIR_AXIS_KEYS = ((FIELD,), ())
 COLUMN_KEYS = ((KEY, FIELD), ())
 SORT_KEYS = ((BY, ORDER), ())
 
@@ -43,16 +54,44 @@ COLUMN_KEY_FORM = ("{where}: the key of column {place} is {value}: a column's ke
                    "to 31 lower-case letters, digits or underscores.")
 COLUMN_KEY_TWICE = "{where}: the key {value} is on two columns: each column's key appears once."
 SORT_NOT_A_COLUMN = "{where}: the shape's \"sort\" is by {value}, which is not a column's key: it is one of {keys}."
+GROUP_BY_HOUR = (f"{{where}}: the shape's \"group\" is by {HOUR_OF_DAY}, 24 rows, and a grid has at most "
+                 f"{GRID_GROUPS_MAX}: put {HOUR_OF_DAY} on \"x\", the columns.")
+
+
+def _checked_axis(value: Any, where: str, name: str, buckets: Tuple[str, ...]) -> Dict[str, Any]:
+    """An axis ``{field, bucket?}`` named ``name`` in the sentences, its bucket one of ``buckets``."""
+    axis = checked_object(value, X_KEYS, where, f"the shape's \"{name}\"")
+    axis[FIELD] = checked_pointer(axis[FIELD], where, f"the field of the shape's \"{name}\"")
+    if BUCKET in axis:
+        axis[BUCKET] = checked_choice(axis[BUCKET], buckets, where, f"the bucket of the shape's \"{name}\"")
+    return axis
 
 
 def checked_x(value: Any, where: str) -> Dict[str, Any]:
     """A ``series``' ``x``."""
-    subject = "the shape's \"x\""
-    x = checked_object(value, X_KEYS, where, subject)
-    x[FIELD] = checked_pointer(x[FIELD], where, "the field of the shape's \"x\"")
-    if BUCKET in x:
-        x[BUCKET] = checked_choice(x[BUCKET], BUCKETS, where, "the bucket of the shape's \"x\"")
-    return x
+    return _checked_axis(value, where, "x", BUCKETS)
+
+
+def checked_grid_x(value: Any, where: str) -> Dict[str, Any]:
+    """A ``grid``'s ``x``, its columns: a dated or a cyclic bucket, or none."""
+    return _checked_axis(value, where, "x", GRID_BUCKETS)
+
+
+def checked_group(value: Any, where: str) -> Dict[str, Any]:
+    """A ``grid``'s ``group``, its rows: as its ``x``, but never by the hour of the day."""
+    group = _checked_axis(value, where, "group", GRID_BUCKETS)
+    if group.get(BUCKET) == HOUR_OF_DAY:
+        raise ShapeRefused(GROUP_BY_HOUR.format(where=where))
+    return group
+
+
+def checked_pair_axis(name: str) -> Any:
+    """The check of a ``pairs``' ``x`` or ``y``, named ``name``: ``{field}`` alone."""
+    def check(value: Any, where: str) -> Dict[str, Any]:
+        axis = checked_object(value, PAIR_AXIS_KEYS, where, f"the shape's \"{name}\"")
+        axis[FIELD] = checked_pointer(axis[FIELD], where, f"the field of the shape's \"{name}\"")
+        return axis
+    return check
 
 
 def checked_y(value: Any, where: str) -> Dict[str, Any]:
@@ -72,6 +111,14 @@ def checked_compare(value: Any, where: str) -> Dict[str, Any]:
     compare[FIELD] = checked_pointer(compare[FIELD], where, "the field of the shape's \"compare\"")
     compare[BUCKET] = checked_choice(compare[BUCKET], BUCKETS, where, "the bucket of the shape's \"compare\"")
     return compare
+
+
+def checked_trend(value: Any, where: str) -> Dict[str, Any]:
+    """A number shape's ``trend``: the date field and the size of its buckets."""
+    trend = checked_object(value, TREND_KEYS, where, "the shape's \"trend\"")
+    trend[FIELD] = checked_pointer(trend[FIELD], where, "the field of the shape's \"trend\"")
+    trend[BUCKET] = checked_choice(trend[BUCKET], BUCKETS, where, "the bucket of the shape's \"trend\"")
+    return trend
 
 
 def checked_limit(value: Any, where: str) -> int:
@@ -119,6 +166,7 @@ def _described_list(value: Any) -> str:
 
 
 __all__ = [
-    "AGGREGATES", "COLUMN_KEY_PATTERN", "LIMIT_MAX", "LIMIT_MIN", "ORDERS", "checked_columns", "checked_compare",
-    "checked_limit", "checked_sort", "checked_x", "checked_y",
+    "AGGREGATES", "COLUMN_KEY_PATTERN", "GROUP_BY_HOUR", "LIMIT_MAX", "LIMIT_MIN", "ORDERS", "PAIR_AXIS_KEYS",
+    "TREND_KEYS", "checked_columns", "checked_compare", "checked_grid_x", "checked_group", "checked_limit",
+    "checked_pair_axis", "checked_sort", "checked_trend", "checked_x", "checked_y",
 ]

@@ -68,7 +68,8 @@ SHAPE_TOP_KEYS = _keys_of(shape_check.KEYS_OF.values()) - DEFINITION_KEYS
 SHAPE_PARTS: Mapping[str, Any] = {
     shape_check.X: shape_parts.X_KEYS, shape_check.Y: shape_parts.Y_KEYS, shape_check.COMPARE: shape_parts.COMPARE_KEYS,
     shape_check.COLUMNS: shape_parts.COLUMN_KEYS, shape_check.SORT: shape_parts.SORT_KEYS,
-    shape_check.WHERE: shape_where.TEST_KEYS,
+    shape_check.WHERE: shape_where.TEST_KEYS, shape_check.TREND: shape_parts.TREND_KEYS,
+    shape_check.GROUP: shape_parts.X_KEYS,
 }
 PARTS_WITH: Mapping[str, Tuple[str, ...]] = {
     name: tuple(part for part, lists in SHAPE_PARTS.items() if name in _keys_of((lists,)))

@@ -15,7 +15,7 @@ commits it (``api.dashboards_common.committing_work``), so nothing is held open 
 
 **The read reaches the model whole** (12 Dec 2026): a chat turn keeps 2,000 tokens of one tool's answer, so the read
 answers the dashboards with an index of the guide, and each part of the guide (``part``: page, rules, components,
-example) is its own answer; a list or a document too long for one answer is paged by ``offset``
+charts, example) is its own answer; a list or a document too long for one answer is paged by ``offset``
 (``dashboard_reads``).
 
 **The change waiting on the screen** (12 Dec 2026): in a turn whose page sent the change waiting unsaved on a

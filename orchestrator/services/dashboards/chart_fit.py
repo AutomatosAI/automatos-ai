@@ -1,0 +1,179 @@
+"""PRD-300 more chart kinds (14 Dec 2026): a dashboard's charts and figures fit the feeds they read. Pure.
+
+Run by ``checks.checked_document`` after the feeds' structure passed, so every draft, save, approval, Auto's change
+tool and its tile tool are held to it. Each refusal is a ``PageProblem`` (422) with one sentence. In this order:
+
+* **A chart of a new kind** binds each series' points to ``/feeds/<key>/data/points``, and that feed's shape gives
+  the kind's data (``chart_kinds.SHAPES_FOR_DATA``): a series shape for points, a pairs shape for a scatter, a grid
+  shape for a heatmap and for a stacked chart of one series.
+* **One scale**: the series of a kind that draws them on one axis (bars and a line, the stacked kinds, a radar)
+  measure the same thing: all a count, or all an agg of the same field. A chart has one scale and no second axis,
+  so two measures of different units or size are two tiles side by side.
+* **A figure's trend** binds to ``/feeds/<its own feed>/data/trend``, and that feed's shape has a ``trend``: one
+  tile, one feed, so the frame never shows one feed's state above another feed's line.
+
+The four kinds a page could be before (``FIRST_KINDS``: bar, line, area, parts) are never refused here, whatever
+they bind, so every dashboard saved before still passes; nor is a series written as literal points (it has no feed).
+The same-measure test reads the aggregate and the field's name: two feeds may use one name for two units, which it
+cannot see.
+"""
+from __future__ import annotations
+
+import re
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+
+from services.a2ui_pages.chart_kinds import (
+    FIRST_KINDS, GRID_DATA, PAIRS_DATA, SHAPES_FOR_DATA, ChartKindRule, data_of, rule_of,
+)
+from services.a2ui_pages.kinds import PATH_KEY, is_binding
+from services.dashboards.feeds.definition import Feed
+from services.dashboards.feeds.describe import AGGREGATE_SAID, field_said
+from services.dashboards.shapes.check import NUMBER_KINDS, SERIES
+from services.module_host.errors import shown
+from services.module_host.module_pages import UNFIT, PageProblem
+
+CHART, STAT = "Chart", "Stat"
+COMPONENT_KEY, ID_KEY, LABEL_KEY, KIND_KEY, SERIES_KEY, FEED_KEY = (
+    "component", "id", "label", "kind", "series", "feed")
+POINTS_KEY, TREND_KEY, VALUE_KEY, SHAPE_KIND, AGG, FIELD, Y = "points", "trend", "value", "kind", "agg", "field", "y"
+COUNT = "count"
+FEED_PATH = re.compile(r"^/feeds/([a-z][a-z0-9_]{0,31})/data/([^/]+)$")
+POINTS_PATH, TREND_PATH = "points", "trend"
+NEEDS_WORDS: Mapping[str, str] = {
+    "points": "a series shape",
+    PAIRS_DATA: "a pairs shape (each row a point of two numbers)",
+    GRID_DATA: "a grid shape",
+}
+
+WRONG_SHAPE = ("The chart {tile} is {said}, and its series {n} reads the feed '{key}', a {shape} shape: {said} "
+               "reads {needs}.")
+NOT_POINTS = "The chart {tile} binds its series {n} to {path}: a chart's points are at /feeds/<key>/data/points."
+NOT_ONE_SCALE = ("The chart {tile} is {said}, and its series measure different things ({first} and {second}): a "
+                 "chart has one scale and no second axis, so give each measure its own tile, side by side.")
+TREND_NOT_OWN = ("The figure {tile} binds its trend to the feed '{key}', not its own feed '{own}': a trend comes "
+                 "from the figure's own feed.")
+TREND_NO_FEED = ("The figure {tile} binds its trend to the feed '{key}' and names no feed of its own: give it "
+                 "feed '{key}', the feed its value reads.")
+TREND_NOT_TREND = "The figure {tile} binds its trend to {path}: a figure's trend is at /feeds/<key>/data/trend."
+TREND_NO_TREND = ("The figure {tile} binds its trend to the feed '{key}', whose shape has no trend: give its "
+                  "count, sum, avg, min or max shape a trend {{\"field\", \"bucket\"}}.")
+
+Measure = Tuple[Optional[str], str]
+
+
+def _refused(sentence: str) -> PageProblem:
+    return PageProblem(UNFIT, sentence)
+
+
+def _tile(item: Mapping[str, Any]) -> str:
+    """A tile named for a sentence: its label and id, or its id."""
+    label = item.get(LABEL_KEY)
+    return f"{shown(label)} ({item.get(ID_KEY)})" if isinstance(label, str) else shown(item.get(ID_KEY))
+
+
+def _bound(value: Any) -> Optional[Tuple[str, str, str]]:
+    """A binding as ``(its path, the feed's key, the name after data/)``; the key and name empty when the path is
+    not ``/feeds/<key>/data/<name>``; None for a value written in the page."""
+    if not is_binding(value):
+        return None
+    path = str(value[PATH_KEY])
+    found = FEED_PATH.fullmatch(path)
+    return (path, found.group(1), found.group(2)) if found else (path, "", "")
+
+
+def _measure(shape: Mapping[str, Any]) -> Measure:
+    """What a series shape measures: ``(None, "count")`` for a count, else ``(its field, its agg)``."""
+    y = shape.get(Y) if isinstance(shape.get(Y), Mapping) else {}
+    agg = str(y.get(AGG, ""))
+    return (None, agg) if agg == COUNT else (y.get(FIELD), agg)
+
+
+def _measure_said(measure: Measure) -> str:
+    field, agg = measure
+    return AGGREGATE_SAID.get(agg, agg).format(rows="rows", field=field_said(field or ""))
+
+
+def _series_feeds(item: Mapping[str, Any], rule: ChartKindRule,
+                  feeds: Mapping[str, Feed]) -> List[Mapping[str, Any]]:
+    """The shapes the chart's bound series read, each fitted to the kind's data (module docstring)."""
+    series = item.get(SERIES_KEY) if isinstance(item.get(SERIES_KEY), list) else []
+    needs = data_of(rule, len(series))
+    shapes = []
+    for n, entry in enumerate(series, start=1):
+        bound = _bound(entry.get(POINTS_KEY)) if isinstance(entry, Mapping) else None
+        if bound is None:
+            continue
+        path, key, name = bound
+        if name != POINTS_PATH or key not in feeds:
+            raise _refused(NOT_POINTS.format(tile=_tile(item), n=n, path=shown(path)))
+        shape = feeds[key].shape
+        if shape.get(SHAPE_KIND) not in SHAPES_FOR_DATA[needs]:
+            raise _refused(WRONG_SHAPE.format(tile=_tile(item), said=rule.said, n=n, key=key,
+                                              shape=shape.get(SHAPE_KIND), needs=NEEDS_WORDS[needs]))
+        shapes.append(shape)
+    return shapes
+
+
+def _check_one_scale(item: Mapping[str, Any], rule: ChartKindRule, shapes: Sequence[Mapping[str, Any]]) -> None:
+    """The bound series of a one-scale kind measure one thing (module docstring)."""
+    measures = [_measure(shape) for shape in shapes if shape.get(SHAPE_KIND) == SERIES]
+    # A count has no field and every other agg has one, so one field (or none) is one measure.
+    other = next((measure for measure in measures[1:] if measure[0] != measures[0][0]), None)
+    if other is not None:
+        raise _refused(NOT_ONE_SCALE.format(tile=_tile(item), said=rule.said, first=_measure_said(measures[0]),
+                                            second=_measure_said(other)))
+
+
+def _check_chart(item: Mapping[str, Any], feeds: Mapping[str, Feed]) -> None:
+    rule = rule_of(item.get(KIND_KEY))
+    if rule is None or rule.name in FIRST_KINDS:
+        return
+    shapes = _series_feeds(item, rule, feeds)
+    if rule.one_scale:
+        _check_one_scale(item, rule, shapes)
+
+
+def _own_feed(item: Mapping[str, Any]) -> Optional[str]:
+    """A figure's own feed: its feed property, else the feed its value reads."""
+    if isinstance(item.get(FEED_KEY), str):
+        return item[FEED_KEY]
+    bound = _bound(item.get(VALUE_KEY))
+    if bound is None or not bound[1]:
+        return None
+    return bound[1]
+
+
+def _check_trend(item: Mapping[str, Any], feeds: Mapping[str, Feed]) -> None:
+    bound = _bound(item.get(TREND_KEY))
+    if bound is None:
+        return
+    path, key, name = bound
+    if name != TREND_PATH or key not in feeds:
+        raise _refused(TREND_NOT_TREND.format(tile=_tile(item), path=shown(path)))
+    own = _own_feed(item)
+    if own is None:
+        raise _refused(TREND_NO_FEED.format(tile=_tile(item), key=key))
+    if own != key:
+        raise _refused(TREND_NOT_OWN.format(tile=_tile(item), key=key, own=own))
+    shape = feeds[key].shape
+    if shape.get(SHAPE_KIND) not in NUMBER_KINDS or TREND_KEY not in shape:
+        raise _refused(TREND_NO_TREND.format(tile=_tile(item), key=key))
+
+
+def check_chart_fits(components: Sequence[Any], feeds: Sequence[Feed]) -> None:
+    """Every chart of a new kind and every figure's trend fits the feeds it reads (module docstring);
+    ``PageProblem`` (422) with the sentence of the first that does not."""
+    by_key: Dict[str, Feed] = {feed.key: feed for feed in feeds}
+    for item in components:
+        if not isinstance(item, Mapping):
+            continue
+        if item.get(COMPONENT_KEY) == CHART:
+            _check_chart(item, by_key)
+        elif item.get(COMPONENT_KEY) == STAT:
+            _check_trend(item, by_key)
+
+
+__all__ = [
+    "NOT_ONE_SCALE", "NOT_POINTS", "TREND_NOT_OWN", "TREND_NOT_TREND", "TREND_NO_FEED", "TREND_NO_TREND",
+    "WRONG_SHAPE", "check_chart_fits",
+]

@@ -6,6 +6,8 @@ In this order, the first problem answers 422 with its sentence (``checked_versio
 2. the document is a dashboard page in A2UI 1.0 (``a2ui_pages.document.checked_page``, kind ``DASHBOARD``, with
    core's surface id for this dashboard): its envelope, components, tree, the A2UI library, and its bindings;
 3. each feed's definition has the structure of a feed (``feeds.definition.checked_feeds``);
+3b. each chart of a new kind and each figure's trend fit the feeds they read (``chart_fit.check_chart_fits``, more
+   chart kinds, 14 Dec 2026);
 4. the workspace may have each feed now (``feeds.allowed.check_allowed``): the app connected, the action a read
    and off the deny list, the module on, the read one of core's;
 5. the workspace's limit (§5.7): the tool feeds of this version and those of every OTHER dashboard's shown
@@ -26,8 +28,9 @@ from sqlalchemy.orm import Session
 from config import config
 from core.models.module_host import PAGE_OWNER_DASHBOARD, PAGE_SHOWN, PageDocument
 from services.a2ui_pages.catalogue import DASHBOARD
-from services.a2ui_pages.document import PageRefused, checked_page, dashboard_surface_id, feeds_of
+from services.a2ui_pages.document import PageRefused, checked_page, components_of, dashboard_surface_id, feeds_of
 from services.dashboards.access import DASHBOARD_PAGE
+from services.dashboards.chart_fit import check_chart_fits
 from services.dashboards.feeds.allowed import check_allowed
 from services.dashboards.feeds.definition import KIND_TOOL, Feed, checked_feeds
 from services.dashboards.feeds.errors import FeedRefused
@@ -104,6 +107,7 @@ def checked_document(db: Session, workspace_id: Any, document: Any, surface_id: 
         raise PageProblem(UNFIT, refused.message) from None
     try:
         feeds = checked_feeds(page.feeds)
+        check_chart_fits(components_of(page.document), feeds)
         check_allowed(db, workspace_id, feeds)
     except FeedRefused as refused:
         raise PageProblem(UNFIT, refused.message) from None

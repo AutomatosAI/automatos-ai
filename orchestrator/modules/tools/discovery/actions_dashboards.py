@@ -31,7 +31,7 @@ LAYOUT_WORDS = ("Lay its parts out by width (quarter, third, half, two-thirds or
                 "Section, never in Columns, which are for a module's page; never repeat the title as a Heading; give "
                 "a column of times a date or datetime format.")
 # The guide's parts (``dashboard_guide_parts.PARTS``), named where Auto is told to read them first.
-GUIDE_PARTS = ("page", "rules", "components", "example")
+GUIDE_PARTS = ("page", "rules", "components", "charts", "example")
 READ_THE_GUIDE = ("Before it, read the guide with platform_read_dashboard, one part a call: part "
                   + ", ".join(f"\"{part}\"" for part in GUIDE_PARTS) + ".")
 # Where a change starts (12 Dec 2026): the read answers the change waiting unsaved on the person's screen, marked
@@ -42,7 +42,7 @@ FROM_THE_READ = ("To change a dashboard, start from the document platform_read_d
 # When a change needs no document (13 Dec 2026): a change to tiles already there goes through the change tool.
 CHANGE_TOOL = "platform_change_dashboard"
 USE_THE_CHANGE_TOOL = ("For a change to tiles already on a dashboard (a chart's kind, a width, a label, a colour for "
-                       "each bar, a place, a removal), use " + CHANGE_TOOL + " instead: write a whole document only "
+                       "each bar, a ring, a trend line, a place, a removal), use " + CHANGE_TOOL + " instead: write a whole document only "
                        "to add a tile or make a new dashboard.")
 # One tile in the chat (13 Dec 2026): named where Auto is told what can read and try a feed.
 TILE_TOOL = "platform_show_dashboard_tile"
@@ -136,8 +136,9 @@ def _read_parameters() -> dict:
                 "enum": list(GUIDE_PARTS),
                 "description": ("Optional: one part of the guide to read instead of the dashboards: page (what a "
                                 "dashboard document is), rules (feeds, sources, shapes, layout and choice), "
-                                "components (each component and its properties) or example (one whole dashboard). "
-                                "Read all four before composing or changing a dashboard."),
+                                "components (each component and its properties), charts (every chart kind and "
+                                "when it fits) or example (one whole dashboard). Read all five before composing or "
+                                "changing a dashboard."),
             },
             "offset": {"type": "integer", "minimum": 0, "description": OFFSET_WORDS},
         },
@@ -228,13 +229,18 @@ def _change_parameters() -> dict:
             "tile": {"type": "string", "description": ("The tile to change: its id as the dashboard's document "
                                                        "gives it, or its label as the person sees it.")},
             "kind": {"type": "string", "enum": list(CHART_KINDS),
-                     "description": "Optional, a chart only: its new kind (parts is a pie of the parts of a whole)."},
+                     "description": ("Optional, a chart only: its new kind. It changes only where the chart's feed "
+                                     "fits; a scatter and a heatmap keep their data's kind.")},
             "width": {"type": "string", "enum": list(PART_WIDTHS),
                       "description": "Optional: the tile's new width on the dashboard."},
             "label": {"type": "string", "description": "Optional, a figure, chart, table, list or progress only: its "
                       "new label."},
             "colour_each_bar": {"type": "boolean", "description": ("Optional, a chart only: true gives each bar its "
                                                                    "own colour, false one colour for all.")},
+            "ring": {"type": "boolean", "description": ("Optional, a progress only: true draws its share as a ring, "
+                                                        "false as a bar.")},
+            "trend": {"type": "boolean", "description": ("Optional, a figure only: true shows its trend line, false "
+                                                         "hides it. Its feed's shape needs a trend.")},
             "remove": {"type": "boolean", "description": ("Optional: true removes the tile (and a feed only it "
                                                           "reads). Send nothing else with it.")},
             "move_to": {"type": "integer", "minimum": 1, "description": ("Optional: the tile's new place among the "
@@ -257,9 +263,12 @@ def _tile_parameters() -> dict:
                                                         "a new dashboard made from the card.")},
             "feed": {"type": "object", "description": _feed_words() + " Leave every out."},
             "kind": {"type": "string", "enum": list(CHART_KINDS),
-                     "description": "Optional, a series shape only: the chart's kind; bar when left out."},
+                     "description": ("Optional, a series, pairs or grid shape only: the chart's kind (the guide's "
+                                     "charts part); bar for a series, scatter for pairs, heatmap for a grid when "
+                                     "left out.")},
             "target": {"type": "number", "description": ("Optional, only when the person named a target for one "
                                                          "figure (a value, count, sum, avg, min or max shape).")},
+            "ring": {"type": "boolean", "description": "Optional, with target only: true draws a ring."},
             "currency": {"type": "string", "description": ("Optional: three upper-case letters when the figure is "
                                                            "money, such as EUR.")},
             "described_as": {"type": "string", "description": "Optional: the person's own sentence."},
@@ -299,8 +308,9 @@ def _register_reads(registry: ActionRegistry) -> None:
             "document is the change waiting unsaved on the person's screen (a draft you handed over or a change they "
             "made by hand): build on it. With part, one part of the guide: page "
             "(what a dashboard document is), rules (feeds, the three forms of a source, every in seconds, shapes, "
-            "binding, layout and choice), components (each component and its properties) and example (one whole "
-            "dashboard). Read all four parts, one a call, before making a dashboard or adding a tile; a change to "
+            "binding, layout and choice), components (each component and its properties), charts (every chart kind "
+            "and when it fits) and example (one whole dashboard). Read all five parts, one a call, before making a "
+            "dashboard or adding a tile; a change to "
             "tiles already there needs only platform_change_dashboard. A dashboard "
             "document is ONE A2UI 1.0 createSurface message on core's catalogue and nothing else; only the "
             "catalogue's layout and feed components can be placed, and a tile binds to /feeds/<key>/data/... When "
@@ -396,7 +406,8 @@ def _register_change(registry: ActionRegistry) -> None:
         name="platform_change_dashboard",
         description=(
             "Make a small change to a dashboard that exists, for a workspace owner or admin: one tile's chart kind, "
-            "width, label or colour for each bar, its place, or remove it. Name the dashboard and the tile (its id "
+            "width, label or colour for each bar, a progress drawn as a ring, a figure's trend line, its place, or "
+            "remove it. Name the dashboard and the tile (its id "
             "from platform_read_dashboard's document, or its label) and give only what changes; never a document. "
             "The change is made on what the person's screen shows (a draft from earlier in this reply, the change "
             "waiting unsaved, or the saved version) and handed to their screen as a draft, as "
@@ -426,7 +437,8 @@ def _register_tile(registry: ActionRegistry) -> None:
             "admin in their own chat who asks to see a figure, a chart or a table of their data: one tile per reply. "
             "Give the label and the one feed (as platform_try_dashboard_feed takes it, after "
             "platform_list_dashboard_sources); the server lays the tile out, checks it and tries the feed itself, so "
-            "never write a document. A series shape is drawn as a chart (kind), a value, count, sum, avg, min or max "
+            "never write a document. A series, pairs or grid shape is drawn as a chart (kind), a value, count, sum, "
+            "avg, min or max "
             "shape as one figure (or against a target the person named), a top shape as a table, a table shape as a "
             "table or a list. You never see the figures: never state one. The person can add the tile to a dashboard "
             "from the card. Not on a call, in a channel or on the Dashboards page: there, use "
