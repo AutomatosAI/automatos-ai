@@ -27,6 +27,7 @@ from consumers.chatbot.turn_notes import note_an_unanswered_turn, save_turn_note
 from api.chat_dispatch import (
     TurnLane, apps_skipped, auto_lane, chosen_agent_lane, on_the_dashboards_model, response_headers, said_before,
 )
+from api.chat_dashboards_model import dashboards_page_turn  # PRD-300: a turn from the Dashboards page skips the apps search
 from api.chat_models import ChatMessageRequest, ChatRequest, MessagePart
 from api.chat_turn_history import spoken_window, turn_history
 from core.auth.hybrid import get_request_context_hybrid
@@ -299,7 +300,7 @@ async def _turn_lane(db: Session, ctx: RequestContext, request: ChatRequest, mes
     return await auto_lane(
         db, ctx.workspace_id, auto_agent_id=get_default_agent_id(db, ctx.workspace_id),
         message_text=message_text, history_length=history_length, before=before,
-        spoken=bool(getattr(request, "spokenMode", False)),  # voice latency C-1 (a caller's request may have none)
+        spoken=bool(getattr(request, "spokenMode", False)), dashboards_page=dashboards_page_turn(request),  # C-1; PRD-300
     )
 
 

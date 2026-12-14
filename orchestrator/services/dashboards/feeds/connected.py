@@ -61,6 +61,16 @@ def read_action_names(db: Session, apps: Iterable[str]) -> Dict[str, List[str]]:
     return found
 
 
+def described_read_actions(db: Session, app: str) -> List[Tuple[str, str, str]]:
+    """``app``'s cached actions a feed may run (``may_run``), in name order, each as ``(name, display name,
+    description)`` (empty texts where the cache has none), for a search to read. Never a schema."""
+    rows = (db.query(ComposioActionCache.action_name, ComposioActionCache.display_name,
+                     ComposioActionCache.description, ComposioActionCache.tags)
+            .filter(ComposioActionCache.app_name == app)
+            .order_by(ComposioActionCache.action_name).all())
+    return [(name, label or "", what or "") for name, label, what, tags in rows if may_run(name, app, tags)]
+
+
 def cached_action(db: Session, app: str, action: str) -> Optional[ComposioActionCache]:
     """The action cache's row of ``action`` for ``app``, or None when the cache has no such action of that app."""
     return (db.query(ComposioActionCache)
@@ -83,5 +93,5 @@ def label_of(labels: Mapping[str, str], app: str) -> str:
     return labels.get(app, app)
 
 
-__all__ = ["app_labels", "cached_action", "cached_actions", "connected_apps", "label_of", "may_run",
-           "read_action_names"]
+__all__ = ["app_labels", "cached_action", "cached_actions", "connected_apps", "described_read_actions", "label_of",
+           "may_run", "read_action_names"]

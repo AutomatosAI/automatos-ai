@@ -9,7 +9,7 @@ In this order, the first that fails answers:
 4. The action is not in the action cache for that app: ``failed``.
 5. It does not only read by the read rule (``read_rule.read_only_problem``: the provider's change mark on the
    cached row's ``tags``, a change verb in its name, or a name that does not begin with a read word after its
-   app's name): ``failed``.
+   app's name and carries no read mark in those ``tags``): ``failed``.
 6. Its parameters, with every time word resolved at this moment (Shapes' ``resolved_params``), do not pass the
    action's cached input schema: ``failed``, naming the parameter.
 

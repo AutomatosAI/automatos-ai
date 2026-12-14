@@ -36,6 +36,7 @@ from config import config
 from modules.tools.discovery import dashboard_guide
 from modules.tools.discovery.dashboard_guide_parts import GUIDE_INDEX, PARTS, part_lines
 from modules.tools.discovery import handlers_dashboard_sources as sources
+from modules.tools.discovery import dashboard_source_search as search
 from modules.tools.discovery import handlers_dashboards as handlers
 from modules.tools.discovery.room_reads import KEPT_FOR_LATER_RUNS, ROOM_CLASSES
 from services.a2ui_pages.catalogue import CATALOG_ID, DASHBOARD, RULES, catalog_document
@@ -467,13 +468,18 @@ def test_a_core_read_tried_from_a_chat_says_it_was_not_run():
 # ── the sources tool's narrowing, pure ────────────────────────────────────────
 
 def test_search_words_and_matching():
-    assert sources.search_words(" list  orders ") == ("LIST", "ORDERS")
-    assert sources.search_words("list_orders-week") == ("LIST", "ORDERS", "WEEK")
-    names = ["SHOP_LIST_ORDERS", "SHOP_GET_ORDER", "SHOP_LIST_PRODUCTS"]
-    assert sources.matching(names, ("LIST", "ORDERS")) == ["SHOP_LIST_ORDERS"]
-    assert sources.matching(names, ()) == names
-    assert sources.matching(["SHOP07_LIST_ITEMS_07", "SHOP07_LIST_ITEMS_08"], ("07",), "SHOP07") == [
-        "SHOP07_LIST_ITEMS_07"]
+    """14 Dec 2026: a word also matches its singular or plural, so "orders" finds SHOP_GET_ORDER too, after the
+    action that matches every word (``dashboard_source_search``, tested whole in
+    ``test_prd300_dashboard_sources_search.py``)."""
+    assert search.search_words(" list  orders ") == ("LIST", "ORDERS")
+    assert search.search_words("list_orders-week") == ("LIST", "ORDERS", "WEEK")
+    texts = [search.ActionText(name) for name in ("SHOP_LIST_ORDERS", "SHOP_GET_ORDER", "SHOP_LIST_PRODUCTS")]
+    assert search.found(texts, ("LIST", "ORDERS"), "SHOP").names == ("SHOP_LIST_ORDERS", "SHOP_GET_ORDER",
+                                                                    "SHOP_LIST_PRODUCTS")
+    assert search.found(texts, ("LIST", "ORDERS"), "SHOP").every == 1
+    assert search.found(texts, (), "SHOP").names == tuple(text.name for text in texts)
+    numbered = [search.ActionText("SHOP07_LIST_ITEMS_07"), search.ActionText("SHOP07_LIST_ITEMS_08")]
+    assert search.found(numbered, ("07",), "SHOP07").names == ("SHOP07_LIST_ITEMS_07",)
 
 
 def test_a_schema_over_the_size_is_given_as_its_outline():

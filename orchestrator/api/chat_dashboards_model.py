@@ -19,6 +19,13 @@ The turn names the model for dashboards when ALL hold:
 Then, in ``TurnAgents``, a lean request's model and a spoken turn's model keep their precedence; and a model that
 cannot be used (its policy, no row on the model server, no key, the workspace's own key) leaves the turn on Auto's
 model, said once at info. Nothing here changes the factory or Auto's row.
+
+The same page test decides a second thing (14 Dec 2026): a typed turn from the Dashboards page that Auto answers
+(``dashboards_page_turn``: the first three conditions above, and not ``spokenMode``) skips the connected-apps
+search and the classifier's model call (``api.chat_dispatch.auto_lane``). No permission is asked: the skip only
+removes tools, as a spoken turn's does (``consumers.chatbot.spoken_apps``), and Auto finds a dashboard's sources
+with ``platform_list_dashboard_sources``, from the action cache. A spoken turn keeps its own rules; a lean request
+names an agent, so it is never one.
 """
 from __future__ import annotations
 
@@ -32,17 +39,31 @@ from consumers.chatbot.lean_request import TurnModel
 from core.auth.workspace_permission import workspace_permission_granted
 from core.models.workspaces import Workspace
 from services.dashboards_model_setting import turn_model_of
-from services.page_context import page_key_of
+from services.page_context import page_key_of, sanitize_page_context
 
 # The Dashboards page's key in the page manifest (orchestrator/contracts/page-manifest.json).
 DASHBOARDS_PAGE = "dashboards"
 
 
+def sent_from_the_dashboards_page(request: Any, page_context: Any) -> bool:
+    """Whether Auto answers a turn sent from the Dashboards page: dashboards are switched on, the request chose no
+    agent, and the sanitised ``page_context`` says the Dashboards page (by its key, or an open dashboard's route)."""
+    if not config.DASHBOARDS_ENABLED or getattr(request, "agentId", None):
+        return False
+    return page_key_of(page_context) == DASHBOARDS_PAGE
+
+
+def dashboards_page_turn(request: Any) -> bool:
+    """Whether this request is a typed turn from the Dashboards page that Auto answers (see the module): not
+    spoken, and ``sent_from_the_dashboards_page`` by the request's own page context, sanitised."""
+    if getattr(request, "spokenMode", False):
+        return False
+    return sent_from_the_dashboards_page(request, sanitize_page_context(getattr(request, "context", None)))
+
+
 def dashboards_turn_model(db: Session, ctx: Any, request: Any, page_context: Any) -> Optional[TurnModel]:
     """The model for dashboards this turn answers on, or None when the turn stays on Auto's (see the module)."""
-    if not config.DASHBOARDS_ENABLED or getattr(request, "agentId", None):
-        return None
-    if page_key_of(page_context) != DASHBOARDS_PAGE:
+    if not sent_from_the_dashboards_page(request, page_context):
         return None
     if not workspace_permission_granted(db, ctx, MANAGE):
         return None
@@ -50,4 +71,4 @@ def dashboards_turn_model(db: Session, ctx: Any, request: Any, page_context: Any
     return turn_model_of(workspace.settings) if workspace is not None else None
 
 
-__all__ = ["DASHBOARDS_PAGE", "dashboards_turn_model"]
+__all__ = ["DASHBOARDS_PAGE", "dashboards_page_turn", "dashboards_turn_model", "sent_from_the_dashboards_page"]

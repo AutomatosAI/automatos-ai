@@ -9,10 +9,14 @@ and the caller is the person the server says the call is made for (``handlers_da
   (``dashboard_sources_overview``).
 * With ``app``: that app's read actions only, each with its input and output schema from the action cache. An app
   can have hundreds of actions with large schemas, so the answer is kept to a size a model can hold: ``search``
-  keeps the actions whose names (after the app's own name) hold every word it gives, or the one action it names
-  whole; at most ``ACTIONS_PER_CALL`` are listed from ``offset``, and a schema over ``SCHEMA_MAX_CHARS`` characters
-  is given as its outline (``outline_of_core_structure``: names and types; a schema is the provider's catalogue,
-  never an answer). The answer says in a sentence what was cut and how to narrow it.
+  names one action whole, or finds actions by the words of their names, display names and descriptions, singular or
+  plural, those that match every word first (``dashboard_source_search``, 14 Dec 2026); a search that matches
+  nothing answers every read action with a sentence that says so (``about_search``, on every page), never an
+  empty list. At most
+  ``ACTIONS_PER_CALL`` are listed from ``offset``, each with its description as one short line (``short_what``;
+  the action a search names whole keeps its own), and a schema over ``SCHEMA_MAX_CHARS`` characters is given as its
+  outline (``outline_of_core_structure``: names and types; a schema is the provider's catalogue, never an answer).
+  The answer says in a sentence what was cut and how to narrow it.
 * That answer reaches the model whole (12 Dec 2026: an app's listing was cut from 5,597 tokens to the 2,000 a chat
   turn keeps of one answer, part-way through an action). When it would not fit (``fitted_answers.fits``), the
   actions are listed without their schemas, as many whole entries (name, label, what it does) as fit, with the
@@ -26,19 +30,18 @@ Nothing here asks the app: the names and schemas come from the action cache.
 from __future__ import annotations
 
 import json
-import re
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from modules.tools.discovery.dashboard_source_search import ActionText, Found, found, search_words, short_what
 from modules.tools.discovery.dashboard_sources_overview import fitted_sources
 from modules.tools.discovery.fitted_answers import BAD_OFFSET, Answer, Window, fitted_page, offset_of
 from modules.tools.discovery.handlers_dashboards import answered_off_loop, driving_caller, refusal, switched_off
 from services.dashboards.access import check_manager
-from services.dashboards.feeds.connected import app_labels, connected_apps, read_action_names
+from services.dashboards.feeds.connected import app_labels, connected_apps, described_read_actions
 from services.dashboards.feeds.errors import FeedRefused
-from services.dashboards.feeds.read_rule import own_words
 from services.dashboards.feeds.sources import app_actions
 from services.dashboards.shapes.outline import outline_of_core_structure
 from services.dashboards.trial import dashboard_sources
@@ -50,7 +53,8 @@ SCHEMA_KEYS = ("input", "output")
 OUTPUT_KEY = "output"
 BRIEF_KEYS = ("action", "label", "what")
 OUTLINE_KEY = "outline"
-SEARCH_SPLIT = re.compile(r"[\s_\-]+")
+WHAT_KEY = "what"
+ABOUT_SEARCH_KEY = "about_search"
 
 NOT_LISTED = "The sources could not be listed just now. Try again in a moment."
 SCHEMAS_LEFT_OUT = ("The actions are listed without their input and output schemas, so that the list fits in one "
@@ -66,33 +70,17 @@ ACTION_TOO_LONG = "This action's entry is too long to show in one answer, so it 
 READ_ACTIONS_ON = ("More read actions of this app match: call platform_list_dashboard_sources again with this app, the "
                    "same search and offset {next_offset} for the next ones, or give search with words of the "
                    "action's name, such as \"list orders\", to narrow them.")
-NO_READ_ACTIONS = ("{label} has no action a feed may run: none of its cached actions begins with a read word and "
-                   "is not marked as one that changes something, or each one is held back from agents on this "
-                   "install.")
-NONE_MATCH = ("None of the read actions of {label} has every word of the search in its name. Search with fewer or "
-              "other words, or leave search out to list them.")
+NO_READ_ACTIONS = ("{label} has no action a feed may run: none of its cached actions both reads (its name begins "
+                   "with a read word, or the provider marks it read-only) and is not marked as one that changes "
+                   "something, or each one is held back from agents on this install.")
+NOTHING_MATCHED = ("Nothing in the names, display names or descriptions of {label}'s read actions matched the search, "
+                   "so these are all of its read actions: read what each one does to choose. A search that matches "
+                   "nothing never means the app cannot read it.")
+SOME_MATCH = "The first {every} of these match every word of the search; the rest match some of its words."
+NONE_MATCH_EVERY = "None of these matches every word of the search; each matches some of its words, most first."
 SCHEMAS_CUT = ("{count} schemas were over {most} characters, so each is given as its outline: names and types, "
                "without descriptions. Try a feed with platform_try_dashboard_feed to see the outline of what the "
                "action really answers.")
-
-
-def search_words(search: Optional[str]) -> Tuple[str, ...]:
-    """The words of ``search``, upper-cased as action names are, split at spaces, underscores and hyphens."""
-    if not search:
-        return ()
-    return tuple(word for word in SEARCH_SPLIT.split(search.upper()) if word)
-
-
-def own_part(name: str, app: str) -> str:
-    """An action's name without its app's name in front (``SHOP_LIST_ORDERS`` of ``SHOP``: ``LIST_ORDERS``), so a
-    search reads the action's own words. The app is taken off as the read rule takes it off (``own_words``)."""
-    return "_".join(own_words(name, app)).upper()
-
-
-def matching(names: Sequence[str], words: Sequence[str], app: str = "") -> List[str]:
-    """The names whose own part (``own_part``) holds every word, in their order; all of them when there is no
-    word."""
-    return [name for name in names if all(word in own_part(name, app) for word in words)]
 
 
 def _schema_size(schema: Any) -> int:
@@ -115,36 +103,69 @@ def fitted(actions: Sequence[Mapping[str, Any]]) -> Tuple[List[Dict[str, Any]], 
     return listed, cut
 
 
-def _cut_sentences(label: str, searched: bool, matched: int, schemas_cut: int) -> List[str]:
+def about_search(label: str, hits: Found) -> Dict[str, str]:
+    """``{"about_search": sentence}`` when the answer must say what the search found: nothing matched, so these are
+    all the read actions; or only some of them match every word. Empty otherwise. It rides on every page, beside
+    the actions in whichever form they fit."""
+    if not hits.names or hits.every == len(hits.names):
+        return {}
+    if hits.everything:
+        return {ABOUT_SEARCH_KEY: NOTHING_MATCHED.format(label=label)}
+    return {ABOUT_SEARCH_KEY: SOME_MATCH.format(every=hits.every) if hits.every else NONE_MATCH_EVERY}
+
+
+def _cut_sentences(label: str, matched: int, schemas_cut: int) -> List[str]:
     """What was cut from the answer and how to narrow it, as sentences (none when nothing was cut). Which offset
     reads the next actions is the answer's ``read_on`` (``fitted_listing``)."""
     said = []
     if matched == 0:
-        said.append((NONE_MATCH if searched else NO_READ_ACTIONS).format(label=label))
+        said.append(NO_READ_ACTIONS.format(label=label))
     if schemas_cut:
         said.append(SCHEMAS_CUT.format(count=schemas_cut, most=SCHEMA_MAX_CHARS))
     return said
 
 
-def matched_names(names: Sequence[str], search: Optional[str], app: str) -> List[str]:
-    """The one action ``search`` names whole (``SHOP_LIST_ORDERS``), else the names that hold every word of it."""
+def named_whole(texts: Sequence[ActionText], search: Optional[str]) -> Optional[str]:
+    """The one action ``search`` names whole (``SHOP_LIST_ORDERS``), or None."""
     whole = (search or "").strip().upper()
-    if whole in names:
-        return [whole]
-    return matching(names, search_words(search), app)
+    return whole if whole in {text.name for text in texts} else None
+
+
+def searched(texts: Sequence[ActionText], search: Optional[str], app: str) -> Found:
+    """The one action ``search`` names whole, else what its words find (``dashboard_source_search.found``)."""
+    whole = named_whole(texts, search)
+    if whole is not None:
+        return Found(names=(whole,), every=1)
+    return found(texts, search_words(search), app)
+
+
+def _short(action: Mapping[str, Any]) -> Dict[str, Any]:
+    """An action's entry with its description as one short line (``short_what``); a new dict."""
+    return {**action, WHAT_KEY: short_what(action[WHAT_KEY])} if WHAT_KEY in action else dict(action)
+
+
+def in_window_order(actions: Sequence[Mapping[str, Any]], window: Sequence[str]) -> List[Mapping[str, Any]]:
+    """``actions`` (as the action cache gives them, in name order) put back in the ``window``'s order, the search's
+    rank, so what is shown and paged is in the order the page counts. A name with no row is left out."""
+    by_name = {action.get("action"): action for action in actions}
+    return [by_name[name] for name in window if name in by_name]
 
 
 def app_listing(db: Session, workspace_id: UUID, app: str, search: Optional[str], offset: int = 0) -> Dict[str, Any]:
-    """One connected app's read actions that match ``search``, at most ``ACTIONS_PER_CALL`` from ``offset``, each
-    schema fitted. ``FeedRefused`` for an app the workspace has not connected."""
-    connected = connected_apps(db, workspace_id)
-    readable = read_action_names(db, (app,) if app in connected else ())
-    matched = matched_names(readable.get(app, []), search, app)
-    window = matched[offset:offset + ACTIONS_PER_CALL]
-    listing = app_actions(db, app, {app: window} if app in readable else {}, app_labels(db, (app,)))
-    actions, schemas_cut = fitted(listing["actions"])
-    return {"app": listing["app"], "label": listing["label"], "actions": actions, "matching": len(matched),
-            "cut": _cut_sentences(listing["label"], bool(search_words(search)), len(matched), schemas_cut)}
+    """One connected app's read actions that ``search`` finds, at most ``ACTIONS_PER_CALL`` from ``offset``, each
+    schema fitted and, unless the search names it whole, its description one short line. ``FeedRefused`` for an app
+    the workspace has not connected."""
+    is_connected = app in connected_apps(db, workspace_id)
+    texts = [ActionText(*row) for row in described_read_actions(db, app)] if is_connected else []
+    hits = searched(texts, search, app)
+    window = list(hits.names[offset:offset + ACTIONS_PER_CALL])
+    listing = app_actions(db, app, {app: window} if is_connected else {}, app_labels(db, (app,)))
+    actions, schemas_cut = fitted(in_window_order(listing["actions"], window))
+    if named_whole(texts, search) is None:
+        actions = [_short(action) for action in actions]
+    return {"app": listing["app"], "label": listing["label"], "actions": actions, "matching": len(hits.names),
+            **about_search(listing["label"], hits), "cut": _cut_sentences(listing["label"], len(hits.names),
+                                                                           schemas_cut)}
 
 
 def _outlined(schema: Any) -> Dict[str, Any]:
@@ -228,5 +249,5 @@ async def list_dashboard_sources_tool(db: Session, workspace_id: UUID, params: D
 
 __all__ = [
     "ACTIONS_PER_CALL", "SCHEMA_MAX_CHARS", "app_listing", "fitted", "fitted_listing", "list_dashboard_sources_tool",
-    "matched_names", "matching", "own_part", "search_words",
+    "about_search", "in_window_order", "named_whole", "searched",
 ]

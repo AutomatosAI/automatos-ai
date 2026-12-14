@@ -191,3 +191,18 @@ def test_a_version_whose_action_has_a_read_word_that_is_not_first_is_refused(db,
 
     assert sentence == tool_allowed.NOT_A_READ.format(key="orders",
                                                       problem=read_rule.NO_READ_WORD.format(action=later))
+
+
+def test_a_version_whose_action_the_provider_marks_read_only_is_admitted_though_its_read_word_is_not_first(
+        db, ws, manager, app):
+    """14 Dec 2026, the maintainer's decision: the provider's read mark, with no change mark and no change verb,
+    counts as a read (``read_rule``, check 3)."""
+    name, _ = app
+    later = f"{name}_ORDERS_LIST"
+    f.cache_action(db, name, later, parameters=f.ORDERS_SCHEMA, tags=[" ReadOnlyHint "])
+    feed = d.tool_feed(name, later)
+
+    assert feed_problem(db, ws, checked_feed("orders", feed)) is None
+    made = d.make_one(manager)["dashboard"]["id"]
+    saved = manager.put(d.url(made, "/version"), json={"document": d.document({"orders": feed})})
+    assert saved.status_code == 200, saved.text

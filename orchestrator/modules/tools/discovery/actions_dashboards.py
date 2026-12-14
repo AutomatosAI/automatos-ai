@@ -47,6 +47,13 @@ USE_THE_CHANGE_TOOL = ("For a change to tiles already on a dashboard (a chart's 
 # One tile in the chat (13 Dec 2026): named where Auto is told what can read and try a feed.
 TILE_TOOL = "platform_show_dashboard_tile"
 OR_ONE_TILE = "For one figure, chart or table in the chat instead of a dashboard, call " + TILE_TOOL + " with the feed."
+# Draft what works (14 Dec 2026): a draft saves nothing, so a tile that cannot be made never stops the rest. Said in
+# the guide's rules part (``dashboard_guide``) and in the draft tool's description.
+DRAFT_WHAT_WORKS = ("When a tile's source cannot be found or its feed fails, draft the dashboard with the tiles that "
+                    "work and say in one sentence which tile was left out and why; never stop to ask whether to go "
+                    "on: a draft saves nothing.")
+ACTIONS_FROM_THE_LIST = ("An app's actions are known only from platform_list_dashboard_sources with that app: never "
+                         "say an app has no action for something because a search matched nothing.")
 OFFSET_WORDS = ("Optional: where to start, as the answer's page.next_offset gives it, when an answer says there is "
                 "more to read. Leave it out to start at the beginning.")
 
@@ -68,9 +75,11 @@ def _sources_parameters() -> dict:
             },
             "search": {
                 "type": "string",
-                "description": ("Optional, with app: words of the action's name to narrow the list, such as "
-                                "\"list orders\" (every word must be in the action's name), or one action's whole "
-                                "name to see its input and output schemas."),
+                "description": ("Optional, with app: words of what to read, such as \"list orders\" or "
+                                "\"events\", matched in each action's name, display name and description, "
+                                "singular or plural, those that match every word first (when none matches, every "
+                                "read action is listed); or one action's whole name to see its input and output "
+                                "schemas."),
             },
             "offset": {"type": "integer", "minimum": 0, "description": OFFSET_WORDS},
         },
@@ -367,7 +376,8 @@ def _register_draft(registry: ActionRegistry) -> None:
             "createSurface message on core's catalogue, checked as a save checks it: anything else is refused with "
             "a sentence that says what broke; correct it and "
             "hand it over again. The answer only says the draft is on the person's screen: you do not see its "
-            "figures, so do not describe them. " + USE_THE_CHANGE_TOOL
+            "figures, so do not describe them. " + DRAFT_WHAT_WORKS + " " + ACTIONS_FROM_THE_LIST + " "
+            + USE_THE_CHANGE_TOOL
         ),
         category=DASHBOARDS_CATEGORY,
         parameters=_draft_parameters(),

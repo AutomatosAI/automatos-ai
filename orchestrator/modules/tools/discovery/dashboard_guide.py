@@ -24,6 +24,10 @@ or a ``Table``, a ``Progress`` only with a target the person or a feed gives, a 
 above a group; and which of a ``List``'s status words to give a tone (D22, the owner's decision of 11 Dec 2026). What
 each component takes is the catalogue's own words, from its table.
 
+When a tile cannot be made, the rules say to draft the tiles that work and say which was left out and why, never to
+stop and ask, and that an app's actions are known only from the sources list (14 Dec 2026, ``DRAFT_WHAT_WORKS``,
+``ACTIONS_FROM_THE_LIST``, said in the draft tool's description too).
+
 The rules also say when no document is written (13 Dec 2026, ``CHANGE_RULE``): a change to tiles already on a
 dashboard goes through ``platform_change_dashboard``; a whole document is written only to add a tile or make a new
 dashboard. One figure, chart or table asked for in the chat is one tile under the reply (``TILE_RULE``, the owner's
@@ -36,10 +40,11 @@ from types import MappingProxyType
 from typing import Any, Dict, List, Mapping
 
 from config import config
+from modules.tools.discovery.actions_dashboards import ACTIONS_FROM_THE_LIST, DRAFT_WHAT_WORKS
 from services.a2ui_pages.catalogue import A2UI_VERSION, CATALOG_ID, FEEDS_EXTENSION, FEEDS_MAX, FEEDS_ROOT
 from services.dashboards.feeds import reads
 from services.dashboards.feeds.definition import EVERY_DEFAULT_SECONDS, EVERY_MAX_SECONDS
-from services.dashboards.feeds.read_rule import CHANGE_VERBS, READ_FORMS, READ_WORDS
+from services.dashboards.feeds.read_rule import CHANGE_VERBS, MARK_READ_WORDS, READ_FORMS, READ_WORDS
 from services.dashboards.shapes.buckets import BUCKETS
 from services.dashboards.shapes.check import SHAPE_KINDS
 from services.dashboards.shapes.check_parts import AGGREGATES, LIMIT_MAX, LIMIT_MIN
@@ -150,13 +155,15 @@ def _source_rules() -> List[str]:
         "A source is one of three kinds. {\"kind\": \"automatos\", \"read\", \"params\"?}: one of core's named reads, "
         "its params text values from the read's own list. {\"kind\": \"module\", \"module\", \"type\", \"where\"?}: "
         "the records of a module's record type. {\"kind\": \"tool\", \"app\", \"action\", \"params\"?}: a read "
-        "action of a connected app. Name only what platform_list_dashboard_sources lists.",
+        "action of a connected app. Name only what platform_list_dashboard_sources lists. " + ACTIONS_FROM_THE_LIST,
         "Core's reads and a module's records are read when the page is opened, as the person who opens it. A tool "
         f"feed runs on a timer: every is its interval in seconds, {int(config.DASHBOARD_FEED_MIN_SECONDS)} to "
         f"{EVERY_MAX_SECONDS}, {EVERY_DEFAULT_SECONDS} when left out. Only a tool feed has every.",
         "A tool feed's action only reads: after its app's name, its name begins with a read word "
-        f"({_words(READ_WORDS | READ_FORMS)}) and holds none of these: {_words(CHANGE_VERBS)}; and the app does not "
-        "mark it as an action that creates, changes or deletes. Its params fit the action's input schema.",
+        f"({_words(READ_WORDS | READ_FORMS)}), or the app marks it read-only and its name ends with one or "
+        f"{_words(MARK_READ_WORDS)}; it never holds a word that changes, sends or does something "
+        f"({_words(CHANGE_VERBS)} and more), and the app never marks it as one that creates, changes or deletes. Its "
+        "params fit the action's input schema.",
         f"A parameter may be a time word: {{\"time\": one of {_words(TIME_WORDS)}, \"offset_days\"?: a whole "
         f"number, \"as\"?: one of {_words(TIME_FORMATS)}}}. {TIME_WORDS_RULE}",
         managers_only_rule(),
@@ -187,16 +194,15 @@ def _shape_rules() -> List[str]:
         "tile's feed to the same key.",
         "Try each feed with platform_try_dashboard_feed before saving: it answers the outline of what came back and "
         "of the shaped data, never a value. Change the shape until the shaped data has what the tile binds to.",
-        "When every feed fits, hand the whole document to the person with platform_draft_dashboard: their screen "
-        "draws it with the feeds' real figures and nothing is saved, so they can look before they keep it. Save "
-        "with platform_save_dashboard only when the person says to save it, or where their screen cannot show a "
-        "draft (a call or a channel).",
+        "When the feeds fit, hand the whole document to the person with platform_draft_dashboard: their screen "
+        "draws it with real figures and saves nothing. Save with platform_save_dashboard only when the person says "
+        "to save it, or where their screen cannot show a draft (a call or a channel).",
+        DRAFT_WHAT_WORKS,
         CHANGE_RULE,
         TILE_RULE,
-        "An outline shows only the keys core knows from outside the answer: for a tool feed, the fields the action's "
-        "output schema names (as the sources list gives it); for a module, the type's fields. Other keys are only "
-        "counted. When an action's output schema names no field, no key is shown: do not guess a field's name, "
-        "choose an action whose output names its fields.",
+        "An outline shows only the keys core knows from outside the answer (a tool feed: the fields its action's "
+        "output schema names; a module: the type's fields); other keys are only counted. When an output schema "
+        "names no field, never guess a field's name: choose an action whose output names its fields.",
     ]
 
 
