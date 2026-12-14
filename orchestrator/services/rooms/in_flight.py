@@ -8,15 +8,23 @@
   registry's in-flight marker for every worker, and cleared when the turn lets the lock go.
   ``room_in_flight`` reads the mark of this process; the route reads the registry's as well.
 
+* **A product's agent post** (PRD-303 §5.6) runs its whole turn from the route's worker thread, waiting there for
+  the room's lock. So that many posts to one busy room cannot each hold a thread of the pool until their wait runs
+  out, a room has at most one agent post waiting or running in this process (``take_agent_post``): another is
+  answered "busy" at once, and the product tries again with the same ``Idempotency-Key``.
+
 The room's lock in the session queue stays keyed by the room (``{workspace}:{room}``).
 """
 from __future__ import annotations
 
+import threading
 from typing import Any, FrozenSet
 
 POST_KEY = "{room_id}:{message_id}"
 
 _answering: FrozenSet[str] = frozenset()
+_agent_posts: FrozenSet[str] = frozenset()
+_agent_posts_lock = threading.Lock()  # agent posts are taken from the threadpool's threads: one check-and-take
 
 
 def post_key(room_id: Any, message_id: Any) -> str:
@@ -41,4 +49,23 @@ def room_in_flight(room_id: Any) -> bool:
     return str(room_id) in _answering
 
 
-__all__ = ["POST_KEY", "clear_answering", "mark_answering", "post_key", "room_in_flight"]
+def take_agent_post(room_id: Any) -> bool:
+    """The room's one agent-post place in this process, taken: True; False when another agent post for the room is
+    waiting for it or running here now. Give it back with ``free_agent_post``."""
+    global _agent_posts
+    with _agent_posts_lock:
+        if str(room_id) in _agent_posts:
+            return False
+        _agent_posts = _agent_posts | {str(room_id)}
+        return True
+
+
+def free_agent_post(room_id: Any) -> None:
+    """The room's agent-post place given back."""
+    global _agent_posts
+    with _agent_posts_lock:
+        _agent_posts = _agent_posts - {str(room_id)}
+
+
+__all__ = ["POST_KEY", "clear_answering", "free_agent_post", "mark_answering", "post_key", "room_in_flight",
+           "take_agent_post"]

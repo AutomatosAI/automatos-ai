@@ -2,8 +2,9 @@
 
 * ``chats.kind`` accepts ``room``; a room has a ``room_kind`` and no other chat has one. Any kind name
   is stored (a module's own kind is checked in code, never by the database).
-* ``chat_members``: exactly one of a person or an agent; a role of ``owner``, ``member`` or ``viewer``;
-  at most one ACTIVE row per person, and per agent, in a room, and a member who left may join again.
+* ``chat_members``: exactly one of a person, an agent or (PRD-303) a product's end user; a role of ``owner``,
+  ``member`` or ``viewer``; at most one ACTIVE row per person, per agent and per end user, in a room, and a
+  member who left may join again.
 * Deleting a room deletes its members; a message keeps its row when its author or the message it
   answers is deleted.
 * A personal chat and its messages are written as before: every new column stays NULL.
@@ -87,11 +88,24 @@ def test_room_kind_is_set_on_a_room_and_on_nothing_else(world, kind, room_kind):
             world.db.flush()
 
 
-def test_a_member_is_exactly_one_person_or_one_agent(world):
+def _end_user(world) -> uuid.UUID:
+    """A product's end user's consent record in the workspace (PRD-303)."""
+    return world.db.execute(text(
+        "INSERT INTO end_users (id, workspace_id, end_user_id) VALUES (gen_random_uuid(), CAST(:w AS uuid), :e) "
+        "RETURNING id"), {"w": str(world.workspace), "e": f"eu-{uuid.uuid4().hex[:8]}"}).scalar_one()
+
+
+def test_a_member_is_exactly_one_person_one_agent_or_one_end_user(world):
+    """PRD-303 US-C1 changed this rule on purpose: one of three, where it was one of two."""
     assert _member(world, user_id=world.people[0], role=MEMBER_ROLE_OWNER).role == "owner"
     assert _member(world, agent_id=world.agent).role == "member"  # the default role
+    record = _end_user(world)
+    assert _member(world, end_user_record_id=record, display_name="Seán").display_name == "Seán"
     _refused(world, "ck_chat_members_one_member", user_id=world.people[1], agent_id=world.agent)
+    _refused(world, "ck_chat_members_one_member", user_id=world.people[1], end_user_record_id=_end_user(world))
+    _refused(world, "ck_chat_members_one_member", agent_id=world.agent, end_user_record_id=_end_user(world))
     _refused(world, "ck_chat_members_one_member")
+    _refused(world, "uq_chat_members_active_end_user", end_user_record_id=record)
 
 
 def test_a_members_role_is_owner_member_or_viewer(world):
@@ -144,6 +158,23 @@ def test_a_message_outlives_its_author_and_the_message_it_answers(world):
                            {"id": answer.id}).one()
     assert (row.author_agent_id, row.reply_to_message_id) == (None, None)
     assert row.mentions == [{"type": "user", "id": world.people[1]}]
+
+
+def test_an_end_users_message_outlives_their_record_and_their_membership_does_not(world):
+    """PRD-303: the author reference is set to null when the consent record goes; the membership goes with it."""
+    record = _end_user(world)
+    _member(world, end_user_record_id=record, display_name="Zoë")
+    said = Message(chat_id=world.room.id, workspace_id=world.workspace, role="user",
+                   parts=[{"type": "removed"}], author_end_user_record_id=record)
+    world.db.add(said)
+    world.db.flush()
+
+    world.db.execute(text("DELETE FROM end_users WHERE id = CAST(:id AS uuid)"), {"id": str(record)})
+
+    assert world.db.execute(text("SELECT author_end_user_record_id FROM messages WHERE id = :id"),
+                            {"id": said.id}).scalar() is None
+    assert world.db.execute(text("SELECT count(*) FROM chat_members WHERE end_user_record_id = CAST(:id AS uuid)"),
+                            {"id": str(record)}).scalar() == 0
 
 
 def test_a_personal_chat_and_its_messages_are_written_as_before(world):

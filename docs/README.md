@@ -67,6 +67,7 @@ Last synced: 2026-11-04 19:42:39 UTC
   - [Tools API Reference](tools-integrations/tools-api-reference.md)
 - [Chat Interface](chat-interface/_index.md)
   - [Chat API & Streaming](chat-interface/chat-api-streaming.md)
+  - [Product Rooms API](chat-interface/product-rooms-api.md)
   - [Complexity Assessment (AutoBrain)](chat-interface/complexity-assessment-autobrain.md)
   - [Streaming Chat Service](chat-interface/streaming-chat-service.md)
   - [Tool Loop Prevention](chat-interface/tool-loop-prevention.md)

@@ -180,6 +180,16 @@ OWN_AUTH_ROUTES = {
     # server key holding mcp:connect (core/auth/server_key_gate.server_key_only), never a
     # person and never the shared hybrid dependency; 404 unless MCP_SERVER_ENABLED.
     ("POST", "/api/v1/mcp"),
+    # PRD-303 §5.3 — a product's rooms, for its end users. Their own credential: a server key holding
+    # rooms:manage or rooms:post (core/auth/server_key_gate.server_key_only), never a person and never the
+    # shared hybrid dependency; 404 unless ROOMS_ENABLED and PRODUCTS_ENABLED.
+    ("POST", "/api/product-rooms"),
+    ("DELETE", "/api/product-rooms/{room_id}"),
+    ("POST", "/api/product-rooms/{room_id}/members"),
+    ("DELETE", "/api/product-rooms/{room_id}/members"),
+    ("PATCH", "/api/product-rooms/{room_id}/members"),
+    ("POST", "/api/product-rooms/{room_id}/messages"),
+    ("POST", "/api/product-rooms/{room_id}/agent-posts"),
 }
 
 # PRD-274 §5.1: the product's own routes that only read. The sweep above classifies mutating routes only,

@@ -252,10 +252,15 @@ def test_the_models_declare_what_the_upgrade_adds():
     assert {"mentions", *NEW_MESSAGE_COLUMNS} <= set(Message.__table__.columns.keys())
     assert all(Message.__table__.columns[c].nullable for c in NEW_MESSAGE_COLUMNS)
     members = str(CreateTable(ChatMember.__table__).compile(dialect=postgresql.dialect()))
-    assert "CONSTRAINT ck_chat_members_one_member CHECK ((user_id IS NULL) <> (agent_id IS NULL))" in members
+    # PRD-303 US-C1 widened the rule this revision added to one of three (prd303_end_users_in_rooms_20261213);
+    # this revision's own statement keeps the narrower rule it shipped (the file test above).
+    assert ("CONSTRAINT ck_chat_members_one_member CHECK (num_nonnulls(user_id, agent_id, end_user_record_id) = 1)"
+            in members)
     assert "CONSTRAINT ck_chat_members_role CHECK (role IN ('owner', 'member', 'viewer'))" in members
     assert "created_at TIMESTAMP WITH TIME ZONE DEFAULT clock_timestamp() NOT NULL" in members
-    assert {index.name for index in ChatMember.__table__.indexes} == set(MEMBER_INDEXES)
+    # PRD-303 adds the end user's two indexes beside this revision's six.
+    assert {index.name for index in ChatMember.__table__.indexes} == set(MEMBER_INDEXES) | {
+        "uq_chat_members_active_end_user", "ix_chat_members_end_user"}
     declared = {index.name: index for index in Message.__table__.indexes}
     for name, definition in MESSAGE_INDEXES.items():  # the same name and definition on both sides
         assert str(CreateIndex(declared[name]).compile(dialect=postgresql.dialect())) == (

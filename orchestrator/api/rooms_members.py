@@ -163,8 +163,9 @@ def delete_room(
     ctx: RequestContext = Depends(require_workspace_permission(READ_ROOMS)),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """Delete the room, with its messages and memberships."""
-    managed = room_for_manager(db, ctx, room_id)
+    """Delete the room, with its messages and memberships. A holder of ``rooms:manage`` may delete a product room
+    too (PRD-303 D10): it is listed nowhere in Studio, and has no person in it to own it."""
+    managed = room_for_manager(db, ctx, room_id, product_rooms_too=True)
     room_key = str(managed.room.id)
     try:
         manage.delete_room(db, managed.room, actor_id=caller_person_id(db, ctx))

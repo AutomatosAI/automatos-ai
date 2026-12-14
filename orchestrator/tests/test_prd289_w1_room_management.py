@@ -324,3 +324,46 @@ def test_delete_removes_the_room_its_messages_and_memberships(world):
     for table in ("chats WHERE id", "messages WHERE chat_id", "chat_members WHERE chat_id"):
         assert count(world.db, f"SELECT count(*) FROM {table} = :c", c=room_id) == 0, table
     assert as_(world, "vic").get(f"/api/rooms/{room_id}").status_code == 404
+
+
+# --------------------------------------------------------------------------- PRD-303: a product room's rules
+
+
+def _a_product_room(world):
+    import uuid
+
+    from core.models.core import Chat
+    from core.models.rooms import CHAT_KIND_ROOM, ROOM_KIND_PRODUCT
+
+    room = Chat(user_id=world.boss.pk, workspace_id=world.home, title=f"product-{uuid.uuid4().hex[:8]}",
+                kind=CHAT_KIND_ROOM, room_kind=ROOM_KIND_PRODUCT)
+    world.db.add(room)
+    world.db.flush()
+    members.add_member(world.db, room, agent_id=world.scout)
+    settle(world.db)
+    return room
+
+
+def test_a_person_names_no_end_user_and_adds_no_one_to_a_product_room(world):
+    product_room = _a_product_room(world)
+
+    end_user = _add(world, "ed", {"type": "end_user", "id": 1})
+    for who in ("ed", "boss", "admin"):  # rooms:manage manages any room of the people, never a product's
+        added = as_(world, who).post(f"/api/rooms/{product_room.id}/members", json={"type": "user", "id": world.vic.pk})
+        assert added.status_code == 404, who
+        removed = as_(world, who).delete(f"/api/rooms/{product_room.id}/members",
+                                         params={"type": "agent", "id": world.scout})
+        assert removed.status_code == 404, who
+
+    assert end_user.status_code == 422
+    assert count(world.db, "SELECT count(*) FROM chat_members WHERE chat_id = :c AND left_at IS NULL",
+                 c=product_room.id) == 1
+
+
+def test_a_person_may_not_be_a_member_of_a_product_room_through_its_key_routes():
+    from pydantic import ValidationError
+
+    from api.product_rooms_models import ProductMember
+
+    with pytest.raises(ValidationError):
+        ProductMember(type="user", id="9")

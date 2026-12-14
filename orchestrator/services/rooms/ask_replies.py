@@ -34,6 +34,8 @@ def _refused(db: Any, said: str) -> AskNotMade:
 
 def _same_person(ask: Any, mark: Any) -> bool:
     """Whether the ask belongs to the chain of the person the turn acts for (``ask_store.chain_of``'s test)."""
+    if not mark.asker_id:  # PRD-303: a turn an end user asked for is in no person's chain
+        return False
     return ask.root_user_id is not None and int(ask.root_user_id) == int(mark.asker_id)
 
 

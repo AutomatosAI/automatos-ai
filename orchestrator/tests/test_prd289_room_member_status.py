@@ -55,11 +55,11 @@ def test_entries_of_and_member_view_expose_agent_status_and_can_answer() -> None
         SimpleNamespace(id=10, name="Terminal Bot", status="active", configuration={"runtime": "cli"}),
     ]
     rows = [
-        SimpleNamespace(user_id=1, agent_id=None, role="owner", created_at=now),
-        SimpleNamespace(user_id=None, agent_id=7, role="member", created_at=now),
-        SimpleNamespace(user_id=None, agent_id=8, role="member", created_at=now),
-        SimpleNamespace(user_id=None, agent_id=9, role="member", created_at=now),
-        SimpleNamespace(user_id=None, agent_id=10, role="member", created_at=now),
+        SimpleNamespace(user_id=1, agent_id=None, end_user_record_id=None, role="owner", created_at=now),
+        SimpleNamespace(user_id=None, agent_id=7, end_user_record_id=None, role="member", created_at=now),
+        SimpleNamespace(user_id=None, agent_id=8, end_user_record_id=None, role="member", created_at=now),
+        SimpleNamespace(user_id=None, agent_id=9, end_user_record_id=None, role="member", created_at=now),
+        SimpleNamespace(user_id=None, agent_id=10, end_user_record_id=None, role="member", created_at=now),
     ]
 
     entries = entries_of(_FakeDb(users, agents), rows)

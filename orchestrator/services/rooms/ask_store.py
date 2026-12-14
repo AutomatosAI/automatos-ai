@@ -81,7 +81,7 @@ def ask_of_turn(db: Any, room_id: Any, message_id: Any) -> Optional[AgentAsk]:
 
 def chain_of(db: Any, mark: Any) -> Optional[Chain]:
     """The chain of the turn ``mark`` marks; None when it answers no message an ask can follow from."""
-    if mark is None or mark.later or mark.message_id is None:
+    if mark is None or mark.later or mark.message_id is None or not mark.asker_id:  # PRD-303: no person, no chain
         return None
     ask = ask_of_turn(db, mark.room_id, mark.message_id)
     if ask is not None:
