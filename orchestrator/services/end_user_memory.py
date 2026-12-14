@@ -16,8 +16,9 @@ text. The route answers each kind with its HTTP status; an action answers with a
   subject, and taken back if their erase starts meanwhile. What a key stores names the key (``written_by``).
 - A key deletes any of the end user's facts whoever wrote it, except one an audience limits or one private to
   anyone but them (``forgettable_fact``), and none outside their namespace.
-- The erase marks the end user first, then deletes their namespace, their conversations' sessions, their
-  conversations and their consent record. A step that fails keeps the record and its mark, so the next erase
+- The erase marks the end user first, then erases them from a product's rooms (PRD-303 §5.7: their words,
+  mentions and memberships), then deletes their namespace, their conversations' sessions, their conversations and
+  their consent record. A step that fails keeps the record and its mark, so the next erase
   finishes it; nothing is reported erased until all of it is. An install with no durable memory stored none
   for them, so there the erase deletes the rest and reports no memory deleted (``_service_for_an_erase``).
 """
@@ -328,19 +329,35 @@ async def _erase_their_memories(service: Any, workspace_id: Any, end_user_id: st
 
 
 async def erase(db: Any, workspace_id: Any, end_user_id: str) -> Dict[str, Any]:
-    """Erases the end user (GDPR): every memory in their namespace, their conversations' sessions, their
+    """Erases the end user (GDPR): their words and memberships in a product's rooms (``rooms_left``,
+    ``room_messages_erased``), every memory in their namespace, their conversations' sessions, their
     conversations, then their consent record. Any step that fails is ``UNAVAILABLE`` and keeps the record and
     its erase mark, so the next erase finishes it. On an install with no durable memory there is no memory of
     theirs to delete (``memories_deleted`` 0), and the rest is erased all the same."""
     row = await run_in_threadpool(known, db, workspace_id, end_user_id)
     await run_in_threadpool(mark_erasing, db, row)  # first: no new turn, store or write for them from here
+    rooms = await run_in_threadpool(_erase_from_product_rooms, db, row)
     service, keeps_memories = _service_for_an_erase()
     erased = await _erase_their_memories(service, workspace_id, end_user_id) if keeps_memories else 0
     chat_ids = await run_in_threadpool(their_chat_ids, db, workspace_id, end_user_id)
     if not await forget_their_sessions(service, str(workspace_id), chat_ids):
         raise _unavailable("MEMORY_UNAVAILABLE")  # their chats, record and mark stay for the next erase
     chats_deleted = await run_in_threadpool(_forget, db, workspace_id, end_user_id, row)
-    return {"end_user_id": end_user_id, "erased": True, "memories_deleted": erased, "chats_deleted": chats_deleted}
+    return {"end_user_id": end_user_id, "erased": True, "memories_deleted": erased, "chats_deleted": chats_deleted,
+            "rooms_left": rooms.rooms_left, "room_messages_erased": rooms.messages_erased}
+
+
+def _erase_from_product_rooms(db: Any, row: Any) -> Any:
+    """Their words, mentions and memberships in a product's rooms, and a room that held only theirs (PRD-303 §5.7,
+    ``services.rooms.product_erasure``); committed. ``UNAVAILABLE`` when it could not be done (logged there, and
+    rolled back whole): the record and its mark stay for the next erase, which runs it again."""
+    from services.rooms.product_erasure import erase_end_user_from_product_rooms
+
+    try:
+        return erase_end_user_from_product_rooms(db, row.id)
+    except Exception:  # noqa: BLE001 — logged; the erase answers that it must be run again
+        logger.exception("[end_user_memory] end user record %s: their product rooms were not erased", row.id)
+        raise _unavailable("MEMORY_UNAVAILABLE") from None
 
 
 async def forgettable_fact(service: Any, end_user_id: str, their_namespace: str, memory_id: str) -> Optional[Dict]:

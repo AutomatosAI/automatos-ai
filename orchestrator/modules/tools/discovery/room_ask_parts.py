@@ -63,7 +63,8 @@ def here(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Optional[Here]:
     from services.rooms.roster import room_roster
 
     mark = current_room_turn()
-    if mark is None or mark.later or mark.agent_id is None or str(mark.workspace_id) != str(workspace_id):
+    if (mark is None or mark.later or mark.agent_id is None or not mark.asker_id
+            or str(mark.workspace_id) != str(workspace_id)):  # PRD-303: a turn no person asked for asks no agent
         return None
     caller = params.get("_agent_id")
     if caller is not None and str(caller) != str(mark.agent_id):

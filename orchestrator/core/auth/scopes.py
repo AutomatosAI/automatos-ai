@@ -132,6 +132,13 @@ GRAPH_WRITE = "graph:write"
 DELIVERABLES_WRITE = "deliverables:write"
 MODULES_READ = "modules:read"
 ROUTING_READ = "routing:read"
+# PRD-303 (D5): a product's server key reads (rooms:read), posts in (rooms:post) and makes, changes and deletes
+# (rooms:manage) the workspace's product rooms, its end users' and its lean agents' rooms
+# (api/product_rooms.py, api/product_rooms_posts.py). The same strings are workspace permissions a role grants
+# (api/rooms_common.py); as key scopes they reach only product rooms, never a room of the workspace's people.
+ROOMS_READ = "rooms:read"
+ROOMS_POST = "rooms:post"
+ROOMS_MANAGE = "rooms:manage"
 
 # PRD-195 S8 (G1): SDK scopes speak the canonical vocabulary — the legacy
 # workflows:* strings are renamed to missions:* + playbooks:* (CLAUDE.md §10).
@@ -211,4 +218,7 @@ VALID_PERMISSIONS: List[str] = [
     DELIVERABLES_WRITE,
     MODULES_READ,
     ROUTING_READ,
+    ROOMS_READ,  # PRD-303: a product's rooms, read for, posted in for and managed for its end users
+    ROOMS_POST,
+    ROOMS_MANAGE,
 ]

@@ -164,3 +164,62 @@ def test_an_id_that_is_no_id_or_no_room_is_not_found(world):
 def test_an_agent_is_a_member_but_never_a_caller(world):
     assert members.is_active_agent(world.db, world.room.id, world.agent)
     assert {m.agent_id for m in members.active_members(world.db, world.room.id) if m.agent_id} == {world.agent}
+
+
+# --------------------------------------------------------------------------- PRD-303: the product family
+
+
+def _product_room(world) -> Chat:
+    """A product room of ``home``. Its person membership cannot be made through any route (a key adds end users
+    and agents only, D2); it is here to show the kind, not the membership, keeps the people's routes out."""
+    from core.models.rooms import ROOM_KIND_PRODUCT
+
+    room = Chat(user_id=world.owner, workspace_id=world.home, title=f"product-{uuid.uuid4().hex[:8]}",
+                kind=CHAT_KIND_ROOM, room_kind=ROOM_KIND_PRODUCT)
+    world.db.add(room)
+    world.db.flush()
+    members.add_member(world.db, room, user_id=world.owner, role=MEMBER_ROLE_OWNER)
+    return room
+
+
+def _key(workspace) -> NS:
+    return NS(workspace_id=workspace, auth_type="sdk_key", api_key_id=str(uuid.uuid4()),
+              user=NS(id=f"sdk:{uuid.uuid4()}", role="service", system_role="service"))
+
+
+def test_a_product_room_does_not_exist_on_the_peoples_routes_even_for_a_member(world):
+    _not_found(world, _device(world.home, world.owner), _product_room(world).id)
+
+
+def test_a_server_key_finds_a_product_room_of_its_own_workspace_only(world):
+    from services.rooms.access import product_room_for_key
+
+    room = _product_room(world)
+    assert product_room_for_key(world.db, _key(world.home), room.id).id == room.id
+    for ctx, chat_id in ((_key(world.home), world.room.id), (_key(world.away), room.id),
+                         (_device(world.home, world.owner), room.id), (None, room.id),
+                         (_key(world.home), "not-a-uuid"), (_key(world.home), world.personal.id)):
+        with pytest.raises(HTTPException) as refused:
+            product_room_for_key(world.db, ctx, chat_id)
+        assert (refused.value.status_code, refused.value.detail) == (404, ROOM_NOT_FOUND)
+
+
+def test_a_key_acts_for_an_end_user_only_while_they_are_an_active_member_with_consent(world):
+    from services.rooms.access import product_room_for_end_user
+
+    room = _product_room(world)
+    record = uuid.UUID(str(world.db.execute(text(
+        "INSERT INTO end_users (id, workspace_id, end_user_id) VALUES (gen_random_uuid(), CAST(:w AS uuid), "
+        "'player-7') RETURNING id"), {"w": str(world.home)}).scalar_one()))
+    members.add_member(world.db, room, end_user_record_id=record, display_name="Ana")
+    seat = product_room_for_end_user(world.db, _key(world.home), room.id, "player-7")
+    assert (seat.end_user_id, seat.record_id, seat.member.display_name) == ("player-7", record, "Ana")
+
+    for end_user_id in ("player-8", ""):
+        with pytest.raises(HTTPException) as refused:
+            product_room_for_end_user(world.db, _key(world.home), room.id, end_user_id)
+        assert refused.value.status_code == 404
+    world.db.execute(text("UPDATE end_users SET erasing_at = now() WHERE id = CAST(:r AS uuid)"), {"r": str(record)})
+    with pytest.raises(HTTPException) as erasing:
+        product_room_for_end_user(world.db, _key(world.home), room.id, "player-7")
+    assert (erasing.value.status_code, erasing.value.detail) == (404, ROOM_NOT_FOUND)

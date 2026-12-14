@@ -311,7 +311,7 @@ def prepare_room_handoff_filing(
     turn = current_room_turn()
     if turn is None or assigned_agent_id is None:
         return clean_planning, None
-    if turn.later:
+    if turn.later or not turn.asker_id:  # PRD-303: a turn an end user asked for confirms nothing for anyone
         return clean_planning, MISSING_CONFIRMATION
     grant_id = params.get(GRANT_PARAM)
     if not grant_id:

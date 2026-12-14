@@ -114,7 +114,8 @@ def asked_in_a_room() -> list:
     turn = current_room_turn()
     if turn is None:
         return []
-    return [f"room:{turn.room_id}", f"asker:{turn.asker_id}", *(["later"] if turn.later else [])]
+    asker = f"asker:eu:{turn.end_user_record_id}" if turn.end_user_record_id is not None else f"asker:{turn.asker_id}"
+    return [f"room:{turn.room_id}", asker, *(["later"] if turn.later else [])]
 
 
 def asked_by_a_key() -> list:
@@ -129,12 +130,13 @@ def asked_by_a_key() -> list:
 
 
 def no_one_to_ask() -> bool:
-    """PRD-289 §5.11: whether this is a room's later run (``core.security.room_turn``'s ``later``). Nobody is
-    there to answer a card or a question, so no call is parked on one: every card for a tool call is raised
-    through ``attach_ask_grant`` or ``issue_tool_grant``, and both refuse here."""
-    from core.security.room_turn import in_a_later_room_run
+    """PRD-289 §5.11: whether this is a room's later run (``core.security.room_turn``'s ``later``), or (PRD-303) a
+    room turn a product's end user asked for. Nobody of the workspace is there to answer a card or a question, so
+    no call is parked on one: every card for a tool call is raised through ``attach_ask_grant`` or
+    ``issue_tool_grant``, and both refuse here."""
+    from core.security.room_turn import nobodys_authority
 
-    return in_a_later_room_run()
+    return nobodys_authority()
 
 
 def refused_with_no_one_to_ask(action: str) -> Dict[str, Any]:

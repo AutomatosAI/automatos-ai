@@ -23,7 +23,7 @@ marker is ever left to stop a later post; ``{"cancelled": <bool>}``.
 """
 from __future__ import annotations
 
-from typing import Any, Mapping, Optional, Sequence
+from typing import Any, AsyncIterator, Callable, Mapping, Optional, Sequence
 
 import anyio
 from fastapi import HTTPException, status
@@ -36,7 +36,7 @@ from services.chat_turns import get_turn_registry, run_detached_turn
 from services.rooms.in_flight import post_key, room_in_flight
 from services.rooms.mentions import agents_to_answer, mentioned_agents
 from services.rooms.roster import UNNAMED_AGENT, names_of
-from services.rooms.turns import AgentCall, Progress, RoomTurnPlan, after_the_turns, produce
+from services.rooms.turns import AgentCall, Progress, RoomTurnPlan, Shown, after_the_turns, produce
 
 RUN_AGENTS = "agents:execute"
 NO_AGENTS_FOR_YOU = "You can post here, but your role in this workspace can't ask agents to answer."
@@ -71,11 +71,20 @@ def turn_plan(db: Any, ctx: Any, room: Any, saved: Any, asker_id: int, agent_ids
                         asker_id=int(asker_id), asker_is_super_admin=is_super_admin(ctx), agents=calls)
 
 
-def turns_stream(plan: RoomTurnPlan) -> StreamingResponse:
-    """The agents' turns, detached from the request (it may end first), as the chat stream."""
+def turns_stream(plan: RoomTurnPlan, shown: Optional[Callable[[Progress], Shown]] = None,
+                 whole: Optional[Callable[[AsyncIterator[str]], AsyncIterator[str]]] = None) -> StreamingResponse:
+    """The agents' turns, detached from the request (it may end first), as the chat stream. ``shown``: what each
+    agent's frames become, given the post's progress; ``whole``: what all of them become, a failure of the turns
+    included (PRD-303: a product's stream, ``services.rooms.product_stream``); every frame as sent when None."""
     progress = Progress()
+    each = shown(progress) if shown is not None else None
+
+    def _produce() -> AsyncIterator[str]:
+        frames = produce(plan, progress, shown=each)
+        return whole(frames) if whole is not None else frames
+
     return StreamingResponse(
-        run_detached_turn(chat_id=post_key(plan.room_id, plan.message_id), produce=lambda: produce(plan, progress),
+        run_detached_turn(chat_id=post_key(plan.room_id, plan.message_id), produce=_produce,
                           on_complete=after_the_turns(plan, progress)),
         media_type=STREAM_MEDIA_TYPE,
         headers={MESSAGE_ID_HEADER: plan.message_id},

@@ -64,6 +64,7 @@ from consumers.chatbot.reply_id import says_its_replys_id  # the reply's id on i
 from consumers.chatbot.message_workspace import message_workspace
 from consumers.chatbot.lean_request import NOTHING_ASKED
 from core.security.end_user_turn import end_user_turn, keys_own_turn, stores_no_memory, turn_subject, turn_viewer
+from core.security.room_turn import turn_person
 from core.security.memory_audience import memory_reader, reader_for_agent_id
 
 # Import from modules — SINGLE SOURCE for tool schemas
@@ -1204,7 +1205,8 @@ class StreamingChatService:
         F154: a widget turn is an anonymous visitor's, so it is for nobody —
         the widget's user_id only owns the chat row.
         """
-        person = None if self.widget_mode else user_id
+        # PRD-303: a room turn a product's end user asked for is for no person (``turn_person``).
+        person = None if self.widget_mode else turn_person(user_id)
         # PRD-274 W3: an end user's turn reads as the end user; a room's turn as no one (PRD-289), for the asker.
         self._viewer_subject_id = turn_viewer(f"user:{person}" if person else None)
         self._driving_user_id = person
@@ -1474,7 +1476,8 @@ class StreamingChatService:
         # plan-ready / awaiting-approval notifications land for the right person.
         # F154: a widget turn is an anonymous visitor's, so its tool calls are made
         # for nobody; the widget's user_id only owns the chat row (a foreign key).
-        _driving_user = None if self.widget_mode else user_id
+        # PRD-303: nor is a room turn a product's end user asked for (``turn_person``): no person drives it.
+        _driving_user = None if self.widget_mode else turn_person(user_id)
         _driving_clerk: Optional[str] = None
         if _driving_user:
             try:

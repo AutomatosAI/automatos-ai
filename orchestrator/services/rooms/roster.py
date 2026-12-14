@@ -7,8 +7,10 @@ owner, or an active ``workspace_members`` row: ``core.auth.person``), read for m
 an edition with one person (``local``, D10) that person is the install's operator, whom the gate
 treats as the workspace's owner, so every person member counts.
 
-Agents count while their row exists (deleting an agent deletes its memberships). Every read here is a
-read: nothing is written.
+Agents count while their row exists (deleting an agent deletes its memberships). A product's end user
+(PRD-303) counts while their membership is active; they are shown by the display name the product gave
+them in the room, and their id is their consent record's (``end_users.id``, a string), with the id the
+product knows them by beside it. Every read here is a read: nothing is written.
 """
 from __future__ import annotations
 
@@ -21,7 +23,10 @@ from core import editions
 from core.auth import person as people
 from core.cli_runtime import RUNTIME_CLI, runtime_kind_of
 from core.models.core import Agent, User
-from core.models.rooms import MEMBER_ROLE_MEMBER, MEMBER_ROLE_OWNER, MENTION_AGENT, MENTION_USER, ChatMember
+from core.models.end_users import EndUser
+from core.models.rooms import (
+    MEMBER_ROLE_MEMBER, MEMBER_ROLE_OWNER, MENTION_AGENT, MENTION_END_USER, MENTION_USER, ChatMember,
+)
 
 AGENT_ACTIVE = "active"
 UNNAMED_PERSON = "Someone"
@@ -31,7 +36,9 @@ ASKERS_ROLES = frozenset({MEMBER_ROLE_OWNER, MEMBER_ROLE_MEMBER})  # who may pos
 
 @dataclass(frozen=True)
 class RosterEntry:
-    """One shown member: a person (``kind`` ``user``) or an agent, with their name and room role.
+    """One shown member: a person (``kind`` ``user``), an agent or an end user (``end_user``), with their name
+    and room role. ``id`` is a ``users.id`` or ``agents.id`` (an int), or an end user's consent record id (a
+    string), whose ``end_user_id`` is the id their product knows them by.
 
     For agents, ``status`` is the agent's current status (e.g. ``active``, ``paused``, ``inactive``),
     ``can_answer`` is whether the agent can currently answer a room ``@`` mention (active and not a CLI session),
@@ -39,13 +46,14 @@ class RosterEntry:
     """
 
     kind: str
-    id: int
+    id: Any
     name: str
     role: str
     added_at: Optional[datetime]
     status: Optional[str] = None
     can_answer: Optional[bool] = None
     purpose: Optional[str] = None
+    end_user_id: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -62,7 +70,11 @@ class Roster:
     def agents(self) -> Tuple[RosterEntry, ...]:
         return tuple(entry for entry in self.entries if entry.kind == MENTION_AGENT)
 
-    def holds(self, kind: str, member_id: int) -> bool:
+    @property
+    def end_users(self) -> Tuple[RosterEntry, ...]:
+        return tuple(entry for entry in self.entries if entry.kind == MENTION_END_USER)
+
+    def holds(self, kind: str, member_id: Any) -> bool:
         """Whether ``kind``/``member_id`` is a shown member."""
         return any(entry.kind == kind and entry.id == member_id for entry in self.entries)
 
@@ -147,11 +159,28 @@ def _agent_info(
     }
 
 
+def end_user_ids_of(db: Any, record_ids: Iterable[Any]) -> Mapping[str, str]:
+    """The id each product knows these end users by, keyed by their consent record id (a string)."""
+    wanted = sorted({str(record) for record in record_ids})
+    if not wanted:
+        return {}
+    rows = db.query(EndUser.id, EndUser.end_user_id).filter(EndUser.id.in_(wanted)).all()
+    return {str(row.id): row.end_user_id for row in rows}
+
+
 def entries_of(db: Any, rows: Sequence[ChatMember]) -> Tuple[RosterEntry, ...]:
     """``rows`` as roster entries, with names (and each agent's status, answerability, and purpose)."""
     user_names, _ = names_of(db, [r.user_id for r in rows if r.user_id is not None], ())
     agent_info = _agent_info(db, [r.agent_id for r in rows if r.agent_id is not None])
-    return tuple(_entry(row, user_names, agent_info) for row in rows)
+    end_users = end_user_ids_of(db, [r.end_user_record_id for r in rows if r.end_user_record_id is not None])
+    return tuple(_end_user_entry(row, end_users) if row.end_user_record_id is not None
+                 else _entry(row, user_names, agent_info) for row in rows)
+
+
+def _end_user_entry(row: ChatMember, end_users: Mapping[str, str]) -> RosterEntry:
+    record = str(row.end_user_record_id)
+    return RosterEntry(MENTION_END_USER, record, row.display_name or UNNAMED_PERSON, row.role, row.created_at,
+                       end_user_id=end_users.get(record))
 
 
 def _entry(
@@ -175,6 +204,13 @@ def asker_may_post(roster: Roster, asker_id: int) -> bool:
     return entry is not None and entry.role in ASKERS_ROLES
 
 
+def end_user_may_post(roster: Roster, record_id: Any) -> bool:
+    """Whether the end user (by consent record id) is a shown member of the room who may post in it, and so
+    ask its agents (PRD-303: an end user joins as ``member``)."""
+    entry = next((e for e in roster.end_users if e.id == str(record_id)), None)
+    return entry is not None and entry.role in ASKERS_ROLES
+
+
 def room_roster(db: Any, room: Any) -> Roster:
     """``room``'s shown members, with names, oldest membership first."""
     rows = db.query(ChatMember).filter(ChatMember.chat_id == room.id, ChatMember.left_at.is_(None)).order_by(
@@ -192,6 +228,8 @@ __all__ = [
     "agent_is_session",
     "agent_purpose",
     "asker_may_post",
+    "end_user_ids_of",
+    "end_user_may_post",
     "entries_of",
     "names_of",
     "room_roster",
