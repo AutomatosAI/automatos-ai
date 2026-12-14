@@ -97,11 +97,12 @@ def fetch_pypi_sdist(
             )
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 payload = json.loads(resp.read().decode("utf-8"))
+            pypi_name = str((payload.get("info") or {}).get("name") or "").strip() or canonical_name(package)
             for entry in payload.get("urls", []):
                 if entry.get("packagetype") == "sdist":
                     sha256 = validate_sha256(entry["digests"]["sha256"], f"{package}=={version}")
                     url = validate_url(entry["url"], f"{package}=={version}")
-                    return ResourceSpec(name=package, url=url, sha256=sha256)
+                    return ResourceSpec(name=pypi_name, url=url, sha256=sha256)
             last_error = RuntimeError(f"PyPI has no sdist for {package}=={version}")
         except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
             last_error = exc

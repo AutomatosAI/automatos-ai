@@ -121,3 +121,26 @@ def test_fetch_pypi_sdist_retries_until_cdn_publishes() -> None:
 
     assert calls["n"] == 2
     assert spec == _MOD.ResourceSpec("automatos-cli", "https://files.pythonhosted.org/a.tar.gz", sha)
+
+
+def test_fetch_pypi_sdist_uses_canonical_pypi_package_name() -> None:
+    """Resource names match PyPI's canonical `info.name` (e.g. `typing-extensions`) for `brew audit --strict`."""
+    sha = "e" * 64
+    payload = json.dumps({
+        "info": {"name": "typing-extensions"},
+        "urls": [
+            {"packagetype": "sdist", "url": "https://files.pythonhosted.org/typing_extensions-4.16.0.tar.gz", "digests": {"sha256": sha}},
+        ],
+    }).encode("utf-8")
+
+    class _Resp(io.BytesIO):
+        def __enter__(self) -> "_Resp":
+            return self
+
+        def __exit__(self, *args: object) -> None:
+            self.close()
+
+    with mock.patch.object(_MOD.urllib.request, "urlopen", return_value=_Resp(payload)):
+        spec = _MOD.fetch_pypi_sdist("typing_extensions", "4.16.0")
+
+    assert spec == _MOD.ResourceSpec("typing-extensions", "https://files.pythonhosted.org/typing_extensions-4.16.0.tar.gz", sha)
