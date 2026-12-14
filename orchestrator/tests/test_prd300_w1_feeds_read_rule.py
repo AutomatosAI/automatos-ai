@@ -6,6 +6,8 @@
 * The read mark (14 Dec 2026, the maintainer's decision): a name whose read word is not first is let through with
   the provider's read mark, read without regard to case or spaces, and refused without it; a read mark never
   outweighs a change mark or a change verb in the name; tags that are not a list or tuple of texts hold no mark.
+* On the mark's path only, an act word among the action's own words (``ACT_WORDS``, a versioned form included)
+  refuses it with its own sentence; a name that begins with a read word is judged as before, act word or not.
 * The marks on their own: only a list or tuple of texts is read, without regard to case and surrounding spaces.
 * The version rule: a change verb with ``v`` and digits written onto it counts as that verb.
 * The app's own words are taken off the front once, and only when the name starts with all of them.
@@ -19,12 +21,14 @@ from __future__ import annotations
 import pytest
 
 from services.dashboards.feeds.read_rule import (
-    CHANGE_VERBS, READ_FORMS, READ_MARK, READ_WORDS, change_mark, change_verb, own_words, read_mark,
-    read_only_problem,
+    ACT_WORDS, CHANGE_VERBS, READ_FORMS, READ_MARK, READ_WORDS, act_word, change_mark, change_verb, own_words,
+    read_mark, read_only_problem,
 )
 
 MARKED = "{action} is marked as an action that {does} something: a feed runs only an action that reads."
 CHANGES = "{action} holds the word {word}, so it may change or send something: a feed runs only an action that reads."
+ACTS = ("{action} holds the word {word}, so it may do something: the provider's read-only mark alone lets through only "
+        "a name with no such word.")
 NO_READ_WORD = ("{action} does not begin with a word that says it reads, and the provider does not mark it as "
                 "read-only either: a feed runs only an action the provider marks as read-only or whose name, after "
                 "its app's name, begins with one of get, list, fetch, search, find, retrieve, read, lookup or count.")
@@ -134,6 +138,34 @@ def test_a_name_that_begins_with_a_read_word_reads_as_before_with_or_without_the
     assert read_only_problem("ACME_FIND_EVENT", "ACME", tags) is None
 
 
+@pytest.mark.parametrize("action", ["ACME_ORDERS_LIST", "ACME_FREE_BUSY_QUERY"])
+def test_a_marked_name_with_no_act_word_is_let_through(action):
+    assert read_only_problem(action, "ACME", ["readOnlyHint"]) is None
+
+
+@pytest.mark.parametrize("action, word", [
+    ("ACME_REPORT_EXPORT", "export"), ("ACME_JOB_RUN", "run"), ("ACME_EVENTS_SYNC", "sync"),
+    ("ACME_WEBHOOK_TESTV2", "test"),
+])
+def test_a_marked_name_with_an_act_word_is_refused_naming_it(action, word):
+    assert act_word(word) == word
+    assert read_only_problem(action, "ACME", ["readOnlyHint"]) == ACTS.format(action=action, word=word)
+
+
+@pytest.mark.parametrize("tags", NO_READ_MARK + READ_MARKS)
+@pytest.mark.parametrize("action", ["ACME_LIST_POSTS", "ACME_GET_RUN", "ACME_LIST_SHARES", "ACME_FIND_TEST_RUNS"])
+def test_an_act_word_never_refuses_a_name_that_begins_with_a_read_word(action, tags):
+    assert read_only_problem(action, "ACME", tags) is None
+
+
+def test_an_act_word_in_the_apps_own_words_does_not_refuse():
+    assert read_only_problem("SYNC_ORDERS_QUERY", "SYNC", ["readOnlyHint"]) is None
+
+
+def test_without_the_read_mark_an_act_word_name_keeps_the_old_sentence():
+    assert read_only_problem("ACME_REPORT_EXPORT", "ACME", None) == NO_READ_WORD.format(action="ACME_REPORT_EXPORT")
+
+
 def test_a_change_mark_beside_a_read_mark_still_refuses():
     assert read_only_problem("SHOPIFY_LIST_ORDERS", "SHOPIFY", ["readOnlyHint", "destructiveHint"]) == (
         MARKED.format(action="SHOPIFY_LIST_ORDERS", does="deletes"))
@@ -223,3 +255,5 @@ def test_the_lists_are_pinned():
                             "publish", "purchase", "buy", "pay", "add", "set", "mark", "move", "rename"}
     assert "download" not in READ_WORDS | READ_FORMS
     assert READ_MARK == "readonlyhint"
+    assert {"execute", "run", "export", "sync", "test", "download", "generate", "process"} <= ACT_WORDS
+    assert ACT_WORDS.isdisjoint(CHANGE_VERBS) and ACT_WORDS.isdisjoint(READ_WORDS | READ_FORMS)
