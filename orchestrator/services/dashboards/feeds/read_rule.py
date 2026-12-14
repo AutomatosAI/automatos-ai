@@ -10,16 +10,23 @@ action's name. In this order, the first check that fails answers with its senten
 2. **A change verb in the name.** A word of the name that is a verb of ``CHANGE_VERBS`` refuses it, so a name
    that says both, such as ``ACME_GET_OR_CREATE_CONTACT``, is refused, read mark or not. A verb with a version
    written onto it (``deletev1``) counts as that verb.
-3. **The name begins with a read word, or the provider marks it read-only.** After the app's own words
-   (``own_words``), the first word is one of ``READ_WORDS`` or ``READ_FORMS``; or the tags hold the provider's
-   read mark (``READ_MARK``, ``readOnlyHint``, read as the change marks are). ``read`` and ``list`` are also things
-   ("as read", "a list"), so a read word later in the name says nothing on its own about what the action does.
+3. **The name begins with a read word, or the provider marks it read-only and its name says it does nothing.**
+   After the app's own words (``own_words``), the first word is one of ``READ_WORDS`` or ``READ_FORMS``; or the
+   tags hold the provider's read mark (``READ_MARK``, ``readOnlyHint``, read as the change marks are) and none of
+   the action's own words is one of ``ACT_WORDS`` (a word with a version written onto it, ``testv2``, counts as
+   the word). ``read`` and ``list`` are also things ("as read", "a list"), so a read word later in the name says
+   nothing on its own about what the action does.
 
 The read mark (14 Dec 2026, the maintainer's decision): until then a mark could only refuse, and many real reads
 were refused because their read word is not first (``ACME_EVENTS_LIST``, ``ACME_FREE_BUSY_QUERY``). Now an action
-the provider marks read-only counts as a read when it has no change mark and no change verb anywhere in its name;
-everything checks 1 and 2 refuse stays refused. A row with no marks is judged by its name alone, as before. Only a
-list or tuple of texts is read as tags; anything else holds no mark.
+the provider marks read-only counts as a read when it has no change mark, no change verb anywhere in its name, and
+no act word among its own words; everything checks 1 and 2 refuse stays refused. The mark is the provider's word
+alone, and ``CHANGE_VERBS`` was written for names that begin with a read word: it leaves out verbs that do
+something without changing a record (run, export, sync, test). So on the mark's path a second closed list,
+``ACT_WORDS``, refuses a name that says it does something. It never applies to a name that begins with a read word:
+many of its words are also things (a post, a share, a run), and ``ACME_LIST_POSTS`` reads as it always did. A row
+with no marks is judged by its name alone, as before. Only a list or tuple of texts is read as tags; anything else
+holds no mark.
 
 A noun does not refuse a name: ``ACME_LIST_ORDERS`` and ``ACME_LIST_CHARGES`` read. So this rule has its own list
 of verbs, and never refuses by the lists core's send rules use (``modules/tools/discovery/send_words.py``), which
@@ -34,7 +41,7 @@ every dashboard, and where the edition asks another manager approves it: those a
 from __future__ import annotations
 
 import re
-from typing import Any, FrozenSet, Optional, Tuple
+from typing import Any, Callable, FrozenSet, Optional, Tuple
 
 # §5.5: the words that say an action reads, and the forms of them a name may begin with.
 READ_WORDS = frozenset({"get", "list", "fetch", "search", "find", "retrieve", "read", "lookup", "count"})
@@ -48,8 +55,23 @@ CHANGE_VERBS = frozenset({
 # The provider's change marks, lower-cased, each with what the sentence says the action does. The first found in
 # this order answers: a mark that deletes says so even beside one that changes or creates.
 CHANGE_MARKS = (("destructivehint", "deletes"), ("updatehint", "changes"), ("createhint", "creates"))
-# The provider's read mark, lower-cased (check 3): an action with it, no change mark and no change verb reads.
+# The provider's read mark, lower-cased (check 3): an action with it, no change mark, no change verb and no act word
+# reads.
 READ_MARK = "readonlyhint"
+# Check 3, the read mark's path only: the closed list of words that say an action does something (14 Dec 2026).
+ACT_WORDS = frozenset({
+    "execute", "run", "trigger", "post", "reply", "forward", "share", "submit", "start", "stop", "enable", "disable",
+    "assign", "schedule", "transfer", "sync", "star", "unstar", "subscribe", "unsubscribe", "watch", "import",
+    "export", "download", "clear", "reset", "revoke", "grant", "accept", "decline", "reject", "close", "lock",
+    "unlock", "restore", "duplicate", "copy", "clone", "follow", "unfollow", "like", "block", "mute", "pin",
+    "complete", "resolve", "apply", "register", "launch", "deploy", "restart", "notify", "book", "reserve", "charge",
+    "refund", "generate", "convert", "dispatch", "process", "reschedule", "sign", "verify", "test",
+    # added to the base list: more verbs that act without changing a record, none a common thing of a read's name
+    "pause", "resume", "invoke", "retry", "ping", "activate", "deactivate", "unarchive", "trash", "untrash", "purge",
+    "renew", "upgrade", "downgrade", "snooze", "ban", "unban", "print", "translate", "transcribe", "reboot", "kill",
+    "terminate", "wipe", "rollback", "revert", "unpin", "unmute", "unblock", "unlike", "unwatch", "unassign", "void",
+    "capture", "authorize",
+})
 
 _NOT_A_WORD = re.compile(r"[^a-z0-9]+")
 _VERSIONED = re.compile(r"([a-z]+)v[0-9]+")
@@ -58,6 +80,8 @@ _READ_WORDS_SAID = "get, list, fetch, search, find, retrieve, read, lookup or co
 MARKED = "{action} is marked as an action that {does} something: a feed runs only an action that reads."
 CHANGES = ("{action} holds the word {word}, so it may change or send something: a feed runs only an action that "
            "reads.")
+ACTS = ("{action} holds the word {word}, so it may do something: the provider's read-only mark alone lets through "
+        "only a name with no such word.")
 NO_READ_WORD = ("{action} does not begin with a word that says it reads, and the provider does not mark it as "
                 "read-only either: a feed runs only an action the provider marks as read-only or whose name, after "
                 "its app's name, begins with one of " + _READ_WORDS_SAID + ".")
@@ -99,33 +123,58 @@ def read_mark(tags: Any) -> bool:
     return READ_MARK in marks_of(tags)
 
 
-def change_verb(word: str) -> Optional[str]:
-    """The change verb ``word`` is (``delete`` of ``delete`` or of ``deletev1``), or None."""
-    if word in CHANGE_VERBS:
+def _listed(word: str, words: FrozenSet[str]) -> Optional[str]:
+    """The word of ``words`` that ``word`` is, as written or with a version written onto it (``deletev1``), or
+    None."""
+    if word in words:
         return word
     versioned = _VERSIONED.fullmatch(word)
-    if versioned is not None and versioned.group(1) in CHANGE_VERBS:
+    if versioned is not None and versioned.group(1) in words:
         return versioned.group(1)
     return None
 
 
+def change_verb(word: str) -> Optional[str]:
+    """The change verb ``word`` is (``delete`` of ``delete`` or of ``deletev1``), or None."""
+    return _listed(word, CHANGE_VERBS)
+
+
+def act_word(word: str) -> Optional[str]:
+    """The act word ``word`` is (``test`` of ``test`` or of ``testv2``), or None."""
+    return _listed(word, ACT_WORDS)
+
+
+def _first(words: Tuple[str, ...], which: Callable[[str], Optional[str]]) -> Optional[str]:
+    """The first of ``words`` that ``which`` names, as it names it, or None."""
+    return next((named for named in map(which, words) if named is not None), None)
+
+
+def _marked_read_problem(text: str, own: Tuple[str, ...], tags: Any) -> Optional[str]:
+    """Check 3 for a name that does not begin with a read word: refused without the provider's read mark, and
+    with it, refused for an act word among the action's own words ``own``."""
+    if not read_mark(tags):
+        return NO_READ_WORD.format(action=text)
+    word = _first(own, act_word)
+    return None if word is None else ACTS.format(action=text, word=word)
+
+
 def read_only_problem(action: str, app: str, tags: Any) -> Optional[str]:
     """None when the action reads by the module docstring's three checks: no change mark in ``tags``, no change
-    verb in its name, and its name begins with a read word after ``app``'s own words or ``tags`` hold the
-    provider's read mark. Otherwise the sentence of the first check that fails."""
+    verb in its name, and its name begins with a read word after ``app``'s own words, or ``tags`` hold the
+    provider's read mark and no act word is among its own words. Otherwise the sentence of the first check that
+    fails."""
     text = str(action or "").upper()
     does = change_mark(tags)
     if does is not None:
         return MARKED.format(action=text, does=does)
-    verbs = [verb for verb in (change_verb(word) for word in name_words(text)) if verb is not None]
-    if verbs:
-        return CHANGES.format(action=text, word=verbs[0])
+    verb = _first(name_words(text), change_verb)
+    if verb is not None:
+        return CHANGES.format(action=text, word=verb)
     own = own_words(text, app)
-    begins_with_a_read_word = bool(own) and own[0] in READ_WORDS | READ_FORMS
-    if not begins_with_a_read_word and not read_mark(tags):
-        return NO_READ_WORD.format(action=text)
-    return None
+    if own and own[0] in READ_WORDS | READ_FORMS:
+        return None
+    return _marked_read_problem(text, own, tags)
 
 
-__all__ = ["CHANGE_MARKS", "CHANGE_VERBS", "READ_FORMS", "READ_MARK", "READ_WORDS", "change_mark", "change_verb",
-           "marks_of", "name_words", "own_words", "read_mark", "read_only_problem"]
+__all__ = ["ACT_WORDS", "CHANGE_MARKS", "CHANGE_VERBS", "READ_FORMS", "READ_MARK", "READ_WORDS", "act_word",
+           "change_mark", "change_verb", "marks_of", "name_words", "own_words", "read_mark", "read_only_problem"]
