@@ -58,6 +58,19 @@ def test_extract_mention_handles_deduplicates_and_ignores_emails():
 
 def test_board_mentions_resolve_strictly_within_workspace_and_write_notifications(db_session, seed_workspace):
     db = db_session
+    db.execute(
+        text(
+            "CREATE TABLE IF NOT EXISTS notifications ("
+            "  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),"
+            "  workspace_id UUID NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,"
+            "  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,"
+            "  event_type VARCHAR(50) NOT NULL, title VARCHAR(255) NOT NULL,"
+            "  message TEXT, link_type VARCHAR(30), link_id TEXT, agent_id INTEGER, agent_name VARCHAR(100),"
+            "  status VARCHAR(20) NOT NULL DEFAULT 'unread', read_at TIMESTAMPTZ, dismissed_at TIMESTAMPTZ,"
+            "  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()"
+            ")"
+        )
+    )
     ws_a = seed_workspace()
     ws_b = seed_workspace()
     suffix = uuid4().hex[:8]
@@ -160,6 +173,13 @@ def test_patch_human_assignees_rejects_cross_workspace_users(db_session, seed_wo
 
 def test_admin_can_toggle_editor_viewer_but_cannot_promote_or_demote_admin(db_session, seed_workspace):
     db = db_session
+    if db.execute(text("SELECT to_regclass('v_workspace_outputs')")).scalar() is None:
+        db.execute(
+            text(
+                "CREATE OR REPLACE TEMP VIEW v_workspace_outputs AS "
+                "SELECT id, workspace_id, artifact_type, deleted_at FROM deliverables"
+            )
+        )
     ws = seed_workspace()
     suffix = uuid4().hex[:8]
 
@@ -212,6 +232,13 @@ def test_editor_can_delete_only_own_inbox_board_task_and_own_unshared_draft_deli
     from services.deliverable_service import DeliverableService
 
     db = db_session
+    if db.execute(text("SELECT to_regclass('v_workspace_outputs')")).scalar() is None:
+        db.execute(
+            text(
+                "CREATE OR REPLACE TEMP VIEW v_workspace_outputs AS "
+                "SELECT id, workspace_id, artifact_type, deleted_at FROM deliverables"
+            )
+        )
     ws = seed_workspace()
     suffix = uuid4().hex[:8]
 

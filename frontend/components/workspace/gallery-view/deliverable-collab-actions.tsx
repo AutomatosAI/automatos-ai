@@ -5,7 +5,7 @@
  * for the shared DeliverablePreview action row.
  */
 import { GitFork, Share2 } from 'lucide-react'
-import { useRouter } from 'next/navigation'
+import Link from 'next/link'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
@@ -22,7 +22,6 @@ export function deliverableForkMissionPath(deliverableId: string): string {
 }
 
 export function DeliverableCollabActions({ deliverable }: { deliverable: Deliverable }) {
-  const router = useRouter()
   const canEdit = useWorkspaceOptional()?.canEdit ?? false
 
   const handleShare = async () => {
@@ -35,10 +34,6 @@ export function DeliverableCollabActions({ deliverable }: { deliverable: Deliver
     }
   }
 
-  const handleFork = () => {
-    router.push(deliverableForkMissionPath(deliverable.id))
-  }
-
   return (
     <>
       <Button type="button" variant="outline" size="sm" onClick={handleShare} data-testid="deliverable-share-btn">
@@ -46,9 +41,11 @@ export function DeliverableCollabActions({ deliverable }: { deliverable: Deliver
         Share
       </Button>
       {canEdit && (
-        <Button type="button" variant="outline" size="sm" onClick={handleFork} data-testid="deliverable-fork-mission-btn">
-          <GitFork aria-hidden="true" className="mr-2 h-4 w-4" />
-          Fork to Mission
+        <Button asChild variant="outline" size="sm" data-testid="deliverable-fork-mission-btn">
+          <Link href={deliverableForkMissionPath(deliverable.id)}>
+            <GitFork aria-hidden="true" className="mr-2 h-4 w-4" />
+            Fork to Mission
+          </Link>
         </Button>
       )}
     </>

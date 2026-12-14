@@ -662,9 +662,9 @@ def update_workspace_skill(
 
     from core.models.core import Skill
     from core.models.marketplace_plugins import WorkspaceEnabledSkill
-    from services.optimistic_lock import assert_lock_version, parse_expected_version
+    from services.optimistic_lock import assert_lock_version, first_for_update, parse_expected_version
 
-    target = db.query(Skill).filter(Skill.id == skill_id, Skill.is_active == True).with_for_update().first()
+    target = first_for_update(db.query(Skill).filter(Skill.id == skill_id, Skill.is_active == True))
     if not target:
         raise HTTPException(status_code=404, detail="Skill not found")
 

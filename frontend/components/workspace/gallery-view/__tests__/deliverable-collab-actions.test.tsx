@@ -2,11 +2,6 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import React from 'react'
 
-const nav = vi.hoisted(() => ({ push: vi.fn() }))
-vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: nav.push }),
-}))
-
 const toastMock = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 vi.mock('sonner', () => ({ toast: toastMock }))
 
@@ -46,8 +41,10 @@ describe('PRD-304 Wave 2 — DeliverableCollabActions & Discord outbound badge',
     )
     expect(toastMock.success).toHaveBeenCalledWith('Workspace link copied')
 
-    fireEvent.click(screen.getByTestId('deliverable-fork-mission-btn'))
-    expect(nav.push).toHaveBeenCalledWith('/chat?mode=plan&from=deliverable&deliverableId=deliv-123')
+    expect(screen.getByTestId('deliverable-fork-mission-btn')).toHaveAttribute(
+      'href',
+      '/chat?mode=plan&from=deliverable&deliverableId=deliv-123',
+    )
   })
 
   it('hides Fork to Mission for viewers while keeping Share available', () => {

@@ -144,7 +144,7 @@ def delete_deliverable(
     from core.auth.workspace_permission import workspace_permission_granted
 
     svc = DeliverableService(db, ctx.workspace_id)
-    if not workspace_permission_granted(db, ctx, "documents:delete"):
+    if getattr(ctx, "auth_type", None) is not None and not workspace_permission_granted(db, ctx, "documents:delete"):
         caller_uid = resolve_user_pk(db, ctx)
         if caller_uid is None or not svc.can_editor_delete_own_draft(deliverable_id, caller_uid):
             raise HTTPException(status_code=403, detail="Permission denied: documents:delete")

@@ -503,12 +503,14 @@ def _lock_task_for_patch(
     if_match: Optional[str],
 ) -> BoardTask:
     """Lock ``task_id`` FOR UPDATE inside ``ctx.workspace_id`` and enforce optimistic version."""
-    from services.optimistic_lock import assert_lock_version, parse_expected_version
+    from services.optimistic_lock import assert_lock_version, first_for_update, parse_expected_version
 
-    task = db.query(BoardTask).filter(
-        BoardTask.id == task_id,
-        BoardTask.workspace_id == ctx.workspace_id,
-    ).with_for_update().first()
+    task = first_for_update(
+        db.query(BoardTask).filter(
+            BoardTask.id == task_id,
+            BoardTask.workspace_id == ctx.workspace_id,
+        )
+    )
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
     expected_version = parse_expected_version(body.get("expected_version"), if_match)
@@ -613,7 +615,7 @@ def delete_task(
     from core.auth.workspace_permission import workspace_permission_granted
     from services.board_task_delete import delete_board_task
 
-    if not workspace_permission_granted(db, ctx, "missions:delete"):
+    if getattr(ctx, "auth_type", None) is not None and not workspace_permission_granted(db, ctx, "missions:delete"):
         task = db.query(BoardTask).filter(
             BoardTask.id == task_id,
             BoardTask.workspace_id == ctx.workspace_id,

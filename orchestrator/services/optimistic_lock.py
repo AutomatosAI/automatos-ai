@@ -31,7 +31,7 @@ def _coerce_positive_int(raw: Any, label: str) -> int:
 
 
 def _parse_if_match(if_match: Optional[str]) -> Optional[int]:
-    if if_match is None:
+    if not isinstance(if_match, str):
         return None
     cleaned = if_match.strip()
     if cleaned.startswith("W/"):
@@ -63,6 +63,12 @@ def _iso(value: Any) -> Optional[str]:
     if isinstance(value, datetime):
         return value.isoformat()
     return str(value) if value is not None else None
+
+
+def first_for_update(query: Any) -> Any:
+    """Lock the first matching row with ``FOR UPDATE`` when the query supports it."""
+    lock = getattr(query, "with_for_update", None)
+    return (lock() if callable(lock) else query).first()
 
 
 def assert_lock_version(
