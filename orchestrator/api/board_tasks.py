@@ -502,17 +502,17 @@ def _lock_task_for_patch(
     body: Dict[str, Any],
     if_match: Optional[str],
 ) -> BoardTask:
-    """Lock ``task_id`` FOR UPDATE inside ``ctx.workspace_id`` and enforce optimistic version."""
-    from services.optimistic_lock import assert_lock_version, first_for_update, parse_expected_version
+    """Lock ``task_id`` non-blockingly (F209) inside ``ctx.workspace_id`` and enforce optimistic version."""
+    from services.optimistic_lock import assert_lock_version, parse_expected_version
 
-    task = first_for_update(
-        db.query(BoardTask).filter(
-            BoardTask.id == task_id,
-            BoardTask.workspace_id == ctx.workspace_id,
-        )
-    )
+    task = db.query(BoardTask).filter(
+        BoardTask.id == task_id,
+        BoardTask.workspace_id == ctx.workspace_id,
+    ).first()
     if not task:
         raise HTTPException(status_code=404, detail="Task not found")
+    if isinstance(db, Session):
+        _hold_before_starting(db, task)
     expected_version = parse_expected_version(body.get("expected_version"), if_match)
     assert_lock_version(
         task.lock_version,
