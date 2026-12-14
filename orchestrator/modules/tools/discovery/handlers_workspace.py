@@ -12,7 +12,10 @@ from core.composio.pending_connections import CONNECTED, EXPIRED
 from core.composio.workspace_apps import AgentsByApp, agents_by_app, needs_connecting
 from modules.tools.discovery.memory_off import (
     NOT_SAVED,
+    MemoryReadFailed,
+    as_read,
     durable_memory_off_answer,
+    failed_read_answer,
     memory_is_off,
     memory_off_answer,
     off_when_nothing_is_found,
@@ -24,6 +27,9 @@ from modules.tools.discovery.memory_write import memory_metadata, memory_params_
 from modules.tools.discovery.rule_replaces import retires_what_it_replaces
 
 logger = logging.getLogger(__name__)
+
+# What platform_get_memory_stats answers when the store fails: a fixed sentence; the store's error goes to the log.
+MEMORY_STATS_FAILED = "Memory service error: the stats could not be read."
 
 # platform_list_connected_apps: the apps it lists (the connected ones, as the Tools page lists them,
 # PRD-286 R7), and what the answer means. An agent's use of a connected app is gated by
@@ -106,7 +112,7 @@ async def _agent_stats(service: Any, ws_id: str, scanned_agents: List[Tuple[Any,
     agent_results = await asyncio.gather(*agent_tasks) if agent_tasks else []
     agent_stats = []
     for (agent_id, agent_name), agent_mems in zip(scanned_agents, agent_results):
-        readable = readable_by_person(agent_mems or [], reader)
+        readable = readable_by_person(as_read(agent_mems, f"agent {agent_id}'s memories"), reader)
         if readable:
             agent_stats.append({
                 "agent_id": agent_id,
@@ -136,7 +142,7 @@ async def get_memory_stats(db: Session, workspace_id: UUID, params: Dict[str, An
 
         # Fetch global memories
         global_memories = readable_by_person(
-            await service.get_all_memories(workspace_id=ws_id, limit=200) or [], reader,
+            as_read(await service.get_all_memories(workspace_id=ws_id, limit=200), "the workspace's memories"), reader,
         )
 
         # Also check per-agent memories for workspace agents
@@ -181,9 +187,12 @@ async def get_memory_stats(db: Session, workspace_id: UUID, params: Dict[str, An
             "total_agents": len(agents),
             "formatted": "\n".join(lines),
         }
+    except MemoryReadFailed as failed:  # the service logged the store's error; this names the read
+        logger.warning("[PlatformExecutor] Memory stats: the store failed the read of %s", failed)
+        return await failed_read_answer(service, MEMORY_STATS_FAILED)
     except Exception as e:
         logger.warning(f"[PlatformExecutor] Memory stats failed: {e}", exc_info=True)
-        return {"success": False, "error": "Memory service error: the stats could not be read."}
+        return {"success": False, "error": MEMORY_STATS_FAILED}
 
 
 def _roll_back(db: Session) -> None:

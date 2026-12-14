@@ -10,7 +10,9 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from modules.tools.discovery.memory_key_reads import readable_by_a_key, reads_as_a_key  # PRD-299 US-103
-from modules.tools.discovery.memory_off import durable_memory_off_answer, off_when_nothing_is_found
+from modules.tools.discovery.memory_off import (
+    MemoryReadFailed, as_read, durable_memory_off_answer, failed_read_answer, off_when_nothing_is_found,
+)
 from modules.tools.discovery.memory_owner import DRIVER  # the server-injected users.id of who drives the turn
 from modules.tools.discovery.room_reads import seen_in_a_room  # PRD-289 §5.6
 
@@ -81,6 +83,9 @@ async def search_memory(db: Session, workspace_id: UUID, params: Dict[str, Any])
         found = readable_by_person(in_tiers, params.get(DRIVER))
         kept = owners_memories(found, agents_document_names(db, workspace_id))
         return _memory_search_answer(query, kept, limit, (scanned, total_agents), len(found) - len(kept))
+    except MemoryReadFailed as failed:  # the service logged the store's error; this names the read
+        logger.warning("[PlatformExecutor] Memory search: the store failed the read of %s", failed)
+        return await failed_read_answer(service, MEMORY_SEARCH_FAILED)
     except Exception:
         logger.exception("[PlatformExecutor] Memory search failed")
         return {"success": False, "error": MEMORY_SEARCH_FAILED}
@@ -94,18 +99,19 @@ async def _memories_in_tiers(db: Session, service: Any, workspace_id: UUID, quer
     from core.models.core import Agent
 
     ws_id = str(workspace_id)
-    global_results = await service.search_long_term(workspace_id=ws_id, query=query, limit=limit)
+    global_results = as_read(
+        await service.search_long_term(workspace_id=ws_id, query=query, limit=limit), "the workspace's memories")
     if reads_as_a_key():  # PRD-299 US-103: the workspace's tier alone, as GET /api/memory/search gives a key
-        return [{**m, "_tier": "global"} for m in readable_by_a_key(global_results or [])], 0, 0
+        return [{**m, "_tier": "global"} for m in readable_by_a_key(global_results)], 0, 0
     agents = db.query(Agent.id).filter(Agent.workspace_id == workspace_id).limit(AGENTS_SEARCHED).all()
     total_agents = int(db.query(func.count(Agent.id)).filter(Agent.workspace_id == workspace_id).scalar() or 0)
     batches = await asyncio.gather(*[
         service.search_long_term(workspace_id=ws_id, query=query, agent_id=aid, limit=AGENT_MEMORIES)
         for (aid,) in agents
     ]) if agents else []
-    found = [{**m, "_tier": "global"} for m in (global_results or []) if isinstance(m, dict)]
+    found = [{**m, "_tier": "global"} for m in global_results if isinstance(m, dict)]
     for (aid,), batch in zip(agents, batches):
-        found += [{**m, "_tier": f"agent-{aid}"} for m in (batch or []) if isinstance(m, dict)]
+        found += [{**m, "_tier": f"agent-{aid}"} for m in as_read(batch, f"agent {aid}'s memories") if isinstance(m, dict)]
     return seen_in_a_room(found), len(agents), total_agents  # PRD-289 §5.6: a room's turn has no viewer
 
 
@@ -177,8 +183,9 @@ async def browse_memories(db: Session, workspace_id: UUID, params: Dict[str, Any
             results = await service.get_all_memories(
                 workspace_id=ws_id, limit=limit,
             )
+        results = as_read(results, "the workspace's memories")
         # PRD-299 US-103: on a key's turn, what GET /api/memory gives a key; PRD-206 Q7: else the person's own
-        found = readable_by_person(readable_by_a_key(results or []), params.get(DRIVER))
+        found = readable_by_person(readable_by_a_key(results), params.get(DRIVER))
         kept = owners_memories(found, agents_document_names(db, workspace_id))
         rules, unread = ([], {}) if query else await _asking_persons_rules(ws_id, params)
         rule_ids = {str(r.get("id")) for r in rules}
@@ -202,6 +209,9 @@ async def browse_memories(db: Session, workspace_id: UUID, params: Dict[str, Any
             **left_out_note(len(found) - len(kept)),
             **unread,
         }
+    except MemoryReadFailed as failed:  # the service logged the store's error; this names the read
+        logger.warning("[PlatformExecutor] browse_memories: the store failed the read of %s", failed)
+        return await failed_read_answer(service, MEMORY_STORE_UNAVAILABLE)
     except Exception:
         logger.exception("[PlatformExecutor] browse_memories failed")
         return {"success": False, "error": MEMORY_STORE_UNAVAILABLE}

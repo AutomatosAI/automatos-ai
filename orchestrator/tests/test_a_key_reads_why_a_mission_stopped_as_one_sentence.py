@@ -8,6 +8,11 @@ per kind of stop, chosen from the Mission's run state, on both kinds of card. Th
 ticket tools a key calls (``platform_list_tasks``, ``platform_get_task`` and
 ``platform_board_summary``) give it the same sentence; Auto's own turn reads the
 stored text.
+
+14 Dec 2026: the two ticket tools answer ``blocked_reason`` as well, on a card that has
+one. A key assigned its ticket to an agent, the workspace's approval rule stopped it
+(Blocked, "Awaiting human approval (grant #N)"), and neither tool said why: the key
+could list only the approvals it had asked for itself, and this one was the board's.
 """
 from __future__ import annotations
 
@@ -38,6 +43,7 @@ BUDGET_TEXT = "Paused: spent $4.00 of the $5.00 budget"
 FAILED_TEXT = "Step 2 failed: the owner's notes"
 PLAIN_TEXT = "The rota could not be sent"
 STEP_TEXT = "Step stalled: the supplier's reply quoted the owner's notes"
+APPROVAL_TEXT = "Awaiting human approval (grant #7): every ticket an agent runs is approved first"
 
 
 def test_the_sentence_comes_from_the_runs_state():
@@ -107,6 +113,7 @@ def cafe(engine, new_session):
         "paused": _card(s, ws, "Paused menu", "blocked", run=paused, blocked=BUDGET_TEXT),
         "failed": _card(s, ws, "Failed menu", "failed", run=failed, error=FAILED_TEXT),
         "plain": _card(s, ws, "Rota", "failed", error=PLAIN_TEXT, source="user"),
+        "waiting": _card(s, ws, "Reply to the supplier", "blocked", blocked=APPROVAL_TEXT, source="user"),
         "step": _step_card(s, ws, failed, "Order the bread"),
     }
     s.commit()
@@ -196,17 +203,25 @@ def _tool(cafe, new_session, handler, params):
         s.close()
 
 
-def _tool_lists(cafe, new_session):
+def _tool_rows(cafe, new_session):
     from modules.tools.discovery.board_task_list import list_board_tasks
 
-    return {t["id"]: t["error_message"] for t in _tool(cafe, new_session, list_board_tasks, {"limit": 100})["tasks"]}
+    return {t["id"]: t for t in _tool(cafe, new_session, list_board_tasks, {"limit": 100})["tasks"]}
 
 
-def _tool_reads(cafe, new_session, which):
+def _tool_lists(cafe, new_session):
+    return {card: row["error_message"] for card, row in _tool_rows(cafe, new_session).items()}
+
+
+def _tool_reads_card(cafe, new_session, which):
     from modules.tools.discovery.handlers_board_tasks import get_board_task
     from services.ticket_numbers import TicketId
 
-    return _tool(cafe, new_session, get_board_task, {"task_id": TicketId(cafe.ids[which])})["task"]["error_message"]
+    return _tool(cafe, new_session, get_board_task, {"task_id": TicketId(cafe.ids[which])})["task"]
+
+
+def _tool_reads(cafe, new_session, which):
+    return _tool_reads_card(cafe, new_session, which)["error_message"]
 
 
 def _tool_sums_up(cafe, new_session):
@@ -235,3 +250,35 @@ def test_autos_own_turn_reads_the_stored_text_through_the_ticket_tools(cafe, new
     assert listed[cafe.ids["cancelled"]] == CANCEL_TEXT and listed[cafe.ids["step"]] == STEP_TEXT
     assert _tool_reads(cafe, new_session, "rejected") == REJECT_TEXT
     assert _tool_sums_up(cafe, new_session)[cafe.ids["failed"]] == FAILED_TEXT
+
+
+WAITING = ("waiting", "paused", "step")
+
+
+def _why_each_waits(cafe, new_session):
+    """What the list and the one-ticket read each give as ``blocked_reason``, by card."""
+    rows = _tool_rows(cafe, new_session)
+    return {which: (rows[cafe.ids[which]]["blocked_reason"],
+                    _tool_reads_card(cafe, new_session, which)["blocked_reason"]) for which in WAITING}
+
+
+def test_a_keys_ticket_tools_say_why_a_ticket_waits(cafe, new_session):
+    """Before: neither tool answered ``blocked_reason`` at all, so a key saw Blocked and no reason."""
+    with _a_keys_turn():
+        why = _why_each_waits(cafe, new_session)
+        rows, rejected = _tool_rows(cafe, new_session), _tool_reads_card(cafe, new_session, "rejected")
+
+    assert why["waiting"] == (APPROVAL_TEXT, APPROVAL_TEXT)  # a ticket no Mission made: the stored reason
+    # a Mission's card and its step's card: the run's sentence, as the REST routes give a key
+    assert why["paused"] == (PAUSED_AT_BUDGET, PAUSED_AT_BUDGET) and why["step"] == (FAILED, FAILED)
+    # a card that waits for nothing carries no reason, and its error reads as it did
+    assert "blocked_reason" not in rows[cafe.ids["plain"]] and "blocked_reason" not in rejected
+    assert rows[cafe.ids["waiting"]]["error_message"] is None and rejected["error_message"] == PLAN_NOT_APPROVED
+
+
+def test_autos_own_turn_reads_the_stored_reason_through_the_ticket_tools(cafe, new_session):
+    why = _why_each_waits(cafe, new_session)
+
+    assert why["waiting"] == (APPROVAL_TEXT, APPROVAL_TEXT)
+    assert why["paused"] == (BUDGET_TEXT, BUDGET_TEXT) and why["step"] == (STEP_TEXT, STEP_TEXT)
+    assert "blocked_reason" not in _tool_rows(cafe, new_session)[cafe.ids["plain"]]
