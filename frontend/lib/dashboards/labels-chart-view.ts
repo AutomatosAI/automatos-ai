@@ -1,7 +1,7 @@
 /**
  * PRD-300, more chart kinds (14 Dec 2026) — the words a chart draws (components/dashboards/tiles/chart-*.tsx): the
  * "Other" part, the sentences a chart says when its figures cannot be drawn as its kind, the scale of a heatmap, the
- * "Showing" lines of a cut chart, the phrases of every kind's text alternative, the headers of a chart's table of
+ * "Showing" lines of a cut chart (and of one that draws fewer of a telemetry feed's series than it answered), the phrases of every kind's text alternative, the headers of a chart's table of
  * figures and the tile menu's "Show the figures". `chartAlt` and `partAlt` moved here from ./labels.ts. The kind's own
  * words (`CHART_KIND_ALT`, `CHART_KIND_WORDS`) stay in ./labels.ts.
  */
@@ -67,6 +67,11 @@ export const NO_WHOLE = 'No figure here is above zero, so there is no whole to d
 /** "Showing 24 of 31 columns": a heatmap too narrow for every column keeps the newest. */
 export function showingColumns(count: number, total: number): string {
   return `Showing ${count} of ${total} columns`
+}
+/** "Showing 1 of 3 series": a chart that draws fewer of a telemetry feed's series than its query answered. "Series",
+ * not "lines": true for bars and areas too. */
+export function showingSeries(count: number, total: number): string {
+  return `Showing ${count} of ${total} series`
 }
 /** The heatmap's scale, for a screen reader. */
 export const HEATMAP_SCALE = 'Scale, from least to most'

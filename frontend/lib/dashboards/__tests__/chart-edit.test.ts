@@ -1,13 +1,14 @@
 /**
  * PRD-300, more chart kinds — switching a chart's kind keeps its data where it fits and refuses with a sentence where
  * it does not; a target's ring and a figure's trend line are written on, and left out when off. No edit changes a
- * feed, and none touches the message given.
+ * feed, and none touches the message given. A binding reads one series of a live feed only at `series/<n>/points`
+ * with no leading zero, as the server's figure_feed.TELEMETRY_POINTS.
  */
 import { describe, expect, it } from 'vitest'
 
 import { ruleOf } from '@/lib/a2ui/chart-kinds'
 import { CHART_KINDS, type ChartKind } from '@/lib/a2ui/limits'
-import { chartDataOf, kindRefusal, setChartKind, setProgressRing, setStatTrend } from '../chart-edit'
+import { boundFeedKey, chartDataOf, kindRefusal, setChartKind, setProgressRing, setStatTrend } from '../chart-edit'
 import { componentOf, feedsOf } from '../document'
 import { NOT_A_CHART } from '../labels'
 import {
@@ -39,6 +40,25 @@ describe('the data family of a chart', () => {
     expect(family('literal_scatter')).toBe('pairs')
     expect(family('grid')).toBe('grid')
     expect(family('literal_grid')).toBe('grid')
+  })
+})
+
+describe('the feed a binding reads', () => {
+  it('reads one series of a live feed only where its number has no leading zero, as the server does', () => {
+    for (const n of ['0', '1', '10', '23']) {
+      expect(boundFeedKey({ '@path': `/feeds/requests/data/series/${n}/points` })).toBe('requests')
+    }
+    for (const n of ['007', '00', '01']) {
+      expect(boundFeedKey({ '@path': `/feeds/requests/data/series/${n}/points` })).toBeNull()
+    }
+  })
+
+  it('reads no feed from a near-miss path or a literal', () => {
+    for (const path of ['/feeds/requests/data/series/0/pointz', '/feeds/requests/data/a/b', '/feeds/requests/points']) {
+      expect(boundFeedKey({ '@path': path })).toBeNull()
+    }
+    expect(boundFeedKey({ '@path': '/feeds/requests/data/points' })).toBe('requests')
+    expect(boundFeedKey([{ x: 'Mon', y: 1 }])).toBeNull()
   })
 })
 

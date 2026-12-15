@@ -3,7 +3,8 @@
  * two or more series and none for one; a text alternative for every kind; the screen reader's table of every value,
  * cut at a hundred rows; the sentence a chart says when its figures cannot be drawn as its kind; and the height rule,
  * every kind's box at least the chart height. The chart library is stood in for (./recharts-stub.tsx) and the tile
- * is measured at a fixed width, as ./colour-each-bar.test.tsx does.
+ * is measured at a fixed width, as ./colour-each-bar.test.tsx does. Telemetry follow-up (15 Dec 2026): the note that a
+ * chart draws fewer of its feed's series than the query answered stands under the chart and under its table of figures.
  */
 import { cleanup, render, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -24,6 +25,7 @@ import {
   ofSeries,
   otherParts,
   showingColumns,
+  showingSeries,
 } from '@/lib/dashboards/labels-chart-view'
 
 const size = vi.hoisted(() => ({ width: 600 as number | null }))
@@ -33,6 +35,7 @@ vi.mock('../use-element-width', () => ({ useElementWidth: () => size.width }))
 
 import { CHART_HEIGHT } from '../chart-marks'
 import { ChartView } from '../chart-view'
+import { FiguresProvider } from '../tile-figures'
 
 const LABEL = 'Orders'
 const week = (label: string, from = 1) => ({ label, points: ['Mon', 'Tue', 'Wed', 'Thu'].map((x, at) => ({ x, y: from + at })) })
@@ -266,5 +269,31 @@ describe('the screen reader’s table', () => {
     const table = screen.getByRole('table', { name: LABEL })
     expect(within(table).getAllByRole('row')).toHaveLength(1 + 100 + 1)
     expect(within(table).getByText(andMore(30))).toBeInTheDocument()
+  })
+})
+
+describe('a chart that draws fewer of a telemetry feed’s series than its query answered', () => {
+  const ANSWERED = { series: [week('GET'), week('POST'), week('PUT')] }
+  const withFeed = (asTable: boolean) => {
+    const value = { asTable, data: ANSWERED, offer: () => undefined }
+    return render(
+      <FiguresProvider value={value}>
+        <ChartView label={LABEL} kind="line" series={[week('GET')]} showsFigures />
+      </FiguresProvider>,
+    )
+  }
+
+  it('says so under the chart', () => {
+    withFeed(false)
+    expect(screen.getByRole('img')).toBeInTheDocument()
+    expect(screen.getByText(showingSeries(1, 3))).toBeInTheDocument()
+  })
+
+  it('says so under its table of figures too, which holds the drawn series only', () => {
+    withFeed(true)
+    expect(screen.queryByRole('img')).toBeNull()
+    const heads = screen.getAllByRole('columnheader').map((cell) => cell.textContent)
+    expect(heads).toEqual(['Point', 'GET'])
+    expect(screen.getByText(showingSeries(1, 3))).toBeInTheDocument()
   })
 })

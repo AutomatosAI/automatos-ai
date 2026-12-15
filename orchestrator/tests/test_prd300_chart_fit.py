@@ -12,6 +12,9 @@
   series bound to a telemetry feed (15 Dec 2026): it binds to .../data/series/<n>/points of a series shape, since a
   telemetry feed keeps nothing at .../data/points and the chart would pass and draw empty. A chart of any kind on a
   LogQL log query with a series shape is refused: a log query answers rows, never series.
+* A near-miss path on a telemetry feed (.../data/series/0/pointz, .../data/a/b, /feeds/<key>/points, a series number
+  with a leading zero) is refused: its feed is the key after /feeds/, whatever follows it. ``bound_feed`` and
+  ``own_feed`` keep their answers. A log query in brackets is a log query.
 """
 from __future__ import annotations
 
@@ -24,6 +27,7 @@ from services.dashboards.chart_fit import (
 )
 from services.dashboards.feeds.definition import BAD_DS_SHAPE, checked_feed
 from services.dashboards.feeds.errors import FeedRefused
+from services.dashboards.figure_feed import bound_feed, own_feed, path_feed
 from services.module_host.module_pages import PageProblem
 
 SOURCE = {"kind": "automatos", "read": "board.stats"}
@@ -243,3 +247,57 @@ def test_a_chart_on_a_log_query_with_a_series_shape_is_refused(kind):
 
     assert _first_refusal(chart) == LOG_QUERY_NOT_SERIES.format(key="log_lines")
     assert "table shape" in LOG_QUERY_NOT_SERIES and "count_over_time" in LOG_QUERY_NOT_SERIES
+
+
+# ── a near-miss path on a telemetry feed (15 Dec 2026, follow-up) ────────────
+
+NEAR_MISSES = ["/feeds/requests/data/series/0/pointz", "/feeds/requests/data/a/b", "/feeds/requests/points",
+               "/feeds/requests/data/series/007/points", "/feeds/requests"]
+
+
+def _bound_chart(kind, path):
+    return {**_chart(kind), "series": [{"label": "requests", "points": {"@path": path}}]}
+
+
+@pytest.mark.parametrize("kind", [*FIRST_KINDS, "bar-horizontal", "radar"])
+@pytest.mark.parametrize("path", NEAR_MISSES)
+def test_a_near_miss_path_on_a_telemetry_feed_is_told_where_its_points_are(kind, path):
+    assert _first_refusal(_bound_chart(kind, path)) == NOT_TELEMETRY_POINTS.format(tile=TILE, n=1, path=f'"{path}"')
+
+
+@pytest.mark.parametrize("kind", FIRST_KINDS)
+@pytest.mark.parametrize("path", ["/feeds/orders_day/data/a/b", "/feeds/orders_day/points",
+                                  "/feeds/nowhere/data/series/0/pointz", "/feeds/nowhere/data/a/b"])
+def test_a_first_kind_with_a_near_miss_path_on_any_other_feed_or_an_unknown_key_is_still_never_refused(kind, path):
+    check_chart_fits([_bound_chart(kind, path)], FIRST_FEEDS)
+
+
+@pytest.mark.parametrize("n", ["0", "1", "10", "23"])
+def test_a_series_number_without_a_leading_zero_is_points(n):
+    check_chart_fits([_bound_chart("line", f"/feeds/requests/data/series/{n}/points")], FIRST_FEEDS)
+
+
+def test_bound_feed_and_own_feed_keep_their_answers_for_a_near_miss_path():
+    near = "/feeds/requests/data/series/0/pointz"
+    assert bound_feed({"@path": near}) == (near, "", "")
+    assert bound_feed({"@path": "/feeds/requests/data/series/0/points"}) == (
+        "/feeds/requests/data/series/0/points", "requests", "series/0/points")
+    assert own_feed({"value": {"@path": near}}) is None
+    assert own_feed({"value": {"@path": "/feeds/requests/data/value"}}) == "requests"
+
+
+@pytest.mark.parametrize("path, key", [
+    ("/feeds/requests/data/series/0/pointz", "requests"), ("/feeds/requests", "requests"), ("/feeds/requests/", "requests"),
+    ("/feeds/Requests/data/points", ""), ("/feed/requests/data/points", ""), ("feeds/requests/data/points", "")])
+def test_path_feed_reads_the_key_after_feeds_whatever_follows_it(path, key):
+    assert path_feed(path) == key
+
+
+@pytest.mark.parametrize("query", ["({app=\"shop\"})", "( {app=\"shop\"} |= \"error\" )"])
+def test_a_chart_on_a_log_query_in_brackets_with_a_series_shape_is_refused(query):
+    feeds = FIRST_FEEDS + (checked_feed("bracketed", {"source": {**LOGS, "query": query}, "shape": {"kind": "series"}}),)
+    chart = _bound_chart("line", "/feeds/bracketed/data/series/0/points")
+
+    with pytest.raises(PageProblem) as refused:
+        check_chart_fits([chart], feeds)
+    assert refused.value.message == LOG_QUERY_NOT_SERIES.format(key="bracketed")

@@ -3,14 +3,19 @@
  * past twelve categories, a radar past twelve, a funnel past eight stages, a scatter of one series whose feed held more
  * points than it gave (its shaped data's `total`), a heatmap too narrow for every date column. A whole that folds into "Other" needs
  * none: Other says how many it holds. Pure.
+ *
+ * Telemetry follow-up (15 Dec 2026): a chart that binds fewer series than its feed's query answered (a telemetry series
+ * answer's `series` list, the only shaped data that holds one) says "Showing 1 of 3 series", when its kind has no note
+ * of its own. A chat card checks one series at its trial; the query may answer more later. The chart's view also puts
+ * this note under its table of figures (./chart-view.tsx), which holds the drawn series only.
  */
 import type { ChartKind } from '@/lib/a2ui/limits'
 import { showing } from '@/lib/dashboards/labels'
-import { showingColumns } from '@/lib/dashboards/labels-chart-view'
+import { showingColumns, showingSeries } from '@/lib/dashboards/labels-chart-view'
 import type { FeedData } from '@/lib/dashboards/types'
 
 import { HORIZONTAL_MOST } from './chart-cartesian'
-import { xsOf, type ChartSeries } from './chart-data'
+import { hasPoints, xsOf, type ChartSeries } from './chart-data'
 import { FUNNEL_MOST, funnelStages, gridOf } from './chart-folds'
 import { columnFit } from './chart-heatmap-fit'
 import { RADAR_MOST } from './chart-unfit'
@@ -46,7 +51,16 @@ const NOTES: Readonly<Partial<Record<ChartKind, Note>>> = {
   },
 }
 
-/** The chart's footer, or null when it draws every figure it holds. */
+/** "Showing 1 of 3 series" when the feed's data holds a `series` list longer than the series the chart draws, else
+ * null. `data` may be null or hold anything: only a list counts. A chart with nothing to draw (its tile's state line
+ * says why) says nothing. */
+export function seriesNoteOf(series: readonly ChartSeries[], data: FeedData | null | undefined): string | null {
+  const answered = data?.series
+  if (!Array.isArray(answered) || !hasPoints(series)) return null
+  return answered.length > series.length ? showingSeries(series.length, answered.length) : null
+}
+
+/** The chart's footer, or null when it draws every figure it holds: its kind's own note first, else the series note. */
 export function chartNoteOf(kind: ChartKind, series: readonly ChartSeries[], width: number | null, data: FeedData | null | undefined): string | null {
-  return NOTES[kind]?.(series, width, data) ?? null
+  return NOTES[kind]?.(series, width, data) ?? seriesNoteOf(series, data)
 }

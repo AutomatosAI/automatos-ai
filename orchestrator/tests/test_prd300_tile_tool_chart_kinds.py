@@ -13,7 +13,7 @@
   .../data/series/0/points, a table as the known columns of its query (a log query's with presentation "log"), its
   limit held to the catalogue's; any other shape kind, any other chart kind, a log query with a series shape and an
   alert are refused with one sentence; its thresholds stay on the feed. The keys core names for its data are the
-  adapters' own.
+  adapters' own. A log query in brackets (``({app="shop"})``) is a log query; a metric query in brackets is not.
 """
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ from services.dashboards.draft import DRAFT_SURFACE_ID
 from services.dashboards.feeds.definition import checked_feeds
 from services.dashboards.telemetry import adapters
 from services.dashboards.telemetry.shaped import (
-    LOG_COLUMNS, LOG_QUERY_NOT_SERIES, METRIC_COLUMNS, TELEMETRY_CHART_KINDS, TELEMETRY_DATA_KEYS,
+    LOG_COLUMNS, LOG_QUERY_NOT_SERIES, METRIC_COLUMNS, TELEMETRY_CHART_KINDS, TELEMETRY_DATA_KEYS, is_log_query,
 )
 from services.module_host.module_pages import PageProblem
 
@@ -205,6 +205,30 @@ def test_a_log_query_with_a_series_shape_is_refused_and_its_value_allowed():
     assert _live_refusal({"kind": "series"}, LOKI_LOGS) == LOG_QUERY_NOT_SERIES.format(key=KEY)
     assert _live_laid_out({"kind": "value"}, LOKI_LOGS)[0]["component"] == "Stat"
     assert _live_laid_out({"kind": "series"}, LOKI_METRIC)[0]["component"] == "Chart"
+
+
+BRACKETED_LOGS = ["({app=\"shop\"})", "( {app=\"shop\"} |= \"error\" )", "((\n {app=\"shop\"}))"]
+BRACKETED_METRICS = ["(sum(rate({app=\"shop\"}[5m])))", "sum(count_over_time({app=\"shop\"}[5m]))"]
+
+
+@pytest.mark.parametrize("query", BRACKETED_LOGS)
+def test_a_log_query_in_brackets_is_a_log_query(query):
+    source = {**LOKI_LOGS, "query": query}
+
+    assert _live_refusal({"kind": "series"}, source) == LOG_QUERY_NOT_SERIES.format(key=KEY)
+    tile, _ = _live_laid_out({"kind": "table"}, source)
+    assert [column["key"] for column in tile["columns"]] == list(LOG_COLUMNS) and tile["presentation"] == "log"
+    assert is_log_query(source)
+
+
+@pytest.mark.parametrize("query", BRACKETED_METRICS)
+def test_a_metric_query_in_brackets_is_still_a_metric_query(query):
+    source = {**LOKI_METRIC, "query": query}
+
+    assert _live_laid_out({"kind": "series"}, source)[0]["component"] == "Chart"
+    tile, _ = _live_laid_out({"kind": "table"}, source)
+    assert [column["key"] for column in tile["columns"]] == list(METRIC_COLUMNS) and "presentation" not in tile
+    assert not is_log_query(source)
 
 
 @pytest.mark.parametrize("kind, drawn", [(None, "line"), ("line", "line"), ("area", "area"), ("bar", "bar")])

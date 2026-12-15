@@ -15,7 +15,9 @@
  *   the kind (./chart-unfit.ts) say why in the box.
  * - "Show the figures" in the tile's menu (./tile-figures.tsx) swaps the chart for a table of its figures, drawn by the
  *   Table's own view, and back.
- * - A footer says when a chart draws fewer figures than it holds (./chart-notes.ts).
+ * - A footer says when a chart draws fewer figures than it holds (./chart-notes.ts). The note that it draws fewer of a
+ *   telemetry feed's series than the query answered also stands under the table of figures, which holds the drawn
+ *   series only; the other kinds' notes stand under the chart alone.
  * - A bar chart of one series may colour each bar (`colourEachBar`); its bars are still named by their x.
  */
 import { useRef } from 'react'
@@ -31,7 +33,7 @@ import { drawnSeries } from './chart-folds'
 import { ChartLegend } from './chart-legend'
 import { CHART_HEIGHT } from './chart-marks'
 import { ChartMarks } from './chart-marks-view'
-import { chartNoteOf } from './chart-notes'
+import { chartNoteOf, seriesNoteOf } from './chart-notes'
 import { ChartScreenTable } from './chart-table'
 import { unfitReason } from './chart-unfit'
 import { TableView } from './table-view'
@@ -99,10 +101,14 @@ export function ChartView({ label, kind, series, format, colourEachBar, threshol
   const drawable = hasPoints(read)
   const { asTable, data } = useTileFigures(drawable)
   const figures = figuresOf(kind, read, format)
+  const tableNote = asTable ? seriesNoteOf(read, data) : null
   return (
     <div ref={box} className="flex min-w-0 flex-col gap-1.5">
       {asTable ? (
-        <TableView columns={figures.columns} rows={figures.rows} data={{ total: figures.rows.length }} showsFigures />
+        <>
+          <TableView columns={figures.columns} rows={figures.rows} data={{ total: figures.rows.length }} showsFigures />
+          {tableNote !== null && <p className={NOTE}>{tableNote}</p>}
+        </>
       ) : (
         <ChartPicture label={label} kind={kind} series={read} format={format} colourEachBar={colourEachBar} width={width} data={data}
           thresholds={thresholds} />

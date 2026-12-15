@@ -3,7 +3,8 @@
  * with a width when it has none, under a free id and a free feed key (its bindings following), reading a feed already
  * there when its definition is the same (thresholds count: two thresholds are two feeds), within the caps (12 feeds, 20
  * parts at the top, 40 parts), and never touching what it was given. A telemetry tile keeps its `series/0/points`
- * binding and its feed's thresholds.
+ * binding and its feed's thresholds. Blank thresholds (`null`, none, levels all null) are none, and a null level is
+ * one left out, so they never make a second copy of the same feed.
  */
 import { describe, expect, it } from 'vitest'
 
@@ -114,6 +115,29 @@ describe('a tile from the chat added to a dashboard', () => {
     const added = addCardTo(base, LIVE_CARD.document)
     expect(Object.keys(feedsOf(added.message))).toEqual(['live', LIVE_TILE])
     expect(componentOf(added.message, LIVE_TILE)?.feed).toBe(LIVE_TILE)
+  })
+
+  it('counts blank thresholds as none, and a null level as one left out', () => {
+    const { thresholds, ...bare } = LIVE_FEED
+    for (const blank of [null, {}, { warn: null }, { warn: null, critical: null }, { critical: undefined }]) {
+      expect(sameFeed(bare, { ...bare, thresholds: blank })).toBe(true)
+      expect(sameFeed({ ...bare, thresholds: null }, { ...bare, thresholds: blank })).toBe(true)
+    }
+    expect(sameFeed({ ...bare, thresholds: { warn: 50, critical: null } }, { ...bare, thresholds: { warn: 50 } })).toBe(true)
+    expect(sameFeed({ ...bare, thresholds: { warn: 50, critical: null } }, { ...bare, thresholds: { warn: 60 } })).toBe(false)
+    expect(sameFeed({ ...bare, thresholds: { warn: null } }, LIVE_FEED)).toBe(false)
+    expect(sameFeed({ ...bare, thresholds: { critical: null, ...thresholds } }, LIVE_FEED)).toBe(true)
+  })
+
+  it('reads a telemetry feed already there whose thresholds are null when the card has none', () => {
+    const bare = { source: LIVE_FEED.source, shape: LIVE_FEED.shape, every: LIVE_FEED.every }
+    const blankCard = pageOf(LIVE_CARD.document.createSurface.components, { [LIVE_TILE]: { ...bare, thresholds: { warn: null } } })
+    const base = pageOf([{ id: 'root', component: 'Stack', children: ['intro'] }, { id: 'intro', component: 'Text', text: 'Hi' }],
+      { live: { ...bare, thresholds: null } })
+    const added = addCardTo(base, blankCard)
+    expect(added.refused).toBeNull()
+    expect(Object.keys(feedsOf(added.message))).toEqual(['live'])
+    expect(componentOf(added.message, LIVE_TILE)?.feed).toBe('live')
   })
 
   it('keeps a width the tile already has', () => {
