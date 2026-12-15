@@ -347,11 +347,19 @@ async def get_alerts(db: Session, workspace_id: UUID, params: Dict[str, Any]) ->
 
     status_filter = params.get("status", "all")
     severity_filter = params.get("severity")
-    hours = min(params.get("hours", 24), 168)
+    raw_hours = params.get("hours", 24)
+    try:
+        parsed_hours = 24 if isinstance(raw_hours, bool) or raw_hours is None else int(raw_hours)
+    except (TypeError, ValueError):
+        parsed_hours = 24
+    hours = max(1, min(parsed_hours, 168))
 
     try:
-        conditions = ["created_at > NOW() - INTERVAL ':hours hours'"]
-        bind_params: Dict[str, Any] = {"hours": hours}
+        conditions = [
+            "workspace_id = CAST(:workspace_id AS uuid)",
+            "created_at > NOW() - (:hours * INTERVAL '1 hour')",
+        ]
+        bind_params: Dict[str, Any] = {"workspace_id": str(workspace_id), "hours": int(hours)}
 
         if status_filter and status_filter != "all":
             conditions.append("status = :status")
@@ -365,7 +373,7 @@ async def get_alerts(db: Session, workspace_id: UUID, params: Dict[str, Any]) ->
         rows = db.execute(
             text(f"""
                 SELECT alertname, severity, status, service,
-                       annotations, agent_response, created_at, resolved_at
+                       annotations, created_at, resolved_at
                 FROM infrastructure_alerts
                 WHERE {where_clause}
                 ORDER BY created_at DESC
@@ -386,7 +394,7 @@ async def get_alerts(db: Session, workspace_id: UUID, params: Dict[str, Any]) ->
                 "description": annotations.get("description", ""),
                 "created_at": r.created_at.isoformat() if r.created_at else None,
                 "resolved_at": r.resolved_at.isoformat() if r.resolved_at else None,
-                "investigated": bool(r.agent_response),
+                "investigated": bool(annotations.get("task_id") or annotations.get("room_id")),
             })
 
         # Summary
@@ -404,7 +412,7 @@ async def get_alerts(db: Session, workspace_id: UUID, params: Dict[str, Any]) ->
             formatted_lines.append(f"Total: {len(alerts)} alert(s) in last {hours}h\n")
 
             for a in alerts[:20]:
-                icon = "🔴" if a["severity"] == "critical" else "🟡" if a["severity"] == "warning" else "ℹ️"
+                icon = "🔴" if a["severity"] == "critical" else "🟡" if a["severity"] in ("warn", "warning") else "ℹ️"
                 status_icon = "🔥" if a["status"] == "firing" else "✅"
                 formatted_lines.append(
                     f"{icon}{status_icon} [{a['severity'].upper()}] {a['alert']} "

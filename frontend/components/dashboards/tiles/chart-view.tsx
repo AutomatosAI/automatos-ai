@@ -12,6 +12,7 @@ import { useRef } from 'react'
 import type { ChartKind } from '@/lib/a2ui/limits'
 import type { ValueFormat } from '@/lib/dashboards/format'
 import { showing } from '@/lib/dashboards/labels'
+import type { FeedThresholds } from '@/lib/dashboards/types'
 import { cn } from '@/lib/utils'
 
 import { CHART_HEIGHT, CartesianChart } from './chart-cartesian'
@@ -26,6 +27,7 @@ export interface ChartViewProps {
   readonly format?: ValueFormat
   /** Each bar its own colour (the catalogue's `colourEachBar`): honoured on bars with one series. */
   readonly colourEachBar?: boolean
+  readonly thresholds?: FeedThresholds | null
   readonly showsFigures: boolean
 }
 
@@ -58,16 +60,26 @@ interface MarksProps {
   readonly format?: ValueFormat
   readonly width: number | null
   readonly colourEachBar?: boolean
+  readonly thresholds?: FeedThresholds | null
 }
 
-function Marks({ kind, series, format, width, colourEachBar }: MarksProps) {
+function Marks({ kind, series, format, width, colourEachBar, thresholds }: MarksProps) {
   if (!hasPoints(series)) return null
   if (kind === 'parts') return <PartsChart parts={partsOf(series, format)} />
   if (width === null) return null
-  return <CartesianChart kind={kind} series={series} format={format} width={width} colourEachBar={colourEachBar} />
+  return (
+    <CartesianChart
+      kind={kind}
+      series={series}
+      format={format}
+      width={width}
+      colourEachBar={colourEachBar}
+      thresholds={thresholds}
+    />
+  )
 }
 
-export function ChartView({ label, kind, series, format, colourEachBar, showsFigures }: ChartViewProps) {
+export function ChartView({ label, kind, series, format, colourEachBar, thresholds, showsFigures }: ChartViewProps) {
   const box = useRef<HTMLDivElement>(null)
   const width = useElementWidth(box)
   const read = showsFigures ? seriesOf(series) : []
@@ -83,7 +95,7 @@ export function ChartView({ label, kind, series, format, colourEachBar, showsFig
         className={cn('flex min-w-0 flex-col gap-1.5', kind !== 'parts' && 'w-full')}
         style={kind === 'parts' ? undefined : { minHeight: CHART_HEIGHT }}
       >
-        <Marks kind={kind} series={read} format={format} width={width} colourEachBar={colourEachBar} />
+        <Marks kind={kind} series={read} format={format} width={width} colourEachBar={colourEachBar} thresholds={thresholds} />
       </div>
       {inAll > drawn && <p className="font-mono text-[10.5px] text-muted-foreground">{showing(drawn, inAll)}</p>}
     </>

@@ -27,7 +27,7 @@ from core.models.dashboards import DashboardFeedValue, TelemetryDatasource
 from core.models.workspaces import Workspace
 from services.a2ui_pages.catalogue import FEEDS_ROOT
 from services.a2ui_pages.document import dashboard_surface_id, data_model_update
-from services.dashboards.feed_claims import Claimed, by_workspace, settle
+from services.dashboards.feed_claims import Claimed, by_workspace
 from services.dashboards.feed_rows import follow_shown, utc_now
 from services.dashboards.feed_run import DbWork, FeedOutcome
 from services.dashboards.feed_states import datasource_sources, tool_state
@@ -154,13 +154,43 @@ def _settle_if_current(
     now: datetime,
     expected_rev: Optional[Tuple[bool, Any]],
 ) -> bool:
-    """Settle only if the datasource has not been deleted, disabled, or mutated while the query ran."""
+    """Atomically verify datasource revision + feed digest, settle outcome, and evaluate threshold in one txn."""
+    from core.models.dashboards import FEED_ERROR_MAX
+    from services.dashboards.feed_claims import GOOD_STATUSES
+    from services.dashboards.telemetry.threshold_alerts import evaluate_threshold_tick
+
+    row = (
+        db.query(DashboardFeedValue)
+        .filter(
+            DashboardFeedValue.workspace_id == item.workspace_id,
+            DashboardFeedValue.dashboard_id == item.dashboard_id,
+            DashboardFeedValue.feed_key == item.feed.key,
+        )
+        .with_for_update()
+        .first()
+    )
+    if row is None or row.definition_digest != item.feed.digest or row.feed_kind != KIND_DATASOURCE:
+        db.commit()
+        return False
+
     conn_id = item.feed.source.get("connection_id") if isinstance(item.feed.source, dict) else None
     if expected_rev is not None and conn_id:
         current_rev = _datasource_revision(db, item.workspace_id, str(conn_id))
         if current_rev is None or not current_rev[0] or current_rev != expected_rev:
+            db.rollback()
             return False
-    return settle(db, item, outcome, now)
+
+    if outcome.status in GOOD_STATUSES:
+        row.data, row.fetched_at, row.error, row.failures = outcome.data, now, None, 0
+    else:
+        row.error = (outcome.error or "")[:FEED_ERROR_MAX] or None
+        row.failures = int(row.failures or 0) + 1
+    row.status, row.duration_ms, row.tried_at = outcome.status, outcome.took_ms, now
+
+    if item.feed.alert and row.has_alert_rule:
+        evaluate_threshold_tick(db, row=row, feed=item.feed, outcome=outcome, now=now)
+    db.commit()
+    return True
 
 
 def _build_feed_updates(

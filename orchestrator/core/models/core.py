@@ -1737,6 +1737,17 @@ class BoardTask(Base):
         # requests race (api/agent_execute.py).
         Index('uq_board_tasks_api_idempotency', 'workspace_id', 'source_id', unique=True,
               postgresql_where=text("source_type = 'api' AND source_id IS NOT NULL")),
+        # PRD-308 W3: at most one open investigation task per workspace + alert fingerprint.
+        Index(
+            'uq_board_tasks_open_alert_fingerprint',
+            'workspace_id',
+            'source_id',
+            unique=True,
+            postgresql_where=text(
+                "source_type = 'alert' AND source_id IS NOT NULL "
+                "AND status NOT IN ('done', 'cancelled', 'closed', 'failed')"
+            ),
+        ),
         {'extend_existing': True},
     )
 
