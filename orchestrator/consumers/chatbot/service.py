@@ -650,65 +650,6 @@ class StreamingChatService:
     # Internal helpers
     # ─────────────────────────────────────────────────────────────────────
 
-    def _resolve_file_parts(self, messages: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-        """
-        DEPRECATED (PRD-127): Resolve document:// file parts to inline text content.
-
-        This is a 30-day compat layer for old messages with document:// URLs.
-        New messages use attachment_ids which are resolved via ContextService.build_context().
-        Sunset date: 2026-05-10 (30 days after PRD-127 ship).
-        """
-        from sqlalchemy import text as sa_text
-
-        resolved = []
-        for msg in messages:
-            parts = msg.get("parts")
-            if not parts:
-                resolved.append(msg)
-                continue
-
-            new_parts = []
-            for part in parts:
-                url = part.get("url") or ""
-                if part.get("type") == "file" and url.startswith("document://"):
-                    doc_id_str = url.replace("document://", "")
-                    filename = part.get("filename", "uploaded file")
-                    try:
-                        doc_id = int(doc_id_str)
-                        result = self.db.execute(
-                            sa_text(
-                                "SELECT content FROM document_chunks "
-                                "WHERE document_id = :doc_id ORDER BY chunk_index"
-                            ),
-                            {"doc_id": doc_id}
-                        )
-                        chunks = result.fetchall()
-                        if chunks:
-                            content = "\n\n".join(row.content for row in chunks)
-                            new_parts.append({
-                                "type": "text",
-                                "text": f"[Attached file: {filename}]\n{content}"
-                            })
-                            logger.info(f"[file-resolve] Injected document {doc_id} ({filename}, {len(chunks)} chunks) into chat context")
-                        else:
-                            new_parts.append({
-                                "type": "text",
-                                "text": f"[Attached file: {filename} — document is still being processed, content not yet available]"
-                            })
-                            logger.warning(f"[file-resolve] Document {doc_id} has no chunks yet")
-                    except Exception as e:
-                        logger.error(f"[file-resolve] Failed to resolve document {doc_id_str}: {e}")
-                        new_parts.append({
-                            "type": "text",
-                            "text": f"[Attached file: {filename} — could not load content]"
-                        })
-                else:
-                    new_parts.append(part)
-
-            resolved.append({**msg, "parts": new_parts})
-
-        return resolved
-
     def _extract_attachment_ids(self, messages: List[Dict[str, Any]]) -> List[str]:
         """
         PRD-127: Extract attachment_ids from the latest user message.
@@ -2529,9 +2470,6 @@ class StreamingChatService:
                 _agent_info["agent"]["name"] = "Auto CTO"
             yield self.streaming_handler.format_aisdk_data(_agent_info)
             await asyncio.sleep(0)
-
-            # Resolve file attachments (legacy document:// URLs - sunset 2026-05-10)
-            messages = self._resolve_file_parts(messages)
 
             # PRD-127: Extract attachment_ids and model_id for multimodal resolution
             _attachment_ids = self._extract_attachment_ids(messages)

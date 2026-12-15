@@ -153,10 +153,9 @@ Let's get stuff done! What can I help you with?"""
     ) -> str:
         """Extract text content from a message.
 
-        Legacy ``document://`` file parts are already resolved to text by
-        _resolve_file_parts in the service layer. Ephemeral attachments are
-        rendered by AttachmentResolver *after* this runs, so file parts it
-        owns are skipped here rather than described (PRD-223 S0.4).
+        Attachments are rendered by AttachmentResolver *after* this runs, so file parts it
+        owns are skipped here rather than described (PRD-223 S0.4); any other file part reads
+        as a name whose content is not available.
         """
         if msg.get('parts'):
             text_parts = []

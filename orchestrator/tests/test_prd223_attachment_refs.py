@@ -179,3 +179,36 @@ class TestIsExtractionFailure:
 
     def test_empty_is_not_a_sentinel(self):
         assert is_extraction_failure("") is False
+
+
+# ---------------------------------------------------------------------------
+# PRD-127 Phase 6 — the older link format is a name, like any part nothing resolves
+# ---------------------------------------------------------------------------
+
+class TestTheOlderLinkFormat:
+    PART = {"type": "file", "filename": FILENAME, "mediaType": "text/markdown", "url": "document://12"}
+    MARKER = f"[Attached file: {FILENAME} — {STALE_CLAIM}]"
+
+    def test_both_renderers_write_its_name_and_the_marker(self):
+        message = {"role": "user", "parts": [{"type": "text", "text": "Read this"}, self.PART]}
+        analysed = PromptAnalyzer._extract_message_content(None, message, [])
+        assert analysed == f"Read this\n{self.MARKER}"
+        assert self.MARKER in _parts_to_text([self.PART], [])
+
+    def test_the_chat_service_has_no_step_for_it(self):
+        from consumers.chatbot.service import StreamingChatService
+
+        assert not hasattr(StreamingChatService, "_resolve_file_parts")
+
+
+def test_the_attachment_log_line_names_part_types_and_never_their_words(caplog):
+    import logging
+
+    from api.chat_models import ChatMessageRequest
+    from api.chat_turn_history import with_attachments
+
+    message = ChatMessageRequest(role="user", parts=[{"type": "text", "text": "a private sentence"}])
+    with caplog.at_level(logging.INFO, logger="api.chat_turn_history"):
+        with_attachments([{"role": "user", "parts": []}], message)
+    assert "part_types=['text']" in caplog.text
+    assert "a private sentence" not in caplog.text
