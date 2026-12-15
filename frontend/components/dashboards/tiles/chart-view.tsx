@@ -15,7 +15,10 @@
  *   the kind (./chart-unfit.ts) say why in the box.
  * - "Show the figures" in the tile's menu (./tile-figures.tsx) swaps the chart for a table of its figures, drawn by the
  *   Table's own view, and back.
- * - A footer says when a chart draws fewer figures than it holds (./chart-notes.ts).
+ * - A footer says when a chart draws fewer figures than it holds (./chart-notes.ts). The note that it draws fewer of a
+ *   telemetry feed's series than the query answered also stands under the table of figures, which holds the drawn
+ *   series only; the other kinds' notes stand under the chart alone. It is said only when `seriesOnOwnFeed` (every
+ *   series bound to the tile's own feed, read from the raw component by the Chart's implementation); absent, never.
  * - A bar chart of one series may colour each bar (`colourEachBar`); its bars are still named by their x.
  */
 import { useRef } from 'react'
@@ -31,7 +34,7 @@ import { drawnSeries } from './chart-folds'
 import { ChartLegend } from './chart-legend'
 import { CHART_HEIGHT } from './chart-marks'
 import { ChartMarks } from './chart-marks-view'
-import { chartNoteOf } from './chart-notes'
+import { chartNoteOf, seriesNoteOf } from './chart-notes'
 import { ChartScreenTable } from './chart-table'
 import { unfitReason } from './chart-unfit'
 import { TableView } from './table-view'
@@ -47,6 +50,9 @@ export interface ChartViewProps {
   readonly colourEachBar?: boolean
   readonly thresholds?: FeedThresholds | null
   readonly showsFigures: boolean
+  /** True when every series is bound to the tile's own feed: only then may the chart say how many of that feed's
+   * series it draws (./chart-notes.ts). Absent is false. */
+  readonly seriesOnOwnFeed?: boolean
 }
 
 const BOX_STYLE = { minHeight: CHART_HEIGHT }
@@ -61,10 +67,11 @@ interface PictureProps {
   readonly width: number | null
   readonly data: FeedData | null | undefined
   readonly thresholds?: FeedThresholds | null
+  readonly seriesOnOwnFeed: boolean
 }
 
 /** The chart itself: its legend, its box (or the sentence saying why it cannot be drawn) and its footer. */
-function ChartPicture({ label, kind, series, format, colourEachBar, width, data, thresholds }: PictureProps) {
+function ChartPicture({ label, kind, series, format, colourEachBar, width, data, thresholds, seriesOnOwnFeed }: PictureProps) {
   const unfit = hasPoints(series) ? unfitReason(kind, series) : null
   if (unfit !== null) {
     return (
@@ -73,7 +80,7 @@ function ChartPicture({ label, kind, series, format, colourEachBar, width, data,
       </div>
     )
   }
-  const note = chartNoteOf(kind, series, width, data)
+  const note = chartNoteOf(kind, series, width, data, seriesOnOwnFeed)
   return (
     <>
       <ChartLegend kind={kind} series={drawnSeries(kind, series)} />
@@ -92,20 +99,24 @@ function ChartPicture({ label, kind, series, format, colourEachBar, width, data,
   )
 }
 
-export function ChartView({ label, kind, series, format, colourEachBar, thresholds, showsFigures }: ChartViewProps) {
+export function ChartView({ label, kind, series, format, colourEachBar, thresholds, showsFigures, seriesOnOwnFeed = false }: ChartViewProps) {
   const box = useRef<HTMLDivElement>(null)
   const width = useElementWidth(box)
   const read = showsFigures ? seriesOf(series) : []
   const drawable = hasPoints(read)
   const { asTable, data } = useTileFigures(drawable)
   const figures = figuresOf(kind, read, format)
+  const tableNote = asTable ? seriesNoteOf(read, data, seriesOnOwnFeed) : null
   return (
     <div ref={box} className="flex min-w-0 flex-col gap-1.5">
       {asTable ? (
-        <TableView columns={figures.columns} rows={figures.rows} data={{ total: figures.rows.length }} showsFigures />
+        <>
+          <TableView columns={figures.columns} rows={figures.rows} data={{ total: figures.rows.length }} showsFigures />
+          {tableNote !== null && <p className={NOTE}>{tableNote}</p>}
+        </>
       ) : (
         <ChartPicture label={label} kind={kind} series={read} format={format} colourEachBar={colourEachBar} width={width} data={data}
-          thresholds={thresholds} />
+          thresholds={thresholds} seriesOnOwnFeed={seriesOnOwnFeed} />
       )}
       {drawable && !asTable && <ChartScreenTable label={label} figures={figures} />}
     </div>

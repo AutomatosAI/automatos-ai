@@ -2,13 +2,15 @@
  * PRD-300, more chart kinds (14 Dec 2026, ruling 4) — "Show the figures": every chart's menu, for anyone, swaps the
  * chart for a table of its figures in place, drawn by the Table's own view, and "Show the chart" swaps it back. A tile
  * with no figures to show, and a figure, a list or a table, never offer it. The table holds every value, by kind.
- * The chart library is stood in for and every tile is measured at a fixed width.
+ * The chart library is stood in for and every tile is measured at a fixed width. Telemetry follow-up (15 Dec 2026): drawn
+ * through the Chart's implementation, the note that a chart draws fewer of its feed's series than the query answered
+ * stands under the chart and its table only when every series is bound to the tile's own feed.
  */
 import { cleanup, fireEvent, screen, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { tileMenu } from '@/lib/dashboards/labels'
-import { FIGURE_HEADS, SHOW_CHART, SHOW_FIGURES } from '@/lib/dashboards/labels-chart-view'
+import { FIGURE_HEADS, SHOW_CHART, SHOW_FIGURES, showingSeries } from '@/lib/dashboards/labels-chart-view'
 
 vi.mock('recharts', async () => (await import('./recharts-stub')).RECHARTS_STUB)
 vi.mock('../use-element-width', () => ({ useElementWidth: () => 600 }))
@@ -16,6 +18,7 @@ vi.mock('../use-element-width', () => ({ useElementWidth: () => 600 }))
 import { figuresOf } from '../chart-figures'
 import { stackedSeries } from '../chart-folds'
 import { chartSample, statSample } from '../components-page/sample-components'
+import { SHOP, bound, feedState, points, sampleMessage } from '../components-page/sample-parts'
 import { MEMBER, NOW, drawn, fixClock } from './tile-fixtures'
 
 fixClock()
@@ -108,5 +111,44 @@ describe('the figures, by kind', () => {
     const seven = [{ label: 'Sales', points: values.map((y, at) => ({ x: `Line ${at + 1}`, y })) }]
     const rows = values.map((y, at) => ({ x: `Line ${at + 1}`, y, share: y / 100 }))
     for (const kind of ['pie', 'parts', 'donut', 'treemap'] as const) expect(figuresOf(kind, seven).rows).toEqual(rows)
+  })
+})
+
+describe('the series note on a dashboard, through the Chart’s implementation', () => {
+  const LIVE = 'Requests a second'
+  const hours = (label: string) => ({ label, points: points([4, 7, 5], 'Hour ') })
+  const answered = (count: number) => ({ series: Array.from({ length: count }, (_unused, at) => hours(`Route ${at}`)) })
+  const liveChart = (series: readonly unknown[]) => ({ id: 'live', component: 'Chart', label: LIVE, kind: 'line', series, feed: 'live' })
+  const page = (series: readonly unknown[]) => sampleMessage('sample_live', ['live'], [liveChart(series)], {
+    live: feedState(NOW, { status: 'ok', source: SHOP, data: answered(3) }),
+    other: feedState(NOW, { status: 'ok', source: SHOP, data: answered(3) }),
+  })
+  const NOTE = /of \d+ (or more )?series$/
+
+  async function noteUnderChartAndTable(series: readonly unknown[]) {
+    drawn(page(series), MEMBER)
+    const region = await screen.findByRole('region', { name: LIVE })
+    await within(region).findByRole('img')
+    const underChart = within(region).queryByText(NOTE)?.textContent ?? null
+    const { menu } = await openMenu(LIVE)
+    fireEvent.click(within(menu).getByRole('menuitem', { name: SHOW_FIGURES }))
+    const table = await screen.findByRole('region', { name: LIVE })
+    await within(table).findAllByRole('columnheader')
+    return [underChart, within(table).queryByText(NOTE)?.textContent ?? null]
+  }
+
+  it('says how many of the feed’s series it draws when every series is on the tile’s own feed', async () => {
+    const own = [{ label: 'GET', points: bound('live', 'series/0/points') }]
+    expect(await noteUnderChartAndTable(own)).toEqual([showingSeries(1, 3, false), showingSeries(1, 3, false)])
+  })
+
+  it('says nothing when one series is from another feed', async () => {
+    const mixed = [{ label: 'GET', points: bound('live', 'series/0/points') }, { label: 'POST', points: bound('other', 'series/0/points') }]
+    expect(await noteUnderChartAndTable(mixed)).toEqual([null, null])
+  })
+
+  it('says nothing when one series is written into the page', async () => {
+    const written = [{ label: 'GET', points: bound('live', 'series/0/points') }, hours('Target')]
+    expect(await noteUnderChartAndTable(written)).toEqual([null, null])
   })
 })

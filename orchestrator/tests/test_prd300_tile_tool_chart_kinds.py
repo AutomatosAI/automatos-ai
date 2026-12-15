@@ -13,7 +13,8 @@
   .../data/series/0/points, a table as the known columns of its query (a log query's with presentation "log"), its
   limit held to the catalogue's; any other shape kind, any other chart kind, a log query with a series shape and an
   alert are refused with one sentence; its thresholds stay on the feed. The keys core names for its data are the
-  adapters' own.
+  adapters' own. A log query in brackets (``({app="shop"})``) is a log query; a metric query in brackets is not. An
+  answer keeps at most twenty series, the cut the browser's ``TELEMETRY_SERIES_MOST`` mirrors.
 """
 from __future__ import annotations
 
@@ -30,7 +31,7 @@ from services.dashboards.draft import DRAFT_SURFACE_ID
 from services.dashboards.feeds.definition import checked_feeds
 from services.dashboards.telemetry import adapters
 from services.dashboards.telemetry.shaped import (
-    LOG_COLUMNS, LOG_QUERY_NOT_SERIES, METRIC_COLUMNS, TELEMETRY_CHART_KINDS, TELEMETRY_DATA_KEYS,
+    LOG_COLUMNS, LOG_QUERY_NOT_SERIES, METRIC_COLUMNS, TELEMETRY_CHART_KINDS, TELEMETRY_DATA_KEYS, is_log_query,
 )
 from services.module_host.module_pages import PageProblem
 
@@ -207,6 +208,30 @@ def test_a_log_query_with_a_series_shape_is_refused_and_its_value_allowed():
     assert _live_laid_out({"kind": "series"}, LOKI_METRIC)[0]["component"] == "Chart"
 
 
+BRACKETED_LOGS = ["({app=\"shop\"})", "( {app=\"shop\"} |= \"error\" )", "((\n {app=\"shop\"}))"]
+BRACKETED_METRICS = ["(sum(rate({app=\"shop\"}[5m])))", "sum(count_over_time({app=\"shop\"}[5m]))"]
+
+
+@pytest.mark.parametrize("query", BRACKETED_LOGS)
+def test_a_log_query_in_brackets_is_a_log_query(query):
+    source = {**LOKI_LOGS, "query": query}
+
+    assert _live_refusal({"kind": "series"}, source) == LOG_QUERY_NOT_SERIES.format(key=KEY)
+    tile, _ = _live_laid_out({"kind": "table"}, source)
+    assert [column["key"] for column in tile["columns"]] == list(LOG_COLUMNS) and tile["presentation"] == "log"
+    assert is_log_query(source)
+
+
+@pytest.mark.parametrize("query", BRACKETED_METRICS)
+def test_a_metric_query_in_brackets_is_still_a_metric_query(query):
+    source = {**LOKI_METRIC, "query": query}
+
+    assert _live_laid_out({"kind": "series"}, source)[0]["component"] == "Chart"
+    tile, _ = _live_laid_out({"kind": "table"}, source)
+    assert [column["key"] for column in tile["columns"]] == list(METRIC_COLUMNS) and "presentation" not in tile
+    assert not is_log_query(source)
+
+
 @pytest.mark.parametrize("kind, drawn", [(None, "line"), ("line", "line"), ("area", "area"), ("bar", "bar")])
 def test_a_telemetry_series_is_a_chart_of_its_first_series(kind, drawn):
     tile, _ = _live_laid_out({"kind": "series"}, **({"kind": kind} if kind else {}))
@@ -287,3 +312,19 @@ def test_the_keys_core_names_for_telemetry_data_are_the_adapters_own():
         for series in data.get("series", []):
             written |= set(series) | {key for point in series["points"] for key in point}
     assert written == set(TELEMETRY_DATA_KEYS)
+
+
+# The most series the server keeps of a telemetry answer. The browser's ``TELEMETRY_SERIES_MOST`` in
+# frontend/components/dashboards/tiles/chart-notes.ts mirrors it to say "Showing 1 of 20 or more series".
+SERIES_KEPT = 20
+
+
+def test_a_telemetry_answer_keeps_at_most_twenty_series_as_the_browser_says():
+    """Fifty series shaped by the adapter, a Prometheus range and a Loki metric query alike, give twenty. The browser's
+    ``TELEMETRY_SERIES_MOST`` (frontend/components/dashboards/tiles/chart-notes.ts) mirrors this cut, so changing it
+    here fails this test until both are changed."""
+    result = [{"metric": {"__name__": "up", "service": f"route_{at}"}, "values": [[1, "1"], [2, "2"]]} for at in range(50)]
+    payload = {"data": {"resultType": "matrix", "result": result}}
+
+    assert len(adapters._shape_prometheus_range(payload, "tenant")["series"]) == SERIES_KEPT
+    assert len(adapters._shape_loki_payload(payload, "series", "tenant", 10)["series"]) == SERIES_KEPT

@@ -4,7 +4,8 @@
  * answers the dashboard as it was and the sentence that says why. The result is held as an unsaved change, never saved.
  *
  * - The tile's feed: a feed already on the dashboard with the same definition (its source, its shape and a telemetry
- *   feed's `thresholds`; how often it refreshes does not count) is read by the new tile too, and the card's own is left out. Otherwise the card's feed is
+ *   feed's `thresholds`, where `null`, none and levels all null are the same, as is a null level and one left out; how
+ *   often it refreshes does not count) is read by the new tile too, and the card's own is left out. Otherwise the card's feed is
  *   added under its own key, or a free one (`<key>_<n>`, cut to 32 characters) when that key is taken, and the tile's
  *   `feed` and every binding under `/feeds/<key>/` follow it. A dashboard reads at most 12 feeds.
  * - The tile's id: its own, or a free one of the same form when that id is taken.
@@ -42,12 +43,26 @@ function sortedKeys(value: unknown): unknown {
 }
 
 /**
- * True when two feeds read the same source in the same shape with the same thresholds (none on both is the same); how
- * often each refreshes does not count. Two thresholds are two Warn and Critical lines, so two feeds.
+ * A feed's thresholds as they count when two feeds are compared: each level that holds a value, or undefined when none
+ * does. A level that is null is the same as one left out, and `null`, none and an object of null levels are all no
+ * thresholds. The server's `_checked_thresholds` (orchestrator/services/dashboards/feeds/definition.py) stores none
+ * only for a missing key or null, refuses `{}` and levels all null (BAD_THRESHOLDS), and drops a null level beside a
+ * set one; here they only need to compare as the same feed. A level of 0 is a real threshold.
+ */
+function thresholdsSaid(thresholds: unknown): unknown {
+  if (!isRecord(thresholds)) return thresholds ?? undefined
+  const levels = Object.entries(thresholds).filter(([, level]) => level !== null && level !== undefined)
+  return levels.length === 0 ? undefined : Object.fromEntries(levels)
+}
+
+/**
+ * True when two feeds read the same source in the same shape with the same thresholds (blank thresholds on both are
+ * the same: `thresholdsSaid`); how often each refreshes does not count. Two thresholds of different numbers are two
+ * Warn and Critical lines, so two feeds.
  */
 export function sameFeed(one: FeedDefinition, other: FeedDefinition): boolean {
   const said = (feed: FeedDefinition) =>
-    JSON.stringify(sortedKeys({ source: feed.source, shape: feed.shape, thresholds: feed.thresholds }))
+    JSON.stringify(sortedKeys({ source: feed.source, shape: feed.shape, thresholds: thresholdsSaid(feed.thresholds) }))
   return said(one) === said(other)
 }
 

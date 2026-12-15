@@ -11,8 +11,9 @@ series     ``{"series": [{"label", "points": [{"x": an ISO time, "y"}]}]}``: ser
            ``/feeds/<key>/data/series/<n>/points``, counted from 0, never at ``.../data/points``. A log
            query with a series shape answers ``{"rows", "total"}``, never series, so its chart would draw
            empty: the save check and the tile tool refuse it (``is_log_series``, ``LOG_QUERY_NOT_SERIES``)
-table      a log query (LogQL that starts with a stream selector, ``{``): ``{"rows": [{"timestamp", "level",
-           "app", "message"}], "total"}`` (``LOG_COLUMNS``); a PromQL query or a LogQL metric query:
+table      a log query (LogQL that starts with a stream selector, ``{``, past any leading brackets and spaces):
+           ``{"rows": [{"timestamp", "level", "app", "message"}], "total"}`` (``LOG_COLUMNS``); a PromQL
+           query or a LogQL metric query:
            ``{"rows": [{"metric", "label", "value"}], "total"}`` (``METRIC_COLUMNS``)
 =========  ===========================================================================================
 
@@ -29,8 +30,10 @@ from services.dashboards.feeds.definition import KIND_DATASOURCE
 from services.dashboards.shapes.apply import shaped_keys
 
 ENGINE_LOKI = "loki"
-# A LogQL log query starts with its stream selector; a metric query starts with a function or an aggregation.
+# A LogQL log query starts with its stream selector, perhaps inside brackets (``({app="shop"})``); a metric query
+# starts with a function or an aggregation, inside brackets or not.
 LOG_QUERY_START = "{"
+LOG_QUERY_LEAD = "( \t\r\n"
 VALUE, SERIES, ROWS, TOTAL = "value", "series", "rows", "total"
 SERIES_LABEL, POINTS, POINT_X, POINT_Y = "label", "points", "x", "y"
 LOG_TIME = "timestamp"
@@ -50,9 +53,11 @@ LOG_QUERY_NOT_SERIES = ("The feed '{key}' is a LogQL log query, which answers ro
 
 def is_log_query(source: Mapping[str, Any]) -> bool:
     """Whether a datasource feed's ``source`` is a LogQL log query, whose table rows are log lines (module
-    docstring). The query is stored stripped, and the tenant enforcer refuses a comment before it."""
+    docstring): its first character past any leading brackets and spaces is ``{``, so ``( {app="shop"} |= "error" )``
+    is one and ``(sum(rate({app="shop"}[5m])))`` is not. The query is stored stripped, and the tenant enforcer
+    refuses a comment before it."""
     query = source.get("query")
-    return source.get("engine") == ENGINE_LOKI and isinstance(query, str) and query.lstrip().startswith(
+    return source.get("engine") == ENGINE_LOKI and isinstance(query, str) and query.lstrip(LOG_QUERY_LEAD).startswith(
         LOG_QUERY_START)
 
 

@@ -17,7 +17,10 @@ tool and its tile tool are held to it. Each refusal is a ``PageProblem`` (422) w
 The four kinds a page could be before (``FIRST_KINDS``: bar, line, area, parts) are held to one rule only, so
 every dashboard saved before still passes: **a series of a first kind bound to a telemetry feed** binds to
 ``.../data/series/<n>/points`` of a feed whose shape is a series (``NOT_TELEMETRY_POINTS``, ``WRONG_SHAPE``), since a
-telemetry feed keeps nothing at ``.../data/points`` and such a chart would pass and draw empty (15 Dec 2026). Any
+telemetry feed keeps nothing at ``.../data/points`` and such a chart would pass and draw empty (15 Dec 2026). A
+series' feed is the key after ``/feeds/`` whatever follows it, so a near-miss path on a telemetry feed
+(``.../data/series/0/pointz``, ``.../data/a/b``, ``/feeds/<key>/points``) is refused too, and ``<n>`` has no
+leading zero (``figure_feed.TELEMETRY_POINTS``). Any
 chart's series, of a first kind or a new one, bound to a telemetry feed whose LogQL log query has a series shape is
 refused too (``LOG_QUERY_NOT_SERIES``): a log query answers rows, never series, so it would draw empty as well. Any
 other series of a first kind is never refused here, whatever it binds: one bound to any other feed, to a feed key the
@@ -34,7 +37,7 @@ from services.a2ui_pages.chart_kinds import (
 )
 from services.dashboards.feeds.definition import KIND_DATASOURCE, Feed
 from services.dashboards.feeds.describe import AGGREGATE_SAID, field_said
-from services.dashboards.figure_feed import Bound, bound_feed, is_telemetry_points, own_feed
+from services.dashboards.figure_feed import Bound, bound_feed, is_telemetry_points, own_feed, path_feed
 from services.dashboards.shapes.check import NUMBER_KINDS, SERIES
 from services.dashboards.telemetry.shaped import LOG_QUERY_NOT_SERIES, is_log_series
 from services.module_host.errors import shown
@@ -103,11 +106,20 @@ def _series_of(item: Mapping[str, Any]) -> List[Any]:
     return item.get(SERIES_KEY) if isinstance(item.get(SERIES_KEY), list) else []
 
 
+def _series_bound(entry: Any) -> Optional[Bound]:
+    """A series' binding, its feed's key read from ``/feeds/<key>/`` whatever follows it (``figure_feed.path_feed``):
+    a near-miss path such as ``.../data/series/0/pointz`` still names its feed, so a telemetry feed refuses it."""
+    bound = bound_feed(entry.get(POINTS_KEY)) if isinstance(entry, Mapping) else None
+    if bound is None or bound[1]:
+        return bound
+    return (bound[0], path_feed(bound[0]), "")
+
+
 def _bound_series(item: Mapping[str, Any]) -> List[Tuple[int, Bound]]:
     """Each series of the chart bound to a path, counted from 1 as a sentence names it, with its binding."""
     found = []
     for n, entry in enumerate(_series_of(item), start=1):
-        bound = bound_feed(entry.get(POINTS_KEY)) if isinstance(entry, Mapping) else None
+        bound = _series_bound(entry)
         if bound is not None:
             found.append((n, bound))
     return found
