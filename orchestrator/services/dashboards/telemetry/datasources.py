@@ -336,6 +336,8 @@ def _purge_dependent_cache(
             row.alert_active_fired_at = None
             row.alert_cooldown_until = None
             row.alert_clean_ticks = 0
+            row.alert_active_task_id = None
+            row.alert_active_room_id = None
             purged += 1
     db.flush()
     return purged

@@ -159,13 +159,6 @@ def _settle_if_current(
     from services.dashboards.feed_claims import GOOD_STATUSES
     from services.dashboards.telemetry.threshold_alerts import evaluate_threshold_tick
 
-    conn_id = item.feed.source.get("connection_id") if isinstance(item.feed.source, dict) else None
-    if expected_rev is not None and conn_id:
-        current_rev = _datasource_revision(db, item.workspace_id, str(conn_id))
-        if current_rev is None or not current_rev[0] or current_rev != expected_rev:
-            db.rollback()
-            return False
-
     row = (
         db.query(DashboardFeedValue)
         .filter(
@@ -179,6 +172,13 @@ def _settle_if_current(
     if row is None or row.definition_digest != item.feed.digest or row.feed_kind != KIND_DATASOURCE:
         db.commit()
         return False
+
+    conn_id = item.feed.source.get("connection_id") if isinstance(item.feed.source, dict) else None
+    if expected_rev is not None and conn_id:
+        current_rev = _datasource_revision(db, item.workspace_id, str(conn_id))
+        if current_rev is None or not current_rev[0] or current_rev != expected_rev:
+            db.rollback()
+            return False
 
     if outcome.status in GOOD_STATUSES:
         row.data, row.fetched_at, row.error, row.failures = outcome.data, now, None, 0

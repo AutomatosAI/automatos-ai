@@ -6,12 +6,28 @@ Create Date: 2026-12-15
 """
 from __future__ import annotations
 
+import sqlalchemy as sa
 from alembic import op
 
 revision = "prd308_w3_threshold_alerts_20261215"
 down_revision = "prd308_w1_telemetry_20261215"
 branch_labels = None
 depends_on = None
+
+_CONCURRENT_INDEXES = (
+    (
+        "idx_infra_alerts_workspace_status_created",
+        "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_infra_alerts_workspace_status_created "
+        "ON infrastructure_alerts (workspace_id, status, created_at DESC)",
+    ),
+    (
+        "uq_board_tasks_open_alert_fingerprint",
+        "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS uq_board_tasks_open_alert_fingerprint "
+        "ON board_tasks (workspace_id, source_id) "
+        "WHERE source_type = 'alert' AND source_id IS NOT NULL "
+        "AND status NOT IN ('done', 'cancelled', 'closed', 'failed')",
+    ),
+)
 
 
 def upgrade() -> None:
@@ -67,36 +83,18 @@ def upgrade() -> None:
     op.execute("CREATE INDEX IF NOT EXISTS idx_infra_alerts_alertname ON infrastructure_alerts(alertname)")
     op.execute("CREATE INDEX IF NOT EXISTS idx_infra_alerts_created ON infrastructure_alerts(created_at DESC)")
     with op.get_context().autocommit_block():
-        op.execute(
-            """
-            DO $$
-            DECLARE idx TEXT;
-            BEGIN
-                FOR idx IN
-                    SELECT c.relname
-                    FROM pg_index i
-                    JOIN pg_class c ON c.oid = i.indexrelid
-                    WHERE NOT i.indisvalid
-                      AND c.relname IN (
-                          'idx_infra_alerts_workspace_status_created',
-                          'uq_board_tasks_open_alert_fingerprint'
-                      )
-                LOOP
-                    EXECUTE 'DROP INDEX CONCURRENTLY IF EXISTS ' || quote_ident(idx);
-                END LOOP;
-            END $$;
-            """
-        )
-        op.execute(
-            "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_infra_alerts_workspace_status_created "
-            "ON infrastructure_alerts (workspace_id, status, created_at DESC)"
-        )
-        op.execute(
-            "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS uq_board_tasks_open_alert_fingerprint "
-            "ON board_tasks (workspace_id, source_id) "
-            "WHERE source_type = 'alert' AND source_id IS NOT NULL "
-            "AND status NOT IN ('done', 'cancelled', 'closed', 'failed')"
-        )
+        bind = op.get_bind()
+        for idx_name, create_sql in _CONCURRENT_INDEXES:
+            invalid = bind.execute(
+                sa.text(
+                    "SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
+                    "WHERE c.relname = :name AND NOT i.indisvalid"
+                ),
+                {"name": idx_name},
+            ).first()
+            if invalid:
+                op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {idx_name}")
+            op.execute(create_sql)
 
 
 def downgrade() -> None:
