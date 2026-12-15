@@ -55,6 +55,39 @@ export const NOTIFICATION_SETTINGS_HREF = settingsSectionHref('notifications')
  * navigating nowhere. Every Command Center link is a section's own address
  * (lib/command-center/sections.ts, PRD-292 §4.1).
  */
+function secondaryLinkFor(linkType: string, linkId: string | null): string | null {
+  switch (linkType) {
+    // PRD-251 US-206: a social post waiting for approval → that post in the Socials tab.
+    case 'social_post':
+      return linkId ? `/deliverables?tab=socials&post=${linkId}` : '/deliverables?tab=socials'
+    // PRD-251B/C: a plan's notice → its page; a batch to review → the Queue; the weekly note → the plan's Posted.
+    case 'social_plan':
+      return linkId ? `/deliverables?tab=socials&view=plans&plan=${linkId}` : '/deliverables?tab=socials&view=plans'
+    case 'social_batch':
+      return '/deliverables?tab=socials&view=queue'
+    case 'social_posted':
+      return linkId ? `/deliverables?tab=socials&view=posted&plan=${linkId}` : '/deliverables?tab=socials&view=posted'
+    // PRD-268 US-W01a: a suggestion_ready row → its card in the Command Center's Suggested list.
+    case 'suggestion':
+      return linkId ? suggestionHref(linkId) : SUGGESTED_HREF
+    // PRD-286 US-505: an app's sign-in expired → its popup on Tools & Integrations, with Reconnect.
+    case 'app_connection':
+      return linkId ? toolsAppPath(linkId) : TOOLS_PATH
+    // PRD-287 US-406: a key in use stopped working, or a model agents are on was retired → Settings → Models.
+    case 'model_key':
+    case 'model':
+      return SETTINGS_MODELS_PATH
+    // PRD-299 Wave 3: a server key's message to the owner → Settings → API keys, where the key is kept.
+    case 'server_key':
+      return settingsSectionHref('api-keys')
+    // PRD-308 Wave 4: a dashboard threshold alert → that dashboard.
+    case 'dashboard':
+      return linkId ? `/dashboards/${encodeURIComponent(linkId)}` : '/dashboards'
+    default:
+      return null
+  }
+}
+
 export function linkFor(row: NotificationRow): string | null {
   const { link_type, link_id } = row
   if (!link_type) return null
@@ -95,34 +128,8 @@ export function linkFor(row: NotificationRow): string | null {
     // board opens the ticket it was asked on, at the question.
     case 'question':
       return link_id ? questionIdHref(link_id) : QUESTIONS_HREF
-    // PRD-251 US-206: a social post waiting for approval → that post in the Socials tab.
-    case 'social_post':
-      return link_id ? `/deliverables?tab=socials&post=${link_id}` : '/deliverables?tab=socials'
-    // PRD-251B/C: a plan's notice → its page; a batch to review → the Queue; the weekly note → the plan's Posted.
-    case 'social_plan':
-      return link_id ? `/deliverables?tab=socials&view=plans&plan=${link_id}` : '/deliverables?tab=socials&view=plans'
-    case 'social_batch':
-      return '/deliverables?tab=socials&view=queue'
-    case 'social_posted':
-      return link_id ? `/deliverables?tab=socials&view=posted&plan=${link_id}` : '/deliverables?tab=socials&view=posted'
-    // PRD-268 US-W01a: a suggestion_ready row → its card in the Command Center's Suggested list.
-    case 'suggestion':
-      return link_id ? suggestionHref(link_id) : SUGGESTED_HREF
-    // PRD-286 US-505: an app's sign-in expired → its popup on Tools & Integrations, with Reconnect.
-    case 'app_connection':
-      return link_id ? toolsAppPath(link_id) : TOOLS_PATH
-    // PRD-287 US-406: a key in use stopped working, or a model agents are on was retired → Settings → Models.
-    case 'model_key':
-    case 'model':
-      return SETTINGS_MODELS_PATH
-    // PRD-299 Wave 3: a server key's message to the owner → Settings → API keys, where the key is kept.
-    case 'server_key':
-      return settingsSectionHref('api-keys')
-    // PRD-308 Wave 4: a dashboard threshold alert → that dashboard.
-    case 'dashboard':
-      return link_id ? `/dashboards/${encodeURIComponent(link_id)}` : '/dashboards'
     default:
-      return null
+      return secondaryLinkFor(link_type, link_id)
   }
 }
 
