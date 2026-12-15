@@ -8,7 +8,10 @@
 * A figure's trend binds to .../data/trend of its own feed, whose shape has a trend.
 * A telemetry feed (PRD-308) answers several series at once: each binds to .../data/series/<n>/points, they are left
   out of the one-scale test, and its query never answers pairs, a grid or a trend.
-* A document of each kind that fits passes; the four first kinds are never refused, whatever they bind.
+* A document of each kind that fits passes; the four first kinds are never refused, whatever they bind, but for a
+  series bound to a telemetry feed (15 Dec 2026): it binds to .../data/series/<n>/points of a series shape, since a
+  telemetry feed keeps nothing at .../data/points and the chart would pass and draw empty. A chart of any kind on a
+  LogQL log query with a series shape is refused: a log query answers rows, never series.
 """
 from __future__ import annotations
 
@@ -16,7 +19,7 @@ import pytest
 
 from services.a2ui_pages.chart_kinds import FIRST_KINDS, agreeing, rule_of
 from services.dashboards.chart_fit import (
-    NOT_ONE_SCALE, NOT_POINTS, NOT_TELEMETRY_POINTS, TREND_NO_FEED, TREND_NO_TREND, TREND_NOT_OWN, TREND_NOT_TREND, WRONG_SHAPE,
+    LOG_QUERY_NOT_SERIES, NOT_ONE_SCALE, NOT_POINTS, NOT_TELEMETRY_POINTS, TREND_NO_FEED, TREND_NO_TREND, TREND_NOT_OWN, TREND_NOT_TREND, WRONG_SHAPE,
     check_chart_fits,
 )
 from services.dashboards.feeds.definition import BAD_DS_SHAPE, checked_feed
@@ -184,3 +187,59 @@ def test_a_telemetry_query_never_answers_pairs_a_grid_or_a_trend(shape):
         checked_feed("requests", {"source": TELEMETRY, "shape": shape})
 
     assert refused.value.message == BAD_DS_SHAPE.format(key="requests")
+
+
+# ── a first kind on a telemetry feed (15 Dec 2026) ───────────────────────────
+
+LOGS = {"kind": "datasource", "connection_id": "11111111-1111-1111-1111-111111111111", "engine": "loki",
+        "query": "{app=\"shop\"} |= \"error\""}
+FIRST_FEEDS = LIVE_FEEDS + (checked_feed("logs", {"source": LOGS, "shape": {"kind": "table"}}),
+                            checked_feed("errors", {"source": TELEMETRY, "shape": {"kind": "value"}}),
+                            checked_feed("log_lines", {"source": LOGS, "shape": {"kind": "series"}}))
+
+
+def _first_refusal(chart):
+    with pytest.raises(PageProblem) as refused:
+        check_chart_fits([chart], FIRST_FEEDS)
+    assert refused.value.status == 422
+    return refused.value.message
+
+
+@pytest.mark.parametrize("kind", FIRST_KINDS)
+def test_a_first_kind_binds_each_telemetry_series_where_it_is(kind):
+    check_chart_fits([_live_chart(kind, "series/0/points", "series/1/points")], FIRST_FEEDS)
+
+
+@pytest.mark.parametrize("kind", FIRST_KINDS)
+@pytest.mark.parametrize("name", ["points", "series", "rows"])
+def test_a_first_kind_bound_where_a_telemetry_feed_keeps_no_points_is_told_where_they_are(kind, name):
+    assert _first_refusal(_live_chart(kind, "series/0/points", name)) == NOT_TELEMETRY_POINTS.format(
+        tile=TILE, n=2, path=f'"/feeds/requests/data/{name}"')
+
+
+@pytest.mark.parametrize("kind", FIRST_KINDS)
+@pytest.mark.parametrize("key, shape", [("logs", "table"), ("errors", "value")])
+def test_a_first_kind_on_a_telemetry_feed_that_is_not_a_series_is_refused_naming_its_shape(kind, key, shape):
+    rule = rule_of(kind)
+    chart = {**_chart(kind), "series": [{"label": key, "points": {"@path": f"/feeds/{key}/data/series/0/points"}}]}
+
+    assert _first_refusal(chart) == WRONG_SHAPE.format(tile=TILE, said=rule.said, verb=agreeing(rule, "reads"), n=1,
+                                                       key=key, shape=shape, needs="a series shape")
+
+
+@pytest.mark.parametrize("kind", FIRST_KINDS)
+def test_a_first_kind_is_still_never_refused_on_any_other_feed_a_literal_or_an_unknown_key(kind):
+    written = {"label": "written", "points": [{"x": "Mon", "y": 1}]}
+    unknown = {"label": "nowhere", "points": {"@path": "/feeds/nowhere/data/points"}}
+    chart = {**_chart(kind, "orders_day", "customers", name="rows"), "series": [
+        *_series("orders_day", "customers", name="rows"), written, unknown]}
+
+    check_chart_fits([chart], FIRST_FEEDS)
+
+
+@pytest.mark.parametrize("kind", [*FIRST_KINDS, "bar-horizontal", "radar"])
+def test_a_chart_on_a_log_query_with_a_series_shape_is_refused(kind):
+    chart = {**_chart(kind), "series": [{"label": "lines", "points": {"@path": "/feeds/log_lines/data/series/0/points"}}]}
+
+    assert _first_refusal(chart) == LOG_QUERY_NOT_SERIES.format(key="log_lines")
+    assert "table shape" in LOG_QUERY_NOT_SERIES and "count_over_time" in LOG_QUERY_NOT_SERIES

@@ -23,6 +23,9 @@ and the caller is the person the server says the call is made for (``handlers_da
   offset that reads on and a sentence that says how to see one action's schemas: ``search`` with its name. One
   action that does not fit with its schemas gets its output schema as an outline, then both as outlines, or, if
   even those do not fit, is listed without them, with a sentence that says so.
+* With ``datasource`` (while live telemetry is on): that telemetry datasource's outline, how to write and bind its
+  feed first, then its metric names as many whole as fit, with the offset that reads on
+  (``dashboard_source_datasource``, 15 Dec 2026). No label value is ever in it.
 
 Nothing here asks the app: the names and schemas come from the action cache.
 """
@@ -35,6 +38,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from modules.tools.discovery.dashboard_source_datasource import datasource_answer
 from modules.tools.discovery.dashboard_source_search import ActionText, Found, found, search_words, short_what
 from modules.tools.discovery.dashboard_sources_overview import fitted_sources
 from modules.tools.discovery.fitted_answers import BAD_OFFSET, Answer, Window, fitted_page, offset_of
@@ -240,7 +244,7 @@ def _sources(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Dict
 
         if not config.DASHBOARD_TELEMETRY_ENABLED:
             raise PageProblem(UNFIT, TELEMETRY_OFF)
-        return {"success": True, "datasource": datasource_metadata_sync(db, workspace_id, datasource)}
+        return datasource_answer(datasource_metadata_sync(db, workspace_id, datasource), offset)
     if app is None:
         return fitted_sources(dashboard_sources(db, caller, None), offset)
     try:

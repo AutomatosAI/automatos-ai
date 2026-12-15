@@ -35,6 +35,28 @@ any other table                             ``Table`` of the shape's columns, a 
 A kind that compares two or more series (bars and a line; stacked bars or areas from a series shape) needs more
 than one feed, so one tile never takes it: each measure is its own tile. The draft's checks (``draft.check_draft``)
 run on the result before anything is handed over.
+
+A telemetry feed (PRD-308, a ``datasource`` source; 15 Dec 2026) answers data of its own form whatever else its shape
+says (``telemetry.shaped``), so its tile is laid out from the shape's kind alone, never from its columns, limit, by or
+y (the checks and the sentences: ``one_tile_telemetry``):
+
+==========================================  ==================================================================
+telemetry shape                             tile
+==========================================  ==================================================================
+value                                       ``Stat`` (or ``Progress`` with a target) on ``.../data/value``, never
+                                            a change or a trend whatever the shape holds (the adapters write
+                                            neither); its number format has no digits, so 0.03 a second is not 0
+series                                      ``Chart`` of ``kind`` (line when left out; line, area or bar only)
+                                            with one series on ``.../data/series/0/points``; refused for a
+                                            LogQL log query, which answers rows
+table, a log query                          ``Table`` of timestamp (a datetime), level, app and message on
+                                            ``.../data/rows``, ``presentation: "log"``
+table, any other query                      ``Table`` of metric, label and value on ``.../data/rows``
+any other kind                              refused with one sentence that names the three
+==========================================  ==================================================================
+
+A table's ``limit`` is the source's, held to the catalogue's. The feed keeps its ``thresholds``; an ``alert`` is
+refused before the trial: it belongs to a saved dashboard.
 """
 from __future__ import annotations
 
@@ -51,10 +73,14 @@ from services.a2ui_pages.catalogue import (
 )
 from services.a2ui_pages.chart_kinds import CHART_KIND_RULES, GRID_DATA, POINTS_DATA, rule_of
 from services.a2ui_pages.formats import CURRENCY_PATTERN, CURRENCY_STYLE
-from services.dashboards.feeds.definition import Feed, checked_feed
+from services.dashboards.feeds.definition import KIND_DATASOURCE, Feed, checked_feed
 from services.dashboards.feeds.errors import FeedRefused
+from services.dashboards.one_tile_telemetry import check_telemetry_feed, telemetry_kind_of, telemetry_limit
 from services.dashboards.shapes.check import (
     AVG, COMPARE, COUNT, GRID, MAX, MIN, PAIRS, SERIES, SUM, TABLE, TOP, VALUE,
+)
+from services.dashboards.telemetry.shaped import (
+    LOG_PRESENTATION, LOG_TIME, TELEMETRY_CHART_KINDS, is_log_query, series_points, table_columns,
 )
 from services.module_host.module_pages import UNFIT, PageProblem
 
@@ -66,6 +92,8 @@ NOT_KEY_CHARACTERS = re.compile(r"[^a-z0-9]+")
 CURRENCY = re.compile(CURRENCY_PATTERN)
 CURRENCY_DIGITS = 2
 NUMBER_FORMAT: Mapping[str, Any] = {"style": "number", "digits": 0}
+# A telemetry figure is often a small rate (0.03 errors a second): no digits, so the page writes up to three places.
+TELEMETRY_NUMBER_FORMAT: Mapping[str, Any] = {"style": "number"}
 TIME_FORMAT: Mapping[str, Any] = {"style": "datetime"}
 # A table whose columns are keyed only with a List's item fields (and title among them) is drawn as a List.
 LIST_KEYS = frozenset({"title", "second", "status", "time"})
@@ -78,6 +106,7 @@ AGG_WORDS: Mapping[str, str] = {COUNT: "Count", SUM: "Total", AVG: "Average", MI
 UNNAMED = "Item"
 LABEL_KEY, FEED_KEY, KIND_KEY, TARGET_KEY, CURRENCY_KEY, SAID_KEY, RING_KEY = (
     "label", "feed", "kind", "target", "currency", "described_as", "ring")
+PRESENTATION_KEY = "presentation"
 TRUE_WORDS, FALSE_WORDS = ("true", "yes"), ("false", "no")
 # The kinds one tile draws from each shape that is drawn as a chart, the first its default (more chart kinds): a
 # series shape gives one series of points, so a kind that takes one; a pairs shape a scatter; a grid shape a heatmap
@@ -151,11 +180,13 @@ def _feed_of(key: str, value: Any) -> Feed:
         raise _refused(refused.message) from None
 
 
-def _kind_of(value: Any, shape_kind: str) -> Optional[str]:
+def _kind_of(value: Any, shape_kind: str, telemetry: bool = False) -> Optional[str]:
     if value is None:
         return None
     if value not in CHART_KINDS:
         raise _refused(BAD_KIND)
+    if telemetry and shape_kind == SERIES:
+        return telemetry_kind_of(value)
     kinds = KINDS_FOR_SHAPE.get(shape_kind)
     if kinds is None:
         raise _refused(KIND_NOT_A_SERIES)
@@ -206,9 +237,12 @@ def tile_of(params: Mapping[str, Any]) -> TileAsked:
     label = _label_of(params.get(LABEL_KEY))
     key = tile_key(label)
     feed = _feed_of(key, params.get(FEED_KEY))
+    telemetry = feed.kind == KIND_DATASOURCE
+    if telemetry:
+        check_telemetry_feed(feed)
     shape_kind = feed.shape["kind"]
     target = _target_of(params.get(TARGET_KEY), shape_kind)
-    return TileAsked(label=label, key=key, feed=feed, kind=_kind_of(params.get(KIND_KEY), shape_kind),
+    return TileAsked(label=label, key=key, feed=feed, kind=_kind_of(params.get(KIND_KEY), shape_kind, telemetry),
                      target=target, currency=_currency_of(params.get(CURRENCY_KEY), shape_kind),
                      described_as=params.get(SAID_KEY), ring=_ring_of(params.get(RING_KEY), target))
 
@@ -242,11 +276,16 @@ def _last_part(pointer: str) -> str:
     return pointer.rsplit("/", 1)[-1].replace("~1", "/").replace("~0", "~")
 
 
+def _progress(asked: TileAsked, number: Mapping[str, Any]) -> Dict[str, Any]:
+    """A figure against its target, in the format ``number``."""
+    ring = {RING: True} if asked.ring else {}
+    return {"component": PROGRESS, "label": asked.label, "value": _bound(asked, "value"), "of": asked.target,
+            **ring, "format": dict(number)}
+
+
 def _figure(asked: TileAsked) -> Dict[str, Any]:
     if asked.target is not None:
-        ring = {RING: True} if asked.ring else {}
-        return {"component": PROGRESS, "label": asked.label, "value": _bound(asked, "value"), "of": asked.target,
-                **ring, "format": _money_or_number(asked)}
+        return _progress(asked, _money_or_number(asked))
     change = {"change": _bound(asked, "change")} if COMPARE in asked.feed.shape else {}
     trend = {TREND: _bound(asked, TREND)} if TREND in asked.feed.shape else {}
     return {"component": STAT, "label": asked.label, "value": _bound(asked, "value"), **change, **trend,
@@ -282,21 +321,58 @@ def _table(asked: TileAsked) -> Dict[str, Any]:
             "rows": _bound(asked, "rows"), "limit": shape["limit"]}
 
 
+def _telemetry_figure(asked: TileAsked) -> Dict[str, Any]:
+    """A telemetry value: a Stat or a Progress with no change or trend, its number without fixed digits (module
+    docstring); money as any figure's."""
+    number = _money_or_number(asked) if asked.currency is not None else TELEMETRY_NUMBER_FORMAT
+    if asked.target is not None:
+        return _progress(asked, number)
+    return {"component": STAT, "label": asked.label, "value": _bound(asked, "value"), "format": dict(number)}
+
+
+def _telemetry_chart(asked: TileAsked) -> Dict[str, Any]:
+    """A telemetry series: one series, its first, of a kind its time on x fits (module docstring)."""
+    return {"component": CHART, "label": asked.label, "kind": asked.kind or TELEMETRY_CHART_KINDS[0],
+            "series": [{"label": asked.label, "points": _bound(asked, series_points(0))}], **_money(asked)}
+
+
+def _telemetry_column(key: str) -> Dict[str, Any]:
+    timed = {"format": dict(TIME_FORMAT)} if key == LOG_TIME else {}
+    return {"key": key, "label": _words(key), **timed}
+
+
+def _telemetry_table(asked: TileAsked) -> Dict[str, Any]:
+    """A telemetry table: the known columns of its query, a log query's drawn as log rows (module docstring)."""
+    source = asked.feed.source
+    log = {PRESENTATION_KEY: LOG_PRESENTATION} if is_log_query(source) else {}
+    return {"component": TABLE_COMPONENT, "label": asked.label,
+            "columns": [_telemetry_column(key) for key in table_columns(source)], "rows": _bound(asked, "rows"),
+            "limit": telemetry_limit(source), **log}
+
+
 _LAID_OUT: Mapping[str, Callable[[TileAsked], Dict[str, Any]]] = {
     **{kind: _figure for kind in FIGURE_KINDS}, SERIES: _chart, PAIRS: _chart, GRID: _chart, TOP: _top,
     TABLE: _table,
+}
+# A telemetry feed's tile, by its shape's kind alone (``check_telemetry_feed`` let no other kind through).
+_TELEMETRY_LAID_OUT: Mapping[str, Callable[[TileAsked], Dict[str, Any]]] = {
+    VALUE: _telemetry_figure, SERIES: _telemetry_chart, TABLE: _telemetry_table,
 }
 
 
 def one_tile(asked: TileAsked) -> Dict[str, Any]:
     """The tile alone: its id, its component and properties by the shape's kind (module docstring), its feed."""
-    return {"id": asked.key, **_LAID_OUT[asked.feed.shape["kind"]](asked), "feed": asked.key}
+    laid_out = _TELEMETRY_LAID_OUT if asked.feed.kind == KIND_DATASOURCE else _LAID_OUT
+    return {"id": asked.key, **laid_out[asked.feed.shape["kind"]](asked), "feed": asked.key}
 
 
 def feed_definition(feed: Feed) -> Dict[str, Any]:
-    """The checked feed as it stands in a document: ``{source, shape, every?}``, a new dict."""
+    """The checked feed as it stands in a document: ``{source, shape, every?, thresholds?}``, a new dict. A
+    telemetry feed keeps its thresholds, so the card draws the same Warn and Critical lines as the saved page."""
     every = {"every": feed.every} if feed.every is not None else {}
-    return {"source": copy.deepcopy(dict(feed.source)), "shape": copy.deepcopy(dict(feed.shape)), **every}
+    thresholds = {"thresholds": dict(feed.thresholds)} if feed.thresholds is not None else {}
+    return {"source": copy.deepcopy(dict(feed.source)), "shape": copy.deepcopy(dict(feed.shape)), **every,
+            **thresholds}
 
 
 def one_tile_document(asked: TileAsked) -> Dict[str, Any]:

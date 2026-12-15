@@ -41,7 +41,7 @@ GUIDE_INDEX: Tuple[str, ...] = (
     "A change to tiles already there needs no guide: use platform_change_dashboard. One tile in the chat needs only "
     "the rules: use platform_show_dashboard_tile.",
     "page: what a dashboard document is (one A2UI createSurface message), its ids, its tree and its bindings.",
-    "rules: feeds and the three forms of a source, every in whole seconds, shapes and their field paths (each "
+    "rules: feeds and the forms of a source, every in whole seconds, shapes and their field paths (each "
     "starts with /), binding a tile to a feed's data, time words, the reads only managers see, layout and choice.",
     "components: each component a dashboard can place, with its properties.",
     "charts: every chart kind, when to use each, the pairs and grid shapes and a figure's trend.",

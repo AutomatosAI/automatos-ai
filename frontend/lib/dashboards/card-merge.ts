@@ -3,8 +3,8 @@
  * form of ./edit.ts: it returns a NEW message and never touches the ones given, and where it cannot add the tile it
  * answers the dashboard as it was and the sentence that says why. The result is held as an unsaved change, never saved.
  *
- * - The tile's feed: a feed already on the dashboard with the same definition (its source and its shape; how often it
- *   refreshes does not count) is read by the new tile too, and the card's own is left out. Otherwise the card's feed is
+ * - The tile's feed: a feed already on the dashboard with the same definition (its source, its shape and a telemetry
+ *   feed's `thresholds`; how often it refreshes does not count) is read by the new tile too, and the card's own is left out. Otherwise the card's feed is
  *   added under its own key, or a free one (`<key>_<n>`, cut to 32 characters) when that key is taken, and the tile's
  *   `feed` and every binding under `/feeds/<key>/` follow it. A dashboard reads at most 12 feeds.
  * - The tile's id: its own, or a free one of the same form when that id is taken.
@@ -41,9 +41,13 @@ function sortedKeys(value: unknown): unknown {
   return Object.fromEntries(Object.keys(value).sort().map((key) => [key, sortedKeys(value[key])]))
 }
 
-/** True when two feeds read the same source in the same shape; how often each refreshes does not count. */
+/**
+ * True when two feeds read the same source in the same shape with the same thresholds (none on both is the same); how
+ * often each refreshes does not count. Two thresholds are two Warn and Critical lines, so two feeds.
+ */
 export function sameFeed(one: FeedDefinition, other: FeedDefinition): boolean {
-  const said = (feed: FeedDefinition) => JSON.stringify(sortedKeys({ source: feed.source, shape: feed.shape }))
+  const said = (feed: FeedDefinition) =>
+    JSON.stringify(sortedKeys({ source: feed.source, shape: feed.shape, thresholds: feed.thresholds }))
   return said(one) === said(other)
 }
 

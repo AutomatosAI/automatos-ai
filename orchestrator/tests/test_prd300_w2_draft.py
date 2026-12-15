@@ -10,12 +10,14 @@
 * The checks are a save's, but not the note and not the workspace's limit of tool feeds: a refused document is
   422 with the check's sentence, and the limit set to 0 still lets a draft through.
 * Another workspace's dashboard id is 404.
+* A telemetry feed's state in a draft carries its thresholds, as a saved dashboard's does (15 Dec 2026), so a draft
+  and a card draw the same Warn and Critical lines as the saved page; a feed with none carries none.
 
 Real Postgres, in a transaction rolled back at the end (``savepoint_session``). The executor is a fake.
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 
 import pytest
 
@@ -23,7 +25,9 @@ from api import activity
 from config import config
 from services.a2ui_pages.document import dashboard_surface_id
 from services.dashboards import audit, feed_run
-from services.dashboards.draft import DRAFT_SURFACE_ID
+from services.dashboards.draft import DRAFT_SURFACE_ID, tool_draft_state
+from services.dashboards.feed_run import FeedOutcome
+from services.dashboards.feeds.definition import checked_feed
 from services.dashboards.trial import TOO_MANY_TRIES
 from tests import helpers_prd288_w1_modules as h
 from tests import helpers_prd300_dashboards as d
@@ -180,3 +184,20 @@ def test_another_workspaces_dashboard_is_404(db, manager):
         answer = stranger.post(DRAFT, json={"document": d.document(), "dashboard_id": wanted})
         assert answer.status_code == 404
     assert s.stored_counts(db, stranger_ws) == (0, 0, 0)
+
+
+LIVE_SOURCE = {"kind": "datasource", "connection_id": "11111111-1111-1111-1111-111111111111",
+               "engine": "prometheus", "query": "sum(rate(http_requests_total[5m]))"}
+
+
+@pytest.mark.parametrize("thresholds, said", [({"warn": 5, "critical": 9}, {"warn": 5.0, "critical": 9.0}),
+                                              (None, None)])
+def test_a_telemetry_feeds_draft_state_carries_its_thresholds(thresholds, said):
+    definition = {"source": LIVE_SOURCE, "shape": {"kind": "value"},
+                  **({"thresholds": thresholds} if thresholds else {})}
+    feed = checked_feed("requests", definition)
+    outcome = FeedOutcome("ok", {"value": 7.0}, None, 4)
+
+    state = tool_draft_state(feed, {"kind": "datasource", "name": "Metrics"}, outcome, datetime(2026, 12, 15, 10, tzinfo=timezone.utc))
+
+    assert state.get("thresholds") == said and state["status"] == "ok"

@@ -20,7 +20,12 @@ draft's checks, tries the feed once and hands the card over. Pinned here:
 * the tool is registered with flat parameters but the feed, and wired into the lists the other dashboard tools are
   (handler, driver-aware, refused in a room, never offered to a server key), but neither refused on a question (it
   is an answer) nor on the Dashboards page's manifest (that page cannot draw a reply's card);
-* the guide, the sources tool and the trial tool name it, and the guide's rules still reach the model whole.
+* the guide, the sources tool and the trial tool name it, and the guide's rules still reach the model whole;
+* a telemetry feed (15 Dec 2026): a trial that answers more than one series is refused after it with the count and
+  never a label, and nothing is handed over; one series is handed over, and its outline shows core's own keys of the
+  data, never a series' label, a metric's name or a log line, even ones that look like keys; one that answers no
+  series is handed over saying the tile is empty, never that it is drawn with its real figures; an alert is refused
+  before anything is checked or tried.
 """
 from __future__ import annotations
 
@@ -340,6 +345,107 @@ def test_a_failure_is_logged_and_a_plain_sentence(switched_on, owner, trial, mon
 def test_while_dashboards_are_off_it_is_refused(monkeypatch):
     monkeypatch.setattr(config, "DASHBOARDS_ENABLED", False)
     assert _show() == {"success": False, "error": handlers.SWITCHED_OFF}
+
+
+# ── a telemetry feed (15 Dec 2026) ───────────────────────────────────────────
+
+LIVE_SOURCE = {"kind": "datasource", "connection_id": "11111111-1111-1111-1111-111111111111",
+               "engine": "loki", "query": "sum by (app) (count_over_time({app=\"shop\"}[5m]))"}
+LOOKS_LIKE_KEYS = ("checkout_service", "payment_errors_total", "customer_email")
+
+
+def _live_params(shape, **feed_extra):
+    return {"label": LABEL, "feed": {"source": copy.deepcopy(LIVE_SOURCE), "shape": shape, **feed_extra},
+            "_driving_user_id": 3}
+
+
+def _show_live(shape, **feed_extra):
+    return _run(handlers.show_dashboard_tile_tool(MagicMock(), WORKSPACE, _live_params(shape, **feed_extra)))
+
+
+def _series(count):
+    return {"series": [{"label": f"{LOOKS_LIKE_KEYS[n % 3]}_{n}", "points": [{"x": "2026-12-15T10:00:00+00:00",
+                                                                             "y": 4321}]}
+                       for n in range(count)]}
+
+
+def test_a_trial_that_answers_more_than_one_series_is_refused_with_the_count(switched_on, owner, checks, trial):
+    trial.answer = {**OK, "data": _series(3)}
+
+    answer = _show_live({"kind": "series"})
+
+    assert answer == {"success": False, "error": dashboard_tile.MORE_THAN_ONE_SERIES.format(count=3)}
+    assert len(trial.tried) == 1 and all(word not in answer["error"] for word in LOOKS_LIKE_KEYS)
+
+
+def test_a_trial_that_answers_no_series_is_handed_over_saying_the_tile_is_empty(switched_on, owner, checks, trial):
+    trial.answer = {**OK, "data": _series(0)}
+
+    answer = _show_live({"kind": "series"})
+
+    assert answer["success"] is True and answer["message"] == dashboard_tile.NO_SERIES
+    assert "frontend_data" in answer and "real figures" not in answer["message"]
+    assert "no series" in answer["message"] and "metric name" in answer["message"]
+    trial.answer = {**OK, "status": "partial", "data": _series(0)}
+    assert _show_live({"kind": "series"})["message"] == dashboard_tile.NO_SERIES + dashboard_tile.CUT_OFF
+
+
+def test_one_series_is_handed_over_as_a_line_of_its_first_series(switched_on, owner, checks, trial):
+    trial.answer = {**OK, "data": _series(1)}
+
+    answer = _show_live({"kind": "series"})
+
+    assert answer["success"] is True and answer["shown_as"] == "Chart"
+    tile = answer["frontend_data"]["dashboard_card"]["document"]["createSurface"]["components"][1]
+    assert tile["kind"] == "line" and tile["series"][0]["points"] == _bound("series/0/points")
+    assert answer["message"] == dashboard_tile.DRAWN
+    assert answer["data_outline"] == {"series": {"list": 1, "first": {
+        "label": "text", "points": {"list": 1, "first": {"x": "text", "y": "number"}}}}}
+
+
+@pytest.mark.parametrize("data", [
+    {"rows": [{"timestamp": "2026-12-15T10:00:00+00:00", "level": "error", "app": "checkout_service",
+               "message": "payment_errors_total"}], "total": 1},
+    {"rows": [{"metric": "payment_errors_total", "label": "customer_email=checkout_service", "value": 2}],
+     "total": 1}], ids=["log", "metric"])
+def test_a_telemetry_outline_shows_cores_keys_never_a_label_a_metric_or_a_message(switched_on, owner, checks, trial,
+                                                                                   data):
+    trial.answer = {**OK, "data": data}
+
+    answer = _show_live({"kind": "table"})
+    text = json.dumps(answer["data_outline"])
+
+    assert answer["success"] is True and set(answer["data_outline"]) == {"rows", "total"}
+    assert set(answer["data_outline"]["rows"]["first"]) == set(data["rows"][0])
+    assert all(word not in text for word in LOOKS_LIKE_KEYS)
+
+
+def test_the_trials_outline_of_a_telemetry_feed_names_its_keys_and_no_value():
+    told = handlers.outlined({"status": "ok", "data": _series(2), "outline": None, "error": None, "took_ms": 3},
+                             {"kind": "series"}, "datasource")
+
+    assert told["data_outline"] == {"series": {"list": 2, "first": {
+        "label": "text", "points": {"list": 1, "first": {"x": "text", "y": "number"}}}}}
+    assert all(word not in json.dumps(told) for word in (*LOOKS_LIKE_KEYS, "4321"))
+    assert handlers.outlined({"status": "ok", "data": _series(1), "outline": None, "error": None, "took_ms": 3},
+                             {"kind": "series"})["data_outline"] == {"map": 1, "each": {"list": 1, "first": {
+                                 "label": "text", "points": {"list": 1, "first": {"x": "text", "y": "number"}}}}}
+
+
+def test_an_alert_on_a_chat_tile_is_refused_before_anything_is_checked_or_tried(switched_on, owner, checks, trial):
+    from services.dashboards.one_tile_telemetry import ALERT_NOT_IN_THE_CHAT
+
+    answer = _show_live({"kind": "series"}, alert={"op": "gt", "value": 80, "for_seconds": 60})
+
+    assert answer == {"success": False, "error": ALERT_NOT_IN_THE_CHAT} and checks == [] and trial.tried == []
+
+
+def test_a_telemetry_feed_is_tried_with_its_thresholds(switched_on, owner, checks, trial):
+    trial.answer = {**OK, "data": _series(1)}
+
+    _show_live({"kind": "series"}, thresholds={"warn": 5, "critical": 9})
+
+    assert trial.tried[0][1]["thresholds"] == {"warn": 5.0, "critical": 9.0}
 
 
 # ── registered and listed ─────────────────────────────────────────────────────
