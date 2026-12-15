@@ -28,12 +28,12 @@ function logLevelClass(raw: string): string {
     return 'bg-destructive/15 text-destructive'
   }
   if (norm === 'warn' || norm === 'warning') {
-    return 'bg-amber-500/15 text-amber-700 dark:text-amber-400'
+    return 'bg-warning/15 text-warning-ink'
   }
   if (norm === 'debug' || norm === 'trace') {
     return 'bg-muted text-muted-foreground'
   }
-  return 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400'
+  return 'bg-success/15 text-success'
 }
 
 export function TableView({ columns, rows, limit, data, presentation = 'default', showsFigures }: TableViewProps) {
