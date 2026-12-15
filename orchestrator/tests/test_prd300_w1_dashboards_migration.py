@@ -36,7 +36,7 @@ REVISION, PARENT = "prd300_w1_dashboards_20261210", "rooms_member_last_read_at_2
 MIGRATION = VERSIONS / f"{REVISION}.py"
 WAVE_2 = VERSIONS / "prd300_w2_feed_tried_at_20261211.py"
 PRD308_W1 = VERSIONS / "prd308_w1_telemetry_datasources_20261215.py"
-PRD308_W3 = VERSIONS / "prd309_w1_credential_sources_20261215.py"
+PRD308_W3 = VERSIONS / "prd308_w3_threshold_alerts_20261215.py"
 WAVE_2_COLUMNS = {
     ("dashboard_feed_values", "tried_at"),
     ("dashboard_feed_values", "feed_kind"),

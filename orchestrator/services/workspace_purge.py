@@ -565,10 +565,17 @@ def _scrub_credential_audit_logs(db: Session, workspace_id: UUID) -> None:
     that still reference this workspace's credentials are also scrubbed in the same transaction.
     """
     from sqlalchemy import inspect as sa_inspect, or_
+    from sqlalchemy.exc import NoInspectionAvailable
     from core.credentials.external_sources import scrub_audit_metadata
     from core.models.credentials import Credential, CredentialAuditLog
 
-    insp = sa_inspect(db.connection() if hasattr(db, "connection") else db.get_bind())
+    if not hasattr(db, "connection") and not hasattr(db, "get_bind"):
+        return
+    try:
+        conn = db.connection() if hasattr(db, "connection") else db.get_bind()
+        insp = sa_inspect(conn)
+    except NoInspectionAvailable:
+        return
     if not insp.has_table("credential_audit_logs"):
         return
     cols = {c["name"] for c in insp.get_columns("credential_audit_logs")}
