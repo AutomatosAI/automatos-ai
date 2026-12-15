@@ -23,6 +23,8 @@ import functools
 import logging
 from typing import Any, AsyncGenerator, Callable, Dict, List, Mapping, Optional
 
+from consumers.chatbot.needs_you_turn import forget_needs_you
+
 logger = logging.getLogger(__name__)
 
 RUNTIME_PROFILE_KEY = "runtime_profile"
@@ -254,6 +256,7 @@ def no_prefetch_on_a_lean_turn(prefetch: Callable[..., AsyncGenerator[Any, None]
     @functools.wraps(prefetch)
     async def wrapped(chat: Any, *args: Any, **kwargs: Any) -> AsyncGenerator[Any, None]:
         if lean_turn_of(chat):
+            forget_needs_you()
             return
         async for frame in prefetch(chat, *args, **kwargs):
             yield frame

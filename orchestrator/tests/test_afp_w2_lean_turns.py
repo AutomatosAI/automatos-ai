@@ -293,6 +293,27 @@ def test_a_lean_turn_reads_nothing_on_its_own_before_the_first_call(asked):
     assert len(messages) == 2 and prefetched == []
 
 
+def test_a_lean_turn_answers_with_no_count_from_the_turn_before_it():
+    """A room runs its agents' turns one after another in one task."""
+    from consumers.chatbot import needs_you_turn
+
+    adds = needs_you_turn.never_all_clear_unread(lambda verdict, final_round: [])
+    reply = SimpleNamespace(content="Nothing needs you: you are all clear.")
+
+    async def none_read(chat):
+        yield "frame"
+
+    async def a_room_post():
+        needs_you_turn._WAITING.set({"total": 3, "by_kind": {}})
+        before = adds(None, reply)
+        guarded = lean_turn.no_prefetch_on_a_lean_turn(none_read)
+        frames = [frame async for frame in guarded(SimpleNamespace(_lean_actions=[]))]
+        return before, frames, adds(None, reply)
+
+    before, frames, after = asyncio.run(a_room_post())
+    assert len(before) == 1 and frames == [] and after == []
+
+
 def test_the_saved_reply_carries_the_turns_first_token():
     saved = []
     chats = SimpleNamespace(save_message=lambda **kwargs: saved.append(kwargs))
