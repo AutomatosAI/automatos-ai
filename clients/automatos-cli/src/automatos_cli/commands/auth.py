@@ -25,6 +25,16 @@ from automatos_cli.config import (
 from automatos_cli.context import AppContext
 from automatos_cli.errors import ConfigError
 from automatos_cli.output import OutputMode, emit_data
+from automatos_cli.pkce_login import run_brokered_pkce_login
+from automatos_cli.rest_client import HumanApiClient
+from automatos_cli.session import (
+    HumanSession,
+    default_session_path,
+    load_sessions,
+    normalize_api_base_url,
+    resolve_human_connection,
+    save_sessions,
+)
 
 
 @click.group(help="Authenticate and manage Automatos server-key credentials.")
@@ -45,11 +55,57 @@ def _read_key_for_login(api_key_stdin: bool) -> str:
     return validate_api_key(key)
 
 
-@auth_group.command("login", help="Verify a server key against POST /api/v1/mcp and save a profile.")
+def _login_user_session(ctx: AppContext, login_url: str, name: str, allow_http: bool, timeout: float, no_browser: bool) -> None:
+    environ = ctx.env if ctx.env is not None else os.environ
+    base_url = normalize_api_base_url(login_url, allow_insecure_http=allow_http)
+    res = run_brokered_pkce_login(
+        base_url,
+        timeout=timeout,
+        allow_insecure_http=allow_http,
+        open_browser=not no_browser,
+        verbose=ctx.verbose,
+        transport=ctx.transport,
+    )
+    token = str(res.get("session_token") or "")
+    if token:
+        ctx.active_secret = token
+    who = res.get("whoami") if isinstance(res.get("whoami"), dict) else {}
+    sess_path = default_session_path(ctx.config_path, environ)
+    existing = load_sessions(sess_path, env=environ)
+    existing[name] = HumanSession(
+        profile=name,
+        url=base_url,
+        mode=str(res.get("mode") or "oidc_broker"),
+        session_token=token,
+        email=res.get("email") or who.get("email"),
+        workspace_id=res.get("workspace_id") or who.get("workspace_id"),
+        idle_expires_at=res.get("idle_expires_at"),
+        absolute_expires_at=res.get("absolute_expires_at"),
+        allow_insecure_http=allow_http,
+    )
+    saved_path = save_sessions(existing, sess_path, env=environ)
+    payload = {
+        "profile": name,
+        "url": base_url,
+        "mode": existing[name].mode,
+        "email": existing[name].email,
+        "workspace_id": existing[name].workspace_id,
+        "session_path": str(saved_path),
+    }
+    if ctx.output_mode == OutputMode.TABLE:
+        who_label = existing[name].email or existing[name].mode
+        click.echo(f"Signed in to {base_url} as {who_label} (profile '{name}').")
+        return
+    emit_data(payload, ctx.output_mode)
+
+
+@auth_group.command("login", help="Sign in with a server key (MCP) or as a human user (--user) via brokered PKCE.")
 @common_options
 @click.option("--api-key-stdin", is_flag=True, help="Read the server key from stdin instead of a hidden prompt.")
+@click.option("--user", "as_user", is_flag=True, help="Sign in as a human user via browser PKCE (Enterprise/Local).")
+@click.option("--no-browser", is_flag=True, help="Print the authorization URL instead of launching a browser.")
 @click.pass_obj
-def auth_login(ctx: AppContext, api_key_stdin: bool) -> None:
+def auth_login(ctx: AppContext, api_key_stdin: bool, as_user: bool, no_browser: bool) -> None:
     environ = ctx.env if ctx.env is not None else os.environ
     # Validate existing config.toml permissions upfront before prompting or making network calls.
     cfg = load_config(ctx.config_path, env=environ)
@@ -59,6 +115,11 @@ def auth_login(ctx: AppContext, api_key_stdin: bool) -> None:
     name = validate_profile_name(ctx.profile or environ.get(ENV_PROFILE) or DEFAULT_PROFILE_NAME)
     allow_http = ctx.allow_insecure_http or env_truthy(environ.get(ENV_ALLOW_INSECURE_HTTP))
     timeout = resolve_timeout(ctx.timeout, environ)
+    if as_user:
+        if api_key_stdin:
+            raise ConfigError("Do not combine --user with --api-key-stdin.")
+        _login_user_session(ctx, login_url, name, allow_http, timeout, no_browser)
+        return
     mcp_url = normalize_mcp_url(login_url, allow_insecure_http=allow_http)
     api_key = _read_key_for_login(api_key_stdin)
     ctx.active_secret = api_key
@@ -111,13 +172,55 @@ def auth_status(ctx: AppContext) -> None:
     emit_data(payload, ctx.output_mode, table_headers=("FIELD", "VALUE"), table_rows=rows)
 
 
-@auth_group.command("logout", help="Remove the stored API key for a profile (keeps the profile URL).")
+@auth_group.command("whoami", help="Show the currently authenticated human user session (zero secrets).")
 @common_options
 @click.pass_obj
-def auth_logout(ctx: AppContext) -> None:
+def auth_whoami(ctx: AppContext) -> None:
+    environ = ctx.env if ctx.env is not None else os.environ
+    conn = resolve_human_connection(
+        url_flag=ctx.url,
+        profile_flag=ctx.profile,
+        timeout_flag=ctx.timeout,
+        allow_insecure_http_flag=ctx.allow_insecure_http,
+        config_path=ctx.config_path,
+        env=environ,
+    )
+    if conn.session_token:
+        ctx.active_secret = conn.session_token
+    with HumanApiClient(
+        conn.base_url,
+        conn.session_token,
+        timeout=conn.timeout,
+        allow_insecure_http=conn.allow_insecure_http,
+        verbose=ctx.verbose,
+        transport=ctx.transport,
+    ) as client:
+        who = client.request_json("GET", "/api/v1/auth/cli/whoami")
+    payload = {"profile": conn.profile_name or "(env)", "url": conn.base_url, "mode": conn.mode, **who}
+    rows = [(k, v) for k, v in payload.items()]
+    emit_data(payload, ctx.output_mode, table_headers=("FIELD", "VALUE"), table_rows=rows)
+
+
+@auth_group.command("logout", help="Remove the stored API key (or --user human session) for a profile.")
+@common_options
+@click.option("--user", "as_user", is_flag=True, help="Clear the stored human session instead of the server key.")
+@click.pass_obj
+def auth_logout(ctx: AppContext, as_user: bool) -> None:
     environ = ctx.env if ctx.env is not None else os.environ
     cfg = load_config(ctx.config_path, env=environ)
-    target = ctx.profile or environ.get(ENV_PROFILE) or cfg.default_profile
+    target = ctx.profile or environ.get(ENV_PROFILE) or cfg.default_profile or DEFAULT_PROFILE_NAME
+    if as_user:
+        sess_path = default_session_path(ctx.config_path, environ)
+        sessions_map = load_sessions(sess_path, env=environ)
+        if target not in sessions_map:
+            raise ConfigError(f"No human session stored for profile '{target}'.")
+        del sessions_map[target]
+        save_sessions(sessions_map, sess_path, env=environ)
+        if ctx.output_mode == OutputMode.TABLE:
+            click.echo(f"Cleared stored human session for profile '{target}'.")
+            return
+        emit_data({"logged_out_user": target}, ctx.output_mode)
+        return
     if not target or target not in cfg.profiles:
         raise ConfigError(f"Profile '{target or '<none>'}' is not configured.")
     existing = cfg.profiles[target]

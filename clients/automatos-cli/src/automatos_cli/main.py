@@ -9,9 +9,12 @@ import click
 
 from automatos_cli import __version__
 from automatos_cli.commands.actions import actions_group, call_cmd, find_cmd
+from automatos_cli.commands.alerts import alerts_group
 from automatos_cli.commands.approvals import approvals_group
 from automatos_cli.commands.auth import auth_group, profile_group
 from automatos_cli.commands.chat import chat_cmd
+from automatos_cli.commands.credentials import credentials_group
+from automatos_cli.commands.datasources import datasources_group
 from automatos_cli.commands.guide import agent_guide_cmd
 from automatos_cli.commands.knowledge import deliverables_group, docs_group, memory_group
 from automatos_cli.commands.options import common_options
@@ -92,6 +95,9 @@ cli.add_command(missions_group, name="missions")
 cli.add_command(docs_group, name="docs")
 cli.add_command(deliverables_group, name="deliverables")
 cli.add_command(memory_group, name="memory")
+cli.add_command(credentials_group, name="credentials")
+cli.add_command(datasources_group, name="datasources")
+cli.add_command(alerts_group, name="alerts")
 cli.add_command(agent_guide_cmd, name="agent-guide")
 
 

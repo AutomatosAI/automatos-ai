@@ -1,0 +1,133 @@
+"""Thin human-authenticated REST client for Credential Store, Datasources & Alerts (PRD-309 Wave 4)."""
+from __future__ import annotations
+
+import sys
+from typing import Any, Dict, Mapping, Optional
+
+import httpx
+
+from automatos_cli.client import CLIENT_HEADER, USER_AGENT
+from automatos_cli.config import redact_secret
+from automatos_cli.errors import (
+    ActionError,
+    AuthError,
+    PermissionDeniedError,
+    RouteUnavailableError,
+    TransientError,
+)
+from automatos_cli.session import normalize_api_base_url
+
+
+class StepUpRequiredError(PermissionDeniedError):
+    """Raised when a mutating credential/datasource route requires fresh step-up authentication."""
+
+
+def _error_detail(resp: httpx.Response) -> tuple[Optional[str], str]:
+    try:
+        body = resp.json()
+    except ValueError:
+        return None, (resp.text or "").strip()[:300]
+    if isinstance(body, dict):
+        detail = body.get("detail")
+        if isinstance(detail, dict):
+            return detail.get("code"), str(detail.get("message") or detail)
+        code = body.get("code")
+        msg = detail if isinstance(detail, str) else body.get("message")
+        return (str(code) if code else None), str(msg or body)
+    return None, str(body)
+
+
+def _check_rest_status(resp: httpx.Response, url: str) -> None:
+    code = resp.status_code
+    if 200 <= code < 300:
+        return
+    err_code, detail = _error_detail(resp)
+    if code == 401:
+        raise AuthError(
+            f"Human authentication failed (401): {detail or 'session missing or expired'}. "
+            "Run 'automatos auth login --user' to sign in again."
+        )
+    if code == 403 and err_code == "step_up_required":
+        raise StepUpRequiredError(
+            "Fresh sign-in required (step_up_required). Re-authenticate with 'automatos auth login --user' and retry."
+        )
+    if code == 403:
+        raise PermissionDeniedError(f"Access denied (403): {detail or 'workspace:manage required'}.")
+    if code in (404, 405):
+        raise RouteUnavailableError(f"Endpoint unavailable ({code}) at {url}: {detail or 'not enabled'}.")
+    if code == 409:
+        raise ActionError(f"Conflict (409): {detail}")
+    if code == 422:
+        raise ActionError(f"Validation failed (422): {detail}")
+    if code == 429 or code >= 500:
+        raise TransientError(f"Server returned HTTP {code} from {url}: {detail}")
+    raise ActionError(f"Unexpected HTTP {code} from {url}: {detail}")
+
+
+class HumanApiClient:
+    """Synchronous REST client authenticated with a human session (never ``ak_srv_``)."""
+
+    def __init__(
+        self,
+        base_url: str,
+        session_token: Optional[str] = None,
+        *,
+        timeout: float = 30.0,
+        allow_insecure_http: bool = False,
+        verbose: bool = False,
+        transport: Optional[httpx.BaseTransport] = None,
+    ) -> None:
+        self.base_url = normalize_api_base_url(base_url, allow_insecure_http=allow_insecure_http)
+        self._token = session_token or ""
+        if self._token.startswith("ak_srv_"):
+            raise AuthError("Server keys (ak_srv_) are not accepted on human-only endpoints.")
+        self.verbose = verbose
+        headers: Dict[str, str] = {
+            "Accept": "application/json",
+            "User-Agent": USER_AGENT,
+            "X-Automatos-Client": CLIENT_HEADER,
+        }
+        if self._token:
+            headers["Authorization"] = f"Bearer {self._token}"
+        self._client = httpx.Client(
+            base_url=self.base_url,
+            timeout=timeout,
+            follow_redirects=False,
+            transport=transport,
+            headers=headers,
+        )
+
+    def close(self) -> None:
+        self._client.close()
+
+    def __enter__(self) -> "HumanApiClient":
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self.close()
+
+    def _log(self, msg: str) -> None:
+        if self.verbose:
+            sys.stderr.write(f"[automatos-cli] {redact_secret(msg, self._token)}\n")
+
+    def request_json(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: Optional[Mapping[str, Any]] = None,
+        json_body: Optional[Mapping[str, Any]] = None,
+    ) -> Any:
+        self._log(f"{method} {self.base_url}{path}")
+        try:
+            resp = self._client.request(method, path, params=params, json=json_body)
+        except httpx.TransportError as exc:
+            detail = redact_secret(str(exc), self._token).strip() or type(exc).__name__
+            raise TransientError(f"Network error contacting {self.base_url}{path}: {detail}") from exc
+        _check_rest_status(resp, f"{self.base_url}{path}")
+        if resp.status_code == 204 or not resp.content:
+            return {}
+        try:
+            return resp.json()
+        except ValueError as exc:
+            raise ActionError(f"Server returned non-JSON response ({resp.status_code}).") from exc
