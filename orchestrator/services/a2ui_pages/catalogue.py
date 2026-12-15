@@ -193,8 +193,8 @@ WIDTH_PROP = Prop("width", Choice(PART_WIDTHS), False,
                   "equal, and on a module's page.")
 COLOUR_EACH_BAR_PROP = Prop(COLOUR_EACH_BAR, Flag(), False,
                             f"True or false, never a binding: on a {BAR_KIND} chart with one series and at most "
-                            f"{COLOUR_EACH_BAR_MOST} bars, each bar takes the next of the theme's chart colours; with "
-                            "more bars, one colour. False when left out; ignored on other kinds.")
+                            f"{COLOUR_EACH_BAR_MOST} bars, each bar takes the next theme chart colour; with more, "
+                            "one colour. False when left out; ignored on other kinds.")
 FEED_PROP = Prop(FEED_KEY, FEED_NAME, False,
                  "The key of a feed the dashboard declares: the tile's frame shows its source, when it was refreshed "
                  "and a failure in words.")
