@@ -33,7 +33,18 @@ from automatos_cli.config import (
 from automatos_cli.errors import ConfigError
 
 ENV_SESSION_TOKEN = "AUTOMATOS_SESSION_TOKEN"
+ENV_WORKSPACE_ID = "AUTOMATOS_WORKSPACE_ID"
 _TOKEN_RE = re.compile(r"^[\x21-\x7E]{1,4096}$")
+_WS_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+
+
+def validate_workspace_id(workspace_id: Optional[str]) -> Optional[str]:
+    cleaned = (workspace_id or "").strip()
+    if not cleaned:
+        return None
+    if not _WS_ID_RE.fullmatch(cleaned):
+        raise ConfigError(f"Invalid workspace ID '{workspace_id}'.")
+    return cleaned
 
 
 def validate_session_token(token: str) -> str:
@@ -66,7 +77,7 @@ class HumanSession:
 
 @dataclass(frozen=True)
 class ResolvedHumanConnection:
-    """Resolved base API URL, human session token, and transport settings for REST commands."""
+    """Resolved base API URL, human session token, workspace binding, and transport settings for REST commands."""
 
     base_url: str
     session_token: Optional[str]
@@ -74,6 +85,7 @@ class ResolvedHumanConnection:
     profile_name: Optional[str]
     timeout: float
     allow_insecure_http: bool
+    workspace_id: Optional[str] = None
 
 
 def default_session_path(
@@ -206,7 +218,7 @@ def _stored_allows_insecure_http(stored: Optional[HumanSession], chosen_url: str
         return False
     try:
         return url_origin(chosen_url) == url_origin(stored.url)
-    except ValueError:
+    except (ConfigError, ValueError):
         return False
 
 
@@ -218,6 +230,7 @@ def resolve_human_connection(
     allow_insecure_http_flag: bool = False,
     config_path: Optional[Path] = None,
     env: Optional[Mapping[str, str]] = None,
+    workspace_flag: Optional[str] = None,
 ) -> ResolvedHumanConnection:
     """Resolve an authenticated human REST connection (strictly host-bound, never using ``ak_srv_``)."""
     environ = env if env is not None else os.environ
@@ -242,9 +255,15 @@ def resolve_human_connection(
     allow_http = explicit_http or _stored_allows_insecure_http(stored, chosen_url)
     base_url = normalize_api_base_url(chosen_url, allow_insecure_http=allow_http)
     timeout = resolve_timeout(timeout_flag, environ)
+    explicit_ws = validate_workspace_id(workspace_flag or environ.get(ENV_WORKSPACE_ID))
 
     if env_token:
-        return ResolvedHumanConnection(base_url, env_token, "oidc_broker", None, timeout, allow_http)
+        ws_id = explicit_ws or (
+            validate_workspace_id(stored.workspace_id)
+            if stored and stored.url and _stored_allows_same_origin(stored.url, base_url)
+            else None
+        )
+        return ResolvedHumanConnection(base_url, env_token, "oidc_broker", None, timeout, allow_http, workspace_id=ws_id)
 
     if stored is None:
         raise ConfigError(
@@ -255,10 +274,11 @@ def resolve_human_connection(
         raise ConfigError(
             f"Refusing to send stored human session for '{profile_name}' ({stored.url}) to a different origin ({base_url})."
         )
-    if stored.mode == "oidc_broker":
-        if not stored.session_token:
-            raise ConfigError(f"Human session for '{profile_name}' is empty. Run 'automatos auth login --user --url {base_url}'.")
+    if stored.mode == "oidc_broker" and not stored.session_token:
+        raise ConfigError(f"Human session for '{profile_name}' is empty. Run 'automatos auth login --user --url {base_url}'.")
+    if stored.session_token:
         validate_session_token(stored.session_token)
+    ws_id = explicit_ws or validate_workspace_id(stored.workspace_id)
     return ResolvedHumanConnection(
         base_url=base_url,
         session_token=stored.session_token or None,
@@ -266,4 +286,12 @@ def resolve_human_connection(
         profile_name=profile_name,
         timeout=timeout,
         allow_insecure_http=allow_http,
+        workspace_id=ws_id,
     )
+
+
+def _stored_allows_same_origin(stored_url: str, base_url: str) -> bool:
+    try:
+        return url_origin(stored_url) == url_origin(base_url)
+    except (ConfigError, ValueError):
+        return False

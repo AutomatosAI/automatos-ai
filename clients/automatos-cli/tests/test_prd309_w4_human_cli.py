@@ -202,7 +202,13 @@ def _make_human_api_transport(seen, captured_bodies):
     }
 
     def handler(request: httpx.Request) -> httpx.Response:
-        seen.append((request.method, request.url.path, str(request.url.query), request.headers.get("Authorization")))
+        seen.append((
+            request.method,
+            request.url.path,
+            str(request.url.query),
+            request.headers.get("Authorization"),
+            request.headers.get("X-Workspace-ID"),
+        ))
         payload = json.loads(request.content) if request.content else None
         if payload is not None:
             captured_bodies.append((request.url.path, payload))
@@ -292,4 +298,16 @@ def test_datasources_alerts_whoami_and_logout_revocation(tmp_path: Path):
     # Logout --user revokes server-side ams_ session via POST /api/v1/auth/sign-out and clears local session
     logout = _run(["auth", "logout", "--user", "--json"], transport=transport, config_path=cfg_path)
     assert logout.exit_code == 0 and json.loads(logout.stdout)["server_revoked"] is True
-    assert any(m == "POST" and p == "/api/v1/auth/sign-out" for m, p, _, _ in seen)
+    assert any(m == "POST" and p == "/api/v1/auth/sign-out" for m, p, _, _, _ in seen)
+    # X-Workspace-ID from stored human session MUST be sent on whoami, datasources, and alerts
+    ws_headers = [ws for _m, p, _q, _a, ws in seen if p in ("/api/v1/auth/cli/whoami", "/api/dashboards/datasources/ds-1/test", "/api/workspaces/current/alerts")]
+    assert ws_headers and all(ws == "11111111-1111-1111-1111-111111111111" for ws in ws_headers)
+
+    # Path injection (?, #, \, ..) in server-supplied API path refused
+    from automatos_cli.errors import ConfigError
+    from automatos_cli.rest_client import validate_relative_api_path
+    import pytest
+
+    for bad_path in ("/sign-in/cli#frag", "/sign-in/cli?x=1", "/api/../secret", "/api\\evil", "https://evil.example/x"):
+        with pytest.raises(ConfigError):
+            validate_relative_api_path(bad_path)

@@ -134,7 +134,7 @@ def _lookup_session_sid(db: Session, sess_uuid: Optional[UUID]) -> Optional[str]
 def _authorizing_session_still_live(db: Session, session_id_str: Optional[str]) -> bool:
     """Confirm the authorizing browser session has not been revoked or expired before minting a CLI session."""
     if not session_id_str:
-        return True
+        return False
     try:
         sess_uuid = UUID(session_id_str)
     except ValueError:
@@ -196,6 +196,8 @@ def authorize_cli_sign_in(
     if user_pk is None:
         raise _no_store_error(status.HTTP_403_FORBIDDEN, "Could not resolve signed-in user.")
     sess_uuid = _session_uuid_from_ctx(ctx)
+    if sess_uuid is None:
+        raise _no_store_error(status.HTTP_403_FORBIDDEN, "CLI authorization requires an active Enterprise session.")
     sid = _lookup_session_sid(db, sess_uuid)
     pending = PendingCliCode(
         user_id=user_pk,
@@ -204,7 +206,7 @@ def authorize_cli_sign_in(
         redirect_uri=clean_redirect,
         auth_time_iso=auth_dt.isoformat(),
         sid=sid,
-        authorizing_session_id=str(sess_uuid) if sess_uuid else None,
+        authorizing_session_id=str(sess_uuid),
     )
     try:
         code = issue_cli_code(pending)

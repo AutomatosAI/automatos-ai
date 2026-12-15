@@ -214,6 +214,38 @@ def test_authorize_exchange_real_float_auth_time_revocation_and_whoami(monkeypat
     assert rev_exc.value.status_code == 401
     session_live["live"] = True
 
+    # 4b. Missing authorizing_session_id fails closed (401 on exchange; 403 on authorize)
+    code_no_sess = issue_cli_code(
+        PendingCliCode(42, "11111111-1111-1111-1111-111111111111", challenge, redirect_uri, now.isoformat(), "idp-sid-9", None)
+    )
+    with pytest.raises(HTTPException) as no_sess_exc:
+        auth_cli.exchange_cli_code(
+            auth_cli.CliExchangeBody(code=code_no_sess, code_verifier=verifier, redirect_uri=redirect_uri),
+            fake_req,
+            db=_FakeDb(),
+        )
+    assert no_sess_exc.value.status_code == 401
+
+    no_sid_ctx = SimpleNamespace(
+        auth_type=SESSION_AUTH_TYPE,
+        workspace_id="11111111-1111-1111-1111-111111111111",
+        user=SimpleNamespace(
+            id="dave@acme.example",
+            email="dave@acme.example",
+            raw_claims={"source": AUTH_SESSION_CLAIM_SOURCE, "user_id": 42, "auth_time": now_ts},
+        ),
+    )
+    with pytest.raises(HTTPException) as no_sid_auth:
+        auth_cli.authorize_cli_sign_in(
+            auth_cli.CliAuthorizeBody(
+                code_challenge=challenge, code_challenge_method="S256", redirect_uri=redirect_uri, state=state
+            ),
+            fake_req,
+            ctx=no_sid_ctx,
+            db=_FakeDb(),
+        )
+    assert no_sid_auth.value.status_code == 403
+
     # 5. Valid exchange issues ams_ session preserving real float-derived auth_time
     issued_calls = []
 

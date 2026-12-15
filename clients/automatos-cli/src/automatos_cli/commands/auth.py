@@ -34,6 +34,7 @@ from automatos_cli.session import (
     normalize_api_base_url,
     resolve_human_connection,
     save_sessions,
+    validate_session_token,
 )
 
 
@@ -58,6 +59,9 @@ def _read_key_for_login(api_key_stdin: bool) -> str:
 def _login_user_session(ctx: AppContext, login_url: str, name: str, allow_http: bool, timeout: float, no_browser: bool) -> None:
     environ = ctx.env if ctx.env is not None else os.environ
     base_url = normalize_api_base_url(login_url, allow_insecure_http=allow_http)
+    sess_path = default_session_path(ctx.config_path, environ)
+    # Validate existing session.json permissions and syntax BEFORE launching browser PKCE / minting a server session.
+    existing = load_sessions(sess_path, env=environ)
     res = run_brokered_pkce_login(
         base_url,
         timeout=timeout,
@@ -66,16 +70,16 @@ def _login_user_session(ctx: AppContext, login_url: str, name: str, allow_http: 
         verbose=ctx.verbose,
         transport=ctx.transport,
     )
-    token = str(res.get("session_token") or "")
+    mode = str(res.get("mode") or "oidc_broker")
+    raw_token = str(res.get("session_token") or "")
+    token = validate_session_token(raw_token) if (mode == "oidc_broker" or raw_token) else ""
     if token:
         ctx.active_secret = token
     who = res.get("whoami") if isinstance(res.get("whoami"), dict) else {}
-    sess_path = default_session_path(ctx.config_path, environ)
-    existing = load_sessions(sess_path, env=environ)
     existing[name] = HumanSession(
         profile=name,
         url=base_url,
-        mode=str(res.get("mode") or "oidc_broker"),
+        mode=mode,
         session_token=token,
         email=res.get("email") or who.get("email"),
         workspace_id=res.get("workspace_id") or who.get("workspace_id"),
@@ -190,6 +194,7 @@ def auth_whoami(ctx: AppContext) -> None:
     with HumanApiClient(
         conn.base_url,
         conn.session_token,
+        workspace_id=conn.workspace_id,
         timeout=conn.timeout,
         allow_insecure_http=conn.allow_insecure_http,
         verbose=ctx.verbose,

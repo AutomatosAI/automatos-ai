@@ -28,6 +28,7 @@ def _human_client(ctx: AppContext) -> HumanApiClient:
     return HumanApiClient(
         conn.base_url,
         conn.session_token,
+        workspace_id=conn.workspace_id,
         timeout=conn.timeout,
         allow_insecure_http=conn.allow_insecure_http,
         verbose=ctx.verbose,

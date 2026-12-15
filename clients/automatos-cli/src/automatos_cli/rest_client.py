@@ -26,9 +26,11 @@ class StepUpRequiredError(PermissionDeniedError):
 
 
 def validate_relative_api_path(path: str) -> str:
-    """Validate a server-relative API path to prevent httpx base_url override / SSRF."""
+    """Validate a server-relative API path to prevent httpx base_url override, traversal, or query/fragment injection."""
     if not isinstance(path, str) or not path.startswith("/") or path.startswith("//") or "://" in path:
         raise ConfigError(f"Invalid API path '{path}': expected a single-leading-slash relative path.")
+    if any(ch in path for ch in ("?", "#", "\\")) or ".." in path.split("/"):
+        raise ConfigError(f"Invalid API path '{path}': query, fragment, backslash, and '..' segments are not allowed.")
     if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in path):
         raise ConfigError("API path must not contain whitespace or control characters.")
     return path
@@ -104,6 +106,7 @@ class HumanApiClient:
         base_url: str,
         session_token: Optional[str] = None,
         *,
+        workspace_id: Optional[str] = None,
         timeout: float = 30.0,
         allow_insecure_http: bool = False,
         verbose: bool = False,
@@ -121,6 +124,8 @@ class HumanApiClient:
         }
         if self._token:
             headers["Authorization"] = f"Bearer {self._token}"
+        if workspace_id:
+            headers["X-Workspace-ID"] = workspace_id
         self._client = httpx.Client(
             base_url=self.base_url,
             timeout=timeout,

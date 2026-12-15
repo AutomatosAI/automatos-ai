@@ -169,7 +169,7 @@ def run_brokered_pkce_login(
         listener.start()
         try:
             auth_url = build_authorize_url(
-                base_url, str(cfg.get("authorize_page") or "/sign-in/cli"), pkce, listener.redirect_uri
+                client.base_url, str(cfg.get("authorize_page") or "/sign-in/cli"), pkce, listener.redirect_uri
             )
             sys.stderr.write(f"Open this URL in your browser to authorize Automatos CLI:\n  {auth_url}\n")
             if open_browser:

@@ -32,6 +32,7 @@ def _human_client(ctx: AppContext) -> HumanApiClient:
     return HumanApiClient(
         conn.base_url,
         conn.session_token,
+        workspace_id=conn.workspace_id,
         timeout=conn.timeout,
         allow_insecure_http=conn.allow_insecure_http,
         verbose=ctx.verbose,
@@ -149,11 +150,22 @@ def credentials_delete(ctx: AppContext, credential_id: int, force: bool) -> None
     emit_data(data or {"deleted": True, "id": credential_id}, ctx.output_mode)
 
 
+def _iter_secret_strings(obj: Any):
+    if isinstance(obj, str):
+        if len(obj) >= 3:
+            yield obj
+    elif isinstance(obj, dict):
+        for val in obj.values():
+            yield from _iter_secret_strings(val)
+    elif isinstance(obj, (list, tuple)):
+        for item in obj:
+            yield from _iter_secret_strings(item)
+
+
 def _scrub_secret_values(message: str, secret_data: Dict[str, Any]) -> str:
     redacted = message
-    for val in secret_data.values():
-        if isinstance(val, str) and len(val) >= 3:
-            redacted = redact_secret(redacted, val)
+    for val in _iter_secret_strings(secret_data):
+        redacted = redact_secret(redacted, val)
     return redacted
 
 
@@ -330,7 +342,9 @@ def credentials_add_vault_ref(
     )
     created = _run_add_vault_ref(ctx, name, cred_type, source_kind, ext_cfg, run_test)
     if ctx.output_mode == OutputMode.TABLE:
-        click.echo(f"Registered vault reference #{created.get('id')} ({created.get('name')}, {source_kind}).")
+        test_res = created.get("test_result") if isinstance(created, dict) else None
+        suffix = f" [test: {test_res.get('status') or 'done'}]" if isinstance(test_res, dict) else ""
+        click.echo(f"Registered vault reference #{created.get('id')} ({created.get('name')}, {source_kind}){suffix}.")
         return
     emit_data(created, ctx.output_mode)
 
