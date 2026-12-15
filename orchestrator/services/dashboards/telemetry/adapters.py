@@ -125,6 +125,12 @@ def _series_label(metric: Mapping[str, Any], tenant_label: str) -> str:
     return str(metric.get("__name__") or "series")
 
 
+def _pair_value(pair: Any) -> Optional[float]:
+    if not isinstance(pair, (list, tuple)) or len(pair) < 2:
+        return None
+    return _safe_float(pair[1])
+
+
 def _shape_prometheus_instant(payload: Mapping[str, Any], shape_kind: str, tenant_label: str) -> Dict[str, Any]:
     data = payload.get("data") or {}
     results = data.get("result") or []
@@ -132,17 +138,15 @@ def _shape_prometheus_instant(payload: Mapping[str, Any], shape_kind: str, tenan
         rows: List[Dict[str, Any]] = []
         for item in results[:MAX_LOG_LIMIT]:
             metric = item.get("metric") or {}
-            raw_val = (item.get("value") or [None, None])[1]
             rows.append({
                 "metric": str(metric.get("__name__") or ""),
                 "label": _series_label(metric, tenant_label),
-                "value": _safe_float(raw_val),
+                "value": _pair_value(item.get("value")),
             })
         return {"rows": rows, "total": len(rows)}
     if not results:
         return {"value": None}
-    raw_val = (results[0].get("value") or [None, None])[1]
-    return {"value": _safe_float(raw_val)}
+    return {"value": _pair_value(results[0].get("value"))}
 
 
 def _shape_prometheus_range(payload: Mapping[str, Any], tenant_label: str) -> Dict[str, Any]:
@@ -162,16 +166,31 @@ def _shape_prometheus_range(payload: Mapping[str, Any], tenant_label: str) -> Di
     return {"series": series}
 
 
+def _shape_loki_matrix(payload: Mapping[str, Any], shape_kind: str, tenant_label: str) -> Dict[str, Any]:
+    results = (payload.get("data") or {}).get("result") or []
+    if shape_kind == "value":
+        vals = results[0].get("values") if results else None
+        return {"value": _pair_value(vals[-1]) if vals else None}
+    if shape_kind == "table":
+        rows: List[Dict[str, Any]] = []
+        for item in results[:MAX_LOG_LIMIT]:
+            metric = item.get("metric") or {}
+            vals = item.get("values") or []
+            rows.append({
+                "metric": str(metric.get("__name__") or ""),
+                "label": _series_label(metric, tenant_label),
+                "value": _pair_value(vals[-1]) if vals else None,
+            })
+        return {"rows": rows, "total": len(rows)}
+    return _shape_prometheus_range(payload, tenant_label)
+
+
 def _shape_loki_payload(payload: Mapping[str, Any], shape_kind: str, tenant_label: str, limit: int) -> Dict[str, Any]:
     data = payload.get("data") or {}
     result_type = data.get("resultType")
     results = data.get("result") or []
     if result_type == "matrix":
-        if shape_kind == "value":
-            if results and results[0].get("values"):
-                return {"value": _safe_float(results[0]["values"][-1][1])}
-            return {"value": None}
-        return _shape_prometheus_range(payload, tenant_label)
+        return _shape_loki_matrix(payload, shape_kind, tenant_label)
     rows: List[Dict[str, Any]] = []
     for stream in results:
         labels = stream.get("stream") or {}
@@ -303,9 +322,17 @@ def _metadata_requests(target: DatasourceTarget, now: datetime) -> Tuple[str, Li
     matcher = "{" + tenant_matcher_expr(target.tenant_label, target.tenant_values) + "}"
     if target.engine == ENGINE_PROMETHEUS:
         return "/api/v1/label/__name__/values", [("match[]", matcher)], "/api/v1/labels"
+    # Loki /loki/api/v1/series?match[]={...} is strictly scoped on both Loki 2.x and 3.x (zero label values returned).
     end_ns = int(now.timestamp() * 1_000_000_000)
     start_ns = int((now - timedelta(hours=LOKI_METADATA_LOOKBACK_HOURS)).timestamp() * 1_000_000_000)
-    return "/loki/api/v1/labels", [("query", matcher), ("start", str(start_ns)), ("end", str(end_ns))], None
+    return "/loki/api/v1/series", [("match[]", matcher), ("start", str(start_ns)), ("end", str(end_ns))], None
+
+
+def _loki_label_keys_from_series(series_data: Any) -> List[str]:
+    if not isinstance(series_data, list):
+        return []
+    keys = {str(k) for item in series_data if isinstance(item, Mapping) for k in item.keys()}
+    return sorted(keys)
 
 
 async def describe_datasource_metadata_async(
@@ -322,7 +349,7 @@ async def describe_datasource_metadata_async(
         secondary = await telemetry_get_json_async(target.base_url, secondary_path, params, headers=headers)
         _check_upstream_status(secondary, target.engine)
         return _build_metadata_outline(target, primary.get("data") or [], secondary.get("data") or [])
-    return _build_metadata_outline(target, [], primary.get("data") or [])
+    return _build_metadata_outline(target, [], _loki_label_keys_from_series(primary.get("data")))
 
 
 def describe_datasource_metadata_sync(
@@ -339,7 +366,7 @@ def describe_datasource_metadata_sync(
         secondary = telemetry_get_json_sync(target.base_url, secondary_path, params, headers=headers)
         _check_upstream_status(secondary, target.engine)
         return _build_metadata_outline(target, primary.get("data") or [], secondary.get("data") or [])
-    return _build_metadata_outline(target, [], primary.get("data") or [])
+    return _build_metadata_outline(target, [], _loki_label_keys_from_series(primary.get("data")))
 
 
 __all__ = [

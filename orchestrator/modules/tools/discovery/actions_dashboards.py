@@ -82,6 +82,12 @@ def _sources_parameters() -> dict:
                                 "schemas."),
             },
             "offset": {"type": "integer", "minimum": 0, "description": OFFSET_WORDS},
+            "datasource": {
+                "type": "string",
+                "description": ("Optional: a workspace telemetry datasource UUID from the datasources list. "
+                                "Returns its D7 metadata-only outline (scoped metric names and label keys, "
+                                "zero sample values)."),
+            },
         },
         "required": [],
     }

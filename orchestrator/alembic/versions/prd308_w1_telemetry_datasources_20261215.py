@@ -9,14 +9,28 @@ Adds:
 """
 from __future__ import annotations
 
-from typing import Sequence, Union
-
+import sqlalchemy as sa
 from alembic import op
 
-revision: str = "prd308_w1_telemetry_20261215"
-down_revision: Union[str, Sequence[str], None] = "prd304_w2_multiplayer_teams_20261214"
-branch_labels: Union[str, Sequence[str], None] = None
-depends_on: Union[str, Sequence[str], None] = None
+revision = "prd308_w1_telemetry_20261215"
+down_revision = "prd304_w2_multiplayer_teams_20261214"
+branch_labels = None
+depends_on = None
+
+_INDEX_NAME = "ix_dashboard_feed_values_kind_next_run"
+
+
+def _concurrent_index(name: str, definition: str) -> None:
+    invalid = op.get_bind().execute(
+        sa.text(
+            "SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
+            "WHERE c.relname = :name AND NOT i.indisvalid"
+        ),
+        {"name": name},
+    ).first()
+    if invalid:
+        op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {name};")
+    op.execute(f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} {definition};")
 
 
 def upgrade() -> None:
@@ -64,32 +78,12 @@ def upgrade() -> None:
     op.execute("SET LOCAL lock_timeout TO DEFAULT;")
 
     with op.get_context().autocommit_block():
-        op.execute(
-            """
-            DO $$
-            BEGIN
-                IF EXISTS (
-                    SELECT 1 FROM pg_class c
-                    JOIN pg_index i ON i.indexrelid = c.oid
-                    WHERE c.relname = 'ix_dashboard_feed_values_kind_next_run'
-                      AND NOT i.indisvalid
-                ) THEN
-                    DROP INDEX IF EXISTS ix_dashboard_feed_values_kind_next_run;
-                END IF;
-            END $$;
-            """
-        )
-        op.execute(
-            """
-            CREATE INDEX CONCURRENTLY IF NOT EXISTS ix_dashboard_feed_values_kind_next_run
-                ON dashboard_feed_values (feed_kind, next_run_at);
-            """
-        )
+        _concurrent_index(_INDEX_NAME, "ON dashboard_feed_values (feed_kind, next_run_at)")
 
 
 def downgrade() -> None:
     with op.get_context().autocommit_block():
-        op.execute("DROP INDEX CONCURRENTLY IF EXISTS ix_dashboard_feed_values_kind_next_run;")
+        op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {_INDEX_NAME};")
 
     op.execute("SET LOCAL lock_timeout = '10s';")
     op.execute("ALTER TABLE dashboard_feed_values DROP COLUMN IF EXISTS has_alert_rule;")

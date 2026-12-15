@@ -2659,7 +2659,7 @@ class Config:
     DASHBOARD_TELEMETRY_MIN_SECONDS_SAAS: int = int(os.getenv("DASHBOARD_TELEMETRY_MIN_SECONDS_SAAS", "60"))
     # Maximum datasource feeds across shown dashboards in one workspace.
     DASHBOARD_LIVE_FEEDS_PER_WORKSPACE: int = int(os.getenv("DASHBOARD_LIVE_FEEDS_PER_WORKSPACE", "25"))
-    # Optional Enterprise Go PromQL/LogQL AST validation sidecar base URL (D2 / ENT-020 D-185).
+    # Optional external PromQL/LogQL AST validation sidecar base URL (PRD-308 D2).
     DASHBOARD_TELEMETRY_AST_SIDECAR_URL: str = os.getenv("DASHBOARD_TELEMETRY_AST_SIDECAR_URL", "").strip()
     # The last day (UTC, an ISO date) a module package whose files arrive may ship a page in the old page format,
     # automatos-page/v1 (PRD-300 Wave 2, D19): it is converted to A2UI then. After it such a package is refused at

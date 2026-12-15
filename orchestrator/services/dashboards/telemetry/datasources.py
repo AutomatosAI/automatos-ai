@@ -3,8 +3,8 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
+from datetime import datetime
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from uuid import UUID
 
 from sqlalchemy.exc import IntegrityError
@@ -22,6 +22,7 @@ from core.models.dashboards import (
 from core.models.module_host import PAGE_OWNER_DASHBOARD, PAGE_SHOWN, PAGE_WAITING, PageDocument
 from services.a2ui_pages.document import feeds_of
 from services.dashboards.access import DASHBOARD_PAGE, check_manager
+from services.dashboards.audit import audit_workspace
 from services.dashboards.feed_rows import STATUS_PENDING, utc_now
 from services.dashboards.feeds.definition import EVERY_MAX_SECONDS, KIND_DATASOURCE, Feed
 from services.dashboards.feeds.problem import STATUS_FAILED, STATUS_NOT_CONNECTED, STATUS_UNAVAILABLE, FeedProblem
@@ -36,7 +37,7 @@ from services.dashboards.telemetry.http_client import (
     TelemetryHttpError,
     TelemetryUrlRefused,
     resolve_telemetry_target,
-    resolve_telemetry_target_async,
+    validate_credential_format,
 )
 from services.dashboards.telemetry.label_enforcer import (
     QueryScopeRefused,
@@ -44,6 +45,10 @@ from services.dashboards.telemetry.label_enforcer import (
     validate_tenant_scope,
 )
 from services.module_host.module_pages import CONFLICT, NOT_FOUND, UNFIT, PageCaller, PageProblem
+
+DATASOURCE_CREATED = "telemetry_datasource.created"
+DATASOURCE_UPDATED = "telemetry_datasource.updated"
+DATASOURCE_DELETED = "telemetry_datasource.deleted"
 
 TELEMETRY_OFF = "Live telemetry datasources are switched off on this install."
 NOT_FOUND_MSG = "Telemetry datasource not found in this workspace."
@@ -107,7 +112,10 @@ def _encrypt_secret(secret: Optional[str]) -> Optional[str]:
 def _decrypt_secret(ciphertext: Optional[str]) -> Optional[str]:
     if not ciphertext:
         return None
-    return get_encryption_service().decrypt(ciphertext)
+    try:
+        return get_encryption_service().decrypt(ciphertext)
+    except EncryptionKeyError as exc:
+        raise PageProblem(UNFIT, "Could not decrypt datasource credential on this install.") from exc
 
 
 def datasource_view(row: TelemetryDatasource) -> Dict[str, Any]:
@@ -217,13 +225,18 @@ def create_datasource(db: Session, caller: PageCaller, spec: NewDatasource) -> D
         tenant_values=spec.tenant_values,
         min_interval_seconds=spec.min_interval_seconds,
     )
+    try:
+        validate_credential_format(auth_mode, spec.credential)
+    except TelemetryHttpError as exc:
+        raise PageProblem(UNFIT, str(exc)) from None
+    encrypted = None if auth_mode == "none" else _encrypt_secret(spec.credential)
     row = TelemetryDatasource(
         workspace_id=caller.workspace_id,
         name=name,
         engine=engine,
         base_url=base_url,
         auth_mode=auth_mode,
-        credential_encrypted=_encrypt_secret(spec.credential),
+        credential_encrypted=encrypted,
         tenant_label=label,
         tenant_values=values,
         min_interval_seconds=min_iv,
@@ -235,6 +248,7 @@ def create_datasource(db: Session, caller: PageCaller, spec: NewDatasource) -> D
         db.flush()
     except IntegrityError:
         raise PageProblem(CONFLICT, NAME_TAKEN_MSG) from None
+    audit_workspace(db, caller, DATASOURCE_CREATED, {"datasource_id": str(row.id), "name": row.name, "engine": row.engine})
     return datasource_view(row)
 
 
@@ -279,13 +293,22 @@ def _dependent_feeds(
     return [{"id": str(d_id), "title": title} for d_id, title in dashboards], feed_pairs
 
 
-def _purge_dependent_cache(db: Session, workspace_id: Any, datasource_id: str, now: datetime) -> int:
-    """Clear cached ``dashboard_feed_values`` for feeds pointing at ``datasource_id``."""
+def _purge_dependent_cache(
+    db: Session,
+    workspace_id: Any,
+    datasource_id: str,
+    now: datetime,
+    *,
+    status_to: str = STATUS_PENDING,
+    error_msg: Optional[str] = None,
+    clear_next_run: bool = False,
+) -> int:
+    """Lock and clear cached ``dashboard_feed_values`` for feeds pointing at ``datasource_id``."""
     _, pairs = _dependent_feeds(db, workspace_id, datasource_id, include_waiting=False)
     if not pairs:
         return 0
     purged = 0
-    for dash_id, feed_key in set(pairs):
+    for dash_id, feed_key in sorted(set(pairs), key=lambda p: (str(p[0]), p[1])):
         row = (
             db.query(DashboardFeedValue)
             .filter(
@@ -293,18 +316,37 @@ def _purge_dependent_cache(db: Session, workspace_id: Any, datasource_id: str, n
                 DashboardFeedValue.dashboard_id == dash_id,
                 DashboardFeedValue.feed_key == feed_key,
             )
+            .with_for_update()
             .first()
         )
         if row is not None:
             row.data = None
-            row.status = STATUS_PENDING
+            row.status = status_to
             row.fetched_at = None
-            row.error = None
+            row.duration_ms = None
+            row.tried_at = None
+            row.error = error_msg
             row.failures = 0
-            row.next_run_at = now
+            row.next_run_at = None if clear_next_run else now
             purged += 1
     db.flush()
     return purged
+
+
+def _apply_credential_patch(row: TelemetryDatasource, auth_mode: str, patch: Mapping[str, Any]) -> bool:
+    if auth_mode == "none":
+        changed = row.credential_encrypted is not None
+        row.credential_encrypted = None
+        return changed
+    if "credential" not in patch:
+        return False
+    raw = patch["credential"]
+    try:
+        validate_credential_format(auth_mode, raw)
+    except TelemetryHttpError as exc:
+        raise PageProblem(UNFIT, str(exc)) from None
+    row.credential_encrypted = _encrypt_secret(raw)
+    return True
 
 
 def update_datasource(
@@ -313,52 +355,44 @@ def update_datasource(
     datasource_id: str,
     patch: Mapping[str, Any],
 ) -> Dict[str, Any]:
-    """Update a datasource; omitted credential keeps existing secret, explicit ``None`` clears it.
-
-    Changing ``base_url``, ``tenant_label``, or ``tenant_values`` immediately purges cached
-    ``dashboard_feed_values`` for dependent feeds so stale data from an old endpoint/tenant
-    is never served.
-    """
+    """Update a datasource; omitted credential keeps existing secret, explicit ``None`` clears it."""
     check_manager(caller)
     row = _get_row(db, caller.workspace_id, datasource_id)
-    new_name = patch["name"] if "name" in patch and patch["name"] is not None else row.name
-    new_url = patch["base_url"] if "base_url" in patch and patch["base_url"] is not None else row.base_url
-    new_auth = patch["auth_mode"] if "auth_mode" in patch and patch["auth_mode"] is not None else row.auth_mode
-    new_label = patch["tenant_label"] if "tenant_label" in patch and patch["tenant_label"] is not None else row.tenant_label
-    new_values = patch["tenant_values"] if "tenant_values" in patch and patch["tenant_values"] is not None else row.tenant_values
-    new_min = patch["min_interval_seconds"] if "min_interval_seconds" in patch else row.min_interval_seconds
-
     name, _eng, base_url, auth_mode, label, values, min_iv = _validate_fields(
-        name=new_name,
+        name=patch.get("name") if patch.get("name") is not None else row.name,
         engine=row.engine,
-        base_url=new_url,
-        auth_mode=new_auth,
-        tenant_label=new_label,
-        tenant_values=new_values,
-        min_interval_seconds=new_min,
+        base_url=patch.get("base_url") if patch.get("base_url") is not None else row.base_url,
+        auth_mode=patch.get("auth_mode") if patch.get("auth_mode") is not None else row.auth_mode,
+        tenant_label=patch.get("tenant_label") if patch.get("tenant_label") is not None else row.tenant_label,
+        tenant_values=patch.get("tenant_values") if patch.get("tenant_values") is not None else row.tenant_values,
+        min_interval_seconds=patch["min_interval_seconds"] if "min_interval_seconds" in patch else row.min_interval_seconds,
     )
+    was_enabled = bool(row.is_enabled)
+    cred_changed = _apply_credential_patch(row, auth_mode, patch)
     scope_changed = (
         base_url != row.base_url
+        or auth_mode != row.auth_mode
+        or cred_changed
         or label != row.tenant_label
         or list(values) != list(row.tenant_values or [])
     )
-    row.name = name
-    row.base_url = base_url
-    row.auth_mode = auth_mode
-    row.tenant_label = label
-    row.tenant_values = values
-    row.min_interval_seconds = min_iv
+    row.name, row.base_url, row.auth_mode = name, base_url, auth_mode
+    row.tenant_label, row.tenant_values, row.min_interval_seconds = label, values, min_iv
     if "is_enabled" in patch and patch["is_enabled"] is not None:
         row.is_enabled = bool(patch["is_enabled"])
-    if "credential" in patch:
-        row.credential_encrypted = _encrypt_secret(patch["credential"])
     row.updated_at = utc_now()
     try:
         db.flush()
     except IntegrityError:
         raise PageProblem(CONFLICT, NAME_TAKEN_MSG) from None
-    if scope_changed:
+    if was_enabled and not row.is_enabled:
+        _purge_dependent_cache(
+            db, caller.workspace_id, str(row.id), utc_now(),
+            status_to=STATUS_UNAVAILABLE, error_msg=DISABLED_FEED_MSG.format(name=row.name), clear_next_run=True,
+        )
+    elif scope_changed or (not was_enabled and row.is_enabled):
         _purge_dependent_cache(db, caller.workspace_id, str(row.id), utc_now())
+    audit_workspace(db, caller, DATASOURCE_UPDATED, {"datasource_id": str(row.id), "name": row.name, "engine": row.engine})
     return datasource_view(row)
 
 
@@ -369,23 +403,15 @@ def delete_datasource(db: Session, caller: PageCaller, datasource_id: str, *, fo
     if dependents and not force:
         raise DatasourceInUseError(dependents)
     if pairs:
-        for dash_id, feed_key in set(pairs):
-            fv = (
-                db.query(DashboardFeedValue)
-                .filter(
-                    DashboardFeedValue.workspace_id == caller.workspace_id,
-                    DashboardFeedValue.dashboard_id == dash_id,
-                    DashboardFeedValue.feed_key == feed_key,
-                )
-                .first()
-            )
-            if fv is not None:
-                fv.status = STATUS_NOT_CONNECTED
-                fv.data = None
-                fv.error = REMOVED_FEED_MSG
+        _purge_dependent_cache(
+            db, caller.workspace_id, str(row.id), utc_now(),
+            status_to=STATUS_NOT_CONNECTED, error_msg=REMOVED_FEED_MSG, clear_next_run=True,
+        )
+    ds_id_str, ds_name, ds_engine = str(row.id), row.name, row.engine
     db.delete(row)
     db.flush()
-    return {"deleted": True, "id": str(row.id), "affected_feeds": len(set(pairs))}
+    audit_workspace(db, caller, DATASOURCE_DELETED, {"datasource_id": ds_id_str, "name": ds_name, "engine": ds_engine})
+    return {"deleted": True, "id": ds_id_str, "affected_feeds": len(set(pairs))}
 
 
 def load_datasource_target(db: Session, workspace_id: Any, datasource_id: str) -> DatasourceTarget:
@@ -393,11 +419,17 @@ def load_datasource_target(db: Session, workspace_id: Any, datasource_id: str) -
     return _target_of(row)
 
 
+def load_enabled_datasource_target(db: Session, workspace_id: Any, datasource_id: str) -> DatasourceTarget:
+    row = _get_row(db, workspace_id, datasource_id)
+    if not row.is_enabled:
+        raise PageProblem(UNFIT, DISABLED_FEED_MSG.format(name=row.name))
+    return _target_of(row)
+
+
 async def test_datasource_async(target: DatasourceTarget) -> Dict[str, Any]:
     """Run a pinned, read-only D7 metadata probe against ``target``."""
     started = time.monotonic()
     try:
-        await resolve_telemetry_target_async(target.base_url)
         outline = await describe_datasource_metadata_async(target)
         took_ms = int((time.monotonic() - started) * 1000)
         return {
@@ -424,7 +456,8 @@ async def test_datasource_async(target: DatasourceTarget) -> Dict[str, Any]:
 
 def datasource_metadata_sync(db: Session, workspace_id: Any, datasource_id: str) -> Dict[str, Any]:
     """D7 metadata outline for ``GET /api/dashboards/sources?datasource=<id>``."""
-    target = load_datasource_target(db, workspace_id, datasource_id)
+    target = load_enabled_datasource_target(db, workspace_id, datasource_id)
+    db.rollback()  # release read transaction before blocking outbound HTTP
     try:
         return describe_datasource_metadata_sync(target)
     except (TelemetryHttpError, QueryScopeRefused) as exc:

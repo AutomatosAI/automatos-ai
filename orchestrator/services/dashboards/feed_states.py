@@ -177,6 +177,7 @@ def data_model_of(states: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 __all__ = [
-    "STALE_AFTER_INTERVALS", "STATUS_STALE", "action_labels", "data_model_of", "feed_states", "is_stale",
-    "outcome_state", "read_source", "refreshed_at", "refused_state", "state_of", "tool_sources", "tool_state",
+    "STALE_AFTER_INTERVALS", "STATUS_STALE", "action_labels", "data_model_of", "datasource_sources", "feed_states",
+    "is_stale", "outcome_state", "read_source", "refreshed_at", "refused_state", "state_of", "tool_sources",
+    "tool_state",
 ]

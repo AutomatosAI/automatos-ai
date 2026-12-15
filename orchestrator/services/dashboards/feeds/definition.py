@@ -397,6 +397,6 @@ def checked_feeds(definitions: Mapping[str, Any]) -> Tuple[Feed, ...]:
 
 
 __all__ = [
-    "EVERY_DEFAULT_SECONDS", "EVERY_MAX_SECONDS", "KINDS", "KIND_AUTOMATOS", "KIND_MODULE", "KIND_TOOL", "Feed",
-    "checked_feed", "checked_feeds", "where_of",
+    "EVERY_DEFAULT_SECONDS", "EVERY_MAX_SECONDS", "KINDS", "KIND_AUTOMATOS", "KIND_DATASOURCE",
+    "KIND_MODULE", "KIND_TOOL", "Feed", "checked_feed", "checked_feeds", "where_of",
 ]

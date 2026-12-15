@@ -598,7 +598,7 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # 2026-12-13 (PRD-303 US-C1): prd303_end_users_in_rooms_20261213 chains onto gdpr_audit_logs_ws_nullable_20261213 — a product's end user as a room member (chat_members.end_user_record_id, display_name) and as a message's author (messages.author_end_user_record_id), ck_chat_members_one_member widened to one of three; the guard follows it.
     prd303_end_users_in_rooms = (versions / "prd303_end_users_in_rooms_20261213.py").read_text()
     assert 'down_revision = "gdpr_audit_logs_ws_nullable_20261213"' in prd303_end_users_in_rooms
-    assert 'EXPECTED_HEAD = "prd304_w2_multiplayer_teams_20261214"' in guard
+    assert 'EXPECTED_HEAD = "prd308_w1_telemetry_20261215"' in guard
 
 
 def test_orm_row_is_keyed_by_route():

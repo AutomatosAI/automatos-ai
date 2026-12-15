@@ -2,26 +2,28 @@
 
 Policy (strictly via ``core/editions.py`` capabilities — zero raw ``AUTH_EDITION`` checks):
 * ``https://`` is required by default everywhere.
-* SaaS (``editions.current().hosts_automatos_cloud``): unconditionally ``https://`` only,
+* Hosted SaaS (``editions.current().hosts_automatos_cloud``): unconditionally ``https://`` only,
   private and loopback IPs denied via ``resolve_outbound(..., purpose="telemetry")``.
 * Single-operator local (``not editions.current().multi_person``): permits ``https://`` and
   ``http://`` (including loopback ``127.0.0.1``/``localhost``/``::1`` and RFC1918), still
-  blocking cloud metadata endpoints (``169.254.169.254``, ``fd00:ec2::254``).
-* Enterprise / multi-person non-SaaS: ``https://`` via ``resolve_outbound(..., purpose="telemetry")``;
+  blocking cloud metadata, link-local, unspecified, and IPv6-embedded IMDS addresses.
+* Multi-person self-hosted / enterprise: ``https://`` via ``resolve_outbound(..., purpose="telemetry")``;
   ``http://`` is permitted ONLY when ``(host, port)`` matches an exact ``telemetry=host:port``
-  entry in ``OUTBOUND_PRIVATE_ALLOW`` (ENT-020 D-151/D-184).
+  entry in ``OUTBOUND_PRIVATE_ALLOW``.
 
 Every call re-resolves and pins the IP (defeating DNS rebinding), disables redirects
 (``follow_redirects=False``), and streams bytes up to ``DASHBOARD_TELEMETRY_MAX_RESPONSE_BYTES``.
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import ipaddress
 import json
+import re
 import socket
-from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
-from urllib.parse import urlencode, urlparse
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from urllib.parse import urlencode, urlparse, urlunparse
 
 import httpx
 
@@ -37,10 +39,20 @@ from core.security.web_access import (
 
 TELEMETRY_PURPOSE = "telemetry"
 AUTH_MODES = ("none", "bearer", "basic", "header", "proxy_token")
-_BLOCKED_METADATA_IPS = frozenset({"169.254.169.254", "fd00:ec2::254"})
+_LOCAL_DNS_TIMEOUT_SECONDS = 5.0
+_BLOCKED_METADATA_IPS = frozenset({"169.254.169.254", "fd00:ec2::254", "100.100.100.200"})
 _BLOCKED_METADATA_HOSTS = frozenset({
     "metadata", "metadata.google.internal", "metadata.goog",
     "instance-data", "metadata.azure.internal",
+})
+_NAT64_NET = ipaddress.ip_network("64:ff9b::/96")
+_IPV4_COMPAT_NET = ipaddress.ip_network("::/96")
+_HEADER_NAME_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]{1,64}$")
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
+_FORBIDDEN_AUTH_HEADERS = frozenset({
+    "host", "accept-encoding", "content-length", "transfer-encoding",
+    "connection", "keep-alive", "te", "trailer", "upgrade",
+    "proxy-authorization", "proxy-connection", "x-automatos-workspace-id",
 })
 
 
@@ -64,6 +76,10 @@ def _parse_base_url(url: str) -> Tuple[str, str, int]:
         raise TelemetryUrlRefused("Datasource base_url must use http:// or https://")
     if parsed.username or parsed.password:
         raise TelemetryUrlRefused("Datasource base_url must not embed credentials")
+    if parsed.query or parsed.fragment or parsed.params:
+        raise TelemetryUrlRefused("Datasource base_url must not contain query strings, params, or fragments")
+    if any(seg == ".." for seg in (parsed.path or "").split("/")):
+        raise TelemetryUrlRefused("Datasource base_url must not contain path traversal segments")
     host = (parsed.hostname or "").strip().lower().rstrip(".")
     if not host:
         raise TelemetryUrlRefused("Datasource base_url must include a host")
@@ -74,8 +90,39 @@ def _parse_base_url(url: str) -> Tuple[str, str, int]:
     return scheme, host, port
 
 
-def _resolve_local_target(url: str, scheme: str, host: str, port: int) -> OutboundTarget:
-    """Local single-operator resolution: allows loopback & RFC1918, still blocks cloud IMDS."""
+def _embedded_ipv4(addr: ipaddress.IPv6Address) -> Optional[ipaddress.IPv4Address]:
+    if addr.ipv4_mapped is not None:
+        return addr.ipv4_mapped
+    if addr.sixtofour is not None:
+        return addr.sixtofour
+    if addr.teredo is not None:
+        return addr.teredo[1]
+    if addr in _NAT64_NET:
+        return ipaddress.IPv4Address(int(addr) & 0xFFFFFFFF)
+    if addr in _IPV4_COMPAT_NET and int(addr) > 1:
+        return ipaddress.IPv4Address(int(addr) & 0xFFFFFFFF)
+    return None
+
+
+def _check_local_ip(ip_str: str, host: str) -> ipaddress.IPv4Address | ipaddress.IPv6Address:
+    try:
+        raw_addr = ipaddress.ip_address(ip_str)
+    except ValueError as exc:
+        raise TelemetryUrlRefused(f"Invalid IP resolved for telemetry host {host!r}") from exc
+    if str(raw_addr) in _BLOCKED_METADATA_IPS or raw_addr.is_unspecified:
+        raise TelemetryUrlRefused("Unspecified and cloud metadata addresses are forbidden")
+    if raw_addr.is_link_local and not raw_addr.is_loopback:
+        raise TelemetryUrlRefused("Link-local and cloud metadata addresses are forbidden")
+    if isinstance(raw_addr, ipaddress.IPv6Address):
+        embedded = _embedded_ipv4(raw_addr)
+        if embedded is not None:
+            if str(embedded) in _BLOCKED_METADATA_IPS or embedded.is_link_local or embedded.is_unspecified:
+                raise TelemetryUrlRefused("IPv6-embedded link-local or cloud metadata addresses are forbidden")
+    return raw_addr
+
+
+def _resolve_local_target(scheme: str, host: str, port: int) -> OutboundTarget:
+    """Local single-operator resolution: allows loopback & RFC1918, blocks IMDS/link-local/unspecified."""
     if host in _BLOCKED_METADATA_HOSTS:
         raise TelemetryUrlRefused("Cloud metadata hostnames are forbidden for telemetry datasources")
     try:
@@ -85,17 +132,12 @@ def _resolve_local_target(url: str, scheme: str, host: str, port: int) -> Outbou
     ips = [info[4][0] for info in infos if info and info[4]]
     if not ips:
         raise TelemetryUrlRefused(f"No IP addresses resolved for telemetry host {host!r}")
-    for ip_str in ips:
-        try:
-            addr = ipaddress.ip_address(ip_str)
-            if addr.version == 6 and addr.ipv4_mapped is not None:
-                addr = addr.ipv4_mapped
-            canonical = str(addr)
-        except ValueError as exc:
-            raise TelemetryUrlRefused(f"Invalid IP resolved for telemetry host {host!r}") from exc
-        if canonical in _BLOCKED_METADATA_IPS or (addr.is_link_local and not addr.is_loopback):
-            raise TelemetryUrlRefused("Link-local and cloud metadata addresses are forbidden")
-    return OutboundTarget(ok=True, reason="OK", host=host, ip=ips[0], port=port, scheme=scheme)
+    parsed_addrs: List[Tuple[str, ipaddress.IPv4Address | ipaddress.IPv6Address]] = [
+        (ip_str, _check_local_ip(ip_str, host)) for ip_str in ips
+    ]
+    # Prefer IPv4 when both v4 and v6 resolve (avoids localhost -> ::1 mismatch against IPv4-bound Prom/Loki).
+    chosen_ip = next((ip for ip, addr in parsed_addrs if addr.version == 4), parsed_addrs[0][0])
+    return OutboundTarget(ok=True, reason="OK", host=host, ip=chosen_ip, port=port, scheme=scheme)
 
 
 def _check_scheme_policy(scheme: str, host: str, port: int) -> None:
@@ -105,7 +147,7 @@ def _check_scheme_policy(scheme: str, host: str, port: int) -> None:
             raise TelemetryUrlRefused("Hosted installs require https:// for telemetry datasources")
         return
     if not caps.multi_person:
-        return  # single-operator local allows http:// and https://
+        return
     if scheme == "http":
         raw_allow = getattr(config, "OUTBOUND_PRIVATE_ALLOW", "") or ""
         if not is_allowed_private_target(TELEMETRY_PURPOSE, host, port, raw_allow, allow_private=True):
@@ -120,7 +162,7 @@ def resolve_telemetry_target(url: str) -> OutboundTarget:
     _check_scheme_policy(scheme, host, port)
     caps = editions.current()
     if not caps.multi_person and not caps.hosts_automatos_cloud:
-        return _resolve_local_target(url, scheme, host, port)
+        return _resolve_local_target(scheme, host, port)
     target = resolve_outbound(url, purpose=TELEMETRY_PURPOSE, enforce_switch=False)
     if not target.ok:
         raise TelemetryUrlRefused(f"Telemetry URL blocked by outbound policy: {target.reason}")
@@ -133,8 +175,13 @@ async def resolve_telemetry_target_async(url: str) -> OutboundTarget:
     _check_scheme_policy(scheme, host, port)
     caps = editions.current()
     if not caps.multi_person and not caps.hosts_automatos_cloud:
-        import asyncio
-        return await asyncio.to_thread(_resolve_local_target, url, scheme, host, port)
+        try:
+            return await asyncio.wait_for(
+                asyncio.to_thread(_resolve_local_target, scheme, host, port),
+                timeout=_LOCAL_DNS_TIMEOUT_SECONDS,
+            )
+        except asyncio.TimeoutError:
+            raise TelemetryUrlRefused(f"Timed out resolving telemetry host {host!r}") from None
     target = await resolve_outbound_async(url, purpose=TELEMETRY_PURPOSE, enforce_switch=False)
     if not target.ok:
         raise TelemetryUrlRefused(f"Telemetry URL blocked by outbound policy: {target.reason}")
@@ -146,9 +193,23 @@ def _apply_header_auth(headers: Dict[str, str], credential: str) -> None:
         raise TelemetryHttpError("Header auth credential must be formatted as 'Header-Name: value'")
     name, val = credential.split(":", 1)
     clean_name = name.strip()
-    if not clean_name or any(ch in clean_name or ch in val for ch in ("\n", "\r")):
+    clean_val = val.strip()
+    if not _HEADER_NAME_RE.match(clean_name) or _CONTROL_CHAR_RE.search(clean_val):
         raise TelemetryHttpError("Invalid header auth credential format")
-    headers[clean_name] = val.strip()
+    if clean_name.lower() in _FORBIDDEN_AUTH_HEADERS:
+        raise TelemetryHttpError(f"Header {clean_name!r} cannot be set via telemetry header auth")
+    headers[clean_name] = clean_val
+
+
+def validate_credential_format(auth_mode: str, credential: Optional[str]) -> None:
+    """Validate credential syntax at save time without ever logging or echoing the secret."""
+    if auth_mode == "none" or credential is None or not str(credential).strip():
+        return
+    raw = str(credential)
+    if _CONTROL_CHAR_RE.search(raw):
+        raise TelemetryHttpError("Datasource credential must not contain control characters")
+    if auth_mode == "header":
+        _apply_header_auth({}, raw)
 
 
 def build_auth_headers(
@@ -161,6 +222,7 @@ def build_auth_headers(
     headers: Dict[str, str] = {"Accept": "application/json", "Accept-Encoding": "identity"}
     if auth_mode == "none" or not credential:
         return headers
+    validate_credential_format(auth_mode, credential)
     if auth_mode in ("bearer", "proxy_token"):
         headers["Authorization"] = f"Bearer {credential.strip()}"
         if auth_mode == "proxy_token" and workspace_id:
@@ -174,11 +236,13 @@ def build_auth_headers(
 
 
 def join_telemetry_url(base_url: str, path: str, params: Sequence[Tuple[str, str]]) -> str:
-    """Build a full GET URL with encoded query parameters."""
-    root = base_url.rstrip("/")
+    """Safely join ``base_url``, ``path``, and ``params`` after validating ``base_url``."""
+    _parse_base_url(base_url)
+    parsed = urlparse(base_url.strip())
+    base_path = (parsed.path or "").rstrip("/")
     suffix = path if path.startswith("/") else f"/{path}"
     qs = urlencode(list(params), doseq=True)
-    return f"{root}{suffix}?{qs}" if qs else f"{root}{suffix}"
+    return urlunparse((parsed.scheme.lower(), parsed.netloc, f"{base_path}{suffix}", "", qs, ""))
 
 
 def _parse_json_bytes(raw: bytes) -> Dict[str, Any]:
@@ -229,7 +293,7 @@ async def telemetry_get_json_async(
 ) -> Dict[str, Any]:
     """Execute a pinned, redirect-free, size-capped async GET returning JSON."""
     full_url = join_telemetry_url(base_url, path, params)
-    target = await resolve_telemetry_target_async(full_url)
+    target = await resolve_telemetry_target_async(base_url)
     timeout = float(timeout_seconds or config.DASHBOARD_TELEMETRY_TIMEOUT_SECONDS)
     cap = int(max_bytes or config.DASHBOARD_TELEMETRY_MAX_RESPONSE_BYTES)
     req_headers = dict(headers or {"Accept": "application/json", "Accept-Encoding": "identity"})
@@ -241,7 +305,7 @@ async def telemetry_get_json_async(
     except TelemetryHttpError:
         raise
     except httpx.HTTPError as exc:
-        raise TelemetryHttpError(f"Telemetry request failed: {exc.__class__.__name__}") from exc
+        raise TelemetryHttpError(f"Telemetry request failed: {exc.__class__.__name__}") from None
 
 
 def telemetry_get_json_sync(
@@ -255,7 +319,7 @@ def telemetry_get_json_sync(
 ) -> Dict[str, Any]:
     """Execute a pinned, redirect-free, size-capped sync GET returning JSON."""
     full_url = join_telemetry_url(base_url, path, params)
-    target = resolve_telemetry_target(full_url)
+    target = resolve_telemetry_target(base_url)
     timeout = float(timeout_seconds or config.DASHBOARD_TELEMETRY_TIMEOUT_SECONDS)
     cap = int(max_bytes or config.DASHBOARD_TELEMETRY_MAX_RESPONSE_BYTES)
     req_headers = dict(headers or {"Accept": "application/json", "Accept-Encoding": "identity"})
@@ -267,12 +331,12 @@ def telemetry_get_json_sync(
     except TelemetryHttpError:
         raise
     except httpx.HTTPError as exc:
-        raise TelemetryHttpError(f"Telemetry request failed: {exc.__class__.__name__}") from exc
+        raise TelemetryHttpError(f"Telemetry request failed: {exc.__class__.__name__}") from None
 
 
 __all__ = [
     "AUTH_MODES", "TELEMETRY_PURPOSE", "TelemetryHttpError", "TelemetryResponseTooLarge",
     "TelemetryUrlRefused", "build_auth_headers", "join_telemetry_url",
     "resolve_telemetry_target", "resolve_telemetry_target_async",
-    "telemetry_get_json_async", "telemetry_get_json_sync",
+    "telemetry_get_json_async", "telemetry_get_json_sync", "validate_credential_format",
 ]

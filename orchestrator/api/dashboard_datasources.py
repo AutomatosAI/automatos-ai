@@ -161,7 +161,10 @@ async def post_test_telemetry_datasource(
     """Run a pinned, read-only D7 metadata probe against the datasource."""
     def _load():
         caller = caller_of(db, ctx)
-        return load_datasource_target(db, caller.workspace_id, datasource_id)
+        try:
+            return load_datasource_target(db, caller.workspace_id, datasource_id)
+        finally:
+            db.rollback()  # release Postgres transaction before outbound HTTP
 
     try:
         target = await asyncio.to_thread(_load)

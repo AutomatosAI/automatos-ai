@@ -16,7 +16,7 @@ from api import dashboards as dashboards_api
 from config import config
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
-from core.models.dashboards import Dashboard, DashboardFeedValue, TelemetryDatasource
+from core.models.dashboards import Dashboard, DashboardFeedValue
 from core.security.outbound_allow import (
     ALLOWABLE_PRIVATE_PURPOSES,
     OUTBOUND_PURPOSES,
@@ -26,7 +26,6 @@ from services.a2ui_pages.catalogue import A2UI_VERSION, CATALOG_ID, DASHBOARD, F
 from services.a2ui_pages.document import checked_page, dashboard_surface_id
 from services.dashboards.checks import checked_version
 from services.dashboards.feed_claims import claim_due
-from services.dashboards.feed_rows import follow_shown
 from services.dashboards.feeds.definition import KIND_DATASOURCE, KIND_TOOL, checked_feed
 from services.dashboards.feeds.sources import list_sources
 from services.dashboards.telemetry.adapters import (
@@ -34,7 +33,6 @@ from services.dashboards.telemetry.adapters import (
     clamp_query_bounds,
     datasource_shape_outline,
     describe_datasource_metadata_async,
-    query_datasource_async,
 )
 from services.dashboards.telemetry.datasources import (
     DatasourceInUseError,
@@ -96,11 +94,26 @@ from tests import helpers_prd288_w1_modules as h
         'http_requests_total{service="unclosed}',
         'http_requests_total; drop table users',
         'http_requests_total{123="bad"}',
+        'info(http_requests_total)',
+        'count_values("workspace", http_requests_total)',
+        'up + α',
     ],
 )
 def test_promql_adversarial_bypasses_refused(query: str):
     with pytest.raises(QueryScopeRefused):
         enforce_promql_tenant(query, "workspace", ["ws-alpha"])
+
+
+def test_promql_keyword_named_bare_metrics_are_scoped():
+    # P0-2: PromQL keywords used in bare metric positions MUST receive tenant matchers!
+    r1 = enforce_promql_tenant("sum(count) or up", "workspace", ["ws-alpha"])
+    assert 'count{workspace="ws-alpha"}' in r1
+    assert 'up{workspace="ws-alpha"}' in r1
+    r2 = enforce_promql_tenant("rate(count[5m]) + avg", "workspace", ["ws-alpha"])
+    assert 'count{workspace="ws-alpha"}[5m]' in r2
+    assert 'avg{workspace="ws-alpha"}' in r2
+    r3 = enforce_promql_tenant("group + up", "workspace", ["ws-alpha"])
+    assert 'group{workspace="ws-alpha"}' in r3
 
 
 @pytest.mark.parametrize(
@@ -112,6 +125,14 @@ def test_promql_adversarial_bypasses_refused(query: str):
         '{app="api"} | label_format workspace="ws-beta"',
         '{app="api"} | drop workspace',
         '{app="api"} | keep app',
+        '{app="api"} | keep app, workspace=""',
+        '{app="api"} | keep app, workspace!="ws-alpha"',
+        'sum(rate({app="api"} | keep app [5m])) by (workspace)',
+        'rate({app="api"} | keep app [5m]) + on(workspace) rate({app="web"}[5m])',
+        'absent_over_time({app="api"}[5m])',
+        'label_replace(rate({app="api"}[5m]), "workspace", "ws-beta", "", "")',
+        '{app="api"} | regexp "(?P<workspace>.*)"',
+        '{app="api"} | pattern "<workspace> <_>"',
         '{app="api"} | unpack',
         '{app="api"} | json workspace="other"',
         '{app="api"} | logfmt workspace="other"',
@@ -208,51 +229,101 @@ def test_edition_http_and_ssrf_policy(monkeypatch):
         resolve_telemetry_target("http://169.254.169.254/")
     with pytest.raises(TelemetryUrlRefused):
         resolve_telemetry_target("http://metadata.google.internal/")
+    # P0-1: query strings, fragments, params, and path traversal in base_url refused
+    for bad_url in (
+        "http://127.0.0.1:9090/api/v1/query?query=up#",
+        "http://127.0.0.1:9090?foo=bar",
+        "http://127.0.0.1:9090#frag",
+        "http://127.0.0.1:9090/a/../b",
+        "http://[2002:a9fe:a9fe::]:9090",
+        "http://[64:ff9b::169.254.169.254]:9090",
+        "http://0.0.0.0:9090",
+    ):
+        with pytest.raises(TelemetryUrlRefused):
+            resolve_telemetry_target(bad_url)
+
+
+def test_header_auth_blocks_security_headers_and_loki_uses_series_metadata(monkeypatch):
+    # P1-1: auth_mode="header" cannot override Host, Accept-Encoding, or X-Automatos-Workspace-Id
+    for bad in (
+        "Host: evil.internal",
+        "Accept-Encoding: gzip",
+        "X-Automatos-Workspace-Id: other",
+        "X-Good: val\r\nX-Injected: 1",
+    ):
+        with pytest.raises(TelemetryHttpError):
+            build_auth_headers("header", bad)
+
+    # P1-3: Loki metadata uses strictly scoped /loki/api/v1/series (works on Loki 2.x and 3.x)
+    monkeypatch.setattr(config, "AUTH_EDITION", "local")
+    seen = []
+
+    async def fake_get(base_url, path, params, **kwargs):
+        seen.append((path, list(params)))
+        return {"status": "success", "data": [{"app": "api", "level": "error", "workspace": "ws-alpha"}]}
+
+    monkeypatch.setattr("services.dashboards.telemetry.adapters.telemetry_get_json_async", fake_get)
+    loki = DatasourceTarget(
+        connection_id=str(uuid4()),
+        workspace_id=str(uuid4()),
+        name="Loki",
+        engine="loki",
+        base_url="http://127.0.0.1:3100",
+        auth_mode="none",
+        credential=None,
+        tenant_label="workspace",
+        tenant_values=("ws-alpha",),
+    )
+    outline = asyncio.run(describe_datasource_metadata_async(loki))
+    assert seen[0][0] == "/loki/api/v1/series"
+    assert ("match[]", '{workspace="ws-alpha"}') in seen[0][1]
+    assert outline["label_keys"] == ["app", "level", "workspace"]
+    assert outline["values_hidden"] is True
+    assert "api" not in str(outline) and "error" not in str(outline)
+
+
+class _FakeStreamResp:
+    def __init__(self, status_code: int, chunks: list[bytes]):
+        self.status_code = status_code
+        self._chunks = chunks
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+    async def aiter_bytes(self):
+        for chunk in self._chunks:
+            yield chunk
+
+
+class _FakeStreamClient:
+    def __init__(self, resp):
+        self._resp = resp
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *args):
+        return False
+
+    def build_request(self, method, url, **kwargs):
+        return httpx.Request(method, url, headers=kwargs.get("headers"), extensions=kwargs.get("extensions"))
+
+    def stream(self, *args, **kwargs):
+        return self._resp
 
 
 def test_response_size_cap_and_redirect_refused(monkeypatch):
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
-
-    class _FakeResp:
-        def __init__(self, status_code: int, chunks: list[bytes]):
-            self.status_code = status_code
-            self._chunks = chunks
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return False
-
-        async def aiter_bytes(self):
-            for c in self._chunks:
-                yield c
-
-    class _FakeClient:
-        def __init__(self, resp):
-            self._resp = resp
-
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *args):
-            return False
-
-        def build_request(self, method, url, **kwargs):
-            return httpx.Request(method, url, headers=kwargs.get("headers"), extensions=kwargs.get("extensions"))
-
-        def stream(self, *args, **kwargs):
-            return self._resp
-
-    # Oversized response aborted at cap
-    oversized = _FakeResp(200, [b"a" * 600, b"b" * 600])
-    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: _FakeClient(oversized))
+    oversized = _FakeStreamResp(200, [b"a" * 600, b"b" * 600])
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: _FakeStreamClient(oversized))
     with pytest.raises(TelemetryResponseTooLarge):
         asyncio.run(telemetry_get_json_async("http://127.0.0.1:9090", "/api/v1/query", [], max_bytes=1024))
 
-    # 302 redirect refused
-    redir = _FakeResp(302, [b""])
-    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: _FakeClient(redir))
+    redir = _FakeStreamResp(302, [b""])
+    monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: _FakeStreamClient(redir))
     with pytest.raises(TelemetryHttpError, match="redirect"):
         asyncio.run(telemetry_get_json_async("http://127.0.0.1:9090", "/api/v1/query", []))
 
