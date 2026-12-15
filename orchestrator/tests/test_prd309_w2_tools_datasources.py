@@ -530,3 +530,14 @@ def test_external_vault_resolution_audits_success_and_failure_and_internal_skips
         credential_binding.resolve_snapshot_sync(ext_snap, "bearer")
     assert audit_events[-1][0:3] == (31, "telemetry_datasource", False)
     assert "vault denied" in (audit_events[-1][3] or "")
+
+    # Malformed external secret (e.g. newline injection) audits fetch ONCE and raises PageProblem on cache hit too
+    resolver._id_cache.clear()
+    audit_events.clear()
+    monkeypatch.setattr(credential_binding, "resolve_external_sync", lambda **_kw: {"token": "bad\ntoken"})
+    with pytest.raises(PageProblem):
+        credential_binding.resolve_snapshot_sync(ext_snap, "bearer")
+    assert audit_events == [(31, "telemetry_datasource", True, None)]
+    with pytest.raises(PageProblem):
+        credential_binding.resolve_snapshot_sync(ext_snap, "bearer")
+    assert len(audit_events) == 1

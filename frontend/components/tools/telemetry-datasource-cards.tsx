@@ -136,7 +136,7 @@ export function TelemetryDatasourceRow({
             <span className="rounded bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground">{ds.auth_mode}</span>
           )}
           {!ds.is_enabled && (
-            <span className="rounded bg-secondary px-1.5 py-0.5 text-[10.5px] text-warn-ink">
+            <span className="rounded bg-secondary px-1.5 py-0.5 text-[10.5px] text-warning-ink">
               Disabled
             </span>
           )}

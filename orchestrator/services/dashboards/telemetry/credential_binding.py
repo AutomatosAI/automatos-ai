@@ -134,31 +134,33 @@ def load_bound_credential_snapshot(db: Session, row: TelemetryDatasource) -> Opt
     )
 
 
+def _check_format(auth_mode: str, formatted: str) -> str:
+    try:
+        validate_credential_format(auth_mode, formatted)
+    except TelemetryHttpError as exc:
+        raise PageProblem(UNFIT, str(exc)) from None
+    return formatted
+
+
 def _format_resolved_auth(auth_mode: str, fields: Dict[str, Any]) -> str:
     if auth_mode in ("bearer", "proxy_token"):
         for key in _BEARER_KEYS:
             val = fields.get(key)
             if val is not None and str(val).strip():
-                formatted = str(val).strip()
-                validate_credential_format(auth_mode, formatted)
-                return formatted
+                return _check_format(auth_mode, str(val).strip())
         raise PageProblem(UNFIT, "Bound credential is missing a bearer token value.")
     if auth_mode == "basic":
         user = str(fields.get("username") or fields.get("user") or "").strip()
         pwd = str(fields.get("password") or "")
         if not user or not pwd:
             raise PageProblem(UNFIT, "Bound credential is missing username or password for basic auth.")
-        formatted = f"{user}:{pwd}"
-        validate_credential_format(auth_mode, formatted)
-        return formatted
+        return _check_format(auth_mode, f"{user}:{pwd}")
     if auth_mode == "header":
         name = str(fields.get("header_name") or "").strip()
         val = str(fields.get("header_value") or "").strip()
         if not name or not val:
             raise PageProblem(UNFIT, "Bound credential is missing header_name or header_value.")
-        formatted = f"{name}: {val}"
-        validate_credential_format(auth_mode, formatted)
-        return formatted
+        return _check_format(auth_mode, f"{name}: {val}")
     raise PageProblem(UNFIT, f"Unsupported auth_mode '{auth_mode}' for Credential Store binding.")
 
 
@@ -189,11 +191,9 @@ def resolve_snapshot_sync(snap: BoundCredentialSnapshot, auth_mode: str) -> str:
     if snap.source_kind == SOURCE_INTERNAL:
         try:
             resolved = get_encryption_service().decrypt_dict(snap.encrypted_data)
-            return _format_resolved_auth(auth_mode, resolved or {})
-        except PageProblem:
-            raise
-        except (TelemetryHttpError, Exception) as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
             raise PageProblem(UNFIT, f"Could not resolve bound credential for telemetry datasource: {exc}") from None
+        return _format_resolved_auth(auth_mode, resolved or {})
     resolver = get_credential_resolver()
     cache_key = resolver._id_cache_key(snap.workspace_id, snap.credential_id, snap.updated_at)
     cached = resolver._get_id_cached(cache_key)
@@ -206,14 +206,12 @@ def resolve_snapshot_sync(snap: BoundCredentialSnapshot, auth_mode: str) -> str:
             schema_definition=snap.schema_definition,
             workspace_id=snap.workspace_id,
         )
-        _audit_external_fetch(resolver, snap, success=True)
-        resolver._put_id_cached(cache_key, resolved, resolver._external_ttl())
-        return _format_resolved_auth(auth_mode, resolved or {})
-    except PageProblem:
-        raise
-    except (TelemetryHttpError, Exception) as exc:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
         _audit_external_fetch(resolver, snap, success=False, error_message=str(exc))
         raise PageProblem(UNFIT, f"Could not resolve bound credential for telemetry datasource: {exc}") from None
+    _audit_external_fetch(resolver, snap, success=True)
+    resolver._put_id_cached(cache_key, resolved, resolver._external_ttl())
+    return _format_resolved_auth(auth_mode, resolved or {})
 
 
 async def resolve_snapshot_async(snap: BoundCredentialSnapshot, auth_mode: str) -> str:
@@ -221,11 +219,9 @@ async def resolve_snapshot_async(snap: BoundCredentialSnapshot, auth_mode: str) 
     if snap.source_kind == SOURCE_INTERNAL:
         try:
             resolved = get_encryption_service().decrypt_dict(snap.encrypted_data)
-            return _format_resolved_auth(auth_mode, resolved or {})
-        except PageProblem:
-            raise
-        except (TelemetryHttpError, Exception) as exc:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
             raise PageProblem(UNFIT, f"Could not resolve bound credential for telemetry datasource: {exc}") from None
+        return _format_resolved_auth(auth_mode, resolved or {})
     resolver = get_credential_resolver()
     cache_key = resolver._id_cache_key(snap.workspace_id, snap.credential_id, snap.updated_at)
     cached = resolver._get_id_cached(cache_key)
@@ -238,14 +234,12 @@ async def resolve_snapshot_async(snap: BoundCredentialSnapshot, auth_mode: str) 
             schema_definition=snap.schema_definition,
             workspace_id=snap.workspace_id,
         )
-        await asyncio.to_thread(_audit_external_fetch, resolver, snap, success=True)
-        resolver._put_id_cached(cache_key, resolved, resolver._external_ttl())
-        return _format_resolved_auth(auth_mode, resolved or {})
-    except PageProblem:
-        raise
-    except (TelemetryHttpError, Exception) as exc:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
         await asyncio.to_thread(_audit_external_fetch, resolver, snap, success=False, error_message=str(exc))
         raise PageProblem(UNFIT, f"Could not resolve bound credential for telemetry datasource: {exc}") from None
+    await asyncio.to_thread(_audit_external_fetch, resolver, snap, success=True)
+    resolver._put_id_cached(cache_key, resolved, resolver._external_ttl())
+    return _format_resolved_auth(auth_mode, resolved or {})
 
 
 def load_credential_summaries(
