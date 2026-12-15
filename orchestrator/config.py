@@ -2624,6 +2624,9 @@ class Config:
     # A lean turn's app context (POST /api/chat appContext): what the host app knows, in the system
     # prompt for that turn only, never stored. Longer than this many characters is refused (422).
     APP_CONTEXT_MAX_CHARS: int = int(os.getenv("APP_CONTEXT_MAX_CHARS", "8000"))
+    # PRD-310: the one picture a server key's chat turn or a product room's post may carry, as base64 in the
+    # request; at most this many bytes once decoded (413 past it). Never stored: it reaches the model for that turn.
+    PICTURE_MAX_BYTES: int = int(os.getenv("PICTURE_MAX_BYTES", str(2 * 1024 * 1024)))
     # Memory profiles (Wave 4): an agent's or workspace's memory_profile says what distillation
     # keeps as a fact in its domain (modules/memory/memory_profiles.py). Off by default: until it
     # is on, every distillation is the general one, as before.

@@ -21,7 +21,7 @@ import asyncio
 import dataclasses
 import functools
 import logging
-from typing import Any, AsyncGenerator, Callable, Dict, List, Mapping, Optional
+from typing import Any, AsyncGenerator, Callable, Dict, List, Mapping, Optional, Tuple
 
 from consumers.chatbot.needs_you_turn import forget_needs_you
 
@@ -210,12 +210,14 @@ def a_lean_turns_prompt(prepare: Callable[..., Any]) -> Callable[..., Any]:
     """Wrap ``StreamingChatService._prepare_messages``: a lean turn's model call carries its
     granted tools (the LEAN mode loads none) and their descriptions, and the request's app
     context (consumers.chatbot.lean_request) for this turn only; the turn's trace keeps the
-    app context's size, never its words."""
+    app context's size, never its words. A picture the request carried (PRD-310) goes into the
+    last user message beside them (``_with_its_picture``)."""
     @functools.wraps(prepare)
     async def wrapped(chat: Any, *args: Any, **kwargs: Any) -> Any:
         from consumers.chatbot.lean_request import NOTHING_ASKED, with_app_context, with_app_context_size
 
         llm_messages, use_tools, orchestrated = await prepare(chat, *args, **kwargs)
+        llm_messages, orchestrated = await _with_its_picture(chat, llm_messages, orchestrated, args, kwargs)
         if not lean_turn_of(chat):
             return llm_messages, use_tools, orchestrated
         all_tools = kwargs.get("all_tools", args[3] if len(args) > 3 else None) or []
@@ -226,6 +228,27 @@ def a_lean_turns_prompt(prepare: Callable[..., Any]) -> Callable[..., Any]:
             orchestrated = dataclasses.replace(orchestrated, context_trace=trace)
         return llm_messages, all_tools or None, orchestrated
     return wrapped
+
+
+async def _with_its_picture(chat: Any, llm_messages: List[Dict[str, Any]], orchestrated: Any,
+                            args: tuple, kwargs: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], Any]:
+    """The turn's messages with the picture its request carried (``modules.attachments.turn_picture``), checked
+    against the model the call goes to (``_prepare_messages``' ``model_id`` and its runtime's manager); the trace
+    keeps its size and type. Unchanged when the request carried none. Run whether or not the turn is still lean, so
+    a picture is never dropped unsaid."""
+    picture = getattr(getattr(chat, "_lean_request", None), "picture", None)
+    if picture is None:
+        return llm_messages, orchestrated
+    from modules.attachments.turn_picture import with_picture_size, with_the_picture
+
+    runtime = kwargs.get("agent_runtime", args[1] if len(args) > 1 else None)
+    llm_messages = await with_the_picture(
+        llm_messages, picture, model_id=kwargs.get("model_id"), llm_manager=getattr(runtime, "llm_manager", None),
+        db=getattr(chat, "db", None), agent_id=getattr(runtime, "agent_id", None))
+    if dataclasses.is_dataclass(orchestrated):
+        trace = with_picture_size(getattr(orchestrated, "context_trace", None), picture)
+        orchestrated = dataclasses.replace(orchestrated, context_trace=trace)
+    return llm_messages, orchestrated
 
 
 def no_pinned_documents_on_a_lean_turn(inject: Callable[..., None]) -> Callable[..., None]:

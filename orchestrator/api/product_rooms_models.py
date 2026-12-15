@@ -11,6 +11,9 @@ the id a keyed turn's ``endUserId`` takes), an agent by its public id (a UUID). 
 * ``ProductPostRequest``: a person's post's body (text parts or ``content``, ``replyTo``, today's limits), with
   ``endUserId`` (who wrote it), ``mentions`` as ``[{type: "agent" | "end_user", id}]`` and an optional
   ``appContext`` (a string or a JSON value, up to ``APP_CONTEXT_MAX_CHARS`` once rendered).
+* ``ProductPostRequest.picture`` (PRD-310): one picture, ``{mediaType, data}``, checked in code by the route
+  (``modules.attachments.turn_picture``) so that no validation error repeats its data; typed ``Any`` for that reason.
+  With a picture the text may be empty.
 * ``AgentPostRequest``: ``{agentId, instruction, appContext?}``; the ``Idempotency-Key`` header is required.
 
 Every refusal of a body's shape is a 422.
@@ -114,6 +117,11 @@ class ProductPostRequest(PostMessageRequest):
     endUserId: EndUserId
     mentions: List[ProductMemberRef] = Field(default_factory=list, max_length=MENTIONS_IN_ONE_MESSAGE_MAX)
     appContext: Any = None
+    picture: Any = None  # PRD-310: checked by the route, never by a validation error that repeats it
+
+    def _may_be_wordless(self) -> bool:
+        """A post with a picture may have no text."""
+        return self.picture is not None
 
 
 class AgentPostRequest(BaseModel):

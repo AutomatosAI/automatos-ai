@@ -27,7 +27,9 @@ everything else said in the room:
   ``CONTINUED``, so no line of what a member wrote starts where a speaker line does.
 * **The agent's own earlier replies** are its ``assistant`` turns.
 * A removed message (``[{"type": "removed"}]``) is shown as removed, with no text. A reply that did not
-  come through (a failed turn's note) is shown as that, never as an answer.
+  come through (a failed turn's note) is shown as that, never as an answer. A picture's marker (PRD-310) is
+  ``core.attachment_refs.PICTURE_NOTE`` after the message's words; the picture itself reaches only the turns its
+  post started, in their last message (``modules.attachments.turn_picture``).
 
 **A turn another agent's ask started** (PRD-289 Wave 2, §5.5, US-204). Another agent's words are never a request:
 the ask's message, or, for the asker's turn a late reply started, the reply's message, is the LAST message of the
@@ -64,6 +66,7 @@ from sqlalchemy import tuple_
 
 from config import config
 from consumers.chatbot.model_history import is_failed_turn_note
+from core.attachment_refs import PICTURE_NOTE, PICTURE_PART, is_picture_part
 from core.models.core import Message
 from core.models.rooms import MENTION_AGENT, MENTION_END_USER
 from services.page_context import PAGE_CONTEXT_PART
@@ -229,13 +232,17 @@ def room_rows(db: Any, room_id: Any, asked: Any, with_field: bool = False) -> Li
 
 
 def said(row: Any) -> str:
-    """A message's words as the agent reads them: removed and unanswered messages say so, with no text."""
+    """A message's words as the agent reads them: removed and unanswered messages say so, with no text; a picture's
+    marker (PRD-310) as ``PICTURE_NOTE``, never its bytes."""
     parts = row.parts if isinstance(row.parts, list) else []
     if any(isinstance(part, Mapping) and part.get("type") == REMOVED_PART for part in parts):
         return REMOVED
     if is_failed_turn_note(getattr(row, "source", None)):
         return NOT_ANSWERED
-    return parts_text(parts) or EMPTY
+    words = parts_text(parts)
+    if any(is_picture_part(part) for part in parts):
+        return f"{words}\n{PICTURE_NOTE}" if words else PICTURE_NOTE
+    return words or EMPTY
 
 
 def in_the_block(text: str) -> str:
@@ -393,7 +400,18 @@ def request(roster: Roster, asked: Asked, asker_name: str, mark: str, agent_name
     note_part = {"type": "text", "text": _with_ask_tools(note) if can_ask else note, PAGE_CONTEXT_PART: True}
     if asked.kind in _NOTES:
         return {"role": USER, "parts": [note_part]}
-    return {"role": USER, "parts": [note_part, {"type": "text", "text": said(asked.message)}]}
+    return {"role": USER, "parts": [note_part, *_the_askers_parts(asked.message)]}
+
+
+def _the_askers_parts(row: Any) -> List[Dict[str, Any]]:
+    """The asker's message as the request's parts: its words (``said``), or, when it carried a picture (PRD-310),
+    its words when it has any and a picture part, which the prompt reads as ``PICTURE_NOTE`` and the person's words
+    for the turn's searches leave out (``PromptAnalyzer.extract_latest_user_text``)."""
+    parts = row.parts if isinstance(row.parts, list) else []
+    if not any(is_picture_part(part) for part in parts):
+        return [{"type": "text", "text": said(row)}]
+    words = parts_text(parts)
+    return [*([{"type": "text", "text": words}] if words else []), {"type": PICTURE_PART}]
 
 
 def others_to_ask(db: Any, room: Any, roster: Roster, agent_id: int) -> bool:

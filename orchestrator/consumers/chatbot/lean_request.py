@@ -20,7 +20,7 @@ not lean, a model not on the list, and app context over the limit.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional
 
 MODEL_ALLOW_LIST_KEY = "model_allow_list"
@@ -50,12 +50,15 @@ class TurnModel:
 class LeanRequest:
     """What a lean turn's request added: a model, app context, the end user it is for, or none; and
     whether a product's server key sent it. A key's turn that names no end user is the key's own, and
-    stores no memory (``core.security.end_user_turn.keys_own_turn``)."""
+    stores no memory (``core.security.end_user_turn.keys_own_turn``). ``picture`` (PRD-310): the one picture a
+    key's request carried (``modules.attachments.turn_picture.TurnPicture``), for this turn only, never in a
+    ``repr``."""
 
     model: Optional[TurnModel] = None
     app_context: Optional[str] = None
     end_user: Optional[Any] = None  # a server key's turn's end user (core.security.end_user_turn.EndUser)
     server_key: bool = False  # sent by a server key (api.chat_server_key), never by a person
+    picture: Optional[Any] = field(default=None, repr=False)
 
 
 NOTHING_ASKED = LeanRequest()
