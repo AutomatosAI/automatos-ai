@@ -50,7 +50,7 @@ from modules.tools.discovery import dashboard_guide_telemetry as guide_telemetry
 from modules.tools.discovery import handlers_dashboard_sources as sources
 from modules.tools.discovery import handlers_dashboards as handlers
 from modules.tools.discovery.dashboard_guide_parts import GUIDE_INDEX, PARTS, part_lines
-from modules.tools.discovery.fitted_answers import BAD_OFFSET
+from modules.tools.discovery.fitted_answers import BAD_OFFSET, fits
 from modules.tools.execution.tool_loop import ToolLoopExecutor
 from modules.tools.formatting.board_page import PAGE_TOKENS
 from modules.tools.formatting.result_formatter import ToolResultFormatter
@@ -105,6 +105,14 @@ def _reaches_whole(answer, tool=DISPATCHER):
     text = _formatted(answer, tool)
     return (truncate_to_token_budget(text, CHAT_KEEPS) == text and count_tokens(text) <= PAGE_TOKENS
             and "(truncated)" not in text)
+
+
+def _packed_page_is_kept(answer):
+    """Whether the chat keeps all of a page packed with short items. ``fitted_page`` fills the answer's JSON to
+    ``PAGE_TOKENS``, and the formatter's two heading lines go in the room between that and the chat's cut, so the
+    text can pass ``PAGE_TOKENS`` by those lines and still be whole."""
+    text = _formatted(answer)
+    return fits(answer) and truncate_to_token_budget(text, CHAT_KEEPS) == text and "(truncated)" not in text
 
 
 def _follow(call, key):
@@ -416,12 +424,12 @@ def test_a_datasources_outline_is_read_whole_page_by_page_how_to_bind_it_first(s
     answers, offset = [], 0
     while offset is not None and len(answers) < MOST_CALLS:
         answer = _sources(datasource=CONNECTION, offset=offset)
-        assert answer["success"] is True and _reaches_whole(answer), (offset, count_tokens(_formatted(answer)))
+        assert answer["success"] is True and _packed_page_is_kept(answer), (offset, count_tokens(_formatted(answer)))
         answers.append(answer)
         offset = answer["page"]["next_offset"] if "page" in answer else None
 
     assert [name for answer in answers for name in answer["datasource"]["metric_names"]] == names
-    assert len(answers) > 1 and not _reaches_whole({"success": True, "datasource": _metadata(names)})
+    assert len(answers) > 1 and not _packed_page_is_kept({"success": True, "datasource": _metadata(names)})
     for answer in answers:
         said = answer["datasource"]
         assert list(said)[:2] == ["feed_form", "binding"] and list(said)[-1] == "metric_names"
