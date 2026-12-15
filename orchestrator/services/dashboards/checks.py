@@ -29,7 +29,7 @@ from services.a2ui_pages.catalogue import DASHBOARD
 from services.a2ui_pages.document import PageRefused, checked_page, dashboard_surface_id, feeds_of
 from services.dashboards.access import DASHBOARD_PAGE
 from services.dashboards.feeds.allowed import check_allowed
-from services.dashboards.feeds.definition import KIND_TOOL, Feed, checked_feeds
+from services.dashboards.feeds.definition import KIND_DATASOURCE, KIND_TOOL, Feed, checked_feeds
 from services.dashboards.feeds.errors import FeedRefused
 from services.dashboards.locks import TOOL_FEEDS_LOCK_NAMESPACE, hold_workspace
 from services.module_host.module_pages import NOTE_MAX, UNFIT, PageProblem
@@ -41,6 +41,8 @@ NOTE_TOO_LONG = "The note is {length} characters long; a note is at most " + str
 OVER_THE_LIMIT = ("This version has {this} tool feeds and the workspace's other dashboards show {others}, {total} in "
                   "all, and a workspace may have at most {limit}. Take out a tool feed, or read core's numbers or a "
                   "module's records instead.")
+OVER_LIVE_LIMIT = ("This version has {this} telemetry datasource feeds and the workspace's other dashboards show "
+                   "{others}, {total} in all, and a workspace may have at most {limit}.")
 
 
 @dataclass(frozen=True)
@@ -110,6 +112,39 @@ def checked_document(db: Session, workspace_id: Any, document: Any, surface_id: 
     return CheckedVersion(document=page.document, feeds=feeds)
 
 
+def datasource_feeds_in(feeds: Sequence[Feed]) -> int:
+    """How many of ``feeds`` are telemetry datasource feeds."""
+    return sum(1 for feed in feeds if feed.kind == KIND_DATASOURCE)
+
+
+def _is_datasource_definition(definition: Any) -> bool:
+    source = definition.get(SOURCE_KEY) if isinstance(definition, Mapping) else None
+    return isinstance(source, Mapping) and source.get(KIND_KEY) == KIND_DATASOURCE
+
+
+def shown_datasource_feeds_elsewhere(db: Session, workspace_id: Any, dashboard_id: Any) -> int:
+    documents = (db.query(PageDocument.document)
+                 .filter(PageDocument.workspace_id == workspace_id,
+                         PageDocument.owner_kind == PAGE_OWNER_DASHBOARD,
+                         PageDocument.page_id == DASHBOARD_PAGE,
+                         PageDocument.status == PAGE_SHOWN,
+                         PageDocument.owner_id != str(dashboard_id))
+                 .all())
+    return sum(1 for (document,) in documents for definition in feeds_of(document).values()
+               if _is_datasource_definition(definition))
+
+
+def check_datasource_feed_limit(db: Session, workspace_id: Any, dashboard_id: Any, feeds: Sequence[Feed]) -> None:
+    this = datasource_feeds_in(feeds)
+    if this == 0:
+        return
+    hold_workspace(db, TOOL_FEEDS_LOCK_NAMESPACE, workspace_id)
+    others = shown_datasource_feeds_elsewhere(db, workspace_id, dashboard_id)
+    limit = int(config.DASHBOARD_LIVE_FEEDS_PER_WORKSPACE)
+    if this + others > limit:
+        raise PageProblem(UNFIT, OVER_LIVE_LIMIT.format(this=this, others=others, total=this + others, limit=limit))
+
+
 def checked_version(db: Session, workspace_id: Any, dashboard_id: Any, document: Any,
                     note: Optional[str] = None) -> CheckedVersion:
     """``document`` as a version of the dashboard ``dashboard_id`` that passed every check, in the module
@@ -117,6 +152,7 @@ def checked_version(db: Session, workspace_id: Any, dashboard_id: Any, document:
     check_note(note)
     checked = checked_document(db, workspace_id, document, dashboard_surface_id(dashboard_id))
     check_tool_feed_limit(db, workspace_id, dashboard_id, checked.feeds)
+    check_datasource_feed_limit(db, workspace_id, dashboard_id, checked.feeds)
     return checked
 
 

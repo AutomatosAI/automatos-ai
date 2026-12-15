@@ -20,7 +20,7 @@ from __future__ import annotations
 import json
 from typing import Any, Dict, List, Mapping, Sequence
 
-from services.dashboards.feeds.definition import KIND_AUTOMATOS, KIND_MODULE, Feed
+from services.dashboards.feeds.definition import KIND_AUTOMATOS, KIND_DATASOURCE, KIND_MODULE, Feed
 from services.dashboards.feeds.reads import PERIOD, RANGE
 from services.dashboards.shapes.check import (
     AVG, BY, COLUMNS, COMPARE, COUNT, FIELD, KIND, LIMIT, MAX, MIN, ROWS, SERIES, SORT, SUM, TABLE, TOP, VALUE,
@@ -134,6 +134,10 @@ def asks_of(feed: Feed) -> List[str]:
     if feed.kind == KIND_MODULE:
         given = feed.source.get(WHERE) or {}
         return [PARAMETER.format(name=name, value=value_said(value)) for name, value in given.items()]
+    if feed.kind == KIND_DATASOURCE:
+        engine = feed.source.get("engine") or "telemetry"
+        query = feed.source.get("query") or ""
+        return [PARAMETER.format(name=f"{engine} query", value=value_said(query))]
     given = feed.source.get("params") or {}
     if feed.kind == KIND_AUTOMATOS:
         return [_read_param_said(name, value) for name, value in given.items()]
@@ -181,7 +185,13 @@ def _kind_said(shape: Mapping[str, Any]) -> str:
     """The first part of the sentence: what the shape's kind gives."""
     kind = shape[KIND]
     if kind == VALUE:
-        return VALUE_SAID.format(field=field_said(shape[FIELD]))
+        return VALUE_SAID.format(field=field_said(shape[FIELD])) if FIELD in shape else "a telemetry value"
+    if ROWS not in shape:
+        if kind == SERIES:
+            return "a telemetry time series"
+        if kind == TABLE:
+            return "a telemetry table"
+        return kind
     rows = field_said(shape[ROWS])
     if kind in (COUNT, SUM, AVG, MIN, MAX):
         return AGGREGATE_SAID[kind].format(rows=rows, field=field_said(shape.get(FIELD, "")))

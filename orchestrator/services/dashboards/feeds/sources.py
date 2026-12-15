@@ -27,8 +27,10 @@ from typing import Any, Dict, List, Mapping, Optional
 
 from sqlalchemy.orm import Session
 
+from config import config
 from core.composio.gate import composio_disabled_reason
 from core.models.composio_cache import ComposioActionCache
+from core.models.dashboards import TelemetryDatasource
 from services.dashboards.feeds.connected import (
     app_labels, cached_actions, connected_apps, label_of, read_action_names,
 )
@@ -93,14 +95,34 @@ def app_actions(db: Session, app: str, connected: Mapping[str, List[str]],
     return {"app": app, "label": label_of(labels, app), "actions": [_action_listing(row) for row in rows]}
 
 
-def list_sources(db: Session, workspace_id: Any, role: Optional[str], app: Optional[str] = None) -> Dict[str, Any]:
-    """What a dashboard can read (PRD §5.9, §5.10): core's named reads the role may use, the record types of the
-    modules on in the workspace, the connected apps; and with ``app``, that app's read-only actions, each with
-    its input schema and its output schema from the action cache. ``FeedRefused`` when ``app`` is not connected."""
+def datasource_sources_list(db: Session, workspace_id: Any) -> List[Dict[str, Any]]:
+    """Enabled telemetry datasources in ``workspace_id`` (names & engines only — zero secrets or values)."""
+    rows = (
+        db.query(TelemetryDatasource)
+        .filter(TelemetryDatasource.workspace_id == workspace_id, TelemetryDatasource.is_enabled.is_(True))
+        .order_by(TelemetryDatasource.name.asc())
+        .all()
+    )
+    return [
+        {
+            "connection_id": str(row.id),
+            "name": row.name,
+            "engine": row.engine,
+            "name_label": f"{row.name} ({row.engine})",
+        }
+        for row in rows
+    ]
+
+
+def list_sources(db: Session, workspace_id: Any, role: Optional[str], app: Optional[str] = None,
+                 datasource: Optional[str] = None) -> Dict[str, Any]:
+    """What a dashboard can read (PRD §5.9, §5.10 + PRD-308 §5.1): core's named reads the role may use, the
+    record types of the modules on in the workspace, the connected apps; when ``DASHBOARD_TELEMETRY_ENABLED``
+    is on, also lists enabled telemetry datasources and (with ``datasource``) returns its D7 metadata outline."""
     apps = connected_apps(db, workspace_id)
     labels = app_labels(db, apps)
     readable = read_action_names(db, apps)
-    return {
+    result: Dict[str, Any] = {
         "automatos": [read_listing(read) for read in NAMED_READS.values() if may_use(read, role)],
         "modules": module_sources(db, workspace_id, role),
         "apps": [{"app": name, "label": label_of(labels, name), "read_actions": len(readable[name])}
@@ -108,6 +130,17 @@ def list_sources(db: Session, workspace_id: Any, role: Optional[str], app: Optio
         "tools": tools_state(),
         "app": app_actions(db, str(app).upper(), readable, labels) if app is not None else None,
     }
+    if config.DASHBOARD_TELEMETRY_ENABLED:
+        result["datasources"] = datasource_sources_list(db, workspace_id)
+        if datasource is not None:
+            from services.dashboards.telemetry.datasources import datasource_metadata_sync
+
+            result["datasource"] = datasource_metadata_sync(db, workspace_id, datasource)
+        else:
+            result["datasource"] = None
+    elif datasource is not None:
+        raise FeedRefused("Live telemetry datasources are switched off on this install.")
+    return result
 
 
 __all__ = ["ACTIONS_MAX", "WHAT_MAX", "app_actions", "list_sources", "module_sources", "tools_state"]

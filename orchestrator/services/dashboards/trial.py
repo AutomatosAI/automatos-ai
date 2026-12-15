@@ -34,28 +34,35 @@ from services.dashboards.audit import FEED_TRIED, acts_since, audit_workspace
 from services.dashboards.feed_rows import utc_now
 from services.dashboards.feed_run import STATUS_OK, DbWork, FeedOutcome, run_tool_feed
 from services.dashboards.feeds.allowed import feed_problem
-from services.dashboards.feeds.definition import KIND_AUTOMATOS, KIND_MODULE, KIND_TOOL, Feed, checked_feed
+from services.dashboards.feeds.definition import KIND_AUTOMATOS, KIND_DATASOURCE, KIND_MODULE, KIND_TOOL, Feed, checked_feed
 from services.dashboards.feeds.errors import FeedRefused
 from services.dashboards.feeds.sources import list_sources
 from services.dashboards.locks import TRIALS_LOCK_NAMESPACE, hold_workspace
+from services.dashboards.telemetry.runner import run_datasource_feed
 from services.dashboards.view_reads import automatos_outcome, module_outcome, outline_only
 from services.module_host.module_pages import UNFIT, PageCaller, PageProblem
 
 TRIAL_KEY = "trial"
 TRIES_WINDOW_SECONDS = 3600
 TOO_MANY_REQUESTS = 429
-SOURCE_NAMES = {KIND_TOOL: ("app", "action"), KIND_AUTOMATOS: ("read",), KIND_MODULE: ("module", "type")}
+SOURCE_NAMES = {
+    KIND_TOOL: ("app", "action"),
+    KIND_AUTOMATOS: ("read",),
+    KIND_MODULE: ("module", "type"),
+    KIND_DATASOURCE: ("connection_id", "engine"),
+}
 
 TOO_MANY_TRIES = ("This workspace has tried {limit} feeds in the last hour, the most an hour allows. Try again "
                   "later, or save the dashboard and let its feeds run.")
 
 
-def dashboard_sources(db: Session, caller: PageCaller, app: Optional[str] = None) -> Dict[str, Any]:
+def dashboard_sources(db: Session, caller: PageCaller, app: Optional[str] = None,
+                      datasource: Optional[str] = None) -> Dict[str, Any]:
     """What a dashboard can read, for a manager (403 otherwise): ``feeds.sources.list_sources`` for the caller's
-    workspace and role; with ``app``, its read-only actions. 422 with a sentence for an app not connected."""
+    workspace and role; with ``app``, its read-only actions; with ``datasource``, its D7 metadata outline."""
     check_manager(caller)
     try:
-        return list_sources(db, caller.workspace_id, caller.role, app)
+        return list_sources(db, caller.workspace_id, caller.role, app, datasource=datasource)
     except FeedRefused as refused:
         raise PageProblem(UNFIT, refused.message) from None
 
@@ -112,6 +119,8 @@ async def _outcome(feed: Feed, caller: PageCaller, db_work: DbWork, ctx: Optiona
     if feed.kind == KIND_TOOL:
         return await run_tool_feed(feed, caller.workspace_id, db_work=db_work, executor=executor, now=now,
                                    with_outline=True)
+    if feed.kind == KIND_DATASOURCE:
+        return await run_datasource_feed(feed, caller.workspace_id, db_work=db_work, now=now, with_outline=True)
     if feed.kind == KIND_MODULE:
         return await db_work(module_outcome, caller, feed, now, True)
     if ctx is None:

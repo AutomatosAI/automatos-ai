@@ -1,5 +1,5 @@
 {
-  "route_count": 1177,
+  "route_count": 1182,
   "routes": [
     {
       "method": "GET",
@@ -1156,6 +1156,26 @@
     {
       "method": "GET",
       "path": "/api/dashboards/catalogue"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dashboards/datasources"
+    },
+    {
+      "method": "POST",
+      "path": "/api/dashboards/datasources"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/dashboards/datasources/{datasource_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/dashboards/datasources/{datasource_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/dashboards/datasources/{datasource_id}/test"
     },
     {
       "method": "POST",

@@ -233,6 +233,10 @@ def _sources(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Dict
     if offset is None:
         return refusal(BAD_OFFSET)
     app = _text(params, "app")
+    datasource = _text(params, "datasource")
+    if datasource is not None:
+        listing = dashboard_sources(db, caller, None, datasource=datasource)
+        return {"success": True, "datasource": listing.get("datasource")}
     if app is None:
         return fitted_sources(dashboard_sources(db, caller, None), offset)
     try:
