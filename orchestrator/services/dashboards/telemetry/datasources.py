@@ -32,10 +32,16 @@ from services.dashboards.telemetry.adapters import (
     describe_datasource_metadata_async,
     describe_datasource_metadata_sync,
 )
-from services.dashboards.telemetry.cluster_proxy import validate_cluster_proxy_binding
+from services.dashboards.telemetry.cluster_proxy import (
+    cluster_proxy_configured,
+    validate_cluster_proxy_binding,
+)
 from services.dashboards.telemetry.credential_binding import (
+    BoundCredentialSnapshot,
+    load_bound_credential_snapshot,
     load_credential_summaries,
-    resolve_bound_credential_sync,
+    resolve_snapshot_async,
+    resolve_snapshot_sync,
     validate_credential_binding,
 )
 from services.dashboards.telemetry.http_client import (
@@ -152,23 +158,92 @@ def datasource_view(
     }
 
 
-def _target_of(db: Session, row: TelemetryDatasource) -> DatasourceTarget:
-    if row.auth_mode == "cluster_proxy":
-        cred_str: Optional[str] = None
-    elif getattr(row, "credential_id", None) is not None:
-        cred_str = resolve_bound_credential_sync(db, row)
-    else:
-        cred_str = _decrypt_secret(row.credential_encrypted)
-    return DatasourceTarget(
+@dataclass(frozen=True)
+class DatasourceSnapshot:
+    """Detached DB-only snapshot of a datasource and any bound credential (zero outbound HTTP)."""
+
+    connection_id: str
+    workspace_id: str
+    name: str
+    engine: str
+    base_url: str
+    auth_mode: str
+    credential_encrypted: Optional[str]
+    bound_credential: Optional[BoundCredentialSnapshot]
+    tenant_label: str
+    tenant_values: Tuple[str, ...]
+
+
+def _snapshot_of(db: Session, row: TelemetryDatasource) -> DatasourceSnapshot:
+    bound = load_bound_credential_snapshot(db, row)
+    return DatasourceSnapshot(
         connection_id=str(row.id),
         workspace_id=str(row.workspace_id),
         name=row.name,
         engine=row.engine,
         base_url=row.base_url,
         auth_mode=row.auth_mode,
-        credential=cred_str,
+        credential_encrypted=row.credential_encrypted,
+        bound_credential=bound,
         tenant_label=row.tenant_label,
         tenant_values=tuple(str(v) for v in (row.tenant_values or [])),
+    )
+
+
+def _verify_cluster_proxy_runtime(snap: DatasourceSnapshot) -> None:
+    if snap.auth_mode != "cluster_proxy":
+        return
+    if not cluster_proxy_configured():
+        raise PageProblem(
+            UNFIT,
+            "auth_mode='cluster_proxy' is unavailable because TELEMETRY_PROXY_URL or TELEMETRY_PROXY_AUTH_FILE is not configured.",
+        )
+    locked_url = (getattr(config, "TELEMETRY_PROXY_URL", "") or "").strip().rstrip("/")
+    if snap.base_url.rstrip("/") != locked_url:
+        raise PageProblem(UNFIT, "Datasource base_url no longer matches the platform TELEMETRY_PROXY_URL.")
+
+
+def materialize_target_sync(snap: DatasourceSnapshot) -> DatasourceTarget:
+    """Resolve a detached datasource snapshot into a ``DatasourceTarget`` (outside any DB txn)."""
+    _verify_cluster_proxy_runtime(snap)
+    if snap.auth_mode == "cluster_proxy":
+        cred_str: Optional[str] = None
+    elif snap.bound_credential is not None:
+        cred_str = resolve_snapshot_sync(snap.bound_credential, snap.auth_mode)
+    else:
+        cred_str = _decrypt_secret(snap.credential_encrypted)
+    return DatasourceTarget(
+        connection_id=snap.connection_id,
+        workspace_id=snap.workspace_id,
+        name=snap.name,
+        engine=snap.engine,
+        base_url=snap.base_url,
+        auth_mode=snap.auth_mode,
+        credential=cred_str,
+        tenant_label=snap.tenant_label,
+        tenant_values=snap.tenant_values,
+    )
+
+
+async def materialize_target_async(snap: DatasourceSnapshot) -> DatasourceTarget:
+    """Async variant of ``materialize_target_sync`` for FastAPI/worker paths (outside any DB txn)."""
+    _verify_cluster_proxy_runtime(snap)
+    if snap.auth_mode == "cluster_proxy":
+        cred_str: Optional[str] = None
+    elif snap.bound_credential is not None:
+        cred_str = await resolve_snapshot_async(snap.bound_credential, snap.auth_mode)
+    else:
+        cred_str = _decrypt_secret(snap.credential_encrypted)
+    return DatasourceTarget(
+        connection_id=snap.connection_id,
+        workspace_id=snap.workspace_id,
+        name=snap.name,
+        engine=snap.engine,
+        base_url=snap.base_url,
+        auth_mode=snap.auth_mode,
+        credential=cred_str,
+        tenant_label=snap.tenant_label,
+        tenant_values=snap.tenant_values,
     )
 
 
@@ -259,7 +334,13 @@ def _resolve_create_auth(
     return None, _encrypt_secret(spec.credential), None
 
 
-def create_datasource(db: Session, caller: PageCaller, spec: NewDatasource) -> Dict[str, Any]:
+def create_datasource(
+    db: Session,
+    caller: PageCaller,
+    spec: NewDatasource,
+    *,
+    cluster_defaults: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
     check_manager(caller)
     name, engine, base_url, auth_mode, label, values, min_iv = _validate_fields(
         name=spec.name,
@@ -279,6 +360,7 @@ def create_datasource(db: Session, caller: PageCaller, spec: NewDatasource) -> D
             tenant_values=values,
             credential_id=spec.credential_id,
             credential=spec.credential,
+            defaults=cluster_defaults,
         )
     cred_id, encrypted, summary = _resolve_create_auth(db, caller.workspace_id, spec, auth_mode)
     row = TelemetryDatasource(
@@ -395,6 +477,39 @@ def _purge_dependent_cache(
     return purged
 
 
+def _validate_legacy_secret_for_mode(auth_mode: str, ciphertext: Optional[str]) -> None:
+    if not ciphertext:
+        return
+    try:
+        validate_credential_format(auth_mode, _decrypt_secret(ciphertext))
+    except TelemetryHttpError as exc:
+        raise PageProblem(UNFIT, str(exc)) from None
+
+
+def _clear_credentials(row: TelemetryDatasource, auth_mode: str, patch: Mapping[str, Any]) -> bool:
+    if patch.get("credential_id") is not None:
+        raise PageProblem(UNFIT, f"credential_id cannot be set when auth_mode is '{auth_mode}'.")
+    changed = row.credential_encrypted is not None or row.credential_id is not None
+    row.credential_encrypted = None
+    row.credential_id = None
+    return changed
+
+
+def _bind_credential_id_patch(
+    db: Session,
+    workspace_id: Any,
+    row: TelemetryDatasource,
+    auth_mode: str,
+    patch: Mapping[str, Any],
+) -> bool:
+    if patch.get("credential") is not None and str(patch["credential"]).strip():
+        raise PageProblem(UNFIT, "Provide either credential_id or inline credential, not both.")
+    validate_credential_binding(db, workspace_id, auth_mode, patch["credential_id"])
+    changed = row.credential_id != patch["credential_id"] or row.credential_encrypted is not None
+    row.credential_id, row.credential_encrypted = patch["credential_id"], None
+    return changed
+
+
 def _apply_credential_patch(
     db: Session,
     workspace_id: Any,
@@ -403,50 +518,34 @@ def _apply_credential_patch(
     patch: Mapping[str, Any],
 ) -> bool:
     if auth_mode in ("none", "cluster_proxy"):
-        changed = row.credential_encrypted is not None or row.credential_id is not None
-        row.credential_encrypted = None
-        row.credential_id = None
-        return changed
-    if "credential_id" in patch and patch["credential_id"] is not None:
-        if patch.get("credential") is not None and str(patch["credential"]).strip():
-            raise PageProblem(UNFIT, "Provide either credential_id or inline credential, not both.")
-        validate_credential_binding(db, workspace_id, auth_mode, patch["credential_id"])
-        changed = row.credential_id != patch["credential_id"] or row.credential_encrypted is not None
-        row.credential_id = patch["credential_id"]
-        row.credential_encrypted = None
-        return changed
-    if "credential_id" in patch and patch["credential_id"] is None and "credential" not in patch:
-        changed = row.credential_id is not None
-        row.credential_id = None
-        return changed
+        return _clear_credentials(row, auth_mode, patch)
+    if patch.get("credential_id") is not None:
+        return _bind_credential_id_patch(db, workspace_id, row, auth_mode, patch)
     if "credential" not in patch:
-        if auth_mode != row.auth_mode and row.credential_id is not None:
-            validate_credential_binding(db, workspace_id, auth_mode, row.credential_id)
-        elif auth_mode != row.auth_mode and row.credential_encrypted:
-            try:
-                validate_credential_format(auth_mode, _decrypt_secret(row.credential_encrypted))
-            except TelemetryHttpError as exc:
-                raise PageProblem(UNFIT, str(exc)) from None
-        return False
+        cleared = "credential_id" in patch and row.credential_id is not None
+        if "credential_id" in patch:
+            row.credential_id = None
+        if auth_mode != row.auth_mode:
+            if row.credential_id is not None:
+                validate_credential_binding(db, workspace_id, auth_mode, row.credential_id)
+            else:
+                _validate_legacy_secret_for_mode(auth_mode, row.credential_encrypted)
+        return cleared
     raw = patch["credential"]
     try:
         validate_credential_format(auth_mode, raw)
     except TelemetryHttpError as exc:
         raise PageProblem(UNFIT, str(exc)) from None
-    row.credential_id = None
-    row.credential_encrypted = _encrypt_secret(raw)
+    row.credential_id, row.credential_encrypted = None, _encrypt_secret(raw)
     return True
 
 
-def update_datasource(
-    db: Session,
-    caller: PageCaller,
-    datasource_id: str,
+def _validate_update_fields(
+    row: TelemetryDatasource,
     patch: Mapping[str, Any],
-) -> Dict[str, Any]:
-    """Update a datasource; omitted credential keeps existing secret, explicit ``None`` clears it."""
-    check_manager(caller)
-    row = _get_row(db, caller.workspace_id, datasource_id)
+    workspace_id: Any,
+    cluster_defaults: Optional[Dict[str, Any]],
+) -> Tuple[str, str, str, str, List[str], Optional[int]]:
     name, _eng, base_url, auth_mode, label, values, min_iv = _validate_fields(
         name=patch.get("name") if patch.get("name") is not None else row.name,
         engine=row.engine,
@@ -458,14 +557,49 @@ def update_datasource(
     )
     if auth_mode == "cluster_proxy":
         base_url, label, values = validate_cluster_proxy_binding(
-            caller.workspace_id,
+            workspace_id,
             engine=row.engine,
             base_url=base_url,
             tenant_label=label,
             tenant_values=values,
             credential_id=patch.get("credential_id"),
             credential=patch.get("credential"),
+            defaults=cluster_defaults,
         )
+    return name, base_url, auth_mode, label, values, min_iv
+
+
+def _apply_update_cache_purge(
+    db: Session,
+    workspace_id: Any,
+    row: TelemetryDatasource,
+    was_enabled: bool,
+    scope_changed: bool,
+) -> None:
+    if not row.is_enabled:
+        if was_enabled or scope_changed:
+            _purge_dependent_cache(
+                db, workspace_id, str(row.id), utc_now(),
+                status_to=STATUS_UNAVAILABLE, error_msg=DISABLED_FEED_MSG.format(name=row.name), clear_next_run=True,
+            )
+    elif scope_changed or not was_enabled:
+        _purge_dependent_cache(db, workspace_id, str(row.id), utc_now())
+
+
+def update_datasource(
+    db: Session,
+    caller: PageCaller,
+    datasource_id: str,
+    patch: Mapping[str, Any],
+    *,
+    cluster_defaults: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Update a datasource; omitted credential keeps existing secret, explicit ``None`` clears it."""
+    check_manager(caller)
+    row = _get_row(db, caller.workspace_id, datasource_id)
+    name, base_url, auth_mode, label, values, min_iv = _validate_update_fields(
+        row, patch, caller.workspace_id, cluster_defaults
+    )
     was_enabled = bool(row.is_enabled)
     cred_changed = _apply_credential_patch(db, caller.workspace_id, row, auth_mode, patch)
     scope_changed = (
@@ -477,21 +611,14 @@ def update_datasource(
     )
     row.name, row.base_url, row.auth_mode = name, base_url, auth_mode
     row.tenant_label, row.tenant_values, row.min_interval_seconds = label, values, min_iv
-    if "is_enabled" in patch and patch["is_enabled"] is not None:
+    if patch.get("is_enabled") is not None:
         row.is_enabled = bool(patch["is_enabled"])
     row.updated_at = utc_now()
     try:
         db.flush()
     except IntegrityError:
         raise PageProblem(CONFLICT, NAME_TAKEN_MSG) from None
-    if not row.is_enabled:
-        if was_enabled or scope_changed:
-            _purge_dependent_cache(
-                db, caller.workspace_id, str(row.id), utc_now(),
-                status_to=STATUS_UNAVAILABLE, error_msg=DISABLED_FEED_MSG.format(name=row.name), clear_next_run=True,
-            )
-    elif scope_changed or not was_enabled:
-        _purge_dependent_cache(db, caller.workspace_id, str(row.id), utc_now())
+    _apply_update_cache_purge(db, caller.workspace_id, row, was_enabled, scope_changed)
     audit_workspace(db, caller, DATASOURCE_UPDATED, {"datasource_id": str(row.id), "name": row.name, "engine": row.engine})
     summaries = load_credential_summaries(db, caller.workspace_id, [row.credential_id])
     return datasource_view(row, credential_summary=summaries.get(row.credential_id))
@@ -515,16 +642,24 @@ def delete_datasource(db: Session, caller: PageCaller, datasource_id: str, *, fo
     return {"deleted": True, "id": ds_id_str, "affected_feeds": len(set(pairs))}
 
 
-def load_datasource_target(db: Session, workspace_id: Any, datasource_id: str) -> DatasourceTarget:
+def load_datasource_snapshot(db: Session, workspace_id: Any, datasource_id: str) -> DatasourceSnapshot:
     row = _get_row(db, workspace_id, datasource_id)
-    return _target_of(db, row)
+    return _snapshot_of(db, row)
 
 
-def load_enabled_datasource_target(db: Session, workspace_id: Any, datasource_id: str) -> DatasourceTarget:
+def load_enabled_datasource_snapshot(db: Session, workspace_id: Any, datasource_id: str) -> DatasourceSnapshot:
     row = _get_row(db, workspace_id, datasource_id)
     if not row.is_enabled:
         raise PageProblem(UNFIT, DISABLED_FEED_MSG.format(name=row.name))
-    return _target_of(db, row)
+    return _snapshot_of(db, row)
+
+
+def load_datasource_target(db: Session, workspace_id: Any, datasource_id: str) -> DatasourceTarget:
+    return materialize_target_sync(load_datasource_snapshot(db, workspace_id, datasource_id))
+
+
+def load_enabled_datasource_target(db: Session, workspace_id: Any, datasource_id: str) -> DatasourceTarget:
+    return materialize_target_sync(load_enabled_datasource_snapshot(db, workspace_id, datasource_id))
 
 
 async def test_datasource_async(target: DatasourceTarget) -> Dict[str, Any]:
@@ -557,8 +692,9 @@ async def test_datasource_async(target: DatasourceTarget) -> Dict[str, Any]:
 
 def datasource_metadata_sync(db: Session, workspace_id: Any, datasource_id: str) -> Dict[str, Any]:
     """D7 metadata outline for ``GET /api/dashboards/sources?datasource=<id>``."""
-    target = load_enabled_datasource_target(db, workspace_id, datasource_id)
-    db.rollback()  # release read transaction before blocking outbound HTTP
+    snapshot = load_enabled_datasource_snapshot(db, workspace_id, datasource_id)
+    db.rollback()  # release read transaction before external vault & telemetry HTTP
+    target = materialize_target_sync(snapshot)
     try:
         return describe_datasource_metadata_sync(target)
     except (TelemetryHttpError, QueryScopeRefused) as exc:
@@ -598,7 +734,9 @@ def datasource_feed_problem(db: Session, workspace_id: Any, feed: Feed) -> Optio
 
 
 __all__ = [
-    "DatasourceInUseError", "MISSING_DS_MSG", "NewDatasource", "create_datasource", "datasource_feed_problem",
-    "datasource_metadata_sync", "datasource_view", "delete_datasource", "list_datasources",
-    "load_datasource_target", "telemetry_min_interval_seconds", "test_datasource_async", "update_datasource",
+    "DatasourceInUseError", "DatasourceSnapshot", "MISSING_DS_MSG", "NewDatasource", "create_datasource",
+    "datasource_feed_problem", "datasource_metadata_sync", "datasource_view", "delete_datasource",
+    "list_datasources", "load_datasource_snapshot", "load_datasource_target", "load_enabled_datasource_snapshot",
+    "materialize_target_async", "materialize_target_sync", "telemetry_min_interval_seconds",
+    "test_datasource_async", "update_datasource",
 ]

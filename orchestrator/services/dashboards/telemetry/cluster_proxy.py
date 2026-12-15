@@ -93,7 +93,9 @@ def get_cluster_proxy_defaults_sync(workspace_id: Any) -> Dict[str, Any]:
     if static_ns is not None:
         return _defaults_payload(default_label, static_ns)
     try:
-        headers = build_auth_headers("cluster_proxy", None, workspace_id=str(workspace_id))
+        headers = build_auth_headers(
+            "cluster_proxy", None, workspace_id=str(workspace_id), base_url=config.TELEMETRY_PROXY_URL
+        )
         payload = telemetry_get_json_sync(
             config.TELEMETRY_PROXY_URL,
             "/api/v1/workspaces/current/namespaces",
@@ -116,7 +118,9 @@ async def get_cluster_proxy_defaults_async(workspace_id: Any) -> Dict[str, Any]:
     if static_ns is not None:
         return _defaults_payload(default_label, static_ns)
     try:
-        headers = build_auth_headers("cluster_proxy", None, workspace_id=str(workspace_id))
+        headers = build_auth_headers(
+            "cluster_proxy", None, workspace_id=str(workspace_id), base_url=config.TELEMETRY_PROXY_URL
+        )
         payload = await telemetry_get_json_async(
             config.TELEMETRY_PROXY_URL,
             "/api/v1/workspaces/current/namespaces",
@@ -139,6 +143,7 @@ def validate_cluster_proxy_binding(
     tenant_values: Sequence[str],
     credential_id: Optional[int],
     credential: Optional[str],
+    defaults: Optional[Dict[str, Any]] = None,
 ) -> Tuple[str, str, List[str]]:
     """Enforce server-locked ``cluster_proxy`` invariants (raises 422 ``PageProblem`` on violation)."""
     if not cluster_proxy_configured():
@@ -151,19 +156,19 @@ def validate_cluster_proxy_binding(
     if engine != "prometheus":
         raise PageProblem(UNFIT, "auth_mode='cluster_proxy' currently supports the 'prometheus' engine only.")
 
-    defaults = get_cluster_proxy_defaults_sync(workspace_id)
-    if not defaults.get("available"):
+    resolved_defaults = defaults if defaults is not None else get_cluster_proxy_defaults_sync(workspace_id)
+    if not resolved_defaults.get("available"):
         raise PageProblem(UNFIT, "This workspace has no platform-configured cluster telemetry namespaces.")
 
-    locked_url = str(defaults["base_url"]).rstrip("/")
+    locked_url = str(resolved_defaults["base_url"]).rstrip("/")
     if (base_url or "").strip().rstrip("/") != locked_url:
         raise PageProblem(UNFIT, "auth_mode='cluster_proxy' locks base_url to the platform TELEMETRY_PROXY_URL.")
 
-    locked_label = str(defaults["tenant_label"])
+    locked_label = str(resolved_defaults["tenant_label"])
     if (tenant_label or "").strip() != locked_label:
         raise PageProblem(UNFIT, f"auth_mode='cluster_proxy' locks tenant_label to '{locked_label}'.")
 
-    allowed = set(defaults["allowed_tenant_values"])
+    allowed = set(resolved_defaults["allowed_tenant_values"])
     requested = [str(v).strip() for v in (tenant_values or []) if str(v).strip()]
     if not requested or not set(requested).issubset(allowed):
         raise PageProblem(

@@ -108,7 +108,7 @@ spec:
             {{- with include "automatos.oidcCaMount" . | trim }}
             {{- . | nindent 12 }}
             {{- end }}
-            {{- if .Values.api.telemetryProxyClient.secretName }}
+            {{- if and .Values.api.telemetryProxyClient .Values.api.telemetryProxyClient.secretName }}
             - name: telemetry-proxy-client
               mountPath: {{ .Values.api.telemetryProxyClient.mountPath | quote }}
               readOnly: true
@@ -155,7 +155,7 @@ spec:
         {{- with include "automatos.oidcCaVolume" . | trim }}
         {{- . | nindent 8 }}
         {{- end }}
-        {{- if .Values.api.telemetryProxyClient.secretName }}
+        {{- if and .Values.api.telemetryProxyClient .Values.api.telemetryProxyClient.secretName }}
         - name: telemetry-proxy-client
           secret:
             secretName: {{ .Values.api.telemetryProxyClient.secretName | quote }}

@@ -28,7 +28,7 @@ async function submitMcpServer(input: SaveServerInput): Promise<{ ok: boolean; m
   await apiClient.put(`/api/mcp-connectors/${encodeURIComponent(name)}`, {
     display_name: input.displayName.trim() || name,
     endpoint_url: input.endpointUrl.trim(),
-    credential_id: input.credentialId ?? existing?.credential_id ?? null,
+    credential_id: input.credentialId,
     allow_tools,
     max_tools: existing?.max_tools ?? 30,
     trust_read_only_hints: input.trustHints,
@@ -54,6 +54,15 @@ function useBusyAction(setBusy: (b: boolean) => void) {
   }
 }
 
+async function fetchActiveCredentials(): Promise<Credential[]> {
+  try {
+    const raw = await listCredentials({ active_only: true })
+    return Array.isArray(raw) ? raw : raw?.items ?? []
+  } catch {
+    return []
+  }
+}
+
 export function useMcpConnectors() {
   const [available, setAvailable] = useState<boolean | null>(null)
   const [servers, setServers] = useState<McpServerView[]>([])
@@ -74,25 +83,22 @@ export function useMcpConnectors() {
     try {
       const res = await apiClient.get<{ servers: McpServerView[] }>('/api/mcp-connectors')
       setServers(res?.servers ?? []); setAvailable(true)
-      try {
-        const raw = await listCredentials({ active_only: true })
-        setCredentials(Array.isArray(raw) ? raw : raw?.items ?? [])
-      } catch {
-        setCredentials([])
-      }
+      setCredentials(await fetchActiveCredentials())
     } catch { setAvailable(false) }
   }, [])
 
   useEffect(() => { void refresh() }, [refresh])
 
+  const resetForm = () => {
+    setShowForm(false); setSlug(''); setDisplayName(''); setEndpointUrl(''); setCredentialId(null)
+    setAllowToolsInput(''); setAgentsInput(''); setTrustHints(false)
+  }
+
   const handleSave = () => withBusy(async () => {
     setStatusMsg(null)
     try {
       const res = await submitMcpServer({ slug, displayName, endpointUrl, credentialId, allowToolsInput, agentsInput, trustHints, servers })
-      if (res.ok) {
-        setShowForm(false); setSlug(''); setDisplayName(''); setEndpointUrl(''); setCredentialId(null)
-        setAllowToolsInput(''); setAgentsInput(''); setTrustHints(false); await refresh()
-      }
+      if (res.ok) { resetForm(); await refresh() }
       setStatusMsg(res.message)
     } catch (err: unknown) { setStatusMsg(err instanceof Error ? err.message : 'Failed to save MCP server') }
   })

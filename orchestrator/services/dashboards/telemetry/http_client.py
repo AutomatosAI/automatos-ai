@@ -252,12 +252,18 @@ def build_auth_headers(
     credential: Optional[str],
     *,
     workspace_id: Optional[str] = None,
+    base_url: Optional[str] = None,
 ) -> Dict[str, str]:
     """Build outbound HTTP auth headers without ever echoing secrets into errors."""
     headers: Dict[str, str] = {"Accept": "application/json", "Accept-Encoding": "identity"}
     if auth_mode == "cluster_proxy":
         if not workspace_id:
             raise TelemetryHttpError("cluster_proxy auth requires workspace_id")
+        locked_url = (getattr(config, "TELEMETRY_PROXY_URL", "") or "").strip().rstrip("/")
+        if not locked_url:
+            raise TelemetryHttpError("Cluster telemetry proxy URL is not configured on this install")
+        if base_url is not None and base_url.strip().rstrip("/") != locked_url:
+            raise TelemetryHttpError("cluster_proxy target URL does not match configured TELEMETRY_PROXY_URL")
         token = read_cluster_proxy_token()
         headers["Authorization"] = f"Bearer {token}"
         headers["X-Automatos-Workspace-Id"] = str(workspace_id)

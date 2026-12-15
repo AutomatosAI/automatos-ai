@@ -29,7 +29,8 @@ from services.dashboards.telemetry.datasources import (
     create_datasource,
     delete_datasource,
     list_datasources,
-    load_datasource_target,
+    load_datasource_snapshot,
+    materialize_target_async,
     test_datasource_async,
     update_datasource,
 )
@@ -109,8 +110,38 @@ def get_telemetry_datasources(
     return answered(lambda: {"datasources": list_datasources(db, caller.workspace_id)})
 
 
+async def _prefetch_cluster_defaults(
+    db: Session,
+    ctx: RequestContext,
+    *,
+    requested_mode: Optional[str],
+    datasource_id: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    if requested_mode not in (None, "cluster_proxy"):
+        return None
+
+    def _read_context():
+        try:
+            caller = caller_of(db, ctx)
+            if requested_mode == "cluster_proxy":
+                return caller, True
+            if datasource_id is None:
+                return caller, False
+            snap = load_datasource_snapshot(db, caller.workspace_id, datasource_id)
+            return caller, snap.auth_mode == "cluster_proxy"
+        except PageProblem:
+            return None, False
+        finally:
+            db.rollback()
+
+    caller, needs_cluster = await asyncio.to_thread(_read_context)
+    if caller is None or not needs_cluster:
+        return None
+    return await get_cluster_proxy_defaults_async(caller.workspace_id)
+
+
 @router.post("", status_code=status.HTTP_201_CREATED, dependencies=MANAGERS_STEP_UP)
-def post_telemetry_datasource(
+async def post_telemetry_datasource(
     body: CreateDatasourceBody,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
@@ -128,11 +159,15 @@ def post_telemetry_datasource(
         min_interval_seconds=body.min_interval_seconds,
         is_enabled=body.is_enabled,
     )
-    return committed(db, lambda: create_datasource(db, caller_of(db, ctx), spec))
+    mode = (body.auth_mode or "").strip().lower()
+    cluster_defaults = await _prefetch_cluster_defaults(db, ctx, requested_mode=mode)
+    return await asyncio.to_thread(
+        lambda: committed(db, lambda: create_datasource(db, caller_of(db, ctx), spec, cluster_defaults=cluster_defaults))
+    )
 
 
 @router.patch("/{datasource_id}", dependencies=MANAGERS_STEP_UP)
-def patch_telemetry_datasource(
+async def patch_telemetry_datasource(
     datasource_id: str,
     body: UpdateDatasourceBody,
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -140,7 +175,16 @@ def patch_telemetry_datasource(
 ) -> Dict[str, Any]:
     """Update a telemetry datasource; omitted credential keeps existing secret, explicit null clears it."""
     patch = body.model_dump(exclude_unset=True)
-    return committed(db, lambda: update_datasource(db, caller_of(db, ctx), datasource_id, patch))
+    requested_mode = (patch.get("auth_mode") or "").strip().lower() if patch.get("auth_mode") else None
+    cluster_defaults = await _prefetch_cluster_defaults(
+        db, ctx, requested_mode=requested_mode, datasource_id=datasource_id
+    )
+    return await asyncio.to_thread(
+        lambda: committed(
+            db,
+            lambda: update_datasource(db, caller_of(db, ctx), datasource_id, patch, cluster_defaults=cluster_defaults),
+        )
+    )
 
 
 @router.delete("/{datasource_id}", dependencies=MANAGERS_STEP_UP)
@@ -182,12 +226,13 @@ async def post_test_telemetry_datasource(
     def _load():
         caller = caller_of(db, ctx)
         try:
-            return load_datasource_target(db, caller.workspace_id, datasource_id)
+            return load_datasource_snapshot(db, caller.workspace_id, datasource_id)
         finally:
-            db.rollback()  # release Postgres transaction before outbound HTTP
+            db.rollback()  # release Postgres transaction before external vault & telemetry HTTP
 
     try:
-        target = await asyncio.to_thread(_load)
+        snapshot = await asyncio.to_thread(_load)
+        target = await materialize_target_async(snapshot)
     except PageProblem as problem:
         raise HTTPException(status_code=problem.status, detail=problem.message) from None
     return await test_datasource_async(target)

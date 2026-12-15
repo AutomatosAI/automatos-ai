@@ -1,8 +1,10 @@
 """PRD-309 Wave 2: Unified credential_id binding & server-locked cluster_proxy tests."""
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -13,7 +15,9 @@ from core.credentials.encryption import get_encryption_service
 from core.credentials.external_sources import SOURCE_AWS_SM, SOURCE_INTERNAL
 from core.models.credentials import Credential, CredentialType
 from core.models.dashboards import TelemetryDatasource
-from services.dashboards.telemetry import cluster_proxy, datasources, http_client
+from services.dashboards.feeds.definition import Feed
+from services.dashboards.feeds.problem import STATUS_UNAVAILABLE
+from services.dashboards.telemetry import cluster_proxy, datasources, http_client, runner
 from services.dashboards.telemetry.datasources import (
     NewDatasource,
     create_datasource,
@@ -96,20 +100,33 @@ def test_cluster_proxy_reads_and_reloads_eso_token_file_and_sets_workspace_heade
     tok_file = tmp_path / "proxy-token"
     tok_file.write_text(json.dumps({"current": "tok-v1", "previous": "tok-v0"}), encoding="utf-8")
     monkeypatch.setattr(http_client.config, "TELEMETRY_PROXY_AUTH_FILE", str(tok_file))
+    monkeypatch.setattr(http_client.config, "TELEMETRY_PROXY_URL", "http://telemetry-proxy.automatos.svc:8090")
 
-    h1 = http_client.build_auth_headers("cluster_proxy", None, workspace_id=str(WS_A))
+    h1 = http_client.build_auth_headers(
+        "cluster_proxy", None, workspace_id=str(WS_A), base_url="http://telemetry-proxy.automatos.svc:8090"
+    )
     assert h1["Authorization"] == "Bearer tok-v1"
     assert h1["X-Automatos-Workspace-Id"] == str(WS_A)
 
     # Rotate on disk (ESO Secret sync) — next call picks up new token without restart
     tok_file.write_text(json.dumps({"current": "tok-v2", "previous": "tok-v1"}), encoding="utf-8")
-    h2 = http_client.build_auth_headers("cluster_proxy", None, workspace_id=str(WS_A))
+    h2 = http_client.build_auth_headers(
+        "cluster_proxy", None, workspace_id=str(WS_A), base_url="http://telemetry-proxy.automatos.svc:8090"
+    )
     assert h2["Authorization"] == "Bearer tok-v2"
 
     # Plain-text token file also supported
     tok_file.write_text("plain-tok-v3\n", encoding="utf-8")
-    h3 = http_client.build_auth_headers("cluster_proxy", None, workspace_id=str(WS_A))
+    h3 = http_client.build_auth_headers(
+        "cluster_proxy", None, workspace_id=str(WS_A), base_url="http://telemetry-proxy.automatos.svc:8090"
+    )
     assert h3["Authorization"] == "Bearer plain-tok-v3"
+
+    # Runtime SSRF guard: mismatched base_url is refused before reading token
+    with pytest.raises(http_client.TelemetryHttpError, match="TELEMETRY_PROXY_URL"):
+        http_client.build_auth_headers(
+            "cluster_proxy", None, workspace_id=str(WS_A), base_url="https://attacker.example.com"
+        )
 
 
 def test_cluster_proxy_requires_workspace_id_and_refuses_missing_file(monkeypatch):
@@ -320,8 +337,8 @@ def test_datasource_credential_id_binding_resolution_and_cache_purge(monkeypatch
         assert created["id"] in purged_calls
 
         monkeypatch.setattr(
-            "services.dashboards.telemetry.credential_binding.resolve_credential_row_sync",
-            lambda _db, _cred, **_kw: {"token": "aws-vault-live-token"},
+            "services.dashboards.telemetry.credential_binding.resolve_external_sync",
+            lambda **_kw: {"token": "aws-vault-live-token"},
         )
         ext_target = load_datasource_target(db, WS_A, created["id"])
         assert ext_target.credential == "aws-vault-live-token"
@@ -348,3 +365,115 @@ def test_cluster_defaults_route_requires_managers_and_table_map_classifies_crede
     cols = secret_columns("telemetry_datasources")
     assert "credential_encrypted" in cols
     assert "credential_id" in cols
+
+
+def test_runtime_cluster_proxy_drift_and_expired_credential_refusal(tmp_path, monkeypatch):
+    _patch_common(monkeypatch)
+    tok_file = tmp_path / "proxy-token"
+    tok_file.write_text("tok-live", encoding="utf-8")
+    monkeypatch.setattr(cluster_proxy.config, "TELEMETRY_PROXY_URL", "http://telemetry-proxy.automatos.svc:8090")
+    monkeypatch.setattr(cluster_proxy.config, "TELEMETRY_PROXY_AUTH_FILE", str(tok_file))
+    monkeypatch.setattr(cluster_proxy.config, "TELEMETRY_PROXY_TENANT_LABEL", "namespace")
+    monkeypatch.setattr(
+        cluster_proxy.config,
+        "TELEMETRY_PROXY_ALLOWED_WORKSPACES",
+        json.dumps({str(WS_A): ["automatos"]}),
+    )
+
+    db = _make_sqlite_db()
+    enc = get_encryption_service()
+    try:
+        db.add(
+            Credential(
+                id=20,
+                name="Expired Token",
+                credential_type_id=1,
+                workspace_id=WS_A,
+                source_kind=SOURCE_INTERNAL,
+                encrypted_data=enc.encrypt_dict({"token": "old"}),
+                is_active=True,
+                expires_at=datetime.utcnow() - timedelta(hours=1),
+            )
+        )
+        db.commit()
+
+        with pytest.raises(PageProblem) as exc:
+            create_datasource(
+                db,
+                _caller(WS_A),
+                NewDatasource(
+                    name="Expired DS", engine="prometheus", base_url="https://prom.example.com",
+                    tenant_label="namespace", tenant_values=["prod"], auth_mode="bearer", credential_id=20,
+                ),
+            )
+        assert exc.value.status == UNFIT
+
+        cp = create_datasource(
+            db,
+            _caller(WS_A),
+            NewDatasource(
+                name="Cluster Prom", engine="prometheus", base_url="http://telemetry-proxy.automatos.svc:8090",
+                tenant_label="namespace", tenant_values=["automatos"], auth_mode="cluster_proxy",
+            ),
+        )
+        monkeypatch.setattr(cluster_proxy.config, "TELEMETRY_PROXY_URL", "http://new-proxy.automatos.svc:8090")
+        with pytest.raises(PageProblem, match="TELEMETRY_PROXY_URL"):
+            load_datasource_target(db, WS_A, cp["id"])
+    finally:
+        db.close()
+
+
+def test_patch_credential_edge_cases_and_runner_degrades_on_inactive_bound_cred(monkeypatch):
+    _patch_common(monkeypatch)
+    monkeypatch.setattr(datasources.config, "DASHBOARD_TELEMETRY_ENABLED", True)
+
+    db = _make_sqlite_db()
+    enc = get_encryption_service()
+    try:
+        valid_cred = Credential(
+            id=21,
+            name="Valid Token",
+            credential_type_id=1,
+            workspace_id=WS_A,
+            source_kind=SOURCE_INTERNAL,
+            encrypted_data=enc.encrypt_dict({"token": "live"}),
+            is_active=True,
+        )
+        db.add(valid_cred)
+        db.commit()
+
+        ds = create_datasource(
+            db,
+            _caller(WS_A),
+            NewDatasource(
+                name="Inline Bearer", engine="prometheus", base_url="https://prom.example.com",
+                tenant_label="namespace", tenant_values=["prod"], auth_mode="bearer", credential="plain-bearer-token",
+            ),
+        )
+        with pytest.raises(PageProblem, match="credential_id cannot be set"):
+            update_datasource(db, _caller(WS_A), ds["id"], {"auth_mode": "none", "credential_id": 21})
+
+        with pytest.raises(PageProblem):
+            update_datasource(db, _caller(WS_A), ds["id"], {"auth_mode": "header", "credential_id": None})
+
+        update_datasource(db, _caller(WS_A), ds["id"], {"credential_id": 21})
+        valid_cred.is_active = False
+        db.commit()
+
+        feed = Feed(
+            key="m1",
+            kind="datasource",
+            source={"kind": "datasource", "connection_id": ds["id"], "engine": "prometheus", "query": "up"},
+            shape={"kind": "value"},
+            every=60,
+            digest="test-digest",
+        )
+
+        async def _db_work(fn, *args):
+            return fn(db, *args)
+
+        outcome = asyncio.run(runner.run_datasource_feed(feed, WS_A, db_work=_db_work))
+        assert outcome.status == STATUS_UNAVAILABLE
+        assert "missing or inactive" in (outcome.error or "")
+    finally:
+        db.close()
