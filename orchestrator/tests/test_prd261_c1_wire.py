@@ -346,7 +346,8 @@ def test_the_app_carries_step_up_on_the_w_b2_account_w_c1_and_w_c3_routes_only(l
                    ("POST", "/api/credentials/"),
                    ("PUT", "/api/credentials/{credential_id}"),
                    ("DELETE", "/api/credentials/{credential_id}"),
-                   ("POST", "/api/credentials/cache/clear")})
+                   ("POST", "/api/credentials/cache/clear"),
+                   ("POST", "/api/v1/auth/cli/authorize")})
     assert {_key(name) for name in live_app["step_up"]} == expected
 
 

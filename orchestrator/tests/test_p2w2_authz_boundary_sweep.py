@@ -80,6 +80,11 @@ PUBLIC_BY_DESIGN = {
     # credential. 404 unless the edition signs in with OIDC; rate-limited per IP in its own
     # bucket (phone_sign_in_exchange_ip) before the code is read (api/mobile_devices.py).
     ("POST", "/api/v1/mobile/sign-in/exchange"),
+    # PRD-309 Wave 4 (D9, api/auth_cli.py): Automatos CLI PKCE S256 token exchange. The CLI has no
+    # session token yet, so the 120s single-use authorization code + PKCE verifier bound to its
+    # loopback redirect_uri is its only credential. 404 unless the edition issues sessions;
+    # rate-limited per IP before the code is consumed.
+    ("POST", "/api/v1/auth/cli/exchange"),
 }
 
 # (d) Own non-hybrid auth. Structurally enforced below: none of these may
@@ -340,6 +345,11 @@ OWN_GATE_IN_HANDLER = {
     # caller or the person isn't a current member (services.mobile.digest.belongs, the
     # scheduled digest's own read); the body names nobody. One per person per interval.
     ("POST", "/api/v1/mobile/digest/now"),
+    # PRD-309 Wave 4 (D9, api/auth_cli.py): Enterprise browser confirmation for CLI PKCE login.
+    # Mints a 120s code for the CALLER's own identity only: gated by _require_enterprise_sessions
+    # (404 outside Enterprise), HUMAN_ONLY (403 for sdk_key/api_key), STEP_UP (fresh auth_time),
+    # same-origin CSRF check on cookie requests, and explicit SESSION_AUTH_TYPE check in handler.
+    ("POST", "/api/v1/auth/cli/authorize"),
 }
 
 # The agent-tool RBAC fossil (api/permissions.py, vocabulary #5) — unmounted

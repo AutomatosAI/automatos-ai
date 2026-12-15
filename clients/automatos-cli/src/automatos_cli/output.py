@@ -82,7 +82,7 @@ _QUIET_ID_KEYS = (
 _QUIET_NESTED_KEYS = ("approval", "task", "agent", "playbook", "mission", "document", "deliverable")
 _QUIET_LIST_KEYS = (
     "items", "tasks", "agents", "matches", "playbooks",
-    "missions", "approvals", "documents", "deliverables", "profiles", "memories", "results",
+    "missions", "approvals", "documents", "deliverables", "profiles", "memories", "results", "alerts",
 )
 
 

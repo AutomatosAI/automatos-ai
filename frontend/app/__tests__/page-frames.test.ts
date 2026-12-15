@@ -40,6 +40,7 @@ const NO_HEADER: Record<string, string> = {
   '/auth/signin/[[...rest]]': 'Clerk flow',
   '/auth/signup/[[...rest]]': 'Clerk flow',
   '/sign-in/[[...rest]]': 'Clerk flow',
+  '/sign-in/cli': "auth flow: where a CLI sign-in waits for Continue (enterprise)",
   '/sign-in/phone': "auth flow: where a phone's sign-in waits for Continue (enterprise)",
   '/sign-up/[[...rest]]': 'Clerk flow',
 }
