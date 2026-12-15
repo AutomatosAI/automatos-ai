@@ -761,6 +761,7 @@ def resolve_credential_row_sync(
     db: Any,
     credential: Any,
     *,
+    user_id: Optional[str] = None,
     service_name: Optional[str] = None,
     use_cache: bool = True,
 ) -> Dict[str, Any]:
@@ -775,6 +776,7 @@ def resolve_credential_row_sync(
         db,
         getattr(credential, "workspace_id", None),
         int(credential.id),
+        user_id=user_id,
         service_name=service_name,
         use_cache=use_cache,
     )

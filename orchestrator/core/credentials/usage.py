@@ -14,7 +14,8 @@ logger = logging.getLogger(__name__)
 
 def _table_has_column(db: Session, table_name: str, column_name: str) -> bool:
     try:
-        insp = sa_inspect(db.get_bind())
+        conn = db.connection() if hasattr(db, "connection") else db.get_bind()
+        insp = sa_inspect(conn)
         return insp.has_table(table_name) and any(
             c["name"] == column_name for c in insp.get_columns(table_name)
         )
@@ -200,25 +201,25 @@ def _delete_db_knowledge_sources_cascade(db: Session, cid: int, ws_str: Optional
     if not src_rows:
         return
     for (source_id,) in src_rows:
-        if _table_has_column(db, "nl2sql_benchmark_results", "run_id") and _table_has_column(
-            db, "nl2sql_benchmark_runs", "source_id"
+        if _table_has_column(db, "nl2sql_benchmark_results", "benchmark_run_id") and _table_has_column(
+            db, "nl2sql_benchmark_runs", "database_source_id"
         ):
             db.execute(
                 text(
-                    "DELETE FROM nl2sql_benchmark_results WHERE run_id IN "
-                    "(SELECT id FROM nl2sql_benchmark_runs WHERE source_id = :sid)"
+                    "DELETE FROM nl2sql_benchmark_results WHERE benchmark_run_id IN "
+                    "(SELECT id FROM nl2sql_benchmark_runs WHERE database_source_id = :sid)"
                 ),
                 {"sid": source_id},
             )
-        for child_table, sql in (
-            ("nl2sql_benchmark_runs", "DELETE FROM nl2sql_benchmark_runs WHERE source_id = :sid"),
-            ("database_query_audit", "DELETE FROM database_query_audit WHERE source_id = :sid"),
-            ("database_query_templates", "DELETE FROM database_query_templates WHERE source_id = :sid"),
-            ("semantic_dimensions", "DELETE FROM semantic_dimensions WHERE source_id = :sid"),
-            ("semantic_metrics", "DELETE FROM semantic_metrics WHERE source_id = :sid"),
-            ("nl2sql_training_examples", "DELETE FROM nl2sql_training_examples WHERE source_id = :sid"),
+        for child_table, fk_col, sql in (
+            ("nl2sql_benchmark_runs", "database_source_id", "DELETE FROM nl2sql_benchmark_runs WHERE database_source_id = :sid"),
+            ("nl2sql_training_examples", "database_source_id", "DELETE FROM nl2sql_training_examples WHERE database_source_id = :sid"),
+            ("database_query_audit", "source_id", "DELETE FROM database_query_audit WHERE source_id = :sid"),
+            ("database_query_templates", "source_id", "DELETE FROM database_query_templates WHERE source_id = :sid"),
+            ("semantic_dimensions", "source_id", "DELETE FROM semantic_dimensions WHERE source_id = :sid"),
+            ("semantic_metrics", "source_id", "DELETE FROM semantic_metrics WHERE source_id = :sid"),
         ):
-            if _table_has_column(db, child_table, "source_id"):
+            if _table_has_column(db, child_table, fk_col):
                 db.execute(text(sql), {"sid": source_id})
         db.execute(text("DELETE FROM database_knowledge_sources WHERE id = :sid"), {"sid": source_id})
 

@@ -697,3 +697,51 @@ def test_credentials_stats_requires_managers_gate():
     stats_routes = [r for r in credentials_api.router.routes if r.path == "/api/credentials/stats"]
     assert len(stats_routes) == 1
     assert len(stats_routes[0].dependencies) >= 2
+
+
+def test_resolve_credential_row_sync_forwards_user_id(monkeypatch):
+    from core.credentials.resolver import get_credential_resolver, resolve_credential_row_sync
+
+    seen = {}
+
+    def fake_resolve(db, ws_id, cred_id, *, user_id=None, service_name=None, use_cache=True):
+        seen.update(ws_id=ws_id, cred_id=cred_id, user_id=user_id, service_name=service_name)
+        return {"token": "ok"}
+
+    monkeypatch.setattr(get_credential_resolver(), "resolve_credential_by_id_sync", fake_resolve)
+    cred = SimpleNamespace(id=77, workspace_id=WS_A, source_kind=SOURCE_AWS_SM, encrypted_data=None)
+    out = resolve_credential_row_sync(MagicMock(), cred, user_id="user-42", service_name="connectors_oauth")
+    assert out == {"token": "ok"}
+    assert seen == {"ws_id": WS_A, "cred_id": 77, "user_id": "user-42", "service_name": "connectors_oauth"}
+
+
+def test_force_detach_cascades_database_knowledge_children_under_fk_enforcement():
+    from sqlalchemy import create_engine, text
+    from sqlalchemy.orm import sessionmaker
+    from core.credentials.usage import force_detach_credential_usages
+
+    engine = create_engine("sqlite:///:memory:")
+    Session = sessionmaker(bind=engine)
+    db = Session()
+    try:
+        db.execute(text("PRAGMA foreign_keys = ON"))
+        db.execute(text("CREATE TABLE database_knowledge_sources (id INTEGER PRIMARY KEY, workspace_id TEXT, credential_id INTEGER, name TEXT)"))
+        db.execute(text("CREATE TABLE nl2sql_benchmark_runs (id INTEGER PRIMARY KEY, database_source_id INTEGER NOT NULL REFERENCES database_knowledge_sources(id))"))
+        db.execute(text("CREATE TABLE nl2sql_benchmark_results (id INTEGER PRIMARY KEY, benchmark_run_id INTEGER NOT NULL REFERENCES nl2sql_benchmark_runs(id))"))
+        db.execute(text("CREATE TABLE nl2sql_training_examples (id INTEGER PRIMARY KEY, database_source_id INTEGER NOT NULL REFERENCES database_knowledge_sources(id))"))
+        db.execute(text("CREATE TABLE database_query_audit (id INTEGER PRIMARY KEY, source_id INTEGER REFERENCES database_knowledge_sources(id))"))
+        db.execute(text("INSERT INTO database_knowledge_sources VALUES (10, :ws, 55, 'Warehouse')"), {"ws": str(WS_A)})
+        db.execute(text("INSERT INTO nl2sql_benchmark_runs VALUES (100, 10)"))
+        db.execute(text("INSERT INTO nl2sql_benchmark_results VALUES (1000, 100)"))
+        db.execute(text("INSERT INTO nl2sql_training_examples VALUES (200, 10)"))
+        db.execute(text("INSERT INTO database_query_audit VALUES (300, 10)"))
+        db.commit()
+
+        force_detach_credential_usages(db, 55, WS_A)
+        db.commit()
+
+        assert db.execute(text("SELECT COUNT(*) FROM database_knowledge_sources")).scalar() == 0
+        assert db.execute(text("SELECT COUNT(*) FROM nl2sql_benchmark_results")).scalar() == 0
+        assert db.execute(text("SELECT COUNT(*) FROM nl2sql_training_examples")).scalar() == 0
+    finally:
+        db.close()

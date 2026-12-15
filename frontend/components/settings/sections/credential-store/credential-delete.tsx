@@ -128,6 +128,7 @@ export function DeleteDanger({ row, onDeleted }: { readonly row: CredentialRow; 
       actionLabel={DELETE}
       confirm={deleteWordsOf(row, conflict)}
       onConfirm={remove}
+      onOpen={() => setConflict(null)}
       testId="credential-delete"
     />
   )

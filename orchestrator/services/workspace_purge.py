@@ -53,9 +53,8 @@ logger = logging.getLogger(__name__)
 # Tables ignored even if they have a `workspace_id` column. Reserved for
 # audit / billing tables that should outlive a workspace deletion.
 #
-# Currently empty — every other workspace-scoped table is purged. Add a
-# table name here only if you have a concrete reason (e.g. retain audit
-# logs for compliance after the workspace is gone).
+# PRD-309 D8: `credential_audit_logs` is retained across workspace deletion and
+# scrubbed in place (`_scrub_credential_audit_logs`) to pseudonymous `actor_hash`.
 _PURGE_SKIP_TABLES: frozenset[str] = frozenset({"credential_audit_logs"})
 
 
@@ -569,7 +568,7 @@ def _scrub_credential_audit_logs(db: Session, workspace_id: UUID) -> None:
     from core.credentials.external_sources import scrub_audit_metadata
     from core.models.credentials import Credential, CredentialAuditLog
 
-    insp = sa_inspect(db.get_bind())
+    insp = sa_inspect(db.connection() if hasattr(db, "connection") else db.get_bind())
     if not insp.has_table("credential_audit_logs"):
         return
     cols = {c["name"] for c in insp.get_columns("credential_audit_logs")}

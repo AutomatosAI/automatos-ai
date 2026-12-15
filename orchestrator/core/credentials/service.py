@@ -29,6 +29,7 @@ from core.credentials.external_sources import (
     SOURCE_INTERNAL,
     VALID_SOURCE_KINDS,
     compute_actor_hash,
+    schema_field_list,
     secret_field_names,
     validate_external_source_config,
 )
@@ -440,8 +441,9 @@ class CredentialStore:
             if key in secrets and (value is None or value == ""):
                 continue
             merged_data[key] = value
+        schema_fields = schema_field_list(cred_type.schema_definition)
         for secret_key in (clear_secrets or []):
-            if secrets and secret_key not in secrets:
+            if schema_fields and secret_key not in secrets:
                 raise CredentialValidationError(
                     f"clear_secrets entry '{secret_key}' is not a secret field of this credential type"
                 )
