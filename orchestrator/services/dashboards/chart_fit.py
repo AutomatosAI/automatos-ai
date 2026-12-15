@@ -18,6 +18,8 @@ The four kinds a page could be before (``FIRST_KINDS``: bar, line, area, parts) 
 every dashboard saved before still passes: **a series of a first kind bound to a telemetry feed** binds to
 ``.../data/series/<n>/points`` of a feed whose shape is a series (``NOT_TELEMETRY_POINTS``, ``WRONG_SHAPE``), since a
 telemetry feed keeps nothing at ``.../data/points`` and such a chart would pass and draw empty (15 Dec 2026). Any
+chart's series, of a first kind or a new one, bound to a telemetry feed whose LogQL log query has a series shape is
+refused too (``LOG_QUERY_NOT_SERIES``): a log query answers rows, never series, so it would draw empty as well. Any
 other series of a first kind is never refused here, whatever it binds: one bound to any other feed, to a feed key the
 page does not declare, or written as literal points. Nor is a series of a new kind written as literal points (it has
 no feed). The same-measure test reads the aggregate and the field's name: two feeds may use one name for two units,
@@ -34,6 +36,7 @@ from services.dashboards.feeds.definition import KIND_DATASOURCE, Feed
 from services.dashboards.feeds.describe import AGGREGATE_SAID, field_said
 from services.dashboards.figure_feed import Bound, bound_feed, is_telemetry_points, own_feed
 from services.dashboards.shapes.check import NUMBER_KINDS, SERIES
+from services.dashboards.telemetry.shaped import LOG_QUERY_NOT_SERIES, is_log_series
 from services.module_host.errors import shown
 from services.module_host.module_pages import UNFIT, PageProblem
 
@@ -117,10 +120,13 @@ def _fitted_shape(item: Mapping[str, Any], rule: ChartKindRule, needs: str, feed
     refusal = _points_refusal(feeds.get(key), name)
     if refusal is not None:
         raise _refused(refusal.format(tile=_tile(item), n=n, path=shown(path)))
-    shape = feeds[key].shape
+    feed = feeds[key]
+    shape = feed.shape
     if shape.get(SHAPE_KIND) not in SHAPES_FOR_DATA[needs]:
         raise _refused(WRONG_SHAPE.format(tile=_tile(item), said=rule.said, verb=agreeing(rule, READS), n=n,
                                           key=key, shape=shape.get(SHAPE_KIND), needs=NEEDS_WORDS[needs]))
+    if is_log_series(feed.kind, feed.source, shape):
+        raise _refused(LOG_QUERY_NOT_SERIES.format(key=key))
     return shape
 
 
@@ -192,6 +198,6 @@ def check_chart_fits(components: Sequence[Any], feeds: Sequence[Feed]) -> None:
 
 
 __all__ = [
-    "NOT_ONE_SCALE", "NOT_POINTS", "NOT_TELEMETRY_POINTS", "TREND_NOT_OWN", "TREND_NOT_TREND", "TREND_NO_FEED", "TREND_NO_TREND",
+    "LOG_QUERY_NOT_SERIES", "NOT_ONE_SCALE", "NOT_POINTS", "NOT_TELEMETRY_POINTS", "TREND_NOT_OWN", "TREND_NOT_TREND", "TREND_NO_FEED", "TREND_NO_TREND",
     "WRONG_SHAPE", "check_chart_fits",
 ]

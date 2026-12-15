@@ -8,15 +8,17 @@
 * A figure whose shape has a trend binds its trend line to its own feed; a figure with a target draws a ring when
   asked, and ring without a target is refused.
 * Every tile laid out passes the page check and the chart-to-feed fit check a draft runs.
-* A telemetry feed (15 Dec 2026) is laid out from its shape's kind alone: a value as a figure, a series as a line
-  (area or bar) of its first series at .../data/series/0/points, a table as the known columns of its query (a log
-  query's with presentation "log"), its limit held to the catalogue's; any other shape kind, any other chart kind and
-  an alert are refused with one sentence; its thresholds stay on the feed. The keys core names for its data are the
+* A telemetry feed (15 Dec 2026) is laid out from its shape's kind alone: a value as a figure (no fixed digits, never
+  a change or a trend whatever its shape holds), a series as a line (area or bar) of its first series at
+  .../data/series/0/points, a table as the known columns of its query (a log query's with presentation "log"), its
+  limit held to the catalogue's; any other shape kind, any other chart kind, a log query with a series shape and an
+  alert are refused with one sentence; its thresholds stay on the feed. The keys core names for its data are the
   adapters' own.
 """
 from __future__ import annotations
 
 import copy
+import dataclasses
 
 import pytest
 
@@ -27,7 +29,9 @@ from services.dashboards.chart_fit import check_chart_fits
 from services.dashboards.draft import DRAFT_SURFACE_ID
 from services.dashboards.feeds.definition import checked_feeds
 from services.dashboards.telemetry import adapters
-from services.dashboards.telemetry.shaped import LOG_COLUMNS, METRIC_COLUMNS, TELEMETRY_CHART_KINDS, TELEMETRY_DATA_KEYS
+from services.dashboards.telemetry.shaped import (
+    LOG_COLUMNS, LOG_QUERY_NOT_SERIES, METRIC_COLUMNS, TELEMETRY_CHART_KINDS, TELEMETRY_DATA_KEYS,
+)
 from services.module_host.module_pages import PageProblem
 
 LABEL, KEY = "Orders this week", "orders_this_week"
@@ -170,11 +174,37 @@ def _live_refusal(shape, source=PROMETHEUS, **extra):
 
 
 def test_a_telemetry_value_is_a_figure_with_no_change_or_trend():
+    # Its format has no digits since the fix round of 15 Dec 2026 (0.03 errors a second showed as 0 with digits 0).
     tile, _ = _live_laid_out({"kind": "value"})
 
     assert tile == {"id": KEY, "component": "Stat", "label": LABEL, "value": _bound("value"),
-                    "format": {"style": "number", "digits": 0}, "feed": KEY}
-    assert _live_laid_out({"kind": "value"}, target=100)[0]["component"] == "Progress"
+                    "format": {"style": "number"}, "feed": KEY}
+    progress, _ = _live_laid_out({"kind": "value"}, target=100, ring=True)
+    assert (progress["component"], progress["format"], progress["ring"]) == ("Progress", {"style": "number"}, True)
+
+
+def test_a_telemetry_figure_in_money_keeps_the_currency_format_and_other_figures_keep_theirs():
+    money, _ = _live_laid_out({"kind": "value"}, currency="EUR")
+
+    assert money["format"] == {"style": "currency", "currency": "EUR", "digits": 2}
+    assert _laid_out(COUNT)["format"] == {"style": "number", "digits": 0}
+    assert _laid_out(COUNT, target=100)["format"] == {"style": "number", "digits": 0}
+
+
+def test_a_telemetry_figure_never_shows_a_change_or_a_trend_whatever_its_shape_holds():
+    asked = one_tile.tile_of(_live({"kind": "value"}))
+    held = dataclasses.replace(asked.feed, shape={**asked.feed.shape, "compare": {"field": "/at", "bucket": "week"},
+                                                 "trend": {"field": "/at", "bucket": "day"}})
+
+    tile = one_tile.one_tile(dataclasses.replace(asked, feed=held))
+
+    assert "change" not in tile and "trend" not in tile and tile["component"] == "Stat"
+
+
+def test_a_log_query_with_a_series_shape_is_refused_and_its_value_allowed():
+    assert _live_refusal({"kind": "series"}, LOKI_LOGS) == LOG_QUERY_NOT_SERIES.format(key=KEY)
+    assert _live_laid_out({"kind": "value"}, LOKI_LOGS)[0]["component"] == "Stat"
+    assert _live_laid_out({"kind": "series"}, LOKI_METRIC)[0]["component"] == "Chart"
 
 
 @pytest.mark.parametrize("kind, drawn", [(None, "line"), ("line", "line"), ("area", "area"), ("bar", "bar")])

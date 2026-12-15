@@ -29,7 +29,9 @@ A telemetry feed (PRD-308, 15 Dec 2026) is laid out from its shape's kind alone 
 core's own keys of its data, never a label's value or a metric's name (``telemetry.shaped.feed_data_keys``). Its
 series chart draws the query's first series, and the document is laid out before the trial: when the trial answers
 more than one series, the tile is refused after it, as a feed that failed is (``MORE_THAN_ONE_SERIES``, which says
-the count and never a label), so no figure is drawn that stands for only part of the answer.
+the count and never a label), so no figure is drawn that stands for only part of the answer. When it answers no
+series, the card is still handed over, but the model is told the tile is empty (``NO_SERIES``), never that it is
+drawn with its real figures: it tells the person so, and to check the metric name and labels if that was not expected.
 """
 from __future__ import annotations
 
@@ -60,6 +62,9 @@ TOO_LARGE_FOR_THE_CHAT = ("The tile is too large to show in the chat, so nothing
                           "(fewer parameters, where tests or columns) and call platform_show_dashboard_tile again, or "
                           "draft a dashboard with platform_draft_dashboard instead.")
 CUT_OFF = (" The app's answer looked cut off, so the figure may be short of the whole: say so in your reply.")
+NO_SERIES = ("The tile is under your reply, but the query answered no series, so the tile is empty: tell the person "
+             "so, and that if they expected figures, to check the metric name and the labels in the query. Do not "
+             "state a figure; the person can still add it to a dashboard from the card.")
 MORE_THAN_ONE_SERIES = ("The tile was not shown: the query answered {count} series, and one tile in the chat draws one "
                         "series. Make the query answer one (an aggregate such as sum(...), or one label value the "
                         "person named) and call platform_show_dashboard_tile again, or draft a dashboard with "
@@ -111,10 +116,11 @@ def _refused(trial: Mapping[str, Any]) -> Dict[str, Any]:
     return {"success": False, "error": FEED_DID_NOT_READ.format(said=said)}
 
 
-def _series_count(built: BuiltTile, data: Any) -> int:
-    """How many series a telemetry series feed's trial answered; 0 for any other feed."""
+def _series_count(built: BuiltTile, data: Any) -> Optional[int]:
+    """How many series a telemetry series feed's trial answered (0 when it answered none); None for any other
+    feed."""
     if built.source_kind != KIND_DATASOURCE or built.shape.get("kind") != SERIES_SHAPE:
-        return 0
+        return None
     series = data.get(SERIES) if isinstance(data, Mapping) else None
     return len(series) if isinstance(series, list) else 0
 
@@ -128,16 +134,16 @@ def handed_over(built: BuiltTile, trial: Mapping[str, Any]) -> Dict[str, Any]:
         return _refused(trial)
     data = trial.get("data")
     count = _series_count(built, data)
-    if count > 1:
+    if count is not None and count > 1:
         return {"success": False, "error": MORE_THAN_ONE_SERIES.format(count=count)}
     outline = outline_of(data, feed_data_keys(built.source_kind, built.shape)) if data is not None else None
-    message = DRAWN + (CUT_OFF if status == STATUS_PARTIAL else "")
+    message = (NO_SERIES if count == 0 else DRAWN) + (CUT_OFF if status == STATUS_PARTIAL else "")
     card = {"title": built.label, "described_as": built.described_as, "document": built.document}
     return {"success": True, "status": status, "shown_as": built.shown_as, "label": built.label,
             "data_outline": outline, "message": message, "frontend_data": {CARD_KEY: card}}
 
 
 __all__ = [
-    "BuiltTile", "CUT_OFF", "DRAWN", "FEED_DID_NOT_READ", "MORE_THAN_ONE_SERIES", "TOO_LARGE_FOR_THE_CHAT", "built_tile",
-    "handed_over",
+    "BuiltTile", "CUT_OFF", "DRAWN", "FEED_DID_NOT_READ", "MORE_THAN_ONE_SERIES", "NO_SERIES", "TOO_LARGE_FOR_THE_CHAT",
+    "built_tile", "handed_over",
 ]

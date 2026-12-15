@@ -41,7 +41,8 @@ CHART_RULE = ("A Chart of a telemetry series feed has one entry in series for ea
               "platform_show_dashboard_tile draws one series, as {default} when kind is left out.")
 TABLE_RULE = ("A telemetry table's rows from a LogQL log query (it starts with {start}) have the columns {log}: give "
               "its Table presentation: \"{presentation}\" and {time} a datetime format. From a PromQL query or a "
-              "LogQL metric query they have {metric}.")
+              "LogQL metric query they have {metric}. A log query takes a table shape (or a value: its count of "
+              "lines); a series needs a metric query, such as count_over_time(...).")
 
 
 def telemetry_on() -> bool:

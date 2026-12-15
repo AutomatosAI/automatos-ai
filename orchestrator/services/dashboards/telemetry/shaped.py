@@ -6,9 +6,11 @@ alone (the runner reads no other key of the shape):
 =========  ===========================================================================================
 shape      shaped data
 =========  ===========================================================================================
-value      ``{"value"}``
+value      ``{"value"}`` (a log query's: how many lines it answered)
 series     ``{"series": [{"label", "points": [{"x": an ISO time, "y"}]}]}``: series n's points are at
-           ``/feeds/<key>/data/series/<n>/points``, counted from 0, never at ``.../data/points``
+           ``/feeds/<key>/data/series/<n>/points``, counted from 0, never at ``.../data/points``. A log
+           query with a series shape answers ``{"rows", "total"}``, never series, so its chart would draw
+           empty: the save check and the tile tool refuse it (``is_log_series``, ``LOG_QUERY_NOT_SERIES``)
 table      a log query (LogQL that starts with a stream selector, ``{``): ``{"rows": [{"timestamp", "level",
            "app", "message"}], "total"}`` (``LOG_COLUMNS``); a PromQL query or a LogQL metric query:
            ``{"rows": [{"metric", "label", "value"}], "total"}`` (``METRIC_COLUMNS``)
@@ -40,6 +42,10 @@ TELEMETRY_DATA_KEYS: FrozenSet[str] = frozenset(
 # The kinds a telemetry series is drawn as (its x is a time), the default first.
 TELEMETRY_CHART_KINDS: Tuple[str, ...] = ("line", "area", "bar")
 SERIES_POINTS = "series/{n}/points"
+SHAPE_KIND = "kind"
+# One sentence for the save check and the tile tool: a log query answers rows (a value counts them), never series.
+LOG_QUERY_NOT_SERIES = ("The feed '{key}' is a LogQL log query, which answers rows, never series: give it a table "
+                        "shape, or make it a metric query such as count_over_time(...).")
 
 
 def is_log_query(source: Mapping[str, Any]) -> bool:
@@ -48,6 +54,11 @@ def is_log_query(source: Mapping[str, Any]) -> bool:
     query = source.get("query")
     return source.get("engine") == ENGINE_LOKI and isinstance(query, str) and query.lstrip().startswith(
         LOG_QUERY_START)
+
+
+def is_log_series(source_kind: Optional[str], source: Mapping[str, Any], shape: Mapping[str, Any]) -> bool:
+    """Whether a feed is a telemetry log query with a series shape, which answers no series (module docstring)."""
+    return source_kind == KIND_DATASOURCE and shape.get(SHAPE_KIND) == SERIES and is_log_query(source)
 
 
 def table_columns(source: Mapping[str, Any]) -> Tuple[str, ...]:
@@ -75,7 +86,8 @@ def source_kind_of(definition: Any) -> Optional[str]:
 
 
 __all__ = [
-    "LOG_COLUMNS", "LOG_PRESENTATION", "LOG_QUERY_START", "LOG_TIME", "METRIC_COLUMNS", "POINTS", "POINT_X", "POINT_Y",
+    "LOG_COLUMNS", "LOG_PRESENTATION", "LOG_QUERY_NOT_SERIES", "LOG_QUERY_START", "LOG_TIME", "METRIC_COLUMNS", "POINTS",
+    "POINT_X", "POINT_Y",
     "ROWS", "SERIES", "SERIES_LABEL", "TELEMETRY_CHART_KINDS", "TELEMETRY_DATA_KEYS", "TOTAL", "VALUE",
-    "feed_data_keys", "is_log_query", "series_points", "source_kind_of", "table_columns",
+    "feed_data_keys", "is_log_query", "is_log_series", "series_points", "source_kind_of", "table_columns",
 ]

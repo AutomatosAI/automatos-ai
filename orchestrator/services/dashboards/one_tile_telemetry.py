@@ -6,7 +6,9 @@ never reads columns, limit, by or y from its shape (the table in ``one_tile``'s 
 numbers it takes:
 
 * ``check_telemetry_feed``: the shape's kind is value, series or table; any other (count, sum, top and the rest) is
-  refused with one sentence that names the three (``NOT_A_TELEMETRY_SHAPE``). An ``alert`` is refused too, before
+  refused with one sentence that names the three (``NOT_A_TELEMETRY_SHAPE``). A LogQL log query with a series shape
+  is refused (``telemetry.shaped.LOG_QUERY_NOT_SERIES``, the save check's sentence): it answers rows, never series;
+  its value (how many lines) stays allowed. An ``alert`` is refused too, before
   the trial (``ALERT_NOT_IN_THE_CHAT``): an alert belongs to a saved dashboard. Its ``thresholds`` stay on the feed.
 * ``telemetry_kind_of``: a series' x is always a time, so its chart is line, area or bar
   (``TELEMETRY_CHART_KINDS``); any other kind is refused with one sentence (``KIND_NOT_FOR_TELEMETRY``).
@@ -23,7 +25,7 @@ from typing import Any, Mapping
 from services.a2ui_pages.catalogue import TABLE_LIMIT_MAX
 from services.dashboards.feeds.definition import DATASOURCE_SHAPE_KINDS, Feed
 from services.dashboards.telemetry.adapters import DEFAULT_LOG_LIMIT
-from services.dashboards.telemetry.shaped import TELEMETRY_CHART_KINDS
+from services.dashboards.telemetry.shaped import LOG_QUERY_NOT_SERIES, TELEMETRY_CHART_KINDS, is_log_series
 from services.module_host.errors import shown
 from services.module_host.module_pages import UNFIT, PageProblem
 
@@ -46,6 +48,8 @@ def check_telemetry_feed(feed: Feed) -> None:
     kind = feed.shape.get("kind")
     if kind not in DATASOURCE_SHAPE_KINDS:
         raise _refused(NOT_A_TELEMETRY_SHAPE.format(shapes=SHAPES_SAID, kind=shown(kind)))
+    if is_log_series(feed.kind, feed.source, feed.shape):
+        raise _refused(LOG_QUERY_NOT_SERIES.format(key=feed.key))
     if feed.alert is not None:
         raise _refused(ALERT_NOT_IN_THE_CHAT)
 

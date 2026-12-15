@@ -23,7 +23,8 @@ draft's checks, tries the feed once and hands the card over. Pinned here:
 * the guide, the sources tool and the trial tool name it, and the guide's rules still reach the model whole;
 * a telemetry feed (15 Dec 2026): a trial that answers more than one series is refused after it with the count and
   never a label, and nothing is handed over; one series is handed over, and its outline shows core's own keys of the
-  data, never a series' label, a metric's name or a log line, even ones that look like keys; an alert is refused
+  data, never a series' label, a metric's name or a log line, even ones that look like keys; one that answers no
+  series is handed over saying the tile is empty, never that it is drawn with its real figures; an alert is refused
   before anything is checked or tried.
 """
 from __future__ import annotations
@@ -377,6 +378,18 @@ def test_a_trial_that_answers_more_than_one_series_is_refused_with_the_count(swi
     assert len(trial.tried) == 1 and all(word not in answer["error"] for word in LOOKS_LIKE_KEYS)
 
 
+def test_a_trial_that_answers_no_series_is_handed_over_saying_the_tile_is_empty(switched_on, owner, checks, trial):
+    trial.answer = {**OK, "data": _series(0)}
+
+    answer = _show_live({"kind": "series"})
+
+    assert answer["success"] is True and answer["message"] == dashboard_tile.NO_SERIES
+    assert "frontend_data" in answer and "real figures" not in answer["message"]
+    assert "no series" in answer["message"] and "metric name" in answer["message"]
+    trial.answer = {**OK, "status": "partial", "data": _series(0)}
+    assert _show_live({"kind": "series"})["message"] == dashboard_tile.NO_SERIES + dashboard_tile.CUT_OFF
+
+
 def test_one_series_is_handed_over_as_a_line_of_its_first_series(switched_on, owner, checks, trial):
     trial.answer = {**OK, "data": _series(1)}
 
@@ -385,6 +398,7 @@ def test_one_series_is_handed_over_as_a_line_of_its_first_series(switched_on, ow
     assert answer["success"] is True and answer["shown_as"] == "Chart"
     tile = answer["frontend_data"]["dashboard_card"]["document"]["createSurface"]["components"][1]
     assert tile["kind"] == "line" and tile["series"][0]["points"] == _bound("series/0/points")
+    assert answer["message"] == dashboard_tile.DRAWN
     assert answer["data_outline"] == {"series": {"list": 1, "first": {
         "label": "text", "points": {"list": 1, "first": {"x": "text", "y": "number"}}}}}
 

@@ -43,10 +43,12 @@ y (the checks and the sentences: ``one_tile_telemetry``):
 ==========================================  ==================================================================
 telemetry shape                             tile
 ==========================================  ==================================================================
-value                                       ``Stat`` (or ``Progress`` with a target) on ``.../data/value``, as
-                                            above: no change, no trend
+value                                       ``Stat`` (or ``Progress`` with a target) on ``.../data/value``, never
+                                            a change or a trend whatever the shape holds (the adapters write
+                                            neither); its number format has no digits, so 0.03 a second is not 0
 series                                      ``Chart`` of ``kind`` (line when left out; line, area or bar only)
-                                            with one series on ``.../data/series/0/points``
+                                            with one series on ``.../data/series/0/points``; refused for a
+                                            LogQL log query, which answers rows
 table, a log query                          ``Table`` of timestamp (a datetime), level, app and message on
                                             ``.../data/rows``, ``presentation: "log"``
 table, any other query                      ``Table`` of metric, label and value on ``.../data/rows``
@@ -90,6 +92,8 @@ NOT_KEY_CHARACTERS = re.compile(r"[^a-z0-9]+")
 CURRENCY = re.compile(CURRENCY_PATTERN)
 CURRENCY_DIGITS = 2
 NUMBER_FORMAT: Mapping[str, Any] = {"style": "number", "digits": 0}
+# A telemetry figure is often a small rate (0.03 errors a second): no digits, so the page writes up to three places.
+TELEMETRY_NUMBER_FORMAT: Mapping[str, Any] = {"style": "number"}
 TIME_FORMAT: Mapping[str, Any] = {"style": "datetime"}
 # A table whose columns are keyed only with a List's item fields (and title among them) is drawn as a List.
 LIST_KEYS = frozenset({"title", "second", "status", "time"})
@@ -272,11 +276,16 @@ def _last_part(pointer: str) -> str:
     return pointer.rsplit("/", 1)[-1].replace("~1", "/").replace("~0", "~")
 
 
+def _progress(asked: TileAsked, number: Mapping[str, Any]) -> Dict[str, Any]:
+    """A figure against its target, in the format ``number``."""
+    ring = {RING: True} if asked.ring else {}
+    return {"component": PROGRESS, "label": asked.label, "value": _bound(asked, "value"), "of": asked.target,
+            **ring, "format": dict(number)}
+
+
 def _figure(asked: TileAsked) -> Dict[str, Any]:
     if asked.target is not None:
-        ring = {RING: True} if asked.ring else {}
-        return {"component": PROGRESS, "label": asked.label, "value": _bound(asked, "value"), "of": asked.target,
-                **ring, "format": _money_or_number(asked)}
+        return _progress(asked, _money_or_number(asked))
     change = {"change": _bound(asked, "change")} if COMPARE in asked.feed.shape else {}
     trend = {TREND: _bound(asked, TREND)} if TREND in asked.feed.shape else {}
     return {"component": STAT, "label": asked.label, "value": _bound(asked, "value"), **change, **trend,
@@ -312,6 +321,15 @@ def _table(asked: TileAsked) -> Dict[str, Any]:
             "rows": _bound(asked, "rows"), "limit": shape["limit"]}
 
 
+def _telemetry_figure(asked: TileAsked) -> Dict[str, Any]:
+    """A telemetry value: a Stat or a Progress with no change or trend, its number without fixed digits (module
+    docstring); money as any figure's."""
+    number = _money_or_number(asked) if asked.currency is not None else TELEMETRY_NUMBER_FORMAT
+    if asked.target is not None:
+        return _progress(asked, number)
+    return {"component": STAT, "label": asked.label, "value": _bound(asked, "value"), "format": dict(number)}
+
+
 def _telemetry_chart(asked: TileAsked) -> Dict[str, Any]:
     """A telemetry series: one series, its first, of a kind its time on x fits (module docstring)."""
     return {"component": CHART, "label": asked.label, "kind": asked.kind or TELEMETRY_CHART_KINDS[0],
@@ -338,7 +356,7 @@ _LAID_OUT: Mapping[str, Callable[[TileAsked], Dict[str, Any]]] = {
 }
 # A telemetry feed's tile, by its shape's kind alone (``check_telemetry_feed`` let no other kind through).
 _TELEMETRY_LAID_OUT: Mapping[str, Callable[[TileAsked], Dict[str, Any]]] = {
-    VALUE: _figure, SERIES: _telemetry_chart, TABLE: _telemetry_table,
+    VALUE: _telemetry_figure, SERIES: _telemetry_chart, TABLE: _telemetry_table,
 }
 
 

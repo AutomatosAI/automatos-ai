@@ -27,7 +27,7 @@ dispatcher ``platform_execute`` and by the tool's own name:
   setting and the constants, and that a field path starts with ``/``; the read, draft and save descriptions name the
   parts.
 * telemetry (15 Dec 2026): every part is measured with live telemetry on and off; the rules part names the telemetry
-  source only while it is on; a telemetry datasource's outline (200 metric names) is read whole page by page, how to
+  source, and says a tool or datasource feed has every, only while it is on; a telemetry datasource's outline (200 metric names) is read whole page by page, how to
   write and bind its feed first.
 
 No database, model or network.
@@ -149,8 +149,12 @@ def test_the_rules_part_names_the_telemetry_source_only_while_it_is_on(monkeypat
     on = part_lines("rules")
 
     said = guide_telemetry.source_rule()
-    assert [line for line in on if line not in off] == [said] and len(on) == len(off) + 1
-    assert SOURCE_FORMS[KIND_DATASOURCE] not in " ".join(off)
+    timer_off = next(line for line in off if dashboard_guide.EVERY_TOOL_ONLY in line)
+    timer_on = timer_off.replace(dashboard_guide.EVERY_TOOL_ONLY, dashboard_guide.EVERY_TOOL_OR_DATASOURCE)
+    assert [line for line in on if line not in off] == [said, timer_on] and len(on) == len(off) + 1
+    assert timer_off.endswith("Only a tool feed has every.") and timer_on.endswith(
+        "Only a tool or datasource feed has every.")
+    assert SOURCE_FORMS[KIND_DATASOURCE] not in " ".join(off) and "datasource feed has every" not in " ".join(off)
     assert SOURCE_FORMS[KIND_DATASOURCE] in said and '{"kind": value | series | table} alone' in said
     assert "; it has every;" in said and "its bindings: the charts part" in said
 

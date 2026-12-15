@@ -9,8 +9,8 @@
   in ``test_prd300_auto_reads_the_whole_guide.py``.)
 * A telemetry feed (15 Dec 2026): the opening no longer says every chart binds .../data/points "whatever the shape";
   while live telemetry is on the part ends with where each of its shapes' data is, a Chart's entry per series, the
-  kinds a time on x fits, the two sets of table columns and the log presentation, every name and number read from
-  the code; with it off it says nothing of telemetry.
+  kinds a time on x fits, the two sets of table columns and the log presentation, that a log query takes a table
+  shape and a series a metric query, every name and number read from the code; with it off it says nothing of telemetry.
 """
 from __future__ import annotations
 
@@ -132,3 +132,4 @@ def test_the_telemetry_lines_name_each_series_the_kinds_and_the_columns_from_the
     assert set(TELEMETRY_CHART_KINDS) <= set(CHART_KINDS[:4])
     assert all(column in table for column in LOG_COLUMNS + METRIC_COLUMNS)
     assert 'presentation: "log"' in table and "starts with {" in table
+    assert "A log query takes a table shape" in table and "a series needs a metric query" in table

@@ -14,7 +14,9 @@ the sources list gives a connected app's: an example, never a real connection.
 ``feed_rules()`` reads ``config.DASHBOARD_FEED_MIN_SECONDS`` and ``reads.NAMED_READS`` when it is called, so a
 changed setting, or a read added to the list, is what Auto reads. While ``config.DASHBOARD_TELEMETRY_ENABLED`` is on
 it also names the fourth form of a source, a telemetry datasource's query, in one sentence whose bindings are the
-charts part's (``dashboard_guide_telemetry.source_rule``, 15 Dec 2026); with it off the rules read as before. Every word list in it comes from the code that
+charts part's (``dashboard_guide_telemetry.source_rule``, 15 Dec 2026), and says a tool or datasource feed has
+``every`` (``EVERY_TOOL_OR_DATASOURCE``); with it off the rules read as before. With it on the part measured 1,868 of
+the 1,900 tokens one answer keeps: add nothing more to it. Every word list in it comes from the code that
 applies it. It tells Auto that time words are UTC with a week from Monday (G12), and which of core's reads show
 their figures only to a workspace owner or admin, to say so when a draft holds one (G13).
 
@@ -61,6 +63,9 @@ CHANGE_RULE = ("To change tiles already on a dashboard (a chart's kind, a width,
 # One tile in the chat (13 Dec 2026): the server lays it out from the feed; kept short, as the rules part must fit.
 TILE_RULE = ("To answer in the chat with one figure, chart or table, call platform_show_dashboard_tile with a label and "
              "the feed, never a document: it tries the feed itself and draws a series as a chart.")
+# Which feeds have every: a telemetry datasource's too, said only while live telemetry is on (15 Dec 2026).
+EVERY_TOOL_ONLY = "Only a tool feed has every."
+EVERY_TOOL_OR_DATASOURCE = "Only a tool or datasource feed has every."
 EXAMPLE_APP = "SHOP"
 EXAMPLE_ACTION = "SHOP_LIST_ORDERS"
 TIME_WORDS_RULE = ("It is worked out at each run, in UTC, and a week starts on Monday at 00:00 UTC, so a label says "
@@ -162,7 +167,8 @@ def _source_rules() -> List[str]:
         *([telemetry.source_rule()] if telemetry.telemetry_on() else []),
         "Core's reads and a module's records are read when the page is opened, as the person who opens it. A tool "
         f"feed runs on a timer: every is its interval in seconds, {int(config.DASHBOARD_FEED_MIN_SECONDS)} to "
-        f"{EVERY_MAX_SECONDS}, {EVERY_DEFAULT_SECONDS} when left out. Only a tool feed has every.",
+        f"{EVERY_MAX_SECONDS}, {EVERY_DEFAULT_SECONDS} when left out. "
+        + (EVERY_TOOL_OR_DATASOURCE if telemetry.telemetry_on() else EVERY_TOOL_ONLY),
         "A tool feed's action only reads: after its app's name, its name begins with a read word "
         f"({_words(READ_WORDS | READ_FORMS)}), or the app marks it read-only and its name ends with one or "
         f"{_words(MARK_READ_WORDS)}; it never holds a word that changes, sends or does something "
@@ -229,7 +235,7 @@ def feed_rules() -> List[str]:
 
 
 __all__ = [
-    "CHANGE_RULE", "DATES_RULE", "TILE_RULE", "EXAMPLE_ACTION", "EXAMPLE_APP", "LIST_RULE", "MANAGERS_ONLY_RULE", "PROGRESS_RULE", "SECTION_RULE",
+    "CHANGE_RULE", "DATES_RULE", "EVERY_TOOL_ONLY", "EVERY_TOOL_OR_DATASOURCE", "TILE_RULE", "EXAMPLE_ACTION", "EXAMPLE_APP", "LIST_RULE", "MANAGERS_ONLY_RULE", "PROGRESS_RULE", "SECTION_RULE",
     "TIME_WORDS_RULE", "TITLE_RULE", "TONES_RULE", "WIDTH_RULE", "choice_rules", "feed_rules", "layout_rules",
     "managers_only_rule", "worked_example",
 ]
