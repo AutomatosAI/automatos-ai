@@ -285,7 +285,8 @@ async def try_dashboard_feed_tool(db: Session, workspace_id: UUID, params: Dict[
         logger.exception("[dashboards] Auto's trial of a feed failed")
         return refusal(NOT_TRIED)
     feed = params.get("feed")
-    return outlined(answer, feed.get("shape") if isinstance(feed, Mapping) else None, source_kind_of(feed))
+    told = outlined(answer, feed.get("shape") if isinstance(feed, Mapping) else None, source_kind_of(feed))
+    return makers_tools.tried(told, answer, feed) if makers_tools.by_a_maker(params) else told
 
 
 def _drafted(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Dict[str, Any]:

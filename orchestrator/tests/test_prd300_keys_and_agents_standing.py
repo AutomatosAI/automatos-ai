@@ -26,15 +26,17 @@ import pytest
 from core.security.room_turn import RoomTurn, room_turn
 from core.security.server_key_route_actions import LIVE_ON_A_KEYS_CALL
 from core.security.surface import SERVER_KEY, WIDGET, turn_surface
+from modules.tools.discovery import dashboard_run_asker as asker
 from modules.tools.discovery import dashboard_standing as standing
 from modules.tools.discovery.platform_executor import ASKS_EVEN_UNDER_FULL_AUTONOMY
 from modules.tools.discovery.record_tool_agent import CALLING_AGENT_KEY, agent_of_the_call, with_calling_agent
 from modules.tools.execution.held_context import acts_for_its_run
 from services import session_dashboard_tools as session
 from services import session_tools as st
-from services.dashboards.figureless import NOT_RUN, feed_said, trial_said
+from services.dashboards.figureless import NOT_RUN, feed_said, trial_said, without_counts
 
 AGENT = 41
+WS = uuid.uuid4()
 KEY = "sdk:00000000-0000-4000-8000-000000000300"
 AN_AGENT = {"kind": "agent", "id": str(AGENT)}
 A_KEY = {"kind": "api_key", "id": KEY}
@@ -101,18 +103,53 @@ def test_the_agent_is_the_contexts_and_never_the_calls(action):
 
 # ── what runs on the call ───────────────────────────────────────────────────
 
-def test_what_is_live_on_a_makers_call_is_one_list():
+def _live(action, context):
+    return standing.live_on_the_call(MagicMock(), WS, action, context)
+
+
+@pytest.fixture
+def asked_by(monkeypatch):
+    """Says whether the work an agent is on was a manager's to ask for."""
+    return lambda answer: monkeypatch.setattr(standing, "asked_by_a_manager", lambda db, ws, context: answer)
+
+
+def test_what_is_live_on_a_makers_call_is_one_list(asked_by):
+    asked_by(True)
     assert standing.LIVE_ON_THE_CALL == LIVE_ON_A_KEYS_CALL == {
         "platform_save_dashboard", "platform_update_dashboard", "platform_restore_dashboard_version"}
-    for action in standing.LIVE_ON_THE_CALL:
-        assert standing.live_on_the_call(action, ON_A_TICKET) is True
-        assert standing.live_on_the_call(action, {"conversation_id": "c", "user_id": "user_1"}) is False
+    for action in standing.LIVE_ON_THE_CALL | {standing.CHANGE}:
+        assert _live(action, ON_A_TICKET) is True
+        assert _live(action, {"conversation_id": "c", "user_id": "user_1"}) is False
 
 
-def test_a_delete_is_never_live_on_the_call():
-    assert standing.live_on_the_call(standing.DELETE, ON_A_TICKET) is False
+@pytest.mark.parametrize("action", sorted(standing.LIVE_ON_THE_CALL | {standing.CHANGE}))
+def test_an_agent_on_work_a_manager_did_not_ask_for_is_never_live_and_a_key_still_is(asked_by, action):
+    asked_by(False)
+    assert _live(action, ON_A_TICKET) is False
     with turn_surface(SERVER_KEY, ("dashboards:write",), key=KEY):
-        assert standing.live_on_the_call(standing.DELETE, None) is False
+        assert _live(action, None) is True
+
+
+def test_only_an_agents_small_change_asks():
+    assert standing.a_change_must_ask(standing.CHANGE, ON_A_TICKET) is True
+    assert standing.a_change_must_ask(standing.CHANGE, {"conversation_id": "c", "user_id": "user_1"}) is False
+    assert standing.a_change_must_ask("platform_draft_dashboard", ON_A_TICKET) is False
+    with turn_surface(SERVER_KEY, ("dashboards:write",), key=KEY):
+        assert standing.a_change_must_ask(standing.CHANGE, None) is False
+
+
+def test_a_run_whose_asker_cannot_be_read_is_nobodys():
+    broken = MagicMock()
+    broken.begin_nested.side_effect = RuntimeError("no database")
+    assert asker.asked_by_a_manager(broken, WS, ON_A_TICKET) is False
+    assert asker.asked_by_a_manager(MagicMock(), WS, {standing.RUN_KEY: "ticket"}) is False  # a mark with no row
+
+
+def test_a_delete_is_never_live_on_the_call(asked_by):
+    asked_by(True)
+    assert _live(standing.DELETE, ON_A_TICKET) is False
+    with turn_surface(SERVER_KEY, ("dashboards:write",), key=KEY):
+        assert _live(standing.DELETE, None) is False
     assert standing.DELETE in ASKS_EVEN_UNDER_FULL_AUTONOMY
 
 
@@ -139,6 +176,8 @@ def _during(wrap, tool, context=None):
 
 def test_a_schedules_run_marks_the_dashboard_tools_and_no_other():
     assert standing.maker_behind(_during(standing.for_its_schedule, standing.SAVE)) == AN_AGENT
+    held = _during(lambda step: standing.for_its_schedule(step, 12), standing.SAVE)
+    assert held[asker.SCHEDULED_TASK] == 12  # the row that says who set the schedule
     assert _during(standing.for_its_schedule, "platform_create_agent") is None  # its context is still nobody's
     assert with_calling_agent(None, standing.SAVE, AGENT) is None  # after the run, the mark is gone
 
@@ -193,6 +232,18 @@ def test_a_feed_is_said_with_its_outline_and_never_its_value():
     assert said["status"] == "ok" and said["data_outline"] is not None
     tried = trial_said({"status": "ok", "data": {"value": 48210}, "outline": {}}, DEFINITION)
     assert "48210" not in json.dumps(tried) and "data" not in tried and tried["data_outline"] is not None
+
+
+def test_no_count_of_an_answer_is_said_to_a_key_or_an_agent():
+    raw = {"orders": {"list": 4821, "first": {"id": "number", "…": "37 more keys"}}, "by": {"map": 913, "each": "text"}}
+    assert without_counts(raw) == {"orders": {"list": "…", "first": {"id": "number", "…": "…"}},
+                                   "by": {"map": "…", "each": "text"}}
+    assert raw["orders"]["list"] == 4821  # a new value: the answer's own outline is not changed
+    table = {"source": DEFINITION["source"], "shape": {
+        "kind": "table", "rows": "/o", "columns": [{"key": "name", "field": "/n", "type": "text"}]}}
+    some = trial_said({"status": "ok", "data": {"rows": [{"name": "a"}] * 3, "total": 3}, "outline": raw}, table)
+    none = trial_said({"status": "ok", "data": {"rows": [], "total": 0}, "outline": raw}, table)
+    assert some == none  # whether any row passed the caller's "where" cannot be read off the answer
 
 
 def test_cores_own_read_is_said_as_not_run():

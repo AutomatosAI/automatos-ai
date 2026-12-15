@@ -599,7 +599,7 @@ class ScheduledTaskService:
             from modules.tools.discovery.dashboard_standing import for_its_schedule
 
             factory = AgentFactory(db_session=db)
-            result = await for_its_schedule(factory.execute_with_prompt)(
+            result = await for_its_schedule(factory.execute_with_prompt, task_id)(
                 agent=agent_id,
                 prompt=message,
                 context={"source": "scheduled_task", "workspace_id": workspace_id},

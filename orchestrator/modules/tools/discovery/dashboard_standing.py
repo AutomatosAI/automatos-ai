@@ -16,8 +16,11 @@ A key and an agent have a manager's standing with the dashboards services (``ser
 on what they make, see the outline of a feed's answer and never a value, and decide no approval.
 
 **What goes live on the call** (``LIVE_ON_THE_CALL``). A save asks for a person's yes in a chat, as it always did. From
-a key or an agent it is stored at once; where the edition asks for approval the version still waits for a manager, as
-every version there does. Deleting is not on that list: it waits for a person whoever asks.
+a key it is stored at once; from an agent too, when the work it is on was asked for by someone who could save it
+themselves (``dashboard_run_asker``: an owner, an admin, or a key holding ``dashboards:write``). An agent on anyone
+else's work asks first, so filing a ticket never gives a person or a key what their own role or scope does not; the
+small change (``CHANGE``) saves too, so it asks as well (``a_change_must_ask``). Where the edition asks for approval
+the version still waits for a manager, as every version there does. Deleting waits for a person whoever asks.
 
 ``maker_for_the_call`` is the executor's strip-then-inject: ``MAKER_PARAM`` is taken from every call's parameters and
 put back by the server for the dashboard tools alone.
@@ -33,17 +36,19 @@ from core.security.driving_user import driver_is_workspace_admin
 from core.security.room_turn import in_a_room_turn
 from core.security.surface import keyed_turn, server_key_principal, server_key_turn
 from modules.tools.discovery.admin_refusals import admin_refusal
+from modules.tools.discovery.dashboard_run_asker import SCHEDULED_TASK, asked_by_a_manager
 from modules.tools.discovery.record_tool_agent import context_agent
 
 SAVE, UPDATE = "platform_save_dashboard", "platform_update_dashboard"
 RESTORE, DELETE = "platform_restore_dashboard_version", "platform_delete_dashboard"
+CHANGE = "platform_change_dashboard"
 MAKER_ACTIONS = frozenset({
     "platform_list_dashboard_sources", "platform_try_dashboard_feed", "platform_read_dashboard",
-    "platform_read_dashboard_history", "platform_draft_dashboard", "platform_change_dashboard",
+    "platform_read_dashboard_history", "platform_draft_dashboard", CHANGE,
     "platform_refresh_dashboard", SAVE, UPDATE, RESTORE, DELETE,
 })
-# In a person's chat these ask for a yes; from a key or an agent's own run they are stored on the call. A key's are
-# also on ``core.security.server_key_route_actions.LIVE_ON_A_KEYS_CALL`` (a test holds the two equal).
+# In a person's chat these ask for a yes; from a key, or an agent on a manager's work, they are stored on the call. A
+# key's are also on ``core.security.server_key_route_actions.LIVE_ON_A_KEYS_CALL`` (a test holds the two equal).
 LIVE_ON_THE_CALL = frozenset({SAVE, UPDATE, RESTORE})
 ASKS_A_PERSON = LIVE_ON_THE_CALL | {DELETE}
 
@@ -71,12 +76,13 @@ def _run_named(context: Mapping[str, Any]) -> Optional[str]:
     return marked or (MISSION if isinstance(field, Mapping) and field.get("run_id") else None)
 
 
-def for_its_schedule(run: Callable[..., Any]) -> Callable[..., Any]:
-    """``run`` (an agent's scheduled work) with its schedule's mark held for its length, as a Playbook's step holds its
-    run's. The mark reaches the dashboard tools alone (``record_tool_agent``): no other gate reads it."""
-    from modules.tools.execution.held_context import acts_for_its_run
+def for_its_schedule(run: Callable[..., Any], task_id: Optional[int] = None) -> Callable[..., Any]:
+    """``run`` (an agent's scheduled work) with its schedule's mark and its row's id held for its length, as a
+    Playbook's step holds its run's. They reach the dashboard tools alone (``record_tool_agent``): no other gate reads
+    them."""
+    from modules.tools.execution.held_context import marks_its_schedule
 
-    return acts_for_its_run(lambda **_call: dict(SCHEDULED_RUN))(run)
+    return marks_its_schedule({**SCHEDULED_RUN, SCHEDULED_TASK: task_id})(run)
 
 
 def unattended_run(caller_context: Any) -> Optional[str]:
@@ -112,10 +118,20 @@ def maker_for_the_call(action: str, params: Any, caller_context: Any) -> Any:
     return {**kept, MAKER_PARAM: maker} if maker is not None else kept
 
 
-def live_on_the_call(action: Optional[str], caller_context: Any) -> bool:
-    """Whether this call is stored with no card: a save, a change of title or audience, or an older version brought
-    back, by a key or by an agent on the workspace's own work."""
-    return action in LIVE_ON_THE_CALL and maker_behind(caller_context) is not None
+def live_on_the_call(db: Session, workspace_id: UUID, action: Optional[str], caller_context: Any) -> bool:
+    """Whether this call is stored with no card: a save, a small change, a change of title or audience, or an older
+    version brought back, by a key, or by an agent on work asked for by someone who could save it themselves."""
+    maker = maker_behind(caller_context) if action in LIVE_ON_THE_CALL or action == CHANGE else None
+    if maker is None:
+        return False
+    return maker[KIND] == KEY or asked_by_a_manager(db, workspace_id, caller_context)
+
+
+def a_change_must_ask(action: Optional[str], caller_context: Any) -> bool:
+    """Whether a small change that is not live (``live_on_the_call``) asks for a person's yes: an agent's, which saves.
+    A person's hands a draft to their own screen and asks nobody."""
+    maker = maker_behind(caller_context) if action == CHANGE else None
+    return maker is not None and maker[KIND] == AGENT
 
 
 def refused_before_a_card(db: Session, workspace_id: UUID, action: str, caller_context: Any) -> Optional[Dict[str, Any]]:
@@ -127,6 +143,18 @@ def refused_before_a_card(db: Session, workspace_id: UUID, action: str, caller_c
         return None
     return {"success": False, "permission_denied": True, "required_role": "owner_or_admin",
             "error": admin_refusal(action)}
+
+
+def is_dashboard_card(db: Session, workspace_id: Any, grant_id: int) -> bool:
+    """Whether the grant is the card of a dashboard's save, change or delete. Its yes runs the call with a manager's
+    standing, so an owner or admin gives it (``core.auth.workspace_admin.require_grant_answerer``)."""
+    from core.models.approval_grants import ApprovalGrant
+
+    if workspace_id is None:
+        return False
+    row = (db.query(ApprovalGrant.tool_name)
+           .filter(ApprovalGrant.id == grant_id, ApprovalGrant.workspace_id == workspace_id).first())
+    return row is not None and row[0] in ASKS_A_PERSON | {CHANGE}
 
 
 def caller_of_maker(db: Session, workspace_id: UUID, maker: Mapping[str, Any]) -> Any:
@@ -142,6 +170,7 @@ def caller_of_maker(db: Session, workspace_id: UUID, maker: Mapping[str, Any]) -
     return maker_caller(workspace_id, Maker(MAKER_AGENT, maker[IDENT], row[0] if row is not None else None))
 
 
-__all__ = ["ASKS_A_PERSON", "DELETE", "LIVE_ON_THE_CALL", "MAKER_ACTIONS", "MAKER_PARAM", "RESTORE", "RUN_KEY", "SAVE",
-           "SCHEDULED_RUN", "UPDATE", "caller_of_maker", "for_its_schedule", "live_on_the_call", "maker_behind", "maker_for_the_call",
-           "refused_before_a_card", "unattended_run"]
+__all__ = ["ASKS_A_PERSON", "CHANGE", "DELETE", "LIVE_ON_THE_CALL", "MAKER_ACTIONS", "MAKER_PARAM", "RESTORE", "RUN_KEY", "SAVE",
+           "SCHEDULED_RUN", "UPDATE", "a_change_must_ask", "caller_of_maker", "for_its_schedule", "is_dashboard_card",
+           "live_on_the_call",
+           "maker_behind", "maker_for_the_call", "refused_before_a_card", "unattended_run"]

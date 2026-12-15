@@ -260,8 +260,8 @@ Four platform tools, in the three-file pattern:
 
 **A server key and an agent build dashboards (15 Dec 2026, G17).** Everything the page does can be done through the API, MCP and the command line.
 - *Who.* A server key with the scope, on its own turn; an agent on a board ticket, a schedule, a Mission or a Playbook, known from marks only the server writes. A widget visitor, a channel's message, a check-in and a room's turn make none. A call that carries a person is judged on the person.
-- *What is live.* A save, a change of title or audience and going back are shown on the call, with no card. Where the edition asks for approval (§5.4) the version waits; any manager may approve it, and a key or an agent approves none. A delete waits for a person whoever asks, and whatever the autonomy setting.
-- *What it sees.* Each feed's status, its error and the outline of its data, never a value (D7).
+- *What is live.* A save, a change of title or audience and going back are shown on the call, with no card: a key's, and an agent's when an owner, an admin or a key holding `dashboards:write` asked for the work it is on. On anyone else's work an agent's save waits for a person's yes. An owner or admin decides such a card, never an editor. Where the edition asks for approval (§5.4) the version waits; any manager may approve it, and a key or an agent approves none. A delete waits for a person whoever asks, and whatever the autonomy setting.
+- *What it sees.* Each feed's status, its error and the keys its data holds, never a value or a count (D7).
 - *The tools.* Five join: `platform_update_dashboard`, `platform_read_dashboard_history`, `platform_restore_dashboard_version`, `platform_refresh_dashboard`, `platform_delete_dashboard`. For a key or an agent, which have no screen, the draft tool checks and the change tool saves. `platform_show_dashboard_tile` draws in a person's own chat and stays a person's. An agent that runs as a Claude Code session has them when its owner turns on its Dashboards tool group.
 - *The record.* The act's audit row names the key or the agent, and the history and the record read its name from there.
 
@@ -630,7 +630,7 @@ The design round ended with questions. These are the owner's answers.
 
 | # | Decision |
 |---|---|
-| G17 | Dashboards are managed through the API, MCP and the command line too, by a server key and by an agent. Their saves go live straight away. Deleting one asks a person. This supersedes the earlier rule that a dashboard is made and read by a person alone |
+| G17 | Dashboards are managed through the API, MCP and the command line too, by a server key and by an agent. Their saves go live straight away; an agent's when an owner, an admin or a key holding `dashboards:write` asked for the work it is on, else a person is asked first. Deleting one asks a person. This supersedes the earlier rule that a dashboard is made and read by a person alone |
 
 ### Recommendations
 

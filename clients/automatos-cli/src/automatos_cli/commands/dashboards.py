@@ -212,7 +212,7 @@ def dashboards_save(ctx: AppContext, dashboard_id: str, document: str, note: Opt
 @click.option("--ring/--bar", "ring", default=None, help="How a progress draws its share.")
 @click.option("--trend/--no-trend", "trend", default=None, help="A figure's trend line.")
 @click.option("--move-to", type=click.IntRange(min=1), default=None, help="Its new place, counted from 1.")
-@click.option("--remove", is_flag=True, default=None, help="Remove the tile.")
+@click.option("--remove", is_flag=True, flag_value=True, default=None, help="Remove the tile.")
 @click.pass_obj
 def dashboards_change(ctx: AppContext, dashboard_id: str, tile: str, **changes: Any) -> None:
     asked = _drop_none(changes)

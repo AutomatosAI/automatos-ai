@@ -10,8 +10,9 @@ tools' own executor:
 * a key's delete waits for a person, whose yes runs it; one that names no dashboard of the workspace asks nobody; on
   the route a delete, an approval and a refusal of a version are refused with a sentence;
 * another workspace's dashboard is not found;
-* an agent on a Playbook's run builds one as itself and its delete waits the same way; the same call with no run, or
-  with a forged maker, is refused and stores nothing.
+* an agent on a ticket its owner filed builds one as itself and its delete waits the same way; on work asked for by an
+  editor, by a key without ``dashboards:write`` or by nobody it can name, its save and its small change wait for a
+  person, whose yes runs them; the same call with no run, or with a forged maker, is refused and stores nothing.
 
 Where the edition asks for approval: tests/test_prd300_w1_dashboards_approval.py. Who a call is made by, without a
 database: tests/test_prd300_keys_and_agents_standing.py. Stood in for: the approval's notice, the memory of a click
@@ -22,10 +23,10 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
@@ -47,10 +48,9 @@ SAVE, CHANGE, UPDATE = "platform_save_dashboard", "platform_change_dashboard", "
 RESTORE, DELETE = "platform_restore_dashboard_version", "platform_delete_dashboard"
 DRAFT = "platform_draft_dashboard"
 TABLES = ("approval_grants", "tool_execution_logs", "dashboard_feed_values", "page_documents", "dashboards",
-          "audit_logs", "agents", "sdk_api_keys")
+          "audit_logs", "board_tasks", "workspace_members", "agents", "sdk_api_keys")
 KEY_NAME, AGENT_NAME = "acme backend (server key)", "Scout (agent)"
 TILE = "tile_fixed"
-A_RUN = {"playbook_execution_id": "prd300-run"}
 
 
 @pytest.fixture(scope="module")
@@ -296,6 +296,33 @@ def agent(shop):
     return agent_id
 
 
+def _person(shop, role):
+    """A member of the shop with ``role``: their ``users.id``, as a ticket names the person who filed it."""
+    s = shop.new_session()
+    name = f"prd300-{role}-{uuid4().hex[:8]}"
+    pk = s.execute(text("INSERT INTO users (username, email, is_active) VALUES (:u, :e, true) RETURNING id"),
+                   {"u": name, "e": f"{name}@shop.test"}).scalar()
+    s.execute(text("INSERT INTO workspace_members (workspace_id, user_id, role, is_active) "
+                   "VALUES (CAST(:w AS uuid), :u, :r, true)"), {"w": shop.ws, "u": pk, "r": role})
+    s.commit()
+    s.close()
+    return str(pk)
+
+
+def _ticket(shop, filed_by_type, filed_by):
+    """The context of a run on a ticket ``filed_by`` filed, as the board's dispatcher builds it."""
+    from core.models.core import BoardTask
+
+    s = shop.new_session()
+    row = BoardTask(workspace_id=UUID(shop.ws), title="Build the orders dashboard", status="in_progress",
+                    created_by_type=filed_by_type, created_by_id=filed_by)
+    s.add(row)
+    s.commit()
+    task_id = row.id
+    s.close()
+    return {"board_task_id": task_id}
+
+
 def _as_agent(shop, agent_id, action, context=None, **params):
     from modules.tools.execution.unified_executor import UnifiedToolExecutor
 
@@ -303,10 +330,73 @@ def _as_agent(shop, agent_id, action, context=None, **params):
     try:
         return asyncio.run(UnifiedToolExecutor(s).execute_tool(
             tool_name=action, parameters=params, agent_id=agent_id, workspace_id=UUID(shop.ws),
-            caller_context=dict(A_RUN) if context is None else context))
+            caller_context=_ticket(shop, "user", _person(shop, "owner")) if context is None else context))
     finally:
         s.commit()
         s.close()
+
+
+def _key_id(shop, scopes):
+    return f"sdk:{mint_server_key(shop.new_session, shop.ws, scopes)['id']}"
+
+
+@pytest.mark.parametrize("filer", ["admin", "key"])
+def test_an_agent_on_work_a_manager_or_a_dashboards_key_asked_for_saves_with_nobody_asked(shop, agent, filer):
+    context = _ticket(shop, "api_key", _key_id(shop, BUILDER)) if filer == "key" else \
+        _ticket(shop, "user", _person(shop, "admin"))
+    assert _as_agent(shop, agent, SAVE, context, title=d.TITLE, document=d.document())["success"] is True
+    assert (_count(shop, "dashboards"), _count(shop, "approval_grants")) == (1, 0)
+
+
+@pytest.mark.parametrize("filer", ["editor", "key", "agent", "missing"])
+def test_an_agent_on_anyone_elses_work_waits_for_a_person_and_their_yes_saves_it(shop, agent, filer):
+    context = {
+        "editor": lambda: _ticket(shop, "user", _person(shop, "editor")),
+        "key": lambda: _ticket(shop, "api_key", _key_id(shop, ("mcp:connect", "tasks:write"))),
+        "agent": lambda: _ticket(shop, "agent", str(agent)),
+        "missing": lambda: {"playbook_execution_id": "no-such-run"},
+    }[filer]()
+    asked = _as_agent(shop, agent, SAVE, context, title=d.TITLE, document=d.document())
+    assert asked["success"] is False and _count(shop, "dashboards") == 0, asked
+    [(grant_id,)] = _rows(shop, "SELECT id FROM approval_grants WHERE workspace_id = CAST(:w AS uuid)")
+
+    _approve(shop, grant_id)
+
+    assert _count(shop, "dashboards") == 1
+
+
+def _signed_in(shop, person):
+    """A signed-in person's request context, as the session lane builds it."""
+    claims = {"source": "auth_session", "user_id": int(person)}
+    return NS(workspace_id=UUID(shop.ws), auth_type="session",
+              user=NS(id=person, clerk_user_id=None, system_role="user", raw_claims=claims))
+
+
+def test_the_card_of_a_dashboards_change_is_an_owners_or_an_admins_to_decide(shop, agent):
+    from core.auth.workspace_admin import DASHBOARD_CARD_ADMIN_ONLY, require_grant_answerer
+
+    editor, admin = _person(shop, "editor"), _person(shop, "admin")
+    _as_agent(shop, agent, SAVE, _ticket(shop, "user", editor), title=d.TITLE, document=d.document())
+    [(grant_id,)] = _rows(shop, "SELECT id FROM approval_grants WHERE workspace_id = CAST(:w AS uuid)")
+    s = shop.new_session()
+    try:
+        with pytest.raises(HTTPException) as refused:
+            require_grant_answerer(grant_id, ctx=_signed_in(shop, editor), db=s)
+        assert (refused.value.status_code, refused.value.detail) == (403, DASHBOARD_CARD_ADMIN_ONLY)
+        approver = _signed_in(shop, admin)
+        assert require_grant_answerer(grant_id, ctx=approver, db=s) is approver
+    finally:
+        s.close()
+
+
+def test_a_small_change_on_an_editors_ticket_waits_too(shop, agent):
+    made = _as_agent(shop, agent, SAVE, title=d.TITLE, document=d.document())["dashboard"]["id"]
+    editors = _ticket(shop, "user", _person(shop, "editor"))
+    asked = _as_agent(shop, agent, CHANGE, editors, dashboard_id=made, tile=TILE, label="Orders")
+    assert asked["success"] is False and _count(shop, "page_documents") == 1, asked
+    [(grant_id,)] = _rows(shop, "SELECT id FROM approval_grants WHERE workspace_id = CAST(:w AS uuid)")
+    _approve(shop, grant_id)
+    assert _count(shop, "page_documents") == 2
 
 
 def test_an_agent_on_a_run_builds_a_dashboard_as_itself(shop, agent):

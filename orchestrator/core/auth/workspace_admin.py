@@ -75,6 +75,8 @@ WORKSPACE_QUESTION_READER_ROLES = (*WORKSPACE_QUESTION_ANSWERER_ROLES, Workspace
 QUESTION_ANSWERER_ONLY = "Only owners, admins, editors and members can answer questions."
 QUESTION_READER_ONLY = "Only people in this workspace can read its questions."
 # PRD-294 D19: a HARNESS change to a stored prompt is decided by a system admin alone.
+# PRD-300: an editor can't change a dashboard, so an editor's yes doesn't either.
+DASHBOARD_CARD_ADMIN_ONLY = "Only a workspace owner or admin can decide a change to a dashboard."
 SYSTEM_ADMIN_ONLY = "Only a system admin, signed in as a person, can decide a change to a stored prompt."
 
 
@@ -224,6 +226,13 @@ def _a_prompt_card(db, ctx: RequestContext, grant_id: int) -> bool:
     return is_prompt_card(db, ctx.workspace_id, grant_id)
 
 
+def _a_dashboard_card(db, ctx: RequestContext, grant_id: int) -> bool:
+    """Whether the grant is the card of a dashboard's save, change or delete (PRD-300 §5.9)."""
+    from modules.tools.discovery.dashboard_standing import is_dashboard_card
+
+    return is_dashboard_card(db, ctx.workspace_id, grant_id)
+
+
 def require_grant_answerer(
     grant_id: int,
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -233,7 +242,8 @@ def require_grant_answerer(
 
     A HARNESS change to a stored prompt (PRD-294 D19: install-wide) is decided by a system admin
     signed in as a person, and by no one else: a workspace owner, admin or editor who is not one gets
-    ``SYSTEM_ADMIN_ONLY``. A plain question is answered by the question rule (PRD-292: owner, admin,
+    ``SYSTEM_ADMIN_ONLY``. The card of a dashboard's save, change or delete (PRD-300) is an owner's or
+    admin's, as the act itself is. A plain question is answered by the question rule (PRD-292: owner, admin,
     editor or member). Any other grant, a question whose answer lets work run or changes the workspace
     (``core.models.approval_grants.answered_as_a_question``), and an id this workspace does not
     hold, by the approvals rule (PRD-266 D16), so the answer never says which ids exist to someone
@@ -243,6 +253,10 @@ def require_grant_answerer(
         if is_system_admin_person(ctx):
             return ctx
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=SYSTEM_ADMIN_ONLY)
+    if _a_dashboard_card(db, ctx, grant_id):
+        if _super_admin_or_member_in(db, ctx, WORKSPACE_ADMIN_ROLES):
+            return ctx
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=DASHBOARD_CARD_ADMIN_ONLY)
     if _answered_as_a_question(db, ctx, grant_id):
         if may_answer_workspace_questions(db, ctx):
             return ctx
