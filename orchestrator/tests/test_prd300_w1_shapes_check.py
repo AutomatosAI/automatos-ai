@@ -90,20 +90,20 @@ def test_a_table_with_eight_columns_and_a_sort_is_accepted():
 def test_an_unknown_kind_is_refused_by_name():
     assert _refused({"kind": "median", "rows": "/orders"}) == (
         "the feed 'orders_week': the shape's kind is \"median\", which is not one of value, count, sum, avg, min, "
-        "max, series, top and table.")
+        "max, series, top, table, pairs and grid.")
 
 
 def test_a_shape_with_no_kind_or_that_is_not_an_object_is_refused():
     assert _refused({"rows": "/orders"}) == (
         "the feed 'orders_week': the shape has no \"kind\": give one of value, count, sum, avg, min, max, series, "
-        "top and table.")
+        "top, table, pairs and grid.")
     assert _refused(["count"]).startswith("the feed 'orders_week': the shape is a list: a shape is an object")
 
 
 def test_an_unknown_key_is_refused_by_name():
     assert _refused({"kind": "count", "rows": "/orders", "filter": "paid"}) == (
         "the feed 'orders_week': the count shape has the key \"filter\", which it does not take: it takes kind, "
-        "rows, where and compare.")
+        "rows, where, compare and trend.")
 
 
 def test_compare_on_a_series_is_a_key_the_series_does_not_take():
