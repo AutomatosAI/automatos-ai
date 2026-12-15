@@ -42,13 +42,21 @@ def scheduled_feeds_of(feeds: Sequence[Feed]) -> Dict[str, Feed]:
     return {feed.key: feed for feed in feeds if feed.kind in SCHEDULED_KINDS}
 
 
-def rows_of(db: Session, workspace_id: Any, dashboard_id: Any) -> Dict[str, DashboardFeedValue]:
+def rows_of(
+    db: Session, workspace_id: Any, dashboard_id: Any, *, for_update: bool = False
+) -> Dict[str, DashboardFeedValue]:
     """The dashboard's feed rows in its workspace, by feed key."""
-    rows = (db.query(DashboardFeedValue)
-            .filter(DashboardFeedValue.workspace_id == workspace_id,
-                    DashboardFeedValue.dashboard_id == dashboard_id)
-            .all())
-    return {row.feed_key: row for row in rows}
+    query = (
+        db.query(DashboardFeedValue)
+        .filter(
+            DashboardFeedValue.workspace_id == workspace_id,
+            DashboardFeedValue.dashboard_id == dashboard_id,
+        )
+        .order_by(DashboardFeedValue.feed_key)
+    )
+    if for_update:
+        query = query.with_for_update()
+    return {row.feed_key: row for row in query.all()}
 
 
 def reset(
@@ -76,7 +84,10 @@ def reset(
     row.alert_status = None
     row.alert_pending_since = None
     row.alert_active_fired_at = None
+    row.alert_cooldown_until = None
     row.alert_clean_ticks = 0
+    row.alert_active_task_id = None
+    row.alert_active_room_id = None
 
 
 def new_row(workspace_id: Any, dashboard_id: Any, feed: Feed, now: datetime) -> DashboardFeedValue:
@@ -123,7 +134,7 @@ def follow_shown(db: Session, workspace_id: Any, dashboard_id: Any, feeds: Seque
     moment = now or utc_now()
     wanted = scheduled_feeds_of(feeds)
     kept = frozenset(keep)
-    rows = rows_of(db, workspace_id, dashboard_id)
+    rows = rows_of(db, workspace_id, dashboard_id, for_update=True)
     for key, row in rows.items():
         if key not in wanted and key not in kept:
             resolve_firing_alert_row(db, row, moment, reason="Feed removed from dashboard.")

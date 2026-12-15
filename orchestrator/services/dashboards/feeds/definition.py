@@ -471,6 +471,8 @@ def checked_feed(key: str, definition: Any) -> Feed:
     every = _checked_every(key, source["kind"], definition)
     thresholds = _checked_thresholds(key, source["kind"], definition)
     alert = _checked_alert(key, source["kind"], definition)
+    if alert is not None and shape.get("kind") == "table":
+        raise _refused(BAD_ALERT, key, reason="alert rules require a numeric value or series shape, not table.")
     plain: Dict[str, Any] = {"source": source, "shape": shape}
     if every is not None:
         plain["every"] = every

@@ -99,6 +99,7 @@ CREATE INDEX IF NOT EXISTS idx_infra_alerts_status ON infrastructure_alerts(stat
 CREATE INDEX IF NOT EXISTS idx_infra_alerts_severity ON infrastructure_alerts(severity);
 CREATE INDEX IF NOT EXISTS idx_infra_alerts_alertname ON infrastructure_alerts(alertname);
 CREATE INDEX IF NOT EXISTS idx_infra_alerts_created ON infrastructure_alerts(created_at DESC);
+ALTER TABLE infrastructure_alerts ADD COLUMN IF NOT EXISTS workspace_id UUID NULL REFERENCES workspaces(id) ON DELETE CASCADE;
 CREATE INDEX IF NOT EXISTS idx_infra_alerts_workspace_status_created
     ON infrastructure_alerts(workspace_id, status, created_at DESC);
 """
@@ -123,6 +124,7 @@ ON CONFLICT (fingerprint, starts_at) DO UPDATE SET
         WHEN EXCLUDED.status = 'resolved' THEN NOW()
         ELSE infrastructure_alerts.resolved_at
     END
+WHERE infrastructure_alerts.workspace_id IS NULL
 RETURNING id;
 """
 
@@ -224,8 +226,13 @@ def upsert_workspace_alert(
     if starts_at is None:
         raise ValueError("starts_at must be non-null to satisfy UNIQUE(fingerprint, starts_at)")
 
+    from datetime import timezone as _tz
     from sqlalchemy import text
 
+    starts_utc = starts_at if starts_at.tzinfo is not None else starts_at.replace(tzinfo=_tz.utc)
+    ends_utc = (
+        ends_at if ends_at is None or ends_at.tzinfo is not None else ends_at.replace(tzinfo=_tz.utc)
+    )
     row = db.execute(
         text(WORKSPACE_UPSERT_SQL),
         {
@@ -238,8 +245,8 @@ def upsert_workspace_alert(
             "instance": str(instance)[:255] if instance else None,
             "labels": json.dumps(labels or {}, default=str),
             "annotations": json.dumps(annotations or {}, default=str),
-            "starts_at": starts_at,
-            "ends_at": ends_at,
+            "starts_at": starts_utc,
+            "ends_at": ends_utc,
             "generator_url": generator_url,
             "receiver": receiver,
             "raw_payload": json.dumps(raw_payload or {}, default=str),

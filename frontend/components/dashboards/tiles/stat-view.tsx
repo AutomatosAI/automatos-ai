@@ -11,7 +11,7 @@ import { ArrowDown, ArrowUp } from 'lucide-react'
 import type { GoodDirection } from '@/lib/a2ui/limits'
 import { formatValue, type ValueFormat } from '@/lib/dashboards/format'
 import { NO_FIGURE, NO_VALUE } from '@/lib/dashboards/labels'
-import type { AlertStatus, FeedThresholds } from '@/lib/dashboards/types'
+import type { AlertOp, AlertSeverity, AlertStatus, FeedThresholds } from '@/lib/dashboards/types'
 import { cn } from '@/lib/utils'
 
 import { statChangeOf, type ChangeTone, type StatChange } from './stat-change'
@@ -24,6 +24,8 @@ export interface StatViewProps {
   readonly format?: ValueFormat
   readonly thresholds?: FeedThresholds | null
   readonly alertStatus?: AlertStatus | null
+  readonly alertOp?: AlertOp | null
+  readonly alertSeverity?: AlertSeverity | null
   /** False while the tile shows its state's line alone: the figure is a dash. */
   readonly showsFigures: boolean
 }
@@ -40,12 +42,23 @@ export function thresholdLevelOf(
   value: unknown,
   thresholds?: FeedThresholds | null,
   alertStatus?: AlertStatus | null,
+  alertOp?: AlertOp | null,
+  alertSeverity?: AlertSeverity | null,
 ): ThresholdLevel | null {
-  if (alertStatus === 'firing') return 'critical'
+  if (alertStatus === 'firing') return alertSeverity === 'warn' ? 'warn' : 'critical'
   if (alertStatus === 'pending') return 'warn'
   if (!thresholds) return alertStatus === 'ok' || alertStatus === 'resolved' ? 'ok' : null
   const num = typeof value === 'number' && Number.isFinite(value) ? value : null
   if (num === null) return null
+  const lowerIsWorse =
+    alertOp === 'lt'
+    || alertOp === 'lte'
+    || (thresholds.warn !== undefined && thresholds.critical !== undefined && thresholds.warn > thresholds.critical)
+  if (lowerIsWorse) {
+    if (thresholds.critical !== undefined && num <= thresholds.critical) return 'critical'
+    if (thresholds.warn !== undefined && num <= thresholds.warn) return 'warn'
+    return 'ok'
+  }
   if (thresholds.critical !== undefined && num >= thresholds.critical) return 'critical'
   if (thresholds.warn !== undefined && num >= thresholds.warn) return 'warn'
   return 'ok'
@@ -83,10 +96,12 @@ export function Figure({ text }: { text: string }) {
   return <div className="font-mono text-[32px] font-medium leading-[1.05] tracking-[-0.02em] tabular-nums">{text}</div>
 }
 
-export function StatView({ value, change, changeLabel, good, format, thresholds, alertStatus, showsFigures }: StatViewProps) {
+export function StatView({
+  value, change, changeLabel, good, format, thresholds, alertStatus, alertOp, alertSeverity, showsFigures,
+}: StatViewProps) {
   const text = showsFigures ? formatValue(value, format) : ''
   const line = showsFigures ? statChangeOf(change, good, format) : null
-  const level = showsFigures ? thresholdLevelOf(value, thresholds, alertStatus) : null
+  const level = showsFigures ? thresholdLevelOf(value, thresholds, alertStatus, alertOp, alertSeverity) : null
   return (
     <>
       <div className="flex items-baseline gap-2.5">

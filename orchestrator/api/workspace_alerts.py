@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
@@ -59,6 +59,16 @@ def list_workspace_alerts(
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ) -> Dict[str, Any]:
     """List threshold and infrastructure alerts scoped strictly to the caller's current workspace."""
+    if status_filter is not None and status_filter not in ALLOWED_STATUSES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Invalid status filter {status_filter!r}; use firing or resolved.",
+        )
+    if severity is not None and severity not in ALLOWED_SEVERITIES:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Invalid severity filter {severity!r}.",
+        )
     rows = db.execute(
         text(
             """

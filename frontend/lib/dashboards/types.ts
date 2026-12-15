@@ -76,6 +76,8 @@ export interface FeedThresholds {
 }
 
 export type AlertStatus = 'ok' | 'pending' | 'firing' | 'resolved'
+export type AlertOp = 'gt' | 'gte' | 'lt' | 'lte'
+export type AlertSeverity = 'warn' | 'critical'
 
 /** One feed's state at `/feeds/<key>` (§5.8, §5.13, PRD-308 §5.4). */
 export interface FeedState {
@@ -90,6 +92,8 @@ export interface FeedState {
   readonly describe: FeedDescription
   readonly thresholds?: FeedThresholds | null
   readonly alert_status?: AlertStatus | null
+  readonly alert_op?: AlertOp | null
+  readonly alert_severity?: AlertSeverity | null
 }
 
 export type FeedStates = Readonly<Record<string, FeedState>>

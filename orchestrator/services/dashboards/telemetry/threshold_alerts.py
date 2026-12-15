@@ -121,23 +121,35 @@ def _finite_float(val: Any) -> Optional[float]:
     return f if math.isfinite(f) else None
 
 
-def extract_observed_value(data: Optional[Mapping[str, Any]]) -> Optional[float]:
-    """Extract the scalar numeric observation from a shaped feed payload."""
+def _latest_point_y(points: Any) -> Optional[float]:
+    if not isinstance(points, list):
+        return None
+    for item in reversed(points):
+        if isinstance(item, Mapping):
+            val = _finite_float(item.get("y"))
+            if val is not None:
+                return val
+    return None
+
+
+def extract_observed_value(data: Optional[Mapping[str, Any]], *, op: Optional[str] = None) -> Optional[float]:
+    """Extract scalar numeric observation; aggregates multi-series by worst-case direction for ``op``."""
     if not isinstance(data, Mapping):
         return None
     direct = _finite_float(data.get("value"))
     if direct is not None:
         return direct
-    points = data.get("points")
-    if isinstance(points, list) and points:
-        last = points[-1]
-        if isinstance(last, Mapping):
-            return _finite_float(last.get("y"))
+    from_points = _latest_point_y(data.get("points"))
+    if from_points is not None:
+        return from_points
     series = data.get("series")
     if isinstance(series, list) and series:
-        first_pts = series[0].get("points") if isinstance(series[0], Mapping) else None
-        if isinstance(first_pts, list) and first_pts and isinstance(first_pts[-1], Mapping):
-            return _finite_float(first_pts[-1].get("y"))
+        vals = [
+            v for entry in series
+            if isinstance(entry, Mapping) and (v := _latest_point_y(entry.get("points"))) is not None
+        ]
+        if vals:
+            return min(vals) if op in ("lt", "lte") else max(vals)
     return None
 
 
@@ -275,7 +287,7 @@ def evaluate_threshold_tick(
     # Outage safety: never fire and never increment alert_clean_ticks on non-ok ticks.
     if outcome.status not in HEALTHY_OUTCOME_STATUSES:
         return None
-    observed = extract_observed_value(outcome.data)
+    observed = extract_observed_value(outcome.data, op=rule.op)
     if observed is None:
         return None
     moment = _as_utc(now) or datetime.now(timezone.utc)

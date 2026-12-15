@@ -98,6 +98,7 @@ export function CartesianChart({ kind, series, format, width, colourEachBar, thr
       {thresholds?.warn !== undefined && (
         <ReferenceLine
           y={thresholds.warn}
+          ifOverflow="extendDomain"
           stroke={WARN_INK}
           strokeDasharray="4 4"
           label={{ value: 'Warn', position: 'insideTopRight', fill: WARN_INK, fontSize: 10.5 }}
@@ -106,6 +107,7 @@ export function CartesianChart({ kind, series, format, width, colourEachBar, thr
       {thresholds?.critical !== undefined && (
         <ReferenceLine
           y={thresholds.critical}
+          ifOverflow="extendDomain"
           stroke={DESTRUCTIVE}
           strokeDasharray="4 4"
           label={{ value: 'Critical', position: 'insideTopRight', fill: DESTRUCTIVE, fontSize: 10.5 }}

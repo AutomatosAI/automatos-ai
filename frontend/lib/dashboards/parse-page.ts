@@ -17,6 +17,8 @@ import {
   parseAll,
 } from '@/lib/described-pages/guards'
 import type {
+  AlertOp,
+  AlertSeverity,
   AlertStatus,
   DataMessage,
   FeedDescription,
@@ -126,7 +128,11 @@ function parseDescription(value: unknown): FeedDescription | null {
 }
 
 const ALERT_STATUSES: readonly AlertStatus[] = ['ok', 'pending', 'firing', 'resolved']
+const ALERT_OPS: readonly AlertOp[] = ['gt', 'gte', 'lt', 'lte']
+const ALERT_SEVERITIES: readonly AlertSeverity[] = ['warn', 'critical']
 const isAlertStatus = oneOf(ALERT_STATUSES)
+const isAlertOp = oneOf(ALERT_OPS)
+const isAlertSeverity = oneOf(ALERT_SEVERITIES)
 
 function parseThresholds(value: unknown): FeedThresholds | null | undefined {
   if (value === undefined) return undefined
@@ -153,6 +159,8 @@ export function parseFeedState(value: unknown): FeedState | null {
   if (source === null || describe === null) return null
   const thresholds = parseThresholds(value.thresholds)
   const alertStatus = isAlertStatus(value.alert_status) ? value.alert_status : undefined
+  const alertOp = isAlertOp(value.alert_op) ? value.alert_op : undefined
+  const alertSeverity = isAlertSeverity(value.alert_severity) ? value.alert_severity : undefined
   return Object.freeze({
     status: value.status,
     source,
@@ -165,6 +173,8 @@ export function parseFeedState(value: unknown): FeedState | null {
     describe,
     ...(thresholds === undefined ? {} : { thresholds }),
     ...(alertStatus === undefined ? {} : { alert_status: alertStatus }),
+    ...(alertOp === undefined ? {} : { alert_op: alertOp }),
+    ...(alertSeverity === undefined ? {} : { alert_severity: alertSeverity }),
   })
 }
 

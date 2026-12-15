@@ -454,6 +454,10 @@ def init_db():
         conn.execute(_raw_sql("CREATE INDEX IF NOT EXISTS idx_infra_alerts_alertname ON infrastructure_alerts(alertname)"))
         conn.execute(_raw_sql("CREATE INDEX IF NOT EXISTS idx_infra_alerts_created ON infrastructure_alerts(created_at DESC)"))
         conn.execute(_raw_sql(
+            "ALTER TABLE infrastructure_alerts "
+            "ADD COLUMN IF NOT EXISTS workspace_id UUID NULL REFERENCES workspaces(id) ON DELETE CASCADE"
+        ))
+        conn.execute(_raw_sql(
             "CREATE INDEX IF NOT EXISTS idx_infra_alerts_workspace_status_created "
             "ON infrastructure_alerts(workspace_id, status, created_at DESC)"
         ))

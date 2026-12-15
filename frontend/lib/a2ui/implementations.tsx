@@ -115,6 +115,8 @@ export const DashboardStat = createComponentImplementation(StatApi, ({ props, co
             format={props.format}
             thresholds={feed?.thresholds}
             alertStatus={feed?.alert_status}
+            alertOp={feed?.alert_op}
+            alertSeverity={feed?.alert_severity}
             showsFigures={showsFigures}
           />
         )}

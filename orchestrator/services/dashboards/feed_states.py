@@ -52,7 +52,9 @@ def state_of(status: str, source: Mapping[str, Any], *, said: Mapping[str, Any],
              error: Optional[str] = None, fetched_at: Optional[datetime] = None, every: Optional[int] = None,
              took_ms: Optional[int] = None, tried_at: Optional[datetime] = None,
              thresholds: Optional[Mapping[str, Any]] = None,
-             alert_status: Optional[str] = None) -> Dict[str, Any]:
+             alert_status: Optional[str] = None,
+             alert_op: Optional[str] = None,
+             alert_severity: Optional[str] = None) -> Dict[str, Any]:
     """One feed's state, as new plain data. ``said`` is the feed's ``describe``."""
     out: Dict[str, Any] = {
         "status": status, "source": plain(source), "fetched_at": when(fetched_at), "every": every,
@@ -63,6 +65,10 @@ def state_of(status: str, source: Mapping[str, Any], *, said: Mapping[str, Any],
         out["thresholds"] = plain(thresholds)
     if alert_status is not None:
         out["alert_status"] = alert_status
+    if alert_op is not None:
+        out["alert_op"] = alert_op
+    if alert_severity is not None:
+        out["alert_severity"] = alert_severity
     return out
 
 
@@ -89,15 +95,18 @@ def is_stale(row: DashboardFeedValue, every: int, now: datetime) -> bool:
 def tool_state(row: Optional[DashboardFeedValue], feed: Feed, source: Mapping[str, Any],
                now: datetime) -> Dict[str, Any]:
     """A tool or datasource feed's state from its stored row (module docstring)."""
+    alert_op = str(feed.alert["op"]) if feed.alert else None
+    alert_severity = str(feed.alert.get("severity", "critical")) if feed.alert else None
     if row is None or row.definition_digest != feed.digest:
         return state_of(STATUS_PENDING, source, said=describe(feed), every=feed.every,
-                        thresholds=feed.thresholds)
+                        thresholds=feed.thresholds, alert_op=alert_op, alert_severity=alert_severity)
     status = row.status
     if status in GOOD_STATUSES and is_stale(row, int(feed.every), now):
         status = STATUS_STALE
     return state_of(status, source, said=describe(feed), data=row.data, error=row.error,
                     fetched_at=row.fetched_at, every=feed.every, took_ms=row.duration_ms, tried_at=row.tried_at,
-                    thresholds=feed.thresholds, alert_status=row.alert_status)
+                    thresholds=feed.thresholds, alert_status=row.alert_status,
+                    alert_op=alert_op, alert_severity=alert_severity)
 
 
 def tool_sources(db: Session, feeds: Iterable[Feed]) -> Dict[str, Dict[str, Any]]:

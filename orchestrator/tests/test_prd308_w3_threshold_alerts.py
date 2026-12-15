@@ -29,13 +29,19 @@ from services.dashboards.feeds.definition import checked_feed
 from services.dashboards.feeds.errors import FeedRefused
 from services.dashboards.feeds.problem import STATUS_FAILED, STATUS_NOT_CONNECTED, STATUS_UNAVAILABLE
 from services.dashboards.records import delete_dashboard
-from services.dashboards.telemetry.datasources import NewDatasource, create_datasource, delete_datasource
+from services.dashboards.telemetry.datasources import (
+    NewDatasource,
+    create_datasource,
+    delete_datasource,
+    update_datasource,
+)
 from services.dashboards.telemetry.threshold_alerts import (
     ALERT_STATUS_FIRING,
     ALERT_STATUS_OK,
     ALERT_STATUS_PENDING,
     ALERT_STATUS_RESOLVED,
     evaluate_threshold_tick,
+    extract_observed_value,
     fingerprint_for,
 )
 from services.dashboards.telemetry.ticker import run_telemetry_tick
@@ -336,3 +342,74 @@ def test_ticker_evaluates_thresholds_end_to_end_and_broadcasts_alert_status(db):
     val = frame.message["updateDataModel"]["value"]
     assert val["alert_status"] == "firing"
     assert val["thresholds"] == {"warn": 0.05, "critical": 0.1}
+    assert val["alert_op"] == "gt"
+    assert val["alert_severity"] == "critical"
+
+
+def test_pass1_regressions_multiseries_post_cooldown_refire_scope_change_and_input_validation(db, monkeypatch):
+    ws = h.workspace(db)
+    caller = _caller(db, ws, "owner")
+    now = datetime(2026, 12, 15, 2, 0, 0, tzinfo=timezone.utc)
+
+    # 1. Multi-series observation picks worst-case series for both gt and lt rules
+    multi = {
+        "series": [
+            {"label": "svc-healthy", "points": [{"x": "t0", "y": 0.01}]},
+            {"label": "svc-hot", "points": [{"x": "t0", "y": 0.75}]},
+        ]
+    }
+    assert extract_observed_value(multi, op="gt") == 0.75
+    assert extract_observed_value(multi, op="lt") == 0.01
+
+    # 2. Table shape rejects alert rules
+    with pytest.raises(FeedRefused):
+        checked_feed(
+            "logs",
+            {
+                "source": {"kind": "datasource", "connection_id": str(uuid4()), "engine": "loki", "query": '{app="api"}'},
+                "shape": {"kind": "table"},
+                "every": 60,
+                "alert": {"op": "gt", "value": 1, "for_seconds": 0},
+            },
+        )
+
+    # 3. Post-cooldown re-fire creates a second distinct row (COUNT(*) == 2)
+    ds, dash, feed, fv = _seed_alert_dashboard(db, ws, caller, for_seconds=0, cooldown_seconds=60, resolve_ticks=1)
+    tr1 = evaluate_threshold_tick(db, row=fv, feed=feed, outcome=FeedOutcome(STATUS_OK, {"value": 0.5}, None, 5), now=now)
+    assert tr1 is not None and tr1.kind == "fired"
+    res1 = evaluate_threshold_tick(db, row=fv, feed=feed, outcome=FeedOutcome(STATUS_OK, {"value": 0.01}, None, 5), now=now + timedelta(seconds=10))
+    assert res1 is not None and res1.kind == "resolved"
+    tr2 = evaluate_threshold_tick(db, row=fv, feed=feed, outcome=FeedOutcome(STATUS_OK, {"value": 0.6}, None, 5), now=now + timedelta(seconds=70))
+    assert tr2 is not None and tr2.kind == "fired"
+    assert len(_alert_rows(db, ws, tr1.rule.fingerprint)) == 2
+
+    # 4. Datasource scope_changed on enabled datasource resolves firing alert and clears state
+    update_datasource(db, caller, ds["id"], {"tenant_values": ["ws-beta"]})
+    db.refresh(fv)
+    assert fv.alert_status is None and fv.alert_cooldown_until is None
+    rows = _alert_rows(db, ws, tr1.rule.fingerprint)
+    assert all(r.status == "resolved" for r in rows)
+
+    # 5. Naive starts_at normalized to UTC and malformed hours in handlers_monitoring safely clamped
+    naive_ts = datetime(2026, 12, 15, 3, 0, 0)
+    upsert_workspace_alert(db, workspace_id=ws, fingerprint="fp-naive", alertname="a", severity="warn", status="firing", starts_at=naive_ts)
+    upsert_workspace_alert(db, workspace_id=ws, fingerprint="fp-naive", alertname="a", severity="warn", status="resolved", starts_at=naive_ts.replace(tzinfo=timezone.utc))
+    assert len(_alert_rows(db, ws, "fp-naive")) == 1
+
+    res_str = asyncio.run(monitoring_get_alerts(db, ws, {"hours": "24"}))
+    assert res_str["success"] is True
+    res_neg = asyncio.run(monitoring_get_alerts(db, ws, {"hours": -10}))
+    assert res_neg["success"] is True
+    res_none = asyncio.run(monitoring_get_alerts(db, ws, {"hours": None}))
+    assert res_none["success"] is True
+
+    # 6. Invalid status/severity filter on GET /api/workspaces/current/alerts returns 422
+    admin_ctx, _ = h.member(db, ws, "admin")
+    monkeypatch.setattr(config, "AUTH_EDITION", "enterprise")
+    app = FastAPI()
+    app.include_router(ws_alerts_api.router)
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_request_context_hybrid] = lambda: admin_ctx
+    client = TestClient(app)
+    assert client.get("/api/workspaces/current/alerts?status=bogus").status_code == 422
+    assert client.get("/api/workspaces/current/alerts?severity=bogus").status_code == 422

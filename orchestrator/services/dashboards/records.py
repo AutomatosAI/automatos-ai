@@ -130,17 +130,19 @@ def delete_dashboard(db: Session, caller: PageCaller, dashboard_id: Any) -> Dict
     dashboard = dashboard_to_change(db, caller, dashboard_id)
     check_author_known(caller)
     now = utc_now()
-    firing_rows = (
+    locked_rows = (
         db.query(DashboardFeedValue)
         .filter(
             DashboardFeedValue.workspace_id == dashboard.workspace_id,
             DashboardFeedValue.dashboard_id == dashboard.id,
-            DashboardFeedValue.alert_status == "firing",
         )
+        .order_by(DashboardFeedValue.feed_key)
+        .with_for_update()
         .all()
     )
-    for fv in firing_rows:
-        resolve_firing_alert_row(db, fv, now, reason="Dashboard deleted.")
+    for fv in locked_rows:
+        if fv.alert_status == "firing":
+            resolve_firing_alert_row(db, fv, now, reason="Dashboard deleted.")
     versions = (db.query(PageDocument)
                 .filter(PageDocument.workspace_id == dashboard.workspace_id,
                         PageDocument.owner_kind == PAGE_OWNER_DASHBOARD,

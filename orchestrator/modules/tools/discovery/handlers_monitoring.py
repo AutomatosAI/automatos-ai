@@ -347,7 +347,12 @@ async def get_alerts(db: Session, workspace_id: UUID, params: Dict[str, Any]) ->
 
     status_filter = params.get("status", "all")
     severity_filter = params.get("severity")
-    hours = min(params.get("hours", 24), 168)
+    raw_hours = params.get("hours", 24)
+    try:
+        parsed_hours = 24 if isinstance(raw_hours, bool) or raw_hours is None else int(raw_hours)
+    except (TypeError, ValueError):
+        parsed_hours = 24
+    hours = max(1, min(parsed_hours, 168))
 
     try:
         conditions = [
@@ -407,7 +412,7 @@ async def get_alerts(db: Session, workspace_id: UUID, params: Dict[str, Any]) ->
             formatted_lines.append(f"Total: {len(alerts)} alert(s) in last {hours}h\n")
 
             for a in alerts[:20]:
-                icon = "🔴" if a["severity"] == "critical" else "🟡" if a["severity"] == "warning" else "ℹ️"
+                icon = "🔴" if a["severity"] == "critical" else "🟡" if a["severity"] in ("warn", "warning") else "ℹ️"
                 status_icon = "🔥" if a["status"] == "firing" else "✅"
                 formatted_lines.append(
                     f"{icon}{status_icon} [{a['severity'].upper()}] {a['alert']} "
