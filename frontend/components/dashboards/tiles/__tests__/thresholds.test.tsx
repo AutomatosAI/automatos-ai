@@ -1,9 +1,12 @@
-import { render } from '@testing-library/react'
-import { describe, expect, it } from 'vitest'
+import { fireEvent, render } from '@testing-library/react'
+import { describe, expect, it, vi } from 'vitest'
 
 import { CartesianChart } from '@/components/dashboards/tiles/chart-cartesian'
+import { LiveSurface } from '@/components/dashboards/tiles/live-surface'
 import { StatView, thresholdLevelOf } from '@/components/dashboards/tiles/stat-view'
+import { PAGES_CATALOG_ID } from '@/lib/a2ui/catalog-id'
 import { parseFeedState } from '@/lib/dashboards/parse-page'
+import type { PageMessage } from '@/lib/dashboards/types'
 
 describe('PRD-308 Wave 3 visual thresholds & alert status', () => {
   it('computes Stat threshold levels for higher-is-worse, inverted (lower-is-worse), lt/lte, and warn firing alerts', () => {
@@ -75,5 +78,120 @@ describe('PRD-308 Wave 3 visual thresholds & alert status', () => {
     expect(parsed?.alert_status).toBe('firing')
     expect(parsed?.alert_op).toBe('gt')
     expect(parsed?.alert_severity).toBe('critical')
+  })
+
+  it('renders highlighted Investigate spike button in TileFrame chrome when firing and invokes handler', async () => {
+    const onInvestigate = vi.fn()
+    const msg: PageMessage = {
+      version: '1.0',
+      createSurface: {
+        surfaceId: 'dashboard_bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+        catalogId: PAGES_CATALOG_ID,
+        components: [
+          { id: 'root', component: 'Stack', children: ['err_stat'] },
+          { id: 'err_stat', component: 'Stat', label: '5xx Rate', value: { '@path': '/feeds/err_rate/data/value' }, feed: 'err_rate' },
+        ],
+        dataModel: {
+          feeds: {
+            err_rate: {
+              status: 'ok',
+              source: { kind: 'datasource', connection_id: 'conn-1', engine: 'prometheus', name: 'Prom' },
+              fetched_at: '2026-12-15T00:00:00Z',
+              every: 10,
+              error: null,
+              data: { value: 0.25 },
+              took_ms: 8,
+              tried_at: '2026-12-15T00:00:00Z',
+              describe: { asks: [], shows: 'Value.' },
+              thresholds: { warn: 0.05, critical: 0.1 },
+              alert_status: 'firing',
+            },
+          },
+        },
+      },
+    }
+    const { findByRole } = render(
+      <LiveSurface
+        messages={[msg]}
+        data={null}
+        tile={{
+          canManage: true,
+          refreshing: false,
+          changedIds: new Set<string>(),
+          selectedId: null,
+          onInvestigateSpike: onInvestigate,
+        }}
+      />,
+    )
+    const btn = await findByRole('button', { name: 'Investigate spike' })
+    expect(btn.getAttribute('data-investigate-spike')).toBe('firing')
+    fireEvent.click(btn)
+    expect(onInvestigate).toHaveBeenCalledWith('err_rate')
+  })
+
+  it('hides Investigate spike in pick-tile mode and disables button while investigating', async () => {
+    const onInvestigate = vi.fn()
+    const onPickTile = vi.fn()
+    const msg: PageMessage = {
+      version: '1.0',
+      createSurface: {
+        surfaceId: 'dashboard_cccccccccccccccccccccccccccccccc',
+        catalogId: PAGES_CATALOG_ID,
+        components: [
+          { id: 'root', component: 'Stack', children: ['err_stat'] },
+          { id: 'err_stat', component: 'Stat', label: '5xx Rate', value: { '@path': '/feeds/err_rate/data/value' }, feed: 'err_rate' },
+        ],
+        dataModel: {
+          feeds: {
+            err_rate: {
+              status: 'ok',
+              source: { kind: 'datasource', connection_id: 'conn-1', engine: 'prometheus', name: 'Prom' },
+              fetched_at: '2026-12-15T00:00:00Z',
+              every: 10,
+              error: null,
+              data: { value: 0.9 },
+              took_ms: 8,
+              tried_at: '2026-12-15T00:00:00Z',
+              describe: { asks: [], shows: 'Value.' },
+              thresholds: { warn: 0.05, critical: 0.1 },
+              alert_status: 'firing',
+              alert_severity: 'critical',
+            },
+          },
+        },
+      },
+    }
+    const { rerender, queryByRole, findByRole } = render(
+      <LiveSurface
+        messages={[msg]}
+        data={null}
+        tile={{
+          canManage: true,
+          refreshing: false,
+          changedIds: new Set<string>(),
+          selectedId: null,
+          onInvestigateSpike: onInvestigate,
+          onPickTile,
+        }}
+      />,
+    )
+    expect(queryByRole('button', { name: 'Investigate spike' })).toBeNull()
+
+    rerender(
+      <LiveSurface
+        messages={[msg]}
+        data={null}
+        tile={{
+          canManage: true,
+          refreshing: false,
+          changedIds: new Set<string>(),
+          selectedId: null,
+          onInvestigateSpike: onInvestigate,
+          investigatingFeed: 'err_rate',
+        }}
+      />,
+    )
+    const btn = await findByRole('button', { name: 'Investigate spike' })
+    expect(btn).toBeDisabled()
   })
 })

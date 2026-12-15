@@ -1,5 +1,5 @@
 {
-  "route_count": 1184,
+  "route_count": 1185,
   "routes": [
     {
       "method": "GET",
@@ -1220,6 +1220,10 @@
     {
       "method": "GET",
       "path": "/api/dashboards/{dashboard_id}/stream"
+    },
+    {
+      "method": "POST",
+      "path": "/api/dashboards/{dashboard_id}/tiles/{feed_key}/investigate"
     },
     {
       "method": "PUT",
