@@ -1,0 +1,173 @@
+"""PRD-308 §5.1: workspace-scoped read-only telemetry datasource CRUD & probe routes.
+
+Registered in ``router_manifest.py`` BEFORE ``api.dashboards`` so static
+``/api/dashboards/datasources`` routes match before ``/api/dashboards/{dashboard_id}``.
+All routes enforce ``DASHBOARDS_ENABLED`` + ``DASHBOARD_TELEMETRY_ENABLED`` (404 when off)
+and ``NO_KEY`` (refusing server keys). Credential mutations additionally require
+``require_step_up`` (PRD-277/PRD-295).
+"""
+from __future__ import annotations
+
+import asyncio
+from typing import Any, Dict, List, Optional
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel, ConfigDict
+from sqlalchemy.orm import Session
+
+from api.dashboards_common import MANAGE, MEMBER, NO_KEY, answered, caller_of, committed
+from config import config
+from core.auth.dependencies import RequestContext
+from core.auth.hybrid import get_request_context_hybrid
+from core.auth.step_up import require_step_up
+from core.auth.workspace_permission import require_workspace_permission
+from core.database.database import get_db
+from services.dashboards.telemetry.datasources import (
+    DatasourceInUseError,
+    NewDatasource,
+    create_datasource,
+    delete_datasource,
+    list_datasources,
+    load_datasource_target,
+    test_datasource_async,
+    update_datasource,
+)
+from services.module_host.module_pages import PageProblem
+
+
+def telemetry_enabled() -> None:
+    """404 unless BOTH DASHBOARDS_ENABLED and DASHBOARD_TELEMETRY_ENABLED are on (D12)."""
+    if not (config.DASHBOARDS_ENABLED and config.DASHBOARD_TELEMETRY_ENABLED):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Not found")
+
+
+STEP_UP = require_step_up(config.STEP_UP_MAX_AGE_MINUTES)
+MEMBERS = [NO_KEY, Depends(require_workspace_permission(MEMBER))]
+MANAGERS = [NO_KEY, Depends(require_workspace_permission(MANAGE))]
+MANAGERS_STEP_UP = [NO_KEY, Depends(require_workspace_permission(MANAGE)), Depends(STEP_UP)]
+
+router = APIRouter(
+    prefix="/api/dashboards/datasources",
+    tags=["dashboards"],
+    dependencies=[Depends(telemetry_enabled)],
+)
+
+
+class CreateDatasourceBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    engine: str
+    base_url: str
+    tenant_label: str
+    tenant_values: List[str]
+    auth_mode: str = "none"
+    credential: Optional[str] = None
+    min_interval_seconds: Optional[int] = None
+    is_enabled: bool = True
+
+
+class UpdateDatasourceBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: Optional[str] = None
+    base_url: Optional[str] = None
+    auth_mode: Optional[str] = None
+    credential: Optional[str] = None
+    tenant_label: Optional[str] = None
+    tenant_values: Optional[List[str]] = None
+    min_interval_seconds: Optional[int] = None
+    is_enabled: Optional[bool] = None
+
+
+@router.get("", dependencies=MEMBERS)
+def get_telemetry_datasources(
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """List workspace telemetry datasources (credentials always redacted)."""
+    caller = caller_of(db, ctx)
+    return answered(lambda: {"datasources": list_datasources(db, caller.workspace_id)})
+
+
+@router.post("", status_code=status.HTTP_201_CREATED, dependencies=MANAGERS_STEP_UP)
+def post_telemetry_datasource(
+    body: CreateDatasourceBody,
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Create a workspace-scoped telemetry datasource (requires workspace:manage + step-up)."""
+    spec = NewDatasource(
+        name=body.name,
+        engine=body.engine,
+        base_url=body.base_url,
+        tenant_label=body.tenant_label,
+        tenant_values=body.tenant_values,
+        auth_mode=body.auth_mode,
+        credential=body.credential,
+        min_interval_seconds=body.min_interval_seconds,
+        is_enabled=body.is_enabled,
+    )
+    return committed(db, lambda: create_datasource(db, caller_of(db, ctx), spec))
+
+
+@router.patch("/{datasource_id}", dependencies=MANAGERS_STEP_UP)
+def patch_telemetry_datasource(
+    datasource_id: str,
+    body: UpdateDatasourceBody,
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Update a telemetry datasource; omitted credential keeps existing secret, explicit null clears it."""
+    patch = body.model_dump(exclude_unset=True)
+    return committed(db, lambda: update_datasource(db, caller_of(db, ctx), datasource_id, patch))
+
+
+@router.delete("/{datasource_id}", dependencies=MANAGERS_STEP_UP)
+def delete_telemetry_datasource(
+    datasource_id: str,
+    force: bool = Query(False),
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Delete a telemetry datasource; 409 listing dependent dashboards unless force=true."""
+    def _run() -> Dict[str, Any]:
+        return delete_datasource(db, caller_of(db, ctx), datasource_id, force=force)
+
+    try:
+        result = _run()
+        db.commit()
+        return result
+    except DatasourceInUseError as conflict:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={
+                "message": str(conflict),
+                "dependent_dashboards": conflict.dependent_dashboards,
+            },
+        ) from None
+    except PageProblem as problem:
+        db.rollback()
+        raise HTTPException(status_code=problem.status, detail=problem.message) from None
+
+
+@router.post("/{datasource_id}/test", dependencies=MANAGERS)
+async def post_test_telemetry_datasource(
+    datasource_id: str,
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Run a pinned, read-only D7 metadata probe against the datasource."""
+    def _load():
+        caller = caller_of(db, ctx)
+        try:
+            return load_datasource_target(db, caller.workspace_id, datasource_id)
+        finally:
+            db.rollback()  # release Postgres transaction before outbound HTTP
+
+    try:
+        target = await asyncio.to_thread(_load)
+    except PageProblem as problem:
+        raise HTTPException(status_code=problem.status, detail=problem.message) from None
+    return await test_datasource_async(target)

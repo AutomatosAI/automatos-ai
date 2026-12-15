@@ -281,9 +281,15 @@ def pinned_request_parts(url: str, target: OutboundTarget, headers=None) -> Dict
     import httpx
 
     pinned_url = httpx.URL(url).copy_with(host=target.ip)  # httpx brackets IPv6 itself
+    host_display = f"[{target.host}]" if ":" in target.host and not target.host.startswith("[") else target.host
+    default_port = 443 if (pinned_url.scheme or "").lower() == "https" else 80
+    effective_port = target.port or pinned_url.port or default_port
+    host_header = host_display if effective_port == default_port else f"{host_display}:{effective_port}"
+    merged = {k: v for k, v in (headers or {}).items() if k.lower() != "host"}
+    merged["Host"] = host_header
     return {
         "url": str(pinned_url),
-        "headers": {"Host": target.host, **(headers or {})},
+        "headers": merged,
         "extensions": {"sni_hostname": target.host},
     }
 

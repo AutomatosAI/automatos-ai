@@ -133,7 +133,7 @@ from .rooms import ChatMember, WorkspaceRoomKindCrew  # noqa: F401  # PRD-289 W1
 from .agent_asks import AgentAsk  # noqa: F401  # PRD-289 W2: an agent's ask of another, in a room
 from .module_host import ModulePackage, WorkspaceModule  # noqa: F401  # PRD-288 W1: modules the install knows, per workspace
 from .module_host import ModuleRecord, PageDocument  # noqa: F401  # PRD-288 W3: module records, page versions
-from .dashboards import Dashboard, DashboardFeedValue  # noqa: F401  # PRD-300 W1: dashboards, their feed values
+from .dashboards import Dashboard, DashboardFeedValue, TelemetryDatasource  # noqa: F401  # PRD-300/308: dashboards, feed values, telemetry datasources
 
 # PRD-38.4: SDK API Keys (safe — standalone table, no FK deps on workspaces)
 try:

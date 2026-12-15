@@ -21,9 +21,10 @@ from typing import Any, Dict, Iterable, Optional, Sequence, Tuple
 from sqlalchemy.orm import Session
 
 from core.models.dashboards import DashboardFeedValue
-from services.dashboards.feeds.definition import KIND_TOOL, Feed
+from services.dashboards.feeds.definition import KIND_DATASOURCE, KIND_TOOL, Feed
 
 STATUS_PENDING = "pending"
+SCHEDULED_KINDS = (KIND_TOOL, KIND_DATASOURCE)
 
 
 def utc_now() -> datetime:
@@ -36,6 +37,11 @@ def tool_feeds_of(feeds: Sequence[Feed]) -> Dict[str, Feed]:
     return {feed.key: feed for feed in feeds if feed.kind == KIND_TOOL}
 
 
+def scheduled_feeds_of(feeds: Sequence[Feed]) -> Dict[str, Feed]:
+    """The scheduled (tool and datasource) feeds among ``feeds``, by key."""
+    return {feed.key: feed for feed in feeds if feed.kind in SCHEDULED_KINDS}
+
+
 def rows_of(db: Session, workspace_id: Any, dashboard_id: Any) -> Dict[str, DashboardFeedValue]:
     """The dashboard's feed rows in its workspace, by feed key."""
     rows = (db.query(DashboardFeedValue)
@@ -45,9 +51,11 @@ def rows_of(db: Session, workspace_id: Any, dashboard_id: Any) -> Dict[str, Dash
     return {row.feed_key: row for row in rows}
 
 
-def reset(row: DashboardFeedValue, digest: str, now: datetime) -> None:
+def reset(row: DashboardFeedValue, digest: str, now: datetime, *, feed_kind: Optional[str] = None) -> None:
     """Start the row again for a changed definition: pending, no data, due at once (the row is the caller's)."""
     row.definition_digest = digest
+    if feed_kind is not None:
+        row.feed_kind = feed_kind
     row.status = STATUS_PENDING
     row.data = None
     row.error = None
@@ -59,8 +67,9 @@ def reset(row: DashboardFeedValue, digest: str, now: datetime) -> None:
 
 
 def new_row(workspace_id: Any, dashboard_id: Any, feed: Feed, now: datetime) -> DashboardFeedValue:
-    """A new row for a tool feed: pending, no data, due at once."""
+    """A new row for a scheduled (tool or datasource) feed: pending, no data, due at once."""
     return DashboardFeedValue(dashboard_id=dashboard_id, feed_key=feed.key, workspace_id=workspace_id,
+                              feed_kind=feed.kind, has_alert_rule=False,
                               definition_digest=feed.digest, status=STATUS_PENDING, data=None, error=None,
                               fetched_at=None, duration_ms=None, tried_at=None, failures=0,
                               next_run_at=now)
@@ -72,7 +81,7 @@ def follow_shown(db: Session, workspace_id: Any, dashboard_id: Any, feeds: Seque
     ``keep`` stay as they are (the timer's feeds whose stored definition no longer passes its check). Answers the
     keys whose rows were made or reset, so they run at the next tick."""
     moment = now or utc_now()
-    wanted = tool_feeds_of(feeds)
+    wanted = scheduled_feeds_of(feeds)
     kept = frozenset(keep)
     rows = rows_of(db, workspace_id, dashboard_id)
     for key, row in rows.items():
@@ -84,11 +93,14 @@ def follow_shown(db: Session, workspace_id: Any, dashboard_id: Any, feeds: Seque
         if row is None:
             db.add(new_row(workspace_id, dashboard_id, feed, moment))
             started.append(key)
-        elif row.definition_digest != feed.digest:
-            reset(row, feed.digest, moment)
+        elif row.definition_digest != feed.digest or row.feed_kind != feed.kind:
+            reset(row, feed.digest, moment, feed_kind=feed.kind)
             started.append(key)
     db.flush()
     return tuple(started)
 
 
-__all__ = ["STATUS_PENDING", "follow_shown", "new_row", "reset", "rows_of", "tool_feeds_of", "utc_now"]
+__all__ = [
+    "SCHEDULED_KINDS", "STATUS_PENDING", "follow_shown", "new_row", "reset",
+    "rows_of", "scheduled_feeds_of", "tool_feeds_of", "utc_now",
+]

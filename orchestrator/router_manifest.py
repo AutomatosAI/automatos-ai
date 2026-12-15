@@ -196,6 +196,9 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     # PRD-288 W3 -- a module's described pages and a workspace's own versions of them
     # (/api/modules/{module_id}/pages/{page_id}...), §11.6.
     RouterSpec("api.module_pages"),
+    # PRD-308 W1 -- workspace-scoped telemetry datasources (/api/dashboards/datasources...);
+    # registered before api.dashboards so static /datasources matches before /{dashboard_id}.
+    RouterSpec("api.dashboard_datasources"),
     # PRD-300 W1 -- a workspace's dashboards, their versions and approval (/api/dashboards...), §5.10;
     # every route 404 while DASHBOARDS_ENABLED is off, a server key refused, members read, managers change.
     RouterSpec("api.dashboards"),
