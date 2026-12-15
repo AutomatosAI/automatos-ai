@@ -23,7 +23,7 @@ import json
 import re
 import socket
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
-from urllib.parse import urlencode, urlparse, urlunparse
+from urllib.parse import unquote, urlencode, urlparse, urlunparse
 
 import httpx
 
@@ -74,19 +74,23 @@ def _parse_base_url(url: str) -> Tuple[str, str, int]:
     scheme = (parsed.scheme or "").lower()
     if scheme not in ("http", "https"):
         raise TelemetryUrlRefused("Datasource base_url must use http:// or https://")
-    if parsed.username or parsed.password:
+    if parsed.username or parsed.password or "@" in (parsed.netloc or ""):
         raise TelemetryUrlRefused("Datasource base_url must not embed credentials")
     if parsed.query or parsed.fragment or parsed.params:
         raise TelemetryUrlRefused("Datasource base_url must not contain query strings, params, or fragments")
-    if any(seg == ".." for seg in (parsed.path or "").split("/")):
+    decoded_path = unquote(parsed.path or "")
+    if any(seg == ".." for seg in decoded_path.split("/")):
         raise TelemetryUrlRefused("Datasource base_url must not contain path traversal segments")
     host = (parsed.hostname or "").strip().lower().rstrip(".")
     if not host:
         raise TelemetryUrlRefused("Datasource base_url must include a host")
     try:
-        port = parsed.port or (443 if scheme == "https" else 80)
+        explicit_port = parsed.port
     except ValueError as exc:
         raise TelemetryUrlRefused("Datasource base_url has an invalid port") from exc
+    if explicit_port == 0:
+        raise TelemetryUrlRefused("Datasource base_url port must be between 1 and 65535")
+    port = explicit_port if explicit_port is not None else (443 if scheme == "https" else 80)
     return scheme, host, port
 
 
@@ -208,6 +212,8 @@ def validate_credential_format(auth_mode: str, credential: Optional[str]) -> Non
     raw = str(credential)
     if _CONTROL_CHAR_RE.search(raw):
         raise TelemetryHttpError("Datasource credential must not contain control characters")
+    if auth_mode in ("bearer", "proxy_token", "header") and not raw.isascii():
+        raise TelemetryHttpError("Datasource credential must contain ASCII characters only")
     if auth_mode == "header":
         _apply_header_auth({}, raw)
 

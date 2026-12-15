@@ -96,6 +96,10 @@ from tests import helpers_prd288_w1_modules as h
         'http_requests_total{123="bad"}',
         'info(http_requests_total)',
         'count_values("workspace", http_requests_total)',
+        'count_values by (job) ("workspace", up)',
+        r'count_values("\x77orkspace", up)',
+        r'count_values("\u0077orkspace", up)',
+        r'count_values("\167orkspace", up)',
         'up + α',
     ],
 )
@@ -105,15 +109,33 @@ def test_promql_adversarial_bypasses_refused(query: str):
 
 
 def test_promql_keyword_named_bare_metrics_are_scoped():
-    # P0-2: PromQL keywords used in bare metric positions MUST receive tenant matchers!
-    r1 = enforce_promql_tenant("sum(count) or up", "workspace", ["ws-alpha"])
-    assert 'count{workspace="ws-alpha"}' in r1
-    assert 'up{workspace="ws-alpha"}' in r1
-    r2 = enforce_promql_tenant("rate(count[5m]) + avg", "workspace", ["ws-alpha"])
-    assert 'count{workspace="ws-alpha"}[5m]' in r2
-    assert 'avg{workspace="ws-alpha"}' in r2
-    r3 = enforce_promql_tenant("group + up", "workspace", ["ws-alpha"])
-    assert 'group{workspace="ws-alpha"}' in r3
+    # P0-2 & Pass 2 P0-A: PromQL keywords in bare metric positions MUST receive tenant matchers!
+    for expr, expected in [
+        ("sum(count) or up", 'count{workspace="ws-alpha"}'),
+        ("rate(count[5m]) + avg", 'count{workspace="ws-alpha"}[5m]'),
+        ("group + up", 'group{workspace="ws-alpha"}'),
+        ("offset - 1 + up", 'offset{workspace="ws-alpha"}'),
+        ("sum(offset - 0) + up", 'offset{workspace="ws-alpha"}'),
+        ("up and offset - 0", 'offset{workspace="ws-alpha"}'),
+        ("up > bool and + 1", 'bool{workspace="ws-alpha"}'),
+        ("up > bool (and + 1)", 'and{workspace="ws-alpha"}'),
+        ("up and on() or + 0", 'or{workspace="ws-alpha"}'),
+        ("up and and + 0", 'and{workspace="ws-alpha"}'),
+        ("up + ignoring(job) group_left and + 0", 'and{workspace="ws-alpha"}'),
+        ("up == bool", 'bool{workspace="ws-alpha"}'),
+        ("up > bool", 'bool{workspace="ws-alpha"}'),
+        ("up == bool * 1", 'bool{workspace="ws-alpha"}'),
+        ("up + on() group_left() group_left", 'group_left{workspace="ws-alpha"}'),
+        ("up + on() group_left() group_right", 'group_right{workspace="ws-alpha"}'),
+    ]:
+        out = enforce_promql_tenant(expr, "workspace", ["ws-alpha"])
+        assert expected in out, f"{expr} -> {out}"
+
+    # Genuine offset duration stays a modifier
+    valid_off = enforce_promql_tenant("http_requests_total offset 5m", "workspace", ["ws-alpha"])
+    assert valid_off == 'http_requests_total{workspace="ws-alpha"} offset 5m'
+    valid_neg_off = enforce_promql_tenant("http_requests_total offset -5m", "workspace", ["ws-alpha"])
+    assert valid_neg_off == 'http_requests_total{workspace="ws-alpha"} offset -5m'
 
 
 @pytest.mark.parametrize(
@@ -123,7 +145,10 @@ def test_promql_keyword_named_bare_metrics_are_scoped():
         '{app="api", workspace!="ws-alpha"}',
         '{workspace=~".*"} |= "error"',
         '{app="api"} | label_format workspace="ws-beta"',
+        '{app="api"} | label_format and="x", workspace="ws-beta"',
         '{app="api"} | drop workspace',
+        '{app="api"} | drop and, workspace',
+        '{app="api"} | drop or, workspace',
         '{app="api"} | keep app',
         '{app="api"} | keep app, workspace=""',
         '{app="api"} | keep app, workspace!="ws-alpha"',
@@ -131,11 +156,20 @@ def test_promql_keyword_named_bare_metrics_are_scoped():
         'rate({app="api"} | keep app [5m]) + on(workspace) rate({app="web"}[5m])',
         'absent_over_time({app="api"}[5m])',
         'label_replace(rate({app="api"}[5m]), "workspace", "ws-beta", "", "")',
+        'count_values by (app) ("workspace", count_over_time({app="api"}[5m]))',
+        r'count_values("\x77orkspace", count_over_time({app="api"}[5m]))',
         '{app="api"} | regexp "(?P<workspace>.*)"',
+        r'{app="api"} | regexp "(?P<\x77orkspace>.*)"',
+        r'{app="api"} | regexp "(?P<\u0077orkspace>.*)"',
         '{app="api"} | pattern "<workspace> <_>"',
+        r'{app="api"} | pattern "<\x77orkspace> <_>"',
         '{app="api"} | unpack',
+        '{app="api"} | json workspace',
         '{app="api"} | json workspace="other"',
+        '{app="api"} | json and="a", workspace="ws-beta"',
         '{app="api"} | logfmt workspace="other"',
+        '{app="api"} | logfmt --strict workspace="ws-beta"',
+        '{app="api"} | logfmt --keep-empty workspace="ws-beta"',
         '{app="api"} # comment',
         '{app="api"} @ 1700000000',
         '1 + 1',
@@ -235,6 +269,9 @@ def test_edition_http_and_ssrf_policy(monkeypatch):
         "http://127.0.0.1:9090?foo=bar",
         "http://127.0.0.1:9090#frag",
         "http://127.0.0.1:9090/a/../b",
+        "http://127.0.0.1:9090/%2e%2e/secret",
+        "http://@127.0.0.1:9090",
+        "http://127.0.0.1:0",
         "http://[2002:a9fe:a9fe::]:9090",
         "http://[64:ff9b::169.254.169.254]:9090",
         "http://0.0.0.0:9090",

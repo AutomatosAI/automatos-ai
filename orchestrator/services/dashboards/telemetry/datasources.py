@@ -339,6 +339,11 @@ def _apply_credential_patch(row: TelemetryDatasource, auth_mode: str, patch: Map
         row.credential_encrypted = None
         return changed
     if "credential" not in patch:
+        if auth_mode != row.auth_mode and row.credential_encrypted:
+            try:
+                validate_credential_format(auth_mode, _decrypt_secret(row.credential_encrypted))
+            except TelemetryHttpError as exc:
+                raise PageProblem(UNFIT, str(exc)) from None
         return False
     raw = patch["credential"]
     try:
@@ -385,12 +390,13 @@ def update_datasource(
         db.flush()
     except IntegrityError:
         raise PageProblem(CONFLICT, NAME_TAKEN_MSG) from None
-    if was_enabled and not row.is_enabled:
-        _purge_dependent_cache(
-            db, caller.workspace_id, str(row.id), utc_now(),
-            status_to=STATUS_UNAVAILABLE, error_msg=DISABLED_FEED_MSG.format(name=row.name), clear_next_run=True,
-        )
-    elif scope_changed or (not was_enabled and row.is_enabled):
+    if not row.is_enabled:
+        if was_enabled or scope_changed:
+            _purge_dependent_cache(
+                db, caller.workspace_id, str(row.id), utc_now(),
+                status_to=STATUS_UNAVAILABLE, error_msg=DISABLED_FEED_MSG.format(name=row.name), clear_next_run=True,
+            )
+    elif scope_changed or not was_enabled:
         _purge_dependent_cache(db, caller.workspace_id, str(row.id), utc_now())
     audit_workspace(db, caller, DATASOURCE_UPDATED, {"datasource_id": str(row.id), "name": row.name, "engine": row.engine})
     return datasource_view(row)

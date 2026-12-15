@@ -103,14 +103,14 @@ def _safe_float(raw: Any) -> Optional[float]:
 def _iso_from_unix(ts: Any) -> str:
     try:
         return datetime.fromtimestamp(float(ts), tz=timezone.utc).isoformat()
-    except (TypeError, ValueError, OSError):
+    except (TypeError, ValueError, OSError, OverflowError):
         return ""
 
 
 def _iso_from_ns(ts_ns: Any) -> str:
     try:
         return datetime.fromtimestamp(int(ts_ns) / 1_000_000_000, tz=timezone.utc).isoformat()
-    except (TypeError, ValueError, OSError):
+    except (TypeError, ValueError, OSError, OverflowError):
         return ""
 
 

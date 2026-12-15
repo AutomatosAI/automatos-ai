@@ -97,19 +97,22 @@ def _feed_words() -> str:
     """What one feed definition is, with the interval's bounds read from the setting and the definition's own
     constants (imported here, when the tools are registered, so the registry's import stays light)."""
     from services.dashboards.feeds.definition import (
-        EVERY_DEFAULT_SECONDS, EVERY_MAX_SECONDS, KIND_AUTOMATOS, KIND_MODULE, KIND_TOOL, SOURCE_FORMS,
+        EVERY_DEFAULT_SECONDS, EVERY_MAX_SECONDS, KIND_AUTOMATOS, KIND_DATASOURCE, KIND_MODULE, KIND_TOOL, SOURCE_FORMS,
     )
 
-    tool, automatos, module = (SOURCE_FORMS[kind] for kind in (KIND_TOOL, KIND_AUTOMATOS, KIND_MODULE))
+    tool, automatos, module, datasource = (
+        SOURCE_FORMS[kind] for kind in (KIND_TOOL, KIND_AUTOMATOS, KIND_MODULE, KIND_DATASOURCE)
+    )
     return (
         "One feed definition, exactly as it will stand in the document under its key: {\"source\": {...}, "
-        "\"shape\": {...}, \"every\"?: seconds}. source is one of three forms: " + tool + " (a connected app's "
-        "read action), " + automatos + " (one of core's reads) or " + module + " (a module's records). app, "
-        "action, read, params, module, type and where go inside source, never beside it. every is a tool feed's "
-        f"alone: a whole number of seconds from {int(config.DASHBOARD_FEED_MIN_SECONDS)} to {EVERY_MAX_SECONDS} "
-        f"({EVERY_DEFAULT_SECONDS} when left out), never a text such as \"1h\". In the shape, rows, field, by and "
-        "x.field are JSON Pointers that start with /, such as \"/orders\"; a table shape's columns are each "
-        "{\"key\", \"field\"}."
+        "\"shape\": {...}, \"every\"?: seconds}. source is one of four forms: " + tool + " (a connected app's "
+        "read action), " + automatos + " (one of core's reads), " + module + " (a module's records) or "
+        + datasource + " (a workspace telemetry datasource). app, "
+        "action, read, params, module, type and where go inside source, never beside it. every is a tool or "
+        f"datasource feed's alone: a whole number of seconds from {int(config.DASHBOARD_FEED_MIN_SECONDS)} to "
+        f"{EVERY_MAX_SECONDS} ({EVERY_DEFAULT_SECONDS} when left out) for tool feeds, never a text such as \"1h\". "
+        "In the shape, rows, field, by and x.field are JSON Pointers that start with /, such as \"/orders\"; a "
+        "table shape's columns are each {\"key\", \"field\"}."
     )
 
 
