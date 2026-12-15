@@ -136,6 +136,11 @@ def test_promql_keyword_named_bare_metrics_are_scoped():
     assert valid_off == 'http_requests_total{workspace="ws-alpha"} offset 5m'
     valid_neg_off = enforce_promql_tenant("http_requests_total offset -5m", "workspace", ["ws-alpha"])
     assert valid_neg_off == 'http_requests_total{workspace="ws-alpha"} offset -5m'
+    # Postfix by/without terminates aggregation operand so following or/and/unless stays an operator
+    postfix_or = enforce_promql_tenant("sum(rate(http_requests_total[5m])) by (service) or vector(0)", "workspace", ["ws-alpha"])
+    assert postfix_or == 'sum(rate(http_requests_total{workspace="ws-alpha"}[5m])) by (service) or vector(0)'
+    postfix_unless = enforce_promql_tenant("sum(http_requests_total) without (instance) unless maintenance", "workspace", ["ws-alpha"])
+    assert postfix_unless == 'sum(http_requests_total{workspace="ws-alpha"}) without (instance) unless maintenance{workspace="ws-alpha"}'
 
 
 @pytest.mark.parametrize(
@@ -159,7 +164,10 @@ def test_promql_keyword_named_bare_metrics_are_scoped():
         'count_values by (app) ("workspace", count_over_time({app="api"}[5m]))',
         r'count_values("\x77orkspace", count_over_time({app="api"}[5m]))',
         '{app="api"} | regexp "(?P<workspace>.*)"',
+        '{app="api"} | regexp "(?<workspace>.*)"',
+        '{app="api"} | regexp `(?<workspace>.*)`',
         r'{app="api"} | regexp "(?P<\x77orkspace>.*)"',
+        r'{app="api"} | regexp "(?<\x77orkspace>.*)"',
         r'{app="api"} | regexp "(?P<\u0077orkspace>.*)"',
         '{app="api"} | pattern "<workspace> <_>"',
         r'{app="api"} | pattern "<\x77orkspace> <_>"',

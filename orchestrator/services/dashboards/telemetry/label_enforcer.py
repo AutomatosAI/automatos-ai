@@ -28,6 +28,7 @@ PROMQL_AGGREGATORS = frozenset({
     "bottomk", "topk", "quantile", "limitk", "limit_ratio",
 })
 PROMQL_CLAUSE_MODIFIERS = frozenset({"by", "without", "on", "ignoring", "group_left", "group_right"})
+PROMQL_BINOP_CLAUSE_MODIFIERS = frozenset({"on", "ignoring", "group_left", "group_right"})
 PROMQL_ON_IGNORING = frozenset({"on", "ignoring"})
 PROMQL_BINOP_KEYWORDS = frozenset({"and", "or", "unless", "atan2"})
 PROMQL_SCALAR_CONSTS = frozenset({"inf", "nan"})
@@ -452,8 +453,8 @@ def _update_prom_state_for_token(tokens: Sequence[Token], idx: int, tok: Token, 
     if tok.kind in ("NUMBER", "STRING"):
         state.prev_ended_operand, state.prev_was_selector = True, False
     elif tok.kind == "PUNCT" and tok.value == ")":
-        is_clause = _paren_clause_owner(tokens, idx) is not None
-        state.prev_ended_operand = not is_clause
+        is_binop_clause = _paren_clause_owner(tokens, idx) in PROMQL_BINOP_CLAUSE_MODIFIERS
+        state.prev_ended_operand = not is_binop_clause
         state.prev_was_selector = False
     else:
         state.prev_ended_operand, state.prev_was_selector = False, False
@@ -567,13 +568,13 @@ def _keep_unconditionally_preserves(stage: Sequence[Token], tenant_label: str) -
 
 
 def _check_regex_or_pattern_stage(name: str, stage: Sequence[Token], tenant_label: str) -> None:
-    needle_re = f"(?P<{tenant_label}>"
+    needles_re = (f"(?P<{tenant_label}>", f"(?<{tenant_label}>")
     needle_pat = f"<{tenant_label}>"
     for tok in stage[1:]:
         if tok.kind != "STRING":
             continue
         raw = _unescape_string(tok.value)
-        if (name == "regexp" and needle_re in raw) or (name == "pattern" and needle_pat in raw):
+        if (name == "regexp" and any(n in raw for n in needles_re)) or (name == "pattern" and needle_pat in raw):
             raise QueryScopeRefused(f"LogQL {name} may not capture protected tenant label {tenant_label!r}")
 
 
