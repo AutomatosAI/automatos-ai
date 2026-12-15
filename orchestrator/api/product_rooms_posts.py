@@ -31,6 +31,13 @@ and is never saved: not in a message, a page of history, the room's field or a t
 **An agent in a room answers in front of everyone, so app context for a room turn holds only what every member of
 that room may see.** Core cannot check that; the product keeps it.
 
+**A picture** (PRD-310). A post may carry one picture, ``picture: {mediaType, data}`` (JPEG or PNG, base64), and
+then its text may be empty. It is checked in code before anything is saved (422 for a bad one, 413 past
+``PICTURE_MAX_BYTES``; ``modules.attachments.turn_picture``), and so is every mentioned agent's model (422 "This
+agent's model can't read pictures"). Each mentioned agent gets the picture in its own turn; with none mentioned it
+goes nowhere. The saved message keeps ``{"type": "picture", "mediaType"}`` in its place, which a page shows as
+``{"type": "picture"}``; the bytes are kept nowhere.
+
 **An agent post.** ``{agentId, instruction, appContext?}``: the agent (an active member, by public id; 404
 otherwise) runs one turn with no asker, reads only and waits for no one, and posts one reply as itself, its
 ``source`` naming the key. The instruction is that turn's request, marked as the product's words; it is saved
@@ -49,7 +56,7 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import timedelta
-from typing import Annotated, Any, Dict, Optional
+from typing import Annotated, Any, Dict, List, Optional
 
 import anyio
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Response, status
@@ -70,6 +77,7 @@ from core.auth.dependencies import RequestContext
 from core.database.database import get_db
 from core.models.core import Message
 from core.models.end_users import END_USER_ID_MAX, END_USER_ID_PATTERN
+from modules.attachments.turn_picture import PictureRefused, checked_picture, picture_marker
 from services.board_events import notify_room_event
 from services.rooms import reads
 from services.rooms.access import ROOM_NOT_FOUND, product_room_for_end_user, product_room_for_key
@@ -77,11 +85,13 @@ from services.rooms.in_flight import free_agent_post, take_agent_post
 from services.rooms.mentions import MentionRefused
 from services.rooms.messages import RoomMessageRefused
 from services.rooms.product_posts import (
-    AppContextRefused, SeatGone, agent_member, agent_post_plan, answering_agents, end_user_turn_plan,
-    internal_mentions, rendered_app_context, save_end_user_post,
+    AppContextRefused, SeatGone, agent_member, agent_post_plan, agents_read_pictures, answering_agents,
+    end_user_turn_plan, internal_mentions, rendered_app_context, save_end_user_post,
 )
 from services.rooms.product_stream import for_a_product, kept_from_a_product
 from services.rooms.product_views import agent_public_ids, messages_page, one_message
+from services.rooms.roster import UNNAMED_PERSON
+from services.rooms.turn_input import NAME_LIMIT, quoted
 from services.rooms.turns import POST_MARKER_KEY, RoomBusy, post_once
 
 logger = logging.getLogger(__name__)
@@ -128,12 +138,17 @@ def post_message(
     seat = product_room_for_end_user(db, ctx, room_id, body.endUserId)
     try:
         app_context = rendered_app_context(body.appContext)
+        picture = checked_picture(body.picture, sender=quoted(seat.member.display_name, NAME_LIMIT, UNNAMED_PERSON))
         mentions = internal_mentions(db, seat.room, body.mention_list())
         agents = answering_agents(db, seat.room, mentions)
+        if picture is not None:
+            agents_read_pictures(db, seat.room, agents)
         runs_as = service_user_for(db, ctx.api_key_id) if agents else None
-        saved = save_end_user_post(db, seat, body.message_parts(), mentions, body.replyTo)
+        saved = save_end_user_post(db, seat, _marked(body.message_parts(), picture), mentions, body.replyTo)
     except (AppContextRefused, MentionRefused, RoomMessageRefused) as refused:
         raise refusal(refused) from None
+    except PictureRefused as refused:  # its words name no byte of the picture
+        raise HTTPException(status_code=refused.status_code, detail=str(refused)) from None
     except SeatGone:  # their erase began since the seat was checked: the same 404 as for anyone not seated
         db.rollback()
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ROOM_NOT_FOUND) from None
@@ -141,10 +156,16 @@ def post_message(
     db.commit()
     if not agents:
         return one_message(db, saved)
-    plan = end_user_turn_plan(db, seat, saved, agents, runs_as_user_id=runs_as, app_context=app_context)
+    plan = end_user_turn_plan(db, seat, saved, agents, runs_as_user_id=runs_as, app_context=app_context,
+                              picture=picture)
     shown = for_a_product(agent_public_ids(db, agents))
     db.rollback()  # the turns open their own session; this one's transaction ends here (api/rooms.py)
     return turns_stream(plan, shown, whole=kept_from_a_product)
+
+
+def _marked(parts: List[Dict[str, Any]], picture: Any) -> List[Dict[str, Any]]:
+    """The post's parts as saved: its text parts, then the picture's marker when it carried one (PRD-310)."""
+    return [*parts, picture_marker(picture)] if picture is not None else parts
 
 
 def _checked_key(raw: Optional[str]) -> str:

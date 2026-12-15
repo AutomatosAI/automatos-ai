@@ -55,6 +55,81 @@ def sendable_image(content: bytes, mime: str) -> Optional[tuple[bytes, str]]:
     return shrunk_for_read(content, mime, edge_px=READ_EDGE_PX, small_enough_bytes=SEND_AS_IS_BYTES)
 
 
+# The model ids, or their prefixes, known to read images, and those known not to (``reads_pictures_by_name``).
+VISION_PREFIXES = (
+    "gpt-4o", "gpt-4-vision", "gpt-4-turbo", "gpt-5",
+    "claude-3", "claude-sonnet-4", "claude-opus-4", "claude-haiku-4",
+    "claude-sonnet-5", "claude-opus-5", "claude-haiku-5",  # PRD-310: the Claude 5 family (claude-haiku-5-5)
+    "gemini", "llava", "qwen-vl", "qwen2-vl",
+)
+TEXT_ONLY_PREFIXES = (
+    "gpt-3.5", "claude-2", "claude-instant", "deepseek", "mistral", "mixtral", "llama",
+    "qwen/qwen",  # base qwen without -vl
+)
+
+
+def _named_by(model_lower: str, prefixes: tuple) -> bool:
+    return any(model_lower.startswith(p) or f"/{p}" in model_lower for p in prefixes)
+
+
+def reads_pictures_by_name(model_id: Optional[str], db_session: Any = None) -> bool:
+    """Whether a model reads images, by its name: the known prefixes, then the model registry, then the
+    OpenRouter cache (both with ``db_session``); an unknown model is assumed not to (logged)."""
+    if not model_id:
+        return False
+    model_lower = model_id.lower()
+    if _named_by(model_lower, VISION_PREFIXES):
+        return True
+    if _named_by(model_lower, TEXT_ONLY_PREFIXES):
+        return False
+    known = _known_to_the_catalogue(model_id, db_session) if db_session else None
+    if known is not None:
+        return known
+    logger.warning("Unknown model '%s' — assuming no vision support", model_id)
+    return False
+
+
+def _known_to_the_catalogue(model_id: str, db_session: Any) -> Optional[bool]:
+    """What the model registry, then the OpenRouter cache, say of the model; None when neither knows it."""
+    try:
+        from core.llm.model_registry import get_model_registry
+
+        model_info = get_model_registry(db_session).get_model(model_id)
+        if model_info:
+            return model_info.supports_vision
+    except Exception as e:  # noqa: BLE001 - logged; the cache is read next
+        logger.warning("Model registry lookup failed: %s", e)
+    try:
+        from core.models.openrouter_cache import OpenRouterModelCache
+
+        cached = db_session.query(OpenRouterModelCache).filter(OpenRouterModelCache.model_id == model_id).first()
+        if cached:
+            return cached.supports_vision or False
+    except Exception as e:  # noqa: BLE001 - logged; the model is then unknown
+        logger.debug("OpenRouter cache lookup failed: %s", e)
+    return None
+
+
+async def model_reads_pictures(model_id: Optional[str], db_session: Any = None, llm_manager: Any = None) -> bool:
+    """Does the model the call goes to read images? A call to your own model server (``llm_manager``'s route):
+    the row for that server decides (PRD-285 §5.7). Any other call: by name (``reads_pictures_by_name``). Both
+    are read off the event loop."""
+    from core.llm.model_size import route_of
+    from core.llm.own_server_vision import vision_on_own_server
+
+    on_own_server = await asyncio.to_thread(vision_on_own_server, db_session, route_of(llm_manager))
+    if on_own_server is not None:
+        return on_own_server
+    return await asyncio.to_thread(reads_pictures_by_name, model_id or "", db_session)
+
+
+def image_part(data: bytes, mime: str) -> dict:
+    """An image's bytes as the inline ``image_url`` data-URL part every client reads (the Anthropic client makes it
+    a base64 ``image`` block)."""
+    b64 = base64.b64encode(data).decode("ascii")
+    return {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}
+
+
 class VisionNotSupportedError(Exception):
     """Raised when images are attached to a text-only model."""
 
@@ -200,94 +275,12 @@ class AttachmentResolver:
         return parts, failures
 
     async def _vision_supported(self, model_id: str, llm_manager: Any = None) -> bool:
-        """Does the model the call goes to read images?
-
-        A call to your own model server (``llm_manager``'s route): the row for that server decides
-        (PRD-285 §5.7), read off the event loop. Any other call: by name (``_check_vision_support``).
-        """
-        from core.llm.model_size import route_of
-        from core.llm.own_server_vision import vision_on_own_server
-
-        on_own_server = await asyncio.to_thread(vision_on_own_server, self._db_session, route_of(llm_manager))
-        if on_own_server is not None:
-            return on_own_server
-        return await self._check_vision_support(model_id)
+        """Does the model the call goes to read images? (``model_reads_pictures``)."""
+        return await model_reads_pictures(model_id, self._db_session, llm_manager)
 
     async def _check_vision_support(self, model_id: str) -> bool:
-        """
-        Check if the model supports vision, by its name.
-
-        Uses model_registry.get_model() if db_session available,
-        otherwise falls back to OpenRouter cache or conservative default.
-        """
-        if not model_id:
-            return False
-
-        # Known vision models (fast path)
-        vision_prefixes = (
-            "gpt-4o",
-            "gpt-4-vision",
-            "gpt-4-turbo",
-            "gpt-5",
-            "claude-3",
-            "claude-sonnet-4",
-            "claude-opus-4",
-            "claude-haiku-4",
-            "gemini",
-            "llava",
-            "qwen-vl",
-            "qwen2-vl",
-        )
-        model_lower = model_id.lower()
-        if any(model_lower.startswith(p) or f"/{p}" in model_lower for p in vision_prefixes):
-            return True
-
-        # Known text-only models (fast path)
-        text_only_prefixes = (
-            "gpt-3.5",
-            "claude-2",
-            "claude-instant",
-            "deepseek",
-            "mistral",
-            "mixtral",
-            "llama",
-            "qwen/qwen",  # base qwen without -vl
-        )
-        if any(model_lower.startswith(p) or f"/{p}" in model_lower for p in text_only_prefixes):
-            return False
-
-        # Try model registry if db session available
-        if self._db_session:
-            try:
-                from core.llm.model_registry import get_model_registry
-
-                registry = get_model_registry(self._db_session)
-                model_info = registry.get_model(model_id)
-                if model_info:
-                    return model_info.supports_vision
-            except Exception as e:
-                logger.warning("Model registry lookup failed: %s", e)
-
-        # Try OpenRouter cache
-        try:
-            from core.models.openrouter_cache import OpenRouterModelCache
-
-            if self._db_session:
-                cached = (
-                    self._db_session.query(OpenRouterModelCache)
-                    .filter(OpenRouterModelCache.model_id == model_id)
-                    .first()
-                )
-                if cached:
-                    return cached.supports_vision or False
-        except Exception as e:
-            logger.debug("OpenRouter cache lookup failed: %s", e)
-
-        # Conservative default: assume no vision to avoid errors
-        logger.warning(
-            "Unknown model '%s' — assuming no vision support", model_id
-        )
-        return False
+        """Whether the model reads images, by its name (``reads_pictures_by_name``)."""
+        return reads_pictures_by_name(model_id, self._db_session)
 
     async def _resolve_image(
         self, ref: "AttachmentRef", workspace_id: UUID
@@ -311,9 +304,7 @@ class AttachmentResolver:
         if image is None:
             logger.warning("Image %s (%s) could not be read to send to the model", ref.attachment_id, ref.mime)
             return None
-        data, mime = image
-        b64 = base64.b64encode(data).decode("ascii")
-        return {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}
+        return image_part(*image)
 
     async def _resolve_document(
         self, ref: "AttachmentRef", workspace_id: UUID, budget_chars: int
@@ -375,6 +366,20 @@ def build_unavailable_marker(failures: list[dict]) -> dict:
             "contents from filenames, and do not claim to have read them. If the "
             "user asks about them, say you can see the reference but do not have "
             "the contents."
+        ),
+    }
+
+
+def build_vision_unavailable_marker() -> dict:
+    """Text part telling the model the turn's images were not shown to it, because the model answering can't read
+    images (PRD-310: the ATOM path used to drop them unsaid)."""
+    return {
+        "type": "text",
+        "text": (
+            "[ATTACHMENT UNAVAILABLE]\n"
+            "The image(s) attached to this message were NOT shown to you: the model answering this turn "
+            "can't read images. Do not guess what they show. If the user asks about them, say you can see "
+            "that an image was attached but not its contents."
         ),
     }
 

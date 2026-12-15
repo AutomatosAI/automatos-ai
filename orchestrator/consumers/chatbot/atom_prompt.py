@@ -119,12 +119,14 @@ async def resolve_atom_attachments(db: Any, llm_messages: List[Dict[str, Any]], 
                                    workspace_id: Any, model_id: Optional[str], llm_manager: Any = None) -> None:
     """PRD-127: put the turn's attachments into its last user message. The full
     path's ContextService.build_context does this; ATOM bypasses it. On your own model server the
-    row for the call's route says whether the model reads images (PRD-285 §5.7)."""
+    row for the call's route says whether the model reads images (PRD-285 §5.7). A model that can't
+    read images is told they were not shown (PRD-310), never left to guess."""
     from uuid import UUID
 
     from modules.attachments.resolver import (
         AttachmentResolver,
         VisionNotSupportedError,
+        build_vision_unavailable_marker,
         inject_parts_into_last_user_message,
     )
 
@@ -142,7 +144,8 @@ async def resolve_atom_attachments(db: Any, llm_messages: List[Dict[str, Any]], 
             # PRD-223 S0.3: the unavailable-marker part is already in `parts`,
             # so the model will say what it cannot see.
             logger.warning("[PRD-223] ATOM path: %d attachment(s) unavailable", len(failures))
-    except VisionNotSupportedError as err:
+    except VisionNotSupportedError as err:  # PRD-310: told, never dropped unsaid
         logger.warning("[PRD-127] ATOM vision not supported: %s", err)
+        inject_parts_into_last_user_message(llm_messages, [build_vision_unavailable_marker()])
     except Exception:
         logger.exception("[PRD-127] ATOM attachment resolution failed")

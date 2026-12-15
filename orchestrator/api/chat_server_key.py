@@ -22,6 +22,11 @@ never takes that path:
 * **A turn that names no end user is the key's own, and stores no memory** (``LeanRequest.server_key``,
   ``core.security.end_user_turn.keys_own_turn``), as a widget turn stores none (F154): nothing it says
   is distilled into the workspace's memory, where other turns would recall it.
+* **It may carry one picture** (``picture``, PRD-310): checked in code (``modules.attachments.turn_picture``) before
+  anything is saved, as is the model the turn answers on (it must read pictures: 422 otherwise). The bytes reach
+  the turn only (``LeanRequest.picture``); the saved message keeps a ``{"type": "picture", "mediaType"}`` part in
+  their place. A person's turn that sends ``picture`` is a 422, and so is a ``picture`` part from anyone: only the
+  server writes one.
 * **A turn sent with ``Idempotency-Key`` runs once** in a window (``api.chat_turn_keys``), as a run on
   ``/execute`` does: a product's backend that retries after a timeout is answered with the first turn's
   saved answer, or a 409 while it runs, instead of running it again. A person's header is ignored.
@@ -47,6 +52,8 @@ from starlette.concurrency import run_in_threadpool
 
 from api import chat_turn_keys as turn_keys
 from api.agent_execute import _checked_key  # one shape check for both routes
+from api.chat_models import MessagePart
+from core.attachment_refs import PICTURE_PART
 from core.auth.server_key_gate import is_server_key
 
 logger = logging.getLogger(__name__)
@@ -106,9 +113,42 @@ def with_its_agents_id(db: Any, ctx: Any, request: Any) -> Any:
 
     A person names the agent by integer, as before; a UUID is a 422. A key names it by UUID, found in the
     key's own workspace (``core.utils.agent_resolver``); an integer is a 422."""
-    named = _named_by_its_id(db, ctx, request)
+    named = _with_its_picture_marked(ctx, _named_by_its_id(db, ctx, request))
     logger.info("[chat] RequestContext workspace_id=%s agentId=%s", ctx.workspace_id, named.agentId)
     return named
+
+
+def _with_its_picture_marked(ctx: Any, request: Any) -> Any:
+    """``request`` with its ``picture`` checked (``TurnPicture``) and its marker after the message's parts (PRD-310);
+    unchanged when it sent none. A person's ``picture``, and a ``picture`` part from anyone, are a 422; a picture that
+    can't be used is a 422 or a 413, its data never in the answer."""
+    from modules.attachments.turn_picture import NOT_A_PERSONS, SERVER_ONLY_PART, picture_marker
+
+    message = request.message
+    if any(getattr(part, "type", None) == PICTURE_PART for part in message.parts or []):
+        raise _refuse(SERVER_ONLY_PART)
+    if getattr(request, "picture", None) is None:
+        return request
+    if not is_server_key(ctx):
+        raise _refuse(NOT_A_PERSONS)
+    picture = _checked_picture(request.picture)
+    marker = MessagePart.model_construct(**picture_marker(picture))  # the server's own part, so never refused
+    words = list(message.parts) if message.parts else ([MessagePart(type="text", text=message.content)]
+                                                       if message.content else [])
+    marked = message.model_copy(update={"parts": [*words, marker]})
+    return request.model_copy(update={"message": marked, "picture": picture})
+
+
+def _checked_picture(raw: Any) -> Any:
+    """``raw`` as a checked ``TurnPicture`` (as it is when it already is one); the refusal's status otherwise."""
+    from modules.attachments.turn_picture import PictureRefused, TurnPicture, checked_picture
+
+    if isinstance(raw, TurnPicture):
+        return raw
+    try:
+        return checked_picture(raw)
+    except PictureRefused as refused:
+        raise HTTPException(status_code=refused.status_code, detail=str(refused)) from None
 
 
 def _named_by_its_id(db: Any, ctx: Any, request: Any) -> Any:
@@ -148,11 +188,33 @@ def what_a_server_key_may_ask(checked: Callable[..., Any]) -> Callable[..., Any]
         if not is_server_key(ctx):
             if _end_user_id(request):
                 raise _refuse(NOT_A_PERSONS)
+            if getattr(request, "picture", None) is not None:
+                from modules.attachments.turn_picture import NOT_A_PERSONS as PICTURE_NOT_A_PERSONS
+
+                raise _refuse(PICTURE_NOT_A_PERSONS)
             return checked(db, ctx, request)
-        _refuse_unless_allowed(db, ctx, request)
-        return _for_its_end_user(db, ctx, request, replace(checked(db, ctx, request), server_key=True))
+        agent = _refuse_unless_allowed(db, ctx, request)
+        lean = _with_its_picture(db, agent, request, replace(checked(db, ctx, request), server_key=True))
+        return _for_its_end_user(db, ctx, request, lean)
 
     return wrapped
+
+
+def _with_its_picture(db: Any, agent: Any, request: Any, lean: Any) -> Any:
+    """``lean`` carrying the request's picture (PRD-310) once the model the turn answers on (the requested one, or
+    the agent's own) reads pictures: 422 "This agent's model can't read pictures" otherwise, before anything is
+    saved. ``lean`` as it is when the request sent none."""
+    from modules.attachments.turn_picture import PictureRefused, refuse_unless_it_reads_pictures
+
+    raw = getattr(request, "picture", None)
+    if raw is None:
+        return lean
+    picture = _checked_picture(raw)
+    try:
+        refuse_unless_it_reads_pictures(db, agent, lean.model)
+    except PictureRefused as refused:
+        raise HTTPException(status_code=refused.status_code, detail=str(refused)) from None
+    return replace(lean, picture=picture)
 
 
 def _end_user_id(request: Any) -> Optional[str]:
@@ -212,7 +274,8 @@ def _refuse(detail: str) -> HTTPException:
     return HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=detail)
 
 
-def _refuse_unless_allowed(db: Any, ctx: Any, request: Any) -> None:
+def _refuse_unless_allowed(db: Any, ctx: Any, request: Any) -> Any:
+    """The lean agent of the key's workspace the request names; a 422 saying why otherwise."""
     from consumers.chatbot.lean_turn import is_lean
     from core.models.core import Agent
 
@@ -225,6 +288,7 @@ def _refuse_unless_allowed(db: Any, ctx: Any, request: Any) -> None:
         raise _refuse(NAME_A_LEAN_AGENT)
     if request.model and request.model not in _key_models(db, ctx.api_key_id):
         raise _refuse(f"{request.model} is not on this key's model allow-list.")
+    return agent
 
 
 def _key_models(db: Any, key_id: Any) -> List[str]:

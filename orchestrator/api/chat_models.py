@@ -25,6 +25,12 @@ UUID; ``api.chat_server_key.with_its_agents_id`` checks which and hands the turn
 waiting unsaved on the person's screen, sent only by the dashboards' Tell Auto bar. Read by
 ``services.dashboards.held.clean_held_dashboard``: anything that is not one is dropped with a logged warning, never
 a 422. It reaches only the turn's tool caller context: never the page context, the prompt or the saved message.
+
+``picture`` (PRD-310): a server key's one picture for this turn, ``{"mediaType": "image/jpeg" | "image/png", "data":
+<base64>}``. It is typed ``Any`` on purpose: ``api.chat_server_key`` checks it in code
+(``modules.attachments.turn_picture``), so no validation error can repeat its data. A person's turn that sends it is
+a 422: people send pictures as attachments. The saved message keeps a ``{"type": "picture", "mediaType"}`` part in
+its place, which only the server writes.
 """
 
 import re
@@ -125,6 +131,8 @@ class ChatRequest(BaseModel):
     turnRef: Optional[str] = None
     # The change waiting unsaved on the open dashboard (PRD-300): Auto's read of that dashboard returns it this turn.
     heldDashboard: Optional[Dict[str, Any]] = None
+    # PRD-310: a server key's one picture for this turn; checked in code (api.chat_server_key), never by a model error.
+    picture: Optional[Any] = None
 
     @field_validator("locale", mode="before")
     @classmethod

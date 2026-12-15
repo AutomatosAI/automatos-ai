@@ -16,7 +16,7 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from core.attachment_refs import render_unresolved_file_part
+from core.attachment_refs import PICTURE_NOTE, is_picture_part, render_unresolved_file_part
 from core.context_guard import count_tokens
 from modules.context.sections.base import BaseSection, SectionContext
 
@@ -160,6 +160,7 @@ def _parts_to_text(
     - ``{"type": "file", "name": "..."}``  → marker, unless the
       AttachmentResolver is rendering that attachment into this prompt
       (PRD-223 S0.4 — see ``core.attachment_refs``)
+    - ``{"type": "picture", ...}``         → ``PICTURE_NOTE`` (PRD-310)
     - Unknown types                        → skip
     """
     texts: list[str] = []
@@ -178,5 +179,7 @@ def _parts_to_text(
             marker = render_unresolved_file_part(part, resolved_attachment_ids)
             if marker:
                 texts.append(marker)
+        elif is_picture_part(part):
+            texts.append(PICTURE_NOTE)
         # Skip image_url and other non-text parts
     return "\n".join(texts)

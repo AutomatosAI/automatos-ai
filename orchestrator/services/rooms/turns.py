@@ -120,6 +120,9 @@ class RoomTurnPlan:
     product_post: Optional[str] = None
     instruction: Optional[str] = field(default=None, repr=False)
     post_marker: Optional[str] = None
+    # PRD-310: the picture an end user's post carried (``modules.attachments.turn_picture.TurnPicture``), for each
+    # mentioned agent's turn only; never saved, never in a log line.
+    picture: Optional[Any] = field(default=None, repr=False)
 
 
 class Progress:
@@ -342,13 +345,13 @@ def _turn_input(db: Any, room: Any, asked: Any, plan: RoomTurnPlan, call: AgentC
 
 
 def _lean_request(plan: RoomTurnPlan) -> Any:
-    """A product's room turn is a product's turn (no person's, PRD-303), with the post's app context; None for a
-    person's turn, which runs as it always did."""
+    """A product's room turn is a product's turn (no person's, PRD-303), with the post's app context and picture
+    (PRD-310); None for a person's turn, which runs as it always did."""
     if plan.end_user_record_id is None and plan.product_post is None:
         return None
     from consumers.chatbot.lean_request import LeanRequest
 
-    return LeanRequest(app_context=plan.app_context, server_key=True)
+    return LeanRequest(app_context=plan.app_context, server_key=True, picture=plan.picture)
 
 
 def turn_mark_of(plan: RoomTurnPlan, call: AgentCall) -> RoomTurn:
