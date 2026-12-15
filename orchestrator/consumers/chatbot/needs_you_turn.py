@@ -144,7 +144,7 @@ def _frames(chat: Any, waiting: Dict[str, Any], elapsed_ms: int) -> List[Any]:
 def _reads_needs_you(chat: Any, latest_text: str, llm_messages: List[Dict[str, Any]],
                      prefetched: List[Any]) -> List[Any]:
     """For a 'what needs me' turn: the note in last, the read in ``prefetched``; the frames to yield."""
-    _WAITING.set(None)
+    forget_needs_you()
     if getattr(chat, "widget_mode", False):
         return []
     if not asks_what_needs_me(latest_text):
@@ -181,6 +181,12 @@ def _reads_the_count(chat: Any, llm_messages: List[Dict[str, Any]], prefetched: 
     prefetched.append((READ_TOOL, dict(READ_ARGS)))
     logger.info("[F442] a sign-off read Needs you first: %d waiting", waiting["total"])
     return _frames(chat, waiting, int((time.monotonic() - started) * 1000))
+
+
+def forget_needs_you() -> None:
+    """No count is held: a turn that skips the read must not answer with the one before it (a room
+    runs its agents' turns one after another in the same task)."""
+    _WAITING.set(None)
 
 
 Turn = Callable[..., AsyncGenerator[Any, None]]
@@ -224,5 +230,5 @@ def never_all_clear_unread(answer_additions: Additions) -> Additions:
     return wrapped
 
 
-__all__ = ["answers_what_needs_you", "asks_what_needs_me", "needs_you_note", "never_all_clear_unread",
-           "says_the_board_is_clear", "signs_off"]
+__all__ = ["answers_what_needs_you", "asks_what_needs_me", "forget_needs_you", "needs_you_note",
+           "never_all_clear_unread", "says_the_board_is_clear", "signs_off"]

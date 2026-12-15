@@ -252,6 +252,68 @@ def test_a_lean_turn_skips_pinned_documents_app_search_and_the_prefetch():
     assert asyncio.run(frames(full)) == ["frame"] and ran == ["pinned", "apps", "prefetch"]
 
 
+def test_the_chats_automatic_reads_all_sit_inside_the_lean_guard():
+    """The real method's stack: only the receipts are outside the guard, so every read added below it is off."""
+    from consumers.chatbot.receipts import its_reads_are_receipted
+    from consumers.chatbot.service import StreamingChatService
+
+    codes, inner = [], StreamingChatService._retrieval_first
+    while hasattr(inner, "__wrapped__"):
+        codes.append(inner.__code__)
+        inner = inner.__wrapped__
+
+    assert codes[0] is its_reads_are_receipted(lambda: None).__code__
+    assert codes[1] is lean_turn.no_prefetch_on_a_lean_turn(lambda: None).__code__
+    assert codes.count(codes[1]) == 1 and len(codes) > 2
+
+
+@pytest.mark.parametrize("asked", [
+    "How many boxes go out on Monday 5 October?", "What needs me today?", "Did it run?",
+    "Check what the team has already found on the board", "What does card #0042 say?",
+    "Use the Branded Invoice template for this invoice.",
+])
+def test_a_lean_turn_reads_nothing_on_its_own_before_the_first_call(asked):
+    """Through the service's own method, over a database that fails the test if it is asked anything."""
+    from consumers.chatbot.service import StreamingChatService
+
+    class Untouched:
+        def __getattr__(self, name):
+            raise AssertionError(f"a lean turn read the workspace on its own: db.{name}")
+
+    chat = SimpleNamespace(_lean_actions=["search_knowledge"], widget_mode=False, db=Untouched(),
+                           workspace_id="00000000-0000-0000-0000-000000000001", streaming_handler=None)
+    messages, prefetched = [{"role": "system", "content": PERSONA}, {"role": "user", "content": asked}], []
+
+    async def frames():
+        runtime = SimpleNamespace(agent_id=1)
+        turn = StreamingChatService._retrieval_first(chat, asked, messages, runtime, "chat", prefetched)
+        return [frame async for frame in turn]
+
+    assert asyncio.run(frames()) == []
+    assert len(messages) == 2 and prefetched == []
+
+
+def test_a_lean_turn_answers_with_no_count_from_the_turn_before_it():
+    """A room runs its agents' turns one after another in one task."""
+    from consumers.chatbot import needs_you_turn
+
+    adds = needs_you_turn.never_all_clear_unread(lambda verdict, final_round: [])
+    reply = SimpleNamespace(content="Nothing needs you: you are all clear.")
+
+    async def none_read(chat):
+        yield "frame"
+
+    async def a_room_post():
+        needs_you_turn._WAITING.set({"total": 3, "by_kind": {}})
+        before = adds(None, reply)
+        guarded = lean_turn.no_prefetch_on_a_lean_turn(none_read)
+        frames = [frame async for frame in guarded(SimpleNamespace(_lean_actions=[]))]
+        return before, frames, adds(None, reply)
+
+    before, frames, after = asyncio.run(a_room_post())
+    assert len(before) == 1 and frames == [] and after == []
+
+
 def test_the_saved_reply_carries_the_turns_first_token():
     saved = []
     chats = SimpleNamespace(save_message=lambda **kwargs: saved.append(kwargs))
