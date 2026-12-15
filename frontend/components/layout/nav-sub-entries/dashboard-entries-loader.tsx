@@ -10,19 +10,37 @@
  * still loading gives no sub-entries. It draws nothing.
  */
 import { useEffect, useMemo } from 'react'
+import { useQuery } from '@tanstack/react-query'
 
 import { useIsWorkspaceManager } from '@/components/shared/page/use-workspace-manager'
-import { useDashboards } from '@/hooks/use-dashboards'
+import { dashboardKeys, retryRead, useDashboards, useDashboardsScope } from '@/hooks/use-dashboards'
+import { apiClient } from '@/lib/api-client'
 
 import { NO_DASHBOARD_CHILDREN, dashboardChildren } from './dashboard-entries'
 import { useDashboardEntriesStore } from './dashboard-entries-store'
 
+const ALERTS_STALE_MS = 30_000
+
 export function DashboardEntriesLoader(): null {
   const list = useDashboards()
   const manager = useIsWorkspaceManager()
+  const { ws, on } = useDashboardsScope()
+  const canQueryAlerts = manager && !!ws && on && typeof apiClient.listWorkspaceAlerts === 'function'
+  const firingAlerts = useQuery({
+    queryKey: [...dashboardKeys.all(ws), 'alerts-firing-count'],
+    enabled: canQueryAlerts,
+    queryFn: () => apiClient.listWorkspaceAlerts({ status: 'firing', limit: 200 }),
+    retry: retryRead,
+    staleTime: ALERTS_STALE_MS,
+  })
   const show = useDashboardEntriesStore((state) => state.show)
   const items = list.isError ? undefined : list.data
-  const children = useMemo(() => (items === undefined ? NO_DASHBOARD_CHILDREN : dashboardChildren(items, manager)), [items, manager])
+  const alertsEnabled = canQueryAlerts && firingAlerts.data !== undefined
+  const firingAlertCount = firingAlerts.data?.count ?? 0
+  const children = useMemo(
+    () => (items === undefined ? NO_DASHBOARD_CHILDREN : dashboardChildren(items, manager, { alertsEnabled, firingAlertCount })),
+    [items, manager, alertsEnabled, firingAlertCount],
+  )
   useEffect(() => show(children), [children, show])
   return null
 }

@@ -289,12 +289,45 @@ export interface AppAction {
   readonly output: Readonly<Record<string, unknown>>
 }
 
+export interface DatasourceSource {
+  readonly connection_id: string
+  readonly name: string
+  readonly engine: string
+  readonly name_label: string
+}
+
 export interface SourcesAnswer {
   readonly automatos: readonly NamedReadSource[]
   readonly modules: readonly ModuleSource[]
   readonly apps: readonly AppSource[]
   readonly tools: { readonly available: boolean; readonly reason: string | null }
   readonly app: { readonly app: string; readonly label: string; readonly actions: readonly AppAction[] } | null
+  readonly datasources: readonly DatasourceSource[]
+  readonly telemetry_enabled: boolean
+  readonly datasource?: unknown
+}
+
+export interface WorkspaceAlert {
+  readonly id: number
+  readonly fingerprint: string
+  readonly alertname: string
+  readonly severity: string
+  readonly status: string
+  readonly service: string | null
+  readonly instance: string | null
+  readonly labels: Readonly<Record<string, unknown>>
+  readonly annotations: Readonly<Record<string, unknown>>
+  readonly starts_at: string | null
+  readonly ends_at: string | null
+  readonly generator_url: string | null
+  readonly created_at: string | null
+  readonly updated_at: string | null
+  readonly resolved_at: string | null
+}
+
+export interface WorkspaceAlertsAnswer {
+  readonly alerts: readonly WorkspaceAlert[]
+  readonly count: number
 }
 
 /** `POST /api/dashboards/feeds/try`: one run of a feed, nothing stored. */
