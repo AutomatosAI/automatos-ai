@@ -26,7 +26,16 @@ export const BUTTON_EVENTS = {
   open_ticket: 'field',
 } as const
 
-export const CHART_KINDS = ['bar', 'line', 'area', 'parts'] as const
+/**
+ * A Chart's kinds, in the catalogue's order (chart_kinds.py CHART_KINDS, the contract
+ * orchestrator/contracts/a2ui-chart-kinds.json): the first four are the kinds every saved page holds, unchanged and
+ * first, so `bar` stays the first; the other eleven came on 14 Dec 2026. ./chart-kinds.ts holds each kind's rules.
+ */
+export const CHART_KINDS = [
+  'bar', 'line', 'area', 'parts',
+  'bar-horizontal', 'bar-stacked', 'bar-line', 'area-stacked',
+  'pie', 'donut', 'treemap', 'funnel', 'radar', 'scatter', 'heatmap',
+] as const
 export const TABLE_PRESENTATIONS = ['default', 'log'] as const
 export const GOOD_DIRECTIONS = ['up', 'down', 'none'] as const
 /** A List's status colours (catalogue.py STATUS_TONES, D22): which status words are good, a warning or bad. */
@@ -62,6 +71,8 @@ export const COLUMNS_CHILDREN = { min: 2, max: 4 } as const
 export const SERIES = { min: 1, max: 5 } as const
 export const POINTS_MAX = 500
 export const POINT_X_MAX = 64
+/** A Stat's `trend`: at most 31 points, literal or bound (catalogue.py TREND_POINTS_MAX). */
+export const TREND_POINTS_MAX = 31
 export const TABLE_COLUMNS = { min: 1, max: 8 } as const
 export const TABLE_ROWS_MAX = 50
 export const TABLE_LIMIT = { min: 1, max: 50 } as const

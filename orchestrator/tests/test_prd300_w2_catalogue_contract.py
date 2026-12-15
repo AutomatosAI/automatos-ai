@@ -48,5 +48,5 @@ def test_the_dashboard_components_bind_where_the_catalogue_says():
     contract = {component["name"]: component for component in built()["components"]}
     binds = {name: [prop["name"] for prop in contract[name]["properties"] if prop["binds"]]
              for name in ("Stat", "Chart", "Table", "List", "Progress", "Heading", "Text", "Section")}
-    assert binds == {"Stat": ["value", "change"], "Chart": ["series"], "Table": ["rows"], "List": ["items"],
+    assert binds == {"Stat": ["value", "change", "trend"], "Chart": ["series"], "Table": ["rows"], "List": ["items"],
                      "Progress": ["value", "of"], "Heading": ["text"], "Text": ["text"], "Section": []}

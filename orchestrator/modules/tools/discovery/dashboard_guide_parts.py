@@ -13,6 +13,8 @@ read with ``part``:
   choice (``dashboard_guide.feed_rules``);
 * ``components``: each component a dashboard can place, one line each with its own properties, and the properties
   several share said once (``component_lines``), from the catalogue's words (``describe_catalogue``);
+* ``charts``: every chart kind and when it fits, one scale, the pairs and grid shapes, a figure's trend and a
+  target's ring (``dashboard_guide_charts.chart_lines``, more chart kinds, 14 Dec 2026);
 * ``example``: the worked example, which the tests hold to the page check and the feeds check.
 
 The A2UI catalog document is no longer given to Auto: its words say the same, and the browser and the save checks
@@ -25,21 +27,24 @@ from typing import Any, Callable, Dict, List, Mapping, Tuple
 
 from modules.tools.discovery.actions_dashboards import GUIDE_PARTS
 from modules.tools.discovery.dashboard_guide import feed_rules, worked_example
+from modules.tools.discovery.dashboard_guide_charts import chart_lines
 from services.a2ui_pages.catalogue import FEED_COMPONENTS, LAYOUT_COMPONENTS, RULES, describe_catalogue
 
 # The part names are the tool's parameter's (``actions_dashboards.GUIDE_PARTS``), so the two never drift apart.
 PARTS: Tuple[str, ...] = tuple(GUIDE_PARTS)
-PAGE_PART, RULES_PART, COMPONENTS_PART, EXAMPLE_PART = PARTS
+PAGE_PART, RULES_PART, COMPONENTS_PART, CHARTS_PART, EXAMPLE_PART = PARTS
 
 GUIDE_INDEX: Tuple[str, ...] = (
     "Before you compose a dashboard or add a tile, read every part of the guide: call platform_read_dashboard with "
-    "part \"page\", then \"rules\", \"components\" and \"example\", one part a call. Each part fits in one answer. "
+    "part \"page\", then \"rules\", \"components\", \"charts\" and \"example\", one part a call. Each part fits "
+    "in one answer. "
     "A change to tiles already there needs no guide: use platform_change_dashboard. One tile in the chat needs only "
     "the rules: use platform_show_dashboard_tile.",
     "page: what a dashboard document is (one A2UI createSurface message), its ids, its tree and its bindings.",
     "rules: feeds and the three forms of a source, every in whole seconds, shapes and their field paths (each "
     "starts with /), binding a tile to a feed's data, time words, the reads only managers see, layout and choice.",
     "components: each component a dashboard can place, with its properties.",
+    "charts: every chart kind, when to use each, the pairs and grid shapes and a figure's trend.",
     "example: one whole dashboard that passes every check: copy its form.",
 )
 EXAMPLE_SAYS = ("The worked example: one whole dashboard document that passes the page check and the feeds check, "
@@ -103,6 +108,7 @@ _PART_LINES: Mapping[str, Callable[[], List[Any]]] = {
     PAGE_PART: _page_lines,
     RULES_PART: feed_rules,
     COMPONENTS_PART: component_lines,
+    CHARTS_PART: chart_lines,
     EXAMPLE_PART: _example_lines,
 }
 
@@ -119,6 +125,6 @@ def guide_index() -> List[str]:
 
 
 __all__ = [
-    "COMPONENTS_PART", "EXAMPLE_PART", "EXAMPLE_SAYS", "GUIDE_INDEX", "PAGE_PART", "PARTS", "RULES_PART",
+    "CHARTS_PART", "COMPONENTS_PART", "EXAMPLE_PART", "EXAMPLE_SAYS", "GUIDE_INDEX", "PAGE_PART", "PARTS", "RULES_PART",
     "component_lines", "guide_index", "part_lines",
 ]

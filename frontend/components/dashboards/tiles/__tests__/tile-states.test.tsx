@@ -22,6 +22,7 @@ import {
   askToConnect,
   lastRefreshed,
   partialLine,
+  tileMenu,
 } from '@/lib/dashboards/labels'
 import {
   ADDED_NOT_SAVED,
@@ -66,6 +67,11 @@ async function drawStates(tile: TileContextValue) {
 
 function lineOf(tile: HTMLElement): HTMLElement {
   return within(tile).getByRole('status')
+}
+
+/** The names of the buttons a tile has. */
+function buttonsIn(tile: HTMLElement): readonly (string | null)[] {
+  return within(tile).queryAllByRole('button').map((button) => button.getAttribute('aria-label'))
 }
 
 function expectIcon(tile: HTMLElement): void {
@@ -131,9 +137,12 @@ describe('states 1 to 9, for a manager', () => {
     expect(lineOf(stat('hidden'))).toHaveTextContent(NOT_YOURS)
     for (const tile of [stat('paused'), chart('paused'), stat('hidden'), chart('hidden')]) {
       expectIcon(tile)
-      expect(within(tile).queryByRole('button')).toBeNull()
       expect(within(tile).queryByRole('link')).toBeNull()
     }
+    // A tile with no figures has no button at all. The paused chart keeps its figures (dated), so it has the tile's
+    // menu, for "Show the figures" (14 Dec 2026), and no other button: the state itself offers no action.
+    for (const tile of [stat('paused'), stat('hidden'), chart('hidden')]) expect(within(tile).queryByRole('button')).toBeNull()
+    expect(buttonsIn(chart('paused'))).toEqual([tileMenu(CHART)])
   })
 })
 

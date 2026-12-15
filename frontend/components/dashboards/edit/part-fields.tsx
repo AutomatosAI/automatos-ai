@@ -5,8 +5,8 @@
  * safely change by hand beyond what the part's frame holds (its title, its width and a chart's kind). A tile: a
  * figure's direction that is good; a table's rows shown, a list's items shown and its status colours
  * (./tone-fields.tsx, D22); a figure's target (./group-fields.tsx); and, for a source from a connected app, how often
- * it refreshes, with the line that says how many tiles share the source (changing it changes it for all of them). A
- * paragraph's words. What is added inside a section (./add-part.tsx).
+ * it refreshes, with the line that says how many tiles share the source (changing it changes it for all of them); a
+ * figure's trend line and a target drawn as a bar or a ring (./chart-fields.tsx, 14 Dec). A paragraph's words. What is added inside a section (./add-part.tsx).
  *
  * A figure against its target has no unit or format to change here, as a figure has none: they are said to Auto.
  *
@@ -42,6 +42,7 @@ import { isString } from '@/lib/described-pages/guards'
 
 import { sourceWhat } from '../tiles/source-line'
 import { AddPart } from './add-part'
+import { ChartFields } from './chart-fields'
 import { sharedSource } from './editor-model'
 import { CommitText, Field, Segmented } from './field-controls'
 import { TargetField } from './group-fields'
@@ -95,6 +96,7 @@ function TileSettings({ message, component, state, apply }: PartFieldsProps) {
       )}
       {component.component === 'List' && <ToneFields component={component} apply={apply} />}
       {component.component === 'Progress' && <TargetField component={component} apply={apply} />}
+      <ChartFields message={message} component={component} apply={apply} />
       {source !== null && (
         <Field label={EVERY_FIELD} under={source.what !== null && (
           <p className="mt-1 font-mono text-[10.5px] leading-normal text-muted-foreground" data-testid="shared-by">{sharedBy(source.tiles, source.what)}</p>

@@ -4,7 +4,8 @@
   four, an offset either way, written as a date or as seconds); a named read's period and range as days; a
   module feed's ``where`` filters; nothing for a feed that gives no parameter.
 * ``shows``: one sentence for each shape kind, with its ``where`` tests and its comparison; a field as written,
-  without the leading "/".
+  without the leading "/". More chart kinds (14 Dec 2026): a pairs shape, a grid shape (a cyclic bucket in words)
+  and a number shape's trend.
 
 Pure: no database.
 """
@@ -179,3 +180,24 @@ def test_describe_answers_both_as_new_plain_data():
 def test_a_definition_that_no_longer_passes_its_check_shows_nothing():
     assert unchecked_describe() == {"asks": [], "shows": UNCHECKED_SHOWS}
     assert "—" not in UNCHECKED_SHOWS
+
+
+# ── more chart kinds (14 Dec 2026): pairs, grid and a trend ──────────────────
+
+@pytest.mark.parametrize("shape,said", [
+    ({"kind": "pairs", "rows": "/customers", "x": {"field": "/orders"}, "y": {"field": "/spent"}, "label": "/name"},
+     "Each row as a point, orders against spent."),
+    ({"kind": "grid", "rows": "/tickets", "x": {"field": "/opened_at", "bucket": "day"}, "group": {"field": "/status"},
+      "y": {"agg": "count"}}, "How many tickets for each day of opened_at and status."),
+    ({"kind": "grid", "rows": "/tickets", "x": {"field": "/opened_at", "bucket": "hour_of_day"},
+      "group": {"field": "/opened_at", "bucket": "weekday"}, "y": {"agg": "avg", "field": "/wait"}},
+     "The average of wait for each hour of the day of opened_at and day of the week of opened_at."),
+    ({**COUNT, "trend": {"field": "/created_at", "bucket": "week"}},
+     "How many orders, with its course over the last 12 weeks of created_at."),
+    ({"kind": "sum", "rows": "/orders", "field": "/total_price", "compare": {"field": "/created_at", "bucket": "day"},
+      "trend": {"field": "/created_at", "bucket": "day"}},
+     "The sum of total_price, this day against the day before, by created_at, with its course over the last 12 days "
+     "of created_at."),
+])
+def test_pairs_grid_and_trend_say_what_they_show(shape, said):
+    assert shows_of(_tool(shape)) == said

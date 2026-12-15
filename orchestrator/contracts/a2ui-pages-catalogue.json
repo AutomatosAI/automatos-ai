@@ -111,6 +111,11 @@
           "binds": false
         },
         {
+          "name": "trend",
+          "required": false,
+          "binds": true
+        },
+        {
           "name": "format",
           "required": false,
           "binds": false
@@ -266,6 +271,11 @@
         },
         {
           "name": "unit",
+          "required": false,
+          "binds": false
+        },
+        {
+          "name": "ring",
           "required": false,
           "binds": false
         },

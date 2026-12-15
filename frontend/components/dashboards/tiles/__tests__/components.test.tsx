@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { formatValue } from '@/lib/dashboards/format'
 import { NO_FIGURE, NO_VALUE } from '@/lib/dashboards/labels'
+import { otherParts, partAlt } from '@/lib/dashboards/labels-chart-view'
 import { readMessage } from '@/lib/dashboards/__tests__/fixtures'
 
 import { chartSample, columnsSample, statSample, tableSample } from '../components-page/sample-components'
@@ -96,17 +97,20 @@ describe('Chart', () => {
   it('names each series of a chart with two in its legend', async () => {
     drawn(chartSample(NOW))
     const lines = await tile('Sales, this week against last')
-    expect(within(lines).getByText('This week')).toBeInTheDocument()
-    expect(within(lines).getByText('Last week')).toBeInTheDocument()
+    const legend = within(lines).getByRole('list')
+    expect(within(legend).getByText('This week')).toBeInTheDocument()
+    expect(within(legend).getByText('Last week')).toBeInTheDocument()
   })
 
-  it('draws five parts of seven and says so', async () => {
+  it('draws four parts of seven and folds the rest into Other, each share of the true whole (14 Dec)', async () => {
     drawn(chartSample(NOW))
     const parts = await tile('Sales this week, by product')
     const alt = within(parts).getByRole('img').getAttribute('aria-label') ?? ''
     expect(alt.match(/\d+%/g)).toHaveLength(5)
-    expect(alt).not.toMatch(/Mugs|Spoons|Other/)
-    expect(within(parts).getByText('Showing 5 of 7')).toBeInTheDocument()
+    expect(alt).not.toMatch(/Mugs|Spoons|Filters/)
+    expect(alt).toContain(partAlt(otherParts(3), '16%'))
+    expect(alt).toContain(partAlt('Coffee', '40%'))
+    expect(within(parts).queryByText(/^Showing/)).toBeNull()
   })
 })
 

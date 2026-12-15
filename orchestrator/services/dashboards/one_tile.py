@@ -17,16 +17,24 @@ core's catalogue. The tile's id and the feed's key are both the label as a key (
 ==========================================  ==================================================================
 shape                                       tile
 ==========================================  ==================================================================
-value, count, sum, avg, min, max            ``Stat`` on ``.../data/value`` (``change`` too, with ``compare``)
-the same, with a target                     ``Progress`` on ``.../data/value``, ``of`` the target
-series                                      ``Chart`` of ``kind`` (bar when left out) on ``.../data/points``
+value, count, sum, avg, min, max            ``Stat`` on ``.../data/value`` (``change`` too, with ``compare``;
+                                            ``trend`` on ``.../data/trend``, with ``trend``)
+the same, with a target                     ``Progress`` on ``.../data/value``, ``of`` the target (``ring: true``
+                                            when asked)
+series                                      ``Chart`` of ``kind`` (bar when left out) on ``.../data/points``: a
+                                            kind that draws one series of points
+pairs                                       ``Chart``, a scatter, on ``.../data/points``
+grid                                        ``Chart`` of ``kind`` (heatmap when left out; or stacked bars or
+                                            areas) on ``.../data/points``
 top                                         ``Table`` of two columns, the ``by`` and the agg, on ``.../data/rows``
 table keyed only title, second, status,     ``List`` on ``.../data/rows``
 time (and title among them)
 any other table                             ``Table`` of the shape's columns, a time column as a datetime
 ==========================================  ==================================================================
 
-The draft's checks (``draft.check_draft``) run on the result before anything is handed over.
+A kind that compares two or more series (bars and a line; stacked bars or areas from a series shape) needs more
+than one feed, so one tile never takes it: each measure is its own tile. The draft's checks (``draft.check_draft``)
+run on the result before anything is handed over.
 """
 from __future__ import annotations
 
@@ -35,15 +43,19 @@ import math
 import re
 import unicodedata
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
 from services.a2ui_pages.catalogue import (
-    A2UI_VERSION, BAR_KIND, CATALOG_ID, CHART_KINDS, COMPONENT_ID_MAX, FEEDS_EXTENSION, FEEDS_ROOT, LABEL_MAX, ROOT_ID,
+    A2UI_VERSION, CATALOG_ID, CHART_KINDS, COMPONENT_ID_MAX, FEEDS_EXTENSION, FEEDS_ROOT, LABEL_MAX, RING, ROOT_ID,
+    TREND,
 )
+from services.a2ui_pages.chart_kinds import CHART_KIND_RULES, GRID_DATA, POINTS_DATA, rule_of
 from services.a2ui_pages.formats import CURRENCY_PATTERN, CURRENCY_STYLE
 from services.dashboards.feeds.definition import Feed, checked_feed
 from services.dashboards.feeds.errors import FeedRefused
-from services.dashboards.shapes.check import AVG, COMPARE, COUNT, MAX, MIN, SERIES, SUM, TABLE, TOP, VALUE
+from services.dashboards.shapes.check import (
+    AVG, COMPARE, COUNT, GRID, MAX, MIN, PAIRS, SERIES, SUM, TABLE, TOP, VALUE,
+)
 from services.module_host.module_pages import UNFIT, PageProblem
 
 FIGURE_KINDS = (VALUE, COUNT, SUM, AVG, MIN, MAX)
@@ -64,13 +76,29 @@ TIME_SUFFIX = "_at"
 TOP_KEY, TOP_VALUE = "key", "value"
 AGG_WORDS: Mapping[str, str] = {COUNT: "Count", SUM: "Total", AVG: "Average", MIN: "Lowest", MAX: "Highest"}
 UNNAMED = "Item"
-LABEL_KEY, FEED_KEY, KIND_KEY, TARGET_KEY, CURRENCY_KEY, SAID_KEY = (
-    "label", "feed", "kind", "target", "currency", "described_as")
+LABEL_KEY, FEED_KEY, KIND_KEY, TARGET_KEY, CURRENCY_KEY, SAID_KEY, RING_KEY = (
+    "label", "feed", "kind", "target", "currency", "described_as", "ring")
+TRUE_WORDS, FALSE_WORDS = ("true", "yes"), ("false", "no")
+# The kinds one tile draws from each shape that is drawn as a chart, the first its default (more chart kinds): a
+# series shape gives one series of points, so a kind that takes one; a pairs shape a scatter; a grid shape a heatmap
+# or one-series stacked bars or areas.
+KINDS_FOR_SHAPE: Mapping[str, Tuple[str, ...]] = {
+    SERIES: tuple(rule.name for rule in CHART_KIND_RULES if rule.data == POINTS_DATA and rule.least == 1),
+    PAIRS: ("scatter",),
+    GRID: tuple(rule.name for rule in CHART_KIND_RULES if rule.data == GRID_DATA)
+    + tuple(rule.name for rule in CHART_KIND_RULES if rule.or_grid),
+}
 
 BAD_LABEL = f"Give the tile a label: text of 1 to {LABEL_MAX} characters, as the person would read it."
 BAD_KIND = "kind is a chart's kind: one of " + ", ".join(CHART_KINDS) + "."
-KIND_NOT_A_SERIES = ("kind is a chart's, and only a series shape is drawn as a chart: leave kind out, or give the "
-                     "feed a series shape.")
+KIND_NOT_A_SERIES = ("kind is a chart's, and only a series, pairs or grid shape is drawn as a chart: leave kind out, "
+                     "or give the feed one of those shapes.")
+KIND_NOT_FOR_SHAPE = ("kind {kind} does not fit a {shape} shape: a {shape} shape is drawn as {kinds}; leave kind out "
+                      "for {default}.")
+KIND_NEEDS_SERIES = ("kind {kind} compares two or more series, and one tile shows one feed: leave kind out, or show "
+                     "each measure as its own tile.")
+RING_NEEDS_TARGET = "ring is for a figure against a target: give target too, or leave ring out."
+BAD_RING = "ring is true or false."
 TARGET_NOT_A_FIGURE = ("target is for one figure (a value, count, sum, avg, min or max shape): leave it out for this "
                        "shape.")
 BAD_TARGET = "target is a number above 0: the target the person named."
@@ -90,6 +118,7 @@ class TileAsked:
     target: Optional[float] = None
     currency: Optional[str] = None
     described_as: Any = None
+    ring: bool = False
 
 
 def _refused(sentence: str) -> PageProblem:
@@ -127,9 +156,28 @@ def _kind_of(value: Any, shape_kind: str) -> Optional[str]:
         return None
     if value not in CHART_KINDS:
         raise _refused(BAD_KIND)
-    if shape_kind != SERIES:
+    kinds = KINDS_FOR_SHAPE.get(shape_kind)
+    if kinds is None:
         raise _refused(KIND_NOT_A_SERIES)
-    return value
+    if value in kinds:
+        return value
+    rule = rule_of(value)
+    if shape_kind == SERIES and rule is not None and rule.least > 1:
+        raise _refused(KIND_NEEDS_SERIES.format(kind=value))
+    raise _refused(KIND_NOT_FOR_SHAPE.format(kind=value, shape=shape_kind, kinds=", ".join(kinds),
+                                             default=kinds[0]))
+
+
+def _ring_of(value: Any, target: Optional[float]) -> bool:
+    """Whether a figure against its target is drawn as a ring: true or false, or its text."""
+    said = value.strip().lower() if isinstance(value, str) else value
+    if said is None or said is False or said in FALSE_WORDS:
+        return False
+    if said is not True and said not in TRUE_WORDS:
+        raise _refused(BAD_RING)
+    if target is None:
+        raise _refused(RING_NEEDS_TARGET)
+    return True
 
 
 def _target_of(value: Any, shape_kind: str) -> Optional[float]:
@@ -159,10 +207,10 @@ def tile_of(params: Mapping[str, Any]) -> TileAsked:
     key = tile_key(label)
     feed = _feed_of(key, params.get(FEED_KEY))
     shape_kind = feed.shape["kind"]
+    target = _target_of(params.get(TARGET_KEY), shape_kind)
     return TileAsked(label=label, key=key, feed=feed, kind=_kind_of(params.get(KIND_KEY), shape_kind),
-                     target=_target_of(params.get(TARGET_KEY), shape_kind),
-                     currency=_currency_of(params.get(CURRENCY_KEY), shape_kind),
-                     described_as=params.get(SAID_KEY))
+                     target=target, currency=_currency_of(params.get(CURRENCY_KEY), shape_kind),
+                     described_as=params.get(SAID_KEY), ring=_ring_of(params.get(RING_KEY), target))
 
 
 # ── laying the tile out ──────────────────────────────────────────────────────
@@ -196,15 +244,18 @@ def _last_part(pointer: str) -> str:
 
 def _figure(asked: TileAsked) -> Dict[str, Any]:
     if asked.target is not None:
+        ring = {RING: True} if asked.ring else {}
         return {"component": PROGRESS, "label": asked.label, "value": _bound(asked, "value"), "of": asked.target,
-                "format": _money_or_number(asked)}
+                **ring, "format": _money_or_number(asked)}
     change = {"change": _bound(asked, "change")} if COMPARE in asked.feed.shape else {}
-    return {"component": STAT, "label": asked.label, "value": _bound(asked, "value"), **change,
+    trend = {TREND: _bound(asked, TREND)} if TREND in asked.feed.shape else {}
+    return {"component": STAT, "label": asked.label, "value": _bound(asked, "value"), **change, **trend,
             "format": _money_or_number(asked)}
 
 
 def _chart(asked: TileAsked) -> Dict[str, Any]:
-    return {"component": CHART, "label": asked.label, "kind": asked.kind or BAR_KIND,
+    default = KINDS_FOR_SHAPE[asked.feed.shape["kind"]][0]
+    return {"component": CHART, "label": asked.label, "kind": asked.kind or default,
             "series": [{"label": asked.label, "points": _bound(asked, "points")}], **_money(asked)}
 
 
@@ -232,7 +283,8 @@ def _table(asked: TileAsked) -> Dict[str, Any]:
 
 
 _LAID_OUT: Mapping[str, Callable[[TileAsked], Dict[str, Any]]] = {
-    **{kind: _figure for kind in FIGURE_KINDS}, SERIES: _chart, TOP: _top, TABLE: _table,
+    **{kind: _figure for kind in FIGURE_KINDS}, SERIES: _chart, PAIRS: _chart, GRID: _chart, TOP: _top,
+    TABLE: _table,
 }
 
 
@@ -257,6 +309,7 @@ def one_tile_document(asked: TileAsked) -> Dict[str, Any]:
 
 
 __all__ = [
-    "BAD_CURRENCY", "BAD_KIND", "BAD_LABEL", "BAD_TARGET", "CURRENCY_NOT_TAKEN", "FIGURE_KINDS", "KIND_NOT_A_SERIES",
+    "BAD_CURRENCY", "BAD_KIND", "BAD_LABEL", "BAD_RING", "BAD_TARGET", "CURRENCY_NOT_TAKEN", "FIGURE_KINDS",
+    "KINDS_FOR_SHAPE", "KIND_NEEDS_SERIES", "KIND_NOT_A_SERIES", "KIND_NOT_FOR_SHAPE", "RING_NEEDS_TARGET",
     "TARGET_NOT_A_FIGURE", "TileAsked", "feed_definition", "one_tile", "one_tile_document", "tile_key", "tile_of",
 ]

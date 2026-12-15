@@ -3,9 +3,10 @@
 On a small model the owner said "change the chart to a line chart"; Auto had to write the whole document again to
 change one word, and the text it wrote was not valid JSON, so nothing reached the page. Auto's change tool
 (``platform_change_dashboard``) now names the change, and these functions make it: the ports of the edits a manager
-makes by hand on the page (``frontend/lib/dashboards/edit.ts``: ``setChartKind``, ``setLabel``, ``setColourEachBar``,
-``removePart``; ``frontend/lib/dashboards/width-edit.ts``: ``setWidth``, ``moveTo``), giving the same document for
-the same input, with the page's own sentences.
+makes by hand on the page (``frontend/lib/dashboards/edit.ts``: ``setLabel``, ``setColourEachBar``, ``removePart``;
+``frontend/lib/dashboards/width-edit.ts``: ``setWidth``, ``moveTo``), giving the same document for the same input,
+with the page's own sentences. A chart's kind, a target's ring and a figure's trend line are ``chart_edits.py``'s
+(more chart kinds, 14 Dec 2026), built on ``change_part`` here.
 
 Each answers an ``Edited``: a NEW document, or the one given and the sentence that says why it stays. Nothing given
 is ever changed. A document that is not a page reads as one with no parts, so every edit of it is refused with
@@ -23,7 +24,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from services.a2ui_pages.catalogue import (
-    CHART_KINDS, CHILDREN_KEY, COLOUR_EACH_BAR, COLUMNS_CHILDREN_MAX, COLUMNS_CHILDREN_MIN, COMPONENT_KEY,
+    CHILDREN_KEY, COLOUR_EACH_BAR, COLUMNS_CHILDREN_MAX, COLUMNS_CHILDREN_MIN, COMPONENT_KEY,
     FEED_COMPONENTS, FEED_KEY, FEEDS_EXTENSION, FEEDS_ROOT, FULL_WIDTH, ID_KEY, LABEL_MAX, PART_WIDTHS, ROOT_ID,
     SECTION, SECTION_CHILDREN_MAX, SECTION_CHILDREN_MIN, STACK_CHILDREN_MAX, STACK_CHILDREN_MIN, WIDTH_PROP,
     component_named,
@@ -114,11 +115,11 @@ def _with_children(part: Mapping[str, Any], children: Sequence[str]) -> Dict[str
     return {**part, CHILDREN_KEY: list(children)}
 
 
-def _without(part: Mapping[str, Any], key: str) -> Dict[str, Any]:
+def without_key(part: Mapping[str, Any], key: str) -> Dict[str, Any]:
     return {name: value for name, value in part.items() if name != key}
 
 
-def _change_part(document: Mapping[str, Any], part_id: str, check: Callable[[Mapping[str, Any]], Optional[str]],
+def change_part(document: Mapping[str, Any], part_id: str, check: Callable[[Mapping[str, Any]], Optional[str]],
                  edit: Callable[[Mapping[str, Any]], Dict[str, Any]]) -> Edited:
     """Change one part: ``check`` answers the sentence that refuses it, or None; ``edit`` the changed part."""
     part = part_of(document, part_id)
@@ -126,14 +127,6 @@ def _change_part(document: Mapping[str, Any], part_id: str, check: Callable[[Map
         return _refuse(document, NOT_ON_DASHBOARD)
     refused = check(part)
     return _done(_replaced(document, edit(part))) if refused is None else _refuse(document, refused)
-
-
-def set_chart_kind(document: Mapping[str, Any], part_id: str, kind: str) -> Edited:
-    """A chart's kind (``setChartKind``)."""
-    return _change_part(
-        document, part_id,
-        lambda part: None if part.get(COMPONENT_KEY) == CHART and kind in CHART_KINDS else NOT_A_CHART,
-        lambda part: {**part, KIND_KEY: kind})
 
 
 def _label_refusal(part: Mapping[str, Any], label: str) -> Optional[str]:
@@ -144,7 +137,7 @@ def _label_refusal(part: Mapping[str, Any], label: str) -> Optional[str]:
 
 def set_label(document: Mapping[str, Any], part_id: str, label: str) -> Edited:
     """A tile's label: 1 to ``LABEL_MAX`` characters (``setLabel``)."""
-    return _change_part(document, part_id, lambda part: _label_refusal(part, label),
+    return change_part(document, part_id, lambda part: _label_refusal(part, label),
                         lambda part: {**part, LABEL_KEY: label})
 
 
@@ -152,10 +145,10 @@ def set_colour_each_bar(document: Mapping[str, Any], part_id: str, on: bool) -> 
     """Whether a chart colours each bar (``setColourEachBar``): on is written ``colourEachBar: true``, off by leaving
     it out. The kind is not checked: on another kind it is kept and ignored."""
     def edit(part: Mapping[str, Any]) -> Dict[str, Any]:
-        rest = _without(part, COLOUR_EACH_BAR)
+        rest = without_key(part, COLOUR_EACH_BAR)
         return {**rest, COLOUR_EACH_BAR: True} if on else rest
 
-    return _change_part(document, part_id,
+    return change_part(document, part_id,
                         lambda part: None if part.get(COMPONENT_KEY) == CHART else NOT_A_CHART_COLOURS, edit)
 
 
@@ -171,10 +164,10 @@ def set_width(document: Mapping[str, Any], part_id: str, width: str) -> Edited:
         return _refuse(document, NOT_A_WIDTH)
 
     def edit(part: Mapping[str, Any]) -> Dict[str, Any]:
-        rest = _without(part, WIDTH_KEY)
+        rest = without_key(part, WIDTH_KEY)
         return rest if width == FULL_WIDTH else {**rest, WIDTH_KEY: width}
 
-    return _change_part(document, part_id, lambda part: None if takes_a_width(part) else NO_WIDTH, edit)
+    return change_part(document, part_id, lambda part: None if takes_a_width(part) else NO_WIDTH, edit)
 
 
 def child_range(container: Mapping[str, Any]) -> Tuple[int, int]:
@@ -288,6 +281,6 @@ __all__ = [
     "CANNOT_MOVE_ROOT", "CANNOT_REMOVE_ROOT", "Edited", "KIND_KEY", "LABEL_LENGTH", "LAST_PART", "NOT_A_CHART",
     "NOT_A_CHART_COLOURS", "NOT_A_PLACE", "NOT_A_POSITION", "NOT_A_TILE", "NOT_A_WIDTH", "NOT_INTO_A_ROW",
     "NOT_ON_DASHBOARD", "NO_WIDTH", "ROW_NEEDS_TWO", "SECTION_KEEPS_ONE", "child_range", "children_of", "is_tile",
-    "move_within", "parent_of", "part_of", "parts_of", "parts_under", "remove_part", "set_chart_kind",
-    "set_colour_each_bar", "set_label", "set_width", "takes_a_width", "uses_feed",
+    "change_part", "move_within", "parent_of", "part_of", "parts_of", "parts_under", "remove_part",
+    "set_colour_each_bar", "set_label", "set_width", "takes_a_width", "uses_feed", "without_key",
 ]

@@ -3,8 +3,9 @@
  * brief's, word for word; a sentence the page family already has is imported from it (re-exported here, so a
  * screen imports every dashboard sentence from this one file). A sentence with a name in it is a function.
  * Plain words, British spelling, no exclamation marks. Never "widget", "feed", "query", "document" or "component".
- * Two later blocks live beside it and are imported from where they are: the editor in place (./labels-in-place.ts)
- * and the "Tell Auto" bar (./labels-tell-auto.ts).
+ * Later blocks live beside it and are imported from where they are: the editor in place (./labels-in-place.ts), the
+ * "Tell Auto" bar (./labels-tell-auto.ts), choosing a chart's kind and a tile's new options (./labels-charts.ts) and
+ * what a chart draws (./labels-chart-view.ts).
  */
 import type { ChartKind, DashboardComponentName, GoodDirection, StatusTone } from '@/lib/a2ui/limits'
 import type { VersionStatus } from './types'
@@ -196,7 +197,18 @@ export const CHART_KIND_WORDS: Readonly<Record<ChartKind, string>> = {
   bar: 'Bars',
   line: 'Lines',
   area: 'Area',
-  parts: 'Parts of a whole',
+  parts: 'Divided bar',
+  'bar-horizontal': 'Bars across',
+  'bar-stacked': 'Stacked bars',
+  'bar-line': 'Bars and a line',
+  'area-stacked': 'Stacked areas',
+  pie: 'Pie',
+  donut: 'Donut',
+  treemap: 'Treemap',
+  funnel: 'Funnel',
+  radar: 'Radar',
+  scatter: 'Scatter',
+  heatmap: 'Heatmap',
 }
 export const GOOD_WORDS: Readonly<Record<GoodDirection, string>> = {
   up: 'Up',
@@ -394,20 +406,24 @@ export function withAsk(line: string, ask: string): string {
 export function showing(count: number, total: number | null): string {
   return total === null ? `Showing ${count}` : `Showing ${count} of ${total}`
 }
-/** What a chart is, for a screen reader, by its kind. */
+/** What a chart is, for a screen reader, by its kind (the renderers add its parts, points or cells; their phrases are
+ * ./labels-chart-view.ts). */
 export const CHART_KIND_ALT: Readonly<Record<ChartKind, string>> = {
   bar: 'bar chart',
   line: 'line chart',
   area: 'area chart',
   parts: 'parts of a whole',
-}
-/** A chart's text alternative: "Orders by day, 27 Nov to 10 Dec: bar chart", or without the span. */
-export function chartAlt(label: string, kind: string, span: readonly [string, string] | null): string {
-  return span === null ? `${label}: ${kind}` : `${label}, ${span[0]} to ${span[1]}: ${kind}`
-}
-/** One part of a whole for a screen reader: "Coffee 42%". */
-export function partAlt(label: string, share: string): string {
-  return `${label} ${share}`
+  'bar-horizontal': 'bar chart across',
+  'bar-stacked': 'stacked bar chart',
+  'bar-line': 'bar chart with a line',
+  'area-stacked': 'stacked area chart',
+  pie: 'pie chart',
+  donut: 'donut chart',
+  treemap: 'treemap',
+  funnel: 'funnel',
+  radar: 'radar chart',
+  scatter: 'scatter chart',
+  heatmap: 'heatmap',
 }
 
 // ===== How a tile is made, drawn (components/dashboards/tiles/how-made-sheet.tsx) =====
@@ -450,10 +466,10 @@ export const COMPONENTS_WORKSPACE_FAILED = 'Your workspace could not be loaded.'
 export const COMPONENTS_FAILED_TITLE = 'The components failed to load'
 export const COMPONENT_NOTES: Readonly<Record<DashboardComponentName, string>> = {
   List: 'title 13.5/500 · second line: muted-foreground · status: a chip in words, in the ink of its tone (success, warn-ink, destructive) when the list colours its word, else plain · time: mono 11 at the end · footer: Showing n of total',
-  Progress: 'figure: mono 32/500, the target beside it in muted-foreground · bar: primary on secondary, the share in words and figures',
+  Progress: 'figure: mono 32/500, the target beside it in muted-foreground · bar: primary on secondary, the share in words and figures · or a ring, chosen per tile, in the same tokens',
   Section: 'a rule on top · its title as a heading · its parts under it, gap 16 · never inside another Section',
-  Stat: 'value: mono 32/500 · change: success or destructive only when good is set',
-  Chart: 'series: chart-1 to chart-5, in order · axes and grid: border · labels: mono 10.5, muted-foreground',
+  Stat: 'value: mono 32/500 · change: success or destructive only when good is set · trend line: muted-foreground, its last point chart-1',
+  Chart: 'series and parts: chart-1 to chart-5, in order, never repeated; past five, Other in muted-foreground · gaps between slices and stacks: card · a heatmap: chart-1 at five strengths · axes and grid: border · labels: mono 10.5, muted-foreground; inside a mark, foreground',
   Table: 'header: mono 10.5 capitals · rules: border · figures right-aligned in mono · footer: Showing n of total',
   Heading: 'heading role 20/500 · no frame, no source',
   Text: 'text role 14/1.55, at most 72 characters a line · no frame, no source',
@@ -464,8 +480,8 @@ export const COMPONENT_TOKENS: Readonly<Record<DashboardComponentName, readonly 
   List: ['border', 'foreground', 'muted-foreground', 'success', 'warn-ink', 'destructive'],
   Progress: ['primary', 'secondary', 'muted-foreground'],
   Section: ['border', 'foreground'],
-  Stat: ['card', 'border', 'radius', 'success', 'destructive'],
-  Chart: ['chart-1', 'chart-2', 'chart-3', 'chart-4', 'chart-5', 'border', 'muted-foreground'],
+  Stat: ['card', 'border', 'radius', 'success', 'destructive', 'muted-foreground', 'chart-1'],
+  Chart: ['chart-1', 'chart-2', 'chart-3', 'chart-4', 'chart-5', 'card', 'border', 'foreground', 'muted-foreground'],
   Table: ['border', 'muted-foreground'],
   Heading: ['foreground'],
   Text: ['foreground'],
@@ -713,6 +729,9 @@ export const SETTING_WORDS: Readonly<Record<string, string>> = {
   tones: 'status colours',
   width: 'width',
   place: 'place on the dashboard',
+  colourEachBar: 'colours of its bars',
+  ring: 'ring or bar',
+  trend: 'trend line',
 }
 export const OTHER_SETTINGS = 'how it shows its figures'
 export const NOTHING_BEFORE = 'Nothing was shown before.'

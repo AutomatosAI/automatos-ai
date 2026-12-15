@@ -5,6 +5,9 @@
  * in words, the size in mono, the change's label). The line takes `success` or `destructive` only by the `good`
  * direction, the text colour when there is none, and a screen reader hears "better" or "worse". No change given
  * draws no line. No value draws a dash, which a screen reader hears as "No figure".
+ *
+ * More chart kinds (14 Dec 2026): a `trend` (literal points, or bound to the tile's own feed's `/data/trend`) draws the
+ * figure's recent course under it as a small line (./stat-sparkline.tsx); without one, nothing more is drawn.
  */
 import { ArrowDown, ArrowUp } from 'lucide-react'
 
@@ -15,6 +18,7 @@ import type { AlertOp, AlertSeverity, AlertStatus, FeedThresholds } from '@/lib/
 import { cn } from '@/lib/utils'
 
 import { statChangeOf, type ChangeTone, type StatChange } from './stat-change'
+import { StatSparkline } from './stat-sparkline'
 
 export interface StatViewProps {
   readonly value: unknown
@@ -22,6 +26,8 @@ export interface StatViewProps {
   readonly changeLabel?: string
   readonly good?: GoodDirection
   readonly format?: ValueFormat
+  /** The figure's recent course: points, drawn as a small line under it. */
+  readonly trend?: unknown
   readonly thresholds?: FeedThresholds | null
   readonly alertStatus?: AlertStatus | null
   readonly alertOp?: AlertOp | null
@@ -97,7 +103,7 @@ export function Figure({ text }: { text: string }) {
 }
 
 export function StatView({
-  value, change, changeLabel, good, format, thresholds, alertStatus, alertOp, alertSeverity, showsFigures,
+  value, change, changeLabel, good, format, trend, thresholds, alertStatus, alertOp, alertSeverity, showsFigures,
 }: StatViewProps) {
   const text = showsFigures ? formatValue(value, format) : ''
   const line = showsFigures ? statChangeOf(change, good, format) : null
@@ -119,6 +125,7 @@ export function StatView({
         )}
       </div>
       {line && <ChangeLine change={line} changeLabel={changeLabel} />}
+      {showsFigures && trend !== undefined && <StatSparkline trend={trend} format={format} />}
     </>
   )
 }

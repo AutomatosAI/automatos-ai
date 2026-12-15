@@ -21,7 +21,6 @@ import {
   moveDown,
   moveUp,
   removePart,
-  setChartKind,
   setColourEachBar,
   setFeedEvery,
   setGoodDirection,
@@ -29,6 +28,7 @@ import {
   setTableLimit,
   setText,
 } from '../edit'
+import { setChartKind } from '../chart-edit'
 import { NOT_A_CHART_COLOURS } from '../labels-in-place'
 import type { PageComponent, PageMessage } from '../types'
 import { WORKED_DOCUMENT } from './fixtures'

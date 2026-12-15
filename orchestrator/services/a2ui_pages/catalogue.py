@@ -23,7 +23,15 @@ means ``full``, so a page saved before it draws as it did. A dashboard is laid o
 A colour for each bar (12 Dec 2026): a ``Chart`` takes an optional ``colourEachBar`` (``COLOUR_EACH_BAR_PROP``), true
 or false, never a binding. Absent means false, so a page saved before it draws as it did. It is honoured on a
 ``bar`` chart with one series, each bar taking the next of the theme's chart colours as the parts of a whole do, and
-ignored on every other kind, so switching the kind away and back keeps it.
+ignored on every other kind, so switching the kind away and back keeps it. With more than five bars it draws one
+colour: a colour is never used twice, as two bars of one colour would read as the same thing.
+
+More chart kinds (14 Dec 2026, the owner's decision): a ``Chart`` is one of the fifteen kinds of ``chart_kinds.py``,
+the four it could be before first and unchanged. A point may carry a ``group`` (a heatmap's row, a stack's segment)
+and a ``label`` (a scatter point's name); every other kind ignores them, so no point saved before changes meaning. A
+``Stat`` takes an optional ``trend``, its recent course drawn as a small line, and a ``Progress`` an optional
+``ring``, true or false, never a binding: its share drawn as a ring instead of a bar. What each kind takes (its
+series, its points) is checked by ``chart_rules.py`` and, against its feeds, by the dashboards' ``chart_fit.py``.
 """
 from __future__ import annotations
 
@@ -33,6 +41,7 @@ from typing import Any, Dict, Mapping, Optional, Tuple
 
 from services.a2ui_pages.actions import BUTTON_ACTION, EVENT_NAMES, NAME, PAGE, RECORD_NAME_FORM, RECORD_NAME_PATTERN
 from services.a2ui_pages.catalog_json import document_of
+from services.a2ui_pages.chart_kinds import CHART_KINDS, POINT_GROUP, POINT_LABEL, POINT_X, POINT_Y, TREND_POINTS_MAX
 from services.a2ui_pages.formats import FORMAT, FORMAT_STYLES
 from services.a2ui_pages.kinds import (
     Bindable, Children, Choice, Distinct, Field, Fields, Flag, ListOf, MapOf, Number, Scalar, Text, may_bind,
@@ -96,9 +105,10 @@ UNIT_MAX = 16
 STATUS_TONES: Tuple[str, ...] = ("good", "warn", "bad")
 TONES_MAX = 12
 STATUS_WORD_MAX = 60
-CHART_KINDS: Tuple[str, ...] = ("bar", "line", "area", "parts")
 BAR_KIND = CHART_KINDS[0]
 COLOUR_EACH_BAR = "colourEachBar"
+COLOUR_EACH_BAR_MOST = 5   # the theme's chart colours: with more bars than these, one colour
+TREND, RING = "trend", "ring"
 GOOD_DIRECTIONS: Tuple[str, ...] = ("up", "down", "none")
 # A part's width on a dashboard (D23, decided by the owner, 11 Dec 2026): how many of the grid's 12 columns it spans.
 GRID_COLUMNS = 12
@@ -182,12 +192,19 @@ WIDTH_PROP = Prop("width", Choice(PART_WIDTHS), False,
                   "narrow screen draws every part full width. It is ignored on a child of a Columns, whose parts stay "
                   "equal, and on a module's page.")
 COLOUR_EACH_BAR_PROP = Prop(COLOUR_EACH_BAR, Flag(), False,
-                            f"True or false, never a binding: on a {BAR_KIND} chart with one series, each bar takes "
-                            "the next of the theme's chart colours. False when left out; ignored on other kinds.")
+                            f"True or false, never a binding: on a {BAR_KIND} chart with one series and at most "
+                            f"{COLOUR_EACH_BAR_MOST} bars, each bar takes the next theme chart colour; with more, "
+                            "one colour. False when left out; ignored on other kinds.")
 FEED_PROP = Prop(FEED_KEY, FEED_NAME, False,
                  "The key of a feed the dashboard declares: the tile's frame shows its source, when it was refreshed "
                  "and a failure in words.")
-POINT = Fields((Field("x", Scalar(POINT_X_MAX, booleans=False)), Field("y", Number())))
+# A point: x and y; group and label only where the chart's kind reads them (chart_kinds.py), ignored elsewhere.
+POINT = Fields((
+    Field(POINT_X, Scalar(POINT_X_MAX, booleans=False)),
+    Field(POINT_Y, Number()),
+    Field(POINT_GROUP, Scalar(POINT_X_MAX, booleans=False), required=False),
+    Field(POINT_LABEL, Scalar(POINT_X_MAX, booleans=False), required=False),
+))
 SERIES = Fields((
     Field("label", LABEL),
     Field("points", Bindable(ListOf(POINT, 0, POINTS_MAX))),
@@ -220,6 +237,15 @@ TONES_PROP = Prop("tones", Distinct(ListOf(STATUS_TONE, 0, TONES_MAX), "status",
 TARGET_PROP = Prop("of", Bindable(Number()), True,
                    "The target the figure is measured against: a number, or a binding to one in the page's data. A "
                    "target a manager types is kept here as the number.")
+# A Stat's recent course (more chart kinds, 14 Dec 2026), drawn as a small line under the figure.
+TREND_PROP = Prop(TREND, Bindable(ListOf(POINT, 0, TREND_POINTS_MAX)), False,
+                  f"The figure's recent course, drawn as a small line under it: up to {TREND_POINTS_MAX} {{x, y}}, "
+                  "or a binding to .../data/trend of the tile's own feed, a count, sum, avg, min or max shape with a "
+                  "trend.")
+# A Progress drawn as a ring (more chart kinds, 14 Dec 2026), chosen per tile, as colourEachBar is.
+RING_PROP = Prop(RING, Flag(), False,
+                 "True or false, never a binding: true draws the share of the target as a ring, false (or left out) as "
+                 "a bar.")
 TILE = Fields((Field("label", LABEL), Field("type", NAME), Field("where", WHERE, required=False)))
 SORT = Fields((Field("by", NAME), Field("order", Choice(SORT_ORDERS))))
 
@@ -273,21 +299,25 @@ FEED: Tuple[Component, ...] = (
                                           "against, such as \"on last week\"."),
         Prop("good", Choice(GOOD_DIRECTIONS), False,
              "Which way of the change is good: " + ", ".join(GOOD_DIRECTIONS) + "."),
+        TREND_PROP,
         FORMAT_PROP,
         FEED_PROP,
         WIDTH_PROP,
     ), "One figure and its label, and the change against the period before."),
     Component("Chart", (
         _label(True, "what the chart shows"),
-        Prop("kind", Choice(CHART_KINDS), True, "The kind of chart: " + ", ".join(CHART_KINDS) + "."),
+        Prop("kind", Choice(CHART_KINDS), True,
+             "The kind of chart, one of: " + ", ".join(CHART_KINDS) + ". The guide's charts part says when each "
+             "fits, how many series it takes and which shape feeds it."),
         Prop("series", ListOf(SERIES, SERIES_MIN, SERIES_MAX), True,
              f"{SERIES_MIN} to {SERIES_MAX} series, each {{label, points}}: points is a list of up to {POINTS_MAX} "
-             "{x, y}, or a binding to one."),
+             "{x, y, group?, label?}, or a binding to one. group is a heatmap's row or a stack's part, label a "
+             "scatter point's name; other kinds ignore both."),
         FORMAT_PROP,
         FEED_PROP,
         COLOUR_EACH_BAR_PROP,
         WIDTH_PROP,
-    ), "A chart: bars, a line, an area, or the parts of a whole."),
+    ), "A chart: bars, lines, areas, the parts of a whole, a funnel, a radar, a scatter or a heatmap."),
     Component("Table", (
         _label(True, "what the table lists"),
         Prop("columns", ListOf(TABLE_COLUMN, TABLE_COLUMNS_MIN, TABLE_COLUMNS_MAX), True,
@@ -320,6 +350,7 @@ FEED: Tuple[Component, ...] = (
         TARGET_PROP,
         Prop("unit", Text(UNIT_MAX), False,
              f"Plain text of 1 to {UNIT_MAX} characters written after the figure and the target, such as kg."),
+        RING_PROP,
         FORMAT_PROP,
         FEED_PROP,
         WIDTH_PROP,
@@ -392,7 +423,8 @@ RULES: Tuple[str, ...] = (
     f"Exactly one component has the id \"{ROOT_ID}\". Every other one is a child of exactly one "
     f"{either(CONTAINER_NAMES)}: a tree, with no loop and nothing left over. Children are a list of ids, never "
     f"a template. A {SECTION} is never inside another {SECTION}, at any depth.",
-    "A property that binds (text, value, change, points, rows, a List's items and a Progress's of) takes a value or "
+    "A property that binds (text, value, change, points, rows, a List's items, a Stat's trend and a Progress's of) "
+    "takes a value or "
     "exactly {\"@path\": \"<JSON Pointer>\"}. Nothing else binds, and nothing is called: the catalogue has no "
     "functions.",
     f"A dashboard uses only {', '.join(LAYOUT_COMPONENTS + FEED_COMPONENTS)}. It declares its feeds in "
@@ -439,12 +471,13 @@ def catalog_document() -> Dict[str, Any]:
 
 
 __all__ = [
-    "A2UI_VERSION", "BAR_KIND", "CATALOG_ID", "CATALOGUE", "CHILDREN_KEY", "COLOUR_EACH_BAR", "COMPONENTS",
+    "A2UI_VERSION", "BAR_KIND", "CATALOG_ID", "CATALOGUE", "CHART_KINDS", "CHILDREN_KEY", "COLOUR_EACH_BAR",
+    "COLOUR_EACH_BAR_MOST", "COMPONENTS",
     "COMPONENTS_MAX", "COMPONENTS_MIN",
     "COMPONENT_ID_PATTERN", "COMPONENT_KEY", "COMPONENT_NAMES", "CONTAINER_NAMES", "Component", "DASHBOARD",
     "DOCUMENT_MAX_BYTES", "FEED_COMPONENTS", "FEED_KEY", "FEED_KEY_PATTERN", "FEEDS_EXTENSION", "FEEDS_MAX",
     "FEEDS_ROOT", "FULL_WIDTH", "GRID_COLUMNS", "ID_KEY", "LAYOUT_COMPONENTS", "LOCKED_KEY", "MODULE_PAGE", "ON_ANY",
-    "ON_MODULE", "PAGE_EXTENSION", "PAGE_KINDS", "PART_WIDTHS", "Prop", "RECORD_COMPONENTS", "ROOT_ID", "RULES",
-    "SECTION", "STATUS_TONES", "TONES_MAX", "WIDTH_SPANS", "catalog_document", "component_named",
-    "describe_catalogue", "either",
+    "ON_MODULE", "PAGE_EXTENSION", "PAGE_KINDS", "PART_WIDTHS", "POINTS_MAX", "Prop", "RECORD_COMPONENTS", "RING",
+    "ROOT_ID", "RULES", "SECTION", "STATUS_TONES", "TONES_MAX", "TREND", "WIDTH_SPANS", "catalog_document",
+    "component_named", "describe_catalogue", "either",
 ]

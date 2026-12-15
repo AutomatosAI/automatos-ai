@@ -89,7 +89,8 @@ SHAPE_TOP_KEYS = _keys_of(shape_check.KEYS_OF.values()) - DEFINITION_KEYS
 SHAPE_PARTS: Mapping[str, Any] = {
     shape_check.X: shape_parts.X_KEYS, shape_check.Y: shape_parts.Y_KEYS, shape_check.COMPARE: shape_parts.COMPARE_KEYS,
     shape_check.COLUMNS: shape_parts.COLUMN_KEYS, shape_check.SORT: shape_parts.SORT_KEYS,
-    shape_check.WHERE: shape_where.TEST_KEYS,
+    shape_check.WHERE: shape_where.TEST_KEYS, shape_check.TREND: shape_parts.TREND_KEYS,
+    shape_check.GROUP: shape_parts.X_KEYS,
 }
 PARTS_WITH: Mapping[str, Tuple[str, ...]] = {
     name: tuple(part for part, lists in SHAPE_PARTS.items() if name in _keys_of((lists,)))
@@ -352,9 +353,13 @@ def _checked_datasource_shape(key: str, raw_shape: Any) -> Dict[str, Any]:
             return {"kind": sk}
         raise _refused(BAD_DS_SHAPE, key)
     try:
-        return checked_shape(raw_shape, where=where_of(key))
+        shape = checked_shape(raw_shape, where=where_of(key))
     except ShapeRefused as refused:
         raise FeedRefused(refused.message) from None
+    # A query answers a value, series or a table: never a scatter's pairs, a heatmap's grid or a figure's trend.
+    if shape["kind"] in (shape_check.PAIRS, shape_check.GRID) or shape_check.TREND in shape:
+        raise _refused(BAD_DS_SHAPE, key)
+    return shape
 
 
 def _checked_every(key: str, kind: str, value: Mapping[str, Any]) -> Optional[int]:

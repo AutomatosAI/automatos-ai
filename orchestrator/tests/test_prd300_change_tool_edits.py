@@ -13,7 +13,7 @@ import pytest
 
 from services.a2ui_pages.catalogue import CATALOG_ID, COLOUR_EACH_BAR, DASHBOARD, LABEL_MAX
 from services.a2ui_pages.document import checked_page, dashboard_surface_id, feeds_of
-from services.dashboards import edits
+from services.dashboards import chart_edits, edits
 from services.dashboards.change import (
     NO_CHANGE, NO_SUCH_TILE, NO_TILE_NAMED, NOT_A_KIND, NOT_A_PLACE_NUMBER, REMOVE_ALONE, TWO_TILES, Change,
     apply_change, change_of, find_tile,
@@ -62,7 +62,7 @@ def week():
 def test_a_charts_kind_changes_and_nothing_else(week):
     given = copy.deepcopy(week)
 
-    edited = edits.set_chart_kind(week, CHART_ID, "line")
+    edited = chart_edits.set_chart_kind(week, CHART_ID, "line")
 
     assert edited.refused is None and _parts(edited.document)[CHART_ID]["kind"] == "line"
     assert {key: part for key, part in _parts(edited.document).items() if key != CHART_ID} == {
@@ -71,9 +71,9 @@ def test_a_charts_kind_changes_and_nothing_else(week):
     _passes(edited.document)
 
 
-@pytest.mark.parametrize("part_id, kind", [("done", "line"), (CHART_ID, "pie")])
+@pytest.mark.parametrize("part_id, kind", [("done", "line"), (CHART_ID, "spiral")])
 def test_a_kind_on_a_figure_or_an_unknown_kind_is_refused_with_the_pages_sentence(week, part_id, kind):
-    edited = edits.set_chart_kind(week, part_id, kind)
+    edited = chart_edits.set_chart_kind(week, part_id, kind)
 
     assert edited.refused == edits.NOT_A_CHART and edited.document == week
 
@@ -170,7 +170,7 @@ def test_a_move_the_page_refuses_is_refused_with_its_sentence(part_id, index, se
 
 
 def test_a_document_that_is_not_a_page_has_no_parts():
-    assert edits.set_chart_kind({"version": "1.0"}, CHART_ID, "line").refused == edits.NOT_ON_DASHBOARD
+    assert chart_edits.set_chart_kind({"version": "1.0"}, CHART_ID, "line").refused == edits.NOT_ON_DASHBOARD
 
 
 # ── the change tool's parameters ──────────────────────────────────────────────
@@ -187,7 +187,7 @@ def test_the_parameters_read_as_a_change():
 
 @pytest.mark.parametrize("params, sentence", [
     ({}, NO_CHANGE), ({"remove": False}, NO_CHANGE), ({"remove": True, "kind": "line"}, REMOVE_ALONE),
-    ({"kind": "pie"}, NOT_A_KIND), ({"move_to": 0}, NOT_A_PLACE_NUMBER), ({"move_to": True}, NOT_A_PLACE_NUMBER),
+    ({"kind": "spiral"}, NOT_A_KIND), ({"move_to": 0}, NOT_A_PLACE_NUMBER), ({"move_to": True}, NOT_A_PLACE_NUMBER),
     ({"move_to": "first"}, NOT_A_PLACE_NUMBER), ({"move_to": 1.5}, NOT_A_PLACE_NUMBER), ({"colour_each_bar": "maybe"}, "colour_each_bar is true or false."),
     ({"label": 5}, "label is text.")])
 def test_parameters_of_the_wrong_form_are_refused_with_a_sentence(params, sentence):

@@ -9,8 +9,10 @@ that says what to send instead, and nothing is changed.
 * **The tile** is named by its component id as the document gives it, or by its label (trimmed, compared without
   case). An id wins over a label. No match, or a label two tiles share, is refused naming the tiles there are, id
   and label, so the next call can name one.
-* **The changes**, at least one: ``kind`` (a chart's kind), ``width``, ``label``, ``colour_each_bar`` (true writes
-  ``colourEachBar: true``, false removes it, as the page does), ``move_to`` (its place among the parts it sits
+* **The changes**, at least one: ``kind`` (a chart's kind, where the chart's feed fits it: ``chart_edits.py``),
+  ``width``, ``label``, ``colour_each_bar`` (true writes ``colourEachBar: true``, false removes it, as the page
+  does), ``ring`` (a Progress drawn as a ring or a bar), ``trend`` (a Stat's trend line shown or hidden, where its
+  own feed's shape has a trend), ``move_to`` (its place among the parts it sits
   with, counted from 1), or ``remove`` (true), which is the only change of its call. Several are made in that
   order, each on the result of the one before; one that does not apply to the tile refuses the whole call.
   A true or false may come as the text ``"true"`` or ``"false"``, and a place as the text of a whole number.
@@ -24,16 +26,17 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from services.a2ui_pages.catalogue import CHART_KINDS, COMPONENT_KEY, ID_KEY, ROOT_ID, SECTION, either
 from services.a2ui_pages.document import feeds_of
+from services.dashboards.chart_edits import set_chart_kind, set_progress_ring, set_stat_trend
 from services.dashboards.edits import (
-    KIND_KEY, Edited, children_of, move_within, parent_of, part_of, parts_of, remove_part, set_chart_kind,
-    set_colour_each_bar, set_label, set_width,
+    KIND_KEY, Edited, children_of, move_within, parent_of, part_of, parts_of, remove_part, set_colour_each_bar,
+    set_label, set_width,
 )
 from services.module_host.errors import shown
 from services.module_host.module_pages import UNFIT, PageProblem
 
-TILE, KIND, WIDTH, LABEL, COLOUR_EACH_BAR, REMOVE, MOVE_TO = (
-    "tile", "kind", "width", "label", "colour_each_bar", "remove", "move_to")
-CHANGES: Tuple[str, ...] = (KIND, WIDTH, LABEL, COLOUR_EACH_BAR, REMOVE, MOVE_TO)
+TILE, KIND, WIDTH, LABEL, COLOUR_EACH_BAR, RING, TREND, REMOVE, MOVE_TO = (
+    "tile", "kind", "width", "label", "colour_each_bar", "ring", "trend", "remove", "move_to")
+CHANGES: Tuple[str, ...] = (KIND, WIDTH, LABEL, COLOUR_EACH_BAR, RING, TREND, REMOVE, MOVE_TO)
 TRUE_WORDS, FALSE_WORDS = ("true", "yes"), ("false", "no")
 LABEL_KEY, TITLE_KEY = "label", "title"
 FIRST_PLACE = 1
@@ -50,6 +53,8 @@ NO_SUCH_TILE = "The dashboard has no tile {named}. Its tiles are: {tiles}. Name 
 NO_TILES = "The dashboard has no tile {named}, and no labelled tiles: name a part by its id."
 TWO_TILES = "More than one tile is labelled {named}: {tiles}. Name the one you mean by its id."
 NOT_FOR_THIS_TILE = "{tile} is a {component}, so nothing was changed: {sentence}"
+RING_SAID, BAR_SAID = "it is now drawn as a ring", "it is now drawn as a bar"
+TREND_SHOWN, TREND_HIDDEN = "its trend line is now shown", "its trend line is now hidden"
 ON_THE_DASHBOARD = "the dashboard"
 IN_THE_SECTION = "the section {title}"
 
@@ -62,6 +67,8 @@ class Change:
     width: Optional[str] = None
     label: Optional[str] = None
     colour_each_bar: Optional[bool] = None
+    ring: Optional[bool] = None
+    trend: Optional[bool] = None
     remove: bool = False
     move_to: Optional[int] = None
 
@@ -123,8 +130,10 @@ def change_of(params: Mapping[str, Any]) -> Change:
     width = _text(params, WIDTH)
     change = Change(kind=kind.lower() if kind else None, width=width.lower() if width else None,
                     label=_text(params, LABEL), colour_each_bar=_flag(params, COLOUR_EACH_BAR),
+                    ring=_flag(params, RING), trend=_flag(params, TREND),
                     remove=_flag(params, REMOVE) is True, move_to=_place(params))
-    others = (change.kind, change.width, change.label, change.colour_each_bar, change.move_to)
+    others = (change.kind, change.width, change.label, change.colour_each_bar, change.ring, change.trend,
+              change.move_to)
     given = [value for value in others if value is not None]
     if change.remove and given:
         raise _refused(REMOVE_ALONE)
@@ -198,6 +207,12 @@ def _changed(document: Mapping[str, Any], part: Dict[str, Any], change: Change) 
     if change.colour_each_bar is not None:
         changed = _kept(set_colour_each_bar(changed, part_id, change.colour_each_bar), part)
         said.append("each bar now has its own colour" if change.colour_each_bar else "its bars now share one colour")
+    if change.ring is not None:
+        changed = _kept(set_progress_ring(changed, part_id, change.ring), part)
+        said.append(RING_SAID if change.ring else BAR_SAID)
+    if change.trend is not None:
+        changed = _kept(set_stat_trend(changed, part_id, change.trend), part)
+        said.append(TREND_SHOWN if change.trend else TREND_HIDDEN)
     if change.label is not None:
         changed = _kept(set_label(changed, part_id, change.label), part)
         said.append(f"its label is now {shown(change.label)}")
@@ -220,7 +235,8 @@ def apply_change(document: Mapping[str, Any], part_id: str, change: Change) -> A
 
 
 __all__ = [
-    "Applied", "CHANGES", "COLOUR_EACH_BAR", "Change", "KIND", "LABEL", "MOVE_TO", "NOT_A_KIND",
+    "Applied", "BAR_SAID", "CHANGES", "COLOUR_EACH_BAR", "Change", "KIND", "LABEL", "MOVE_TO", "NOT_A_KIND", "RING",
+    "RING_SAID", "TREND", "TREND_HIDDEN", "TREND_SHOWN",
     "NOT_A_PLACE_NUMBER", "NOT_FOR_THIS_TILE", "NO_CHANGE", "NO_SUCH_TILE", "NO_TILES", "NO_TILE_NAMED",
     "REMOVE", "REMOVE_ALONE", "TILE", "TWO_TILES", "WIDTH", "apply_change", "change_of", "find_tile", "tile_words",
 ]

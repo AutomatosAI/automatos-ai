@@ -202,7 +202,7 @@ def test_the_label_is_the_tiles_key(label, key):
 @pytest.mark.parametrize("change, sentence", [
     ({"label": None}, one_tile.BAD_LABEL), ({"label": "   "}, one_tile.BAD_LABEL),
     ({"label": "x" * 61}, one_tile.BAD_LABEL),
-    ({"kind": "pie"}, one_tile.BAD_KIND),
+    ({"kind": "spiral"}, one_tile.BAD_KIND),
     ({"feed": _feed(COUNT), "kind": "line"}, one_tile.KIND_NOT_A_SERIES),
     ({"target": 10}, one_tile.TARGET_NOT_A_FIGURE),
     ({"feed": _feed(COUNT), "target": 0}, one_tile.BAD_TARGET),
@@ -290,7 +290,7 @@ def test_a_refused_trial_is_its_sentence(switched_on, owner, checks, monkeypatch
 
 
 def test_a_refused_value_is_its_sentence_and_nothing_is_checked_or_tried(switched_on, owner, checks, trial):
-    assert _show(kind="pie") == {"success": False, "error": one_tile.BAD_KIND}
+    assert _show(kind="spiral") == {"success": False, "error": one_tile.BAD_KIND}
     assert checks == [] and trial.tried == []
 
 
@@ -355,7 +355,7 @@ def test_the_tool_is_registered_with_flat_parameters_but_the_feed():
     properties = definition.parameters["properties"]
 
     assert definition.parameters["required"] == ["label", "feed"]
-    assert set(properties) == {"label", "feed", "kind", "target", "currency", "described_as"}
+    assert set(properties) == {"label", "feed", "kind", "target", "ring", "currency", "described_as"}
     assert [name for name, prop in properties.items() if prop["type"] in ("object", "array")] == ["feed"]
     assert properties["kind"]["enum"] == list(CHART_KINDS)
     assert (definition.permission_level, definition.admin_only, definition.requires_confirmation) == (

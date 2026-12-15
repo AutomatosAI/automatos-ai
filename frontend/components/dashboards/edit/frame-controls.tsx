@@ -3,8 +3,9 @@
 /**
  * PRD-300 D24 (editing in place) — the controls on a part's edit frame, in the look of the Command Center's Customize
  * (components/activity/widgets/command-centre-dashboard.tsx `WidgetFrameControls`): the drag handle, and a strip of
- * 10 px chips, the chosen one pressed (`aria-pressed`, `primary`): its width (Quarter, Third, Half, 2/3, Full), a
- * chart's kind (the catalogue's kinds, in the frame's words) and a bar chart's colours (One colour, Colour each bar). Each chip has its words; nothing rests on the colour.
+ * 10 px chips, the chosen one pressed (`aria-pressed`, `primary`): its width (Quarter, Third, Half, 2/3, Full) and a
+ * bar chart's colours (One colour, Colour each bar); a chart's kind is a select of its own (./kind-select.tsx). Each
+ * chip has its words; nothing rests on the colour.
  * Then the small buttons: Ask Auto and Remove ("More" is ./part-more.tsx).
  */
 import { GripVertical, Sparkles, X } from 'lucide-react'

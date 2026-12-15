@@ -1,7 +1,7 @@
 /**
  * PRD-300 US-215, D24 and the page at rest (owner's decision of 12 Dec 2026) — changing a dashboard by hand, in place.
  * Edit, beside the title, turns the open dashboard itself editable: the parts of an older dashboard laid out in rows are laid out by width, and that alone draws no
- * band. Each part's frame carries its width chips, a chart's kind chips, Remove, More and Ask Auto; a title changes by
+ * band. Each part's frame carries its width chips, a chart's kind chooser, Remove, More and Ask Auto; a title changes by
  * clicking it; a part is dragged to its place, before or after another; "More" holds the less common fields and Move up
  * and Move down. Each change makes a copy that the page draws with the shown figures and the changed parts marked,
  * unsaved, without asking the draft route. A refused edit says why and changes nothing. No control changes a tile's
@@ -58,6 +58,8 @@ vi.mock('@/lib/dashboards/describe', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/dashboards/describe')>()),
   describeDashboard: describeTurn,
 }))
+// The kind chooser's select, as a native one (./select-mock.tsx).
+vi.mock('@/components/ui/select', async () => (await import('./select-mock')).NATIVE_SELECT)
 vi.mock('@/components/dashboards/tiles/dashboard-surface', async () => {
   const { LiveSurface } = await import('@/components/dashboards/tiles/live-surface')
   return { DashboardSurface: LiveSurface }
@@ -68,6 +70,7 @@ import { draftAnswerOf, holdTurn, refusal, savedChange, settled } from '@/compon
 import { dataOf, readOf } from '@/components/dashboards/open/__tests__/open-fixtures'
 import { DASHBOARD_ID, RECORD, WORKED_DOCUMENT } from '@/lib/dashboards/__tests__/fixtures'
 import { useDraftStore } from '@/lib/dashboards/draft-store'
+import { CHART_KIND_GROUPS } from '@/lib/a2ui/chart-kinds'
 import { setLabel, setTableLimit } from '@/lib/dashboards/edit'
 import {
   ASK_AUTO_LINE,
@@ -90,10 +93,12 @@ import {
   SHOWN_NOW_OUTCOME,
   TABLE_LIMIT_FIELD,
   WAITING_BY_YOU,
+  CHART_KIND_WORDS,
   WORDS_FIELD,
   sharedBy,
   tileMenu,
 } from '@/lib/dashboards/labels'
+import { KIND_NEEDS_PAIRS } from '@/lib/dashboards/labels-charts'
 import { DONE, EDIT } from '@/lib/dashboards/labels-at-rest'
 import {
   BAR_COLOUR_WORDS,
@@ -146,6 +151,9 @@ async function openEditor(): Promise<HTMLElement> {
 }
 
 const chip = (group: string, words: string) => within(screen.getByRole('group', { name: group })).getByRole('button', { name: words })
+/** A chart's kind chooser. */
+const kindOf = (name: string) => within(screen.getByRole('group', { name: partKinds(name) })).getByRole('combobox') as HTMLSelectElement
+const pickKind = (name: string, kind: string) => fireEvent.change(kindOf(name), { target: { value: kind } })
 
 /** The bar's field. */
 function field(): HTMLTextAreaElement {
@@ -219,13 +227,26 @@ describe('editing in place', () => {
     expect(screen.getByRole('region', { name: EDITOR_TITLE })).toBeInTheDocument()
   })
 
-  it('changes a chart’s kind with its chips; only a chart has them', async () => {
+  it('changes a chart’s kind with its chooser of fifteen kinds; only a chart has one', async () => {
     await openEditor()
-    expect(chip(partKinds(CHART), 'Bars')).toHaveAttribute('aria-pressed', 'true')
+    expect(kindOf(CHART).value).toBe('bar')
+    expect(within(kindOf(CHART)).getAllByRole('option').map((option) => option.textContent)).toEqual(
+      CHART_KIND_GROUPS.flatMap((group) => group.kinds.map((kind) => CHART_KIND_WORDS[kind])),
+    )
     expect(screen.queryByRole('group', { name: partKinds(FIGURES) })).toBeNull()
-    fireEvent.click(chip(partKinds(CHART), 'Lines'))
+    pickKind(CHART, 'pie')
     await expectUnsaved([CHART])
-    await waitFor(() => expect(chip(partKinds(CHART), 'Lines')).toHaveAttribute('aria-pressed', 'true'))
+    await waitFor(() => expect(kindOf(CHART).value).toBe('pie'))
+  })
+
+  it('refuses a kind the chart’s data does not fit, says why on the part, and changes nothing', async () => {
+    await openEditor()
+    pickKind(CHART, 'scatter')
+    await waitFor(() => expect(within(frame('tasks_chart')).getByTestId('part-refused')).toHaveTextContent(KIND_NEEDS_PAIRS))
+    // The page's own sentence, in a person's words: never the server's, which names a feed for Auto.
+    expect(within(frame('tasks_chart')).getByTestId('part-refused')).not.toHaveTextContent(/\bfeed\b/i)
+    expect(kindOf(CHART).value).toBe('bar')
+    expect(screen.queryByRole('region', { name: DRAFT })).toBeNull()
   })
 
   it('colours each bar of a bar chart with its colour chips, beside the kind; a kind but bars hides them and keeps the choice', async () => {
@@ -235,9 +256,9 @@ describe('editing in place', () => {
     fireEvent.click(chip(partBarColours(CHART), BAR_COLOUR_WORDS.each))
     await expectUnsaved([CHART])
     await waitFor(() => expect(chip(partBarColours(CHART), BAR_COLOUR_WORDS.each)).toHaveAttribute('aria-pressed', 'true'))
-    fireEvent.click(chip(partKinds(CHART), 'Lines'))
+    pickKind(CHART, 'line')
     await waitFor(() => expect(screen.queryByRole('group', { name: partBarColours(CHART) })).toBeNull())
-    fireEvent.click(chip(partKinds(CHART), 'Bars'))
+    pickKind(CHART, 'bar')
     await waitFor(() => expect(chip(partBarColours(CHART), BAR_COLOUR_WORDS.each)).toHaveAttribute('aria-pressed', 'true'))
   })
 

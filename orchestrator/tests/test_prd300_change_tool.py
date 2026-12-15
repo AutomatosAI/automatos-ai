@@ -357,8 +357,8 @@ def test_the_tool_is_registered_with_flat_parameters_only():
     properties = definition.parameters["properties"]
 
     assert definition.parameters["required"] == ["dashboard_id", "tile"]
-    assert set(properties) == {"dashboard_id", "tile", "kind", "width", "label", "colour_each_bar", "remove",
-                               "move_to"}
+    assert set(properties) == {"dashboard_id", "tile", "kind", "width", "label", "colour_each_bar", "ring", "trend",
+                               "remove", "move_to"}
     assert all(prop["type"] not in ("object", "array") for prop in properties.values())
     assert properties["kind"]["enum"] == list(CHART_KINDS) and properties["width"]["enum"] == list(PART_WIDTHS)
     assert definition.permission_level == "write" and not definition.admin_only
