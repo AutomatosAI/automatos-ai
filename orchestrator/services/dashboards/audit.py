@@ -66,9 +66,12 @@ def _actor(caller: PageCaller, details: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 def audit(db: Session, caller: PageCaller, dashboard: Dashboard, action: str, details: Mapping[str, Any]) -> None:
-    """Add the act's audit row to the caller's transaction: who, which dashboard, what, and ``details``."""
+    """Add the act's audit row to the caller's transaction: who, which dashboard, what, and ``details``. A key's or an
+    agent's row is flushed: the act's own answer reads its maker's name from it, before the caller commits."""
     db.add(AuditLog(workspace_id=dashboard.workspace_id, action=action, resource_type=AUDIT_RESOURCE,
                     resource_id=str(dashboard.id), resource_name=dashboard.title, **_actor(caller, details)))
+    if maker_of(caller) is not None:
+        db.flush()
 
 
 def audit_workspace(db: Session, caller: PageCaller, action: str, details: Mapping[str, Any]) -> None:

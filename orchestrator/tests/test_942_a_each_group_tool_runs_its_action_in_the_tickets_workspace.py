@@ -106,9 +106,12 @@ def test_the_writes_say_so_and_the_rest_only_read():
     # PRD-255 US-014: propose_brand_kit files a card; save_approved_brand_kit saves what the owner approved.
     # PRD-256 F430: the Socials group drafts, changes and submits posts (never approves or publishes);
     # add_social_topics adds researched topics to a plan's content bank (the research playbook's one write).
+    # PRD-300 (15 Dec 2026): the dashboards group saves and changes dashboards; a try or a check spends tries.
     assert writes == {"generate_document", "run_playbook", "create_template", "update_template",
                       "propose_brand_kit", "save_approved_brand_kit",
-                      "create_social_post", "update_social_post", "submit_social_post", "add_social_topics"}
+                      "create_social_post", "update_social_post", "submit_social_post", "add_social_topics",
+                      "try_dashboard_feed", "draft_dashboard", "save_dashboard", "change_dashboard",
+                      "update_dashboard", "restore_dashboard_version", "refresh_dashboard", "delete_dashboard"}
 
 
 @pytest.mark.parametrize("name, arguments, words", [

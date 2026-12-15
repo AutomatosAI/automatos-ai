@@ -217,11 +217,11 @@ PYTHONPATH=orchestrator:clients/automatos-cli/src \
 
 | Key preset | MCP default (tools / 5-turn est. tokens) | MCP `?tools=all` (tools / 5-turn est. tokens) | CLI + `agent-guide` (5 turns, curated) | CLI + `agent-guide` + on-demand `describe` (5 turns) | Reduction vs MCP default (with describe) | Reduction vs `?tools=all` |
 |---|---|---|---|---|---|---|
-| `read_everything` | 14 / 13,320 (2,664/turn) | 148 / 124,505 (24,901/turn) | 1,200 (240/turn) | 1,744 (+544 describe) | **86.9%** | **98.6%** |
-| `read_and_write` | 17 / 19,285 (3,857/turn) | 271 / 300,055 (60,011/turn) | 1,200 (240/turn) | 2,702 (+1,502 describe) | **86.0%** | **99.1%** |
+| `read_everything` | 14 / 13,320 (2,664/turn) | 148 / 124,505 (24,901/turn) | 1,220 (244/turn) | 1,764 (+544 describe) | **86.8%** | **98.6%** |
+| `read_and_write` | 17 / 19,285 (3,857/turn) | 271 / 300,055 (60,011/turn) | 1,220 (244/turn) | 2,722 (+1,502 describe) | **85.9%** | **99.1%** |
 
-*Note:* the table was measured with an `automatos agent-guide` of `960` bytes (`240` estimated tokens). Naming
-`dashboards` in it has since added 14 bytes, and it stays under the `<= 250` token budget. These figures
+*Note:* measured with dashboards switched off. `automatos agent-guide` is `974` bytes (`244` estimated tokens, under the
+`<= 250` token budget). These figures
 measure static schema and instruction overhead; full end-to-end coding-agent turn-count comparisons require live agent
 runs against a deployed install (PRD-302 §10).
 

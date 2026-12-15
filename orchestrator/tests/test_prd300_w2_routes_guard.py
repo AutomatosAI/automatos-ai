@@ -14,6 +14,7 @@ from uuid import uuid4
 
 import pytest
 
+from api import dashboards_common
 from config import config
 from tests import helpers_prd288_w1_modules as h
 from tests import helpers_prd300_dashboards as d

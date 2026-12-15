@@ -90,8 +90,8 @@ DASHBOARD_TOOL_SPECS: Tuple[Dict[str, Any], ...] = (
     _spec(
         "try_dashboard_feed",
         "Run one feed definition once and store nothing. It answers the feed's status, the reason if it failed, and "
-        "the outline of its data (keys, types and lengths, never a value). Change the shape until the outline has "
-        "what the tile binds to. A workspace has a limited number of tries an hour.",
+        "the names of the keys its shape writes, never a value or a count. Change the shape until the keys are the "
+        "ones the tile binds to. A workspace has a limited number of tries an hour.",
         try_parameters(),
     ),
     _spec(
