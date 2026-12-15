@@ -108,6 +108,12 @@ function parseSource(value: unknown): FeedSource | null {
   if (value.kind === 'module' && isNonEmptyString(value.module)) {
     return Object.freeze({ kind: 'module', module: value.module, name: value.name })
   }
+  if (value.kind === 'datasource' && isNonEmptyString(value.connection_id)) {
+    const engine = value.engine === undefined ? null : value.engine
+    if (isStringOrNull(engine)) {
+      return Object.freeze({ kind: 'datasource', connection_id: value.connection_id, engine, name: value.name })
+    }
+  }
   return null
 }
 

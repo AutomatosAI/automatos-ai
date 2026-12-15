@@ -1,5 +1,5 @@
 {
-  "route_count": 1182,
+  "route_count": 1183,
   "routes": [
     {
       "method": "GET",
@@ -1216,6 +1216,10 @@
     {
       "method": "POST",
       "path": "/api/dashboards/{dashboard_id}/refresh"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dashboards/{dashboard_id}/stream"
     },
     {
       "method": "PUT",

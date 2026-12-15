@@ -298,6 +298,8 @@ FEED: Tuple[Component, ...] = (
         Prop("limit", Number(TABLE_LIMIT_MIN, TABLE_LIMIT_MAX, integer=True), False,
              f"How many rows to show, {TABLE_LIMIT_MIN} to {TABLE_LIMIT_MAX}."),
         FEED_PROP,
+        Prop("presentation", Choice(("default", "log")), False,
+             "Row layout: default table or compact monospace log rows."),
         WIDTH_PROP,
     ), "Rows and columns, with how many rows there are in all."),
     Component("List", (

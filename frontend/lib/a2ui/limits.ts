@@ -27,6 +27,7 @@ export const BUTTON_EVENTS = {
 } as const
 
 export const CHART_KINDS = ['bar', 'line', 'area', 'parts'] as const
+export const TABLE_PRESENTATIONS = ['default', 'log'] as const
 export const GOOD_DIRECTIONS = ['up', 'down', 'none'] as const
 /** A List's status colours (catalogue.py STATUS_TONES, D22): which status words are good, a warning or bad. */
 export const STATUS_TONES = ['good', 'warn', 'bad'] as const
@@ -47,6 +48,7 @@ export type ModulePageComponentName = (typeof MODULE_PAGE_COMPONENT_NAMES)[numbe
 export type ButtonEventName = keyof typeof BUTTON_EVENTS
 export type TileComponentName = (typeof TILE_COMPONENT_NAMES)[number]
 export type ChartKind = (typeof CHART_KINDS)[number]
+export type TablePresentation = (typeof TABLE_PRESENTATIONS)[number]
 export type GoodDirection = (typeof GOOD_DIRECTIONS)[number]
 export type StatusTone = (typeof STATUS_TONES)[number]
 export type FormatStyle = (typeof FORMAT_STYLES)[number]

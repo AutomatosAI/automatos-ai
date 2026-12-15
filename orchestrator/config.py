@@ -2661,6 +2661,14 @@ class Config:
     DASHBOARD_LIVE_FEEDS_PER_WORKSPACE: int = int(os.getenv("DASHBOARD_LIVE_FEEDS_PER_WORKSPACE", "25"))
     # Optional external PromQL/LogQL AST validation sidecar base URL (PRD-308 D2).
     DASHBOARD_TELEMETRY_AST_SIDECAR_URL: str = os.getenv("DASHBOARD_TELEMETRY_AST_SIDECAR_URL", "").strip()
+    # How often (seconds) the dedicated telemetry ticker claims due datasource feeds (PRD-308 D3).
+    DASHBOARD_TELEMETRY_TICK_SECONDS: int = int(os.getenv("DASHBOARD_TELEMETRY_TICK_SECONDS", "5"))
+    # Grace window (seconds) after the last SSE viewer disconnects before stopping live polls (PRD-308 D3).
+    DASHBOARD_STREAM_GRACE_SECONDS: int = int(os.getenv("DASHBOARD_STREAM_GRACE_SECONDS", "30"))
+    # Maximum concurrent dashboard SSE streams per authenticated user (PRD-308 §5.3).
+    DASHBOARD_SSE_MAX_PER_USER: int = int(os.getenv("DASHBOARD_SSE_MAX_PER_USER", "10"))
+    # Maximum concurrent dashboard SSE streams per workspace (PRD-308 §5.3).
+    DASHBOARD_SSE_MAX_PER_WORKSPACE: int = int(os.getenv("DASHBOARD_SSE_MAX_PER_WORKSPACE", "50"))
     # The last day (UTC, an ISO date) a module package whose files arrive may ship a page in the old page format,
     # automatos-page/v1 (PRD-300 Wave 2, D19): it is converted to A2UI then. After it such a package is refused at
     # install or update; a package stored before is still converted when it is read (services/module_host/page_format).
