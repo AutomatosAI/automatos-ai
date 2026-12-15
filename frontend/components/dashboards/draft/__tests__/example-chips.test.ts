@@ -17,7 +17,7 @@ import {
   newIdeaFromApp,
 } from '@/lib/dashboards/labels-tell-auto'
 
-import { appsRead, exampleChips, type ConnectedApp } from '../example-chips'
+import { appsRead, datasourcesRead, exampleChips, type ConnectedApp } from '../example-chips'
 
 const APPS: readonly ConnectedApp[] = [
   { app: 'SHOP', label: 'Shop' },
@@ -57,5 +57,30 @@ describe('the example chips', () => {
       label: IDEAS_FROM_APPS,
       sentences: [DESCRIBE_EXAMPLE, newIdeaFromApp('Shop'), newIdeaFromApp('Mail')],
     })
+  })
+
+  it('deduplicates already-read telemetry datasources and reserves space when many apps are connected', () => {
+    const withDs = {
+      ...WORKED_DOCUMENT,
+      createSurface: {
+        ...WORKED_DOCUMENT.createSurface,
+        metadata: {
+          extensions: {
+            app_automatos_feeds: {
+              prom_up: { source: { kind: 'datasource', connection_id: 'ds-used', engine: 'prometheus', query: 'up' } },
+            },
+          },
+        },
+      },
+    }
+    expect(datasourcesRead(withDs)).toEqual(new Set(['ds-used']))
+    const unused = { connection_id: 'ds-new', name: 'Loki Prod', engine: 'loki', name_label: 'Loki Prod (loki)' }
+    const used = { connection_id: 'ds-used', name: 'Cluster Prom', engine: 'prometheus', name_label: 'Cluster Prom (prometheus)' }
+    expect(exampleChips(withDs, [], [], [used, unused]).sentences).toContain('Add live metrics from Loki Prod')
+    expect(exampleChips(withDs, [], [], [used, unused]).sentences).not.toContain('Add live metrics from Cluster Prom')
+    const manyApps = ['A', 'B', 'C', 'D'].map((k) => ({ app: k, label: k }))
+    const chips = exampleChips(null, [], manyApps, [used])
+    expect(chips.sentences).toHaveLength(4)
+    expect(chips.sentences.some((s) => s.includes('Cluster Prom'))).toBe(true)
   })
 })

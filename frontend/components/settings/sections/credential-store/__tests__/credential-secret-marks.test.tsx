@@ -120,7 +120,7 @@ describe.each(MARKS)('a field marked %s', (_mark, secret) => {
     await act(async () => { fireEvent.click(card.getByRole('button', { name: 'Save key' })) })
 
     await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1))
-    expect(api.update).toHaveBeenCalledWith(1, { credential_data: { host: 'db.example', token: 'fake-new-value' } })
+    expect(api.update).toHaveBeenCalledWith(1, { credential_data: { token: 'fake-new-value' } })
   })
 
   it('has a masked box in the add form', async () => {

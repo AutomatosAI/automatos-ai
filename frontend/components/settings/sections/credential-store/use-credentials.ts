@@ -66,17 +66,31 @@ export function useCredentialTypes() {
 
 export interface CredentialDetail {
   readonly type: CredentialType
-  /** Non-secret values only. */
+  /** Non-secret values only (returned server-side under PRD-309 D3). */
   readonly values: Readonly<Record<string, unknown>>
   /** The names of the secret fields that hold a value. */
   readonly secretsSet: readonly string[]
+  /** Storage/source kind (internal_encrypted | aws_secrets_manager | azure_key_vault). */
+  readonly sourceKind: string
+  /** Non-secret external vault reference metadata when sourceKind != internal_encrypted. */
+  readonly externalSourceConfig: Readonly<Record<string, unknown>> | null
+  /** Server-computed workspace resources referencing this credential. */
+  readonly usedBy?: readonly { readonly kind?: string; readonly id?: string; readonly name: string; readonly href?: string | null }[]
 }
 
 async function readDetail(id: number): Promise<CredentialDetail> {
   const full = (await getCredential(id)) as CredentialWithData
   const type = await getCredentialType(full.credential_type_id)
+  const hasServerSplit = full.plain_fields !== undefined || full.secrets_set !== undefined
   const data = full.credential_data ?? {}
-  return { type, values: plainValues(type.schema_definition, data), secretsSet: setSecretNames(type.schema_definition, data) }
+  return {
+    type,
+    values: hasServerSplit ? (full.plain_fields ?? {}) : plainValues(type.schema_definition, data),
+    secretsSet: hasServerSplit ? (full.secrets_set ?? []) : setSecretNames(type.schema_definition, data),
+    sourceKind: full.source_kind ?? 'internal_encrypted',
+    externalSourceConfig: full.external_source_config ?? null,
+    usedBy: full.used_by,
+  }
 }
 
 export function useCredentialDetail(id: number) {

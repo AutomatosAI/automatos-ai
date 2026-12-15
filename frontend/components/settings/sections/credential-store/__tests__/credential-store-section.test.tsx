@@ -202,7 +202,7 @@ describe('a credential opened in place', () => {
     await act(async () => { fireEvent.click(secret.getByRole('button', { name: 'Save key' })) })
 
     await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1))
-    expect(api.update).toHaveBeenCalledWith(1, { credential_data: { host: 'db.example', password: 'fresh-value-1' } })
+    expect(api.update).toHaveBeenCalledWith(1, { credential_data: { password: 'fresh-value-1' } })
     expect(screen.queryByTestId(SECTION_SAVE_BAR_TEST_ID)).not.toBeInTheDocument()
   })
 
@@ -264,6 +264,34 @@ describe('Delete and Test', () => {
     api.del.mockResolvedValue(undefined)
     await act(async () => { fireEvent.click(box.getByRole('button', { name: 'Delete credential' })) })
     await waitFor(() => expect(api.del).toHaveBeenCalledWith(1))
+  })
+
+  it('Delete surfaces 409 used_by conflict and confirms force=true detach on second submit', async () => {
+    serve([row()])
+    renderSection()
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Prod DB' }))
+
+    const box = within(await screen.findByTestId('confirm-with-tick'))
+    fireEvent.click(box.getByRole('checkbox'))
+
+    const conflictErr = Object.assign(new Error('Conflict'), {
+      status: 409,
+      body: {
+        detail: {
+          message: 'Credential is currently referenced by active resources. Pass ?force=true to detach and delete.',
+          used_by: [{ kind: 'telemetry_datasource', id: 'ds-1', name: 'Prod Prom (prometheus)', href: '/tools#telemetry-datasources' }],
+        },
+      },
+    })
+    api.del.mockRejectedValueOnce(conflictErr)
+    await act(async () => { fireEvent.click(box.getByRole('button', { name: 'Delete credential' })) })
+
+    expect(await box.findByText(/It is used by Prod Prom/)).toBeInTheDocument()
+    expect(box.getByRole('button', { name: 'Detach and delete' })).toBeEnabled()
+
+    api.del.mockResolvedValueOnce(undefined)
+    await act(async () => { fireEvent.click(box.getByRole('button', { name: 'Detach and delete' })) })
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith(1, { force: true }))
   })
 
   it('Test says its result in words', async () => {

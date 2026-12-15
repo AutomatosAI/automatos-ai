@@ -6,13 +6,16 @@ import type { Credential, CredentialFieldDefinition } from '@/lib/api/credential
 
 import { EXPIRED_WORD, TEST_WORDS } from './copy'
 
-/** What uses a credential, where the read says (a later server answer; absent today). */
+/** What uses a credential, where the read says (populated server-side under PRD-309). */
 export interface CredentialUse {
+  readonly kind?: string
+  readonly id?: string
   readonly name: string
+  readonly href?: string | null
 }
 
 /** One entry of the list read, plus the facts a later server answer may add. */
-export type CredentialRow = Credential & {
+export type CredentialRow = Omit<Credential, 'used_by'> & {
   readonly used_by?: readonly CredentialUse[]
   readonly created_by_name?: string | null
 }

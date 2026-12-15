@@ -1504,6 +1504,75 @@ ALL_CREDENTIAL_TYPES = [
         ],
         "is_system": True,
     },
+    {
+        "name": "telemetry_bearer_token",
+        "display_name": "Telemetry Bearer Token (Prometheus / Loki)",
+        "category": "observability",
+        "icon": "activity",
+        "description": "Bearer token for read-only Prometheus or Loki telemetry datasources (local encrypted or external vault)",
+        "schema_definition": [
+            {
+                "displayName": "Bearer Token",
+                "name": "token",
+                "type": "password",
+                "required": True,
+                "description": "Bearer token sent in Authorization header",
+                "typeOptions": {"password": True},
+            },
+        ],
+        "is_system": True,
+    },
+    {
+        "name": "telemetry_basic_auth",
+        "display_name": "Telemetry Basic Auth (Prometheus / Loki)",
+        "category": "observability",
+        "icon": "activity",
+        "description": "HTTP Basic credentials for read-only Prometheus or Loki telemetry datasources",
+        "schema_definition": [
+            {
+                "displayName": "Username",
+                "name": "username",
+                "type": "string",
+                "required": True,
+                "description": "HTTP Basic username",
+            },
+            {
+                "displayName": "Password",
+                "name": "password",
+                "type": "password",
+                "required": True,
+                "description": "HTTP Basic password or API token",
+                "typeOptions": {"password": True},
+            },
+        ],
+        "is_system": True,
+    },
+    {
+        "name": "telemetry_custom_header",
+        "display_name": "Telemetry Custom Header (Prometheus / Loki)",
+        "category": "observability",
+        "icon": "activity",
+        "description": "Custom authentication header for read-only Prometheus or Loki telemetry datasources",
+        "schema_definition": [
+            {
+                "displayName": "Header Name",
+                "name": "header_name",
+                "type": "string",
+                "required": True,
+                "placeholder": "X-API-Key",
+                "description": "HTTP header name",
+            },
+            {
+                "displayName": "Header Value",
+                "name": "header_value",
+                "type": "password",
+                "required": True,
+                "description": "Secret header value",
+                "typeOptions": {"password": True},
+            },
+        ],
+        "is_system": True,
+    },
 
     # Add more credential types here... (n8n has 400+)
     # This is a curated subset - the system supports unlimited custom types

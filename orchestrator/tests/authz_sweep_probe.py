@@ -124,6 +124,8 @@ def main() -> None:
                         # PRD-266 api/mobile_push.py digest now: the caller's own
                         # person and membership gate (404 / 403 before anything runs).
                         or "user_pk = _digest_asker(db, ctx)" in src
+                        # PRD-309 Wave 4 api/auth_cli.py: Enterprise human session + step-up gate.
+                        or "CLI authorization requires a signed-in Enterprise human session" in src
                     ),
                     # PRD-277 US-302 (test_prd277_safe_methods_change_nothing.py): the writes the
                     # endpoint and its dependencies make in their own source, and whether the

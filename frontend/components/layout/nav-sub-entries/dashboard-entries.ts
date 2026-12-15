@@ -10,25 +10,40 @@
  */
 import type { MenuChild, MenuDocument, MenuEntry, MenuSection } from '@/lib/menu/types'
 import type { DashboardListItem } from '@/lib/dashboards/types'
-import { NEW_DASHBOARD } from '@/lib/dashboards/labels-at-rest'
+import { NEW_DASHBOARD, dashboardAlertsLabel } from '@/lib/dashboards/labels-at-rest'
 
-import { NEW_DASHBOARD_HREF, dashboardHref } from '@/components/dashboards/page/hrefs'
+import { DASHBOARD_ALERTS_HREF, NEW_DASHBOARD_HREF, dashboardHref } from '@/components/dashboards/page/hrefs'
 
 /** The id core serves the Dashboards entry with (orchestrator/services/core_menu/entries.py). */
 export const DASHBOARDS_ENTRY_ID = 'dashboards'
 export const NEW_DASHBOARD_CHILD_ID = `${DASHBOARDS_ENTRY_ID}/new`
+export const ALERTS_CHILD_ID = `${DASHBOARDS_ENTRY_ID}/alerts`
 
 export const NO_DASHBOARD_CHILDREN: readonly MenuChild[] = Object.freeze([])
+
+export interface DashboardChildrenOptions {
+  readonly alertsEnabled?: boolean
+  readonly firingAlertCount?: number
+}
 
 function child(id: string, label: string, href: string): MenuChild {
   return { id, label, href, match: [href] }
 }
 
-/** The sub-entries for `items`, in the list's order, then "New dashboard" when `canMake`; none while nothing is saved. */
-export function dashboardChildren(items: readonly DashboardListItem[], canMake: boolean): readonly MenuChild[] {
+/** The sub-entries for `items`, in the list's order, then "New dashboard" (and "Alerts" when available) for a manager. */
+export function dashboardChildren(
+  items: readonly DashboardListItem[],
+  canMake: boolean,
+  options?: DashboardChildrenOptions,
+): readonly MenuChild[] {
   if (items.length === 0) return NO_DASHBOARD_CHILDREN
   const saved = items.map((item) => child(`${DASHBOARDS_ENTRY_ID}/${item.id}`, item.title, dashboardHref(item.id)))
-  return canMake ? [...saved, child(NEW_DASHBOARD_CHILD_ID, NEW_DASHBOARD, NEW_DASHBOARD_HREF)] : saved
+  if (!canMake) return saved
+  const out = [...saved, child(NEW_DASHBOARD_CHILD_ID, NEW_DASHBOARD, NEW_DASHBOARD_HREF)]
+  if (options?.alertsEnabled) {
+    out.push(child(ALERTS_CHILD_ID, dashboardAlertsLabel(options.firingAlertCount ?? 0), DASHBOARD_ALERTS_HREF))
+  }
+  return out
 }
 
 function withChildren(entry: MenuEntry, children: readonly MenuChild[]): MenuEntry {

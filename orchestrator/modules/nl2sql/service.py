@@ -134,9 +134,9 @@ class DatabaseKnowledgeService:
             if not credential:
                 raise ValueError(f"Credential {credential_id} not found")
             
-            # Decrypt the credential data
-            encryption = get_encryption_service()
-            credentials = encryption.decrypt_dict(credential.encrypted_data)
+            # Verify the credential resolves (internal or external secret source)
+            from core.credentials.resolver import resolve_credential_row_sync
+            resolve_credential_row_sync(db_session, credential, service_name="nl2sql")
         finally:
             db_session.close()
         
@@ -421,8 +421,8 @@ class DatabaseKnowledgeService:
             if not credential:
                 raise ValueError(f"Credential {source.credential_id} not found")
 
-            encryption = get_encryption_service()
-            credentials = encryption.decrypt_dict(credential.encrypted_data)
+            from core.credentials.resolver import resolve_credential_row_sync
+            credentials = resolve_credential_row_sync(db_session, credential, service_name="nl2sql")
         finally:
             db_session.close()
 
@@ -912,8 +912,8 @@ class DatabaseKnowledgeService:
             credential = cred_store.get_credential(source.credential_id)
             if not credential:
                 raise ValueError(f"Credential {source.credential_id} not found")
-            encryption = get_encryption_service()
-            return encryption.decrypt_dict(credential.encrypted_data)
+            from core.credentials.resolver import resolve_credential_row_sync
+            return resolve_credential_row_sync(db_session, credential, service_name="nl2sql")
         finally:
             db_session.close()
 

@@ -69,6 +69,8 @@ def list_workspace_alerts(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=f"Invalid severity filter {severity!r}.",
         )
+    severity_norm = severity if severity in ALLOWED_SEVERITIES else None
+    severity_values = ("warn", "warning") if severity_norm in ("warn", "warning") else ((severity_norm,) if severity_norm else None)
     rows = db.execute(
         text(
             """
@@ -78,7 +80,8 @@ def list_workspace_alerts(
             FROM infrastructure_alerts
             WHERE workspace_id = CAST(:workspace_id AS uuid)
               AND (CAST(:status AS varchar) IS NULL OR status = CAST(:status AS varchar))
-              AND (CAST(:severity AS varchar) IS NULL OR severity = CAST(:severity AS varchar))
+              AND (:match_warn_group = FALSE OR severity IN ('warn', 'warning'))
+              AND (CAST(:exact_severity AS varchar) IS NULL OR severity = CAST(:exact_severity AS varchar))
             ORDER BY created_at DESC
             LIMIT :limit
             """
@@ -86,7 +89,8 @@ def list_workspace_alerts(
         {
             "workspace_id": str(ctx.workspace_id),
             "status": status_filter if status_filter in ALLOWED_STATUSES else None,
-            "severity": severity if severity in ALLOWED_SEVERITIES else None,
+            "match_warn_group": bool(severity_values == ("warn", "warning")),
+            "exact_severity": severity_norm if severity_norm and severity_norm not in ("warn", "warning") else None,
             "limit": int(limit),
         },
     ).fetchall()

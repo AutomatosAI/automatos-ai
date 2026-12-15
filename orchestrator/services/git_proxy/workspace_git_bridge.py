@@ -47,7 +47,7 @@ def _find_repo_token_in_args(args: str, *, allowed_host: str = "github.com") -> 
 
 
 def _find_workspace_github_app_target(db: Any, workspace_id: Any) -> Tuple[Optional[int], str]:
-    from core.credentials.encryption import decrypt_dict
+    from core.credentials.resolver import resolve_credential_row_sync
     from services.native_github import find_workspace_github_app
 
     cred = find_workspace_github_app(db, workspace_id)
@@ -55,7 +55,7 @@ def _find_workspace_github_app_target(db: Any, workspace_id: Any) -> Tuple[Optio
         return None, "github.com"
     host = "github.com"
     try:
-        fields = decrypt_dict(cred.encrypted_data)
+        fields = resolve_credential_row_sync(db, cred, service_name="git_bridge")
         api_base = str(fields.get("api_base_url") or "").strip()
         if api_base:
             parsed_host = (urlparse(api_base).hostname or "").lower()

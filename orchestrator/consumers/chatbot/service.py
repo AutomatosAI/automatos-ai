@@ -1269,12 +1269,12 @@ class StreamingChatService:
         yield {"_response": await task}
 
     @its_reads_are_receipted  # PRD-256 US-001: the automatic reads fold into one read receipt
+    @no_prefetch_on_a_lean_turn  # PRD-274 Wave 2: outside every read below, so a lean agent's turn runs none of them
     @grounds_the_cards  # F241 (night 8): the turn says which cards the owner named, and the call for each
     @answers_what_needs_you  # F307 (night 9): "what needs me?" reads the board's Needs you first
     @reads_the_waiting_asks  # F439 (night 16): "did it run?" names the cards still waiting for the click
     @reads_what_the_team_found  # F317 (night 9b): the cards that already answer, by number
     @fills_the_named_template  # F351 (night 10b): a template the owner names gets its fields and the rules
-    @no_prefetch_on_a_lean_turn  # Wave 2: none of the automatic reads on a lean agent's turn
     async def _retrieval_first(self, latest_text: str, llm_messages: List[Dict[str, Any]], agent_runtime,
                                chat_id: str, prefetched: List[Tuple[str, Dict[str, Any]]]) -> AsyncGenerator[str, None]:
         """F085-A: search the documents for a question (N17-11: or a drafting turn)

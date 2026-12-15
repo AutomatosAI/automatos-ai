@@ -1,0 +1,188 @@
+'use client'
+
+/**
+ * PRD-309 Wave 2 — State & API orchestration hook for Telemetry Datasources on `/tools`.
+ */
+import { useCallback, useEffect, useState } from 'react'
+
+import type { ApiHttpError } from '@/lib/api-client'
+import { listCredentials, type Credential } from '@/lib/api/credentials'
+import {
+  createTelemetryDatasource,
+  deleteTelemetryDatasource,
+  getClusterProxyDefaults,
+  listTelemetryDatasources,
+  testTelemetryDatasource,
+  updateTelemetryDatasource,
+  type ClusterProxyDefaults,
+  type TelemetryDatasource,
+  type TelemetryDatasourceTestResult,
+} from '@/lib/api/datasources'
+import { initialFormValues, type DatasourceFormValues } from './telemetry-datasource-form'
+
+export interface DeleteConflictState {
+  readonly datasourceId: string
+  readonly name: string
+  readonly message: string
+  readonly dependentDashboards: readonly { id: string; title: string }[]
+}
+
+function parseDeleteConflict(err: unknown, ds: TelemetryDatasource): DeleteConflictState | null {
+  if (!(err instanceof Error)) return null
+  const { status, body } = err as ApiHttpError
+  if (status !== 409 || !body || typeof body !== 'object') return null
+  const detail = (body as Record<string, unknown>).detail
+  if (!detail || typeof detail !== 'object') return null
+  const rec = detail as Record<string, unknown>
+  const message = typeof rec.message === 'string' ? rec.message : 'Datasource is referenced by active dashboards.'
+  const deps = Array.isArray(rec.dependent_dashboards)
+    ? (rec.dependent_dashboards as { id: string; title: string }[])
+    : []
+  return { datasourceId: ds.id, name: ds.name, message, dependentDashboards: deps }
+}
+
+async function submitDatasourceForm(
+  editing: TelemetryDatasource | null,
+  form: DatasourceFormValues,
+): Promise<string> {
+  const tenantValues = form.tenantValuesInput.split(',').map((s) => s.trim()).filter(Boolean)
+  if (!form.name.trim() || !form.baseUrl.trim() || !form.tenantLabel.trim() || tenantValues.length === 0) {
+    throw new Error('Provide Name, Base URL, Tenant Label, and at least one Allowed Value.')
+  }
+  const minInterval = form.minIntervalInput.trim() ? Number(form.minIntervalInput.trim()) : null
+  const credPatch = form.authMode !== 'none' && form.authMode !== 'cluster_proxy' ? { credential_id: form.credentialId } : {}
+  const base = {
+    name: form.name.trim(),
+    base_url: form.baseUrl.trim(),
+    auth_mode: form.authMode,
+    ...credPatch,
+    tenant_label: form.tenantLabel.trim(),
+    tenant_values: tenantValues,
+    min_interval_seconds: minInterval,
+    is_enabled: form.isEnabled,
+  }
+  if (editing) {
+    await updateTelemetryDatasource(editing.id, base)
+    return `Updated datasource "${form.name.trim()}".`
+  }
+  await createTelemetryDatasource({ ...base, engine: form.engine })
+  return `Connected datasource "${form.name.trim()}".`
+}
+
+async function connectClusterDefault(defaults: ClusterProxyDefaults): Promise<string> {
+  await createTelemetryDatasource({
+    name: 'Cluster Prometheus',
+    engine: defaults.engine,
+    base_url: defaults.base_url ?? '',
+    auth_mode: 'cluster_proxy',
+    tenant_label: defaults.tenant_label ?? 'namespace',
+    tenant_values: defaults.allowed_tenant_values,
+    is_enabled: true,
+  })
+  return 'Connected Cluster Prometheus via the platform telemetry proxy.'
+}
+
+async function loadExtras(): Promise<{ defaults: ClusterProxyDefaults | null; creds: Credential[] }> {
+  const [defaultsRes, credsRes] = await Promise.allSettled([
+    getClusterProxyDefaults(),
+    listCredentials({ active_only: true }),
+  ])
+  const defaults = defaultsRes.status === 'fulfilled' ? defaultsRes.value : null
+  const rawCreds = credsRes.status === 'fulfilled' ? credsRes.value : []
+  const creds = Array.isArray(rawCreds) ? rawCreds : rawCreds?.items ?? []
+  return { defaults, creds }
+}
+
+function formatTestStatus(name: string, res: TelemetryDatasourceTestResult): string {
+  return res.ok
+    ? `"${name}" reachable (${res.metric_count} metrics, ${res.label_count} labels, ${res.took_ms}ms).`
+    : `"${name}" test failed: ${res.error || 'Unreachable'}`
+}
+
+function useDatasourceActions(args: {
+  clusterDefaults: ClusterProxyDefaults | null
+  editing: TelemetryDatasource | null
+  form: DatasourceFormValues
+  refresh: () => Promise<void>
+  setBusy: (b: boolean) => void
+  setStatusMsg: (m: string | null) => void
+  setShowForm: (b: boolean) => void
+  setEditing: (ds: TelemetryDatasource | null) => void
+  setTestResults: React.Dispatch<React.SetStateAction<Record<string, TelemetryDatasourceTestResult>>>
+  setDeleteConflict: (c: DeleteConflictState | null) => void
+}) {
+  const runBusy = async (fn: () => Promise<void>, fallbackErr: string) => {
+    args.setBusy(true); args.setStatusMsg(null)
+    try { await fn() }
+    catch (err) { args.setStatusMsg(err instanceof Error ? err.message : fallbackErr) }
+    finally { args.setBusy(false) }
+  }
+
+  const handleOneClickClusterConnect = () => {
+    const d = args.clusterDefaults
+    if (!d?.available || !d.base_url || !d.tenant_label) return Promise.resolve()
+    return runBusy(async () => { args.setStatusMsg(await connectClusterDefault(d)); await args.refresh() }, 'Failed to connect Cluster Prometheus.')
+  }
+
+  const handleSave = () => runBusy(async () => {
+    const msg = await submitDatasourceForm(args.editing, args.form)
+    args.setShowForm(false); args.setEditing(null); args.setStatusMsg(msg); await args.refresh()
+  }, 'Failed to save telemetry datasource.')
+
+  const handleTest = (ds: TelemetryDatasource) => runBusy(async () => {
+    const res = await testTelemetryDatasource(ds.id)
+    args.setTestResults((prev) => ({ ...prev, [ds.id]: res }))
+    args.setStatusMsg(formatTestStatus(ds.name, res))
+  }, `Failed to test "${ds.name}".`)
+
+  const handleDelete = (ds: TelemetryDatasource, force = false) => runBusy(async () => {
+    try {
+      await deleteTelemetryDatasource(ds.id, force ? { force: true } : undefined)
+      args.setDeleteConflict(null); args.setStatusMsg(`Removed datasource "${ds.name}".`); await args.refresh()
+    } catch (err) {
+      const conflict = parseDeleteConflict(err, ds)
+      if (conflict) { args.setDeleteConflict(conflict); return }
+      throw err
+    }
+  }, `Failed to delete "${ds.name}".`)
+
+  return { handleOneClickClusterConnect, handleSave, handleTest, handleDelete }
+}
+
+export function useTelemetryDatasources() {
+  const [available, setAvailable] = useState<boolean | null>(null)
+  const [datasources, setDatasources] = useState<TelemetryDatasource[]>([])
+  const [clusterDefaults, setClusterDefaults] = useState<ClusterProxyDefaults | null>(null)
+  const [credentials, setCredentials] = useState<Credential[]>([])
+  const [showForm, setShowForm] = useState(false)
+  const [editing, setEditing] = useState<TelemetryDatasource | null>(null)
+  const [form, setForm] = useState<DatasourceFormValues>(() => initialFormValues(null, null))
+  const [busy, setBusy] = useState(false)
+  const [statusMsg, setStatusMsg] = useState<string | null>(null)
+  const [testResults, setTestResults] = useState<Record<string, TelemetryDatasourceTestResult>>({})
+  const [deleteConflict, setDeleteConflict] = useState<DeleteConflictState | null>(null)
+
+  const refresh = useCallback(async () => {
+    try { setDatasources(await listTelemetryDatasources()); setAvailable(true) }
+    catch { setAvailable(false); return }
+    const { defaults, creds } = await loadExtras()
+    if (defaults) setClusterDefaults(defaults)
+    setCredentials(creds)
+  }, [])
+
+  useEffect(() => { void refresh() }, [refresh])
+
+  const openForm = (ds: TelemetryDatasource | null) => {
+    setEditing(ds); setForm(initialFormValues(ds, clusterDefaults)); setShowForm(true); setStatusMsg(null)
+  }
+
+  const actions = useDatasourceActions({
+    clusterDefaults, editing, form, refresh, setBusy, setStatusMsg, setShowForm, setEditing, setTestResults, setDeleteConflict,
+  })
+
+  return {
+    available, datasources, clusterDefaults, credentials, setCredentials,
+    showForm, setShowForm, editing, setEditing, form, setForm, busy, statusMsg,
+    testResults, deleteConflict, setDeleteConflict, openForm, ...actions,
+  }
+}

@@ -84,7 +84,8 @@ def _verify_connection_and_signature(
     if cred is None:
         logger.warning("[connector-webhook] rejected unknown/inactive connection_id=%s", conn_id)
         raise HTTPException(status_code=401, detail=INVALID_SIG_DETAIL)
-    fields = get_encryption_service().decrypt_dict(cred.encrypted_data)
+    from core.credentials.resolver import resolve_credential_row_sync
+    fields = resolve_credential_row_sync(db, cred, service_name="connector_webhook")
     secret = str(fields.get("webhook_secret") or "").strip()
     if not secret:
         logger.warning("[connector-webhook] rejected connection_id=%s without webhook_secret", conn_id)

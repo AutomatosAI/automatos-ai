@@ -30,7 +30,7 @@ def init_redis_for_tests():
             password=redis_params.get('password'),
             db=int(redis_params.get('database', 0))
         ))
-        print(f"✅ Redis initialized for tests: {redis_params['host']}:{redis_params['port']}")
+        print("✅ Redis initialized for tests")
     except Exception as e:
         print(f"⚠️  Redis initialization failed: {e}")
         # Tests will handle Redis not being available

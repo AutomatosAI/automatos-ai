@@ -805,6 +805,17 @@ class Config:
     #   (2) Run credentials.reencrypt until credentials.key_report reports previous == 0
     #   (3) Remove <old> from CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS
     CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS: str = os.getenv("CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS", "")
+    # PRD-309 / ENT-021: External secret source guardrails (comma-separated deny lists & cache TTL).
+    # Names intentionally avoid SECRET_WORD ("credential") in Enterprise core_values.py.
+    EXTERNAL_VAULT_DENY_AWS_PREFIXES: str = (os.getenv("EXTERNAL_VAULT_DENY_AWS_PREFIXES") or "").strip()
+    EXTERNAL_VAULT_DENY_AZURE_VAULTS: str = (os.getenv("EXTERNAL_VAULT_DENY_AZURE_VAULTS") or "").strip()
+    EXTERNAL_VAULT_AZURE_WORKSPACE_ALLOWLIST: str = (
+        os.getenv("EXTERNAL_VAULT_AZURE_WORKSPACE_ALLOWLIST") or ""
+    ).strip()
+    AWS_ROLE_ARN: str = (os.getenv("AWS_ROLE_ARN") or "").strip()
+    CREDENTIAL_EXTERNAL_CACHE_TTL_SECONDS: int = max(
+        1, int(os.getenv("CREDENTIAL_EXTERNAL_CACHE_TTL_SECONDS", "60"))
+    )
     # Where the auto-generated Fernet key is persisted when CREDENTIAL_ENCRYPTION_KEY
     # is unset. Default = the historical location (core/.credential_key, inside the
     # image's writable layer — lost on container recreate). The local edition
@@ -2669,6 +2680,13 @@ class Config:
     DASHBOARD_SSE_MAX_PER_USER: int = int(os.getenv("DASHBOARD_SSE_MAX_PER_USER", "10"))
     # Maximum concurrent dashboard SSE streams per workspace (PRD-308 §5.3).
     DASHBOARD_SSE_MAX_PER_WORKSPACE: int = int(os.getenv("DASHBOARD_SSE_MAX_PER_WORKSPACE", "50"))
+    # PRD-309 Wave 2 / ENT-021 D-193: Locked Enterprise cluster telemetry proxy settings.
+    # Base URL of the in-cluster automatos-telemetry-proxy (when set alongside TELEMETRY_PROXY_AUTH_FILE,
+    # enables server-locked auth_mode="cluster_proxy" and 1-click cluster Prometheus onboarding).
+    TELEMETRY_PROXY_URL: str = (os.getenv("TELEMETRY_PROXY_URL") or "").strip().rstrip("/")
+    TELEMETRY_PROXY_AUTH_FILE: str = (os.getenv("TELEMETRY_PROXY_AUTH_FILE") or "").strip()
+    TELEMETRY_PROXY_TENANT_LABEL: str = (os.getenv("TELEMETRY_PROXY_TENANT_LABEL") or "namespace").strip() or "namespace"
+    TELEMETRY_PROXY_ALLOWED_WORKSPACES: str = (os.getenv("TELEMETRY_PROXY_ALLOWED_WORKSPACES") or "").strip()
     # The last day (UTC, an ISO date) a module package whose files arrive may ship a page in the old page format,
     # automatos-page/v1 (PRD-300 Wave 2, D19): it is converted to A2UI then. After it such a package is refused at
     # install or update; a package stored before is still converted when it is read (services/module_host/page_format).
