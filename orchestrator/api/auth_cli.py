@@ -217,6 +217,29 @@ def authorize_cli_sign_in(
     return _no_store_json({"redirect_url": redirect_url, "expires_in": CLI_CODE_TTL_SECONDS})
 
 
+def _issue_cli_session(db: Session, pending: PendingCliCode, request: Request) -> sessions.IssuedSession:
+    browser = _browser(request)
+    try:
+        return sessions.issue_session(
+            db,
+            user_id=pending.user_id,
+            auth_time=parse_auth_time(pending.auth_time_iso),
+            sid=pending.sid,
+            ip_address=browser.ip_address,
+            user_agent="automatos-cli",
+            workspace_id=pending.workspace_id,
+        )
+    except UnknownPerson:
+        db.rollback()
+        raise _no_store_error(status.HTTP_401_UNAUTHORIZED, {"code": "invalid_grant"}) from None
+    except sessions.SignInRefused:
+        db.rollback()
+        raise _no_store_error(status.HTTP_403_FORBIDDEN, {"code": "sign_in_refused"}) from None
+    except (session_audit.SessionAuditFailed, sessions.SignInFailed, sessions.SessionsNotIssued):
+        db.rollback()
+        raise _no_store_error(status.HTTP_503_SERVICE_UNAVAILABLE, {"code": "sign_in_failed"}) from None
+
+
 @router.post(
     "/exchange",
     dependencies=[Depends(_require_enterprise_sessions), Depends(limit_sign_in_exchanges_per_ip)],
@@ -242,27 +265,7 @@ def exchange_cli_code(
     if not _authorizing_session_still_live(db, pending.authorizing_session_id):
         raise _no_store_error(status.HTTP_401_UNAUTHORIZED, {"code": "invalid_grant"})
 
-    browser = _browser(request)
-    try:
-        issued = sessions.issue_session(
-            db,
-            user_id=pending.user_id,
-            auth_time=parse_auth_time(pending.auth_time_iso),
-            sid=pending.sid,
-            ip_address=browser.ip_address,
-            user_agent="automatos-cli",
-            workspace_id=pending.workspace_id,
-        )
-    except UnknownPerson:
-        db.rollback()
-        raise _no_store_error(status.HTTP_401_UNAUTHORIZED, {"code": "invalid_grant"}) from None
-    except sessions.SignInRefused:
-        db.rollback()
-        raise _no_store_error(status.HTTP_403_FORBIDDEN, {"code": "sign_in_refused"}) from None
-    except (session_audit.SessionAuditFailed, sessions.SignInFailed, sessions.SessionsNotIssued):
-        db.rollback()
-        raise _no_store_error(status.HTTP_503_SERVICE_UNAVAILABLE, {"code": "sign_in_failed"}) from None
-
+    issued = _issue_cli_session(db, pending, request)
     user_row = db.query(User.email).filter(User.id == pending.user_id).first()
     return _no_store_json(
         {

@@ -222,6 +222,40 @@ def _stored_allows_insecure_http(stored: Optional[HumanSession], chosen_url: str
         return False
 
 
+def _resolve_stored_human_connection(
+    stored: Optional[HumanSession],
+    *,
+    base_url: str,
+    profile_name: str,
+    timeout: float,
+    allow_http: bool,
+    explicit_ws: Optional[str],
+) -> ResolvedHumanConnection:
+    if stored is None:
+        raise ConfigError(
+            f"No human user session stored for profile '{profile_name}'. "
+            f"Run 'automatos auth login --user --url {base_url}'."
+        )
+    if stored.url and url_origin(base_url) != url_origin(stored.url):
+        raise ConfigError(
+            f"Refusing to send stored human session for '{profile_name}' ({stored.url}) to a different origin ({base_url})."
+        )
+    if stored.mode == "oidc_broker" and not stored.session_token:
+        raise ConfigError(f"Human session for '{profile_name}' is empty. Run 'automatos auth login --user --url {base_url}'.")
+    if stored.session_token:
+        validate_session_token(stored.session_token)
+    ws_id = explicit_ws or validate_workspace_id(stored.workspace_id)
+    return ResolvedHumanConnection(
+        base_url=base_url,
+        session_token=stored.session_token or None,
+        mode=stored.mode,
+        profile_name=profile_name,
+        timeout=timeout,
+        allow_insecure_http=allow_http,
+        workspace_id=ws_id,
+    )
+
+
 def resolve_human_connection(
     *,
     url_flag: Optional[str] = None,
@@ -265,28 +299,13 @@ def resolve_human_connection(
         )
         return ResolvedHumanConnection(base_url, env_token, "oidc_broker", None, timeout, allow_http, workspace_id=ws_id)
 
-    if stored is None:
-        raise ConfigError(
-            f"No human user session stored for profile '{profile_name}'. "
-            f"Run 'automatos auth login --user --url {base_url}'."
-        )
-    if stored.url and url_origin(base_url) != url_origin(stored.url):
-        raise ConfigError(
-            f"Refusing to send stored human session for '{profile_name}' ({stored.url}) to a different origin ({base_url})."
-        )
-    if stored.mode == "oidc_broker" and not stored.session_token:
-        raise ConfigError(f"Human session for '{profile_name}' is empty. Run 'automatos auth login --user --url {base_url}'.")
-    if stored.session_token:
-        validate_session_token(stored.session_token)
-    ws_id = explicit_ws or validate_workspace_id(stored.workspace_id)
-    return ResolvedHumanConnection(
+    return _resolve_stored_human_connection(
+        stored,
         base_url=base_url,
-        session_token=stored.session_token or None,
-        mode=stored.mode,
         profile_name=profile_name,
         timeout=timeout,
-        allow_insecure_http=allow_http,
-        workspace_id=ws_id,
+        allow_http=allow_http,
+        explicit_ws=explicit_ws,
     )
 
 

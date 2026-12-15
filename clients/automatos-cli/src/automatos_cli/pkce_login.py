@@ -132,6 +132,40 @@ def build_authorize_url(base_url: str, authorize_page: str, pkce: PkcePair, redi
     return f"{base_url.rstrip('/')}{page}?{qs}"
 
 
+def _run_oidc_broker_exchange(
+    client: HumanApiClient,
+    cfg: Dict[str, Any],
+    *,
+    login_timeout: float,
+    open_browser: bool,
+    browser_opener: Optional[Callable[[str], bool]],
+) -> Dict[str, Any]:
+    pkce = generate_pkce_pair()
+    listener = _LoopbackCallbackServer(pkce.state)
+    listener.start()
+    try:
+        auth_url = build_authorize_url(
+            client.base_url, str(cfg.get("authorize_page") or "/sign-in/cli"), pkce, listener.redirect_uri
+        )
+        sys.stderr.write(f"Open this URL in your browser to authorize Automatos CLI:\n  {auth_url}\n")
+        if open_browser:
+            (browser_opener or webbrowser.open)(auth_url)
+        code = listener.wait(login_timeout)
+    finally:
+        listener.close()
+
+    exchange_path = validate_relative_api_path(str(cfg.get("exchange_path") or "/api/v1/auth/cli/exchange"))
+    return client.request_json(
+        "POST",
+        exchange_path,
+        json_body={
+            "code": code,
+            "code_verifier": pkce.verifier,
+            "redirect_uri": listener.redirect_uri,
+        },
+    )
+
+
 def run_brokered_pkce_login(
     base_url: str,
     *,
@@ -163,29 +197,11 @@ def run_brokered_pkce_login(
             raise ConfigError(str(cfg.get("message") or "This local install requires device pairing."))
         if mode != "oidc_broker":
             raise ConfigError(f"Unsupported CLI auth mode '{mode}'.")
-
-        pkce = generate_pkce_pair()
-        listener = _LoopbackCallbackServer(pkce.state)
-        listener.start()
-        try:
-            auth_url = build_authorize_url(
-                client.base_url, str(cfg.get("authorize_page") or "/sign-in/cli"), pkce, listener.redirect_uri
-            )
-            sys.stderr.write(f"Open this URL in your browser to authorize Automatos CLI:\n  {auth_url}\n")
-            if open_browser:
-                (browser_opener or webbrowser.open)(auth_url)
-            code = listener.wait(login_timeout)
-        finally:
-            listener.close()
-
-        exchange_path = validate_relative_api_path(str(cfg.get("exchange_path") or "/api/v1/auth/cli/exchange"))
-        exchanged = client.request_json(
-            "POST",
-            exchange_path,
-            json_body={
-                "code": code,
-                "code_verifier": pkce.verifier,
-                "redirect_uri": listener.redirect_uri,
-            },
+        exchanged = _run_oidc_broker_exchange(
+            client,
+            cfg,
+            login_timeout=login_timeout,
+            open_browser=open_browser,
+            browser_opener=browser_opener,
         )
         return {"mode": mode, **exchanged}
