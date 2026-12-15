@@ -33,6 +33,7 @@ from modules.tools.discovery.record_tool_agent import CALLING_AGENT_KEY, agent_o
 from modules.tools.execution.held_context import acts_for_its_run
 from services import session_dashboard_tools as session
 from services import session_tools as st
+from services.mission_key_record import keys_behind_plan, with_the_keys_plan
 from services.dashboards.figureless import NOT_RUN, feed_said, trial_said, without_counts
 
 AGENT = 41
@@ -143,6 +144,14 @@ def test_a_run_whose_asker_cannot_be_read_is_nobodys():
     broken.begin_nested.side_effect = RuntimeError("no database")
     assert asker.asked_by_a_manager(broken, WS, ON_A_TICKET) is False
     assert asker.asked_by_a_manager(MagicMock(), WS, {standing.RUN_KEY: "ticket"}) is False  # a mark with no row
+
+
+def test_a_missions_plan_names_every_key_that_changed_it():
+    once = with_the_keys_plan({}, KEY, "plan_updated")
+    assert keys_behind_plan({}) == frozenset() and keys_behind_plan(once) == {KEY}
+    twice = with_the_keys_plan(once, "sdk:another", "replanned")
+    assert keys_behind_plan(twice) == {KEY, "sdk:another"}
+    assert keys_behind_plan(with_the_keys_plan(twice, KEY, "plan_updated")) == {KEY, "sdk:another"}
 
 
 def test_a_delete_is_never_live_on_the_call(asked_by):

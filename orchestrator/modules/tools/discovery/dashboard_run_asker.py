@@ -121,13 +121,11 @@ def _ticket(db: Any, workspace_id: UUID, ticket_id: Any) -> bool:
 
 def _mission(db: Any, workspace_id: UUID, run_id: Any) -> bool:
     from core.models.orchestration import OrchestrationRun
-    from services.mission_key_record import BY, PLAN_BY_A_KEY, memory_written_by, waits_for_a_person
+    from services.mission_key_record import keys_behind_plan, memory_written_by
 
     row = (db.query(OrchestrationRun.created_by, OrchestrationRun.config)
            .filter(OrchestrationRun.id == UUID(str(run_id)), OrchestrationRun.workspace_id == workspace_id).first())
-    if row is None:
-        return False
-    if waits_for_a_person(row[1]) and not a_key_that_saves(db, workspace_id, row[1][PLAN_BY_A_KEY].get(BY)):
+    if row is None or not _all_save(db, workspace_id, keys_behind_plan(row[1])):
         return False
     principal = memory_written_by(row[1])
     if principal is not None:
