@@ -110,7 +110,7 @@ spec:
             {{- end }}
             {{- if and .Values.api.telemetryProxyClient .Values.api.telemetryProxyClient.secretName }}
             - name: telemetry-proxy-client
-              mountPath: {{ .Values.api.telemetryProxyClient.mountPath | quote }}
+              mountPath: {{ .Values.api.telemetryProxyClient.mountPath | default "/var/run/secrets/automatos/telemetry-proxy" | quote }}
               readOnly: true
             {{- end }}
             {{- if .Values.api.readOnlyRootFilesystem }}

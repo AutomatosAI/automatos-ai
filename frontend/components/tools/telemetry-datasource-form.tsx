@@ -181,7 +181,7 @@ export function TelemetryDatasourceForm({
             <option value="basic">Basic Auth (Credential Store)</option>
             <option value="header">Custom Header (Credential Store)</option>
             <option value="proxy_token">Proxy Token (Credential Store)</option>
-            {(clusterDefaults?.available || isClusterProxy) && (
+            {((clusterDefaults?.available && editing?.engine !== 'loki') || isClusterProxy) && (
               <option value="cluster_proxy">Cluster Proxy (auto-mounted ESO token)</option>
             )}
           </select>

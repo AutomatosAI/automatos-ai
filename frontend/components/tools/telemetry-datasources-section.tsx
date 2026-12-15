@@ -75,6 +75,7 @@ export function TelemetryDatasourcesSection() {
 
       {s.showForm && (
         <TelemetryDatasourceForm
+          key={s.editing?.id ?? 'new'}
           editing={s.editing}
           values={s.form}
           credentials={s.credentials}

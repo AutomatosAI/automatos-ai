@@ -55,9 +55,8 @@ def _static_workspace_namespaces(workspace_id: Any) -> Optional[List[str]]:
         return None
     values = mapping.get(str(workspace_id))
     if not isinstance(values, list):
-        return None
-    cleaned = sorted({str(v).strip() for v in values if str(v).strip()})
-    return cleaned or None
+        return []
+    return sorted({str(v).strip() for v in values if str(v).strip()})
 
 
 def _parse_proxy_namespaces_response(payload: Any) -> Tuple[str, List[str]]:

@@ -262,7 +262,7 @@ def build_auth_headers(
         locked_url = (getattr(config, "TELEMETRY_PROXY_URL", "") or "").strip().rstrip("/")
         if not locked_url:
             raise TelemetryHttpError("Cluster telemetry proxy URL is not configured on this install")
-        if base_url is not None and base_url.strip().rstrip("/") != locked_url:
+        if not base_url or base_url.strip().rstrip("/") != locked_url:
             raise TelemetryHttpError("cluster_proxy target URL does not match configured TELEMETRY_PROXY_URL")
         token = read_cluster_proxy_token()
         headers["Authorization"] = f"Bearer {token}"

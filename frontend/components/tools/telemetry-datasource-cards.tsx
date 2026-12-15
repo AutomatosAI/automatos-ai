@@ -136,7 +136,7 @@ export function TelemetryDatasourceRow({
             <span className="rounded bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground">{ds.auth_mode}</span>
           )}
           {!ds.is_enabled && (
-            <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10.5px] text-amber-700 dark:text-amber-300">
+            <span className="rounded bg-secondary px-1.5 py-0.5 text-[10.5px] text-warn-ink">
               Disabled
             </span>
           )}
@@ -147,7 +147,7 @@ export function TelemetryDatasourceRow({
           <span>{ds.tenant_label}: {ds.tenant_values.join(', ')}</span>
           {test && (
             <span className="inline-flex items-center gap-1">
-              {test.ok ? <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" /> : <XCircle className="h-3.5 w-3.5 text-destructive" />}
+              {test.ok ? <CheckCircle2 className="h-3.5 w-3.5 text-success" /> : <XCircle className="h-3.5 w-3.5 text-destructive" />}
               {test.ok ? `${test.metric_count} metrics (${test.took_ms}ms)` : test.error}
             </span>
           )}

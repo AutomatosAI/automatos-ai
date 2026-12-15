@@ -1,8 +1,10 @@
 """PRD-309 Wave 2: Credential Store binding & non-blocking resolution for Telemetry Datasources."""
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Any, Dict, Iterable, Optional, Tuple
 
 from sqlalchemy.orm import Session
@@ -160,55 +162,89 @@ def _format_resolved_auth(auth_mode: str, fields: Dict[str, Any]) -> str:
     raise PageProblem(UNFIT, f"Unsupported auth_mode '{auth_mode}' for Credential Store binding.")
 
 
+def _audit_external_fetch(
+    resolver: Any,
+    snap: BoundCredentialSnapshot,
+    *,
+    success: bool,
+    error_message: Optional[str] = None,
+) -> None:
+    cred_ref = SimpleNamespace(
+        id=snap.credential_id,
+        workspace_id=snap.workspace_id,
+        source_kind=snap.source_kind,
+    )
+    resolver._record_external_audit(
+        None,
+        cred_ref,
+        user_id=None,
+        service_name="telemetry_datasource",
+        success=success,
+        error_message=error_message,
+    )
+
+
 def resolve_snapshot_sync(snap: BoundCredentialSnapshot, auth_mode: str) -> str:
     """Resolve a detached credential snapshot synchronously (outside any DB transaction)."""
+    if snap.source_kind == SOURCE_INTERNAL:
+        try:
+            resolved = get_encryption_service().decrypt_dict(snap.encrypted_data)
+            return _format_resolved_auth(auth_mode, resolved or {})
+        except PageProblem:
+            raise
+        except (TelemetryHttpError, Exception) as exc:  # noqa: BLE001
+            raise PageProblem(UNFIT, f"Could not resolve bound credential for telemetry datasource: {exc}") from None
     resolver = get_credential_resolver()
     cache_key = resolver._id_cache_key(snap.workspace_id, snap.credential_id, snap.updated_at)
     cached = resolver._get_id_cached(cache_key)
     if cached is not None:
         return _format_resolved_auth(auth_mode, cached)
     try:
-        if snap.source_kind == SOURCE_INTERNAL:
-            resolved = get_encryption_service().decrypt_dict(snap.encrypted_data)
-            resolver._put_id_cached(cache_key, resolved, resolver._cache_ttl)
-        else:
-            resolved = resolve_external_sync(
-                source_kind=snap.source_kind,
-                external_source_config=snap.external_source_config or {},
-                schema_definition=snap.schema_definition,
-                workspace_id=snap.workspace_id,
-            )
-            resolver._put_id_cached(cache_key, resolved, resolver._external_ttl())
+        resolved = resolve_external_sync(
+            source_kind=snap.source_kind,
+            external_source_config=snap.external_source_config or {},
+            schema_definition=snap.schema_definition,
+            workspace_id=snap.workspace_id,
+        )
+        _audit_external_fetch(resolver, snap, success=True)
+        resolver._put_id_cached(cache_key, resolved, resolver._external_ttl())
         return _format_resolved_auth(auth_mode, resolved or {})
     except PageProblem:
         raise
     except (TelemetryHttpError, Exception) as exc:  # noqa: BLE001
+        _audit_external_fetch(resolver, snap, success=False, error_message=str(exc))
         raise PageProblem(UNFIT, f"Could not resolve bound credential for telemetry datasource: {exc}") from None
 
 
 async def resolve_snapshot_async(snap: BoundCredentialSnapshot, auth_mode: str) -> str:
     """Resolve a detached credential snapshot asynchronously (outside any DB transaction)."""
+    if snap.source_kind == SOURCE_INTERNAL:
+        try:
+            resolved = get_encryption_service().decrypt_dict(snap.encrypted_data)
+            return _format_resolved_auth(auth_mode, resolved or {})
+        except PageProblem:
+            raise
+        except (TelemetryHttpError, Exception) as exc:  # noqa: BLE001
+            raise PageProblem(UNFIT, f"Could not resolve bound credential for telemetry datasource: {exc}") from None
     resolver = get_credential_resolver()
     cache_key = resolver._id_cache_key(snap.workspace_id, snap.credential_id, snap.updated_at)
     cached = resolver._get_id_cached(cache_key)
     if cached is not None:
         return _format_resolved_auth(auth_mode, cached)
     try:
-        if snap.source_kind == SOURCE_INTERNAL:
-            resolved = get_encryption_service().decrypt_dict(snap.encrypted_data)
-            resolver._put_id_cached(cache_key, resolved, resolver._cache_ttl)
-        else:
-            resolved = await resolve_external_async(
-                source_kind=snap.source_kind,
-                external_source_config=snap.external_source_config or {},
-                schema_definition=snap.schema_definition,
-                workspace_id=snap.workspace_id,
-            )
-            resolver._put_id_cached(cache_key, resolved, resolver._external_ttl())
+        resolved = await resolve_external_async(
+            source_kind=snap.source_kind,
+            external_source_config=snap.external_source_config or {},
+            schema_definition=snap.schema_definition,
+            workspace_id=snap.workspace_id,
+        )
+        await asyncio.to_thread(_audit_external_fetch, resolver, snap, success=True)
+        resolver._put_id_cached(cache_key, resolved, resolver._external_ttl())
         return _format_resolved_auth(auth_mode, resolved or {})
     except PageProblem:
         raise
     except (TelemetryHttpError, Exception) as exc:  # noqa: BLE001
+        await asyncio.to_thread(_audit_external_fetch, resolver, snap, success=False, error_message=str(exc))
         raise PageProblem(UNFIT, f"Could not resolve bound credential for telemetry datasource: {exc}") from None
 
 

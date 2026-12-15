@@ -224,8 +224,8 @@ async def post_test_telemetry_datasource(
 ) -> Dict[str, Any]:
     """Run a pinned, read-only D7 metadata probe against the datasource."""
     def _load():
-        caller = caller_of(db, ctx)
         try:
+            caller = caller_of(db, ctx)
             return load_datasource_snapshot(db, caller.workspace_id, datasource_id)
         finally:
             db.rollback()  # release Postgres transaction before external vault & telemetry HTTP

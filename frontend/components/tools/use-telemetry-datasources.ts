@@ -93,6 +93,62 @@ async function loadExtras(): Promise<{ defaults: ClusterProxyDefaults | null; cr
   return { defaults, creds }
 }
 
+function formatTestStatus(name: string, res: TelemetryDatasourceTestResult): string {
+  return res.ok
+    ? `"${name}" reachable (${res.metric_count} metrics, ${res.label_count} labels, ${res.took_ms}ms).`
+    : `"${name}" test failed: ${res.error || 'Unreachable'}`
+}
+
+function useDatasourceActions(args: {
+  clusterDefaults: ClusterProxyDefaults | null
+  editing: TelemetryDatasource | null
+  form: DatasourceFormValues
+  refresh: () => Promise<void>
+  setBusy: (b: boolean) => void
+  setStatusMsg: (m: string | null) => void
+  setShowForm: (b: boolean) => void
+  setEditing: (ds: TelemetryDatasource | null) => void
+  setTestResults: React.Dispatch<React.SetStateAction<Record<string, TelemetryDatasourceTestResult>>>
+  setDeleteConflict: (c: DeleteConflictState | null) => void
+}) {
+  const runBusy = async (fn: () => Promise<void>, fallbackErr: string) => {
+    args.setBusy(true); args.setStatusMsg(null)
+    try { await fn() }
+    catch (err) { args.setStatusMsg(err instanceof Error ? err.message : fallbackErr) }
+    finally { args.setBusy(false) }
+  }
+
+  const handleOneClickClusterConnect = () => {
+    const d = args.clusterDefaults
+    if (!d?.available || !d.base_url || !d.tenant_label) return Promise.resolve()
+    return runBusy(async () => { args.setStatusMsg(await connectClusterDefault(d)); await args.refresh() }, 'Failed to connect Cluster Prometheus.')
+  }
+
+  const handleSave = () => runBusy(async () => {
+    const msg = await submitDatasourceForm(args.editing, args.form)
+    args.setShowForm(false); args.setEditing(null); args.setStatusMsg(msg); await args.refresh()
+  }, 'Failed to save telemetry datasource.')
+
+  const handleTest = (ds: TelemetryDatasource) => runBusy(async () => {
+    const res = await testTelemetryDatasource(ds.id)
+    args.setTestResults((prev) => ({ ...prev, [ds.id]: res }))
+    args.setStatusMsg(formatTestStatus(ds.name, res))
+  }, `Failed to test "${ds.name}".`)
+
+  const handleDelete = (ds: TelemetryDatasource, force = false) => runBusy(async () => {
+    try {
+      await deleteTelemetryDatasource(ds.id, force ? { force: true } : undefined)
+      args.setDeleteConflict(null); args.setStatusMsg(`Removed datasource "${ds.name}".`); await args.refresh()
+    } catch (err) {
+      const conflict = parseDeleteConflict(err, ds)
+      if (conflict) { args.setDeleteConflict(conflict); return }
+      throw err
+    }
+  }, `Failed to delete "${ds.name}".`)
+
+  return { handleOneClickClusterConnect, handleSave, handleTest, handleDelete }
+}
+
 export function useTelemetryDatasources() {
   const [available, setAvailable] = useState<boolean | null>(null)
   const [datasources, setDatasources] = useState<TelemetryDatasource[]>([])
@@ -107,10 +163,8 @@ export function useTelemetryDatasources() {
   const [deleteConflict, setDeleteConflict] = useState<DeleteConflictState | null>(null)
 
   const refresh = useCallback(async () => {
-    try {
-      setDatasources(await listTelemetryDatasources())
-      setAvailable(true)
-    } catch { setAvailable(false); return }
+    try { setDatasources(await listTelemetryDatasources()); setAvailable(true) }
+    catch { setAvailable(false); return }
     const { defaults, creds } = await loadExtras()
     if (defaults) setClusterDefaults(defaults)
     setCredentials(creds)
@@ -118,53 +172,17 @@ export function useTelemetryDatasources() {
 
   useEffect(() => { void refresh() }, [refresh])
 
-  const runBusy = async (fn: () => Promise<void>, fallbackErr: string) => {
-    setBusy(true); setStatusMsg(null)
-    try { await fn() }
-    catch (err) { setStatusMsg(err instanceof Error ? err.message : fallbackErr) }
-    finally { setBusy(false) }
-  }
-
   const openForm = (ds: TelemetryDatasource | null) => {
     setEditing(ds); setForm(initialFormValues(ds, clusterDefaults)); setShowForm(true); setStatusMsg(null)
   }
 
-  const handleOneClickClusterConnect = () => {
-    if (!clusterDefaults?.available || !clusterDefaults.base_url || !clusterDefaults.tenant_label) return Promise.resolve()
-    return runBusy(async () => {
-      setStatusMsg(await connectClusterDefault(clusterDefaults))
-      await refresh()
-    }, 'Failed to connect Cluster Prometheus.')
-  }
-
-  const handleSave = () => runBusy(async () => {
-    const msg = await submitDatasourceForm(editing, form)
-    setShowForm(false); setEditing(null); setStatusMsg(msg); await refresh()
-  }, 'Failed to save telemetry datasource.')
-
-  const handleTest = (ds: TelemetryDatasource) => runBusy(async () => {
-    const res = await testTelemetryDatasource(ds.id)
-    setTestResults((prev) => ({ ...prev, [ds.id]: res }))
-    setStatusMsg(res.ok
-      ? `"${ds.name}" reachable (${res.metric_count} metrics, ${res.label_count} labels, ${res.took_ms}ms).`
-      : `"${ds.name}" test failed: ${res.error || 'Unreachable'}`)
-  }, `Failed to test "${ds.name}".`)
-
-  const handleDelete = (ds: TelemetryDatasource, force = false) => runBusy(async () => {
-    try {
-      await deleteTelemetryDatasource(ds.id, force ? { force: true } : undefined)
-      setDeleteConflict(null); setStatusMsg(`Removed datasource "${ds.name}".`); await refresh()
-    } catch (err) {
-      const conflict = parseDeleteConflict(err, ds)
-      if (conflict) { setDeleteConflict(conflict); return }
-      throw err
-    }
-  }, `Failed to delete "${ds.name}".`)
+  const actions = useDatasourceActions({
+    clusterDefaults, editing, form, refresh, setBusy, setStatusMsg, setShowForm, setEditing, setTestResults, setDeleteConflict,
+  })
 
   return {
     available, datasources, clusterDefaults, credentials, setCredentials,
     showForm, setShowForm, editing, setEditing, form, setForm, busy, statusMsg,
-    testResults, deleteConflict, setDeleteConflict, openForm,
-    handleOneClickClusterConnect, handleSave, handleTest, handleDelete,
+    testResults, deleteConflict, setDeleteConflict, openForm, ...actions,
   }
 }

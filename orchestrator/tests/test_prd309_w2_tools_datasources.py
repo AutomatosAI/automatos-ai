@@ -122,7 +122,9 @@ def test_cluster_proxy_reads_and_reloads_eso_token_file_and_sets_workspace_heade
     )
     assert h3["Authorization"] == "Bearer plain-tok-v3"
 
-    # Runtime SSRF guard: mismatched base_url is refused before reading token
+    # Runtime SSRF guard: missing or mismatched base_url is refused before reading token
+    with pytest.raises(http_client.TelemetryHttpError, match="TELEMETRY_PROXY_URL"):
+        http_client.build_auth_headers("cluster_proxy", None, workspace_id=str(WS_A), base_url=None)
     with pytest.raises(http_client.TelemetryHttpError, match="TELEMETRY_PROXY_URL"):
         http_client.build_auth_headers(
             "cluster_proxy", None, workspace_id=str(WS_A), base_url="https://attacker.example.com"
@@ -477,3 +479,54 @@ def test_patch_credential_edge_cases_and_runner_degrades_on_inactive_bound_cred(
         assert "missing or inactive" in (outcome.error or "")
     finally:
         db.close()
+
+
+def test_external_vault_resolution_audits_success_and_failure_and_internal_skips_cache(monkeypatch):
+    from core.credentials.resolver import get_credential_resolver
+    from services.dashboards.telemetry import credential_binding
+
+    resolver = get_credential_resolver()
+    resolver._id_cache.clear()
+    audit_events = []
+    monkeypatch.setattr(
+        resolver,
+        "_record_external_audit",
+        lambda _db, cred, **kw: audit_events.append((cred.id, kw["service_name"], kw["success"], kw.get("error_message"))),
+    )
+
+    enc = get_encryption_service()
+    internal_snap = credential_binding.BoundCredentialSnapshot(
+        credential_id=30,
+        workspace_id=WS_A,
+        source_kind=SOURCE_INTERNAL,
+        encrypted_data=enc.encrypt_dict({"token": "local-tok"}),
+        external_source_config=None,
+        schema_definition=BEARER_SCHEMA,
+        updated_at=None,
+    )
+    assert credential_binding.resolve_snapshot_sync(internal_snap, "bearer") == "local-tok"
+    assert len(resolver._id_cache) == 0
+
+    ext_snap = credential_binding.BoundCredentialSnapshot(
+        credential_id=31,
+        workspace_id=WS_A,
+        source_kind=SOURCE_AWS_SM,
+        encrypted_data=None,
+        external_source_config={"secret_arn": "arn:aws:secretsmanager:eu-north-1:123456789012:secret:app/p-Ab12Cd"},
+        schema_definition=BEARER_SCHEMA,
+        updated_at=None,
+    )
+    monkeypatch.setattr(credential_binding, "resolve_external_sync", lambda **_kw: {"token": "ext-tok"})
+    assert credential_binding.resolve_snapshot_sync(ext_snap, "bearer") == "ext-tok"
+    assert audit_events[-1] == (31, "telemetry_datasource", True, None)
+
+    resolver._id_cache.clear()
+    monkeypatch.setattr(
+        credential_binding,
+        "resolve_external_sync",
+        lambda **_kw: (_ for _ in ()).throw(RuntimeError("vault denied")),
+    )
+    with pytest.raises(PageProblem, match="vault denied"):
+        credential_binding.resolve_snapshot_sync(ext_snap, "bearer")
+    assert audit_events[-1][0:3] == (31, "telemetry_datasource", False)
+    assert "vault denied" in (audit_events[-1][3] or "")
