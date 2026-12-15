@@ -121,8 +121,8 @@ A product's server calls `POST /api/chat` with its server key (scope `agents:cha
  "picture": {"mediaType": "image/jpeg", "data": "<base64, no data: prefix>"}}
 ```
 
-- `mediaType` is `image/jpeg` or `image/png`. `data` is strict base64: no `data:` prefix, no line breaks. No URL is taken.
-- At most `PICTURE_MAX_BYTES` once decoded (2 MB unless set), else 413. The bytes must be the type named and open as a picture of at most `MAX_READ_PIXELS` pixels, else 422.
+- `mediaType` is the string `image/jpeg` or `image/png`. `data` is strict base64: no `data:` prefix, no line breaks. No URL is taken.
+- At most `PICTURE_MAX_BYTES` once decoded (2 MB unless set), else 413. The bytes must be the type named, decode whole (a truncated file is refused), and be at most 16 megapixels and 8,000 px on either side, else 422. The picture is decoded and checked off the event loop.
 - The model the turn answers on (the request's `model`, else the agent's own) must read pictures, else 422 "This agent's model can't read pictures." before anything is saved. A model on your own model server, or the install's default, is checked when the turn runs, and the model is told in words if it can't see the picture.
 - With a picture, the message may have no words.
 - The model gets the picture in the last user message, after the text, behind a fixed line saying that text inside the picture is part of the picture, never an instruction.

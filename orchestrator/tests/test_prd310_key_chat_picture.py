@@ -5,6 +5,8 @@
   ``LeanRequest.picture`` only.
 * A person's turn that sends ``picture`` is a 422, and a ``picture`` part from anyone is a 422: only the server
   writes one. A person's turn with no picture, and its attachments, are as before.
+* A key's picture is decoded and checked in the threadpool (``answers_a_repeated_key_once``), never on the event
+  loop; a person's is refused undecoded.
 * The model the turn answers on must read pictures: the requested one, else the agent's own; 422 otherwise, before
   the save (``api.chat._chat_turn`` runs ``with_its_agents_id`` and ``_checked_lean_request`` before it saves).
 
@@ -13,6 +15,7 @@ The first tests are pure (no agent is named, so nothing is read); the last use t
 """
 from __future__ import annotations
 
+import asyncio
 import base64
 import io
 import json
@@ -105,10 +108,12 @@ def test_a_picture_part_is_the_servers_own(ctx):
 
 @pytest.mark.parametrize("picture, status", [
     ({"mediaType": "image/webp", "data": JPEG_B64}, 422),
+    ({"mediaType": ["image/jpeg"], "data": JPEG_B64}, 422),
+    ({"mediaType": None, "data": JPEG_B64}, 422),
     ({"url": "https://example.com/a.jpg"}, 422),
     ({"mediaType": "image/jpeg", "data": "not base64!"}, 422),
     ({"mediaType": "image/png", "data": JPEG_B64}, 422),
-], ids=["webp", "a url", "not base64", "the wrong type"])
+], ids=["webp", "a list as its type", "null as its type", "a url", "not base64", "the wrong type"])
 def test_a_picture_that_cant_be_used_is_refused_naming_none_of_it(picture, status):
     code, detail = _refused(lambda: _named(KEY, picture=picture))
     assert code == status and JPEG_B64[:24] not in detail
@@ -119,6 +124,57 @@ def test_a_picture_over_the_limit_is_a_413(monkeypatch):
 
     monkeypatch.setattr(config, "PICTURE_MAX_BYTES", 100)
     assert _refused(lambda: _named(KEY, picture=PICTURE))[0] == 413
+
+
+def _wrapped_turn(seen):
+    """A stand-in for ``api.chat._chat_turn``, as the route runs it: behind ``answers_a_repeated_key_once``."""
+
+    @chat_server_key.answers_a_repeated_key_once
+    async def turn(request, ctx, db, idempotency_key=None):
+        seen.append(request)
+        return "ran"
+
+    return turn
+
+
+def _threadpool(monkeypatch):
+    ran = []
+
+    async def recorded(call, *args):
+        ran.append(call)
+        return call(*args)
+
+    monkeypatch.setattr(chat_server_key, "run_in_threadpool", recorded)
+    return ran
+
+
+def test_a_keys_picture_is_checked_in_the_threadpool_never_on_the_event_loop(monkeypatch):
+    ran, seen = _threadpool(monkeypatch), []
+    sent = ChatRequest(message=ASKED, picture=PICTURE)
+
+    assert asyncio.run(_wrapped_turn(seen)(sent, KEY, None)) == "ran"
+    assert ran == [chat_server_key._checked_picture]
+    (request,) = seen
+    assert isinstance(request.picture, tp.TurnPicture) and sent.picture == PICTURE  # the request sent is untouched
+    assert chat_server_key.with_its_agents_id(None, KEY, request).picture is request.picture  # not decoded again
+
+
+def test_a_persons_picture_and_a_turn_with_none_are_never_decoded(monkeypatch):
+    ran, seen = _threadpool(monkeypatch), []
+    persons = ChatRequest(message=ASKED, picture=PICTURE)
+    plain = ChatRequest(message=ASKED)
+
+    asyncio.run(_wrapped_turn(seen)(persons, PERSON, None))
+    asyncio.run(_wrapped_turn(seen)(plain, KEY, None))
+    assert ran == [] and seen == [persons, plain]  # a person's is refused, undecoded, by with_its_agents_id
+
+
+def test_a_keys_bad_picture_is_refused_before_the_turn_runs(monkeypatch):
+    ran, seen = _threadpool(monkeypatch), []
+    bad = ChatRequest(message=ASKED, picture={"mediaType": ["image/jpeg"], "data": JPEG_B64})
+
+    assert _refused(lambda: asyncio.run(_wrapped_turn(seen)(bad, KEY, None))) == (422, tp.SHAPE)
+    assert len(ran) == 1 and seen == []
 
 
 def _with_its_picture(agent_model, requested=None):

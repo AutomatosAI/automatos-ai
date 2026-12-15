@@ -6,11 +6,13 @@ body itself (a missing field, a rule over the whole body) that input is the whol
 anything else wrong would come back in the answer, and be in whatever logs that answer.
 
 The field is checked in code (``modules.attachments.turn_picture``), so no error is raised ON it. This handler
-covers the rest: an error whose location names ``picture``, or whose input holds a ``picture`` key, is answered
-without its ``input``. Every other 422 is FastAPI's own, unchanged.
+covers the rest, on the two routes that take the field (``PICTURE_ROUTES``) only: an error whose location names
+``picture``, or whose input holds a ``picture`` key, is answered without its ``input``. Every other 422, and every
+422 of any other route, is FastAPI's own, unchanged.
 """
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, Mapping, Sequence
 
 from fastapi import FastAPI, Request, status
@@ -23,6 +25,14 @@ PICTURE_FIELD = "picture"
 INPUT_KEY = "input"
 # How deep into an error's input a picture key is looked for: the body, a message in it, a part of that.
 SEARCH_DEPTH = 4
+# The routes whose body may carry ``picture``: a server key's chat turn and a product room's post.
+PICTURE_METHOD = "POST"
+PICTURE_ROUTES = (re.compile(r"/api/chat"), re.compile(r"/api/product-rooms/[^/]+/messages"))
+
+
+def takes_a_picture(method: str, path: str) -> bool:
+    """Whether the route a request reached is one whose body may carry ``picture``."""
+    return method == PICTURE_METHOD and any(route.fullmatch(path) for route in PICTURE_ROUTES)
 
 
 def _holds_a_picture(value: Any, depth: int = SEARCH_DEPTH) -> bool:
@@ -49,9 +59,9 @@ def without_pictures(errors: Sequence[Mapping[str, Any]]) -> list:
 
 
 async def picture_safe_validation_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
-    """FastAPI's own 422, except that no error in it repeats a picture."""
+    """FastAPI's own 422, except that on a route that takes a picture no error in it repeats one."""
     errors = exc.errors()
-    if not any(names_a_picture(error) for error in errors):
+    if not takes_a_picture(request.method, request.url.path) or not any(names_a_picture(e) for e in errors):
         return await request_validation_exception_handler(request, exc)
     content: Dict[str, Any] = {"detail": jsonable_encoder(without_pictures(errors))}
     return JSONResponse(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, content=content)
@@ -62,5 +72,5 @@ def install_picture_safe_validation(app: FastAPI) -> None:
     app.add_exception_handler(RequestValidationError, picture_safe_validation_handler)
 
 
-__all__ = ["install_picture_safe_validation", "names_a_picture", "picture_safe_validation_handler",
+__all__ = ["install_picture_safe_validation", "names_a_picture", "picture_safe_validation_handler", "takes_a_picture",
            "without_pictures"]

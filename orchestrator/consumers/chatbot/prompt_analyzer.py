@@ -180,14 +180,23 @@ Let's get stuff done! What can I help you with?"""
         #1444: the page-context preamble part is left out. This text is what the
         turn remembers and distils, and what its tool and knowledge searches use,
         so a picture's marker (PRD-310) is left out too: they read words only.
+        A user message with no words is passed over for an earlier one, as before,
+        unless it carried a picture: then its words are the answer, empty or not,
+        so a picture sent alone is never remembered or searched as the question
+        before it (an empty text stores no memory and starts no search).
         """
         for msg in reversed(messages):
             if msg.get('role') != 'user':
                 continue
             content = self._extract_message_content(_words_only(msg))
-            if content:
+            if content or _carries_a_picture(msg):
                 return content
         return ''
+
+
+def _carries_a_picture(msg: Dict[str, Any]) -> bool:
+    """The message has a picture's marker part (PRD-310)."""
+    return any(is_picture_part(part) for part in msg.get('parts') or [])
 
 
 def _words_only(msg: Dict[str, Any]) -> Dict[str, Any]:

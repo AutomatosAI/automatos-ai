@@ -4,7 +4,8 @@
   mentioned agent's model: one that can't read pictures is a 422 and nothing is saved.
 * The saved message keeps a ``{"type": "picture", "mediaType"}`` part after its words, never the bytes; a page
   shows it as ``{"type": "picture"}``. A post may be a picture with no words.
-* Each mentioned agent's turn carries the picture (``LeanRequest.picture``), and its input reads the marker's note.
+* Each mentioned agent's turn carries the picture (``LeanRequest.picture``); its request holds the post's words and a
+  picture part, which the prompt reads as the marker's note and the turn's searches leave out.
 * A person's post in a people's room takes no picture (422). An end user's erase leaves no marker.
 
 Real Postgres and the real routers, as ``test_prd303_product_room_posts`` runs them. Not run locally: CI is the
@@ -22,6 +23,7 @@ from PIL import Image
 from sqlalchemy import text
 
 from config import config
+from consumers.chatbot.prompt_analyzer import PromptAnalyzer
 from core.attachment_refs import PICTURE_NOTE
 from modules.attachments import turn_picture as tp
 from tests.helpers_prd289_rooms import db_session, rooms_on, settle, world  # noqa: F401
@@ -107,7 +109,11 @@ def test_every_mentioned_agents_turn_carries_the_picture_and_the_message_keeps_i
     assert len(product_turns.seen) == 2
     for lean in product_turns.seen:
         assert lean.picture.media_type == "image/png" and lean.picture.sender == '"Ana"'
-    assert PICTURE_NOTE in str(product_turns.calls[0]["messages"])  # the room's input reads the marker
+    asked = product_turns.calls[0]["messages"][-1]  # the request: the room's note, the words, the picture's part
+    assert asked["parts"][-2:] == [{"type": "text", "text": "What can I cook?"}, {"type": "picture"}]
+    analyzer = PromptAnalyzer()
+    assert analyzer.extract_latest_user_text([asked]) == "What can I cook?"  # its searches read the words only
+    assert PICTURE_NOTE in analyzer.convert_to_llm_messages([asked], system_prompt="")[0]["content"]
     assert _parts(world.db, room)[0] == [{"type": "text", "text": "What can I cook?"}, MARKER]
     assert not _stored_anywhere(world.db, room) and PNG_B64[:24] not in answer.text
 
@@ -133,13 +139,26 @@ def test_a_post_may_be_a_picture_with_no_words_and_a_wordless_post_without_one_i
     assert _parts(world.db, room) == [[MARKER]]
 
 
+def test_a_picture_alone_gives_the_turn_no_words_to_search_or_remember(world, product, product_turns):
+    _model(world.db, product.coach, READS)
+    room = make_product_room(product)
+    answer = _post(product, room, content="", picture=PICTURE, mentions=[an_agent(product.coach.public_id)])
+
+    assert answer.status_code == 200, answer.text
+    asked = product_turns.calls[0]["messages"][-1]
+    assert asked["parts"][-1] == {"type": "picture"}
+    assert PromptAnalyzer().extract_latest_user_text(product_turns.calls[0]["messages"]) == ""
+
+
 @pytest.mark.parametrize("picture, status", [
     ({"mediaType": "image/webp", "data": PNG_B64}, 422),
     ({"mediaType": "image/png", "url": "https://example.com/a.png"}, 422),
     ({"mediaType": "image/png", "data": f"data:image/png;base64,{PNG_B64}"}, 422),
     ({"mediaType": "image/jpeg", "data": PNG_B64}, 422),
     ("a picture", 422),
-], ids=["webp", "a url", "a data url", "the wrong type", "not an object"])
+    ({"mediaType": ["image/png"], "data": PNG_B64}, 422),
+    ({"mediaType": {"type": "image/png"}, "data": PNG_B64}, 422),
+], ids=["webp", "a url", "a data url", "the wrong type", "not an object", "a list as its type", "a dict as its type"])
 def test_a_picture_that_cant_be_used_is_refused_and_nothing_is_saved(world, product, product_turns, picture,
                                                                      status):
     room = make_product_room(product)

@@ -22,11 +22,12 @@ never takes that path:
 * **A turn that names no end user is the key's own, and stores no memory** (``LeanRequest.server_key``,
   ``core.security.end_user_turn.keys_own_turn``), as a widget turn stores none (F154): nothing it says
   is distilled into the workspace's memory, where other turns would recall it.
-* **It may carry one picture** (``picture``, PRD-310): checked in code (``modules.attachments.turn_picture``) before
-  anything is saved, as is the model the turn answers on (it must read pictures: 422 otherwise). The bytes reach
-  the turn only (``LeanRequest.picture``); the saved message keeps a ``{"type": "picture", "mediaType"}`` part in
-  their place. A person's turn that sends ``picture`` is a 422, and so is a ``picture`` part from anyone: only the
-  server writes one.
+* **It may carry one picture** (``picture``, PRD-310): checked in code (``modules.attachments.turn_picture``), in the
+  threadpool (``answers_a_repeated_key_once``, which wraps the turn), before anything is saved, as is the model
+  the turn answers on (it must read pictures: 422 otherwise). The bytes reach the turn only
+  (``LeanRequest.picture``); the saved message keeps a ``{"type": "picture", "mediaType"}`` part in their place. A
+  person's turn that sends ``picture`` is a 422, and so is a ``picture`` part from anyone: only the server writes
+  one.
 * **A turn sent with ``Idempotency-Key`` runs once** in a window (``api.chat_turn_keys``), as a run on
   ``/execute`` does: a product's backend that retries after a timeout is answered with the first turn's
   saved answer, or a 409 while it runs, instead of running it again. A person's header is ignored.
@@ -305,18 +306,35 @@ def answers_a_repeated_key_once(stream_chat: Callable[..., Any]) -> Callable[...
     runs once in the window (``api.chat_turn_keys``). A repeat of a turn that answered runs nothing and is
     answered with that answer, framed as the turn framed it; a repeat while it runs, or the key on a different
     request, is a 409; a malformed key is a 422, as on ``/execute``. A person's turn, and a key's turn without
-    the header, pass straight through: a person's header is ignored, a malformed one included."""
+    the header, pass straight through: a person's header is ignored, a malformed one included. First, a key's
+    picture is checked off the event loop (``_with_its_picture_checked``)."""
     signature = inspect.signature(stream_chat, eval_str=True)
 
     @functools.wraps(stream_chat)
     async def wrapped(*args: Any, **kwargs: Any) -> Any:
-        call = signature.bind_partial(*args, **kwargs).arguments
+        bound = signature.bind_partial(*args, **kwargs)
+        call = bound.arguments  # the request as sent: its Idempotency-Key hash reads the picture's base64
+        checked = await _with_its_picture_checked(bound)
         idempotency_key = call.get(IDEMPOTENCY_PARAMETER)
         if idempotency_key is None or not is_server_key(call.get("ctx")):
-            return await stream_chat(*args, **kwargs)
-        return await _run_once(stream_chat, call, idempotency_key, args, kwargs)
+            return await stream_chat(*checked.args, **checked.kwargs)
+        return await _run_once(stream_chat, call, idempotency_key, checked.args, checked.kwargs)
 
     return wrapped
+
+
+async def _with_its_picture_checked(bound: inspect.BoundArguments) -> inspect.BoundArguments:
+    """The turn's arguments with a key's ``picture`` decoded and checked in the threadpool (PRD-310): the route is
+    ``async``, so the picture is never decoded on the event loop, and ``with_its_agents_id`` takes it as checked. A
+    refused picture is its 422 or 413 before anything runs. A person's ``picture`` is left as sent, for
+    ``with_its_agents_id`` to refuse without decoding it. A new ``BoundArguments``; ``bound`` is untouched."""
+    request = bound.arguments.get("request")
+    raw = getattr(request, "picture", None)
+    if raw is None or not is_server_key(bound.arguments.get("ctx")):
+        return bound
+    picture = await run_in_threadpool(_checked_picture, raw)
+    return inspect.BoundArguments(bound.signature, {**bound.arguments,
+                                                    "request": request.model_copy(update={"picture": picture})})
 
 
 async def _run_once(stream_chat: Callable[..., Any], call: Mapping[str, Any], raw_key: str,

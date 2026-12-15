@@ -1,8 +1,9 @@
 """PRD-310: a picture sent inside a request, for one turn (``modules.attachments.turn_picture``).
 
-* **The check** (``checked_picture``): JPEG or PNG, base64 decoded strictly, at most ``PICTURE_MAX_BYTES`` (413 past
-  it), its bytes the type ``mediaType`` names, opened by Pillow within ``MAX_READ_PIXELS``. Every refusal's words name
-  no byte of the picture.
+* **The check** (``checked_picture``): JPEG or PNG (``mediaType`` a string), base64 decoded strictly, at most
+  ``PICTURE_MAX_BYTES`` (413 past it), its bytes the type ``mediaType`` names, at most ``PICTURE_MAX_PIXELS`` and
+  ``PICTURE_MAX_SIDE_PX`` a side, decoded whole by Pillow (a truncated file is refused), made sendable once. Every
+  refusal's words name no byte of the picture.
 * **The model must read pictures**: the Claude 5 family does by its name; ``claude-2`` still does not. Before the save
   the agent's own model, or the requested one, is checked; your own model server's, and the install default, at
   the turn.
@@ -12,7 +13,7 @@
 * **The marker** every reader meets: the prompt's renderers write ``PICTURE_NOTE``; the person's words for memory,
   titles and search leave it out; a room's agent reads it; a product's page shows ``{"type": "picture"}``.
 * **The ATOM path** tells the model when its images were not shown, instead of dropping them unsaid.
-* **No validation error repeats a picture** (``core.security.picture_errors``).
+* **No validation error repeats a picture** on the two routes that take one (``core.security.picture_errors``).
 
 PURE: no database, no model. Not run locally: CI is the first run.
 """
@@ -63,6 +64,7 @@ def _refusal(raw) -> tp.PictureRefused:
 def test_a_jpeg_and_a_png_are_taken_as_their_bytes(media_type, data, raw):
     picture = tp.checked_picture(_sent(media_type, data), sender='"Ana"')
     assert (picture.media_type, picture.data, picture.size, picture.sender) == (media_type, raw, len(raw), '"Ana"')
+    assert picture.data_type == media_type  # a small JPEG or PNG is sent as it came
 
 
 def test_no_picture_is_none():
@@ -73,7 +75,10 @@ def test_no_picture_is_none():
     "just a string", ["a", "list"], {"mediaType": "image/jpeg"}, {"data": JPEG_B64},
     {**_sent(), "url": "https://example.com/a.jpg"}, _sent("image/webp"), _sent("image/heic"), _sent("image/gif"),
     {"mediaType": "image/jpeg", "data": 12345},
-], ids=["string", "list", "no data", "no type", "a url beside it", "webp", "heic", "gif", "data not text"])
+    {"mediaType": ["image/jpeg"], "data": JPEG_B64}, {"mediaType": {"type": "image/jpeg"}, "data": JPEG_B64},
+    {"mediaType": 7, "data": JPEG_B64}, {"mediaType": None, "data": JPEG_B64},
+], ids=["string", "list", "no data", "no type", "a url beside it", "webp", "heic", "gif", "data not text",
+        "type a list", "type a dict", "type a number", "type null"])
 def test_any_other_shape_or_type_is_a_422(raw):
     refused = _refusal(raw)
     assert refused.status_code == 422 and str(refused) == tp.SHAPE
@@ -99,10 +104,59 @@ def test_bytes_pillow_cannot_open_are_a_422():
     assert (refused.status_code, str(refused)) == (422, tp.UNREADABLE)
 
 
+@pytest.mark.parametrize("fmt, media_type", [("JPEG", "image/jpeg"), ("PNG", "image/png")])
+def test_a_truncated_picture_is_a_422_before_anything_is_saved(fmt, media_type):
+    out = io.BytesIO()
+    Image.effect_noise((256, 256), 64).convert("RGB").save(out, fmt)  # noise: most of the file is pixel data
+    whole = out.getvalue()
+    cut = base64.b64encode(whole[: len(whole) * 2 // 3]).decode("ascii")  # its header intact, its pixels not
+    refused = _refusal(_sent(media_type, cut))
+    assert (refused.status_code, str(refused)) == (422, tp.UNREADABLE)
+
+
+def test_the_caps_are_16_megapixels_and_8000_pixels_a_side():
+    assert (tp.PICTURE_MAX_PIXELS, tp.PICTURE_MAX_SIDE_PX) == (16_000_000, 8_000)
+
+
 def test_a_picture_over_the_pixel_cap_is_a_422(monkeypatch):
-    monkeypatch.setattr(tp, "MAX_READ_PIXELS", 100)  # 64 x 48 is over it
+    monkeypatch.setattr(tp, "PICTURE_MAX_PIXELS", 100)  # 64 x 48 is over it
     refused = _refusal(_sent("image/png", PNG_B64))
     assert (refused.status_code, str(refused)) == (422, tp.TOO_MANY_PIXELS)
+
+
+def test_a_small_file_with_a_side_over_8000_pixels_is_a_422_and_8000_passes():
+    over = base64.b64encode(_picture_bytes("PNG", (8_001, 1))).decode("ascii")
+    at = base64.b64encode(_picture_bytes("PNG", (8_000, 1))).decode("ascii")
+    refused = _refusal(_sent("image/png", over))
+    assert (refused.status_code, str(refused)) == (422, tp.TOO_LONG_A_SIDE)
+    assert tp.checked_picture(_sent("image/png", at)).size > 0
+
+
+def test_a_large_picture_is_made_sendable_once_in_the_check_and_never_again(monkeypatch):
+    from modules.attachments import resolver
+
+    made = []
+    real = tp.sendable_image
+
+    def counted(data, mime):
+        made.append(mime)
+        return real(data, mime)
+
+    monkeypatch.setattr(resolver, "SEND_AS_IS_BYTES", 10)  # every picture is "large": made a smaller JPEG
+    monkeypatch.setattr(tp, "sendable_image", counted)
+    picture = tp.checked_picture(_sent("image/png", PNG_B64))
+    assert made == ["image/png"]
+    assert (picture.media_type, picture.data_type, picture.size) == ("image/png", "image/jpeg", len(PNG))
+    assert picture.data[:3] == b"\xff\xd8\xff" and tp.picture_marker(picture)["mediaType"] == "image/png"
+
+    def never(*args):
+        raise AssertionError("a turn never decodes the picture again")
+
+    monkeypatch.setattr(tp, "sendable_image", never)
+    monkeypatch.setattr(resolver, "sendable_image", never)
+    for _agent_turn in range(3):  # three agents mentioned: three turns, one decode
+        image = _shown("claude-haiku-5-5", picture)[-1]["content"][-1]
+        assert image["image_url"]["url"].startswith("data:image/jpeg;base64,")
 
 
 def test_a_picture_over_the_byte_limit_is_a_413(monkeypatch):
@@ -265,7 +319,40 @@ def test_a_later_turn_reads_the_marker_and_the_persons_words_leave_it_out(marker
     analyzer = PromptAnalyzer()
     converted = analyzer.convert_to_llm_messages(history, system_prompt="")
     assert converted[0]["content"] == f"Dinner?\n{PICTURE_NOTE}" and converted[2]["content"] == PICTURE_NOTE
-    assert analyzer.extract_latest_user_text(history) == "Dinner?"  # memory, titles, search: words only
+    assert analyzer.extract_latest_user_text(history[:2]) == "Dinner?"  # memory, titles, search: words only
+    assert analyzer.extract_latest_user_text(history) == ""  # a picture alone: never the question before it
+
+
+def test_a_message_that_never_carried_a_picture_falls_back_as_before():
+    from consumers.chatbot.prompt_analyzer import PromptAnalyzer
+
+    history = [{"role": "user", "parts": [{"type": "text", "text": "Dinner?"}]},
+               {"role": "assistant", "parts": [{"type": "text", "text": "Pasta."}]},
+               {"role": "user", "parts": [{"type": "text", "text": ""}]}]
+    assert PromptAnalyzer().extract_latest_user_text(history) == "Dinner?"
+
+
+def test_an_empty_text_stores_no_memory_and_starts_no_search():
+    from consumers.chatbot.app_lookup import asks_the_apps
+    from consumers.chatbot.knowledge_prefetch import searched_first
+    from services.withdraw_offers import is_refusal
+
+    assert asks_the_apps("", 7, "a-workspace", False) is False
+    assert searched_first("") is None and is_refusal("") is False
+
+
+def test_a_turn_whose_text_is_empty_distils_no_memory():
+    from consumers.chatbot.service import StreamingChatService
+
+    class _Store:
+        async def store(self, *args, **kwargs):
+            raise AssertionError("an empty text is never distilled")
+
+    async def _remembered():
+        chat = NS(_smart_chat=_Store(), widget_mode=False)
+        return [frame async for frame in StreamingChatService._remember_the_turn(chat, "", "Pasta.", "c-1", 7)]
+
+    assert asyncio.run(_remembered()) == []
 
 
 def test_the_full_paths_conversation_renders_the_marker():
@@ -283,6 +370,25 @@ def test_a_rooms_agent_reads_the_marker_and_an_erased_message_shows_none(parts, 
     from services.rooms.turn_input import said as said_in_the_room
 
     assert said_in_the_room(NS(parts=parts, source=None)) == said
+
+
+@pytest.mark.parametrize("parts, asked, words", [
+    ([{"type": "text", "text": "Dinner?"}, MARKER], [{"type": "text", "text": "Dinner?"}, {"type": "picture"}],
+     "Dinner?"),
+    ([MARKER], [{"type": "picture"}], ""),
+    ([{"type": "text", "text": "Dinner?"}], [{"type": "text", "text": "Dinner?"}], "Dinner?"),
+], ids=["words and a picture", "a picture alone", "no picture: as before"])
+def test_a_room_turns_request_carries_the_marker_as_a_part_so_its_searches_read_words_only(parts, asked, words):
+    from consumers.chatbot.prompt_analyzer import PromptAnalyzer
+    from services.page_context import PAGE_CONTEXT_PART
+    from services.rooms.turn_input import _the_askers_parts
+
+    assert _the_askers_parts(NS(parts=parts, source=None)) == asked
+    request = [{"role": "user", "parts": [{"type": "text", "text": "the room's note", PAGE_CONTEXT_PART: True},
+                                          *asked]}]
+    assert PromptAnalyzer().extract_latest_user_text(request) == words
+    if MARKER in parts:  # the model still reads that a picture came
+        assert PICTURE_NOTE in PromptAnalyzer().convert_to_llm_messages(request, system_prompt="")[0]["content"]
 
 
 def test_a_products_page_shows_the_marker_as_a_picture_and_nothing_more():
@@ -320,6 +426,11 @@ def test_the_atom_path_tells_a_model_that_cant_read_images_instead_of_dropping_t
 # --------------------------------------------------------------------------- no validation error repeats a picture
 
 
+CHAT = "/api/chat"
+PRODUCT_POST = "/api/product-rooms/5d1c2f9e-0000-4000-8000-000000000312/messages"
+PEOPLE_POST = "/api/rooms/5d1c2f9e-0000-4000-8000-000000000312/messages"
+
+
 def _app():
     from fastapi import FastAPI
 
@@ -331,30 +442,29 @@ def _app():
     app = FastAPI()
     install_picture_safe_validation(app)
 
-    @app.post("/chat")
+    @app.post("/api/chat")
     def _chat(body: ChatRequest):
         return {}
 
-    @app.post("/product-post")
-    def _product_post(body: ProductPostRequest):
+    @app.post("/api/product-rooms/{room_id}/messages")
+    def _product_post(room_id: str, body: ProductPostRequest):
         return {}
 
-    @app.post("/people-post")
-    def _people_post(body: PostMessageRequest):
+    @app.post("/api/rooms/{room_id}/messages")
+    def _people_post(room_id: str, body: PostMessageRequest):
         return {}
 
     return app
 
 
 @pytest.mark.parametrize("path, body", [
-    ("/chat", {"agentId": "not an id", "picture": _sent()}),
-    ("/chat", {"picture": _sent()}),  # no message: the error's input is the whole body
-    ("/product-post", {"content": "hi", "picture": _sent()}),  # no endUserId
-    ("/product-post", {"endUserId": "player-7", "parts": [{"type": "text", "text": "hi"}], "content": "hi",
-                       "picture": _sent()}),  # a rule on the whole body: its error's input is the body
-    ("/people-post", {"content": "hi", "picture": _sent()}),  # a person's room post takes no picture
-], ids=["a bad field beside it", "a missing message", "a missing end user", "parts and content", "a person's post"])
-def test_a_422_never_repeats_the_pictures_data(path, body):
+    (CHAT, {"agentId": "not an id", "picture": _sent()}),
+    (CHAT, {"picture": _sent()}),  # no message: the error's input is the whole body
+    (PRODUCT_POST, {"content": "hi", "picture": _sent()}),  # no endUserId
+    (PRODUCT_POST, {"endUserId": "player-7", "parts": [{"type": "text", "text": "hi"}], "content": "hi",
+                    "picture": _sent()}),  # a rule on the whole body: its error's input is the body
+], ids=["a bad field beside it", "a missing message", "a missing end user", "parts and content"])
+def test_a_422_on_a_route_that_takes_a_picture_never_repeats_its_data(path, body):
     from fastapi.testclient import TestClient
 
     answer = TestClient(_app()).post(path, json=body)
@@ -363,8 +473,25 @@ def test_a_422_never_repeats_the_pictures_data(path, body):
     assert answer.json()["detail"]  # still says what was wrong
 
 
-def test_any_other_422_is_fastapis_own():
+def test_any_other_route_and_any_other_422_are_fastapis_own():
     from fastapi.testclient import TestClient
 
-    answer = TestClient(_app()).post("/people-post", json={"content": "hi", "replyTo": "not-a-uuid"})
-    assert answer.status_code == 422 and answer.json()["detail"][0]["input"] == "not-a-uuid"
+    client = TestClient(_app())
+    people = client.post(PEOPLE_POST, json={"content": "hi", "picture": {"mediaType": "image/jpeg", "data": "x"}})
+    assert people.status_code == 422  # a person's room post takes no picture, refused as any unknown field is
+    assert people.json()["detail"][0]["input"] == {"mediaType": "image/jpeg", "data": "x"}
+    other = client.post(PEOPLE_POST, json={"content": "hi", "replyTo": "not-a-uuid"})
+    assert other.status_code == 422 and other.json()["detail"][0]["input"] == "not-a-uuid"
+    chat = client.post(CHAT, json={"message": {"content": "hi"}, "agentId": "not an id"})
+    assert chat.json()["detail"][0]["input"] == "not an id"  # no picture in it: FastAPI's own
+
+
+@pytest.mark.parametrize("method, path, takes", [
+    ("POST", CHAT, True), ("POST", PRODUCT_POST, True), ("GET", CHAT, False), ("POST", PEOPLE_POST, False),
+    ("POST", "/api/chat/abc/messages", False), ("POST", PRODUCT_POST + "/x", False),
+    ("POST", "/api/product-rooms/r-1/agent-posts", False),
+])
+def test_only_the_two_routes_that_take_a_picture_are_handled(method, path, takes):
+    from core.security.picture_errors import takes_a_picture
+
+    assert takes_a_picture(method, path) is takes

@@ -144,11 +144,12 @@ or its failure's note, or is null when it saved neither.
  "picture": {"mediaType": "image/jpeg", "data": "<base64, no data: prefix>"}}
 ```
 
-- `mediaType` is `image/jpeg` or `image/png`; convert any other type first. `data` is strict base64: no `data:`
-  prefix and no line breaks. No URL is taken.
+- `mediaType` is the string `image/jpeg` or `image/png`; convert any other type first. `data` is strict base64: no
+  `data:` prefix and no line breaks. No URL is taken.
 - At most `PICTURE_MAX_BYTES` once decoded (2 MB unless set), else 413. A JPEG of about 1568 px on its long side at
   about quality 80 is plenty.
-- The bytes must be the type named, and must open as a picture of at most `MAX_READ_PIXELS` pixels; else 422.
+- The bytes must be the type named, decode whole (a truncated file is refused), and be at most 16 megapixels and
+  8,000 px on either side; else 422.
 - Every mentioned agent must answer on a model that reads pictures; else 422 "This agent's model can't read
   pictures." and nothing is saved. An agent on your own model server, or on the install's default model, is checked
   when its turn runs, and is told in words if its model can't see the picture.

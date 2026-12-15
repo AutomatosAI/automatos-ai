@@ -66,7 +66,7 @@ from sqlalchemy import tuple_
 
 from config import config
 from consumers.chatbot.model_history import is_failed_turn_note
-from core.attachment_refs import PICTURE_NOTE, is_picture_part
+from core.attachment_refs import PICTURE_NOTE, PICTURE_PART, is_picture_part
 from core.models.core import Message
 from core.models.rooms import MENTION_AGENT, MENTION_END_USER
 from services.page_context import PAGE_CONTEXT_PART
@@ -400,7 +400,18 @@ def request(roster: Roster, asked: Asked, asker_name: str, mark: str, agent_name
     note_part = {"type": "text", "text": _with_ask_tools(note) if can_ask else note, PAGE_CONTEXT_PART: True}
     if asked.kind in _NOTES:
         return {"role": USER, "parts": [note_part]}
-    return {"role": USER, "parts": [note_part, {"type": "text", "text": said(asked.message)}]}
+    return {"role": USER, "parts": [note_part, *_the_askers_parts(asked.message)]}
+
+
+def _the_askers_parts(row: Any) -> List[Dict[str, Any]]:
+    """The asker's message as the request's parts: its words (``said``), or, when it carried a picture (PRD-310),
+    its words when it has any and a picture part, which the prompt reads as ``PICTURE_NOTE`` and the person's words
+    for the turn's searches leave out (``PromptAnalyzer.extract_latest_user_text``)."""
+    parts = row.parts if isinstance(row.parts, list) else []
+    if not any(is_picture_part(part) for part in parts):
+        return [{"type": "text", "text": said(row)}]
+    words = parts_text(parts)
+    return [*([{"type": "text", "text": words}] if words else []), {"type": PICTURE_PART}]
 
 
 def others_to_ask(db: Any, room: Any, roster: Roster, agent_id: int) -> bool:
