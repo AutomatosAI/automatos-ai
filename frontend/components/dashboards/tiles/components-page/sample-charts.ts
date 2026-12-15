@@ -2,6 +2,7 @@
  * PRD-300, more chart kinds (14 Dec 2026) — the components page's samples of the eleven chart kinds that came after
  * bars, lines, areas and the divided bar, laid out by width as a dashboard lays them out:
  * - a half each: bars across (ten products), stacked bars from a grid of days and statuses;
+ * - the whole width: stacked areas of three series over seven days;
  * - two-thirds and a third: bars with a target line in the same unit, a pie;
  * - a third each: a donut of eight parts (its smallest fold into Other), a treemap, a funnel of five stages;
  * - a half each: a radar of two series over six categories, a scatter of three series whose first has more points than
@@ -90,6 +91,10 @@ function kindParts(): readonly PageComponent[] {
   return [
     sized(chart('across', 'Units sold this month, by product', 'bar-horizontal', 'across', [], 'Units'), 'half'),
     sized(chart('stacked', 'Tickets by day and status', 'bar-stacked', 'stacked', [], 'Tickets'), 'half'),
+    sized(chart('area_stacked', 'Orders by day, by where they came from', 'area-stacked', 'area_stacked', [
+      { label: 'Shop', points: points([14, 18, 12, 20, 22, 30, 26], 'Day ') },
+      { label: 'Market stall', points: points([6, 4, 9, 7, 11, 16, 12], 'Day ') },
+    ], 'Online'), 'full'),
     sized(chart('bar_line', 'Orders by day, against the target', 'bar-line', 'bar_line', [
       { label: 'Target', points: points([40, 40, 40, 40, 40, 40, 40], 'Day ') },
     ], 'Orders'), 'two-thirds'),
@@ -110,6 +115,7 @@ function kindData(now: Date): Readonly<Record<string, FeedState>> {
   return {
     across: ok(now, { points: parts(PRODUCTS, [64, 51, 22, 16, 33, 28, 12, 9, 7, 5]) }),
     stacked: ok(now, { points: ticketGrid(), total: STATUSES.length }),
+    area_stacked: ok(now, { points: points([22, 24, 26, 27, 29, 21, 19], 'Day ') }),
     bar_line: ok(now, { points: points([36, 42, 38, 47, 51, 29, 33], 'Day ') }),
     pie: ok(now, { points: parts(['Online', 'Shop', 'Market stall', 'Phone'], [210, 140, 60, 25]) }),
     donut: ok(now, { points: parts(PRODUCTS.slice(0, 8), [1400, 560, 500, 480, 390, 120, 60, 45]) }),
