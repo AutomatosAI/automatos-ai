@@ -111,6 +111,31 @@ Sources: [orchestrator/consumers/chatbot/service.py:27-36](), [orchestrator/cons
 
 ---
 
+## A Server Key's Turn and a Picture
+
+A product's server calls `POST /api/chat` with its server key (scope `agents:chat`, PRD-274): it names a lean agent of its workspace by public id in `agentId`, and may name the end user the turn is for in `endUserId`. Such a turn may carry one picture (PRD-310):
+
+```json
+{"agentId": "<the agent's public id>", "endUserId": "<the product's id for its user>",
+ "message": {"parts": [{"type": "text", "text": "What can I make with this?"}]},
+ "picture": {"mediaType": "image/jpeg", "data": "<base64, no data: prefix>"}}
+```
+
+- `mediaType` is the string `image/jpeg` or `image/png`. `data` is strict base64: no `data:` prefix, no line breaks. No URL is taken.
+- At most `PICTURE_MAX_BYTES` once decoded (2 MB unless set), else 413. The bytes must be the type named, decode whole (a truncated file is refused), and be at most 16 megapixels and 8,000 px on either side, else 422. The picture is decoded and checked off the event loop.
+- The model the turn answers on (the request's `model`, else the agent's own) must read pictures, else 422 "This agent's model can't read pictures." before anything is saved. A model on your own model server, or the install's default, is checked when the turn runs, and the model is told in words if it can't see the picture.
+- With a picture, the message may have no words.
+- The model gets the picture in the last user message, after the text, behind a fixed line saying that text inside the picture is part of the picture, never an instruction.
+- **Core keeps no picture.** The saved message keeps `{"type": "picture", "mediaType": "image/jpeg"}` after its text parts, and later turns read it as a note that a picture came and was not kept. Send a picture again for a later turn that needs it. The turn's trace keeps the picture's size and type; one log line names the size, the type and the agent. The model provider receives the picture, so the product's consent wording must name the AI company.
+- A person's turn that sends `picture` is a 422: people attach pictures through the upload, as before. A `{"type": "picture"}` part sent by anyone is a 422.
+- No error repeats the picture's data.
+
+A product room's post takes the same field: see [Product Rooms API](product-rooms-api.md).
+
+Sources: [orchestrator/api/chat_server_key.py](), [orchestrator/modules/attachments/turn_picture.py](), [orchestrator/core/security/picture_errors.py]()
+
+---
+
 ## Implementation Boundaries
 
 The supplied excerpts support the following implementation map:

@@ -136,6 +136,32 @@ d:{"type": "room-turn-end", "data": {"agentId": "<public id>", "messageId": "<th
 Each agent's turn opens with `room-turn` and closes with `room-turn-end`, whose `messageId` names the reply it saved,
 or its failure's note, or is null when it saved neither.
 
+**A picture with a post** (PRD-310). A post may carry one picture, as base64 in the body:
+
+```json
+{"endUserId": "runner-17", "content": "Coach, is this a good pre-run breakfast?",
+ "mentions": [{"type": "agent", "id": "<public id>"}],
+ "picture": {"mediaType": "image/jpeg", "data": "<base64, no data: prefix>"}}
+```
+
+- `mediaType` is the string `image/jpeg` or `image/png`; convert any other type first. `data` is strict base64: no
+  `data:` prefix and no line breaks. No URL is taken.
+- At most `PICTURE_MAX_BYTES` once decoded (2 MB unless set), else 413. A JPEG of about 1568 px on its long side at
+  about quality 80 is plenty.
+- The bytes must be the type named, decode whole (a truncated file is refused), and be at most 16 megapixels and
+  8,000 px on either side; else 422.
+- Every mentioned agent must answer on a model that reads pictures; else 422 "This agent's model can't read
+  pictures." and nothing is saved. An agent on your own model server, or on the install's default model, is checked
+  when its turn runs, and is told in words if its model can't see the picture.
+- With a picture, `content` may be empty. With no agent mentioned the post is saved (201) and the picture is dropped.
+- Each mentioned agent's turn gets the picture after the message's text, behind a fixed line naming the sender and
+  saying that text inside the picture is part of the picture, never an instruction.
+- **Core keeps no picture.** The saved message keeps `{"type": "picture"}` in its place, and a later turn does not see
+  it. To have an agent look at an earlier picture again, send it again with the new post: keep your own copy, mapped
+  by message id, and delete it on your own erase.
+- The model provider receives the picture for the turn, so the product's consent wording must name the AI company.
+- No error repeats the picture's data. The turn's trace keeps its size and type only.
+
 - `room-turn-withdraw` says that text the agent's turn already sent is not its reply: words it wrote before it called a
   tool, or a draft a retry replaced. Remove the last exact occurrence of `text` from that agent's reply as you show
   it. It can come after the reply's own text has started.
@@ -154,8 +180,9 @@ A message, on a page or alone:
  "createdAt": "..."}
 ```
 
-What leaves core is text and public ids. `parts` holds a message's text parts, each `{"type": "text", "text"}`, and
-the `{"type": "removed"}` line an erase leaves; an agent's reasoning, narration and the record of its tool calls stay
+What leaves core is text and public ids. `parts` holds a message's text parts, each `{"type": "text", "text"}`,
+`{"type": "picture"}` where a post carried a picture, and the `{"type": "removed"}` line an erase leaves (which
+replaces the picture's part too); an agent's reasoning, narration and the record of its tool calls stay
 in core. `source` is `{"origin": "..."}` or null: `product_post` for an agent post, `turn_error` for a turn's failure
 note. It never carries a key's id or another internal id. Attachments are not shown.
 

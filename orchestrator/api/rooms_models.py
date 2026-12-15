@@ -186,12 +186,16 @@ class PostMessageRequest(BaseModel):
             return [part.text for part in self.parts]
         return [self.content] if self.content else []
 
+    def _may_be_wordless(self) -> bool:
+        """Whether the message may have no text: never for a person's (PRD-310: a product's post with a picture)."""
+        return False
+
     @model_validator(mode="after")
     def _bounded_text(self) -> "PostMessageRequest":
         if self.parts and self.content is not None:
             raise ValueError(PARTS_OR_CONTENT)
         texts = self._texts()
-        if not any(text.strip() for text in texts):
+        if not any(text.strip() for text in texts) and not self._may_be_wordless():
             raise ValueError(EMPTY_MESSAGE)
         if sum(len(text) for text in texts) > MESSAGE_TEXT_MAX:
             raise ValueError(LONG_MESSAGE)

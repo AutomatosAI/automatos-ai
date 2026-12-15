@@ -13,8 +13,10 @@ them by, an agent by its public id.
 * **What leaves core is text** (``shown_parts``, ``shown_source``): a product relays a page to its end users, and an
   agent's saved reply also holds its reasoning, narration and receipts (what its tool calls did), and its
   ``source`` internal ids (the key's, for an agent post). So ``parts`` are the text parts only, each
-  ``{type: "text", text}``, and the ``{type: "removed"}`` line an erase leaves; ``source`` is ``{origin}`` (for
-  example ``product_post``, or ``turn_error`` for a turn's failure note) or null; attachments are not shown.
+  ``{type: "text", text}``, the ``{type: "removed"}`` line an erase leaves, and ``{type: "picture"}`` where a
+  post carried a picture (PRD-310: the product keeps its own copy, by message id; core keeps none); ``source``
+  is ``{origin}`` (for example ``product_post``, or ``turn_error`` for a turn's failure note) or null;
+  attachments are not shown.
 * A page: ``{messages, hasMore, nextBefore}`` (``services.rooms.reads.page_rows``).
 
 An end user who left the room keeps their id on their messages, with no name: the name lived on the membership.
@@ -24,6 +26,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
+from core.attachment_refs import PICTURE_PART
 from core.models.core import Agent
 from core.models.rooms import MENTION_AGENT, MENTION_END_USER, ChatMember
 from core.utils.agent_resolver import public_id_text
@@ -119,12 +122,15 @@ def _shown_part(part: Any) -> Optional[Dict[str, Any]]:
         return None
     if part.get("type") == TEXT_PART and isinstance(part.get("text"), str):
         return {"type": TEXT_PART, "text": part["text"]}
+    if part.get("type") == PICTURE_PART:
+        return {"type": PICTURE_PART}
     return {"type": MESSAGE_PART_REMOVED} if part.get("type") == MESSAGE_PART_REMOVED else None
 
 
 def shown_parts(parts: Any) -> List[Dict[str, Any]]:
-    """A message's parts as a product is shown them: its text parts (``{type, text}``, nothing else of them) and
-    the erase's ``removed`` line. An agent's reasoning, narration and receipts stay in core."""
+    """A message's parts as a product is shown them: its text parts (``{type, text}``, nothing else of them), a
+    picture's marker as ``{type: "picture"}`` (PRD-310) and the erase's ``removed`` line. An agent's reasoning,
+    narration and receipts stay in core."""
     shown = [_shown_part(part) for part in (parts or [])]
     return [part for part in shown if part is not None]
 

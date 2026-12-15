@@ -10,7 +10,7 @@ Handles:
 import logging
 from typing import List, Dict, Any, Optional
 
-from core.attachment_refs import render_unresolved_file_part
+from core.attachment_refs import PICTURE_NOTE, is_picture_part, render_unresolved_file_part
 
 logger = logging.getLogger(__name__)
 
@@ -168,6 +168,8 @@ Let's get stuff done! What can I help you with?"""
                     marker = render_unresolved_file_part(p, resolved_attachment_ids)
                     if marker:
                         text_parts.append(marker)
+                elif is_picture_part(p):  # PRD-310: a picture's marker, never its bytes
+                    text_parts.append(PICTURE_NOTE)
             return '\n'.join(text_parts)
         return msg.get('content', '')
     
@@ -175,25 +177,36 @@ Let's get stuff done! What can I help you with?"""
         """Extract the latest user message text: the person's own words.
 
         #1444: the page-context preamble part is left out. This text is what the
-        turn remembers and distils, and what its tool and knowledge searches use.
+        turn remembers and distils, and what its tool and knowledge searches use,
+        so a picture's marker (PRD-310) is left out too: they read words only.
+        A user message with no words is passed over for an earlier one, as before,
+        unless it carried a picture: then its words are the answer, empty or not,
+        so a picture sent alone is never remembered or searched as the question
+        before it (an empty text stores no memory and starts no search).
         """
         for msg in reversed(messages):
             if msg.get('role') != 'user':
                 continue
-            content = self._extract_message_content(_without_page_context(msg))
-            if content:
+            content = self._extract_message_content(_words_only(msg))
+            if content or _carries_a_picture(msg):
                 return content
         return ''
 
 
-def _without_page_context(msg: Dict[str, Any]) -> Dict[str, Any]:
-    """The message without the page-context preamble part (a new dict; ``msg`` is untouched)."""
+def _carries_a_picture(msg: Dict[str, Any]) -> bool:
+    """The message has a picture's marker part (PRD-310)."""
+    return any(is_picture_part(part) for part in msg.get('parts') or [])
+
+
+def _words_only(msg: Dict[str, Any]) -> Dict[str, Any]:
+    """The message without the page-context preamble part and a picture's marker (a new dict; ``msg`` is
+    untouched)."""
     from services.page_context import is_page_context_part
 
     parts = msg.get('parts')
     if not parts:
         return msg
-    return {**msg, 'parts': [part for part in parts if not is_page_context_part(part)]}
+    return {**msg, 'parts': [part for part in parts if not (is_page_context_part(part) or is_picture_part(part))]}
 
 
 # Module-level instance for easy access

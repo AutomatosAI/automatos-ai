@@ -117,6 +117,8 @@ The list takes no priority filter: a request that still sends `?priority_level=`
 
 A product's server key can also put an agent in a room with the product's end users and ask it to post there (PRD-303): see [Product Rooms API](../chat-interface/product-rooms-api.md). An agent in a room answers in front of everyone, so app context for a room turn holds only what every member of that room may see.
 
+A server key's chat turn and a product room's post may each carry one JPEG or PNG picture for the agent to read; core keeps no copy (PRD-310): see [Chat API & Streaming](../chat-interface/chat-api-streaming.md#a-server-keys-turn-and-a-picture).
+
 `task_url` reads the run as it goes (`GET /api/v1/tasks/{task_id}`). That answer names the agent the same way: `assigned_agent_id` beside `agent_public_id`.
 
 ### Callbacks

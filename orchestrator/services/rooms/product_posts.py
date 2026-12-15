@@ -9,6 +9,9 @@
   lean agent: a product's turn runs only the actions it was granted.
 * **The turns it starts** (``end_user_turn_plan``) run as a person's post's do (``services.rooms.turns``), for the end
   user, as the key's service user, with the post's app context in each turn's prompt only.
+* **A picture** (PRD-310): every agent the post mentions must answer on a model that reads pictures
+  (``agents_read_pictures``, 422 otherwise, nothing saved); each gets the picture in its own turn
+  (``end_user_turn_plan``'s ``picture``), and the saved message keeps only its marker.
 * **An agent post** (``agent_post_plan``): one turn of one agent member, no asker, reads only, the product's
   instruction its request (``services.rooms.product_turn_input``).
 
@@ -92,6 +95,16 @@ def answering_agents(db: Any, room: Any, mentions: Optional[Sequence[Mapping[str
     return agent_ids
 
 
+def agents_read_pictures(db: Any, room: Any, agent_ids: Sequence[int]) -> None:
+    """Every agent ``agent_ids`` names answers on a model that reads pictures (PRD-310); ``PictureRefused`` (422)
+    otherwise, before anything is saved."""
+    from modules.attachments.turn_picture import refuse_unless_it_reads_pictures
+
+    for agent_id in agent_ids:
+        agent = db.query(Agent).filter(Agent.id == agent_id, Agent.workspace_id == room.workspace_id).first()
+        refuse_unless_it_reads_pictures(db, agent)
+
+
 def agent_member(db: Any, room: Any, public_id: Any) -> Optional[int]:
     """The agent ``public_id`` names, for an agent post: its id when it is an active member of the room; None when
     it is not (no such agent in the workspace, or not a member). ``MentionRefused`` when it is a member that
@@ -121,12 +134,13 @@ def _calls(db: Any, agent_ids: Sequence[int]) -> tuple:
 
 
 def end_user_turn_plan(db: Any, seat: EndUserSeat, saved: Any, agent_ids: Sequence[int], *, runs_as_user_id: int,
-                       app_context: Optional[str]) -> RoomTurnPlan:
-    """The turns an end user's message starts: for them (no person), as the key's service user."""
+                       app_context: Optional[str], picture: Any = None) -> RoomTurnPlan:
+    """The turns an end user's message starts: for them (no person), as the key's service user; ``picture`` (PRD-310)
+    for each turn only."""
     return RoomTurnPlan(workspace_id=str(seat.room.workspace_id), room_id=str(seat.room.id), message_id=str(saved.id),
                         asker_id=None, asker_is_super_admin=False, agents=_calls(db, agent_ids),
                         end_user_record_id=str(seat.record_id), runs_as_user_id=runs_as_user_id,
-                        app_context=app_context)
+                        app_context=app_context, picture=picture)
 
 
 def agent_post_plan(db: Any, room: Any, agent_id: int, *, api_key_id: Any, runs_as_user_id: int, instruction: str,
@@ -139,5 +153,5 @@ def agent_post_plan(db: Any, room: Any, agent_id: int, *, api_key_id: Any, runs_
                         post_marker=post_marker)
 
 
-__all__ = ["AppContextRefused", "NOT_LEAN", "SeatGone", "agent_member", "agent_post_plan", "answering_agents", "end_user_turn_plan",
+__all__ = ["AppContextRefused", "NOT_LEAN", "SeatGone", "agent_member", "agents_read_pictures", "agent_post_plan", "answering_agents", "end_user_turn_plan",
            "internal_mentions", "rendered_app_context", "save_end_user_post"]
