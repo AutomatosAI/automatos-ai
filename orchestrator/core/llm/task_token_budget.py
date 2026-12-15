@@ -1,0 +1,112 @@
+"""PRD-308 §5.4 (Wave 4): hard per-task token budget ceiling inside ``LLMManager``.
+
+Enforces ``token_budget_cap`` (default 25,000 tokens for alert-triggered investigations) on EVERY
+LLM call inside a ``token_budget_scope(...)`` — unconditionally, including BYOK and local/enterprise
+installs where platform credit checks are bypassed. Composes cleanly with workspace USD budgets:
+whichever ceiling triggers first halts the call before invoking the provider.
+"""
+from __future__ import annotations
+
+import threading
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from typing import Iterator, Optional
+
+
+class TaskTokenBudgetExceededError(RuntimeError):
+    """Raised before an LLM call when the current task has exhausted its ``token_budget_cap``."""
+
+    error_code = "task_token_budget_exceeded"
+
+    def __init__(self, used: int, cap: int) -> None:
+        self.used = used
+        self.cap = cap
+        super().__init__(f"Task token budget exhausted ({used:,} / {cap:,} tokens).")
+
+
+@dataclass
+class _TokenBudgetState:
+    cap: int
+    used: int = 0
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def check(self) -> None:
+        with self.lock:
+            if self.used >= self.cap:
+                raise TaskTokenBudgetExceededError(self.used, self.cap)
+
+    def record(self, tokens: int) -> int:
+        if tokens <= 0:
+            return self.used
+        with self.lock:
+            self.used += tokens
+            return self.used
+
+    def remaining(self) -> int:
+        with self.lock:
+            return max(0, self.cap - self.used)
+
+
+_budget_var: ContextVar[Optional[_TokenBudgetState]] = ContextVar("llm_task_token_budget", default=None)
+
+
+def current_token_budget() -> Optional[_TokenBudgetState]:
+    """The active per-task token budget state, or None when no cap is set."""
+    return _budget_var.get()
+
+
+def remaining_token_budget() -> Optional[int]:
+    """Remaining tokens in the active per-task budget, or None when uncapped."""
+    state = _budget_var.get()
+    return state.remaining() if state is not None else None
+
+
+@contextmanager
+def token_budget_scope(cap: Optional[int], *, initial_used: int = 0) -> Iterator[Optional[_TokenBudgetState]]:
+    """Enforce a hard per-task token ceiling for all LLM calls inside the block.
+
+    If an enclosing scope already has a stricter cap, keeps the stricter limit so nested runs
+    cannot widen a parent's ceiling.
+    """
+    if cap is None or cap <= 0:
+        yield _budget_var.get()
+        return
+    parent = _budget_var.get()
+    if parent is not None and parent.cap <= cap:
+        yield parent
+        return
+    state = _TokenBudgetState(cap=int(cap), used=max(0, int(initial_used)))
+    token = _budget_var.set(state)
+    try:
+        yield state
+    finally:
+        try:
+            _budget_var.reset(token)
+        except ValueError:
+            _budget_var.set(None)
+
+
+def before_token_budget_call() -> None:
+    """Gate run BEFORE every LLM call (unconditional across BYOK, local, SaaS, and Enterprise)."""
+    state = _budget_var.get()
+    if state is not None:
+        state.check()
+
+
+def after_token_budget_call(input_tokens: int, output_tokens: int) -> None:
+    """Debit actual prompt + completion tokens against the active per-task ceiling."""
+    state = _budget_var.get()
+    if state is not None:
+        total = max(0, int(input_tokens or 0)) + max(0, int(output_tokens or 0))
+        state.record(total)
+
+
+__all__ = [
+    "TaskTokenBudgetExceededError",
+    "after_token_budget_call",
+    "before_token_budget_call",
+    "current_token_budget",
+    "remaining_token_budget",
+    "token_budget_scope",
+]

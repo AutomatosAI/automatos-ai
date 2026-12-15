@@ -625,12 +625,14 @@ class LLMManager:
         First ``call_checks`` refuses a call with no row it may run on, or outside the owner's limit (D21), for
         ``calling_workspace``; then ``UnpricedModelError`` one the install's key would run at no price (D28)."""
         from core.llm.call_checks import refuse_a_call_it_may_not_make
+        from core.llm.task_token_budget import before_token_budget_call
         from core.llm.unpriced_call import refuse_an_unpriced_call
         from core.llm.usage_tracker import calling_workspace
         from services.credits.gate import before_platform_call
 
         ctx = getattr(self, "_tracking_ctx", None) or {}
         caller, is_byok, workspace = calling_workspace(ctx.get("workspace_id")), bool(ctx.get("is_byok")), self._credit_workspace()
+        before_token_budget_call()
         refuse_a_call_it_may_not_make(getattr(self, "config", None), caller, is_byok, getattr(self, "_from_settings", False))
         refuse_an_unpriced_call(getattr(self, "config", None), workspace, is_byok, self._credit_purpose())
         before_platform_call(workspace_id=workspace, is_byok=is_byok, purpose=self._credit_purpose())
@@ -724,6 +726,9 @@ class LLMManager:
         )
         self._record_usage(counts, latency_ms, status)
         self._note_ask_cost(counts)
+        from core.llm.task_token_budget import after_token_budget_call
+
+        after_token_budget_call(counts.input_tokens, counts.output_tokens)
 
     def _record_usage(self, counts: UsageCounts, latency_ms: int, status: str) -> None:
         """Usage tracking — the scope's lane/execution over the constructor's.

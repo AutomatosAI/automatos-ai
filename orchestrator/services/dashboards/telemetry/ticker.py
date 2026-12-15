@@ -153,7 +153,7 @@ def _settle_if_current(
     outcome: FeedOutcome,
     now: datetime,
     expected_rev: Optional[Tuple[bool, Any]],
-) -> bool:
+) -> Tuple[bool, Optional[Any]]:
     """Atomically verify datasource revision + feed digest, settle outcome, and evaluate threshold in one txn."""
     from core.models.dashboards import FEED_ERROR_MAX
     from services.dashboards.feed_claims import GOOD_STATUSES
@@ -171,7 +171,7 @@ def _settle_if_current(
     )
     if row is None or row.definition_digest != item.feed.digest or row.feed_kind != KIND_DATASOURCE:
         db.commit()
-        return False
+        return False, None
 
     conn_id = item.feed.source.get("connection_id") if isinstance(item.feed.source, dict) else None
     if expected_rev is not None and conn_id:
@@ -187,10 +187,11 @@ def _settle_if_current(
         row.failures = int(row.failures or 0) + 1
     row.status, row.duration_ms, row.tried_at = outcome.status, outcome.took_ms, now
 
+    transition = None
     if item.feed.alert and row.has_alert_rule:
-        evaluate_threshold_tick(db, row=row, feed=item.feed, outcome=outcome, now=now)
+        transition = evaluate_threshold_tick(db, row=row, feed=item.feed, outcome=outcome, now=now)
     db.commit()
-    return True
+    return True, transition
 
 
 def _build_feed_updates(
@@ -234,12 +235,56 @@ async def _own_session_work(work: Callable[..., Any], *args: Any) -> Any:
     return await asyncio.to_thread(_default_db_work, work, *args)
 
 
+async def _dispatch_transition_safe(
+    work: DbWork,
+    item: Claimed,
+    transition: Any,
+    notifier: Optional[Callable[..., Any]] = None,
+) -> None:
+    """Run ``on_fire`` / recovery handoff for a threshold transition without failing the tick.
+
+    Phase 1 runs sync DB work (task/room creation, recovery notice, recipient resolution) via ``work``.
+    Phase 2 awaits async notification delivery directly on the running event loop (never ``asyncio.run``).
+    """
+    from core.models.dashboards import Dashboard
+    from services.dashboards.telemetry.alert_handoff import (
+        deliver_alert_notifications_own_session,
+        execute_alert_transition_db,
+    )
+
+    def _run_db_handoff(db: Session):
+        dash = db.get(Dashboard, item.dashboard_id)
+        fv = (
+            db.query(DashboardFeedValue)
+            .filter(
+                DashboardFeedValue.workspace_id == item.workspace_id,
+                DashboardFeedValue.dashboard_id == item.dashboard_id,
+                DashboardFeedValue.feed_key == item.feed.key,
+            )
+            .first()
+        )
+        if dash is None or fv is None:
+            return None
+        _res, spec = execute_alert_transition_db(db, transition=transition, dashboard=dash, feed_row=fv)
+        db.commit()
+        return spec
+
+    try:
+        spec = await work(_run_db_handoff)
+        if spec is not None:
+            deliver = notifier or deliver_alert_notifications_own_session
+            await deliver(spec)
+    except Exception:  # noqa: BLE001 — handoff error never breaks live telemetry ticks
+        logger.exception("Telemetry alert handoff failed for feed %s", item.feed.key)
+
+
 async def _execute_one_claimed(
     item: Claimed,
     work: DbWork,
     moment: datetime,
     runner: Callable[..., Any],
     sem: asyncio.Semaphore,
+    notifier: Optional[Callable[..., Any]] = None,
 ) -> Optional[Claimed]:
     """Run and settle one claimed telemetry feed with full error isolation and revision guard."""
     async with sem:
@@ -257,10 +302,12 @@ async def _execute_one_claimed(
             logger.exception("Telemetry feed execution failed for feed %s", item.feed.key)
             outcome = FeedOutcome(STATUS_FAILED, None, "Telemetry feed execution failed.", 0)
         try:
-            settled = await work(_settle_if_current, item, outcome, moment, expected_rev)
+            settled, transition = await work(_settle_if_current, item, outcome, moment, expected_rev)
         except Exception:  # noqa: BLE001
             logger.exception("Telemetry feed settle failed for feed %s", item.feed.key)
             return None
+        if settled and transition is not None:
+            await _dispatch_transition_safe(work, item, transition, notifier=notifier)
         return item if settled else None
 
 
@@ -287,6 +334,7 @@ async def run_telemetry_tick(
     now: Optional[datetime] = None,
     active_dashboards: Optional[Iterable[UUID]] = None,
     runner: Callable[..., Any] = run_datasource_feed,
+    notifier: Optional[Callable[..., Any]] = None,
 ) -> int:
     """Run one fast telemetry tick: claim due feeds, query concurrently, settle, and broadcast SSE frames."""
     if not (config.DASHBOARDS_ENABLED and config.DASHBOARD_TELEMETRY_ENABLED):
@@ -304,7 +352,7 @@ async def run_telemetry_tick(
         return 0
     sem = asyncio.Semaphore(TELEMETRY_MAX_CONCURRENCY)
     results = await asyncio.gather(
-        *(_execute_one_claimed(item, work, moment, runner, sem) for item in claimed)
+        *(_execute_one_claimed(item, work, moment, runner, sem, notifier=notifier) for item in claimed)
     )
     touched_by_dash: Dict[Tuple[Any, Any], List[Feed]] = {}
     for settled_item in results:

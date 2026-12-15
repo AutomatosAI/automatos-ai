@@ -13,7 +13,7 @@
  * about this tile") turns on editing: the tile frames and the Tell Auto bar (../edit/managed-dashboard.tsx, with the
  * notices of a waiting change, the history and a comparison); Done, a save or Discard end it.
  */
-import { useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { notFound, useRouter } from 'next/navigation'
 
 import { DashboardSurface } from '@/components/dashboards/tiles/dashboard-surface'
@@ -24,7 +24,8 @@ import { PageHeader } from '@/components/shared/page-header'
 import { useIsWorkspaceManager } from '@/components/shared/page/use-workspace-manager'
 import { useWorkspace } from '@/components/workspace-provider'
 import { useDashboard, useDashboardData } from '@/hooks/use-dashboard'
-import { hasToolFeed } from '@/lib/dashboards/document'
+import { apiClient } from '@/lib/api-client'
+import { hasDatasourceFeed, hasToolFeed } from '@/lib/dashboards/document'
 import { DASHBOARD_FAILED_TITLE, LOADING_DASHBOARD, NOTHING_SHOWN_LINE, NOTHING_SHOWN_YET } from '@/lib/dashboards/labels'
 import { statusOf } from '@/lib/dashboards/requests'
 import type { DashboardAnswer } from '@/lib/dashboards/types'
@@ -63,6 +64,7 @@ function NothingShown() {
 }
 
 function OpenBody({ id, answer, onDeleted }: { id: string; answer: DashboardAnswer; onDeleted: () => void }) {
+  const router = useRouter()
   const manager = useIsWorkspaceManager()
   const workspace = useWorkspace().workspace?.name ?? ''
   const data = useDashboardData(id)
@@ -70,11 +72,34 @@ function OpenBody({ id, answer, onDeleted }: { id: string; answer: DashboardAnsw
   const [howMadeId, setHowMadeId] = useState<string | null>(null)
   const shownMessage = answer.messages[0]
   const stored = shownMessage !== undefined && hasToolFeed(shownMessage)
+  const hasLive = shownMessage !== undefined && hasDatasourceFeed(shownMessage)
   const refreshedAt = data.data?.refreshed_at ?? answer.refreshed_at
   const control = useRefreshControl(id, refreshedAt, data.refetch)
   const canAsk = stored && !control.locked && !control.asking
   const tools = useDashboardTools(answer)
   const edit = useEditMode(tools)
+
+  const handleInvestigateSpike = useCallback(
+    async (feedKey: string) => {
+      try {
+        const headers = await apiClient.getAuthHeaders()
+        const url = `${apiClient.getBaseUrl()}/api/dashboards/${encodeURIComponent(id)}/tiles/${encodeURIComponent(feedKey)}/investigate`
+        const resp = await fetch(url, {
+          method: 'POST',
+          headers: { ...headers, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ mode: 'auto' }),
+        })
+        if (!resp.ok) return
+        const payload = (await resp.json()) as { url?: string }
+        if (typeof payload.url === 'string' && payload.url.startsWith('/')) {
+          router.push(payload.url)
+        }
+      } catch {
+        // Non-fatal: tile stays live
+      }
+    },
+    [id, router],
+  )
 
   const tile = useMemo<TileContextValue>(
     () => ({
@@ -84,8 +109,9 @@ function OpenBody({ id, answer, onDeleted }: { id: string; answer: DashboardAnsw
       selectedId: null,
       onRefresh: canAsk ? control.ask : undefined,
       onHowMade: setHowMadeId,
+      onInvestigateSpike: hasLive && (manager || answer.can_change) ? (fk) => { void handleInvestigateSpike(fk) } : undefined,
     }),
-    [manager, control.refreshing, control.ask, canAsk],
+    [manager, control.refreshing, control.ask, canAsk, hasLive, answer.can_change, handleInvestigateSpike],
   )
   const facts = howMadeId === null ? null : howMadeFacts(answer.messages, data.data, howMadeId)
   const shownWith = (value: TileContextValue) =>

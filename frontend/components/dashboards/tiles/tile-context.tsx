@@ -35,6 +35,8 @@ export type TileContextValue = {
   onAskAuto?: (componentId: string) => void
   /** The bar's "Attach a tile" waits for a tile: a click on one (or Enter on it) attaches it. */
   onPickTile?: (componentId: string) => void
+  /** PRD-308 Wave 4: start or reuse an agent investigation for a live telemetry tile. */
+  onInvestigateSpike?: (feedKey: string) => void
 }
 
 const NOTHING_CHANGED: ReadonlySet<string> = new Set<string>()

@@ -1131,25 +1131,30 @@ class AgentFactory:
         the run is one ask unless it runs inside one already (a sub-agent of a
         chat turn); its calls are metered at their real cost.
         """
+        from core.llm.task_token_budget import TaskTokenBudgetExceededError, token_budget_scope
         from core.llm.usage_context import execution_ref_for_context, lane_for_context, usage_scope
         from services.credits.asks import LANE_AGENT_RUN, ask_scope, is_background_lane
         from services.credits.routing import is_credit_stop
 
         lane = lane_for_context(context)
+        raw_cap = context.get("token_budget_cap") if isinstance(context, dict) else None
+        cap = raw_cap if isinstance(raw_cap, int) and not isinstance(raw_cap, bool) and raw_cap > 0 else None
         with usage_scope(
             request_type=lane,
             execution_id=execution_ref_for_context(context),
             agent_id=agent_runtime.agent_id,
             workspace_id=agent_runtime.workspace_id,
         ), ask_scope(lane or LANE_AGENT_RUN, workspace_id=agent_runtime.workspace_id,
-                     background=is_background_lane(lane)):
+                     background=is_background_lane(lane)), token_budget_scope(cap):
             try:
                 agent_runtime = await self._runtime_for_funding(agent, agent_runtime, workspace_dir)
+                return await run(agent_runtime)
+            except TaskTokenBudgetExceededError as exc:
+                return {"status": "error", "error": str(exc), "error_code": exc.error_code}
             except Exception as exc:
                 if not is_credit_stop(exc):
                     raise
                 return {"status": "error", "error": str(exc), "error_code": exc.error_code}
-            return await run(agent_runtime)
 
     async def _runtime_for_funding(self, agent, agent_runtime: AgentRuntime, workspace_dir) -> AgentRuntime:
         """PRD-265: a cached runtime keeps the key it was activated with. When that
