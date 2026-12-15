@@ -56,7 +56,7 @@ logger = logging.getLogger(__name__)
 # Currently empty — every other workspace-scoped table is purged. Add a
 # table name here only if you have a concrete reason (e.g. retain audit
 # logs for compliance after the workspace is gone).
-_PURGE_SKIP_TABLES: frozenset[str] = frozenset()
+_PURGE_SKIP_TABLES: frozenset[str] = frozenset({"credential_audit_logs"})
 
 
 def _discover_scoped_tables(db: Session, *, skip: frozenset[str] = frozenset()) -> list[str]:
@@ -553,9 +553,30 @@ def _purge_sql_and_commit(
     _delete_key_service_users(db, service_users, result)
     if owner_leaves and ws.owner_id is not None:
         _delete_person(db, ws.owner_id, result)
+    _scrub_credential_audit_logs(db, workspace_id)
     db.commit()
     result.workspace_row_deleted = True
     return True, clerk_uid
+
+
+def _scrub_credential_audit_logs(db: Session, workspace_id: UUID) -> None:
+    """GDPR Art. 17: retain pseudonymous credential audit entries while scrubbing PII."""
+    from core.credentials.external_sources import scrub_audit_metadata
+    from core.models.credentials import CredentialAuditLog
+
+    try:
+        rows = (
+            db.query(CredentialAuditLog)
+            .filter(CredentialAuditLog.workspace_id == workspace_id)
+            .all()
+        )
+        for row in rows:
+            row.user_id = None
+            row.ip_address = None
+            row.credential_id = None
+            row.audit_metadata = scrub_audit_metadata(row.audit_metadata)
+    except Exception:  # noqa: BLE001 — table/column may not exist in older minimal test schemas
+        logger.debug("Skipped credential_audit_logs PII scrub for workspace %s", workspace_id)
 
 
 def purge_workspace_sync(workspace_id: UUID) -> PurgeResult:

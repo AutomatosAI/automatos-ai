@@ -137,20 +137,17 @@ def test_resolve_by_name_scoped():
     assert "workspace_id" not in sql
 
 
-def test_resolve_endpoint_passes_caller_workspace():
-    """Source pin: the resolve name-branch threads ctx.workspace_id into the
-    scoped lookup (repoint if api/credentials.py refactors)."""
-    src = (_ORCH / "api" / "credentials.py").read_text(encoding="utf-8")
-    assert "workspace_id=ctx.workspace_id" in src, (
-        "resolve_credential name-branch no longer scopes by caller workspace"
-    )
+def test_resolve_endpoint_removed_under_prd309():
+    """PRD-309 D3 removes the public HTTP POST /api/credentials/resolve secret-exfiltration route."""
+    from api import credentials as credentials_api
+
+    paths = {(getattr(r, "path", ""), tuple(getattr(r, "methods", ()))) for r in credentials_api.router.routes}
+    assert not any(p.endswith("/resolve") for p, _ in paths)
 
 
-def test_resolve_endpoint_foreign_row_404s():
-    """End-to-end through the endpoint: a resolved row belonging to another
-    workspace 404s even for the admin caller the in-handler gate admits."""
-    from api.credentials import resolve_credential
-    from core.models.credentials import CredentialResolveRequest
+def test_get_credential_foreign_row_404s_and_returns_zero_secrets():
+    """End-to-end through GET /api/credentials/{id}: foreign workspace row 404s."""
+    from api.credentials import get_credential
 
     ws = uuid.uuid4()
     foreign = SimpleNamespace(
@@ -158,27 +155,17 @@ def test_resolve_endpoint_foreign_row_404s():
         environment="production", workspace_id=uuid.uuid4(),
     )
     store = MagicMock()
-    store.get_credential_by_name.return_value = foreign
-
-    req = SimpleNamespace(headers={}, client=SimpleNamespace(host="1.2.3.4"))
-    req.headers = MagicMock()
-    req.headers.get.return_value = None
+    store.get_credential.return_value = foreign
 
     with pytest.raises(HTTPException) as ei:
         asyncio.run(
-            resolve_credential(
-                resolve_request=CredentialResolveRequest(
-                    credential_name="shared-name", service_name="test-suite"
-                ),
-                request=req,
+            get_credential(
+                credential_id=7,
                 ctx=_ctx(system_role="admin", workspace_id=ws),
                 store=store,
             )
         )
     assert ei.value.status_code == 404
-    # and the lookup itself was workspace-scoped
-    kwargs = store.get_credential_by_name.call_args.kwargs
-    assert kwargs.get("workspace_id") == ws
 
 
 if __name__ == "__main__":

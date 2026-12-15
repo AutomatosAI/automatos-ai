@@ -116,7 +116,7 @@ def test_update_credential_validation_error_returns_400():
         "/api/credentials/42", json={"name": "renamed"}
     )
     assert response.status_code == 400
-    assert response.json()["detail"] == "Credential validation failed"
+    assert "invalid field" in response.json()["detail"]
 
 
 @pytest.mark.parametrize(("method", "path", "kwargs"), _ENDPOINT_CASES)

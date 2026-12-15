@@ -45,6 +45,7 @@ class CredentialResolver:
         """Initialize credential resolver"""
         self.encryption_service = get_encryption_service()
         self._cache: Dict[str, tuple] = {}  # {cache_key: (value, expiry_time)}
+        self._id_cache: Dict[tuple, tuple] = {}  # {(ws_id, cred_id, updated_iso): (dict, expiry)}
         self._cache_ttl = timedelta(minutes=5)  # Cache for 5 minutes
         logger.info("Credential resolver initialized")
     
@@ -273,21 +274,199 @@ class CredentialResolver:
         expiry = datetime.utcnow() + self._cache_ttl
         self._cache[key] = (value, expiry)
     
-    def clear_cache(self, credential_name: Optional[str] = None) -> None:
-        """
-        Clear credential cache.
-        
-        Args:
-            credential_name: If provided, clear only this credential. Otherwise clear all.
-        """
-        if credential_name:
-            # Clear all entries for this credential
-            keys_to_remove = [k for k in self._cache.keys() if k.startswith(credential_name)]
-            for key in keys_to_remove:
+    def _external_ttl(self) -> timedelta:
+        return timedelta(seconds=max(1, int(getattr(config, "CREDENTIAL_EXTERNAL_CACHE_TTL_SECONDS", 60))))
+
+    def _id_cache_key(self, workspace_id: Any, credential_id: int, updated_at: Optional[datetime]) -> tuple:
+        stamp = updated_at.isoformat() if isinstance(updated_at, datetime) else ""
+        return (str(workspace_id or ""), int(credential_id), stamp)
+
+    def _get_id_cached(self, key: tuple) -> Optional[Dict[str, Any]]:
+        entry = self._id_cache.get(key)
+        if not entry:
+            return None
+        value, expiry = entry
+        if datetime.utcnow() < expiry:
+            return dict(value)
+        del self._id_cache[key]
+        return None
+
+    def _put_id_cached(self, key: tuple, value: Dict[str, Any], ttl: timedelta) -> None:
+        self._id_cache[key] = (dict(value), datetime.utcnow() + ttl)
+
+    def _record_external_audit(
+        self,
+        db: Any,
+        credential: Any,
+        *,
+        user_id: Optional[str],
+        service_name: Optional[str],
+        success: bool,
+        error_message: Optional[str] = None,
+    ) -> None:
+        from core.credentials.external_sources import compute_actor_hash
+        from core.models.credentials import CredentialAuditLog
+
+        try:
+            entry = CredentialAuditLog(
+                credential_id=credential.id,
+                workspace_id=getattr(credential, "workspace_id", None),
+                action="resolve_external",
+                user_id=user_id,
+                actor_hash=compute_actor_hash(user_id),
+                success=success,
+                error_message=error_message,
+                audit_metadata={
+                    "source_kind": getattr(credential, "source_kind", "internal_encrypted"),
+                    "service": service_name or "credential_resolver",
+                },
+                created_at=datetime.utcnow(),
+            )
+            db.add(entry)
+            db.flush()
+        except Exception:  # noqa: BLE001 — never leak secrets on audit log failure
+            logger.warning("Failed to record resolve_external audit entry for credential %s", credential.id)
+
+    def resolve_credential_by_id_sync(
+        self,
+        db: Any,
+        workspace_id: Any,
+        credential_id: int,
+        *,
+        user_id: Optional[str] = None,
+        service_name: Optional[str] = None,
+        use_cache: bool = True,
+    ) -> Dict[str, Any]:
+        """Resolve a workspace-scoped credential by ID (internal encrypted or external vault, sync)."""
+        from core.credentials.external_sources import SOURCE_INTERNAL
+        from core.credentials.providers import resolve_external_sync
+        from core.models.credentials import Credential, CredentialType
+
+        query = db.query(Credential).filter(Credential.id == credential_id)
+        if workspace_id is not None:
+            query = query.filter(Credential.workspace_id == workspace_id)
+        cred = query.first()
+        if not cred:
+            raise CredentialNotFoundError(f"Credential {credential_id} not found")
+        if not cred.is_active:
+            raise CredentialNotFoundError(f"Credential '{cred.name}' is inactive")
+        if cred.expires_at and cred.expires_at < datetime.utcnow():
+            raise CredentialNotFoundError(f"Credential '{cred.name}' has expired")
+
+        source_kind = getattr(cred, "source_kind", None) or SOURCE_INTERNAL
+        cache_key = self._id_cache_key(cred.workspace_id, cred.id, cred.updated_at)
+        if use_cache and source_kind != SOURCE_INTERNAL:
+            cached = self._get_id_cached(cache_key)
+            if cached is not None:
+                return cached
+
+        if source_kind == SOURCE_INTERNAL:
+            return self.encryption_service.decrypt_dict(cred.encrypted_data)
+
+        cred_type = db.query(CredentialType).filter(CredentialType.id == cred.credential_type_id).first()
+        schema_def = cred_type.schema_definition if cred_type else []
+        try:
+            resolved = resolve_external_sync(
+                source_kind=source_kind,
+                external_source_config=cred.external_source_config or {},
+                schema_definition=schema_def,
+                workspace_id=cred.workspace_id,
+            )
+        except Exception as exc:
+            self._record_external_audit(
+                db, cred, user_id=user_id, service_name=service_name, success=False, error_message=str(exc)
+            )
+            raise
+        self._record_external_audit(db, cred, user_id=user_id, service_name=service_name, success=True)
+        if use_cache:
+            self._put_id_cached(cache_key, resolved, self._external_ttl())
+        return resolved
+
+    async def resolve_credential_by_id_async(
+        self,
+        db: Any,
+        workspace_id: Any,
+        credential_id: int,
+        *,
+        user_id: Optional[str] = None,
+        service_name: Optional[str] = None,
+        use_cache: bool = True,
+    ) -> Dict[str, Any]:
+        """Resolve a workspace-scoped credential by ID (internal encrypted or external vault, async)."""
+        from core.credentials.external_sources import SOURCE_INTERNAL
+        from core.credentials.providers import resolve_external_async
+        from core.models.credentials import Credential, CredentialType
+
+        query = db.query(Credential).filter(Credential.id == credential_id)
+        if workspace_id is not None:
+            query = query.filter(Credential.workspace_id == workspace_id)
+        cred = query.first()
+        if not cred:
+            raise CredentialNotFoundError(f"Credential {credential_id} not found")
+        if not cred.is_active:
+            raise CredentialNotFoundError(f"Credential '{cred.name}' is inactive")
+        if cred.expires_at and cred.expires_at < datetime.utcnow():
+            raise CredentialNotFoundError(f"Credential '{cred.name}' has expired")
+
+        source_kind = getattr(cred, "source_kind", None) or SOURCE_INTERNAL
+        cache_key = self._id_cache_key(cred.workspace_id, cred.id, cred.updated_at)
+        if use_cache and source_kind != SOURCE_INTERNAL:
+            cached = self._get_id_cached(cache_key)
+            if cached is not None:
+                return cached
+
+        if source_kind == SOURCE_INTERNAL:
+            return self.encryption_service.decrypt_dict(cred.encrypted_data)
+
+        cred_type = db.query(CredentialType).filter(CredentialType.id == cred.credential_type_id).first()
+        schema_def = cred_type.schema_definition if cred_type else []
+        try:
+            resolved = await resolve_external_async(
+                source_kind=source_kind,
+                external_source_config=cred.external_source_config or {},
+                schema_definition=schema_def,
+                workspace_id=cred.workspace_id,
+            )
+        except Exception as exc:
+            self._record_external_audit(
+                db, cred, user_id=user_id, service_name=service_name, success=False, error_message=str(exc)
+            )
+            raise
+        self._record_external_audit(db, cred, user_id=user_id, service_name=service_name, success=True)
+        if use_cache:
+            self._put_id_cached(cache_key, resolved, self._external_ttl())
+        return resolved
+
+    def clear_cache(
+        self,
+        credential_name: Optional[str] = None,
+        *,
+        workspace_id: Optional[Any] = None,
+        credential_id: Optional[int] = None,
+    ) -> None:
+        """Clear credential cache, scoped to ``workspace_id`` when provided (PRD-309)."""
+        ws_str = str(workspace_id) if workspace_id is not None else None
+        if ws_str is not None:
+            for key in [
+                k for k in self._id_cache
+                if k[0] == ws_str and (credential_id is None or k[1] == int(credential_id))
+            ]:
+                del self._id_cache[key]
+            if credential_name:
+                for key in [k for k in self._cache if k.startswith(credential_name)]:
+                    del self._cache[key]
+            logger.info("Cleared credential cache for workspace %s", ws_str)
+            return
+
+        if credential_id is not None:
+            for key in [k for k in self._id_cache if k[1] == int(credential_id)]:
+                del self._id_cache[key]
+        elif credential_name:
+            for key in [k for k in self._cache if k.startswith(credential_name)]:
                 del self._cache[key]
-            logger.info(f"Cleared cache for credential '{credential_name}'")
         else:
             self._cache.clear()
+            self._id_cache.clear()
             logger.info("Cleared all credential cache")
     
     # ========================================================================
@@ -559,4 +738,26 @@ def resolve_redis_params() -> Dict[str, Any]:
 def resolve_github_token() -> str:
     """Quick helper to get GitHub token"""
     return get_credential_resolver().get_github_token()
+
+
+def resolve_credential_row_sync(
+    db: Any,
+    credential: Any,
+    *,
+    service_name: Optional[str] = None,
+    use_cache: bool = True,
+) -> Dict[str, Any]:
+    """Resolve an already-loaded ``Credential`` ORM row (internal encrypted OR external vault)."""
+    from core.credentials.external_sources import SOURCE_INTERNAL
+
+    source_kind = getattr(credential, "source_kind", None) or SOURCE_INTERNAL
+    if source_kind == SOURCE_INTERNAL:
+        return get_encryption_service().decrypt_dict(credential.encrypted_data)
+    return get_credential_resolver().resolve_credential_by_id_sync(
+        db,
+        getattr(credential, "workspace_id", None),
+        int(credential.id),
+        service_name=service_name,
+        use_cache=use_cache,
+    )
 

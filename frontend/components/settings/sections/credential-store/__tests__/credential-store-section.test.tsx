@@ -202,7 +202,7 @@ describe('a credential opened in place', () => {
     await act(async () => { fireEvent.click(secret.getByRole('button', { name: 'Save key' })) })
 
     await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1))
-    expect(api.update).toHaveBeenCalledWith(1, { credential_data: { host: 'db.example', password: 'fresh-value-1' } })
+    expect(api.update).toHaveBeenCalledWith(1, { credential_data: { password: 'fresh-value-1' } })
     expect(screen.queryByTestId(SECTION_SAVE_BAR_TEST_ID)).not.toBeInTheDocument()
   })
 

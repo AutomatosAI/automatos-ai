@@ -1106,10 +1106,6 @@
       "path": "/api/credentials/health"
     },
     {
-      "method": "POST",
-      "path": "/api/credentials/resolve"
-    },
-    {
       "method": "GET",
       "path": "/api/credentials/stats"
     },

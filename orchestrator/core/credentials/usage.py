@@ -1,0 +1,177 @@
+"""PRD-309 Wave 1: Server-side ``used_by`` aggregation and safe force-detach for Credentials."""
+from __future__ import annotations
+
+import logging
+from typing import Any, List, Optional
+
+from sqlalchemy import inspect as sa_inspect, text
+from sqlalchemy.orm import Session
+
+from core.models.credentials import CredentialUse
+
+logger = logging.getLogger(__name__)
+
+
+def _table_has_column(db: Session, table_name: str, column_name: str) -> bool:
+    try:
+        insp = sa_inspect(db.get_bind())
+        return insp.has_table(table_name) and any(
+            c["name"] == column_name for c in insp.get_columns(table_name)
+        )
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _telemetry_usages(db: Session, cid: int, ws_str: Optional[str]) -> List[CredentialUse]:
+    if not _table_has_column(db, "telemetry_datasources", "credential_id"):
+        return []
+    if ws_str:
+        rows = db.execute(
+            text("SELECT id, name, engine FROM telemetry_datasources WHERE credential_id = :cid AND workspace_id = :ws"),
+            {"cid": cid, "ws": ws_str},
+        ).fetchall()
+    else:
+        rows = db.execute(
+            text("SELECT id, name, engine FROM telemetry_datasources WHERE credential_id = :cid"),
+            {"cid": cid},
+        ).fetchall()
+    return [
+        CredentialUse(kind="telemetry_datasource", id=str(r[0]), name=f"{r[1]} ({r[2]})", href="/tools#telemetry-datasources")
+        for r in rows
+    ]
+
+
+def _tool_config_usages(db: Session, cid: int, ws_str: Optional[str]) -> List[CredentialUse]:
+    if not _table_has_column(db, "workspace_tool_config", "credential_id"):
+        return []
+    if ws_str and _table_has_column(db, "workspace_tool_config", "workspace_id"):
+        rows = db.execute(
+            text("SELECT id, tool_id, adapter_tool_name, configuration FROM workspace_tool_config WHERE credential_id = :cid AND workspace_id = :ws"),
+            {"cid": cid, "ws": ws_str},
+        ).fetchall()
+    else:
+        rows = db.execute(
+            text("SELECT id, tool_id, adapter_tool_name, configuration FROM workspace_tool_config WHERE credential_id = :cid"),
+            {"cid": cid},
+        ).fetchall()
+    out: List[CredentialUse] = []
+    for r in rows:
+        cfg = r[3] if isinstance(r[3], dict) else {}
+        tool_id = str(r[1] or "")
+        display = str(r[2] or tool_id or f"tool-{r[0]}")
+        kind = "mcp_connector" if cfg.get("mcp_url") or tool_id.startswith("mcp:") else "partner_connector"
+        out.append(CredentialUse(kind=kind, id=str(r[0]), name=display, href="/tools"))
+    return out
+
+
+def _db_knowledge_usages(db: Session, cid: int, ws_str: Optional[str]) -> List[CredentialUse]:
+    if not _table_has_column(db, "database_knowledge_sources", "credential_id"):
+        return []
+    if ws_str and _table_has_column(db, "database_knowledge_sources", "workspace_id"):
+        rows = db.execute(
+            text("SELECT id, name FROM database_knowledge_sources WHERE credential_id = :cid AND workspace_id = :ws"),
+            {"cid": cid, "ws": ws_str},
+        ).fetchall()
+    else:
+        rows = db.execute(
+            text("SELECT id, name FROM database_knowledge_sources WHERE credential_id = :cid"),
+            {"cid": cid},
+        ).fetchall()
+    return [CredentialUse(kind="database_knowledge", id=str(r[0]), name=str(r[1]), href="/settings/credentials") for r in rows]
+
+
+def _sandbox_and_agent_usages(db: Session, cid: int, ws_str: Optional[str]) -> List[CredentialUse]:
+    out: List[CredentialUse] = []
+    if _table_has_column(db, "sandbox_git_grants", "credential_id"):
+        sql = (
+            "SELECT id, repo FROM sandbox_git_grants WHERE credential_id = :cid AND workspace_id = :ws"
+            if ws_str and _table_has_column(db, "sandbox_git_grants", "workspace_id")
+            else "SELECT id, repo FROM sandbox_git_grants WHERE credential_id = :cid"
+        )
+        params = {"cid": cid, "ws": ws_str} if ":ws" in sql else {"cid": cid}
+        for r in db.execute(text(sql), params).fetchall():
+            out.append(CredentialUse(kind="sandbox_git_grant", id=str(r[0]), name=str(r[1] or f"grant-{r[0]}"), href="/tools"))
+
+    if _table_has_column(db, "sandbox_sessions", "credential_id"):
+        sql = (
+            "SELECT id, driver, task_id FROM sandbox_sessions WHERE credential_id = :cid AND status = 'active' AND workspace_id = :ws"
+            if ws_str and _table_has_column(db, "sandbox_sessions", "workspace_id")
+            else "SELECT id, driver, task_id FROM sandbox_sessions WHERE credential_id = :cid AND status = 'active'"
+        )
+        params = {"cid": cid, "ws": ws_str} if ":ws" in sql else {"cid": cid}
+        for r in db.execute(text(sql), params).fetchall():
+            out.append(CredentialUse(kind="sandbox_session", id=str(r[0]), name=f"Sandbox {r[1]} ({r[2]})", href="/tools"))
+
+    if _table_has_column(db, "agent_tool_assignments", "credential_id"):
+        for r in db.execute(text("SELECT id FROM agent_tool_assignments WHERE credential_id = :cid"), {"cid": cid}).fetchall():
+            out.append(CredentialUse(kind="agent_tool_assignment", id=str(r[0]), name=f"Agent tool assignment #{r[0]}", href="/agents"))
+    return out
+
+
+def list_credential_usages(
+    db: Session,
+    credential_id: int,
+    workspace_id: Optional[Any],
+) -> List[CredentialUse]:
+    """Return all workspace resources currently referencing ``credential_id``."""
+    ws_str = str(workspace_id) if workspace_id is not None else None
+    return [
+        *_telemetry_usages(db, credential_id, ws_str),
+        *_tool_config_usages(db, credential_id, ws_str),
+        *_db_knowledge_usages(db, credential_id, ws_str),
+        *_sandbox_and_agent_usages(db, credential_id, ws_str),
+    ]
+
+
+def _detach_telemetry_datasources(db: Session, cid: int, ws_str: Optional[str]) -> None:
+    if not _table_has_column(db, "telemetry_datasources", "credential_id"):
+        return
+    if ws_str:
+        rows = db.execute(
+            text("SELECT id FROM telemetry_datasources WHERE credential_id = :cid AND workspace_id = :ws"),
+            {"cid": cid, "ws": ws_str},
+        ).fetchall()
+    else:
+        rows = db.execute(
+            text("SELECT id FROM telemetry_datasources WHERE credential_id = :cid"),
+            {"cid": cid},
+        ).fetchall()
+    if rows and _table_has_column(db, "dashboard_feed_values", "status"):
+        if ws_str:
+            db.execute(
+                text("UPDATE dashboard_feed_values SET status = 'not_connected', data = NULL WHERE feed_kind = 'datasource' AND workspace_id = :ws"),
+                {"ws": ws_str},
+            )
+        else:
+            db.execute(
+                text("UPDATE dashboard_feed_values SET status = 'not_connected', data = NULL WHERE feed_kind = 'datasource'"),
+            )
+    if ws_str:
+        db.execute(
+            text("UPDATE telemetry_datasources SET credential_id = NULL WHERE credential_id = :cid AND workspace_id = :ws"),
+            {"cid": cid, "ws": ws_str},
+        )
+    else:
+        db.execute(
+            text("UPDATE telemetry_datasources SET credential_id = NULL WHERE credential_id = :cid"),
+            {"cid": cid},
+        )
+
+
+def force_detach_credential_usages(
+    db: Session,
+    credential_id: int,
+    workspace_id: Optional[Any],
+) -> None:
+    """Detach or remove dependent references prior to ``DELETE /api/credentials/{id}?force=true``."""
+    ws_str = str(workspace_id) if workspace_id is not None else None
+    _detach_telemetry_datasources(db, credential_id, ws_str)
+    for table, sql in (
+        ("workspace_tool_config", "UPDATE workspace_tool_config SET credential_id = NULL WHERE credential_id = :cid"),
+        ("sandbox_sessions", "UPDATE sandbox_sessions SET credential_id = NULL WHERE credential_id = :cid"),
+        ("agent_tool_assignments", "UPDATE agent_tool_assignments SET credential_id = NULL WHERE credential_id = :cid"),
+        ("sandbox_git_grants", "DELETE FROM sandbox_git_grants WHERE credential_id = :cid"),
+        ("database_knowledge_sources", "DELETE FROM database_knowledge_sources WHERE credential_id = :cid"),
+    ):
+        if _table_has_column(db, table, "credential_id"):
+            db.execute(text(sql), {"cid": credential_id})

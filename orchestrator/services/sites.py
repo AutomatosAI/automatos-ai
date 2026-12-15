@@ -231,7 +231,8 @@ def _workspace_is_shopify_connected(db: Session, workspace) -> tuple[bool, Optio
 
         # Best-effort decrypt: we only need shopSubdomain, not the token.
         try:
-            decrypted = get_encryption_service().decrypt_dict(cred.encrypted_data) or {}
+            from core.credentials.resolver import resolve_credential_row_sync
+            decrypted = resolve_credential_row_sync(db, cred, service_name="sites_shopify_probe") or {}
             subdomain = (decrypted.get("shopSubdomain") or "").strip().lower()
             if subdomain.endswith(".myshopify.com"):
                 subdomain = subdomain[: -len(".myshopify.com")]
