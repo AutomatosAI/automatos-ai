@@ -26,6 +26,9 @@ dispatcher ``platform_execute`` and by the tool's own name:
   lists) are told they belong inside ``shape``; the trial's ``feed`` description spells the three forms, ``every`` in whole seconds from the
   setting and the constants, and that a field path starts with ``/``; the read, draft and save descriptions name the
   parts.
+* telemetry (15 Dec 2026): every part is measured with live telemetry on and off; the rules part names the telemetry
+  source only while it is on; a telemetry datasource's outline (200 metric names) is read whole page by page, how to
+  write and bind its feed first.
 
 No database, model or network.
 """
@@ -43,6 +46,7 @@ from config import config
 from consumers.chatbot.tool_cut import TOOL_RESULT_TOKEN_BUDGET
 from core.context_guard import count_tokens, truncate_to_token_budget
 from modules.tools.discovery import actions_dashboards, dashboard_guide, dashboard_reads
+from modules.tools.discovery import dashboard_guide_telemetry as guide_telemetry
 from modules.tools.discovery import handlers_dashboard_sources as sources
 from modules.tools.discovery import handlers_dashboards as handlers
 from modules.tools.discovery.dashboard_guide_parts import GUIDE_INDEX, PARTS, part_lines
@@ -55,7 +59,7 @@ from services.a2ui_pages.catalogue import (
 )
 from services.a2ui_pages.document import checked_page, dashboard_surface_id
 from services.dashboards.feeds.definition import (
-    EVERY_DEFAULT_SECONDS, EVERY_MAX_SECONDS, KIND_AUTOMATOS, KIND_MODULE, KIND_TOOL, MISPLACED_KEY,
+    EVERY_DEFAULT_SECONDS, EVERY_MAX_SECONDS, KIND_AUTOMATOS, KIND_DATASOURCE, KIND_MODULE, KIND_TOOL, MISPLACED_KEY,
     MISPLACED_PART_KEY, MISPLACED_SHAPE_KEY, MISPLACED_SHAPE_KIND, PARTS_WITH, SHAPE_TOP_KEYS, SOURCE_FORMS,
     SOURCE_ONLY_KEYS, checked_feed, checked_feeds,
 )
@@ -117,9 +121,12 @@ def _follow(call, key):
 
 # ── the guide, part by part ───────────────────────────────────────────────────
 
+@pytest.mark.parametrize("telemetry", [False, True], ids=["telemetry_off", "telemetry_on"])
 @pytest.mark.parametrize("tool", [DISPATCHER, READ])
 @pytest.mark.parametrize("part", PARTS)
-def test_each_part_of_the_real_guide_is_one_answer_the_model_reads_whole(switched_on, part, tool):
+def test_each_part_of_the_real_guide_is_one_answer_the_model_reads_whole(switched_on, monkeypatch, part, tool,
+                                                                         telemetry):
+    monkeypatch.setattr(config, "DASHBOARD_TELEMETRY_ENABLED", telemetry)
     answer = _read(part=part)
 
     assert answer["success"] is True and answer["part"] == part
@@ -133,6 +140,19 @@ def test_the_parts_hold_every_rule_and_the_example():
     assert part_lines("rules") == dashboard_guide.feed_rules()
     said, example = part_lines("example")
     assert isinstance(said, str) and example == dashboard_guide.worked_example()
+
+
+def test_the_rules_part_names_the_telemetry_source_only_while_it_is_on(monkeypatch):
+    monkeypatch.setattr(config, "DASHBOARD_TELEMETRY_ENABLED", False)
+    off = part_lines("rules")
+    monkeypatch.setattr(config, "DASHBOARD_TELEMETRY_ENABLED", True)
+    on = part_lines("rules")
+
+    said = guide_telemetry.source_rule()
+    assert [line for line in on if line not in off] == [said] and len(on) == len(off) + 1
+    assert SOURCE_FORMS[KIND_DATASOURCE] not in " ".join(off)
+    assert SOURCE_FORMS[KIND_DATASOURCE] in said and '{"kind": value | series | table} alone' in said
+    assert "; it has every;" in said and "its bindings: the charts part" in said
 
 
 def test_the_components_part_holds_every_word_of_every_component_a_dashboard_can_place():
@@ -367,6 +387,43 @@ def test_a_short_listing_of_sources_is_unchanged(switched_on, monkeypatch):
     _sourcing(monkeypatch, listing)
 
     assert _sources() == {"success": True, **listing}
+
+
+# ── a telemetry datasource's outline ──────────────────────────────────────────
+
+CONNECTION = "11111111-1111-1111-1111-111111111111"
+METRICS, LABEL_KEYS = 200, 100
+
+
+def _metadata(names):
+    """A datasource's outline as ``datasource_metadata_sync`` gives it: names and keys only, never a value."""
+    return {"connection_id": CONNECTION, "name": "Metrics", "engine": "prometheus", "metric_names": names,
+            "label_keys": [f"label_key_{n:03d}" for n in range(LABEL_KEYS)],
+            "supported_shapes": ["value", "series", "table"], "values_hidden": True}
+
+
+def test_a_datasources_outline_is_read_whole_page_by_page_how_to_bind_it_first(switched_on, monkeypatch):
+    from services.dashboards.telemetry import datasources
+
+    names = [f"http_server_request_duration_seconds_bucket_{n:03d}" for n in range(METRICS)]
+    monkeypatch.setattr(config, "DASHBOARD_TELEMETRY_ENABLED", True)
+    monkeypatch.setattr(handlers, "role_of_user", lambda db, ws, user_id, super_admin: "owner")
+    monkeypatch.setattr(datasources, "datasource_metadata_sync", lambda db, ws, datasource: _metadata(names))
+    answers, offset = [], 0
+    while offset is not None and len(answers) < MOST_CALLS:
+        answer = _sources(datasource=CONNECTION, offset=offset)
+        assert answer["success"] is True and _reaches_whole(answer), (offset, count_tokens(_formatted(answer)))
+        answers.append(answer)
+        offset = answer["page"]["next_offset"] if "page" in answer else None
+
+    assert [name for answer in answers for name in answer["datasource"]["metric_names"]] == names
+    assert len(answers) > 1 and not _reaches_whole({"success": True, "datasource": _metadata(names)})
+    for answer in answers:
+        said = answer["datasource"]
+        assert list(said)[:2] == ["feed_form", "binding"] and list(said)[-1] == "metric_names"
+        assert said["binding"] == guide_telemetry.TELEMETRY_BINDING
+        assert f'"connection_id": "{CONNECTION}"' in said["feed_form"] and '"engine": "prometheus"' in said["feed_form"]
+        assert set(said) == {"feed_form", "binding", *_metadata(names)}
 
 
 # ── the trial's refusal and the tools' words ──────────────────────────────────

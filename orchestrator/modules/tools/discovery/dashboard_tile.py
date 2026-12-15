@@ -24,6 +24,12 @@ over on ``frontend_data.dashboard_card`` ``{title, described_as, document}``, wh
 ``dashboard_card@1`` part (``consumers/chatbot/turn_parts.py``). Auto reads what the tile is, the outline of its
 shaped data and a sentence; never the document and never a figure (``formatting/dashboard_draft.py`` takes the
 frontend data off what the model reads). Nothing is stored but the trial's audit row.
+
+A telemetry feed (PRD-308, 15 Dec 2026) is laid out from its shape's kind alone (``one_tile``), and its outline shows
+core's own keys of its data, never a label's value or a metric's name (``telemetry.shaped.feed_data_keys``). Its
+series chart draws the query's first series, and the document is laid out before the trial: when the trial answers
+more than one series, the tile is refused after it, as a feed that failed is (``MORE_THAN_ONE_SERIES``, which says
+the count and never a label), so no figure is drawn that stands for only part of the answer.
 """
 from __future__ import annotations
 
@@ -38,8 +44,10 @@ from services.dashboards.draft import check_draft
 from services.dashboards.feed_run import STATUS_OK, STATUS_PARTIAL
 from services.dashboards.one_tile import feed_definition, one_tile_document, tile_of
 from services.dashboards.records import checked_described_as, checked_title
-from services.dashboards.shapes.apply import shaped_keys
+from services.dashboards.feeds.definition import KIND_DATASOURCE
+from services.dashboards.shapes.check import SERIES as SERIES_SHAPE
 from services.dashboards.shapes.outline import outline_of
+from services.dashboards.telemetry.shaped import SERIES, feed_data_keys
 from services.module_host.module_pages import UNFIT, PageCaller, PageProblem
 
 SHOWN_STATUSES = (STATUS_OK, STATUS_PARTIAL)
@@ -52,12 +60,16 @@ TOO_LARGE_FOR_THE_CHAT = ("The tile is too large to show in the chat, so nothing
                           "(fewer parameters, where tests or columns) and call platform_show_dashboard_tile again, or "
                           "draft a dashboard with platform_draft_dashboard instead.")
 CUT_OFF = (" The app's answer looked cut off, so the figure may be short of the whole: say so in your reply.")
+MORE_THAN_ONE_SERIES = ("The tile was not shown: the query answered {count} series, and one tile in the chat draws one "
+                        "series. Make the query answer one (an aggregate such as sum(...), or one label value the "
+                        "person named) and call platform_show_dashboard_tile again, or draft a dashboard with "
+                        "platform_draft_dashboard, whose Chart binds each series.")
 
 
 @dataclass(frozen=True)
 class BuiltTile:
     """The tile laid out and checked: its label, the person's sentence, the checked one-tile document, the feed's
-    definition to try, the component it is drawn as, and its shape."""
+    definition to try, the component it is drawn as, its shape and its source's kind."""
 
     label: str
     described_as: Optional[str]
@@ -65,6 +77,7 @@ class BuiltTile:
     feed: Mapping[str, Any] = field(repr=False)
     shown_as: str = ""
     shape: Mapping[str, Any] = field(default_factory=dict, repr=False)
+    source_kind: str = ""
 
 
 def _drawn_as(document: Mapping[str, Any], key: str) -> str:
@@ -90,7 +103,7 @@ def built_tile(db: Session, caller: PageCaller, params: Mapping[str, Any]) -> Bu
     card = _fitting_card(checked_title(asked.label), checked_described_as(asked.described_as), checked.document)
     return BuiltTile(label=card["title"], described_as=card["described_as"], document=card["document"],
                      feed=feed_definition(asked.feed), shown_as=_drawn_as(card["document"], asked.key),
-                     shape=dict(asked.feed.shape))
+                     shape=dict(asked.feed.shape), source_kind=asked.feed.kind)
 
 
 def _refused(trial: Mapping[str, Any]) -> Dict[str, Any]:
@@ -98,18 +111,33 @@ def _refused(trial: Mapping[str, Any]) -> Dict[str, Any]:
     return {"success": False, "error": FEED_DID_NOT_READ.format(said=said)}
 
 
+def _series_count(built: BuiltTile, data: Any) -> int:
+    """How many series a telemetry series feed's trial answered; 0 for any other feed."""
+    if built.source_kind != KIND_DATASOURCE or built.shape.get("kind") != SERIES_SHAPE:
+        return 0
+    series = data.get(SERIES) if isinstance(data, Mapping) else None
+    return len(series) if isinstance(series, list) else 0
+
+
 def handed_over(built: BuiltTile, trial: Mapping[str, Any]) -> Dict[str, Any]:
-    """The tool's answer after the trial (module docstring): refused when the feed did not read; else the card on
-    the frontend data, with what the model may read beside it (the outline of the shaped data, never a value)."""
+    """The tool's answer after the trial (module docstring): refused when the feed did not read, or a telemetry
+    series answered more than one series; else the card on the frontend data, with what the model may read beside
+    it (the outline of the shaped data, never a value)."""
     status = trial.get("status")
     if status not in SHOWN_STATUSES:
         return _refused(trial)
     data = trial.get("data")
-    outline = outline_of(data, shaped_keys(built.shape)) if data is not None else None
+    count = _series_count(built, data)
+    if count > 1:
+        return {"success": False, "error": MORE_THAN_ONE_SERIES.format(count=count)}
+    outline = outline_of(data, feed_data_keys(built.source_kind, built.shape)) if data is not None else None
     message = DRAWN + (CUT_OFF if status == STATUS_PARTIAL else "")
     card = {"title": built.label, "described_as": built.described_as, "document": built.document}
     return {"success": True, "status": status, "shown_as": built.shown_as, "label": built.label,
             "data_outline": outline, "message": message, "frontend_data": {CARD_KEY: card}}
 
 
-__all__ = ["BuiltTile", "CUT_OFF", "DRAWN", "FEED_DID_NOT_READ", "TOO_LARGE_FOR_THE_CHAT", "built_tile", "handed_over"]
+__all__ = [
+    "BuiltTile", "CUT_OFF", "DRAWN", "FEED_DID_NOT_READ", "MORE_THAN_ONE_SERIES", "TOO_LARGE_FOR_THE_CHAT", "built_tile",
+    "handed_over",
+]

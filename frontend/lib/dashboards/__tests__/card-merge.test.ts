@@ -1,8 +1,9 @@
 /**
  * PRD-300 (owner's decision of 13 Dec 2026) — a tile from the chat added to a dashboard's document, purely: at the end,
  * with a width when it has none, under a free id and a free feed key (its bindings following), reading a feed already
- * there when its definition is the same, within the caps (12 feeds, 20 parts at the top, 40 parts), and never touching
- * what it was given.
+ * there when its definition is the same (thresholds count: two thresholds are two feeds), within the caps (12 feeds, 20
+ * parts at the top, 40 parts), and never touching what it was given. A telemetry tile keeps its `series/0/points`
+ * binding and its feed's thresholds.
  */
 import { describe, expect, it } from 'vitest'
 
@@ -13,7 +14,7 @@ import { componentOf, feedsOf } from '../document'
 import { NO_ROOM_AT_TOP, TOO_MANY_PARTS } from '../labels'
 import { NOT_A_CARD, TOO_MANY_FEEDS } from '../labels-chat-card'
 import type { PageComponent, PageMessage } from '../types'
-import { APP_CARD, APP_FEED, APP_TILE, BOARD_CARD, BOARD_FEED, BOARD_TILE } from './card-fixtures'
+import { APP_CARD, APP_FEED, APP_TILE, BOARD_CARD, BOARD_FEED, BOARD_TILE, LIVE_CARD, LIVE_FEED, LIVE_TILE } from './card-fixtures'
 import { CATALOG_ID, SURFACE_ID, WORKED_DOCUMENT, WORKED_FEEDS } from './fixtures'
 
 function pageOf(components: readonly PageComponent[], feeds: Record<string, unknown> = {}): PageMessage {
@@ -76,6 +77,43 @@ describe('a tile from the chat added to a dashboard', () => {
     expect(componentOf(added.message, next)).toMatchObject({ feed: next, value: { '@path': `/feeds/${next}/data/value` } })
     expect(feedsOf(added.message)).toEqual({ [APP_TILE]: BOARD_FEED, [next]: APP_FEED })
     expect(JSON.stringify(componentOf(added.message, next))).not.toContain(`/feeds/${APP_TILE}/`)
+  })
+
+  it('keeps a telemetry tile bound to its first series and its feed with its thresholds', () => {
+    const added = addCardTo(WORKED_DOCUMENT, LIVE_CARD.document)
+    expect(added.refused).toBeNull()
+    expect(componentOf(added.message, LIVE_TILE)).toMatchObject({
+      component: 'Chart', width: 'half', feed: LIVE_TILE,
+      series: [{ label: 'Requests a second', points: { '@path': `/feeds/${LIVE_TILE}/data/series/0/points` } }],
+    })
+    expect(feedsOf(added.message)[LIVE_TILE]).toEqual(LIVE_FEED)
+  })
+
+  it('moves a telemetry binding under a free key with its series path kept', () => {
+    const base = pageOf(
+      [{ id: 'root', component: 'Stack', children: ['intro'] }, { id: 'intro', component: 'Text', text: 'Hi' }],
+      { [LIVE_TILE]: BOARD_FEED },
+    )
+    const next = `${LIVE_TILE}_1`
+    const added = addCardTo(base, LIVE_CARD.document)
+    expect(componentOf(added.message, LIVE_TILE)).toMatchObject({
+      feed: next, series: [{ points: { '@path': `/feeds/${next}/data/series/0/points` } }],
+    })
+    expect(feedsOf(added.message)[next]).toEqual(LIVE_FEED)
+  })
+
+  it('reads a telemetry feed already there only when its thresholds are the same', () => {
+    const { thresholds, ...bare } = LIVE_FEED
+    const other = { ...LIVE_FEED, thresholds: { ...thresholds, critical: 90 } }
+    expect(sameFeed(LIVE_FEED, { ...LIVE_FEED, every: 300 })).toBe(true)
+    expect(sameFeed(LIVE_FEED, other)).toBe(false)
+    expect(sameFeed(LIVE_FEED, bare)).toBe(false)
+    expect(sameFeed(bare, { ...bare })).toBe(true)
+    const base = pageOf([{ id: 'root', component: 'Stack', children: ['intro'] }, { id: 'intro', component: 'Text', text: 'Hi' }],
+      { live: other })
+    const added = addCardTo(base, LIVE_CARD.document)
+    expect(Object.keys(feedsOf(added.message))).toEqual(['live', LIVE_TILE])
+    expect(componentOf(added.message, LIVE_TILE)?.feed).toBe(LIVE_TILE)
   })
 
   it('keeps a width the tile already has', () => {

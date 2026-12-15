@@ -12,7 +12,9 @@ column is a ``datetime``.
 the sources list gives a connected app's: an example, never a real connection.
 
 ``feed_rules()`` reads ``config.DASHBOARD_FEED_MIN_SECONDS`` and ``reads.NAMED_READS`` when it is called, so a
-changed setting, or a read added to the list, is what Auto reads. Every word list in it comes from the code that
+changed setting, or a read added to the list, is what Auto reads. While ``config.DASHBOARD_TELEMETRY_ENABLED`` is on
+it also names the fourth form of a source, a telemetry datasource's query, in one sentence whose bindings are the
+charts part's (``dashboard_guide_telemetry.source_rule``, 15 Dec 2026); with it off the rules read as before. Every word list in it comes from the code that
 applies it. It tells Auto that time words are UTC with a week from Monday (G12), and which of core's reads show
 their figures only to a workspace owner or admin, to say so when a draft holds one (G13).
 
@@ -40,6 +42,7 @@ from types import MappingProxyType
 from typing import Any, Dict, List, Mapping
 
 from config import config
+from modules.tools.discovery import dashboard_guide_telemetry as telemetry
 from modules.tools.discovery.actions_dashboards import ACTIONS_FROM_THE_LIST, DRAFT_WHAT_WORKS
 from services.a2ui_pages.catalogue import A2UI_VERSION, CATALOG_ID, FEEDS_EXTENSION, FEEDS_MAX, FEEDS_ROOT
 from services.dashboards.feeds import reads
@@ -156,6 +159,7 @@ def _source_rules() -> List[str]:
         "its params text values from the read's own list. {\"kind\": \"module\", \"module\", \"type\", \"where\"?}: "
         "the records of a module's record type. {\"kind\": \"tool\", \"app\", \"action\", \"params\"?}: a read "
         "action of a connected app. Name only what platform_list_dashboard_sources lists. " + ACTIONS_FROM_THE_LIST,
+        *([telemetry.source_rule()] if telemetry.telemetry_on() else []),
         "Core's reads and a module's records are read when the page is opened, as the person who opens it. A tool "
         f"feed runs on a timer: every is its interval in seconds, {int(config.DASHBOARD_FEED_MIN_SECONDS)} to "
         f"{EVERY_MAX_SECONDS}, {EVERY_DEFAULT_SECONDS} when left out. Only a tool feed has every.",

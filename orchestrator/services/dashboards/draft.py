@@ -15,7 +15,8 @@
    read now as the caller (``view_reads``).
 
 The answer is ``{"document", "messages"}``: the checked document, and one message, the document with the data
-model ``{"feeds": states}`` (states as ``feed_states`` writes them). The only rows written are the trials' audit
+model ``{"feeds": states}`` (states as ``feed_states`` writes them; a feed's ``thresholds`` in its state, as a saved
+dashboard's). The only rows written are the trials' audit
 rows. The data is for the person's screen, never given to a model.
 """
 from __future__ import annotations
@@ -71,17 +72,21 @@ def draft_sources(db: Session, workspace_id: Any, checked: CheckedVersion) -> Di
 
 
 def tool_draft_state(feed: Feed, source: Dict[str, Any], outcome: FeedOutcome, now: datetime) -> Dict[str, Any]:
-    """A tool feed's state from its one run in a draft: tried now, fetched now when it worked."""
+    """A tool or datasource feed's state from its one run in a draft: tried now, fetched now when it worked, with
+    the feed's thresholds as a saved dashboard's state has them, so a draft and a card draw the same Warn and
+    Critical lines as the saved page."""
     fetched = now if outcome.status in GOOD_STATUSES else None
     return state_of(outcome.status, source, said=describe(feed), data=outcome.data, error=outcome.error,
-                    fetched_at=fetched, every=feed.every, took_ms=outcome.took_ms, tried_at=now)
+                    fetched_at=fetched, every=feed.every, took_ms=outcome.took_ms, tried_at=now,
+                    thresholds=feed.thresholds)
 
 
 async def _tool_state(feed: Feed, caller: PageCaller, source: Dict[str, Any], db_work: DbWork,
                       executor: Optional[Any], now: datetime) -> Dict[str, Any]:
     """One tool or datasource feed of a draft: counted as a trial and run, or ``unavailable`` past the hour's trials."""
     if not await db_work(admit_draft_feed, caller, feed):
-        return state_of(STATUS_UNAVAILABLE, source, said=describe(feed), error=too_many_tries(), every=feed.every)
+        return state_of(STATUS_UNAVAILABLE, source, said=describe(feed), error=too_many_tries(), every=feed.every,
+                        thresholds=feed.thresholds)
     if feed.kind == KIND_DATASOURCE:
         outcome = await run_datasource_feed(feed, caller.workspace_id, db_work=db_work, now=now)
     else:

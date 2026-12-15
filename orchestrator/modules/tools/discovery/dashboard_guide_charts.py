@@ -7,7 +7,13 @@ do with them. Every name, number and series range is read from ``chart_kinds.CHA
 and the shapes' constants, never typed here; only the words of when a kind fits are this module's
 (``KIND_FITS``, one for every kind: a test holds them to the kinds).
 
-It must reach the model whole, as every part (``tests/test_prd300_auto_reads_the_whole_guide.py`` measures it).
+A chart binds ``/feeds/<key>/data/points`` of a series, pairs or grid shape; a telemetry feed keeps its series
+elsewhere (15 Dec 2026), so while live telemetry is on the part ends with where a telemetry feed's data is, how a
+Chart binds each of its series and which kinds fit (``dashboard_guide_telemetry.chart_lines``). With it off the part
+says nothing of telemetry.
+
+It must reach the model whole, as every part, with telemetry on and off
+(``tests/test_prd300_auto_reads_the_whole_guide.py`` measures it).
 """
 from __future__ import annotations
 
@@ -20,6 +26,7 @@ from services.a2ui_pages.chart_kinds import (
     CHART_KIND_RULES, GRID_COLUMNS_MAX, GRID_DATA, GRID_GROUPS_MAX, PAIRS_DATA, PAIRS_MAX, TREND_POINTS,
     ChartKindRule, series_words,
 )
+from modules.tools.discovery import dashboard_guide_telemetry as telemetry
 from services.dashboards.shapes.buckets import CYCLIC_BUCKETS, HOUR_OF_DAY, WEEKDAY
 
 # When each kind fits, in a few words; its series and its shape are read from its rule.
@@ -40,9 +47,9 @@ KIND_FITS: Mapping[str, str] = MappingProxyType({
     "scatter": "how two numbers of each row relate, such as orders against spend.",
     "heatmap": "one number across two dimensions, such as the day of the week by the hour of the day.",
 })
-CHARTS_SAY = (f"Chart kinds. A Chart's kind is one word, below with when it fits, its series and its shape. Every "
-              f"chart binds each series' points to /{FEEDS_ROOT}/<key>/data/points, whatever the shape. Choose by "
-              "the question the person asks, never for variety.")
+CHARTS_SAY = (f"Chart kinds. A Chart's kind is one word, below with when it fits, its series and its shape. A "
+              f"chart binds each series' points to /{FEEDS_ROOT}/<key>/data/points of a series, pairs or grid shape. "
+              "Choose by the question the person asks, never for variety.")
 KIND_LINE = "{name}: {fits} {takes}, {source}."
 SOURCES: Mapping[str, str] = MappingProxyType({
     "points": "each from a series shape",
@@ -108,6 +115,7 @@ def chart_lines() -> List[str]:
         TREND_RULE.format(points=TREND_POINTS),
         RING_RULE,
         TOOLS_RULE,
+        *(telemetry.chart_lines(KEYED_KINDS) if telemetry.telemetry_on() else []),
     ]
 
 

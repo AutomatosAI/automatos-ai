@@ -26,7 +26,8 @@ dashboard, the read of that dashboard answers the waiting document, checked as a
 of the shaped data (``outline_of``: keys, types and lengths), core's own sentence when it failed, and nothing else
 of what came back. An outline shows only keys core knows from outside the answer: of the raw answer, the names the
 action's stored output schema declares (none when it names nothing, and the answer says so); of the shaped data,
-the keys its shape writes. The sources tool lives in ``handlers_dashboard_sources``.
+the keys its shape writes (a telemetry feed's: core's own keys of its data, never a label's value). The sources tool
+lives in ``handlers_dashboard_sources``.
 
 **The draft** (``platform_draft_dashboard`` ``{document, title, described_as?, dashboard_id?}``) runs a draft's
 checks (``services.dashboards.draft.check_draft``, with the title and the sentence checked as a new dashboard's are),
@@ -70,8 +71,8 @@ from services.dashboards.access import as_uuid
 from services.dashboards.draft import check_draft
 from services.dashboards.reading import list_dashboards, read_dashboard
 from services.dashboards.records import NewDashboard, checked_described_as, checked_title, make_dashboard
-from services.dashboards.shapes.apply import shaped_keys
 from services.dashboards.shapes.outline import outline_of
+from services.dashboards.telemetry.shaped import feed_data_keys, source_kind_of
 from services.dashboards.trial import try_feed
 from services.dashboards.versions import save_dashboard_version
 from services.module_host.module_pages import PageCaller, PageProblem
@@ -225,17 +226,18 @@ async def save_dashboard_tool(db: Session, workspace_id: UUID, params: Dict[str,
     return switched_off() or await answered_off_loop(_save, NOT_SAVED, db, workspace_id, params)
 
 
-def outlined(answer: Mapping[str, Any], shape: Any) -> Dict[str, Any]:
+def outlined(answer: Mapping[str, Any], shape: Any, source_kind: Optional[str] = None) -> Dict[str, Any]:
     """A trial's answer as Auto may read it: its status, core's sentence, how long it took and the two outlines.
     The shaped data itself is left out, and nothing else of the answer is passed on. The shaped data's outline
-    shows only the keys its ``shape`` writes (``shaped_keys``)."""
+    shows only the keys its ``shape`` writes (``shaped_keys``), or, for a telemetry feed (``source_kind``
+    ``datasource``), core's own keys of its data (``feed_data_keys``): never a label's value or a metric's name."""
     data = answer.get("data")
     said = [OUTLINES_ONLY]
     if answer.get("status") == STATUS_OK and data is None:
         said.append(NOT_RUN_HERE)
     if answer.get("keys_hidden"):
         said.append(KEYS_HIDDEN)
-    data_outline = outline_of(data, shaped_keys(shape)) if data is not None else None
+    data_outline = outline_of(data, feed_data_keys(source_kind, shape)) if data is not None else None
     return {"success": True, "status": answer.get("status"), "error": answer.get("error"),
             "answer_outline": answer.get("outline"), "data_outline": data_outline,
             "took_ms": answer.get("took_ms"), "about_outlines": " ".join(said)}
@@ -259,7 +261,7 @@ async def try_dashboard_feed_tool(db: Session, workspace_id: UUID, params: Dict[
         logger.exception("[dashboards] Auto's trial of a feed failed")
         return refusal(NOT_TRIED)
     feed = params.get("feed")
-    return outlined(answer, feed.get("shape") if isinstance(feed, Mapping) else None)
+    return outlined(answer, feed.get("shape") if isinstance(feed, Mapping) else None, source_kind_of(feed))
 
 
 def _drafted(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Dict[str, Any]:

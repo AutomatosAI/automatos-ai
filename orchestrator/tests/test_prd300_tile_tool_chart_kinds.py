@@ -8,6 +8,11 @@
 * A figure whose shape has a trend binds its trend line to its own feed; a figure with a target draws a ring when
   asked, and ring without a target is refused.
 * Every tile laid out passes the page check and the chart-to-feed fit check a draft runs.
+* A telemetry feed (15 Dec 2026) is laid out from its shape's kind alone: a value as a figure, a series as a line
+  (area or bar) of its first series at .../data/series/0/points, a table as the known columns of its query (a log
+  query's with presentation "log"), its limit held to the catalogue's; any other shape kind, any other chart kind and
+  an alert are refused with one sentence; its thresholds stay on the feed. The keys core names for its data are the
+  adapters' own.
 """
 from __future__ import annotations
 
@@ -15,12 +20,14 @@ import copy
 
 import pytest
 
-from services.a2ui_pages.catalogue import DASHBOARD
+from services.a2ui_pages.catalogue import DASHBOARD, TABLE_LIMIT_MAX
 from services.a2ui_pages.document import checked_page, components_of
-from services.dashboards import one_tile
+from services.dashboards import one_tile, one_tile_telemetry
 from services.dashboards.chart_fit import check_chart_fits
 from services.dashboards.draft import DRAFT_SURFACE_ID
 from services.dashboards.feeds.definition import checked_feeds
+from services.dashboards.telemetry import adapters
+from services.dashboards.telemetry.shaped import LOG_COLUMNS, METRIC_COLUMNS, TELEMETRY_CHART_KINDS, TELEMETRY_DATA_KEYS
 from services.module_host.module_pages import PageProblem
 
 LABEL, KEY = "Orders this week", "orders_this_week"
@@ -131,3 +138,122 @@ def test_ring_needs_a_target_and_is_true_or_false():
     assert _refusal(COUNT, ring=True) == one_tile.RING_NEEDS_TARGET
     assert _refusal(COUNT, target=100, ring="round") == one_tile.BAD_RING
     assert _refusal(COUNT, target=100, ring=1) == one_tile.BAD_RING
+
+
+# ── a telemetry feed (15 Dec 2026) ───────────────────────────────────────────
+
+PROMETHEUS = {"kind": "datasource", "connection_id": "11111111-1111-1111-1111-111111111111", "engine": "prometheus",
+              "query": "sum(rate(http_requests_total[5m]))"}
+LOKI_LOGS = {**PROMETHEUS, "engine": "loki", "query": "{app=\"shop\"} |= \"error\""}
+LOKI_METRIC = {**PROMETHEUS, "engine": "loki", "query": "sum(count_over_time({app=\"shop\"}[5m]))"}
+THRESHOLDS = {"warn": 50.0, "critical": 80.0}
+
+
+def _live(shape, source=PROMETHEUS, feed_extra=None, **extra):
+    feed = {"source": copy.deepcopy(source), "shape": copy.deepcopy(shape), **(feed_extra or {})}
+    return {"label": LABEL, "feed": feed, **extra}
+
+
+def _live_laid_out(shape, source=PROMETHEUS, **extra):
+    document = one_tile.one_tile_document(one_tile.tile_of(_live(shape, source, **extra)))
+    page = checked_page(document, kind=DASHBOARD, surface_id=DRAFT_SURFACE_ID)
+    components = components_of(page.document)
+    check_chart_fits(components, checked_feeds(page.feeds))
+    return next(part for part in components if part["id"] != "root"), document
+
+
+def _live_refusal(shape, source=PROMETHEUS, **extra):
+    with pytest.raises(PageProblem) as refused:
+        one_tile.tile_of(_live(shape, source, **extra))
+    assert refused.value.status == 422
+    return refused.value.message
+
+
+def test_a_telemetry_value_is_a_figure_with_no_change_or_trend():
+    tile, _ = _live_laid_out({"kind": "value"})
+
+    assert tile == {"id": KEY, "component": "Stat", "label": LABEL, "value": _bound("value"),
+                    "format": {"style": "number", "digits": 0}, "feed": KEY}
+    assert _live_laid_out({"kind": "value"}, target=100)[0]["component"] == "Progress"
+
+
+@pytest.mark.parametrize("kind, drawn", [(None, "line"), ("line", "line"), ("area", "area"), ("bar", "bar")])
+def test_a_telemetry_series_is_a_chart_of_its_first_series(kind, drawn):
+    tile, _ = _live_laid_out({"kind": "series"}, **({"kind": kind} if kind else {}))
+
+    assert (tile["component"], tile["kind"]) == ("Chart", drawn)
+    assert tile["series"] == [{"label": LABEL, "points": _bound("series/0/points")}]
+    assert TELEMETRY_CHART_KINDS[0] == "line"
+
+
+def test_a_telemetry_series_written_as_a_full_shape_is_still_its_first_series():
+    tile, _ = _live_laid_out(SERIES)
+
+    assert tile["series"] == [{"label": LABEL, "points": _bound("series/0/points")}]
+
+
+@pytest.mark.parametrize("kind", ["pie", "donut", "parts", "treemap", "funnel", "radar", "bar-horizontal",
+                                  "scatter", "heatmap", "bar-stacked"])
+def test_a_kind_a_time_on_x_does_not_fit_is_refused_with_one_sentence(kind):
+    assert _live_refusal({"kind": "series"}, kind=kind) == one_tile_telemetry.KIND_NOT_FOR_TELEMETRY.format(
+        kind=kind, kinds="line, area or bar", default="line")
+
+
+def test_a_log_query_is_a_log_table_of_its_known_columns():
+    tile, _ = _live_laid_out({"kind": "table"}, LOKI_LOGS)
+
+    assert tile == {"id": KEY, "component": "Table", "label": LABEL, "columns": [
+        {"key": "timestamp", "label": "Timestamp", "format": {"style": "datetime"}},
+        {"key": "level", "label": "Level"}, {"key": "app", "label": "App"}, {"key": "message", "label": "Message"}],
+        "rows": _bound("rows"), "limit": adapters.DEFAULT_LOG_LIMIT, "presentation": "log", "feed": KEY}
+
+
+@pytest.mark.parametrize("source", [PROMETHEUS, LOKI_METRIC], ids=["promql", "logql_metric"])
+def test_any_other_query_is_a_table_of_metric_label_and_value(source):
+    tile, _ = _live_laid_out({"kind": "table"}, source)
+
+    assert [column["key"] for column in tile["columns"]] == list(METRIC_COLUMNS)
+    assert "presentation" not in tile and all("format" not in column for column in tile["columns"])
+
+
+def test_a_tables_columns_and_limit_come_from_the_query_never_the_shape():
+    shape = {"kind": "table", "rows": "/x", "limit": 3, "columns": [{"key": "secret", "field": "/secret"}]}
+    tile, _ = _live_laid_out(shape, {**LOKI_LOGS, "limit": 120})
+
+    assert [column["key"] for column in tile["columns"]] == list(LOG_COLUMNS)
+    assert tile["limit"] == TABLE_LIMIT_MAX
+    assert _live_laid_out({"kind": "table"}, {**LOKI_LOGS, "limit": 7})[0]["limit"] == 7
+
+
+@pytest.mark.parametrize("shape", [COUNT, TOP, {"kind": "sum", "rows": "/x", "field": "/y"}])
+def test_any_other_shape_kind_on_a_telemetry_feed_is_refused_naming_the_three(shape):
+    message = _live_refusal(shape)
+
+    assert message == one_tile_telemetry.NOT_A_TELEMETRY_SHAPE.format(
+        shapes=one_tile_telemetry.SHAPES_SAID, kind=f'"{shape["kind"]}"')
+    assert all(f'{{"kind": "{kind}"}}' in message for kind in ("value", "series", "table"))
+
+
+def test_an_alert_is_refused_in_the_chat_and_thresholds_stay_on_the_feed():
+    alert = {"op": "gt", "value": 80, "for_seconds": 60}
+    assert _live_refusal({"kind": "series"}, feed_extra={"alert": alert}) == one_tile_telemetry.ALERT_NOT_IN_THE_CHAT
+
+    _, document = _live_laid_out({"kind": "series"}, feed_extra={"thresholds": THRESHOLDS})
+    assert document["createSurface"]["metadata"]["extensions"]["app_automatos_feeds"][KEY]["thresholds"] == THRESHOLDS
+
+
+def test_the_keys_core_names_for_telemetry_data_are_the_adapters_own():
+    payload = {"data": {"result": [{"metric": {"__name__": "up", "service": "checkout"}, "value": [1, "1"],
+                                    "values": [[1, "1"]]}]}}
+    logs = {"data": {"resultType": "streams", "result": [{"stream": {"app": "shop"}, "values": [["1", "line"]]}]}}
+    written = set()
+    for data in (adapters._shape_prometheus_instant(payload, "table", "tenant"),
+                 adapters._shape_prometheus_instant(payload, "value", "tenant"),
+                 adapters._shape_prometheus_range(payload, "tenant"),
+                 adapters._shape_loki_payload(logs, "table", "tenant", 10)):
+        written |= set(data)
+        for row in data.get("rows", []):
+            written |= set(row)
+        for series in data.get("series", []):
+            written |= set(series) | {key for point in series["points"] for key in point}
+    assert written == set(TELEMETRY_DATA_KEYS)
