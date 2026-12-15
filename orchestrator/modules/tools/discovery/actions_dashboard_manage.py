@@ -16,7 +16,7 @@ from services.dashboards.tool_parameters import (
 )
 
 from .action_registry import ActionDefinition, ActionRegistry
-from .actions_dashboards import DASHBOARD_TAGS, DASHBOARDS_CATEGORY, dashboards_on
+from .actions_dashboards import DASHBOARD_TAGS, DASHBOARDS_CATEGORY, dashboards_on, register_dashboard_actions
 
 # What every one of them is, beside its own name, words and level.
 OF_DASHBOARDS: Dict[str, Any] = {"category": DASHBOARDS_CATEGORY, "available": dashboards_on, "tags": DASHBOARD_TAGS}
@@ -100,8 +100,9 @@ def _register_delete(registry: ActionRegistry) -> None:
     ))
 
 
-def register_dashboard_manage_actions(registry: ActionRegistry) -> None:
-    """Register the five tools (module docstring)."""
+def register_every_dashboard_action(registry: ActionRegistry) -> None:
+    """Register the dashboard tools: those that make and read one (``actions_dashboards``), then these five."""
+    register_dashboard_actions(registry)
     _register_history(registry)
     _register_writes(registry)
     _register_delete(registry)
