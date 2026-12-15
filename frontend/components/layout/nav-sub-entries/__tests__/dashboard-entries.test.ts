@@ -71,4 +71,18 @@ describe('the dashboards’ sub-entries', () => {
     expect(view.holdsPage).toBe(true)
     expect(view.subEntries.filter((sub) => sub.isPage).map((sub) => sub.child.href)).toEqual(['/dashboards/d-spend'])
   })
+
+  it('appends Alerts sub-entry with live firing count for managers when alerts are enabled', () => {
+    const withZero = dashboardChildren([ORDERS], true, { alertsEnabled: true, firingAlertCount: 0 })
+    expect(withZero.map((c) => [c.id, c.label, c.href])).toEqual([
+      ['dashboards/d-orders', 'Orders this week', '/dashboards/d-orders'],
+      ['dashboards/new', NEW_DASHBOARD, '/dashboards/new'],
+      ['dashboards/alerts', 'Alerts', '/dashboards/alerts'],
+    ])
+    const withFiring = dashboardChildren([ORDERS], true, { alertsEnabled: true, firingAlertCount: 3 })
+    expect(withFiring[2].label).toBe('Alerts (3)')
+    expect(dashboardChildren([ORDERS], false, { alertsEnabled: true, firingAlertCount: 3 }).map((c) => c.id)).toEqual([
+      'dashboards/d-orders',
+    ])
+  })
 })

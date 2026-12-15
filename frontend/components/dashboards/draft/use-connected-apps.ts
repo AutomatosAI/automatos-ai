@@ -11,26 +11,53 @@ import { useQuery } from '@tanstack/react-query'
 
 import { dashboardKeys, retryRead, useDashboardsScope } from '@/hooks/use-dashboards'
 import { apiClient } from '@/lib/api-client'
+import type { DatasourceSource } from '@/lib/dashboards/types'
 
 import type { ConnectedApp } from './example-chips'
 
 const SOURCES = 'sources'
 const SOURCES_STALE_MS = 60_000
 
-function namesOf(apps: readonly ConnectedApp[]): readonly string[] {
-  return apps.map((app) => app.label)
+interface ConnectedSourcesBundle {
+  readonly apps: readonly ConnectedApp[]
+  readonly datasources: readonly DatasourceSource[]
 }
 
-function allOf(apps: readonly ConnectedApp[]): readonly ConnectedApp[] {
-  return apps
+function namesOf(bundle: ConnectedSourcesBundle): readonly string[] {
+  return bundle.apps.map((app) => app.label)
 }
 
-function useSourcesQuery<T>(select: (apps: readonly ConnectedApp[]) => T) {
+function appsOf(bundle: ConnectedSourcesBundle): readonly ConnectedApp[] {
+  return bundle.apps
+}
+
+function datasourcesOf(bundle: ConnectedSourcesBundle): readonly DatasourceSource[] {
+  return bundle.datasources
+}
+
+function summaryOf(bundle: ConnectedSourcesBundle): {
+  readonly names: readonly string[]
+  readonly hasDatasources: boolean
+} {
+  const dsLabels = bundle.datasources.map((d) => d.name_label || `${d.name} (${d.engine})`)
+  return {
+    names: [...bundle.apps.map((a) => a.label), ...dsLabels],
+    hasDatasources: bundle.datasources.length > 0,
+  }
+}
+
+function useSourcesQuery<T>(select: (bundle: ConnectedSourcesBundle) => T) {
   const { ws, on } = useDashboardsScope()
-  return useQuery<readonly ConnectedApp[], unknown, T>({
+  return useQuery<ConnectedSourcesBundle, unknown, T>({
     queryKey: [...dashboardKeys.all(ws), SOURCES],
     enabled: !!ws && on,
-    queryFn: async () => (await apiClient.getDashboardSources()).apps.map((app) => ({ app: app.app, label: app.label || app.app })),
+    queryFn: async () => {
+      const res = await apiClient.getDashboardSources()
+      return {
+        apps: (res.apps ?? []).map((app) => ({ app: app.app, label: app.label || app.app })),
+        datasources: res.datasources ?? [],
+      }
+    },
     select,
     retry: retryRead,
     staleTime: SOURCES_STALE_MS,
@@ -44,5 +71,15 @@ export function useConnectedApps() {
 
 /** The connected apps, each with its key and name, in the server's order. */
 export function useConnectedSources() {
-  return useSourcesQuery(allOf)
+  return useSourcesQuery(appsOf)
+}
+
+/** The connected telemetry datasources (Prometheus / Loki), in the server's order. */
+export function useConnectedDatasources() {
+  return useSourcesQuery(datasourcesOf)
+}
+
+/** Combined connected source labels (apps + telemetry datasources) for the ConnectedLine. */
+export function useConnectedSourceSummary() {
+  return useSourcesQuery(summaryOf)
 }

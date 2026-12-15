@@ -112,3 +112,11 @@ export function ideaFromApp(app: string): string {
 export function newIdeaFromApp(app: string): string {
   return `What changed in ${app} this week`
 }
+/** An idea for a connected telemetry datasource the dashboard does not read yet. */
+export function ideaFromDatasource(name: string): string {
+  return `Add live metrics from ${name}`
+}
+/** An idea for a new dashboard from a connected telemetry datasource. */
+export function newIdeaFromDatasource(name: string): string {
+  return `Live health and latency from ${name}`
+}

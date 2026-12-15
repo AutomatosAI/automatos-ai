@@ -100,6 +100,7 @@ import type {
   Starter,
   VersionDetail,
   VersionRow,
+  WorkspaceAlertsAnswer,
 } from './dashboards/types'
 import { apiBaseUrl } from './api-base-url'
 import { reportUnauthorized } from './api-unauthorized'
@@ -4454,12 +4455,35 @@ class ApiClient {
     return readAnswer(answer, dashboardAnswers.parseCatalogue, dashboardWords.UNREADABLE_CATALOGUE)
   }
 
-  /** GET /api/dashboards/sources[?app=]: what a feed can read; with `app`, that app's read-only actions (manager). */
-  async getDashboardSources(app?: string): Promise<SourcesAnswer> {
-    const answer = app === undefined
-      ? await this.request<unknown>('/api/dashboards/sources')
-      : await this.request<unknown>(`/api/dashboards/sources?app=${encodeURIComponent(app)}`)
+  /** GET /api/dashboards/sources[?app=&datasource=]: what a feed can read, including telemetry datasources (manager). */
+  async getDashboardSources(
+    appOrParams?: string | { readonly app?: string; readonly datasource?: string },
+  ): Promise<SourcesAnswer> {
+    const query = new URLSearchParams()
+    if (typeof appOrParams === 'string') {
+      query.set('app', appOrParams)
+    } else if (appOrParams) {
+      if (appOrParams.app) query.set('app', appOrParams.app)
+      if (appOrParams.datasource) query.set('datasource', appOrParams.datasource)
+    }
+    const qs = query.toString()
+    const answer = await this.request<unknown>(qs ? `/api/dashboards/sources?${qs}` : '/api/dashboards/sources')
     return readAnswer(answer, dashboardAnswers.parseSources, dashboardWords.UNREADABLE_SOURCES)
+  }
+
+  /** GET /api/workspaces/current/alerts: workspace-scoped threshold & infrastructure alert history (manager). */
+  async listWorkspaceAlerts(params?: {
+    readonly status?: 'firing' | 'resolved'
+    readonly severity?: string
+    readonly limit?: number
+  }): Promise<WorkspaceAlertsAnswer> {
+    const query = new URLSearchParams()
+    if (params?.status) query.set('status', params.status)
+    if (params?.severity) query.set('severity', params.severity)
+    if (params?.limit !== undefined) query.set('limit', String(params.limit))
+    const qs = query.toString()
+    const answer = await this.request<unknown>(qs ? `/api/workspaces/current/alerts?${qs}` : '/api/workspaces/current/alerts')
+    return readAnswer(answer, dashboardAnswers.parseWorkspaceAlerts, dashboardWords.UNREADABLE_ALERTS)
   }
 
   /** POST /api/dashboards/feeds/try: runs one feed definition once and stores nothing (manager). */

@@ -17,8 +17,10 @@ import { Check, Wrench } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { BAR_BUTTON, BAR_ICON } from '@/components/dashboards/open/bar-button'
 import {
+  CONNECT_TELEMETRY_CTA,
   DISCARD,
   DRAFT,
+  DRAFTED_WITH_AUTO,
   DRAFT_BAND,
   NOTHING_CONNECTED_LINE,
   OPEN_TOOLS,
@@ -28,7 +30,7 @@ import {
 import { TOOLS_PATH } from '@/lib/tools/links'
 import { cn } from '@/lib/utils'
 
-import { useConnectedApps } from './use-connected-apps'
+import { useConnectedSourceSummary } from './use-connected-apps'
 
 export function OpenToolsLink() {
   return (
@@ -42,10 +44,22 @@ export function OpenToolsLink() {
 }
 
 export function ConnectedLine() {
-  const apps = useConnectedApps()
-  if (apps.data === undefined) return null
+  const summary = useConnectedSourceSummary()
+  if (summary.data === undefined) return null
+  const { names, hasDatasources } = summary.data
   return (
-    <span data-testid="connected-line">{apps.data.length === 0 ? NOTHING_CONNECTED_LINE : connectedLine(apps.data)}</span>
+    <span data-testid="connected-line" className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+      <span>{names.length === 0 ? NOTHING_CONNECTED_LINE : connectedLine(names)}</span>
+      {!hasDatasources && (
+        <Link
+          href={`${TOOLS_PATH}#telemetry-datasources`}
+          className="text-primary underline-offset-2 hover:underline"
+          data-testid="connect-telemetry-cta"
+        >
+          {CONNECT_TELEMETRY_CTA} →
+        </Link>
+      )}
+    </span>
   )
 }
 
@@ -64,6 +78,12 @@ export function DraftBand({ save, saving, onDiscard, onSave }: {
       data-testid="draft-band"
     >
       <b className="font-semibold">{DRAFT_BAND}</b>
+      <span
+        data-testid="eu-ai-act-provenance-badge"
+        className="rounded-full bg-primary-foreground/15 px-2 py-0.5 text-[11px] font-medium"
+      >
+        {DRAFTED_WITH_AUTO}
+      </span>
       <span className="text-[13px]">{YOU_SEE_FIGURES}</span>
       <span className="ml-auto flex flex-wrap gap-2">
         <Button type="button" size="sm" variant="ghost" className={cn(BAR_BUTTON, 'text-primary-foreground hover:bg-primary-foreground/10 hover:text-primary-foreground')} onClick={onDiscard}>

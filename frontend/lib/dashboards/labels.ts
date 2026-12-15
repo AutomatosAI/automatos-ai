@@ -304,6 +304,7 @@ export const UNREADABLE_DRAFT = 'The draft could not be read. Try again.'
 export const UNREADABLE_CATALOGUE = 'The list of parts a dashboard can hold could not be read. Try again.'
 export const UNREADABLE_SOURCES = 'What a dashboard can read could not be read. Try again.'
 export const UNREADABLE_TRIAL = 'The answer to the trial could not be read. Try again.'
+export const UNREADABLE_ALERTS = 'Workspace alerts could not be read. Try again.'
 
 // ===== Drawing a page (components/a2ui/page-surface.tsx) =====
 export const SURFACE_REFUSED = 'This dashboard cannot be shown: this version of Automatos cannot draw how it is laid out.'
@@ -566,6 +567,9 @@ export function connectedLine(apps: readonly string[]): string {
 }
 export const NOTHING_CONNECTED_LINE =
   'Nothing is connected yet. Auto can build from what Automatos itself knows: the agents, the board and what waits for you.'
+export const CONNECT_TELEMETRY_CTA = 'Connect Prometheus or Loki in Tools & Integrations'
+export const DRAFTED_WITH_AUTO = 'Drafted with Auto'
+export const AI_ASSISTED_TRIAGE = 'AI-assisted alert triage'
 export const DRAFT = 'Draft'
 export const YOU_SEE_FIGURES = 'You see the figures. Auto does not.'
 export const NO_DRAFT_MADE = 'No draft was made, so there is nothing to save or discard.'

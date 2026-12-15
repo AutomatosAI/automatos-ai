@@ -3,7 +3,7 @@
  */
 import { describe, expect, it } from 'vitest'
 
-import { parseCatalogue, parseComparison, parseSources, parseTrial, parseVersionDetail, parseVersions } from '../parse'
+import { parseCatalogue, parseComparison, parseSources, parseTrial, parseVersionDetail, parseVersions, parseWorkspaceAlerts } from '../parse'
 import { CATALOG_ID, WORKED_DOCUMENT } from './fixtures'
 
 const ROW = {
@@ -62,11 +62,24 @@ describe('the sources and a trial', () => {
     app: null,
   }
 
-  it('reads the sources, with and without one app', () => {
-    expect(parseSources(sources)).toEqual(sources)
+  it('reads the sources, with and without one app, defaulting absent datasources to []', () => {
+    expect(parseSources(sources)).toEqual({ ...sources, datasources: [] })
     const app = { app: 'SHOP', label: 'Shop', actions: [{ action: 'SHOP_LIST_ORDERS', label: 'List orders', what: '', input: {}, output: {} }] }
     expect(parseSources({ ...sources, app })?.app).toEqual(app)
+    const ds = [{ connection_id: 'ds-1', name: 'Cluster Prometheus', engine: 'prometheus', name_label: 'Cluster Prometheus (prometheus)' }]
+    expect(parseSources({ ...sources, datasources: ds })?.datasources).toEqual(ds)
     expect(parseSources({ ...sources, tools: { available: 'yes', reason: null } })).toBeNull()
+  })
+
+  it('reads workspace alerts and refuses malformed statuses', () => {
+    const alert = {
+      id: 42, fingerprint: 'fp-1', alertname: 'HighErrorRate', severity: 'critical', status: 'firing',
+      service: 'checkout', instance: 'pod-1', labels: { dashboard_id: 'd-1' }, annotations: { summary: '5xx > 5%' },
+      starts_at: '2026-12-15T10:00:00Z', ends_at: null, generator_url: null,
+      created_at: '2026-12-15T10:00:00Z', updated_at: null, resolved_at: null,
+    }
+    expect(parseWorkspaceAlerts({ alerts: [alert], count: 1 })).toEqual({ alerts: [alert], count: 1 })
+    expect(parseWorkspaceAlerts({ alerts: [{ ...alert, status: 'snoozed' }], count: 1 })).toBeNull()
   })
 
   it('reads a trial and refuses an unknown status', () => {

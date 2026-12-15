@@ -19,3 +19,8 @@ export const DESCRIBE_A_NEW_DASHBOARD = 'Describe a new dashboard'
 
 /** The side menu's last sub-entry under Dashboards, and the title of the page it opens. */
 export const NEW_DASHBOARD = 'New dashboard'
+/** The side menu's workspace alerts sub-entry under Dashboards (workspace:manage, PRD-309 Wave 3). */
+export const DASHBOARD_ALERTS = 'Alerts'
+export function dashboardAlertsLabel(firingCount: number): string {
+  return firingCount > 0 ? `${DASHBOARD_ALERTS} (${firingCount})` : DASHBOARD_ALERTS
+}

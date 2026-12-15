@@ -12,10 +12,12 @@ import {
   KIND_IDEAS,
   TILE_IDEAS,
   ideaFromApp,
+  ideaFromDatasource,
   ideasForTile,
   newIdeaFromApp,
+  newIdeaFromDatasource,
 } from '@/lib/dashboards/labels-tell-auto'
-import type { PageMessage } from '@/lib/dashboards/types'
+import type { DatasourceSource, PageMessage } from '@/lib/dashboards/types'
 import { isRecord, isString } from '@/lib/described-pages/guards'
 
 import { tileLabelOf } from './exchanges'
@@ -33,6 +35,7 @@ export interface ExampleChips {
 
 const MOST_CHIPS = 4
 const TOOL_SOURCE = 'tool'
+const DATASOURCE_SOURCE = 'datasource'
 
 /** The apps the dashboard's tool feeds read, by key. */
 export function appsRead(document: PageMessage): ReadonlySet<string> {
@@ -44,29 +47,52 @@ export function appsRead(document: PageMessage): ReadonlySet<string> {
   )
 }
 
+/** The telemetry datasource connection IDs the dashboard's feeds read. */
+export function datasourcesRead(document: PageMessage): ReadonlySet<string> {
+  return new Set(
+    Object.values(feedsOf(document)).flatMap((feed) => {
+      const id = isRecord(feed.source) ? feed.source.connection_id : undefined
+      return sourceKindOf(feed) === DATASOURCE_SOURCE && isString(id) ? [id] : []
+    }),
+  )
+}
+
 function forTile(document: PageMessage, id: string): ExampleChips | null {
   const part = componentOf(document, id)
   if (part === undefined || !isTile(part)) return null
   return { label: ideasForTile(tileLabelOf(document, id)), sentences: TILE_IDEAS[part.component] }
 }
 
-function forDashboard(document: PageMessage, apps: readonly ConnectedApp[]): ExampleChips {
+function forDashboard(
+  document: PageMessage,
+  apps: readonly ConnectedApp[],
+  datasources: readonly DatasourceSource[],
+): ExampleChips {
   const kinds = new Set(document.createSurface.components.filter(isTile).map((part) => part.component))
   const kindIdeas = [...kinds].map((kind) => KIND_IDEAS[kind])
-  const read = appsRead(document)
-  const appIdeas = apps.filter((app) => !read.has(app.app)).map((app) => ideaFromApp(app.label))
-  return { label: IDEAS_FROM_DASHBOARD, sentences: [...appIdeas, ...kindIdeas].slice(0, MOST_CHIPS) }
+  const readApps = appsRead(document)
+  const readDs = datasourcesRead(document)
+  const appIdeas = apps.filter((app) => !readApps.has(app.app)).map((app) => ideaFromApp(app.label))
+  const dsIdeas = datasources.filter((ds) => !readDs.has(ds.connection_id)).map((ds) => ideaFromDatasource(ds.name))
+  return { label: IDEAS_FROM_DASHBOARD, sentences: [...appIdeas, ...dsIdeas, ...kindIdeas].slice(0, MOST_CHIPS) }
 }
 
 /**
  * The chips for the bar: for the last attached tile on `document`, else for the dashboard, else (no document: a new
- * dashboard) from the connected apps.
+ * dashboard) from the connected apps and telemetry datasources.
  */
-export function exampleChips(document: PageMessage | null, attached: readonly string[], apps: readonly ConnectedApp[]): ExampleChips {
+export function exampleChips(
+  document: PageMessage | null,
+  attached: readonly string[],
+  apps: readonly ConnectedApp[],
+  datasources: readonly DatasourceSource[] = [],
+): ExampleChips {
   if (document === null) {
-    return { label: IDEAS_FROM_APPS, sentences: [DESCRIBE_EXAMPLE, ...apps.map((app) => newIdeaFromApp(app.label))].slice(0, MOST_CHIPS) }
+    const appIdeas = apps.map((app) => newIdeaFromApp(app.label))
+    const dsIdeas = datasources.map((ds) => newIdeaFromDatasource(ds.name))
+    return { label: IDEAS_FROM_APPS, sentences: [DESCRIBE_EXAMPLE, ...appIdeas, ...dsIdeas].slice(0, MOST_CHIPS) }
   }
   const last = attached[attached.length - 1]
   const tile = last === undefined ? null : forTile(document, last)
-  return tile ?? forDashboard(document, apps)
+  return tile ?? forDashboard(document, apps, datasources)
 }

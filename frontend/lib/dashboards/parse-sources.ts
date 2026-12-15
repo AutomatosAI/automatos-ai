@@ -20,11 +20,14 @@ import type {
   CatalogueAnswer,
   CatalogueComponent,
   CatalogueProperty,
+  DatasourceSource,
   FeedTrial,
   ModuleSource,
   ModuleTypeSource,
   NamedReadSource,
   SourcesAnswer,
+  WorkspaceAlert,
+  WorkspaceAlertsAnswer,
 } from './types'
 
 const isPlacement = oneOf<'any' | 'module'>(['any', 'module'])
@@ -116,7 +119,18 @@ function parseTools(value: unknown): SourcesAnswer['tools'] | null {
   return Object.freeze({ available: value.available, reason: value.reason })
 }
 
-/** `GET /api/dashboards/sources[?app=]`: what a feed can read; with `app`, that app's read-only actions. */
+function parseDatasourceSource(value: unknown): DatasourceSource | null {
+  if (!isRecord(value) || !isNonEmptyString(value.connection_id) || !isNonEmptyString(value.name)) return null
+  if (!isNonEmptyString(value.engine) || !isString(value.name_label)) return null
+  return Object.freeze({
+    connection_id: value.connection_id,
+    name: value.name,
+    engine: value.engine,
+    name_label: value.name_label || `${value.name} (${value.engine})`,
+  })
+}
+
+/** `GET /api/dashboards/sources[?app=&datasource=]`: what a feed can read, including telemetry datasources. */
 export function parseSources(value: unknown): SourcesAnswer | null {
   if (!isRecord(value)) return null
   const automatos = parseAll(value.automatos, parseNamedRead)
@@ -124,8 +138,47 @@ export function parseSources(value: unknown): SourcesAnswer | null {
   const apps = parseAll(value.apps, parseApp)
   const tools = parseTools(value.tools)
   const app = parseAppActions(value.app ?? null)
-  if (automatos === null || modules === null || apps === null || tools === null || app === undefined) return null
-  return Object.freeze({ automatos, modules, apps, tools, app })
+  const datasources = value.datasources === undefined ? Object.freeze([]) : parseAll(value.datasources, parseDatasourceSource)
+  if (automatos === null || modules === null || apps === null || tools === null || app === undefined || datasources === null) {
+    return null
+  }
+  const base = { automatos, modules, apps, tools, app, datasources }
+  return Object.freeze(value.datasource !== undefined ? { ...base, datasource: value.datasource } : base)
+}
+
+const isAlertState = oneOf<'firing' | 'resolved'>(['firing', 'resolved'])
+
+function parseWorkspaceAlert(value: unknown): WorkspaceAlert | null {
+  if (!isRecord(value) || !isFiniteNumber(value.id) || !isString(value.fingerprint)) return null
+  if (!isNonEmptyString(value.alertname) || !isString(value.severity) || !isAlertState(value.status)) return null
+  if (!isStringOrNull(value.service ?? null) || !isStringOrNull(value.instance ?? null)) return null
+  if (!isStringOrNull(value.starts_at ?? null) || !isStringOrNull(value.ends_at ?? null)) return null
+  if (!isStringOrNull(value.generator_url ?? null) || !isStringOrNull(value.created_at ?? null)) return null
+  if (!isStringOrNull(value.updated_at ?? null) || !isStringOrNull(value.resolved_at ?? null)) return null
+  return Object.freeze({
+    id: value.id,
+    fingerprint: value.fingerprint,
+    alertname: value.alertname,
+    severity: value.severity,
+    status: value.status,
+    service: (value.service as string | null) ?? null,
+    instance: (value.instance as string | null) ?? null,
+    labels: isRecord(value.labels) ? value.labels : {},
+    annotations: isRecord(value.annotations) ? value.annotations : {},
+    starts_at: (value.starts_at as string | null) ?? null,
+    ends_at: (value.ends_at as string | null) ?? null,
+    generator_url: (value.generator_url as string | null) ?? null,
+    created_at: (value.created_at as string | null) ?? null,
+    updated_at: (value.updated_at as string | null) ?? null,
+    resolved_at: (value.resolved_at as string | null) ?? null,
+  })
+}
+
+/** `GET /api/workspaces/current/alerts`: workspace-scoped threshold and infrastructure alerts (PRD-308/309). */
+export function parseWorkspaceAlerts(value: unknown): WorkspaceAlertsAnswer | null {
+  if (!isRecord(value) || !isFiniteNumber(value.count)) return null
+  const alerts = parseAll(value.alerts, parseWorkspaceAlert)
+  return alerts === null ? null : Object.freeze({ alerts, count: value.count })
 }
 
 /** `POST /api/dashboards/feeds/try`: one run of a feed, nothing stored. */
