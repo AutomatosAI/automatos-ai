@@ -1,6 +1,6 @@
 # PRD-308: Live Telemetry Dashboards, Workspace-Scoped TSDB/Log Feeds, SSE Streaming & Threshold-Driven Agent Alerts
 
-**Status:** Draft for review, 14 Dec 2026. Decisions D1 to D12 (§9) carry recommendations and await owner approval (`[?]`).
+**Status:** Approved, 15 Dec 2026 (Dave). Decisions D1 to D12 (§9) signed off; implementation proceeding in Waves 1–4.
 **Owner:** Dave · **Reviewer:** Gerard
 **Grounded on:** `automatos-ai` `main @ 045714ec4`, read on 14 Dec 2026. Numbered `PRD-308` (next free number after `PRD-307`).
 **Labels:** **[T]** verified in `automatos-ai` code at `045714ec4`; **[S]** verified empirically in local Docker spikes against live `prom/prometheus:v3.2.1`, `grafana/loki:3.3.2`, `pgvector/pgvector:pg16`, `a2ui-core`, and unmocked `@a2ui/react` (`spike/prd300-tsdb-log-datasource-feeds @ 892b202f2`, `spike/prd300-a2ui-sse-live-stream @ d3814e688`, `spike/prd300-feed-thresholds-alert-loop @ 76907cd05`); **[I]** intended, to be built under this PRD; **[?]** open for owner decision.
@@ -214,19 +214,19 @@ New Alembic migration (single head, expand-only, mirrored in `orchestrator/scrip
 
 ---
 
-## 9. Decisions Requiring Owner Sign-Off (`[?]`)
+## 9. Decisions (Signed Off — 15 Dec 2026)
 
 | ID | Decision | Recommendation | Status |
 |---|---|---|---|
-| **D1** | Never build an Automatos-owned TSDB/log storage engine; read customer stores only | **Adopt** — preserves low operational overhead and differentiates on the agentic loop rather than storage | `[?]` |
-| **D2** | PromQL/LogQL tenant enforcer implementation | **Adopt** — hardened stdlib recursive-descent parser with `tenant_values[]` in Core Wave 1, plus pluggable Go PromQL/LogQL AST sidecar hook for Enterprise (`ENT-020`) | `[?]` |
-| **D3** | Dedicated telemetry ticker & minimum refresh floors by tier | **Adopt** — separate `5s` `DashboardTelemetryScheduler` (single execution owner), `10s` floor on local/Enterprise (viewer-active only), `60s` on SaaS, `30s` grace shutdown | `[?]` |
-| **D4** | Live push transport & auth | **Adopt** — `GET /api/dashboards/{id}/stream` consumed via `fetch` + `ReadableStream` (`apiClient.getAuthHeaders()`, never native `EventSource`), Redis Pub/Sub when `redis_configured` (in-process/PG fallback on `:lite`), automatic `/data` polling fallback | `[?]` |
-| **D5** | Log display component in A2UI catalogue | **Adopt** — extend existing `Table` with optional `presentation: "log"` compact mode in Wave 2 before introducing a separate `LogStream` component | `[?]` |
-| **D6** | `infrastructure_alerts` multi-tenancy & `handlers_monitoring.py` scoping | **Adopt** — add nullable `workspace_id`, workspace-scoped fingerprint, internal DB upsert (`upsert_workspace_alert`), `GET /api/workspaces/current/alerts`, and workspace filter in `handlers_monitoring.py` | `[?]` |
-| **D7** | Alert resolve & cooldown invariants | **Adopt** — separate `alert_active_fired_at` (preserved as non-null `startsAt` on resolve) from `alert_cooldown_until`, ignore outage ticks for fire/resolve, auto-resolve on rule/dashboard delete | `[?]` |
-| **D8** | D7 raw-data boundary on alert handoff | **Adopt** — alert handoff carries aggregate metric, threshold, query, and window only (never raw logs or dashboard description); investigator agents fetch logs only via audited read-only tools | `[?]` |
-| **D9** | Alert-triggered FinOps budget guardrail | **Adopt** — mandatory `token_budget_cap` on every alert rule (default `25,000` tokens) enforced per task in `LLMManager` and composed with `PRD-307`'s per-workspace USD `workspace_budgets` gate | `[?]` |
-| **D10** | "Investigate spike" UI & permission boundary | **Adopt** — render in `TileFrame`/`TileMenu` chrome (zero A2UI `Button`/`BUTTON_EVENTS` change, keeping `MODULE_PAGE` record-only); require `missions:create` (+ `rooms:create` for rooms) + `NO_KEY` | `[?]` |
-| **D11** | Dedicated `"telemetry"` outbound purpose & Wave 1 engines | **Adopt** — add `"telemetry"` to `OUTBOUND_PURPOSES` / `ALLOWABLE_PRIVATE_PURPOSES` (refused on `saas`); ship Prometheus & Loki in Wave 1, CloudWatch/KQL/ClickHouse/Datadog in follow-ups / `ENT-020` | `[?]` |
-| **D12** | Feature flag gating | **Adopt** — behind `DASHBOARDS_ENABLED` + `DASHBOARD_TELEMETRY_ENABLED` (default `false` until Waves 1–3 complete) | `[?]` |
+| **D1** | Never build an Automatos-owned TSDB/log storage engine; read customer stores only | **Adopt** — preserves low operational overhead and differentiates on the agentic loop rather than storage | `Approved 15 Dec 2026 (Dave)` |
+| **D2** | PromQL/LogQL tenant enforcer implementation | **Adopt** — hardened stdlib recursive-descent parser with `tenant_values[]` in Core Wave 1, plus pluggable Go PromQL/LogQL AST sidecar hook for Enterprise (`ENT-020`) | `Approved 15 Dec 2026 (Dave)` |
+| **D3** | Dedicated telemetry ticker & minimum refresh floors by tier | **Adopt** — separate `5s` `DashboardTelemetryScheduler` (single execution owner), `10s` floor on local/Enterprise (viewer-active only), `60s` on SaaS, `30s` grace shutdown | `Approved 15 Dec 2026 (Dave)` |
+| **D4** | Live push transport & auth | **Adopt** — `GET /api/dashboards/{id}/stream` consumed via `fetch` + `ReadableStream` (`apiClient.getAuthHeaders()`, never native `EventSource`), Redis Pub/Sub when `redis_configured` (in-process/PG fallback on `:lite`), automatic `/data` polling fallback | `Approved 15 Dec 2026 (Dave)` |
+| **D5** | Log display component in A2UI catalogue | **Adopt** — extend existing `Table` with optional `presentation: "log"` compact mode in Wave 2 before introducing a separate `LogStream` component | `Approved 15 Dec 2026 (Dave)` |
+| **D6** | `infrastructure_alerts` multi-tenancy & `handlers_monitoring.py` scoping | **Adopt** — add nullable `workspace_id`, workspace-scoped fingerprint, internal DB upsert (`upsert_workspace_alert`), `GET /api/workspaces/current/alerts`, and workspace filter in `handlers_monitoring.py` | `Approved 15 Dec 2026 (Dave)` |
+| **D7** | Alert resolve & cooldown invariants | **Adopt** — separate `alert_active_fired_at` (preserved as non-null `startsAt` on resolve) from `alert_cooldown_until`, ignore outage ticks for fire/resolve, auto-resolve on rule/dashboard delete | `Approved 15 Dec 2026 (Dave)` |
+| **D8** | D7 raw-data boundary on alert handoff | **Adopt** — alert handoff carries aggregate metric, threshold, query, and window only (never raw logs or dashboard description); investigator agents fetch logs only via audited read-only tools | `Approved 15 Dec 2026 (Dave)` |
+| **D9** | Alert-triggered FinOps budget guardrail | **Adopt** — mandatory `token_budget_cap` on every alert rule (default `25,000` tokens) enforced per task in `LLMManager` and composed with `PRD-307`'s per-workspace USD `workspace_budgets` gate | `Approved 15 Dec 2026 (Dave)` |
+| **D10** | "Investigate spike" UI & permission boundary | **Adopt** — render in `TileFrame`/`TileMenu` chrome (zero A2UI `Button`/`BUTTON_EVENTS` change, keeping `MODULE_PAGE` record-only); require `missions:create` (+ `rooms:create` for rooms) + `NO_KEY` | `Approved 15 Dec 2026 (Dave)` |
+| **D11** | Dedicated `"telemetry"` outbound purpose & Wave 1 engines | **Adopt** — add `"telemetry"` to `OUTBOUND_PURPOSES` / `ALLOWABLE_PRIVATE_PURPOSES` (refused on `saas`); ship Prometheus & Loki in Wave 1, CloudWatch/KQL/ClickHouse/Datadog in follow-ups / `ENT-020` | `Approved 15 Dec 2026 (Dave)` |
+| **D12** | Feature flag gating | **Adopt** — behind `DASHBOARDS_ENABLED` + `DASHBOARD_TELEMETRY_ENABLED` (default `false` until Waves 1–3 complete) | `Approved 15 Dec 2026 (Dave)` |
