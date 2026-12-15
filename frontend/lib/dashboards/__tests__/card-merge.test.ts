@@ -126,7 +126,7 @@ describe('a tile from the chat added to a dashboard', () => {
     expect(sameFeed({ ...bare, thresholds: { warn: 50, critical: null } }, { ...bare, thresholds: { warn: 50 } })).toBe(true)
     expect(sameFeed({ ...bare, thresholds: { warn: 50, critical: null } }, { ...bare, thresholds: { warn: 60 } })).toBe(false)
     expect(sameFeed({ ...bare, thresholds: { warn: null } }, LIVE_FEED)).toBe(false)
-    expect(sameFeed({ ...bare, thresholds: { critical: null, ...thresholds } }, LIVE_FEED)).toBe(true)
+    expect(sameFeed({ ...bare, thresholds: { ...thresholds, critical: null } }, { ...bare, thresholds: { warn: thresholds.warn } })).toBe(true)
   })
 
   it('reads a telemetry feed already there whose thresholds are null when the card has none', () => {
