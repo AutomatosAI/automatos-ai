@@ -1,5 +1,5 @@
 {
-  "route_count": 1184,
+  "route_count": 1185,
   "routes": [
     {
       "method": "GET",
@@ -1160,6 +1160,10 @@
     {
       "method": "POST",
       "path": "/api/dashboards/datasources"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dashboards/datasources/cluster-defaults"
     },
     {
       "method": "DELETE",

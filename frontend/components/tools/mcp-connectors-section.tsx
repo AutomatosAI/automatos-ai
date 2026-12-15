@@ -48,6 +48,8 @@ export function McpConnectorsSection() {
           slug={state.slug}
           displayName={state.displayName}
           endpointUrl={state.endpointUrl}
+          credentialId={state.credentialId}
+          credentials={state.credentials}
           allowToolsInput={state.allowToolsInput}
           agentsInput={state.agentsInput}
           trustHints={state.trustHints}
@@ -55,6 +57,7 @@ export function McpConnectorsSection() {
           onSlugChange={state.setSlug}
           onDisplayNameChange={state.setDisplayName}
           onEndpointUrlChange={state.setEndpointUrl}
+          onCredentialIdChange={state.setCredentialId}
           onAllowToolsChange={state.setAllowToolsInput}
           onAgentsChange={state.setAgentsInput}
           onTrustHintsChange={state.setTrustHints}

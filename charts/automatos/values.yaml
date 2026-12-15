@@ -284,6 +284,11 @@ api:
   # writes each. A path of your own in `config` (a temporary folder, a log file) must be
   # under one of these or on a volume. false: the root stays writable and none is mounted.
   readOnlyRootFilesystem: true
+  # PRD-309 Wave 2 / ENT-021 D-193: optional ESO-synced Secret carrying the cluster
+  # telemetry-proxy bearer token, mounted read-only (0440) into the API pod.
+  telemetryProxyClient:
+    secretName: ""
+    mountPath: /var/run/secrets/automatos/telemetry-proxy
   # The API's own files at /app/data: uploads, brand files and generated documents.
   # With this off they're on the container's disk and lost on every restart. Kept on
   # `helm uninstall`. With ReadWriteOnce or ReadWriteOncePod every rollout stops the old

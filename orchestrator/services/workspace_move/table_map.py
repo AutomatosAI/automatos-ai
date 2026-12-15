@@ -152,8 +152,8 @@ _NOT_MOVED = (
     not_moved("dashboard_feed_values", "What a dashboard's tool feeds last read (PRD-300 D15). A workspace move leaves "
               "them behind with their dashboards: each was read through a connection of this install."),
     not_moved("telemetry_datasources", "Workspace-scoped TSDB and log datasources hold install-encrypted credentials "
-              "and private endpoints (PRD-308). Operators configure them per install.",
-              secret_columns=("credential_encrypted",)),
+              "and private endpoints (PRD-308/PRD-309). Operators configure them per install.",
+              secret_columns=("credential_encrypted", "credential_id")),
     not_moved("infrastructure_alerts", _TELEMETRY),
     # In its own schema since PRD-276 §10-7, so the public-schema probe no longer sees it; the rule
     # stays so that the table is still classified wherever it sits.

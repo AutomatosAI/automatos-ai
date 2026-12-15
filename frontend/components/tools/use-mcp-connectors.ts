@@ -3,12 +3,14 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import { apiClient } from '@/lib/api-client'
+import { listCredentials, type Credential } from '@/lib/api/credentials'
 import type { McpServerView } from './mcp-connector-types'
 
 interface SaveServerInput {
   slug: string
   displayName: string
   endpointUrl: string
+  credentialId: number | null
   allowToolsInput: string
   agentsInput: string
   trustHints: boolean
@@ -26,7 +28,7 @@ async function submitMcpServer(input: SaveServerInput): Promise<{ ok: boolean; m
   await apiClient.put(`/api/mcp-connectors/${encodeURIComponent(name)}`, {
     display_name: input.displayName.trim() || name,
     endpoint_url: input.endpointUrl.trim(),
-    credential_id: existing?.credential_id ?? null,
+    credential_id: input.credentialId,
     allow_tools,
     max_tools: existing?.max_tools ?? 30,
     trust_read_only_hints: input.trustHints,
@@ -52,6 +54,15 @@ function useBusyAction(setBusy: (b: boolean) => void) {
   }
 }
 
+async function fetchActiveCredentials(): Promise<Credential[]> {
+  try {
+    const raw = await listCredentials({ active_only: true })
+    return Array.isArray(raw) ? raw : raw?.items ?? []
+  } catch {
+    return []
+  }
+}
+
 export function useMcpConnectors() {
   const [available, setAvailable] = useState<boolean | null>(null)
   const [servers, setServers] = useState<McpServerView[]>([])
@@ -59,6 +70,8 @@ export function useMcpConnectors() {
   const [slug, setSlug] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [endpointUrl, setEndpointUrl] = useState('')
+  const [credentialId, setCredentialId] = useState<number | null>(null)
+  const [credentials, setCredentials] = useState<Credential[]>([])
   const [allowToolsInput, setAllowToolsInput] = useState('')
   const [agentsInput, setAgentsInput] = useState('')
   const [trustHints, setTrustHints] = useState(false)
@@ -70,19 +83,22 @@ export function useMcpConnectors() {
     try {
       const res = await apiClient.get<{ servers: McpServerView[] }>('/api/mcp-connectors')
       setServers(res?.servers ?? []); setAvailable(true)
+      setCredentials(await fetchActiveCredentials())
     } catch { setAvailable(false) }
   }, [])
 
   useEffect(() => { void refresh() }, [refresh])
 
+  const resetForm = () => {
+    setShowForm(false); setSlug(''); setDisplayName(''); setEndpointUrl(''); setCredentialId(null)
+    setAllowToolsInput(''); setAgentsInput(''); setTrustHints(false)
+  }
+
   const handleSave = () => withBusy(async () => {
     setStatusMsg(null)
     try {
-      const res = await submitMcpServer({ slug, displayName, endpointUrl, allowToolsInput, agentsInput, trustHints, servers })
-      if (res.ok) {
-        setShowForm(false); setSlug(''); setDisplayName(''); setEndpointUrl('')
-        setAllowToolsInput(''); setAgentsInput(''); setTrustHints(false); await refresh()
-      }
+      const res = await submitMcpServer({ slug, displayName, endpointUrl, credentialId, allowToolsInput, agentsInput, trustHints, servers })
+      if (res.ok) { resetForm(); await refresh() }
       setStatusMsg(res.message)
     } catch (err: unknown) { setStatusMsg(err instanceof Error ? err.message : 'Failed to save MCP server') }
   })
@@ -99,8 +115,8 @@ export function useMcpConnectors() {
   })
 
   return {
-    available, servers, showForm, setShowForm, slug, setSlug, displayName, setDisplayName,
-    endpointUrl, setEndpointUrl, allowToolsInput, setAllowToolsInput, agentsInput, setAgentsInput,
+    available, servers, credentials, showForm, setShowForm, slug, setSlug, displayName, setDisplayName,
+    endpointUrl, setEndpointUrl, credentialId, setCredentialId, allowToolsInput, setAllowToolsInput, agentsInput, setAgentsInput,
     trustHints, setTrustHints, statusMsg, busy, handleSave, handleRefreshTools, handleRemove,
   }
 }

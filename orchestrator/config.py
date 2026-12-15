@@ -2680,6 +2680,13 @@ class Config:
     DASHBOARD_SSE_MAX_PER_USER: int = int(os.getenv("DASHBOARD_SSE_MAX_PER_USER", "10"))
     # Maximum concurrent dashboard SSE streams per workspace (PRD-308 §5.3).
     DASHBOARD_SSE_MAX_PER_WORKSPACE: int = int(os.getenv("DASHBOARD_SSE_MAX_PER_WORKSPACE", "50"))
+    # PRD-309 Wave 2 / ENT-021 D-193: Locked Enterprise cluster telemetry proxy settings.
+    # Base URL of the in-cluster automatos-telemetry-proxy (when set alongside TELEMETRY_PROXY_AUTH_FILE,
+    # enables server-locked auth_mode="cluster_proxy" and 1-click cluster Prometheus onboarding).
+    TELEMETRY_PROXY_URL: str = (os.getenv("TELEMETRY_PROXY_URL") or "").strip().rstrip("/")
+    TELEMETRY_PROXY_AUTH_FILE: str = (os.getenv("TELEMETRY_PROXY_AUTH_FILE") or "").strip()
+    TELEMETRY_PROXY_TENANT_LABEL: str = (os.getenv("TELEMETRY_PROXY_TENANT_LABEL") or "namespace").strip() or "namespace"
+    TELEMETRY_PROXY_ALLOWED_WORKSPACES: str = (os.getenv("TELEMETRY_PROXY_ALLOWED_WORKSPACES") or "").strip()
     # The last day (UTC, an ISO date) a module package whose files arrive may ship a page in the old page format,
     # automatos-page/v1 (PRD-300 Wave 2, D19): it is converted to A2UI then. After it such a package is refused at
     # install or update; a package stored before is still converted when it is read (services/module_host/page_format).
