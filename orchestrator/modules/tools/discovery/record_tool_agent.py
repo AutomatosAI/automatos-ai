@@ -11,6 +11,10 @@ from the server, never from the call's parameters: ``exec_platform`` strips the 
   context names (``CALLING_AGENT_KEY``, or a check-in's ``check_in_agent_id``), as a whole number
   (``agent_of_the_call``). A call whose context names none carries no agent.
 
+A dashboard tool (PRD-300, 15 Dec 2026) reads its agent the same way: one on the workspace's own work makes a
+dashboard as itself (``dashboard_standing``). A Playbook's step and a schedule pass no context that names their run,
+so for these tools the run's, held for its length (``held_context.acts_for_its_run``), goes beside the call's own.
+
 The handler reads the agent's name from the database, in the call's workspace, never from a parameter.
 """
 from __future__ import annotations
@@ -33,19 +37,37 @@ def _whole_number(value: Any) -> Optional[int]:
     return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else None
 
 
+def _is_a_dashboard_tool(tool_name: str) -> bool:
+    """Whether ``tool_name`` is a dashboard tool an agent on the workspace's own work may call (PRD-300)."""
+    from modules.tools.discovery.dashboard_standing import MAKER_ACTIONS
+
+    return tool_name in MAKER_ACTIONS
+
+
 def _tracks_calling_agent(tool_name: str) -> bool:
-    """Whether ``tool_name`` receives the server-side calling agent id (record tools and built-in module tools)."""
-    if tool_name in RECORD_TOOLS:
+    """Whether ``tool_name`` receives the server-side calling agent id (record, dashboard and built-in module tools)."""
+    if tool_name in RECORD_TOOLS or _is_a_dashboard_tool(tool_name):
         return True
     from services.module_host.built_in.tools import is_built_in_tool
 
     return is_built_in_tool(tool_name)
 
 
+def _with_its_run(caller_context: Any) -> Any:
+    """A call's context with its run's beside it (a Playbook's step, a schedule: the run's context is held, not
+    passed); the call's own values win. As it was when no run is held."""
+    from modules.tools.execution.held_context import the_runs_context
+
+    run = the_runs_context()
+    return {**run, **(caller_context or {})} if run else caller_context
+
+
 def with_calling_agent(caller_context: Any, tool_name: str, agent_id: Any) -> Any:
     """``caller_context`` with the runtime's agent for a record or built-in module tool's call; as it was for
     any other call, or when there is no context or no agent."""
     agent = _whole_number(agent_id)
+    if _is_a_dashboard_tool(tool_name):
+        caller_context = _with_its_run(caller_context)
     if not _tracks_calling_agent(tool_name) or agent is None or not isinstance(caller_context, dict):
         return caller_context
     return {**caller_context, CALLING_AGENT_KEY: agent}

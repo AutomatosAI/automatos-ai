@@ -362,6 +362,8 @@ Two of these categories' reads are not offered, and each keeps its scope for lat
 
 **A failure is a result.** A refused or failed call answers as tool output the model can read, with `isError`, as PRD-245 does.
 
+**Dashboards (15 Dec 2026, the owner's decision; PRD-300 §5.9, G17).** Two scopes, `dashboards:read` (3 reads) and `dashboards:write` (8 actions), over the workspace's dashboards. A key sees how a feed goes and the outline of its data, never a figure. `platform_save_dashboard`, `platform_update_dashboard` and `platform_restore_dashboard_version` ask for a confirmation in a chat and run on a key's call all the same: a closed list of the owner's own (`LIVE_ON_A_KEYS_CALL`, `core/security/server_key_route_actions.py`). `platform_delete_dashboard` waits for a person. `platform_show_dashboard_tile` draws in a person's own reply and stays excluded.
+
 ### 5.5 Actions that ask a person (Wave 2)
 
 18 actions ask for confirmation and 9 are destructive. For a key, none of them runs on the call.

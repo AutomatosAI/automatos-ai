@@ -26,6 +26,7 @@ automatos auth status
 automatos actions list
 automatos find "open tasks on the board"
 automatos call platform_board_snapshot --json
+automatos dashboards list
 ```
 
 ## Development & Tests

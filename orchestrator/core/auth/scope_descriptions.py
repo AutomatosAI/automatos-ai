@@ -32,6 +32,8 @@ from core.auth.scopes import (
     CODING_SANDBOX_READ,
     CODING_SANDBOX_WRITE,
     CONFIGURATION_READ,
+    DASHBOARDS_READ,
+    DASHBOARDS_WRITE,
     DELIVERABLES_READ,
     DELIVERABLES_WRITE,
     DISCOVERY_READ,
@@ -328,6 +330,14 @@ SCOPE_WORDS: Mapping[str, ScopeWords] = MappingProxyType({
         "Rooms: Manage",
         "Make, change and delete product rooms: add and remove end users and lean agents, and rename an end user "
         "in a room.", True),
+    DASHBOARDS_READ: ScopeWords(
+        "Dashboards: Read",
+        "Read the workspace's dashboards, their history, how each feed is doing and what a feed can read. Field "
+        "names and types, never a figure.", False),
+    DASHBOARDS_WRITE: ScopeWords(
+        "Dashboards: Write",
+        "Make and change dashboards, and try a feed, which reads a connected app. A save is shown at once, unless "
+        "the install holds page changes for approval. Deleting one waits for a person's approval.", True),
 })
 
 

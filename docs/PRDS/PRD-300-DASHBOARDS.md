@@ -166,11 +166,11 @@ One gate, in this order. A refusal is a sentence that names the thing that is wr
 
 - **Table `dashboards`:** `id`, `workspace_id`, `title` (1 to 120), `described_as` (the sentence it was made from, optional), `audience` (`managers` or `workspace`), `made_by_auto`, `created_by`, `updated_by`, `created_at`, `updated_at`.
 - **Its versions are rows of `page_documents`** with `owner_kind` `dashboard`, `owner_id` the dashboard's id and `page_id` `main`. No change to that table. Every save is a new row; the last one is shown and the earlier ones are kept.
-- **Who makes and changes one:** a workspace manager (`workspace:manage`), as a module's page. No new permission key.
+- **Who makes and changes one:** a workspace manager (`workspace:manage`), as a module's page. No new permission key for a member. Since 15 Dec 2026 also a server key holding `dashboards:write`, and an agent on the workspace's own work (§5.9, G17).
 - **Who opens one:** a manager always. Anyone else in the workspace (`members:read`) when its audience is `workspace`. A dashboard a caller may not open answers 404.
 - **Approval.** Where the edition says page changes need approval (`page_changes_need_approval`), a saved version waits until another manager approves it. Until then everyone sees what was shown before, and the waiting version's tool feeds do not run. The person who saved it cannot approve it.
 - **A dashboard whose first version still waits** has nothing to show, so only managers see it listed.
-- **A server key is refused on every dashboard route.** A dashboard is made and read by a person.
+- **A server key reads and builds dashboards** with `dashboards:read` and `dashboards:write` (G17, 15 Dec 2026; until then every route refused one). Deleting one and deciding a version that waits stay a person's.
 - **Audit rows:** made, version saved, version waiting, approved, refused, title or audience changed, deleted, refresh asked, feed tried. The hourly limit on trial runs counts the last of these.
 
 ### 5.5 Feeds
@@ -258,11 +258,18 @@ Four platform tools, in the three-file pattern:
 - `platform_list_dashboard_sources` with `app` and `search` matches each word in the action's name, display name or description, without regard to case, a plural matching its singular and the reverse; the actions that match every word come first, then those that match some (`about_search` says so). A search that matches nothing answers every read action, paged as before, with a sentence that says so, never an empty list. Each listed action carries its description as one short line (120 characters); the action a search names whole is answered as before, with its schemas.
 - The guide's rules part and the draft tool's description tell Auto to draft the tiles that work and say in one sentence which tile was left out and why, never to stop and ask whether to go on (a draft saves nothing), and that an app's actions are known only from `platform_list_dashboard_sources` with that app: a search that matched nothing never means the app lacks the action.
 
+**A server key and an agent build dashboards (15 Dec 2026, G17).** Everything the page does can be done through the API, MCP and the command line.
+- *Who.* A server key with the scope, on its own turn; an agent on a board ticket, a schedule, a Mission or a Playbook, known from marks only the server writes. A widget visitor, a channel's message, a check-in and a room's turn make none. A call that carries a person is judged on the person.
+- *What is live.* A save, a change of title or audience and going back are shown on the call, with no card. Where the edition asks for approval (§5.4) the version waits; any manager may approve it, and a key or an agent approves none. A delete waits for a person whoever asks, and whatever the autonomy setting.
+- *What it sees.* Each feed's status, its error and the outline of its data, never a value (D7).
+- *The tools.* Five join: `platform_update_dashboard`, `platform_read_dashboard_history`, `platform_restore_dashboard_version`, `platform_refresh_dashboard`, `platform_delete_dashboard`. For a key or an agent, which have no screen, the draft tool checks and the change tool saves. `platform_show_dashboard_tile` draws in a person's own chat and stays a person's. An agent that runs as a Claude Code session has them when its owner turns on its Dashboards tool group.
+- *The record.* The act's audit row names the key or the agent, and the history and the record read its name from there.
+
 **Tiles only some people may see (G13).** Auto is told which of core's named reads only a workspace owner or admin may use. When a draft holds a tile on one of them, Auto says so in one sentence of its closing words: those tiles show their figures only to owners and admins, and anyone else who opens the dashboard is told the figure is not theirs to see. Auto still drafts the tile: the manager decides.
 
 ### 5.10 Routes
 
-All under `/api/dashboards`. All answer 404 while `DASHBOARDS_ENABLED` is off.
+All under `/api/dashboards`. All answer 404 while `DASHBOARDS_ENABLED` is off. Since 15 Dec 2026 (G17) a server key holding `dashboards:read` may call the reads and one holding `dashboards:write` the rest, but for `DELETE`, `/approve` and `/refuse`.
 
 | Route | Does | Who |
 |---|---|---|
@@ -310,7 +317,7 @@ Building a dashboard is the hardest thing Auto is asked to write, and on a small
 
 ### 5.13 What the screens need from the server (Wave 2)
 
-Everything here is behind `DASHBOARDS_ENABLED` like the rest, and keeps §5.10's order on every route: the switch, no server key, the workspace permission.
+Everything here is behind `DASHBOARDS_ENABLED` like the rest, and keeps §5.10's order on every route: the switch, then the workspace permission or a server key's scope (G17).
 
 **Answers that gain a field**
 
@@ -618,6 +625,12 @@ The design round ended with questions. These are the owner's answers.
 | # | Decision |
 |---|---|
 | G16 | A chart may be any of these kinds, built in one pull request: a pie and a donut (each with the list of label, value and share beside it, so it reads without colour), bars across, stacked bars, stacked areas, bars with a line, a radar, a funnel, a scatter, a heatmap and a treemap. A `Stat` may show a trend line; a `Progress` may be drawn as a ring, chosen per tile. This supersedes the earlier rule "never a pie" |
+
+### Given by the owner, 15 Dec 2026
+
+| # | Decision |
+|---|---|
+| G17 | Dashboards are managed through the API, MCP and the command line too, by a server key and by an agent. Their saves go live straight away. Deleting one asks a person. This supersedes the earlier rule that a dashboard is made and read by a person alone |
 
 ### Recommendations
 

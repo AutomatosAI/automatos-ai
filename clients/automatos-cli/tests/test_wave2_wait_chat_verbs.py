@@ -459,6 +459,20 @@ def test_every_curated_verb_command_emits_only_params_declared_in_verbs_py(tmp_p
         "memory search": ["memory", "search", "q", "--limit", "5"],
         "memory store": ["memory", "store", "note", "--type", "fact", "--importance", "0.8", "--scope", "workspace", "--pinned"],
         "memory profiles": ["memory", "profiles"],
+        "dashboards list": ["dashboards", "list", "--offset", "0"],
+        "dashboards get": ["dashboards", "get", "d1", "--offset", "0"],
+        "dashboards guide": ["dashboards", "guide", "rules", "--offset", "0"],
+        "dashboards sources": ["dashboards", "sources", "--app", "shop", "--search", "s", "--datasource", "t1", "--offset", "0"],
+        "dashboards try-feed": ["dashboards", "try-feed", "--feed", "{}"],
+        "dashboards check": ["dashboards", "check", "--title", "T", "--document", "{}", "--dashboard-id", "d1"],
+        "dashboards create": ["dashboards", "create", "--title", "T", "--document", "{}", "--described-as", "s", "--audience", "workspace", "--note", "n"],
+        "dashboards save": ["dashboards", "save", "d1", "--document", "{}", "--note", "n"],
+        "dashboards change": ["dashboards", "change", "d1", "orders", "--kind", "bar", "--width", "half", "--label", "l", "--colour-each-bar", "--ring", "--trend", "--move-to", "1", "--remove"],
+        "dashboards update": ["dashboards", "update", "d1", "--title", "T", "--audience", "managers"],
+        "dashboards history": ["dashboards", "history", "d1", "--version", "v1", "--against", "previous", "--offset", "0"],
+        "dashboards restore": ["dashboards", "restore", "d1", "v1", "--note", "n"],
+        "dashboards refresh": ["dashboards", "refresh", "d1"],
+        "dashboards delete": ["dashboards", "delete", "d1"],
     }
     assert set(samples.keys()) == set(by_cmd.keys())
 

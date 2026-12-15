@@ -119,8 +119,9 @@ ADMIN_ONLY = {
     "platform_change_module_page",
     # PRD-287 US-501: the key card, as REST (POST /api/keys is workspace:manage).
     "platform_show_key_card",
-    # PRD-300 US-113: making or saving a dashboard, as the dashboard routes (workspace:manage).
-    "platform_save_dashboard",
+    # PRD-300 US-113's platform_save_dashboard left this tier on 15 Dec 2026 (the owner's decision): a server key
+    # with dashboards:write and an agent on the workspace's own work save too, and dashboard_standing and the
+    # dashboards service refuse everyone else who is not an owner or admin.
 }
 
 

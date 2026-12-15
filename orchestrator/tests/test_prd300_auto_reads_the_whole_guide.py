@@ -508,7 +508,7 @@ def test_a_key_that_is_no_sources_is_still_refused_as_a_feeds_unknown_key():
 def test_the_trials_feed_description_spells_the_forms_every_and_field_paths(monkeypatch):
     monkeypatch.setattr(config, "DASHBOARD_FEED_MIN_SECONDS", 900)
 
-    said = actions_dashboards._try_parameters()["properties"]["feed"]["description"]
+    said = actions_dashboards.try_parameters()["properties"]["feed"]["description"]
 
     for form in SOURCE_FORMS.values():
         assert form in said

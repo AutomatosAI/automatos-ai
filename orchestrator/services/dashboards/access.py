@@ -5,8 +5,9 @@
   that is not there (``managed_dashboard``), so nobody learns a dashboard exists by trying to change it.
 * **Opening** is a manager's always, and anyone else's in the workspace (``members:read``) when the dashboard's
   audience is ``workspace`` AND it has a shown version (``may_open``). Anything else is 404 with one sentence.
-* Where the edition says page changes need approval, a change needs a person (``check_author_known``): the rule
-  "another manager than the author approves" can be judged only when the author is known.
+* Where the edition says page changes need approval, a change needs a known author (``check_author_known``): the rule
+  "another manager than the author approves" can be judged only then. A server key and an agent are known authors
+  (``makers.MakerCaller``, 15 Dec 2026): their version waits, and a manager decides it.
 * **An act that writes** a dashboard, its versions or its feed rows (a change, a save, an approval, a refresh, a
   delete) finds it with ``dashboard_to_change``, which locks the dashboard's row until the caller's transaction
   ends. Two such acts on one dashboard take turns: a save that meets a delete waits for it and then gets the 404
@@ -29,6 +30,7 @@ from core import editions
 from core.models.dashboards import AUDIENCE_WORKSPACE, Dashboard
 from core.models.module_host import PAGE_OWNER_DASHBOARD
 from modules.policy.roles import workspace_has_permission
+from services.dashboards.makers import maker_of
 from services.page_documents import store
 from services.module_host.module_pages import FORBIDDEN, MANAGE_PERMISSION, NOT_FOUND, PageCaller, PageProblem
 
@@ -84,9 +86,9 @@ def check_manager(caller: PageCaller) -> None:
 
 
 def check_author_known(caller: PageCaller) -> None:
-    """Where changes need approval, 403 for a caller with no person; elsewhere a change with no person is kept
-    with no author (the local edition's operator may have no ``users`` row)."""
-    if needs_approval() and caller.user_id is None:
+    """Where changes need approval, 403 for a caller that is neither a person nor a known key or agent; elsewhere a
+    change with no person is kept with no author (the local edition's operator may have no ``users`` row)."""
+    if needs_approval() and caller.user_id is None and maker_of(caller) is None:
         raise PageProblem(FORBIDDEN, NO_PERSON_CHANGES)
 
 

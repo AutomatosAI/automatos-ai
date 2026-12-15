@@ -11,7 +11,7 @@ Drive an Automatos workspace via server-key MCP (`AUTOMATOS_URL` + `AUTOMATOS_AP
 - Discover: `automatos find "<intent>" --json`
 - Schema: `automatos actions describe <action> --json`
 - Call any action: `automatos call <action> -p k=v -p k:=<json> --json`
-- Curated: `tasks`, `approvals`, `agents`, `chat`, `playbooks`, `missions`, `docs`, `deliverables`, `memory`
+- Curated: `tasks`, `approvals`, `agents`, `chat`, `playbooks`, `missions`, `docs`, `deliverables`, `memory`, `dashboards`
 
 ## Exit codes
 - `0` ok | `1` action/scope error | `2` auth/usage

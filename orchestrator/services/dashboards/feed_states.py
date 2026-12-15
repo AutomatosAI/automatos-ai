@@ -165,14 +165,14 @@ def refreshed_at(states: Mapping[str, Mapping[str, Any]]) -> Optional[str]:
     return max(times, key=datetime.fromisoformat) if times else None
 
 
-def _read_now(db: Session, ctx: RequestContext, viewer: PageCaller, feed: Feed, now: datetime) -> FeedOutcome:
+def _read_now(db: Session, ctx: Optional[RequestContext], viewer: PageCaller, feed: Feed, now: datetime) -> FeedOutcome:
     """An automatos or module feed read now, as the viewer."""
     if feed.kind == KIND_AUTOMATOS:
         return automatos_outcome(db, ctx, viewer, feed, now)
     return module_outcome(db, viewer, feed, now)
 
 
-def feed_states(db: Session, ctx: RequestContext, caller: PageCaller, dashboard: Dashboard,
+def feed_states(db: Session, ctx: Optional[RequestContext], caller: PageCaller, dashboard: Dashboard,
                 feeds: Mapping[str, FeedOrRefusal], now: Optional[datetime] = None) -> Dict[str, Dict[str, Any]]:
     """``{<feed key>: state}`` for the shown version's ``feeds`` (``shown.feeds_by_key``) and this viewer."""
     moment = now or utc_now()

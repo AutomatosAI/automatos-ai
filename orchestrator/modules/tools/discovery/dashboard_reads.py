@@ -46,6 +46,8 @@ NAMING_KEYS = ("id", "title")
 READ_LIST_ON = "Call platform_read_dashboard again with offset {next_offset} for the next dashboards."
 READ_PIECES_ON = ("Call platform_read_dashboard again with this dashboard_id and offset {next_offset} for the next "
                   "pieces.")
+READ_VERSION_ON = ("Call platform_read_dashboard_history again with this dashboard_id, this version and offset "
+                   "{next_offset} for the next pieces.")
 READ_PART_ON = "Call platform_read_dashboard again with part \"{part}\" and offset {{next_offset}} for the rest of it."
 UNKNOWN_PART = ("part must be one of " + ", ".join(PARTS) + "; leave it out to read the dashboards. Nothing was read.")
 FRAME, COMPONENT, FEED, DEFINITION = "frame", "component", "feed", "definition"
@@ -79,15 +81,34 @@ def dashboard_answer(read: Mapping[str, Any], offset: int, said: Optional[Mappin
     base = {"success": True, "dashboard": read["dashboard"], DOCUMENT_DATA_NOTE_KEY: DOCUMENT_IS_DATA,
             "can_change": read["can_change"], "needs_approval": read["needs_approval"], "waiting": read["waiting"],
             GUIDE_KEY: guide_index(), **(said or {})}
-    whole = {**base, DOCUMENT_DATA_KEY: read["document"]}
+    return _with_document(base, read["document"], offset, READ_PIECES_ON)
+
+
+def _with_document(base: Mapping[str, Any], document: Any, offset: int, read_on: str) -> Answer:
+    """``base`` with the document whole when it fits, else in pieces from ``offset``."""
+    whole = {**base, DOCUMENT_DATA_KEY: document}
     if offset == 0 and fits(whole):
         return whole
 
     def build(shown: List[Any], paging: Answer) -> Answer:
         return {**base, DOCUMENT_PIECES_KEY: shown, "about_document_pieces": IN_PIECES, **paging}
 
-    return fitted_page(build, window_from(document_pieces(read["document"]), offset), READ_PIECES_ON,
-                       _piece_too_long)
+    return fitted_page(build, window_from(document_pieces(document), offset), read_on, _piece_too_long)
+
+
+def version_answer(version: Mapping[str, Any], offset: int) -> Answer:
+    """One version of a dashboard's history with its document, fitted as ``dashboard_answer``'s is."""
+    base = {"success": True, "version": {key: value for key, value in version.items() if key != "document"},
+            DOCUMENT_DATA_NOTE_KEY: DOCUMENT_IS_DATA}
+    return _with_document(base, version["document"], offset, READ_VERSION_ON)
+
+
+def listed_answer(key: str, items: List[Any], offset: int, read_on: str, **base: Any) -> Answer:
+    """``items`` under ``key`` from ``offset``, fitted, beside ``base`` and the sentence that says they are data."""
+    def build(shown: List[Any], paging: Answer) -> Answer:
+        return {"success": True, **base, key: shown, DOCUMENT_DATA_NOTE_KEY: DOCUMENT_IS_DATA, **paging}
+
+    return fitted_page(build, window_from(items, offset), read_on, _item_too_long)
 
 
 def _feeds_of(surface: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -142,5 +163,5 @@ def _item_too_long(item: Any) -> Dict[str, Any]:
 __all__ = [
     "DOCUMENT_DATA_KEY", "DOCUMENT_DATA_NOTE_KEY", "DOCUMENT_IS_DATA", "DOCUMENT_PIECES_KEY", "GUIDE_KEY", "IN_PIECES",
     "ITEM_TOO_LONG", "PIECE_TOO_LONG", "UNKNOWN_PART", "dashboard_answer", "document_pieces", "list_answer",
-    "part_answer",
+    "listed_answer", "part_answer", "version_answer",
 ]

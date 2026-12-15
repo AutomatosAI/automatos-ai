@@ -62,6 +62,7 @@ from .actions_autonomy import register_autonomy_actions
 from .actions_module_pages import register_module_page_actions  # PRD-288 Wave 3: Auto reads and changes a module's page
 from .actions_module_records import register_module_record_actions  # PRD-290 US-104: records an agent can use
 from .actions_dashboards import register_dashboard_actions  # PRD-300 US-113: Auto composes a dashboard
+from .actions_dashboard_manage import register_dashboard_manage_actions  # PRD-300, 15 Dec 2026
 from .actions_deliverables import register_deliverables_actions  # PRD-164 S3
 from .actions_watches import register_watch_actions  # PRD-204 S9
 from .actions_fleet import register_fleet_actions  # PRD-228: platform_fleet_status
@@ -198,6 +199,7 @@ def register_all_actions(registry: ActionRegistry) -> None:
     register_autonomy_actions(registry)
     _register_module_actions(registry)  # PRD-288 W3 pages (D43), PRD-290 US-104 records
     register_dashboard_actions(registry)  # PRD-300 US-113: offered only while DASHBOARDS_ENABLED is on
+    register_dashboard_manage_actions(registry)  # as above
     register_deliverables_actions(registry)  # PRD-164 S3: deliverable list/get tools
     register_watch_actions(registry)  # PRD-204 S9: watch create/list/get/cancel
     register_fleet_actions(registry)  # PRD-228: platform_fleet_status (live floor read)

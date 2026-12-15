@@ -23,6 +23,7 @@ from core.models.module_host import PAGE_REFUSED, PAGE_REPLACED, PAGE_SHOWN, PAG
 from services.dashboards.access import as_uuid, dashboard_to_change, key_of, managed_dashboard
 from services.dashboards.answers import plain, version_of
 from services.dashboards.audit import RESTORED_FROM
+from services.dashboards.authors import makers_for
 from services.dashboards.names import people_names
 from services.dashboards.versions import save_on
 from services.page_documents import store
@@ -53,7 +54,8 @@ def read_version(db: Session, caller: PageCaller, dashboard_id: Any, version_id:
     dashboard = managed_dashboard(db, caller, dashboard_id)
     row = version_row(db, dashboard, version_id)
     names = people_names(db, dashboard.workspace_id, (row.created_by,))
-    return {**version_of(row, caller, names), "document": plain(row.document)}
+    return {**version_of(row, caller, names, makers_for(db, dashboard, row.created_by)),
+            "document": plain(row.document)}
 
 
 def not_replaced(status: str) -> str:

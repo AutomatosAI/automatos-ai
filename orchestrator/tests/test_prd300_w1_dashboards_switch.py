@@ -4,8 +4,9 @@
 * With the switch off, every ``/api/dashboards`` route answers 404 before anything else is read: no caller, no
   database, no body is looked at (the database here fails the test if it is touched).
 * Every route is a plain ``def`` but the trial run (``POST /feeds/try``) and the draft (``POST /draft``, Wave 2),
-  which await a feed and so are ``async def``; its dependencies are, in this order, the switch, the refusal of a
-  server key and the workspace permission PRD §5.10 names; ``/catalogue``, ``/sources``, ``/feeds/try``,
+  which await a feed and so are ``async def``; its dependencies are, in this order, the switch, then the gate: the
+  workspace permission PRD §5.10 names for a member and, since 15 Dec 2026, ``dashboards:read`` or
+  ``dashboards:write`` for a server key; the three routes that stay a person's refuse a key first; ``/catalogue``, ``/sources``, ``/feeds/try``,
   ``/draft`` and ``/starters`` are declared before ``/{dashboard_id}``.
 * The routes are in the committed route manifest, and the router is in the router manifest.
 
@@ -28,6 +29,7 @@ from api import dashboards_common
 from api.workspaces import get_current_workspace
 from config import config
 from core.auth.hybrid import get_request_context_hybrid
+from core.auth.server_key_gate import KEY_SCOPE_MARKER_ATTR
 from core.auth.workspace_permission import PERMISSION_MARKER_ATTR
 from core.database.database import get_db
 from router_manifest import MANIFEST_ROUTERS, RouterSpec
@@ -62,6 +64,9 @@ ROUTES = (
     ("GET", ONE + "/versions/{version_id}", MANAGE),
     ("POST", ONE + "/versions/{version_id}/restore", MANAGE),
 )
+# What a server key may not do here: delete, and decide a version that waits (the owner's decision of 15 Dec 2026).
+A_PERSONS = (("DELETE", ONE), ("POST", ONE + "/versions/{version_id}/approve"),
+             ("POST", ONE + "/versions/{version_id}/refuse"))
 MANIFEST = Path(__file__).resolve().parents[1] / "reports" / "route-manifest.json"
 SOME_ID = "6f1c0d2a-b4e8-4c57-a0d3-9b2f5e7a1c44"
 
@@ -158,13 +163,18 @@ def test_the_router_has_exactly_these_routes():
 
 
 @pytest.mark.parametrize("method,path,permission", ROUTES)
-def test_each_route_is_plain_def_with_the_switch_then_no_key_then_its_permission(method, path, permission):
+def test_each_route_is_plain_def_with_the_switch_then_its_gate(method, path, permission):
     route = _route(method, path)
     assert inspect.iscoroutinefunction(route.endpoint) == ((method, path) in AWAITING), route.endpoint.__name__
-    calls = [dependency.dependency for dependency in route.dependencies]
-    assert calls[:2] == [dashboards_common.dashboards_enabled, dashboards_common.refuse_server_key]
-    markers = [getattr(call, PERMISSION_MARKER_ATTR, None) for call in calls]
-    assert markers[2] == permission and [m for m in markers if m] == [permission]
+    calls = [dependency.call for dependency in route.dependant.dependencies]
+    assert calls[0] is dashboards_common.dashboards_enabled
+    assert [m for m in (getattr(call, PERMISSION_MARKER_ATTR, None) for call in calls) if m] == [permission]
+    scopes = [s for s in (getattr(call, KEY_SCOPE_MARKER_ATTR, None) for call in calls) if s]
+    if (method, path) in A_PERSONS:
+        assert scopes == [] and calls.index(dashboards_common.refuse_server_key) < next(
+            at for at, call in enumerate(calls) if getattr(call, PERMISSION_MARKER_ATTR, None))
+    else:
+        assert scopes == ["dashboards:read" if method == "GET" else "dashboards:write"]
 
 
 @pytest.mark.parametrize("static", STATIC_PATHS)

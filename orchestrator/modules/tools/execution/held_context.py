@@ -69,4 +69,10 @@ def the_callers_context() -> Optional[Dict[str, Any]]:
     return _held.get()
 
 
-__all__ = ["acts_for_its_run", "holds_the_callers_context", "the_callers_context"]
+
+def the_runs_context() -> Optional[Dict[str, Any]]:
+    """The context of the run whose step or schedule this runs in (:func:`acts_for_its_run`), or None outside one."""
+    return _run.get()
+
+
+__all__ = ["acts_for_its_run", "holds_the_callers_context", "the_callers_context", "the_runs_context"]

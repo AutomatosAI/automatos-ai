@@ -20,6 +20,9 @@ plain card binds the agent's id, so the click runs on that id.
 PRD-270 US-270-14g: the call this gate cleared then passes ``cloud_install_asks``, so Auto's
 install of an Automatos Cloud item runs only on its own card's yes, the card showing what the
 item will use, whatever the dial or the owner's turn.
+
+PRD-300 (15 Dec 2026): a server key and an agent on the workspace's own work save a dashboard with no card
+(``dashboard_standing.live_on_the_call``); a person who could not make the save is refused before anybody is asked.
 """
 from __future__ import annotations
 
@@ -29,6 +32,7 @@ from typing import Any, Callable, Dict, NamedTuple, Optional
 
 from modules.tools.discovery.agent_binding import bound_to_the_agent, names_the_agent_alone
 from modules.tools.discovery.cloud_install_asks import cloud_install_asks
+from modules.tools.discovery.dashboard_standing import live_on_the_call, refused_before_a_card
 from modules.tools.discovery.owner_only import asks_its_person, is_owner_only, platform_ask
 from services.rooms.ticket_handoff import is_room_handoff_context, room_ticket_asks
 
@@ -58,7 +62,12 @@ def asks_at_the_confirmation_gate(clear: Callable[..., Any]) -> Callable[..., An
             return cleared
         call = _Call(self.db, self.workspace_id, action_name, params, caller_context)
         try:
-            passed = _the_gate(call, cleared, card_subject) if _the_gate_asks(cleared, caller_context) else cleared
+            refused = refused_before_a_card(self.db, self.workspace_id, action_name, caller_context)
+            if refused is not None:  # PRD-300: an editor's save of a dashboard, which no yes could make theirs
+                return refused
+            live = live_on_the_call(action_name, caller_context)
+            asks = not live and _the_gate_asks(cleared, caller_context)
+            passed = _the_gate(call, cleared, card_subject) if asks else cleared
             passed = _a_keys_call_that_says_so(call, passed, card_subject)  # PRD-299: waits when its call says so
             passed = cloud_install_asks(call, passed)  # PRD-270 US-270-14g: a Cloud item's install asks first
             return room_ticket_asks(call, passed)  # PRD-297 US-401: handing a ticket to a room agent asks first

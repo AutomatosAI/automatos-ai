@@ -75,6 +75,18 @@ automatos docs search "onboarding" --json
 automatos memory profiles --json
 automatos deliverables list --json
 
+# Dashboards: read, check, save, change (needs dashboards:read and dashboards:write)
+automatos dashboards list
+automatos dashboards guide page
+automatos dashboards sources --json
+automatos dashboards try-feed --feed @feed.json --json
+automatos dashboards check --title "Orders" --document @orders.json --json
+DASHBOARD_ID=$(automatos dashboards create --title "Orders" --document @orders.json -q)
+automatos dashboards change "$DASHBOARD_ID" orders --kind line --width full
+automatos dashboards get "$DASHBOARD_ID" --document > orders.json
+automatos dashboards save "$DASHBOARD_ID" --document @orders.json --note "two more tiles"
+automatos dashboards delete "$DASHBOARD_ID" --wait
+
 # Lean agent chat (120s default timeout; auto-generates idempotency_key)
 automatos chat <agent_public_id> "Summarize open blockers on the board"
 
@@ -84,6 +96,12 @@ automatos actions list --json
 automatos actions describe platform_create_task --json
 automatos call platform_board_snapshot --json
 ```
+
+A dashboard that a key makes or changes is shown at once (on an Enterprise install that asks for approval it waits for
+an owner or admin). A delete always waits for a person. No command prints a dashboard's figures: `get` and `check` say
+how each feed went and the outline of its data. `dashboards guide` has five parts (`page`, `rules`, `components`,
+`charts`, `example`); read them before writing a document. `get --document` prints the whole document, ready to edit and
+save back.
 
 ### Managing profiles
 
@@ -202,7 +220,8 @@ PYTHONPATH=orchestrator:clients/automatos-cli/src \
 | `read_everything` | 14 / 13,320 (2,664/turn) | 148 / 124,505 (24,901/turn) | 1,200 (240/turn) | 1,744 (+544 describe) | **86.9%** | **98.6%** |
 | `read_and_write` | 17 / 19,285 (3,857/turn) | 271 / 300,055 (60,011/turn) | 1,200 (240/turn) | 2,702 (+1,502 describe) | **86.0%** | **99.1%** |
 
-*Note:* `automatos agent-guide` is `960` bytes (`240` estimated tokens, under the `<= 250` token budget). These figures
+*Note:* the table was measured with an `automatos agent-guide` of `960` bytes (`240` estimated tokens). Naming
+`dashboards` in it has since added 14 bytes, and it stays under the `<= 250` token budget. These figures
 measure static schema and instruction overhead; full end-to-end coding-agent turn-count comparisons require live agent
 runs against a deployed install (PRD-302 §10).
 

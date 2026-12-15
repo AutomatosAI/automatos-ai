@@ -16,29 +16,27 @@ person can add to a dashboard. The dashboards service
 runs every check the routes run, so a document holds only what the catalogue lists and a feed only what the
 workspace may read.
 
+A server key with a dashboards scope and an agent on the workspace's own work (a ticket, a schedule, a Mission, a
+Playbook) call six of them too, all but the tile (the owner's decision of 15 Dec 2026; ``dashboard_standing``). They
+have no screen, so their draft is a check with each feed tried, and their change and their save store a version at once.
+The five tools for the rest of what the dashboard routes do are in ``actions_dashboard_manage``.
+
 Each is offered only while ``DASHBOARDS_ENABLED`` is on (``available``: never offered where it can only be
 refused), and each handler refuses a call with a sentence while it is off.
 """
 
 from config import config
+from services.dashboards.tool_parameters import (
+    GUIDE_PARTS, change_parameters, draft_parameters, feed_words, read_parameters, save_parameters, sources_parameters,
+    try_parameters,
+)
 
 from .action_registry import ActionDefinition, ActionRegistry
 
 DASHBOARDS_CATEGORY = "dashboards"
 DASHBOARD_TAGS = ["dashboards", "feeds", "catalogue", "a2ui"]
-# How a document is laid out (PRD-300 D23, D26): said where Auto writes one, beside the rules it reads.
-LAYOUT_WORDS = ("Lay its parts out by width (quarter, third, half, two-thirds or full) under the root Stack or a "
-                "Section, never in Columns, which are for a module's page; never repeat the title as a Heading; give "
-                "a column of times a date or datetime format.")
-# The guide's parts (``dashboard_guide_parts.PARTS``), named where Auto is told to read them first.
-GUIDE_PARTS = ("page", "rules", "components", "charts", "example")
 READ_THE_GUIDE = ("Before it, read the guide with platform_read_dashboard, one part a call: part "
                   + ", ".join(f"\"{part}\"" for part in GUIDE_PARTS) + ".")
-# Where a change starts (12 Dec 2026): the read answers the change waiting unsaved on the person's screen, marked
-# unsaved, and a draft or a save builds on it, never on the saved version under it.
-FROM_THE_READ = ("To change a dashboard, start from the document platform_read_dashboard returned: when that read says "
-                 "unsaved, it is the change waiting on the person's screen, so build on it, never on the saved "
-                 "version.")
 # When a change needs no document (13 Dec 2026): a change to tiles already there goes through the change tool.
 CHANGE_TOOL = "platform_change_dashboard"
 USE_THE_CHANGE_TOOL = ("For a change to tiles already on a dashboard (a chart's kind, a width, a label, a colour for "
@@ -54,209 +52,17 @@ DRAFT_WHAT_WORKS = ("When a tile's source cannot be found or its feed fails, dra
                     "on: a draft saves nothing.")
 ACTIONS_FROM_THE_LIST = ("An app's actions are known only from platform_list_dashboard_sources with that app: never "
                          "say an app has no action for something because a search matched nothing.")
-OFFSET_WORDS = ("Optional: where to start, as the answer's page.next_offset gives it, when an answer says there is "
-                "more to read. Leave it out to start at the beginning.")
+# A caller with no screen (15 Dec 2026): what the same tool does for a server key or an agent's own run.
+CHECKS_WITH_NO_SCREEN = ("Called with a server key, or by an agent on its own ticket, schedule, Mission or Playbook, "
+                         "there is no screen: it checks the document, tries each feed once and answers how each went; "
+                         "then call platform_save_dashboard.")
+SAVES_WITH_NO_SCREEN = ("Called with a server key, or by an agent on its own ticket, schedule, Mission or Playbook, "
+                        "the change is saved as a new version at once.")
 
 
 def dashboards_on() -> bool:
     """Whether dashboards are switched on for this install (``DASHBOARDS_ENABLED``)."""
     return bool(config.DASHBOARDS_ENABLED)
-
-
-def _sources_parameters() -> dict:
-    """platform_list_dashboard_sources: optionally an app, and words to narrow its actions (fresh per call)."""
-    return {
-        "type": "object",
-        "properties": {
-            "app": {
-                "type": "string",
-                "description": ("Optional: a connected app's name as this tool's apps list gives it. With it, the "
-                                "answer lists that app's read actions, each with its input and output schema."),
-            },
-            "search": {
-                "type": "string",
-                "description": ("Optional, with app: words of what to read, such as \"list orders\" or "
-                                "\"events\", matched in each action's name, display name and description, "
-                                "singular or plural, those that match every word first (when none matches, every "
-                                "read action is listed); or one action's whole name to see its input and output "
-                                "schemas."),
-            },
-            "offset": {"type": "integer", "minimum": 0, "description": OFFSET_WORDS},
-            "datasource": {
-                "type": "string",
-                "description": ("Optional: a workspace telemetry datasource UUID from the datasources list. "
-                                "Returns how to write and bind its feed, then its D7 metadata-only outline (scoped "
-                                "metric names and label keys, zero sample values), the names paged by offset."),
-            },
-        },
-        "required": [],
-    }
-
-
-def _feed_words() -> str:
-    """What one feed definition is, with the interval's bounds read from the setting and the definition's own
-    constants (imported here, when the tools are registered, so the registry's import stays light)."""
-    from services.dashboards.feeds.definition import (
-        EVERY_DEFAULT_SECONDS, EVERY_MAX_SECONDS, KIND_AUTOMATOS, KIND_DATASOURCE, KIND_MODULE, KIND_TOOL, SOURCE_FORMS,
-    )
-
-    tool, automatos, module, datasource = (
-        SOURCE_FORMS[kind] for kind in (KIND_TOOL, KIND_AUTOMATOS, KIND_MODULE, KIND_DATASOURCE)
-    )
-    return (
-        "One feed definition, exactly as it will stand in the document under its key: {\"source\": {...}, "
-        "\"shape\": {...}, \"every\"?: seconds}. source is one of four forms: " + tool + " (a connected app's "
-        "read action), " + automatos + " (one of core's reads), " + module + " (a module's records) or "
-        + datasource + " (a workspace telemetry datasource). app, "
-        "action, read, params, module, type and where go inside source, never beside it. every is a tool or "
-        f"datasource feed's alone: a whole number of seconds from {int(config.DASHBOARD_FEED_MIN_SECONDS)} to "
-        f"{EVERY_MAX_SECONDS} ({EVERY_DEFAULT_SECONDS} when left out) for tool feeds, never a text such as \"1h\". "
-        "In the shape, rows, field, by and x.field are JSON Pointers that start with /, such as \"/orders\"; a "
-        "table shape's columns are each {\"key\", \"field\"}."
-    )
-
-
-def _try_parameters() -> dict:
-    """platform_try_dashboard_feed: one feed definition (fresh per call)."""
-    return {
-        "type": "object",
-        "properties": {
-            "feed": {
-                "type": "object",
-                "description": _feed_words(),
-            },
-        },
-        "required": ["feed"],
-    }
-
-
-def _read_parameters() -> dict:
-    """platform_read_dashboard: optionally a dashboard's id, a part of the guide and an offset (fresh per call)."""
-    return {
-        "type": "object",
-        "properties": {
-            "dashboard_id": {
-                "type": "string",
-                "description": ("Optional: the id of a dashboard, as this tool's list gives it. Leave it out to list "
-                                "the dashboards the person may open."),
-            },
-            "part": {
-                "type": "string",
-                "enum": list(GUIDE_PARTS),
-                "description": ("Optional: one part of the guide to read instead of the dashboards: page (what a "
-                                "dashboard document is), rules (feeds, sources, shapes, layout and choice), "
-                                "components (each component and its properties), charts (every chart kind and "
-                                "when it fits) or example (one whole dashboard). Read all five before composing or "
-                                "changing a dashboard."),
-            },
-            "offset": {"type": "integer", "minimum": 0, "description": OFFSET_WORDS},
-        },
-        "required": [],
-    }
-
-
-def _save_parameters() -> dict:
-    """platform_save_dashboard: a new dashboard, or a new version of one (fresh per call)."""
-    return {
-        "type": "object",
-        "properties": {
-            "dashboard_id": {
-                "type": "string",
-                "description": ("The id of the dashboard to save a new version of. Leave it out to make a new "
-                                "dashboard."),
-            },
-            "document": {
-                "type": "object",
-                "description": ("The whole dashboard document: ONE A2UI 1.0 createSurface message on core's "
-                                "catalogue, with its feeds in metadata.extensions.app_automatos_feeds. " + LAYOUT_WORDS
-                                + " " + FROM_THE_READ),
-            },
-            "title": {
-                "type": "string",
-                "description": "Making a dashboard only, and then required: its title, 1 to 120 characters.",
-            },
-            "described_as": {
-                "type": "string",
-                "description": "Making a dashboard only, optional: the person's own sentence of what they asked for.",
-            },
-            "audience": {
-                "type": "string",
-                "enum": ["managers", "workspace"],
-                "description": ("Making a dashboard only, optional: who may open it, the workspace's owners and "
-                                "admins (managers, when left out) or everyone in the workspace."),
-            },
-            "note": {
-                "type": "string",
-                "description": "Optional: one short sentence saying what this version is or what changed.",
-            },
-        },
-        "required": ["document"],
-    }
-
-
-def _draft_parameters() -> dict:
-    """platform_draft_dashboard: the composed document and its title, for a new dashboard or one that exists
-    (fresh per call)."""
-    return {
-        "type": "object",
-        "properties": {
-            "document": {
-                "type": "object",
-                "description": ("The whole dashboard document: ONE A2UI 1.0 createSurface message on core's "
-                                "catalogue, with its feeds in metadata.extensions.app_automatos_feeds, each feed "
-                                "tried first. " + LAYOUT_WORDS + " " + FROM_THE_READ),
-            },
-            "title": {
-                "type": "string",
-                "description": "The dashboard's title, 1 to 120 characters, as the person would name it.",
-            },
-            "described_as": {
-                "type": "string",
-                "description": "Optional: the person's own sentence of what they asked for.",
-            },
-            "dashboard_id": {
-                "type": "string",
-                "description": ("Optional: the id of the dashboard this draft changes. Leave it out for a new "
-                                "dashboard."),
-            },
-        },
-        "required": ["document", "title"],
-    }
-
-
-def _change_parameters() -> dict:
-    """platform_change_dashboard: the dashboard, the tile and the changes, every one flat (fresh per call; the
-    catalogue's kinds and widths imported here, when the tools are registered, so the registry's import stays
-    light)."""
-    from services.a2ui_pages.catalogue import CHART_KINDS, PART_WIDTHS
-
-    return {
-        "type": "object",
-        "properties": {
-            "dashboard_id": {"type": "string", "description": "The id of the dashboard, as platform_read_dashboard "
-                             "lists it."},
-            "tile": {"type": "string", "description": ("The tile to change: its id as the dashboard's document "
-                                                       "gives it, or its label as the person sees it.")},
-            "kind": {"type": "string", "enum": list(CHART_KINDS),
-                     "description": ("Optional, a chart only: its new kind. It changes only where the chart's feed "
-                                     "fits; a scatter and a heatmap keep their data's kind.")},
-            "width": {"type": "string", "enum": list(PART_WIDTHS),
-                      "description": "Optional: the tile's new width on the dashboard."},
-            "label": {"type": "string", "description": "Optional, a figure, chart, table, list or progress only: its "
-                      "new label."},
-            "colour_each_bar": {"type": "boolean", "description": ("Optional, a chart only: true gives each bar its "
-                                                                   "own colour, false one colour for all.")},
-            "ring": {"type": "boolean", "description": ("Optional, a progress only: true draws its share as a ring, "
-                                                        "false as a bar.")},
-            "trend": {"type": "boolean", "description": ("Optional, a figure only: true shows its trend line, false "
-                                                         "hides it. Its feed's shape needs a trend.")},
-            "remove": {"type": "boolean", "description": ("Optional: true removes the tile (and a feed only it "
-                                                          "reads). Send nothing else with it.")},
-            "move_to": {"type": "integer", "minimum": 1, "description": ("Optional: the tile's new place among the "
-                        "parts it sits with on the dashboard (or in its section), counted from 1.")},
-        },
-        "required": ["dashboard_id", "tile"],
-    }
 
 
 def _tile_parameters() -> dict:
@@ -270,7 +76,7 @@ def _tile_parameters() -> dict:
             "label": {"type": "string", "description": (f"The tile's label as the person reads it, 1 to {LABEL_MAX} "
                                                         "characters, such as \"Orders since Monday\". It also titles "
                                                         "a new dashboard made from the card.")},
-            "feed": {"type": "object", "description": _feed_words() + " Leave every out."},
+            "feed": {"type": "object", "description": feed_words() + " Leave every out."},
             "kind": {"type": "string", "enum": list(CHART_KINDS),
                      "description": ("Optional, a series, pairs or grid shape only: the chart's kind (the guide's "
                                      "charts part); bar for a series, scatter for pairs, heatmap for a grid when "
@@ -301,7 +107,7 @@ def _register_reads(registry: ActionRegistry) -> None:
             "sentence."
         ),
         category=DASHBOARDS_CATEGORY,
-        parameters=_sources_parameters(),
+        parameters=sources_parameters(),
         permission_level="read",
         requires_confirmation=False,
         available=dashboards_on,
@@ -327,7 +133,7 @@ def _register_reads(registry: ActionRegistry) -> None:
             "an answer says there is more, call again with the offset it gives."
         ),
         category=DASHBOARDS_CATEGORY,
-        parameters=_read_parameters(),
+        parameters=read_parameters(),
         permission_level="read",
         requires_confirmation=False,
         available=dashboards_on,
@@ -352,7 +158,7 @@ def _register_changes(registry: ActionRegistry) -> None:
             "an hour."
         ),
         category=DASHBOARDS_CATEGORY,
-        parameters=_try_parameters(),
+        parameters=try_parameters(),
         permission_level="write",
         requires_confirmation=False,
         available=dashboards_on,
@@ -363,8 +169,9 @@ def _register_changes(registry: ActionRegistry) -> None:
         name="platform_save_dashboard",
         description=(
             "Make a dashboard, or save a new version of one, for a workspace owner or admin who asked for it. "
-            "Use it when the person says to save it, or where their screen cannot show a draft (a call or a "
-            "channel); otherwise hand over a draft with platform_draft_dashboard and let them save it. "
+            "Use it when the person says to save it, or where there is no screen to show a draft (a call, a "
+            "channel, a server key's call, an agent's own ticket or schedule); otherwise hand over a draft with "
+            "platform_draft_dashboard and let them save it. "
             + READ_THE_GUIDE + " Then list the sources, and try each feed until its shape fits. The document is "
             "ONE A2UI 1.0 createSurface message on core's catalogue and nothing else: only the catalogue's "
             "components can be placed, every feed is "
@@ -374,9 +181,8 @@ def _register_changes(registry: ActionRegistry) -> None:
             "whether the version is shown now or waits for another manager's approval."
         ),
         category=DASHBOARDS_CATEGORY,
-        parameters=_save_parameters(),
+        parameters=save_parameters(),
         permission_level="write",
-        admin_only=True,
         requires_confirmation=True,
         available=dashboards_on,
         tags=DASHBOARD_TAGS,
@@ -396,11 +202,11 @@ def _register_draft(registry: ActionRegistry) -> None:
             "createSurface message on core's catalogue, checked as a save checks it: anything else is refused with "
             "a sentence that says what broke; correct it and "
             "hand it over again. The answer only says the draft is on the person's screen: you do not see its "
-            "figures, so do not describe them. " + DRAFT_WHAT_WORKS + " " + ACTIONS_FROM_THE_LIST + " "
-            + USE_THE_CHANGE_TOOL
+            "figures, so do not describe them. " + CHECKS_WITH_NO_SCREEN + " " + DRAFT_WHAT_WORKS + " "
+            + ACTIONS_FROM_THE_LIST + " " + USE_THE_CHANGE_TOOL
         ),
         category=DASHBOARDS_CATEGORY,
-        parameters=_draft_parameters(),
+        parameters=draft_parameters(),
         permission_level="write",
         requires_confirmation=False,
         available=dashboards_on,
@@ -424,11 +230,11 @@ def _register_change(registry: ActionRegistry) -> None:
             "platform_draft_dashboard hands one; nothing is saved. Use it for every change to tiles already there: "
             "one call per tile, and several calls in one reply stack (\"a line chart, full width\" is one call with "
             "kind and width). Only adding a tile or making a new dashboard needs platform_draft_dashboard and a "
-            "whole document. A change that does not fit the tile, or a tile not found, is refused with a sentence "
-            "naming the tiles there are: correct the call and send it again."
+            "whole document. " + SAVES_WITH_NO_SCREEN + " A change that does not fit the tile, or a tile not found, is "
+            "refused with a sentence naming the tiles there are: correct the call and send it again."
         ),
         category=DASHBOARDS_CATEGORY,
-        parameters=_change_parameters(),
+        parameters=change_parameters(),
         permission_level="write",
         requires_confirmation=False,
         available=dashboards_on,

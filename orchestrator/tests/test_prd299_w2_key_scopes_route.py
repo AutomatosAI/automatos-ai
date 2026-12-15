@@ -30,6 +30,7 @@ from core.auth.scopes import (
     AGENTS_CHAT, APPROVALS_READ, MCP_CONNECT, PLAYBOOKS_EXECUTE, TASKS_READ, TASKS_WRITE, VALID_PERMISSIONS,
 )
 from core.security.server_key_actions import OFFERED_BY_SCOPE, READ_SUFFIX, WAITS_FOR_A_PERSON, WRITE_SUFFIX
+from core.security.server_key_route_actions import LIVE_ON_A_KEYS_CALL
 from services import key_scope_choices as choices_mod
 from tests.helpers_prd299 import drop_workspace, make_workspace, mint_server_key
 
@@ -165,7 +166,8 @@ def test_an_action_that_waits_for_a_person_is_marked(monkeypatch):
     actions = [action for choice in _scopes(_answer(monkeypatch)).values() for action in choice["actions"]]
     for action in actions:
         definition = registry.get(action["name"])
-        waits = definition.requires_confirmation or action["name"] in WAITS_FOR_A_PERSON
+        waits = ((definition.requires_confirmation or action["name"] in WAITS_FOR_A_PERSON)
+                 and action["name"] not in LIVE_ON_A_KEYS_CALL)  # PRD-300: what the owner lets a key's call run
         assert action["waits_for_a_person"] is bool(waits), action["name"]
         assert action["level"] == choices_mod._level(definition.permission_level)
     marked = {action["name"] for action in actions if action["waits_for_a_person"]}

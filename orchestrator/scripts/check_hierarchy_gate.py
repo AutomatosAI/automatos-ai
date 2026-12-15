@@ -153,6 +153,18 @@ ALLOW_LIST: Set[str] = {
     # owner or admin (access.check_manager), and the read rule and the deny list hold; no agent, ticket or member to
     # scope.
     "platform_show_dashboard_tile",
+    # PRD-300 (15 Dec 2026): a save is no longer admin_only, because a server key with dashboards:write and an agent on
+    # the workspace's own work save too; anyone else's is refused before a card unless an owner or admin drives it
+    # (dashboard_standing.refused_before_a_card), and again by the dashboards service (access.check_manager).
+    "platform_save_dashboard",
+    # PRD-300 (15 Dec 2026): the rest of what the dashboard routes do (a title or audience, an older version brought
+    # back, the feeds run again, a delete, which asks a person). The dashboards service refuses anyone but a workspace
+    # owner or admin, a server key with dashboards:write and an agent on the workspace's own work, and a dashboard not
+    # of the caller's workspace; no agent, ticket or member to scope.
+    "platform_update_dashboard",
+    "platform_restore_dashboard_version",
+    "platform_refresh_dashboard",
+    "platform_delete_dashboard",
     # F151: the workspace's own watches.
     "platform_create_watch",
     "platform_cancel_watch",

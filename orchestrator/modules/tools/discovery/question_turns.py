@@ -48,6 +48,7 @@ REFUSED_ON_A_QUESTION = frozenset({
     "platform_save_dashboard",  # PRD-300 US-113: a dashboard, as a module's page
     "platform_draft_dashboard",  # PRD-300 US-206: a dashboard's draft, as its save
     "platform_change_dashboard",  # PRD-300 (13 Dec): a change handed over as a draft, as the draft
+    "platform_update_dashboard", "platform_delete_dashboard", "platform_restore_dashboard_version",  # 15 Dec
     "platform_create_module_record", "platform_change_module_record",  # PRD-290 US-104: a module's records
 })
 ANSWER_IT = ("The owner asked a question, {asked}, not for a change. Nothing was changed. Answer it in words: how "
