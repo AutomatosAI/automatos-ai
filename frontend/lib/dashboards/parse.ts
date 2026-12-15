@@ -41,7 +41,7 @@ import type {
 } from './types'
 
 export { parseDataMessage, parseFeedState, parseFeedStates, parsePageMessage } from './parse-page'
-export { parseCatalogue, parseSources, parseTrial } from './parse-sources'
+export { parseCatalogue, parseSources, parseTrial, parseWorkspaceAlerts } from './parse-sources'
 export { parseComparison, parseVersionDetail, parseVersions } from './parse-history'
 
 const isAudience = oneOf<Audience>(['managers', 'workspace'])

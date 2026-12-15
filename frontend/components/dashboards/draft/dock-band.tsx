@@ -19,7 +19,7 @@ import {
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
 import { Button, buttonVariants } from '@/components/ui/button'
-import { DISCARD, DRAFT, KEEP_CHANGING } from '@/lib/dashboards/labels'
+import { DISCARD, DRAFT, DRAFTED_WITH_AUTO, KEEP_CHANGING } from '@/lib/dashboards/labels'
 import { cn } from '@/lib/utils'
 
 import { BAR_CONTROL } from './bar-look'
@@ -34,6 +34,8 @@ export interface DockBandProps {
   /** The question Discard asks first. */
   readonly discardTitle: string
   readonly discardLine: string
+  /** EU AI Act Art. 50 provenance pill when the pending draft/edits came from Auto. */
+  readonly aiDrafted?: boolean
   readonly onDiscard: () => void
   readonly onSave: () => void
 }
@@ -74,7 +76,17 @@ export function DockBand(props: DockBandProps) {
       data-testid="draft-band"
     >
       <span className="flex min-w-0 flex-1 flex-col">
-        <b className="text-[13.5px] font-semibold">{words}</b>
+        <span className="flex flex-wrap items-center gap-2">
+          <b className="text-[13.5px] font-semibold">{words}</b>
+          {props.aiDrafted && (
+            <span
+              data-testid="eu-ai-act-provenance-badge"
+              className="rounded-full bg-background/15 px-2 py-0.5 text-[11px] font-medium"
+            >
+              {DRAFTED_WITH_AUTO}
+            </span>
+          )}
+        </span>
         {line !== null && <span className="text-[12.5px] opacity-80">{line}</span>}
       </span>
       <span className="flex flex-wrap gap-2">

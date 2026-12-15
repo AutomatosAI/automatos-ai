@@ -58,7 +58,8 @@ def find_workspace_github_app(db: Any, workspace_id: Any) -> Optional[Tuple[Any,
     )
     if row is None or str(getattr(row, "test_status", "") or "").lower() == "expired":
         return None
-    fields = get_encryption_service().decrypt_dict(row.encrypted_data)
+    from core.credentials.resolver import resolve_credential_row_sync
+    fields = resolve_credential_row_sync(db, row, service_name="native_github")
     if not (fields.get("app_id") and fields.get("installation_id") and fields.get("private_key_pem")):
         return None
     return row, fields

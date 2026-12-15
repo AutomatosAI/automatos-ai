@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { apiClient } from '@/lib/api-client'
-import { UNREADABLE_DASHBOARD, UNREADABLE_REFRESH } from '@/lib/dashboards/labels'
+import { UNREADABLE_ALERTS, UNREADABLE_DASHBOARD, UNREADABLE_REFRESH } from '@/lib/dashboards/labels'
 import { DASHBOARD_ID, WORKED_DOCUMENT, changeAnswer, readAnswer } from '@/lib/dashboards/__tests__/fixtures'
 
 const BASE = `/api/dashboards/${DASHBOARD_ID}`
@@ -40,14 +40,29 @@ describe('reading', () => {
     ])
   })
 
-  it('asks for one app sources on the query string, and compares against a named version', async () => {
+  it('asks for one app sources on the query string, supports datasource params, and compares against a named version', async () => {
     const spy = answering({ automatos: [], modules: [], apps: [], tools: { available: true, reason: null }, app: null })
     await apiClient.getDashboardSources()
     await apiClient.getDashboardSources('SHOP')
-    expect(spy.mock.calls.map((call) => call[0])).toEqual(['/api/dashboards/sources', '/api/dashboards/sources?app=SHOP'])
+    await apiClient.getDashboardSources({ app: 'SHOP', datasource: 'ds-1' })
+    expect(spy.mock.calls.map((call) => call[0])).toEqual([
+      '/api/dashboards/sources',
+      '/api/dashboards/sources?app=SHOP',
+      '/api/dashboards/sources?app=SHOP&datasource=ds-1',
+    ])
     spy.mockResolvedValue({ left: {}, right: {}, changes: [] })
     await expect(apiClient.compareDashboard(DASHBOARD_ID, 'waiting')).rejects.toThrow()
-    expect(spy.mock.calls[2][0]).toBe(`${BASE}/compare?against=waiting`)
+    expect(spy.mock.calls[3][0]).toBe(`${BASE}/compare?against=waiting`)
+  })
+
+  it('lists workspace alerts with filters and throws UNREADABLE_ALERTS on bad shape', async () => {
+    const spy = answering({ alerts: [], count: 0 })
+    await expect(apiClient.listWorkspaceAlerts({ status: 'firing', severity: 'warning', limit: 25 })).resolves.toEqual({
+      alerts: [], count: 0,
+    })
+    expect(spy.mock.calls[0][0]).toBe('/api/workspaces/current/alerts?status=firing&severity=warning&limit=25')
+    spy.mockResolvedValue({ bad: true })
+    await expect(apiClient.listWorkspaceAlerts()).rejects.toThrow(UNREADABLE_ALERTS)
   })
 
   it('throws one sentence for an answer off its shape', async () => {

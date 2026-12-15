@@ -293,7 +293,9 @@ async def query_datasource_async(
     """Execute one tenant-enforced read-only query; returns ``(shaped_data, enforced_query)``."""
     moment = now or datetime.now(timezone.utc)
     rng, step, lim = clamp_query_bounds(range_seconds, step_seconds, limit)
-    headers = build_auth_headers(target.auth_mode, target.credential, workspace_id=target.workspace_id)
+    headers = build_auth_headers(
+        target.auth_mode, target.credential, workspace_id=target.workspace_id, base_url=target.base_url
+    )
     if target.engine == ENGINE_PROMETHEUS:
         return await _query_prometheus_async(target, query, shape_kind, rng, step, moment, headers)
     if target.engine == ENGINE_LOKI:
@@ -340,7 +342,9 @@ async def describe_datasource_metadata_async(
 ) -> Dict[str, Any]:
     """D7 metadata-only discovery (async): scoped metric names & label keys, zero values."""
     moment = now or datetime.now(timezone.utc)
-    headers = build_auth_headers(target.auth_mode, target.credential, workspace_id=target.workspace_id)
+    headers = build_auth_headers(
+        target.auth_mode, target.credential, workspace_id=target.workspace_id, base_url=target.base_url
+    )
     primary_path, params, secondary_path = _metadata_requests(target, moment)
 
     primary = await telemetry_get_json_async(target.base_url, primary_path, params, headers=headers)
@@ -357,7 +361,9 @@ def describe_datasource_metadata_sync(
 ) -> Dict[str, Any]:
     """D7 metadata-only discovery (sync): scoped metric names & label keys, zero values."""
     moment = now or datetime.now(timezone.utc)
-    headers = build_auth_headers(target.auth_mode, target.credential, workspace_id=target.workspace_id)
+    headers = build_auth_headers(
+        target.auth_mode, target.credential, workspace_id=target.workspace_id, base_url=target.base_url
+    )
     primary_path, params, secondary_path = _metadata_requests(target, moment)
 
     primary = telemetry_get_json_sync(target.base_url, primary_path, params, headers=headers)

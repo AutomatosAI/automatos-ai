@@ -17,6 +17,7 @@ import { Check, Wrench } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { BAR_BUTTON, BAR_ICON } from '@/components/dashboards/open/bar-button'
 import {
+  CONNECT_TELEMETRY_CTA,
   DISCARD,
   DRAFT,
   DRAFT_BAND,
@@ -28,7 +29,7 @@ import {
 import { TOOLS_PATH } from '@/lib/tools/links'
 import { cn } from '@/lib/utils'
 
-import { useConnectedApps } from './use-connected-apps'
+import { useConnectedSourceSummary } from './use-connected-apps'
 
 export function OpenToolsLink() {
   return (
@@ -42,10 +43,22 @@ export function OpenToolsLink() {
 }
 
 export function ConnectedLine() {
-  const apps = useConnectedApps()
-  if (apps.data === undefined) return null
+  const summary = useConnectedSourceSummary()
+  if (summary.data === undefined) return null
+  const { names, hasDatasources, telemetryEnabled } = summary.data
   return (
-    <span data-testid="connected-line">{apps.data.length === 0 ? NOTHING_CONNECTED_LINE : connectedLine(apps.data)}</span>
+    <span data-testid="connected-line" className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
+      <span>{names.length === 0 ? NOTHING_CONNECTED_LINE : connectedLine(names)}</span>
+      {telemetryEnabled && !hasDatasources && (
+        <Link
+          href={`${TOOLS_PATH}#telemetry-datasources`}
+          className="text-primary underline-offset-2 hover:underline"
+          data-testid="connect-telemetry-cta"
+        >
+          {CONNECT_TELEMETRY_CTA} →
+        </Link>
+      )}
+    </span>
   )
 }
 

@@ -53,10 +53,9 @@ logger = logging.getLogger(__name__)
 # Tables ignored even if they have a `workspace_id` column. Reserved for
 # audit / billing tables that should outlive a workspace deletion.
 #
-# Currently empty — every other workspace-scoped table is purged. Add a
-# table name here only if you have a concrete reason (e.g. retain audit
-# logs for compliance after the workspace is gone).
-_PURGE_SKIP_TABLES: frozenset[str] = frozenset()
+# PRD-309 D8: `credential_audit_logs` is retained across workspace deletion and
+# scrubbed in place (`_scrub_credential_audit_logs`) to pseudonymous `actor_hash`.
+_PURGE_SKIP_TABLES: frozenset[str] = frozenset({"credential_audit_logs"})
 
 
 def _discover_scoped_tables(db: Session, *, skip: frozenset[str] = frozenset()) -> list[str]:
@@ -527,6 +526,7 @@ def _purge_sql_and_commit(
     owner_leaves = _owner_has_nothing_left(db, ws.owner_id, workspace_id)
     clerk_uid = _resolve_owner_clerk_id(db, ws.owner_id) if owner_leaves else None
     service_users = _key_service_users(db, workspace_id)
+    _scrub_credential_audit_logs(db, workspace_id)
     result.rows_deleted = _delete_rows(db, workspace_id)
     failed_tables = sorted(
         tbl for tbl, count in result.rows_deleted.items()
@@ -556,6 +556,52 @@ def _purge_sql_and_commit(
     db.commit()
     result.workspace_row_deleted = True
     return True, clerk_uid
+
+
+def _scrub_credential_audit_logs(db: Session, workspace_id: UUID) -> None:
+    """GDPR Art. 17: retain pseudonymous credential audit entries while scrubbing PII.
+
+    Runs BEFORE ``_delete_rows`` deletes ``credentials`` so legacy rows with ``workspace_id IS NULL``
+    that still reference this workspace's credentials are also scrubbed in the same transaction.
+    """
+    from sqlalchemy import inspect as sa_inspect, or_
+    from sqlalchemy.exc import NoInspectionAvailable
+    from core.credentials.external_sources import scrub_audit_metadata
+    from core.models.credentials import Credential, CredentialAuditLog
+
+    if not hasattr(db, "connection") and not hasattr(db, "get_bind"):
+        return
+    try:
+        conn = db.connection() if hasattr(db, "connection") else db.get_bind()
+        insp = sa_inspect(conn)
+    except NoInspectionAvailable:
+        return
+    if not insp.has_table("credential_audit_logs"):
+        return
+    cols = {c["name"] for c in insp.get_columns("credential_audit_logs")}
+    if "workspace_id" not in cols:
+        return
+    cred_ids = []
+    if insp.has_table("credentials"):
+        cred_ids = [
+            r[0]
+            for r in db.query(Credential.id).filter(Credential.workspace_id == workspace_id).all()
+        ]
+    with db.begin_nested():
+        pred = (
+            or_(
+                CredentialAuditLog.workspace_id == workspace_id,
+                CredentialAuditLog.credential_id.in_(cred_ids),
+            )
+            if cred_ids
+            else (CredentialAuditLog.workspace_id == workspace_id)
+        )
+        rows = db.query(CredentialAuditLog).filter(pred).all()
+        for row in rows:
+            row.user_id = None
+            row.ip_address = None
+            row.credential_id = None
+            row.audit_metadata = scrub_audit_metadata(row.audit_metadata)
 
 
 def purge_workspace_sync(workspace_id: UUID) -> PurgeResult:
@@ -635,8 +681,8 @@ _RESET_ACCESS_SURVIVOR_TABLES: frozenset[str] = frozenset({"workspace_members"})
 
 # The workspace's credential stores. Onboarding does NOT "build" these, so the
 # built-artifact wipe always spares them; ``wipe_credentials`` deletes them on
-# its own, separate path. ``credential_audit_logs`` is NOT listed: it has no
-# ``workspace_id`` and CASCADEs from ``credentials`` automatically.
+# its own, separate path. ``credential_audit_logs`` is retained across deletions
+# (FK ``ON DELETE SET NULL``, scrubbed on GDPR Art. 17 workspace purge).
 _CREDENTIAL_TABLES: frozenset[str] = frozenset({"user_api_keys", "credentials"})
 
 # The record of files Automatos marked as AI-generated (PRD-264 EUAI-10). Those files
@@ -711,10 +757,11 @@ def purge_built_artifacts(db: Session, workspace_id: UUID, *, wipe_s3: bool = Tr
 def purge_workspace_credentials(db: Session, workspace_id: UUID) -> Dict[str, int]:
     """Delete ONLY this workspace's credential rows (BYOK keys + generic
     credentials), REUSING the scoped-delete machinery restricted to the credential
-    tables. ``credential_audit_logs`` CASCADEs from ``credentials`` on its own, so
-    no pre-cascade is needed. Scoped to ``workspace_id`` — another workspace's
-    rows (including the platform-key workspace) are never in range. Does NOT
-    commit — the caller owns the transaction.
+    tables. ``credential_audit_logs`` rows are preserved with ``credential_id``
+    set to NULL via ``ON DELETE SET NULL`` (PRD-309 D8). Scoped to
+    ``workspace_id`` — another workspace's rows (including the platform-key
+    workspace) are never in range. Does NOT commit — the caller owns the
+    transaction.
     """
     return _delete_rows(
         db,

@@ -109,6 +109,7 @@ class TelemetryDatasource(Base):
     base_url = Column(Text, nullable=False)
     auth_mode = Column(String(DATASOURCE_AUTH_MODE_MAX), nullable=False, default="none", server_default="none")
     credential_encrypted = Column(Text, nullable=True)
+    credential_id = Column(Integer, ForeignKey("credentials.id", ondelete="SET NULL"), nullable=True)
     tenant_label = Column(String(DATASOURCE_TENANT_LABEL_MAX), nullable=False)
     tenant_values = Column(JSONB, nullable=False)
     min_interval_seconds = Column(Integer, nullable=True)
@@ -120,6 +121,7 @@ class TelemetryDatasource(Base):
     __table_args__ = (
         UniqueConstraint("workspace_id", "name", name="uq_telemetry_datasources_workspace_name"),
         Index("ix_telemetry_datasources_workspace", "workspace_id"),
+        Index("ix_telemetry_datasources_credential", "credential_id"),
     )
 
 

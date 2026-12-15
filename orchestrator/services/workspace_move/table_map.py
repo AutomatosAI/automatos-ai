@@ -152,8 +152,8 @@ _NOT_MOVED = (
     not_moved("dashboard_feed_values", "What a dashboard's tool feeds last read (PRD-300 D15). A workspace move leaves "
               "them behind with their dashboards: each was read through a connection of this install."),
     not_moved("telemetry_datasources", "Workspace-scoped TSDB and log datasources hold install-encrypted credentials "
-              "and private endpoints (PRD-308). Operators configure them per install.",
-              secret_columns=("credential_encrypted",)),
+              "and private endpoints (PRD-308/PRD-309). Operators configure them per install.",
+              secret_columns=("credential_encrypted", "credential_id")),
     not_moved("infrastructure_alerts", _TELEMETRY),
     # In its own schema since PRD-276 §10-7, so the public-schema probe no longer sees it; the rule
     # stays so that the table is still classified wherever it sits.
@@ -220,7 +220,7 @@ _NOT_MOVED = (
     # Children of tables that stay behind, or history of ones that move.
     child("composio_connections", "composio_entities", "entity_id", None, _CONNECTION),
     child("trigger_subscriptions", "composio_entities", "entity_id", None, _CONNECTION),
-    child("credential_audit_logs", "credentials", "credential_id", None, _TELEMETRY, secret_columns=_CREDENTIAL_LINK),
+    not_moved("credential_audit_logs", _TELEMETRY, secret_columns=_CREDENTIAL_LINK),
     child("tenant_tool_config", "credentials", "credential_id", None, _CONNECTION, secret_columns=_CREDENTIAL_LINK),
     child("database_query_audit", "database_knowledge_sources", "source_id", None, _TELEMETRY),
     child("database_query_templates", "database_knowledge_sources", "source_id", None, _CONNECTION),

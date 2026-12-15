@@ -268,10 +268,12 @@ def record_call(db: Any, credential_id: int, *, tool: str, operation: str, statu
                 duration_ms: int, success: bool, agent_id: Any, error_code: Optional[str] = None) -> None:
     """The audit row for one call that read the key: which tool, the partner's status code and
     how long it took. Never the key, a header or the arguments."""
-    from core.models.credentials import CredentialAuditLog
+    from core.models.credentials import Credential, CredentialAuditLog
 
+    ws_id = db.query(Credential.workspace_id).filter(Credential.id == int(credential_id)).scalar()
     db.add(CredentialAuditLog(
-        credential_id=int(credential_id), action=AUDIT_ACTION, success=bool(success), error_message=error_code,
+        credential_id=int(credential_id), workspace_id=ws_id, action=AUDIT_ACTION, success=bool(success),
+        error_message=error_code,
         audit_metadata={"service": SERVICE_NAME, "tool": tool, "operation": operation, "status_code": status_code,
                         "duration_ms": int(duration_ms), "agent_id": agent_id},
         created_at=datetime.utcnow(),

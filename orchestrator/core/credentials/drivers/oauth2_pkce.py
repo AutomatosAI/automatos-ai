@@ -436,6 +436,10 @@ async def exchange_authorization_code(
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> Dict[str, Any]:
     """Verify CSRF state + PKCE verifier, enforce user-scope ownership, and store encrypted tokens."""
+    if getattr(credential, "source_kind", "internal_encrypted") != "internal_encrypted":
+        raise OAuth2DriverError(
+            "OAuth2 PKCE connections require source_kind='internal_encrypted' to persist refreshed tokens."
+        )
     enc = get_encryption_service()
     cred_data = enc.decrypt_dict(credential.encrypted_data)
     if str(cred_data.get("scope_kind") or "workspace").lower() == "user":
@@ -538,6 +542,10 @@ async def get_or_refresh_access_token(
     transport: Optional[httpx.AsyncBaseTransport] = None,
 ) -> str:
     """Return a valid OAuth access token, serializing refreshes without blocking the event loop."""
+    if getattr(credential, "source_kind", "internal_encrypted") != "internal_encrypted":
+        raise OAuth2DriverError(
+            "OAuth2 PKCE connections require source_kind='internal_encrypted' to persist refreshed tokens."
+        )
     enc = get_encryption_service()
     cred_data = enc.decrypt_dict(credential.encrypted_data)
     assert_token_access_allowed(cred_data, acting_user_id=acting_user_id)

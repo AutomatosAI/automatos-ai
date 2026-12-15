@@ -15,6 +15,21 @@ class DriverAuditError(RuntimeError):
     """Raised when a fail-closed credential audit row cannot be persisted."""
 
 
+def _lookup_credential_workspace(db: Any, credential_id: Optional[int]) -> Optional[Any]:
+    if credential_id is None or not hasattr(db, "query"):
+        return None
+    from core.models.credentials import Credential
+
+    try:
+        return (
+            db.query(Credential.workspace_id)
+            .filter(Credential.id == credential_id)
+            .scalar()
+        )
+    except Exception:  # noqa: BLE001 — unit test fakes may not expose credentials table
+        return None
+
+
 def record_driver_audit(
     db: Any,
     *,
@@ -22,6 +37,7 @@ def record_driver_audit(
     action: str,
     success: bool,
     user_id: Optional[str] = None,
+    workspace_id: Optional[Any] = None,
     error_message: Optional[str] = None,
     metadata: Optional[Dict[str, Any]] = None,
 ) -> None:
@@ -30,11 +46,16 @@ def record_driver_audit(
     If persistence fails, rolls back and raises ``DriverAuditError`` so the caller
     withholds the minted or refreshed token.
     """
+    from core.credentials.external_sources import compute_actor_hash
+
+    resolved_ws = workspace_id if workspace_id is not None else _lookup_credential_workspace(db, credential_id)
     try:
         entry = CredentialAuditLog(
             credential_id=credential_id,
+            workspace_id=resolved_ws,
             action=action,
             user_id=user_id,
+            actor_hash=compute_actor_hash(user_id),
             success=bool(success),
             error_message=(error_message or "")[:500] or None,
             audit_metadata=dict(metadata or {}),

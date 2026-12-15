@@ -84,7 +84,8 @@ def start_oauth_flow(
     """Start an OAuth 2.0 Authorization Code + S256 PKCE flow for a workspace credential."""
     user_id = _actor_user_id(ctx)
     cred = _load_workspace_credential(db, ctx.workspace_id, body.credential_id)
-    cred_data = get_encryption_service().decrypt_dict(cred.encrypted_data)
+    from core.credentials.resolver import resolve_credential_row_sync
+    cred_data = resolve_credential_row_sync(db, cred, user_id=user_id, service_name="connectors_oauth")
     try:
         result = issue_authorization_url(
             workspace_id=ctx.workspace_id,

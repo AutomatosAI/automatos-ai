@@ -7,6 +7,8 @@ export const DASHBOARDS_HREF = '/dashboards'
 export const DASHBOARD_COMPONENTS_HREF = `${DASHBOARDS_HREF}/components`
 /** A new dashboard, described to Auto (the side menu's "New dashboard"). */
 export const NEW_DASHBOARD_HREF = `${DASHBOARDS_HREF}/new`
+/** Workspace threshold & infrastructure alert history (PRD-309 Wave 3). */
+export const DASHBOARD_ALERTS_HREF = `${DASHBOARDS_HREF}/alerts`
 
 /** One dashboard's page. */
 export function dashboardHref(id: string): string {

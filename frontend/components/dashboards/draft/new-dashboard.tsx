@@ -28,6 +28,7 @@ import { useUnloadGuard } from '@/components/shared/page/draft/leave-listeners'
 import {
   BUILD,
   DESCRIBE_EXAMPLE,
+  DRAFTED_WITH_AUTO,
   DRAFT_BAND,
   SAVE_DASHBOARD,
   WHAT_TO_SEE,
@@ -52,7 +53,7 @@ import { HeldElsewhere } from './held-elsewhere'
 import { DRAFT_TILE, StartingPoint } from './starting-point'
 import { TellAutoDock } from './tell-auto-dock'
 import { useAttached } from './use-attached'
-import { useConnectedSources } from './use-connected-apps'
+import { useConnectedDatasources, useConnectedSources } from './use-connected-apps'
 import { useDraftFigures, type DraftFigures } from './use-draft-figures'
 import { useNewDashboard, type NewDashboardState } from './use-new-dashboard'
 import { WorkingSurface } from './working-surface'
@@ -90,6 +91,7 @@ function Band({ flow, figures }: { flow: NewDashboardState; figures: DraftFigure
       saving={flow.saving || answer === null || flow.sentences.turn.running}
       discardTitle={DISCARD_DRAFT_TITLE}
       discardLine={DISCARD_DRAFT_LINE}
+      aiDrafted={flow.held?.chatId !== null}
       onDiscard={flow.discard}
       onSave={() => {
         if (answer !== null) void flow.save(answer)
@@ -104,13 +106,24 @@ function Describing({ flow }: { flow: NewDashboardState }) {
   const figures = useDraftFigures(document)
   const attached = useAttached()
   const apps = useConnectedSources().data ?? []
+  const datasources = useConnectedDatasources().data ?? []
   useUnloadGuard(held !== null)
   const { open, card } = flow.sentences
   const view = useMemo(() => barView({ shown: null, held: document, open, card }), [document, open, card])
   return (
     <div className="flex flex-col gap-4" data-testid="new-draft">
       <div className="flex flex-col gap-0.5 pt-1.5">
-        <h2 className="font-serif text-2xl font-medium tracking-[-0.01em]">{held?.draft.title ?? UNTITLED_DASHBOARD}</h2>
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="font-serif text-2xl font-medium tracking-[-0.01em]">{held?.draft.title ?? UNTITLED_DASHBOARD}</h2>
+          {held !== null && held.chatId !== null && (
+            <span
+              data-testid="draft-provenance-badge"
+              className="rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground"
+            >
+              {DRAFTED_WITH_AUTO}
+            </span>
+          )}
+        </div>
         {held === null && <p className="text-[13px] text-muted-foreground">{NO_TILES_YET}</p>}
       </div>
       {flow.saveRefused !== null && <Said alert>{flow.saveRefused}</Said>}
@@ -121,7 +134,7 @@ function Describing({ flow }: { flow: NewDashboardState }) {
         sentences={flow.sentences}
         attached={attached}
         labelOf={(id) => tileLabelOf(document, id)}
-        chips={exampleChips(document, [], apps)}
+        chips={exampleChips(document, [], apps, datasources)}
         legend={view.legend}
         canAttach={false}
         onSend={flow.describe}

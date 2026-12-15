@@ -123,6 +123,7 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     # PRD-277 US-402 -- signing in with the organisation's identity provider
     # (/api/v1/auth/oidc/start, /callback). Both 404 unless the edition signs in with OIDC.
     RouterSpec("api.auth_oidc"),
+    RouterSpec("api.auth_cli"),  # PRD-309 Wave 4: edition-aware brokered PKCE CLI auth
     # PRD-277 US-603 -- the page a phone's sign-in waits on (/api/v1/auth/oidc/phone/waiting,
     # /continue, /cancel): its confirmation cookie is the only credential. 404 unless the edition
     # signs in with OIDC.

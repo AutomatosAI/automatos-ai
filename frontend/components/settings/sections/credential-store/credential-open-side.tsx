@@ -4,6 +4,8 @@
  * PRD-293 US-407, D17 — the side column of an opened credential: its facts and last test, what uses it where
  * the read says, the audit log link, and Delete as a `DangerAction` at the foot. Nothing here takes part in Save.
  */
+import Link from 'next/link'
+
 import { SideCard } from '@/components/settings/parts/section-frame'
 import { setWhenLine } from '@/components/settings/parts/parts-copy'
 import { AuditLogLink } from '@/components/settings/shell/audit-log-link'
@@ -16,6 +18,13 @@ import { dayOfDate } from './credential-list-row'
 import { CredentialStateWord } from './credential-state-word'
 import { stateOf, type CredentialRow } from './credential-model'
 import { CredentialTest } from './credential-test'
+import { useCredentialDetail } from './use-credentials'
+
+const SOURCE_LABELS: Record<string, string> = {
+  internal_encrypted: 'Stored in Automatos (encrypted)',
+  aws_secrets_manager: 'AWS Secrets Manager (IAM Role)',
+  azure_key_vault: 'Azure Key Vault (Workload Identity)',
+}
 
 function LastTest({ row }: { readonly row: CredentialRow }) {
   if (!row.last_tested) return <p className="m-0 text-[13px] text-muted-foreground">{NO_TEST_YET}</p>
@@ -30,12 +39,18 @@ function LastTest({ row }: { readonly row: CredentialRow }) {
 }
 
 export function CredentialOpenSide({ row, readOnly, onDeleted }: { readonly row: CredentialRow; readonly readOnly: boolean; readonly onDeleted: () => void }) {
-  const uses = row.used_by ?? []
+  const detail = useCredentialDetail(row.id)
+  const resolvedUses = detail.data?.usedBy ?? row.used_by
+  const uses = resolvedUses ?? []
+  const sourceKind = detail.data?.sourceKind ?? row.source_kind ?? 'internal_encrypted'
   const set = setWhenLine(row.updated_at, row.created_by_name)
   return (
     <>
       <SideCard title={FACTS_TITLE} testId="credential-facts">
         <CredentialStateWord row={row} />
+        <p className="m-0 text-[12.5px] text-muted-foreground" data-testid="credential-source-kind">
+          {SOURCE_LABELS[sourceKind] ?? sourceKind}
+        </p>
         {set && <p className="m-0 text-[12.5px] text-muted-foreground">{set}</p>}
       </SideCard>
       <SideCard title={LAST_TEST_TITLE} testId="credential-last-test">
@@ -43,12 +58,22 @@ export function CredentialOpenSide({ row, readOnly, onDeleted }: { readonly row:
         {!readOnly && <CredentialTest id={row.id} />}
       </SideCard>
       <SideCard title={USED_BY_TITLE} testId="credential-used-by">
-        {row.used_by === undefined
+        {resolvedUses === undefined
           ? <p className="m-0 text-[13px] text-muted-foreground">{USED_BY_UNKNOWN}</p>
-          : <ul className="m-0 list-disc pl-4 text-[13px] text-foreground">{uses.map((use) => <li key={use.name}>{use.name}</li>)}</ul>}
+          : uses.length === 0
+            ? <p className="m-0 text-[13px] text-muted-foreground">Not referenced by any integration yet.</p>
+            : (
+              <ul className="m-0 list-disc pl-4 text-[13px] text-foreground">
+                {uses.map((use) => (
+                  <li key={`${use.kind ?? 'use'}-${use.id ?? use.name}`}>
+                    {use.href ? <Link href={use.href} className="underline hover:text-foreground">{use.name}</Link> : use.name}
+                  </li>
+                ))}
+              </ul>
+            )}
       </SideCard>
       <SideCard title={AUDIT_TITLE} testId="credential-audit"><AuditLogLink /></SideCard>
-      {!readOnly && <DeleteDanger row={row} onDeleted={onDeleted} />}
+      {!readOnly && <DeleteDanger row={{ ...row, used_by: resolvedUses }} onDeleted={onDeleted} />}
     </>
   )
 }

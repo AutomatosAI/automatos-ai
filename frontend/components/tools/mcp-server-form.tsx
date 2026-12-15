@@ -1,9 +1,13 @@
 'use client'
 
+import type { Credential } from '@/lib/api/credentials'
+
 interface Props {
   slug: string
   displayName: string
   endpointUrl: string
+  credentialId: number | null
+  credentials: readonly Credential[]
   allowToolsInput: string
   agentsInput: string
   trustHints: boolean
@@ -11,6 +15,7 @@ interface Props {
   onSlugChange: (v: string) => void
   onDisplayNameChange: (v: string) => void
   onEndpointUrlChange: (v: string) => void
+  onCredentialIdChange: (v: number | null) => void
   onAllowToolsChange: (v: string) => void
   onAgentsChange: (v: string) => void
   onTrustHintsChange: (v: boolean) => void
@@ -21,6 +26,8 @@ export function McpServerForm({
   slug,
   displayName,
   endpointUrl,
+  credentialId,
+  credentials,
   allowToolsInput,
   agentsInput,
   trustHints,
@@ -28,6 +35,7 @@ export function McpServerForm({
   onSlugChange,
   onDisplayNameChange,
   onEndpointUrlChange,
+  onCredentialIdChange,
   onAllowToolsChange,
   onAgentsChange,
   onTrustHintsChange,
@@ -57,16 +65,34 @@ export function McpServerForm({
           />
         </label>
       </div>
-      <label className="block space-y-1 text-xs">
-        <span className="font-medium">HTTPS Endpoint URL</span>
-        <input
-          type="url"
-          value={endpointUrl}
-          onChange={(e) => onEndpointUrlChange(e.target.value)}
-          placeholder="https://mcp.internal.corp/mcp"
-          className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs"
-        />
-      </label>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <label className="block space-y-1 text-xs">
+          <span className="font-medium">HTTPS Endpoint URL</span>
+          <input
+            type="url"
+            value={endpointUrl}
+            onChange={(e) => onEndpointUrlChange(e.target.value)}
+            placeholder="https://mcp.internal.corp/mcp"
+            className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs"
+          />
+        </label>
+        <label className="block space-y-1 text-xs">
+          <span className="font-medium">Credential (optional, from Credential Store)</span>
+          <select
+            aria-label="MCP Server Credential"
+            value={credentialId ?? ''}
+            onChange={(e) => onCredentialIdChange(e.target.value ? Number(e.target.value) : null)}
+            className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs"
+          >
+            <option value="">None (unauthenticated)</option>
+            {credentials.map((cred) => (
+              <option key={cred.id} value={cred.id}>
+                {cred.name} ({cred.source_kind === 'aws_secrets_manager' ? 'AWS Vault' : cred.source_kind === 'azure_key_vault' ? 'Azure Vault' : 'Encrypted'})
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="space-y-1 text-xs">
           <span className="font-medium">Pinned allow_tools (comma-separated)</span>
