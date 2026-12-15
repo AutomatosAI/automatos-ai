@@ -22,6 +22,7 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.step_up import require_step_up
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
+from services.dashboards.telemetry.cluster_proxy import get_cluster_proxy_defaults_async
 from services.dashboards.telemetry.datasources import (
     DatasourceInUseError,
     NewDatasource,
@@ -63,6 +64,7 @@ class CreateDatasourceBody(BaseModel):
     tenant_values: List[str]
     auth_mode: str = "none"
     credential: Optional[str] = None
+    credential_id: Optional[int] = None
     min_interval_seconds: Optional[int] = None
     is_enabled: bool = True
 
@@ -74,10 +76,27 @@ class UpdateDatasourceBody(BaseModel):
     base_url: Optional[str] = None
     auth_mode: Optional[str] = None
     credential: Optional[str] = None
+    credential_id: Optional[int] = None
     tenant_label: Optional[str] = None
     tenant_values: Optional[List[str]] = None
     min_interval_seconds: Optional[int] = None
     is_enabled: Optional[bool] = None
+
+
+@router.get("/cluster-defaults", dependencies=MANAGERS)
+async def get_telemetry_cluster_defaults(
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Return server-locked Enterprise cluster Prometheus defaults for this workspace (PRD-309 D5)."""
+    def _caller():
+        try:
+            return caller_of(db, ctx)
+        finally:
+            db.rollback()
+
+    caller = await asyncio.to_thread(_caller)
+    return await get_cluster_proxy_defaults_async(caller.workspace_id)
 
 
 @router.get("", dependencies=MEMBERS)
@@ -105,6 +124,7 @@ def post_telemetry_datasource(
         tenant_values=body.tenant_values,
         auth_mode=body.auth_mode,
         credential=body.credential,
+        credential_id=body.credential_id,
         min_interval_seconds=body.min_interval_seconds,
         is_enabled=body.is_enabled,
     )

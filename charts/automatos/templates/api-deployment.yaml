@@ -108,6 +108,11 @@ spec:
             {{- with include "automatos.oidcCaMount" . | trim }}
             {{- . | nindent 12 }}
             {{- end }}
+            {{- if .Values.api.telemetryProxyClient.secretName }}
+            - name: telemetry-proxy-client
+              mountPath: {{ .Values.api.telemetryProxyClient.mountPath | quote }}
+              readOnly: true
+            {{- end }}
             {{- if .Values.api.readOnlyRootFilesystem }}
             # A read-only root (PRD-280 US-104): a scratch volume for each path the API
             # writes outside its volumes (docs/PRDS/PRD-280-US-103-WRITE-PATHS.md). Keep
@@ -149,6 +154,12 @@ spec:
         {{- end }}
         {{- with include "automatos.oidcCaVolume" . | trim }}
         {{- . | nindent 8 }}
+        {{- end }}
+        {{- if .Values.api.telemetryProxyClient.secretName }}
+        - name: telemetry-proxy-client
+          secret:
+            secretName: {{ .Values.api.telemetryProxyClient.secretName | quote }}
+            defaultMode: 288 # 0440
         {{- end }}
         {{- if .Values.api.readOnlyRootFilesystem }}
         - name: tmp

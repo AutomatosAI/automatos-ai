@@ -20,6 +20,7 @@ import asyncio
 import base64
 import ipaddress
 import json
+from pathlib import Path
 import re
 import socket
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
@@ -38,7 +39,7 @@ from core.security.web_access import (
 )
 
 TELEMETRY_PURPOSE = "telemetry"
-AUTH_MODES = ("none", "bearer", "basic", "header", "proxy_token")
+AUTH_MODES = ("none", "bearer", "basic", "header", "proxy_token", "cluster_proxy")
 _LOCAL_DNS_TIMEOUT_SECONDS = 5.0
 _BLOCKED_METADATA_IPS = frozenset({"169.254.169.254", "fd00:ec2::254", "100.100.100.200"})
 _BLOCKED_METADATA_HOSTS = frozenset({
@@ -218,6 +219,34 @@ def validate_credential_format(auth_mode: str, credential: Optional[str]) -> Non
         _apply_header_auth({}, raw)
 
 
+def read_cluster_proxy_token() -> str:
+    """Read the ESO-mounted cluster telemetry proxy bearer token fresh on each call.
+
+    Supports both plain-text token files and dual-token JSON envelopes ``{"current": "..."}``.
+    Never logs or echoes token bytes.
+    """
+    auth_file = (getattr(config, "TELEMETRY_PROXY_AUTH_FILE", "") or "").strip()
+    if not auth_file:
+        raise TelemetryHttpError("Cluster telemetry proxy auth file is not configured on this install")
+    path = Path(auth_file)
+    try:
+        raw = path.read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        raise TelemetryHttpError("Cluster telemetry proxy auth file could not be read") from exc
+    if not raw:
+        raise TelemetryHttpError("Cluster telemetry proxy auth file is empty")
+    if raw.startswith("{"):
+        try:
+            parsed = json.loads(raw)
+        except ValueError as exc:
+            raise TelemetryHttpError("Cluster telemetry proxy auth file contains invalid JSON") from exc
+        if not isinstance(parsed, dict) or not str(parsed.get("current") or "").strip():
+            raise TelemetryHttpError("Cluster telemetry proxy auth JSON is missing non-empty 'current' key")
+        raw = str(parsed["current"]).strip()
+    validate_credential_format("proxy_token", raw)
+    return raw
+
+
 def build_auth_headers(
     auth_mode: str,
     credential: Optional[str],
@@ -226,6 +255,13 @@ def build_auth_headers(
 ) -> Dict[str, str]:
     """Build outbound HTTP auth headers without ever echoing secrets into errors."""
     headers: Dict[str, str] = {"Accept": "application/json", "Accept-Encoding": "identity"}
+    if auth_mode == "cluster_proxy":
+        if not workspace_id:
+            raise TelemetryHttpError("cluster_proxy auth requires workspace_id")
+        token = read_cluster_proxy_token()
+        headers["Authorization"] = f"Bearer {token}"
+        headers["X-Automatos-Workspace-Id"] = str(workspace_id)
+        return headers
     if auth_mode == "none" or not credential:
         return headers
     validate_credential_format(auth_mode, credential)

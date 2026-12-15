@@ -32,6 +32,12 @@ from services.dashboards.telemetry.adapters import (
     describe_datasource_metadata_async,
     describe_datasource_metadata_sync,
 )
+from services.dashboards.telemetry.cluster_proxy import validate_cluster_proxy_binding
+from services.dashboards.telemetry.credential_binding import (
+    load_credential_summaries,
+    resolve_bound_credential_sync,
+    validate_credential_binding,
+)
 from services.dashboards.telemetry.http_client import (
     AUTH_MODES,
     TelemetryHttpError,
@@ -80,6 +86,7 @@ class NewDatasource:
     tenant_values: Sequence[str]
     auth_mode: str = "none"
     credential: Optional[str] = None
+    credential_id: Optional[int] = None
     min_interval_seconds: Optional[int] = None
     is_enabled: bool = True
 
@@ -118,8 +125,13 @@ def _decrypt_secret(ciphertext: Optional[str]) -> Optional[str]:
         raise PageProblem(UNFIT, "Could not decrypt datasource credential on this install.") from exc
 
 
-def datasource_view(row: TelemetryDatasource) -> Dict[str, Any]:
+def datasource_view(
+    row: TelemetryDatasource,
+    *,
+    credential_summary: Optional[Tuple[str, str]] = None,
+) -> Dict[str, Any]:
     """Redacted public view of one datasource (never includes ``credential_encrypted``)."""
+    cred_id = getattr(row, "credential_id", None)
     return {
         "id": str(row.id),
         "workspace_id": str(row.workspace_id),
@@ -127,7 +139,10 @@ def datasource_view(row: TelemetryDatasource) -> Dict[str, Any]:
         "engine": row.engine,
         "base_url": row.base_url,
         "auth_mode": row.auth_mode,
-        "has_credential": bool(row.credential_encrypted),
+        "credential_id": cred_id,
+        "credential_name": credential_summary[0] if credential_summary else None,
+        "credential_source_kind": credential_summary[1] if credential_summary else None,
+        "has_credential": bool(cred_id or row.credential_encrypted or row.auth_mode == "cluster_proxy"),
         "tenant_label": row.tenant_label,
         "tenant_values": list(row.tenant_values or []),
         "min_interval_seconds": row.min_interval_seconds,
@@ -137,7 +152,13 @@ def datasource_view(row: TelemetryDatasource) -> Dict[str, Any]:
     }
 
 
-def _target_of(row: TelemetryDatasource) -> DatasourceTarget:
+def _target_of(db: Session, row: TelemetryDatasource) -> DatasourceTarget:
+    if row.auth_mode == "cluster_proxy":
+        cred_str: Optional[str] = None
+    elif getattr(row, "credential_id", None) is not None:
+        cred_str = resolve_bound_credential_sync(db, row)
+    else:
+        cred_str = _decrypt_secret(row.credential_encrypted)
     return DatasourceTarget(
         connection_id=str(row.id),
         workspace_id=str(row.workspace_id),
@@ -145,7 +166,7 @@ def _target_of(row: TelemetryDatasource) -> DatasourceTarget:
         engine=row.engine,
         base_url=row.base_url,
         auth_mode=row.auth_mode,
-        credential=_decrypt_secret(row.credential_encrypted),
+        credential=cred_str,
         tenant_label=row.tenant_label,
         tenant_values=tuple(str(v) for v in (row.tenant_values or [])),
     )
@@ -211,7 +232,31 @@ def list_datasources(db: Session, workspace_id: Any) -> List[Dict[str, Any]]:
         .order_by(TelemetryDatasource.name.asc())
         .all()
     )
-    return [datasource_view(row) for row in rows]
+    summaries = load_credential_summaries(db, workspace_id, [getattr(r, "credential_id", None) for r in rows])
+    return [datasource_view(row, credential_summary=summaries.get(row.credential_id)) for row in rows]
+
+
+def _resolve_create_auth(
+    db: Session,
+    workspace_id: Any,
+    spec: NewDatasource,
+    auth_mode: str,
+) -> Tuple[Optional[int], Optional[str], Optional[Tuple[str, str]]]:
+    if auth_mode in ("none", "cluster_proxy"):
+        if spec.credential_id is not None:
+            raise PageProblem(UNFIT, f"credential_id cannot be set when auth_mode is '{auth_mode}'.")
+        return None, None, None
+    if spec.credential_id is not None:
+        if spec.credential is not None and str(spec.credential).strip():
+            raise PageProblem(UNFIT, "Provide either credential_id or inline credential, not both.")
+        cred = validate_credential_binding(db, workspace_id, auth_mode, spec.credential_id)
+        summary = (str(cred.name), str(getattr(cred, "source_kind", None) or "internal_encrypted")) if cred else None
+        return spec.credential_id, None, summary
+    try:
+        validate_credential_format(auth_mode, spec.credential)
+    except TelemetryHttpError as exc:
+        raise PageProblem(UNFIT, str(exc)) from None
+    return None, _encrypt_secret(spec.credential), None
 
 
 def create_datasource(db: Session, caller: PageCaller, spec: NewDatasource) -> Dict[str, Any]:
@@ -225,11 +270,17 @@ def create_datasource(db: Session, caller: PageCaller, spec: NewDatasource) -> D
         tenant_values=spec.tenant_values,
         min_interval_seconds=spec.min_interval_seconds,
     )
-    try:
-        validate_credential_format(auth_mode, spec.credential)
-    except TelemetryHttpError as exc:
-        raise PageProblem(UNFIT, str(exc)) from None
-    encrypted = None if auth_mode == "none" else _encrypt_secret(spec.credential)
+    if auth_mode == "cluster_proxy":
+        base_url, label, values = validate_cluster_proxy_binding(
+            caller.workspace_id,
+            engine=engine,
+            base_url=base_url,
+            tenant_label=label,
+            tenant_values=values,
+            credential_id=spec.credential_id,
+            credential=spec.credential,
+        )
+    cred_id, encrypted, summary = _resolve_create_auth(db, caller.workspace_id, spec, auth_mode)
     row = TelemetryDatasource(
         workspace_id=caller.workspace_id,
         name=name,
@@ -237,6 +288,7 @@ def create_datasource(db: Session, caller: PageCaller, spec: NewDatasource) -> D
         base_url=base_url,
         auth_mode=auth_mode,
         credential_encrypted=encrypted,
+        credential_id=cred_id,
         tenant_label=label,
         tenant_values=values,
         min_interval_seconds=min_iv,
@@ -249,7 +301,7 @@ def create_datasource(db: Session, caller: PageCaller, spec: NewDatasource) -> D
     except IntegrityError:
         raise PageProblem(CONFLICT, NAME_TAKEN_MSG) from None
     audit_workspace(db, caller, DATASOURCE_CREATED, {"datasource_id": str(row.id), "name": row.name, "engine": row.engine})
-    return datasource_view(row)
+    return datasource_view(row, credential_summary=summary)
 
 
 def _dependent_feeds(
@@ -343,13 +395,34 @@ def _purge_dependent_cache(
     return purged
 
 
-def _apply_credential_patch(row: TelemetryDatasource, auth_mode: str, patch: Mapping[str, Any]) -> bool:
-    if auth_mode == "none":
-        changed = row.credential_encrypted is not None
+def _apply_credential_patch(
+    db: Session,
+    workspace_id: Any,
+    row: TelemetryDatasource,
+    auth_mode: str,
+    patch: Mapping[str, Any],
+) -> bool:
+    if auth_mode in ("none", "cluster_proxy"):
+        changed = row.credential_encrypted is not None or row.credential_id is not None
+        row.credential_encrypted = None
+        row.credential_id = None
+        return changed
+    if "credential_id" in patch and patch["credential_id"] is not None:
+        if patch.get("credential") is not None and str(patch["credential"]).strip():
+            raise PageProblem(UNFIT, "Provide either credential_id or inline credential, not both.")
+        validate_credential_binding(db, workspace_id, auth_mode, patch["credential_id"])
+        changed = row.credential_id != patch["credential_id"] or row.credential_encrypted is not None
+        row.credential_id = patch["credential_id"]
         row.credential_encrypted = None
         return changed
+    if "credential_id" in patch and patch["credential_id"] is None and "credential" not in patch:
+        changed = row.credential_id is not None
+        row.credential_id = None
+        return changed
     if "credential" not in patch:
-        if auth_mode != row.auth_mode and row.credential_encrypted:
+        if auth_mode != row.auth_mode and row.credential_id is not None:
+            validate_credential_binding(db, workspace_id, auth_mode, row.credential_id)
+        elif auth_mode != row.auth_mode and row.credential_encrypted:
             try:
                 validate_credential_format(auth_mode, _decrypt_secret(row.credential_encrypted))
             except TelemetryHttpError as exc:
@@ -360,6 +433,7 @@ def _apply_credential_patch(row: TelemetryDatasource, auth_mode: str, patch: Map
         validate_credential_format(auth_mode, raw)
     except TelemetryHttpError as exc:
         raise PageProblem(UNFIT, str(exc)) from None
+    row.credential_id = None
     row.credential_encrypted = _encrypt_secret(raw)
     return True
 
@@ -382,8 +456,18 @@ def update_datasource(
         tenant_values=patch.get("tenant_values") if patch.get("tenant_values") is not None else row.tenant_values,
         min_interval_seconds=patch["min_interval_seconds"] if "min_interval_seconds" in patch else row.min_interval_seconds,
     )
+    if auth_mode == "cluster_proxy":
+        base_url, label, values = validate_cluster_proxy_binding(
+            caller.workspace_id,
+            engine=row.engine,
+            base_url=base_url,
+            tenant_label=label,
+            tenant_values=values,
+            credential_id=patch.get("credential_id"),
+            credential=patch.get("credential"),
+        )
     was_enabled = bool(row.is_enabled)
-    cred_changed = _apply_credential_patch(row, auth_mode, patch)
+    cred_changed = _apply_credential_patch(db, caller.workspace_id, row, auth_mode, patch)
     scope_changed = (
         base_url != row.base_url
         or auth_mode != row.auth_mode
@@ -409,7 +493,8 @@ def update_datasource(
     elif scope_changed or not was_enabled:
         _purge_dependent_cache(db, caller.workspace_id, str(row.id), utc_now())
     audit_workspace(db, caller, DATASOURCE_UPDATED, {"datasource_id": str(row.id), "name": row.name, "engine": row.engine})
-    return datasource_view(row)
+    summaries = load_credential_summaries(db, caller.workspace_id, [row.credential_id])
+    return datasource_view(row, credential_summary=summaries.get(row.credential_id))
 
 
 def delete_datasource(db: Session, caller: PageCaller, datasource_id: str, *, force: bool = False) -> Dict[str, Any]:
@@ -432,14 +517,14 @@ def delete_datasource(db: Session, caller: PageCaller, datasource_id: str, *, fo
 
 def load_datasource_target(db: Session, workspace_id: Any, datasource_id: str) -> DatasourceTarget:
     row = _get_row(db, workspace_id, datasource_id)
-    return _target_of(row)
+    return _target_of(db, row)
 
 
 def load_enabled_datasource_target(db: Session, workspace_id: Any, datasource_id: str) -> DatasourceTarget:
     row = _get_row(db, workspace_id, datasource_id)
     if not row.is_enabled:
         raise PageProblem(UNFIT, DISABLED_FEED_MSG.format(name=row.name))
-    return _target_of(row)
+    return _target_of(db, row)
 
 
 async def test_datasource_async(target: DatasourceTarget) -> Dict[str, Any]:
