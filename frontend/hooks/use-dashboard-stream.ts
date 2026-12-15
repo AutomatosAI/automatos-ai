@@ -45,42 +45,37 @@ const INITIAL_STATE: DashboardStreamState = {
   lastSeq: null,
 }
 
+function parseSingleSSEBlock(raw: string): DashboardSSEFrame | null {
+  if (!raw.trim()) return null
+  let id: string | null = null
+  let event = 'message'
+  const dataLines: string[] = []
+  for (const line of raw.split('\n')) {
+    if (line.startsWith(':')) continue
+    if (line.startsWith('id:')) id = line.slice(3).trim()
+    else if (line.startsWith('event:')) event = line.slice(6).trim()
+    else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart())
+  }
+  if (dataLines.length === 0) return null
+  const dataText = dataLines.join('\n')
+  let parsed: unknown = dataText
+  try {
+    parsed = JSON.parse(dataText)
+  } catch {
+    // Keep raw text payload
+  }
+  return { id, event, data: parsed }
+}
+
 /** Parse complete SSE frames (`id:`, `event:`, `data:`) from a buffered stream chunk. */
 export function parseDashboardSSEFrames(buffer: string): { frames: DashboardSSEFrame[]; rest: string } {
-  const normalized = buffer.replace(/\r\n/g, '\n')
-  const parts = normalized.split('\n\n')
+  const parts = buffer.replace(/\r\n/g, '\n').split('\n\n')
   const rest = parts.pop() ?? ''
   const frames: DashboardSSEFrame[] = []
-
   for (const raw of parts) {
-    if (!raw.trim()) continue
-
-    let id: string | null = null
-    let event = 'message'
-    const dataLines: string[] = []
-
-    for (const line of raw.split('\n')) {
-      if (line.startsWith(':')) continue
-      if (line.startsWith('id:')) {
-        id = line.slice(3).trim()
-      } else if (line.startsWith('event:')) {
-        event = line.slice(6).trim()
-      } else if (line.startsWith('data:')) {
-        dataLines.push(line.slice(5).trimStart())
-      }
-    }
-
-    if (dataLines.length === 0) continue
-    const dataText = dataLines.join('\n')
-    let parsed: unknown = dataText
-    try {
-      parsed = JSON.parse(dataText)
-    } catch {
-      // Keep raw text payload
-    }
-    frames.push({ id, event, data: parsed })
+    const frame = parseSingleSSEBlock(raw)
+    if (frame) frames.push(frame)
   }
-
   return { frames, rest }
 }
 
@@ -110,6 +105,98 @@ function retryAfterMs(response: Response): number | null {
   return Number.isFinite(seconds) && seconds >= 0 ? Math.min(MAX_BACKOFF_MS, Math.ceil(seconds * 1000)) : null
 }
 
+type StreamSession = {
+  cancelled: boolean
+  attempt: number
+  lastEventId: string | null
+  controller: AbortController | null
+  reconnectTimer: ReturnType<typeof setTimeout> | null
+  setState: React.Dispatch<React.SetStateAction<DashboardStreamState>>
+  onUpdateRef: React.MutableRefObject<((message: DataMessage, seq: string | null) => void) | undefined>
+}
+
+async function openStreamResponse(
+  dashboardId: string,
+  lastEventId: string | null,
+  signal: AbortSignal,
+): Promise<Response> {
+  const authHeaders = await apiClient.getAuthHeaders()
+  const headers: Record<string, string> = { ...authHeaders, Accept: 'text/event-stream' }
+  if (lastEventId) headers['Last-Event-ID'] = lastEventId
+  const url = `${apiClient.getBaseUrl()}/api/dashboards/${encodeURIComponent(dashboardId)}/stream`
+  return fetch(url, { method: 'GET', headers, signal })
+}
+
+function handleSSEFrame(frame: DashboardSSEFrame, session: StreamSession): 'revoked' | 'ok' {
+  if (frame.id) session.lastEventId = frame.id
+  if (frame.event === 'revoked') {
+    session.setState((prev) => ({ ...prev, connected: false, revoked: true, fallbackToPolling: false }))
+    return 'revoked'
+  }
+  if (frame.event !== 'updateDataModel') return 'ok'
+  const msg = extractUpdateMessage(frame.data)
+  if (!msg) return 'ok'
+  session.setState((prev) => ({ ...prev, latestMessage: msg, lastSeq: frame.id ?? prev.lastSeq }))
+  session.onUpdateRef.current?.(msg, frame.id)
+  return 'ok'
+}
+
+async function drainSSEBody(body: ReadableStream<Uint8Array>, session: StreamSession): Promise<boolean> {
+  const reader = body.getReader()
+  const decoder = new TextDecoder()
+  let buffer = ''
+  while (!session.cancelled) {
+    const { done, value } = await reader.read()
+    if (done) return false
+    buffer += decoder.decode(value, { stream: true })
+    const { frames, rest } = parseDashboardSSEFrames(buffer)
+    buffer = rest
+    for (const frame of frames) {
+      if (handleSSEFrame(frame, session) === 'revoked') {
+        await reader.cancel().catch(() => {})
+        return true
+      }
+    }
+  }
+  return false
+}
+
+function scheduleStreamReconnect(dashboardId: string, session: StreamSession, overrideDelayMs?: number | null) {
+  if (session.cancelled) return
+  session.attempt += 1
+  const fallback = session.attempt >= FALLBACK_AFTER_FAILURES
+  session.setState((prev) => ({ ...prev, connected: false, fallbackToPolling: prev.fallbackToPolling || fallback }))
+  const backoff = Math.min(BASE_BACKOFF_MS * 2 ** (session.attempt - 1), MAX_BACKOFF_MS)
+  const delay = overrideDelayMs != null ? Math.max(backoff, overrideDelayMs) : backoff
+  session.reconnectTimer = setTimeout(() => {
+    void connectDashboardStream(dashboardId, session)
+  }, delay)
+}
+
+async function connectDashboardStream(dashboardId: string, session: StreamSession): Promise<void> {
+  if (session.cancelled) return
+  session.controller = new AbortController()
+  try {
+    const response = await openStreamResponse(dashboardId, session.lastEventId, session.controller.signal)
+    if (session.cancelled) return
+    if (response.status === 403 || response.status === 404) {
+      session.setState((prev) => ({ ...prev, connected: false, revoked: response.status === 403, fallbackToPolling: false }))
+      return
+    }
+    if (!response.ok || !response.body) {
+      scheduleStreamReconnect(dashboardId, session, response.status === 429 ? retryAfterMs(response) : null)
+      return
+    }
+    session.attempt = 0
+    session.setState((prev) => ({ ...prev, connected: true, fallbackToPolling: false }))
+    const revoked = await drainSSEBody(response.body, session)
+    if (!revoked && !session.cancelled) scheduleStreamReconnect(dashboardId, session)
+  } catch (err) {
+    if (session.cancelled || (err instanceof DOMException && err.name === 'AbortError')) return
+    scheduleStreamReconnect(dashboardId, session)
+  }
+}
+
 export function useDashboardStream(
   dashboardId: string,
   enabled: boolean,
@@ -122,105 +209,21 @@ export function useDashboardStream(
 
   useEffect(() => {
     setState(INITIAL_STATE)
-    if (!enabled || !dashboardId) {
-      return
+    if (!enabled || !dashboardId) return
+    const session: StreamSession = {
+      cancelled: false,
+      attempt: 0,
+      lastEventId: null,
+      controller: null,
+      reconnectTimer: null,
+      setState,
+      onUpdateRef,
     }
-
-    let cancelled = false
-    let attempt = 0
-    let lastEventId: string | null = null
-    let controller: AbortController | null = null
-    let reconnectTimer: ReturnType<typeof setTimeout> | null = null
-
-    const scheduleReconnect = (overrideDelayMs?: number | null) => {
-      if (cancelled) return
-      attempt += 1
-      const fallback = attempt >= FALLBACK_AFTER_FAILURES
-      setState((prev) => ({ ...prev, connected: false, fallbackToPolling: prev.fallbackToPolling || fallback }))
-      const backoff = Math.min(BASE_BACKOFF_MS * 2 ** (attempt - 1), MAX_BACKOFF_MS)
-      const delay = overrideDelayMs !== undefined && overrideDelayMs !== null ? Math.max(backoff, overrideDelayMs) : backoff
-      reconnectTimer = setTimeout(() => {
-        void connect()
-      }, delay)
-    }
-
-    const connect = async () => {
-      if (cancelled) return
-      controller = new AbortController()
-      try {
-        const authHeaders = await apiClient.getAuthHeaders()
-        if (cancelled) return
-        const headers: Record<string, string> = {
-          ...authHeaders,
-          Accept: 'text/event-stream',
-        }
-        if (lastEventId) {
-          headers['Last-Event-ID'] = lastEventId
-        }
-        const url = `${apiClient.getBaseUrl()}/api/dashboards/${encodeURIComponent(dashboardId)}/stream`
-        const response = await fetch(url, {
-          method: 'GET',
-          headers,
-          signal: controller.signal,
-        })
-
-        if (response.status === 403 || response.status === 404) {
-          setState((prev) => ({ ...prev, connected: false, revoked: response.status === 403, fallbackToPolling: false }))
-          return
-        }
-        if (!response.ok || !response.body) {
-          scheduleReconnect(response.status === 429 ? retryAfterMs(response) : null)
-          return
-        }
-
-        attempt = 0
-        setState((prev) => ({ ...prev, connected: true, fallbackToPolling: false }))
-
-        const reader = response.body.getReader()
-        const decoder = new TextDecoder()
-        let buffer = ''
-
-        while (!cancelled) {
-          const { done, value } = await reader.read()
-          if (done) break
-          buffer += decoder.decode(value, { stream: true })
-          const { frames, rest } = parseDashboardSSEFrames(buffer)
-          buffer = rest
-
-          for (const frame of frames) {
-            if (frame.id) lastEventId = frame.id
-            if (frame.event === 'revoked') {
-              setState((prev) => ({ ...prev, connected: false, revoked: true, fallbackToPolling: false }))
-              await reader.cancel().catch(() => {})
-              return
-            }
-            if (frame.event === 'updateDataModel') {
-              const msg = extractUpdateMessage(frame.data)
-              if (msg) {
-                setState((prev) => ({
-                  ...prev,
-                  latestMessage: msg,
-                  lastSeq: frame.id ?? prev.lastSeq,
-                }))
-                onUpdateRef.current?.(msg, frame.id)
-              }
-            }
-          }
-        }
-        if (!cancelled) scheduleReconnect()
-      } catch (err) {
-        if (cancelled) return
-        if (err instanceof DOMException && err.name === 'AbortError') return
-        scheduleReconnect()
-      }
-    }
-
-    void connect()
-
+    void connectDashboardStream(dashboardId, session)
     return () => {
-      cancelled = true
-      controller?.abort()
-      if (reconnectTimer) clearTimeout(reconnectTimer)
+      session.cancelled = true
+      session.controller?.abort()
+      if (session.reconnectTimer) clearTimeout(session.reconnectTimer)
     }
   }, [dashboardId, enabled, workspaceId])
 
