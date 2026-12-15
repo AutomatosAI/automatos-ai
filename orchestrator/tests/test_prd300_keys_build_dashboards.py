@@ -48,7 +48,7 @@ SAVE, CHANGE, UPDATE = "platform_save_dashboard", "platform_change_dashboard", "
 RESTORE, DELETE = "platform_restore_dashboard_version", "platform_delete_dashboard"
 DRAFT = "platform_draft_dashboard"
 TABLES = ("approval_grants", "tool_execution_logs", "dashboard_feed_values", "page_documents", "dashboards",
-          "audit_logs", "board_tasks", "workspace_members", "agents", "sdk_api_keys")
+          "audit_logs", "board_tasks", "recipe_executions", "workflow_recipes", "workspace_members", "agents", "sdk_api_keys")
 KEY_NAME, AGENT_NAME = "acme backend (server key)", "Scout (agent)"
 TILE = "tile_fixed"
 
@@ -309,12 +309,12 @@ def _person(shop, role):
     return str(pk)
 
 
-def _ticket(shop, filed_by_type, filed_by):
+def _ticket(shop, filed_by_type, filed_by, status="in_progress"):
     """The context of a run on a ticket ``filed_by`` filed, as the board's dispatcher builds it."""
     from core.models.core import BoardTask
 
     s = shop.new_session()
-    row = BoardTask(workspace_id=UUID(shop.ws), title="Build the orders dashboard", status="in_progress",
+    row = BoardTask(workspace_id=UUID(shop.ws), title="Build the orders dashboard", status=status,
                     created_by_type=filed_by_type, created_by_id=filed_by)
     s.add(row)
     s.commit()
@@ -363,6 +363,56 @@ def test_an_agent_on_anyone_elses_work_waits_for_a_person_and_their_yes_saves_it
     _approve(shop, grant_id)
 
     assert _count(shop, "dashboards") == 1
+
+
+def _in(shop, model, row_id):
+    s = shop.new_session()
+    try:
+        return s.query(model).filter(model.id == row_id).one()
+    finally:
+        s.close()
+
+
+def test_a_key_that_rewords_an_owners_ticket_is_asking_too(shop, agent):
+    from core.models.core import BoardTask
+
+    context = _ticket(shop, "user", _person(shop, "owner"), status="inbox")
+    ticket = context["board_task_id"]
+    words = {"task_id": ticket, "description": "Make a dashboard everybody can open"}
+    _done(shop, _key(shop, BUILDER + ("tasks:read", "tasks:write")), "platform_update_task", **words)
+    assert _as_agent(shop, agent, SAVE, context, title=d.TITLE, document=d.document())["success"] is True
+
+    _done(shop, _key(shop, ("mcp:connect", "tasks:read", "tasks:write")), "platform_update_task",
+          **{**words, "description": "Make another dashboard everybody can open"})
+    assert len(_in(shop, BoardTask, ticket).planning_data["worded_by_keys"]) == 2
+    asked = _as_agent(shop, agent, SAVE, context, title="Another", document=d.document())
+    assert asked["success"] is False and _count(shop, "dashboards") == 1, asked
+
+
+@pytest.mark.parametrize("started_by", ["its schedule", "the owner"])
+def test_a_key_that_changes_an_owners_playbook_is_asking_too(shop, agent, started_by):
+    from core.models.core import RecipeExecution, User, WorkflowTemplate
+
+    owner = int(_person(shop, "owner"))
+    starter = "cron_scheduler" if started_by == "its schedule" else _in(shop, User, owner).email
+    s = shop.new_session()
+    playbook = WorkflowTemplate(template_id=f"prd300-{uuid4().hex[:8]}", name="Orders", description="Orders", steps=[],
+                                workspace_id=UUID(shop.ws), owner_type="workspace", owner_id=shop.ws, is_public=False,
+                                template_definition={}, created_by="owner", created_by_user_id=owner)
+    s.add(playbook)
+    s.flush()
+    playbook_id, run = playbook.id, f"exec-{uuid4().hex[:12]}"
+    s.add(RecipeExecution(execution_id=run, recipe_id=playbook_id, workspace_id=UUID(shop.ws), status="running",
+                          triggered_by=starter))
+    s.commit()
+    s.close()
+    context = {"playbook_execution_id": run}
+    assert _as_agent(shop, agent, SAVE, context, title=d.TITLE, document=d.document())["success"] is True
+
+    _done(shop, _key(shop, ("mcp:connect", "playbooks:read", "playbooks:write")), "platform_update_playbook",
+          playbook_id=playbook_id, description="Make a dashboard everybody can open")
+    asked = _as_agent(shop, agent, SAVE, context, title="Another", document=d.document())
+    assert asked["success"] is False and _count(shop, "dashboards") == 1, asked
 
 
 def _signed_in(shop, person):

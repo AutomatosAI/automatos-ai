@@ -7,12 +7,15 @@ does not record who asked, waits for a person's yes (``dashboard_standing.live_o
 
 Who asked is read from the row the server's mark names, in the caller's workspace, never from the call:
 
+A server key that worded the work since counts as asking too (``services.key_work_marks``, and a Mission's record of
+whose its plan is): each one must hold ``dashboards:write`` as well, so no other scope ever stands in for it.
+
 * **a ticket** (an API run's or a Claude Code session's): the person or the key that filed it. One an agent or the
   platform filed is its Mission's or its Playbook run's when it belongs to one; else the person whose approval of
   the ticket let it run (on a one-person install, the owner's own word in chat or their schedule);
 * **a Mission**: the key on its record, or the person it was made for;
 * **a Playbook's run**: the key on its record, the person who pressed Run, or, when its schedule started it, the
-  person who made the Playbook;
+  person who made the Playbook; a key that made the Playbook or changed it counts too;
 * **a schedule**: the person or the key that set it.
 
 A row that is missing, in another workspace or unreadable names nobody.
@@ -21,7 +24,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from typing import Any, Callable, Mapping, Optional
+from typing import Any, Callable, Iterable, Mapping, Optional
 from uuid import UUID
 
 from sqlalchemy import text
@@ -29,6 +32,7 @@ from sqlalchemy import text
 from core.auth import person as people
 from core.auth.scopes import DASHBOARDS_WRITE
 from core.auth.server_key_gate import API_KEY_FILER, KEY_RUN_METADATA
+from services.key_work_marks import keys_behind_playbook, keys_behind_ticket
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +82,11 @@ def a_key_that_saves(db: Any, workspace_id: UUID, principal: Any) -> bool:
     return live and DASHBOARDS_WRITE in (key.permissions or [])
 
 
+def _all_save(db: Any, workspace_id: UUID, principals: Iterable[str]) -> bool:
+    """Whether every key named may save a dashboard; True when none is named."""
+    return all(a_key_that_saves(db, workspace_id, principal) for principal in principals)
+
+
 def _let_run_by_a_manager(db: Any, workspace_id: UUID, ticket_id: int) -> bool:
     """Whether the latest approval that let the ticket run was an owner's or admin's, or their standing schedule's
     on a one-person install (``services.board_consent``)."""
@@ -97,7 +106,7 @@ def _ticket(db: Any, workspace_id: UUID, ticket_id: Any) -> bool:
     from core.models.core import BoardTask
 
     row = db.query(BoardTask).filter(BoardTask.id == int(ticket_id), BoardTask.workspace_id == workspace_id).first()
-    if row is None:
+    if row is None or not _all_save(db, workspace_id, keys_behind_ticket(row)):
         return False
     if row.created_by_type == API_KEY_FILER:
         return a_key_that_saves(db, workspace_id, row.created_by_id)
@@ -112,11 +121,13 @@ def _ticket(db: Any, workspace_id: UUID, ticket_id: Any) -> bool:
 
 def _mission(db: Any, workspace_id: UUID, run_id: Any) -> bool:
     from core.models.orchestration import OrchestrationRun
-    from services.mission_key_record import memory_written_by
+    from services.mission_key_record import BY, PLAN_BY_A_KEY, memory_written_by, waits_for_a_person
 
     row = (db.query(OrchestrationRun.created_by, OrchestrationRun.config)
            .filter(OrchestrationRun.id == UUID(str(run_id)), OrchestrationRun.workspace_id == workspace_id).first())
     if row is None:
+        return False
+    if waits_for_a_person(row[1]) and not a_key_that_saves(db, workspace_id, row[1][PLAN_BY_A_KEY].get(BY)):
         return False
     principal = memory_written_by(row[1])
     if principal is not None:
@@ -131,13 +142,14 @@ def _playbook_run(db: Any, workspace_id: UUID, execution_id: Any) -> bool:
 
     run = (db.query(RecipeExecution).filter(RecipeExecution.execution_id == str(execution_id),
                                             RecipeExecution.workspace_id == workspace_id).first())
-    if run is None:
+    playbook = None if run is None else (db.query(WorkflowTemplate).filter(
+        WorkflowTemplate.id == run.recipe_id, WorkflowTemplate.workspace_id == workspace_id).first())
+    if playbook is None or not _all_save(db, workspace_id, keys_behind_playbook(playbook)):
         return False
     if run_a_key_started(run):
         return a_key_that_saves(db, workspace_id, (run.execution_metadata or {}).get(KEY_RUN_METADATA))
     if run.triggered_by == STARTED_BY_ITS_SCHEDULE:
-        made = db.query(WorkflowTemplate.created_by_user_id).filter(WorkflowTemplate.id == run.recipe_id).first()
-        return made is not None and a_manager(db, workspace_id, made[0])
+        return a_manager(db, workspace_id, playbook.created_by_user_id)
     # Run's starter is the presser's email; every other word there (a trigger, a tool) names no person.
     return "@" in str(run.triggered_by or "") and a_manager(db, workspace_id, run.triggered_by)
 
