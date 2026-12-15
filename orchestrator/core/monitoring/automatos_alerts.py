@@ -74,6 +74,7 @@ class AlertManagerPayload(BaseModel):
 CREATE_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS infrastructure_alerts (
     id SERIAL PRIMARY KEY,
+    workspace_id UUID NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     fingerprint VARCHAR(64) NOT NULL,
     alertname VARCHAR(255) NOT NULL,
     severity VARCHAR(32) NOT NULL DEFAULT 'unknown',
@@ -98,6 +99,9 @@ CREATE INDEX IF NOT EXISTS idx_infra_alerts_status ON infrastructure_alerts(stat
 CREATE INDEX IF NOT EXISTS idx_infra_alerts_severity ON infrastructure_alerts(severity);
 CREATE INDEX IF NOT EXISTS idx_infra_alerts_alertname ON infrastructure_alerts(alertname);
 CREATE INDEX IF NOT EXISTS idx_infra_alerts_created ON infrastructure_alerts(created_at DESC);
+ALTER TABLE infrastructure_alerts ADD COLUMN IF NOT EXISTS workspace_id UUID NULL REFERENCES workspaces(id) ON DELETE CASCADE;
+CREATE INDEX IF NOT EXISTS idx_infra_alerts_workspace_status_created
+    ON infrastructure_alerts(workspace_id, status, created_at DESC);
 """
 
 # ─────────────────────────────────────────────
@@ -120,6 +124,7 @@ ON CONFLICT (fingerprint, starts_at) DO UPDATE SET
         WHEN EXCLUDED.status = 'resolved' THEN NOW()
         ELSE infrastructure_alerts.resolved_at
     END
+WHERE infrastructure_alerts.workspace_id IS NULL
 RETURNING id;
 """
 
@@ -166,6 +171,88 @@ def _upsert_alert(db, alert: "Alert", receiver: Optional[str]) -> None:
             "raw_payload": json.dumps(alert.model_dump()),
         },
     )
+
+
+WORKSPACE_UPSERT_SQL = """
+INSERT INTO infrastructure_alerts
+    (workspace_id, fingerprint, alertname, severity, status, service, instance,
+     labels, annotations, starts_at, ends_at, generator_url, receiver, raw_payload,
+     resolved_at)
+VALUES
+    (:workspace_id, :fingerprint, :alertname, :severity, :status, :service, :instance,
+     CAST(:labels AS jsonb), CAST(:annotations AS jsonb), :starts_at, :ends_at,
+     :generator_url, :receiver, CAST(:raw_payload AS jsonb),
+     CASE WHEN :status = 'resolved' THEN NOW() ELSE NULL END)
+ON CONFLICT (fingerprint, starts_at) DO UPDATE SET
+    status = EXCLUDED.status,
+    ends_at = EXCLUDED.ends_at,
+    annotations = EXCLUDED.annotations,
+    raw_payload = EXCLUDED.raw_payload,
+    updated_at = NOW(),
+    resolved_at = CASE
+        WHEN EXCLUDED.status = 'resolved' THEN NOW()
+        ELSE infrastructure_alerts.resolved_at
+    END
+WHERE infrastructure_alerts.workspace_id = EXCLUDED.workspace_id
+RETURNING id;
+"""
+
+
+def upsert_workspace_alert(
+    db,
+    *,
+    workspace_id,
+    fingerprint: str,
+    alertname: str,
+    severity: str,
+    status: str,
+    starts_at: datetime,
+    ends_at: Optional[datetime] = None,
+    service: Optional[str] = None,
+    instance: Optional[str] = None,
+    labels: Optional[dict] = None,
+    annotations: Optional[dict] = None,
+    generator_url: Optional[str] = None,
+    receiver: Optional[str] = "dashboard-threshold",
+    raw_payload: Optional[dict] = None,
+) -> Optional[int]:
+    """Internal workspace-scoped alert upsert (PRD-308 §5.4). Never uses HTTP loopback.
+
+    Requires a non-null ``starts_at`` so PostgreSQL ``UNIQUE(fingerprint, starts_at)`` updates the
+    exact firing row in place on resolve (``COUNT(*) == 1``) and never leaks across workspaces.
+    """
+    if workspace_id is None:
+        raise ValueError("workspace_id is required for workspace-scoped alert upsert")
+    if starts_at is None:
+        raise ValueError("starts_at must be non-null to satisfy UNIQUE(fingerprint, starts_at)")
+
+    from datetime import timezone as _tz
+    from sqlalchemy import text
+
+    starts_utc = starts_at if starts_at.tzinfo is not None else starts_at.replace(tzinfo=_tz.utc)
+    ends_utc = (
+        ends_at if ends_at is None or ends_at.tzinfo is not None else ends_at.replace(tzinfo=_tz.utc)
+    )
+    row = db.execute(
+        text(WORKSPACE_UPSERT_SQL),
+        {
+            "workspace_id": str(workspace_id),
+            "fingerprint": str(fingerprint)[:64],
+            "alertname": str(alertname)[:255],
+            "severity": str(severity or "warning")[:32],
+            "status": str(status)[:32],
+            "service": str(service)[:255] if service else None,
+            "instance": str(instance)[:255] if instance else None,
+            "labels": json.dumps(labels or {}, default=str),
+            "annotations": json.dumps(annotations or {}, default=str),
+            "starts_at": starts_utc,
+            "ends_at": ends_utc,
+            "generator_url": generator_url,
+            "receiver": receiver,
+            "raw_payload": json.dumps(raw_payload or {}, default=str),
+        },
+    ).fetchone()
+    return int(row[0]) if row is not None else None
 
 
 def require_ingest_token(authorization: Optional[str]) -> None:

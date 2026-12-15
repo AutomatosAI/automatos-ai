@@ -22,7 +22,7 @@ import { useRef } from 'react'
 
 import type { ChartKind } from '@/lib/a2ui/limits'
 import type { ValueFormat } from '@/lib/dashboards/format'
-import type { FeedData } from '@/lib/dashboards/types'
+import type { FeedData, FeedThresholds } from '@/lib/dashboards/types'
 
 import { chartAltOf } from './chart-alt'
 import { hasPoints, seriesOf, type ChartSeries } from './chart-data'
@@ -45,6 +45,7 @@ export interface ChartViewProps {
   readonly format?: ValueFormat
   /** Each bar its own colour (the catalogue's `colourEachBar`): honoured on bars with one series. */
   readonly colourEachBar?: boolean
+  readonly thresholds?: FeedThresholds | null
   readonly showsFigures: boolean
 }
 
@@ -59,10 +60,11 @@ interface PictureProps {
   readonly colourEachBar?: boolean
   readonly width: number | null
   readonly data: FeedData | null | undefined
+  readonly thresholds?: FeedThresholds | null
 }
 
 /** The chart itself: its legend, its box (or the sentence saying why it cannot be drawn) and its footer. */
-function ChartPicture({ label, kind, series, format, colourEachBar, width, data }: PictureProps) {
+function ChartPicture({ label, kind, series, format, colourEachBar, width, data, thresholds }: PictureProps) {
   const unfit = hasPoints(series) ? unfitReason(kind, series) : null
   if (unfit !== null) {
     return (
@@ -83,14 +85,14 @@ function ChartPicture({ label, kind, series, format, colourEachBar, width, data 
         className="relative flex w-full min-w-0 flex-col justify-center gap-1.5"
         style={BOX_STYLE}
       >
-        <ChartMarks kind={kind} series={series} format={format} width={width} colourEachBar={colourEachBar} />
+        <ChartMarks kind={kind} series={series} format={format} width={width} colourEachBar={colourEachBar} thresholds={thresholds} />
       </div>
       {note !== null && <p className={NOTE}>{note}</p>}
     </>
   )
 }
 
-export function ChartView({ label, kind, series, format, colourEachBar, showsFigures }: ChartViewProps) {
+export function ChartView({ label, kind, series, format, colourEachBar, thresholds, showsFigures }: ChartViewProps) {
   const box = useRef<HTMLDivElement>(null)
   const width = useElementWidth(box)
   const read = showsFigures ? seriesOf(series) : []
@@ -102,7 +104,8 @@ export function ChartView({ label, kind, series, format, colourEachBar, showsFig
       {asTable ? (
         <TableView columns={figures.columns} rows={figures.rows} data={{ total: figures.rows.length }} showsFigures />
       ) : (
-        <ChartPicture label={label} kind={kind} series={read} format={format} colourEachBar={colourEachBar} width={width} data={data} />
+        <ChartPicture label={label} kind={kind} series={read} format={format} colourEachBar={colourEachBar} width={width} data={data}
+          thresholds={thresholds} />
       )}
       {drawable && !asTable && <ChartScreenTable label={label} figures={figures} />}
     </div>

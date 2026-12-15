@@ -21,11 +21,12 @@ from typing import Any, Callable, Mapping, Optional, Sequence
 
 from sqlalchemy.orm import Session
 
-from services.dashboards.feeds.definition import KIND_AUTOMATOS, KIND_MODULE, KIND_TOOL, Feed
+from services.dashboards.feeds.definition import KIND_AUTOMATOS, KIND_DATASOURCE, KIND_MODULE, KIND_TOOL, Feed
 from services.dashboards.feeds.errors import FeedRefused
 from services.dashboards.feeds.problem import STATUS_FAILED, STATUS_UNAVAILABLE, FeedProblem
 from services.dashboards.feeds.reads import NAMED_READS
 from services.dashboards.feeds.tool_allowed import tool_problem
+from services.dashboards.telemetry.datasources import datasource_feed_problem
 from services.module_host.errors import shown
 from services.module_host.packages import package_of
 from services.module_host.records.access import is_on_here
@@ -92,6 +93,7 @@ _CHECKS: Mapping[str, Callable[[Session, Any, Feed], Optional[FeedProblem]]] = {
     KIND_TOOL: tool_problem,
     KIND_MODULE: module_problem,
     KIND_AUTOMATOS: lambda _db, _workspace_id, feed: automatos_problem(feed),
+    KIND_DATASOURCE: datasource_feed_problem,
 }
 
 

@@ -10,6 +10,7 @@ import type { ReactNode } from 'react'
 
 import type { ChartKind } from '@/lib/a2ui/limits'
 import type { ValueFormat } from '@/lib/dashboards/format'
+import type { FeedThresholds } from '@/lib/dashboards/types'
 
 import { CartesianChart, type CartesianKind } from './chart-cartesian'
 import { hasPoints, type ChartSeries } from './chart-data'
@@ -28,6 +29,7 @@ export interface MarksProps {
   readonly format?: ValueFormat
   readonly width: number | null
   readonly colourEachBar?: boolean
+  readonly thresholds?: FeedThresholds | null
 }
 
 type Measured = Omit<MarksProps, 'width'> & { readonly width: number }
@@ -38,8 +40,9 @@ function measured(draw: (props: Measured) => ReactNode): Draw {
   return (props) => (props.width === null ? null : draw({ ...props, width: props.width }))
 }
 
-const cartesian: Draw = measured(({ kind, series, format, width, colourEachBar }) => (
-  <CartesianChart kind={kind as CartesianKind} series={drawnSeries(kind, series)} format={format} width={width} colourEachBar={colourEachBar} />
+const cartesian: Draw = measured(({ kind, series, format, width, colourEachBar, thresholds }) => (
+  <CartesianChart kind={kind as CartesianKind} series={drawnSeries(kind, series)} format={format} width={width} colourEachBar={colourEachBar}
+    thresholds={thresholds} />
 ))
 
 const round: Draw = ({ kind, series, format, width }) => (

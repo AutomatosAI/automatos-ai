@@ -46,8 +46,11 @@ const SCATTER: ChartKind = 'scatter'
 const PATH_KEY = '@path'
 const TREND_KEY = 'trend'
 const RING_KEY = 'ring'
-/** A binding to a feed's data: `/feeds/<key>/data/<name>`, the server's figure_feed.FEED_PATH. */
-const FEED_PATH = new RegExp(`^/${FEEDS_ROOT}/([a-z][a-z0-9_]*)/data/[^/]+$`)
+/**
+ * A binding to a feed's data: `/feeds/<key>/data/<name>`, or one series of a live feed at
+ * `/feeds/<key>/data/series/<n>/points`; the server's figure_feed.FEED_PATH.
+ */
+const FEED_PATH = new RegExp(`^/${FEEDS_ROOT}/([a-z][a-z0-9_]*)/data/(?:[^/]+|series/[0-9]+/points)$`)
 /** The data family each feed shape gives; any other shape gives points. */
 const DATA_OF_SHAPE: Readonly<Record<string, ChartData>> = { pairs: PAIRS_DATA, grid: GRID_DATA }
 

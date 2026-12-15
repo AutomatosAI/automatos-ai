@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Dict, Mapping, Optional, Tuple
 
 from config import config
+from core import editions
 from services.dashboards.feeds.errors import FeedRefused
 from services.dashboards.shapes import check as shape_check
 from services.dashboards.shapes import check_parts as shape_parts
@@ -34,25 +35,45 @@ from services.module_host.errors import shown
 from services.module_host.ids import is_module_id
 from services.module_host.records.declared import NAME_PATTERN
 
-KIND_AUTOMATOS, KIND_MODULE, KIND_TOOL = "automatos", "module", "tool"
-KINDS = (KIND_AUTOMATOS, KIND_MODULE, KIND_TOOL)
+KIND_AUTOMATOS, KIND_MODULE, KIND_TOOL, KIND_DATASOURCE = "automatos", "module", "tool", "datasource"
+KINDS = (KIND_AUTOMATOS, KIND_MODULE, KIND_TOOL, KIND_DATASOURCE)
+DATASOURCE_ENGINES = ("prometheus", "loki")
+DATASOURCE_SHAPE_KINDS = ("value", "series", "table")
+DATASOURCE_EVERY_DEFAULT_SECONDS = 60
 EVERY_DEFAULT_SECONDS = 3600
 EVERY_MAX_SECONDS = 86400
+DATASOURCE_QUERY_MAX = 4000
+DATASOURCE_RANGE_MAX = 604800
+DATASOURCE_LIMIT_MAX = 200
 
 # §5.5: a feed's key is a lower-case letter, then up to 31 lower-case letters, digits or underscores.
 KEY_PATTERN = re.compile(r"[a-z][a-z0-9_]{0,31}")
-DEFINITION_KEYS = frozenset({"source", "shape", "every"})
+DEFINITION_KEYS = frozenset({"source", "shape", "every", "thresholds", "alert"})
 REQUIRED_KEYS = ("source", "shape")
+THRESHOLD_KEYS = frozenset({"warn", "critical"})
+ALERT_OPS = frozenset({"gt", "gte", "lt", "lte"})
+ALERT_SEVERITIES = frozenset({"warn", "critical"})
+ALERT_ON_FIRE = frozenset({"notify", "create_task", "open_war_room"})
+ALERT_KEYS = frozenset({
+    "op", "value", "for_seconds", "cooldown_seconds", "resolve_ticks",
+    "severity", "on_fire", "token_budget_cap", "summary",
+})
+ALERT_DEFAULT_COOLDOWN_SECONDS = 900
+ALERT_DEFAULT_RESOLVE_TICKS = 2
+ALERT_DEFAULT_TOKEN_BUDGET_CAP = 25_000
+ALERT_SUMMARY_MAX = 240
 SOURCE_KEYS: Mapping[str, frozenset] = {
     KIND_AUTOMATOS: frozenset({"kind", "read", "params"}),
     KIND_MODULE: frozenset({"kind", "module", "type", "where"}),
     KIND_TOOL: frozenset({"kind", "app", "action", "params"}),
+    KIND_DATASOURCE: frozenset({"kind", "connection_id", "engine", "query", "range_seconds", "step_seconds", "limit"}),
 }
 # How a sentence writes each kind's source, when a source's key stands beside source instead of inside it.
 SOURCE_FORMS: Mapping[str, str] = {
     KIND_TOOL: '{"kind": "tool", "app", "action", "params"?}',
     KIND_AUTOMATOS: '{"kind": "automatos", "read", "params"?}',
     KIND_MODULE: '{"kind": "module", "module", "type", "where"?}',
+    KIND_DATASOURCE: '{"kind": "datasource", "connection_id", "engine", "query", "range_seconds"?, "step_seconds"?, "limit"?}',
 }
 SOURCE_ONLY_KEYS = frozenset().union(*SOURCE_KEYS.values()) - DEFINITION_KEYS
 
@@ -114,16 +135,24 @@ BAD_TYPE = "The feed '{key}' names the record type {value}, which is not a recor
 BAD_WHERE = "The where of the feed '{key}' is not an object of fields and the values they must have."
 BAD_APP = "The feed '{key}' names the app {value}, which is not an app's name as the sources list gives it."
 BAD_ACTION = "The feed '{key}' names the action {value}, which is not an action's name as the sources list gives it."
-EVERY_NOT_TOOL = ("The feed '{key}' has an every, and only a tool feed has one: core's numbers and a module's "
-                  "records are read when the page is opened.")
+BAD_CONNECTION_ID = "The feed '{key}' names the connection_id {value}, which is not a valid datasource UUID."
+BAD_ENGINE = "The feed '{key}' names the engine {value}: use prometheus or loki."
+BAD_QUERY = "The feed '{key}' has an empty or oversized telemetry query (max {limit} characters)."
+BAD_DS_BOUND = "The feed '{key}' has an invalid {name} value: must be a whole number from {low} to {high}."
+BAD_DS_SHAPE = "The feed '{key}' has an unsupported datasource shape: use kind value, series or table."
+EVERY_NOT_TOOL = ("The feed '{key}' has an every, and only a tool feed has one (or a telemetry datasource feed): "
+                  "core's numbers and a module's records are read when the page is opened.")
 BAD_EVERY = "The every of the feed '{key}' is not a whole number of seconds from {low} to {high}."
+BAD_THRESHOLDS = "The thresholds of the feed '{key}' must be an object with numeric warn and/or critical values."
+BAD_ALERT = "The alert rule of the feed '{key}' is invalid: {reason}"
+ALERT_DATASOURCE_ONLY = "The feed '{key}' has {field}, which is only supported on telemetry datasource feeds."
 NOT_JSON = "The feed '{key}' holds a value that cannot be written as JSON."
 
 
 @dataclass(frozen=True)
 class Feed:
-    """A checked feed: its key, its kind, its source and shape as plain data, its interval (a tool feed's alone)
-    and the digest of its definition (a changed definition has another)."""
+    """A checked feed: its key, its kind, its source and shape as plain data, its interval (a tool or datasource
+    feed's alone), optional thresholds/alert rule (datasource feeds), and the digest of its definition."""
 
     key: str
     kind: str
@@ -131,6 +160,8 @@ class Feed:
     shape: Mapping[str, Any]
     every: Optional[int]
     digest: str
+    thresholds: Optional[Mapping[str, float]] = None
+    alert: Optional[Mapping[str, Any]] = None
 
 
 def where_of(key: str) -> str:
@@ -249,10 +280,53 @@ def _tool_source(key: str, source: Mapping[str, Any]) -> Dict[str, Any]:
     return {"kind": KIND_TOOL, "app": app.upper(), "action": action.upper(), "params": params}
 
 
+def _int_bound(key: str, source: Mapping[str, Any], name: str, low: int, high: int) -> Optional[int]:
+    if name not in source or source[name] is None:
+        return None
+    val = source[name]
+    if isinstance(val, bool) or not isinstance(val, int) or not low <= val <= high:
+        raise _refused(BAD_DS_BOUND, key, name=name, low=low, high=high)
+    return val
+
+
+def _datasource_source(key: str, source: Mapping[str, Any]) -> Dict[str, Any]:
+    from uuid import UUID
+
+    _check_source_keys(key, source, KIND_DATASOURCE, ("connection_id", "engine", "query"))
+    conn_raw = source["connection_id"]
+    try:
+        conn_id = str(UUID(str(conn_raw)))
+    except (TypeError, ValueError):
+        raise _refused(BAD_CONNECTION_ID, key, value=shown(conn_raw)) from None
+    engine = source["engine"]
+    if not isinstance(engine, str) or engine.strip().lower() not in DATASOURCE_ENGINES:
+        raise _refused(BAD_ENGINE, key, value=shown(engine))
+    query = source["query"]
+    if not isinstance(query, str) or not query.strip() or len(query) > DATASOURCE_QUERY_MAX:
+        raise _refused(BAD_QUERY, key, limit=DATASOURCE_QUERY_MAX)
+    cleaned: Dict[str, Any] = {
+        "kind": KIND_DATASOURCE,
+        "connection_id": conn_id,
+        "engine": engine.strip().lower(),
+        "query": query.strip(),
+    }
+    rng = _int_bound(key, source, "range_seconds", 1, DATASOURCE_RANGE_MAX)
+    if rng is not None:
+        cleaned["range_seconds"] = rng
+    step = _int_bound(key, source, "step_seconds", 5, DATASOURCE_RANGE_MAX)
+    if step is not None:
+        cleaned["step_seconds"] = step
+    lim = _int_bound(key, source, "limit", 1, DATASOURCE_LIMIT_MAX)
+    if lim is not None:
+        cleaned["limit"] = lim
+    return cleaned
+
+
 _SOURCES: Mapping[str, Callable[[str, Mapping[str, Any]], Dict[str, Any]]] = {
     KIND_AUTOMATOS: _automatos_source,
     KIND_MODULE: _module_source,
     KIND_TOOL: _tool_source,
+    KIND_DATASOURCE: _datasource_source,
 }
 
 
@@ -265,16 +339,115 @@ def _checked_source(key: str, source: Any) -> Dict[str, Any]:
     return _SOURCES[kind](key, source)
 
 
+def _datasource_min_every() -> int:
+    if editions.current().hosts_automatos_cloud:
+        return max(1, int(config.DASHBOARD_TELEMETRY_MIN_SECONDS_SAAS))
+    return max(1, int(config.DASHBOARD_TELEMETRY_MIN_SECONDS_LOCAL))
+
+
+def _checked_datasource_shape(key: str, raw_shape: Any) -> Dict[str, Any]:
+    """Validate canonical datasource shape ``{"kind": "value"|"series"|"table"}`` or standard shape."""
+    if isinstance(raw_shape, dict) and set(raw_shape.keys()) == {"kind"}:
+        sk = raw_shape.get("kind")
+        if isinstance(sk, str) and sk in DATASOURCE_SHAPE_KINDS:
+            return {"kind": sk}
+        raise _refused(BAD_DS_SHAPE, key)
+    try:
+        shape = checked_shape(raw_shape, where=where_of(key))
+    except ShapeRefused as refused:
+        raise FeedRefused(refused.message) from None
+    # A query answers a value, series or a table: never a scatter's pairs, a heatmap's grid or a figure's trend.
+    if shape["kind"] in (shape_check.PAIRS, shape_check.GRID) or shape_check.TREND in shape:
+        raise _refused(BAD_DS_SHAPE, key)
+    return shape
+
+
 def _checked_every(key: str, kind: str, value: Mapping[str, Any]) -> Optional[int]:
-    if kind != KIND_TOOL:
+    if kind not in (KIND_TOOL, KIND_DATASOURCE):
         if "every" in value:
             raise _refused(EVERY_NOT_TOOL, key)
         return None
-    every = value.get("every", EVERY_DEFAULT_SECONDS)
-    low = int(config.DASHBOARD_FEED_MIN_SECONDS)
+    if kind == KIND_DATASOURCE:
+        low = _datasource_min_every()
+        default = max(low, DATASOURCE_EVERY_DEFAULT_SECONDS)
+    else:
+        low = int(config.DASHBOARD_FEED_MIN_SECONDS)
+        default = EVERY_DEFAULT_SECONDS
+    every = value.get("every", default)
     if isinstance(every, bool) or not isinstance(every, int) or not low <= every <= EVERY_MAX_SECONDS:
         raise _refused(BAD_EVERY, key, low=low, high=EVERY_MAX_SECONDS)
     return every
+
+
+def _is_finite_number(val: Any) -> bool:
+    import math
+
+    return not isinstance(val, bool) and isinstance(val, (int, float)) and math.isfinite(float(val))
+
+
+def _checked_thresholds(key: str, kind: str, definition: Mapping[str, Any]) -> Optional[Dict[str, float]]:
+    if "thresholds" not in definition or definition["thresholds"] is None:
+        return None
+    if kind != KIND_DATASOURCE:
+        raise _refused(ALERT_DATASOURCE_ONLY, key, field="thresholds")
+    raw = definition["thresholds"]
+    if not isinstance(raw, dict) or not raw or not set(raw.keys()).issubset(THRESHOLD_KEYS):
+        raise _refused(BAD_THRESHOLDS, key)
+    out: Dict[str, float] = {}
+    for level in ("warn", "critical"):
+        if level in raw and raw[level] is not None:
+            if not _is_finite_number(raw[level]):
+                raise _refused(BAD_THRESHOLDS, key)
+            out[level] = float(raw[level])
+    if not out:
+        raise _refused(BAD_THRESHOLDS, key)
+    return out
+
+
+def _checked_alert_int(key: str, raw: Mapping[str, Any], name: str, default: int, low: int, high: int) -> int:
+    val = raw.get(name, default)
+    if isinstance(val, bool) or not isinstance(val, int) or not low <= val <= high:
+        raise _refused(BAD_ALERT, key, reason=f"{name} must be an integer from {low} to {high}.")
+    return val
+
+
+def _checked_alert_choice(key: str, raw: Mapping[str, Any], name: str, default: str, allowed: frozenset, msg: str) -> str:
+    val = raw.get(name, default)
+    if not isinstance(val, str) or val not in allowed:
+        raise _refused(BAD_ALERT, key, reason=msg)
+    return val
+
+
+def _checked_alert(key: str, kind: str, definition: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    if "alert" not in definition or definition["alert"] is None:
+        return None
+    if kind != KIND_DATASOURCE:
+        raise _refused(ALERT_DATASOURCE_ONLY, key, field="an alert rule")
+    raw = definition["alert"]
+    if not isinstance(raw, dict):
+        raise _refused(BAD_ALERT, key, reason="must be an object.")
+    extra = sorted(set(raw.keys()) - ALERT_KEYS)
+    if extra:
+        raise _refused(BAD_ALERT, key, reason=f"unknown key(s): {', '.join(extra)}.")
+    op = _checked_alert_choice(key, raw, "op", "", ALERT_OPS, "op must be one of gt, gte, lt, lte.")
+    if "value" not in raw or not _is_finite_number(raw["value"]) or "for_seconds" not in raw:
+        raise _refused(BAD_ALERT, key, reason="value (finite number) and for_seconds are required.")
+    cleaned: Dict[str, Any] = {
+        "op": op,
+        "value": float(raw["value"]),
+        "for_seconds": _checked_alert_int(key, raw, "for_seconds", 0, 0, EVERY_MAX_SECONDS),
+        "cooldown_seconds": _checked_alert_int(key, raw, "cooldown_seconds", ALERT_DEFAULT_COOLDOWN_SECONDS, 0, EVERY_MAX_SECONDS),
+        "resolve_ticks": _checked_alert_int(key, raw, "resolve_ticks", ALERT_DEFAULT_RESOLVE_TICKS, 1, 20),
+        "severity": _checked_alert_choice(key, raw, "severity", "critical", ALERT_SEVERITIES, "severity must be warn or critical."),
+        "on_fire": _checked_alert_choice(key, raw, "on_fire", "notify", ALERT_ON_FIRE, "on_fire must be notify, create_task, or open_war_room."),
+        "token_budget_cap": _checked_alert_int(key, raw, "token_budget_cap", ALERT_DEFAULT_TOKEN_BUDGET_CAP, 1000, 500_000),
+    }
+    summary = raw.get("summary")
+    if summary is not None:
+        if not isinstance(summary, str) or len(summary) > ALERT_SUMMARY_MAX:
+            raise _refused(BAD_ALERT, key, reason=f"summary must be text up to {ALERT_SUMMARY_MAX} chars.")
+        cleaned["summary"] = summary.strip()
+    return cleaned
 
 
 def _digest(key: str, definition: Mapping[str, Any]) -> str:
@@ -286,23 +459,34 @@ def _digest(key: str, definition: Mapping[str, Any]) -> str:
 
 def checked_feed(key: str, definition: Any) -> Feed:
     """``definition`` under ``key`` as a ``Feed``: its structure only (the source's kind and keys, the shape, the
-    interval). ``FeedRefused`` with a sentence that names the key. Never changes ``definition``."""
+    interval, optional thresholds/alert rule). ``FeedRefused`` with a sentence that names the key."""
     if not isinstance(key, str) or KEY_PATTERN.fullmatch(key) is None:
         raise FeedRefused(NOT_A_KEY.format(key=shown(key)))
     if not isinstance(definition, dict):
         raise _refused(NOT_AN_OBJECT, key, sent=arrived_as(definition))
     _check_keys(key, definition)
     source = _checked_source(key, definition["source"])
-    try:
-        shape = checked_shape(definition["shape"], where=where_of(key))
-    except ShapeRefused as refused:
-        raise FeedRefused(refused.message) from None
+    if source["kind"] == KIND_DATASOURCE:
+        shape = _checked_datasource_shape(key, definition["shape"])
+    else:
+        try:
+            shape = checked_shape(definition["shape"], where=where_of(key))
+        except ShapeRefused as refused:
+            raise FeedRefused(refused.message) from None
     every = _checked_every(key, source["kind"], definition)
+    thresholds = _checked_thresholds(key, source["kind"], definition)
+    alert = _checked_alert(key, source["kind"], definition)
+    if alert is not None and shape.get("kind") == "table":
+        raise _refused(BAD_ALERT, key, reason="alert rules require a numeric value or series shape, not table.")
     plain: Dict[str, Any] = {"source": source, "shape": shape}
     if every is not None:
         plain["every"] = every
+    if thresholds is not None:
+        plain["thresholds"] = thresholds
+    if alert is not None:
+        plain["alert"] = alert
     return Feed(key=key, kind=source["kind"], source=source, shape=shape, every=every,
-                digest=_digest(key, plain))
+                digest=_digest(key, plain), thresholds=thresholds, alert=alert)
 
 
 def checked_feeds(definitions: Mapping[str, Any]) -> Tuple[Feed, ...]:
@@ -314,6 +498,6 @@ def checked_feeds(definitions: Mapping[str, Any]) -> Tuple[Feed, ...]:
 
 
 __all__ = [
-    "EVERY_DEFAULT_SECONDS", "EVERY_MAX_SECONDS", "KINDS", "KIND_AUTOMATOS", "KIND_MODULE", "KIND_TOOL", "Feed",
-    "checked_feed", "checked_feeds", "where_of",
+    "EVERY_DEFAULT_SECONDS", "EVERY_MAX_SECONDS", "KINDS", "KIND_AUTOMATOS", "KIND_DATASOURCE",
+    "KIND_MODULE", "KIND_TOOL", "Feed", "checked_feed", "checked_feeds", "where_of",
 ]

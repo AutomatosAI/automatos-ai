@@ -6,6 +6,8 @@
 * Its points bind to .../data/points.
 * One scale: bars and a line, the stacked kinds and a radar measure one thing (a count against a sum is refused).
 * A figure's trend binds to .../data/trend of its own feed, whose shape has a trend.
+* A telemetry feed (PRD-308) answers several series at once: each binds to .../data/series/<n>/points, they are left
+  out of the one-scale test, and its query never answers pairs, a grid or a trend.
 * A document of each kind that fits passes; the four first kinds are never refused, whatever they bind.
 """
 from __future__ import annotations
@@ -14,10 +16,11 @@ import pytest
 
 from services.a2ui_pages.chart_kinds import FIRST_KINDS, agreeing, rule_of
 from services.dashboards.chart_fit import (
-    NOT_ONE_SCALE, NOT_POINTS, TREND_NO_FEED, TREND_NO_TREND, TREND_NOT_OWN, TREND_NOT_TREND, WRONG_SHAPE,
+    NOT_ONE_SCALE, NOT_POINTS, NOT_TELEMETRY_POINTS, TREND_NO_FEED, TREND_NO_TREND, TREND_NOT_OWN, TREND_NOT_TREND, WRONG_SHAPE,
     check_chart_fits,
 )
-from services.dashboards.feeds.definition import checked_feed
+from services.dashboards.feeds.definition import BAD_DS_SHAPE, checked_feed
+from services.dashboards.feeds.errors import FeedRefused
 from services.module_host.module_pages import PageProblem
 
 SOURCE = {"kind": "automatos", "read": "board.stats"}
@@ -139,3 +142,45 @@ def test_a_figures_trend_from_its_own_feed_passes():
      TREND_NO_FEED.format(tile='"Orders" (count)', key="orders"))])
 def test_a_trend_from_another_feed_or_a_shape_without_one_is_refused(stat, sentence):
     assert _refusal(stat) == sentence
+
+
+# ── charts of a telemetry feed (PRD-308) ─────────────────────────────────────
+
+TELEMETRY = {"kind": "datasource", "connection_id": "11111111-1111-1111-1111-111111111111", "engine": "prometheus",
+             "query": "sum by (service) (rate(http_requests_total[5m]))"}
+LIVE_FEEDS = FEEDS + (checked_feed("requests", {"source": TELEMETRY, "shape": {"kind": "series"}}),)
+
+
+def _live_chart(kind, *names):
+    series = [{"label": name, "points": {"@path": f"/feeds/requests/data/{name}"}} for name in names]
+    return {"id": "chart", "component": "Chart", "label": "Sales", "kind": kind, "series": series}
+
+
+@pytest.mark.parametrize("kind", ["bar-stacked", "area-stacked", "bar-line", "radar"])
+def test_each_series_of_a_telemetry_feed_is_points_for_a_new_kind(kind):
+    check_chart_fits([_live_chart(kind, "series/0/points", "series/1/points")], LIVE_FEEDS)
+
+
+def test_one_telemetry_series_is_points_for_a_kind_that_takes_one():
+    check_chart_fits([_live_chart("bar-horizontal", "series/0/points")], LIVE_FEEDS)
+
+
+@pytest.mark.parametrize("name", ["points", "series", "rows"])
+def test_a_telemetry_chart_bound_where_its_feed_keeps_no_points_is_told_where_they_are(name):
+    with pytest.raises(PageProblem) as refused:
+        check_chart_fits([_live_chart("pie", name)], LIVE_FEEDS)
+
+    assert refused.value.message == NOT_TELEMETRY_POINTS.format(tile=TILE, n=1, path=f'"/feeds/requests/data/{name}"')
+
+
+def test_only_a_telemetry_feed_keeps_its_points_by_series():
+    assert _refusal(_chart("pie", "by_product", name="series/0/points")) == NOT_POINTS.format(
+        tile=TILE, n=1, path='"/feeds/by_product/data/series/0/points"')
+
+
+@pytest.mark.parametrize("shape", [SHAPES["customers"], SHAPES["tickets"], SHAPES["orders"]])
+def test_a_telemetry_query_never_answers_pairs_a_grid_or_a_trend(shape):
+    with pytest.raises(FeedRefused) as refused:
+        checked_feed("requests", {"source": TELEMETRY, "shape": shape})
+
+    assert refused.value.message == BAD_DS_SHAPE.format(key="requests")

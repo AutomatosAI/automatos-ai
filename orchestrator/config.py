@@ -2644,6 +2644,31 @@ class Config:
     DASHBOARD_TOOL_FEEDS_PER_WORKSPACE: int = int(os.getenv("DASHBOARD_TOOL_FEEDS_PER_WORKSPACE", "50"))
     # The most trial runs of a feed one workspace may make in an hour.
     DASHBOARD_FEED_TRIES_PER_HOUR: int = int(os.getenv("DASHBOARD_FEED_TRIES_PER_HOUR", "60"))
+    # Live Telemetry Dashboards (PRD-308): workspace-scoped TSDB/log datasource feeds, fast SSE streaming,
+    # and threshold-driven alerts. Off by default (D12) until explicitly enabled alongside DASHBOARDS_ENABLED.
+    DASHBOARD_TELEMETRY_ENABLED: bool = os.getenv("DASHBOARD_TELEMETRY_ENABLED", "false").strip().lower() == "true"
+    # Timeout (seconds) for one outbound telemetry datasource query or metadata probe.
+    DASHBOARD_TELEMETRY_TIMEOUT_SECONDS: int = int(os.getenv("DASHBOARD_TELEMETRY_TIMEOUT_SECONDS", "10"))
+    # Hard response-size cap (bytes) for one outbound telemetry response (default 5 MiB).
+    DASHBOARD_TELEMETRY_MAX_RESPONSE_BYTES: int = int(
+        os.getenv("DASHBOARD_TELEMETRY_MAX_RESPONSE_BYTES", str(5 * 1024 * 1024))
+    )
+    # Shortest allowed refresh interval (seconds) for datasource feeds on self-hosted / Enterprise / local installs.
+    DASHBOARD_TELEMETRY_MIN_SECONDS_LOCAL: int = int(os.getenv("DASHBOARD_TELEMETRY_MIN_SECONDS_LOCAL", "10"))
+    # Shortest allowed refresh interval (seconds) for datasource feeds on SaaS installs.
+    DASHBOARD_TELEMETRY_MIN_SECONDS_SAAS: int = int(os.getenv("DASHBOARD_TELEMETRY_MIN_SECONDS_SAAS", "60"))
+    # Maximum datasource feeds across shown dashboards in one workspace.
+    DASHBOARD_LIVE_FEEDS_PER_WORKSPACE: int = int(os.getenv("DASHBOARD_LIVE_FEEDS_PER_WORKSPACE", "25"))
+    # Optional external PromQL/LogQL AST validation sidecar base URL (PRD-308 D2).
+    DASHBOARD_TELEMETRY_AST_SIDECAR_URL: str = os.getenv("DASHBOARD_TELEMETRY_AST_SIDECAR_URL", "").strip()
+    # How often (seconds) the dedicated telemetry ticker claims due datasource feeds (PRD-308 D3).
+    DASHBOARD_TELEMETRY_TICK_SECONDS: int = int(os.getenv("DASHBOARD_TELEMETRY_TICK_SECONDS", "5"))
+    # Grace window (seconds) after the last SSE viewer disconnects before stopping live polls (PRD-308 D3).
+    DASHBOARD_STREAM_GRACE_SECONDS: int = int(os.getenv("DASHBOARD_STREAM_GRACE_SECONDS", "30"))
+    # Maximum concurrent dashboard SSE streams per authenticated user (PRD-308 §5.3).
+    DASHBOARD_SSE_MAX_PER_USER: int = int(os.getenv("DASHBOARD_SSE_MAX_PER_USER", "10"))
+    # Maximum concurrent dashboard SSE streams per workspace (PRD-308 §5.3).
+    DASHBOARD_SSE_MAX_PER_WORKSPACE: int = int(os.getenv("DASHBOARD_SSE_MAX_PER_WORKSPACE", "50"))
     # The last day (UTC, an ISO date) a module package whose files arrive may ship a page in the old page format,
     # automatos-page/v1 (PRD-300 Wave 2, D19): it is converted to A2UI then. After it such a package is refused at
     # install or update; a package stored before is still converted when it is read (services/module_host/page_format).

@@ -148,6 +148,8 @@ VALID_EVENT_TYPES: frozenset[str] = frozenset(
         # ROOM_MENTION_EVENT): services/notification_events/room_mention.py raises it alone.
         ROOM_MENTION_EVENT,
         "agent_error",
+        # PRD-308 Wave 4: a live dashboard threshold alert fired (links to /dashboards/{id}).
+        "dashboard_alert_fired",
     }
 )
 

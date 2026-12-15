@@ -4,7 +4,8 @@ One rule for the save checks (``chart_fit``) and for the edits Auto's change too
 trend line the change tool turns on is never refused by the save that follows, nor the other way round:
 
 * ``bound_feed``: a binding as its path, the feed's key and the name after ``data/`` (key and name empty when the
-  path is not ``/feeds/<key>/data/<name>``); None for a value written in the page.
+  path is not ``/feeds/<key>/data/<name>``); None for a value written in the page. A telemetry feed's query answers
+  several series at once, so one series' points are the name ``series/<n>/points``.
 * ``own_feed``: a figure's own feed is its ``feed`` property, else the feed its ``value`` reads; None when it has
   neither.
 """
@@ -18,7 +19,8 @@ from services.a2ui_pages.kinds import PATH_KEY, is_binding
 
 FEED_KEY, VALUE_KEY = "feed", "value"
 # FEED_KEY_PATTERN without its anchors, inside a whole binding's path.
-FEED_PATH = re.compile(rf"^/{FEEDS_ROOT}/({FEED_KEY_PATTERN.strip('^$')})/data/([^/]+)$")
+TELEMETRY_POINTS = r"series/[0-9]+/points"
+FEED_PATH = re.compile(rf"^/{FEEDS_ROOT}/({FEED_KEY_PATTERN.strip('^$')})/data/([^/]+|{TELEMETRY_POINTS})$")
 
 Bound = Tuple[str, str, str]
 
@@ -32,6 +34,11 @@ def bound_feed(value: Any) -> Optional[Bound]:
     return (path, found.group(1), found.group(2)) if found else (path, "", "")
 
 
+def is_telemetry_points(name: str) -> bool:
+    """Whether ``name``, a bound path's part after ``data/``, is one series' points of a telemetry feed."""
+    return re.fullmatch(TELEMETRY_POINTS, name) is not None
+
+
 def own_feed(part: Mapping[str, Any]) -> Optional[str]:
     """A figure's own feed: its ``feed`` property, else the feed its ``value`` reads; None when it has neither."""
     if isinstance(part.get(FEED_KEY), str):
@@ -40,4 +47,4 @@ def own_feed(part: Mapping[str, Any]) -> Optional[str]:
     return bound[1] if bound is not None and bound[1] else None
 
 
-__all__ = ["FEED_PATH", "bound_feed", "own_feed"]
+__all__ = ["FEED_PATH", "bound_feed", "is_telemetry_points", "own_feed"]

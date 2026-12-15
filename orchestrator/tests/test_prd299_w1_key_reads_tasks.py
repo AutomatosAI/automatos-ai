@@ -8,6 +8,7 @@ routes hold back, nothing a team limits and nothing private to a person. Through
   tasks:read's), never a send-back's people (a key drives no one), never the linked room;
 - platform_list_tasks answers the owner's rows, each with its number; another workspace's ticket is
   never listed or read;
+- both say why a ticket waits (``blocked_reason``), on a ticket that has a reason, as the two REST routes do;
 - platform_board_summary and platform_board_snapshot answer the counts with the busiest agents and the
   failed cards; never the owner's scheduled routines and never what waits for the owner (approvals and
   questions are approvals:read's, a room's card is its asker's);
@@ -119,6 +120,26 @@ def test_a_key_lists_the_owners_rows_of_its_own_workspace_only(board):
     for ref in (board["elsewhere"][7], f"#{board['elsewhere'][7]:04d}"):
         other = call_tool(board["client"], board["key"], "platform_get_task", {"task_id": ref})
         assert "Elsewhere" not in tool_text(other)
+
+
+WAITS = "Awaiting human approval (grant #7): every ticket an agent runs is approved first"
+
+
+def test_a_key_reads_why_its_ticket_is_blocked(new_session, board):
+    """14 Dec 2026: a key assigned its ticket to an agent and the workspace's approval rule stopped it. The
+    ticket read Blocked through both tools, with no reason; the approval was the board's, not one the key
+    had asked for, so the key's own approvals list did not show it either."""
+    s = new_session()
+    s.execute(text("UPDATE board_tasks SET status = 'blocked', blocked_reason = :why, error_message = NULL "
+                   "WHERE id = :id"), {"why": WAITS, "id": board["ids"][8]})
+    s.commit()
+    s.close()
+    one = _call(board, "platform_get_task", {"task_id": "#0008"})["task"]
+    listed = _call(board, "run_action", {"action": "platform_list_tasks", "params": {}})["tasks"]
+    rows = {row["number"]: row for row in listed}
+    assert one["status"] == "blocked" and one["blocked_reason"] == WAITS == rows["#0008"]["blocked_reason"]
+    assert set(one) == OWNER_TASK_KEYS | {"blocked_reason"}
+    assert "blocked_reason" not in rows["#0007"]  # a ticket that waits for nothing carries no such key
 
 
 def test_a_key_reads_the_boards_counts_agents_and_failures_never_the_owners_lists(board):

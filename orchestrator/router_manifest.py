@@ -196,6 +196,15 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     # PRD-288 W3 -- a module's described pages and a workspace's own versions of them
     # (/api/modules/{module_id}/pages/{page_id}...), §11.6.
     RouterSpec("api.module_pages"),
+    # PRD-308 W1 -- workspace-scoped telemetry datasources (/api/dashboards/datasources...);
+    # registered before api.dashboards so static /datasources matches before /{dashboard_id}.
+    RouterSpec("api.dashboard_datasources"),
+    # PRD-308 W2 -- authenticated live telemetry SSE stream (/api/dashboards/{dashboard_id}/stream).
+    RouterSpec("api.dashboard_stream"),
+    # PRD-308 W4 -- on-demand telemetry tile investigation (/api/dashboards/{dashboard_id}/tiles/{feed_key}/investigate).
+    RouterSpec("api.dashboard_investigate"),
+    # PRD-308 W3 -- workspace-scoped alert history (/api/workspaces/current/alerts).
+    RouterSpec("api.workspace_alerts"),
     # PRD-300 W1 -- a workspace's dashboards, their versions and approval (/api/dashboards...), §5.10;
     # every route 404 while DASHBOARDS_ENABLED is off, a server key refused, members read, managers change.
     RouterSpec("api.dashboards"),

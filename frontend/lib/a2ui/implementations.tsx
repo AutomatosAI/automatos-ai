@@ -109,7 +109,7 @@ export const DashboardStat = createComponentImplementation(StatApi, ({ props, co
   <GridSlot id={context.componentModel.id} width={props.width}>
     <PartMark id={context.componentModel.id}>
       <TileFrame componentId={context.componentModel.id} label={props.label} feedKey={feedOf(props.feed)}>
-        {({ showsFigures }) => (
+        {({ feed, showsFigures }) => (
           <StatView
             value={props.value}
             change={props.change}
@@ -117,6 +117,10 @@ export const DashboardStat = createComponentImplementation(StatApi, ({ props, co
             good={props.good}
             format={props.format}
             trend={props.trend}
+            thresholds={feed?.thresholds}
+            alertStatus={feed?.alert_status}
+            alertOp={feed?.alert_op}
+            alertSeverity={feed?.alert_severity}
             showsFigures={showsFigures}
           />
         )}
@@ -129,9 +133,9 @@ export const DashboardChart = createComponentImplementation(ChartApi, ({ props, 
   <GridSlot id={context.componentModel.id} width={props.width}>
     <PartMark id={context.componentModel.id}>
       <TileFrame componentId={context.componentModel.id} label={props.label} feedKey={feedOf(props.feed)}>
-        {({ showsFigures }) => (
+        {({ feed, showsFigures }) => (
           <ChartView label={props.label} kind={props.kind} series={props.series} format={props.format}
-            colourEachBar={props.colourEachBar} showsFigures={showsFigures} />
+            colourEachBar={props.colourEachBar} thresholds={feed?.thresholds} showsFigures={showsFigures} />
         )}
       </TileFrame>
     </PartMark>
@@ -143,7 +147,14 @@ export const DashboardTable = createComponentImplementation(TableApi, ({ props, 
     <PartMark id={context.componentModel.id}>
       <TileFrame componentId={context.componentModel.id} label={props.label} feedKey={feedOf(props.feed)}>
         {({ feed, showsFigures }) => (
-          <TableView columns={props.columns} rows={props.rows} limit={props.limit} data={feed?.data} showsFigures={showsFigures} />
+          <TableView
+            columns={props.columns}
+            rows={props.rows}
+            limit={props.limit}
+            data={feed?.data}
+            presentation={props.presentation}
+            showsFigures={showsFigures}
+          />
         )}
       </TileFrame>
     </PartMark>

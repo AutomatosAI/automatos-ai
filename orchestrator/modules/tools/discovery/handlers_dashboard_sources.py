@@ -233,6 +233,14 @@ def _sources(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Dict
     if offset is None:
         return refusal(BAD_OFFSET)
     app = _text(params, "app")
+    datasource = _text(params, "datasource")
+    if datasource is not None:
+        from config import config
+        from services.dashboards.telemetry.datasources import TELEMETRY_OFF, datasource_metadata_sync
+
+        if not config.DASHBOARD_TELEMETRY_ENABLED:
+            raise PageProblem(UNFIT, TELEMETRY_OFF)
+        return {"success": True, "datasource": datasource_metadata_sync(db, workspace_id, datasource)}
     if app is None:
         return fitted_sources(dashboard_sources(db, caller, None), offset)
     try:

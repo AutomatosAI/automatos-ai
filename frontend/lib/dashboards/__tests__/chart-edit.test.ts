@@ -58,6 +58,18 @@ describe("switching a chart's kind", () => {
     }
   })
 
+  it("reads each series of a live feed as points, so a stack of them can go back to lines", () => {
+    const feeds = { requests: { source: { kind: 'datasource' }, shape: { kind: 'series' } } }
+    const series = [0, 1].map((at) => ({ label: `Service ${at}`, points: { '@path': `/feeds/requests/data/series/${at}/points` } }))
+    const stack = { id: 'live', component: 'Chart', label: 'Requests', kind: 'bar-stacked', series, feed: 'requests' }
+    for (const kind of ['bar', 'line', 'area', 'bar-stacked', 'area-stacked', 'bar-line', 'radar'] as const) {
+      expect(kindRefusal(stack, feeds, kind)).toBeNull()
+    }
+    const single = { ...stack, kind: 'area-stacked', series: series.slice(0, 1) }
+    expect(chartDataOf(single, feeds)).toBe('points')
+    expect(kindRefusal(single, feeds, 'line')).toBeNull()
+  })
+
   it('refuses a kind that takes fewer or more series, with the sentence that says how many', () => {
     expect(refusalOf('two', 'pie')).toBe(kindSeries('pie', ruleOf('pie'), 2))
     expect(refusalOf('two', 'pie')).toBe('A pie shows one set of figures, and this chart shows 2: choose bars, lines or an area, or ask Auto.')

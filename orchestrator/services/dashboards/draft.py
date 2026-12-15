@@ -32,11 +32,12 @@ from services.dashboards.checks import CheckedVersion, checked_document
 from services.dashboards.feed_rows import utc_now
 from services.dashboards.feed_run import STATUS_OK, STATUS_PARTIAL, DbWork, FeedOutcome, run_tool_feed
 from services.dashboards.feed_states import (
-    data_model_of, outcome_state, read_source, state_of, tool_sources,
+    data_model_of, datasource_sources, outcome_state, read_source, state_of, tool_sources,
 )
-from services.dashboards.feeds.definition import KIND_AUTOMATOS, KIND_TOOL, Feed
+from services.dashboards.feeds.definition import KIND_AUTOMATOS, KIND_DATASOURCE, KIND_TOOL, Feed
 from services.dashboards.feeds.describe import describe
 from services.dashboards.feeds.problem import STATUS_UNAVAILABLE
+from services.dashboards.telemetry.runner import run_datasource_feed
 from services.dashboards.trial import record_trial, too_many_tries, trial_left
 from services.dashboards.view_reads import automatos_outcome, module_outcome
 from services.module_host.module_pages import PageCaller
@@ -64,9 +65,9 @@ def admit_draft_feed(db: Session, caller: PageCaller, feed: Feed) -> bool:
     return True
 
 
-def draft_sources(db: Session, checked: CheckedVersion) -> Dict[str, Dict[str, Any]]:
-    """Each tool feed's ``source`` for a state, by key (the app's and the action's display names)."""
-    return tool_sources(db, checked.feeds)
+def draft_sources(db: Session, workspace_id: Any, checked: CheckedVersion) -> Dict[str, Dict[str, Any]]:
+    """Each tool or datasource feed's ``source`` for a state, by key."""
+    return {**tool_sources(db, checked.feeds), **datasource_sources(db, workspace_id, checked.feeds)}
 
 
 def tool_draft_state(feed: Feed, source: Dict[str, Any], outcome: FeedOutcome, now: datetime) -> Dict[str, Any]:
@@ -78,10 +79,13 @@ def tool_draft_state(feed: Feed, source: Dict[str, Any], outcome: FeedOutcome, n
 
 async def _tool_state(feed: Feed, caller: PageCaller, source: Dict[str, Any], db_work: DbWork,
                       executor: Optional[Any], now: datetime) -> Dict[str, Any]:
-    """One tool feed of a draft: counted as a trial and run, or ``unavailable`` past the hour's trials."""
+    """One tool or datasource feed of a draft: counted as a trial and run, or ``unavailable`` past the hour's trials."""
     if not await db_work(admit_draft_feed, caller, feed):
         return state_of(STATUS_UNAVAILABLE, source, said=describe(feed), error=too_many_tries(), every=feed.every)
-    outcome = await run_tool_feed(feed, caller.workspace_id, db_work=db_work, executor=executor, now=now)
+    if feed.kind == KIND_DATASOURCE:
+        outcome = await run_datasource_feed(feed, caller.workspace_id, db_work=db_work, now=now)
+    else:
+        outcome = await run_tool_feed(feed, caller.workspace_id, db_work=db_work, executor=executor, now=now)
     return tool_draft_state(feed, source, outcome, now)
 
 
@@ -102,10 +106,10 @@ async def draft_dashboard(caller: PageCaller, document: Any, dashboard_id: Optio
     database work off the event loop and commits it. Raises ``PageProblem`` (403, 404 or 422); never 429."""
     moment = now or utc_now()
     checked = await db_work(check_draft, caller, document, dashboard_id)
-    sources = await db_work(draft_sources, checked)
+    sources = await db_work(draft_sources, caller.workspace_id, checked)
     states: Dict[str, Dict[str, Any]] = {}
     for feed in checked.feeds:
-        if feed.kind == KIND_TOOL:
+        if feed.kind in (KIND_TOOL, KIND_DATASOURCE):
             states[feed.key] = await _tool_state(feed, caller, sources[feed.key], db_work, executor, moment)
         else:
             states[feed.key] = await _read_state(feed, caller, ctx, db_work, moment)

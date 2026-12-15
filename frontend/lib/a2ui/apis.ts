@@ -74,6 +74,7 @@ import {
   STATUS_TONES,
   TABLE_COLUMNS,
   TABLE_LIMIT,
+  TABLE_PRESENTATIONS,
   TABLE_ROWS_MAX,
   TEXT_MAX,
   TILES,
@@ -209,6 +210,7 @@ export const TableApi = {
       rows: bindable(z.array(RowSchema).max(TABLE_ROWS_MAX)),
       limit: z.number().int().min(TABLE_LIMIT.min).max(TABLE_LIMIT.max).optional(),
       feed: name.optional(),
+      presentation: z.enum(TABLE_PRESENTATIONS).optional(),
       width,
     })
     .strict(),

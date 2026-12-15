@@ -210,6 +210,25 @@ describe('the heatmap', () => {
   })
 })
 
+describe("a live feed's warn and critical levels", () => {
+  const levelsOf = (kind: ChartKind, series: unknown = DRAWABLE[kind]) => {
+    render(<ChartView label={LABEL} kind={kind} series={series} thresholds={{ warn: 3, critical: 8 }} showsFigures />)
+    return screen.queryAllByTestId('ReferenceLine').map((line) => [line.dataset.x, line.dataset.y])
+  }
+
+  it.each(['bar', 'line', 'area', 'bar-line'] as const)('%s draws each level across its value axis', (kind) => {
+    expect(levelsOf(kind)).toEqual([[undefined, '3'], [undefined, '8']])
+  })
+
+  it('bars across draw them upright, as their values run along', () => {
+    expect(levelsOf('bar-horizontal')).toEqual([['3', undefined], ['8', undefined]])
+  })
+
+  it.each(['bar-stacked', 'area-stacked'] as const)('%s of several series draws none: its height is their total', (kind) => {
+    expect(levelsOf(kind)).toEqual([])
+  })
+})
+
 describe('figures that cannot be drawn as the kind', () => {
   it.each([
     ['bar-line', [week('Orders')], NEEDS_TWO_SERIES],

@@ -15,6 +15,7 @@
  * - Bars across: categories down the side, at most 12 (the chart's footer says how many there were), 28 px a row.
  * - Hover on every mark: the readout (./chart-tip.tsx), a hairline at the pointer on lines and areas, a band behind
  *   the bars; the keyboard moves the readout with the arrow keys (the library's accessibility layer).
+ * - A live feed's warn and critical levels are dashed lines across the value axis (./chart-thresholds.tsx).
  * - A bar chart of one series that colours each bar (`colourEachBar`) gives each bar its own fill (./chart-colours.ts).
  */
 import type { ReactNode } from 'react'
@@ -22,6 +23,7 @@ import { Area, Bar, CartesianGrid, Cell, ComposedChart, LabelList, Line, Tooltip
 
 import type { ChartKind } from '@/lib/a2ui/limits'
 import { formatValue, type ValueFormat } from '@/lib/dashboards/format'
+import type { FeedThresholds } from '@/lib/dashboards/types'
 
 import { SURFACE_COLOUR, barFillsOf, seriesColour } from './chart-colours'
 import { rowsOf, seriesKey, type ChartSeries } from './chart-data'
@@ -45,6 +47,7 @@ import {
   TICK,
   Y_AXIS_WIDTH,
 } from './chart-marks'
+import { thresholdLines } from './chart-thresholds'
 import { ChartTip } from './chart-tip'
 
 export const CARTESIAN_KINDS = ['bar', 'line', 'area', 'bar-horizontal', 'bar-stacked', 'area-stacked', 'bar-line'] as const
@@ -178,9 +181,10 @@ export interface CartesianChartProps {
   readonly width: number
   /** Each bar its own colour: honoured on bars with one series. */
   readonly colourEachBar?: boolean
+  readonly thresholds?: FeedThresholds | null
 }
 
-export function CartesianChart({ kind, series, format, width, colourEachBar }: CartesianChartProps) {
+export function CartesianChart({ kind, series, format, width, colourEachBar, thresholds }: CartesianChartProps) {
   const across = kind === 'bar-horizontal'
   const all = rowsOf(series)
   const rows = across ? all.slice(0, HORIZONTAL_MOST) : all
@@ -190,6 +194,7 @@ export function CartesianChart({ kind, series, format, width, colourEachBar }: C
     <ComposedChart width={width} height={height} data={[...rows]} margin={MARGIN} layout={across ? 'vertical' : 'horizontal'} accessibilityLayer>
       <CartesianGrid vertical={across} horizontal={!across} stroke={BORDER} strokeDasharray={GRID_DASH} />
       {axesOf(kind, width, format)}
+      {thresholdLines(kind, series.length, thresholds)}
       <Tooltip content={<ChartTip format={format} />} cursor={hoverOf(kind)} isAnimationActive={false} />
       {series.map((one, index) => seriesMark({ kind, one, index, count: series.length, last: rows.length - 1, fills }))}
     </ComposedChart>

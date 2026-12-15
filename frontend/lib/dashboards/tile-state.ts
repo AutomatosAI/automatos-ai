@@ -69,10 +69,15 @@ function hasItems(value: unknown): boolean {
   return Array.isArray(value) && value.length > 0
 }
 
-/** True when the feed's data holds something to draw: a value, a point or a row. */
+/** True when the feed's data holds something to draw: a value, a point, a series, or a row. */
 export function hasFigures(data: FeedData | null): boolean {
   if (data === null) return false
-  return (data.value !== undefined && data.value !== null) || hasItems(data.points) || hasItems(data.rows)
+  return (
+    (data.value !== undefined && data.value !== null)
+    || hasItems(data.points)
+    || hasItems(data.series)
+    || hasItems(data.rows)
+  )
 }
 
 /** The connected app's name for a tool feed; null for Automatos and a module. */

@@ -444,6 +444,14 @@ async def _boot_phase_2_extensions(app_instance: "FastAPI") -> "DeferredInitResu
     except Exception:
         logger.exception("Unified scheduler failed to start (non-fatal)")
 
+    # PRD-308 W2: fast telemetry dashboard ticker (only active when both flags are enabled)
+    try:
+        from services.dashboards.telemetry.ticker import get_dashboard_telemetry_scheduler
+
+        get_dashboard_telemetry_scheduler().start()
+    except Exception:
+        logger.exception("DashboardTelemetryScheduler failed to start (non-fatal)")
+
     # Mark remaining flags that don't have dedicated init yet
     result.skills_loaded = True
     result.tools_synced = True
@@ -744,6 +752,13 @@ async def lifespan(app: FastAPI):
             pass
 
     await _stop_board_dispatch(app)
+
+    try:
+        from services.dashboards.telemetry.ticker import get_dashboard_telemetry_scheduler
+
+        await get_dashboard_telemetry_scheduler().stop()
+    except Exception:
+        logger.exception("DashboardTelemetryScheduler shutdown failed (non-fatal)")
 
     # PRD-55: stop this worker's channel pollers (only the polling worker runs any)
     if config.CHANNELS_ENABLED:

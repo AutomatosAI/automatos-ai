@@ -124,8 +124,25 @@ def change_dashboard(db: Session, caller: PageCaller, dashboard_id: Any, title: 
 def delete_dashboard(db: Session, caller: PageCaller, dashboard_id: Any) -> Dict[str, Any]:
     """Delete the dashboard, all its versions and its stored feed values, a manager's act. Answers
     ``{"deleted": <its id>, "versions": <how many versions went>}``."""
+    from services.dashboards.feed_rows import utc_now
+    from services.dashboards.telemetry.threshold_alerts import resolve_firing_alert_row
+
     dashboard = dashboard_to_change(db, caller, dashboard_id)
     check_author_known(caller)
+    now = utc_now()
+    locked_rows = (
+        db.query(DashboardFeedValue)
+        .filter(
+            DashboardFeedValue.workspace_id == dashboard.workspace_id,
+            DashboardFeedValue.dashboard_id == dashboard.id,
+        )
+        .order_by(DashboardFeedValue.feed_key)
+        .with_for_update()
+        .all()
+    )
+    for fv in locked_rows:
+        if fv.alert_status == "firing":
+            resolve_firing_alert_row(db, fv, now, reason="Dashboard deleted.")
     versions = (db.query(PageDocument)
                 .filter(PageDocument.workspace_id == dashboard.workspace_id,
                         PageDocument.owner_kind == PAGE_OWNER_DASHBOARD,

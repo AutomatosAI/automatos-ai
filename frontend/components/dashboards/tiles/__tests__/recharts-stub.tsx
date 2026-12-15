@@ -38,7 +38,7 @@ function part(id: string) {
 const NAMES = [
   'ComposedChart', 'LineChart', 'PieChart', 'RadarChart', 'ScatterChart', 'Treemap', 'CartesianGrid', 'XAxis', 'YAxis',
   'Tooltip', 'LabelList', 'Line', 'Area', 'Bar', 'Cell', 'Pie', 'Radar', 'PolarGrid', 'PolarAngleAxis', 'Scatter',
-  'ReferenceDot',
+  'ReferenceDot', 'ReferenceLine',
 ] as const
 
 export const RECHARTS_STUB: Readonly<Record<(typeof NAMES)[number], (props: StubProps) => ReactNode>> = Object.fromEntries(

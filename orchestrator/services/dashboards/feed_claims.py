@@ -36,7 +36,7 @@ from core.models.workspaces import Workspace
 from services.credits.routing import background_allowed
 from services.dashboards.feed_rows import follow_shown
 from services.dashboards.feed_run import STATUS_OK, STATUS_PARTIAL, FeedOutcome
-from services.dashboards.feeds.definition import EVERY_DEFAULT_SECONDS, Feed
+from services.dashboards.feeds.definition import EVERY_DEFAULT_SECONDS, KIND_TOOL, Feed
 from services.dashboards.feeds.problem import STATUS_UNAVAILABLE
 from services.dashboards.shown import checked_only, feeds_by_key, shown_documents
 
@@ -63,7 +63,11 @@ def _due_rows(db: Session, now: datetime, limit: int) -> List[DashboardFeedValue
     a row another tick holds is skipped. The places are counted in a subquery, since a locking query may not hold
     a window function, and only ``dashboard_feed_values`` is locked."""
     oldest_first = (DashboardFeedValue.next_run_at, DashboardFeedValue.dashboard_id, DashboardFeedValue.feed_key)
-    due = (DashboardFeedValue.next_run_at.isnot(None), DashboardFeedValue.next_run_at <= now)
+    due = (
+        DashboardFeedValue.feed_kind == KIND_TOOL,
+        DashboardFeedValue.next_run_at.isnot(None),
+        DashboardFeedValue.next_run_at <= now,
+    )
     ranked = (db.query(DashboardFeedValue.dashboard_id, DashboardFeedValue.feed_key,
                        func.row_number().over(partition_by=DashboardFeedValue.workspace_id,
                                               order_by=oldest_first).label("place"))

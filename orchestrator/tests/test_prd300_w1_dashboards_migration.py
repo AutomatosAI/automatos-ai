@@ -35,10 +35,24 @@ VERSIONS = ORCH / "alembic" / "versions"
 REVISION, PARENT = "prd300_w1_dashboards_20261210", "rooms_member_last_read_at_20261210"
 MIGRATION = VERSIONS / f"{REVISION}.py"
 WAVE_2 = VERSIONS / "prd300_w2_feed_tried_at_20261211.py"
-WAVE_2_COLUMNS = {("dashboard_feed_values", "tried_at")}
+PRD308_W1 = VERSIONS / "prd308_w1_telemetry_datasources_20261215.py"
+PRD308_W3 = VERSIONS / "prd308_w3_threshold_alerts_20261215.py"
+WAVE_2_COLUMNS = {
+    ("dashboard_feed_values", "tried_at"),
+    ("dashboard_feed_values", "feed_kind"),
+    ("dashboard_feed_values", "has_alert_rule"),
+    ("dashboard_feed_values", "alert_status"),
+    ("dashboard_feed_values", "alert_pending_since"),
+    ("dashboard_feed_values", "alert_active_fired_at"),
+    ("dashboard_feed_values", "alert_cooldown_until"),
+    ("dashboard_feed_values", "alert_clean_ticks"),
+    ("dashboard_feed_values", "alert_active_task_id"),
+    ("dashboard_feed_values", "alert_active_room_id"),
+}
 TABLES = ("dashboards", "dashboard_feed_values")
 INDEXES = ("ix_dashboards_workspace_updated", "ix_dashboard_feed_values_next_run",
            "ix_dashboard_feed_values_workspace")
+PRD308_W1_INDEXES = ("ix_dashboard_feed_values_kind_next_run",)
 ROW_WRITES = re.compile(r"\b(DELETE FROM|TRUNCATE|UPDATE \w+ SET|INSERT INTO|RENAME|ALTER TABLE)\b", re.IGNORECASE)
 COUNT_FEED_VALUES = "SELECT count(*) FROM dashboard_feed_values WHERE dashboard_id = CAST(:id AS uuid)"
 COUNT_DASHBOARDS = "SELECT count(*) FROM dashboards WHERE id = CAST(:id AS uuid)"
@@ -154,7 +168,7 @@ def test_the_models_declare_every_column_and_index_the_ddl_builds():
                 continue
             assert f"\n    {column.name} " in sql, (model.__tablename__, column.name)
     declared = {index.name for model in (Dashboard, DashboardFeedValue) for index in model.__table__.indexes}
-    assert declared == set(INDEXES)
+    assert declared == set(INDEXES) | set(PRD308_W1_INDEXES)
     assert [column.name for column in DashboardFeedValue.__table__.primary_key.columns] == ["dashboard_id",
                                                                                           "feed_key"]
 
@@ -175,8 +189,19 @@ def test_the_new_tables_are_classified_and_stay_behind_on_a_move():
 
 
 def _run(db, step: str, path: Path = MIGRATION) -> None:
+    from contextlib import nullcontext
+
     module = _module(path)
-    module.op = SimpleNamespace(execute=lambda sql: db.execute(text(sql)))
+    def _exec(sql):
+        # Test runs inside a savepoint transaction where CONCURRENTLY cannot execute.
+        cleaned = sql.replace(" CONCURRENTLY ", " ") if isinstance(sql, str) else sql
+        return db.execute(text(cleaned) if isinstance(cleaned, str) else cleaned)
+
+    module.op = SimpleNamespace(
+        execute=_exec,
+        get_bind=lambda: db,
+        get_context=lambda: SimpleNamespace(autocommit_block=nullcontext),
+    )
     getattr(module, step)()
 
 
@@ -212,8 +237,8 @@ def pg(db_session, seed_workspace):
 
 def test_over_create_all_the_upgrade_twice_changes_nothing(pg):
     before = _schema(pg.db)
-    assert len(before[0]) == 10 + 12
-    assert {name for name, _ in before[2]} >= set(INDEXES)
+    assert len(before[0]) == 10 + 21
+    assert {name for name, _ in before[2]} >= set(INDEXES) | set(PRD308_W1_INDEXES)
 
     _run(pg.db, "upgrade")
     _run(pg.db, "upgrade")
@@ -228,6 +253,8 @@ def test_the_migration_builds_what_create_all_builds(pg):
     assert _schema(pg.db) == ([], [], [])
     _run(pg.db, "upgrade")
     _run(pg.db, "upgrade", WAVE_2)
+    _run(pg.db, "upgrade", PRD308_W1)
+    _run(pg.db, "upgrade", PRD308_W3)
 
     assert _schema(pg.db) == before
 

@@ -152,11 +152,12 @@ def get_dashboard_catalogue() -> Dict[str, Any]:
 
 
 @router.get("/sources", dependencies=MANAGERS)
-def get_dashboard_sources(app: Optional[str] = Query(None), ctx: RequestContext = Depends(get_request_context_hybrid),
+def get_dashboard_sources(app: Optional[str] = Query(None), datasource: Optional[str] = Query(None),
+                          ctx: RequestContext = Depends(get_request_context_hybrid),
                           db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """What a dashboard can read: core's reads, modules' record types and the connected apps; with ``app``, that
-    app's read-only actions."""
-    return answered(lambda: dashboard_sources(db, caller_of(db, ctx), app))
+    """What a dashboard can read: core's reads, modules' record types, connected apps, and (when telemetry is
+    enabled) workspace datasources; with ``app``, its read-only actions; with ``datasource``, its D7 outline."""
+    return answered(lambda: dashboard_sources(db, caller_of(db, ctx), app, datasource=datasource))
 
 
 @router.post("/feeds/try", dependencies=MANAGERS)

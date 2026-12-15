@@ -115,6 +115,7 @@ EVENT_GROUPS: tuple[CatalogueGroup, ...] = (
         _own("watch_verdict", "Watcher verdict", "The watcher judged a run."),
         _own("watch_action", "Watcher action", "The watcher took a corrective step."),
         _own("watch_escalation", "Watcher escalation", "The watcher asked a person to step in."),
+        _own("dashboard_alert_fired", "Dashboard alert fired", "A live dashboard threshold alert fired."),
     )),
     CatalogueGroup("apps", "Apps, models and reports", (
         _ws("app_sign_in_expired", "App sign-in ended", "A connected app's sign-in ended and needs renewing."),

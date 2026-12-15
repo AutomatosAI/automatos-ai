@@ -1,5 +1,5 @@
 {
-  "route_count": 1177,
+  "route_count": 1185,
   "routes": [
     {
       "method": "GET",
@@ -1158,6 +1158,26 @@
       "path": "/api/dashboards/catalogue"
     },
     {
+      "method": "GET",
+      "path": "/api/dashboards/datasources"
+    },
+    {
+      "method": "POST",
+      "path": "/api/dashboards/datasources"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/dashboards/datasources/{datasource_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/dashboards/datasources/{datasource_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/dashboards/datasources/{datasource_id}/test"
+    },
+    {
       "method": "POST",
       "path": "/api/dashboards/draft"
     },
@@ -1196,6 +1216,14 @@
     {
       "method": "POST",
       "path": "/api/dashboards/{dashboard_id}/refresh"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dashboards/{dashboard_id}/stream"
+    },
+    {
+      "method": "POST",
+      "path": "/api/dashboards/{dashboard_id}/tiles/{feed_key}/investigate"
     },
     {
       "method": "PUT",
@@ -4444,6 +4472,10 @@
     {
       "method": "GET",
       "path": "/api/workspaces/current"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/current/alerts"
     },
     {
       "method": "GET",

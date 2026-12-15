@@ -5,7 +5,8 @@ tool and its tile tool are held to it. Each refusal is a ``PageProblem`` (422) w
 
 * **A chart of a new kind** binds each series' points to ``/feeds/<key>/data/points``, and that feed's shape gives
   the kind's data (``chart_kinds.SHAPES_FOR_DATA``): a series shape for points, a pairs shape for a scatter, a grid
-  shape for a heatmap and for a stacked chart of one series.
+  shape for a heatmap and for a stacked chart of one series. A telemetry feed (PRD-308) answers several series at
+  once, so each of its series binds to ``/feeds/<key>/data/series/<n>/points``.
 * **One scale**: the series of a kind that draws them on one axis (bars and a line, the stacked kinds, a radar)
   measure the same thing: all a count, or all an agg of the same field. A chart has one scale and no second axis,
   so two measures of different units or size are two tiles side by side.
@@ -16,7 +17,7 @@ tool and its tile tool are held to it. Each refusal is a ``PageProblem`` (422) w
 The four kinds a page could be before (``FIRST_KINDS``: bar, line, area, parts) are never refused here, whatever
 they bind, so every dashboard saved before still passes; nor is a series written as literal points (it has no feed).
 The same-measure test reads the aggregate and the field's name: two feeds may use one name for two units, which it
-cannot see.
+cannot see. A telemetry feed's shape names neither (its query does), so its series are left out of that test.
 """
 from __future__ import annotations
 
@@ -25,9 +26,9 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 from services.a2ui_pages.chart_kinds import (
     FIRST_KINDS, GRID_DATA, PAIRS_DATA, SHAPES_FOR_DATA, ChartKindRule, agreeing, data_of, rule_of,
 )
-from services.dashboards.feeds.definition import Feed
+from services.dashboards.feeds.definition import KIND_DATASOURCE, Feed
 from services.dashboards.feeds.describe import AGGREGATE_SAID, field_said
-from services.dashboards.figure_feed import bound_feed, own_feed
+from services.dashboards.figure_feed import bound_feed, is_telemetry_points, own_feed
 from services.dashboards.shapes.check import NUMBER_KINDS, SERIES
 from services.module_host.errors import shown
 from services.module_host.module_pages import UNFIT, PageProblem
@@ -47,6 +48,8 @@ NEEDS_WORDS: Mapping[str, str] = {
 WRONG_SHAPE = ("The chart {tile} is {said}, and its series {n} reads the feed '{key}', a {shape} shape: {said} "
                "{verb} {needs}.")
 NOT_POINTS = "The chart {tile} binds its series {n} to {path}: a chart's points are at /feeds/<key>/data/points."
+NOT_TELEMETRY_POINTS = ("The chart {tile} binds its series {n} to {path}: a telemetry feed's points are at "
+                        "/feeds/<key>/data/series/0/points for its first series, series/1 for its second.")
 NOT_ONE_SCALE = ("The chart {tile} is {said}, and its series measure different things ({first} and {second}): a "
                  "chart has one scale and no second axis, so give each measure its own tile, side by side.")
 TREND_NOT_OWN = ("The figure {tile} binds its trend to the feed '{key}', not its own feed '{own}': a trend comes "
@@ -82,6 +85,13 @@ def _measure_said(measure: Measure) -> str:
     return AGGREGATE_SAID.get(agg, agg).format(rows="rows", field=field_said(field or ""))
 
 
+def _points_refusal(feed: Optional[Feed], name: str) -> Optional[str]:
+    """The sentence for a series bound somewhere its feed keeps no points, or None where it keeps them."""
+    if feed is not None and feed.kind == KIND_DATASOURCE:
+        return None if is_telemetry_points(name) else NOT_TELEMETRY_POINTS
+    return None if feed is not None and name == POINTS_PATH else NOT_POINTS
+
+
 def _series_feeds(item: Mapping[str, Any], rule: ChartKindRule,
                   feeds: Mapping[str, Feed]) -> List[Mapping[str, Any]]:
     """The shapes the chart's bound series read, each fitted to the kind's data (module docstring)."""
@@ -93,8 +103,9 @@ def _series_feeds(item: Mapping[str, Any], rule: ChartKindRule,
         if bound is None:
             continue
         path, key, name = bound
-        if name != POINTS_PATH or key not in feeds:
-            raise _refused(NOT_POINTS.format(tile=_tile(item), n=n, path=shown(path)))
+        refusal = _points_refusal(feeds.get(key), name)
+        if refusal is not None:
+            raise _refused(refusal.format(tile=_tile(item), n=n, path=shown(path)))
         shape = feeds[key].shape
         if shape.get(SHAPE_KIND) not in SHAPES_FOR_DATA[needs]:
             raise _refused(WRONG_SHAPE.format(tile=_tile(item), said=rule.said, verb=agreeing(rule, READS), n=n,
@@ -105,7 +116,7 @@ def _series_feeds(item: Mapping[str, Any], rule: ChartKindRule,
 
 def _check_one_scale(item: Mapping[str, Any], rule: ChartKindRule, shapes: Sequence[Mapping[str, Any]]) -> None:
     """The bound series of a one-scale kind measure one thing (module docstring)."""
-    measures = [_measure(shape) for shape in shapes if shape.get(SHAPE_KIND) == SERIES]
+    measures = [_measure(shape) for shape in shapes if shape.get(SHAPE_KIND) == SERIES and Y in shape]
     # A count has no field and every other agg has one, so one field (or none) is one measure.
     other = next((measure for measure in measures[1:] if measure[0] != measures[0][0]), None)
     if other is not None:
@@ -153,6 +164,6 @@ def check_chart_fits(components: Sequence[Any], feeds: Sequence[Feed]) -> None:
 
 
 __all__ = [
-    "NOT_ONE_SCALE", "NOT_POINTS", "TREND_NOT_OWN", "TREND_NOT_TREND", "TREND_NO_FEED", "TREND_NO_TREND",
+    "NOT_ONE_SCALE", "NOT_POINTS", "NOT_TELEMETRY_POINTS", "TREND_NOT_OWN", "TREND_NOT_TREND", "TREND_NO_FEED", "TREND_NO_TREND",
     "WRONG_SHAPE", "check_chart_fits",
 ]

@@ -17,7 +17,7 @@
  * - More chart kinds (14 Dec 2026): the frame holds whether a chart shows its figures as a table ("Show the figures"
  *   in the menu, ./tile-figures.tsx) and hands the feed's shaped data down with it.
  */
-import { Loader2 } from 'lucide-react'
+import { AlertTriangle, Loader2 } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 import { REFRESHING } from '@/lib/dashboards/labels'
@@ -107,6 +107,30 @@ export function TileFrame({ componentId, label, feedKey, children }: TileFramePr
       <div className="flex min-h-[22px] items-center gap-2">
         <TileTitle componentId={componentId} label={label} />
         {refreshing && <RefreshingMark />}
+        {feed?.source.kind === 'datasource' && feedKey !== null && page.onInvestigateSpike && !page.onPickTile && (
+          <button
+            type="button"
+            disabled={page.investigatingFeed === feedKey}
+            data-investigate-spike={feed.alert_status === 'firing' ? 'firing' : 'idle'}
+            onClick={(e) => {
+              e.stopPropagation()
+              page.onInvestigateSpike?.(feedKey)
+            }}
+            className={cn(
+              'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-60',
+              feed.alert_status === 'firing'
+                ? 'border-destructive/50 bg-destructive/10 text-destructive hover:bg-destructive/15'
+                : 'border-border bg-background text-muted-foreground hover:text-foreground',
+            )}
+          >
+            {page.investigatingFeed === feedKey ? (
+              <Loader2 aria-hidden className="h-3 w-3 animate-spin" />
+            ) : (
+              feed.alert_status === 'firing' && <AlertTriangle aria-hidden className="h-3 w-3" />
+            )}
+            Investigate spike
+          </button>
+        )}
         <TileMenu componentId={componentId} label={label} figures={figures.item} />
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-1.5">

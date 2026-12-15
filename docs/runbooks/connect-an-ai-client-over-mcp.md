@@ -140,6 +140,12 @@ and a person approves or denies it in Studio, where the card names the key that 
 under the key's scopes as they stand then. The client reads the outcome with `get_approval`. No tool approves,
 denies or revokes: that stays a person's. A key holds at most 20 pending approvals.
 
+**A ticket that waits.** A ticket a key assigns to an agent can turn Blocked: where the workspace approves each
+ticket before an agent runs it, that approval is the board's own, not one the key asked for, so `list_approvals`
+does not show it to the key. `platform_get_task` and `platform_list_tasks` say why a ticket waits in
+`blocked_reason`, on a ticket that has a reason (for an approval it gives the approval's number). A person
+approves it in Studio.
+
 **Chat with an agent.** `chat_with_agent` sends one message to one agent and answers with the reply the turn
 saved. It waits at most 90 seconds; after that it answers that the turn is still running, and the turn goes on.
 
@@ -187,4 +193,5 @@ the sizes of our own lists, measured on 11 Dec 2026 with every category shown to
 | 413 | The request's body is past 1 MiB |
 | An empty tool list | The key holds `mcp:connect` and no scope that opens an action |
 | "waiting on a person" | The action waits for a person's approval in Studio (section 5) |
+| "Memory search error: the memory service failed." | The memory store could not make the search (its embedding provider refused the call, for example). It is not an empty memory: the cause is in the server log |
 | A refusal that names a limit | The key is over its requests or tokens a minute |
