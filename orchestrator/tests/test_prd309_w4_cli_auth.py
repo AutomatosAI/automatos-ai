@@ -1,10 +1,12 @@
 """PRD-309 Wave 4 (D9): Backend brokered PKCE CLI auth unit & route contract tests."""
 from __future__ import annotations
 
+import json
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
+from uuid import uuid4
 
 import pytest
 from fastapi import HTTPException
@@ -25,6 +27,7 @@ from core.auth.cli_sign_in import (
     validate_state,
     verify_pkce_s256,
 )
+from core.auth.principal import AUTH_SESSION_CLAIM_SOURCE
 from core.auth.session_lane import SESSION_AUTH_TYPE
 
 
@@ -39,6 +42,8 @@ def test_strict_loopback_redirect_uri_and_pkce_validation():
         "http://127.0.0.1:43210/callback?x=1",
         "http://user@127.0.0.1:43210/callback",
         "https://evil.example.com/callback",
+        "http://127.0.0.1:43210/callback\r\nX-Injected: 1",
+        " http://127.0.0.1:43210/callback",
     ):
         with pytest.raises(CliSignInError):
             validate_cli_redirect_uri(bad)
@@ -84,6 +89,7 @@ def test_single_use_code_store_and_multi_person_fail_closed(monkeypatch):
         redirect_uri="http://127.0.0.1:51234/callback",
         auth_time_iso=datetime.now(timezone.utc).isoformat(),
         sid="idp-sid-1",
+        authorizing_session_id=str(uuid4()),
     )
     code = issue_cli_code(payload, ttl_seconds=60)
     first = consume_cli_code(code)
@@ -96,7 +102,7 @@ def test_single_use_code_store_and_multi_person_fail_closed(monkeypatch):
         issue_cli_code(payload)
 
 
-def test_authorize_and_exchange_end_to_end_and_replay_refusal(monkeypatch):
+def test_authorize_exchange_real_float_auth_time_revocation_and_whoami(monkeypatch):
     monkeypatch.setattr(editions, "current", lambda: SimpleNamespace(issues_sessions=True, multi_person=False))
     monkeypatch.setattr(cli_sign_in, "_get_redis_conn", lambda: None)
 
@@ -104,27 +110,68 @@ def test_authorize_and_exchange_end_to_end_and_replay_refusal(monkeypatch):
     challenge = compute_s256_challenge(verifier)
     state = secrets.token_urlsafe(24)
     redirect_uri = "http://127.0.0.1:54321/callback"
-    now = datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc).replace(microsecond=0)
+    now_ts = now.timestamp()
+    auth_sess_id = uuid4()
 
     fake_req = SimpleNamespace(cookies={}, headers={}, client=SimpleNamespace(host="127.0.0.1"))
+    # Real Enterprise session_lane shape: raw_claims carries float auth_time, source="auth_session", user_id int, session_id str
     fake_ctx = SimpleNamespace(
         auth_type=SESSION_AUTH_TYPE,
         workspace_id="11111111-1111-1111-1111-111111111111",
-        user=SimpleNamespace(id=42, email="dave@acme.example", raw_claims={"auth_time": now.isoformat()}),
+        user=SimpleNamespace(
+            id="dave@acme.example",
+            email="dave@acme.example",
+            workspace_role="owner",
+            system_role="admin",
+            raw_claims={
+                "source": AUTH_SESSION_CLAIM_SOURCE,
+                "user_id": 42,
+                "session_id": str(auth_sess_id),
+                "auth_time": now_ts,
+            },
+        ),
     )
 
-    class _FakeDb:
-        def query(self, *_a):
-            return SimpleNamespace(filter=lambda *_f: SimpleNamespace(first=lambda: ("dave@acme.example",)))
+    session_live = {"live": True}
 
-        def commit(self):
-            pass
+    class _FakeDb:
+        def query(self, *cols):
+            col_names = [getattr(c, "key", str(c)) for c in cols]
+            if col_names == ["idp_session_id"]:
+                return SimpleNamespace(filter=lambda *_f: SimpleNamespace(first=lambda: ("idp-sid-9",)))
+            if col_names == ["revoked_at", "idle_expires_at", "absolute_expires_at"]:
+                exp = now + timedelta(hours=1)
+                val = (None, exp, exp) if session_live["live"] else (now, exp, exp)
+                return SimpleNamespace(filter=lambda *_f: SimpleNamespace(first=lambda: val))
+            return SimpleNamespace(filter=lambda *_f: SimpleNamespace(first=lambda: ("dave@acme.example",)))
 
         def rollback(self):
             pass
 
-    monkeypatch.setattr(auth_cli, "_lookup_session_sid", lambda _db, _ctx: "idp-sid-9")
-    monkeypatch.setattr(auth_cli, "session_auth_time", lambda _ctx: now)
+    # 1. Missing auth_time fails closed (never fabricates datetime.now())
+    no_auth_ctx = SimpleNamespace(
+        auth_type=SESSION_AUTH_TYPE,
+        workspace_id="11111111-1111-1111-1111-111111111111",
+        user=SimpleNamespace(
+            id="dave@acme.example",
+            email="dave@acme.example",
+            raw_claims={"source": AUTH_SESSION_CLAIM_SOURCE, "user_id": 42},
+        ),
+    )
+    with pytest.raises(HTTPException) as missing_at:
+        auth_cli.authorize_cli_sign_in(
+            auth_cli.CliAuthorizeBody(
+                code_challenge=challenge, code_challenge_method="S256", redirect_uri=redirect_uri, state=state
+            ),
+            fake_req,
+            ctx=no_auth_ctx,
+            db=_FakeDb(),
+        )
+    assert missing_at.value.status_code == 403
+    assert missing_at.value.headers.get("Cache-Control") == "no-store"
+
+    # 2. Real float auth_time succeeds without AttributeError
     auth_resp = auth_cli.authorize_cli_sign_in(
         auth_cli.CliAuthorizeBody(
             code_challenge=challenge, code_challenge_method="S256", redirect_uri=redirect_uri, state=state
@@ -134,17 +181,14 @@ def test_authorize_and_exchange_end_to_end_and_replay_refusal(monkeypatch):
         db=_FakeDb(),
     )
     assert auth_resp.status_code == 200
-    import json
-
     body = json.loads(auth_resp.body)
-    parsed = urlparse(body["redirect_url"])
-    qs = parse_qs(parsed.query)
+    qs = parse_qs(urlparse(body["redirect_url"]).query)
     assert qs["state"][0] == state
     code = qs["code"][0]
 
-    # Issue a second code to test wrong verifier refusal
+    # 3. Wrong verifier refuses with 401 + no-store and spends the code
     code2 = issue_cli_code(
-        PendingCliCode(42, "11111111-1111-1111-1111-111111111111", challenge, redirect_uri, now.isoformat(), "idp-sid-9")
+        PendingCliCode(42, "11111111-1111-1111-1111-111111111111", challenge, redirect_uri, now.isoformat(), "idp-sid-9", str(auth_sess_id))
     )
     with pytest.raises(HTTPException) as bad_exc:
         auth_cli.exchange_cli_code(
@@ -153,9 +197,24 @@ def test_authorize_and_exchange_end_to_end_and_replay_refusal(monkeypatch):
             db=_FakeDb(),
         )
     assert bad_exc.value.status_code == 401
-    assert consume_cli_code(code2) is None  # spent even on wrong verifier
+    assert bad_exc.value.headers.get("Cache-Control") == "no-store"
+    assert consume_cli_code(code2) is None
 
-    # Valid exchange issues ams_ session preserving fresh auth_time
+    # 4. Revoked authorizing browser session before exchange refuses with 401
+    code_revoked = issue_cli_code(
+        PendingCliCode(42, "11111111-1111-1111-1111-111111111111", challenge, redirect_uri, now.isoformat(), "idp-sid-9", str(auth_sess_id))
+    )
+    session_live["live"] = False
+    with pytest.raises(HTTPException) as rev_exc:
+        auth_cli.exchange_cli_code(
+            auth_cli.CliExchangeBody(code=code_revoked, code_verifier=verifier, redirect_uri=redirect_uri),
+            fake_req,
+            db=_FakeDb(),
+        )
+    assert rev_exc.value.status_code == 401
+    session_live["live"] = True
+
+    # 5. Valid exchange issues ams_ session preserving real float-derived auth_time
     issued_calls = []
 
     def _fake_issue_session(_db, **kw):
@@ -174,11 +233,10 @@ def test_authorize_and_exchange_end_to_end_and_replay_refusal(monkeypatch):
         db=_FakeDb(),
     )
     assert ex_resp.status_code == 200
-    ex_body = json.loads(ex_resp.body)
-    assert ex_body["session_token"] == "ams_fake_session_token_value"
+    assert json.loads(ex_resp.body)["session_token"] == "ams_fake_session_token_value"
     assert issued_calls[0]["auth_time"] == now
 
-    # Replay of same code fails with 401
+    # 6. Replay fails with 401
     with pytest.raises(HTTPException) as replay_exc:
         auth_cli.exchange_cli_code(
             auth_cli.CliExchangeBody(code=code, code_verifier=verifier, redirect_uri=redirect_uri),
@@ -186,3 +244,14 @@ def test_authorize_and_exchange_end_to_end_and_replay_refusal(monkeypatch):
             db=_FakeDb(),
         )
     assert replay_exc.value.status_code == 401
+
+    # 7. whoami returns real role + float-derived ISO auth_time, and _require_human_caller blocks api_key/sdk_key
+    who_resp = auth_cli.get_cli_whoami(ctx=fake_ctx)
+    assert who_resp.status_code == 200
+    who_body = json.loads(who_resp.body)
+    assert who_body["role"] == "admin"
+    assert who_body["auth_time"] == now.isoformat()
+    for bad_auth in ("sdk_key", "api_key"):
+        with pytest.raises(HTTPException) as key_exc:
+            auth_cli._require_human_caller(ctx=SimpleNamespace(auth_type=bad_auth))
+        assert key_exc.value.status_code == 403

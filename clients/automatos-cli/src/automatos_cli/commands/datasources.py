@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import os
+import re
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import quote
 
 import click
 
@@ -14,6 +16,14 @@ from automatos_cli.rest_client import HumanApiClient
 from automatos_cli.session import resolve_human_connection
 
 AUTH_MODES = ("none", "bearer", "basic", "header", "proxy_token", "cluster_proxy")
+_SAFE_DS_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
+
+
+def _safe_datasource_id(raw: str) -> str:
+    cleaned = (raw or "").strip()
+    if not cleaned or cleaned in (".", "..") or ".." in cleaned or not _SAFE_DS_ID_RE.fullmatch(cleaned):
+        raise ConfigError(f"Invalid datasource ID '{raw}': must be a plain identifier (no '/', '..', '?', '#', or spaces).")
+    return quote(cleaned, safe="")
 
 
 def _human_client(ctx: AppContext) -> HumanApiClient:
@@ -153,8 +163,9 @@ def datasources_update(
         patch["is_enabled"] = enabled
     if not patch:
         raise ConfigError("Provide at least one field option to update.")
+    safe_id = _safe_datasource_id(datasource_id)
     with _human_client(ctx) as client:
-        updated = client.request_json("PATCH", f"/api/dashboards/datasources/{datasource_id}", json_body=patch)
+        updated = client.request_json("PATCH", f"/api/dashboards/datasources/{safe_id}", json_body=patch)
     emit_data(updated, ctx.output_mode)
 
 
@@ -163,8 +174,9 @@ def datasources_update(
 @click.argument("datasource_id")
 @click.pass_obj
 def datasources_test(ctx: AppContext, datasource_id: str) -> None:
+    safe_id = _safe_datasource_id(datasource_id)
     with _human_client(ctx) as client:
-        res = client.request_json("POST", f"/api/dashboards/datasources/{datasource_id}/test")
+        res = client.request_json("POST", f"/api/dashboards/datasources/{safe_id}/test")
     rows = [(k, v) for k, v in (res.items() if isinstance(res, dict) else [])]
     emit_data(res, ctx.output_mode, table_headers=("FIELD", "VALUE"), table_rows=rows)
 
@@ -175,10 +187,11 @@ def datasources_test(ctx: AppContext, datasource_id: str) -> None:
 @click.option("--force", is_flag=True, help="Detach dependent dashboard feeds and delete.")
 @click.pass_obj
 def datasources_delete(ctx: AppContext, datasource_id: str, force: bool) -> None:
+    safe_id = _safe_datasource_id(datasource_id)
     with _human_client(ctx) as client:
         res = client.request_json(
             "DELETE",
-            f"/api/dashboards/datasources/{datasource_id}",
+            f"/api/dashboards/datasources/{safe_id}",
             params={"force": "true"} if force else None,
         )
     if ctx.output_mode == OutputMode.TABLE:

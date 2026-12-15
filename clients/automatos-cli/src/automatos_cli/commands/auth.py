@@ -23,7 +23,7 @@ from automatos_cli.config import (
     validate_profile_name,
 )
 from automatos_cli.context import AppContext
-from automatos_cli.errors import ConfigError
+from automatos_cli.errors import CliError, ConfigError
 from automatos_cli.output import OutputMode, emit_data
 from automatos_cli.pkce_login import run_brokered_pkce_login
 from automatos_cli.rest_client import HumanApiClient
@@ -214,12 +214,30 @@ def auth_logout(ctx: AppContext, as_user: bool) -> None:
         sessions_map = load_sessions(sess_path, env=environ)
         if target not in sessions_map:
             raise ConfigError(f"No human session stored for profile '{target}'.")
+        stored_session = sessions_map[target]
+        server_revoked = False
+        if stored_session.mode == "oidc_broker" and stored_session.session_token and stored_session.url:
+            ctx.active_secret = stored_session.session_token
+            try:
+                with HumanApiClient(
+                    stored_session.url,
+                    stored_session.session_token,
+                    timeout=resolve_timeout(ctx.timeout, environ),
+                    allow_insecure_http=stored_session.allow_insecure_http or ctx.allow_insecure_http,
+                    verbose=ctx.verbose,
+                    transport=ctx.transport,
+                ) as client:
+                    client.request_json("POST", "/api/v1/auth/sign-out")
+                    server_revoked = True
+            except CliError:
+                server_revoked = False
         del sessions_map[target]
         save_sessions(sessions_map, sess_path, env=environ)
         if ctx.output_mode == OutputMode.TABLE:
-            click.echo(f"Cleared stored human session for profile '{target}'.")
+            suffix = " (server session revoked)" if server_revoked else ""
+            click.echo(f"Cleared stored human session for profile '{target}'{suffix}.")
             return
-        emit_data({"logged_out_user": target}, ctx.output_mode)
+        emit_data({"logged_out_user": target, "server_revoked": server_revoked}, ctx.output_mode)
         return
     if not target or target not in cfg.profiles:
         raise ConfigError(f"Profile '{target or '<none>'}' is not configured.")

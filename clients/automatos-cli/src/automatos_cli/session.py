@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import stat
 import tempfile
 from dataclasses import dataclass
@@ -31,8 +32,21 @@ from automatos_cli.config import (
 )
 from automatos_cli.errors import ConfigError
 
-KEYRING_SERVICE = "automatos-cli-session"
 ENV_SESSION_TOKEN = "AUTOMATOS_SESSION_TOKEN"
+_TOKEN_RE = re.compile(r"^[\x21-\x7E]{1,4096}$")
+
+
+def validate_session_token(token: str) -> str:
+    """Validate a human session bearer token (printable ASCII, no whitespace/control chars, never ak_srv_)."""
+    cleaned = (token or "").strip()
+    if not cleaned or not _TOKEN_RE.fullmatch(cleaned):
+        raise ConfigError("Session token must be non-empty printable ASCII without spaces or control characters.")
+    if cleaned.startswith("ak_srv_"):
+        raise ConfigError(
+            "Server keys (ak_srv_) cannot be used for human credential/datasource routes. "
+            "Run 'automatos auth login --user'."
+        )
+    return cleaned
 
 
 @dataclass(frozen=True)
@@ -74,11 +88,18 @@ def default_session_path(
 def normalize_api_base_url(url: str, *, allow_insecure_http: bool = False) -> str:
     """Normalize an Automatos server URL to its root origin/base without trailing ``/api/v1/mcp``."""
     cleaned = (url or "").strip().rstrip("/")
-    parsed = urlparse(cleaned)
+    try:
+        parsed = urlparse(cleaned)
+    except ValueError as exc:
+        raise ConfigError(f"Invalid URL '{url}': {exc}") from exc
     scheme = (parsed.scheme or "").lower()
     host = (parsed.hostname or "").lower()
     if scheme not in ("http", "https") or not host:
         raise ConfigError(f"Invalid URL '{url}': expected https://<host>.")
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        raise ConfigError(f"Invalid port in URL '{url}': {exc}") from exc
     if parsed.username is not None or parsed.password is not None:
         raise ConfigError("URL must not contain embedded userinfo credentials.")
     if parsed.query or parsed.fragment:
@@ -103,33 +124,10 @@ def _check_session_permissions(path: Path, env: Mapping[str, str]) -> None:
         )
 
 
-def _keyring_load(profile: str) -> Optional[str]:
-    try:
-        import keyring  # type: ignore[import-not-found]
-
-        return keyring.get_password(KEYRING_SERVICE, profile)
-    except Exception:  # noqa: BLE001 — optional dependency / headless Linux without secret service
-        return None
-
-
-def _keyring_save(profile: str, token: str) -> bool:
-    try:
-        import keyring  # type: ignore[import-not-found]
-
-        if token:
-            keyring.set_password(KEYRING_SERVICE, profile, token)
-        else:
-            keyring.delete_password(KEYRING_SERVICE, profile)
-        return True
-    except Exception:  # noqa: BLE001
-        return False
-
-
 def load_sessions(
     path: Optional[Path] = None,
     *,
     env: Optional[Mapping[str, str]] = None,
-    use_keyring: bool = False,
 ) -> Dict[str, HumanSession]:
     """Load stored human sessions from ``session.json`` (enforcing POSIX ``0600``)."""
     environ = env if env is not None else os.environ
@@ -147,14 +145,11 @@ def load_sessions(
     for name, entry in (raw.get("sessions") or {}).items():
         if not isinstance(entry, dict):
             continue
-        token = str(entry.get("session_token") or "")
-        if not token and use_keyring and entry.get("token_in_keyring") is True:
-            token = _keyring_load(str(name)) or ""
         out[str(name)] = HumanSession(
             profile=str(name),
             url=str(entry.get("url") or ""),
             mode=str(entry.get("mode") or "oidc_broker"),
-            session_token=token,
+            session_token=str(entry.get("session_token") or ""),
             email=entry.get("email"),
             workspace_id=entry.get("workspace_id"),
             idle_expires_at=entry.get("idle_expires_at"),
@@ -169,7 +164,6 @@ def save_sessions(
     path: Optional[Path] = None,
     *,
     env: Optional[Mapping[str, str]] = None,
-    use_keyring: bool = False,
 ) -> Path:
     """Atomically persist ``session.json`` with ``0700`` parent dir and ``0600`` mode."""
     environ = env if env is not None else os.environ
@@ -180,12 +174,10 @@ def save_sessions(
     serialized: Dict[str, Any] = {}
     for name in sorted(sessions_map):
         s = sessions_map[name]
-        stored_in_keyring = bool(use_keyring and s.session_token and _keyring_save(name, s.session_token))
         serialized[name] = {
             "url": s.url,
             "mode": s.mode,
-            "session_token": "" if stored_in_keyring else s.session_token,
-            "token_in_keyring": stored_in_keyring,
+            "session_token": s.session_token,
             "email": s.email,
             "workspace_id": s.workspace_id,
             "idle_expires_at": s.idle_expires_at,
@@ -209,6 +201,15 @@ def save_sessions(
     return sess_path
 
 
+def _stored_allows_insecure_http(stored: Optional[HumanSession], chosen_url: str) -> bool:
+    if not (stored and stored.allow_insecure_http and stored.url):
+        return False
+    try:
+        return url_origin(chosen_url) == url_origin(stored.url)
+    except ValueError:
+        return False
+
+
 def resolve_human_connection(
     *,
     url_flag: Optional[str] = None,
@@ -221,7 +222,8 @@ def resolve_human_connection(
     """Resolve an authenticated human REST connection (strictly host-bound, never using ``ak_srv_``)."""
     environ = env if env is not None else os.environ
     explicit_url = (url_flag or "").strip() or (environ.get(ENV_URL) or "").strip() or None
-    env_token = (environ.get(ENV_SESSION_TOKEN) or "").strip() or None
+    raw_env_token = environ.get(ENV_SESSION_TOKEN)
+    env_token = validate_session_token(raw_env_token) if (raw_env_token or "").strip() else None
     cfg = load_config(config_path, env=environ)
     profile_name = validate_profile_name(
         profile_flag or environ.get(ENV_PROFILE) or cfg.default_profile or DEFAULT_PROFILE_NAME
@@ -237,13 +239,11 @@ def resolve_human_connection(
             "No Automatos URL configured. Run 'automatos auth login --user --url <url>' first."
         )
     explicit_http = allow_insecure_http_flag or env_truthy(environ.get(ENV_ALLOW_INSECURE_HTTP))
-    allow_http = explicit_http or bool(stored and stored.allow_insecure_http)
+    allow_http = explicit_http or _stored_allows_insecure_http(stored, chosen_url)
     base_url = normalize_api_base_url(chosen_url, allow_insecure_http=allow_http)
     timeout = resolve_timeout(timeout_flag, environ)
 
     if env_token:
-        if env_token.startswith("ak_srv_"):
-            raise ConfigError("Server keys (ak_srv_) cannot be used for human credential/datasource routes. Run 'automatos auth login --user'.")
         return ResolvedHumanConnection(base_url, env_token, "oidc_broker", None, timeout, allow_http)
 
     if stored is None:
@@ -255,8 +255,10 @@ def resolve_human_connection(
         raise ConfigError(
             f"Refusing to send stored human session for '{profile_name}' ({stored.url}) to a different origin ({base_url})."
         )
-    if stored.mode == "oidc_broker" and not stored.session_token:
-        raise ConfigError(f"Human session for '{profile_name}' is empty. Run 'automatos auth login --user --url {base_url}'.")
+    if stored.mode == "oidc_broker":
+        if not stored.session_token:
+            raise ConfigError(f"Human session for '{profile_name}' is empty. Run 'automatos auth login --user --url {base_url}'.")
+        validate_session_token(stored.session_token)
     return ResolvedHumanConnection(
         base_url=base_url,
         session_token=stored.session_token or None,

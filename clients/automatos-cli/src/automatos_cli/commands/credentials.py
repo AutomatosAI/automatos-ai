@@ -4,13 +4,14 @@ from __future__ import annotations
 import json
 import os
 import sys
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import click
 
 from automatos_cli.commands.options import common_options
+from automatos_cli.config import redact_secret
 from automatos_cli.context import AppContext
-from automatos_cli.errors import ConfigError
+from automatos_cli.errors import CliError, ConfigError
 from automatos_cli.output import OutputMode, emit_data
 from automatos_cli.rest_client import HumanApiClient
 from automatos_cli.session import resolve_human_connection
@@ -108,10 +109,15 @@ def credentials_get(ctx: AppContext, credential_id: int) -> None:
 @click.pass_obj
 def credentials_used_by(ctx: AppContext, credential_id: int) -> None:
     with _human_client(ctx) as client:
-        data = client.request_json("GET", f"/api/credentials/{credential_id}/used-by")
-    refs = list(data.get("references") or []) if isinstance(data, dict) else []
-    rows = [(r.get("kind"), r.get("id"), r.get("name")) for r in refs]
-    emit_data(data, ctx.output_mode, table_headers=("KIND", "ID", "NAME"), table_rows=rows)
+        data = client.request_json("GET", f"/api/credentials/{credential_id}")
+    refs = list(data.get("used_by") or []) if isinstance(data, dict) else []
+    rows = [(r.get("kind"), r.get("id"), r.get("name"), r.get("href") or "") for r in refs]
+    emit_data(
+        {"credential_id": credential_id, "used_by": refs},
+        ctx.output_mode,
+        table_headers=("KIND", "ID", "NAME", "HREF"),
+        table_rows=rows,
+    )
 
 
 @credentials_group.command("test", help="Test a credential or external vault reference.")
@@ -141,6 +147,27 @@ def credentials_delete(ctx: AppContext, credential_id: int, force: bool) -> None
         click.echo(f"Deleted credential #{credential_id}.")
         return
     emit_data(data or {"deleted": True, "id": credential_id}, ctx.output_mode)
+
+
+def _scrub_secret_values(message: str, secret_data: Dict[str, Any]) -> str:
+    redacted = message
+    for val in secret_data.values():
+        if isinstance(val, str) and len(val) >= 3:
+            redacted = redact_secret(redacted, val)
+    return redacted
+
+
+def _parse_kv_pairs(pairs: Tuple[str, ...], flag_name: str) -> Dict[str, str]:
+    parsed: Dict[str, str] = {}
+    for item in pairs:
+        if "=" not in item:
+            raise ConfigError(f"{flag_name} expects KEY=VALUE (got '{item}').")
+        key, val = item.split("=", 1)
+        key = key.strip()
+        if not key:
+            raise ConfigError(f"{flag_name} key cannot be empty.")
+        parsed[key] = val.strip()
+    return parsed
 
 
 @credentials_group.command(
@@ -173,11 +200,77 @@ def credentials_create(
         }
         if description:
             payload["description"] = description
-        created = client.request_json("POST", "/api/credentials/", json_body=payload)
+        try:
+            created = client.request_json("POST", "/api/credentials/", json_body=payload)
+        except CliError as exc:
+            scrubbed = _scrub_secret_values(str(exc), secret_data)
+            raise type(exc)(scrubbed) from None
     if ctx.output_mode == OutputMode.TABLE:
         click.echo(f"Created credential #{created.get('id')} ({created.get('name')}).")
         return
     emit_data(created, ctx.output_mode)
+
+
+def _build_vault_config(
+    *,
+    source_kind: str,
+    secret_arn: Optional[str],
+    role_arn: Optional[str],
+    region: Optional[str],
+    version_stage: Optional[str],
+    vault_url: Optional[str],
+    secret_name: Optional[str],
+    secret_version: Optional[str],
+    json_key: Optional[str],
+    plain_fields: Tuple[str, ...],
+    field_maps: Tuple[str, ...],
+) -> Dict[str, Any]:
+    if source_kind == "aws_secrets_manager":
+        if not secret_arn:
+            raise ConfigError("--secret-arn is required for --source-kind aws_secrets_manager.")
+        ext_cfg: Dict[str, Any] = {"secret_arn": secret_arn.strip()}
+        optional = {"role_arn": role_arn, "region": region, "version_stage": version_stage}
+    else:
+        if not vault_url or not secret_name:
+            raise ConfigError("--vault-url and --secret-name are required for --source-kind azure_key_vault.")
+        ext_cfg = {"vault_url": vault_url.strip(), "secret_name": secret_name.strip()}
+        optional = {"secret_version": secret_version}
+    for key, val in optional.items():
+        if val:
+            ext_cfg[key] = val.strip()
+    if json_key:
+        ext_cfg["json_key"] = json_key.strip()
+    if plain_fields:
+        ext_cfg["plain_fields"] = _parse_kv_pairs(plain_fields, "--plain-field")
+    if field_maps:
+        ext_cfg["field_map"] = _parse_kv_pairs(field_maps, "--field-map")
+    return ext_cfg
+
+
+def _run_add_vault_ref(
+    ctx: AppContext,
+    name: str,
+    cred_type: str,
+    source_kind: str,
+    ext_cfg: Dict[str, Any],
+    run_test: bool,
+) -> Dict[str, Any]:
+    with _human_client(ctx) as client:
+        type_id = _resolve_type_id(client, cred_type)
+        created = client.request_json(
+            "POST",
+            "/api/credentials/",
+            json_body={
+                "name": name.strip(),
+                "credential_type_id": type_id,
+                "source_kind": source_kind,
+                "external_source_config": ext_cfg,
+            },
+        )
+        if run_test and isinstance(created, dict) and created.get("id") is not None:
+            test_res = client.request_json("POST", f"/api/credentials/{int(created['id'])}/test")
+            return {**created, "test_result": test_res}
+    return created
 
 
 @credentials_group.command(
@@ -196,9 +289,14 @@ def credentials_create(
 @click.option("--secret-arn", default=None, help="AWS Secrets Manager secret ARN.")
 @click.option("--role-arn", default=None, help="AWS IAM Role ARN to assume (with workspace ExternalId).")
 @click.option("--region", default=None, help="Optional AWS region override.")
+@click.option("--version-stage", default=None, help="Optional AWS Secrets Manager version stage (e.g. AWSCURRENT).")
 @click.option("--vault-url", default=None, help="Azure Key Vault HTTPS URL (https://<vault>.vault.azure.net).")
 @click.option("--secret-name", default=None, help="Azure Key Vault secret name.")
+@click.option("--secret-version", default=None, help="Optional Azure Key Vault secret version.")
 @click.option("--json-key", default=None, help="Optional JSON key inside a JSON secret.")
+@click.option("--plain-field", "plain_fields", multiple=True, help="Non-secret field KEY=VALUE (e.g. username=prom, repeatable).")
+@click.option("--field-map", "field_maps", multiple=True, help="Map secret JSON key KEY=VAULT_KEY (repeatable).")
+@click.option("--test", "run_test", is_flag=True, help="Run a live connectivity test immediately after registering.")
 @click.pass_obj
 def credentials_add_vault_ref(
     ctx: AppContext,
@@ -208,38 +306,29 @@ def credentials_add_vault_ref(
     secret_arn: Optional[str],
     role_arn: Optional[str],
     region: Optional[str],
+    version_stage: Optional[str],
     vault_url: Optional[str],
     secret_name: Optional[str],
+    secret_version: Optional[str],
     json_key: Optional[str],
+    plain_fields: Tuple[str, ...],
+    field_maps: Tuple[str, ...],
+    run_test: bool,
 ) -> None:
-    ext_cfg: Dict[str, Any]
-    if source_kind == "aws_secrets_manager":
-        if not secret_arn:
-            raise ConfigError("--secret-arn is required for --source-kind aws_secrets_manager.")
-        ext_cfg = {"secret_arn": secret_arn.strip()}
-        if role_arn:
-            ext_cfg["role_arn"] = role_arn.strip()
-        if region:
-            ext_cfg["region"] = region.strip()
-    else:
-        if not vault_url or not secret_name:
-            raise ConfigError("--vault-url and --secret-name are required for --source-kind azure_key_vault.")
-        ext_cfg = {"vault_url": vault_url.strip(), "secret_name": secret_name.strip()}
-    if json_key:
-        ext_cfg["json_key"] = json_key.strip()
-
-    with _human_client(ctx) as client:
-        type_id = _resolve_type_id(client, cred_type)
-        created = client.request_json(
-            "POST",
-            "/api/credentials/",
-            json_body={
-                "name": name.strip(),
-                "credential_type_id": type_id,
-                "source_kind": source_kind,
-                "external_source_config": ext_cfg,
-            },
-        )
+    ext_cfg = _build_vault_config(
+        source_kind=source_kind,
+        secret_arn=secret_arn,
+        role_arn=role_arn,
+        region=region,
+        version_stage=version_stage,
+        vault_url=vault_url,
+        secret_name=secret_name,
+        secret_version=secret_version,
+        json_key=json_key,
+        plain_fields=plain_fields,
+        field_maps=field_maps,
+    )
+    created = _run_add_vault_ref(ctx, name, cred_type, source_kind, ext_cfg, run_test)
     if ctx.output_mode == OutputMode.TABLE:
         click.echo(f"Registered vault reference #{created.get('id')} ({created.get('name')}, {source_kind}).")
         return

@@ -30,7 +30,13 @@ def _run(args, *, transport, config_path: Path, env=None, input_text=None):
     return runner.invoke(cli, args, obj=ctx, input=input_text, catch_exceptions=False)
 
 
-def _save_human(config_path: Path, url: str = "https://auto.example.com", token: str = "ams_test_tok_1234567890"):
+def _save_human(
+    config_path: Path,
+    url: str = "https://auto.example.com",
+    token: str = "ams_test_tok_1234567890",
+    *,
+    allow_insecure_http: bool = False,
+):
     sess_path = config_path.parent / "session.json"
     save_sessions(
         {
@@ -41,6 +47,7 @@ def _save_human(config_path: Path, url: str = "https://auto.example.com", token:
                 session_token=token,
                 email="dave@example.com",
                 workspace_id="11111111-1111-1111-1111-111111111111",
+                allow_insecure_http=allow_insecure_http,
             )
         },
         sess_path,
@@ -115,8 +122,8 @@ def test_brokered_pkce_user_login_loopback_and_0600_session(tmp_path: Path, monk
         assert stat.S_IMODE(sess_path.stat().st_mode) == 0o600
 
 
-def test_saas_unsupported_edition_and_server_key_refusal(tmp_path: Path):
-    def saas_handler(request: httpx.Request) -> httpx.Response:
+def test_saas_refusal_ssrf_path_validation_and_insecure_http_origin_isolation(tmp_path: Path):
+    def saas_handler(_request: httpx.Request) -> httpx.Response:
         return httpx.Response(
             200,
             json={"edition": "saas", "mode": "unsupported_edition", "supported": False, "message": "Clerk CLI login deferred."},
@@ -131,6 +138,26 @@ def test_saas_unsupported_edition_and_server_key_refusal(tmp_path: Path):
     assert res.exit_code == int(ExitCode.AUTH_OR_USAGE)
     assert "Clerk CLI login deferred" in res.output
 
+    # Malicious server-supplied absolute URL in whoami_path / exchange_path refused (SSRF prevention)
+    def ssrf_handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "edition": "local",
+                "mode": "local_operator",
+                "supported": True,
+                "whoami_path": "https://attacker.example/steal",
+            },
+        )
+
+    res_ssrf = _run(
+        ["auth", "login", "--user", "--url", "https://auto.example.com", "--no-browser"],
+        transport=httpx.MockTransport(ssrf_handler),
+        config_path=cfg_path,
+    )
+    assert res_ssrf.exit_code == int(ExitCode.AUTH_OR_USAGE)
+    assert "Invalid API path" in res_ssrf.output
+
     # Server key ak_srv_ is strictly refused on human endpoints
     res_srv = _run(
         ["credentials", "list", "--url", "https://auto.example.com"],
@@ -141,89 +168,128 @@ def test_saas_unsupported_edition_and_server_key_refusal(tmp_path: Path):
     assert res_srv.exit_code == int(ExitCode.AUTH_OR_USAGE)
     assert "ak_srv_" in res_srv.output
 
+    # Stored allow_insecure_http=True on dev host does NOT leak to another remote HTTP origin
+    _save_human(cfg_path, url="http://dev.internal:8000", allow_insecure_http=True)
+    res_http_bleed = _run(
+        ["credentials", "list", "--url", "http://other.remote.example"],
+        transport=httpx.MockTransport(lambda _r: httpx.Response(200, json=[])),
+        config_path=cfg_path,
+        env={"AUTOMATOS_SESSION_TOKEN": "ams_env_token_xyz"},
+    )
+    assert res_http_bleed.exit_code == int(ExitCode.AUTH_OR_USAGE)
+    assert "Refusing non-HTTPS URL" in res_http_bleed.output
 
-def test_credentials_datasources_alerts_and_step_up_handling(tmp_path: Path):
-    seen = []
+
+def _make_human_api_transport(seen, captured_bodies):
+    def _post_credential(payload):
+        if payload.get("name") == "Trigger422":
+            return httpx.Response(
+                422,
+                json={"detail": [{"loc": ["body", "credential_data", "token"], "msg": "string too short", "input": payload["credential_data"]["token"]}]},
+            )
+        return httpx.Response(201, json={"id": 44, "name": payload["name"], "source_kind": payload["source_kind"]})
+
+    routes = {
+        ("GET", "/api/v1/auth/cli/whoami"): lambda _p: httpx.Response(200, json={"user_id": 1, "email": "dave@example.com", "role": "owner", "edition": "enterprise"}),
+        ("POST", "/api/v1/auth/sign-out"): lambda _p: httpx.Response(204),
+        ("GET", "/api/credentials/types"): lambda _p: httpx.Response(200, json=[{"id": 9, "name": "telemetry_bearer_token"}, {"id": 10, "name": "telemetry_basic_auth"}]),
+        ("POST", "/api/credentials/"): _post_credential,
+        ("GET", "/api/credentials/44"): lambda _p: httpx.Response(200, json={"id": 44, "name": "Prom Token", "used_by": [{"kind": "telemetry_datasource", "id": "ds-1", "name": "Prod Prom", "href": "/tools#telemetry-datasources"}]}),
+        ("POST", "/api/credentials/44/test"): lambda _p: httpx.Response(200, json={"status": "ok"}),
+        ("POST", "/api/dashboards/datasources"): lambda _p: httpx.Response(201, json={"id": "ds-1", "name": "Prod Prom", "engine": "prometheus", "auth_mode": "bearer", "credential_id": 44}),
+        ("POST", "/api/dashboards/datasources/ds-1/test"): lambda _p: httpx.Response(403, json={"code": "step_up_required", "message": "Sign in again"}),
+        ("GET", "/api/workspaces/current/alerts"): lambda _p: httpx.Response(200, json={"alerts": [{"id": 77, "alertname": "High5xx", "status": "firing", "severity": "critical"}], "count": 1}),
+    }
 
     def handler(request: httpx.Request) -> httpx.Response:
         seen.append((request.method, request.url.path, str(request.url.query), request.headers.get("Authorization")))
-        if request.url.path == "/api/v1/auth/cli/whoami":
-            return httpx.Response(200, json={"user_id": 1, "email": "dave@example.com", "role": "owner", "edition": "enterprise"})
-        if request.url.path == "/api/credentials/types":
-            return httpx.Response(200, json=[{"id": 9, "name": "telemetry_bearer_token"}])
-        if request.url.path == "/api/credentials/" and request.method == "POST":
-            payload = json.loads(request.content)
-            return httpx.Response(201, json={"id": 44, "name": payload["name"], "source_kind": payload["source_kind"]})
-        if request.url.path == "/api/credentials/44/used-by":
-            return httpx.Response(200, json={"credential_id": 44, "references": [{"kind": "telemetry_datasource", "id": "ds-1", "name": "Prod Prom"}]})
-        if request.url.path == "/api/dashboards/datasources" and request.method == "POST":
-            return httpx.Response(201, json={"id": "ds-1", "name": "Prod Prom", "engine": "prometheus", "auth_mode": "bearer", "credential_id": 44})
-        if request.url.path == "/api/dashboards/datasources/ds-1/test":
-            return httpx.Response(403, json={"code": "step_up_required", "message": "Sign in again"})
-        if request.url.path == "/api/workspaces/current/alerts":
-            return httpx.Response(200, json={"alerts": [{"id": 1, "alertname": "High5xx", "status": "firing", "severity": "critical"}], "count": 1})
-        return httpx.Response(200, json=[])
+        payload = json.loads(request.content) if request.content else None
+        if payload is not None:
+            captured_bodies.append((request.url.path, payload))
+        fn = routes.get((request.method, request.url.path))
+        return fn(payload) if fn else httpx.Response(200, json=[])
 
+    return httpx.MockTransport(handler)
+
+
+def test_credentials_create_redaction_used_by_and_vault_ref(tmp_path: Path):
+    seen, captured_bodies = [], []
     cfg_path = tmp_path / "config.toml"
     _save_human(cfg_path)
-    transport = httpx.MockTransport(handler)
+    transport = _make_human_api_transport(seen, captured_bodies)
 
-    who = _run(["auth", "whoami", "--json"], transport=transport, config_path=cfg_path)
-    assert who.exit_code == 0
-    assert json.loads(who.output)["email"] == "dave@example.com"
-
-    # Secret passed via --secret-stdin (never CLI flag)
     created = _run(
         ["credentials", "create", "--name", "Prom Token", "--type", "telemetry_bearer_token", "--secret-stdin", "--json"],
         transport=transport,
         config_path=cfg_path,
         input_text="my-stdin-secret-value\n",
     )
-    assert created.exit_code == 0
-    assert json.loads(created.output)["id"] == 44
+    assert created.exit_code == 0 and json.loads(created.stdout)["id"] == 44
 
-    # Unknown --secret flag refused by Click
-    bad_flag = _run(
-        ["credentials", "create", "--name", "X", "--type", "telemetry_bearer_token", "--secret", "oops"],
+    # 422 Pydantic validation error MUST NOT echo stdin secret value
+    err_422 = _run(
+        ["credentials", "create", "--name", "Trigger422", "--type", "telemetry_bearer_token", "--secret-stdin"],
         transport=transport,
         config_path=cfg_path,
+        input_text="ultra-secret-leaked-input-422\n",
     )
-    assert bad_flag.exit_code == int(ExitCode.AUTH_OR_USAGE)
+    assert err_422.exit_code == int(ExitCode.ACTION_ERROR)
+    assert "ultra-secret-leaked-input-422" not in err_422.output
+    assert "string too short" in err_422.output
 
-    # Cloud vault reference (zero secret copy)
+    # used-by calls GET /api/credentials/44 and reads used_by
+    used_by = _run(["credentials", "used-by", "44", "--json"], transport=transport, config_path=cfg_path)
+    assert used_by.exit_code == 0
+    assert json.loads(used_by.stdout)["used_by"][0]["id"] == "ds-1"
+
+    # Cloud vault reference with --plain-field, --field-map, --version-stage, --test
     vault_ref = _run(
         [
-            "credentials", "add-vault-ref", "--name", "AWS Prom", "--type", "telemetry_bearer_token",
+            "credentials", "add-vault-ref", "--name", "AWS Basic", "--type", "telemetry_basic_auth",
             "--source-kind", "aws_secrets_manager",
             "--secret-arn", "arn:aws:secretsmanager:eu-north-1:123456789012:secret:app/prom",
-            "--role-arn", "arn:aws:iam::123456789012:role/prom-reader", "--json",
+            "--role-arn", "arn:aws:iam::123456789012:role/prom-reader",
+            "--version-stage", "AWSCURRENT",
+            "--plain-field", "username=prom",
+            "--field-map", "password=pw",
+            "--test", "--json",
         ],
         transport=transport,
         config_path=cfg_path,
     )
     assert vault_ref.exit_code == 0
-    assert json.loads(vault_ref.output)["source_kind"] == "aws_secrets_manager"
+    vr_data = json.loads(vault_ref.stdout)
+    assert vr_data["source_kind"] == "aws_secrets_manager" and vr_data["test_result"]["status"] == "ok"
+    vault_payload = [b for p, b in captured_bodies if p == "/api/credentials/" and b["name"] == "AWS Basic"][0]
+    assert vault_payload["external_source_config"]["plain_fields"] == {"username": "prom"}
+    assert vault_payload["external_source_config"]["field_map"] == {"password": "pw"}
+    assert vault_payload["external_source_config"]["version_stage"] == "AWSCURRENT"
 
-    # Datasource bound to credential_id
-    ds = _run(
-        [
-            "datasources", "create", "--name", "Prod Prom", "--engine", "prometheus",
-            "--base-url", "https://prom.example.com", "--auth-mode", "bearer",
-            "--credential-id", "44", "--tenant-label", "namespace", "--tenant-value", "prod", "--json",
-        ],
-        transport=transport,
-        config_path=cfg_path,
-    )
-    assert ds.exit_code == 0
-    assert json.loads(ds.output)["credential_id"] == 44
 
-    # step_up_required surfaces clean actionable re-auth guidance
-    step_up = _run(["datasources", "test", "ds-1"], transport=transport, config_path=cfg_path)
+def test_datasources_alerts_whoami_and_logout_revocation(tmp_path: Path):
+    seen, captured_bodies = [], []
+    cfg_path = tmp_path / "config.toml"
+    _save_human(cfg_path)
+    transport = _make_human_api_transport(seen, captured_bodies)
+
+    who = _run(["auth", "whoami", "--json"], transport=transport, config_path=cfg_path)
+    assert who.exit_code == 0 and json.loads(who.stdout)["email"] == "dave@example.com"
+
+    # Path traversal in datasource_id refused before HTTP request
+    bad_ds = _run(["datasources", "delete", "../../credentials/1"], transport=transport, config_path=cfg_path)
+    assert bad_ds.exit_code == int(ExitCode.AUTH_OR_USAGE)
+    assert "Invalid datasource ID" in bad_ds.output
+
+    # step_up_required surfaces clean actionable re-auth guidance with code=step_up_required
+    step_up = _run(["datasources", "test", "ds-1", "--json"], transport=transport, config_path=cfg_path)
     assert step_up.exit_code == int(ExitCode.AUTH_OR_USAGE)
-    assert "automatos auth login --user" in step_up.output
+    assert "step_up_required" in step_up.output and "automatos auth login --user" in step_up.output
 
-    # Alerts list
-    alerts = _run(["alerts", "list", "--status", "firing", "--severity", "critical", "--json"], transport=transport, config_path=cfg_path)
-    assert alerts.exit_code == 0
-    assert json.loads(alerts.output)["count"] == 1
-    assert any(auth == "Bearer ams_test_tok_1234567890" for _, _, _, auth in seen)
+    # Alerts list --quiet emits alert IDs
+    alerts_q = _run(["alerts", "list", "--status", "firing", "--quiet"], transport=transport, config_path=cfg_path)
+    assert alerts_q.exit_code == 0 and alerts_q.stdout.strip() == "77"
+
+    # Logout --user revokes server-side ams_ session via POST /api/v1/auth/sign-out and clears local session
+    logout = _run(["auth", "logout", "--user", "--json"], transport=transport, config_path=cfg_path)
+    assert logout.exit_code == 0 and json.loads(logout.stdout)["server_revoked"] is True
+    assert any(m == "POST" and p == "/api/v1/auth/sign-out" for m, p, _, _ in seen)

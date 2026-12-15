@@ -4,6 +4,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import re
 import secrets
 import sys
 import threading
@@ -16,11 +17,12 @@ from urllib.parse import parse_qs, urlencode, urlparse
 import httpx
 
 from automatos_cli.errors import AuthError, ConfigError
-from automatos_cli.rest_client import HumanApiClient
+from automatos_cli.rest_client import HumanApiClient, validate_relative_api_path
 
 CALLBACK_HOST = "127.0.0.1"
 CALLBACK_PATH = "/callback"
 DEFAULT_LOGIN_TIMEOUT_SECONDS = 180.0
+_SAFE_ERR_RE = re.compile(r"[^A-Za-z0-9_.-]")
 
 
 @dataclass(frozen=True)
@@ -61,15 +63,19 @@ class _LoopbackCallbackServer:
                 code = (qs.get("code") or [None])[0]
                 state = (qs.get("state") or [None])[0]
                 if err:
-                    parent.error = f"Sign-in refused by server ({err})."
+                    safe_err = _SAFE_ERR_RE.sub("", str(err))[:64] or "refused"
+                    parent.error = f"Sign-in refused by server ({safe_err})."
+                    status_code = 400
                     body = b"<html><body><h3>Sign-in cancelled or refused.</h3><p>You may close this tab.</p></body></html>"
                 elif not code or not state or not hmac.compare_digest(state, parent.expected_state):
                     parent.error = "Invalid or mismatched OAuth callback state."
+                    status_code = 400
                     body = b"<html><body><h3>Invalid callback state.</h3><p>Retry from your terminal.</p></body></html>"
                 else:
                     parent.code = code
+                    status_code = 200
                     body = b"<html><body><h3>Automatos CLI authorized.</h3><p>You may close this tab and return to your terminal.</p></body></html>"
-                self.send_response(200)
+                self.send_response(status_code)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Cache-Control", "no-store")
                 self.end_headers()
@@ -105,6 +111,8 @@ class _LoopbackCallbackServer:
 
     def close(self) -> None:
         self._done.set()
+        if self._thread.is_alive() and threading.current_thread() is not self._thread:
+            self._thread.join(timeout=1.5)
         try:
             self._server.server_close()
         except OSError:
@@ -112,7 +120,7 @@ class _LoopbackCallbackServer:
 
 
 def build_authorize_url(base_url: str, authorize_page: str, pkce: PkcePair, redirect_uri: str) -> str:
-    page = authorize_page if authorize_page.startswith("/") else f"/{authorize_page}"
+    page = validate_relative_api_path(authorize_page)
     qs = urlencode(
         {
             "code_challenge": pkce.challenge,
@@ -148,7 +156,8 @@ def run_brokered_pkce_login(
         if not cfg.get("supported"):
             raise ConfigError(str(cfg.get("message") or f"Human CLI login is not supported for mode '{mode}'."))
         if mode == "local_operator":
-            who = client.request_json("GET", str(cfg.get("whoami_path") or "/api/v1/auth/cli/whoami"))
+            whoami_path = validate_relative_api_path(str(cfg.get("whoami_path") or "/api/v1/auth/cli/whoami"))
+            who = client.request_json("GET", whoami_path)
             return {"mode": mode, "session_token": "", "whoami": who}
         if mode == "local_paired":
             raise ConfigError(str(cfg.get("message") or "This local install requires device pairing."))
@@ -169,7 +178,7 @@ def run_brokered_pkce_login(
         finally:
             listener.close()
 
-        exchange_path = str(cfg.get("exchange_path") or "/api/v1/auth/cli/exchange")
+        exchange_path = validate_relative_api_path(str(cfg.get("exchange_path") or "/api/v1/auth/cli/exchange"))
         exchanged = client.request_json(
             "POST",
             exchange_path,

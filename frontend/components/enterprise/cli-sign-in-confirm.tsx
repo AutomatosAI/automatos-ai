@@ -11,7 +11,7 @@ import { useSearchParams } from 'next/navigation'
 
 import { Button } from '@/components/ui/button'
 import { apiBaseUrl } from '@/lib/api-base-url'
-import { sessionHeadersForAnyMethod, withSession } from '@/lib/enterprise/session-transport'
+import { enterpriseWorkspaceHeaders, withSession } from '@/lib/enterprise/session-transport'
 
 const CHALLENGE_RE = /^[A-Za-z0-9_-]{43}$/
 const STATE_RE = /^[A-Za-z0-9._~-]{16,128}$/
@@ -24,7 +24,8 @@ interface ParsedCliRequest {
   readonly state: string
 }
 
-function parseCliRequest(params: URLSearchParams): ParsedCliRequest | null {
+function parseCliRequest(params: URLSearchParams | null): ParsedCliRequest | null {
+  if (!params) return null
   const challenge = (params.get('code_challenge') ?? '').trim()
   const method = (params.get('code_challenge_method') ?? '').trim()
   const redirectUri = (params.get('redirect_uri') ?? '').trim()
@@ -38,6 +39,7 @@ function parseCliRequest(params: URLSearchParams): ParsedCliRequest | null {
   }
   const port = Number(parsed.port)
   if (parsed.protocol !== 'http:' || parsed.hostname !== '127.0.0.1' || parsed.pathname !== '/callback') return null
+  if (parsed.username || parsed.password) return null
   if (!Number.isInteger(port) || port < 1024 || port > 65535 || parsed.search || parsed.hash) return null
   return { codeChallenge: challenge, codeChallengeMethod: 'S256', redirectUri: `http://127.0.0.1:${port}/callback`, port, state }
 }
@@ -60,17 +62,19 @@ function CliSignInCard() {
     setBusy(true)
     setStatus(null)
     try {
-      const resp = await fetch(`${apiBaseUrl()}/api/v1/auth/cli/authorize`, {
-        method: 'POST',
-        ...withSession(),
-        headers: { 'Content-Type': 'application/json', ...sessionHeadersForAnyMethod() },
-        body: JSON.stringify({
-          code_challenge: req.codeChallenge,
-          code_challenge_method: req.codeChallengeMethod,
-          redirect_uri: req.redirectUri,
-          state: req.state,
+      const resp = await fetch(
+        `${apiBaseUrl()}/api/v1/auth/cli/authorize`,
+        withSession({
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', ...enterpriseWorkspaceHeaders() },
+          body: JSON.stringify({
+            code_challenge: req.codeChallenge,
+            code_challenge_method: req.codeChallengeMethod,
+            redirect_uri: req.redirectUri,
+            state: req.state,
+          }),
         }),
-      })
+      )
       if (resp.status === 401) {
         redirectToSignIn(false)
         return

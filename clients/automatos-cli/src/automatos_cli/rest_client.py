@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import sys
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 import httpx
 
@@ -11,6 +11,7 @@ from automatos_cli.config import redact_secret
 from automatos_cli.errors import (
     ActionError,
     AuthError,
+    ConfigError,
     PermissionDeniedError,
     RouteUnavailableError,
     TransientError,
@@ -21,6 +22,31 @@ from automatos_cli.session import normalize_api_base_url
 class StepUpRequiredError(PermissionDeniedError):
     """Raised when a mutating credential/datasource route requires fresh step-up authentication."""
 
+    code = "step_up_required"
+
+
+def validate_relative_api_path(path: str) -> str:
+    """Validate a server-relative API path to prevent httpx base_url override / SSRF."""
+    if not isinstance(path, str) or not path.startswith("/") or path.startswith("//") or "://" in path:
+        raise ConfigError(f"Invalid API path '{path}': expected a single-leading-slash relative path.")
+    if any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in path):
+        raise ConfigError("API path must not contain whitespace or control characters.")
+    return path
+
+
+def _format_pydantic_detail(items: List[Any]) -> str:
+    """Format FastAPI/Pydantic v2 validation error lists using only ``loc`` and ``msg`` (never ``input``)."""
+    parts: List[str] = []
+    for entry in items[:6]:
+        if isinstance(entry, dict):
+            loc = entry.get("loc")
+            loc_str = ".".join(str(p) for p in loc) if isinstance(loc, list) else str(loc or "field")
+            msg = str(entry.get("msg") or "invalid value")
+            parts.append(f"{loc_str}: {msg}")
+        else:
+            parts.append("validation error")
+    return "; ".join(parts) or "invalid request payload"
+
 
 def _error_detail(resp: httpx.Response) -> tuple[Optional[str], str]:
     try:
@@ -30,18 +56,24 @@ def _error_detail(resp: httpx.Response) -> tuple[Optional[str], str]:
     if isinstance(body, dict):
         detail = body.get("detail")
         if isinstance(detail, dict):
-            return detail.get("code"), str(detail.get("message") or detail)
+            return (
+                str(detail["code"]) if detail.get("code") else None,
+                str(detail.get("message") or detail.get("code") or "request failed"),
+            )
+        if isinstance(detail, list):
+            return "validation_error", _format_pydantic_detail(detail)
         code = body.get("code")
         msg = detail if isinstance(detail, str) else body.get("message")
-        return (str(code) if code else None), str(msg or body)
-    return None, str(body)
+        return (str(code) if code else None), str(msg or "request failed")
+    return None, "request failed"
 
 
-def _check_rest_status(resp: httpx.Response, url: str) -> None:
+def _check_rest_status(resp: httpx.Response, url: str, *, secret: Optional[str] = None) -> None:
     code = resp.status_code
     if 200 <= code < 300:
         return
-    err_code, detail = _error_detail(resp)
+    err_code, raw_detail = _error_detail(resp)
+    detail = redact_secret(raw_detail, secret)
     if code == 401:
         raise AuthError(
             f"Human authentication failed (401): {detail or 'session missing or expired'}. "
@@ -118,13 +150,14 @@ class HumanApiClient:
         params: Optional[Mapping[str, Any]] = None,
         json_body: Optional[Mapping[str, Any]] = None,
     ) -> Any:
-        self._log(f"{method} {self.base_url}{path}")
+        safe_path = validate_relative_api_path(path)
+        self._log(f"{method} {self.base_url}{safe_path}")
         try:
-            resp = self._client.request(method, path, params=params, json=json_body)
+            resp = self._client.request(method, safe_path, params=params, json=json_body)
         except httpx.TransportError as exc:
             detail = redact_secret(str(exc), self._token).strip() or type(exc).__name__
-            raise TransientError(f"Network error contacting {self.base_url}{path}: {detail}") from exc
-        _check_rest_status(resp, f"{self.base_url}{path}")
+            raise TransientError(f"Network error contacting {self.base_url}{safe_path}: {detail}") from exc
+        _check_rest_status(resp, f"{self.base_url}{safe_path}", secret=self._token or None)
         if resp.status_code == 204 or not resp.content:
             return {}
         try:

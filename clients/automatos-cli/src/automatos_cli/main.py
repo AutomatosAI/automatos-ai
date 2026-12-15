@@ -25,13 +25,14 @@ from automatos_cli.context import AppContext
 from automatos_cli.errors import CliError
 from automatos_cli.exit_codes import ExitCode
 from automatos_cli.output import emit_error, resolve_output_mode
+from automatos_cli.session import ENV_SESSION_TOKEN
 
 
 def _active_secret(ctx_obj: AppContext) -> Optional[str]:
     if ctx_obj.active_secret:
         return ctx_obj.active_secret
     environ = ctx_obj.env if ctx_obj.env is not None else os.environ
-    return (environ.get(ENV_API_KEY) or "").strip() or None
+    return (environ.get(ENV_SESSION_TOKEN) or "").strip() or (environ.get(ENV_API_KEY) or "").strip() or None
 
 
 def _handle_cli_exception(exc: Exception, ctx_obj: AppContext) -> int:

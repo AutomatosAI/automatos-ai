@@ -61,11 +61,14 @@ class PendingCliCode:
     redirect_uri: str
     auth_time_iso: str
     sid: Optional[str]
+    authorizing_session_id: Optional[str] = None
 
 
 def validate_cli_redirect_uri(uri: str) -> str:
     """Strictly validate ``http://127.0.0.1:<1024..65535>/callback`` (RFC 8252 loopback)."""
-    raw = (uri or "").strip()
+    if not isinstance(uri, str) or not uri or any(ord(ch) <= 0x20 or ord(ch) == 0x7F for ch in uri):
+        raise CliSignInError("CLI redirect_uri must not contain whitespace or control characters.")
+    raw = uri
     try:
         parsed = urlparse(raw)
     except ValueError as exc:
@@ -142,6 +145,15 @@ def _sweep_local_locked(now: float) -> None:
         _LOCAL_STORE.pop(k, None)
 
 
+def _close_redis_conn(conn: Any) -> None:
+    close = getattr(conn, "close", None)
+    if callable(close):
+        try:
+            close()
+        except Exception:  # noqa: BLE001
+            pass
+
+
 def issue_cli_code(payload: PendingCliCode, *, ttl_seconds: int = CLI_CODE_TTL_SECONDS) -> str:
     """Mint a single-use CLI authorization code and persist its SHA-256-indexed payload."""
     raw_code = secrets.token_urlsafe(CLI_CODE_BYTES)
@@ -154,6 +166,7 @@ def issue_cli_code(payload: PendingCliCode, *, ttl_seconds: int = CLI_CODE_TTL_S
             "redirect_uri": payload.redirect_uri,
             "auth_time_iso": payload.auth_time_iso,
             "sid": payload.sid,
+            "authorizing_session_id": payload.authorizing_session_id,
         },
         separators=(",", ":"),
     )
@@ -164,6 +177,8 @@ def issue_cli_code(payload: PendingCliCode, *, ttl_seconds: int = CLI_CODE_TTL_S
             return raw_code
         except Exception as exc:  # noqa: BLE001
             logger.warning("CLI auth code Redis write failed: %s", type(exc).__name__)
+        finally:
+            _close_redis_conn(conn)
     if not _allow_local_fallback():
         raise CliCodeStoreUnavailable("CLI sign-in store is temporarily unavailable; try again.")
     with _LOCAL_LOCK:
@@ -200,6 +215,8 @@ def consume_cli_code(raw_code: str) -> Optional[PendingCliCode]:
             logger.warning("CLI auth code Redis consume failed: %s", type(exc).__name__)
             if not _allow_local_fallback():
                 raise CliCodeStoreUnavailable("CLI sign-in store is temporarily unavailable.") from None
+        finally:
+            _close_redis_conn(conn)
     elif not _allow_local_fallback():
         raise CliCodeStoreUnavailable("CLI sign-in store is temporarily unavailable.")
     if raw_json is None and _allow_local_fallback():
@@ -220,6 +237,7 @@ def consume_cli_code(raw_code: str) -> Optional[PendingCliCode]:
             redirect_uri=str(data["redirect_uri"]),
             auth_time_iso=str(data["auth_time_iso"]),
             sid=data.get("sid"),
+            authorizing_session_id=data.get("authorizing_session_id"),
         )
     except (ValueError, KeyError, TypeError):
         return None
