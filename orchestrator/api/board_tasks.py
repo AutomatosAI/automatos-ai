@@ -2109,7 +2109,8 @@ def _launch_task_execution(
                 "task_id": task_id,
                 "workspace_id": workspace_id,
             }
-            handoff = (task_row.planning_data or {}).get("alert_handoff") if task_row else None
+            planning = getattr(task_row, "planning_data", None)
+            handoff = planning.get("alert_handoff") if isinstance(planning, dict) else None
             raw_cap = handoff.get("token_budget_cap") if isinstance(handoff, dict) else None
             if isinstance(raw_cap, int) and not isinstance(raw_cap, bool) and raw_cap > 0:
                 run_context["token_budget_cap"] = raw_cap
