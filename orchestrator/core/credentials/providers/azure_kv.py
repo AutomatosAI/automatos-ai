@@ -68,6 +68,19 @@ def _token_request_payload(tenant_id: str, client_id: str, assertion: str) -> Tu
     return token_url, body
 
 
+def _parse_json_field(resp: httpx.Response, field: str, label: str) -> str:
+    try:
+        payload = resp.json()
+    except (ValueError, AttributeError) as exc:
+        raise ExternalSourceValidationError(f"{label} returned invalid JSON") from exc
+    if not isinstance(payload, dict) or payload.get(field) is None:
+        raise ExternalSourceValidationError(f"{label} response missing {field}")
+    value = str(payload[field])
+    if field == "access_token" and not value:
+        raise ExternalSourceValidationError(f"{label} response missing {field}")
+    return value
+
+
 def fetch_azure_secret_sync(
     cfg: Dict[str, Any],
     schema_definition: Any,
@@ -91,9 +104,7 @@ def fetch_azure_secret_sync(
         raise ExternalSourceValidationError(
             f"Azure Workload Identity token exchange failed (HTTP {tok_resp.status_code})"
         )
-    access_token = (tok_resp.json() or {}).get("access_token")
-    if not access_token:
-        raise ExternalSourceValidationError("Azure token response missing access_token")
+    access_token = _parse_json_field(tok_resp, "access_token", "Azure token")
 
     with httpx.Client(
         transport=PinnedTransport(purpose="vault"),
@@ -108,10 +119,8 @@ def fetch_azure_secret_sync(
         raise ExternalSourceValidationError(
             f"Azure Key Vault secret read failed (HTTP {kv_resp.status_code})"
         )
-    val = (kv_resp.json() or {}).get("value")
-    if val is None:
-        raise ExternalSourceValidationError("Azure Key Vault response missing value")
-    return map_remote_secret_to_fields(str(val), cfg, schema_definition)
+    val = _parse_json_field(kv_resp, "value", "Azure Key Vault")
+    return map_remote_secret_to_fields(val, cfg, schema_definition)
 
 
 async def fetch_azure_secret_async(
@@ -144,9 +153,7 @@ async def fetch_azure_secret_async(
             raise ExternalSourceValidationError(
                 f"Azure Workload Identity token exchange failed (HTTP {tok_resp.status_code})"
             )
-        access_token = (tok_resp.json() or {}).get("access_token")
-        if not access_token:
-            raise ExternalSourceValidationError("Azure token response missing access_token")
+        access_token = _parse_json_field(tok_resp, "access_token", "Azure token")
 
         kv_req = build_pinned_request(
             client,
@@ -161,7 +168,5 @@ async def fetch_azure_secret_async(
         raise ExternalSourceValidationError(
             f"Azure Key Vault secret read failed (HTTP {kv_resp.status_code})"
         )
-    val = (kv_resp.json() or {}).get("value")
-    if val is None:
-        raise ExternalSourceValidationError("Azure Key Vault response missing value")
-    return map_remote_secret_to_fields(str(val), cfg, schema_definition)
+    val = _parse_json_field(kv_resp, "value", "Azure Key Vault")
+    return map_remote_secret_to_fields(val, cfg, schema_definition)

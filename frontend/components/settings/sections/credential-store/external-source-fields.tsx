@@ -5,8 +5,11 @@
  * lets workspace managers bind a credential to AWS Secrets Manager (IAM Role + ExternalId) or
  * Azure Key Vault (AKS Workload Identity) with zero secret bytes copied into Automatos Postgres.
  */
+import { useState } from 'react'
 import { useWorkspace } from '@/hooks/use-workspace'
+import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { isSaaS } from '@/lib/auth-edition'
 import type { CredentialSourceKind, CredentialType } from '@/lib/api/credentials'
 
 import { plainFields } from './credential-model'
@@ -46,6 +49,9 @@ export function SourceKindSelector({
   readonly value: CredentialSourceKind
   readonly onChange: (next: CredentialSourceKind) => void
 }) {
+  const options = isSaaS
+    ? SOURCE_OPTIONS.filter((opt) => opt.value !== 'azure_key_vault')
+    : SOURCE_OPTIONS
   return (
     <div className="flex flex-col gap-1.5" data-testid="credential-source-selector">
       <label htmlFor="credential-source-kind" className="text-[13px] font-medium text-foreground">
@@ -57,7 +63,7 @@ export function SourceKindSelector({
         onChange={(e) => onChange(e.target.value as CredentialSourceKind)}
         className="h-9 rounded-md border border-input bg-background px-3 text-[13px] text-foreground"
       >
-        {SOURCE_OPTIONS.map((opt) => (
+        {options.map((opt) => (
           <option key={opt.value} value={opt.value}>
             {opt.label}
           </option>
@@ -88,6 +94,7 @@ export function ExternalSourceFields({
   readonly onChangePlain: (name: string, value: string) => void
 }) {
   const { workspaceId } = useWorkspace()
+  const [copiedExternalId, setCopiedExternalId] = useState(false)
   const nonSecret = plainFields(type.schema_definition)
 
   return (
@@ -124,9 +131,24 @@ export function ExternalSourceFields({
             </div>
           </div>
           {workspaceId && (
-            <p className="m-0 rounded bg-muted/60 px-2.5 py-1.5 font-mono text-[11.5px] text-muted-foreground" data-testid="aws-external-id-hint">
-              Trust policy ExternalId: <span className="text-foreground">{workspaceId}</span>
-            </p>
+            <div className="flex items-center justify-between gap-2 rounded bg-muted/60 px-2.5 py-1.5" data-testid="aws-external-id-hint">
+              <p className="m-0 font-mono text-[11.5px] text-muted-foreground">
+                Trust policy ExternalId: <span className="text-foreground">{workspaceId}</span>
+              </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-6 px-2 text-[11px]"
+                onClick={() => {
+                  void navigator.clipboard?.writeText(workspaceId)
+                  setCopiedExternalId(true)
+                  setTimeout(() => setCopiedExternalId(false), 1500)
+                }}
+              >
+                {copiedExternalId ? 'Copied' : 'Copy'}
+              </Button>
+            </div>
           )}
         </>
       ) : (

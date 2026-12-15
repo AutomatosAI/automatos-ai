@@ -22,6 +22,7 @@ def record_driver_audit(
     action: str,
     success: bool,
     user_id: Optional[str] = None,
+    workspace_id: Optional[Any] = None,
     error_message: Optional[str] = None,
     metadata: Optional[Dict[str, Any]] = None,
 ) -> None:
@@ -30,11 +31,23 @@ def record_driver_audit(
     If persistence fails, rolls back and raises ``DriverAuditError`` so the caller
     withholds the minted or refreshed token.
     """
+    from core.credentials.external_sources import compute_actor_hash
+    from core.models.credentials import Credential
+
     try:
+        resolved_ws = workspace_id
+        if resolved_ws is None and credential_id is not None:
+            resolved_ws = (
+                db.query(Credential.workspace_id)
+                .filter(Credential.id == credential_id)
+                .scalar()
+            )
         entry = CredentialAuditLog(
             credential_id=credential_id,
+            workspace_id=resolved_ws,
             action=action,
             user_id=user_id,
+            actor_hash=compute_actor_hash(user_id),
             success=bool(success),
             error_message=(error_message or "")[:500] or None,
             audit_metadata=dict(metadata or {}),

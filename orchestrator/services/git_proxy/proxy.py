@@ -109,8 +109,10 @@ async def _mint_upstream_auth(
     )
     if cred is None:
         raise GitGrantAuthError("Bound GitHub App credential is missing or inactive.")
-    from core.credentials.resolver import resolve_credential_row_sync
-    data = resolve_credential_row_sync(db, cred, service_name="git_proxy")
+    from core.credentials.resolver import get_credential_resolver
+    data = await get_credential_resolver().resolve_credential_by_id_async(
+        db, cred.workspace_id, cred.id, service_name="git_proxy"
+    )
     perm_level = "write" if write else "read"
     try:
         minted = await mint_installation_token(

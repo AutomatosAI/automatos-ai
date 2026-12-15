@@ -15,6 +15,7 @@ export interface DetailEdits {
   readonly description?: string
   readonly tags?: readonly string[]
   readonly data?: Readonly<Record<string, unknown>>
+  readonly externalSourceConfig?: Readonly<Record<string, unknown>>
 }
 
 /** Saves one secret on its own via server-side partial merge. An empty value is never sent. */
@@ -30,7 +31,9 @@ export async function saveDetails(id: number, edits: DetailEdits): Promise<Crede
     ...(edits.name !== undefined && { name: edits.name.trim() }),
     ...(edits.description !== undefined && { description: edits.description }),
     ...(edits.tags !== undefined && { tags: [...edits.tags] }),
-    ...(edits.data && { credential_data: { ...edits.data } }),
+    ...(edits.externalSourceConfig
+      ? { external_source_config: { ...edits.externalSourceConfig } }
+      : edits.data && { credential_data: { ...edits.data } }),
   }
   return updateCredential(id, body)
 }

@@ -34,6 +34,7 @@ from core.credentials.service import (
 )
 from core.credentials.encryption import EncryptionKeyError
 from core.credentials.external_sources import (
+    ExternalSourceValidationError,
     SOURCE_INTERNAL,
     secret_names_for_external_config,
     split_plain_and_secret_flags,
@@ -207,6 +208,30 @@ async def get_credential_type_by_name(
 # Credential CRUD Endpoints
 # ============================================================================
 
+def _extract_response_field_summary(
+    store: CredentialStore,
+    cred: Credential,
+    cred_type: CredentialType,
+    source_kind: str,
+    ext_cfg: Optional[Dict[str, Any]],
+    include_detail: bool,
+) -> tuple[List[str], Dict[str, Any], List[str]]:
+    if source_kind != SOURCE_INTERNAL:
+        plain_fields = dict((ext_cfg or {}).get("plain_fields") or {})
+        secrets_set = secret_names_for_external_config(ext_cfg, cred_type.schema_definition)
+        return sorted(set(plain_fields.keys()) | set(secrets_set)), plain_fields, secrets_set
+    if include_detail and cred.encrypted_data:
+        try:
+            decrypted = store.encryption_service.decrypt_dict(cred.encrypted_data)
+            plain_fields, secrets_set = split_plain_and_secret_flags(cred_type.schema_definition, decrypted)
+            return list(decrypted.keys()), plain_fields, secrets_set
+        except Exception:  # noqa: BLE001
+            return [], {}, []
+    schema_fields = cred_type.schema_definition if isinstance(cred_type.schema_definition, list) else []
+    field_names = [f.get("name", "") for f in schema_fields if isinstance(f, dict) and f.get("name")]
+    return field_names, {}, []
+
+
 def _build_credential_response(
     store: CredentialStore,
     cred: Credential,
@@ -218,30 +243,9 @@ def _build_credential_response(
     """Build CredentialResponse with zero plaintext secret values (PRD-309 D3)."""
     source_kind = getattr(cred, "source_kind", None) or SOURCE_INTERNAL
     ext_cfg = getattr(cred, "external_source_config", None) if source_kind != SOURCE_INTERNAL else None
-    plain_fields: Dict[str, Any] = {}
-    secrets_set: List[str] = []
-    field_names: List[str] = []
-
-    if source_kind == SOURCE_INTERNAL:
-        if include_detail and cred.encrypted_data:
-            try:
-                decrypted = store.encryption_service.decrypt_dict(cred.encrypted_data)
-                field_names = list(decrypted.keys())
-                plain_fields, secrets_set = split_plain_and_secret_flags(cred_type.schema_definition, decrypted)
-            except Exception:  # noqa: BLE001
-                field_names = []
-        else:
-            try:
-                schema_fields = cred_type.schema_definition
-                if isinstance(schema_fields, list):
-                    field_names = [f.get("name", "") for f in schema_fields if isinstance(f, dict) and f.get("name")]
-            except Exception:  # noqa: BLE001
-                field_names = []
-    else:
-        plain_fields = dict((ext_cfg or {}).get("plain_fields") or {})
-        secrets_set = secret_names_for_external_config(ext_cfg, cred_type.schema_definition)
-        field_names = sorted(set(plain_fields.keys()) | set(secrets_set))
-
+    field_names, plain_fields, secrets_set = _extract_response_field_summary(
+        store, cred, cred_type, source_kind, ext_cfg, include_detail
+    )
     used_by = list_credential_usages(store.db, cred.id, cred.workspace_id) if include_detail else []
 
     return CredentialResponse(
@@ -318,6 +322,8 @@ def handle_request(
             store, created_cred, cred_type, include_detail=True, bridge_result=bridge_result
         )
     
+    except ExternalSourceValidationError as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e)) from e
     except CredentialValidationError as e:
         logger.error(f"Credential validation error during creation: {e}", exc_info=True)
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -441,7 +447,7 @@ async def credentials_health(ctx: RequestContext = Depends(get_request_context_h
         }
 
 
-@router.get("/stats")
+@router.get("/stats", dependencies=MANAGERS)
 def get_credential_stats(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db)
@@ -579,6 +585,8 @@ async def update_credential(
     except CredentialNotFoundError as e:
         logger.error(f"Credential {credential_id} not found during update: {e}", exc_info=True)
         raise HTTPException(status_code=404, detail="Credential not found")
+    except ExternalSourceValidationError as e:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(e)) from e
     except CredentialValidationError as e:
         logger.error(f"Credential validation error during update of {credential_id}: {e}", exc_info=True)
         raise HTTPException(status_code=400, detail=str(e)) from e
@@ -620,11 +628,20 @@ def delete_credential(
     except HTTPException:
         raise
     except CredentialInUseError as e:
+        has_db_knowledge = any(u.kind == "database_knowledge" for u in e.used_by)
+        msg = (
+            "Credential is referenced by active resources including Database Knowledge Sources. "
+            "Passing ?force=true will permanently delete those Database Knowledge Sources and their "
+            "NL2SQL artifacts, and detach all other references."
+            if has_db_knowledge
+            else "Credential is currently referenced by active resources. Pass ?force=true to detach and delete."
+        )
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail={
-                "message": "Credential is currently referenced by active resources. Pass ?force=true to detach and delete.",
+                "message": msg,
                 "used_by": [u.model_dump() for u in e.used_by],
+                "destructive_cascade": has_db_knowledge,
             },
         ) from e
     except CredentialNotFoundError as e:

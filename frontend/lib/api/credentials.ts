@@ -112,16 +112,19 @@ export interface CredentialTestResponse {
 
 export interface CredentialAuditLog {
   id: number
-  credential_id: string
+  credential_id: string | null
+  workspace_id?: string | null
   tool_id: string | null
   action: string
   user_id: string | null
+  actor_hash?: string | null
   ip_address: string | null
   success: boolean | null
   error_message: string | null
   metadata: Record<string, any> | null
-  timestamp: string
-  created_at?: string // Backward compatibility
+  details?: Record<string, any> | null
+  created_at: string
+  timestamp?: string // Backward compatibility
 }
 
 export interface CredentialStats {

@@ -29,6 +29,7 @@ from core.credentials.external_sources import (
     SOURCE_INTERNAL,
     VALID_SOURCE_KINDS,
     compute_actor_hash,
+    secret_field_names,
     validate_external_source_config,
 )
 from core.credentials.tester import CredentialTester
@@ -194,19 +195,20 @@ class CredentialStore:
                 logger.error(f"Failed to encrypt credential data: {e}")
                 raise EncryptionKeyError(f"Encryption failed: {e}") from e
         else:
+            if cred_type.name == "oauth2_app_connection":
+                raise ExternalSourceValidationError(
+                    "oauth2_app_connection requires source_kind='internal_encrypted' to persist refreshed tokens"
+                )
             if credential_data.credential_data:
-                raise CredentialValidationError(
+                raise ExternalSourceValidationError(
                     "credential_data must be omitted for external secret sources (zero secrets in Postgres)"
                 )
-            try:
-                external_config = validate_external_source_config(
-                    source_kind,
-                    getattr(credential_data, "external_source_config", None),
-                    cred_type.schema_definition,
-                    workspace_id=workspace_id,
-                )
-            except ExternalSourceValidationError as exc:
-                raise CredentialValidationError(str(exc)) from exc
+            external_config = validate_external_source_config(
+                source_kind,
+                getattr(credential_data, "external_source_config", None),
+                cred_type.schema_definition,
+                workspace_id=workspace_id,
+            )
 
         # Check for duplicate name in same environment + workspace
         dup_filters = [
@@ -342,46 +344,17 @@ class CredentialStore:
         
         return query.order_by(Credential.name).all()
     
-    def update_credential(
+    def _apply_update_fields(
         self,
-        credential_id: int,
+        credential: Credential,
+        cred_type: CredentialType,
         update_data: CredentialUpdate,
-        user_id: Optional[str] = None,
-        ip_address: Optional[str] = None
-    ) -> Credential:
-        """
-        Update an existing credential.
-        
-        Args:
-            credential_id: ID of credential to update
-            update_data: Update data
-            user_id: User performing update
-            ip_address: IP address of requester
-            
-        Returns:
-            Updated credential
-            
-        Raises:
-            CredentialNotFoundError: If credential not found
-            CredentialValidationError: If validation fails
-        """
-        credential = self.get_credential(credential_id)
-        if not credential:
-            raise CredentialNotFoundError(f"Credential {credential_id} not found")
-        
-        cred_type = self.get_credential_type(credential.credential_type_id)
-        changes = {}
-        
-        # Update name
-        if update_data.name is not None:
-            changes['name'] = {'old': credential.name, 'new': update_data.name}
-            credential.name = update_data.name
-        
+    ) -> Dict[str, Any]:
+        changes: Dict[str, Any] = {}
         source_kind = getattr(credential, "source_kind", None) or SOURCE_INTERNAL
-        # Update credential data / external source config
         if update_data.credential_data is not None or getattr(update_data, "clear_secrets", None):
             if source_kind != SOURCE_INTERNAL:
-                raise CredentialValidationError(
+                raise ExternalSourceValidationError(
                     "Cannot store credential_data on an external secret source; update external_source_config instead"
                 )
             self._apply_credential_data_update(
@@ -390,54 +363,53 @@ class CredentialStore:
                 update_data.credential_data or {},
                 clear_secrets=getattr(update_data, "clear_secrets", None),
             )
-            changes['credential_data'] = 'updated'
+            changes["credential_data"] = "updated"
 
         if getattr(update_data, "external_source_config", None) is not None:
             if source_kind == SOURCE_INTERNAL:
-                raise CredentialValidationError(
+                raise ExternalSourceValidationError(
                     "external_source_config is only supported on external secret sources"
                 )
-            try:
-                credential.external_source_config = validate_external_source_config(
-                    source_kind,
-                    update_data.external_source_config,
-                    cred_type.schema_definition,
-                    workspace_id=credential.workspace_id,
-                )
-            except ExternalSourceValidationError as exc:
-                raise CredentialValidationError(str(exc)) from exc
-            credential.test_status = 'not_tested'
-            changes['external_source_config'] = 'updated'
-        
-        # Update other fields
-        if update_data.description is not None:
-            changes['description'] = {'old': credential.description, 'new': update_data.description}
-            credential.description = update_data.description
-        
-        if update_data.tags is not None:
-            changes['tags'] = {'old': credential.tags, 'new': update_data.tags}
-            credential.tags = update_data.tags
-        
-        if update_data.is_active is not None:
-            changes['is_active'] = {'old': credential.is_active, 'new': update_data.is_active}
-            credential.is_active = update_data.is_active
-        
-        if update_data.expires_at is not None:
-            changes['expires_at'] = {'old': credential.expires_at, 'new': update_data.expires_at}
-            credential.expires_at = update_data.expires_at
-        
+            credential.external_source_config = validate_external_source_config(
+                source_kind,
+                update_data.external_source_config,
+                cred_type.schema_definition,
+                workspace_id=credential.workspace_id,
+            )
+            credential.test_status = "not_tested"
+            changes["external_source_config"] = "updated"
+
+        for attr in ("name", "description", "tags", "is_active", "expires_at"):
+            new_val = getattr(update_data, attr, None)
+            if new_val is not None:
+                changes[attr] = {"old": getattr(credential, attr), "new": new_val}
+                setattr(credential, attr, new_val)
+        return changes
+
+    def update_credential(
+        self,
+        credential_id: int,
+        update_data: CredentialUpdate,
+        user_id: Optional[str] = None,
+        ip_address: Optional[str] = None,
+    ) -> Credential:
+        """Update an existing credential (server-side partial merge for secrets)."""
+        credential = self.get_credential(credential_id)
+        if not credential:
+            raise CredentialNotFoundError(f"Credential {credential_id} not found")
+
+        cred_type = self.get_credential_type(credential.credential_type_id)
+        changes = self._apply_update_fields(credential, cred_type, update_data)
         credential.updated_at = datetime.utcnow()
-        
-        # Create audit log
+
         self._create_audit_log(
             credential=credential,
-            action='updated',
+            action="updated",
             user_id=user_id,
             ip_address=ip_address,
             success=True,
-            metadata={"changes": changes}
+            metadata={"changes": changes},
         )
-        
         self.db.commit()
         self.db.refresh(credential)
 
@@ -447,7 +419,6 @@ class CredentialStore:
             workspace_id=credential.workspace_id,
             credential_id=credential.id,
         )
-        
         logger.info(f"Updated credential '{credential.name}' (ID: {credential_id})")
         return credential
 
@@ -463,10 +434,17 @@ class CredentialStore:
         existing_data: Dict[str, Any] = {}
         if credential.encrypted_data:
             existing_data = self.encryption_service.decrypt_dict(credential.encrypted_data)
+        secrets = secret_field_names(cred_type.schema_definition)
         merged_data = dict(existing_data)
         for key, value in incoming_data.items():
+            if key in secrets and (value is None or value == ""):
+                continue
             merged_data[key] = value
         for secret_key in (clear_secrets or []):
+            if secrets and secret_key not in secrets:
+                raise CredentialValidationError(
+                    f"clear_secrets entry '{secret_key}' is not a secret field of this credential type"
+                )
             merged_data.pop(secret_key, None)
         if cred_type.name == "oauth2_app_connection":
             from core.credentials.drivers.oauth2_pkce import OAUTH_DRIVER_MANAGED_FIELDS
@@ -676,64 +654,32 @@ class CredentialStore:
     # Credential Testing
     # ========================================================================
     
-    async def test_credential(
+    async def _resolve_for_test(
         self,
-        credential_id: int,
-        user_id: Optional[str] = None
+        credential: Credential,
+        source_kind: str,
+        user_id: Optional[str],
+    ) -> Dict[str, Any]:
+        if source_kind == SOURCE_INTERNAL:
+            return self.encryption_service.decrypt_dict(credential.encrypted_data)
+        from core.credentials.resolver import get_credential_resolver
+        return await get_credential_resolver().resolve_credential_by_id_async(
+            self.db,
+            credential.workspace_id,
+            credential.id,
+            user_id=str(user_id) if user_id is not None else None,
+            service_name="credential_test",
+            use_cache=False,
+        )
+
+    async def _run_credential_type_test(
+        self,
+        cred_type: CredentialType,
+        source_kind: str,
+        decrypted_data: Dict[str, Any],
     ) -> CredentialTestResponse:
-        """
-        Test a credential to verify it works.
-        
-        Args:
-            credential_id: ID of credential to test
-            user_id: User requesting test
-            
-        Returns:
-            Test result
-        """
-        credential = self.get_credential(credential_id)
-        if not credential:
-            raise CredentialNotFoundError(f"Credential {credential_id} not found")
-        
-        cred_type = self.get_credential_type(credential.credential_type_id)
-        
-        # Resolve credential data for testing (internal or external secret source)
-        source_kind = getattr(credential, "source_kind", None) or SOURCE_INTERNAL
-        try:
-            if source_kind == SOURCE_INTERNAL:
-                decrypted_data = self.encryption_service.decrypt_dict(credential.encrypted_data)
-            else:
-                from core.credentials.resolver import get_credential_resolver
-                decrypted_data = await get_credential_resolver().resolve_credential_by_id_async(
-                    self.db,
-                    credential.workspace_id,
-                    credential.id,
-                    user_id=str(user_id) if user_id is not None else None,
-                    service_name="credential_test",
-                    use_cache=False,
-                )
-        except Exception as e:
-            credential.last_tested = datetime.utcnow()
-            credential.test_status = 'failed'
-            credential.test_message = f"Failed to resolve credential: {e}"
-            self._create_audit_log(
-                credential=credential,
-                action='tested',
-                user_id=str(user_id) if user_id is not None else None,
-                success=False,
-                error_message=str(e),
-                metadata={"source_kind": source_kind},
-            )
-            self.db.commit()
-            return CredentialTestResponse(
-                success=False,
-                message=f"Failed to resolve credential: {e}",
-                tested_at=datetime.utcnow()
-            )
-        
-        # Perform test based on credential type (external vault reachability + telemetry presence)
         if cred_type.name in ("telemetry_bearer_token", "telemetry_basic_auth", "telemetry_custom_header"):
-            test_result = CredentialTestResponse(
+            return CredentialTestResponse(
                 success=bool(decrypted_data),
                 message=(
                     f"Resolved telemetry credential via {source_kind} ({len(decrypted_data)} field(s) present)"
@@ -743,33 +689,54 @@ class CredentialStore:
                 details={"source_kind": source_kind, "fields_present": sorted(decrypted_data.keys())},
                 tested_at=datetime.utcnow(),
             )
-        else:
-            test_result = await self._perform_credential_test(cred_type, decrypted_data)
-        
-        # Update credential with test results
+        return await self._perform_credential_test(cred_type, decrypted_data)
+
+    async def test_credential(
+        self,
+        credential_id: int,
+        user_id: Optional[str] = None,
+    ) -> CredentialTestResponse:
+        """Test a credential (internal encrypted or external secret source)."""
+        credential = self.get_credential(credential_id)
+        if not credential:
+            raise CredentialNotFoundError(f"Credential {credential_id} not found")
+
+        cred_type = self.get_credential_type(credential.credential_type_id)
+        source_kind = getattr(credential, "source_kind", None) or SOURCE_INTERNAL
+        try:
+            decrypted_data = await self._resolve_for_test(credential, source_kind, user_id)
+        except Exception as e:  # noqa: BLE001
+            credential.last_tested = datetime.utcnow()
+            credential.test_status = "failed"
+            credential.test_message = f"Failed to resolve credential: {e}"
+            self._create_audit_log(
+                credential=credential,
+                action="tested",
+                user_id=str(user_id) if user_id is not None else None,
+                success=False,
+                error_message=str(e),
+                metadata={"source_kind": source_kind},
+            )
+            self.db.commit()
+            return CredentialTestResponse(
+                success=False,
+                message=f"Failed to resolve credential: {e}",
+                tested_at=datetime.utcnow(),
+            )
+
+        test_result = await self._run_credential_type_test(cred_type, source_kind, decrypted_data)
         credential.last_tested = datetime.utcnow()
-        credential.test_status = 'passed' if test_result.success else 'failed'
+        credential.test_status = "passed" if test_result.success else "failed"
         credential.test_message = test_result.message
-        
-        # Create audit log
         self._create_audit_log(
             credential=credential,
-            action='tested',
+            action="tested",
             user_id=user_id,
             success=test_result.success,
             error_message=None if test_result.success else test_result.message,
-            metadata={"test_result": test_result.details}
+            metadata={"test_result": test_result.details},
         )
-        
         self.db.commit()
-        
-        logger.info(
-            f"Tested credential '{credential.name}': "
-            f"{'✅ PASSED' if test_result.success else '❌ FAILED'}"
-        )
-        if not test_result.success:
-            logger.error(f"Test failure details: {test_result.message}")
-        
         return test_result
     
     async def _perform_credential_test(

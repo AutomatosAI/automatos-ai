@@ -157,20 +157,38 @@ def _denied_azure_vault_hosts() -> FrozenSet[str]:
     return frozenset(hosts)
 
 
-def _validate_plain_fields(raw_plain: Any, secrets: FrozenSet[str], plains: FrozenSet[str]) -> Dict[str, str]:
+def _validate_plain_fields(
+    raw_plain: Any,
+    schema_definition: Any,
+    secrets: FrozenSet[str],
+    plains: FrozenSet[str],
+) -> Dict[str, str]:
     if not isinstance(raw_plain, dict):
         raise ExternalSourceValidationError("external_source_config.plain_fields must be a JSON object")
+    schema_fields = schema_field_list(schema_definition)
     clean_plain: Dict[str, str] = {}
     for k, v in raw_plain.items():
         if k in secrets:
             raise ExternalSourceValidationError(
                 f"Secret field '{k}' cannot be stored in external_source_config.plain_fields"
             )
-        if plains and k not in plains:
+        if schema_fields and k not in plains:
             raise ExternalSourceValidationError(
                 f"Unknown non-secret field '{k}' in external_source_config.plain_fields"
             )
         clean_plain[str(k)] = "" if v is None else str(v)
+    for field in schema_fields:
+        name = field.get("name")
+        if (
+            name
+            and name not in secrets
+            and field.get("required")
+            and "default" not in field
+            and not clean_plain.get(name, "").strip()
+        ):
+            raise ExternalSourceValidationError(
+                f"Required non-secret field '{name}' must be provided in external_source_config.plain_fields"
+            )
     return clean_plain
 
 
@@ -181,7 +199,7 @@ def _validate_field_map(raw_map: Any, secrets: FrozenSet[str]) -> Optional[Dict[
         raise ExternalSourceValidationError("external_source_config.field_map must be a non-empty object")
     clean_map: Dict[str, str] = {}
     for field_name, remote_key in raw_map.items():
-        if secrets and field_name not in secrets:
+        if field_name not in secrets:
             raise ExternalSourceValidationError(
                 f"field_map target '{field_name}' is not a secret field of this credential type"
             )
@@ -198,7 +216,7 @@ def _validate_plain_and_mapping(
 ) -> Tuple[Dict[str, str], Optional[Dict[str, str]], Optional[str]]:
     secrets = secret_field_names(schema_definition)
     plains = plain_field_names(schema_definition)
-    clean_plain = _validate_plain_fields(cfg.get("plain_fields") or {}, secrets, plains)
+    clean_plain = _validate_plain_fields(cfg.get("plain_fields") or {}, schema_definition, secrets, plains)
     json_key = cfg.get("json_key")
     if json_key is not None:
         json_key = str(json_key).strip()
@@ -213,9 +231,12 @@ def _validate_aws_role_arn(role_arn: str) -> str:
     m = _AWS_ROLE_ARN_RE.match(role_arn)
     if not m:
         raise ExternalSourceValidationError("role_arn must be a valid AWS IAM role ARN")
+    pod_role = (config.AWS_ROLE_ARN or "").strip()
+    if pod_role and role_arn.lower() == pod_role.lower():
+        raise ExternalSourceValidationError("role_arn cannot target the Automatos orchestrator pod IAM role")
     role_path_and_name = m.group(2)
     low = role_path_and_name.lower()
-    if any(low.startswith(seg) for seg in _FORBIDDEN_AWS_ROLE_SEGMENTS):
+    if any(f"/{seg}" in f"/{low}" for seg in _FORBIDDEN_AWS_ROLE_SEGMENTS):
         raise ExternalSourceValidationError("role_arn cannot target an Automatos platform IAM role path")
     leaf = low.rsplit("/", 1)[-1]
     if any(leaf.startswith(pref) for pref in _FORBIDDEN_AWS_ROLE_PREFIXES):
@@ -285,7 +306,7 @@ def _rule_matches_azure_target(rule: Any, vault_host: str, secret_name: str) -> 
     if isinstance(rule, dict):
         allowed_host = _canonical_azure_vault_host(str(rule.get("vault_url") or ""))
         prefix = str(rule.get("secret_prefix") or "")
-        return allowed_host == vault_host and (not prefix or secret_name.startswith(prefix))
+        return allowed_host == vault_host and (not prefix or secret_name.lower().startswith(prefix.lower()))
     return False
 
 
@@ -372,14 +393,16 @@ def validate_external_source_config(
         raise ExternalSourceValidationError(f"Unsupported external source_kind: {source_kind!r}")
     if not isinstance(cfg, dict):
         raise ExternalSourceValidationError("external_source_config is required for external secret sources")
+    if editions.current().multi_person and workspace_id is None:
+        raise ExternalSourceValidationError("workspace_id is required for external secret sources")
     if source_kind == SOURCE_AWS_SM:
         return validate_aws_secrets_manager_config(cfg, schema_definition)
     return validate_azure_key_vault_config(cfg, schema_definition, workspace_id=workspace_id)
 
 
-def _parse_json_object(raw_secret: str, reason: str) -> Dict[str, Any]:
+def _parse_json_object(payload: str, reason: str) -> Dict[str, Any]:
     try:
-        parsed = json.loads(raw_secret)
+        parsed = json.loads(payload)
     except ValueError as exc:
         raise ExternalSourceValidationError(f"Remote secret is not valid JSON required by {reason}") from exc
     if not isinstance(parsed, dict):
@@ -387,8 +410,8 @@ def _parse_json_object(raw_secret: str, reason: str) -> Dict[str, Any]:
     return parsed
 
 
-def _apply_field_map(raw_secret: str, field_map: Dict[str, str], result: Dict[str, Any]) -> Dict[str, Any]:
-    parsed = _parse_json_object(raw_secret, "field_map")
+def _apply_field_map(payload: str, field_map: Dict[str, str], result: Dict[str, Any]) -> Dict[str, Any]:
+    parsed = _parse_json_object(payload, "field_map")
     for target_field, remote_key in field_map.items():
         if remote_key not in parsed or parsed[remote_key] is None:
             raise ExternalSourceValidationError(f"Remote secret JSON is missing key '{remote_key}'")
@@ -397,25 +420,25 @@ def _apply_field_map(raw_secret: str, field_map: Dict[str, str], result: Dict[st
 
 
 def map_remote_secret_to_fields(
-    raw_secret: str,
+    payload: str,
     cfg: Dict[str, Any],
     schema_definition: Any,
 ) -> Dict[str, Any]:
-    """Map a fetched remote secret string (raw or JSON) + ``plain_fields`` into credential dict."""
+    """Map a fetched remote payload string (raw or JSON) + ``plain_fields`` into credential dict."""
     result: Dict[str, Any] = dict(cfg.get("plain_fields") or {})
     secrets = sorted(secret_field_names(schema_definition))
     if cfg.get("field_map"):
-        return _apply_field_map(raw_secret, cfg["field_map"], result)
+        return _apply_field_map(payload, cfg["field_map"], result)
 
     json_key = cfg.get("json_key")
     if json_key:
-        parsed = _parse_json_object(raw_secret, f"json_key '{json_key}'")
+        parsed = _parse_json_object(payload, f"json_key '{json_key}'")
         if json_key not in parsed or parsed[json_key] is None:
             raise ExternalSourceValidationError(f"Remote secret JSON is missing key '{json_key}'")
         value = str(parsed[json_key])
     else:
         try:
-            parsed = json.loads(raw_secret)
+            parsed = json.loads(payload)
         except ValueError:
             parsed = None
         if isinstance(parsed, dict) and any(k in parsed for k in secrets):
@@ -423,7 +446,7 @@ def map_remote_secret_to_fields(
                 if parsed.get(k) is not None:
                     result[k] = str(parsed[k])
             return result
-        value = raw_secret
+        value = payload
 
     result[secrets[0] if secrets else "value"] = value
     return result
@@ -439,9 +462,21 @@ def secret_names_for_external_config(cfg: Optional[Dict[str, Any]], schema_defin
     return sorted(secret_field_names(schema_definition))
 
 
+_PII_AUDIT_KEYS = frozenset({
+    "email", "user_email", "ip", "ip_address", "user_name", "username", "actor_email", "user_id",
+})
+
+
+def _scrub_value(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: _scrub_value(v) for k, v in value.items() if str(k).lower() not in _PII_AUDIT_KEYS}
+    if isinstance(value, list):
+        return [_scrub_value(item) for item in value]
+    return value
+
+
 def scrub_audit_metadata(meta: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
-    """Strip PII-bearing keys from ``credential_audit_logs.metadata`` during GDPR Art. 17 purge."""
+    """Recursively strip PII-bearing keys from ``credential_audit_logs.metadata`` during GDPR Art. 17 purge."""
     if not isinstance(meta, dict):
         return meta
-    pii_keys = {"email", "user_email", "ip", "ip_address", "user_name", "username", "actor_email"}
-    return {k: v for k, v in meta.items() if k.lower() not in pii_keys}
+    return _scrub_value(meta)

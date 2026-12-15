@@ -67,12 +67,12 @@ def fetch_aws_secret_sync(
     if cfg.get("version_stage"):
         params["VersionStage"] = cfg["version_stage"]
     response = client.get_secret_value(**params)
-    raw_secret = response.get("SecretString")
-    if raw_secret is None:
+    payload = response.get("SecretString")
+    if payload is None:
         raise ExternalSourceValidationError(
             "AWS Secrets Manager secret has no SecretString payload (binary secrets are unsupported)"
         )
-    return map_remote_secret_to_fields(str(raw_secret), cfg, schema_definition)
+    return map_remote_secret_to_fields(str(payload), cfg, schema_definition)
 
 
 async def fetch_aws_secret_async(

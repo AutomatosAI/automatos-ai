@@ -575,3 +575,125 @@ async def test_audit_logs_endpoint_filters_by_workspace():
     assert len(rows) == 1
     assert rows[0].action == "resolve_external"
     assert rows[0].workspace_id == str(WS_A)
+
+
+# ---------------------------------------------------------------------------
+# 8. Pass 1 adversarial review regression tests
+# ---------------------------------------------------------------------------
+
+def test_aws_refuses_pod_own_role_and_nested_automatos_path(monkeypatch):
+    monkeypatch.setattr("core.credentials.external_sources.config.AWS_ROLE_ARN", "arn:aws:iam::123456789012:role/custom-pod")
+    for bad_role in (
+        "arn:aws:iam::123456789012:role/custom-pod",
+        "arn:aws:iam::123456789012:role/org/automatos/reader",
+    ):
+        with pytest.raises(ExternalSourceValidationError, match="Automatos"):
+            validate_external_source_config(
+                SOURCE_AWS_SM,
+                {
+                    "secret_arn": "arn:aws:secretsmanager:eu-north-1:123456789012:secret:app/prom-Ab12Cd",
+                    "role_arn": bad_role,
+                },
+                BEARER_SCHEMA,
+                workspace_id=WS_A,
+            )
+
+
+def test_external_source_rejects_arbitrary_plain_fields_and_missing_required_plain_and_null_ws(monkeypatch):
+    with pytest.raises(ExternalSourceValidationError, match="Unknown non-secret field"):
+        validate_external_source_config(
+            SOURCE_AWS_SM,
+            {
+                "secret_arn": "arn:aws:secretsmanager:eu-north-1:123456789012:secret:app/prom-Ab12Cd",
+                "role_arn": "arn:aws:iam::123456789012:role/customer-secrets",
+                "plain_fields": {"rogue_plaintext": "leak"},
+            },
+            BEARER_SCHEMA,
+            workspace_id=WS_A,
+        )
+
+    with pytest.raises(ExternalSourceValidationError, match="Required non-secret field 'username'"):
+        validate_external_source_config(
+            SOURCE_AWS_SM,
+            {
+                "secret_arn": "arn:aws:secretsmanager:eu-north-1:123456789012:secret:app/prom-Ab12Cd",
+                "role_arn": "arn:aws:iam::123456789012:role/customer-secrets",
+                "plain_fields": {},
+            },
+            BASIC_AUTH_SCHEMA,
+            workspace_id=WS_A,
+        )
+
+    monkeypatch.setattr(
+        "core.credentials.external_sources.editions.current",
+        lambda: SimpleNamespace(multi_person=True, hosts_automatos_cloud=False),
+    )
+    with pytest.raises(ExternalSourceValidationError, match="workspace_id"):
+        validate_external_source_config(
+            SOURCE_AWS_SM,
+            {
+                "secret_arn": "arn:aws:secretsmanager:eu-north-1:123456789012:secret:app/prom-Ab12Cd",
+                "role_arn": "arn:aws:iam::123456789012:role/customer-secrets",
+            },
+            BEARER_SCHEMA,
+            workspace_id=None,
+        )
+
+
+def test_partial_merge_ignores_empty_secret_and_validates_clear_secrets():
+    from core.credentials.encryption import get_encryption_service
+    from core.credentials.service import CredentialValidationError
+
+    enc = get_encryption_service()
+    cred = SimpleNamespace(
+        id=22,
+        encrypted_data=enc.encrypt_dict({"username": "u1", "password": "kept-password"}),
+        test_status="passed",
+    )
+    cred_type = SimpleNamespace(name="telemetry_basic_auth", schema_definition=BASIC_AUTH_SCHEMA)
+    store = CredentialStore(MagicMock())
+
+    # Empty string for secret key must preserve existing encrypted secret
+    store._apply_credential_data_update(cred, cred_type, {"username": "u2", "password": ""})
+    assert enc.decrypt_dict(cred.encrypted_data) == {"username": "u2", "password": "kept-password"}
+
+    # Non-secret key in clear_secrets must be refused
+    with pytest.raises(CredentialValidationError, match="clear_secrets"):
+        store._apply_credential_data_update(cred, cred_type, {}, clear_secrets=["username"])
+
+
+def test_recursive_scrub_audit_metadata_and_azure_case_insensitive_prefix(monkeypatch):
+    scrubbed = scrub_audit_metadata({
+        "source_kind": "aws_secrets_manager",
+        "nested": {"email": "x@y.com", "user_id": "u1", "keep": "ok"},
+        "items": [{"ip_address": "10.0.0.1", "name": "safe"}],
+    })
+    assert scrubbed == {
+        "source_kind": "aws_secrets_manager",
+        "nested": {"keep": "ok"},
+        "items": [{"name": "safe"}],
+    }
+
+    monkeypatch.setattr(
+        "core.credentials.external_sources.editions.current",
+        lambda: SimpleNamespace(multi_person=True, hosts_automatos_cloud=False),
+    )
+    monkeypatch.setattr(
+        "core.credentials.external_sources.config.EXTERNAL_VAULT_AZURE_WORKSPACE_ALLOWLIST",
+        json.dumps({str(WS_A): [{"vault_url": "https://cust-kv.vault.azure.net", "secret_prefix": "Prom-"}]}),
+    )
+    out = validate_external_source_config(
+        SOURCE_AZURE_KV,
+        {"vault_url": "https://cust-kv.vault.azure.net", "secret_name": "prom-bearer"},
+        BEARER_SCHEMA,
+        workspace_id=WS_A,
+    )
+    assert out["secret_name"] == "prom-bearer"
+
+
+def test_credentials_stats_requires_managers_gate():
+    from api import credentials as credentials_api
+
+    stats_routes = [r for r in credentials_api.router.routes if r.path == "/api/credentials/stats"]
+    assert len(stats_routes) == 1
+    assert len(stats_routes[0].dependencies) >= 2

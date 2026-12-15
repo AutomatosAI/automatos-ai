@@ -27,7 +27,10 @@ def _telemetry_usages(db: Session, cid: int, ws_str: Optional[str]) -> List[Cred
         return []
     if ws_str:
         rows = db.execute(
-            text("SELECT id, name, engine FROM telemetry_datasources WHERE credential_id = :cid AND workspace_id = :ws"),
+            text(
+                "SELECT id, name, engine FROM telemetry_datasources "
+                "WHERE credential_id = :cid AND CAST(workspace_id AS TEXT) = :ws"
+            ),
             {"cid": cid, "ws": ws_str},
         ).fetchall()
     else:
@@ -46,12 +49,18 @@ def _tool_config_usages(db: Session, cid: int, ws_str: Optional[str]) -> List[Cr
         return []
     if ws_str and _table_has_column(db, "workspace_tool_config", "workspace_id"):
         rows = db.execute(
-            text("SELECT id, tool_id, adapter_tool_name, configuration FROM workspace_tool_config WHERE credential_id = :cid AND workspace_id = :ws"),
+            text(
+                "SELECT id, tool_id, adapter_tool_name, configuration FROM workspace_tool_config "
+                "WHERE credential_id = :cid AND CAST(workspace_id AS TEXT) = :ws"
+            ),
             {"cid": cid, "ws": ws_str},
         ).fetchall()
     else:
         rows = db.execute(
-            text("SELECT id, tool_id, adapter_tool_name, configuration FROM workspace_tool_config WHERE credential_id = :cid"),
+            text(
+                "SELECT id, tool_id, adapter_tool_name, configuration FROM workspace_tool_config "
+                "WHERE credential_id = :cid"
+            ),
             {"cid": cid},
         ).fetchall()
     out: List[CredentialUse] = []
@@ -69,7 +78,10 @@ def _db_knowledge_usages(db: Session, cid: int, ws_str: Optional[str]) -> List[C
         return []
     if ws_str and _table_has_column(db, "database_knowledge_sources", "workspace_id"):
         rows = db.execute(
-            text("SELECT id, name FROM database_knowledge_sources WHERE credential_id = :cid AND workspace_id = :ws"),
+            text(
+                "SELECT id, name FROM database_knowledge_sources "
+                "WHERE credential_id = :cid AND CAST(workspace_id AS TEXT) = :ws"
+            ),
             {"cid": cid, "ws": ws_str},
         ).fetchall()
     else:
@@ -84,7 +96,7 @@ def _sandbox_and_agent_usages(db: Session, cid: int, ws_str: Optional[str]) -> L
     out: List[CredentialUse] = []
     if _table_has_column(db, "sandbox_git_grants", "credential_id"):
         sql = (
-            "SELECT id, repo FROM sandbox_git_grants WHERE credential_id = :cid AND workspace_id = :ws"
+            "SELECT id, repo FROM sandbox_git_grants WHERE credential_id = :cid AND CAST(workspace_id AS TEXT) = :ws"
             if ws_str and _table_has_column(db, "sandbox_git_grants", "workspace_id")
             else "SELECT id, repo FROM sandbox_git_grants WHERE credential_id = :cid"
         )
@@ -94,7 +106,8 @@ def _sandbox_and_agent_usages(db: Session, cid: int, ws_str: Optional[str]) -> L
 
     if _table_has_column(db, "sandbox_sessions", "credential_id"):
         sql = (
-            "SELECT id, driver, task_id FROM sandbox_sessions WHERE credential_id = :cid AND status = 'active' AND workspace_id = :ws"
+            "SELECT id, driver, task_id FROM sandbox_sessions "
+            "WHERE credential_id = :cid AND status = 'active' AND CAST(workspace_id AS TEXT) = :ws"
             if ws_str and _table_has_column(db, "sandbox_sessions", "workspace_id")
             else "SELECT id, driver, task_id FROM sandbox_sessions WHERE credential_id = :cid AND status = 'active'"
         )
@@ -128,7 +141,7 @@ def _detach_telemetry_datasources(db: Session, cid: int, ws_str: Optional[str]) 
         return
     if ws_str:
         rows = db.execute(
-            text("SELECT id FROM telemetry_datasources WHERE credential_id = :cid AND workspace_id = :ws"),
+            text("SELECT id FROM telemetry_datasources WHERE credential_id = :cid AND CAST(workspace_id AS TEXT) = :ws"),
             {"cid": cid, "ws": ws_str},
         ).fetchall()
     else:
@@ -139,16 +152,25 @@ def _detach_telemetry_datasources(db: Session, cid: int, ws_str: Optional[str]) 
     if rows and _table_has_column(db, "dashboard_feed_values", "status"):
         if ws_str:
             db.execute(
-                text("UPDATE dashboard_feed_values SET status = 'not_connected', data = NULL WHERE feed_kind = 'datasource' AND workspace_id = :ws"),
+                text(
+                    "UPDATE dashboard_feed_values SET status = 'not_connected', data = NULL "
+                    "WHERE feed_kind = 'datasource' AND CAST(workspace_id AS TEXT) = :ws"
+                ),
                 {"ws": ws_str},
             )
         else:
             db.execute(
-                text("UPDATE dashboard_feed_values SET status = 'not_connected', data = NULL WHERE feed_kind = 'datasource'"),
+                text(
+                    "UPDATE dashboard_feed_values SET status = 'not_connected', data = NULL "
+                    "WHERE feed_kind = 'datasource'"
+                ),
             )
     if ws_str:
         db.execute(
-            text("UPDATE telemetry_datasources SET credential_id = NULL WHERE credential_id = :cid AND workspace_id = :ws"),
+            text(
+                "UPDATE telemetry_datasources SET credential_id = NULL "
+                "WHERE credential_id = :cid AND CAST(workspace_id AS TEXT) = :ws"
+            ),
             {"cid": cid, "ws": ws_str},
         )
     else:
@@ -156,6 +178,65 @@ def _detach_telemetry_datasources(db: Session, cid: int, ws_str: Optional[str]) 
             text("UPDATE telemetry_datasources SET credential_id = NULL WHERE credential_id = :cid"),
             {"cid": cid},
         )
+
+
+def _delete_db_knowledge_sources_cascade(db: Session, cid: int, ws_str: Optional[str]) -> None:
+    """Delete ``database_knowledge_sources`` rows and their NO ACTION FK children in safe order."""
+    if not _table_has_column(db, "database_knowledge_sources", "credential_id"):
+        return
+    if ws_str and _table_has_column(db, "database_knowledge_sources", "workspace_id"):
+        src_rows = db.execute(
+            text(
+                "SELECT id FROM database_knowledge_sources "
+                "WHERE credential_id = :cid AND CAST(workspace_id AS TEXT) = :ws"
+            ),
+            {"cid": cid, "ws": ws_str},
+        ).fetchall()
+    else:
+        src_rows = db.execute(
+            text("SELECT id FROM database_knowledge_sources WHERE credential_id = :cid"),
+            {"cid": cid},
+        ).fetchall()
+    if not src_rows:
+        return
+    for (source_id,) in src_rows:
+        if _table_has_column(db, "nl2sql_benchmark_results", "run_id") and _table_has_column(
+            db, "nl2sql_benchmark_runs", "source_id"
+        ):
+            db.execute(
+                text(
+                    "DELETE FROM nl2sql_benchmark_results WHERE run_id IN "
+                    "(SELECT id FROM nl2sql_benchmark_runs WHERE source_id = :sid)"
+                ),
+                {"sid": source_id},
+            )
+        for child_table, sql in (
+            ("nl2sql_benchmark_runs", "DELETE FROM nl2sql_benchmark_runs WHERE source_id = :sid"),
+            ("database_query_audit", "DELETE FROM database_query_audit WHERE source_id = :sid"),
+            ("database_query_templates", "DELETE FROM database_query_templates WHERE source_id = :sid"),
+            ("semantic_dimensions", "DELETE FROM semantic_dimensions WHERE source_id = :sid"),
+            ("semantic_metrics", "DELETE FROM semantic_metrics WHERE source_id = :sid"),
+            ("nl2sql_training_examples", "DELETE FROM nl2sql_training_examples WHERE source_id = :sid"),
+        ):
+            if _table_has_column(db, child_table, "source_id"):
+                db.execute(text(sql), {"sid": source_id})
+        db.execute(text("DELETE FROM database_knowledge_sources WHERE id = :sid"), {"sid": source_id})
+
+
+def _execute_scoped(
+    db: Session,
+    table: str,
+    scoped_sql: str,
+    unscoped_sql: str,
+    cid: int,
+    ws_str: Optional[str],
+) -> None:
+    if not _table_has_column(db, table, "credential_id"):
+        return
+    if ws_str and _table_has_column(db, table, "workspace_id"):
+        db.execute(text(scoped_sql), {"cid": cid, "ws": ws_str})
+    else:
+        db.execute(text(unscoped_sql), {"cid": cid})
 
 
 def force_detach_credential_usages(
@@ -166,12 +247,33 @@ def force_detach_credential_usages(
     """Detach or remove dependent references prior to ``DELETE /api/credentials/{id}?force=true``."""
     ws_str = str(workspace_id) if workspace_id is not None else None
     _detach_telemetry_datasources(db, credential_id, ws_str)
-    for table, sql in (
-        ("workspace_tool_config", "UPDATE workspace_tool_config SET credential_id = NULL WHERE credential_id = :cid"),
-        ("sandbox_sessions", "UPDATE sandbox_sessions SET credential_id = NULL WHERE credential_id = :cid"),
-        ("agent_tool_assignments", "UPDATE agent_tool_assignments SET credential_id = NULL WHERE credential_id = :cid"),
-        ("sandbox_git_grants", "DELETE FROM sandbox_git_grants WHERE credential_id = :cid"),
-        ("database_knowledge_sources", "DELETE FROM database_knowledge_sources WHERE credential_id = :cid"),
-    ):
-        if _table_has_column(db, table, "credential_id"):
-            db.execute(text(sql), {"cid": credential_id})
+    _execute_scoped(
+        db,
+        "workspace_tool_config",
+        "UPDATE workspace_tool_config SET credential_id = NULL WHERE credential_id = :cid AND CAST(workspace_id AS TEXT) = :ws",
+        "UPDATE workspace_tool_config SET credential_id = NULL WHERE credential_id = :cid",
+        credential_id,
+        ws_str,
+    )
+    _execute_scoped(
+        db,
+        "sandbox_sessions",
+        "UPDATE sandbox_sessions SET credential_id = NULL WHERE credential_id = :cid AND CAST(workspace_id AS TEXT) = :ws",
+        "UPDATE sandbox_sessions SET credential_id = NULL WHERE credential_id = :cid",
+        credential_id,
+        ws_str,
+    )
+    _execute_scoped(
+        db,
+        "sandbox_git_grants",
+        "DELETE FROM sandbox_git_grants WHERE credential_id = :cid AND CAST(workspace_id AS TEXT) = :ws",
+        "DELETE FROM sandbox_git_grants WHERE credential_id = :cid",
+        credential_id,
+        ws_str,
+    )
+    if _table_has_column(db, "agent_tool_assignments", "credential_id"):
+        db.execute(
+            text("UPDATE agent_tool_assignments SET credential_id = NULL WHERE credential_id = :cid"),
+            {"cid": credential_id},
+        )
+    _delete_db_knowledge_sources_cascade(db, credential_id, ws_str)

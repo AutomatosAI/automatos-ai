@@ -96,8 +96,7 @@ class Credential(Base):
     
     # Relationships
     credential_type = relationship("CredentialType", back_populates="credentials")
-    # Note: cascade removed - audit logs deleted via database CASCADE to avoid SQLAlchemy type mismatch
-    # Database has ondelete='CASCADE' so audit logs are deleted automatically
+    # PRD-309 D8: audit logs are retained on credential deletion (DB FK ondelete='SET NULL')
     audit_logs = relationship("CredentialAuditLog", back_populates="credential", lazy='noload', passive_deletes=True)
     # Note: tool_assignments relationship removed - AgentToolAssignment.credential_id is optional and may not always reference credentials
     

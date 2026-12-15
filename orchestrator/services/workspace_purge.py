@@ -527,6 +527,7 @@ def _purge_sql_and_commit(
     owner_leaves = _owner_has_nothing_left(db, ws.owner_id, workspace_id)
     clerk_uid = _resolve_owner_clerk_id(db, ws.owner_id) if owner_leaves else None
     service_users = _key_service_users(db, workspace_id)
+    _scrub_credential_audit_logs(db, workspace_id)
     result.rows_deleted = _delete_rows(db, workspace_id)
     failed_tables = sorted(
         tbl for tbl, count in result.rows_deleted.items()
@@ -553,30 +554,48 @@ def _purge_sql_and_commit(
     _delete_key_service_users(db, service_users, result)
     if owner_leaves and ws.owner_id is not None:
         _delete_person(db, ws.owner_id, result)
-    _scrub_credential_audit_logs(db, workspace_id)
     db.commit()
     result.workspace_row_deleted = True
     return True, clerk_uid
 
 
 def _scrub_credential_audit_logs(db: Session, workspace_id: UUID) -> None:
-    """GDPR Art. 17: retain pseudonymous credential audit entries while scrubbing PII."""
-    from core.credentials.external_sources import scrub_audit_metadata
-    from core.models.credentials import CredentialAuditLog
+    """GDPR Art. 17: retain pseudonymous credential audit entries while scrubbing PII.
 
-    try:
-        rows = (
-            db.query(CredentialAuditLog)
-            .filter(CredentialAuditLog.workspace_id == workspace_id)
-            .all()
+    Runs BEFORE ``_delete_rows`` deletes ``credentials`` so legacy rows with ``workspace_id IS NULL``
+    that still reference this workspace's credentials are also scrubbed in the same transaction.
+    """
+    from sqlalchemy import inspect as sa_inspect, or_
+    from core.credentials.external_sources import scrub_audit_metadata
+    from core.models.credentials import Credential, CredentialAuditLog
+
+    insp = sa_inspect(db.get_bind())
+    if not insp.has_table("credential_audit_logs"):
+        return
+    cols = {c["name"] for c in insp.get_columns("credential_audit_logs")}
+    if "workspace_id" not in cols:
+        return
+    cred_ids = []
+    if insp.has_table("credentials"):
+        cred_ids = [
+            r[0]
+            for r in db.query(Credential.id).filter(Credential.workspace_id == workspace_id).all()
+        ]
+    with db.begin_nested():
+        pred = (
+            or_(
+                CredentialAuditLog.workspace_id == workspace_id,
+                CredentialAuditLog.credential_id.in_(cred_ids),
+            )
+            if cred_ids
+            else (CredentialAuditLog.workspace_id == workspace_id)
         )
+        rows = db.query(CredentialAuditLog).filter(pred).all()
         for row in rows:
             row.user_id = None
             row.ip_address = None
             row.credential_id = None
             row.audit_metadata = scrub_audit_metadata(row.audit_metadata)
-    except Exception:  # noqa: BLE001 — table/column may not exist in older minimal test schemas
-        logger.debug("Skipped credential_audit_logs PII scrub for workspace %s", workspace_id)
 
 
 def purge_workspace_sync(workspace_id: UUID) -> PurgeResult:
@@ -656,8 +675,8 @@ _RESET_ACCESS_SURVIVOR_TABLES: frozenset[str] = frozenset({"workspace_members"})
 
 # The workspace's credential stores. Onboarding does NOT "build" these, so the
 # built-artifact wipe always spares them; ``wipe_credentials`` deletes them on
-# its own, separate path. ``credential_audit_logs`` is NOT listed: it has no
-# ``workspace_id`` and CASCADEs from ``credentials`` automatically.
+# its own, separate path. ``credential_audit_logs`` is retained across deletions
+# (FK ``ON DELETE SET NULL``, scrubbed on GDPR Art. 17 workspace purge).
 _CREDENTIAL_TABLES: frozenset[str] = frozenset({"user_api_keys", "credentials"})
 
 # The record of files Automatos marked as AI-generated (PRD-264 EUAI-10). Those files
@@ -732,10 +751,11 @@ def purge_built_artifacts(db: Session, workspace_id: UUID, *, wipe_s3: bool = Tr
 def purge_workspace_credentials(db: Session, workspace_id: UUID) -> Dict[str, int]:
     """Delete ONLY this workspace's credential rows (BYOK keys + generic
     credentials), REUSING the scoped-delete machinery restricted to the credential
-    tables. ``credential_audit_logs`` CASCADEs from ``credentials`` on its own, so
-    no pre-cascade is needed. Scoped to ``workspace_id`` — another workspace's
-    rows (including the platform-key workspace) are never in range. Does NOT
-    commit — the caller owns the transaction.
+    tables. ``credential_audit_logs`` rows are preserved with ``credential_id``
+    set to NULL via ``ON DELETE SET NULL`` (PRD-309 D8). Scoped to
+    ``workspace_id`` — another workspace's rows (including the platform-key
+    workspace) are never in range. Does NOT commit — the caller owns the
+    transaction.
     """
     return _delete_rows(
         db,

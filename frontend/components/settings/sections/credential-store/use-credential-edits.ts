@@ -38,13 +38,22 @@ export function savedMeta(row: CredentialRow): Record<MetaKey, string> {
   return { name: row.name, description: row.description ?? '', tags: row.tags.join(', ') }
 }
 
-function detailEditsOf(edits: Edits): DetailEdits {
+function detailEditsOf(edits: Edits, detail: CredentialDetail): DetailEdits {
   const { name, description, tags } = edits.meta
+  const hasData = Object.keys(edits.data).length > 0
+  const isExternal = detail.sourceKind !== 'internal_encrypted'
   return {
     ...(name !== undefined && { name }),
     ...(description !== undefined && { description }),
     ...(tags !== undefined && { tags: tagsOf(tags) }),
-    ...(Object.keys(edits.data).length > 0 && { data: edits.data }),
+    ...(hasData && isExternal
+      ? {
+          externalSourceConfig: {
+            ...(detail.externalSourceConfig ?? {}),
+            plain_fields: { ...detail.values, ...edits.data },
+          },
+        }
+      : hasData && { data: edits.data }),
   }
 }
 
@@ -67,7 +76,7 @@ export function useCredentialEdits(row: CredentialRow, detail: CredentialDetail)
     save: async () => {
       checkRequired(detail, edits.data)
       const sent = edits
-      const answer = await saveDetails(row.id, detailEditsOf(sent))
+      const answer = await saveDetails(row.id, detailEditsOf(sent, detail))
       setNote(bridgeNoteOf(answer))
       setEdits((now) => ({ meta: editsSinceSave(now.meta, sent.meta), data: editsSinceSave(now.data, sent.data) }))
       await refresh()

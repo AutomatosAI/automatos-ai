@@ -307,23 +307,43 @@ class CredentialResolver:
         from core.credentials.external_sources import compute_actor_hash
         from core.models.credentials import CredentialAuditLog
 
+        entry = CredentialAuditLog(
+            credential_id=credential.id,
+            workspace_id=getattr(credential, "workspace_id", None),
+            action="resolve_external",
+            user_id=user_id,
+            actor_hash=compute_actor_hash(user_id),
+            success=success,
+            error_message=(error_message or "")[:500] or None,
+            audit_metadata={
+                "source_kind": getattr(credential, "source_kind", "internal_encrypted"),
+                "service": service_name or "credential_resolver",
+            },
+            created_at=datetime.utcnow(),
+        )
+        # Persist on a dedicated short session so read-only callers never lose audit rows
+        # and audit failures never poison the caller's transaction.
         try:
-            entry = CredentialAuditLog(
-                credential_id=credential.id,
-                workspace_id=getattr(credential, "workspace_id", None),
-                action="resolve_external",
-                user_id=user_id,
-                actor_hash=compute_actor_hash(user_id),
-                success=success,
-                error_message=error_message,
-                audit_metadata={
-                    "source_kind": getattr(credential, "source_kind", "internal_encrypted"),
-                    "service": service_name or "credential_resolver",
-                },
-                created_at=datetime.utcnow(),
-            )
-            db.add(entry)
-            db.flush()
+            from core.database.database import SessionLocal
+            audit_db = SessionLocal()
+            try:
+                audit_db.add(entry)
+                audit_db.commit()
+                return
+            except Exception:  # noqa: BLE001
+                audit_db.rollback()
+            finally:
+                audit_db.close()
+        except Exception:  # noqa: BLE001 — fall back to caller savepoint in unit/SQLite tests
+            pass
+        try:
+            if hasattr(db, "begin_nested"):
+                with db.begin_nested():
+                    db.add(entry)
+                    db.flush()
+            else:
+                db.add(entry)
+                db.flush()
         except Exception:  # noqa: BLE001 — never leak secrets on audit log failure
             logger.warning("Failed to record resolve_external audit entry for credential %s", credential.id)
 
@@ -452,9 +472,6 @@ class CredentialResolver:
                 if k[0] == ws_str and (credential_id is None or k[1] == int(credential_id))
             ]:
                 del self._id_cache[key]
-            if credential_name:
-                for key in [k for k in self._cache if k.startswith(credential_name)]:
-                    del self._cache[key]
             logger.info("Cleared credential cache for workspace %s", ws_str)
             return
 
@@ -752,7 +769,8 @@ def resolve_credential_row_sync(
 
     source_kind = getattr(credential, "source_kind", None) or SOURCE_INTERNAL
     if source_kind == SOURCE_INTERNAL:
-        return get_encryption_service().decrypt_dict(credential.encrypted_data)
+        from core.credentials.encryption import get_encryption_service as _get_enc
+        return _get_enc().decrypt_dict(credential.encrypted_data)
     return get_credential_resolver().resolve_credential_by_id_sync(
         db,
         getattr(credential, "workspace_id", None),

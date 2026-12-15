@@ -230,7 +230,7 @@ async def poll_read_endpoint(
 @job_handler(POLL_RECONCILE_JOB_KIND, concurrency=1, max_attempts=3)
 async def handle_poll_reconcile_job(job: Any) -> Dict[str, Any]:
     """Scheduled PRD-276 handler reconciling GitHub App deliveries for one connection."""
-    from core.credentials.encryption import get_encryption_service
+    from core.credentials.resolver import get_credential_resolver
     from core.database.database import SessionLocal
     from core.models.credentials import Credential
 
@@ -240,7 +240,9 @@ async def handle_poll_reconcile_job(job: Any) -> Dict[str, Any]:
         cred = db.query(Credential).filter(Credential.id == connection_id, Credential.is_active.is_(True)).first()
         if cred is None:
             return {"skipped": True, "reason": "credential_not_found"}
-        fields = await asyncio.to_thread(get_encryption_service().decrypt_dict, cred.encrypted_data)
+        fields = await get_credential_resolver().resolve_credential_by_id_async(
+            db, cred.workspace_id, cred.id, service_name="connector_poller"
+        )
         return await reconcile_github_app_deliveries(db, credential=cred, cred_fields=fields)
     finally:
         db.close()

@@ -812,6 +812,7 @@ class Config:
     EXTERNAL_VAULT_AZURE_WORKSPACE_ALLOWLIST: str = (
         os.getenv("EXTERNAL_VAULT_AZURE_WORKSPACE_ALLOWLIST") or ""
     ).strip()
+    AWS_ROLE_ARN: str = (os.getenv("AWS_ROLE_ARN") or "").strip()
     CREDENTIAL_EXTERNAL_CACHE_TTL_SECONDS: int = max(
         1, int(os.getenv("CREDENTIAL_EXTERNAL_CACHE_TTL_SECONDS", "60"))
     )
