@@ -91,6 +91,7 @@ export function useDashboardData(id: string) {
       queryClient.setQueryData<DashboardData>(dashboardKeys.data(ws, id), (prev) => {
         const baseFeeds = prev?.feeds ?? answer?.feeds ?? {}
         const nextFeeds = mergeStreamFeeds(baseFeeds, message)
+        if (nextFeeds === baseFeeds && prev !== undefined) return prev
         const surfaceId = shown?.createSurface.surfaceId ?? message.updateDataModel.surfaceId
         return {
           messages: [mergedDataMessage(surfaceId, nextFeeds)],

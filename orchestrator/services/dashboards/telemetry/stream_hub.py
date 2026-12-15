@@ -101,6 +101,22 @@ def _new_async_redis():
     return new_async_client(target, decode_responses=True, socket_connect_timeout=2.0, socket_timeout=5.0)
 
 
+def _new_async_pubsub_redis():
+    """Pub/Sub subscriber client: connect bounded, NO socket_timeout (subscriptions idle by design)."""
+    from core.redis.connection import new_async_client
+
+    target = _redis_target()
+    if target is None:
+        return None
+    return new_async_client(
+        target,
+        decode_responses=True,
+        socket_connect_timeout=2.0,
+        socket_keepalive=True,
+        health_check_interval=30,
+    )
+
+
 def _lease_key(workspace_id: str, dashboard_id: str) -> str:
     return f"{VIEWER_LEASE_PREFIX}{workspace_id}:{dashboard_id}"
 
@@ -344,8 +360,10 @@ class DashboardStreamHub:
         ch = self._channels.get(key)
         return ch is not None and bool(ch.subscribers)
 
-    async def _consume_pubsub_once(self, ws: str, dash: str, ready: asyncio.Event) -> None:
-        client = _new_async_redis()
+    async def _consume_pubsub_once(
+        self, ws: str, dash: str, ready: asyncio.Event, on_ready: Callable[[], None]
+    ) -> None:
+        client = _new_async_pubsub_redis()
         if client is None:
             return
         pubsub = client.pubsub()
@@ -353,6 +371,7 @@ class DashboardStreamHub:
         try:
             await pubsub.subscribe(channel_name)
             ready.set()
+            on_ready()
             async for item in pubsub.listen():
                 if item.get("type") != "message":
                     continue
@@ -378,13 +397,17 @@ class DashboardStreamHub:
         ws, dash = key
         backoff = REDIS_RECONNECT_BASE_SECONDS
         reconnected = False
+
+        def _mark_ready() -> None:
+            nonlocal backoff
+            backoff = REDIS_RECONNECT_BASE_SECONDS
+
         try:
             while self._has_subscribers(key):
                 try:
                     if reconnected and self._on_redis_reconnect is not None:
                         await self._on_redis_reconnect(ws, dash)
-                    await self._consume_pubsub_once(ws, dash, ready)
-                    backoff = REDIS_RECONNECT_BASE_SECONDS
+                    await self._consume_pubsub_once(ws, dash, ready, _mark_ready)
                 except asyncio.CancelledError:
                     raise
                 except Exception:  # noqa: BLE001
@@ -396,8 +419,10 @@ class DashboardStreamHub:
                 backoff = min(REDIS_RECONNECT_MAX_SECONDS, backoff * 2.0)
         finally:
             ready.clear()
-            self._redis_ready.pop(key, None)
-            self._redis_tasks.pop(key, None)
+            if self._redis_ready.get(key) is ready:
+                self._redis_ready.pop(key, None)
+            if self._redis_tasks.get(key) is asyncio.current_task():
+                self._redis_tasks.pop(key, None)
 
     async def shutdown_all(self) -> None:
         """Signal all SSE subscribers to exit cleanly, cancel Redis tasks, and close pooled clients."""

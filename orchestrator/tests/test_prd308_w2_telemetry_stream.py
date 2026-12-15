@@ -401,3 +401,100 @@ def test_table_log_presentation_passes_a2ui_checked_page():
     page = checked_page(_live_doc(dash_id, uuid4()), kind=DASHBOARD, surface_id=dashboard_surface_id(dash_id), where="doc")
     tbl = next(c for c in page.document["createSurface"]["components"] if c["id"] == "logs_tbl")
     assert tbl["presentation"] == "log"
+
+
+def test_stream_route_releases_request_db_session_before_streaming(monkeypatch):
+    """F105 regression: request-scoped get_db opened by MEMBERS must close before StreamingResponse."""
+    from core.database.database import get_db
+
+    closed = {"count": 0}
+
+    class _TrackedSession:
+        def close(self):
+            closed["count"] += 1
+
+    app = FastAPI()
+    app.include_router(stream_api.router)
+    ws_uuid, dash_id = uuid4(), str(uuid4())
+    ws_id = str(ws_uuid)
+    monkeypatch.setattr(config, "AUTH_EDITION", "local")
+    monkeypatch.setattr(config, "DASHBOARDS_ENABLED", True)
+    monkeypatch.setattr(config, "DASHBOARD_TELEMETRY_ENABLED", True)
+    monkeypatch.setattr("services.dashboards.telemetry.stream_hub._redis_configured", lambda: False)
+    app.dependency_overrides[get_db] = lambda: _TrackedSession()
+    app.dependency_overrides[get_request_context_hybrid] = lambda: RequestContext(
+        workspace_id=ws_uuid,
+        user=SimpleNamespace(clerk_user_id="local-operator", system_role=None),
+        auth_type="anonymous",
+    )
+    monkeypatch.setattr(stream_api, "_check_viewer_access_sync", lambda _c, _d: (ws_id, dash_id, "u1"))
+    hub = DashboardStreamHub(grace_seconds=5.0)
+    monkeypatch.setattr(stream_api, "get_dashboard_stream_hub", lambda: hub)
+
+    async def _one_chunk_gen(**kwargs):
+        assert closed["count"] == 1
+        yield ": connected\n\n"
+        hub.unsubscribe(kwargs["sub"])
+
+    monkeypatch.setattr(stream_api, "dashboard_sse_generator", _one_chunk_gen)
+    client = TestClient(app)
+    resp = client.get(f"/api/dashboards/{dash_id}/stream")
+    assert resp.status_code == 200
+    assert closed["count"] == 1
+
+
+def test_pubsub_redis_client_omits_socket_timeout_and_guards_finally_identity(monkeypatch):
+    from core.redis import connection as redis_conn
+    from services.dashboards.telemetry import stream_hub as sh
+
+    captured = {}
+    monkeypatch.setattr(sh, "_redis_target", lambda: redis_conn.RedisTarget(host="127.0.0.1", port=6379))
+
+    def _fake_new_async(target, **kwargs):
+        captured.update(kwargs)
+        return SimpleNamespace()
+
+    monkeypatch.setattr(redis_conn, "new_async_client", _fake_new_async)
+    sh._new_async_pubsub_redis()
+    assert "socket_timeout" not in captured
+    assert captured["socket_connect_timeout"] == 2.0
+    assert captured["socket_keepalive"] is True
+    assert captured["health_check_interval"] == 30
+
+    # Identity-guarded finally must not delete a replacement subscriber task on rapid resubscribe.
+    async def _run():
+        hub = DashboardStreamHub(grace_seconds=5.0)
+        key = ("ws1", "dash1")
+        ev1 = asyncio.Event()
+        ev2 = asyncio.Event()
+        release = asyncio.Event()
+
+        async def _slow_consume(ws, dash, ready, on_ready):
+            try:
+                await asyncio.sleep(10)
+            finally:
+                await release.wait()
+
+        monkeypatch.setattr(hub, "_consume_pubsub_once", _slow_consume)
+        hub._channels[key] = sh._DashboardChannel(workspace_id="ws1", dashboard_id="dash1")
+        sub = sh._Subscriber("u1", "ws1", "dash1", asyncio.Queue(maxsize=8))
+        hub._channels[key].subscribers.add(sub)
+        t1 = asyncio.create_task(hub._redis_listener(key, ev1))
+        hub._redis_ready[key] = ev1
+        hub._redis_tasks[key] = t1
+        await asyncio.sleep(0)
+
+        # Rapid unsubscribe + resubscribe replaces entries while t1 is still cleaning up
+        t1.cancel()
+        t2 = asyncio.create_task(asyncio.sleep(10))
+        hub._redis_ready[key] = ev2
+        hub._redis_tasks[key] = t2
+        release.set()
+        await asyncio.gather(t1, return_exceptions=True)
+
+        assert hub._redis_ready.get(key) is ev2
+        assert hub._redis_tasks.get(key) is t2
+        t2.cancel()
+        await asyncio.gather(t2, return_exceptions=True)
+
+    asyncio.run(_run())

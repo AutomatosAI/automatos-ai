@@ -19,13 +19,14 @@ from typing import AsyncGenerator, Callable, Optional, Tuple
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
+from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
 
 from api.dashboard_datasources import MEMBERS, telemetry_enabled
 from api.dashboards_common import caller_of
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
-from core.database.database import SessionLocal
+from core.database.database import SessionLocal, get_db
 from core.models.workspaces import Workspace
 from services.dashboards.access import opened_dashboard
 from services.dashboards.telemetry.stream_hub import (
@@ -156,8 +157,12 @@ async def stream_dashboard_telemetry(
     request: Request,
     last_event_id: Optional[str] = Header(None, alias="Last-Event-ID"),
     ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
 ) -> StreamingResponse:
     """Stream live A2UI 1.0 ``updateDataModel`` frames for a dashboard over authenticated SSE."""
+    # Release the request-scoped DB session opened by ``MEMBERS`` (``require_workspace_permission``)
+    # BEFORE starting ``StreamingResponse`` so no pooled connection stays idle-in-transaction (F105).
+    await asyncio.to_thread(db.close)
     try:
         ws_id, dash_id, user_key = await asyncio.to_thread(_check_viewer_access_sync, ctx, dashboard_id)
     except PageProblem as problem:
