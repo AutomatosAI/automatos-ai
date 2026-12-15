@@ -11,7 +11,10 @@ import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from typing import Iterator, Optional
+from typing import Any, Iterator, Optional
+
+from sqlalchemy import func
+from sqlalchemy.orm import Session
 
 
 class TaskTokenBudgetExceededError(RuntimeError):
@@ -29,23 +32,32 @@ class TaskTokenBudgetExceededError(RuntimeError):
 class _TokenBudgetState:
     cap: int
     used: int = 0
+    parent: Optional["_TokenBudgetState"] = None
     lock: threading.Lock = field(default_factory=threading.Lock)
 
     def check(self) -> None:
         with self.lock:
             if self.used >= self.cap:
                 raise TaskTokenBudgetExceededError(self.used, self.cap)
+        if self.parent is not None:
+            self.parent.check()
 
     def record(self, tokens: int) -> int:
         if tokens <= 0:
             return self.used
         with self.lock:
             self.used += tokens
-            return self.used
+            current = self.used
+        if self.parent is not None:
+            self.parent.record(tokens)
+        return current
 
     def remaining(self) -> int:
         with self.lock:
-            return max(0, self.cap - self.used)
+            own = max(0, self.cap - self.used)
+        if self.parent is not None:
+            return min(own, self.parent.remaining())
+        return own
 
 
 _budget_var: ContextVar[Optional[_TokenBudgetState]] = ContextVar("llm_task_token_budget", default=None)
@@ -62,21 +74,39 @@ def remaining_token_budget() -> Optional[int]:
     return state.remaining() if state is not None else None
 
 
+def prior_execution_tokens(db: Optional[Session], workspace_id: Any, execution_id: Optional[str]) -> int:
+    """Total tokens already consumed by prior attempts of ``execution_id`` in ``workspace_id``."""
+    if db is None or workspace_id is None or not execution_id:
+        return 0
+    from core.models.core import LLMUsage
+
+    total = (
+        db.query(func.coalesce(func.sum(LLMUsage.total_tokens), 0))
+        .filter(
+            LLMUsage.workspace_id == workspace_id,
+            LLMUsage.execution_id == str(execution_id),
+        )
+        .scalar()
+    )
+    return max(0, int(total or 0))
+
+
 @contextmanager
 def token_budget_scope(cap: Optional[int], *, initial_used: int = 0) -> Iterator[Optional[_TokenBudgetState]]:
     """Enforce a hard per-task token ceiling for all LLM calls inside the block.
 
-    If an enclosing scope already has a stricter cap, keeps the stricter limit so nested runs
-    cannot widen a parent's ceiling.
+    Nested scopes link to their enclosing parent so child spend always debits the parent AND
+    whichever ceiling (child or parent) is exhausted first halts the next LLM call.
     """
-    if cap is None or cap <= 0:
+    if cap is None or isinstance(cap, bool) or cap <= 0:
         yield _budget_var.get()
         return
     parent = _budget_var.get()
-    if parent is not None and parent.cap <= cap:
+    start_used = max(0, int(initial_used)) if not isinstance(initial_used, bool) else 0
+    if parent is not None and parent.cap <= cap and start_used == 0:
         yield parent
         return
-    state = _TokenBudgetState(cap=int(cap), used=max(0, int(initial_used)))
+    state = _TokenBudgetState(cap=int(cap), used=start_used, parent=parent)
     token = _budget_var.set(state)
     try:
         yield state
@@ -107,6 +137,7 @@ __all__ = [
     "after_token_budget_call",
     "before_token_budget_call",
     "current_token_budget",
+    "prior_execution_tokens",
     "remaining_token_budget",
     "token_budget_scope",
 ]

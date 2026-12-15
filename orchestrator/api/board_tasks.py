@@ -2110,8 +2110,9 @@ def _launch_task_execution(
                 "workspace_id": workspace_id,
             }
             handoff = (task_row.planning_data or {}).get("alert_handoff") if task_row else None
-            if isinstance(handoff, dict) and isinstance(handoff.get("token_budget_cap"), int):
-                run_context["token_budget_cap"] = handoff["token_budget_cap"]
+            raw_cap = handoff.get("token_budget_cap") if isinstance(handoff, dict) else None
+            if isinstance(raw_cap, int) and not isinstance(raw_cap, bool) and raw_cap > 0:
+                run_context["token_budget_cap"] = raw_cap
             if resolved_caller:
                 run_context["caller_context"] = resolved_caller
             factory = AgentFactory(db_session=db)

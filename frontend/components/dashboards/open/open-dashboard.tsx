@@ -66,13 +66,18 @@ function NothingShown() {
 function OpenBody({ id, answer, onDeleted }: { id: string; answer: DashboardAnswer; onDeleted: () => void }) {
   const router = useRouter()
   const manager = useIsWorkspaceManager()
-  const workspace = useWorkspace().workspace?.name ?? ''
+  const activeWorkspace = useWorkspace().workspace
+  const workspace = activeWorkspace?.name ?? ''
+  const role = activeWorkspace?.role
   const data = useDashboardData(id)
   const [dialog, setDialog] = useState<OpenDialog>(null)
   const [howMadeId, setHowMadeId] = useState<string | null>(null)
+  const [investigatingFeed, setInvestigatingFeed] = useState<string | null>(null)
+  const [investigateError, setInvestigateError] = useState<string | null>(null)
   const shownMessage = answer.messages[0]
   const stored = shownMessage !== undefined && hasToolFeed(shownMessage)
   const hasLive = shownMessage !== undefined && hasDatasourceFeed(shownMessage)
+  const canInvestigate = hasLive && (manager || answer.can_change || role === 'editor')
   const refreshedAt = data.data?.refreshed_at ?? answer.refreshed_at
   const control = useRefreshControl(id, refreshedAt, data.refetch)
   const canAsk = stored && !control.locked && !control.asking
@@ -81,6 +86,9 @@ function OpenBody({ id, answer, onDeleted }: { id: string; answer: DashboardAnsw
 
   const handleInvestigateSpike = useCallback(
     async (feedKey: string) => {
+      if (investigatingFeed !== null) return
+      setInvestigatingFeed(feedKey)
+      setInvestigateError(null)
       try {
         const headers = await apiClient.getAuthHeaders()
         const url = `${apiClient.getBaseUrl()}/api/dashboards/${encodeURIComponent(id)}/tiles/${encodeURIComponent(feedKey)}/investigate`
@@ -89,16 +97,21 @@ function OpenBody({ id, answer, onDeleted }: { id: string; answer: DashboardAnsw
           headers: { ...headers, 'Content-Type': 'application/json' },
           body: JSON.stringify({ mode: 'auto' }),
         })
-        if (!resp.ok) return
+        if (!resp.ok) {
+          setInvestigateError(`Could not start investigation (HTTP ${resp.status}).`)
+          return
+        }
         const payload = (await resp.json()) as { url?: string }
-        if (typeof payload.url === 'string' && payload.url.startsWith('/')) {
+        if (typeof payload.url === 'string' && payload.url.startsWith('/') && !payload.url.startsWith('//')) {
           router.push(payload.url)
         }
       } catch {
-        // Non-fatal: tile stays live
+        setInvestigateError('Could not start investigation. Check your connection and try again.')
+      } finally {
+        setInvestigatingFeed(null)
       }
     },
-    [id, router],
+    [id, router, investigatingFeed],
   )
 
   const tile = useMemo<TileContextValue>(
@@ -109,9 +122,10 @@ function OpenBody({ id, answer, onDeleted }: { id: string; answer: DashboardAnsw
       selectedId: null,
       onRefresh: canAsk ? control.ask : undefined,
       onHowMade: setHowMadeId,
-      onInvestigateSpike: hasLive && (manager || answer.can_change) ? (fk) => { void handleInvestigateSpike(fk) } : undefined,
+      onInvestigateSpike: canInvestigate ? (fk) => { void handleInvestigateSpike(fk) } : undefined,
+      investigatingFeed,
     }),
-    [manager, control.refreshing, control.ask, canAsk, hasLive, answer.can_change, handleInvestigateSpike],
+    [manager, control.refreshing, control.ask, canAsk, canInvestigate, handleInvestigateSpike, investigatingFeed],
   )
   const facts = howMadeId === null ? null : howMadeFacts(answer.messages, data.data, howMadeId)
   const shownWith = (value: TileContextValue) =>
@@ -139,6 +153,11 @@ function OpenBody({ id, answer, onDeleted }: { id: string; answer: DashboardAnsw
   return (
     <div className={cn('flex w-full flex-col gap-4', manager && edit.on && EDITING_PAD)} data-testid="open-dashboard">
       <PageHeader title={answer.dashboard.title} titleAccent="" actions={actions} />
+      {investigateError && (
+        <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
+          {investigateError}
+        </div>
+      )}
       {manager ? (
         <ManagedDashboard answer={answer} data={data.data} tile={tile} renderShown={shownWith} tools={tools} edit={edit} />
       ) : (

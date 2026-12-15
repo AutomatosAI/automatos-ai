@@ -101,7 +101,7 @@ def _resolve_tile_and_handoff(db: Session, dashboard, feed_key: str):
     )
     rule = _rule_for_investigation(dashboard, feed)
     now = datetime.now(timezone.utc)
-    observed = extract_observed_value(feed_row.data) if feed_row is not None else None
+    observed = extract_observed_value(feed_row.data, op=rule.op) if feed_row is not None else None
     window_start = (
         feed_row.alert_active_fired_at
         if feed_row and feed_row.alert_active_fired_at
@@ -130,19 +130,22 @@ def investigate_dashboard_tile(
     feed_row, rule, handoff = _resolve_tile_and_handoff(db, dashboard, feed_key)
     want_room = req.mode == "war_room" or (req.mode == "auto" and rule.on_fire == "open_war_room")
     if want_room:
-        if not workspace_has_permission(caller.role or "", "rooms:create"):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Missing permission: rooms:create")
-        wr = open_or_reuse_war_room_incident(
-            db,
-            workspace_id=dashboard.workspace_id,
-            dashboard=dashboard,
-            feed_row=feed_row,
-            rule=rule,
-            handoff=handoff,
-            creator_override=caller.user_id,
-        )
-        if wr is not None and wr.kind == "war_room":
-            return _handoff_response(wr)
+        can_open_room = workspace_has_permission(caller.role or "", "rooms:create")
+        if not can_open_room:
+            if req.mode == "war_room":
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Missing permission: rooms:create")
+        else:
+            wr = open_or_reuse_war_room_incident(
+                db,
+                workspace_id=dashboard.workspace_id,
+                dashboard=dashboard,
+                feed_row=feed_row,
+                rule=rule,
+                handoff=handoff,
+                creator_override=caller.user_id,
+            )
+            if wr is not None and wr.kind == "war_room":
+                return _handoff_response(wr)
 
     res = open_or_reuse_alert_task(
         db, workspace_id=dashboard.workspace_id, feed_row=feed_row, rule=rule, handoff=handoff

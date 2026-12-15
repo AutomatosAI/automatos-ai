@@ -271,3 +271,225 @@ def test_task_token_budget_cap_enforced_unconditionally_in_llm_manager(monkeypat
         with token_budget_scope(50_000):
             with pytest.raises(TaskTokenBudgetExceededError):
                 before_token_budget_call()
+
+
+def test_nested_smaller_token_budget_scope_debits_parent_and_enforces_parent_ceiling():
+    with token_budget_scope(25_000):
+        after_token_budget_call(15_000, 5_000)
+        assert remaining_token_budget() == 5_000
+        # Child asks for 10,000, but parent only has 5,000 left -> child remaining must be capped at 5,000
+        with token_budget_scope(10_000):
+            assert remaining_token_budget() == 5_000
+            after_token_budget_call(3_000, 2_000)
+            assert remaining_token_budget() == 0
+            with pytest.raises(TaskTokenBudgetExceededError):
+                before_token_budget_call()
+        # Parent must reflect child's 5,000 token spend
+        assert remaining_token_budget() == 0
+        with pytest.raises(TaskTokenBudgetExceededError):
+            before_token_budget_call()
+
+
+def test_war_room_create_and_recovery_notice_use_board_events_and_room_user_id(db, monkeypatch):
+    from core.models.core import Chat, Message
+    from core.models.rooms import CHAT_KIND_ROOM
+    from services.dashboards.telemetry.alert_handoff import (
+        _create_war_room_and_post,
+        _format_alert_opening_message,
+        post_recovery_notice_to_room,
+    )
+
+    ws = h.workspace(db)
+    owner = _caller(db, ws, "owner")
+    dash, feed, fv = _seed(db, ws, owner, on_fire="open_war_room")
+    rule = ThresholdRule.from_feed(ws, dash.id, feed)
+    now = datetime.now(timezone.utc)
+
+    # Backtick fence hardening (P2-2)
+    handoff = build_alert_handoff_payload(rule, observed=0.8, window_start=now, window_end=now)
+    handoff["query"] = "rate({app=`foo`} ``` [5m])"
+    msg_text = _format_alert_opening_message(rule, handoff)
+    assert "````json\n" in msg_text and msg_text.endswith("\n````")
+
+    room = Chat(
+        workspace_id=ws,
+        user_id=owner.user_id,
+        title="Incident: err_rate",
+        kind=CHAT_KIND_ROOM,
+        room_kind="automatos.war-room/incident",
+    )
+    db.add(room)
+    db.flush()
+
+    notified = []
+    monkeypatch.setattr(
+        "services.board_events.notify_room_event",
+        lambda _db, **kw: notified.append(kw),
+    )
+    monkeypatch.setattr(
+        "services.rooms.kind_rooms.make_room",
+        lambda _db, **_kw: SimpleNamespace(room=room, left_out=()),
+    )
+
+    res = _create_war_room_and_post(
+        db, workspace_id=ws, creator_id=owner.user_id, feed_row=fv, rule=rule, handoff=handoff
+    )
+    assert res.kind == "war_room" and res.room_id == str(room.id)
+    assert fv.alert_active_room_id == room.id
+    assert len(notified) == 1
+
+    # Recovery notice posts using room.user_id (never nonexistent room.created_by) and does not close room
+    posted = post_recovery_notice_to_room(
+        db, workspace_id=ws, feed_row=fv, rule=rule, observed=0.01, resolved_at=now
+    )
+    assert posted is True
+    assert len(notified) == 2
+    msgs = db.query(Message).filter(Message.chat_id == room.id).order_by(Message.created_at.asc()).all()
+    assert len(msgs) == 2
+    assert "remains open pending human confirmation" in str(msgs[1].parts)
+
+
+def test_deactivated_member_matching_workspace_owner_is_not_eligible(db, monkeypatch):
+    from core.models.workspaces import Workspace
+    from services.dashboards.telemetry.alert_handoff import _manager_still_eligible
+
+    ws = h.workspace(db)
+    owner = _caller(db, ws, "owner")
+    ws_row = db.get(Workspace, ws)
+    ws_row.owner_id = owner.user_id
+    wm = db.query(WorkspaceMember).filter_by(workspace_id=ws, user_id=owner.user_id).one()
+    wm.is_active = False
+    db.flush()
+
+    assert _manager_still_eligible(db, ws, owner.user_id) is False
+
+
+def test_ticker_dispatches_handoff_inside_running_event_loop_without_asyncio_run_crash(db, monkeypatch):
+    from services.dashboards.feed_run import STATUS_OK, FeedOutcome
+    from services.dashboards.telemetry.ticker import run_telemetry_tick
+
+    ws = h.workspace(db)
+    owner = _caller(db, ws, "owner")
+    dash, _, fv = _seed(db, ws, owner, on_fire="create_task")
+    now = datetime.now(timezone.utc)
+    fv.next_run_at = now - timedelta(seconds=5)
+    db.flush()
+
+    notified = []
+
+    async def _work(fn, *args):
+        return fn(db, *args)
+
+    async def _runner(_feed, _ws, **_kw):
+        return FeedOutcome(STATUS_OK, {"value": 0.99}, None, 12)
+
+    async def _notifier(spec):
+        notified.append(spec)
+
+    claimed = asyncio.run(
+        run_telemetry_tick(
+            db_work=_work,
+            now=now,
+            active_dashboards=[dash.id],
+            runner=_runner,
+            notifier=_notifier,
+        )
+    )
+    assert claimed == 1
+    assert len(notified) == 1
+    assert notified[0].workspace_id == ws
+    tasks = db.query(BoardTask).filter_by(workspace_id=ws, source_type="alert").all()
+    assert len(tasks) == 1
+
+
+def test_prior_execution_tokens_seeds_retry_budget(db):
+    from core.llm.task_token_budget import prior_execution_tokens
+    from core.models.core import LLMUsage
+
+    ws = h.workspace(db)
+    db.add(
+        LLMUsage(
+            workspace_id=ws,
+            model_id="test-model",
+            provider="test",
+            tier="byok",
+            execution_id="board_task:42",
+            input_tokens=8000,
+            output_tokens=4000,
+            total_tokens=12000,
+            input_cost=0.0,
+            output_cost=0.0,
+            total_cost=0.0,
+            is_byok=True,
+            status="success",
+        )
+    )
+    db.flush()
+    used = prior_execution_tokens(db, ws, "board_task:42")
+    assert used == 12000
+    with token_budget_scope(15_000, initial_used=used):
+        assert remaining_token_budget() == 3000
+
+
+def test_agent_factory_does_not_swallow_or_retry_task_token_budget_error(monkeypatch):
+    from modules.agents.factory.agent_factory import AgentFactory, AgentLifecycle
+
+    factory = AgentFactory.__new__(AgentFactory)
+    factory.db_session = None
+    factory.logger = SimpleNamespace(warning=lambda *a, **k: None, error=lambda *a, **k: None, info=lambda *a, **k: None)
+    async def _no_tools(*_a, **_k):
+        return []
+
+    async def _no_guard(_rt, msgs, tools, *_a, **_k):
+        return SimpleNamespace(messages=msgs, tools=tools, stopped=False)
+
+    monkeypatch.setattr("modules.tools.tool_router.get_tools_for_agent_async", _no_tools)
+    monkeypatch.setattr("modules.agents.factory.run_fit.guard_the_run", _no_guard)
+
+    calls = {"n": 0}
+
+    class _FakeLLM:
+        async def generate_response(self, *_a, **_kw):
+            calls["n"] += 1
+            raise TaskTokenBudgetExceededError(25_000, 25_000)
+
+    runtime = SimpleNamespace(
+        agent_id=1,
+        workspace_id=uuid4(),
+        is_byok=True,
+        lifecycle_state=AgentLifecycle.ACTIVE,
+        llm_manager=_FakeLLM(),
+        metadata=SimpleNamespace(name="Ops", agent_type="ops"),
+        system_prompt="Be concise",
+        tools=[],
+        update_metrics=lambda *a, **k: None,
+    )
+
+    async def _run():
+        return await factory._run_as_ask(
+            1,
+            runtime,
+            None,
+            {"token_budget_cap": 25_000},
+            lambda rt: factory._execute_with_prompt_scoped(
+                agent_runtime=rt,
+                agent_id=1,
+                agent_name="Ops",
+                prompt="check spike",
+                system_prompt="Be concise",
+                context={"token_budget_cap": 25_000},
+                use_memory=False,
+                max_retries=3,
+                max_tool_iterations=1,
+                composio_action_names=set(),
+                context_mode="standard",
+                attachment_ids=None,
+                start_time=0.0,
+            ),
+        )
+
+    res = asyncio.run(_run())
+    assert calls["n"] == 1
+    assert res["status"] == "error"
+    assert res["error_code"] == "task_token_budget_exceeded"
+    assert runtime.lifecycle_state == AgentLifecycle.ACTIVE

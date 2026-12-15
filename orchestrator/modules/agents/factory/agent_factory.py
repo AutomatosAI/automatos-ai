@@ -1131,21 +1131,29 @@ class AgentFactory:
         the run is one ask unless it runs inside one already (a sub-agent of a
         chat turn); its calls are metered at their real cost.
         """
-        from core.llm.task_token_budget import TaskTokenBudgetExceededError, token_budget_scope
+        from core.llm.task_token_budget import TaskTokenBudgetExceededError, prior_execution_tokens, token_budget_scope
         from core.llm.usage_context import execution_ref_for_context, lane_for_context, usage_scope
         from services.credits.asks import LANE_AGENT_RUN, ask_scope, is_background_lane
         from services.credits.routing import is_credit_stop
 
         lane = lane_for_context(context)
+        exec_ref = execution_ref_for_context(context)
         raw_cap = context.get("token_budget_cap") if isinstance(context, dict) else None
         cap = raw_cap if isinstance(raw_cap, int) and not isinstance(raw_cap, bool) and raw_cap > 0 else None
+        initial_used = 0
+        if cap is not None:
+            raw_prior = context.get("token_budget_initial_used") if isinstance(context, dict) else None
+            if isinstance(raw_prior, int) and not isinstance(raw_prior, bool) and raw_prior >= 0:
+                initial_used = raw_prior
+            else:
+                initial_used = prior_execution_tokens(self.db_session, agent_runtime.workspace_id, exec_ref)
         with usage_scope(
             request_type=lane,
-            execution_id=execution_ref_for_context(context),
+            execution_id=exec_ref,
             agent_id=agent_runtime.agent_id,
             workspace_id=agent_runtime.workspace_id,
         ), ask_scope(lane or LANE_AGENT_RUN, workspace_id=agent_runtime.workspace_id,
-                     background=is_background_lane(lane)), token_budget_scope(cap):
+                     background=is_background_lane(lane)), token_budget_scope(cap, initial_used=initial_used):
             try:
                 agent_runtime = await self._runtime_for_funding(agent, agent_runtime, workspace_dir)
                 return await run(agent_runtime)
@@ -1629,6 +1637,12 @@ class AgentFactory:
                         last_error = "Empty response from LLM"
 
                 except Exception as e:
+                    from core.llm.task_token_budget import TaskTokenBudgetExceededError
+                    from services.credits.routing import is_credit_stop
+
+                    if isinstance(e, TaskTokenBudgetExceededError) or is_credit_stop(e):
+                        agent_runtime.lifecycle_state = AgentLifecycle.ACTIVE
+                        raise
                     last_error = str(e)
                     self.logger.warning(f"Attempt {attempt + 1} failed: {last_error}")
                     if attempt < max_retries - 1:
@@ -1654,6 +1668,11 @@ class AgentFactory:
 
         except Exception as e:
             agent_runtime.lifecycle_state = AgentLifecycle.ACTIVE
+            from core.llm.task_token_budget import TaskTokenBudgetExceededError
+            from services.credits.routing import is_credit_stop
+
+            if isinstance(e, TaskTokenBudgetExceededError) or is_credit_stop(e):
+                raise
             self.logger.error(f"Task execution error: {e}")
             from core.llm.credit import plain_failure
 
