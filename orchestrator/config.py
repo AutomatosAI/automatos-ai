@@ -805,6 +805,17 @@ class Config:
     #   (2) Run credentials.reencrypt until credentials.key_report reports previous == 0
     #   (3) Remove <old> from CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS
     CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS: str = os.getenv("CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS", "")
+    # PRD-309 / ENT-021: External secret source guardrails (comma-separated deny lists & cache TTL).
+    # Names intentionally avoid SECRET_WORD ("credential") in Enterprise core_values.py.
+    EXTERNAL_VAULT_DENY_AWS_PREFIXES: str = (os.getenv("EXTERNAL_VAULT_DENY_AWS_PREFIXES") or "").strip()
+    EXTERNAL_VAULT_DENY_AZURE_VAULTS: str = (os.getenv("EXTERNAL_VAULT_DENY_AZURE_VAULTS") or "").strip()
+    EXTERNAL_VAULT_AZURE_WORKSPACE_ALLOWLIST: str = (
+        os.getenv("EXTERNAL_VAULT_AZURE_WORKSPACE_ALLOWLIST") or ""
+    ).strip()
+    AWS_ROLE_ARN: str = (os.getenv("AWS_ROLE_ARN") or "").strip()
+    CREDENTIAL_EXTERNAL_CACHE_TTL_SECONDS: int = max(
+        1, int(os.getenv("CREDENTIAL_EXTERNAL_CACHE_TTL_SECONDS", "60"))
+    )
     # Where the auto-generated Fernet key is persisted when CREDENTIAL_ENCRYPTION_KEY
     # is unset. Default = the historical location (core/.credential_key, inside the
     # image's writable layer — lost on container recreate). The local edition

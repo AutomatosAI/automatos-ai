@@ -50,8 +50,8 @@ WORKFLOWS = ROOT / ".github" / "workflows"
 DOCKERFILE = (ORCHESTRATOR / "Dockerfile").read_text(encoding="utf-8")
 SCRIPT = ROOT / "scripts" / "ci" / "image_botocore.py"
 SCRIPT_RUN = "docker run --rm -i --entrypoint python parity-be - < scripts/ci/image_botocore.py"
-# PRD-262 named six; PRD-287 US-203 added bedrock, the control plane the model list is read from.
-PRD_SERVICES = frozenset({"s3", "s3vectors", "bedrock-runtime", "bedrock", "sts", "sso", "sso-oidc"})
+# PRD-262 named six; PRD-287 US-203 added bedrock; PRD-309 Wave 1 added secretsmanager for external secret sources.
+PRD_SERVICES = frozenset({"s3", "s3vectors", "bedrock-runtime", "bedrock", "sts", "sso", "sso-oidc", "secretsmanager"})
 # PRD-262 US-022: botocore is outside the lock's stable set, so it installs into the rest half.
 DATA = "/install/rest/lib/python3.11/site-packages/botocore/data"
 _CONTINUATION = re.compile(r"\\[ \t]*\n")

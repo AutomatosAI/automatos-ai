@@ -220,7 +220,7 @@ _NOT_MOVED = (
     # Children of tables that stay behind, or history of ones that move.
     child("composio_connections", "composio_entities", "entity_id", None, _CONNECTION),
     child("trigger_subscriptions", "composio_entities", "entity_id", None, _CONNECTION),
-    child("credential_audit_logs", "credentials", "credential_id", None, _TELEMETRY, secret_columns=_CREDENTIAL_LINK),
+    not_moved("credential_audit_logs", _TELEMETRY, secret_columns=_CREDENTIAL_LINK),
     child("tenant_tool_config", "credentials", "credential_id", None, _CONNECTION, secret_columns=_CREDENTIAL_LINK),
     child("database_query_audit", "database_knowledge_sources", "source_id", None, _TELEMETRY),
     child("database_query_templates", "database_knowledge_sources", "source_id", None, _CONNECTION),

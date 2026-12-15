@@ -163,16 +163,21 @@ def installed_mcp_servers(
 def _validate_bound_credential(db: Any, workspace_id: Any, credential_id: Optional[int], endpoint_url: str) -> None:
     if credential_id is None:
         return
-    from core.credentials.encryption import get_encryption_service
+    from core.credentials.external_sources import SOURCE_INTERNAL
+    from core.credentials.resolver import resolve_credential_row_sync
     from core.models.credentials import Credential
 
     cred = db.query(Credential).filter(Credential.id == int(credential_id)).first()
     if cred is None or str(getattr(cred, "workspace_id", "")) != str(workspace_id) or not cred.is_active:
         raise McpConfigError("That credential is not one of this workspace's active credentials.")
-    try:
-        fields = get_encryption_service().decrypt_dict(cred.encrypted_data)
-    except Exception:  # noqa: BLE001
-        raise McpConfigError("The selected credential could not be decrypted.") from None
+    source_kind = getattr(cred, "source_kind", None) or SOURCE_INTERNAL
+    if source_kind != SOURCE_INTERNAL:
+        fields = dict((getattr(cred, "external_source_config", None) or {}).get("plain_fields") or {})
+    else:
+        try:
+            fields = resolve_credential_row_sync(db, cred, service_name="mcp_out_validate")
+        except Exception:  # noqa: BLE001
+            raise McpConfigError("The selected credential could not be decrypted.") from None
     base_url = str(fields.get("base_url") or "").strip()
     if base_url:
         cred_host = (urlparse(base_url).hostname or "").lower()

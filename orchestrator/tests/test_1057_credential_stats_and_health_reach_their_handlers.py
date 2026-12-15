@@ -75,6 +75,8 @@ def _client() -> TestClient:
     db.query.side_effect = lambda *_args: _EmptyQuery()
     app.dependency_overrides[credentials_api.get_request_context_hybrid] = lambda: ctx
     app.dependency_overrides[get_db] = lambda: db
+    for dep in credentials_api.MANAGERS:
+        app.dependency_overrides[dep.dependency] = lambda: ctx
     return TestClient(app)
 
 

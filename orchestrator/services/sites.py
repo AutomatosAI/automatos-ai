@@ -229,9 +229,13 @@ def _workspace_is_shopify_connected(db: Session, workspace) -> tuple[bool, Optio
         if cred is None:
             return False, None
 
-        # Best-effort decrypt: we only need shopSubdomain, not the token.
+        # Best-effort non-secret lookup: we only need shopSubdomain, never the secret token.
         try:
-            decrypted = get_encryption_service().decrypt_dict(cred.encrypted_data) or {}
+            from core.credentials.external_sources import SOURCE_INTERNAL
+            if getattr(cred, "source_kind", SOURCE_INTERNAL) != SOURCE_INTERNAL:
+                decrypted = (getattr(cred, "external_source_config", None) or {}).get("plain_fields") or {}
+            else:
+                decrypted = get_encryption_service().decrypt_dict(cred.encrypted_data) or {}
             subdomain = (decrypted.get("shopSubdomain") or "").strip().lower()
             if subdomain.endswith(".myshopify.com"):
                 subdomain = subdomain[: -len(".myshopify.com")]

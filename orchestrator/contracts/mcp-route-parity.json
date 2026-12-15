@@ -36,7 +36,6 @@
     {"match": "/api/credentials/", "reason": "keys-and-secrets"},
     {"match": "/api/credentials/{credential_id}", "reason": "keys-and-secrets"},
     {"match": "/api/credentials/{credential_id}/test", "reason": "keys-and-secrets"},
-    {"match": "/api/credentials/resolve", "reason": "keys-and-secrets"},
     {"match": "/api/credentials/audit/logs", "reason": "keys-and-secrets"},
     {"match": "/api/credentials/cache/clear", "reason": "keys-and-secrets"},
     {"match": "/api/credentials/stats", "reason": "keys-and-secrets"},

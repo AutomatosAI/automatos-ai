@@ -1,5 +1,5 @@
 {
-  "route_count": 1185,
+  "route_count": 1184,
   "routes": [
     {
       "method": "GET",
@@ -1104,10 +1104,6 @@
     {
       "method": "GET",
       "path": "/api/credentials/health"
-    },
-    {
-      "method": "POST",
-      "path": "/api/credentials/resolve"
     },
     {
       "method": "GET",

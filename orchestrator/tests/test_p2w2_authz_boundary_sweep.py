@@ -314,9 +314,6 @@ ADMIN_GATED_IN_HANDLER = {
 
 # (g) Own explicit in-handler gate.
 OWN_GATE_IN_HANDLER = {
-    # Returns DECRYPTED secrets: admin / env-API-key only, gated in the
-    # handler; the NULL-workspace BOLA on its lookups is S7's fix.
-    ("POST", "/api/credentials/resolve"),
     # PRD-207 S1: the voice mint gates in the handler body — platform toggle,
     # armed creds, workspace toggle, cap, and a strict signed-in-user resolve
     # (403 "Live voice requires a signed-in user"); not a shared dependency.

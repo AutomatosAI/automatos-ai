@@ -238,6 +238,12 @@ def _signing_secret_loader() -> Tuple[Any, str, str]:
     return WorkspaceSigningSecret, "workspace_id", "secret_encrypted"
 
 
+def _telemetry_datasource_loader() -> Tuple[Any, str, str]:
+    from core.models.dashboards import TelemetryDatasource
+
+    return TelemetryDatasource, "id", "credential_encrypted"
+
+
 def get_encrypted_stores() -> Tuple[EncryptedStoreSpec, ...]:
     """Return every store holding values encrypted by ``EncryptionService``."""
     from core.models.jobs import Job
@@ -247,6 +253,7 @@ def get_encrypted_stores() -> Tuple[EncryptedStoreSpec, ...]:
         _make_column_store("credentials.encrypted_data", _credential_loader),
         _make_column_store("user_api_keys.encrypted_key", _user_api_key_loader),
         _make_column_store("workspace_signing_secrets.secret_encrypted", _signing_secret_loader),
+        _make_column_store("telemetry_datasources.credential_encrypted", _telemetry_datasource_loader),
         EncryptedStoreSpec(
             name="workspaces.settings.shopify_access_token",
             table_name=Workspace.__table__.name,

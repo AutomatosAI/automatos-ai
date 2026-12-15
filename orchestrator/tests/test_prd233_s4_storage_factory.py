@@ -55,6 +55,8 @@ BOTO_CLIENT_ALLOWLIST = frozenset({
     "modules/search/vector_store/backends/s3_vectors_backend.py",
     "scripts/migrate_to_s3_vectors.py",
     "scripts/recreate_s3_index.py",
+    # PRD-309 Wave 1: AWS Secrets Manager + STS AssumeRole external secret source provider.
+    "core/credentials/providers/aws_sm.py",
 })
 SKIP_DIRS = frozenset({"tests", "__pycache__", "node_modules", ".venv", "venv"})
 BOTO_CLIENT_CALL = re.compile(r"\bboto3\.client\(")
