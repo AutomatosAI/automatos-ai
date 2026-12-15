@@ -7,8 +7,8 @@ in the body: ``{"picture": {"mediaType": "image/jpeg" | "image/png", "data": "<b
 * **Checked here, in code** (``checked_picture``), never by a Pydantic error that repeats its input: base64 decoded
   strictly; at most ``config.PICTURE_MAX_BYTES`` once decoded (413 past it); the type read from the bytes is the
   type ``mediaType`` names; at most ``PICTURE_MAX_PIXELS`` pixels and ``PICTURE_MAX_SIDE_PX`` on either side (read
-  from the header); Pillow decodes it whole, so a truncated file is refused too. Anything else is a 422. No URL is
-  ever taken: core fetches nothing.
+  from the header); it reaches its own end (``_whole``) and Pillow decodes it, so a truncated file is refused too.
+  Anything else is a 422. No URL is ever taken: core fetches nothing.
 * **Made sendable once**, in the same check (``sendable_image``): every turn the request starts sends those bytes,
   and none decodes the picture again.
 * **The model that answers must read pictures** (``refuse_unless_it_reads_pictures``): checked before anything is
@@ -29,6 +29,7 @@ import base64
 import binascii
 import io
 import logging
+import re
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
@@ -50,6 +51,16 @@ BASE64_BLOCK = 4  # characters for every 3 bytes
 # own limit, so a picture past it would fail at the provider, after the message was saved.
 PICTURE_MAX_PIXELS = 16_000_000
 PICTURE_MAX_SIDE_PX = 8_000
+# A JPEG's markers: two bytes after the opening one (SOI), the next one found, and the one that ends the file. Inside
+# the pixel data FF 00 is a data byte and FF D0 to FF D7 a restart, so neither is a marker to stop at.
+JPEG_START_LENGTH = 2
+JPEG_MARKER = re.compile(rb"\xff[^\x00\xd0-\xd7\xff]")
+JPEG_END = b"\xff\xd9"
+JPEG_LENGTH_BYTES = 2
+# A PNG's chunks: after the signature, each its length, its type, its data and a checksum; IEND is the last.
+PNG_SIGNATURE_LENGTH = 8
+PNG_CHUNK_FRAME = 12  # the length, the type and the checksum, 4 bytes each
+PNG_END = b"IEND"
 PICTURE_BYTES_KEY = "picture_bytes"
 PICTURE_TYPE_KEY = "picture_type"
 SENDER_IN_CHAT = "the person you are talking with"
@@ -128,9 +139,37 @@ def _too_big(width: int, height: int) -> Optional[str]:
     return None
 
 
+def _jpeg_ends(data: bytes) -> bool:
+    """Whether a JPEG reaches its end marker, walking its segments (a thumbnail's own end, inside one, is passed
+    over; whatever follows the end is not read)."""
+    found = JPEG_MARKER.search(data, JPEG_START_LENGTH)
+    while found is not None and found.group() != JPEG_END:
+        length = int.from_bytes(data[found.end():found.end() + JPEG_LENGTH_BYTES], "big")
+        found = JPEG_MARKER.search(data, found.end() + length)
+    return found is not None
+
+
+def _png_ends(data: bytes) -> bool:
+    """Whether a PNG reaches its last chunk, walking its chunks."""
+    at = PNG_SIGNATURE_LENGTH
+    while at + PNG_CHUNK_FRAME <= len(data):
+        if data[at + 4:at + 8] == PNG_END:
+            return True
+        at += PNG_CHUNK_FRAME + int.from_bytes(data[at:at + 4], "big")
+    return False
+
+
+def _whole(data: bytes, media_type: str) -> bool:
+    """Whether the file reaches its own end. Read from the bytes and not left to Pillow: whether Pillow refuses a
+    truncated file is one switch for the whole process (``ImageFile.LOAD_TRUNCATED_IMAGES``), and a library core
+    loads turns it on."""
+    return _png_ends(data) if media_type == "image/png" else _jpeg_ends(data)
+
+
 def _unopenable(data: bytes, media_type: str) -> Optional[str]:
-    """Why Pillow can't open the picture as its type, or None when it can: its size read from the header first, then
-    every pixel decoded (``load``), so a truncated file is refused here and not by the model's provider."""
+    """Why the picture can't be opened as its type, or None when it can: its size read from the header first, then
+    its end looked for (``_whole``) and every pixel decoded (``load``), so a truncated or broken file is refused here
+    and not by the model's provider."""
     from PIL import Image
 
     try:
@@ -138,6 +177,8 @@ def _unopenable(data: bytes, media_type: str) -> Optional[str]:
             too_big = _too_big(*image.size)
             if too_big is not None:
                 return too_big
+            if not _whole(data, media_type):
+                return UNREADABLE
             image.load()
     except (OSError, ValueError, SyntaxError, EOFError, Image.DecompressionBombError):
         return UNREADABLE

@@ -27,8 +27,11 @@ from dataclasses import dataclass
 from types import SimpleNamespace as NS
 
 import pytest
-from PIL import Image
+from PIL import Image, ImageFile
 
+from api.chat_models import ChatRequest
+from api.product_rooms_models import ProductPostRequest
+from api.rooms_models import PostMessageRequest
 from config import config
 from core.attachment_refs import PICTURE_NOTE
 from modules.attachments import turn_picture as tp
@@ -104,14 +107,34 @@ def test_bytes_pillow_cannot_open_are_a_422():
     assert (refused.status_code, str(refused)) == (422, tp.UNREADABLE)
 
 
+@pytest.mark.parametrize("pillow_takes_them", [True, False])  # one switch for the process: a library may turn it on
 @pytest.mark.parametrize("fmt, media_type", [("JPEG", "image/jpeg"), ("PNG", "image/png")])
-def test_a_truncated_picture_is_a_422_before_anything_is_saved(fmt, media_type):
+def test_a_truncated_picture_is_a_422_before_anything_is_saved(monkeypatch, fmt, media_type, pillow_takes_them):
+    monkeypatch.setattr(ImageFile, "LOAD_TRUNCATED_IMAGES", pillow_takes_them)
     out = io.BytesIO()
     Image.effect_noise((256, 256), 64).convert("RGB").save(out, fmt)  # noise: most of the file is pixel data
     whole = out.getvalue()
     cut = base64.b64encode(whole[: len(whole) * 2 // 3]).decode("ascii")  # its header intact, its pixels not
     refused = _refusal(_sent(media_type, cut))
     assert (refused.status_code, str(refused)) == (422, tp.UNREADABLE)
+
+
+@pytest.mark.parametrize("fmt, media_type, options", [
+    ("JPEG", "image/jpeg", {"progressive": True}), ("JPEG", "image/jpeg", {"restart_marker_rows": 1}),
+    ("PNG", "image/png", {}),
+], ids=["several scans", "restart markers", "png"])
+def test_a_whole_picture_is_taken_whatever_follows_its_end(fmt, media_type, options):
+    out = io.BytesIO()
+    Image.effect_noise((256, 256), 64).convert("RGB").save(out, fmt, **options)
+    for after in (b"", b"\xff\xda a phone's own extras \xff"):
+        data = base64.b64encode(out.getvalue() + after).decode("ascii")
+        assert tp.checked_picture(_sent(media_type, data)).media_type == media_type
+
+
+def test_a_thumbnails_end_is_not_the_pictures():
+    thumbnail = b"\xff\xe1" + (2 + len(JPEG)).to_bytes(2, "big") + JPEG  # a whole JPEG inside an APP1 segment
+    with_one = JPEG[:2] + thumbnail + JPEG[2:]
+    assert tp._jpeg_ends(with_one) and not tp._jpeg_ends(with_one[:-2])
 
 
 def test_the_caps_are_16_megapixels_and_8000_pixels_a_side():
@@ -434,9 +457,6 @@ PEOPLE_POST = "/api/rooms/5d1c2f9e-0000-4000-8000-000000000312/messages"
 def _app():
     from fastapi import FastAPI
 
-    from api.chat_models import ChatRequest
-    from api.product_rooms_models import ProductPostRequest
-    from api.rooms_models import PostMessageRequest
     from core.security.picture_errors import install_picture_safe_validation
 
     app = FastAPI()
@@ -470,7 +490,8 @@ def test_a_422_on_a_route_that_takes_a_picture_never_repeats_its_data(path, body
     answer = TestClient(_app()).post(path, json=body)
     assert answer.status_code == 422
     assert JPEG_B64[:24] not in answer.text
-    assert answer.json()["detail"]  # still says what was wrong
+    detail = answer.json()["detail"]
+    assert detail and all(error["loc"][0] == "body" for error in detail)  # the body was read, and says what was wrong
 
 
 def test_any_other_route_and_any_other_422_are_fastapis_own():
