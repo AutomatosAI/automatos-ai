@@ -294,7 +294,7 @@ def get_cli_whoami(
             "email": getattr(user, "email", None) if user else None,
             "workspace_id": str(ctx.workspace_id) if ctx.workspace_id else None,
             "role": caller_role(user) if user is not None else None,
-            "edition": (getattr(config, "AUTH_EDITION", "") or "local").strip().lower(),
+            "edition": editions.current_name(),
             "auth_type": ctx.auth_type,
             "auth_time": auth_dt.isoformat() if auth_dt else None,
         }

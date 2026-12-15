@@ -252,7 +252,7 @@ def parse_auth_time(iso_str: str) -> datetime:
 def cli_auth_config() -> Dict[str, Any]:
     """Edition-aware human CLI sign-in discovery payload for ``GET /api/v1/auth/cli/config``."""
     caps = editions.current()
-    edition_name = (getattr(config, "AUTH_EDITION", "") or "local").strip().lower()
+    edition_name = editions.current_name()
     if caps.issues_sessions:
         return {
             "edition": edition_name,
