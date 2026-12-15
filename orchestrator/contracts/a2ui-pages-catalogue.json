@@ -198,6 +198,11 @@
           "binds": false
         },
         {
+          "name": "presentation",
+          "required": false,
+          "binds": false
+        },
+        {
           "name": "width",
           "required": false,
           "binds": false

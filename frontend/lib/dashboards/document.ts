@@ -80,9 +80,14 @@ export function sourceKindOf(feed: FeedDefinition): string | null {
   return isRecord(feed.source) && isString(feed.source.kind) ? feed.source.kind : null
 }
 
-/** True when the page declares a feed read from a connected app: the only kind stored and refreshed on a timer. */
+/** True when the page declares a feed read from a connected app: stored and refreshed on a timer. */
 export function hasToolFeed(message: PageMessage): boolean {
   return Object.values(feedsOf(message)).some((feed) => sourceKindOf(feed) === TOOL_SOURCE)
+}
+
+/** True when the page declares a live telemetry datasource feed (PRD-308). */
+export function hasDatasourceFeed(message: PageMessage): boolean {
+  return Object.values(feedsOf(message)).some((feed) => sourceKindOf(feed) === 'datasource')
 }
 
 /** True when `component` names the feed `key` or binds to a path under it. */

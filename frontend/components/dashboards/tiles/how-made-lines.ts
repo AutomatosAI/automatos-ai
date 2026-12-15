@@ -66,6 +66,7 @@ export function promiseLine(feed: FeedState): string {
   const source = feed.source
   if (source.kind === 'tool') return noModelReads(source.app)
   if (source.kind === 'module') return noModelReads(moduleRecords(source.module))
+  if (source.kind === 'datasource') return noModelReads(source.name)
   if (source.kind === 'unchecked') return UNCHECKED_PROMISE
   return noModelReads(AUTOMATOS_SOURCE)
 }

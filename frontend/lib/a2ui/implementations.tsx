@@ -139,7 +139,14 @@ export const DashboardTable = createComponentImplementation(TableApi, ({ props, 
     <PartMark id={context.componentModel.id}>
       <TileFrame componentId={context.componentModel.id} label={props.label} feedKey={feedOf(props.feed)}>
         {({ feed, showsFigures }) => (
-          <TableView columns={props.columns} rows={props.rows} limit={props.limit} data={feed?.data} showsFigures={showsFigures} />
+          <TableView
+            columns={props.columns}
+            rows={props.rows}
+            limit={props.limit}
+            data={feed?.data}
+            presentation={props.presentation}
+            showsFigures={showsFigures}
+          />
         )}
       </TileFrame>
     </PartMark>

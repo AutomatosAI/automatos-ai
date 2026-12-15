@@ -8,12 +8,15 @@
  * It asks for nothing for a dashboard with no stored source: only a feed from a connected app is stored and refreshed
  * on a timer, and the others are read as the page opens.
  */
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useCallback } from 'react'
 
 import { apiClient } from '@/lib/api-client'
-import { hasToolFeed } from '@/lib/dashboards/document'
+import { hasDatasourceFeed, hasToolFeed } from '@/lib/dashboards/document'
+import { parseFeedState, parseFeedStates } from '@/lib/dashboards/parse'
 import { dataOfAnswer } from '@/lib/dashboards/requests'
-import type { DashboardAnswer, DashboardData } from '@/lib/dashboards/types'
+import type { DashboardAnswer, DashboardData, DataMessage, FeedStates } from '@/lib/dashboards/types'
+import { useDashboardStream } from './use-dashboard-stream'
 import { dashboardKeys, retryRead, useDashboardsScope } from './use-dashboards'
 
 const READ_STALE_MS = 15_000
@@ -32,21 +35,56 @@ export function useDashboard(id: string) {
   })
 }
 
-/** The dashboard's latest figures, re-read on a timer while the page is open and visible. */
+function mergeStreamFeeds(base: FeedStates, message: DataMessage): FeedStates {
+  const { path, value } = message.updateDataModel
+  if (path === '/feeds') {
+    return parseFeedStates(value) ?? base
+  }
+  if (path.startsWith('/feeds/')) {
+    const key = path.slice('/feeds/'.length)
+    const parsed = parseFeedState(value)
+    if (key && parsed !== null) {
+      return Object.freeze({ ...base, [key]: parsed })
+    }
+  }
+  return base
+}
+
+/** The dashboard's latest figures, streamed via authenticated SSE for telemetry feeds or polled on a timer. */
 export function useDashboardData(id: string) {
   const { ws, on } = useDashboardsScope()
+  const queryClient = useQueryClient()
   const read = useDashboard(id)
   const answer = read.data
   const shown = answer?.messages[0]
-  const stored = shown !== undefined && hasToolFeed(shown)
+  const hasTools = shown !== undefined && hasToolFeed(shown)
+  const hasLive = shown !== undefined && hasDatasourceFeed(shown)
+
+  const handleStreamUpdate = useCallback(
+    (message: DataMessage) => {
+      queryClient.setQueryData<DashboardData>(dashboardKeys.data(ws, id), (prev) => {
+        const baseFeeds = prev?.feeds ?? answer?.feeds ?? {}
+        return {
+          messages: [message],
+          refreshed_at: new Date().toISOString(),
+          feeds: mergeStreamFeeds(baseFeeds, message),
+        }
+      })
+    },
+    [answer?.feeds, id, queryClient, ws],
+  )
+
+  const stream = useDashboardStream(id, !!ws && on && id !== '' && hasLive, handleStreamUpdate)
+  const shouldPoll = hasTools || (hasLive && stream.fallbackToPolling)
+
   return useQuery<DashboardData>({
     queryKey: dashboardKeys.data(ws, id),
-    enabled: !!ws && on && id !== '' && stored,
+    enabled: !!ws && on && id !== '' && shouldPoll,
     queryFn: () => apiClient.getDashboardData(id),
     initialData: answer === undefined ? undefined : dataOfAnswer(answer),
     initialDataUpdatedAt: read.dataUpdatedAt,
     staleTime: DATA_EVERY_MS,
-    refetchInterval: DATA_EVERY_MS,
+    refetchInterval: shouldPoll ? DATA_EVERY_MS : false,
     refetchIntervalInBackground: false,
     retry: retryRead,
   })
