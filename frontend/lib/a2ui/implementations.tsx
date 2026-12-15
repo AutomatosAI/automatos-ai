@@ -106,13 +106,15 @@ export const DashboardStat = createComponentImplementation(StatApi, ({ props, co
   <GridSlot id={context.componentModel.id} width={props.width}>
     <PartMark id={context.componentModel.id}>
       <TileFrame componentId={context.componentModel.id} label={props.label} feedKey={feedOf(props.feed)}>
-        {({ showsFigures }) => (
+        {({ feed, showsFigures }) => (
           <StatView
             value={props.value}
             change={props.change}
             changeLabel={props.changeLabel}
             good={props.good}
             format={props.format}
+            thresholds={feed?.thresholds}
+            alertStatus={feed?.alert_status}
             showsFigures={showsFigures}
           />
         )}
@@ -125,9 +127,9 @@ export const DashboardChart = createComponentImplementation(ChartApi, ({ props, 
   <GridSlot id={context.componentModel.id} width={props.width}>
     <PartMark id={context.componentModel.id}>
       <TileFrame componentId={context.componentModel.id} label={props.label} feedKey={feedOf(props.feed)}>
-        {({ showsFigures }) => (
+        {({ feed, showsFigures }) => (
           <ChartView label={props.label} kind={props.kind} series={props.series} format={props.format}
-            colourEachBar={props.colourEachBar} showsFigures={showsFigures} />
+            colourEachBar={props.colourEachBar} thresholds={feed?.thresholds} showsFigures={showsFigures} />
         )}
       </TileFrame>
     </PartMark>

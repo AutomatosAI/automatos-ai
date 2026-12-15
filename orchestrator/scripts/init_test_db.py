@@ -425,6 +425,38 @@ def init_db():
             "CREATE UNIQUE INDEX IF NOT EXISTS uq_deliverables_workspace_path "
             "ON deliverables(workspace_id, file_path) WHERE deleted_at IS NULL"
         ))
+        conn.execute(_raw_sql("""
+            CREATE TABLE IF NOT EXISTS infrastructure_alerts (
+                id SERIAL PRIMARY KEY,
+                workspace_id UUID NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+                fingerprint VARCHAR(64) NOT NULL,
+                alertname VARCHAR(255) NOT NULL,
+                severity VARCHAR(32) NOT NULL DEFAULT 'unknown',
+                status VARCHAR(32) NOT NULL DEFAULT 'firing',
+                service VARCHAR(255),
+                instance VARCHAR(255),
+                labels JSONB NOT NULL DEFAULT '{}',
+                annotations JSONB NOT NULL DEFAULT '{}',
+                starts_at TIMESTAMPTZ,
+                ends_at TIMESTAMPTZ,
+                generator_url TEXT,
+                receiver VARCHAR(255),
+                raw_payload JSONB,
+                created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                resolved_at TIMESTAMPTZ,
+                UNIQUE(fingerprint, starts_at)
+            )
+        """))
+        conn.execute(_raw_sql("CREATE INDEX IF NOT EXISTS idx_infra_alerts_fingerprint ON infrastructure_alerts(fingerprint)"))
+        conn.execute(_raw_sql("CREATE INDEX IF NOT EXISTS idx_infra_alerts_status ON infrastructure_alerts(status)"))
+        conn.execute(_raw_sql("CREATE INDEX IF NOT EXISTS idx_infra_alerts_severity ON infrastructure_alerts(severity)"))
+        conn.execute(_raw_sql("CREATE INDEX IF NOT EXISTS idx_infra_alerts_alertname ON infrastructure_alerts(alertname)"))
+        conn.execute(_raw_sql("CREATE INDEX IF NOT EXISTS idx_infra_alerts_created ON infrastructure_alerts(created_at DESC)"))
+        conn.execute(_raw_sql(
+            "CREATE INDEX IF NOT EXISTS idx_infra_alerts_workspace_status_created "
+            "ON infrastructure_alerts(workspace_id, status, created_at DESC)"
+        ))
 
     from config import config as _app_config
 

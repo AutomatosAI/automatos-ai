@@ -9,10 +9,11 @@
  * colours each bar (`colourEachBar`) gives each bar its own fill, in order (./chart-data.ts `barFillsOf`).
  */
 import type { ReactNode } from 'react'
-import { Area, Bar, CartesianGrid, Cell, ComposedChart, LabelList, Line, XAxis, YAxis } from 'recharts'
+import { Area, Bar, CartesianGrid, Cell, ComposedChart, LabelList, Line, ReferenceLine, XAxis, YAxis } from 'recharts'
 
 import type { ChartKind } from '@/lib/a2ui/limits'
 import { formatValue, type ValueFormat } from '@/lib/dashboards/format'
+import type { FeedThresholds } from '@/lib/dashboards/types'
 
 import { SERIES_COLOURS, SERIES_DASHES, barFillsOf, rowsOf, seriesKey, type ChartSeries } from './chart-data'
 
@@ -23,6 +24,8 @@ const AREA_FILL = 0.16
 const LINE_WIDTH = 2
 const BORDER = 'hsl(var(--border))'
 const MUTED = 'hsl(var(--muted-foreground))'
+const WARN_INK = 'hsl(var(--warn-ink))'
+const DESTRUCTIVE = 'hsl(var(--destructive))'
 const TICK = { fontSize: 10.5, fill: MUTED, className: 'font-mono' }
 const MARGIN = { top: 10, right: 56, bottom: 0, left: 0 }
 const END_LABEL_GAP = 6
@@ -73,9 +76,10 @@ export interface CartesianChartProps {
   readonly width: number
   /** Each bar its own colour: honoured on bars with one series. */
   readonly colourEachBar?: boolean
+  readonly thresholds?: FeedThresholds | null
 }
 
-export function CartesianChart({ kind, series, format, width, colourEachBar }: CartesianChartProps) {
+export function CartesianChart({ kind, series, format, width, colourEachBar, thresholds }: CartesianChartProps) {
   const rows = rowsOf(series)
   const fills = barFillsOf(kind, series, colourEachBar)
   const axisFormat: ValueFormat = { style: 'number', ...format, compact: true }
@@ -91,6 +95,22 @@ export function CartesianChart({ kind, series, format, width, colourEachBar }: C
         width={40}
         tickFormatter={(value: number) => formatValue(value, axisFormat)}
       />
+      {thresholds?.warn !== undefined && (
+        <ReferenceLine
+          y={thresholds.warn}
+          stroke={WARN_INK}
+          strokeDasharray="4 4"
+          label={{ value: 'Warn', position: 'insideTopRight', fill: WARN_INK, fontSize: 10.5 }}
+        />
+      )}
+      {thresholds?.critical !== undefined && (
+        <ReferenceLine
+          y={thresholds.critical}
+          stroke={DESTRUCTIVE}
+          strokeDasharray="4 4"
+          label={{ value: 'Critical', position: 'insideTopRight', fill: DESTRUCTIVE, fontSize: 10.5 }}
+        />
+      )}
       {series.map((one, index) => seriesMark(kind, one, index, rows.length - 1, fills))}
     </ComposedChart>
   )

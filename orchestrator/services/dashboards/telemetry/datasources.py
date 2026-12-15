@@ -320,6 +320,10 @@ def _purge_dependent_cache(
             .first()
         )
         if row is not None:
+            if clear_next_run:
+                from services.dashboards.telemetry.threshold_alerts import resolve_firing_alert_row
+
+                resolve_firing_alert_row(db, row, now, reason=error_msg or "Datasource disabled or deleted.")
             row.data = None
             row.status = status_to
             row.fetched_at = None

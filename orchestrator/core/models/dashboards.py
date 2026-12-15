@@ -82,6 +82,13 @@ class DashboardFeedValue(Base):
     tried_at = Column(DateTime(timezone=True), nullable=True)
     failures = Column(Integer, nullable=False, default=0)
     next_run_at = Column(DateTime(timezone=True), nullable=True)
+    alert_status = Column(String(16), nullable=True)
+    alert_pending_since = Column(DateTime(timezone=True), nullable=True)
+    alert_active_fired_at = Column(DateTime(timezone=True), nullable=True)
+    alert_cooldown_until = Column(DateTime(timezone=True), nullable=True)
+    alert_clean_ticks = Column(Integer, nullable=False, default=0, server_default="0")
+    alert_active_task_id = Column(Integer, ForeignKey("board_tasks.id", ondelete="SET NULL"), nullable=True)
+    alert_active_room_id = Column(PGUUID(as_uuid=True), ForeignKey("chats.id", ondelete="SET NULL"), nullable=True)
 
     __table_args__ = (
         Index("ix_dashboard_feed_values_next_run", "next_run_at"),

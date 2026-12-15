@@ -17,12 +17,14 @@ import {
   parseAll,
 } from '@/lib/described-pages/guards'
 import type {
+  AlertStatus,
   DataMessage,
   FeedDescription,
   FeedSource,
   FeedState,
   FeedStates,
   FeedStatus,
+  FeedThresholds,
   PageComponent,
   PageMessage,
   PageSurfaceBody,
@@ -123,6 +125,22 @@ function parseDescription(value: unknown): FeedDescription | null {
   return asks === null ? null : Object.freeze({ asks, shows: value.shows })
 }
 
+const ALERT_STATUSES: readonly AlertStatus[] = ['ok', 'pending', 'firing', 'resolved']
+const isAlertStatus = oneOf(ALERT_STATUSES)
+
+function parseThresholds(value: unknown): FeedThresholds | null | undefined {
+  if (value === undefined) return undefined
+  if (value === null) return null
+  if (!isRecord(value)) return undefined
+  const warn = isFiniteNumber(value.warn) ? value.warn : undefined
+  const critical = isFiniteNumber(value.critical) ? value.critical : undefined
+  if (warn === undefined && critical === undefined) return undefined
+  return Object.freeze({
+    ...(warn === undefined ? {} : { warn }),
+    ...(critical === undefined ? {} : { critical }),
+  })
+}
+
 /** One feed's state at `/feeds/<key>`, or null. An unknown status refuses it. */
 export function parseFeedState(value: unknown): FeedState | null {
   if (!isRecord(value) || !isFeedStatus(value.status)) return null
@@ -133,6 +151,8 @@ export function parseFeedState(value: unknown): FeedState | null {
   const source = parseSource(value.source)
   const describe = parseDescription(value.describe)
   if (source === null || describe === null) return null
+  const thresholds = parseThresholds(value.thresholds)
+  const alertStatus = isAlertStatus(value.alert_status) ? value.alert_status : undefined
   return Object.freeze({
     status: value.status,
     source,
@@ -143,6 +163,8 @@ export function parseFeedState(value: unknown): FeedState | null {
     took_ms: value.took_ms,
     tried_at: value.tried_at,
     describe,
+    ...(thresholds === undefined ? {} : { thresholds }),
+    ...(alertStatus === undefined ? {} : { alert_status: alertStatus }),
   })
 }
 

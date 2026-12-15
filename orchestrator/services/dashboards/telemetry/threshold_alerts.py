@@ -1,0 +1,352 @@
+"""PRD-308 §5.4 (Wave 3): feed-level threshold evaluator & anti-flap alert state machine.
+
+State transitions persisted on ``dashboard_feed_values``:
+* ``ok -> pending`` on first breach (records ``alert_pending_since = now``).
+* ``pending -> firing`` once ``elapsed >= for_seconds`` and ``now >= alert_cooldown_until``:
+  sets ``alert_active_fired_at = now``, ``alert_cooldown_until = now + cooldown_seconds``,
+  clears ``alert_pending_since``, and performs an internal workspace-scoped upsert into
+  ``infrastructure_alerts`` (never HTTP loopback).
+* ``firing -> resolved`` after ``resolve_ticks`` consecutive clean ticks (default 2):
+  upserts ``status='resolved'`` with the EXACT preserved ``alert_active_fired_at`` as ``starts_at``
+  so ``UNIQUE(fingerprint, starts_at)`` updates the single row (``COUNT(*) == 1``), then clears
+  ``alert_active_fired_at`` while keeping ``alert_cooldown_until`` independent.
+* Outage safety: when a feed tick has status ``failed``, ``unavailable``, or ``not_connected``,
+  the evaluator is a strict no-op (never fires, never increments ``alert_clean_ticks``).
+* Delete / edit safety: removing a firing alert rule, deleting a dashboard, or force-deleting a
+  datasource emits a ``resolved`` upsert carrying the preserved ``alert_active_fired_at``.
+"""
+from __future__ import annotations
+
+import hashlib
+import math
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, Mapping, Optional
+from uuid import UUID
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from core.models.dashboards import DashboardFeedValue
+from core.monitoring.automatos_alerts import upsert_workspace_alert
+from services.dashboards.feed_run import STATUS_OK, STATUS_PARTIAL, FeedOutcome
+from services.dashboards.feeds.definition import (
+    ALERT_DEFAULT_COOLDOWN_SECONDS,
+    ALERT_DEFAULT_RESOLVE_TICKS,
+    ALERT_DEFAULT_TOKEN_BUDGET_CAP,
+    Feed,
+)
+
+ALERT_STATUS_OK = "ok"
+ALERT_STATUS_PENDING = "pending"
+ALERT_STATUS_FIRING = "firing"
+ALERT_STATUS_RESOLVED = "resolved"
+HEALTHY_OUTCOME_STATUSES = frozenset({STATUS_OK, STATUS_PARTIAL})
+
+
+@dataclass(frozen=True)
+class ThresholdRule:
+    """Validated alert rule bound to one workspace dashboard feed."""
+
+    workspace_id: UUID
+    dashboard_id: UUID
+    feed_key: str
+    op: str
+    value: float
+    for_seconds: int
+    cooldown_seconds: int = ALERT_DEFAULT_COOLDOWN_SECONDS
+    resolve_ticks: int = ALERT_DEFAULT_RESOLVE_TICKS
+    severity: str = "critical"
+    on_fire: str = "notify"
+    token_budget_cap: int = ALERT_DEFAULT_TOKEN_BUDGET_CAP
+    summary: str = ""
+    query: str = ""
+
+    @property
+    def fingerprint(self) -> str:
+        return fingerprint_for(self.workspace_id, self.dashboard_id, self.feed_key, self.op, self.value)
+
+    @classmethod
+    def from_feed(cls, workspace_id: Any, dashboard_id: Any, feed: Feed) -> Optional["ThresholdRule"]:
+        if not feed.alert:
+            return None
+        alert = feed.alert
+        ws_uuid = workspace_id if isinstance(workspace_id, UUID) else UUID(str(workspace_id))
+        dash_uuid = dashboard_id if isinstance(dashboard_id, UUID) else UUID(str(dashboard_id))
+        return cls(
+            workspace_id=ws_uuid,
+            dashboard_id=dash_uuid,
+            feed_key=feed.key,
+            op=str(alert["op"]),
+            value=float(alert["value"]),
+            for_seconds=int(alert["for_seconds"]),
+            cooldown_seconds=int(alert.get("cooldown_seconds", ALERT_DEFAULT_COOLDOWN_SECONDS)),
+            resolve_ticks=int(alert.get("resolve_ticks", ALERT_DEFAULT_RESOLVE_TICKS)),
+            severity=str(alert.get("severity", "critical")),
+            on_fire=str(alert.get("on_fire", "notify")),
+            token_budget_cap=int(alert.get("token_budget_cap", ALERT_DEFAULT_TOKEN_BUDGET_CAP)),
+            summary=str(alert.get("summary") or f"Dashboard feed '{feed.key}' breached {alert['op']} {alert['value']}"),
+            query=str(feed.source.get("query") or ""),
+        )
+
+
+@dataclass(frozen=True)
+class AlertTransition:
+    """Result returned when a threshold tick transitions into ``fired`` or ``resolved``."""
+
+    kind: str  # "fired" | "resolved"
+    rule: ThresholdRule
+    observed: Optional[float]
+    starts_at: datetime
+    at: datetime
+    alert_id: Optional[int] = None
+
+
+def fingerprint_for(workspace_id: Any, dashboard_id: Any, feed_key: str, op: str, value: float) -> str:
+    """Deterministic workspace-scoped 16-char alert fingerprint."""
+    raw = f"{workspace_id}:{dashboard_id}:{feed_key}:{op}:{float(value):.6g}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def _as_utc(ts: Optional[datetime]) -> Optional[datetime]:
+    if ts is None:
+        return None
+    return ts if ts.tzinfo is not None else ts.replace(tzinfo=timezone.utc)
+
+
+def _finite_float(val: Any) -> Optional[float]:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None
+    f = float(val)
+    return f if math.isfinite(f) else None
+
+
+def extract_observed_value(data: Optional[Mapping[str, Any]]) -> Optional[float]:
+    """Extract the scalar numeric observation from a shaped feed payload."""
+    if not isinstance(data, Mapping):
+        return None
+    direct = _finite_float(data.get("value"))
+    if direct is not None:
+        return direct
+    points = data.get("points")
+    if isinstance(points, list) and points:
+        last = points[-1]
+        if isinstance(last, Mapping):
+            return _finite_float(last.get("y"))
+    series = data.get("series")
+    if isinstance(series, list) and series:
+        first_pts = series[0].get("points") if isinstance(series[0], Mapping) else None
+        if isinstance(first_pts, list) and first_pts and isinstance(first_pts[-1], Mapping):
+            return _finite_float(first_pts[-1].get("y"))
+    return None
+
+
+def _is_breached(observed: float, op: str, threshold: float) -> bool:
+    if op == "gt":
+        return observed > threshold
+    if op == "gte":
+        return observed >= threshold
+    if op == "lt":
+        return observed < threshold
+    if op == "lte":
+        return observed <= threshold
+    return False
+
+
+def _alert_labels(rule: ThresholdRule) -> Dict[str, Any]:
+    return {
+        "alertname": f"dashboard_feed_{rule.feed_key}",
+        "workspace_id": str(rule.workspace_id),
+        "dashboard_id": str(rule.dashboard_id),
+        "feed_key": rule.feed_key,
+        "severity": rule.severity,
+        "source": "dashboard_threshold",
+    }
+
+
+def _alert_annotations(rule: ThresholdRule, observed: Optional[float], reason: Optional[str] = None) -> Dict[str, Any]:
+    return {
+        "summary": reason or rule.summary,
+        "dashboard_id": str(rule.dashboard_id),
+        "feed_key": rule.feed_key,
+        "op": rule.op,
+        "threshold": rule.value,
+        "observed_value": observed,
+        "on_fire": rule.on_fire,
+        "query": rule.query,
+    }
+
+
+def _fire_row(db: Session, row: DashboardFeedValue, rule: ThresholdRule, observed: float, now: datetime) -> AlertTransition:
+    row.alert_status = ALERT_STATUS_FIRING
+    row.alert_active_fired_at = now
+    row.alert_cooldown_until = now + timedelta(seconds=rule.cooldown_seconds)
+    row.alert_pending_since = None
+    row.alert_clean_ticks = 0
+    alert_id = upsert_workspace_alert(
+        db,
+        workspace_id=rule.workspace_id,
+        fingerprint=rule.fingerprint,
+        alertname=f"dashboard_feed_{rule.feed_key}",
+        severity=rule.severity,
+        status="firing",
+        starts_at=now,
+        service=rule.feed_key,
+        labels=_alert_labels(rule),
+        annotations=_alert_annotations(rule, observed),
+        generator_url=f"/dashboards/{rule.dashboard_id}",
+        raw_payload={"observed": observed, "threshold": rule.value, "op": rule.op},
+    )
+    return AlertTransition(kind="fired", rule=rule, observed=observed, starts_at=now, at=now, alert_id=alert_id)
+
+
+def _resolve_row(
+    db: Session, row: DashboardFeedValue, rule: ThresholdRule, observed: Optional[float], now: datetime
+) -> AlertTransition:
+    starts_at = _as_utc(row.alert_active_fired_at) or now
+    alert_id = upsert_workspace_alert(
+        db,
+        workspace_id=rule.workspace_id,
+        fingerprint=rule.fingerprint,
+        alertname=f"dashboard_feed_{rule.feed_key}",
+        severity=rule.severity,
+        status="resolved",
+        starts_at=starts_at,
+        ends_at=now,
+        service=rule.feed_key,
+        labels=_alert_labels(rule),
+        annotations=_alert_annotations(rule, observed),
+        generator_url=f"/dashboards/{rule.dashboard_id}",
+        raw_payload={"observed": observed, "threshold": rule.value, "op": rule.op, "resolved": True},
+    )
+    row.alert_status = ALERT_STATUS_RESOLVED
+    row.alert_active_fired_at = None
+    row.alert_pending_since = None
+    row.alert_clean_ticks = 0
+    return AlertTransition(kind="resolved", rule=rule, observed=observed, starts_at=starts_at, at=now, alert_id=alert_id)
+
+
+def _handle_breach(
+    db: Session, row: DashboardFeedValue, rule: ThresholdRule, observed: float, now: datetime
+) -> Optional[AlertTransition]:
+    row.alert_clean_ticks = 0
+    if row.alert_status == ALERT_STATUS_FIRING:
+        return None
+    cooldown_until = _as_utc(row.alert_cooldown_until)
+    if cooldown_until is not None and now < cooldown_until:
+        return None
+    pending_since = _as_utc(row.alert_pending_since)
+    if pending_since is None:
+        row.alert_pending_since = now
+        pending_since = now
+    if (now - pending_since).total_seconds() >= rule.for_seconds:
+        return _fire_row(db, row, rule, observed, now)
+    row.alert_status = ALERT_STATUS_PENDING
+    return None
+
+
+def _handle_clean(
+    db: Session, row: DashboardFeedValue, rule: ThresholdRule, observed: float, now: datetime
+) -> Optional[AlertTransition]:
+    row.alert_pending_since = None
+    if row.alert_status == ALERT_STATUS_FIRING:
+        row.alert_clean_ticks = int(row.alert_clean_ticks or 0) + 1
+        if row.alert_clean_ticks >= rule.resolve_ticks:
+            return _resolve_row(db, row, rule, observed, now)
+        return None
+    row.alert_clean_ticks = 0
+    if row.alert_status in (None, ALERT_STATUS_PENDING):
+        row.alert_status = ALERT_STATUS_OK
+    return None
+
+
+def evaluate_threshold_tick(
+    db: Session,
+    *,
+    row: DashboardFeedValue,
+    feed: Feed,
+    outcome: FeedOutcome,
+    now: datetime,
+) -> Optional[AlertTransition]:
+    """Evaluate one settled telemetry tick against ``feed.alert``; persists state onto ``row``."""
+    rule = ThresholdRule.from_feed(row.workspace_id, row.dashboard_id, feed)
+    if rule is None:
+        return None
+    # Outage safety: never fire and never increment alert_clean_ticks on non-ok ticks.
+    if outcome.status not in HEALTHY_OUTCOME_STATUSES:
+        return None
+    observed = extract_observed_value(outcome.data)
+    if observed is None:
+        return None
+    moment = _as_utc(now) or datetime.now(timezone.utc)
+    if _is_breached(observed, rule.op, rule.value):
+        return _handle_breach(db, row, rule, observed, moment)
+    return _handle_clean(db, row, rule, observed, moment)
+
+
+def _find_firing_alert(db: Session, row: DashboardFeedValue, starts_at: datetime):
+    return db.execute(
+        text(
+            """
+            SELECT fingerprint, alertname, severity, service, labels, annotations
+            FROM infrastructure_alerts
+            WHERE workspace_id = CAST(:workspace_id AS uuid)
+              AND status = 'firing'
+              AND starts_at = :starts_at
+              AND labels->>'dashboard_id' = :dashboard_id
+              AND labels->>'feed_key' = :feed_key
+            LIMIT 1
+            """
+        ),
+        {
+            "workspace_id": str(row.workspace_id),
+            "starts_at": starts_at,
+            "dashboard_id": str(row.dashboard_id),
+            "feed_key": row.feed_key,
+        },
+    ).fetchone()
+
+
+def resolve_firing_alert_row(
+    db: Session,
+    row: DashboardFeedValue,
+    now: datetime,
+    *,
+    reason: str = "Alert rule removed or dashboard deleted.",
+) -> bool:
+    """Resolve any firing ``infrastructure_alerts`` row linked to ``row`` when deleted/reset."""
+    if row.alert_status != ALERT_STATUS_FIRING or row.alert_active_fired_at is None:
+        return False
+    starts_at = _as_utc(row.alert_active_fired_at)
+    moment = _as_utc(now) or datetime.now(timezone.utc)
+    existing = _find_firing_alert(db, row, starts_at)
+    if existing is not None:
+        annotations = dict(existing.annotations) if isinstance(existing.annotations, dict) else {}
+        annotations["resolve_reason"] = reason
+        upsert_workspace_alert(
+            db,
+            workspace_id=row.workspace_id,
+            fingerprint=existing.fingerprint,
+            alertname=existing.alertname,
+            severity=existing.severity,
+            status="resolved",
+            starts_at=starts_at,
+            ends_at=moment,
+            service=existing.service,
+            labels=existing.labels if isinstance(existing.labels, dict) else {},
+            annotations=annotations,
+            generator_url=f"/dashboards/{row.dashboard_id}",
+            raw_payload={"resolved": True, "reason": reason},
+        )
+    row.alert_status = ALERT_STATUS_RESOLVED
+    row.alert_active_fired_at = None
+    row.alert_pending_since = None
+    row.alert_clean_ticks = 0
+    return existing is not None
+
+
+__all__ = [
+    "ALERT_STATUS_FIRING", "ALERT_STATUS_OK", "ALERT_STATUS_PENDING", "ALERT_STATUS_RESOLVED",
+    "AlertTransition", "ThresholdRule", "evaluate_threshold_tick", "extract_observed_value",
+    "fingerprint_for", "resolve_firing_alert_row",
+]

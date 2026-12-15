@@ -36,10 +36,18 @@ REVISION, PARENT = "prd300_w1_dashboards_20261210", "rooms_member_last_read_at_2
 MIGRATION = VERSIONS / f"{REVISION}.py"
 WAVE_2 = VERSIONS / "prd300_w2_feed_tried_at_20261211.py"
 PRD308_W1 = VERSIONS / "prd308_w1_telemetry_datasources_20261215.py"
+PRD308_W3 = VERSIONS / "prd308_w3_threshold_alerts_20261215.py"
 WAVE_2_COLUMNS = {
     ("dashboard_feed_values", "tried_at"),
     ("dashboard_feed_values", "feed_kind"),
     ("dashboard_feed_values", "has_alert_rule"),
+    ("dashboard_feed_values", "alert_status"),
+    ("dashboard_feed_values", "alert_pending_since"),
+    ("dashboard_feed_values", "alert_active_fired_at"),
+    ("dashboard_feed_values", "alert_cooldown_until"),
+    ("dashboard_feed_values", "alert_clean_ticks"),
+    ("dashboard_feed_values", "alert_active_task_id"),
+    ("dashboard_feed_values", "alert_active_room_id"),
 }
 TABLES = ("dashboards", "dashboard_feed_values")
 INDEXES = ("ix_dashboards_workspace_updated", "ix_dashboard_feed_values_next_run",
@@ -229,7 +237,7 @@ def pg(db_session, seed_workspace):
 
 def test_over_create_all_the_upgrade_twice_changes_nothing(pg):
     before = _schema(pg.db)
-    assert len(before[0]) == 10 + 14
+    assert len(before[0]) == 10 + 21
     assert {name for name, _ in before[2]} >= set(INDEXES) | set(PRD308_W1_INDEXES)
 
     _run(pg.db, "upgrade")
@@ -246,6 +254,7 @@ def test_the_migration_builds_what_create_all_builds(pg):
     _run(pg.db, "upgrade")
     _run(pg.db, "upgrade", WAVE_2)
     _run(pg.db, "upgrade", PRD308_W1)
+    _run(pg.db, "upgrade", PRD308_W3)
 
     assert _schema(pg.db) == before
 

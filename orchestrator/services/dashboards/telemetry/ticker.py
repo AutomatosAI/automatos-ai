@@ -160,7 +160,24 @@ def _settle_if_current(
         current_rev = _datasource_revision(db, item.workspace_id, str(conn_id))
         if current_rev is None or not current_rev[0] or current_rev != expected_rev:
             return False
-    return settle(db, item, outcome, now)
+    settled = settle(db, item, outcome, now)
+    if settled and item.feed.alert:
+        from services.dashboards.telemetry.threshold_alerts import evaluate_threshold_tick
+
+        row = (
+            db.query(DashboardFeedValue)
+            .filter(
+                DashboardFeedValue.workspace_id == item.workspace_id,
+                DashboardFeedValue.dashboard_id == item.dashboard_id,
+                DashboardFeedValue.feed_key == item.feed.key,
+            )
+            .with_for_update()
+            .first()
+        )
+        if row is not None:
+            evaluate_threshold_tick(db, row=row, feed=item.feed, outcome=outcome, now=now)
+            db.commit()
+    return settled
 
 
 def _build_feed_updates(

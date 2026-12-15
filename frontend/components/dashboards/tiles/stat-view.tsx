@@ -11,6 +11,7 @@ import { ArrowDown, ArrowUp } from 'lucide-react'
 import type { GoodDirection } from '@/lib/a2ui/limits'
 import { formatValue, type ValueFormat } from '@/lib/dashboards/format'
 import { NO_FIGURE, NO_VALUE } from '@/lib/dashboards/labels'
+import type { AlertStatus, FeedThresholds } from '@/lib/dashboards/types'
 import { cn } from '@/lib/utils'
 
 import { statChangeOf, type ChangeTone, type StatChange } from './stat-change'
@@ -21,8 +22,33 @@ export interface StatViewProps {
   readonly changeLabel?: string
   readonly good?: GoodDirection
   readonly format?: ValueFormat
+  readonly thresholds?: FeedThresholds | null
+  readonly alertStatus?: AlertStatus | null
   /** False while the tile shows its state's line alone: the figure is a dash. */
   readonly showsFigures: boolean
+}
+
+type ThresholdLevel = 'ok' | 'warn' | 'critical'
+
+const THRESHOLD_STYLES: Readonly<Record<ThresholdLevel, { label: string; className: string }>> = {
+  ok: { label: 'OK', className: 'border-border text-success' },
+  warn: { label: 'Warning', className: 'border-warning-ink/40 text-warning-ink' },
+  critical: { label: 'Critical', className: 'border-destructive/40 text-destructive' },
+}
+
+export function thresholdLevelOf(
+  value: unknown,
+  thresholds?: FeedThresholds | null,
+  alertStatus?: AlertStatus | null,
+): ThresholdLevel | null {
+  if (alertStatus === 'firing') return 'critical'
+  if (alertStatus === 'pending') return 'warn'
+  if (!thresholds) return alertStatus === 'ok' || alertStatus === 'resolved' ? 'ok' : null
+  const num = typeof value === 'number' && Number.isFinite(value) ? value : null
+  if (num === null) return null
+  if (thresholds.critical !== undefined && num >= thresholds.critical) return 'critical'
+  if (thresholds.warn !== undefined && num >= thresholds.warn) return 'warn'
+  return 'ok'
 }
 
 const TONES: Readonly<Record<ChangeTone, string>> = {
@@ -57,12 +83,26 @@ export function Figure({ text }: { text: string }) {
   return <div className="font-mono text-[32px] font-medium leading-[1.05] tracking-[-0.02em] tabular-nums">{text}</div>
 }
 
-export function StatView({ value, change, changeLabel, good, format, showsFigures }: StatViewProps) {
+export function StatView({ value, change, changeLabel, good, format, thresholds, alertStatus, showsFigures }: StatViewProps) {
   const text = showsFigures ? formatValue(value, format) : ''
   const line = showsFigures ? statChangeOf(change, good, format) : null
+  const level = showsFigures ? thresholdLevelOf(value, thresholds, alertStatus) : null
   return (
     <>
-      <Figure text={text} />
+      <div className="flex items-baseline gap-2.5">
+        <Figure text={text} />
+        {level !== null && (
+          <span
+            data-threshold-level={level}
+            className={cn(
+              'inline-flex items-center rounded-full border px-2 py-0.5 font-mono text-[10.5px] font-medium uppercase tracking-wide',
+              THRESHOLD_STYLES[level].className,
+            )}
+          >
+            {THRESHOLD_STYLES[level].label}
+          </span>
+        )}
+      </div>
       {line && <ChangeLine change={line} changeLabel={changeLabel} />}
     </>
   )

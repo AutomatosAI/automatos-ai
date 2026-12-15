@@ -76,7 +76,7 @@ def test_the_revision_chains_onto_the_head_before_it_and_both_pins_name_it():
     # The GDPR erasure audit change chained gdpr_audit_logs_ws_nullable_20261213 onto it, and PRD-303 US-C1
     # chained prd303_end_users_in_rooms_20261213 onto that: the pin names this revision in its history and
     # the latest one as the head.
-    assert REVISION in single_head and 'EXPECTED_HEAD = "prd308_w1_telemetry_20261215"' in single_head
+    assert REVISION in single_head and 'EXPECTED_HEAD = "prd308_w3_threshold_alerts_20261215"' in single_head
     child = (VERSIONS / "gdpr_audit_logs_ws_nullable_20261213.py").read_text(encoding="utf-8")
     assert f'down_revision = "{REVISION}"' in child
     chain = (_ORCH / "tests" / "test_prd236_w1_routes.py").read_text(encoding="utf-8")
