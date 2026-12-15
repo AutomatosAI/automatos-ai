@@ -6,9 +6,10 @@ Claims ONLY ``dashboard_feed_values`` rows where:
 * ``has_alert_rule = True`` OR ``dashboard_id IN active_viewer_dashboard_ids`` (viewer-gated so
   idle dashboards with no alert rules trigger 0 upstream TSDB/log queries).
 
-Each claimed feed executes once via ``run_datasource_feed``, settles into ``dashboard_feed_values``,
-builds an A2UI 1.0 ``updateDataModel`` message for ``/feeds``, and broadcasts it to
-``DashboardStreamHub`` for 1-to-N tab fan-out.
+Each claimed feed executes with bounded concurrency and error isolation, snapshots the datasource
+revision before outbound HTTP so deleted/disabled/modified datasources never have stale outcomes
+written back, settles into ``dashboard_feed_values``, and broadcasts per-feed A2UI 1.0
+``updateDataModel`` patches to ``DashboardStreamHub`` for 1-to-N tab fan-out.
 """
 from __future__ import annotations
 
@@ -22,7 +23,7 @@ from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import Session
 
 from config import config
-from core.models.dashboards import DashboardFeedValue
+from core.models.dashboards import DashboardFeedValue, TelemetryDatasource
 from core.models.workspaces import Workspace
 from services.a2ui_pages.catalogue import FEEDS_ROOT
 from services.a2ui_pages.document import dashboard_surface_id, data_model_update
@@ -31,6 +32,7 @@ from services.dashboards.feed_rows import follow_shown, utc_now
 from services.dashboards.feed_run import DbWork, FeedOutcome
 from services.dashboards.feed_states import datasource_sources, tool_state
 from services.dashboards.feeds.definition import EVERY_DEFAULT_SECONDS, KIND_DATASOURCE, Feed
+from services.dashboards.feeds.problem import STATUS_FAILED
 from services.dashboards.shown import checked_only, feeds_by_key, shown_documents
 from services.dashboards.telemetry.runner import run_datasource_feed
 from services.dashboards.telemetry.stream_hub import DashboardStreamHub, get_dashboard_stream_hub
@@ -39,6 +41,7 @@ logger = logging.getLogger(__name__)
 
 TELEMETRY_FEEDS_PER_TICK = 25
 TELEMETRY_FEEDS_PER_WORKSPACE_PER_TICK = 10
+TELEMETRY_MAX_CONCURRENCY = 8
 FEEDS_PATH = "/" + FEEDS_ROOT
 
 
@@ -128,6 +131,38 @@ def claim_due_telemetry(
     return by_workspace(claimed)
 
 
+def _datasource_revision(db: Session, workspace_id: Any, connection_id: str) -> Optional[Tuple[bool, Any]]:
+    """Snapshot a datasource's enabled flag and ``updated_at`` so stale in-flight ticks cannot overwrite purges."""
+    try:
+        conn_uuid = UUID(str(connection_id))
+    except (TypeError, ValueError):
+        return None
+    row = (
+        db.query(TelemetryDatasource.is_enabled, TelemetryDatasource.updated_at)
+        .filter(TelemetryDatasource.id == conn_uuid, TelemetryDatasource.workspace_id == workspace_id)
+        .first()
+    )
+    if row is None:
+        return None
+    return (bool(row[0]), row[1])
+
+
+def _settle_if_current(
+    db: Session,
+    item: Claimed,
+    outcome: FeedOutcome,
+    now: datetime,
+    expected_rev: Optional[Tuple[bool, Any]],
+) -> bool:
+    """Settle only if the datasource has not been deleted, disabled, or mutated while the query ran."""
+    conn_id = item.feed.source.get("connection_id") if isinstance(item.feed.source, dict) else None
+    if expected_rev is not None and conn_id:
+        current_rev = _datasource_revision(db, item.workspace_id, str(conn_id))
+        if current_rev is None or not current_rev[0] or current_rev != expected_rev:
+            return False
+    return settle(db, item, outcome, now)
+
+
 def _build_feed_updates(
     db: Session, workspace_id: Any, dashboard_id: Any, feeds: Sequence[Feed], now: datetime
 ) -> List[Dict[str, Any]]:
@@ -158,12 +193,61 @@ def _default_db_work(work: Callable[..., Any], *args: Any) -> Any:
     db = SessionLocal()
     try:
         return work(db, *args)
+    except Exception:
+        db.rollback()
+        raise
     finally:
         db.close()
 
 
 async def _own_session_work(work: Callable[..., Any], *args: Any) -> Any:
     return await asyncio.to_thread(_default_db_work, work, *args)
+
+
+async def _execute_one_claimed(
+    item: Claimed,
+    work: DbWork,
+    moment: datetime,
+    runner: Callable[..., Any],
+    sem: asyncio.Semaphore,
+) -> Optional[Claimed]:
+    """Run and settle one claimed telemetry feed with full error isolation and revision guard."""
+    async with sem:
+        conn_id = item.feed.source.get("connection_id") if isinstance(item.feed.source, dict) else None
+        expected_rev: Optional[Tuple[bool, Any]] = None
+        if conn_id:
+            try:
+                expected_rev = await work(_datasource_revision, item.workspace_id, str(conn_id))
+            except Exception:  # noqa: BLE001
+                logger.exception("Telemetry revision check failed for feed %s", item.feed.key)
+                return None
+        try:
+            outcome: FeedOutcome = await runner(item.feed, item.workspace_id, db_work=work, now=moment)
+        except Exception:  # noqa: BLE001 — one broken datasource never aborts other workspaces
+            logger.exception("Telemetry feed execution failed for feed %s", item.feed.key)
+            outcome = FeedOutcome(STATUS_FAILED, None, "Telemetry feed execution failed.", 0)
+        try:
+            settled = await work(_settle_if_current, item, outcome, moment, expected_rev)
+        except Exception:  # noqa: BLE001
+            logger.exception("Telemetry feed settle failed for feed %s", item.feed.key)
+            return None
+        return item if settled else None
+
+
+async def _broadcast_dashboard_updates(
+    ws_id: Any,
+    dash_id: Any,
+    feeds: Sequence[Feed],
+    work: DbWork,
+    stream_hub: DashboardStreamHub,
+    moment: datetime,
+) -> None:
+    try:
+        update_msgs = await work(_build_feed_updates, ws_id, dash_id, feeds, moment)
+        for update_msg in update_msgs:
+            await stream_hub.publish(ws_id, dash_id, update_msg)
+    except Exception:  # noqa: BLE001 — one broadcast error never blocks sibling dashboards
+        logger.exception("Telemetry SSE broadcast failed for dashboard %s", dash_id)
 
 
 async def run_telemetry_tick(
@@ -174,25 +258,32 @@ async def run_telemetry_tick(
     active_dashboards: Optional[Iterable[UUID]] = None,
     runner: Callable[..., Any] = run_datasource_feed,
 ) -> int:
-    """Run one fast telemetry tick: claim due feeds, query once, settle, and broadcast SSE frames."""
+    """Run one fast telemetry tick: claim due feeds, query concurrently, settle, and broadcast SSE frames."""
     if not (config.DASHBOARDS_ENABLED and config.DASHBOARD_TELEMETRY_ENABLED):
         return 0
     work = db_work or _own_session_work
     stream_hub = hub or get_dashboard_stream_hub()
     moment = now or utc_now()
-    active = set(active_dashboards) if active_dashboards is not None else stream_hub.active_viewer_dashboard_ids()
+    active = (
+        set(active_dashboards)
+        if active_dashboards is not None
+        else await stream_hub.active_viewer_dashboard_ids_async()
+    )
     claimed = await work(claim_due_telemetry, moment, active)
     if not claimed:
         return 0
+    sem = asyncio.Semaphore(TELEMETRY_MAX_CONCURRENCY)
+    results = await asyncio.gather(
+        *(_execute_one_claimed(item, work, moment, runner, sem) for item in claimed)
+    )
     touched_by_dash: Dict[Tuple[Any, Any], List[Feed]] = {}
-    for item in claimed:
-        outcome: FeedOutcome = await runner(item.feed, item.workspace_id, db_work=work, now=moment)
-        await work(settle, item, outcome, moment)
-        touched_by_dash.setdefault((item.workspace_id, item.dashboard_id), []).append(item.feed)
+    for settled_item in results:
+        if settled_item is not None:
+            touched_by_dash.setdefault((settled_item.workspace_id, settled_item.dashboard_id), []).append(
+                settled_item.feed
+            )
     for (ws_id, dash_id), feeds in touched_by_dash.items():
-        update_msgs = await work(_build_feed_updates, ws_id, dash_id, feeds, moment)
-        for update_msg in update_msgs:
-            await stream_hub.publish(ws_id, dash_id, update_msg)
+        await _broadcast_dashboard_updates(ws_id, dash_id, feeds, work, stream_hub, moment)
     return len(claimed)
 
 
@@ -252,6 +343,6 @@ def get_dashboard_telemetry_scheduler() -> DashboardTelemetryScheduler:
 
 __all__ = [
     "TELEMETRY_FEEDS_PER_TICK", "TELEMETRY_FEEDS_PER_WORKSPACE_PER_TICK",
-    "DashboardTelemetryScheduler", "claim_due_telemetry",
+    "TELEMETRY_MAX_CONCURRENCY", "DashboardTelemetryScheduler", "claim_due_telemetry",
     "get_dashboard_telemetry_scheduler", "run_telemetry_tick",
 ]

@@ -3,13 +3,12 @@
  *
  * `useDashboard` reads `GET /api/dashboards/{id}`: the record, the shown version's message with its feeds' states,
  * and what the caller may do. `useDashboardData` re-reads `GET …/data` every minute while the page is open and the
- * tab is visible. Where the read is already cached when the figures are first asked for, they start from the figures
- * the read carries, and the timer asks a minute later.
- * It asks for nothing for a dashboard with no stored source: only a feed from a connected app is stored and refreshed
- * on a timer, and the others are read as the page opens.
+ * tab is visible, and streams live datasource telemetry feeds via authenticated SSE (`useDashboardStream`).
+ * Multi-feed SSE bursts are merged into a full `/feeds` `updateDataModel` snapshot preserving sibling tool/automatos/
+ * module feeds so React render batching never drops sibling tile updates.
  */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { useCallback } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 
 import { apiClient } from '@/lib/api-client'
 import { hasDatasourceFeed, hasToolFeed } from '@/lib/dashboards/document'
@@ -22,6 +21,7 @@ import { dashboardKeys, retryRead, useDashboardsScope } from './use-dashboards'
 const READ_STALE_MS = 15_000
 /** How often an open dashboard re-reads its figures. */
 export const DATA_EVERY_MS = 60_000
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 /** One dashboard as this caller sees it. */
 export function useDashboard(id: string) {
@@ -35,19 +35,34 @@ export function useDashboard(id: string) {
   })
 }
 
-function mergeStreamFeeds(base: FeedStates, message: DataMessage): FeedStates {
+/** Merge an incoming SSE `updateDataModel` frame into the accumulated feeds map safely. */
+export function mergeStreamFeeds(base: FeedStates, message: DataMessage): FeedStates {
   const { path, value } = message.updateDataModel
   if (path === '/feeds') {
-    return parseFeedStates(value) ?? base
+    const parsed = parseFeedStates(value)
+    return parsed === null ? base : Object.freeze({ ...base, ...parsed })
   }
   if (path.startsWith('/feeds/')) {
     const key = path.slice('/feeds/'.length)
+    if (!key || key.includes('/') || FORBIDDEN_KEYS.has(key)) return base
     const parsed = parseFeedState(value)
-    if (key && parsed !== null) {
+    if (parsed !== null) {
       return Object.freeze({ ...base, [key]: parsed })
     }
   }
   return base
+}
+
+/** Build a merged `/feeds` `DataMessage` so batched React updates never drop sibling tiles in a burst. */
+export function mergedDataMessage(surfaceId: string, feeds: FeedStates): DataMessage {
+  return Object.freeze({
+    version: '1.0',
+    updateDataModel: Object.freeze({
+      surfaceId,
+      path: '/feeds',
+      value: feeds as Readonly<Record<string, unknown>>,
+    }),
+  })
 }
 
 /** The dashboard's latest figures, streamed via authenticated SSE for telemetry feeds or polled on a timer. */
@@ -59,22 +74,35 @@ export function useDashboardData(id: string) {
   const shown = answer?.messages[0]
   const hasTools = shown !== undefined && hasToolFeed(shown)
   const hasLive = shown !== undefined && hasDatasourceFeed(shown)
+  const versionTag = answer ? `${answer.dashboard.updated_at}:${shown?.createSurface.surfaceId ?? ''}` : ''
+  const lastVersionRef = useRef<string>(versionTag)
+
+  useEffect(() => {
+    if (!answer || versionTag === lastVersionRef.current) return
+    lastVersionRef.current = versionTag
+    const fresh = dataOfAnswer(answer)
+    if (fresh !== undefined) {
+      queryClient.setQueryData<DashboardData>(dashboardKeys.data(ws, id), fresh)
+    }
+  }, [answer, id, queryClient, versionTag, ws])
 
   const handleStreamUpdate = useCallback(
     (message: DataMessage) => {
       queryClient.setQueryData<DashboardData>(dashboardKeys.data(ws, id), (prev) => {
         const baseFeeds = prev?.feeds ?? answer?.feeds ?? {}
+        const nextFeeds = mergeStreamFeeds(baseFeeds, message)
+        const surfaceId = shown?.createSurface.surfaceId ?? message.updateDataModel.surfaceId
         return {
-          messages: [message],
+          messages: [mergedDataMessage(surfaceId, nextFeeds)],
           refreshed_at: new Date().toISOString(),
-          feeds: mergeStreamFeeds(baseFeeds, message),
+          feeds: nextFeeds,
         }
       })
     },
-    [answer?.feeds, id, queryClient, ws],
+    [answer?.feeds, id, queryClient, shown?.createSurface.surfaceId, ws],
   )
 
-  const stream = useDashboardStream(id, !!ws && on && id !== '' && hasLive, handleStreamUpdate)
+  const stream = useDashboardStream(id, !!ws && on && id !== '' && hasLive, handleStreamUpdate, ws)
   const shouldPoll = hasTools || (hasLive && stream.fallbackToPolling)
 
   return useQuery<DashboardData>({

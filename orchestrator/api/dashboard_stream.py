@@ -5,9 +5,10 @@
 * Enforces ``NO_KEY`` (refuses server keys) and ``members:read`` + dashboard ``audience``
   (404 on foreign or manager-only dashboards for non-managers).
 * Uses short-lived DB sessions off the event loop (NEVER holds ``get_db`` open for the stream).
-* Re-checks membership and ``audience`` every 60s; on revocation emits ``event: revoked``
-  and terminates cleanly.
-* Supports ``Last-Event-ID`` header replay and 20s ``: keepalive`` heartbeats with Redis lease refresh.
+* Re-checks active workspace status, active membership, role, and ``audience`` every 60s; on
+  revocation emits ``event: revoked`` and terminates cleanly.
+* Refreshes Redis viewer leases on a monotonic timer off the event loop so active streams never
+  expire their lease even when frames arrive faster than the heartbeat interval.
 """
 from __future__ import annotations
 
@@ -18,14 +19,14 @@ from typing import AsyncGenerator, Callable, Optional, Tuple
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
+from starlette.background import BackgroundTask
 
 from api.dashboard_datasources import MEMBERS, telemetry_enabled
 from api.dashboards_common import caller_of
-from core import editions
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import SessionLocal
-from core.workspaces.models import WorkspaceMember
+from core.models.workspaces import Workspace
 from services.dashboards.access import opened_dashboard
 from services.dashboards.telemetry.stream_hub import (
     DashboardStreamHub,
@@ -37,6 +38,7 @@ from services.module_host.module_pages import NOT_FOUND, PageCaller, PageProblem
 
 HEARTBEAT_SECONDS = 20.0
 RECHECK_INTERVAL_SECONDS = 60.0
+RETRY_AFTER_429_SECONDS = "5"
 
 router = APIRouter(
     prefix="/api/dashboards",
@@ -45,32 +47,34 @@ router = APIRouter(
 )
 
 
-def _fresh_caller(db, ctx: RequestContext) -> PageCaller:
-    """Resolve current DB membership role on multi-person installs so revocations take effect live."""
-    caller = caller_of(db, ctx)
-    if not editions.current().multi_person or caller.user_id is None:
-        return caller
-    member = (
-        db.query(WorkspaceMember.role)
-        .filter(
-            WorkspaceMember.workspace_id == caller.workspace_id,
-            WorkspaceMember.user_id == caller.user_id,
-        )
-        .first()
-    )
-    if member is None:
-        raise PageProblem(NOT_FOUND, "Workspace membership revoked.")
-    return PageCaller(workspace_id=caller.workspace_id, user_id=caller.user_id, role=str(member[0]))
+def _user_key_of(caller: PageCaller, ctx: RequestContext) -> str:
+    """Stable per-user rate-limit key even on local installs where ``caller.user_id`` is None."""
+    if caller.user_id is not None:
+        return str(caller.user_id)
+    user = getattr(ctx, "user", None)
+    return str(getattr(user, "clerk_user_id", None) or getattr(user, "id", None) or "anon")
 
 
 def _check_viewer_access_sync(ctx: RequestContext, dashboard_id: str) -> Tuple[str, str, str]:
-    """Verify workspace membership, role, and dashboard audience in a short-lived DB session."""
+    """Verify active workspace, fresh active membership role, and dashboard audience in a short-lived DB session."""
     db = SessionLocal()
     try:
-        caller = _fresh_caller(db, ctx)
+        caller = caller_of(db, ctx)
+        if caller.role is None:
+            raise PageProblem(NOT_FOUND, "Workspace membership revoked.")
+        ws_active = (
+            db.query(Workspace.id)
+            .filter(
+                Workspace.id == caller.workspace_id,
+                Workspace.paused_at.is_(None),
+                Workspace.deleted_at.is_(None),
+            )
+            .first()
+        )
+        if ws_active is None:
+            raise PageProblem(NOT_FOUND, "Workspace is not active.")
         dashboard = opened_dashboard(db, caller, dashboard_id)
-        user_key = str(caller.user_id) if caller.user_id is not None else str(ctx.clerk_user_id or "anon")
-        return str(dashboard.workspace_id), str(dashboard.id), user_key
+        return str(dashboard.workspace_id), str(dashboard.id), _user_key_of(caller, ctx)
     finally:
         db.close()
 
@@ -86,6 +90,18 @@ def _revoked_sse_frame() -> str:
     return f"event: revoked\ndata: {body}\n\n"
 
 
+async def _should_revoke(
+    access_checker: Callable[[RequestContext, str], Tuple[str, str, str]],
+    ctx: RequestContext,
+    dashboard_id: str,
+) -> bool:
+    try:
+        await asyncio.to_thread(access_checker, ctx, dashboard_id)
+    except (PageProblem, HTTPException):
+        return True
+    return False
+
+
 async def dashboard_sse_generator(
     *,
     request: Request,
@@ -98,29 +114,38 @@ async def dashboard_sse_generator(
     heartbeat_seconds: float = HEARTBEAT_SECONDS,
     recheck_seconds: float = RECHECK_INTERVAL_SECONDS,
 ) -> AsyncGenerator[str, None]:
-    """Stream A2UI 1.0 ``updateDataModel`` SSE frames with periodic revocation checks."""
-    hub.refresh_viewer_lease(workspace_id, dashboard_id)
-    last_recheck = time.monotonic()
+    """Stream A2UI 1.0 ``updateDataModel`` SSE frames with periodic revocation checks and lease renewal."""
+    lease_interval = min(15.0, max(1.0, hub.grace_seconds() / 2.0))
+    await hub.refresh_viewer_lease_async(workspace_id, dashboard_id)
+    last_lease = time.monotonic()
+    last_recheck = last_lease
     try:
         yield ": connected\n\n"
         while True:
             if await request.is_disconnected():
                 break
             now_mono = time.monotonic()
+            if now_mono - last_lease >= lease_interval:
+                await hub.refresh_viewer_lease_async(workspace_id, dashboard_id)
+                last_lease = now_mono
             if now_mono - last_recheck >= recheck_seconds:
-                try:
-                    await asyncio.to_thread(access_checker, ctx, dashboard_id)
-                except (PageProblem, HTTPException):
+                if await _should_revoke(access_checker, ctx, dashboard_id):
                     yield _revoked_sse_frame()
                     break
                 last_recheck = now_mono
-            wait_for = min(heartbeat_seconds, max(0.05, recheck_seconds - (time.monotonic() - last_recheck)))
+            wait_for = min(
+                heartbeat_seconds,
+                max(0.05, recheck_seconds - (time.monotonic() - last_recheck)),
+                max(0.05, lease_interval - (time.monotonic() - last_lease)),
+            )
             try:
                 frame = await asyncio.wait_for(sub.queue.get(), timeout=wait_for)
-                yield frame.to_sse()
             except asyncio.TimeoutError:
-                hub.refresh_viewer_lease(workspace_id, dashboard_id)
                 yield ": keepalive\n\n"
+                continue
+            if frame is None:
+                break
+            yield frame.to_sse()
     finally:
         hub.unsubscribe(sub)
 
@@ -143,7 +168,11 @@ async def stream_dashboard_telemetry(
     try:
         sub = hub.subscribe(ws_id, dash_id, user_key, last_event_id=parsed_id)
     except StreamCapacityExceeded as exc:
-        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from None
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(exc),
+            headers={"Retry-After": RETRY_AFTER_429_SECONDS},
+        ) from None
 
     gen = dashboard_sse_generator(
         request=request,
@@ -156,6 +185,7 @@ async def stream_dashboard_telemetry(
     return StreamingResponse(
         gen,
         media_type="text/event-stream",
+        background=BackgroundTask(hub.unsubscribe, sub),
         headers={
             "Cache-Control": "no-cache",
             "Connection": "keep-alive",

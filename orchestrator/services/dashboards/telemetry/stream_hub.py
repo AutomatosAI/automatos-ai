@@ -6,13 +6,14 @@ Guarantees:
   fast tabs or grow memory.
 * Per-user (``DASHBOARD_SSE_MAX_PER_USER``) and per-workspace (``DASHBOARD_SSE_MAX_PER_WORKSPACE``)
   connection caps raising ``StreamCapacityExceeded`` (HTTP 429).
-* ``Last-Event-ID`` replay of the latest frame when a reconnecting tab is behind.
+* Bounded per-channel ``Last-Event-ID`` ring buffer (``REPLAY_HISTORY_MAX=32``) so reconnecting tabs
+  recover multi-feed bursts without dropping sibling feeds.
 * Viewer grace period (``DASHBOARD_STREAM_GRACE_SECONDS``): keeps a dashboard active briefly after
   the last tab closes, then drops it cleanly so idle dashboards generate 0 upstream queries.
-* When ``redis_configured`` (``bool(config.REDIS_URL)``): mirrors viewer leases in Redis
-  (``dash:viewers:{ws}:{dash}``) and broadcasts ``updateDataModel`` frames over Redis Pub/Sub
-  (``dash:stream:{ws}:{dash}``) for multi-worker/Enterprise installs; falls back cleanly to
-  in-process fan-out on single-worker local / ``:lite`` installs.
+* When Redis is configured (``redis_target_from_config()``): uses ``core.redis.connection.new_async_client``
+  (PRD-278 TLS compliant) with a pooled publisher, viewer leases (``dash:viewers:{ws}:{dash}``), and
+  auto-reconnecting Redis Pub/Sub (``dash:stream:{ws}:{dash}``); falls back cleanly to in-process
+  fan-out on single-worker local / ``:lite`` installs.
 """
 from __future__ import annotations
 
@@ -20,8 +21,9 @@ import asyncio
 import json
 import logging
 import time
+from collections import deque
 from dataclasses import dataclass, field
-from typing import Any, Dict, Mapping, Optional, Set, Tuple
+from typing import Any, Awaitable, Callable, Deque, Dict, Mapping, Optional, Set, Tuple
 from uuid import UUID
 
 from config import config
@@ -29,8 +31,11 @@ from config import config
 logger = logging.getLogger(__name__)
 
 SUBSCRIBER_QUEUE_MAX = 8
+REPLAY_HISTORY_MAX = 32
 VIEWER_LEASE_PREFIX = "dash:viewers:"
 STREAM_CHANNEL_PREFIX = "dash:stream:"
+REDIS_RECONNECT_BASE_SECONDS = 1.0
+REDIS_RECONNECT_MAX_SECONDS = 15.0
 
 
 class StreamCapacityExceeded(RuntimeError):
@@ -60,7 +65,7 @@ class _Subscriber:
     user_key: str
     workspace_id: str
     dashboard_id: str
-    queue: asyncio.Queue[StreamFrame]
+    queue: asyncio.Queue[Optional[StreamFrame]]
 
 
 @dataclass
@@ -69,12 +74,31 @@ class _DashboardChannel:
     dashboard_id: str
     subscribers: Set[_Subscriber] = field(default_factory=set)
     seq: int = 0
-    last_frame: Optional[StreamFrame] = None
+    history: Deque[StreamFrame] = field(default_factory=lambda: deque(maxlen=REPLAY_HISTORY_MAX))
     grace_until: float = 0.0
 
 
+def _redis_target():
+    """Resolve PRD-278 ``RedisTarget`` from config, or None when Redis is not configured."""
+    from core.redis.connection import redis_target_from_config
+
+    try:
+        return redis_target_from_config()
+    except ValueError:
+        return None
+
+
 def _redis_configured() -> bool:
-    return bool(getattr(config, "REDIS_URL", "") or "")
+    return _redis_target() is not None
+
+
+def _new_async_redis():
+    from core.redis.connection import new_async_client
+
+    target = _redis_target()
+    if target is None:
+        return None
+    return new_async_client(target, decode_responses=True, socket_connect_timeout=2.0, socket_timeout=5.0)
 
 
 def _lease_key(workspace_id: str, dashboard_id: str) -> str:
@@ -85,7 +109,7 @@ def _pubsub_channel(workspace_id: str, dashboard_id: str) -> str:
     return f"{STREAM_CHANNEL_PREFIX}{workspace_id}:{dashboard_id}"
 
 
-def _push_drop_oldest(queue: asyncio.Queue[StreamFrame], frame: StreamFrame) -> None:
+def _push_drop_oldest(queue: asyncio.Queue[Optional[StreamFrame]], frame: Optional[StreamFrame]) -> None:
     if queue.full():
         try:
             queue.get_nowait()
@@ -100,14 +124,22 @@ def _push_drop_oldest(queue: asyncio.Queue[StreamFrame], frame: StreamFrame) -> 
 class DashboardStreamHub:
     """In-process + optional Redis-backed fan-out hub for live telemetry dashboards."""
 
-    def __init__(self, *, grace_seconds: Optional[float] = None) -> None:
+    def __init__(
+        self,
+        *,
+        grace_seconds: Optional[float] = None,
+        on_redis_reconnect: Optional[Callable[[str, str], Awaitable[None]]] = None,
+    ) -> None:
         self._grace_override = grace_seconds
+        self._on_redis_reconnect = on_redis_reconnect
         self._channels: Dict[Tuple[str, str], _DashboardChannel] = {}
         self._user_counts: Dict[str, int] = {}
         self._ws_counts: Dict[str, int] = {}
         self._redis_tasks: Dict[Tuple[str, str], asyncio.Task[None]] = {}
+        self._redis_ready: Dict[Tuple[str, str], asyncio.Event] = {}
+        self._redis_pub_client: Any = None
 
-    def _grace(self) -> float:
+    def grace_seconds(self) -> float:
         if self._grace_override is not None:
             return float(self._grace_override)
         return float(max(0, int(config.DASHBOARD_STREAM_GRACE_SECONDS)))
@@ -146,12 +178,10 @@ class DashboardStreamHub:
         self._user_counts[user_key] = self._user_counts.get(user_key, 0) + 1
         self._ws_counts[ws] = self._ws_counts.get(ws, 0) + 1
 
-        if (
-            last_event_id is not None
-            and channel.last_frame is not None
-            and channel.last_frame.seq > last_event_id
-        ):
-            _push_drop_oldest(sub.queue, channel.last_frame)
+        if last_event_id is not None:
+            for hist_frame in channel.history:
+                if hist_frame.seq > last_event_id:
+                    _push_drop_oldest(sub.queue, hist_frame)
 
         self._ensure_redis_subscriber(key)
         return sub
@@ -164,7 +194,7 @@ class DashboardStreamHub:
             self._decrement_counts(sub)
             if not channel.subscribers:
                 mono = time.monotonic() if now_monotonic is None else now_monotonic
-                channel.grace_until = mono + self._grace()
+                channel.grace_until = mono + self.grace_seconds()
                 self._stop_redis_subscriber(key)
 
     def _decrement_counts(self, sub: _Subscriber) -> None:
@@ -184,11 +214,11 @@ class DashboardStreamHub:
         key = (ws, dash)
         channel = self._channels.get(key)
         if channel is None:
-            channel = _DashboardChannel(workspace_id=ws, dashboard_id=dash)
-            self._channels[key] = channel
+            # Never allocate orphaned channels for 0-viewer alerting dashboards.
+            return StreamFrame(seq=0, workspace_id=ws, dashboard_id=dash, message=dict(message))
         channel.seq += 1
         frame = StreamFrame(seq=channel.seq, workspace_id=ws, dashboard_id=dash, message=dict(message))
-        channel.last_frame = frame
+        channel.history.append(frame)
         for sub in list(channel.subscribers):
             _push_drop_oldest(sub.queue, frame)
         return frame
@@ -198,29 +228,35 @@ class DashboardStreamHub:
         ws, dash = str(workspace_id), str(dashboard_id)
         if _redis_configured():
             published = await self._publish_redis(ws, dash, message)
-            if published:
-                # If no local Redis subscriber task is active for this channel, still update local state.
-                if (ws, dash) not in self._redis_tasks:
-                    return self.publish_local(ws, dash, message)
+            ready = self._redis_ready.get((ws, dash))
+            if published and ready is not None and ready.is_set():
                 ch = self._channels.get((ws, dash))
                 seq = (ch.seq + 1) if ch is not None else 1
                 return StreamFrame(seq=seq, workspace_id=ws, dashboard_id=dash, message=dict(message))
         return self.publish_local(ws, dash, message)
 
-    def active_viewer_dashboard_ids(self, *, now_monotonic: Optional[float] = None) -> Set[UUID]:
-        """Dashboard UUIDs with >= 1 active viewer or still inside their post-disconnect grace window."""
+    def _local_active_ids(self, *, now_monotonic: Optional[float] = None) -> Set[UUID]:
         mono = time.monotonic() if now_monotonic is None else now_monotonic
         active: Set[UUID] = set()
         expired: list[Tuple[str, str]] = []
         for key, ch in list(self._channels.items()):
             if ch.subscribers or (ch.grace_until > 0.0 and mono < ch.grace_until):
                 self._add_uuid(active, ch.dashboard_id)
-            elif not ch.subscribers and ch.grace_until > 0.0 and mono >= ch.grace_until:
+            elif not ch.subscribers and (ch.grace_until <= 0.0 or mono >= ch.grace_until):
                 expired.append(key)
         for key in expired:
             self._channels.pop(key, None)
+        return active
+
+    def active_viewer_dashboard_ids(self, *, now_monotonic: Optional[float] = None) -> Set[UUID]:
+        """Local viewer-active dashboard UUIDs (sync helper for unit/in-process callers)."""
+        return self._local_active_ids(now_monotonic=now_monotonic)
+
+    async def active_viewer_dashboard_ids_async(self, *, now_monotonic: Optional[float] = None) -> Set[UUID]:
+        """Dashboard UUIDs with >= 1 active viewer across local + Redis leases without blocking the loop."""
+        active = self._local_active_ids(now_monotonic=now_monotonic)
         if _redis_configured():
-            for dash_id in self._scan_redis_leases():
+            for dash_id in await self._scan_redis_leases_async():
                 self._add_uuid(active, dash_id)
         return active
 
@@ -231,51 +267,60 @@ class DashboardStreamHub:
         except (TypeError, ValueError):
             pass
 
-    def refresh_viewer_lease(self, workspace_id: Any, dashboard_id: Any) -> None:
-        """Refresh the Redis viewer lease key (no-op when Redis is not configured)."""
+    async def _get_pub_client(self):
+        if self._redis_pub_client is None:
+            self._redis_pub_client = _new_async_redis()
+        return self._redis_pub_client
+
+    async def _reset_pub_client(self) -> None:
+        client = self._redis_pub_client
+        self._redis_pub_client = None
+        if client is not None:
+            try:
+                await client.aclose()
+            except Exception:  # noqa: BLE001
+                pass
+
+    async def refresh_viewer_lease_async(self, workspace_id: Any, dashboard_id: Any) -> None:
+        """Refresh the Redis viewer lease key asynchronously (no-op when Redis is not configured)."""
         if not _redis_configured():
             return
         try:
-            from core.redis.client import get_redis_client
-
-            client = get_redis_client()
-            if client is None or getattr(client, "_client", None) is None:
+            client = await self._get_pub_client()
+            if client is None:
                 return
-            ttl = max(15, int(self._grace()) + 15)
-            client._client.setex(_lease_key(str(workspace_id), str(dashboard_id)), ttl, "1")
+            ttl = max(15, int(self.grace_seconds()) + 15)
+            await client.setex(_lease_key(str(workspace_id), str(dashboard_id)), ttl, "1")
         except Exception:  # noqa: BLE001 — transient Redis failure degrades to in-process leases
             logger.debug("Telemetry viewer lease refresh skipped (Redis unavailable)")
+            await self._reset_pub_client()
 
-    def _scan_redis_leases(self) -> Set[str]:
+    async def _scan_redis_leases_async(self) -> Set[str]:
         found: Set[str] = set()
         try:
-            from core.redis.client import get_redis_client
-
-            client = get_redis_client()
-            raw_client = getattr(client, "_client", None) if client is not None else None
-            if raw_client is None:
+            client = await self._get_pub_client()
+            if client is None:
                 return found
-            for raw_key in raw_client.scan_iter(match=f"{VIEWER_LEASE_PREFIX}*", count=100):
+            async for raw_key in client.scan_iter(match=f"{VIEWER_LEASE_PREFIX}*", count=100):
                 key_str = raw_key.decode("utf-8") if isinstance(raw_key, bytes) else str(raw_key)
                 parts = key_str[len(VIEWER_LEASE_PREFIX):].split(":", 1)
                 if len(parts) == 2 and parts[1]:
                     found.add(parts[1])
         except Exception:  # noqa: BLE001
             logger.debug("Telemetry viewer lease scan skipped (Redis unavailable)")
+            await self._reset_pub_client()
         return found
 
     async def _publish_redis(self, ws: str, dash: str, message: Mapping[str, Any]) -> bool:
         try:
-            import redis.asyncio as aioredis
-
-            client = aioredis.from_url(config.REDIS_URL, decode_responses=True)
-            try:
-                await client.publish(_pubsub_channel(ws, dash), json.dumps(dict(message), default=str))
-                return True
-            finally:
-                await client.aclose()
+            client = await self._get_pub_client()
+            if client is None:
+                return False
+            await client.publish(_pubsub_channel(ws, dash), json.dumps(dict(message), default=str))
+            return True
         except Exception:  # noqa: BLE001
             logger.debug("Telemetry Redis publish failed; falling back to local broadcast")
+            await self._reset_pub_client()
             return False
 
     def _ensure_redis_subscriber(self, key: Tuple[str, str]) -> None:
@@ -285,51 +330,89 @@ class DashboardStreamHub:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return
-        self._redis_tasks[key] = loop.create_task(self._redis_listener(key))
+        ready = asyncio.Event()
+        self._redis_ready[key] = ready
+        self._redis_tasks[key] = loop.create_task(self._redis_listener(key, ready))
 
     def _stop_redis_subscriber(self, key: Tuple[str, str]) -> None:
+        self._redis_ready.pop(key, None)
         task = self._redis_tasks.pop(key, None)
         if task is not None and not task.done():
             task.cancel()
 
-    async def _redis_listener(self, key: Tuple[str, str]) -> None:
-        ws, dash = key
-        try:
-            import redis.asyncio as aioredis
+    def _has_subscribers(self, key: Tuple[str, str]) -> bool:
+        ch = self._channels.get(key)
+        return ch is not None and bool(ch.subscribers)
 
-            client = aioredis.from_url(config.REDIS_URL, decode_responses=True)
-            pubsub = client.pubsub()
-            await pubsub.subscribe(_pubsub_channel(ws, dash))
-            try:
-                async for item in pubsub.listen():
-                    if item.get("type") != "message":
-                        continue
-                    try:
-                        parsed = json.loads(item["data"])
-                    except (TypeError, ValueError):
-                        continue
-                    if isinstance(parsed, dict):
-                        self.publish_local(ws, dash, parsed)
-            finally:
-                await pubsub.unsubscribe(_pubsub_channel(ws, dash))
-                await pubsub.aclose()
-                await client.aclose()
-        except asyncio.CancelledError:
-            raise
-        except Exception:  # noqa: BLE001
-            logger.debug("Telemetry Redis listener ended for %s:%s", ws, dash)
+    async def _consume_pubsub_once(self, ws: str, dash: str, ready: asyncio.Event) -> None:
+        client = _new_async_redis()
+        if client is None:
+            return
+        pubsub = client.pubsub()
+        channel_name = _pubsub_channel(ws, dash)
+        try:
+            await pubsub.subscribe(channel_name)
+            ready.set()
+            async for item in pubsub.listen():
+                if item.get("type") != "message":
+                    continue
+                try:
+                    parsed = json.loads(item["data"])
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(parsed, dict):
+                    self.publish_local(ws, dash, parsed)
         finally:
+            ready.clear()
+            try:
+                await pubsub.unsubscribe(channel_name)
+                await pubsub.aclose()
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                await client.aclose()
+            except Exception:  # noqa: BLE001
+                pass
+
+    async def _redis_listener(self, key: Tuple[str, str], ready: asyncio.Event) -> None:
+        ws, dash = key
+        backoff = REDIS_RECONNECT_BASE_SECONDS
+        reconnected = False
+        try:
+            while self._has_subscribers(key):
+                try:
+                    if reconnected and self._on_redis_reconnect is not None:
+                        await self._on_redis_reconnect(ws, dash)
+                    await self._consume_pubsub_once(ws, dash, ready)
+                    backoff = REDIS_RECONNECT_BASE_SECONDS
+                except asyncio.CancelledError:
+                    raise
+                except Exception:  # noqa: BLE001
+                    logger.debug("Telemetry Redis listener reconnecting for %s:%s in %.1fs", ws, dash, backoff)
+                if not self._has_subscribers(key):
+                    break
+                reconnected = True
+                await asyncio.sleep(backoff)
+                backoff = min(REDIS_RECONNECT_MAX_SECONDS, backoff * 2.0)
+        finally:
+            ready.clear()
+            self._redis_ready.pop(key, None)
             self._redis_tasks.pop(key, None)
 
     async def shutdown_all(self) -> None:
-        """Cancel all Redis subscriber tasks and clear channels cleanly."""
+        """Signal all SSE subscribers to exit cleanly, cancel Redis tasks, and close pooled clients."""
+        for ch in list(self._channels.values()):
+            for sub in list(ch.subscribers):
+                _push_drop_oldest(sub.queue, None)
         tasks = list(self._redis_tasks.values())
         self._redis_tasks.clear()
+        self._redis_ready.clear()
         for task in tasks:
             if not task.done():
                 task.cancel()
         if tasks:
             await asyncio.wait(tasks, timeout=2.0)
+        await self._reset_pub_client()
         self._channels.clear()
         self._user_counts.clear()
         self._ws_counts.clear()
@@ -351,6 +434,6 @@ def reset_dashboard_stream_hub() -> None:
 
 
 __all__ = [
-    "SUBSCRIBER_QUEUE_MAX", "DashboardStreamHub", "StreamCapacityExceeded", "StreamFrame",
-    "get_dashboard_stream_hub", "reset_dashboard_stream_hub",
+    "REPLAY_HISTORY_MAX", "SUBSCRIBER_QUEUE_MAX", "DashboardStreamHub", "StreamCapacityExceeded",
+    "StreamFrame", "get_dashboard_stream_hub", "reset_dashboard_stream_hub",
 ]
