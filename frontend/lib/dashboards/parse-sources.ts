@@ -138,19 +138,18 @@ export function parseSources(value: unknown): SourcesAnswer | null {
   const apps = parseAll(value.apps, parseApp)
   const tools = parseTools(value.tools)
   const app = parseAppActions(value.app ?? null)
-  const datasources = value.datasources === undefined ? Object.freeze([]) : parseAll(value.datasources, parseDatasourceSource)
+  const telemetryEnabled = value.datasources !== undefined
+  const datasources = telemetryEnabled ? parseAll(value.datasources, parseDatasourceSource) : Object.freeze([])
   if (automatos === null || modules === null || apps === null || tools === null || app === undefined || datasources === null) {
     return null
   }
-  const base = { automatos, modules, apps, tools, app, datasources }
+  const base = { automatos, modules, apps, tools, app, datasources, telemetry_enabled: telemetryEnabled }
   return Object.freeze(value.datasource !== undefined ? { ...base, datasource: value.datasource } : base)
 }
 
-const isAlertState = oneOf<'firing' | 'resolved'>(['firing', 'resolved'])
-
 function parseWorkspaceAlert(value: unknown): WorkspaceAlert | null {
   if (!isRecord(value) || !isFiniteNumber(value.id) || !isString(value.fingerprint)) return null
-  if (!isNonEmptyString(value.alertname) || !isString(value.severity) || !isAlertState(value.status)) return null
+  if (!isNonEmptyString(value.alertname) || !isString(value.severity) || !isNonEmptyString(value.status)) return null
   if (!isStringOrNull(value.service ?? null) || !isStringOrNull(value.instance ?? null)) return null
   if (!isStringOrNull(value.starts_at ?? null) || !isStringOrNull(value.ends_at ?? null)) return null
   if (!isStringOrNull(value.generator_url ?? null) || !isStringOrNull(value.created_at ?? null)) return null

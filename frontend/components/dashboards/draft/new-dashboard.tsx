@@ -91,6 +91,7 @@ function Band({ flow, figures }: { flow: NewDashboardState; figures: DraftFigure
       saving={flow.saving || answer === null || flow.sentences.turn.running}
       discardTitle={DISCARD_DRAFT_TITLE}
       discardLine={DISCARD_DRAFT_LINE}
+      aiDrafted={flow.held?.chatId !== null}
       onDiscard={flow.discard}
       onSave={() => {
         if (answer !== null) void flow.save(answer)
@@ -114,7 +115,7 @@ function Describing({ flow }: { flow: NewDashboardState }) {
       <div className="flex flex-col gap-0.5 pt-1.5">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="font-serif text-2xl font-medium tracking-[-0.01em]">{held?.draft.title ?? UNTITLED_DASHBOARD}</h2>
-          {held !== null && (
+          {held !== null && held.chatId !== null && (
             <span
               data-testid="draft-provenance-badge"
               className="rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground"

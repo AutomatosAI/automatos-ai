@@ -84,5 +84,8 @@ describe('the dashboards’ sub-entries', () => {
     expect(dashboardChildren([ORDERS], false, { alertsEnabled: true, firingAlertCount: 3 }).map((c) => c.id)).toEqual([
       'dashboards/d-orders',
     ])
+    expect(dashboardChildren([], true, { alertsEnabled: true, firingAlertCount: 2 })).toBe(NO_DASHBOARD_CHILDREN)
+    const menu = withDashboardChildren(menuWithDashboards(CORE_MENU), withFiring)
+    expect(activeMenuIds(menu, '/dashboards/alerts')).toEqual({ entryId: 'dashboards', childId: 'dashboards/alerts' })
   })
 })

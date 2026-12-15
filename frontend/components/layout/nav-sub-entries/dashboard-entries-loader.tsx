@@ -13,7 +13,7 @@ import { useEffect, useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 
 import { useIsWorkspaceManager } from '@/components/shared/page/use-workspace-manager'
-import { dashboardKeys, useDashboards, useDashboardsScope } from '@/hooks/use-dashboards'
+import { dashboardKeys, retryRead, useDashboards, useDashboardsScope } from '@/hooks/use-dashboards'
 import { apiClient } from '@/lib/api-client'
 
 import { NO_DASHBOARD_CHILDREN, dashboardChildren } from './dashboard-entries'
@@ -30,12 +30,12 @@ export function DashboardEntriesLoader(): null {
     queryKey: [...dashboardKeys.all(ws), 'alerts-firing-count'],
     enabled: canQueryAlerts,
     queryFn: () => apiClient.listWorkspaceAlerts({ status: 'firing', limit: 200 }),
-    retry: false,
+    retry: retryRead,
     staleTime: ALERTS_STALE_MS,
   })
   const show = useDashboardEntriesStore((state) => state.show)
   const items = list.isError ? undefined : list.data
-  const alertsEnabled = canQueryAlerts && firingAlerts.isSuccess
+  const alertsEnabled = canQueryAlerts && firingAlerts.data !== undefined
   const firingAlertCount = firingAlerts.data?.count ?? 0
   const children = useMemo(
     () => (items === undefined ? NO_DASHBOARD_CHILDREN : dashboardChildren(items, manager, { alertsEnabled, firingAlertCount })),

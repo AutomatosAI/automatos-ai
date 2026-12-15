@@ -21,6 +21,7 @@ const SOURCES_STALE_MS = 60_000
 interface ConnectedSourcesBundle {
   readonly apps: readonly ConnectedApp[]
   readonly datasources: readonly DatasourceSource[]
+  readonly telemetryEnabled: boolean
 }
 
 function namesOf(bundle: ConnectedSourcesBundle): readonly string[] {
@@ -38,11 +39,13 @@ function datasourcesOf(bundle: ConnectedSourcesBundle): readonly DatasourceSourc
 function summaryOf(bundle: ConnectedSourcesBundle): {
   readonly names: readonly string[]
   readonly hasDatasources: boolean
+  readonly telemetryEnabled: boolean
 } {
   const dsLabels = bundle.datasources.map((d) => d.name_label || `${d.name} (${d.engine})`)
   return {
     names: [...bundle.apps.map((a) => a.label), ...dsLabels],
     hasDatasources: bundle.datasources.length > 0,
+    telemetryEnabled: bundle.telemetryEnabled,
   }
 }
 
@@ -56,6 +59,7 @@ function useSourcesQuery<T>(select: (bundle: ConnectedSourcesBundle) => T) {
       return {
         apps: (res.apps ?? []).map((app) => ({ app: app.app, label: app.label || app.app })),
         datasources: res.datasources ?? [],
+        telemetryEnabled: res.telemetry_enabled !== undefined ? res.telemetry_enabled : Array.isArray(res.datasources),
       }
     },
     select,

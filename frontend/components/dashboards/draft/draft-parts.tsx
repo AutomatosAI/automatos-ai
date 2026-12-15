@@ -20,7 +20,6 @@ import {
   CONNECT_TELEMETRY_CTA,
   DISCARD,
   DRAFT,
-  DRAFTED_WITH_AUTO,
   DRAFT_BAND,
   NOTHING_CONNECTED_LINE,
   OPEN_TOOLS,
@@ -46,11 +45,11 @@ export function OpenToolsLink() {
 export function ConnectedLine() {
   const summary = useConnectedSourceSummary()
   if (summary.data === undefined) return null
-  const { names, hasDatasources } = summary.data
+  const { names, hasDatasources, telemetryEnabled } = summary.data
   return (
     <span data-testid="connected-line" className="inline-flex flex-wrap items-center gap-x-2 gap-y-1">
       <span>{names.length === 0 ? NOTHING_CONNECTED_LINE : connectedLine(names)}</span>
-      {!hasDatasources && (
+      {telemetryEnabled && !hasDatasources && (
         <Link
           href={`${TOOLS_PATH}#telemetry-datasources`}
           className="text-primary underline-offset-2 hover:underline"
@@ -78,12 +77,6 @@ export function DraftBand({ save, saving, onDiscard, onSave }: {
       data-testid="draft-band"
     >
       <b className="font-semibold">{DRAFT_BAND}</b>
-      <span
-        data-testid="eu-ai-act-provenance-badge"
-        className="rounded-full bg-primary-foreground/15 px-2 py-0.5 text-[11px] font-medium"
-      >
-        {DRAFTED_WITH_AUTO}
-      </span>
       <span className="text-[13px]">{YOU_SEE_FIGURES}</span>
       <span className="ml-auto flex flex-wrap gap-2">
         <Button type="button" size="sm" variant="ghost" className={cn(BAR_BUTTON, 'text-primary-foreground hover:bg-primary-foreground/10 hover:text-primary-foreground')} onClick={onDiscard}>

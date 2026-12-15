@@ -63,15 +63,20 @@ describe('the sources and a trial', () => {
   }
 
   it('reads the sources, with and without one app, defaulting absent datasources to []', () => {
-    expect(parseSources(sources)).toEqual({ ...sources, datasources: [] })
+    expect(parseSources(sources)).toEqual({ ...sources, datasources: [], telemetry_enabled: false })
     const app = { app: 'SHOP', label: 'Shop', actions: [{ action: 'SHOP_LIST_ORDERS', label: 'List orders', what: '', input: {}, output: {} }] }
     expect(parseSources({ ...sources, app })?.app).toEqual(app)
     const ds = [{ connection_id: 'ds-1', name: 'Cluster Prometheus', engine: 'prometheus', name_label: 'Cluster Prometheus (prometheus)' }]
-    expect(parseSources({ ...sources, datasources: ds })?.datasources).toEqual(ds)
+    const parsedWithDs = parseSources({ ...sources, datasources: ds, datasource: { metric_names: ['up'] } })
+    expect(parsedWithDs?.datasources).toEqual(ds)
+    expect(parsedWithDs?.telemetry_enabled).toBe(true)
+    expect(parsedWithDs?.datasource).toEqual({ metric_names: ['up'] })
+    expect(parseSources({ ...sources, datasources: null })).toBeNull()
+    expect(parseSources({ ...sources, datasources: [{ connection_id: '', name: 'Bad' }] })).toBeNull()
     expect(parseSources({ ...sources, tools: { available: 'yes', reason: null } })).toBeNull()
   })
 
-  it('reads workspace alerts and refuses malformed statuses', () => {
+  it('reads workspace alerts and refuses malformed entries', () => {
     const alert = {
       id: 42, fingerprint: 'fp-1', alertname: 'HighErrorRate', severity: 'critical', status: 'firing',
       service: 'checkout', instance: 'pod-1', labels: { dashboard_id: 'd-1' }, annotations: { summary: '5xx > 5%' },
@@ -79,7 +84,7 @@ describe('the sources and a trial', () => {
       created_at: '2026-12-15T10:00:00Z', updated_at: null, resolved_at: null,
     }
     expect(parseWorkspaceAlerts({ alerts: [alert], count: 1 })).toEqual({ alerts: [alert], count: 1 })
-    expect(parseWorkspaceAlerts({ alerts: [{ ...alert, status: 'snoozed' }], count: 1 })).toBeNull()
+    expect(parseWorkspaceAlerts({ alerts: [{ ...alert, status: '' }], count: 1 })).toBeNull()
   })
 
   it('reads a trial and refuses an unknown status', () => {

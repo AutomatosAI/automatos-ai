@@ -303,6 +303,7 @@ export interface SourcesAnswer {
   readonly tools: { readonly available: boolean; readonly reason: string | null }
   readonly app: { readonly app: string; readonly label: string; readonly actions: readonly AppAction[] } | null
   readonly datasources: readonly DatasourceSource[]
+  readonly telemetry_enabled: boolean
   readonly datasource?: unknown
 }
 
@@ -311,7 +312,7 @@ export interface WorkspaceAlert {
   readonly fingerprint: string
   readonly alertname: string
   readonly severity: string
-  readonly status: 'firing' | 'resolved'
+  readonly status: string
   readonly service: string | null
   readonly instance: string | null
   readonly labels: Readonly<Record<string, unknown>>

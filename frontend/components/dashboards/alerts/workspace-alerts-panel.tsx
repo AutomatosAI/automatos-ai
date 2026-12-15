@@ -6,9 +6,12 @@
  */
 import Link from 'next/link'
 import { useState } from 'react'
-import { Bell, RefreshCw, Wrench } from 'lucide-react'
+import { useQueryClient } from '@tanstack/react-query'
+import { RefreshCw, Wrench } from 'lucide-react'
 
+import { PageHeader } from '@/components/shared/page-header'
 import { useIsWorkspaceManager } from '@/components/shared/page/use-workspace-manager'
+import { dashboardKeys, useDashboardsScope } from '@/hooks/use-dashboards'
 import { TOOLS_PATH } from '@/lib/tools/links'
 
 import {
@@ -76,13 +79,16 @@ function FilterBar({
 
 export function WorkspaceAlertsPanel() {
   const manager = useIsWorkspaceManager()
+  const { ws } = useDashboardsScope()
+  const queryClient = useQueryClient()
   const [statusFilter, setStatusFilter] = useState<AlertStatusFilter>('all')
   const [severityFilter, setSeverityFilter] = useState<AlertSeverityFilter>('all')
   const query = useWorkspaceAlerts(statusFilter, severityFilter, manager)
 
   if (!manager) {
     return (
-      <div className="mx-auto max-w-4xl p-6" data-testid="workspace-alerts-forbidden">
+      <div className="mx-auto flex w-full max-w-4xl flex-col gap-4 p-6" data-testid="workspace-alerts-forbidden">
+        <PageHeader title="Dashboard" titleAccent="Alerts" eyebrow="Dashboards" lede="Workspace threshold and infrastructure alerts." />
         <p role="alert" className="rounded-lg border border-border bg-card p-4 text-sm text-muted-foreground">
           Workspace threshold alerts are visible to workspace owners and admins only.
         </p>
@@ -92,38 +98,39 @@ export function WorkspaceAlertsPanel() {
 
   const alerts = query.data?.alerts ?? []
   const firingCount = alerts.filter((a) => a.status === 'firing').length
+  const handleRefresh = () => {
+    void query.refetch()
+    void queryClient.invalidateQueries({ queryKey: [...dashboardKeys.all(ws), 'alerts-firing-count'] })
+  }
 
   return (
-    <div className="mx-auto flex max-w-5xl flex-col gap-5 p-6" data-testid="workspace-alerts-page">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="flex items-center gap-2 font-serif text-2xl font-medium tracking-[-0.01em]">
-            <Bell className="h-5 w-5 text-primary" aria-hidden />
-            Dashboard Alerts
-          </h1>
-          <p className="mt-1 text-xs text-muted-foreground">
-            Workspace-scoped threshold and infrastructure alerts ({firingCount} firing in current view).
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Link
-            href={`${TOOLS_PATH}#telemetry-datasources`}
-            className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
-          >
-            <Wrench className="h-3.5 w-3.5" aria-hidden />
-            Manage Datasources
-          </Link>
-          <button
-            type="button"
-            disabled={query.isFetching}
-            onClick={() => void query.refetch()}
-            className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
-          >
-            <RefreshCw className="h-3.5 w-3.5" aria-hidden />
-            {query.isFetching ? 'Refreshing…' : 'Refresh'}
-          </button>
-        </div>
-      </div>
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 p-6" data-testid="workspace-alerts-page">
+      <PageHeader
+        title="Dashboard"
+        titleAccent="Alerts"
+        eyebrow="Dashboards"
+        lede={`Workspace-scoped threshold and infrastructure alerts (${firingCount} firing in current view).`}
+        actions={
+          <div className="flex items-center gap-2">
+            <Link
+              href={`${TOOLS_PATH}#telemetry-datasources`}
+              className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted"
+            >
+              <Wrench className="h-3.5 w-3.5" aria-hidden />
+              Manage Datasources
+            </Link>
+            <button
+              type="button"
+              disabled={query.isFetching}
+              onClick={handleRefresh}
+              className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted disabled:opacity-50"
+            >
+              <RefreshCw className="h-3.5 w-3.5" aria-hidden />
+              {query.isFetching ? 'Refreshing…' : 'Refresh'}
+            </button>
+          </div>
+        }
+      />
 
       <FilterBar
         statusFilter={statusFilter}

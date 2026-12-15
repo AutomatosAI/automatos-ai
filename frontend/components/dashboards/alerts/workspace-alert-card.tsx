@@ -1,8 +1,8 @@
 'use client'
 
 /**
- * PRD-309 Wave 3 — Single alert row card for `/dashboards/alerts` with deep links to
- * the originating dashboard, Board Task, War Room, and EU AI Act Art. 50 provenance pill.
+ * PRD-309 Wave 3 — Single alert row card for `/dashboards/alerts` with observed vs threshold
+ * readout, query summary, safe deep links, and EU AI Act Art. 50 provenance pill.
  */
 import Link from 'next/link'
 import { AlertTriangle, CheckCircle2, ExternalLink, Sparkles } from 'lucide-react'
@@ -10,6 +10,10 @@ import { AlertTriangle, CheckCircle2, ExternalLink, Sparkles } from 'lucide-reac
 import { dashboardHref } from '@/components/dashboards/page/hrefs'
 import { AI_ASSISTED_TRIAGE } from '@/lib/dashboards/labels'
 import type { WorkspaceAlert } from '@/lib/dashboards/types'
+
+const SAFE_DASHBOARD_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
+const RESERVED_DASHBOARD_SLUGS = new Set(['new', 'alerts', 'components'])
+const OP_SYMBOLS: Readonly<Record<string, string>> = { gt: '>', gte: '>=', lt: '<', lte: '<=' }
 
 function readMeta(alert: WorkspaceAlert, key: string): string | null {
   const fromAnnotations = alert.annotations[key]
@@ -19,6 +23,11 @@ function readMeta(alert: WorkspaceAlert, key: string): string | null {
   if (typeof fromLabels === 'string' && fromLabels.trim()) return fromLabels.trim()
   if (typeof fromLabels === 'number') return String(fromLabels)
   return null
+}
+
+function safeDashboardId(raw: string | null): string | null {
+  if (!raw || !SAFE_DASHBOARD_ID.test(raw) || RESERVED_DASHBOARD_SLUGS.has(raw.toLowerCase())) return null
+  return raw
 }
 
 function severityClasses(severity: string): string {
@@ -34,12 +43,27 @@ function formatIso(iso: string | null): string | null {
   return Number.isNaN(parsed.getTime()) ? iso : parsed.toLocaleString()
 }
 
+function formatThresholdLine(alert: WorkspaceAlert): string | null {
+  const observed = readMeta(alert, 'observed_value')
+  const threshold = readMeta(alert, 'threshold')
+  if (observed === null && threshold === null) return null
+  const rawOp = (readMeta(alert, 'op') || '').toLowerCase()
+  const op = OP_SYMBOLS[rawOp] ?? rawOp
+  if (observed !== null && threshold !== null) {
+    return `Observed ${observed}${op ? ` ${op} ` : ' vs '}threshold ${threshold}`
+  }
+  return observed !== null ? `Observed ${observed}` : `Threshold ${threshold}`
+}
+
 export function WorkspaceAlertCard({ alert }: { readonly alert: WorkspaceAlert }) {
-  const dashboardId = readMeta(alert, 'dashboard_id')
+  const dashboardId = safeDashboardId(readMeta(alert, 'dashboard_id'))
   const taskId = readMeta(alert, 'task_id')
   const roomId = readMeta(alert, 'room_id') || readMeta(alert, 'war_room_id')
+  const onFire = (readMeta(alert, 'on_fire') || '').toLowerCase()
   const summary = readMeta(alert, 'summary') || readMeta(alert, 'description')
-  const isAiTriaged = Boolean(taskId || roomId || readMeta(alert, 'source') === 'dashboard_threshold')
+  const queryText = readMeta(alert, 'query') || readMeta(alert, 'metric')
+  const thresholdLine = formatThresholdLine(alert)
+  const isAiTriaged = Boolean(taskId || roomId || onFire === 'create_task' || onFire === 'open_war_room')
   const startedLabel = formatIso(alert.starts_at || alert.created_at)
   const resolvedLabel = formatIso(alert.resolved_at)
 
@@ -77,6 +101,16 @@ export function WorkspaceAlertCard({ alert }: { readonly alert: WorkspaceAlert }
 
       {summary && <p className="m-0 text-xs text-foreground">{summary}</p>}
 
+      {(thresholdLine || queryText) && (
+        <div
+          data-testid="alert-threshold-summary"
+          className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-muted/50 px-2.5 py-1.5 font-mono text-[11px] text-muted-foreground"
+        >
+          {thresholdLine && <span className="font-medium text-foreground">{thresholdLine}</span>}
+          {queryText && <span className="truncate">{queryText}</span>}
+        </div>
+      )}
+
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-muted-foreground">
         <div className="flex flex-wrap items-center gap-2">
           {alert.service && <span>Service: <strong className="font-medium text-foreground">{alert.service}</strong></span>}
@@ -90,12 +124,12 @@ export function WorkspaceAlertCard({ alert }: { readonly alert: WorkspaceAlert }
             </Link>
           )}
           {taskId && (
-            <Link href={`/board?task=${encodeURIComponent(taskId)}`} className="inline-flex items-center gap-1 text-primary hover:underline">
+            <Link href={`/command-center/board?task_id=${encodeURIComponent(taskId)}`} className="inline-flex items-center gap-1 text-primary hover:underline">
               Board Task #{taskId} <ExternalLink className="h-3 w-3" aria-hidden />
             </Link>
           )}
           {roomId && (
-            <Link href={`/war-rooms/${encodeURIComponent(roomId)}`} className="inline-flex items-center gap-1 text-primary hover:underline">
+            <Link href={`/rooms?room=${encodeURIComponent(roomId)}`} className="inline-flex items-center gap-1 text-primary hover:underline">
               War Room <ExternalLink className="h-3 w-3" aria-hidden />
             </Link>
           )}

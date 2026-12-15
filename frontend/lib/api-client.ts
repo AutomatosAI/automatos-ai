@@ -4467,7 +4467,7 @@ class ApiClient {
       if (appOrParams.datasource) query.set('datasource', appOrParams.datasource)
     }
     const qs = query.toString()
-    const answer = await this.request<unknown>(qs ? `/api/dashboards/sources?${qs}` : '/api/dashboards/sources')
+    const answer = await this.request<unknown>(`/api/dashboards/sources${qs ? `?${qs}` : ''}`)
     return readAnswer(answer, dashboardAnswers.parseSources, dashboardWords.UNREADABLE_SOURCES)
   }
 
@@ -4482,7 +4482,7 @@ class ApiClient {
     if (params?.severity) query.set('severity', params.severity)
     if (params?.limit !== undefined) query.set('limit', String(params.limit))
     const qs = query.toString()
-    const answer = await this.request<unknown>(qs ? `/api/workspaces/current/alerts?${qs}` : '/api/workspaces/current/alerts')
+    const answer = await this.request<unknown>(`/api/workspaces/current/alerts${qs ? `?${qs}` : ''}`)
     return readAnswer(answer, dashboardAnswers.parseWorkspaceAlerts, dashboardWords.UNREADABLE_ALERTS)
   }
 

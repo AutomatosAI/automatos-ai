@@ -111,6 +111,7 @@ function SaveDock({ answer, tell, figures, kept }: { answer: DashboardAnswer; te
         saving={document === null || saving.saving}
         discardTitle={DISCARD_CHANGES_TITLE}
         discardLine={DISCARD_CHANGES_LINE}
+        aiDrafted={tell.held.chatId !== null}
         onDiscard={tell.discard}
         onSave={() => {
           tell.sentences.keep(false)

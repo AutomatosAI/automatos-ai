@@ -90,7 +90,12 @@ export function exampleChips(
   if (document === null) {
     const appIdeas = apps.map((app) => newIdeaFromApp(app.label))
     const dsIdeas = datasources.map((ds) => newIdeaFromDatasource(ds.name))
-    return { label: IDEAS_FROM_APPS, sentences: [DESCRIBE_EXAMPLE, ...appIdeas, ...dsIdeas].slice(0, MOST_CHIPS) }
+    const reservedApps = dsIdeas.length > 0 ? appIdeas.slice(0, 2) : appIdeas
+    const overflowApps = dsIdeas.length > 0 ? appIdeas.slice(2) : []
+    return {
+      label: IDEAS_FROM_APPS,
+      sentences: [DESCRIBE_EXAMPLE, ...reservedApps, ...dsIdeas, ...overflowApps].slice(0, MOST_CHIPS),
+    }
   }
   const last = attached[attached.length - 1]
   const tile = last === undefined ? null : forTile(document, last)
