@@ -7,7 +7,11 @@
  * Telemetry follow-up (15 Dec 2026): a chart that binds fewer series than its feed's query answered (a telemetry series
  * answer's `series` list, the only shaped data that holds one) says "Showing 1 of 3 series", when its kind has no note
  * of its own. A chat card checks one series at its trial; the query may answer more later. The chart's view also puts
- * this note under its table of figures (./chart-view.tsx), which holds the drawn series only.
+ * this note under its table of figures (./chart-view.tsx), which holds the drawn series only. It is said only when every
+ * series of the chart is bound to the tile's own feed (the component's raw `series`, read by the Chart's implementation
+ * in lib/a2ui/implementations.tsx): a series from another feed, or one written into the page, is not one of the feed's,
+ * so the count would be wrong. The server keeps at most `TELEMETRY_SERIES_MOST` series of an answer, so a list that
+ * long reads "of 20 or more".
  */
 import type { ChartKind } from '@/lib/a2ui/limits'
 import { showing } from '@/lib/dashboards/labels'
@@ -20,6 +24,11 @@ import { FUNNEL_MOST, funnelStages, gridOf } from './chart-folds'
 import { columnFit } from './chart-heatmap-fit'
 import { RADAR_MOST } from './chart-unfit'
 import { totalOf } from './table-data'
+
+/** The most series the server keeps of a telemetry answer: it mirrors `results[:20]` in `_shape_prometheus_range` of
+ * orchestrator/services/dashboards/telemetry/adapters.py (Loki's metric series go through it too). A test there holds
+ * the cut at this number. */
+export const TELEMETRY_SERIES_MOST = 20
 
 type Note = (series: readonly ChartSeries[], width: number | null, data: FeedData | null | undefined) => string | null
 
@@ -51,16 +60,25 @@ const NOTES: Readonly<Partial<Record<ChartKind, Note>>> = {
   },
 }
 
-/** "Showing 1 of 3 series" when the feed's data holds a `series` list longer than the series the chart draws, else
- * null. `data` may be null or hold anything: only a list counts. A chart with nothing to draw (its tile's state line
- * says why) says nothing. */
-export function seriesNoteOf(series: readonly ChartSeries[], data: FeedData | null | undefined): string | null {
+/** "Showing 1 of 3 series" when every series of the chart is bound to the tile's own feed (`onOwnFeed`) and that
+ * feed's data holds a `series` list longer than the series the chart draws, else null; "of 20 or more" when the list
+ * is as long as the server keeps. `data` may be null or hold anything: only a list counts. A chart with nothing to draw
+ * (its tile's state line says why) says nothing. */
+export function seriesNoteOf(series: readonly ChartSeries[], data: FeedData | null | undefined, onOwnFeed: boolean): string | null {
   const answered = data?.series
-  if (!Array.isArray(answered) || !hasPoints(series)) return null
-  return answered.length > series.length ? showingSeries(series.length, answered.length) : null
+  if (!onOwnFeed || !Array.isArray(answered) || !hasPoints(series)) return null
+  if (answered.length <= series.length) return null
+  return showingSeries(series.length, answered.length, answered.length >= TELEMETRY_SERIES_MOST)
 }
 
-/** The chart's footer, or null when it draws every figure it holds: its kind's own note first, else the series note. */
-export function chartNoteOf(kind: ChartKind, series: readonly ChartSeries[], width: number | null, data: FeedData | null | undefined): string | null {
-  return NOTES[kind]?.(series, width, data) ?? seriesNoteOf(series, data)
+/** The chart's footer, or null when it draws every figure it holds: its kind's own note first, else the series note
+ * (said only when `onOwnFeed`, every series bound to the tile's own feed). */
+export function chartNoteOf(
+  kind: ChartKind,
+  series: readonly ChartSeries[],
+  width: number | null,
+  data: FeedData | null | undefined,
+  onOwnFeed = false,
+): string | null {
+  return NOTES[kind]?.(series, width, data) ?? seriesNoteOf(series, data, onOwnFeed)
 }

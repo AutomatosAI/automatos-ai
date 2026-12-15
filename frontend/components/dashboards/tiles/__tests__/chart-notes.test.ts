@@ -3,14 +3,15 @@
  * A scatter's "Showing N of total" reads the feed's `total`, which is one feed's: said only when the chart has one
  * series. A heatmap's "Showing N of M columns" is said only for date columns cut to the newest; weekdays and hours are
  * never cut, so they never carry it. Telemetry follow-up (15 Dec 2026): a chart that draws fewer of a telemetry feed's
- * `series` than its query answered says "Showing 1 of 3 series", when its kind has no note of its own.
+ * `series` than its query answered says "Showing 1 of 3 series", when its kind has no note of its own and every series
+ * is bound to the tile's own feed; "of 20 or more" when the answer is as long as the server keeps.
  */
 import { describe, expect, it } from 'vitest'
 
 import { showing } from '@/lib/dashboards/labels'
 import { showingColumns, showingSeries } from '@/lib/dashboards/labels-chart-view'
 
-import { chartNoteOf, seriesNoteOf } from '../chart-notes'
+import { TELEMETRY_SERIES_MOST, chartNoteOf, seriesNoteOf } from '../chart-notes'
 
 const shops = (label: string) => ({ label, points: [{ x: 12, y: 340 }, { x: 3, y: 90 }] })
 const FEED = { total: 40 }
@@ -44,32 +45,47 @@ describe('the heatmap’s footer', () => {
 
 describe('a chart that draws fewer of a telemetry feed’s series than its query answered', () => {
   const requests = (label: string) => ({ label, points: [{ x: '2026-12-15T09:00:00Z', y: 4 }, { x: '2026-12-15T10:00:00Z', y: 7 }] })
-  const ANSWERED = { series: [requests('GET'), requests('POST'), requests('PUT')] }
+  const answering = (count: number) => ({ series: Array.from({ length: count }, (_unused, at) => requests(`Route ${at}`)) })
+  const ANSWERED = answering(3)
+  const OWN = true
 
-  it.each(['line', 'bar', 'area'] as const)('a %s says how many of the series it draws', (kind) => {
-    expect(chartNoteOf(kind, [requests('GET')], 600, ANSWERED)).toBe(showingSeries(1, 3))
-    expect(chartNoteOf(kind, [requests('GET'), requests('POST')], 600, ANSWERED)).toBe(showingSeries(2, 3))
+  it.each(['line', 'bar', 'area'] as const)('a %s on its own feed says how many of the series it draws', (kind) => {
+    expect(chartNoteOf(kind, [requests('GET')], 600, ANSWERED, OWN)).toBe(showingSeries(1, 3, false))
+    expect(chartNoteOf(kind, [requests('GET'), requests('POST')], 600, ANSWERED, OWN)).toBe(showingSeries(2, 3, false))
+    expect(showingSeries(1, 3, false)).toBe('Showing 1 of 3 series')
+  })
+
+  it('says nothing unless every series is bound to the tile’s own feed, nor when that is not said', () => {
+    expect(chartNoteOf('line', [requests('GET')], 600, ANSWERED, false)).toBeNull()
+    expect(chartNoteOf('line', [requests('GET')], 600, ANSWERED)).toBeNull()
+    expect(seriesNoteOf([requests('GET')], ANSWERED, false)).toBeNull()
+  })
+
+  it('says "or more" when the answer holds as many series as the server keeps', () => {
+    expect(TELEMETRY_SERIES_MOST).toBe(20)
+    expect(chartNoteOf('line', [requests('GET')], 600, answering(20), OWN)).toBe(showingSeries(1, 20, true))
+    expect(showingSeries(1, 20, true)).toBe('Showing 1 of 20 or more series')
+    expect(chartNoteOf('line', [requests('GET')], 600, answering(19), OWN)).toBe('Showing 1 of 19 series')
   })
 
   it('says nothing when it draws every series the query answered', () => {
-    const all = ANSWERED.series
-    expect(chartNoteOf('line', all, 600, ANSWERED)).toBeNull()
-    expect(chartNoteOf('line', [requests('GET')], 600, { series: [requests('GET')] })).toBeNull()
+    expect(chartNoteOf('line', ANSWERED.series, 600, ANSWERED, OWN)).toBeNull()
+    expect(chartNoteOf('line', [requests('GET')], 600, { series: [requests('GET')] }, OWN)).toBeNull()
   })
 
   it('says nothing when the feed’s data is missing or holds no series list', () => {
     for (const data of [null, undefined, {}, { series: null }, { series: 'three' }, { series: { length: 3 } }, { points: [1, 2, 3] }]) {
-      expect(chartNoteOf('line', [requests('GET')], 600, data)).toBeNull()
+      expect(chartNoteOf('line', [requests('GET')], 600, data, OWN)).toBeNull()
     }
   })
 
   it('says nothing when the chart has nothing to draw', () => {
-    expect(seriesNoteOf([], ANSWERED)).toBeNull()
-    expect(seriesNoteOf([{ label: 'GET', points: [] }], ANSWERED)).toBeNull()
+    expect(seriesNoteOf([], ANSWERED, OWN)).toBeNull()
+    expect(seriesNoteOf([{ label: 'GET', points: [] }], ANSWERED, OWN)).toBeNull()
   })
 
   it('gives way to the kind’s own note', () => {
     const many = { label: 'GET', points: Array.from({ length: 20 }, (_unused, at) => ({ x: `Path ${at}`, y: at })) }
-    expect(chartNoteOf('bar-horizontal', [many], 600, ANSWERED)).toBe(showing(12, 20))
+    expect(chartNoteOf('bar-horizontal', [many], 600, ANSWERED, OWN)).toBe(showing(12, 20))
   })
 })

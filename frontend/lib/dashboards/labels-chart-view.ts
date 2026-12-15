@@ -69,9 +69,9 @@ export function showingColumns(count: number, total: number): string {
   return `Showing ${count} of ${total} columns`
 }
 /** "Showing 1 of 3 series": a chart that draws fewer of a telemetry feed's series than its query answered. "Series",
- * not "lines": true for bars and areas too. */
-export function showingSeries(count: number, total: number): string {
-  return `Showing ${count} of ${total} series`
+ * not "lines": true for bars and areas too. "Showing 1 of 20 or more series" when the server cut the answer (`cut`). */
+export function showingSeries(count: number, total: number, cut: boolean): string {
+  return cut ? `Showing ${count} of ${total} or more series` : `Showing ${count} of ${total} series`
 }
 /** The heatmap's scale, for a screen reader. */
 export const HEATMAP_SCALE = 'Scale, from least to most'

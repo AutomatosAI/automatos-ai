@@ -10,6 +10,10 @@
  * that from what the renderer holds for it (`context.componentModel.properties.of`, the property as the message gave
  * it, before any binding is resolved), with no second reading of the message.
  *
+ * A `Chart` says whether every series it holds is bound to the tile's own feed, from the same raw properties
+ * (`series`, each one's `points` binding read by `boundFeedKey` of lib/dashboards/chart-edit.ts): only then may it say
+ * how many of a telemetry feed's series it draws (components/dashboards/tiles/chart-notes.ts).
+ *
  * More chart kinds (14 Dec 2026): a `Stat` hands on its `trend` (its points, written or bound and resolved as `value`
  * is) for the line under its figure, and a `Progress` its `ring`, a plain boolean, to draw its share as a ring.
  *
@@ -46,6 +50,8 @@ import { ProgressView } from '@/components/dashboards/tiles/progress-view'
 import { StatView } from '@/components/dashboards/tiles/stat-view'
 import { TableView } from '@/components/dashboards/tiles/table-view'
 import { TileFrame } from '@/components/dashboards/tiles/tile-frame'
+import { boundFeedKey } from '@/lib/dashboards/chart-edit'
+import { isRecord } from '@/lib/described-pages/guards'
 
 import {
   ChartApi,
@@ -129,13 +135,21 @@ export const DashboardStat = createComponentImplementation(StatApi, ({ props, co
   </GridSlot>
 ))
 
+/** True when the message binds every series of the chart, at least one, to the tile's own feed `feed`. */
+function seriesOnOwnFeed(properties: Readonly<Record<string, unknown>>, feed: string | undefined): boolean {
+  const series = properties.series
+  if (feed === undefined || !Array.isArray(series) || series.length === 0) return false
+  return series.every((entry: unknown) => isRecord(entry) && boundFeedKey(entry.points) === feed)
+}
+
 export const DashboardChart = createComponentImplementation(ChartApi, ({ props, context }) => (
   <GridSlot id={context.componentModel.id} width={props.width}>
     <PartMark id={context.componentModel.id}>
       <TileFrame componentId={context.componentModel.id} label={props.label} feedKey={feedOf(props.feed)}>
         {({ feed, showsFigures }) => (
           <ChartView label={props.label} kind={props.kind} series={props.series} format={props.format}
-            colourEachBar={props.colourEachBar} thresholds={feed?.thresholds} showsFigures={showsFigures} />
+            colourEachBar={props.colourEachBar} thresholds={feed?.thresholds} showsFigures={showsFigures}
+            seriesOnOwnFeed={seriesOnOwnFeed(context.componentModel.properties, props.feed)} />
         )}
       </TileFrame>
     </PartMark>

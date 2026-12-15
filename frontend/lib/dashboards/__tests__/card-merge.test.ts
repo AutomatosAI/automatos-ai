@@ -126,6 +126,9 @@ describe('a tile from the chat added to a dashboard', () => {
     expect(sameFeed({ ...bare, thresholds: { warn: 50, critical: null } }, { ...bare, thresholds: { warn: 50 } })).toBe(true)
     expect(sameFeed({ ...bare, thresholds: { warn: 50, critical: null } }, { ...bare, thresholds: { warn: 60 } })).toBe(false)
     expect(sameFeed({ ...bare, thresholds: { warn: null } }, LIVE_FEED)).toBe(false)
+    expect(sameFeed(bare, { ...bare, thresholds: { warn: 0 } })).toBe(false)
+    expect(sameFeed({ ...bare, thresholds: null }, { ...bare, thresholds: { warn: 0, critical: null } })).toBe(false)
+    expect(sameFeed({ ...bare, thresholds: { warn: 0 } }, { ...bare, thresholds: { warn: 0, critical: null } })).toBe(true)
     expect(sameFeed({ ...bare, thresholds: { ...thresholds, critical: null } }, { ...bare, thresholds: { warn: thresholds.warn } })).toBe(true)
   })
 

@@ -43,9 +43,11 @@ function sortedKeys(value: unknown): unknown {
 }
 
 /**
- * A feed's thresholds as they count: each level that holds a value, or undefined when none does. A level that is null
- * is the same as one left out, and `null`, none and an object of null levels are all no thresholds, as the server's
- * `_checked_thresholds` keeps them.
+ * A feed's thresholds as they count when two feeds are compared: each level that holds a value, or undefined when none
+ * does. A level that is null is the same as one left out, and `null`, none and an object of null levels are all no
+ * thresholds. The server's `_checked_thresholds` (orchestrator/services/dashboards/feeds/definition.py) stores none
+ * only for a missing key or null, refuses `{}` and levels all null (BAD_THRESHOLDS), and drops a null level beside a
+ * set one; here they only need to compare as the same feed. A level of 0 is a real threshold.
  */
 function thresholdsSaid(thresholds: unknown): unknown {
   if (!isRecord(thresholds)) return thresholds ?? undefined

@@ -13,7 +13,8 @@
   .../data/series/0/points, a table as the known columns of its query (a log query's with presentation "log"), its
   limit held to the catalogue's; any other shape kind, any other chart kind, a log query with a series shape and an
   alert are refused with one sentence; its thresholds stay on the feed. The keys core names for its data are the
-  adapters' own. A log query in brackets (``({app="shop"})``) is a log query; a metric query in brackets is not.
+  adapters' own. A log query in brackets (``({app="shop"})``) is a log query; a metric query in brackets is not. An
+  answer keeps at most twenty series, the cut the browser's ``TELEMETRY_SERIES_MOST`` mirrors.
 """
 from __future__ import annotations
 
@@ -311,3 +312,19 @@ def test_the_keys_core_names_for_telemetry_data_are_the_adapters_own():
         for series in data.get("series", []):
             written |= set(series) | {key for point in series["points"] for key in point}
     assert written == set(TELEMETRY_DATA_KEYS)
+
+
+# The most series the server keeps of a telemetry answer. The browser's ``TELEMETRY_SERIES_MOST`` in
+# frontend/components/dashboards/tiles/chart-notes.ts mirrors it to say "Showing 1 of 20 or more series".
+SERIES_KEPT = 20
+
+
+def test_a_telemetry_answer_keeps_at_most_twenty_series_as_the_browser_says():
+    """Fifty series shaped by the adapter, a Prometheus range and a Loki metric query alike, give twenty. The browser's
+    ``TELEMETRY_SERIES_MOST`` (frontend/components/dashboards/tiles/chart-notes.ts) mirrors this cut, so changing it
+    here fails this test until both are changed."""
+    result = [{"metric": {"__name__": "up", "service": f"route_{at}"}, "values": [[1, "1"], [2, "2"]]} for at in range(50)]
+    payload = {"data": {"resultType": "matrix", "result": result}}
+
+    assert len(adapters._shape_prometheus_range(payload, "tenant")["series"]) == SERIES_KEPT
+    assert len(adapters._shape_loki_payload(payload, "series", "tenant", 10)["series"]) == SERIES_KEPT
