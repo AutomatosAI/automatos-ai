@@ -78,8 +78,15 @@ def prior_execution_tokens(db: Optional[Session], workspace_id: Any, execution_i
     """Total tokens already consumed by prior attempts of ``execution_id`` in ``workspace_id``."""
     if db is None or workspace_id is None or not execution_id:
         return 0
+    from uuid import UUID
+
     from core.models.core import LLMUsage
 
+    if isinstance(workspace_id, str):
+        try:
+            workspace_id = UUID(workspace_id)
+        except ValueError:
+            return 0
     total = (
         db.query(func.coalesce(func.sum(LLMUsage.total_tokens), 0))
         .filter(
@@ -89,6 +96,19 @@ def prior_execution_tokens(db: Optional[Session], workspace_id: Any, execution_i
         .scalar()
     )
     return max(0, int(total or 0))
+
+
+def prior_execution_tokens_own_session(workspace_id: Any, execution_id: Optional[str]) -> int:
+    """Thread-safe wrapper querying prior execution tokens on a fresh short-lived DB session."""
+    if workspace_id is None or not execution_id:
+        return 0
+    from core.database.database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        return prior_execution_tokens(db, workspace_id, execution_id)
+    finally:
+        db.close()
 
 
 @contextmanager

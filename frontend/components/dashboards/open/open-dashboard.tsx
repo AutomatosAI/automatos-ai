@@ -13,7 +13,7 @@
  * about this tile") turns on editing: the tile frames and the Tell Auto bar (../edit/managed-dashboard.tsx, with the
  * notices of a waiting change, the history and a comparison); Done, a save or Discard end it.
  */
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import { notFound, useRouter } from 'next/navigation'
 
 import { DashboardSurface } from '@/components/dashboards/tiles/dashboard-surface'
@@ -25,6 +25,7 @@ import { useIsWorkspaceManager } from '@/components/shared/page/use-workspace-ma
 import { useWorkspace } from '@/components/workspace-provider'
 import { useDashboard, useDashboardData } from '@/hooks/use-dashboard'
 import { apiClient } from '@/lib/api-client'
+import { withSession } from '@/lib/enterprise/session-transport'
 import { hasDatasourceFeed, hasToolFeed } from '@/lib/dashboards/document'
 import { DASHBOARD_FAILED_TITLE, LOADING_DASHBOARD, NOTHING_SHOWN_LINE, NOTHING_SHOWN_YET } from '@/lib/dashboards/labels'
 import { statusOf } from '@/lib/dashboards/requests'
@@ -74,6 +75,7 @@ function OpenBody({ id, answer, onDeleted }: { id: string; answer: DashboardAnsw
   const [howMadeId, setHowMadeId] = useState<string | null>(null)
   const [investigatingFeed, setInvestigatingFeed] = useState<string | null>(null)
   const [investigateError, setInvestigateError] = useState<string | null>(null)
+  const investigatingRef = useRef(false)
   const shownMessage = answer.messages[0]
   const stored = shownMessage !== undefined && hasToolFeed(shownMessage)
   const hasLive = shownMessage !== undefined && hasDatasourceFeed(shownMessage)
@@ -86,32 +88,42 @@ function OpenBody({ id, answer, onDeleted }: { id: string; answer: DashboardAnsw
 
   const handleInvestigateSpike = useCallback(
     async (feedKey: string) => {
-      if (investigatingFeed !== null) return
+      if (investigatingRef.current) return
+      investigatingRef.current = true
       setInvestigatingFeed(feedKey)
       setInvestigateError(null)
       try {
         const headers = await apiClient.getAuthHeaders()
         const url = `${apiClient.getBaseUrl()}/api/dashboards/${encodeURIComponent(id)}/tiles/${encodeURIComponent(feedKey)}/investigate`
-        const resp = await fetch(url, {
-          method: 'POST',
-          headers: { ...headers, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ mode: 'auto' }),
-        })
+        const resp = await fetch(
+          url,
+          withSession({
+            method: 'POST',
+            headers: { ...headers, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ mode: 'auto' }),
+          }),
+        )
         if (!resp.ok) {
           setInvestigateError(`Could not start investigation (HTTP ${resp.status}).`)
           return
         }
         const payload = (await resp.json()) as { url?: string }
-        if (typeof payload.url === 'string' && payload.url.startsWith('/') && !payload.url.startsWith('//')) {
+        if (
+          typeof payload.url === 'string' &&
+          payload.url.startsWith('/') &&
+          !payload.url.startsWith('//') &&
+          !payload.url.startsWith('/\\')
+        ) {
           router.push(payload.url)
         }
       } catch {
         setInvestigateError('Could not start investigation. Check your connection and try again.')
       } finally {
+        investigatingRef.current = false
         setInvestigatingFeed(null)
       }
     },
-    [id, router, investigatingFeed],
+    [id, router],
   )
 
   const tile = useMemo<TileContextValue>(

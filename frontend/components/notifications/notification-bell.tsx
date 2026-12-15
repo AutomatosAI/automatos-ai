@@ -118,6 +118,9 @@ export function linkFor(row: NotificationRow): string | null {
     // PRD-299 Wave 3: a server key's message to the owner → Settings → API keys, where the key is kept.
     case 'server_key':
       return settingsSectionHref('api-keys')
+    // PRD-308 Wave 4: a dashboard threshold alert → that dashboard.
+    case 'dashboard':
+      return link_id ? `/dashboards/${encodeURIComponent(link_id)}` : '/dashboards'
     default:
       return null
   }

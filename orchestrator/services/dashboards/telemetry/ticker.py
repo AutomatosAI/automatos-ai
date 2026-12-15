@@ -178,7 +178,7 @@ def _settle_if_current(
         current_rev = _datasource_revision(db, item.workspace_id, str(conn_id))
         if current_rev is None or not current_rev[0] or current_rev != expected_rev:
             db.rollback()
-            return False
+            return False, None
 
     if outcome.status in GOOD_STATUSES:
         row.data, row.fetched_at, row.error, row.failures = outcome.data, now, None, 0

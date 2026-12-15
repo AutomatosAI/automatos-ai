@@ -145,6 +145,7 @@ def test_handoff_payload_excludes_described_as_and_task_creation_is_idempotent(d
 
     r1 = open_or_reuse_alert_task(db, workspace_id=ws, feed_row=fv, rule=rule, handoff=handoff)
     assert r1.kind == "board_task" and r1.reused is False and r1.task_id is not None
+    assert r1.url == f"/command-center/board?task_id={r1.task_id}"
     assert fv.alert_active_task_id == r1.task_id
 
     # Second call reuses the exact open task
@@ -334,7 +335,7 @@ def test_war_room_create_and_recovery_notice_use_board_events_and_room_user_id(d
     res = _create_war_room_and_post(
         db, workspace_id=ws, creator_id=owner.user_id, feed_row=fv, rule=rule, handoff=handoff
     )
-    assert res.kind == "war_room" and res.room_id == str(room.id)
+    assert res.kind == "war_room" and res.room_id == str(room.id) and res.url == f"/rooms?room={room.id}"
     assert fv.alert_active_room_id == room.id
     assert len(notified) == 1
 
@@ -425,10 +426,72 @@ def test_prior_execution_tokens_seeds_retry_budget(db):
         )
     )
     db.flush()
-    used = prior_execution_tokens(db, ws, "board_task:42")
+    used = prior_execution_tokens(db, str(ws), "board_task:42")
     assert used == 12000
     with token_budget_scope(15_000, initial_used=used):
         assert remaining_token_budget() == 3000
+
+
+def test_settle_if_current_returns_tuple_false_none_on_datasource_revision_mismatch(db):
+    from services.dashboards.feed_claims import Claimed
+    from services.dashboards.feed_run import STATUS_OK, FeedOutcome
+    from services.dashboards.telemetry.ticker import _settle_if_current
+
+    ws = h.workspace(db)
+    owner = _caller(db, ws, "owner")
+    dash, feed, _fv = _seed(db, ws, owner, on_fire="notify")
+    now = datetime.now(timezone.utc)
+    item = Claimed(dashboard_id=dash.id, workspace_id=ws, feed=feed)
+    outcome = FeedOutcome(STATUS_OK, {"value": 0.9}, None, 10)
+
+    # Pass a stale expected_rev so revision check mismatches
+    settled, transition = _settle_if_current(db, item, outcome, now, expected_rev=(True, datetime(2000, 1, 1, tzinfo=timezone.utc)))
+    assert settled is False and transition is None
+
+
+def test_investigate_non_member_does_not_leak_private_war_room_uuid(db, monkeypatch):
+    from core.models.core import Chat
+    from core.models.rooms import CHAT_KIND_ROOM
+
+    ws = h.workspace(db)
+    owner = _caller(db, ws, "owner")
+    editor_ctx, _ = h.member(db, ws, "editor")
+    dash, _, fv = _seed(db, ws, owner, audience="workspace", on_fire="open_war_room")
+
+    private_room = Chat(
+        workspace_id=ws,
+        user_id=owner.user_id,
+        title="Private Incident",
+        kind=CHAT_KIND_ROOM,
+        room_kind="automatos.war-room/incident",
+    )
+    db.add(private_room)
+    db.flush()
+    fv.alert_active_room_id = private_room.id
+    db.flush()
+
+    monkeypatch.setattr(config, "AUTH_EDITION", "enterprise")
+    monkeypatch.setattr(config, "ROOMS_ENABLED", True)
+    monkeypatch.setattr("services.dashboards.telemetry.alert_handoff._war_room_kind_available", lambda _db, _ws: True)
+
+    app = FastAPI()
+    app.include_router(inv_api.router)
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_request_context_hybrid] = lambda: editor_ctx
+    client = TestClient(app)
+
+    # Explicit war_room mode -> 409 without leaking private room UUID
+    r_room = client.post(f"/api/dashboards/{dash.id}/tiles/err_rate/investigate", json={"mode": "war_room"})
+    assert r_room.status_code == 409
+    assert str(private_room.id) not in r_room.text
+
+    # Auto mode -> degrades cleanly to board_task without leaking private room UUID
+    r_auto = client.post(f"/api/dashboards/{dash.id}/tiles/err_rate/investigate", json={"mode": "auto"})
+    assert r_auto.status_code == 200
+    body = r_auto.json()
+    assert body["kind"] == "board_task"
+    assert body["room_id"] is None
+    assert body["url"] == f"/command-center/board?task_id={body['task_id']}"
 
 
 def test_agent_factory_does_not_swallow_or_retry_task_token_budget_error(monkeypatch):

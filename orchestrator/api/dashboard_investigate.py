@@ -135,17 +135,29 @@ def investigate_dashboard_tile(
             if req.mode == "war_room":
                 raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Missing permission: rooms:create")
         else:
-            wr = open_or_reuse_war_room_incident(
-                db,
-                workspace_id=dashboard.workspace_id,
-                dashboard=dashboard,
-                feed_row=feed_row,
-                rule=rule,
-                handoff=handoff,
-                creator_override=caller.user_id,
-            )
+            from services.rooms.audit import RoomNotSaved
+            from services.rooms.eligibility import JoinRefused
+            from services.rooms.kinds import KindRefused
+
+            try:
+                wr = open_or_reuse_war_room_incident(
+                    db,
+                    workspace_id=dashboard.workspace_id,
+                    dashboard=dashboard,
+                    feed_row=feed_row,
+                    rule=rule,
+                    handoff=handoff,
+                    creator_override=caller.user_id,
+                )
+            except (KindRefused, JoinRefused, RoomNotSaved):
+                wr = None
             if wr is not None and wr.kind == "war_room":
                 return _handoff_response(wr)
+            if req.mode == "war_room":
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="War room investigation is unavailable for this tile.",
+                )
 
     res = open_or_reuse_alert_task(
         db, workspace_id=dashboard.workspace_id, feed_row=feed_row, rule=rule, handoff=handoff

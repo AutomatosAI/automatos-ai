@@ -1131,7 +1131,11 @@ class AgentFactory:
         the run is one ask unless it runs inside one already (a sub-agent of a
         chat turn); its calls are metered at their real cost.
         """
-        from core.llm.task_token_budget import TaskTokenBudgetExceededError, prior_execution_tokens, token_budget_scope
+        from core.llm.task_token_budget import (
+            TaskTokenBudgetExceededError,
+            prior_execution_tokens_own_session,
+            token_budget_scope,
+        )
         from core.llm.usage_context import execution_ref_for_context, lane_for_context, usage_scope
         from services.credits.asks import LANE_AGENT_RUN, ask_scope, is_background_lane
         from services.credits.routing import is_credit_stop
@@ -1146,7 +1150,9 @@ class AgentFactory:
             if isinstance(raw_prior, int) and not isinstance(raw_prior, bool) and raw_prior >= 0:
                 initial_used = raw_prior
             else:
-                initial_used = prior_execution_tokens(self.db_session, agent_runtime.workspace_id, exec_ref)
+                ws_id = agent_runtime.workspace_id or (context.get("workspace_id") if isinstance(context, dict) else None)
+                if ws_id is not None and exec_ref:
+                    initial_used = await asyncio.to_thread(prior_execution_tokens_own_session, ws_id, exec_ref)
         with usage_scope(
             request_type=lane,
             execution_id=exec_ref,

@@ -46,6 +46,7 @@ const BACKEND_NOTIFICATION_LINK_TYPES = [
   'model_key', // PRD-287 US-406: core/llm/model_notice.py (a key in use stopped working; link_id = the provider)
   'model', // PRD-287 US-406: core/llm/model_notice.py (a model agents are on was retired; link_id = the provider)
   'server_key', // PRD-299 Wave 3: modules/tools/discovery/notify_key_writes.py (a server key's message; link_id = the key)
+  'dashboard', // PRD-308 Wave 4: services/dashboards/telemetry/alert_handoff.py (dashboard threshold alert; link_id = dashboard id)
 ] as const
 
 function row(link_type: string | null, link_id: string | null = null): NotificationRow {

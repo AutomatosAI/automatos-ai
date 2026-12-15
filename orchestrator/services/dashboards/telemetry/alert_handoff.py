@@ -243,7 +243,8 @@ def _task_result(feed_row: Optional[DashboardFeedValue], rule: ThresholdRule, ta
     if feed_row is not None:
         feed_row.alert_active_task_id = task_id
     return HandoffResult(
-        kind="board_task", fingerprint=rule.fingerprint, reused=reused, task_id=task_id, url=f"/board?task={task_id}"
+        kind="board_task", fingerprint=rule.fingerprint, reused=reused, task_id=task_id,
+        url=f"/command-center/board?task_id={task_id}",
     )
 
 
@@ -325,24 +326,32 @@ def _war_room_lock_key(workspace_id: Any, fingerprint: str) -> int:
     return int.from_bytes(digest[:8], "big", signed=True)
 
 
+def _unlock_advisory(conn: Any, key: int) -> None:
+    """Release the session advisory lock on the exact connection that acquired it; drop conn on failure."""
+    try:
+        conn.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": key})
+        conn.commit()
+    except Exception:  # noqa: BLE001 — invalidate connection so the pool never reuses a locked session
+        logger.exception("Releasing war-room advisory lock %s failed; invalidating connection", key)
+        conn.invalidate()
+
+
 @contextmanager
 def _war_room_advisory_lock(db: Session, workspace_id: Any, fingerprint: str) -> Iterator[None]:
-    """Serialize war-room creation per ``(workspace_id, fingerprint)`` across commits."""
+    """Serialize war-room creation per ``(workspace_id, fingerprint)`` on a dedicated DB connection."""
     bind = db.get_bind()
     is_pg = bind is not None and bind.dialect.name == "postgresql"
     if not is_pg:
         yield
         return
     key = _war_room_lock_key(workspace_id, fingerprint)
-    db.execute(text("SELECT pg_advisory_lock(:k)"), {"k": key})
-    try:
-        yield
-    finally:
+    with bind.engine.connect() as lock_conn:
+        lock_conn.execute(text("SELECT pg_advisory_lock(:k)"), {"k": key})
+        lock_conn.commit()
         try:
-            db.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": key})
-        except Exception:  # noqa: BLE001 — recover aborted tx before releasing session lock
-            db.rollback()
-            db.execute(text("SELECT pg_advisory_unlock(:k)"), {"k": key})
+            yield
+        finally:
+            _unlock_advisory(lock_conn, key)
 
 
 def _extra_manager_members(db: Session, workspace_id: Any, creator_id: int) -> List[Any]:
@@ -390,7 +399,7 @@ def _create_war_room_and_post(
     db.commit()
     return HandoffResult(
         kind="war_room", fingerprint=rule.fingerprint, reused=False,
-        room_id=str(made.room.id), url=f"/rooms/{made.room.id}",
+        room_id=str(made.room.id), url=f"/rooms?room={made.room.id}",
     )
 
 
@@ -426,11 +435,17 @@ def open_or_reuse_war_room_incident(
         active_room_id = _fresh_active_room_id(db, feed_row)
         existing = _existing_active_room(db, workspace_id, active_room_id)
         if existing is not None:
+            if creator_override is not None:
+                from services.rooms.members import person_membership
+
+                member = person_membership(db, existing.id, int(creator_override))
+                if member is None:
+                    return None
             if feed_row is not None:
                 feed_row.alert_active_room_id = existing.id
             return HandoffResult(
                 kind="war_room", fingerprint=rule.fingerprint, reused=True,
-                room_id=str(existing.id), url=f"/rooms/{existing.id}",
+                room_id=str(existing.id), url=f"/rooms?room={existing.id}",
             )
         creator_id = _resolve_war_room_creator(db, workspace_id, dashboard, creator_override)
         if creator_id is None:
