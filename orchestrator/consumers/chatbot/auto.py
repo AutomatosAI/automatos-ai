@@ -293,7 +293,15 @@ _PLATFORM_KEYWORDS = {
     "platform_list_datasources": [
         "what data", "data sources", "what databases", "list datasources",
         "what documents", "rag sources", "nl2sql", "queryable databases",
-        "what repos are indexed",
+        "what repos are indexed", "telemetry datasources", "prometheus datasources",
+        "loki datasources", "observability datasources", "monitoring datasources",
+    ],
+    "platform_list_dashboard_sources": [
+        "dashboard sources", "what metrics are available", "list telemetry metrics",
+        "available prometheus metrics", "cluster metrics",
+    ],
+    "platform_show_dashboard_tile": [
+        "show me a graph", "show me a chart", "plot a chart", "graph of", "chart of",
     ],
     "platform_query_data": [
         "query the database", "query data", "how many users",

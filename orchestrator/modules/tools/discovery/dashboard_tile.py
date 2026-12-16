@@ -36,19 +36,22 @@ drawn with its real figures: it tells the person so, and to check the metric nam
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from sqlalchemy.orm import Session
 
 from modules.tools.execution.dashboard_card import CARD_KEY, card_part
+from services.a2ui_pages.catalogue import LABEL_MAX, SERIES_MAX
 from services.dashboards.access import check_manager
 from services.dashboards.draft import check_draft
 from services.dashboards.feed_run import STATUS_OK, STATUS_PARTIAL
-from services.dashboards.one_tile import feed_definition, one_tile_document, tile_of
-from services.dashboards.records import checked_described_as, checked_title
 from services.dashboards.feeds.definition import KIND_DATASOURCE
+from services.dashboards.makers import maker_of
+from services.dashboards.one_tile import TileAsked, feed_definition, one_tile_document, tile_of
+from services.dashboards.records import checked_described_as, checked_title
 from services.dashboards.shapes.check import SERIES as SERIES_SHAPE
 from services.dashboards.shapes.outline import outline_of
+from services.dashboards.telemetry.agent_datasources import datasource_allows_agent_read
 from services.dashboards.telemetry.shaped import SERIES, feed_data_keys
 from services.module_host.module_pages import UNFIT, PageCaller, PageProblem
 
@@ -69,6 +72,7 @@ MORE_THAN_ONE_SERIES = ("The tile was not shown: the query answered {count} seri
                         "series. Make the query answer one (an aggregate such as sum(...), or one label value the "
                         "person named) and call platform_show_dashboard_tile again, or draft a dashboard with "
                         "platform_draft_dashboard, whose Chart binds each series.")
+TOP_SERIES_NOTE = " Showing the first {shown} of {total} series."
 
 
 @dataclass(frozen=True)
@@ -83,6 +87,7 @@ class BuiltTile:
     shown_as: str = ""
     shape: Mapping[str, Any] = field(default_factory=dict, repr=False)
     source_kind: str = ""
+    asked: Optional[TileAsked] = field(default=None, repr=False)
 
 
 def _drawn_as(document: Mapping[str, Any], key: str) -> str:
@@ -108,7 +113,77 @@ def built_tile(db: Session, caller: PageCaller, params: Mapping[str, Any]) -> Bu
     card = _fitting_card(checked_title(asked.label), checked_described_as(asked.described_as), checked.document)
     return BuiltTile(label=card["title"], described_as=card["described_as"], document=card["document"],
                      feed=feed_definition(asked.feed), shown_as=_drawn_as(card["document"], asked.key),
-                     shape=dict(asked.feed.shape), source_kind=asked.feed.kind)
+                     shape=dict(asked.feed.shape), source_kind=asked.feed.kind, asked=asked)
+
+
+def _clean_series_label(raw: Any, index: int) -> str:
+    text = " ".join(str(raw).split()) if isinstance(raw, str) else ""
+    if not text:
+        return f"Series {index + 1}"
+    return text[:LABEL_MAX].rstrip() or f"Series {index + 1}"
+
+
+def _deduplicate_label(candidate: str, seen: set[str]) -> str:
+    if candidate not in seen:
+        seen.add(candidate)
+        return candidate
+    suffix_num = 2
+    while True:
+        suffix = f" ({suffix_num})"
+        head = candidate[: max(1, LABEL_MAX - len(suffix))].rstrip()
+        numbered = f"{head}{suffix}"
+        if numbered not in seen:
+            seen.add(numbered)
+            return numbered
+        suffix_num += 1
+
+
+def telemetry_series_labels(
+    raw_series: Sequence[Any],
+    *,
+    allow_real_labels: bool,
+    fallback_label: str,
+) -> Tuple[str, ...]:
+    """Up to ``SERIES_MAX`` chart series labels: neutral ``Series 1..N`` under D7/maker, clean truncated labels when
+    ``allow_real_labels`` is True (PRD-311 Wave 2)."""
+    capped = list(raw_series[:SERIES_MAX])
+    if len(capped) <= 1:
+        return (fallback_label,)
+    if not allow_real_labels:
+        return tuple(f"Series {idx + 1}" for idx in range(len(capped)))
+    seen: set[str] = set()
+    labels: List[str] = []
+    for idx, item in enumerate(capped):
+        raw_label = item.get("label") if isinstance(item, Mapping) else None
+        labels.append(_deduplicate_label(_clean_series_label(raw_label, idx), seen))
+    return tuple(labels)
+
+
+def rebuild_multi_series_tile(
+    db: Session,
+    caller: PageCaller,
+    built: BuiltTile,
+    raw_series: Sequence[Any],
+) -> BuiltTile:
+    """Rebuild a telemetry series tile for 2..``SERIES_MAX`` series and re-run ``check_draft`` + ``_fitting_card``."""
+    if built.asked is None or len(raw_series) <= 1:
+        return built
+    source = built.feed.get("source") if isinstance(built.feed, Mapping) else None
+    connection_id = source.get("connection_id") if isinstance(source, Mapping) else None
+    allow_real = maker_of(caller) is None and datasource_allows_agent_read(db, caller.workspace_id, connection_id)
+    labels = telemetry_series_labels(raw_series, allow_real_labels=allow_real, fallback_label=built.label)
+    checked = check_draft(db, caller, one_tile_document(built.asked, series_labels=labels), None)
+    card = _fitting_card(built.label, built.described_as, checked.document)
+    return BuiltTile(
+        label=card["title"],
+        described_as=card["described_as"],
+        document=card["document"],
+        feed=built.feed,
+        shown_as=_drawn_as(card["document"], built.asked.key),
+        shape=built.shape,
+        source_kind=built.source_kind,
+        asked=built.asked,
+    )
 
 
 def _refused(trial: Mapping[str, Any]) -> Dict[str, Any]:
@@ -126,18 +201,17 @@ def _series_count(built: BuiltTile, data: Any) -> Optional[int]:
 
 
 def handed_over(built: BuiltTile, trial: Mapping[str, Any]) -> Dict[str, Any]:
-    """The tool's answer after the trial (module docstring): refused when the feed did not read, or a telemetry
-    series answered more than one series; else the card on the frontend data, with what the model may read beside
-    it (the outline of the shaped data, never a value)."""
+    """The tool's answer after the trial (module docstring): refused when the feed did not read; else the card on
+    the frontend data, with what the model may read beside it (the outline of the shaped data, never a value)."""
     status = trial.get("status")
     if status not in SHOWN_STATUSES:
         return _refused(trial)
     data = trial.get("data")
     count = _series_count(built, data)
-    if count is not None and count > 1:
-        return {"success": False, "error": MORE_THAN_ONE_SERIES.format(count=count)}
     outline = outline_of(data, feed_data_keys(built.source_kind, built.shape)) if data is not None else None
     message = (NO_SERIES if count == 0 else DRAWN) + (CUT_OFF if status == STATUS_PARTIAL else "")
+    if count is not None and count > SERIES_MAX:
+        message += TOP_SERIES_NOTE.format(shown=SERIES_MAX, total=count)
     card = {"title": built.label, "described_as": built.described_as, "document": built.document}
     return {"success": True, "status": status, "shown_as": built.shown_as, "label": built.label,
             "data_outline": outline, "message": message, "frontend_data": {CARD_KEY: card}}
@@ -145,5 +219,5 @@ def handed_over(built: BuiltTile, trial: Mapping[str, Any]) -> Dict[str, Any]:
 
 __all__ = [
     "BuiltTile", "CUT_OFF", "DRAWN", "FEED_DID_NOT_READ", "MORE_THAN_ONE_SERIES", "NO_SERIES", "TOO_LARGE_FOR_THE_CHAT",
-    "built_tile", "handed_over",
+    "TOP_SERIES_NOTE", "built_tile", "handed_over", "rebuild_multi_series_tile", "telemetry_series_labels",
 ]

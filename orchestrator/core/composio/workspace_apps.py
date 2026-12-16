@@ -147,6 +147,25 @@ def _needs_entry(app: str, cached: Optional[ComposioAppCache], agents: List[Dict
     }
 
 
+def _native_telemetry_engines(db: Session, workspace_id: Any) -> Set[str]:
+    """Upper-cased telemetry engine names (e.g. ``PROMETHEUS``, ``LOKI``) already connected natively in this workspace."""
+    from config import config
+
+    if not config.DASHBOARD_TELEMETRY_ENABLED or workspace_id is None:
+        return set()
+    from core.models.dashboards import TelemetryDatasource
+
+    rows = (
+        db.query(TelemetryDatasource.engine)
+        .filter(
+            TelemetryDatasource.workspace_id == workspace_id,
+            TelemetryDatasource.is_enabled.is_(True),
+        )
+        .all()
+    )
+    return {_app_key(row.engine) for row in rows if _app_key(row.engine)}
+
+
 def needs_connecting(
     db: Session, workspace_id: Any, *,
     connected: Optional[Set[str]] = None, agents: Optional[AgentsByApp] = None,
@@ -155,8 +174,15 @@ def needs_connecting(
     """The apps that need connecting: those whose sign-in expired (whether or not an agent has
     them), then those the workspace's agents need that it has not connected, each by app name.
     A caller that has read the connected or expired apps or the agents already passes them in;
-    anything not passed is read here, for this workspace only."""
+    anything not passed is read here, for this workspace only. Returns empty when Composio is
+    disabled for the active edition, and suppresses engines covered by enabled native telemetry
+    datasources (PRD-311 Wave 2)."""
+    from core import editions
+
+    if not editions.current().calls_composio:
+        return []
     live = {_app_key(app) for app in (active_app_names(db, workspace_id) if connected is None else connected)}
+    live |= _native_telemetry_engines(db, workspace_id)
     wanted_by = agents_by_app(db, workspace_id) if agents is None else agents
     ended = expired_app_names(db, workspace_id) if expired is None else {_app_key(app) for app in expired}
     lapsed = sorted(app for app in ended - live if app)

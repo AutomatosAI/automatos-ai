@@ -67,7 +67,12 @@ from modules.tools.discovery.actions_dashboards import dashboards_on
 from modules.tools.discovery import dashboard_maker_tools as makers_tools
 from modules.tools.discovery.dashboard_change import changed_draft
 from modules.tools.discovery.dashboard_standing import MAKER_PARAM, caller_of_maker
-from modules.tools.discovery.dashboard_tile import built_tile, handed_over
+from modules.tools.discovery.dashboard_tile import (
+    SHOWN_STATUSES,
+    built_tile,
+    handed_over,
+    rebuild_multi_series_tile,
+)
 from modules.tools.discovery.dashboard_held_read import held_of, held_or_saved
 from modules.tools.discovery.dashboard_reads import (
     DOCUMENT_IS_DATA, UNKNOWN_PART, dashboard_answer, list_answer, part_answer,
@@ -383,12 +388,26 @@ async def show_dashboard_tile_tool(db: Session, workspace_id: UUID, params: Dict
         caller = await work(driving_caller, workspace_id, params)
         built = await work(built_tile, caller, params)
         trial = await try_feed(caller, dict(built.feed), db_work=work, ctx=None)
+        raw_series = _multi_series_from_trial(built, trial)
+        if raw_series is not None:
+            built = await work(rebuild_multi_series_tile, caller, built, raw_series)
     except PageProblem as problem:
         return refusal(problem.message)
     except Exception:
         logger.exception("[dashboards] Auto's dashboard tile failed")
         return refusal(NOT_SHOWN)
     return handed_over(built, trial)
+
+
+def _multi_series_from_trial(built: Any, trial: Mapping[str, Any]) -> Optional[list]:
+    """Return raw series list when a telemetry series trial succeeded with >1 series; else None."""
+    if trial.get("status") not in SHOWN_STATUSES:
+        return None
+    if built.source_kind != "datasource" or built.shape.get("kind") != "series":
+        return None
+    data = trial.get("data")
+    series = data.get("series") if isinstance(data, Mapping) else None
+    return series if isinstance(series, list) and len(series) > 1 else None
 
 
 __all__ = [
