@@ -1763,12 +1763,16 @@ class ToolRouter:
                         exc_info=True,
                     )
                     ask_frontend_data = {}
-            from modules.tools.partner.answer import PARTNER_KEY
-            from modules.tools.untrusted_output import external_source_for_result
+            from modules.tools.untrusted_output import EXTERNAL_SOURCE_KEY, MCP_KEY
 
+            is_external_failure = (
+                not fatal_error
+                and not any(result.get(marker) for marker in STOP_MARKERS)
+                and (bool(result.get(EXTERNAL_SOURCE_KEY)) or isinstance(result.get(MCP_KEY), dict))
+            )
             failure_llm_context = (
                 self.formatter.format_for_llm(result, tool_name)
-                if not fatal_error and external_source_for_result(result, tool_name) is not None and PARTNER_KEY not in result
+                if is_external_failure
                 else f"Tool {tool_name} failed: {llm_error}"
             )
             envelope = {

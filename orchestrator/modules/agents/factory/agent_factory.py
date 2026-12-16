@@ -237,14 +237,41 @@ def _build_field_caller_context(context: Optional[Dict[str, Any]]) -> Optional[D
 
 
 def _format_agent_tool_result(name: str, raw: Any) -> Dict[str, Any]:
-    """Fence external tool outputs (telemetry/partner/MCP/Composio) on unattended runs (PRD-295/311)."""
-    from modules.tools.formatting.result_formatter import ToolResultFormatter
-    from modules.tools.untrusted_output import external_source_for_result
+    """Fence external tool outputs (telemetry/partner/MCP/Composio) on unattended runs (PRD-295/311).
 
-    if isinstance(raw, dict) and external_source_for_result(raw, name) is not None:
+    - Telemetry, Partner, and MCP results route through ``ToolResultFormatter.format_for_llm`` (which preserves
+      their full bounded payloads and applies ``@fences_external_tool_output``).
+    - Upstream Composio responses (carrying ``EXTERNAL_SOURCE_KEY`` / ``composio_action`` / ``composio_direct``)
+      serialize their full JSON payload and wrap with ``fence_external_tool_output`` so per-action SDK tools
+      (e.g. ``TAVILY_SEARCH``) never lose ``raw["data"]`` or suffer preview truncation.
+    - Internal tools and local pre-egress refusals/confirmations (no external-origin marker) stay unfenced JSON.
+    """
+    from modules.tools.formatting.result_formatter import ToolResultFormatter
+    from modules.tools.partner.answer import PARTNER_KEY
+    from modules.tools.telemetry.actions import TELEMETRY_TOOL_NAMES
+    from modules.tools.untrusted_output import (
+        EXTERNAL_SOURCE_KEY,
+        MCP_KEY,
+        external_source_for_result,
+        fence_external_tool_output,
+    )
+
+    if isinstance(raw, dict) and (name in TELEMETRY_TOOL_NAMES or PARTNER_KEY in raw or MCP_KEY in raw):
+        if external_source_for_result(raw, name) is not None:
+            return {
+                "success": bool(raw.get("success", True)),
+                "llm_context": ToolResultFormatter.format_for_llm(raw, name),
+                "raw_result": raw,
+            }
+    if isinstance(raw, dict) and (
+        raw.get(EXTERNAL_SOURCE_KEY) or raw.get("composio_action") or raw.get("composio_direct")
+    ):
+        payload = {k: v for k, v in raw.items() if k != EXTERNAL_SOURCE_KEY}
+        body = json.dumps(payload, default=str, ensure_ascii=False)
+        source = str(raw.get(EXTERNAL_SOURCE_KEY) or "composio")
         return {
-            "success": bool(raw.get("success", True)),
-            "llm_context": ToolResultFormatter.format_for_llm(raw, name),
+            "success": bool(raw.get("success", raw.get("successful", True))),
+            "llm_context": fence_external_tool_output(body, source=source, tool_name=name),
             "raw_result": raw,
         }
     return {"success": True, "llm_context": json.dumps(raw), "raw_result": raw}
