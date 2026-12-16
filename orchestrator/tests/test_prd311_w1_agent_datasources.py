@@ -28,11 +28,14 @@ from services.dashboards.feeds.definition import KIND_DATASOURCE, FeedRefused, c
 from services.dashboards.feeds.sources import list_sources
 from services.dashboards.makers import MAKER_AGENT, Maker, MakerCaller
 from services.dashboards.telemetry.agent_datasources import (
+    AGENT_DATASOURCE_DENIED_GENERIC,
     CONFIG_KEY,
     AgentPageCaller,
     added_telemetry_datasources,
     agent_can_use_telemetry_datasource,
+    authorized_datasources_for_agent,
     calling_agent_id_of,
+    canonicalize_telemetry_datasources_configuration,
     telemetry_datasource_list_errors,
     telemetry_datasources_named,
     without_workspace_telemetry_datasources,
@@ -66,6 +69,11 @@ def test_telemetry_datasource_list_errors_and_normalization(monkeypatch) -> None
     assert telemetry_datasource_list_errors({CONFIG_KEY: ["not-a-uuid"]})
     assert telemetry_datasource_list_errors({CONFIG_KEY: [""]})
     assert telemetry_datasource_list_errors({CONFIG_KEY: [ds_a, ds_b, str(uuid4())]})
+    # P1-2: unbounded duplicate array bloat must be rejected even if deduped len <= limit
+    assert telemetry_datasource_list_errors({CONFIG_KEY: [ds_a] * 50}, previous={CONFIG_KEY: [ds_a]})
+    assert canonicalize_telemetry_datasources_configuration({CONFIG_KEY: [f"  {ds_a.upper()}  ", ds_a]}) == {
+        CONFIG_KEY: [ds_a]
+    }
     assert added_telemetry_datasources({CONFIG_KEY: [ds_a, ds_b]}, previous={CONFIG_KEY: [ds_a]}) == (ds_b,)
     assert added_telemetry_datasources({CONFIG_KEY: [ds_a]}, previous={CONFIG_KEY: [ds_a, ds_b]}) == ()
 
@@ -200,6 +208,25 @@ def test_allow_agent_read_edition_defaults_and_api_toggle(db, ws, monkeypatch) -
     assert res2.status_code == 200, res2.text
     assert res2.json()["allow_agent_read"] is False
 
+    # P2-2: DPO audit log captures allow_agent_read on create and allow_agent_read_changed on toggle
+    from core.workspaces.audit import AuditLog
+    from services.dashboards.telemetry.datasources import DATASOURCE_CREATED, DATASOURCE_UPDATED
+
+    logs = (
+        db.query(AuditLog)
+        .filter(AuditLog.workspace_id == ws, AuditLog.action.in_([DATASOURCE_CREATED, DATASOURCE_UPDATED]))
+        .order_by(AuditLog.id.asc())
+        .all()
+    )
+    created_ent = [row for row in logs if row.action == DATASOURCE_CREATED and row.details.get("datasource_id") == ent_ds["id"]]
+    assert created_ent and created_ent[0].details.get("allow_agent_read") is False
+    updated_ent = [row for row in logs if row.action == DATASOURCE_UPDATED and row.details.get("datasource_id") == ent_ds["id"]]
+    assert len(updated_ent) == 2
+    assert updated_ent[0].details.get("allow_agent_read") is True
+    assert updated_ent[0].details.get("allow_agent_read_changed") is True
+    assert updated_ent[1].details.get("allow_agent_read") is False
+    assert updated_ent[1].details.get("allow_agent_read_changed") is True
+
 
 # ── 3. Agent CRUD validation & workspace:manage escalation guard ──────────────
 
@@ -228,10 +255,20 @@ def test_agent_telemetry_datasource_grants_rbac_and_stale_handling(db, ws, monke
     res_other = owner_api.put(f"/api/agents/{jef.id}", json={"configuration": {CONFIG_KEY: [other_ds["id"]]}})
     assert res_other.status_code == 400, res_other.text
 
-    # Owner CAN grant enabled workspace datasource
-    res_ok = owner_api.put(f"/api/agents/{jef.id}", json={"configuration": {CONFIG_KEY: [enabled_ds["id"]]}})
+    # Owner CAN grant enabled workspace datasource (and uppercase/duplicate UUIDs are canonicalized on save)
+    res_ok = owner_api.put(
+        f"/api/agents/{jef.id}",
+        json={"configuration": {CONFIG_KEY: [f"  {enabled_ds['id'].upper()}  ", enabled_ds["id"]]}},
+    )
     assert res_ok.status_code == 200, res_ok.text
     assert res_ok.json()["configuration"][CONFIG_KEY] == [enabled_ds["id"]]
+
+    # P1-2: editor cannot bloat JSONB with repeated existing grants past AGENT_MAX_TELEMETRY_DATASOURCES
+    res_bloat = editor_api.put(
+        f"/api/agents/{jef.id}",
+        json={"configuration": {CONFIG_KEY: [enabled_ds["id"]] * 25}},
+    )
+    assert res_bloat.status_code == 400, res_bloat.text
 
     # Disabling the datasource later does NOT trap unrelated edits by an editor
     update_datasource(
@@ -326,3 +363,28 @@ def test_per_agent_dashboard_discovery_and_admission_enforcement(db, ws, monkeyp
         admit_trial(db, ok_caller, feed_def)
         assert check_draft(db, ok_caller, doc).feeds
         checked_document(db, ws, doc, sid, agent_id=calling_agent_id_of(ok_caller))
+
+    # P1-1: no enumeration oracle in feed_problem — unassigned agent gets generic denial BEFORE
+    # datasource name/engine/disabled/tenant errors can leak
+    from services.dashboards.feeds.allowed import feed_problem
+
+    secret_disabled = _make_ds(db, ws, "Secret Payments Prom", is_enabled=False)
+    bad_engine_feed = checked_feed(
+        "probe",
+        {
+            "source": {"kind": KIND_DATASOURCE, "connection_id": secret_disabled["id"], "engine": "loki", "query": '{app="x"}'},
+            "shape": {"kind": "table"},
+            "every": 60,
+        },
+    )
+    prob = feed_problem(db, ws, bad_engine_feed, agent_id=jef_unassigned.id)
+    assert prob is not None
+    assert prob.message == AGENT_DATASOURCE_DENIED_GENERIC
+    assert "Secret Payments Prom" not in prob.message
+    assert "loki" not in prob.message.lower()
+
+    # P2-4: authorized_datasources_for_agent fails closed on cross-workspace Auto/agent
+    other_ws = h.workspace(db)
+    other_auto = _make_agent(db, other_ws, "Auto", is_system_agent=True, slug=f"auto-{other_ws}")
+    assert authorized_datasources_for_agent(db, ws, other_auto) == []
+    assert [str(r.id) for r in authorized_datasources_for_agent(db, ws, auto)] == sorted([ds1["id"], ds2["id"]], key=lambda i: "Auth Prom" if i == ds2["id"] else "Payments Prom")

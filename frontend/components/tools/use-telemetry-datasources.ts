@@ -51,7 +51,6 @@ async function submitDatasourceForm(
   }
   const minInterval = form.minIntervalInput.trim() ? Number(form.minIntervalInput.trim()) : null
   const credPatch = form.authMode !== 'none' && form.authMode !== 'cluster_proxy' ? { credential_id: form.credentialId } : {}
-  const allowAgentReadPatch = form.allowAgentRead !== null ? { allow_agent_read: form.allowAgentRead } : {}
   const base = {
     name: form.name.trim(),
     base_url: form.baseUrl.trim(),
@@ -61,7 +60,7 @@ async function submitDatasourceForm(
     tenant_values: tenantValues,
     min_interval_seconds: minInterval,
     is_enabled: form.isEnabled,
-    ...allowAgentReadPatch,
+    allow_agent_read: form.allowAgentRead,
   }
   if (editing) {
     await updateTelemetryDatasource(editing.id, base)

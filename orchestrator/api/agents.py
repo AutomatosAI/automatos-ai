@@ -28,6 +28,7 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
 from api.agent_session_tools import AgentDetailResponse, agent_detail, reject_unknown_tool_groups, requested_groups, skill_gaps
+from services.dashboards.telemetry.agent_datasources import canonicalize_telemetry_datasources_configuration
 
 logger = logging.getLogger(__name__)
 
@@ -572,7 +573,7 @@ def create_agents_bulk(agents: List[AgentCreate], ctx: RequestContext = Depends(
                 name=agent_data.name,
                 description=agent_data.description,
                 agent_type=agent_data.agent_type,
-                configuration=agent_data.configuration or {},
+                configuration=canonicalize_telemetry_datasources_configuration(agent_data.configuration or {}),
                 model_config=new_agent_model_within_limit(db, ctx.workspace_id),  # Auto's model, inside the limit
                 tags=tags,
                 workspace_id=ctx.workspace_id,
@@ -642,7 +643,7 @@ def create_agent(agent_data: AgentCreate, ctx: RequestContext = Depends(get_requ
             team=clean_team,
             reports_to_id=manager_id,
             agent_type=agent_data.agent_type,
-            configuration=agent_data.configuration or {},
+            configuration=canonicalize_telemetry_datasources_configuration(agent_data.configuration or {}),
             model_config=new_agent_model_within_limit(db, ctx.workspace_id),  # Auto's model, inside the limit
             marketplace_category=getattr(agent_data, 'marketplace_category', None),
             tags=tags,
@@ -1000,7 +1001,7 @@ def _update_agent_settings(db: Session, ctx: RequestContext, agent: Agent, agent
         _reject_invalid_runtime(merged, previous=previous)  # PRD-234 S1a & PRD-297 US-101
         _reject_unavailable_modules(db, ctx.workspace_id, agent_update.configuration, previous=previous)  # PRD-297
         _reject_unavailable_telemetry_datasources(db, ctx, agent_update.configuration, previous=previous)  # PRD-311 D1
-        agent.configuration = merged
+        agent.configuration = canonicalize_telemetry_datasources_configuration(merged)
 
     # Handle tool updates (NEW: agent_app_assignments)
     if agent_update.tool_ids is not None:

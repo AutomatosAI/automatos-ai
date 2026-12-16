@@ -152,7 +152,8 @@ export function AgentTelemetryDatasourcesSection({
   readOnly,
   isAuto = false,
 }: AgentTelemetryDatasourcesSectionProps) {
-  const { data: rows = [], canManage, isLoading, isError } = useTelemetryDatasourcesCatalog()
+  const { data: rows = [], canManage, isLoading, isError, isUnavailable = false } = useTelemetryDatasourcesCatalog()
+  if (isUnavailable && selectedIds.length === 0) return null
   const options = optionsFrom(rows, selectedIds)
   const atLimit = selectedIds.length >= TELEMETRY_DS_LIMIT
 

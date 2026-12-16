@@ -343,6 +343,34 @@ def _resolve_create_auth(
     return None, _encrypt_secret(spec.credential), None
 
 
+def _datasource_audit_details(row: TelemetryDatasource, *, allow_agent_read_changed: bool = False) -> Dict[str, Any]:
+    details: Dict[str, Any] = {
+        "datasource_id": str(row.id),
+        "name": row.name,
+        "engine": row.engine,
+        "allow_agent_read": bool(row.allow_agent_read),
+    }
+    if allow_agent_read_changed:
+        details["allow_agent_read_changed"] = True
+    return details
+
+
+def _validated_create_fields(
+    workspace_id: Any, spec: NewDatasource, cluster_defaults: Optional[Dict[str, Any]]
+) -> Tuple[str, str, str, str, str, List[str], Optional[int]]:
+    name, engine, base_url, auth_mode, label, values, min_iv = _validate_fields(
+        name=spec.name, engine=spec.engine, base_url=spec.base_url, auth_mode=spec.auth_mode,
+        tenant_label=spec.tenant_label, tenant_values=spec.tenant_values,
+        min_interval_seconds=spec.min_interval_seconds,
+    )
+    if auth_mode == "cluster_proxy":
+        base_url, label, values = validate_cluster_proxy_binding(
+            workspace_id, engine=engine, base_url=base_url, tenant_label=label, tenant_values=values,
+            credential_id=spec.credential_id, credential=spec.credential, defaults=cluster_defaults,
+        )
+    return name, engine, base_url, auth_mode, label, values, min_iv
+
+
 def create_datasource(
     db: Session,
     caller: PageCaller,
@@ -351,45 +379,15 @@ def create_datasource(
     cluster_defaults: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     check_manager(caller)
-    name, engine, base_url, auth_mode, label, values, min_iv = _validate_fields(
-        name=spec.name,
-        engine=spec.engine,
-        base_url=spec.base_url,
-        auth_mode=spec.auth_mode,
-        tenant_label=spec.tenant_label,
-        tenant_values=spec.tenant_values,
-        min_interval_seconds=spec.min_interval_seconds,
+    name, engine, base_url, auth_mode, label, values, min_iv = _validated_create_fields(
+        caller.workspace_id, spec, cluster_defaults
     )
-    if auth_mode == "cluster_proxy":
-        base_url, label, values = validate_cluster_proxy_binding(
-            caller.workspace_id,
-            engine=engine,
-            base_url=base_url,
-            tenant_label=label,
-            tenant_values=values,
-            credential_id=spec.credential_id,
-            credential=spec.credential,
-            defaults=cluster_defaults,
-        )
     cred_id, encrypted, summary = _resolve_create_auth(db, caller.workspace_id, spec, auth_mode)
-    allow_read = (
-        bool(spec.allow_agent_read)
-        if spec.allow_agent_read is not None
-        else default_allow_agent_read()
-    )
+    allow_read = bool(spec.allow_agent_read) if spec.allow_agent_read is not None else default_allow_agent_read()
     row = TelemetryDatasource(
-        workspace_id=caller.workspace_id,
-        name=name,
-        engine=engine,
-        base_url=base_url,
-        auth_mode=auth_mode,
-        credential_encrypted=encrypted,
-        credential_id=cred_id,
-        tenant_label=label,
-        tenant_values=values,
-        min_interval_seconds=min_iv,
-        is_enabled=bool(spec.is_enabled),
-        allow_agent_read=allow_read,
+        workspace_id=caller.workspace_id, name=name, engine=engine, base_url=base_url, auth_mode=auth_mode,
+        credential_encrypted=encrypted, credential_id=cred_id, tenant_label=label, tenant_values=values,
+        min_interval_seconds=min_iv, is_enabled=bool(spec.is_enabled), allow_agent_read=allow_read,
         created_by=caller.user_id,
     )
     db.add(row)
@@ -397,7 +395,7 @@ def create_datasource(
         db.flush()
     except IntegrityError:
         raise PageProblem(CONFLICT, NAME_TAKEN_MSG) from None
-    audit_workspace(db, caller, DATASOURCE_CREATED, {"datasource_id": str(row.id), "name": row.name, "engine": row.engine})
+    audit_workspace(db, caller, DATASOURCE_CREATED, _datasource_audit_details(row))
     return datasource_view(row, credential_summary=summary)
 
 
@@ -616,6 +614,7 @@ def update_datasource(
         row, patch, caller.workspace_id, cluster_defaults
     )
     was_enabled = bool(row.is_enabled)
+    was_allow_agent_read = bool(row.allow_agent_read)
     cred_changed = _apply_credential_patch(db, caller.workspace_id, row, auth_mode, patch)
     scope_changed = (
         base_url != row.base_url
@@ -636,7 +635,12 @@ def update_datasource(
     except IntegrityError:
         raise PageProblem(CONFLICT, NAME_TAKEN_MSG) from None
     _apply_update_cache_purge(db, caller.workspace_id, row, was_enabled, scope_changed)
-    audit_workspace(db, caller, DATASOURCE_UPDATED, {"datasource_id": str(row.id), "name": row.name, "engine": row.engine})
+    audit_workspace(
+        db,
+        caller,
+        DATASOURCE_UPDATED,
+        _datasource_audit_details(row, allow_agent_read_changed=was_allow_agent_read != bool(row.allow_agent_read)),
+    )
     summaries = load_credential_summaries(db, caller.workspace_id, [row.credential_id])
     return datasource_view(row, credential_summary=summaries.get(row.credential_id))
 

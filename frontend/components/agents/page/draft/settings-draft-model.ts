@@ -112,11 +112,17 @@ export function modulesOf(configuration: PageAgent['configuration']): string[] {
   return Array.from(new Set(raw.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)))
 }
 
-/** The telemetry datasource ids from `agent.configuration.telemetry_datasources`, deduplicated in order. */
+/** The telemetry datasource ids from `agent.configuration.telemetry_datasources`, canonicalized and deduplicated in order. */
 export function telemetryDatasourcesOf(configuration: PageAgent['configuration']): string[] {
   const raw = configuration?.telemetry_datasources
   if (!Array.isArray(raw)) return []
-  return Array.from(new Set(raw.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)))
+  return Array.from(
+    new Set(
+      raw
+        .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+        .map((id) => id.trim().toLowerCase()),
+    ),
+  )
 }
 
 /** The form for an agent as loaded: `modelRead` is `GET /api/agents/{id}/model-config`'s answer. */

@@ -11,6 +11,7 @@ const state = vi.hoisted(() => ({
   canManage: true,
   isLoading: false,
   isError: false,
+  isUnavailable: false,
 }))
 
 vi.mock('@/hooks/use-telemetry-datasources-catalog', () => ({
@@ -19,6 +20,7 @@ vi.mock('@/hooks/use-telemetry-datasources-catalog', () => ({
     canManage: state.canManage,
     isLoading: state.isLoading,
     isError: state.isError,
+    isUnavailable: state.isUnavailable,
   }),
 }))
 
@@ -63,6 +65,7 @@ beforeEach(() => {
   state.canManage = true
   state.isLoading = false
   state.isError = false
+  state.isUnavailable = false
 })
 
 afterEach(() => {
@@ -137,5 +140,12 @@ describe('AgentTelemetryDatasourcesSection', () => {
     render(<AgentTelemetryDatasourcesSection selectedIds={[]} onChange={vi.fn()} readOnly={false} isAuto />)
     expect(screen.getByTestId('agent-telemetry-ds-empty')).toHaveTextContent(TELEMETRY_DS_EMPTY)
     expect(screen.getByTestId('agent-telemetry-ds-auto-note')).toHaveTextContent(TELEMETRY_DS_AUTO_NOTE)
+  })
+
+  it('hides the section cleanly when dashboards/telemetry are unavailable (404 / off) and nothing is granted', () => {
+    state.rows = []
+    state.isUnavailable = true
+    const { container } = render(<AgentTelemetryDatasourcesSection selectedIds={[]} onChange={vi.fn()} readOnly={false} />)
+    expect(container.firstChild).toBeNull()
   })
 })

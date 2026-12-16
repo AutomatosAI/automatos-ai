@@ -91,6 +91,16 @@ def added_telemetry_datasources(configuration: Any, *, previous: Any = None) -> 
     return tuple(ds_id for ds_id in telemetry_datasources_named(configuration) if ds_id not in existing)
 
 
+def canonicalize_telemetry_datasources_configuration(configuration: Any) -> Any:
+    """Return a copy of ``configuration`` with ``telemetry_datasources`` canonicalized & deduplicated (when a list)."""
+    if not isinstance(configuration, Mapping) or CONFIG_KEY not in configuration:
+        return configuration
+    raw = configuration.get(CONFIG_KEY)
+    if raw is None or not isinstance(raw, (list, tuple)):
+        return dict(configuration)
+    return {**configuration, CONFIG_KEY: list(telemetry_datasources_named(configuration))}
+
+
 def telemetry_datasource_list_errors(configuration: Any, *, previous: Any = None) -> List[str]:
     """Shape errors (empty when valid) for ``configuration.telemetry_datasources``; absent or null means none."""
     raw = configuration.get(CONFIG_KEY) if isinstance(configuration, Mapping) else None
@@ -102,9 +112,9 @@ def telemetry_datasource_list_errors(configuration: Any, *, previous: Any = None
     if any(_canonical_uuid(item) is None for item in raw):
         return [f"configuration.{CONFIG_KEY} must contain valid telemetry datasource UUIDs"]
     deduped = telemetry_datasources_named(configuration)
-    if len(deduped) > limit:
+    if len(raw) > limit:
         existing = frozenset(telemetry_datasources_named(previous))
-        if not existing or not set(deduped).issubset(existing):
+        if not (existing and len(raw) == len(deduped) and set(deduped).issubset(existing)):
             return [f"configuration.{CONFIG_KEY} may name at most {limit} telemetry datasources"]
     return []
 
@@ -175,6 +185,9 @@ def authorized_datasources_for_agent(
     """All enabled workspace ``TelemetryDatasource`` rows that ``agent`` is authorized to use, ordered by name."""
     if agent is None:
         return []
+    agent_ws = getattr(agent, "workspace_id", None)
+    if agent_ws is None or workspace_id is None or str(agent_ws) != str(workspace_id):
+        return []
     query = db.query(TelemetryDatasource).filter(
         TelemetryDatasource.workspace_id == workspace_id,
         TelemetryDatasource.is_enabled.is_(True),
@@ -226,6 +239,7 @@ __all__ = [
     "agent_id_can_use_datasource",
     "authorized_datasources_for_agent",
     "calling_agent_id_of",
+    "canonicalize_telemetry_datasources_configuration",
     "load_workspace_agent",
     "max_telemetry_datasources_per_agent",
     "telemetry_datasource_list_errors",

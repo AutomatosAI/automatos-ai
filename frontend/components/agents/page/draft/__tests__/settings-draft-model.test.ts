@@ -128,10 +128,11 @@ describe('agentUpdatePayload', () => {
     })
   })
 
-  it('sends configuration.telemetry_datasources when grants change and treats ids as a set (PRD-311)', () => {
+  it('sends configuration.telemetry_datasources when grants change and treats ids as a canonicalized set (PRD-311)', () => {
     const saved = formOf({
-      configuration: { runtime: 'api', telemetry_datasources: ['ds-a', 'ds-b'] },
+      configuration: { runtime: 'api', telemetry_datasources: ['  DS-A  ', 'ds-b', 'ds-a'] },
     })
+    expect(saved.telemetry_datasources).toEqual(['ds-a', 'ds-b'])
     expect(dirtyFieldsOf({ ...saved, telemetry_datasources: ['ds-b', 'ds-a'] }, saved)).toEqual([])
     const updated = { ...saved, telemetry_datasources: ['ds-a'] }
     expect(dirtyFieldsOf(updated, saved)).toEqual(['telemetry_datasources'])

@@ -109,18 +109,19 @@ def feed_problem(
     parameters do not pass the action's cached input schema. For a module feed: the module or the type is not
     there, or ``where`` does not fit. For an automatos feed: the read is not one of ``NAMED_READS`` or a parameter
     is not one it takes. For a datasource feed on an agent turn: the agent must be authorized for that datasource."""
-    problem = _CHECKS[feed.kind](db, workspace_id, feed)
-    if problem is not None:
-        return problem
     if feed.kind == KIND_DATASOURCE and agent_id is not None:
+        from config import config
         from services.dashboards.telemetry.agent_datasources import (
             AGENT_DATASOURCE_DENIED_GENERIC,
             agent_id_can_use_datasource,
         )
+        from services.dashboards.telemetry.datasources import TELEMETRY_OFF
 
+        if not config.DASHBOARD_TELEMETRY_ENABLED:
+            return FeedProblem(STATUS_UNAVAILABLE, TELEMETRY_OFF)
         if not agent_id_can_use_datasource(db, workspace_id, agent_id, feed.source.get("connection_id")):
             return FeedProblem(STATUS_UNAVAILABLE, AGENT_DATASOURCE_DENIED_GENERIC)
-    return None
+    return _CHECKS[feed.kind](db, workspace_id, feed)
 
 
 def check_allowed(

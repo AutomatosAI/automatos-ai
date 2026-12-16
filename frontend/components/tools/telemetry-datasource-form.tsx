@@ -6,6 +6,7 @@
  */
 import { useState } from 'react'
 
+import { isLocal } from '@/lib/auth-edition'
 import type { Credential, CredentialSourceKind } from '@/lib/api/credentials'
 import type {
   ClusterProxyDefaults,
@@ -25,8 +26,8 @@ export interface DatasourceFormValues {
   readonly tenantValuesInput: string
   readonly minIntervalInput: string
   readonly isEnabled: boolean
-  /** PRD-311 D7: null on create = let backend apply edition default (true locally, false on Enterprise). */
-  readonly allowAgentRead: boolean | null
+  /** PRD-311 D7: defaults to `isLocal` on create (true locally, false on Enterprise/SaaS). */
+  readonly allowAgentRead: boolean
 }
 
 export function initialFormValues(
@@ -57,7 +58,7 @@ export function initialFormValues(
     tenantValuesInput: '',
     minIntervalInput: '',
     isEnabled: true,
-    allowAgentRead: null,
+    allowAgentRead: isLocal,
   }
 }
 
@@ -263,16 +264,14 @@ export function TelemetryDatasourceForm({
             <label className="flex items-start gap-2 text-xs">
               <input
                 type="checkbox"
-                checked={values.allowAgentRead === true}
+                checked={values.allowAgentRead}
                 onChange={(e) => onChange({ allowAgentRead: e.target.checked })}
                 className="mt-0.5"
               />
               <span>
                 <span className="font-medium">Allow agents to read query values in chat</span>
                 <span className="block text-[11px] text-muted-foreground">
-                  {editing === null && values.allowAgentRead === null
-                    ? 'Leave unchecked to use edition default (off on Enterprise per D7, on locally), or check to explicitly allow conversational Q&A.'
-                    : 'When off (Enterprise D7 default), agents can still build dashboards and alerts, while raw metric/log values stay out of chat replies.'}
+                  When off (Enterprise D7 default), agents can still build dashboards and alerts, while raw metric/log values stay out of chat replies.
                 </span>
               </span>
             </label>
