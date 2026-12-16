@@ -6,6 +6,7 @@
  */
 import { useState } from 'react'
 
+import { isLocal } from '@/lib/auth-edition'
 import type { Credential, CredentialSourceKind } from '@/lib/api/credentials'
 import type {
   ClusterProxyDefaults,
@@ -25,6 +26,8 @@ export interface DatasourceFormValues {
   readonly tenantValuesInput: string
   readonly minIntervalInput: string
   readonly isEnabled: boolean
+  /** PRD-311 D7: defaults to `isLocal` on create (true locally, false on Enterprise/SaaS). */
+  readonly allowAgentRead: boolean
 }
 
 export function initialFormValues(
@@ -42,6 +45,7 @@ export function initialFormValues(
       tenantValuesInput: editing.tenant_values.join(', '),
       minIntervalInput: editing.min_interval_seconds !== null ? String(editing.min_interval_seconds) : '',
       isEnabled: editing.is_enabled,
+      allowAgentRead: editing.allow_agent_read,
     }
   }
   return {
@@ -54,6 +58,7 @@ export function initialFormValues(
     tenantValuesInput: '',
     minIntervalInput: '',
     isEnabled: true,
+    allowAgentRead: isLocal,
   }
 }
 
@@ -249,16 +254,34 @@ export function TelemetryDatasourceForm({
           <input type="number" min={1} value={values.minIntervalInput} onChange={(e) => onChange({ minIntervalInput: e.target.value })} placeholder="Default" className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs" />
         </label>
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-        <label className="flex items-center gap-2 text-xs">
-          <input type="checkbox" checked={values.isEnabled} onChange={(e) => onChange({ isEnabled: e.target.checked })} />
-          <span>Enabled for dashboards &amp; alerts</span>
-        </label>
-        <div className="flex items-center gap-2">
-          <button type="button" onClick={onCancel} className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted">Cancel</button>
-          <button type="button" disabled={busy} onClick={onSubmit} className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-50">
-            {busy ? 'Saving…' : editing ? 'Save Datasource' : 'Connect Datasource'}
-          </button>
+      <div className="space-y-2 pt-1">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="space-y-1.5">
+            <label className="flex items-center gap-2 text-xs">
+              <input type="checkbox" checked={values.isEnabled} onChange={(e) => onChange({ isEnabled: e.target.checked })} />
+              <span>Enabled for dashboards &amp; alerts</span>
+            </label>
+            <label className="flex items-start gap-2 text-xs">
+              <input
+                type="checkbox"
+                checked={values.allowAgentRead}
+                onChange={(e) => onChange({ allowAgentRead: e.target.checked })}
+                className="mt-0.5"
+              />
+              <span>
+                <span className="font-medium">Allow agents to read query values in chat</span>
+                <span className="block text-[11px] text-muted-foreground">
+                  When off (Enterprise D7 default), agents can still build dashboards and alerts, while raw metric/log values stay out of chat replies.
+                </span>
+              </span>
+            </label>
+          </div>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={onCancel} className="rounded-md border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-muted">Cancel</button>
+            <button type="button" disabled={busy} onClick={onSubmit} className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-50">
+              {busy ? 'Saving…' : editing ? 'Save Datasource' : 'Connect Datasource'}
+            </button>
+          </div>
         </div>
       </div>
     </div>

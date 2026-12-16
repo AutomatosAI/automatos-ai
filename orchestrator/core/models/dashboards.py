@@ -114,6 +114,7 @@ class TelemetryDatasource(Base):
     tenant_values = Column(JSONB, nullable=False)
     min_interval_seconds = Column(Integer, nullable=True)
     is_enabled = Column(Boolean, nullable=False, default=True, server_default="true")
+    allow_agent_read = Column(Boolean, nullable=False, default=False, server_default="false")
     created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now())

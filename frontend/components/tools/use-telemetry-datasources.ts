@@ -60,6 +60,7 @@ async function submitDatasourceForm(
     tenant_values: tenantValues,
     min_interval_seconds: minInterval,
     is_enabled: form.isEnabled,
+    allow_agent_read: form.allowAgentRead,
   }
   if (editing) {
     await updateTelemetryDatasource(editing.id, base)

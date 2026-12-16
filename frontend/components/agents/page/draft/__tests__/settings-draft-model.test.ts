@@ -128,6 +128,20 @@ describe('agentUpdatePayload', () => {
     })
   })
 
+  it('sends configuration.telemetry_datasources when grants change and treats ids as a canonicalized set (PRD-311)', () => {
+    const saved = formOf({
+      configuration: { runtime: 'api', telemetry_datasources: ['  DS-A  ', 'ds-b', 'ds-a'] },
+    })
+    expect(saved.telemetry_datasources).toEqual(['ds-a', 'ds-b'])
+    expect(dirtyFieldsOf({ ...saved, telemetry_datasources: ['ds-b', 'ds-a'] }, saved)).toEqual([])
+    const updated = { ...saved, telemetry_datasources: ['ds-a'] }
+    expect(dirtyFieldsOf(updated, saved)).toEqual(['telemetry_datasources'])
+    expect(dirtySettingsTabs(updated, saved)).toEqual(['tools'])
+    expect(agentUpdatePayload(updated, saved, 'security_expert')).toEqual({
+      configuration: { telemetry_datasources: ['ds-a'] },
+    })
+  })
+
   it('carries the type, the Marketplace category and the configuration category when the category changes, without the runtime keys', () => {
     const saved = formOf()
     const payload = agentUpdatePayload({ ...saved, agent_type: 'analytics' }, saved, 'security_expert')

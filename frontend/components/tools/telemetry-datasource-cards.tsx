@@ -178,6 +178,15 @@ export function TelemetryDatasourceRow({
               Disabled
             </span>
           )}
+          {ds.allow_agent_read ? (
+            <span className="rounded bg-success/10 px-1.5 py-0.5 text-[10.5px] font-medium text-success">
+              Agent Q&amp;A on
+            </span>
+          ) : (
+            <span className="rounded bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
+              Dashboards &amp; alerts only (D7)
+            </span>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-muted-foreground">
           <span className="truncate font-mono">{ds.base_url}</span>

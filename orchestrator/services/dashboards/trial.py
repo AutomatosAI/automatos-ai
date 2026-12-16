@@ -63,9 +63,18 @@ def dashboard_sources(db: Session, caller: PageCaller, app: Optional[str] = None
                       datasource: Optional[str] = None) -> Dict[str, Any]:
     """What a dashboard can read, for a manager (403 otherwise): ``feeds.sources.list_sources`` for the caller's
     workspace and role; with ``app``, its read-only actions; with ``datasource``, its D7 metadata outline."""
+    from services.dashboards.telemetry.agent_datasources import calling_agent_id_of
+
     check_manager(caller)
     try:
-        return list_sources(db, caller.workspace_id, caller.role, app, datasource=datasource)
+        return list_sources(
+            db,
+            caller.workspace_id,
+            caller.role,
+            app,
+            datasource=datasource,
+            agent_id=calling_agent_id_of(caller),
+        )
     except FeedRefused as refused:
         raise PageProblem(UNFIT, refused.message) from None
 
@@ -103,7 +112,9 @@ def admit_trial(db: Session, caller: PageCaller, definition: Any) -> Feed:
         feed = checked_feed(TRIAL_KEY, definition)
     except FeedRefused as refused:
         raise PageProblem(UNFIT, refused.message) from None
-    problem = feed_problem(db, caller.workspace_id, feed)
+    from services.dashboards.telemetry.agent_datasources import calling_agent_id_of
+
+    problem = feed_problem(db, caller.workspace_id, feed, agent_id=calling_agent_id_of(caller))
     if problem is not None:
         raise PageProblem(UNFIT, problem.message)
     record_trial(db, caller, feed)

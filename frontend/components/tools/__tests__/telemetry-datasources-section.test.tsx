@@ -114,6 +114,7 @@ describe('TelemetryDatasourcesSection (PRD-309 Wave 2)', () => {
         tenant_values: ['prod'],
         min_interval_seconds: null,
         is_enabled: true,
+        allow_agent_read: false,
         created_at: null,
         updated_at: null,
       },
@@ -181,6 +182,7 @@ describe('TelemetryDatasourcesSection (PRD-309 Wave 2)', () => {
         tenant_values: ['automatos'],
         min_interval_seconds: null,
         is_enabled: true,
+        allow_agent_read: false,
         created_at: null,
         updated_at: null,
       },
@@ -245,6 +247,49 @@ describe('TelemetryDatasourcesSection (PRD-309 Wave 2)', () => {
     const groups = Array.from(select.querySelectorAll('optgroup')).map((g) => g.getAttribute('label'))
     expect(groups).toEqual(['Recommended telemetry credentials', 'Other credentials'])
     expect(screen.getByText('Prom Bearer — Telemetry Bearer Token (Encrypted)')).toBeInTheDocument()
+  })
+
+  it('sends allow_agent_read when toggled in the datasource form and shows D7 badge on cards (PRD-311)', async () => {
+    dsApi.list.mockResolvedValueOnce([
+      {
+        id: 'ds-d7',
+        workspace_id: '11111111-1111-1111-1111-111111111111',
+        name: 'Enterprise Prom',
+        engine: 'prometheus',
+        base_url: 'https://prom.corp',
+        auth_mode: 'none',
+        credential_id: null,
+        credential_name: null,
+        credential_source_kind: null,
+        has_credential: false,
+        tenant_label: 'namespace',
+        tenant_values: ['payments'],
+        min_interval_seconds: null,
+        is_enabled: true,
+        allow_agent_read: false,
+        created_at: null,
+        updated_at: null,
+      },
+    ])
+    dsApi.update.mockResolvedValue({ id: 'ds-d7', allow_agent_read: true })
+
+    render(<TelemetryDatasourcesSection />)
+    expect(await screen.findByText('Dashboards & alerts only (D7)')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Enterprise Prom' }))
+    const checkbox = screen.getByLabelText(/Allow agents to read query values in chat/i)
+    expect(checkbox).not.toBeChecked()
+    fireEvent.click(checkbox)
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Save Datasource' }))
+    })
+    await waitFor(() =>
+      expect(dsApi.update).toHaveBeenCalledWith(
+        'ds-d7',
+        expect.objectContaining({ allow_agent_read: true }),
+      ),
+    )
   })
 
   it('McpServerForm renders Credential Store picker with external vault badges', () => {

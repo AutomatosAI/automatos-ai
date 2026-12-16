@@ -15,6 +15,7 @@ import { useAgentPage } from '../agent-page-context'
 import { useSettingsDraft } from '../draft/settings-draft'
 import { READABLE_CLASS } from '@/components/shared/page/columns'
 import { AgentModulesSection } from './tools/agent-modules-section'
+import { AgentTelemetryDatasourcesSection } from './tools/agent-telemetry-datasources-section'
 import { TOOLS_HINT, TOOLS_TITLE } from './tools/tools-copy'
 
 export default function ToolsTab() {
@@ -44,6 +45,12 @@ export default function ToolsTab() {
       <AgentModulesSection
         selectedIds={form.modules ?? []}
         onChange={(next) => setField('modules', next)}
+        readOnly={!canEdit}
+        isAuto={agent.is_system_agent}
+      />
+      <AgentTelemetryDatasourcesSection
+        selectedIds={form.telemetry_datasources ?? []}
+        onChange={(next) => setField('telemetry_datasources', next)}
         readOnly={!canEdit}
         isAuto={agent.is_system_agent}
       />

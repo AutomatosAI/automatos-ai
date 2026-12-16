@@ -78,7 +78,16 @@ def save_on(db: Session, caller: PageCaller, dashboard: Dashboard, document: Any
     so its record keeps who changed it last and when until it is approved (``_approve`` touches then). Answers
     the dashboard as ``reading.read_dashboard`` does."""
     check_author_known(caller)
-    checked = checked_version(db, caller.workspace_id, dashboard.id, document, note)
+    from services.dashboards.telemetry.agent_datasources import calling_agent_id_of
+
+    checked = checked_version(
+        db,
+        caller.workspace_id,
+        dashboard.id,
+        document,
+        note,
+        agent_id=calling_agent_id_of(caller),
+    )
     rows = store_version(db, caller, dashboard, checked, note)
     waits = rows[-1].status == PAGE_WAITING
     if not waits:

@@ -287,7 +287,7 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # prd301_studio_look_20261212 — audit_logs.workspace_id nullable with governance CHECK so post-erasure receipts persist
 # 2026-12-13 (PRD-303 US-C1): prd303_end_users_in_rooms_20261213 chains onto
 # gdpr_audit_logs_ws_nullable_20261213 — a product's end user as a room member and as a message's author.
-EXPECTED_HEAD = "prd309_w2_datasource_credential_id_20261215"
+EXPECTED_HEAD = "prd311_w1_allow_agent_read_20261216"
 
 
 def _literal(node: ast.AST):

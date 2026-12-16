@@ -29,6 +29,7 @@ export interface TelemetryDatasource {
   readonly tenant_values: readonly string[]
   readonly min_interval_seconds: number | null
   readonly is_enabled: boolean
+  readonly allow_agent_read: boolean
   readonly created_at: string | null
   readonly updated_at: string | null
 }
@@ -51,6 +52,7 @@ export interface CreateTelemetryDatasourceRequest {
   readonly credential_id?: number | null
   readonly min_interval_seconds?: number | null
   readonly is_enabled?: boolean
+  readonly allow_agent_read?: boolean
 }
 
 export interface UpdateTelemetryDatasourceRequest {
@@ -62,6 +64,7 @@ export interface UpdateTelemetryDatasourceRequest {
   readonly tenant_values?: readonly string[]
   readonly min_interval_seconds?: number | null
   readonly is_enabled?: boolean
+  readonly allow_agent_read?: boolean
 }
 
 export interface TelemetryDatasourceTestResult {

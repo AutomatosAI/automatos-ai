@@ -87,7 +87,16 @@ def make_dashboard(db: Session, caller: PageCaller, new: NewDashboard) -> Dict[s
     title, audience = checked_title(new.title), checked_audience(new.audience)
     described_as = checked_described_as(new.described_as)
     dashboard_id = uuid.uuid4()
-    checked = checked_version(db, caller.workspace_id, dashboard_id, new.document, new.note)
+    from services.dashboards.telemetry.agent_datasources import calling_agent_id_of
+
+    checked = checked_version(
+        db,
+        caller.workspace_id,
+        dashboard_id,
+        new.document,
+        new.note,
+        agent_id=calling_agent_id_of(caller),
+    )
     made = now()
     dashboard = Dashboard(id=dashboard_id, workspace_id=caller.workspace_id, title=title, described_as=described_as,
                           audience=audience, made_by_auto=bool(new.made_by_auto), created_by=caller.user_id,

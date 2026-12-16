@@ -96,14 +96,28 @@ def app_actions(db: Session, app: str, connected: Mapping[str, List[str]],
     return {"app": app, "label": label_of(labels, app), "actions": [_action_listing(row) for row in rows]}
 
 
-def datasource_sources_list(db: Session, workspace_id: Any) -> List[Dict[str, Any]]:
-    """Enabled telemetry datasources in ``workspace_id`` (names & engines only — zero secrets or values)."""
-    rows = (
-        db.query(TelemetryDatasource)
-        .filter(TelemetryDatasource.workspace_id == workspace_id, TelemetryDatasource.is_enabled.is_(True))
-        .order_by(TelemetryDatasource.name.asc())
-        .all()
-    )
+def datasource_sources_list(
+    db: Session,
+    workspace_id: Any,
+    *,
+    agent_id: Optional[int] = None,
+) -> List[Dict[str, Any]]:
+    """Enabled telemetry datasources in ``workspace_id`` (filtered to ``agent_id`` grants when set; zero secrets)."""
+    if agent_id is not None:
+        from services.dashboards.telemetry.agent_datasources import (
+            authorized_datasources_for_agent,
+            load_workspace_agent,
+        )
+
+        agent = load_workspace_agent(db, workspace_id, agent_id)
+        rows = authorized_datasources_for_agent(db, workspace_id, agent)
+    else:
+        rows = (
+            db.query(TelemetryDatasource)
+            .filter(TelemetryDatasource.workspace_id == workspace_id, TelemetryDatasource.is_enabled.is_(True))
+            .order_by(TelemetryDatasource.name.asc())
+            .all()
+        )
     return [
         {
             "connection_id": str(row.id),
@@ -115,11 +129,19 @@ def datasource_sources_list(db: Session, workspace_id: Any) -> List[Dict[str, An
     ]
 
 
-def list_sources(db: Session, workspace_id: Any, role: Optional[str], app: Optional[str] = None,
-                 datasource: Optional[str] = None) -> Dict[str, Any]:
-    """What a dashboard can read (PRD §5.9, §5.10 + PRD-308 §5.1): core's named reads the role may use, the
-    record types of the modules on in the workspace, the connected apps; when ``DASHBOARD_TELEMETRY_ENABLED``
-    is on, also lists enabled telemetry datasources and (with ``datasource``) returns its D7 metadata outline."""
+def list_sources(
+    db: Session,
+    workspace_id: Any,
+    role: Optional[str],
+    app: Optional[str] = None,
+    datasource: Optional[str] = None,
+    *,
+    agent_id: Optional[int] = None,
+) -> Dict[str, Any]:
+    """What a dashboard can read (PRD §5.9, §5.10 + PRD-308 §5.1 + PRD-311 D1): core's named reads the role may use,
+    the record types of the modules on in the workspace, the connected apps; when ``DASHBOARD_TELEMETRY_ENABLED``
+    is on, also lists enabled telemetry datasources (scoped to ``agent_id`` when set) and (with ``datasource``)
+    returns its D7 metadata outline."""
     apps = connected_apps(db, workspace_id)
     labels = app_labels(db, apps)
     readable = read_action_names(db, apps)
@@ -132,8 +154,16 @@ def list_sources(db: Session, workspace_id: Any, role: Optional[str], app: Optio
         "app": app_actions(db, str(app).upper(), readable, labels) if app is not None else None,
     }
     if config.DASHBOARD_TELEMETRY_ENABLED:
-        result["datasources"] = datasource_sources_list(db, workspace_id)
+        result["datasources"] = datasource_sources_list(db, workspace_id, agent_id=agent_id)
         if datasource is not None:
+            if agent_id is not None:
+                from services.dashboards.telemetry.agent_datasources import (
+                    AGENT_DATASOURCE_DENIED_GENERIC,
+                    agent_id_can_use_datasource,
+                )
+
+                if not agent_id_can_use_datasource(db, workspace_id, agent_id, datasource):
+                    raise FeedRefused(AGENT_DATASOURCE_DENIED_GENERIC)
             from services.dashboards.telemetry.datasources import datasource_metadata_sync
 
             result["datasource"] = datasource_metadata_sync(db, workspace_id, datasource)
