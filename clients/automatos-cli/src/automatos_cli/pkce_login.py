@@ -180,20 +180,11 @@ def _best_effort_revoke_device(authed: HumanApiClient, device_id: Optional[str])
         pass
 
 
-def _run_local_paired_exchange(
-    client: HumanApiClient,
+def _resolve_pairing_code(
     cfg: Dict[str, Any],
-    *,
     pairing_code: Optional[str],
     pairing_code_provider: Optional[Callable[[], str]],
-    on_secret: Optional[Callable[[str], None]],
-    timeout: float,
-    allow_insecure_http: bool,
-    verbose: bool,
-    transport: Optional[httpx.BaseTransport],
-) -> Dict[str, Any]:
-    # Validate whoami_path BEFORE spending the one-time pairing code (M2).
-    whoami_path = validate_relative_api_path(str(cfg.get("whoami_path") or "/api/v1/auth/cli/whoami"))
+) -> str:
     raw_code = (pairing_code or "").strip()
     if not raw_code and pairing_code_provider is not None:
         raw_code = (pairing_code_provider() or "").strip()
@@ -203,8 +194,10 @@ def _run_local_paired_exchange(
             f"{msg} Mint a code with 'mint_pairing_code.py' (or Settings -> Phones & devices) "
             "and re-run with --pairing-code <CODE>."
         )
-    if on_secret is not None:
-        on_secret(raw_code)
+    return raw_code
+
+
+def _pair_device_with_code(client: HumanApiClient, raw_code: str) -> Dict[str, Any]:
     host = re.sub(r"[^A-Za-z0-9._-]", "", socket.gethostname() or "local")[:48] or "local"
     install_id = f"cli-{secrets.token_hex(12)}"
     try:
@@ -223,22 +216,37 @@ def _run_local_paired_exchange(
         raise type(exc)(redact_secret(str(exc), raw_code)) from None
     if not isinstance(paired, dict):
         raise AuthError("Server returned an invalid pairing response.")
+    return paired
+
+
+def _run_local_paired_exchange(
+    client: HumanApiClient,
+    cfg: Dict[str, Any],
+    *,
+    pairing_code: Optional[str],
+    pairing_code_provider: Optional[Callable[[], str]],
+    on_secret: Optional[Callable[[str], None]],
+    timeout: float,
+    allow_insecure_http: bool,
+    verbose: bool,
+    transport: Optional[httpx.BaseTransport],
+) -> Dict[str, Any]:
+    whoami_path = validate_relative_api_path(str(cfg.get("whoami_path") or "/api/v1/auth/cli/whoami"))
+    raw_code = _resolve_pairing_code(cfg, pairing_code, pairing_code_provider)
+    if on_secret is not None:
+        on_secret(raw_code)
+    paired = _pair_device_with_code(client, raw_code)
     raw_token = str(paired.get("token") or "").strip()
     if not raw_token:
         raise AuthError("Server did not return a paired device token.")
     if on_secret is not None:
         on_secret(raw_token)
     token = validate_session_token(raw_token)
-    workspace_id = str(paired.get("workspace_id") or "").strip() or None
-    device_id = str(paired.get("device_id") or "").strip() or None
+    workspace_id = paired["workspace_id"].strip() or None if isinstance(paired.get("workspace_id"), str) else None
+    device_id = paired["device_id"].strip() or None if isinstance(paired.get("device_id"), str) else None
     with HumanApiClient(
-        client.base_url,
-        token,
-        workspace_id=workspace_id,
-        timeout=timeout,
-        allow_insecure_http=allow_insecure_http,
-        verbose=verbose,
-        transport=transport,
+        client.base_url, token, workspace_id=workspace_id, timeout=timeout,
+        allow_insecure_http=allow_insecure_http, verbose=verbose, transport=transport,
     ) as authed:
         try:
             who = authed.request_json("GET", whoami_path)
@@ -272,11 +280,7 @@ def run_brokered_pkce_login(
 ) -> Dict[str, Any]:
     """Run edition discovery and execute Automatos-brokered PKCE sign-in (or local operator/paired flow)."""
     with HumanApiClient(
-        base_url,
-        timeout=timeout,
-        allow_insecure_http=allow_insecure_http,
-        verbose=verbose,
-        transport=transport,
+        base_url, timeout=timeout, allow_insecure_http=allow_insecure_http, verbose=verbose, transport=transport,
     ) as client:
         cfg = client.request_json("GET", "/api/v1/auth/cli/config")
         mode = str(cfg.get("mode") or "unsupported_edition")
@@ -288,27 +292,16 @@ def run_brokered_pkce_login(
             )
         if mode == "local_operator":
             whoami_path = validate_relative_api_path(str(cfg.get("whoami_path") or "/api/v1/auth/cli/whoami"))
-            who = client.request_json("GET", whoami_path)
-            return {"mode": mode, "session_token": "", "whoami": who}
+            return {"mode": mode, "session_token": "", "whoami": client.request_json("GET", whoami_path)}
         if mode == "local_paired":
             return _run_local_paired_exchange(
-                client,
-                cfg,
-                pairing_code=pairing_code,
-                pairing_code_provider=pairing_code_provider,
-                on_secret=on_secret,
-                timeout=timeout,
-                allow_insecure_http=allow_insecure_http,
-                verbose=verbose,
-                transport=transport,
+                client, cfg, pairing_code=pairing_code, pairing_code_provider=pairing_code_provider,
+                on_secret=on_secret, timeout=timeout, allow_insecure_http=allow_insecure_http,
+                verbose=verbose, transport=transport,
             )
         if mode != "oidc_broker":
             raise ConfigError(f"Unsupported CLI auth mode '{mode}'.")
         exchanged = _run_oidc_broker_exchange(
-            client,
-            cfg,
-            login_timeout=login_timeout,
-            open_browser=open_browser,
-            browser_opener=browser_opener,
+            client, cfg, login_timeout=login_timeout, open_browser=open_browser, browser_opener=browser_opener,
         )
         return {"mode": mode, **exchanged}
