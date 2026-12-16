@@ -60,22 +60,31 @@ def _target(root: Schema, schema: Schema) -> Any:
     return None if found is MISSING else found
 
 
+def _opened(root: Schema, schema: Schema, steps: int) -> Tuple[List[Any], Optional[Schema]]:
+    """One step into ``schema``: the schemas it stands for, still to be read, and itself when it is a plain one."""
+    if REF in schema:
+        return [_target(root, schema)], None
+    if isinstance(schema.get(ALL_OF), list) and PROPERTIES not in schema:
+        return [], _joined(root, schema[ALL_OF], steps)
+    alternatives = _alternatives(schema)
+    if alternatives is not None:
+        return list(alternatives), None
+    return [], None if schema.get(TYPE) == NULL else schema
+
+
 def variants(root: Schema, node: Any, steps: int = STEPS_MAX) -> Tuple[Schema, ...]:
     """Every plain schema ``node`` may be (module docstring), in the schema's order."""
-    pending, found = [node], []
+    pending: List[Any] = [node]
+    found: List[Schema] = []
     while pending and steps > 0 and len(found) < VARIANTS_MAX:
         steps -= 1
-        schema = pending.pop(0)
+        schema, *pending = pending
         if not isinstance(schema, Mapping):
             continue
-        if REF in schema:
-            pending.insert(0, _target(root, schema))
-        elif isinstance(schema.get(ALL_OF), list) and PROPERTIES not in schema:
-            found.append(_joined(root, schema[ALL_OF], steps))
-        elif _alternatives(schema) is not None:
-            pending = [*(_alternatives(schema) or []), *pending]
-        elif schema.get(TYPE) != NULL:
-            found.append(schema)
+        more, plain = _opened(root, schema, steps)
+        pending = [*more, *pending]
+        if plain is not None:
+            found.append(plain)
     return tuple(found)
 
 
