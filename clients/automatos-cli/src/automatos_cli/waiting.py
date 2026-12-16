@@ -204,8 +204,10 @@ def run_and_emit(
     wait_interval: float = DEFAULT_WAIT_INTERVAL,
     default_timeout: float = DEFAULT_ACTION_TIMEOUT,
     table_renderer: Optional[Callable[[Any], Tuple[Tuple[str, ...], list[Tuple[Any, ...]]]]] = None,
+    reword: Optional[Callable[[Any], Any]] = None,
 ) -> None:
-    """Shared helper for curated verbs: run action, handle optional wait, and emit formatted output."""
+    """Shared helper for curated verbs: run action, handle optional wait, and emit formatted output. ``reword`` puts
+    the answer's sentences in the command line's words; ``--raw`` is always the answer as the server sent it."""
     res = execute_action_with_wait(
         ctx, action, params, wait=wait, wait_timeout=wait_timeout, wait_interval=wait_interval,
         default_timeout=default_timeout,
@@ -213,6 +215,9 @@ def run_and_emit(
     if ctx.output_mode == OutputMode.TABLE and table_renderer is not None:
         headers, rows = table_renderer(res.data)
         emit_data(res.data, ctx.output_mode, table_headers=headers, table_rows=rows)
+        return
+    if reword is not None and ctx.output_mode != OutputMode.RAW:
+        emit_data(reword(res.data), ctx.output_mode)
         return
     emit_tool_result(res, ctx.output_mode)
 

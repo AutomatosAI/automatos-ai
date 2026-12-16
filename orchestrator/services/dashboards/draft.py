@@ -45,6 +45,9 @@ from services.module_host.module_pages import PageCaller
 
 DRAFT_SURFACE_ID = DASHBOARD_SURFACE_PREFIX + "draft"
 GOOD_STATUSES = (STATUS_OK, STATUS_PARTIAL)
+NOTE_KEY = "note"
+# One feed of a draft: its state, and what the run said of the fields its shape names.
+StateAndNote = Tuple[Dict[str, Any], Optional[str]]
 
 
 def check_draft(db: Session, caller: PageCaller, document: Any, dashboard_id: Optional[Any] = None) -> CheckedVersion:
@@ -82,42 +85,44 @@ def tool_draft_state(feed: Feed, source: Dict[str, Any], outcome: FeedOutcome, n
 
 
 async def _tool_state(feed: Feed, caller: PageCaller, source: Dict[str, Any], db_work: DbWork,
-                      executor: Optional[Any], now: datetime) -> Dict[str, Any]:
+                      executor: Optional[Any], now: datetime) -> StateAndNote:
     """One tool or datasource feed of a draft: counted as a trial and run, or ``unavailable`` past the hour's trials."""
     if not await db_work(admit_draft_feed, caller, feed):
         return state_of(STATUS_UNAVAILABLE, source, said=describe(feed), error=too_many_tries(), every=feed.every,
-                        thresholds=feed.thresholds)
+                        thresholds=feed.thresholds), None
     if feed.kind == KIND_DATASOURCE:
         outcome = await run_datasource_feed(feed, caller.workspace_id, db_work=db_work, now=now)
     else:
         outcome = await run_tool_feed(feed, caller.workspace_id, db_work=db_work, executor=executor, now=now)
-    return tool_draft_state(feed, source, outcome, now)
+    return tool_draft_state(feed, source, outcome, now), outcome.note
 
 
 async def _read_state(feed: Feed, caller: PageCaller, ctx: Optional[RequestContext], db_work: DbWork,
-                      now: datetime) -> Dict[str, Any]:
+                      now: datetime) -> StateAndNote:
     """One automatos or module feed of a draft, read now as the caller."""
     if feed.kind == KIND_AUTOMATOS:
         outcome = await db_work(automatos_outcome, ctx, caller, feed, now)
     else:
-        outcome = await db_work(module_outcome, caller, feed, now)
-    return outcome_state(outcome, feed, read_source(feed), now)
+        outcome = await db_work(module_outcome, caller, feed, now, ctx is None)
+    return outcome_state(outcome, feed, read_source(feed), now), outcome.note
 
 
 async def draft_states(caller: PageCaller, document: Any, dashboard_id: Optional[Any], *, db_work: DbWork,
                        ctx: Optional[RequestContext], executor: Optional[Any] = None,
                        now: Optional[datetime] = None) -> Tuple[CheckedVersion, Dict[str, Dict[str, Any]]]:
     """The draft checked, and each of its feeds' states (module docstring). ``ctx`` is None for a server key and an
-    agent, who are nobody to run one of core's reads as: that feed is then not run. Raises ``PageProblem``."""
+    agent, who are nobody to run one of core's reads as: that feed is then not run, and each state also has the
+    run's ``note`` when there is one (a person's screen draws the states, and takes none). Raises ``PageProblem``."""
     moment = now or utc_now()
     checked = await db_work(check_draft, caller, document, dashboard_id)
     sources = await db_work(draft_sources, caller.workspace_id, checked)
     states: Dict[str, Dict[str, Any]] = {}
     for feed in checked.feeds:
         if feed.kind in (KIND_TOOL, KIND_DATASOURCE):
-            states[feed.key] = await _tool_state(feed, caller, sources[feed.key], db_work, executor, moment)
+            state, note = await _tool_state(feed, caller, sources[feed.key], db_work, executor, moment)
         else:
-            states[feed.key] = await _read_state(feed, caller, ctx, db_work, moment)
+            state, note = await _read_state(feed, caller, ctx, db_work, moment)
+        states[feed.key] = {**state, NOTE_KEY: note} if note and ctx is None else state
     return checked, states
 
 

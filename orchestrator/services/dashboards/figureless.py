@@ -9,8 +9,9 @@ A key and an agent build dashboards; neither sees a figure. What they read in pl
   from the definition and never from the data: a length or an empty list would tell how many rows passed a ``where``
   the caller chose, which is a figure;
 * a trial's ``outline`` of the raw answer keeps its names and types and loses its counts (``without_counts``);
-* ``note`` says that one of core's own reads was not run: it runs as the person who opens the dashboard, and a key and
-  an agent are nobody to run it as. A stored feed's state comes from its row, as a person's read has it;
+* ``note`` says what a trial found of the fields a shape names (``feeds.unread_said``), and that one of core's own
+  reads was not run: it runs as the person who opens the dashboard, and a key and an agent are nobody to run it as. A
+  stored feed's state comes from its row, as a person's read has it;
 * whether an alert fires says something about a figure, so it is not in the entry.
 
 ``read_without_figures`` is the dashboard's read and ``draft_without_figures`` a draft's: the same checks and the same
@@ -63,7 +64,8 @@ def feed_said(state: Mapping[str, Any], definition: Any) -> Dict[str, Any]:
     data = state.get("data")
     said = {**{key: state.get(key) for key in SAID_KEYS}, "data_outline": data_keys_said(data, definition)}
     not_run = source_kind_of(definition) == KIND_AUTOMATOS and data is None and state.get("status") == STATUS_OK
-    return {**said, "note": NOT_RUN} if not_run else said
+    notes = [note for note in (NOT_RUN if not_run else None, state.get("note")) if note]
+    return {**said, "note": " ".join(notes)} if notes else said
 
 
 def feeds_said(states: Mapping[str, Mapping[str, Any]], document: Any) -> Dict[str, Dict[str, Any]]:

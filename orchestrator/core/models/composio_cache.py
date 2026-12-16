@@ -110,6 +110,25 @@ class ComposioActionCache(Base):
 
     app = relationship("ComposioAppCache", back_populates="actions")
 
+    @property
+    def input_schema(self) -> Dict[str, Any]:
+        """The JSON Schema of the action's arguments. The catalogue listing gives it as ``input_parameters``, which
+        the sync keeps in the metadata; ``parameters`` is filled for the apps it read one by one."""
+        return self._stored_schema(self.parameters, "input_parameters")
+
+    @property
+    def output_schema(self) -> Dict[str, Any]:
+        """The JSON Schema of the action's answer, as ``input_schema`` is: ``output_parameters`` of the metadata
+        unless ``response_schema`` holds one."""
+        return self._stored_schema(self.response_schema, "output_parameters")
+
+    def _stored_schema(self, own: Any, metadata_key: str) -> Dict[str, Any]:
+        """``own`` when it holds anything, else the metadata's schema under ``metadata_key``, else ``{}``."""
+        if own:
+            return own
+        stored = (self.action_metadata or {}).get(metadata_key)
+        return stored if isinstance(stored, dict) else {}
+
     __table_args__ = (
         UniqueConstraint("app_name", "action_name", name="uq_app_action"),
         Index("idx_actions_cache_app_name", "app_name"),

@@ -72,7 +72,7 @@ from modules.tools.discovery.dashboard_held_read import held_of, held_or_saved
 from modules.tools.discovery.dashboard_reads import (
     DOCUMENT_IS_DATA, UNKNOWN_PART, dashboard_answer, list_answer, part_answer,
 )
-from modules.tools.discovery.fitted_answers import BAD_OFFSET, offset_of
+from modules.tools.discovery.fitted_answers import BAD_OFFSET, fits, offset_of
 from modules.tools.discovery.handlers_module_pages import role_of_user
 from modules.policy.roles import WorkspaceRole
 from services.dashboards.access import as_uuid
@@ -80,7 +80,7 @@ from services.dashboards.draft import check_draft
 from services.dashboards.makers import maker_of
 from services.dashboards.reading import list_dashboards, read_dashboard
 from services.dashboards.records import NewDashboard, checked_described_as, checked_title, make_dashboard
-from services.dashboards.shapes.outline import outline_of
+from services.dashboards.shapes.outline import OUTLINE_MAX_DEPTH, outline_of, to_depth
 from services.dashboards.telemetry.shaped import feed_data_keys, source_kind_of
 from services.dashboards.trial import try_feed
 from services.dashboards.versions import save_dashboard_version
@@ -94,10 +94,12 @@ NOT_SAVED = "The dashboard could not be saved just now, so nothing was changed. 
 NOT_TRIED = "The feed could not be tried just now. Try again in a moment."
 # The role a read is made with when the call is made for nobody (no person drives it).
 NOBODY_READS_AS = WorkspaceRole.VIEWER.value
-OUTLINES_ONLY = ("These are outlines of what came back and of the shaped data: keys, types and lengths, never a "
+OUTLINES_ONLY = ("These are outlines of what came back and of the shaped data: names, types and lengths, never a "
                  "value. The person sees the figures on the dashboard.")
-KEYS_HIDDEN = ("answer_outline shows no key, because the action's stored output does not name its fields: do not "
-               "guess a field's name. Choose an action whose output names its fields.")
+KEYS_HIDDEN = ("answer_outline shows no key, because the app does not say what this action's fields are called: do not "
+               "guess a field's name. Choose an action whose output lists its fields.")
+OUTLINE_CUT = ("answer_outline is cut where it goes deeper, to fit in one answer: the sources list gives the paths of "
+               "this action's fields.")
 NOT_RUN_HERE = ("Core's reads are not run from a chat: answer_outline is the outline the read declares, and the read "
                 "runs as the viewer when the dashboard is opened.")
 MADE_SHOWN = "The dashboard is made and shown now."
@@ -250,21 +252,38 @@ async def save_dashboard_tool(db: Session, workspace_id: UUID, params: Dict[str,
     return switched_off() or await answered_off_loop(_save, NOT_SAVED, db, workspace_id, params)
 
 
-def outlined(answer: Mapping[str, Any], shape: Any, source_kind: Optional[str] = None) -> Dict[str, Any]:
-    """A trial's answer as Auto may read it: its status, core's sentence, how long it took and the two outlines.
+def outlined(answer: Mapping[str, Any], shape: Any, source_kind: Optional[str] = None,
+             about: str = OUTLINES_ONLY) -> Dict[str, Any]:
+    """A trial's answer as Auto may read it: its status, core's sentence, what was said of the shape's fields
+    (``note``, when anything was), how long it took and the two outlines, with ``about`` to say what they are.
     The shaped data itself is left out, and nothing else of the answer is passed on. The shaped data's outline
     shows only the keys its ``shape`` writes (``shaped_keys``), or, for a telemetry feed (``source_kind``
     ``datasource``), core's own keys of its data (``feed_data_keys``): never a label's value or a metric's name."""
     data = answer.get("data")
-    said = [OUTLINES_ONLY]
+    said = [about]
     if answer.get("status") == STATUS_OK and data is None:
         said.append(NOT_RUN_HERE)
     if answer.get("keys_hidden"):
         said.append(KEYS_HIDDEN)
     data_outline = outline_of(data, feed_data_keys(source_kind, shape)) if data is not None else None
     return {"success": True, "status": answer.get("status"), "error": answer.get("error"),
+            **({"note": answer["note"]} if answer.get("note") else {}),
             "answer_outline": answer.get("outline"), "data_outline": data_outline,
             "took_ms": answer.get("took_ms"), "about_outlines": " ".join(said)}
+
+
+def fitted_trial(told: Dict[str, Any]) -> Dict[str, Any]:
+    """A trial's answer as it reaches the model whole: the raw answer's outline cut to as many levels as fit what a
+    chat turn keeps of one answer, with a sentence that says so; as it was when it fits."""
+    if fits(told):
+        return told
+    cut = told
+    for levels in range(OUTLINE_MAX_DEPTH * 2, 0, -1):     # a list is two levels: the list and its first item
+        cut = {**told, "answer_outline": to_depth(told["answer_outline"], levels),
+               "about_outlines": f"{told['about_outlines']} {OUTLINE_CUT}"}
+        if fits(cut):
+            break
+    return cut
 
 
 async def try_dashboard_feed_tool(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -285,8 +304,11 @@ async def try_dashboard_feed_tool(db: Session, workspace_id: UUID, params: Dict[
         logger.exception("[dashboards] Auto's trial of a feed failed")
         return refusal(NOT_TRIED)
     feed = params.get("feed")
-    told = outlined(answer, feed.get("shape") if isinstance(feed, Mapping) else None, source_kind_of(feed))
-    return makers_tools.tried(told, answer, feed) if makers_tools.by_a_maker(params) else told
+    shape = feed.get("shape") if isinstance(feed, Mapping) else None
+    if not makers_tools.by_a_maker(params):
+        return fitted_trial(outlined(answer, shape, source_kind_of(feed)))
+    told = outlined(answer, shape, source_kind_of(feed), makers_tools.OUTLINES)
+    return fitted_trial(makers_tools.tried(told, answer, feed))
 
 
 def _drafted(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Dict[str, Any]:

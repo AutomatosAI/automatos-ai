@@ -14,15 +14,15 @@
   a value; a module with no type this role reads is left out.
 * ``apps``: the workspace's connected apps, each with how many of its cached actions a feed may run (the read rule
   and the deny list, ``connected.may_run``). ``tools`` says whether tool feeds can run on this install.
-* With ``app``: that app's actions a feed may run, at most ``ACTIONS_MAX``, in name order, each with its input
-  schema and output schema from the action cache and its description cut at ``WHAT_MAX`` characters. An app the
-  workspace has not connected is a ``FeedRefused``.
+* With ``app``: that app's actions a feed may run, at most ``ACTIONS_MAX``, in name order, each with its description
+  cut at ``WHAT_MAX`` characters, the parameters it takes (``input``) and what it answers as the paths a shape takes
+  (``output``: ``{"rows": {<list>: {<field of a row>: <type>}}, "fields": {<field>: <type>}}``), read from the
+  action cache's schemas (``action_fields``). An app the workspace has not connected is a ``FeedRefused``.
 
 Nothing here asks Composio, and nothing commits.
 """
 from __future__ import annotations
 
-import copy
 from typing import Any, Dict, List, Mapping, Optional
 
 from sqlalchemy.orm import Session
@@ -31,6 +31,7 @@ from config import config
 from core.composio.gate import composio_disabled_reason
 from core.models.composio_cache import ComposioActionCache
 from core.models.dashboards import TelemetryDatasource
+from services.dashboards.feeds.action_fields import INPUT, OUTPUT, input_listing, output_listing
 from services.dashboards.feeds.connected import (
     app_labels, cached_actions, connected_apps, label_of, read_action_names,
 )
@@ -79,10 +80,10 @@ def tools_state() -> Dict[str, Any]:
 
 
 def _action_listing(row: ComposioActionCache) -> Dict[str, Any]:
-    """One action a feed may run, with its input and output schemas from the cache."""
+    """One action a feed may run, with the parameters it takes and what it answers (``action_fields``)."""
     return {"action": row.action_name, "label": row.display_name or row.action_name,
-            "what": (row.description or "")[:WHAT_MAX], "input": copy.deepcopy(row.parameters or {}),
-            "output": copy.deepcopy(row.response_schema or {})}
+            "what": (row.description or "")[:WHAT_MAX], INPUT: input_listing(row.input_schema),
+            OUTPUT: output_listing(row.output_schema)}
 
 
 def app_actions(db: Session, app: str, connected: Mapping[str, List[str]],

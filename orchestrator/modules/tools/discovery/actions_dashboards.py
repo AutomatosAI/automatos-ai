@@ -101,8 +101,9 @@ def _register_reads(registry: ActionRegistry) -> None:
             "List what a dashboard's feeds can read, for a workspace owner or admin who wants a dashboard: core's "
             "named reads (with their parameters and the outline of their answer), the record types of the "
             "workspace's modules, and the connected apps. Call it first. Then call it again with app to get that "
-            "app's read actions, each with its input schema and output schema; give search to narrow a long list, "
-            "or one action's whole name to see its schemas when a long list leaves them out. "
+            "app's read actions, each with the parameters it takes and the paths of the fields it answers, ready "
+            "for a shape; give search to narrow a long list, or one action's whole name when a long list leaves "
+            "them out. "
             "Next, try each feed with platform_try_dashboard_feed. " + OR_ONE_TILE + " A refusal comes back as a "
             "sentence."
         ),
@@ -149,7 +150,7 @@ def _register_changes(registry: ActionRegistry) -> None:
         description=(
             "Run one feed definition once, for a workspace owner or admin, and store nothing. It answers the "
             "feed's status, core's sentence if it failed, and the OUTLINE of the raw answer and of the shaped data: "
-            "keys, types and lengths, never a value. Use it after platform_list_dashboard_sources, for each feed, "
+            "names and types, never a value. Use it after platform_list_dashboard_sources, for each feed, "
             "and change the shape until the shaped data's outline has what its tile binds to (/feeds/<key>/data/"
             "value, points or rows). Then hand the document over with platform_draft_dashboard; save with "
             "platform_save_dashboard only when the person says to save, or where no draft can be shown. "

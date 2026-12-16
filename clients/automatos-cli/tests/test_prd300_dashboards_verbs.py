@@ -37,7 +37,7 @@ PIECES: List[Dict[str, Any]] = [
 
 
 class Server:
-    """A stand-in MCP endpoint: keeps what each call asked for and answers ``answer(params)``."""
+    """A stand-in MCP endpoint: keeps what each call asked for and answers ``answer(params)``, a text as a refusal."""
 
     def __init__(self, answer: Callable[[Dict[str, Any]], Any]) -> None:
         self.answer, self.calls, self.timeouts = answer, [], []
@@ -47,8 +47,10 @@ class Server:
         asked = body["params"]["arguments"]
         self.calls.append((asked["action"], asked["params"]))
         self.timeouts.append(req.extensions["timeout"]["read"])
-        content = [{"type": "text", "text": json.dumps(self.answer(asked["params"]))}]
-        return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": {"content": content}})
+        said = self.answer(asked["params"])
+        result = {"content": [{"type": "text", "text": said if isinstance(said, str) else json.dumps(said)}],
+                  "isError": isinstance(said, str)}
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": result})
 
 
 def _run(server: Server, tmp_path: Path, *args: str, stdin: str | None = None) -> Any:
@@ -155,3 +157,31 @@ def test_a_delete_waits_for_a_person(tmp_path):
     waiting = {"waiting_on_a_person": True, "approval_id": 41, "status": "pending", "action": "platform_delete_dashboard"}
     res = _run(Server(lambda _params: waiting), tmp_path, "delete", "d-1")
     assert res.exit_code == int(ExitCode.WAITING_APPROVAL) and "#41" in res.stderr
+
+
+def test_the_guides_example_is_printed_as_json_to_copy(tmp_path):
+    lines = ["Save it with platform_save_dashboard.", {"version": "v1.0", "wide": True, "note": None}]
+    res = _run(Server(lambda _params: {"lines": lines}), tmp_path, "guide", "example")
+    first, _, rest = res.stdout.partition("\n")
+    assert first == "Save it with 'automatos dashboards create' (or save)."
+    assert json.loads(rest) == lines[1]
+
+
+def test_an_answers_sentences_name_commands_and_its_document_is_untouched(tmp_path):
+    answer = {"message": "Try it with platform_try_dashboard_feed, or platform_show_dashboard_tile.",
+              "document_data": {"text": "platform_try_dashboard_feed"}}
+    said = json.loads(_run(Server(lambda _params: answer), tmp_path, "get", "d-1", "--json").stdout)
+    assert said["message"] == "Try it with 'automatos dashboards try-feed', or platform_show_dashboard_tile."
+    assert said["document_data"] == answer["document_data"]
+
+
+def test_a_refusal_names_commands_too(tmp_path):
+    refuses = Server(lambda _params: "Read platform_read_dashboard_history first.")
+    res = _run(refuses, tmp_path, "restore", "d-1", "v-1")
+    assert res.exit_code == int(ExitCode.ACTION_ERROR)
+    assert "Read 'automatos dashboards history' first." in res.stderr
+
+
+def test_the_raw_answer_is_as_the_server_sent_it(tmp_path):
+    res = _run(Server(lambda _params: {"message": "platform_try_dashboard_feed"}), tmp_path, "get", "d-1", "--raw")
+    assert "platform_try_dashboard_feed" in res.stdout and "automatos dashboards" not in res.stdout

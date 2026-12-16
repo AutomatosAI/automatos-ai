@@ -13,7 +13,7 @@ In this order, the first that fails answers:
 6. Its parameters, with every time word resolved at this moment (Shapes' ``resolved_params``), do not pass the
    action's cached input schema: ``failed``, naming the parameter.
 
-The cached input schema (``composio_actions_cache.parameters``) is the JSON Schema of the action's arguments that
+The cached input schema (``ComposioActionCache.input_schema``) is the JSON Schema of the action's arguments that
 Composio gives with each tool, in OpenAI's function-calling form: ``{"type": "object", "properties": {...},
 "required": [...]}``, or ``{}`` when the sync had none for it. It is checked with ``jsonschema``'s Draft 2020-12
 validator, as partner packs' arguments are (``modules/tools/partner/request.py``). ``{}`` takes anything. A stored
@@ -148,7 +148,7 @@ def tool_problem(db: Session, workspace_id: Any, feed: Feed, now: Optional[datet
     not_a_read = read_only_problem(action, app, row.tags)
     if not_a_read is not None:
         return _problem(STATUS_FAILED, NOT_A_READ, problem=not_a_read, **named)
-    return params_problem(feed, row.parameters, now or datetime.now(timezone.utc))
+    return params_problem(feed, row.input_schema, now or datetime.now(timezone.utc))
 
 
 __all__ = ["params_problem", "tool_problem"]

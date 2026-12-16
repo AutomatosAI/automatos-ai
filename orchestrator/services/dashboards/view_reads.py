@@ -38,9 +38,10 @@ from services.dashboards.feeds.allowed import feed_problem
 from services.dashboards.feeds.definition import Feed
 from services.dashboards.feeds.problem import STATUS_FAILED
 from services.dashboards.feeds.reads import NAMED_READS, may_use
-from services.dashboards.shapes.apply import apply_shape
+from services.dashboards.feeds.unread_said import fields_said
+from services.dashboards.shapes.apply import apply_shape, rows_of
 from services.dashboards.shapes.errors import ShapeRefused
-from services.dashboards.shapes.outline import outline_names, outline_of
+from services.dashboards.shapes.outline import outline_names, outline_of, sample_of
 from services.module_host.module_pages import PageCaller
 from services.module_host.records import reach
 from services.module_host.records.access import Caller
@@ -73,13 +74,14 @@ def in_savepoint(db: Session, work: Callable[[], Any]) -> Any:
 def _shaped(feed: Feed, answer: Any, partial: bool, now: datetime, started: float,
             known: Optional[FrozenSet[str]]) -> FeedOutcome:
     """The feed's shape applied to an answer read now, with the answer's outline showing only the ``known`` keys
-    when asked (None: no outline)."""
+    and what was said of the shape's fields when asked (None: neither)."""
     outline = outline_of(answer, known) if known is not None else None
     try:
         data = apply_shape(feed.shape, answer, now=now)
     except ShapeRefused as refused:
         return FeedOutcome(STATUS_FAILED, None, refused.message, took_since(started), outline)
-    return FeedOutcome(STATUS_PARTIAL if partial else STATUS_OK, data, None, took_since(started), outline)
+    note = fields_said(feed.shape, answer).note if known is not None else None
+    return FeedOutcome(STATUS_PARTIAL if partial else STATUS_OK, data, None, took_since(started), outline, note=note)
 
 
 def automatos_answer(db: Session, ctx: RequestContext, viewer: PageCaller, feed: Feed) -> Any:
@@ -124,7 +126,7 @@ def automatos_outcome(db: Session, ctx: Optional[RequestContext], viewer: PageCa
     if problem is not None:
         return FeedOutcome(problem.status, None, problem.message, took_since(started))
     if ctx is None:
-        return FeedOutcome(STATUS_OK, None, None, took_since(started), outline_only(feed) if with_outline else None)
+        return not_run_outcome(feed, took_since(started), with_outline=with_outline)
     try:
         answer = automatos_answer(db, ctx, viewer, feed)
     except _NotYours:
@@ -160,7 +162,25 @@ def outline_only(feed: Feed) -> Optional[Any]:
     return copy.deepcopy(read.outline) if read is not None else None
 
 
+def not_run_outcome(feed: Feed, took_ms: int, *, with_outline: bool = False) -> FeedOutcome:
+    """An automatos feed where there is nobody to run the read as: ``ok`` with no data, and a note when the shape asks
+    for a list or a field the read's declared outline does not have, since no run will say it."""
+    outline = outline_only(feed)
+    return FeedOutcome(STATUS_OK, None, None, took_ms, outline if with_outline else None,
+                       note=_declared_note(feed, sample_of(outline)))
+
+
+def _declared_note(feed: Feed, sample: Any) -> Optional[str]:
+    """What the read's declared answer, as an empty sample, says of the shape's list and fields."""
+    try:
+        rows_of(feed.shape, sample)
+    except ShapeRefused as refused:
+        return refused.message
+    return fields_said(feed.shape, sample).note
+
+
 __all__ = [
     "MODULE_RECORDS_MAX", "NOT_YOURS_READ", "NOT_YOURS_RECORDS", "READ_FAILED", "RECORDS_FAILED", "STATUS_NOT_YOURS",
-    "automatos_answer", "automatos_outcome", "in_savepoint", "module_answer", "module_outcome", "outline_only",
+    "automatos_answer", "automatos_outcome", "in_savepoint", "module_answer", "module_outcome", "not_run_outcome",
+    "outline_only",
 ]
