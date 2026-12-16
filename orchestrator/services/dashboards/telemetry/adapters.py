@@ -38,6 +38,15 @@ DEFAULT_LOG_LIMIT = 50
 MAX_METRICS_RETURNED = 200
 MAX_LABELS_RETURNED = 100
 LOKI_METADATA_LOOKBACK_HOURS = 24
+_PRIORITY_PROMETHEUS_METRICS = (
+    "up",
+    "scrape_duration_seconds",
+    "scrape_samples_scraped",
+    "http_requests_total",
+    "http_request_duration_seconds_bucket",
+    "process_cpu_seconds_total",
+    "process_resident_memory_bytes",
+)
 
 
 @dataclass(frozen=True)
@@ -69,7 +78,7 @@ def clamp_query_bounds(
     return rng, step, lim
 
 
-def datasource_shape_outline(shape_kind: str) -> Dict[str, Any]:
+def datasource_shape_outline(shape_kind: str, *, is_log: bool = False) -> Dict[str, Any]:
     """D7 schema-only outline for canonical datasource shapes (zero raw values)."""
     if shape_kind == "value":
         return {"value": "number"}
@@ -83,10 +92,14 @@ def datasource_shape_outline(shape_kind: str) -> Dict[str, Any]:
                 },
             }
         }
+    if is_log:
+        row_schema: Dict[str, str] = {"timestamp": "text", "level": "text", "app": "text", "message": "text"}
+    else:
+        row_schema = {"metric": "text", "label": "text", "value": "number"}
     return {
         "rows": {
             "list": 1,
-            "first": {"timestamp": "text", "level": "text", "app": "text", "message": "text"},
+            "first": row_schema,
         },
         "total": "number",
     }
@@ -303,6 +316,18 @@ async def query_datasource_async(
     raise TelemetryHttpError(f"Unsupported telemetry engine: {target.engine!r}")
 
 
+def _select_metric_names(metric_names: Sequence[str], engine: str) -> List[str]:
+    unique = sorted({str(m) for m in metric_names if isinstance(m, str)})
+    if len(unique) <= MAX_METRICS_RETURNED or engine != ENGINE_PROMETHEUS:
+        return unique[:MAX_METRICS_RETURNED]
+    unique_set = set(unique)
+    preserved = [m for m in _PRIORITY_PROMETHEUS_METRICS if m in unique_set][:MAX_METRICS_RETURNED]
+    preserved_set = set(preserved)
+    remaining_slots = max(0, MAX_METRICS_RETURNED - len(preserved))
+    tail = [m for m in unique if m not in preserved_set][:remaining_slots]
+    return sorted([*preserved, *tail])
+
+
 def _build_metadata_outline(
     target: DatasourceTarget,
     metric_names: Sequence[str],
@@ -313,7 +338,7 @@ def _build_metadata_outline(
         "connection_id": target.connection_id,
         "name": target.name,
         "engine": target.engine,
-        "metric_names": sorted({str(m) for m in metric_names if isinstance(m, str)})[:MAX_METRICS_RETURNED],
+        "metric_names": _select_metric_names(metric_names, target.engine),
         "label_keys": sorted({str(k) for k in label_keys if isinstance(k, str) and k != "__name__"})[:MAX_LABELS_RETURNED],
         "supported_shapes": shapes,
         "values_hidden": True,

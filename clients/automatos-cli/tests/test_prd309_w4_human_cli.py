@@ -311,3 +311,163 @@ def test_datasources_alerts_whoami_and_logout_revocation(tmp_path: Path):
     for bad_path in ("/sign-in/cli#frag", "/sign-in/cli?x=1", "/api/../secret", "/api\\evil", "https://evil.example/x"):
         with pytest.raises(ConfigError):
             validate_relative_api_path(bad_path)
+
+
+def test_local_paired_login_whoami_and_logout_revokes_device(tmp_path: Path):
+    seen = []
+    pair_bodies = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path, request.headers.get("authorization"), request.headers.get("x-workspace-id")))
+        if request.url.path == "/api/v1/auth/cli/config":
+            return httpx.Response(
+                200,
+                json={
+                    "edition": "local",
+                    "mode": "local_paired",
+                    "supported": True,
+                    "whoami_path": "/api/v1/auth/cli/whoami",
+                    "message": "This local install requires a paired device token (Settings -> Phones & devices).",
+                },
+            )
+        if request.url.path == "/api/v1/mobile/pair" and request.method == "POST":
+            body = json.loads(request.content)
+            pair_bodies.append(body)
+            return httpx.Response(
+                200,
+                json={
+                    "device_id": "22222222-2222-2222-2222-222222222222",
+                    "workspace_id": "00000000-0000-0000-0000-0000000000c1",
+                    "token": "amd_paired_secret_token_987654",
+                    "rotate_after": "2027-01-15T00:00:00Z",
+                },
+            )
+        if request.url.path == "/api/v1/auth/cli/whoami":
+            assert request.headers.get("authorization") == "Bearer amd_paired_secret_token_987654"
+            return httpx.Response(
+                200,
+                json={
+                    "user_id": 1,
+                    "email": "local@automatos.local",
+                    "workspace_id": "00000000-0000-0000-0000-0000000000c1",
+                    "role": "super_admin",
+                    "edition": "local",
+                    "auth_type": "device",
+                },
+            )
+        if request.url.path == "/api/v1/mobile/devices/22222222-2222-2222-2222-222222222222" and request.method == "DELETE":
+            return httpx.Response(200, json={"revoked": True})
+        return httpx.Response(404)
+
+    cfg_path = tmp_path / "config.toml"
+    transport = httpx.MockTransport(handler)
+
+    # Without --pairing-code in non-TTY, fail with actionable guidance
+    missing = _run(
+        ["auth", "login", "--user", "--url", "http://127.0.0.1:8000", "--json"],
+        transport=transport,
+        config_path=cfg_path,
+    )
+    assert missing.exit_code == int(ExitCode.AUTH_OR_USAGE)
+    assert "--pairing-code" in missing.output
+
+    # --pairing-code (even empty) without --user refused
+    no_user = _run(
+        ["auth", "login", "--url", "http://127.0.0.1:8000", "--pairing-code", ""],
+        transport=transport,
+        config_path=cfg_path,
+    )
+    assert no_user.exit_code == int(ExitCode.AUTH_OR_USAGE)
+    assert "--pairing-code requires --user" in no_user.output
+
+    # Pair cleanly via --pairing-code, never echo raw amd_ token
+    res = _run(
+        ["auth", "login", "--user", "--url", "http://127.0.0.1:8000", "--pairing-code", "ABCD-1234", "--json"],
+        transport=transport,
+        config_path=cfg_path,
+    )
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.stdout)
+    assert data["mode"] == "local_paired"
+    assert data["workspace_id"] == "00000000-0000-0000-0000-0000000000c1"
+    assert "amd_paired_secret_token_987654" not in res.output
+    assert pair_bodies[0]["code"] == "ABCD-1234"
+    assert pair_bodies[0]["platform"] == "web"
+    assert pair_bodies[0]["install_id"].startswith("cli-")
+
+    sess_path = tmp_path / "session.json"
+    assert sess_path.exists()
+    if os.name != "nt":
+        assert stat.S_IMODE(sess_path.stat().st_mode) == 0o600
+
+    # Saved local_paired session authenticates auth whoami cleanly
+    who = _run(["auth", "whoami", "--json"], transport=transport, config_path=cfg_path)
+    assert who.exit_code == 0, who.output
+    assert json.loads(who.stdout)["auth_type"] == "device"
+    assert "amd_paired_secret_token_987654" not in who.output
+
+    # Logout --user revokes the paired device via DELETE /api/v1/mobile/devices/{device_id}
+    out = _run(["auth", "logout", "--user", "--json"], transport=transport, config_path=cfg_path)
+    assert out.exit_code == 0, out.output
+    assert json.loads(out.stdout)["server_revoked"] is True
+    assert any(m == "DELETE" and p == "/api/v1/mobile/devices/22222222-2222-2222-2222-222222222222" for m, p, _, _ in seen)
+
+
+def test_local_paired_failure_cleanup_secret_redaction_and_mode_guard(tmp_path: Path):
+    revoked = []
+
+    def fail_whoami_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/auth/cli/config":
+            return httpx.Response(200, json={"edition": "local", "mode": "local_paired", "supported": True})
+        if request.url.path == "/api/v1/mobile/pair":
+            return httpx.Response(
+                200,
+                json={
+                    "device_id": "33333333-3333-3333-3333-333333333333",
+                    "workspace_id": "00000000-0000-0000-0000-0000000000c1",
+                    "token": "amd_orphan_secret_token_xyz999",
+                },
+            )
+        if request.url.path == "/api/v1/auth/cli/whoami":
+            return httpx.Response(500, json={"detail": "boom amd_orphan_secret_token_xyz999"})
+        if request.url.path == "/api/v1/mobile/devices/33333333-3333-3333-3333-333333333333" and request.method == "DELETE":
+            revoked.append(request.url.path)
+            return httpx.Response(200, json={"revoked": True})
+        return httpx.Response(404)
+
+    cfg_path = tmp_path / "config.toml"
+    failed = _run(
+        ["auth", "login", "--user", "--url", "http://127.0.0.1:8000", "--pairing-code", "SECRET-CODE-99", "--json"],
+        transport=httpx.MockTransport(fail_whoami_handler),
+        config_path=cfg_path,
+    )
+    assert failed.exit_code != 0
+    assert revoked == ["/api/v1/mobile/devices/33333333-3333-3333-3333-333333333333"]
+    assert "amd_orphan_secret_token_xyz999" not in failed.output
+    assert "SECRET-CODE-99" not in failed.output
+
+    # Pairing code echoed by server error on /pair must be redacted too
+    def pair_echo_err(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/auth/cli/config":
+            return httpx.Response(200, json={"edition": "local", "mode": "local_paired", "supported": True})
+        return httpx.Response(401, json={"detail": "bad code SECRET-CODE-88"})
+
+    echoed = _run(
+        ["auth", "login", "--user", "--url", "http://127.0.0.1:8000", "--pairing-code", "SECRET-CODE-88", "--json"],
+        transport=httpx.MockTransport(pair_echo_err),
+        config_path=cfg_path,
+    )
+    assert echoed.exit_code == int(ExitCode.AUTH_OR_USAGE)
+    assert "SECRET-CODE-88" not in echoed.output
+
+    # --pairing-code against local_operator mode must fail rather than silently ignoring flag
+    def local_op(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"edition": "local", "mode": "local_operator", "supported": True})
+
+    wrong_mode = _run(
+        ["auth", "login", "--user", "--url", "http://127.0.0.1:8000", "--pairing-code", "ABCD-1234", "--json"],
+        transport=httpx.MockTransport(local_op),
+        config_path=cfg_path,
+    )
+    assert wrong_mode.exit_code == int(ExitCode.AUTH_OR_USAGE)
+    assert "LOCAL_REMOTE_ACCESS=paired" in wrong_mode.output

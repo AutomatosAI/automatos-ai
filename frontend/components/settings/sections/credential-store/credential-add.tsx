@@ -57,7 +57,7 @@ function AddForm({ types }: { readonly types: readonly CredentialType[] }) {
         {form.type && form.values.sourceKind === 'internal_encrypted' && (
           <AddFields type={form.type} data={form.values.data} onChange={form.setField} />
         )}
-        {form.type && form.values.sourceKind !== 'internal_encrypted' && (
+        {form.values.sourceKind !== 'internal_encrypted' && (
           <ExternalSourceFields
             sourceKind={form.values.sourceKind}
             type={form.type}

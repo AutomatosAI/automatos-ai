@@ -202,6 +202,14 @@ describe('TelemetryDatasourcesSection (PRD-309 Wave 2)', () => {
       fireEvent.click(deleteBtn)
     })
 
+    // First shows inline confirmation before issuing DELETE
+    expect(await screen.findByTestId('datasource-delete-confirm')).toBeInTheDocument()
+    expect(dsApi.del).not.toHaveBeenCalled()
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Confirm delete' }))
+    })
+
     expect(await screen.findByTestId('datasource-delete-conflict')).toBeInTheDocument()
     expect(screen.getByText('Cluster Health')).toBeInTheDocument()
 
@@ -209,6 +217,34 @@ describe('TelemetryDatasourcesSection (PRD-309 Wave 2)', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Detach feeds and delete' }))
     })
     await waitFor(() => expect(dsApi.del).toHaveBeenCalledWith('ds-9', { force: true }))
+  })
+
+  it('groups recommended telemetry credentials separately from unrelated credentials in the picker', async () => {
+    dsApi.list.mockResolvedValue([])
+    credApi.list.mockResolvedValue([
+      {
+        id: 10,
+        name: 'Git Repo Token',
+        credential_type_name: 'githubApi',
+        credential_type_display_name: 'GitHub API',
+        source_kind: 'internal_encrypted',
+      },
+      {
+        id: 42,
+        name: 'Prom Bearer',
+        credential_type_name: 'telemetry_bearer_token',
+        credential_type_display_name: 'Telemetry Bearer Token',
+        source_kind: 'internal_encrypted',
+      },
+    ])
+
+    render(<TelemetryDatasourcesSection />)
+    fireEvent.click(await screen.findByRole('button', { name: /Add Datasource/i }))
+
+    const select = screen.getByLabelText('Credential')
+    const groups = Array.from(select.querySelectorAll('optgroup')).map((g) => g.getAttribute('label'))
+    expect(groups).toEqual(['Recommended telemetry credentials', 'Other credentials'])
+    expect(screen.getByText('Prom Bearer — Telemetry Bearer Token (Encrypted)')).toBeInTheDocument()
   })
 
   it('McpServerForm renders Credential Store picker with external vault badges', () => {
