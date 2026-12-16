@@ -1375,7 +1375,11 @@ class AutoBrain:
 
     @staticmethod
     def _match_platform_query(msg_lower: str) -> Optional[str]:
+        from modules.tools.discovery.handlers_monitoring import prometheus_available
+
         for tool_name, phrases in _PLATFORM_KEYWORDS.items():
+            if tool_name == "platform_query_prometheus" and not prometheus_available():
+                continue
             for phrase in phrases:
                 # Word-boundary match to avoid false triggers on substrings
                 if re.search(r'\b' + re.escape(phrase) + r'\b', msg_lower):

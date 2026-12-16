@@ -247,6 +247,8 @@ def _register_change(registry: ActionRegistry) -> None:
 
 def _register_tile(registry: ActionRegistry) -> None:
     """The tool that answers with one dashboard tile drawn in the chat, laid out and tried on the server."""
+    from services.a2ui_pages.catalogue import SERIES_MAX
+
     registry.register(ActionDefinition(
         name="platform_show_dashboard_tile",
         description=(
@@ -257,8 +259,8 @@ def _register_tile(registry: ActionRegistry) -> None:
             "never write a document. A series, pairs or grid shape is drawn as a chart (kind), a value, count, sum, "
             "avg, min or max "
             "shape as one figure (or against a target the person named), a top shape as a table, a table shape as a "
-            "table or a list; a telemetry feed's value as one figure, its series as a chart of one series (line, "
-            "area or bar; the query must answer one series) and its table as a table of its rows. You never see "
+            "table or a list; a telemetry feed's value as one figure, its series as a chart of up to "
+            + str(SERIES_MAX) + " series (line, area or bar) and its table as a table of its rows. You never see "
             "the figures: never state one. The person can add the tile to a dashboard "
             "from the card. Not on a call, in a channel or on the Dashboards page: there, use "
             "platform_draft_dashboard or " + CHANGE_TOOL + ". A feed that does not read is refused with a sentence: "

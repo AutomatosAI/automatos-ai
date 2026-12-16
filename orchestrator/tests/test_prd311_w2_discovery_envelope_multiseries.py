@@ -19,7 +19,7 @@ from core.security.surface import SERVER_KEY, WIDGET, turn_surface
 from modules.tools.discovery import dashboard_tile, handlers_tools_llms
 from modules.tools.discovery.driver_aware_actions import DRIVER_AWARE_ACTIONS
 from modules.tools.discovery.record_tool_agent import _tracks_calling_agent
-from modules.tools.execution.schema_reads import normalize_dashboard_feed_params
+from modules.tools.execution.schema_reads import envelope_opened, normalize_dashboard_feed_params
 from services.a2ui_pages.catalogue import LABEL_MAX, SERIES_MAX
 from services.dashboards.makers import MAKER_AGENT, Maker, MakerCaller
 from services.dashboards.telemetry import datasources as ds_svc
@@ -109,8 +109,18 @@ def test_list_datasources_telemetry_rbac_surface_and_agent_isolation(db, ws, mon
     assert {d["id"] for d in res_auto["telemetry_datasources"]} == {ds_prom["id"], ds_loki["id"]}
     prom_entry = next(d for d in res_auto["telemetry_datasources"] if d["id"] == ds_prom["id"])
     assert prom_entry["tenant_values"] == ["payments", "checkout"]
-    assert prom_entry["allow_agent_read"] is True
-    assert "credential_encrypted" not in prom_entry and "base_url" not in prom_entry
+    assert prom_entry["is_enabled"] is True and prom_entry["allow_agent_read"] is True
+    assert "credential_encrypted" not in prom_entry and "base_url" not in prom_entry and "auth_mode" not in prom_entry
+
+    # Human turn with absent or malformed _agent_id fails closed to []
+    res_missing_agent = asyncio.run(
+        handlers_tools_llms.list_datasources(db, ws, {"type": "telemetry", "_driving_user_id": owner_pk})
+    )
+    assert res_missing_agent["telemetry_datasources"] == []
+    res_bad_agent = asyncio.run(
+        handlers_tools_llms.list_datasources(db, ws, {"type": "telemetry", "_driving_user_id": owner_pk, "_agent_id": "42"})
+    )
+    assert res_bad_agent["telemetry_datasources"] == []
 
     # Editor with granted specialist agent sees only granted datasource; unassigned sees []
     res_jef_prom = asyncio.run(
@@ -151,7 +161,11 @@ def test_list_datasources_telemetry_rbac_surface_and_agent_isolation(db, ws, mon
     with turn_surface(SERVER_KEY, scopes=("discovery:read", DASHBOARDS_READ), key="sdk:k2"):
         r_key_ok = asyncio.run(handlers_tools_llms.list_datasources(db, ws, {"type": "telemetry"}))
         assert len(r_key_ok["telemetry_datasources"]) == 2
-        assert all("tenant_values" not in row for row in r_key_ok["telemetry_datasources"])
+        assert all("tenant_values" not in row and "auth_mode" not in row for row in r_key_ok["telemetry_datasources"])
+        r_key_bad_agent = asyncio.run(
+            handlers_tools_llms.list_datasources(db, ws, {"type": "telemetry", "_agent_id": 0})
+        )
+        assert r_key_bad_agent["telemetry_datasources"] == []
 
     # Feature flag off -> suppressed
     monkeypatch.setattr(config, "DASHBOARD_TELEMETRY_ENABLED", False)
@@ -170,7 +184,11 @@ def test_needs_connecting_suppressed_on_enterprise_and_for_native_telemetry_engi
     ])
     db.commit()
 
-    # Local edition with native Prometheus datasource suppresses PROMETHEUS, keeps SLACK
+    # Disabled native Prometheus datasource does NOT suppress PROMETHEUS
+    _make_ds(db, ws, "Disabled Prom", engine="prometheus", is_enabled=False)
+    assert {entry["app_name"] for entry in needs_connecting(db, ws)} == {"PROMETHEUS", "SLACK"}
+
+    # Local edition with enabled native Prometheus datasource suppresses PROMETHEUS, keeps SLACK
     _make_ds(db, ws, "Native Prom", engine="prometheus", is_enabled=True)
     waiting = needs_connecting(db, ws)
     assert [entry["app_name"] for entry in waiting] == ["SLACK"]
@@ -183,13 +201,17 @@ def test_needs_connecting_suppressed_on_enterprise_and_for_native_telemetry_engi
 # ── 3. Auto keyword routing & feed envelope normalization ─────────────────────
 
 
-def test_auto_keyword_routing_and_feed_envelope_normalization() -> None:
+def test_auto_keyword_routing_and_feed_envelope_normalization(monkeypatch) -> None:
+    from modules.tools.discovery import handlers_monitoring
+
+    monkeypatch.setattr(handlers_monitoring, "prometheus_available", lambda: False)
     assert AutoBrain._match_platform_query("what prometheus datasources are connected") == "platform_list_datasources"
     assert AutoBrain._match_platform_query("show me cluster metrics") == "platform_list_dashboard_sources"
     assert AutoBrain._match_platform_query("show me a graph of errors") == "platform_show_dashboard_tile"
+    assert AutoBrain._match_platform_query("check prometheus error rate") != "platform_query_prometheus"
 
     ds_id = str(uuid4())
-    # Case A: top-level source + shape + every wrapped into feed
+    # Case A: top-level source + shape + every + JSON-string thresholds wrapped into feed
     p1 = normalize_dashboard_feed_params(
         "platform_show_dashboard_tile",
         {
@@ -197,17 +219,19 @@ def test_auto_keyword_routing_and_feed_envelope_normalization() -> None:
             "source": {"kind": "datasource", "connection_id": ds_id, "engine": "prometheus", "query": "up"},
             "shape": {"kind": "series"},
             "every": 60,
+            "thresholds": '{"warn": 5}',
         },
     )
     assert p1["label"] == "Requests"
     assert p1["feed"]["source"]["connection_id"] == ds_id
     assert p1["feed"]["shape"] == {"kind": "series"} and p1["feed"]["every"] == 60
+    assert p1["feed"]["thresholds"] == {"warn": 5}
     assert "source" not in p1 and "shape" not in p1
 
-    # Case B: top-level flattened connection_id + query wrapped into feed.source
+    # Case B: top-level flattened connection_id + query + stranded kind='datasource' wrapped into feed.source
     p2 = normalize_dashboard_feed_params(
         "platform_try_dashboard_feed",
-        {"connection_id": ds_id, "engine": "prometheus", "query": "up", "shape": {"kind": "value"}},
+        {"kind": "datasource", "connection_id": ds_id, "engine": "prometheus", "query": "up", "shape": {"kind": "value"}},
     )
     assert p2 == {
         "feed": {
@@ -216,13 +240,27 @@ def test_auto_keyword_routing_and_feed_envelope_normalization() -> None:
         }
     }
 
-    # Case C: flattened datasource keys inside feed dict wrapped into feed.source
+    # Case C: flattened datasource keys + stranded kind='datasource' inside feed dict wrapped into feed.source
     p3 = normalize_dashboard_feed_params(
         "platform_try_dashboard_feed",
-        {"feed": {"connection_id": ds_id, "engine": "prometheus", "query": "up", "shape": {"kind": "value"}}},
+        {"feed": {"kind": "datasource", "connection_id": ds_id, "engine": "prometheus", "query": "up", "shape": {"kind": "value"}}},
     )
-    assert p3["feed"]["source"]["kind"] == "datasource"
+    assert p3["feed"]["source"]["kind"] == "datasource" and "kind" not in p3["feed"]
     assert p3["feed"]["source"]["connection_id"] == ds_id
+
+    # Case D: direct-call dispatcher envelope unwraps cleanly with flattened top-level feed keys
+    unwrapped = envelope_opened(
+        "platform_show_dashboard_tile",
+        {
+            "action": "platform_show_dashboard_tile",
+            "params": {
+                "label": "Requests",
+                "source": {"kind": "datasource", "connection_id": ds_id, "engine": "prometheus", "query": "up"},
+                "shape": {"kind": "series"},
+            },
+        },
+    )
+    assert unwrapped["label"] == "Requests" and unwrapped["feed"]["source"]["connection_id"] == ds_id
 
     # Unrelated action untouched
     raw_other = {"source": "x", "shape": "y"}
@@ -268,23 +306,25 @@ def test_multi_series_labels_truncation_dedup_and_d7_rebuild(db, ws, monkeypatch
         return dashboard_tile.built_tile(db, caller, params)
 
     series_data = [
-        {"label": "payments-worker", "points": [{"x": "2026-12-16T10:00:00Z", "y": 3}]},
-        {"label": "checkout-api", "points": [{"x": "2026-12-16T10:00:00Z", "y": 1}]},
+        {"label": "\x1b[31mpayments-worker\x00\n\t", "points": [{"x": "2026-12-16T10:00:00Z", "y": 3}]},
+        {"label": "\u200b\ufeff", "points": [{"x": "2026-12-16T10:00:00Z", "y": 1}]},
+        {"label": "pod-\ud800-api", "points": [{"x": "2026-12-16T10:00:00Z", "y": 2}]},
+        {"label": 12345, "points": [{"x": "2026-12-16T10:00:00Z", "y": 4}]},
     ]
     rebuilt_open = dashboard_tile.rebuild_multi_series_tile(db, human_caller, _build(ds_open["id"], human_caller), series_data)
     open_chart = rebuilt_open.document["createSurface"]["components"][1]
-    assert [s["label"] for s in open_chart["series"]] == ["payments-worker", "checkout-api"]
+    assert [s["label"] for s in open_chart["series"]] == ["[31mpayments-worker", "Series 2", "pod--api", "Series 4"]
 
     rebuilt_d7 = dashboard_tile.rebuild_multi_series_tile(db, human_caller, _build(ds_d7["id"], human_caller), series_data)
     d7_chart = rebuilt_d7.document["createSurface"]["components"][1]
-    assert [s["label"] for s in d7_chart["series"]] == ["Series 1", "Series 2"]
+    assert [s["label"] for s in d7_chart["series"]] == ["Series 1", "Series 2", "Series 3", "Series 4"]
 
     # MakerCaller gets neutral Series 1..N even when datasource has allow_agent_read=True
     auto = _make_agent(db, ws, "Auto", is_system_agent=True, slug=f"auto-{ws}")
     auto_maker = MakerCaller(workspace_id=ws, user_id=None, role="owner", maker=Maker(MAKER_AGENT, str(auto.id)))
     rebuilt_maker = dashboard_tile.rebuild_multi_series_tile(db, auto_maker, _build(ds_open["id"], auto_maker), series_data)
     maker_chart = rebuilt_maker.document["createSurface"]["components"][1]
-    assert [s["label"] for s in maker_chart["series"]] == ["Series 1", "Series 2"]
+    assert [s["label"] for s in maker_chart["series"]] == ["Series 1", "Series 2", "Series 3", "Series 4"]
 
     # 16 KiB card_part cap re-check enforced on rebuild
     monkeypatch.setattr(dashboard_tile, "card_part", lambda _card: None)

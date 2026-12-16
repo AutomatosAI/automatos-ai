@@ -25,16 +25,17 @@ over on ``frontend_data.dashboard_card`` ``{title, described_as, document}``, wh
 shaped data and a sentence; never the document and never a figure (``formatting/dashboard_draft.py`` takes the
 frontend data off what the model reads). Nothing is stored but the trial's audit row.
 
-A telemetry feed (PRD-308, 15 Dec 2026) is laid out from its shape's kind alone (``one_tile``), and its outline shows
-core's own keys of its data, never a label's value or a metric's name (``telemetry.shaped.feed_data_keys``). Its
-series chart draws the query's first series, and the document is laid out before the trial: when the trial answers
-more than one series, the tile is refused after it, as a feed that failed is (``MORE_THAN_ONE_SERIES``, which says
-the count and never a label), so no figure is drawn that stands for only part of the answer. When it answers no
-series, the card is still handed over, but the model is told the tile is empty (``NO_SERIES``), never that it is
-drawn with its real figures: it tells the person so, and to check the metric name and labels if that was not expected.
+A telemetry feed (PRD-308, 15 Dec 2026; PRD-311 W2 multi-series) is laid out from its shape's kind alone
+(``one_tile``), and its outline shows core's own keys of its data, never a label's value or a metric's name
+(``telemetry.shaped.feed_data_keys``). Its series chart draws up to ``SERIES_MAX`` (5) series: when the trial
+answers 2+ series, ``rebuild_multi_series_tile`` rebuilds the Chart with neutral ``Series 1..N`` labels under D7
+(``allow_agent_read=False``) or unattended makers, or sanitized truncated/deduplicated labels when
+``allow_agent_read=True`` on interactive human turns, and re-runs both ``check_draft`` and ``_fitting_card`` (16 KiB).
+When it answers no series, the card is still handed over, but the model is told the tile is empty (``NO_SERIES``).
 """
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -42,6 +43,7 @@ from sqlalchemy.orm import Session
 
 from modules.tools.execution.dashboard_card import CARD_KEY, card_part
 from services.a2ui_pages.catalogue import LABEL_MAX, SERIES_MAX
+from services.a2ui_pages.kinds import is_plain_text
 from services.dashboards.access import check_manager
 from services.dashboards.draft import check_draft
 from services.dashboards.feed_run import STATUS_OK, STATUS_PARTIAL
@@ -53,6 +55,7 @@ from services.dashboards.shapes.check import SERIES as SERIES_SHAPE
 from services.dashboards.shapes.outline import outline_of
 from services.dashboards.telemetry.agent_datasources import datasource_allows_agent_read
 from services.dashboards.telemetry.shaped import SERIES, feed_data_keys
+from services.described_pages.labels import label_problem
 from services.module_host.module_pages import UNFIT, PageCaller, PageProblem
 
 SHOWN_STATUSES = (STATUS_OK, STATUS_PARTIAL)
@@ -117,10 +120,15 @@ def built_tile(db: Session, caller: PageCaller, params: Mapping[str, Any]) -> Bu
 
 
 def _clean_series_label(raw: Any, index: int) -> str:
-    text = " ".join(str(raw).split()) if isinstance(raw, str) else ""
-    if not text:
-        return f"Series {index + 1}"
-    return text[:LABEL_MAX].rstrip() or f"Series {index + 1}"
+    fallback = f"Series {index + 1}"
+    if not isinstance(raw, str):
+        return fallback
+    safe = raw.encode("utf-8", "ignore").decode("utf-8")
+    no_ctrl = "".join(" " if unicodedata.category(ch) == "Cc" else ch for ch in safe)
+    cleaned = " ".join(no_ctrl.split())[:LABEL_MAX].rstrip()
+    if not cleaned or not is_plain_text(cleaned) or label_problem(cleaned) is not None:
+        return fallback
+    return cleaned
 
 
 def _deduplicate_label(candidate: str, seen: set[str]) -> str:

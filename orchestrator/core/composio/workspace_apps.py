@@ -147,8 +147,11 @@ def _needs_entry(app: str, cached: Optional[ComposioAppCache], agents: List[Dict
     }
 
 
+NATIVE_TELEMETRY_APPS = frozenset({"PROMETHEUS", "LOKI"})
+
+
 def _native_telemetry_engines(db: Session, workspace_id: Any) -> Set[str]:
-    """Upper-cased telemetry engine names (e.g. ``PROMETHEUS``, ``LOKI``) already connected natively in this workspace."""
+    """Upper-cased native telemetry engines (``PROMETHEUS``, ``LOKI``) enabled in this workspace."""
     from config import config
 
     if not config.DASHBOARD_TELEMETRY_ENABLED or workspace_id is None:
@@ -163,7 +166,7 @@ def _native_telemetry_engines(db: Session, workspace_id: Any) -> Set[str]:
         )
         .all()
     )
-    return {_app_key(row.engine) for row in rows if _app_key(row.engine)}
+    return {_app_key(getattr(row, "engine", None)) for row in rows} & NATIVE_TELEMETRY_APPS
 
 
 def needs_connecting(
@@ -182,9 +185,10 @@ def needs_connecting(
     if not editions.current().calls_composio:
         return []
     live = {_app_key(app) for app in (active_app_names(db, workspace_id) if connected is None else connected)}
-    live |= _native_telemetry_engines(db, workspace_id)
     wanted_by = agents_by_app(db, workspace_id) if agents is None else agents
     ended = expired_app_names(db, workspace_id) if expired is None else {_app_key(app) for app in expired}
+    if (ended | set(wanted_by)) & NATIVE_TELEMETRY_APPS:
+        live |= _native_telemetry_engines(db, workspace_id)
     lapsed = sorted(app for app in ended - live if app)
     needed = sorted(app for app in wanted_by if app not in live and app not in lapsed)
     wanted = [*lapsed, *needed]

@@ -63,6 +63,7 @@ ENVELOPE_KEYS = frozenset({ACTION_KEY, PARAMS_KEY})
 # PRD-311 Wave 2: dashboard feed actions whose models sometimes flatten feed/source keys to top level.
 FEED_ENVELOPE_ACTIONS = frozenset({"platform_try_dashboard_feed", "platform_show_dashboard_tile"})
 FEED_TOP_KEYS = ("source", "shape", "every", "thresholds", "alert")
+FEED_JSON_OBJECT_KEYS = frozenset({"source", "shape", "thresholds", "alert"})
 DATASOURCE_SOURCE_KEYS = ("connection_id", "engine", "query", "range_seconds", "step_seconds", "limit")
 OBJECT_TYPE = "object"
 CONTAINER_TYPES = frozenset({OBJECT_TYPE, "array"})
@@ -134,6 +135,8 @@ def _wrap_datasource_source(container: Dict[str, Any]) -> Dict[str, Any]:
     if "source" in container or not ("connection_id" in container and "query" in container):
         return container
     wrapped = dict(container)
+    if wrapped.get("kind") == "datasource":
+        wrapped.pop("kind")
     source: Dict[str, Any] = {"kind": "datasource"}
     for key in DATASOURCE_SOURCE_KEYS:
         if key in wrapped:
@@ -142,7 +145,7 @@ def _wrap_datasource_source(container: Dict[str, Any]) -> Dict[str, Any]:
     return wrapped
 
 
-def _extract_top_level_feed(out: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+def _extract_top_level_feed(action_name: str, out: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """Pop misplaced top-level feed/datasource keys from ``out`` into a ``feed`` dict, or return None."""
     has_feed_keys = "source" in out or "shape" in out
     has_ds_keys = "connection_id" in out and "query" in out
@@ -152,8 +155,10 @@ def _extract_top_level_feed(out: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     for key in FEED_TOP_KEYS:
         if key in out:
             val = out.pop(key)
-            feed[key] = _decode_maybe_object(val) if key in ("source", "shape") else val
+            feed[key] = _decode_maybe_object(val) if key in FEED_JSON_OBJECT_KEYS else val
     if has_ds_keys and "source" not in feed:
+        if action_name == "platform_try_dashboard_feed" and out.get("kind") == "datasource":
+            out.pop("kind")
         feed["source"] = {"kind": "datasource", **{k: out.pop(k) for k in DATASOURCE_SOURCE_KEYS if k in out}}
     return feed
 
@@ -172,7 +177,7 @@ def normalize_dashboard_feed_params(action_name: str, params: Dict[str, Any]) ->
         return out
     if raw_feed is not None:
         return out
-    feed = _extract_top_level_feed(out)
+    feed = _extract_top_level_feed(action_name, out)
     if feed is None:
         return out
     out["feed"] = feed
@@ -215,7 +220,7 @@ def envelope_opened(tool_name: str, parameters: Any) -> Any:
         return parameters
     from modules.tools.execution.unified_executor import undeclared_params
 
-    inner = keys_read(name, inner)
+    inner = normalize_dashboard_feed_params(name, keys_read(name, inner))
     if undeclared_params(action_def, inner):
         return parameters
     logger.info("[%s] %s came in platform_execute's envelope: run with the params inside it", ENVELOPE_TRACE,

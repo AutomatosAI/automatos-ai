@@ -41,7 +41,15 @@ actions:
   - text: what numbers could we put on a dashboard
     source: authored
   - text: dashboard sources
-    source: authored
+    source: phrase_map
+  - text: what metrics are available
+    source: phrase_map
+  - text: list telemetry metrics
+    source: phrase_map
+  - text: available prometheus metrics
+    source: phrase_map
+  - text: cluster metrics
+    source: phrase_map
   - text: which read actions does the billing app offer for a dashboard
     source: authored
   - text: can a dashboard pull figures out of our crm
@@ -230,6 +238,16 @@ actions:
     source: example
   - text: how many orders since Monday, as a figure
     source: example
+  - text: show me a graph
+    source: phrase_map
+  - text: show me a chart
+    source: phrase_map
+  - text: plot a chart
+    source: phrase_map
+  - text: graph of
+    source: phrase_map
+  - text: chart of
+    source: phrase_map
   - text: show me a chart of how many emails we got this week
     source: authored
   - text: chart the emails we received each day this week

@@ -35,6 +35,8 @@ actions:
     source: example
   - text: list datasources
     source: example
+  - text: what Prometheus or Loki datasources are connected?
+    source: example
   - text: what data
     source: phrase_map
   - text: data sources
@@ -50,6 +52,16 @@ actions:
   - text: queryable databases
     source: phrase_map
   - text: what repos are indexed
+    source: phrase_map
+  - text: telemetry datasources
+    source: phrase_map
+  - text: prometheus datasources
+    source: phrase_map
+  - text: loki datasources
+    source: phrase_map
+  - text: observability datasources
+    source: phrase_map
+  - text: monitoring datasources
     source: phrase_map
   - text: show me all my knowledge base collections
     source: authored
