@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "automatos-cli"
-version = "0.1.1"
-description = "Command-line client for driving an Automatos workspace alongside MCP (PRD-302)."
+version = "0.2.0"
+description = "Command-line client for driving an Automatos workspace alongside MCP (PRD-302 & PRD-309)."
 readme = "README.md"
 requires-python = ">=3.10"
 license = "Apache-2.0"
