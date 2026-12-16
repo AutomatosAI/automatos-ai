@@ -38,7 +38,7 @@ from tests import helpers_prd300_runtime as r
 
 TRY = d.DASHBOARDS + "/feeds/try"
 SOURCES = d.DASHBOARDS + "/sources"
-TRIAL_KEYS = ["status", "data", "outline", "error", "took_ms", "keys_hidden"]
+TRIAL_KEYS = ["status", "data", "outline", "error", "took_ms", "keys_hidden", "note"]
 BOARD = {"source": {"kind": "automatos", "read": "board.stats"}, "shape": {"kind": "value", "field": "/total_tasks"}}
 
 
@@ -261,7 +261,7 @@ def test_with_no_request_context_a_core_read_answers_its_declared_outline_and_is
     body = asyncio.run(try_feed(caller, BOARD, db_work=r.inline_work(db)))
 
     assert body == {"status": "ok", "data": None, "outline": NAMED_READS["board.stats"].outline, "error": None,
-                    "took_ms": 0, "keys_hidden": False}
+                    "took_ms": 0, "keys_hidden": False, "note": None}
     assert len(_tried(db, ws)) == 1
 
 

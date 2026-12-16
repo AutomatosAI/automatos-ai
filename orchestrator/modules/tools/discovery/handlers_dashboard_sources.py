@@ -7,22 +7,22 @@ and the caller is the person the server says the call is made for (``handlers_da
   types of the modules on in the workspace, the connected apps and whether tool feeds can run here, as many whole
   entries as fit what a chat turn keeps of one answer, with the ``offset`` that reads on
   (``dashboard_sources_overview``).
-* With ``app``: that app's read actions only, each with its input and output schema from the action cache. An app
-  can have hundreds of actions with large schemas, so the answer is kept to a size a model can hold: ``search``
+* With ``app``: that app's read actions only, each with the parameters it takes (``input``) and what it answers as
+  the paths a shape takes (``output``, ``feeds.action_fields``), from the action cache. An app
+  can have hundreds of actions, so the answer is kept to a size a model can hold: ``search``
   names one action whole, or finds actions by the words of their names, display names and descriptions, singular or
   plural, those that match every word first (``dashboard_source_search``, 14 Dec 2026); a search that matches
   nothing answers every read action with a sentence that says so (``about_search``, on every page), never an
   empty list. At most
   ``ACTIONS_PER_CALL`` are listed from ``offset``, each with its description as one short line (``short_what``;
-  the action a search names whole keeps its own), and a schema over ``SCHEMA_MAX_CHARS`` characters is given as its
-  outline (``outline_of_core_structure``: names and types; a schema is the provider's catalogue, never an answer).
-  The answer says in a sentence what was cut and how to narrow it.
+  the action a search names whole keeps its own). The answer says in a sentence what was cut and how to narrow
+  it, and how ``output``'s paths go into a shape (``ABOUT_FIELDS``).
 * That answer reaches the model whole (12 Dec 2026: an app's listing was cut from 5,597 tokens to the 2,000 a chat
   turn keeps of one answer, part-way through an action). When it would not fit (``fitted_answers.fits``), the
-  actions are listed without their schemas, as many whole entries (name, label, what it does) as fit, with the
-  offset that reads on and a sentence that says how to see one action's schemas: ``search`` with its name. One
-  action that does not fit with its schemas gets its output schema as an outline, then both as outlines, or, if
-  even those do not fit, is listed without them, with a sentence that says so.
+  actions are listed without ``input`` and ``output``, as many whole entries (name, label, what it does) as fit,
+  with the offset that reads on and a sentence that says how to see one action's: ``search`` with its name. One
+  action that does not fit has its descriptions shortened and its furthest paths left out, step by step
+  (``action_fields.LIMITS``), or, if even that does not fit, is listed without them; each says so.
 * With ``datasource`` (while live telemetry is on): that telemetry datasource's outline, how to write and bind its
   feed first, then its metric names as many whole as fit, with the offset that reads on
   (``dashboard_source_datasource``, 15 Dec 2026). No label value is ever in it.
@@ -32,8 +32,7 @@ Nothing here asks the app: the names and schemas come from the action cache.
 
 from __future__ import annotations
 
-import json
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -44,31 +43,29 @@ from modules.tools.discovery.dashboard_sources_overview import fitted_sources
 from modules.tools.discovery.fitted_answers import BAD_OFFSET, Answer, Window, fitted_page, offset_of
 from modules.tools.discovery.handlers_dashboards import answered_off_loop, driving_caller, refusal, switched_off
 from services.dashboards.access import check_manager
+from services.dashboards.feeds.action_fields import LIMITS, tightened
 from services.dashboards.feeds.connected import app_labels, connected_apps, described_read_actions
 from services.dashboards.feeds.errors import FeedRefused
 from services.dashboards.feeds.sources import app_actions
-from services.dashboards.shapes.outline import outline_of_core_structure
 from services.dashboards.trial import dashboard_sources
 from services.module_host.module_pages import UNFIT, PageProblem
 
 ACTIONS_PER_CALL = 25        # the most actions of one app answered in one call
-SCHEMA_MAX_CHARS = 4000      # a schema longer than this, as JSON, is given as its outline
-SCHEMA_KEYS = ("input", "output")
-OUTPUT_KEY = "output"
 BRIEF_KEYS = ("action", "label", "what")
-OUTLINE_KEY = "outline"
 WHAT_KEY = "what"
-ABOUT_SEARCH_KEY = "about_search"
+ABOUT_SEARCH_KEY, ABOUT_FIELDS_KEY = "about_search", "about_fields"
 
 NOT_LISTED = "The sources could not be listed just now. Try again in a moment."
-SCHEMAS_LEFT_OUT = ("The actions are listed without their input and output schemas, so that the list fits in one "
-                    "answer. To see one action's schemas, call again with this app and search set to that action's "
+ABOUT_FIELDS = ("input is what the action takes as a feed's params. output is what it answers, ready for a shape: a key "
+                "of output.rows is the shape's rows, and the paths under it are its fields, read from one row (/0/ is "
+                "the first item of a list inside the row). output.fields are outside any list, for a value shape.")
+SCHEMAS_LEFT_OUT = ("The actions are listed without what each takes and answers, so that the list fits in one answer. To "
+                    "see one action's parameters and fields, call again with this app and search set to that action's "
                     "whole name, such as \"{example}\".")
-ONE_OUTPUT_OUTLINED = ("The output schema of {action} is given as its outline, names and types without descriptions, so "
-                       "that the answer fits in one answer.")
-ONE_OUTLINED = ("The schemas of {action} are given as their outlines, names and types without descriptions, so that "
-                "they fit in one answer.")
-ONE_LEFT_OUT = ("The schemas of {action} are too long to show in one answer, even as outlines. Try a feed with "
+ONE_TIGHTENED = ("The parameters and fields of {action} are shortened to fit in one answer: some descriptions are cut, "
+                 "and output.fields_left_out counts the paths not shown. A trial's answer_outline shows what the "
+                 "action really answers.")
+ONE_LEFT_OUT = ("The parameters and fields of {action} are too long to show in one answer. Try a feed with "
                 "platform_try_dashboard_feed to see the outline of what the action really answers.")
 ACTION_TOO_LONG = "This action's entry is too long to show in one answer, so it is left out."
 READ_ACTIONS_ON = ("More read actions of this app match: call platform_list_dashboard_sources again with this app, the "
@@ -82,29 +79,6 @@ NOTHING_MATCHED = ("Nothing in the names, display names or descriptions of {labe
                    "nothing never means the app cannot read it.")
 SOME_MATCH = "The first {every} of these match every word of the search; the rest match some of its words."
 NONE_MATCH_EVERY = "None of these matches every word of the search; each matches some of its words, most first."
-SCHEMAS_CUT = ("{count} schemas were over {most} characters, so each is given as its outline: names and types, "
-               "without descriptions. Try a feed with platform_try_dashboard_feed to see the outline of what the "
-               "action really answers.")
-
-
-def _schema_size(schema: Any) -> int:
-    """How many characters ``schema`` takes as JSON."""
-    return len(json.dumps(schema, default=str))
-
-
-def fitted(actions: Sequence[Mapping[str, Any]]) -> Tuple[List[Dict[str, Any]], int]:
-    """The actions with each schema over ``SCHEMA_MAX_CHARS`` given as ``{"outline": ...}``, and how many were cut.
-    New dicts; the listing given is left as it was."""
-    cut = 0
-    listed: List[Dict[str, Any]] = []
-    for action in actions:
-        entry = dict(action)
-        for key in SCHEMA_KEYS:
-            if _schema_size(entry.get(key)) > SCHEMA_MAX_CHARS:
-                entry[key] = {OUTLINE_KEY: outline_of_core_structure(entry.get(key))}
-                cut += 1
-        listed.append(entry)
-    return listed, cut
 
 
 def about_search(label: str, hits: Found) -> Dict[str, str]:
@@ -116,17 +90,6 @@ def about_search(label: str, hits: Found) -> Dict[str, str]:
     if hits.everything:
         return {ABOUT_SEARCH_KEY: NOTHING_MATCHED.format(label=label)}
     return {ABOUT_SEARCH_KEY: SOME_MATCH.format(every=hits.every) if hits.every else NONE_MATCH_EVERY}
-
-
-def _cut_sentences(label: str, matched: int, schemas_cut: int) -> List[str]:
-    """What was cut from the answer and how to narrow it, as sentences (none when nothing was cut). Which offset
-    reads the next actions is the answer's ``read_on`` (``fitted_listing``)."""
-    said = []
-    if matched == 0:
-        said.append(NO_READ_ACTIONS.format(label=label))
-    if schemas_cut:
-        said.append(SCHEMAS_CUT.format(count=schemas_cut, most=SCHEMA_MAX_CHARS))
-    return said
 
 
 def named_whole(texts: Sequence[ActionText], search: Optional[str]) -> Optional[str]:
@@ -156,31 +119,24 @@ def in_window_order(actions: Sequence[Mapping[str, Any]], window: Sequence[str])
 
 
 def app_listing(db: Session, workspace_id: UUID, app: str, search: Optional[str], offset: int = 0) -> Dict[str, Any]:
-    """One connected app's read actions that ``search`` finds, at most ``ACTIONS_PER_CALL`` from ``offset``, each
-    schema fitted and, unless the search names it whole, its description one short line. ``FeedRefused`` for an app
+    """One connected app's read actions that ``search`` finds, at most ``ACTIONS_PER_CALL`` from ``offset``,
+    each, unless the search names it whole, with its description as one short line. ``FeedRefused`` for an app
     the workspace has not connected."""
     is_connected = app in connected_apps(db, workspace_id)
     texts = [ActionText(*row) for row in described_read_actions(db, app)] if is_connected else []
     hits = searched(texts, search, app)
     window = list(hits.names[offset:offset + ACTIONS_PER_CALL])
     listing = app_actions(db, app, {app: window} if is_connected else {}, app_labels(db, (app,)))
-    actions, schemas_cut = fitted(in_window_order(listing["actions"], window))
+    actions = [dict(action) for action in in_window_order(listing["actions"], window)]
     if named_whole(texts, search) is None:
         actions = [_short(action) for action in actions]
     return {"app": listing["app"], "label": listing["label"], "actions": actions, "matching": len(hits.names),
-            **about_search(listing["label"], hits), "cut": _cut_sentences(listing["label"], len(hits.names),
-                                                                           schemas_cut)}
-
-
-def _outlined(schema: Any) -> Dict[str, Any]:
-    """A schema as its outline; one already given as its outline stays as it is."""
-    if isinstance(schema, Mapping) and set(schema) == {OUTLINE_KEY}:
-        return dict(schema)
-    return {OUTLINE_KEY: outline_of_core_structure(schema)}
+            **about_search(listing["label"], hits),
+            "cut": [] if hits.names else [NO_READ_ACTIONS.format(label=listing["label"])]}
 
 
 def _brief(action: Mapping[str, Any]) -> Dict[str, Any]:
-    """An action's entry without its schemas: its name, label and what it does."""
+    """An action's entry alone: its name, label and what it does."""
     return {key: action[key] for key in BRIEF_KEYS if key in action}
 
 
@@ -189,20 +145,21 @@ def _too_long(entry: Any) -> Dict[str, Any]:
 
 
 def _paged(listing: Mapping[str, Any], entries: List[Dict[str, Any]], cut: List[str], offset: int) -> Answer:
-    """The listing with ``entries``, as many whole ones as fit from ``offset`` of all that match."""
+    """The listing with ``entries``, as many whole ones as fit from ``offset`` of all that match, and how their
+    paths go into a shape when they have any."""
+    about = {ABOUT_FIELDS_KEY: ABOUT_FIELDS} if any("output" in entry for entry in entries) else {}
+
     def build(shown: List[Any], paging: Answer) -> Answer:
-        return {"success": True, "app": {**listing, "actions": shown, "cut": cut}, **paging}
+        return {"success": True, "app": {**listing, "actions": shown, "cut": cut, **about}, **paging}
 
     return fitted_page(build, Window(entries, offset, listing["matching"]), READ_ACTIONS_ON, _too_long)
 
 
 def _one_action(listing: Mapping[str, Any], offset: int) -> Answer:
-    """One action that does not fit with its schemas: its output as an outline, else both as outlines, else neither
-    (the first that fits); each says so."""
+    """One action that does not fit as it is: shortened a step at a time, else its name and description alone (the
+    first that fits); each says so."""
     action = listing["actions"][0]
-    output_outlined = {**action, OUTPUT_KEY: _outlined(action.get(OUTPUT_KEY))}
-    outlined = {**action, **{key: _outlined(action.get(key)) for key in SCHEMA_KEYS}}
-    forms = ((output_outlined, ONE_OUTPUT_OUTLINED), (outlined, ONE_OUTLINED), (_brief(action), ONE_LEFT_OUT))
+    forms = (*((tightened(action, limits), ONE_TIGHTENED) for limits in LIMITS[1:]), (_brief(action), ONE_LEFT_OUT))
     answer: Answer = {}
     for entry, said in forms:
         answer = _paged(listing, [entry], [*listing["cut"], said.format(action=action.get("action"))], offset)
@@ -212,8 +169,8 @@ def _one_action(listing: Mapping[str, Any], offset: int) -> Answer:
 
 
 def fitted_listing(listing: Mapping[str, Any], offset: int) -> Answer:
-    """The app's listing as it reaches the model whole (module docstring): every action of the window with its
-    schemas when they all fit, else one action's schemas outlined, else the actions without their schemas."""
+    """The app's listing as it reaches the model whole (module docstring): every action of the window with what it
+    takes and answers when they all fit, else one action shortened, else the actions without them."""
     actions = list(listing["actions"])
     whole = _paged(listing, actions, list(listing["cut"]), offset)
     if whole["app"]["actions"] == actions:
@@ -260,6 +217,6 @@ async def list_dashboard_sources_tool(db: Session, workspace_id: UUID, params: D
 
 
 __all__ = [
-    "ACTIONS_PER_CALL", "SCHEMA_MAX_CHARS", "app_listing", "fitted", "fitted_listing", "list_dashboard_sources_tool",
+    "ACTIONS_PER_CALL", "app_listing", "fitted_listing", "list_dashboard_sources_tool",
     "about_search", "in_window_order", "named_whole", "searched",
 ]

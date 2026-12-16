@@ -7,8 +7,8 @@
 * D7: no value from a connected app reaches the model. A marker text in the fake executor's answer is nowhere in
   the trial tool's whole answer, as JSON; nor is the provider's error text when the app fails.
 * The sources tool lists the connected app's read actions at most ``ACTIONS_PER_CALL`` at a time with the sentence
-  that says which offset reads on and how to narrow them, narrows by ``search``, and gives a schema over the size
-  as its outline.
+  that says which offset reads on and how to narrow them, narrows by ``search``, and shortens one action with a
+  long input to fit.
 
 No network: the executor is a fake (``feed_run.default_executor``).
 """
@@ -261,7 +261,7 @@ def test_an_apps_actions_are_capped_with_a_sentence_that_says_how_to_narrow_them
     assert "give search with words of the action's name" in answer["read_on"]
 
 
-def test_search_narrows_the_actions_and_a_large_schema_is_its_outline(db, ws, owner, shop):
+def test_search_narrows_the_actions_and_one_action_with_a_long_input_fits(db, ws, owner, shop):
     app = shop[0]
     _more_actions(db, app)
 
@@ -272,8 +272,8 @@ def test_search_narrows_the_actions_and_a_large_schema_is_its_outline(db, ws, ow
     assert [action["action"] for action in items["actions"]][0] == f"{app}_LIST_ITEMS_07"
     assert items["matching"] == EXTRA_ACTIONS and items["about_search"] == sources.SOME_MATCH.format(every=1)
     assert [action["action"] for action in big["actions"]] == [f"{app}_GET_BIG_REPORT"]
-    assert set(big["actions"][0]["input"]) == {"outline"} and "y" * 80 not in json.dumps(big)
-    assert sources.SCHEMAS_CUT.format(count=1, most=sources.SCHEMA_MAX_CHARS) in big["cut"]
+    assert set(big["actions"][0]["input"]) == set(BIG_SCHEMA["properties"])
+    assert big["cut"] == [sources.ONE_TIGHTENED.format(action=f"{app}_GET_BIG_REPORT")]
 
 
 def test_a_viewer_cannot_list_the_sources(db, ws, shop):

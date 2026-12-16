@@ -27,6 +27,7 @@ from config import config
 from modules.tools.discovery import dashboard_source_search as search
 from modules.tools.discovery import handlers_dashboard_sources as sources
 from modules.tools.discovery import handlers_dashboards as handlers
+from services.dashboards.feeds.action_fields import input_listing, output_listing
 from tests.test_prd300_auto_reads_the_whole_guide import _follow, _reaches_whole
 
 WORKSPACE = uuid.UUID(int=14)
@@ -46,8 +47,9 @@ def _schema(fields, about):
 
 
 def _entry(name, label, what):
-    return {"action": name, "label": label, "what": what, "input": _schema(6, "A filter, as the provider writes it."),
-            "output": _schema(8, "One field of each thing the provider answers.")}
+    return {"action": name, "label": label, "what": what,
+            "input": input_listing(_schema(6, "A filter, as the provider writes it.")),
+            "output": output_listing(_schema(8, "One field of each thing the provider answers."))}
 
 
 def _calendar():

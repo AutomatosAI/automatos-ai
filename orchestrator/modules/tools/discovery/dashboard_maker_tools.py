@@ -32,7 +32,8 @@ CHANGE_SHOWN = "The new version is saved and shown now."
 CHANGE_WAITS = ("The new version is saved and waits for a workspace owner or admin to approve it. Until then everyone "
                 "sees the dashboard as it was.")
 ABOUT_FEEDS = "How each feed of the version shown now is doing, never a figure: the people who open it see those."
-NO_COUNTS = "Here a list's length is left out too, and data_outline names the keys the shape writes."
+OUTLINES = ("answer_outline is the names and types of what came back, never a value or how many there are. data_outline "
+            "names the keys this shape writes, for a tile to bind to.")
 CHECKED_FEED_KEYS = ("status", "error", "data_outline", "note")
 
 
@@ -62,8 +63,7 @@ def tried(told: Mapping[str, Any], answer: Mapping[str, Any], feed: Any) -> Dict
     """A trial as ``handlers_dashboards.outlined`` tells it, for a key or an agent: the raw answer's outline without
     its counts, and the keys the shape writes in place of the shaped data's outline; a new dict."""
     return {**told, "answer_outline": without_counts(told.get("answer_outline")),
-            "data_outline": data_keys_said(answer.get("data"), feed),
-            "about_outlines": f"{told.get('about_outlines')} {NO_COUNTS}"}
+            "data_outline": data_keys_said(answer.get("data"), feed)}
 
 
 def changed(db: Session, caller: PageCaller, params: Mapping[str, Any]) -> Dict[str, Any]:

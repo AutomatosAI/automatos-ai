@@ -43,15 +43,16 @@ def cache_app(db, app: str, label: str = "Test Shop") -> None:
 
 
 def cache_action(db, app: str, action: str, *, parameters: Any = None, response_schema: Any = None,
-                 description: str = "Lists the shop's orders.", tags: Any = None) -> None:
-    """One action of the app in the action cache, with its input and output schemas and the provider's marks
-    (``tags``: none when left out, as a row the sync found no marks for)."""
+                 description: str = "Lists the shop's orders.", tags: Any = None, metadata: Any = None) -> None:
+    """One action of the app in the action cache, with its input and output schemas, the provider's marks
+    (``tags``: none when left out, as a row the sync found no marks for) and the rest of what the catalogue gave
+    (``metadata``, where a synced row holds ``input_parameters`` and ``output_parameters``)."""
     db.add(ComposioActionCache(
         app_name=app, action_name=action, action_slug=action.lower().replace("_", "-"),
         display_name=action.replace("_", " ").title(), description=description,
         parameters={} if parameters is None else parameters,
         response_schema={} if response_schema is None else response_schema,
-        tags=[] if tags is None else tags,
+        tags=[] if tags is None else tags, action_metadata=metadata or {},
     ))
     db.flush()
 

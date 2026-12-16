@@ -39,6 +39,7 @@ from modules.tools.discovery.dashboard_guide_parts import GUIDE_INDEX, PARTS, pa
 from modules.tools.discovery import handlers_dashboard_sources as sources
 from modules.tools.discovery import dashboard_source_search as search
 from modules.tools.discovery import handlers_dashboards as handlers
+from modules.tools.discovery.fitted_answers import fits
 from modules.tools.discovery.room_reads import KEPT_FOR_LATER_RUNS, ROOM_CLASSES
 from services.a2ui_pages.catalogue import CATALOG_ID, DASHBOARD, RULES, catalog_document
 from services.a2ui_pages.document import checked_page, components_of, dashboard_surface_id
@@ -427,6 +428,26 @@ def test_a_version_saved_by_a_viewer_finds_no_dashboard(switched_on, monkeypatch
 
 # ── the trial's answer as Auto reads it ───────────────────────────────────────
 
+def test_a_trial_with_a_deep_answer_still_reaches_the_model_whole():
+    deep = {"list": 5, "first": {f"key_{n}": {"list": 2, "first": {f"inner_{m}": "text" for m in range(30)}}
+                                 for n in range(40)}}
+    told = {"success": True, "status": "ok", "error": None, "answer_outline": {"orders": deep},
+            "data_outline": {"value": "number"}, "took_ms": 1, "about_outlines": handlers.OUTLINES_ONLY}
+
+    cut = handlers.fitted_trial(told)
+
+    assert not fits(told) and fits(cut)
+    assert cut["data_outline"] == {"value": "number"} and handlers.OUTLINE_CUT in cut["about_outlines"]
+    assert set(cut["answer_outline"]) == {"orders"}
+    short = {**told, "answer_outline": {"total": "number"}}
+    assert handlers.fitted_trial(short) == short
+
+
+def test_the_trials_answer_says_what_was_noted_of_the_shapes_fields():
+    answer = {"status": "ok", "data": {"value": 0}, "outline": {}, "error": None, "took_ms": 1, "note": "Nothing there."}
+    assert handlers.outlined(answer, {"kind": "count", "rows": "/orders"})["note"] == "Nothing there."
+
+
 def test_the_trials_answer_keeps_the_outlines_and_drops_the_data():
     answer = {"status": "ok", "data": {"value": 4, "previous": 2, "change": 2}, "outline": {"orders": {"list": 4}},
               "error": None, "took_ms": 12}
@@ -483,17 +504,19 @@ def test_search_words_and_matching():
     assert search.found(numbered, ("07",), "SHOP07").names == ("SHOP07_LIST_ITEMS_07",)
 
 
-def test_a_schema_over_the_size_is_given_as_its_outline():
-    big = {"type": "object", "properties": {f"field_{i}": {"type": "string", "description": "x" * 80}
-                                            for i in range(60)}}
-    small = {"type": "object", "properties": {"limit": {"type": "integer"}}}
-    actions = [{"action": "SHOP_LIST_ORDERS", "input": big, "output": small}]
+def test_one_action_too_long_for_an_answer_is_shortened_and_says_so():
+    long = {f"field_{n}": {"type": "text", "what": "x" * 300} for n in range(30)}
+    entry = {"action": "SHOP_LIST_ORDERS", "label": "List orders", "what": "Lists orders.", "input": long,
+             "output": {"rows": {"/orders": {f"/field_{n}": "text" for n in range(60)}}}}
+    listing = {"app": "SHOP", "label": "Shop", "actions": [entry], "matching": 1, "cut": []}
 
-    listed, cut = sources.fitted(actions)
+    answer = sources.fitted_listing(listing, 0)
 
-    assert cut == 1 and listed[0]["output"] == small
-    assert set(listed[0]["input"]) == {"outline"} and "x" * 80 not in str(listed[0]["input"])
-    assert actions[0]["input"] is big
+    (shown,) = answer["app"]["actions"]
+    assert fits(answer) and answer["app"]["cut"] == [sources.ONE_TIGHTENED.format(action="SHOP_LIST_ORDERS")]
+    assert set(shown["input"]) == set(long) and shown["output"]["fields_left_out"] > 0
+    assert answer["app"]["about_fields"] == sources.ABOUT_FIELDS
+    assert entry["input"] is long
 
 
 # ── the model cannot choose the acting person ─────────────────────────────────

@@ -17,8 +17,8 @@ dispatcher ``platform_execute`` and by the tool's own name:
 * a long list of dashboards, and a dashboard whose document does not fit beside its record, are read whole page by
   page by following ``next_offset``, and the pieces put together are the document; a piece too long to show alone
   is named and left out, and the next offset moves on;
-* an app listing shaped like a real one (40 read actions, each with an input and an output schema) is read whole,
-  page by page, without its schemas, and naming one action whole gives its schemas;
+* an app listing shaped like a real one (40 read actions, each with its parameters and fields) is read whole, page
+  by page, without them, and naming one action whole gives them;
 * the sources with no app (core's reads, 60 connected apps, three modules of four record types) are read whole page
   by page, every read, app and record type once, and a short listing is unchanged;
 * a source's key written beside ``source`` is refused with a sentence that says it belongs inside ``source`` and
@@ -58,6 +58,7 @@ from services.a2ui_pages.catalogue import (
     DASHBOARD, FEED_COMPONENTS, LAYOUT_COMPONENTS, RECORD_COMPONENTS, RULES, catalog_document, describe_catalogue,
 )
 from services.a2ui_pages.document import checked_page, dashboard_surface_id
+from services.dashboards.feeds.action_fields import input_listing, output_listing
 from services.dashboards.feeds.definition import (
     EVERY_DEFAULT_SECONDS, EVERY_MAX_SECONDS, KIND_AUTOMATOS, KIND_DATASOURCE, KIND_MODULE, KIND_TOOL, MISPLACED_KEY,
     MISPLACED_PART_KEY, MISPLACED_SHAPE_KEY, MISPLACED_SHAPE_KIND, PARTS_WITH, SHAPE_TOP_KEYS, SOURCE_FORMS,
@@ -306,11 +307,11 @@ def _schema(fields, about):
 
 
 def _action(number):
-    """One read action shaped like a real one: a long description, an input and an output schema."""
+    """One read action shaped like a real one: a long description, its parameters and the fields it answers."""
     return {"action": f"{APP}_LIST_THINGS_{number:02d}", "label": f"List things {number}",
             "what": "Lists the things in the mailbox that match a query, newest first, with paging. " * 2,
-            "input": _schema(8, "A filter on the things to list, as the provider writes it."),
-            "output": _schema(10, "One field of each thing the provider answers.")}
+            "input": input_listing(_schema(8, "A filter on the things to list, as the provider writes it.")),
+            "output": output_listing(_schema(10, "One field of each thing the provider answers."))}
 
 
 @pytest.fixture
@@ -342,7 +343,7 @@ def test_an_app_listing_shaped_like_a_real_one_is_read_whole_without_its_schemas
     assert first["read_on"] == sources.READ_ACTIONS_ON.format(next_offset=first["page"]["next_offset"])
 
 
-def test_naming_one_action_whole_gives_its_schemas(mail_app):
+def test_naming_one_action_whole_gives_what_it_takes_and_answers(mail_app):
     name = f"{APP}_LIST_THINGS_07"
 
     answer = _sources(app=APP, search=name)

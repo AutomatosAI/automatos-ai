@@ -173,7 +173,7 @@ def _source_rules() -> List[str]:
         f"({_words(READ_WORDS | READ_FORMS)}), or the app marks it read-only and its name ends with one or "
         f"{_words(MARK_READ_WORDS)}; it never holds a word that changes, sends or does something "
         f"({_words(CHANGE_VERBS)} and more), and the app never marks it as one that creates, changes or deletes. Its "
-        "params fit the action's input schema.",
+        "params fit the action's input.",
         f"A parameter may be a time word: {{\"time\": one of {_words(TIME_WORDS)}, \"offset_days\"?: a whole "
         f"number, \"as\"?: one of {_words(TIME_FORMATS)}}}. {TIME_WORDS_RULE}",
         managers_only_rule(),
@@ -185,7 +185,8 @@ def _shape_rules() -> List[str]:
     return [
         f"A shape turns the answer into the small data a tile binds to. Its kind is one of {_words(SHAPE_KINDS)} "
         "(pairs, grid and a trend: the charts part). "
-        "rows is a JSON Pointer to a list in the answer; field, by and x.field are JSON Pointers inside one row.",
+        "rows is a JSON Pointer to a list in the answer; field, by and x.field are JSON Pointers inside one row. For an "
+        "app's action, copy them from its output in the sources list.",
         "value {field} gives {value}. count {rows, where?, compare?} gives {value}. sum, avg, min and max {rows, "
         "field, where?, compare?} give {value}. With compare {field, bucket}, they give {value, previous, change}: "
         "this bucket against the one before.",
@@ -212,8 +213,8 @@ def _shape_rules() -> List[str]:
         CHANGE_RULE,
         TILE_RULE,
         "An outline shows only the keys core knows from outside the answer (a tool feed: the fields its action's "
-        "output schema names; a module: the type's fields); other keys are only counted. When an output schema "
-        "names no field, never guess a field's name: choose an action whose output names its fields.",
+        "output lists; a module: the type's fields); other keys are only counted. Never guess a "
+        "field's name: when an output lists none, choose another action. A field the app does not have fails the feed.",
     ]
 
 

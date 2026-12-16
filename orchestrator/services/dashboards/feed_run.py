@@ -9,12 +9,14 @@
    the parameters' time words resolved now (``shapes.times.resolved_params``), inside
    ``asyncio.wait_for(..., config.DASHBOARD_FEED_TIMEOUT_SECONDS)``;
 3. the answer taken out of the executor's result (``output_of``, as ``services/socials_results.py`` reads it);
-4. ``rows_of``, ``looks_cut_off`` and ``apply_shape``: ``partial`` when the answer looks cut off, else ``ok``.
+4. ``rows_of``, ``looks_cut_off`` and ``apply_shape``: ``partial`` when the answer looks cut off, else ``ok``;
+5. ``feeds.unread_said.fields_said``: a field the shape names that no row has and the action's schema does not name
+   is a failed run with the closest names; any other field nothing was read from is the outcome's ``note``.
 
 The outcome is a status (``ok``, ``partial``, ``failed``, ``not_connected``, ``unavailable``), the shaped data or
 nothing, a sentence for a person or nothing, how long the run took, and on request the outline of the raw answer
 (``outline_of``: its structure, never a value). That outline shows only the keys core knows from outside the
-answer: the property names of the action's cached output schema (``response_schema``, ``schema_names``) and the
+answer: the property names of the action's cached output schema (``output_schema``, ``schema_names``) and the
 names the executor wraps an answer in (``ENVELOPE_KEYS``). When the stored schema names nothing, no key is shown
 and the outcome says so (``keys_hidden``). **The provider's own error text never reaches a person or a
 model:** it is logged on the server, and the outcome carries core's own sentence. A ``ShapeRefused`` sentence is
@@ -45,7 +47,9 @@ from services.dashboards.feeds.allowed import feed_problem
 from services.dashboards.feeds.connected import app_labels, cached_action, label_of
 from services.dashboards.feeds.definition import Feed
 from services.dashboards.feeds.problem import STATUS_FAILED, FeedProblem
+from services.dashboards.feeds.unread_said import declared_note, fields_said, lists_said
 from services.dashboards.shapes.apply import apply_shape, rows_of
+from services.dashboards.shapes.check import ROWS
 from services.dashboards.shapes.cutoff import looks_cut_off
 from services.dashboards.shapes.errors import ShapeRefused
 from services.dashboards.shapes.outline import outline_of, schema_names
@@ -70,7 +74,9 @@ DbWork = Callable[..., Awaitable[Any]]
 @dataclass(frozen=True)
 class FeedOutcome:
     """What one run of a feed gave: its state, the shaped data or nothing, a sentence for a person or nothing,
-    how long it took, and (on request) the outline of the raw answer."""
+    how long it took, and (on request) the outline of the raw answer. ``note`` is for a person who tries the feed: a
+    field the shape names that nothing was read from. ``declared_note`` is the one for a server key or an agent: what
+    the source's own description says of those fields, whatever came back (``feeds.unread_said``)."""
 
     status: str
     data: Optional[Dict[str, Any]]
@@ -78,17 +84,20 @@ class FeedOutcome:
     took_ms: int
     outline: Any = None
     keys_hidden: bool = False
+    note: Optional[str] = None
+    declared_note: Optional[str] = None
 
 
 @dataclass(frozen=True)
 class ToolCall:
     """What a run needs from the database before it calls out: why it may not run (or None), the app's name as a
-    person reads it, and the keys an outline of its answer may show (``known``: empty when the action's stored
-    output schema names nothing)."""
+    person reads it, the keys an outline of its answer may show (``known``: empty when the action's stored output
+    schema names nothing), and that schema."""
 
     problem: Optional[FeedProblem]
     label: str
     known: FrozenSet[str] = frozenset()
+    output_schema: Optional[Mapping[str, Any]] = None
 
 
 @functools.lru_cache(maxsize=1)
@@ -136,20 +145,21 @@ def took_since(started: float) -> int:
     return int((time.monotonic() - started) * MILLISECONDS)
 
 
-def known_keys(response_schema: Any) -> FrozenSet[str]:
+def known_keys(output_schema: Any) -> FrozenSet[str]:
     """The keys an outline of the action's answer may show: the property names of its cached output schema and the
     envelope's names; none at all when the schema names nothing."""
-    named = schema_names(response_schema)
+    named = schema_names(output_schema)
     return named | ENVELOPE_KEYS if named else frozenset()
 
 
 def tool_call_of(db: Session, workspace_id: Any, feed: Feed) -> ToolCall:
-    """Why the tool feed may not run in the workspace now (or None), its app's name for a sentence, and the keys
-    an outline of its answer may show."""
+    """Why the tool feed may not run in the workspace now (or None), its app's name for a sentence, the keys an
+    outline of its answer may show, and the action's output schema."""
     app, action = feed.source["app"], feed.source["action"]
     row = cached_action(db, app, action)
+    schema = row.output_schema if row is not None else None
     return ToolCall(problem=feed_problem(db, workspace_id, feed), label=label_of(app_labels(db, (app,)), app),
-                    known=known_keys(row.response_schema if row is not None else None))
+                    known=known_keys(schema), output_schema=schema)
 
 
 def refusal_of(result: Any) -> Optional[str]:
@@ -163,19 +173,30 @@ def refusal_of(result: Any) -> Optional[str]:
 
 
 def shaped_outcome(feed: Feed, answer: Any, params: Mapping[str, Any], now: datetime, started: float,
-                   known: Optional[FrozenSet[str]]) -> FeedOutcome:
-    """The shape applied to the answer: ``partial`` when it looks cut off, ``ok`` otherwise, ``failed`` with the
-    shape's own sentence when the answer does not fit. With ``known`` (None: no outline is asked for), the
-    outline of the answer showing only those keys."""
+                   known: Optional[FrozenSet[str]], output_schema: Any = None) -> FeedOutcome:
+    """The shape applied to the answer: ``partial`` when it looks cut off, ``ok`` otherwise, ``failed`` with a
+    sentence when the answer does not fit or a field of the shape does not exist (step 5). With ``known`` (None: no
+    outline is asked for), the outline of the answer showing only those keys."""
     outline = outline_of(answer, known) if known is not None else None
     hidden = known is not None and not known
+
+    def failed(sentence: str) -> FeedOutcome:
+        return FeedOutcome(STATUS_FAILED, None, sentence, took_since(started), outline, hidden)
+
     try:
         rows = rows_of(feed.shape, answer)
+    except ShapeRefused as refused:
+        return failed(refused.message + lists_said(output_schema, feed.shape.get(ROWS)))
+    try:
         data = apply_shape(feed.shape, answer, now=now)
     except ShapeRefused as refused:
-        return FeedOutcome(STATUS_FAILED, None, refused.message, took_since(started), outline, hidden)
+        return failed(refused.message)
+    said = fields_said(feed.shape, answer, output_schema)
+    if said.refused is not None:
+        return failed(said.refused)
     status = STATUS_PARTIAL if looks_cut_off(answer, rows, params) else STATUS_OK
-    return FeedOutcome(status, data, None, took_since(started), outline, hidden)
+    return FeedOutcome(status, data, None, took_since(started), outline, hidden, said.note,
+                       declared_note(feed.shape, output_schema))
 
 
 async def _called(feed: Feed, workspace_id: Any, call: ToolCall, executor: Any, now: datetime, started: float,
@@ -196,7 +217,8 @@ async def _called(feed: Feed, workspace_id: Any, call: ToolCall, executor: Any, 
     if refusal is not None:
         logger.warning("[dashboards] %s %s for the feed %s failed: %s", app, action, feed.key, refusal)
         return FeedOutcome(STATUS_FAILED, None, NO_ANSWER.format(label=label), took_since(started))
-    return shaped_outcome(feed, output_of(result), params, now, started, call.known if with_outline else None)
+    return shaped_outcome(feed, output_of(result), params, now, started, call.known if with_outline else None,
+                          call.output_schema)
 
 
 async def run_tool_feed(feed: Feed, workspace_id: Any, *, db_work: DbWork, executor: Optional[Any] = None,

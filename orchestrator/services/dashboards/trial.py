@@ -14,10 +14,12 @@
    and an automatos feed read now as the caller (``view_reads``). **With no request context** (Auto's tool has
    none), an automatos feed is not run: the answer is its read's declared outline, with no data.
 
-The answer is ``{"status", "data", "outline", "error", "took_ms", "keys_hidden"}``: the shaped data for a person,
+The answer is ``{"status", "data", "outline", "error", "took_ms", "keys_hidden", "note"}``: the shaped data for a person,
 and apart from it the outline of the raw answer (``outline_of``: its structure, never a value, showing only the keys
 core knows from outside the answer), so a caller that may show only structure (Auto) takes ``outline`` and leaves
-``data``. ``keys_hidden`` is true when a tool action's stored output schema names nothing, so no key is shown. The
+``data``. ``keys_hidden`` is true when a tool action's stored output schema names nothing, so no key is shown.
+``note`` says which field of the shape nothing was read from (``feeds.unread_said``), or is nothing; a server key and
+an agent get the one written from the source's own description alone (``note_for``). The
 route answers the same outline as Auto's tool: one behaviour. Problems raise ``PageProblem`` with a status and a sentence.
 """
 from __future__ import annotations
@@ -32,14 +34,15 @@ from core.auth.dependencies import RequestContext
 from services.dashboards.access import check_manager
 from services.dashboards.audit import FEED_TRIED, acts_since, audit_workspace
 from services.dashboards.feed_rows import utc_now
-from services.dashboards.feed_run import STATUS_OK, DbWork, FeedOutcome, run_tool_feed
+from services.dashboards.feed_run import DbWork, FeedOutcome, run_tool_feed
 from services.dashboards.feeds.allowed import feed_problem
 from services.dashboards.feeds.definition import KIND_AUTOMATOS, KIND_DATASOURCE, KIND_MODULE, KIND_TOOL, Feed, checked_feed
 from services.dashboards.feeds.errors import FeedRefused
 from services.dashboards.feeds.sources import list_sources
 from services.dashboards.locks import TRIALS_LOCK_NAMESPACE, hold_workspace
+from services.dashboards.makers import maker_of
 from services.dashboards.telemetry.runner import run_datasource_feed
-from services.dashboards.view_reads import automatos_outcome, module_outcome, outline_only
+from services.dashboards.view_reads import automatos_outcome, module_outcome, not_run_outcome
 from services.module_host.module_pages import UNFIT, PageCaller, PageProblem
 
 TRIAL_KEY = "trial"
@@ -107,10 +110,16 @@ def admit_trial(db: Session, caller: PageCaller, definition: Any) -> Feed:
     return feed
 
 
-def answer_of(outcome: FeedOutcome) -> Dict[str, Any]:
-    """A trial's answer: ``{"status", "data", "outline", "error", "took_ms", "keys_hidden"}``."""
+def note_for(caller: PageCaller, outcome: FeedOutcome) -> Optional[str]:
+    """What ``caller`` is told of the fields the shape names: a server key or an agent, only what the source's own
+    description says, since what was or was not in the answer can tell how long a list is."""
+    return outcome.note if maker_of(caller) is None else outcome.declared_note
+
+
+def answer_of(caller: PageCaller, outcome: FeedOutcome) -> Dict[str, Any]:
+    """A trial's answer: ``{"status", "data", "outline", "error", "took_ms", "keys_hidden", "note"}``."""
     return {"status": outcome.status, "data": outcome.data, "outline": outcome.outline, "error": outcome.error,
-            "took_ms": outcome.took_ms, "keys_hidden": outcome.keys_hidden}
+            "took_ms": outcome.took_ms, "keys_hidden": outcome.keys_hidden, "note": note_for(caller, outcome)}
 
 
 async def _outcome(feed: Feed, caller: PageCaller, db_work: DbWork, ctx: Optional[RequestContext],
@@ -124,7 +133,7 @@ async def _outcome(feed: Feed, caller: PageCaller, db_work: DbWork, ctx: Optiona
     if feed.kind == KIND_MODULE:
         return await db_work(module_outcome, caller, feed, now, True)
     if ctx is None:
-        return FeedOutcome(STATUS_OK, None, None, 0, outline_only(feed))
+        return not_run_outcome(feed, 0, with_outline=True)
     return await db_work(automatos_outcome, ctx, caller, feed, now, True)
 
 
@@ -138,10 +147,10 @@ async def try_feed(caller: PageCaller, definition: Any, *, db_work: DbWork, ctx:
     (``feed_run.default_executor()`` when None). Raises ``PageProblem`` (403, 422 or 429)."""
     feed = await db_work(admit_trial, caller, definition)
     outcome = await _outcome(feed, caller, db_work, ctx, executor, now or utc_now())
-    return answer_of(outcome)
+    return answer_of(caller, outcome)
 
 
 __all__ = [
-    "TOO_MANY_TRIES", "TRIAL_KEY", "admit_trial", "answer_of", "dashboard_sources", "record_trial", "too_many_tries",
-    "trial_left", "tried_details", "try_feed",
+    "TOO_MANY_TRIES", "TRIAL_KEY", "admit_trial", "answer_of", "dashboard_sources", "note_for", "record_trial",
+    "too_many_tries", "trial_left", "tried_details", "try_feed",
 ]

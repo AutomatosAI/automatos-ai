@@ -15,8 +15,9 @@ action's name. In this order, the first check that fails answers with its senten
    must hold the provider's read mark (``READ_MARK``, ``readOnlyHint``, read as the change marks are), none of the
    action's own words may be one of ``ACT_WORDS`` (a word with a version written onto it, ``testv2``, counts as the
    word), and the LAST of its own words must be a read word: one of ``READ_WORDS``, ``READ_FORMS`` or
-   ``MARK_READ_WORDS`` (``query``, for this path only). ``read`` and ``list`` are also things ("as read", "a list"),
-   so a read word in the middle of a name says nothing about what the action does.
+   ``MARK_READ_WORDS`` (``query``, ``report`` and ``reports``, for this path only). In a name whose last word is a
+   report, and there alone, ``run`` is no act word: running a report reads figures. ``read`` and ``list`` are also
+   things ("as read", "a list"), so a read word in the middle of a name says nothing about what the action does.
 
 The read mark (14 Dec 2026, the maintainer's decision): until then a mark could only refuse, and many real reads
 were refused because their read word is not first (``ACME_EVENTS_LIST``, ``ACME_ORDER_GET``,
@@ -30,6 +31,12 @@ and leaves out verbs that do something without changing a record (run, export, s
 the read word last ever apply to a name that begins with a read word: many act words are also things (a post, a
 share, a run), and ``ACME_LIST_POSTS`` reads as it always did. A row with no marks is judged by its name alone, as
 before. Only a list or tuple of texts is read as tags; anything else holds no mark.
+
+A report (16 Dec 2026, the maintainer's decision): the figures of an analytics app come from actions such as
+``ACME_RUN_REPORT`` and ``ACME_BATCH_RUN_REPORTS``, which ask for a report and change nothing. One is a read when the
+provider marks it read-only and its last word is ``report`` or ``reports``. Only ``run`` is let through: a report that
+is generated, exported or downloaded (``ACT_WORDS``) may leave a file behind each time the timer asks, and is refused;
+so is one whose first word says it is made, kept or sent (``REPORT_MAKING_WORDS``: ``ACME_EMAIL_REPORT``).
 
 A noun does not refuse a name: ``ACME_LIST_ORDERS`` and ``ACME_LIST_CHARGES`` read. So this rule has its own list
 of verbs, and never refuses by the lists core's send rules use (``modules/tools/discovery/send_words.py``), which
@@ -62,7 +69,16 @@ CHANGE_MARKS = (("destructivehint", "deletes"), ("updatehint", "changes"), ("cre
 # reads.
 READ_MARK = "readonlyhint"
 # Check 3, the read mark's path only: words a marked name may end with besides the read words (``ACME_FREE_BUSY_QUERY``).
-MARK_READ_WORDS = frozenset({"query"})
+REPORT_WORDS = frozenset({"report", "reports"})
+MARK_READ_WORDS = frozenset({"query"}) | REPORT_WORDS
+# In a name that ends with one of REPORT_WORDS, the act words that only ask for the report (16 Dec 2026).
+REPORT_ACT_WORDS = frozenset({"run"})
+# In such a name, the first words that say a report is made, kept or sent, not read. Only the first word is held
+# against them: most are also things (``ACME_LIST_ORDERS``), and a report may be of one.
+REPORT_MAKING_WORDS = frozenset({
+    "save", "email", "mail", "file", "request", "queue", "order", "store", "record", "log", "make", "build", "produce",
+    "prepare", "deliver", "draft", "compose", "commission",
+})
 # Check 3, the read mark's path only: the closed list of words that say an action does something (14 Dec 2026).
 ACT_WORDS = frozenset({
     "execute", "run", "trigger", "post", "reply", "forward", "share", "submit", "start", "stop", "enable", "disable",
@@ -80,6 +96,7 @@ ACT_WORDS = frozenset({
 
 _NOT_A_WORD = re.compile(r"[^a-z0-9]+")
 _VERSIONED = re.compile(r"([a-z]+)v[0-9]+")
+_NUMBERED = re.compile(r"([a-z]+?)v?[0-9]+")
 _READ_WORDS_SAID = "get, list, fetch, search, find, retrieve, read, lookup or count"
 
 MARKED = "{action} is marked as an action that {does} something: a feed runs only an action that reads."
@@ -89,11 +106,11 @@ ACTS = ("{action} holds the word {word}, so it may do something: the provider's 
         "only a name with no such word.")
 MARK_NOT_ENOUGH = ("{action} is marked read-only by the provider, but the mark alone is not enough: a feed runs a marked "
                    "action only when its name, after its app's name, begins with one of " + _READ_WORDS_SAID
-                   + ", or ends with one of them or query.")
+                   + ", or ends with one of them, query or report.")
 NO_READ_WORD = ("{action} does not begin with a word that says it reads, and the provider does not mark it as "
                 "read-only either: a feed runs only an action whose name, after its app's name, begins with one of "
-                + _READ_WORDS_SAID + ", or one the provider marks as read-only whose name ends with one of them or "
-                "query.")
+                + _READ_WORDS_SAID + ", or one the provider marks as read-only whose name ends with one of them, "
+                "query or report.")
 
 
 def name_words(action: str) -> Tuple[str, ...]:
@@ -159,8 +176,22 @@ def _first(words: Tuple[str, ...], which: Callable[[str], Optional[str]]) -> Opt
 
 
 def _ends_with_a_read_word(own: Tuple[str, ...]) -> bool:
-    """Whether the last of the action's own words ``own`` is a read word, ``query`` included (check 3)."""
+    """Whether the last of the action's own words ``own`` is a read word, ``MARK_READ_WORDS`` included (check 3)."""
     return bool(own) and own[-1] in READ_WORDS | READ_FORMS | MARK_READ_WORDS
+
+
+def _acts(own: Tuple[str, ...]) -> Optional[str]:
+    """The act word among the action's own words ``own``, or None. A report's name is read by ``_report_acts``."""
+    return _report_acts(own) if own and own[-1] in REPORT_WORDS else _first(own, act_word)
+
+
+def _report_acts(own: Tuple[str, ...]) -> Optional[str]:
+    """The word of a report's name that says it does more than read: a change verb or an act word (``run`` apart),
+    with a number written onto it too (``delete1``), or a first word of ``REPORT_MAKING_WORDS``."""
+    plain = tuple(found.group(1) if (found := _NUMBERED.fullmatch(word)) else word for word in own)
+    if plain[0] in REPORT_MAKING_WORDS:
+        return plain[0]
+    return next((word for word in plain if word in CHANGE_VERBS | ACT_WORDS - REPORT_ACT_WORDS), None)
 
 
 def _marked_read_problem(text: str, own: Tuple[str, ...], tags: Any) -> Optional[str]:
@@ -168,7 +199,7 @@ def _marked_read_problem(text: str, own: Tuple[str, ...], tags: Any) -> Optional
     refused for an act word among the action's own words ``own``, then for a last word that is no read word."""
     if not read_mark(tags):
         return NO_READ_WORD.format(action=text)
-    word = _first(own, act_word)
+    word = _acts(own)
     if word is not None:
         return ACTS.format(action=text, word=word)
     return None if _ends_with_a_read_word(own) else MARK_NOT_ENOUGH.format(action=text)
@@ -177,8 +208,8 @@ def _marked_read_problem(text: str, own: Tuple[str, ...], tags: Any) -> Optional
 def read_only_problem(action: str, app: str, tags: Any) -> Optional[str]:
     """None when the action reads by the module docstring's three checks: no change mark in ``tags``, no change
     verb in its name, and its name begins with a read word after ``app``'s own words, or ``tags`` hold the
-    provider's read mark, no act word is among its own words and the last of them is a read word. Otherwise the sentence of the first check that
-    fails."""
+    provider's read mark, no act word is among its own words and the last of them is a read word. Otherwise the
+    sentence of the first check that fails."""
     text = str(action or "").upper()
     does = change_mark(tags)
     if does is not None:
@@ -193,5 +224,5 @@ def read_only_problem(action: str, app: str, tags: Any) -> Optional[str]:
 
 
 __all__ = ["ACT_WORDS", "CHANGE_MARKS", "CHANGE_VERBS", "MARK_READ_WORDS", "READ_FORMS", "READ_MARK", "READ_WORDS",
-           "act_word", "change_mark", "change_verb", "marks_of", "name_words", "own_words", "read_mark",
-           "read_only_problem"]
+           "REPORT_ACT_WORDS", "REPORT_MAKING_WORDS", "REPORT_WORDS", "act_word", "change_mark", "change_verb", "marks_of", "name_words",
+           "own_words", "read_mark", "read_only_problem"]

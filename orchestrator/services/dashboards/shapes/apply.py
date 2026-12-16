@@ -151,16 +151,47 @@ SHAPED_DATA_KEYS = frozenset({
 })
 
 
-def shaped_keys(shape: Any) -> FrozenSet[str]:
-    """Every key the shaped data of ``shape`` can hold: the keys the shapes write (``SHAPED_DATA_KEYS``) and a
-    table's column keys, which its definition gives. Core knows them from the shape, never from the answer, so an
-    outline of shaped data may show them (``outline.outline_of``). Anything that is not a shape gives the fixed
-    keys alone."""
+def _column_keys(shape: Any) -> FrozenSet[str]:
+    """A table's column keys, which its definition gives; none for anything else."""
     columns = shape.get(COLUMNS) if isinstance(shape, Mapping) else None
-    if not isinstance(columns, list):
+    named = [column.get(table_keys.KEY) for column in columns if isinstance(column, Mapping)] if isinstance(
+        columns, list) else []
+    return frozenset(key for key in named if isinstance(key, str))
+
+
+# The keys each kind writes besides those its own parts add (``_added_keys``).
+_KIND_KEYS: Mapping[str, FrozenSet[str]] = {
+    **{kind: frozenset({VALUE}) for kind in (VALUE, *NUMBER_KINDS)},
+    SERIES: frozenset({group_keys.POINTS, X, Y}),
+    TOP: frozenset({group_keys.ROWS, group_keys.KEY, group_keys.VALUE}),
+    TABLE: frozenset({table_keys.ROWS, table_keys.TOTAL}),
+    PAIRS: frozenset({group_keys.POINTS, X, Y, table_keys.TOTAL}),
+    GRID: frozenset({group_keys.POINTS, X, POINT_GROUP, Y, table_keys.TOTAL}),
+}
+
+
+def _added_keys(shape: Mapping[str, Any]) -> FrozenSet[str]:
+    """The keys a shape's own parts add: a comparison's, a trend's, a point's label and a table's columns."""
+    return frozenset({
+        *((aggregate_keys.PREVIOUS, aggregate_keys.CHANGE) if COMPARE in shape else ()),
+        *((TREND, X, Y) if TREND in shape else ()), *((POINT_LABEL,) if LABEL in shape else ()),
+        *_column_keys(shape),
+    })
+
+
+def shaped_keys(shape: Any) -> FrozenSet[str]:
+    """Every key an outline of shaped data may show: the keys the shapes write (``SHAPED_DATA_KEYS``) and a table's
+    column keys. Core knows them from the shape, never from the answer (``outline.outline_of``)."""
+    return SHAPED_DATA_KEYS | _column_keys(shape)
+
+
+def written_keys(shape: Any) -> FrozenSet[str]:
+    """The keys this one ``shape`` writes, its kind's and its own parts', for a caller who is told the keys in place
+    of the data. Anything that is not a shape gives every key the shapes write (``SHAPED_DATA_KEYS``)."""
+    kind = shape.get(KIND) if isinstance(shape, Mapping) else None
+    if not isinstance(kind, str) or kind not in _KIND_KEYS:
         return SHAPED_DATA_KEYS
-    named = {column.get(table_keys.KEY) for column in columns if isinstance(column, Mapping)}
-    return SHAPED_DATA_KEYS | {key for key in named if isinstance(key, str)}
+    return _KIND_KEYS[kind] | _added_keys(shape)
 
 
-__all__ = ["SHAPED_DATA_KEYS", "SHAPED_MAX_BYTES", "apply_shape", "rows_of", "shaped_keys"]
+__all__ = ["SHAPED_DATA_KEYS", "SHAPED_MAX_BYTES", "apply_shape", "rows_of", "shaped_keys", "written_keys"]

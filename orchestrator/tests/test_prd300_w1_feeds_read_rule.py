@@ -7,8 +7,10 @@
   the provider's read mark, read without regard to case or spaces, and refused without it; a read mark never
   outweighs a change mark or a change verb in the name; tags that are not a list or tuple of texts hold no mark.
 * On the mark's path only, an act word among the action's own words (``ACT_WORDS``, a versioned form included)
-  refuses it with its own sentence, and so does a name whose last own word is no read word (``query`` counts):
-  the mark alone is never enough. A name that begins with a read word is judged as before.
+  refuses it with its own sentence, and so does a name whose last own word is no read word (``query`` and
+  ``report`` count): the mark alone is never enough. A name that begins with a read word is judged as before.
+* A report (16 Dec 2026, the maintainer's decision): with the read mark, a name that ends with ``report`` or
+  ``reports`` reads, and ``run`` does not refuse it. Nothing else about a report's name is let through.
 * The marks on their own: only a list or tuple of texts is read, without regard to case and surrounding spaces.
 * The version rule: a change verb with ``v`` and digits written onto it counts as that verb.
 * The app's own words are taken off the front once, and only when the name starts with all of them.
@@ -22,21 +24,21 @@ from __future__ import annotations
 import pytest
 
 from services.dashboards.feeds.read_rule import (
-    ACT_WORDS, CHANGE_VERBS, MARK_READ_WORDS, READ_FORMS, READ_MARK, READ_WORDS, act_word, change_mark, change_verb,
-    own_words, read_mark, read_only_problem,
+    ACT_WORDS, CHANGE_VERBS, MARK_READ_WORDS, READ_FORMS, READ_MARK, READ_WORDS, REPORT_ACT_WORDS, REPORT_WORDS,
+    act_word, change_mark, change_verb, own_words, read_mark, read_only_problem,
 )
 
 MARKED = "{action} is marked as an action that {does} something: a feed runs only an action that reads."
 CHANGES = "{action} holds the word {word}, so it may change or send something: a feed runs only an action that reads."
 MARK_NOT_ENOUGH = ("{action} is marked read-only by the provider, but the mark alone is not enough: a feed runs a marked "
                    "action only when its name, after its app's name, begins with one of get, list, fetch, search, "
-                   "find, retrieve, read, lookup or count, or ends with one of them or query.")
+                   "find, retrieve, read, lookup or count, or ends with one of them, query or report.")
 ACTS = ("{action} holds the word {word}, so it may do something: the provider's read-only mark alone lets through only "
         "a name with no such word.")
 NO_READ_WORD = ("{action} does not begin with a word that says it reads, and the provider does not mark it as "
                 "read-only either: a feed runs only an action whose name, after its app's name, begins with one of "
                 "get, list, fetch, search, find, retrieve, read, lookup or count, or one the provider marks as "
-                "read-only whose name ends with one of them or query.")
+                "read-only whose name ends with one of them, query or report.")
 
 NO_CHANGE_MARK = [None, [], ["readOnlyHint"], ["important"]]
 NO_READ_MARK = [None, [], ["important"], ["idempotentHint"]]
@@ -201,6 +203,50 @@ def test_a_change_mark_beside_a_read_mark_still_refuses():
         MARKED.format(action="SHOPIFY_LIST_ORDERS", does="deletes"))
 
 
+# --------------------------------------------------------------------------- reports (16 Dec 2026)
+
+REPORTS = ["ACME_RUN_REPORT", "ACME_BATCH_RUN_REPORTS", "ACME_RUN_PIVOT_REPORT", "ACME_RUN_REALTIME_REPORT",
+           "ACME_SALES_REPORT"]
+
+
+@pytest.mark.parametrize("tags", READ_MARKS)
+@pytest.mark.parametrize("action", REPORTS)
+def test_a_report_the_provider_marks_read_only_is_a_read(action, tags):
+    assert read_only_problem(action, "ACME", tags) is None
+
+
+@pytest.mark.parametrize("tags", NO_READ_MARK)
+@pytest.mark.parametrize("action", REPORTS)
+def test_a_report_without_the_read_mark_is_refused(action, tags):
+    assert read_only_problem(action, "ACME", tags) == NO_READ_WORD.format(action=action)
+
+
+@pytest.mark.parametrize("tags, does", CHANGE_MARK)
+@pytest.mark.parametrize("action", REPORTS)
+def test_a_report_marked_as_a_change_is_refused_even_beside_the_read_mark(action, tags, does):
+    assert read_only_problem(action, "ACME", ["readOnlyHint", *tags]) == MARKED.format(action=action, does=does)
+
+
+@pytest.mark.parametrize("action, word", [
+    ("ACME_GENERATE_REPORT", "generate"), ("ACME_EXPORT_REPORT", "export"), ("ACME_DOWNLOAD_REPORT", "download"),
+    ("ACME_EMAIL_REPORT", "email"), ("ACME_SAVE_REPORT", "save"), ("ACME_REQUEST_REPORT", "request"),
+    ("ACME_QUEUE2_REPORT", "queue"), ("ACME_DELETE1_REPORT", "delete"), ("ACME_EXPORT2_REPORT", "export"),
+    ("ACME_SCHEDULE_RUN_REPORT", "schedule"), ("ACME_RUN_AND_SHARE_REPORT", "share"),
+])
+def test_a_report_that_does_more_than_run_is_refused_naming_the_word(action, word):
+    assert read_only_problem(action, "ACME", ["readOnlyHint"]) == ACTS.format(action=action, word=word)
+
+
+@pytest.mark.parametrize("action, word", [("ACME_CREATE_REPORT", "create"), ("ACME_RUN_UPDATE_REPORT", "update")])
+def test_a_report_with_a_change_verb_is_refused(action, word):
+    assert read_only_problem(action, "ACME", ["readOnlyHint"]) == CHANGES.format(action=action, word=word)
+
+
+@pytest.mark.parametrize("action", ["ACME_RUN_REPORT_TASK", "ACME_REPORT_RUN", "ACME_RUN_WORKFLOW", "ACME_RUN_QUERY"])
+def test_run_is_let_through_only_in_a_name_that_ends_with_a_report(action):
+    assert read_only_problem(action, "ACME", ["readOnlyHint"]) == ACTS.format(action=action, word="run")
+
+
 # --------------------------------------------------------------------------- the marks on their own
 
 
@@ -287,4 +333,5 @@ def test_the_lists_are_pinned():
     assert READ_MARK == "readonlyhint"
     assert {"execute", "run", "export", "sync", "test", "download", "generate", "process"} <= ACT_WORDS
     assert ACT_WORDS.isdisjoint(CHANGE_VERBS) and ACT_WORDS.isdisjoint(READ_WORDS | READ_FORMS)
-    assert MARK_READ_WORDS == {"query"}
+    assert MARK_READ_WORDS == {"query", "report", "reports"}
+    assert REPORT_WORDS == {"report", "reports"} and REPORT_ACT_WORDS == {"run"}

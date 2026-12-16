@@ -37,15 +37,15 @@ def sources_parameters() -> Dict[str, Any]:
             "app": {
                 "type": "string",
                 "description": ("Optional: a connected app's name as this tool's apps list gives it. With it, the "
-                                "answer lists that app's read actions, each with its input and output schema."),
+                                "answer lists that app's read actions, each with its parameters and fields."),
             },
             "search": {
                 "type": "string",
                 "description": ("Optional, with app: words of what to read, such as \"list orders\" or "
                                 "\"events\", matched in each action's name, display name and description, "
                                 "singular or plural, those that match every word first (when none matches, every "
-                                "read action is listed); or one action's whole name to see its input and output "
-                                "schemas."),
+                                "read action is listed); or one action's whole name to see what it takes and "
+                                "answers."),
             },
             "offset": {"type": "integer", "minimum": 0, "description": OFFSET_WORDS},
             "datasource": {

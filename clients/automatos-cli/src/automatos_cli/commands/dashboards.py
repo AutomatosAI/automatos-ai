@@ -7,6 +7,7 @@ always waits for a person. No command answers a dashboard's figures: ``get`` say
 from __future__ import annotations
 
 import copy
+import json
 import sys
 from typing import Any, Dict, List, Mapping, Optional, Tuple
 
@@ -14,12 +15,14 @@ import click
 
 from automatos_cli.commands.options import common_options
 from automatos_cli.context import AppContext
-from automatos_cli.errors import ActionError
+from automatos_cli.errors import ActionError, CliError
 from automatos_cli.output import OutputMode, emit_data, emit_json
 from automatos_cli.params import load_json_object
 from automatos_cli.waiting import (
-    DEFAULT_WAIT_INTERVAL, DEFAULT_WAIT_TIMEOUT, FEED_ACTION_TIMEOUT, execute_action_with_wait, run_and_emit,
+    DEFAULT_WAIT_INTERVAL, DEFAULT_WAIT_TIMEOUT, FEED_ACTION_TIMEOUT, execute_action_with_wait,
+    run_and_emit as _run_and_emit,
 )
+from automatos_cli.wording import in_commands, reworded
 
 READ, HISTORY = "platform_read_dashboard", "platform_read_dashboard_history"
 AUDIENCES = click.Choice(["managers", "workspace"], case_sensitive=False)
@@ -27,6 +30,15 @@ GUIDE_PARTS = click.Choice(["page", "rules", "components", "charts", "example"],
 FEEDS_EXTENSION = "app_automatos_feeds"
 DOCUMENT_HELP = "The dashboard document as JSON, @file.json, or '-' for stdin."
 Rows = Tuple[Tuple[str, ...], List[Tuple[Any, ...]]]
+
+
+def run_and_emit(ctx: AppContext, action: str, params: Mapping[str, Any], **options: Any) -> None:
+    """Run the action and print its answer, its sentences naming this command line's commands."""
+    try:
+        _run_and_emit(ctx, action, params, reword=reworded, **options)
+    except CliError as refused:
+        refused.args = (in_commands(str(refused)),)
+        raise
 
 
 def _drop_none(raw: Mapping[str, Any]) -> Dict[str, Any]:
@@ -122,6 +134,11 @@ def dashboards_get(ctx: AppContext, dashboard_id: str, offset: Optional[int], do
     run_and_emit(ctx, READ, _drop_none({"dashboard_id": dashboard_id, "offset": offset}))
 
 
+def _guide_line(line: Any) -> str:
+    """One line of the guide: a sentence in this command line's words, or an example as JSON to copy."""
+    return reworded(line) if isinstance(line, str) else json.dumps(line, indent=2, ensure_ascii=False)
+
+
 @dashboards_group.command("guide", help="Read one part of the guide to making a dashboard.")
 @common_options
 @click.argument("part", type=GUIDE_PARTS)
@@ -132,14 +149,14 @@ def dashboards_guide(ctx: AppContext, part: str, offset: Optional[int]) -> None:
     lines = res.data.get("lines") if isinstance(res.data, Mapping) else None
     if ctx.output_mode == OutputMode.TABLE and isinstance(lines, list):
         _more(res.data)
-        click.echo("\n".join(str(line) for line in lines))
+        click.echo("\n".join(_guide_line(line) for line in lines))
         return
-    emit_data(res.data, ctx.output_mode, raw_payload=res.raw_rpc)
+    emit_data(reworded(res.data), ctx.output_mode, raw_payload=res.raw_rpc)
 
 
 @dashboards_group.command("sources", help="List what a dashboard's feeds can read.")
 @common_options
-@click.option("--app", default=None, help="A connected app's name: its read actions and their schemas.")
+@click.option("--app", default=None, help="A connected app's name: its read actions, what each takes and the fields it answers.")
 @click.option("--search", default=None, help="With --app: words that narrow its actions, or one action's name.")
 @click.option("--datasource", default=None, help="A telemetry datasource's id.")
 @click.option("--offset", type=int, default=None, help="Where to start, when an answer says there is more.")
