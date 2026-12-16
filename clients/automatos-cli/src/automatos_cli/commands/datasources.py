@@ -67,7 +67,7 @@ def datasources_list(ctx: AppContext) -> None:
             d.get("name"),
             d.get("engine"),
             d.get("auth_mode"),
-            "on" if d.get("allow_agent_read") else "off",
+            "on" if d.get("allow_agent_read") is True else "off",
             d.get("credential_name") or d.get("credential_id") or "-",
         )
         for d in items

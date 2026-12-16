@@ -226,11 +226,27 @@ def test_compose_dashboard_tool_multiseries_d7_agent_grants_and_maker_mode(db, w
     )
     assert res_viewer["success"] is False
 
-    # 5. Maker mode (server key): runs figureless check and returns neutral Series 1..N document
-    async def _fake_checked(caller, p, did, work):
-        return {"success": True, "message": "checked", "feeds": {"http_requests": {"status": "ok"}}}
+    # 5. Maker mode (server key): runs REAL draft_states ONCE (zero double-trialing, P1-2) and returns neutral Series 1..N
+    from services.dashboards import draft as draft_svc
+    from services.dashboards.feed_run import STATUS_OK, FeedOutcome
 
-    monkeypatch.setattr(hd.makers_tools, "checked", _fake_checked)
+    maker_runs: list[str] = []
+
+    async def _fake_ds_run(feed_obj, ws_id, *, db_work=None, now=None):
+        maker_runs.append(feed_obj.key)
+        return FeedOutcome(
+            status=STATUS_OK,
+            data={
+                "series": [
+                    {"label": "secret-pod-a", "points": [{"x": "2026-12-16T00:00:00Z", "y": 1.0}]},
+                    {"label": "secret-pod-b", "points": [{"x": "2026-12-16T00:00:00Z", "y": 2.0}]},
+                ]
+            },
+            error=None,
+            took_ms=5,
+        )
+
+    monkeypatch.setattr(draft_svc, "run_datasource_feed", _fake_ds_run)
     res_maker = asyncio.run(
         compose_dashboard_tool(
             db,
@@ -243,5 +259,54 @@ def test_compose_dashboard_tool_multiseries_d7_agent_grants_and_maker_mode(db, w
         )
     )
     assert res_maker["success"] is True and "document" in res_maker
+    assert maker_runs == ["http_requests"]
     maker_chart = next(c for c in res_maker["document"]["createSurface"]["components"] if c["id"] == "http_requests")
-    assert [s["label"] for s in maker_chart["series"]] == ["Series 1", "Series 2", "Series 3"]
+    assert [s["label"] for s in maker_chart["series"]] == ["Series 1", "Series 2"]
+
+    # 6. JSON-string tiles & JSON-string tile items decoded cleanly (P1-3)
+    import json
+
+    res_json_tiles = asyncio.run(
+        compose_dashboard_tool(
+            db,
+            ws,
+            {
+                "_driving_user_id": owner_pk,
+                "_agent_id": auto.id,
+                "title": "JSON Tiles",
+                "tiles": json.dumps([json.dumps(params_open["tiles"][1])]),
+            },
+        )
+    )
+    assert res_json_tiles["success"] is True and res_json_tiles["tile_count"] == 1
+
+    # 7. Non-Mapping params cleanly refused with zero AttributeError (P1-4)
+    for bad in (None, "bad", []):
+        with pytest.raises(Exception):
+            compose_of(bad)
+        r_bad = asyncio.run(compose_dashboard_tool(db, ws, bad))
+        assert r_bad["success"] is False
+
+    # 8. 429 trial quota breaks multi-series loop early instead of hammering remaining tiles (P2-5)
+    from services.module_host.module_pages import PageProblem
+
+    calls_429: list[int] = []
+
+    async def _raise_429(*a, **kw):
+        calls_429.append(1)
+        raise PageProblem(429, "Too many tries")
+
+    monkeypatch.setattr(hd, "try_feed", _raise_429)
+    res_429 = asyncio.run(
+        compose_dashboard_tool(
+            db,
+            ws,
+            {
+                "_driving_user_id": owner_pk,
+                "_agent_id": auto.id,
+                "title": "Two Series Quota",
+                "tiles": [params_open["tiles"][0], {**params_open["tiles"][0], "label": "Second Series"}],
+            },
+        )
+    )
+    assert res_429["success"] is True and len(calls_429) == 1

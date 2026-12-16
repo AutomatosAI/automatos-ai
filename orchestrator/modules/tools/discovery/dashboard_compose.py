@@ -14,6 +14,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from modules.tools.discovery.dashboard_tile import SHOWN_STATUSES, telemetry_series_labels
+from modules.tools.execution.params_text import json_container, params_object
 from modules.tools.execution.schema_reads import normalize_dashboard_feed_params
 from services.dashboards.access import as_uuid, check_manager
 from services.dashboards.compose_dashboard import (
@@ -41,12 +42,20 @@ class BuiltCompose:
     dashboard_id: Optional[str]
 
 
-def _normalize_compose_params(params: Mapping[str, Any]) -> Dict[str, Any]:
+def _normalize_compose_params(params: Any) -> Dict[str, Any]:
+    if not isinstance(params, Mapping):
+        return {}
     raw_tiles = params.get("tiles")
+    if isinstance(raw_tiles, str):
+        decoded = json_container(raw_tiles)
+        if isinstance(decoded, list):
+            raw_tiles = decoded
     if not isinstance(raw_tiles, list):
         return dict(params)
     norm_tiles: List[Any] = []
     for item in raw_tiles:
+        if isinstance(item, str):
+            item = params_object(item)
         if isinstance(item, Mapping):
             norm_tiles.append(normalize_dashboard_feed_params("platform_show_dashboard_tile", dict(item)))
         else:

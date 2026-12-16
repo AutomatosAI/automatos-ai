@@ -7,11 +7,11 @@ says so in ``MAKER_PARAM`` (``dashboard_standing``), and the call is made as tha
 (``dashboard_maker_tools``), because they have no screen to hand a draft to. The tools for the rest of what the routes
 do (a title or audience, the history, going back, a refresh, a delete) live in ``handlers_dashboard_manage``.
 
-All seven call the dashboards service (``services.dashboards``), which runs the same checks as the dashboard routes:
+All eight call the dashboards service (``services.dashboards``), which runs the same checks as the dashboard routes:
 who may open, make and change a dashboard, the page check, the feeds' checks, the workspace's limits and approval.
 The handlers add none of those rules and remove none. Who the call is made for comes from ``_driving_user_id`` (and
 ``_driving_super_admin``), which the executor sets from the server's context and never from anything the model
-wrote (``role_of_user``, as the module-page tools); all seven are driver-aware. A read made for nobody reads as a
+wrote (``role_of_user``, as the module-page tools); all eight are driver-aware. A read made for nobody reads as a
 viewer with no person; the others are a manager's, so a call made for nobody is refused by the service.
 
 While ``DASHBOARDS_ENABLED`` is off, every call is refused with a sentence before anything is read. A refusal is
@@ -417,39 +417,78 @@ def _multi_series_from_trial(built: Any, trial: Mapping[str, Any]) -> Optional[l
     return series if isinstance(series, list) and len(series) > 1 else None
 
 
+async def _compose_for_maker(
+    caller: PageCaller,
+    built: Any,
+    dashboard_id: Any,
+    work: Any,
+) -> Dict[str, Any]:
+    """Run ``draft_states`` once for a server key / unattended agent, wire neutral multi-series, and return."""
+    from services.dashboards.draft import draft_states
+    from services.dashboards.figureless import FEEDS_KEY, feeds_said
+
+    checked_draft, states = await draft_states(caller, built.document, dashboard_id, db_work=work, ctx=None)
+    series_by_key = {
+        tile.asked.key: raw
+        for tile in telemetry_series_tiles(built)
+        if (raw := multi_series_from_trial(states.get(tile.asked.key) or {})) is not None
+    }
+    if series_by_key:
+        built = await work(rebuild_composed_multi_series, caller, built, series_by_key)
+    final_doc = built.document if series_by_key else checked_draft.document
+    said = feeds_said(states, final_doc)
+    feeds = {
+        key: {name: entry[name] for name in makers_tools.CHECKED_FEED_KEYS if entry.get(name) is not None}
+        for key, entry in said.items()
+    }
+    return {
+        "success": True,
+        "message": makers_tools.CHECKED,
+        FEEDS_KEY: feeds,
+        "document": final_doc,
+        "tile_count": len(built.composed.tiles),
+    }
+
+
+async def _expand_human_multi_series(caller: PageCaller, built: Any, work: Any) -> Any:
+    """Trial telemetry series tiles on human turns to auto-wire multi-series charts; stop early on 429 quota."""
+    series_by_key: Dict[str, list] = {}
+    for tile in telemetry_series_tiles(built):
+        try:
+            trial = await try_feed(caller, trial_feed_for_tile(tile), db_work=work, ctx=None)
+        except PageProblem as problem:
+            if problem.status == 429:
+                break
+            continue
+        raw_series = multi_series_from_trial(trial)
+        if raw_series is not None:
+            series_by_key[tile.asked.key] = raw_series
+    if not series_by_key:
+        return built
+    return await work(rebuild_composed_multi_series, caller, built, series_by_key)
+
+
 async def compose_dashboard_tool(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """platform_compose_dashboard: synthesize a multi-tile A2UI dashboard on the server, auto-wire multi-series
     telemetry charts (respecting D7 neutral labels when allow_agent_read=False or on maker turns), and hand over
-    as a draft (or figureless check + document on maker turns)."""
+    as a draft (or single-pass figureless check + document on maker turns)."""
     off = switched_off()
     if off is not None:
         return off
+    if not isinstance(params, Mapping):
+        from services.dashboards.compose_dashboard import BAD_TILES
+
+        return refusal(BAD_TILES)
     from api.dashboards_common import committing_work
 
     work = committing_work(db)
-    dashboard_id = id_of(params)
     try:
+        dashboard_id = id_of(params)
         caller = await work(driving_caller, workspace_id, params)
         built = await work(build_composed_draft, caller, params, dashboard_id)
-        series_by_key: Dict[str, list] = {}
-        for tile in telemetry_series_tiles(built):
-            try:
-                trial = await try_feed(caller, trial_feed_for_tile(tile), db_work=work, ctx=None)
-            except PageProblem:
-                continue
-            raw_series = multi_series_from_trial(trial)
-            if raw_series is not None:
-                series_by_key[tile.asked.key] = raw_series
-        if series_by_key:
-            built = await work(rebuild_composed_multi_series, caller, built, series_by_key)
         if makers_tools.by_a_maker(params):
-            maker_params = {
-                "title": built.composed.title,
-                "described_as": built.composed.described_as,
-                "document": built.document,
-            }
-            checked = await makers_tools.checked(caller, maker_params, dashboard_id, work)
-            return {**checked, "document": built.document, "tile_count": len(built.composed.tiles)}
+            return await _compose_for_maker(caller, built, dashboard_id, work)
+        built = await _expand_human_multi_series(caller, built, work)
     except PageProblem as problem:
         return refusal(problem.message)
     except Exception:

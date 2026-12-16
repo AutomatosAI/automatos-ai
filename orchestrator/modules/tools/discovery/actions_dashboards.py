@@ -1,6 +1,6 @@
 """Dashboard ActionDefinitions: Auto composes a dashboard for a workspace manager (PRD-300 §5.9, US-113, US-206).
 
-Seven tools. To make one, in this order: ``platform_list_dashboard_sources`` (what a feed can read),
+Eight tools. To make one, in this order: ``platform_list_dashboard_sources`` (what a feed can read),
 ``platform_try_dashboard_feed`` (one feed run once, answered as outlines only), ``platform_read_dashboard`` (the
 dashboards the person may open, or one with its document; and, a part a call, the guide: what a page is, the rules,
 the components and a worked example, each part fitting what a chat keeps of one answer),
@@ -17,7 +17,7 @@ runs every check the routes run, so a document holds only what the catalogue lis
 workspace may read.
 
 A server key with a dashboards scope and an agent on the workspace's own work (a ticket, a schedule, a Mission, a
-Playbook) call six of them too, all but the tile (the owner's decision of 15 Dec 2026; ``dashboard_standing``). They
+Playbook) call seven of them too, all but the tile (the owner's decision of 15 Dec 2026; ``dashboard_standing``). They
 have no screen, so their draft is a check with each feed tried, and their change and their save store a version at once.
 The five tools for the rest of what the dashboard routes do are in ``actions_dashboard_manage``.
 

@@ -198,7 +198,12 @@ def _make_human_api_transport(seen, captured_bodies):
         ("POST", "/api/credentials/44/test"): lambda _p: httpx.Response(200, json={"status": "ok"}),
         ("GET", "/api/dashboards/datasources"): lambda _p: httpx.Response(
             200,
-            json={"datasources": [{"id": "ds-1", "name": "Prod Prom", "engine": "prometheus", "auth_mode": "bearer", "allow_agent_read": False, "credential_id": 44}]},
+            json={
+                "datasources": [
+                    {"id": "ds-1", "name": "Prod Prom", "engine": "prometheus", "auth_mode": "bearer", "allow_agent_read": False, "credential_id": 44},
+                    {"id": "ds-2", "name": "Legacy Prom", "engine": "prometheus", "auth_mode": "none", "allow_agent_read": "yes"},
+                ]
+            },
         ),
         ("POST", "/api/dashboards/datasources"): lambda p: httpx.Response(
             201,
@@ -311,19 +316,37 @@ def test_datasources_alerts_whoami_and_logout_revocation(tmp_path: Path):
     post_explicit = [b for p, b in captured_bodies if p == "/api/dashboards/datasources" and b["name"] == "QnA Prom"][0]
     assert post_explicit["allow_agent_read"] is True
 
+    ds_no_read = _run(
+        ["datasources", "create", "--name", "Locked Prom", "--engine", "prometheus", "--base-url", "https://prom.example", "--tenant-value", "payments", "--no-agent-read", "--json"],
+        transport=transport,
+        config_path=cfg_path,
+    )
+    assert ds_no_read.exit_code == 0
+    post_locked = [b for p, b in captured_bodies if p == "/api/dashboards/datasources" and b["name"] == "Locked Prom"][0]
+    assert post_locked["allow_agent_read"] is False
+
     ds_patch = _run(
         ["datasources", "update", "ds-1", "--no-agent-read", "--json"],
         transport=transport,
         config_path=cfg_path,
     )
     assert ds_patch.exit_code == 0
-    patch_body = [b for p, b in captured_bodies if p == "/api/dashboards/datasources/ds-1"][0]
+    patch_body = [b for p, b in captured_bodies if p == "/api/dashboards/datasources/ds-1"][-1]
     assert patch_body == {"allow_agent_read": False}
+
+    ds_patch_on = _run(
+        ["datasources", "update", "ds-1", "--agent-read", "--json"],
+        transport=transport,
+        config_path=cfg_path,
+    )
+    assert ds_patch_on.exit_code == 0
+    patch_body_on = [b for p, b in captured_bodies if p == "/api/dashboards/datasources/ds-1"][-1]
+    assert patch_body_on == {"allow_agent_read": True}
 
     runner = CliRunner()
     tbl_ctx = AppContext(config_path=cfg_path, env={}, transport=transport, output_mode=OutputMode.TABLE)
     ds_tbl = runner.invoke(cli, ["datasources", "list"], obj=tbl_ctx, catch_exceptions=False)
-    assert ds_tbl.exit_code == 0 and "AGENT_READ" in ds_tbl.stdout and "off" in ds_tbl.stdout
+    assert ds_tbl.exit_code == 0 and "AGENT_READ" in ds_tbl.stdout and ds_tbl.stdout.count("off") >= 2
 
     # Path traversal in datasource_id refused before HTTP request
     bad_ds = _run(["datasources", "delete", "../../credentials/1"], transport=transport, config_path=cfg_path)

@@ -121,6 +121,8 @@ def _parse_tile(raw: Any, used_ids: set[str]) -> ComposedTile:
 
 def compose_of(params: Mapping[str, Any]) -> ComposedDashboard:
     """Validate ``platform_compose_dashboard`` parameters into a ``ComposedDashboard``."""
+    if not isinstance(params, Mapping):
+        raise _refused(BAD_TILES)
     title = checked_title(params.get("title"))
     described_as = checked_described_as(params.get("described_as"))
     raw_tiles = params.get(TILES_KEY)
