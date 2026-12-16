@@ -378,7 +378,7 @@ What a maker needs to write a feed on a connected app is which parameters the ac
 The route, Auto's tool, a server key and the command line all get the same listing (`services/dashboards/feeds/action_fields.py`), which is paths to copy into a shape rather than a JSON Schema:
 
 - `input`: `{name: {type, required?, what?, allowed?, from?, to?, default?, example?, fields?}}`.
-- `output`: `rows`, each list's pointer with its rows' fields (`{"/rows": {"dimensionValues/0/value": "text"}}`), `fields`, the pointers of the fields outside any list, and `fields_left_out`, how many more there are. Pointers start where a feed's shape reads: inside the app's own envelope (`{data, successful, error}`).
+- `output`: `rows`, each list's pointer with its rows' fields (`{"/rows": {"/dimensionValues/0/value": "text"}}`), `fields`, the pointers of the fields outside any list, and `fields_left_out`, how many more there are. Pointers start where a feed's shape reads: inside the app's own envelope (`{data, successful, error}`).
 
 **A field that is not there is said** (`shapes/unread.py`, `feeds/unread_said.py`). A shape that asks an app's answer for a field no row holds used to run as a success with empty tiles. Now:
 

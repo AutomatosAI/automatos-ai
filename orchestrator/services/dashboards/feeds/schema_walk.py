@@ -17,12 +17,14 @@ Every walk is bounded, so a schema that refers to itself ends. Nothing here read
 """
 from __future__ import annotations
 
+from types import MappingProxyType
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from services.dashboards.shapes.pointers import LIST_INDEX, MISSING, read_pointer, segments_of
 
 REF, PROPERTIES, ITEMS, ADDITIONAL, TYPE = "$ref", "properties", "items", "additionalProperties", "type"
 ALTERNATIVES, ALL_OF = ("anyOf", "oneOf"), "allOf"
+REQUIRED = "required"
 NULL, OBJECT, ARRAY = "null", "object", "array"
 ENVELOPE_DATA, ENVELOPE_MARKS = "data", ("successful", "error")
 VARIANTS_MAX = 12       # the most plain schemas one node is read as
@@ -30,6 +32,8 @@ STEPS_MAX = 120         # the most references, alternatives and joined parts fol
 
 Schema = Mapping[str, Any]
 Steps = Iterator[int]
+# A part of a schema that was not read within the bounds: it says nothing, so what holds it is open.
+UNREAD: Schema = MappingProxyType({})
 
 
 def _types(schema: Schema) -> Tuple[str, ...]:
@@ -39,14 +43,20 @@ def _types(schema: Schema) -> Tuple[str, ...]:
     return tuple(name for name in listed if isinstance(name, str) and name != NULL)
 
 
+def _required(schema: Schema) -> Tuple[str, ...]:
+    """The names of the fields a schema says are always there."""
+    named = schema.get(REQUIRED)
+    return tuple(name for name in named if isinstance(name, str)) if isinstance(named, list) else ()
+
+
 def _joined(root: Schema, parts: List[Any], steps: Steps) -> Schema:
     """An ``allOf`` as one schema: the fields and items of every part, open when a part is (or could not be read)."""
     read = [variants(root, part, steps) for part in parts]
-    fields = {name: child for one in read for name, child in fields_of(one).items()}
-    items = next((found for found in map(items_of, read) if found is not None), None)
-    plain = next((name for name in map(type_of, read) if name is not None), OBJECT)
-    return {TYPE: OBJECT if fields else plain, **({PROPERTIES: fields} if fields else {}),
-            **({ITEMS: items} if items is not None else {}),
+    every = tuple(schema for one in read for schema in one)
+    fields, items = fields_of(every), items_of(every)
+    always = [name for one in read if len(one) == 1 for name in _required(one[0])]
+    return {TYPE: OBJECT if fields else type_of(every) or OBJECT, **({REQUIRED: always} if always else {}),
+            **({PROPERTIES: fields} if fields else {}), **({ITEMS: items} if items is not None else {}),
             **({ADDITIONAL: True} if any(map(names_nothing, read)) else {})}
 
 
@@ -78,7 +88,8 @@ def _opened(root: Schema, schema: Schema, steps: Steps) -> Tuple[List[Any], Opti
 
 def variants(root: Schema, node: Any, steps: Optional[Steps] = None) -> Tuple[Schema, ...]:
     """Every plain schema ``node`` may be (module docstring), in the schema's order. ``steps`` is what is left of one
-    reading's steps, shared by everything read inside it, so the work is bounded whatever the schema says."""
+    reading's steps, shared by everything read inside it, so the work is bounded whatever the schema says. When some
+    is left unread, the last one is ``UNREAD``, so a field only named there is never said not to exist."""
     left = iter(range(STEPS_MAX)) if steps is None else steps
     pending: List[Any] = [node]
     found: List[Schema] = []
@@ -90,28 +101,32 @@ def variants(root: Schema, node: Any, steps: Optional[Steps] = None) -> Tuple[Sc
         pending = [*more, *pending]
         if plain is not None:
             found.append(plain)
-    return tuple(found)
+    return tuple(found) if not pending else (*found, UNREAD)
 
 
 def fields_of(schemas: Tuple[Schema, ...]) -> Dict[str, Any]:
-    """The named fields of an object over its variants, the ones the schema says are always there first."""
-    fields: Dict[str, Any] = {}
+    """The named fields of an object over its variants, the ones the schema says are always there first. A field that
+    variants describe differently is any of those."""
+    declared: Dict[str, List[Any]] = {}
     for schema in schemas:
-        declared = schema.get(PROPERTIES)
-        if isinstance(declared, Mapping):
-            fields = {**declared, **fields}
-    always = {name for schema in schemas if isinstance(schema.get("required"), list)
-              for name in schema["required"] if isinstance(name, str)}
+        named = schema.get(PROPERTIES)
+        for name, child in (named.items() if isinstance(named, Mapping) else ()):
+            forms = declared.setdefault(name, [])
+            if child not in forms:
+                forms.append(child)
+    fields = {name: forms[0] if len(forms) == 1 else {ALTERNATIVES[0]: forms} for name, forms in declared.items()}
+    always = {name for schema in schemas for name in _required(schema)}
     return {**{name: fields[name] for name in fields if name in always}, **fields}
 
 
 def items_of(schemas: Tuple[Schema, ...]) -> Optional[Any]:
-    """The schema of a list's items, ``{}`` for a list that does not describe them, or None when it is no list."""
-    for schema in schemas:
-        if ARRAY in _types(schema) or ITEMS in schema:
-            items = schema.get(ITEMS)
-            return items if isinstance(items, Mapping) else {}
-    return None
+    """The schema of a list's items, ``{}`` for a list that does not describe them, or None when it is no list. Items
+    that variants describe differently are any of those."""
+    lists = [schema.get(ITEMS) for schema in schemas if ARRAY in _types(schema) or ITEMS in schema]
+    forms = [items if isinstance(items, Mapping) else {} for items in lists]
+    if not forms:
+        return None
+    return forms[0] if all(items == forms[0] for items in forms) else {ALTERNATIVES[0]: forms}
 
 
 def names_nothing(schemas: Tuple[Schema, ...]) -> bool:
@@ -142,16 +157,21 @@ def answer_node(schema: Any) -> Tuple[Schema, Any]:
     return schema, schema
 
 
+def _with_the_unread(schemas: Tuple[Schema, ...], child: Any) -> Any:
+    """``child``, open when its parent was not read whole: what was left unread may describe it further."""
+    return {ALTERNATIVES[0]: [child, UNREAD]} if any(schema is UNREAD for schema in schemas) else child
+
+
 def step_into(root: Schema, node: Any, segment: str) -> Tuple[Optional[bool], Any]:
     """``(known, child)`` one segment down: True with the child's schema, False when the schema has no such part, or
     None when it does not say."""
     schemas = variants(root, node)
     fields = fields_of(schemas)
     if segment in fields:
-        return True, fields[segment]
+        return True, _with_the_unread(schemas, fields[segment])
     items = items_of(schemas)
     if items is not None and LIST_INDEX.fullmatch(segment) is not None:
-        return True, items
+        return True, _with_the_unread(schemas, items)
     return (None if names_nothing(schemas) else False), None
 
 

@@ -22,7 +22,7 @@ from services.dashboards.feeds.action_fields import (
     LIMITS, input_listing, list_paths, output_listing, row_paths, tightened,
 )
 from services.dashboards.feeds.definition import checked_feed
-from services.dashboards.feeds.schema_walk import VARIANTS_MAX, answer_node, declares
+from services.dashboards.feeds.schema_walk import VARIANTS_MAX, answer_node, declares, variants
 from services.dashboards.feeds.unread_said import declared_note, fields_said
 from services.dashboards.shapes.apply import written_keys
 from services.dashboards.shapes.outline import outline_of, sample_of, to_depth
@@ -128,7 +128,7 @@ def test_a_schema_that_fans_out_is_read_within_its_bounds(which, monkeypatch):
     schema = _fans_out(60)[which]
     output_listing(schema), input_listing(schema), list_paths(schema), row_paths(schema, "/rows")
     assert len(opened) < 100_000
-    assert sum(1 for _ in real(schema, schema)) <= VARIANTS_MAX
+    assert len(real(schema, schema)) <= VARIANTS_MAX + 1
 
 
 @pytest.mark.parametrize("node", [
@@ -147,6 +147,30 @@ def test_a_joined_part_that_is_open_leaves_the_whole_open():
     schema = {"allOf": [more, {"type": "object", "properties": {"own": {"type": "string"}}}]}
     assert declares(schema, schema, "/anything") is None
     assert declares({}, {"properties": {}}, "/anything") is None
+
+
+def _rows_of(*names):
+    return {"type": "object", "properties": {"rows": {"type": "array", "items": {
+        "type": "object", "required": list(names), "properties": {name: {"type": "string"} for name in names}}}}}
+
+
+@pytest.mark.parametrize("schema", [
+    {"anyOf": [_rows_of("a"), _rows_of("b")]}, {"allOf": [_rows_of("a"), _rows_of("b")]},
+])
+def test_a_list_described_in_two_forms_has_the_fields_of_both(schema):
+    assert [declares(schema, schema, f"/rows/0/{name}") for name in ("a", "b", "c")] == [True, True, False]
+
+
+def test_a_field_named_only_past_the_bounds_is_never_said_not_to_exist():
+    many = {"anyOf": [_rows_of(f"f{n}") for n in range(VARIANTS_MAX + 1)]}
+    assert declares(many, many, f"/rows/0/f{VARIANTS_MAX}") is None
+    assert len(variants(many, many)) == VARIANTS_MAX + 1
+
+
+def test_parameters_joined_from_parts_keep_what_is_required():
+    part = {"type": "object", "required": ["site"], "properties": {"site": {"type": "string"}}}
+    joined = {"allOf": [part, {"type": "object", "properties": {"limit": {"type": "integer"}}}]}
+    assert input_listing(joined) == {"site": {"type": "text", "required": True}, "limit": {"type": "number"}}
 
 
 def test_a_long_example_or_default_is_left_out_whole():

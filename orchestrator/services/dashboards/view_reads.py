@@ -165,7 +165,7 @@ def module_outcome(db: Session, viewer: PageCaller, feed: Feed, now: datetime,
         logger.exception("[dashboards] the records of the feed %s could not be read", feed.key)
         return FeedOutcome(STATUS_FAILED, None, RECORDS_FAILED, took_since(started))
     return _shaped(feed, answer, partial, now, started, known if with_outline else None,
-                   records_schema(known - RECORD_LIST_KEYS))
+                   records_schema(known))
 
 
 def outline_only(feed: Feed) -> Optional[Any]:

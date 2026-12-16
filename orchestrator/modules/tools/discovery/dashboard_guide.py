@@ -214,7 +214,7 @@ def _shape_rules() -> List[str]:
         TILE_RULE,
         "An outline shows only the keys core knows from outside the answer (a tool feed: the fields its action's "
         "output lists; a module: the type's fields); other keys are only counted. Never guess a "
-        "field's name: when an output lists none, choose another action. A field that does not exist fails the feed.",
+        "field's name: when an output lists none, choose another action. A field the app does not have fails the feed.",
     ]
 
 

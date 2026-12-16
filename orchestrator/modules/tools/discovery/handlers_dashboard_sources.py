@@ -63,8 +63,8 @@ SCHEMAS_LEFT_OUT = ("The actions are listed without what each takes and answers,
                     "see one action's parameters and fields, call again with this app and search set to that action's "
                     "whole name, such as \"{example}\".")
 ONE_TIGHTENED = ("The parameters and fields of {action} are shortened to fit in one answer: some descriptions are cut, "
-                 "and output.fields_left_out counts the paths not shown. A trial's answer_outline shows every field "
-                 "the action really answers.")
+                 "and output.fields_left_out counts the paths not shown. A trial's answer_outline shows what the "
+                 "action really answers.")
 ONE_LEFT_OUT = ("The parameters and fields of {action} are too long to show in one answer. Try a feed with "
                 "platform_try_dashboard_feed to see the outline of what the action really answers.")
 ACTION_TOO_LONG = "This action's entry is too long to show in one answer, so it is left out."
