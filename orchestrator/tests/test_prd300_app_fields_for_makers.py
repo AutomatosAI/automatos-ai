@@ -17,17 +17,18 @@ from datetime import datetime, timezone
 import pytest
 
 from services.dashboards import feed_run
+from services.dashboards.feeds import action_fields
 from services.dashboards.feeds.action_fields import (
     LIMITS, input_listing, list_paths, output_listing, row_paths, tightened,
 )
 from services.dashboards.feeds.definition import checked_feed
-from services.dashboards.feeds.schema_walk import answer_node, declares
-from services.dashboards.feeds.unread_said import fields_said
+from services.dashboards.feeds.schema_walk import VARIANTS_MAX, answer_node, declares
+from services.dashboards.feeds.unread_said import declared_note, fields_said
 from services.dashboards.shapes.apply import shaped_keys
 from services.dashboards.shapes.outline import outline_of, sample_of, to_depth
 from services.dashboards.shapes.pointers import MISSING, read_pointer
 from services.dashboards.shapes.unread import CELL, DATE, NOT_THERE, NUMBER, unread_fields
-from services.dashboards.view_reads import not_run_outcome
+from services.dashboards.view_reads import not_run_outcome, records_schema
 
 NOW = datetime(2026, 12, 16, 12, tzinfo=timezone.utc)
 
@@ -39,7 +40,7 @@ REPORT_OUTPUT = {
             "metricValues": {"type": "array", "items": {"$ref": "#/$defs/Value"}},
             "dimensionValues": {"anyOf": [{"type": "array", "items": {"$ref": "#/$defs/Value"}}, {"type": "null"}]}}},
         "Report": {"type": "object", "properties": {
-            "rowCount": {"type": ["integer", "null"]}, "kind": {"type": "string"},
+            "rowCount": {"type": ["integer", "null"]}, "kind": {"type": "string"}, "note": {"type": "string"},
             "rows": {"type": "array", "items": {"$ref": "#/$defs/Row"}}}},
     },
     "type": "object",
@@ -52,7 +53,7 @@ REPORT_INPUT = {"type": "object", "required": ["property"], "properties": {
     "state": {"anyOf": [{"type": "string", "enum": ["open", "closed"]}, {"type": "null"}]},
     "property": {"type": "string", "description": "The site.", "examples": ["sites/1"]},
 }}
-REPORT = {"rowCount": 2, "rows": [
+REPORT = {"rowCount": 2, "note": "", "rows": [
     {"dimensionValues": [{"value": "2026-12-01"}], "metricValues": [{"value": "5"}]},
     {"dimensionValues": [{"value": "2026-12-02"}], "metricValues": [{"value": "7"}]}]}
 VISITS = {"kind": "sum", "rows": "/rows", "field": "/metricValues/0/value"}
@@ -70,7 +71,7 @@ def _ran(shape, answer=REPORT, schema=REPORT_OUTPUT):
 def test_an_answers_schema_is_listed_as_the_paths_a_shape_takes():
     assert output_listing(REPORT_OUTPUT) == {
         "rows": {"/rows": {"/metricValues/0/value": "text", "/dimensionValues/0/value": "text"}},
-        "fields": {"/rowCount": "number", "/kind": "text"}}
+        "fields": {"/rowCount": "number", "/kind": "text", "/note": "text"}}
     assert list_paths(REPORT_OUTPUT) == ("/rows",)
 
 
@@ -79,7 +80,8 @@ def test_every_path_listed_reads_the_answer():
     for rows, fields in listed["rows"].items():
         for row in read_pointer(REPORT, rows):
             assert all(read_pointer(row, path) is not MISSING for path in fields)
-    assert read_pointer(REPORT, "/rowCount") == 2
+    whole = {**REPORT, "kind": "report"}
+    assert all(read_pointer(whole, path) is not MISSING for path in listed["fields"])
 
 
 def test_the_parameters_are_listed_the_required_first_with_what_each_takes():
@@ -106,6 +108,51 @@ def test_a_schema_that_refers_to_itself_ends():
         "type": "object", "properties": {"root": {"$ref": "#/$defs/Node"}, "loop": {"$ref": "#/$defs/Loop"}}}
     listed = output_listing(tree)
     assert listed["fields"]["/root/name"] == "text" and "/root/children" in listed["rows"]
+
+
+def _fans_out(width):
+    """Two schemas a few hundred characters long that would open ``width`` to the fifth or sixth power of parts."""
+    joined = {f"A{n}": {"allOf": [{"$ref": f"#/$defs/A{n + 1}"}] * width} for n in range(5)}
+    inside = {"type": "object", "properties": {f"p{n}": {"$ref": "#/$defs/Wide"} for n in range(width)}}
+    return [{"$defs": {**joined, "A5": {"type": "object", "properties": {"x": {"type": "string"}}}},
+             "$ref": "#/$defs/A0"},
+            {"$defs": {"Wide": inside}, "type": "object", "properties": {"rows": {
+                "type": "array", "items": {"$ref": "#/$defs/Wide"}}}}]
+
+
+@pytest.mark.parametrize("which", [0, 1])
+def test_a_schema_that_fans_out_is_read_within_its_bounds(which, monkeypatch):
+    opened = []
+    real = action_fields.variants
+    monkeypatch.setattr(action_fields, "variants", lambda *args: opened.append(1) or real(*args))
+    schema = _fans_out(60)[which]
+    output_listing(schema), input_listing(schema), list_paths(schema), row_paths(schema, "/rows")
+    assert len(opened) < 100_000
+    assert sum(1 for _ in real(schema, schema)) <= VARIANTS_MAX
+
+
+@pytest.mark.parametrize("node", [
+    {"allOf": [{"$ref": "#/$defs/Base"}], "properties": {"own": {"type": "string"}}},
+    {"anyOf": [{"$ref": "#/$defs/Base"}, {"type": "null"}], "properties": {"own": {"type": "string"}}},
+    {"$ref": "#/$defs/Base", "properties": {"own": {"type": "string"}}},
+    {"allOf": [{"$ref": "#/$defs/Base"}, {"type": "object", "properties": {"own": {"type": "string"}}}]},
+])
+def test_what_a_part_says_beside_its_references_is_kept(node):
+    schema = {"$defs": {"Base": {"type": "object", "properties": {"id": {"type": "string"}}}}, **node}
+    assert [declares(schema, schema, path) for path in ("/id", "/own", "/nope")] == [True, True, False]
+
+
+def test_a_joined_part_that_is_open_leaves_the_whole_open():
+    more = {"type": "object", "properties": {"id": {"type": "string"}}, "additionalProperties": True}
+    schema = {"allOf": [more, {"type": "object", "properties": {"own": {"type": "string"}}}]}
+    assert declares(schema, schema, "/anything") is None
+    assert declares({}, {"properties": {}}, "/anything") is None
+
+
+def test_a_long_example_or_default_is_left_out_whole():
+    listed = input_listing({"type": "object", "properties": {"q": {
+        "type": "string", "default": "x" * 500, "examples": ["y" * 500], "enum": ["open", "z" * 500]}}})
+    assert listed == {"q": {"type": "text", "allowed": ["open"]}}
 
 
 def test_a_list_of_reports_gives_the_rows_of_the_first_one():
@@ -195,6 +242,22 @@ def test_a_field_of_the_wrong_kind_is_found(shape, problem):
     checked = checked_feed("k", {"source": {"kind": "tool", "app": "A", "action": "A_LIST"}, "shape": shape}).shape
     assert [found.problem for found in unread_fields(checked, REPORT)] == [problem]
     assert fields_said(checked, REPORT).refused is None and fields_said(checked, REPORT).note
+
+
+@pytest.mark.parametrize("pointer, said", [
+    ("/metricValues/0/value", None), ("/metricValues/7/value", None), ("/metricValue/0/value", "does not list that field"),
+])
+def test_a_makers_note_is_the_schemas_alone(pointer, said):
+    note = declared_note({**VISITS, "field": pointer}, REPORT_OUTPUT)
+    assert note is None if said is None else said in note and 'Close to it: "/metricValues/0/value"' in note
+    assert "does not say whether" in declared_note({**VISITS, "field": pointer}, None)
+
+
+def test_a_modules_records_are_described_by_their_types_fields():
+    described = records_schema(["amount"])
+    count = {"kind": "sum", "rows": "/records", "field": "/data/amount"}
+    assert declared_note(count, described) is None
+    assert "/data/amont" in declared_note({**count, "field": "/data/amont"}, described)
 
 
 def test_a_field_that_is_there_and_empty_in_every_row_is_fine():

@@ -14,7 +14,9 @@ from automatos_cli.verbs import CURATED_VERBS
 
 TOOL_NAME = re.compile(r"\bplatform_[a-z_]+\b")
 # What a person wrote: handed back exactly as it is stored.
-KEPT_AS_STORED: FrozenSet[str] = frozenset({"document", "document_data", "document_pieces"})
+KEPT_AS_STORED: FrozenSet[str] = frozenset({
+    "document", "document_data", "document_pieces", "title", "described_as", "label",
+})
 
 
 def _commands() -> Dict[str, str]:

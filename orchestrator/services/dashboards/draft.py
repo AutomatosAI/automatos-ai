@@ -39,7 +39,7 @@ from services.dashboards.feeds.definition import KIND_AUTOMATOS, KIND_DATASOURCE
 from services.dashboards.feeds.describe import describe
 from services.dashboards.feeds.problem import STATUS_UNAVAILABLE
 from services.dashboards.telemetry.runner import run_datasource_feed
-from services.dashboards.trial import record_trial, too_many_tries, trial_left
+from services.dashboards.trial import note_for, record_trial, too_many_tries, trial_left
 from services.dashboards.view_reads import automatos_outcome, module_outcome
 from services.module_host.module_pages import PageCaller
 
@@ -94,7 +94,7 @@ async def _tool_state(feed: Feed, caller: PageCaller, source: Dict[str, Any], db
         outcome = await run_datasource_feed(feed, caller.workspace_id, db_work=db_work, now=now)
     else:
         outcome = await run_tool_feed(feed, caller.workspace_id, db_work=db_work, executor=executor, now=now)
-    return tool_draft_state(feed, source, outcome, now), outcome.note
+    return tool_draft_state(feed, source, outcome, now), note_for(caller, outcome)
 
 
 async def _read_state(feed: Feed, caller: PageCaller, ctx: Optional[RequestContext], db_work: DbWork,
@@ -104,15 +104,16 @@ async def _read_state(feed: Feed, caller: PageCaller, ctx: Optional[RequestConte
         outcome = await db_work(automatos_outcome, ctx, caller, feed, now)
     else:
         outcome = await db_work(module_outcome, caller, feed, now, ctx is None)
-    return outcome_state(outcome, feed, read_source(feed), now), outcome.note
+    return outcome_state(outcome, feed, read_source(feed), now), note_for(caller, outcome)
 
 
 async def draft_states(caller: PageCaller, document: Any, dashboard_id: Optional[Any], *, db_work: DbWork,
                        ctx: Optional[RequestContext], executor: Optional[Any] = None,
                        now: Optional[datetime] = None) -> Tuple[CheckedVersion, Dict[str, Dict[str, Any]]]:
     """The draft checked, and each of its feeds' states (module docstring). ``ctx`` is None for a server key and an
-    agent, who are nobody to run one of core's reads as: that feed is then not run, and each state also has the
-    run's ``note`` when there is one (a person's screen draws the states, and takes none). Raises ``PageProblem``."""
+    agent, who are nobody to run one of core's reads as: that feed is then not run, and each state also has
+    ``trial.note_for`` them when there is one (a person's screen draws the states, and takes none). Raises
+    ``PageProblem``."""
     moment = now or utc_now()
     checked = await db_work(check_draft, caller, document, dashboard_id)
     sources = await db_work(draft_sources, caller.workspace_id, checked)

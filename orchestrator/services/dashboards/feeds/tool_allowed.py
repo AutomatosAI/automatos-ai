@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from typing import Any, Mapping, Optional
+from typing import Any, Dict, Mapping, Optional
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError, ValidationError, best_match
@@ -76,7 +76,16 @@ def _validator(app: str, action: str, schema: Any) -> Optional[Draft202012Valida
         logger.warning("[dashboards] the cached input schema of %s %s is not a schema; its feed is let through",
                        app, action, exc_info=True)
         return None
-    return Draft202012Validator(schema)
+    return Draft202012Validator(_asking_only_what_has_no_default(schema))
+
+
+def _asking_only_what_has_no_default(schema: Mapping[str, Any]) -> Dict[str, Any]:
+    """``schema`` without the required parameters that have a default: the provider fills those in itself."""
+    required, known = schema.get(REQUIRED), schema.get("properties")
+    if not isinstance(required, list) or not isinstance(known, Mapping):
+        return dict(schema)
+    filled = {name for name, node in known.items() if isinstance(node, Mapping) and node.get("default") is not None}
+    return {**schema, REQUIRED: [name for name in required if name not in filled]}
 
 
 def _first_error(validator: Draft202012Validator, app: str, action: str,

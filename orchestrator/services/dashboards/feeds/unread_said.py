@@ -9,6 +9,9 @@ decide:
 * **anything else** is said to whoever tries the feed and never fails a run (``note``): a provider leaves out a field
   it has no value for, and some schemas do not name their fields.
 
+A server key and an agent may learn nothing of an answer's size, and whether a field was there can tell it (a pointer
+such as ``/rows/40/id``). So for them ``declared_note`` speaks from the schema alone, whatever came back.
+
 A sentence names the caller's own pointers and the schema's field names, and never a value of the answer.
 """
 from __future__ import annotations
@@ -21,7 +24,7 @@ from services.dashboards.feeds.action_fields import list_paths, row_paths
 from services.dashboards.feeds.schema_walk import answer_node, declares, items_of, node_at, variants
 from services.dashboards.shapes.check import KIND, ROWS, VALUE
 from services.dashboards.shapes.errors import shown
-from services.dashboards.shapes.unread import CELL, DATE, NOT_THERE, NUMBER, Unread, unread_fields
+from services.dashboards.shapes.unread import CELL, DATE, NOT_THERE, NUMBER, Unread, asked_fields, unread_fields
 
 CLOSE_MAX = 3
 CLOSE_CUTOFF = 0.5
@@ -39,6 +42,9 @@ WRONG_KIND = {
     CELL: ("The shape's {part} reads {pointer}, which holds an object or a list, so it shows nothing: point it at one "
            "field inside."),
 }
+NOT_DECLARED = ("The shape's {part} reads {pointer}, and the source does not list that field.{close}")
+NOT_TOLD = ("The shape's {part} reads {pointer}, and the source does not say whether it has that field: check it "
+            "against the outline a trial gives.")
 CLOSE_TO_IT = " Close to it: {names}."
 ITS_LISTS = " The action's lists: {names}."
 NO_ROW, NOT_IN_ANSWER = "No row of the answer", "Nothing in the answer"
@@ -107,4 +113,17 @@ def fields_said(shape: Mapping[str, Any], answer: Any, schema: Any = None) -> Sa
     return Said(note=" ".join(_sentence(found, place, names, False) for found in unread))
 
 
-__all__ = ["Said", "close_to", "fields_said", "lists_said"]
+def declared_note(shape: Mapping[str, Any], schema: Any) -> Optional[str]:
+    """What the schema alone says of the fields ``shape`` asks for that it does not name, or nothing. No answer is
+    read (module docstring)."""
+    rows = None if shape[KIND] == VALUE else shape[ROWS]
+    judged = [(asked, _by_schema(schema, rows, asked.pointer)) for asked in asked_fields(shape)]
+    unsure = [(asked, known) for asked, known in judged if not known]
+    names = row_paths(schema, rows) if unsure else ()
+    return " ".join(dict.fromkeys(
+        (NOT_TOLD if known is None else NOT_DECLARED).format(part=asked.part, pointer=shown(asked.pointer),
+                                                             close=close_to(asked.pointer, names))
+        for asked, known in unsure)) or None
+
+
+__all__ = ["Said", "close_to", "declared_note", "fields_said", "lists_said"]

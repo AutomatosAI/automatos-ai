@@ -229,6 +229,8 @@ def test_a_report_marked_as_a_change_is_refused_even_beside_the_read_mark(action
 
 @pytest.mark.parametrize("action, word", [
     ("ACME_GENERATE_REPORT", "generate"), ("ACME_EXPORT_REPORT", "export"), ("ACME_DOWNLOAD_REPORT", "download"),
+    ("ACME_EMAIL_REPORT", "email"), ("ACME_SAVE_REPORT", "save"), ("ACME_REQUEST_REPORT", "request"),
+    ("ACME_QUEUE2_REPORT", "queue"), ("ACME_DELETE1_REPORT", "delete"), ("ACME_EXPORT2_REPORT", "export"),
     ("ACME_SCHEDULE_RUN_REPORT", "schedule"), ("ACME_RUN_AND_SHARE_REPORT", "share"),
 ])
 def test_a_report_that_does_more_than_run_is_refused_naming_the_word(action, word):

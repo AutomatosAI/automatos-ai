@@ -9,7 +9,8 @@ A key and an agent build dashboards; neither sees a figure. What they read in pl
   from the definition and never from the data: a length or an empty list would tell how many rows passed a ``where``
   the caller chose, which is a figure;
 * a trial's ``outline`` of the raw answer keeps its names and types and loses its counts (``without_counts``);
-* ``note`` says what a trial found of the fields a shape names (``feeds.unread_said``), and that one of core's own
+* ``note`` says which fields a shape names that the source's own description does not (``feeds.unread_said``: never
+  what was or was not in the answer, which could tell how long a list is), and that one of core's own
   reads was not run: it runs as the person who opens the dashboard, and a key and an agent are nobody to run it as. A
   stored feed's state comes from its row, as a person's read has it;
 * whether an alert fires says something about a figure, so it is not in the entry.

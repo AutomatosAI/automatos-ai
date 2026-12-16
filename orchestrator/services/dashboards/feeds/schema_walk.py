@@ -4,7 +4,7 @@ A catalogue schema names its parts through ``$ref`` (``#/$defs/Row``) and ``anyO
 real one, so its fields are not where a reader first looks. This module reads one node at a time:
 
 * ``variants(root, node)`` is every plain schema a node may be: references followed, alternatives listed, nothing
-  (``null``) left out, an ``allOf`` joined into one;
+  (``null``) left out, an ``allOf`` joined into one, and what a node says of itself beside them kept;
 * ``fields_of`` and ``items_of`` are the fields of an object and the schema of a list's items, over those variants;
 * ``names_nothing`` is true where the provider does not say what a part holds: a field read there is neither right
   nor wrong by the schema;
@@ -17,7 +17,7 @@ Every walk is bounded, so a schema that refers to itself ends. Nothing here read
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
 
 from services.dashboards.shapes.pointers import LIST_INDEX, MISSING, read_pointer, segments_of
 
@@ -26,9 +26,10 @@ ALTERNATIVES, ALL_OF = ("anyOf", "oneOf"), "allOf"
 NULL, OBJECT, ARRAY = "null", "object", "array"
 ENVELOPE_DATA, ENVELOPE_MARKS = "data", ("successful", "error")
 VARIANTS_MAX = 12       # the most plain schemas one node is read as
-STEPS_MAX = 60          # the most references and alternatives followed for one node
+STEPS_MAX = 120         # the most references, alternatives and joined parts followed for one node
 
 Schema = Mapping[str, Any]
+Steps = Iterator[int]
 
 
 def _types(schema: Schema) -> Tuple[str, ...]:
@@ -38,19 +39,15 @@ def _types(schema: Schema) -> Tuple[str, ...]:
     return tuple(name for name in listed if isinstance(name, str) and name != NULL)
 
 
-def _alternatives(schema: Schema) -> Optional[List[Any]]:
-    """The schemas a node may be instead of itself, or None when it is a plain one."""
-    if PROPERTIES in schema or ITEMS in schema:
-        return None
-    return next((schema[keyword] for keyword in ALTERNATIVES if isinstance(schema.get(keyword), list)), None)
-
-
-def _joined(root: Schema, parts: List[Any], steps: int) -> Schema:
-    """An ``allOf`` as one object: the fields of every part."""
-    fields: Dict[str, Any] = {}
-    for part in parts:
-        fields = {**fields, **fields_of(variants(root, part, steps // 2))}
-    return {TYPE: OBJECT, PROPERTIES: fields}
+def _joined(root: Schema, parts: List[Any], steps: Steps) -> Schema:
+    """An ``allOf`` as one schema: the fields and items of every part, open when a part is (or could not be read)."""
+    read = [variants(root, part, steps) for part in parts]
+    fields = {name: child for one in read for name, child in fields_of(one).items()}
+    items = next((found for found in map(items_of, read) if found is not None), None)
+    plain = next((name for name in map(type_of, read) if name is not None), OBJECT)
+    return {TYPE: OBJECT if fields else plain, **({PROPERTIES: fields} if fields else {}),
+            **({ITEMS: items} if items is not None else {}),
+            **({ADDITIONAL: True} if any(map(names_nothing, read)) else {})}
 
 
 def _target(root: Schema, schema: Schema) -> Any:
@@ -60,28 +57,36 @@ def _target(root: Schema, schema: Schema) -> Any:
     return None if found is MISSING else found
 
 
-def _opened(root: Schema, schema: Schema, steps: int) -> Tuple[List[Any], Optional[Schema]]:
+def _beside(schema: Schema, keyword: str) -> List[Any]:
+    """What ``schema`` says of itself beside ``keyword`` (its own fields or items), as a schema, or nothing."""
+    own = {key: value for key, value in schema.items() if key != keyword}
+    return [own] if PROPERTIES in own or ITEMS in own else []
+
+
+def _opened(root: Schema, schema: Schema, steps: Steps) -> Tuple[List[Any], Optional[Schema]]:
     """One step into ``schema``: the schemas it stands for, still to be read, and itself when it is a plain one."""
     if REF in schema:
-        return [_target(root, schema)], None
-    if isinstance(schema.get(ALL_OF), list) and PROPERTIES not in schema:
-        return [], _joined(root, schema[ALL_OF], steps)
-    alternatives = _alternatives(schema)
-    if alternatives is not None:
-        return list(alternatives), None
+        return [_target(root, schema), *_beside(schema, REF)], None
+    if isinstance(schema.get(ALL_OF), list):
+        parts = [*schema[ALL_OF], *_beside(schema, ALL_OF)]
+        return (parts, None) if len(parts) == 1 else ([], _joined(root, parts, steps))
+    keyword = next((word for word in ALTERNATIVES if isinstance(schema.get(word), list)), None)
+    if keyword is not None:
+        return [*schema[keyword], *_beside(schema, keyword)], None
     return [], None if schema.get(TYPE) == NULL else schema
 
 
-def variants(root: Schema, node: Any, steps: int = STEPS_MAX) -> Tuple[Schema, ...]:
-    """Every plain schema ``node`` may be (module docstring), in the schema's order."""
+def variants(root: Schema, node: Any, steps: Optional[Steps] = None) -> Tuple[Schema, ...]:
+    """Every plain schema ``node`` may be (module docstring), in the schema's order. ``steps`` is what is left of one
+    reading's steps, shared by everything read inside it, so the work is bounded whatever the schema says."""
+    left = iter(range(STEPS_MAX)) if steps is None else steps
     pending: List[Any] = [node]
     found: List[Schema] = []
-    while pending and steps > 0 and len(found) < VARIANTS_MAX:
-        steps -= 1
+    while pending and len(found) < VARIANTS_MAX and next(left, None) is not None:
         schema, *pending = pending
         if not isinstance(schema, Mapping):
             continue
-        more, plain = _opened(root, schema, steps)
+        more, plain = _opened(root, schema, left)
         pending = [*more, *pending]
         if plain is not None:
             found.append(plain)
@@ -116,7 +121,8 @@ def names_nothing(schemas: Tuple[Schema, ...]) -> bool:
         if not _types(schema) and PROPERTIES not in schema and ITEMS not in schema:
             return True
         more = schema.get(ADDITIONAL)
-        return more is True or isinstance(more, Mapping) or (OBJECT in _types(schema) and not schema.get(PROPERTIES))
+        is_object = OBJECT in _types(schema) or PROPERTIES in schema
+        return more is True or isinstance(more, Mapping) or (is_object and not schema.get(PROPERTIES))
 
     return not schemas or any(is_open(schema) for schema in schemas)
 

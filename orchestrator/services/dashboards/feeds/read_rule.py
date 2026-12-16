@@ -35,7 +35,8 @@ before. Only a list or tuple of texts is read as tags; anything else holds no ma
 A report (16 Dec 2026, the maintainer's decision): the figures of an analytics app come from actions such as
 ``ACME_RUN_REPORT`` and ``ACME_BATCH_RUN_REPORTS``, which ask for a report and change nothing. One is a read when the
 provider marks it read-only and its last word is ``report`` or ``reports``. Only ``run`` is let through: a report that
-is generated, exported or downloaded (``ACT_WORDS``) may leave a file behind each time the timer asks, and is refused.
+is generated, exported or downloaded (``ACT_WORDS``) may leave a file behind each time the timer asks, and is refused;
+so is one whose first word says it is made, kept or sent (``REPORT_MAKING_WORDS``: ``ACME_EMAIL_REPORT``).
 
 A noun does not refuse a name: ``ACME_LIST_ORDERS`` and ``ACME_LIST_CHARGES`` read. So this rule has its own list
 of verbs, and never refuses by the lists core's send rules use (``modules/tools/discovery/send_words.py``), which
@@ -72,6 +73,12 @@ REPORT_WORDS = frozenset({"report", "reports"})
 MARK_READ_WORDS = frozenset({"query"}) | REPORT_WORDS
 # In a name that ends with one of REPORT_WORDS, the act words that only ask for the report (16 Dec 2026).
 REPORT_ACT_WORDS = frozenset({"run"})
+# In such a name, the first words that say a report is made, kept or sent, not read. Only the first word is held
+# against them: most are also things (``ACME_LIST_ORDERS``), and a report may be of one.
+REPORT_MAKING_WORDS = frozenset({
+    "save", "email", "mail", "file", "request", "queue", "order", "store", "record", "log", "make", "build", "produce",
+    "prepare", "deliver", "draft", "compose", "commission",
+})
 # Check 3, the read mark's path only: the closed list of words that say an action does something (14 Dec 2026).
 ACT_WORDS = frozenset({
     "execute", "run", "trigger", "post", "reply", "forward", "share", "submit", "start", "stop", "enable", "disable",
@@ -89,6 +96,7 @@ ACT_WORDS = frozenset({
 
 _NOT_A_WORD = re.compile(r"[^a-z0-9]+")
 _VERSIONED = re.compile(r"([a-z]+)v[0-9]+")
+_NUMBERED = re.compile(r"([a-z]+?)v?[0-9]+")
 _READ_WORDS_SAID = "get, list, fetch, search, find, retrieve, read, lookup or count"
 
 MARKED = "{action} is marked as an action that {does} something: a feed runs only an action that reads."
@@ -173,9 +181,17 @@ def _ends_with_a_read_word(own: Tuple[str, ...]) -> bool:
 
 
 def _acts(own: Tuple[str, ...]) -> Optional[str]:
-    """The act word among the action's own words ``own``, or None; ``run`` is none in a report's name."""
-    asks_for_a_report = REPORT_ACT_WORDS if own and own[-1] in REPORT_WORDS else frozenset()
-    return next((word for word in map(act_word, own) if word is not None and word not in asks_for_a_report), None)
+    """The act word among the action's own words ``own``, or None. A report's name is read by ``_report_acts``."""
+    return _report_acts(own) if own and own[-1] in REPORT_WORDS else _first(own, act_word)
+
+
+def _report_acts(own: Tuple[str, ...]) -> Optional[str]:
+    """The word of a report's name that says it does more than read: a change verb or an act word (``run`` apart),
+    with a number written onto it too (``delete1``), or a first word of ``REPORT_MAKING_WORDS``."""
+    plain = tuple(found.group(1) if (found := _NUMBERED.fullmatch(word)) else word for word in own)
+    if plain[0] in REPORT_MAKING_WORDS:
+        return plain[0]
+    return next((word for word in plain if word in CHANGE_VERBS | ACT_WORDS - REPORT_ACT_WORDS), None)
 
 
 def _marked_read_problem(text: str, own: Tuple[str, ...], tags: Any) -> Optional[str]:
@@ -208,5 +224,5 @@ def read_only_problem(action: str, app: str, tags: Any) -> Optional[str]:
 
 
 __all__ = ["ACT_WORDS", "CHANGE_MARKS", "CHANGE_VERBS", "MARK_READ_WORDS", "READ_FORMS", "READ_MARK", "READ_WORDS",
-           "REPORT_ACT_WORDS", "REPORT_WORDS", "act_word", "change_mark", "change_verb", "marks_of", "name_words",
+           "REPORT_ACT_WORDS", "REPORT_MAKING_WORDS", "REPORT_WORDS", "act_word", "change_mark", "change_verb", "marks_of", "name_words",
            "own_words", "read_mark", "read_only_problem"]

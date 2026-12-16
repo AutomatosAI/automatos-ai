@@ -47,7 +47,7 @@ from services.dashboards.feeds.allowed import feed_problem
 from services.dashboards.feeds.connected import app_labels, cached_action, label_of
 from services.dashboards.feeds.definition import Feed
 from services.dashboards.feeds.problem import STATUS_FAILED, FeedProblem
-from services.dashboards.feeds.unread_said import fields_said, lists_said
+from services.dashboards.feeds.unread_said import declared_note, fields_said, lists_said
 from services.dashboards.shapes.apply import apply_shape, rows_of
 from services.dashboards.shapes.cutoff import looks_cut_off
 from services.dashboards.shapes.errors import ShapeRefused
@@ -73,8 +73,9 @@ DbWork = Callable[..., Awaitable[Any]]
 @dataclass(frozen=True)
 class FeedOutcome:
     """What one run of a feed gave: its state, the shaped data or nothing, a sentence for a person or nothing,
-    how long it took, and (on request) the outline of the raw answer. ``note`` is for whoever tries the feed: a
-    field the shape names that nothing was read from."""
+    how long it took, and (on request) the outline of the raw answer. ``note`` is for a person who tries the feed: a
+    field the shape names that nothing was read from. ``declared_note`` is the one for a server key or an agent: what
+    the source's own description says of those fields, whatever came back (``feeds.unread_said``)."""
 
     status: str
     data: Optional[Dict[str, Any]]
@@ -83,6 +84,7 @@ class FeedOutcome:
     outline: Any = None
     keys_hidden: bool = False
     note: Optional[str] = None
+    declared_note: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -172,8 +174,8 @@ def refusal_of(result: Any) -> Optional[str]:
 def shaped_outcome(feed: Feed, answer: Any, params: Mapping[str, Any], now: datetime, started: float,
                    known: Optional[FrozenSet[str]], output_schema: Any = None) -> FeedOutcome:
     """The shape applied to the answer: ``partial`` when it looks cut off, ``ok`` otherwise, ``failed`` with a
-    sentence when the answer does not fit or a field of the shape does not exist (step 5). With ``known`` (None: no outline is asked for), the
-    outline of the answer showing only those keys."""
+    sentence when the answer does not fit or a field of the shape does not exist (step 5). With ``known`` (None: no
+    outline is asked for), the outline of the answer showing only those keys."""
     outline = outline_of(answer, known) if known is not None else None
     hidden = known is not None and not known
 
@@ -192,7 +194,8 @@ def shaped_outcome(feed: Feed, answer: Any, params: Mapping[str, Any], now: date
     if said.refused is not None:
         return failed(said.refused)
     status = STATUS_PARTIAL if looks_cut_off(answer, rows, params) else STATUS_OK
-    return FeedOutcome(status, data, None, took_since(started), outline, hidden, said.note)
+    return FeedOutcome(status, data, None, took_since(started), outline, hidden, said.note,
+                       declared_note(feed.shape, output_schema))
 
 
 async def _called(feed: Feed, workspace_id: Any, call: ToolCall, executor: Any, now: datetime, started: float,

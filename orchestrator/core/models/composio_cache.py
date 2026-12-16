@@ -83,6 +83,10 @@ class ComposioAppCache(Base):
         }
 
 
+# What a stored JSON Schema describes something with. A bare ``{"type": "object"}`` has none of them.
+DESCRIBING_KEYWORDS = ("properties", "items", "$ref", "allOf", "anyOf", "oneOf", "additionalProperties", "required")
+
+
 class ComposioActionCache(Base):
     __tablename__ = "composio_actions_cache"
     __table_args__ = {"extend_existing": True}
@@ -123,11 +127,12 @@ class ComposioActionCache(Base):
         return self._stored_schema(self.response_schema, "output_parameters")
 
     def _stored_schema(self, own: Any, metadata_key: str) -> Dict[str, Any]:
-        """``own`` when it holds anything, else the metadata's schema under ``metadata_key``, else ``{}``."""
-        if own:
+        """``own`` when it describes anything, else the metadata's schema under ``metadata_key``, else ``own`` as it
+        is (a bare ``{"type": "object"}`` says no more than nothing), else ``{}``."""
+        if isinstance(own, dict) and any(own.get(keyword) for keyword in DESCRIBING_KEYWORDS):
             return own
         stored = (self.action_metadata or {}).get(metadata_key)
-        return stored if isinstance(stored, dict) else {}
+        return stored if isinstance(stored, dict) and stored else own or {}
 
     __table_args__ = (
         UniqueConstraint("app_name", "action_name", name="uq_app_action"),

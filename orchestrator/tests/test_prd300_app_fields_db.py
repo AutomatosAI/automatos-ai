@@ -22,6 +22,9 @@ from modules.tools.discovery import handlers_dashboards as handlers
 from modules.tools.discovery.dashboard_maker_tools import OUTLINES, tried
 from services.dashboards import feed_run
 from services.dashboards.feeds.action_fields import input_listing, output_listing
+from services.dashboards.figureless import trial_said
+from services.dashboards.makers import MAKER_KEY, Maker, maker_caller
+from services.dashboards.trial import try_feed
 from tests import helpers_prd288_w1_modules as h
 from tests import helpers_prd300_feeds as f
 from tests import helpers_prd300_runtime as r
@@ -78,9 +81,10 @@ def _try(db, ws, report, shape=VISITS, params=PARAMS):
 def test_a_synced_rows_schemas_are_read_from_its_metadata_unless_it_has_its_own(db, report):
     row = db.query(ComposioActionCache).filter(ComposioActionCache.action_name == report[1]).one()
     assert (row.input_schema, row.output_schema) == (REPORT_INPUT, REPORT_OUTPUT)
-    own = ComposioActionCache(parameters={"type": "object"}, response_schema={"type": "array"},
-                              action_metadata={"input_parameters": REPORT_INPUT})
-    assert (own.input_schema, own.output_schema) == ({"type": "object"}, {"type": "array"})
+    named = {"type": "object", "properties": {"id": {"type": "string"}}}
+    own = ComposioActionCache(parameters=named, response_schema={"type": "object"},
+                              action_metadata={"input_parameters": REPORT_INPUT, "output_parameters": REPORT_OUTPUT})
+    assert (own.input_schema, own.output_schema) == (named, REPORT_OUTPUT)      # a bare object describes nothing
     assert ComposioActionCache(action_metadata=None).output_schema == {}
 
 
@@ -113,6 +117,31 @@ def test_a_parameter_the_report_needs_is_asked_for_before_any_call(db, ws, repor
 
     assert answer["success"] is False and "property" in answer["error"]
     assert executor.calls == []
+
+
+def test_a_parameter_with_a_default_is_never_asked_for(db, ws, report, executor):
+    row = db.query(ComposioActionCache).filter(ComposioActionCache.action_name == report[1]).one()
+    row.action_metadata = {**row.action_metadata,
+                           "input_parameters": {**REPORT_INPUT, "required": ["property", "limit"]}}
+    db.commit()
+
+    assert _try(db, ws, report)["status"] == "ok" and len(executor.calls) == 1
+
+
+@pytest.mark.parametrize("length", [1, 9])
+def test_a_keys_note_never_tells_how_long_a_list_is(db, ws, report, monkeypatch, length):
+    """A field read by its place in the answer's list is there or not by the list's length: a key is told neither."""
+    rows = REPORT["rows"][:1] * length
+    monkeypatch.setattr(feed_run, "default_executor", lambda: r.FakeExecutor(answer=r.result_of({"rows": rows})))
+    feed = r.orders_feed(*report, params=PARAMS, shape={"kind": "value", "field": "/rows/5/metricValues/0/value"})
+    key = maker_caller(ws, Maker(kind=MAKER_KEY, id="sdk:1"))
+
+    async def work(act, *args):
+        return act(db, *args)
+
+    told = trial_said(asyncio.run(try_feed(key, feed, db_work=work)), feed)
+
+    assert (told["status"], told["error"], told["note"]) == ("ok", None, None)
 
 
 def test_a_key_or_an_agent_is_told_the_keys_of_its_own_shape_and_no_length():

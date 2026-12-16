@@ -23,8 +23,10 @@ and the provider's own catalogue text are ever here, never an answer.
 """
 from __future__ import annotations
 
+import json
 from collections import deque
 from dataclasses import dataclass
+from itertools import islice
 from typing import Any, Deque, Dict, List, Mapping, Optional, Tuple
 
 from services.dashboards.feeds.schema_walk import (
@@ -40,7 +42,11 @@ TYPE_WORDS = {"string": "text", "integer": "number", "number": "number", "boolea
 ANY = "any"
 DEPTH_MAX = 6           # how many steps below a row (or the answer) a path is followed
 SCANNED_MAX = 600       # the most paths one list (or the answer) is read for
+NODES_MAX = 1000        # the most parts of a schema opened for one list (or the answer)
+LISTS_MAX = 20          # the most lists of an answer whose rows are read, and as many inside their first items
+INNER_MAX = 60          # the most names listed inside one parameter
 ALLOWED_MAX = 30
+VALUE_MAX = 400         # the longest example, default or allowed value listed, in characters of JSON
 ELLIPSIS = "…"
 
 Paths = Dict[str, str]
@@ -80,10 +86,12 @@ def _escaped(name: str) -> str:
 
 def _paths(root: Schema, start: Any, through_lists: bool) -> Tuple[Paths, List[Tuple[str, Any]]]:
     """``(paths, lists)`` below ``start``, the nearest first: each path's type, and each list met with its items'
-    schema. With ``through_lists`` a list is also read through its first item (a row's own lists)."""
+    schema. With ``through_lists`` a list is also read through its first item (a row's own lists). At most
+    ``NODES_MAX`` parts are opened, so a schema that fans out or refers to itself ends."""
     queue: Deque[Tuple[str, Any, int]] = deque([("", start, 0)])
     paths: Paths = {}
     lists: List[Tuple[str, Any]] = []
+    room = NODES_MAX
     while queue and len(paths) < SCANNED_MAX:
         pointer, node, depth = queue.popleft()
         schemas = variants(root, node)
@@ -93,8 +101,10 @@ def _paths(root: Schema, start: Any, through_lists: bool) -> Tuple[Paths, List[T
             if through_lists and depth < DEPTH_MAX:
                 queue.append((f"{pointer}/0", items, depth + 1))
         elif fields and depth < DEPTH_MAX:
-            queue.extend((f"{pointer}/{_escaped(name)}", child, depth + 1) for name, child in fields.items()
-                         if is_name_key(name))
+            below = [(f"{pointer}/{_escaped(name)}", child, depth + 1)
+                     for name, child in islice(fields.items(), room) if is_name_key(name)]
+            room -= len(below)
+            queue.extend(below)
         else:
             paths[pointer] = word_of(root, node)
     return paths, lists
@@ -110,10 +120,10 @@ def _row_lists(root: Schema, lists: List[Tuple[str, Any]]) -> Dict[str, Paths]:
     of one when its own items hold lists (``/reports/0/rows``)."""
     found: Dict[str, Paths] = {}
     inner: Dict[str, Paths] = {}
-    for pointer, items in lists:
+    for pointer, items in lists[:LISTS_MAX]:
         found[pointer], nested = _paths(root, items, through_lists=True)
         for below, its_items in nested:
-            if "/0" not in below and _holds_a_list(root, its_items):
+            if len(inner) < LISTS_MAX and "/0" not in below and _holds_a_list(root, its_items):
                 inner[f"{pointer}/0{below}"] = _paths(root, its_items, through_lists=True)[0]
     return {**found, **inner}
 
@@ -166,10 +176,15 @@ def _cut_text(text: Any, most: int) -> str:
     return line if len(line) <= most else line[:max(most - len(ELLIPSIS), 0)].rstrip() + (ELLIPSIS if most else "")
 
 
+def _is_short(value: Any) -> bool:
+    """Whether a value of the provider's is short enough to list whole: a cut one would be a wrong one."""
+    return len(json.dumps(value, default=str)) <= VALUE_MAX
+
+
 def _example(node: Schema, is_list: bool) -> Dict[str, Any]:
     """The provider's first example of a parameter. A list's examples are its items, so one is given in a list."""
     examples = node.get("examples")
-    if not isinstance(examples, list) or not examples:
+    if not isinstance(examples, list) or not examples or not _is_short(examples[0]):
         return {}
     first = examples[0]
     return {EXAMPLE: [first] if is_list and not isinstance(first, list) else first}
@@ -180,7 +195,8 @@ def _allowed(schemas: Tuple[Schema, ...]) -> Dict[str, Any]:
     listed = next((schema["enum"] for schema in schemas if isinstance(schema.get("enum"), list)), None)
     bounds = {word: schema[keyword] for schema in schemas
               for word, keyword in (("from", "minimum"), ("to", "maximum")) if keyword in schema}
-    return {**({"allowed": listed[:ALLOWED_MAX]} if listed else {}), **bounds}
+    allowed = [value for value in (listed or ())[:ALLOWED_MAX] if _is_short(value)]
+    return {**({"allowed": allowed} if allowed else {}), **bounds}
 
 
 def _parameter(root: Schema, node: Any, required: bool, limits: Limits) -> Dict[str, Any]:
@@ -189,12 +205,12 @@ def _parameter(root: Schema, node: Any, required: bool, limits: Limits) -> Dict[
     own = node if isinstance(node, Mapping) else {}
     items = items_of(schemas)
     inner = variants(root, items) if items is not None else schemas
-    fields = {name: word_of(root, child) for name, child in fields_of(inner).items()}
+    fields = {name: word_of(root, child) for name, child in islice(fields_of(inner).items(), INNER_MAX)}
     described = own.get("description") or next((schema.get("description") for schema in schemas), None)
     default = own.get("default")
     return {"type": word_of(root, node), **({"required": True} if required else {}),
             **({WHAT: _cut_text(described, limits.what)} if described else {}), **_allowed(inner),
-            **({"default": default} if default is not None else {}), **_example(own, items is not None),
+            **({"default": default} if default is not None and _is_short(default) else {}), **_example(own, items is not None),
             **({FIELDS: fields} if fields else {})}
 
 
