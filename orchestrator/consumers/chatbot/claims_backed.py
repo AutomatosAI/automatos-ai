@@ -291,8 +291,8 @@ def _connected(r: Receipt) -> bool:
 
 # PRD-300 (15 Dec 2026): a dashboard drafted or changed is on the person's screen, unsaved: it backs what was made of it
 # ("I've added a Tasks by status bar chart", "I've changed it to a pie chart"), never "saved" (no tool saves one unasked).
-_DASHBOARD_CHANGED = _starts("draft_dashboard", "change_dashboard")
-_DASHBOARD_MADE = _starts("draft_dashboard", "show_dashboard_tile")
+_DASHBOARD_CHANGED = _starts("draft_dashboard", "compose_dashboard", "change_dashboard")
+_DASHBOARD_MADE = _starts("draft_dashboard", "compose_dashboard", "show_dashboard_tile")
 
 
 # The verb families: the claim's verb → what done write backs it. A verb in none is backed by its

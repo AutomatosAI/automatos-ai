@@ -310,3 +310,23 @@ def test_compose_dashboard_tool_multiseries_d7_agent_grants_and_maker_mode(db, w
         )
     )
     assert res_429["success"] is True and len(calls_429) == 1
+
+
+def test_claims_backed_accepts_compose_dashboard_verbs_and_blocks_save_delete() -> None:
+    from consumers.chatbot.claim_removed import without_unbacked_claims
+    from tests.helpers_receipts_rule import tracker_of
+
+    outcomes = tracker_of(("platform_read_dashboard", "platform_compose_dashboard")).outcomes
+    for ok_reply in (
+        "I've built the dashboard.",
+        "I've created a monitoring dashboard with three tiles.",
+        "I've added a CPU chart to your dashboard.",
+    ):
+        assert without_unbacked_claims(ok_reply, outcomes, True) is None
+
+    for unbacked_reply in (
+        "I've saved the dashboard.",
+        "I've deleted the old dashboard.",
+    ):
+        removed = without_unbacked_claims(unbacked_reply, outcomes, True)
+        assert removed is not None and removed.text != unbacked_reply
