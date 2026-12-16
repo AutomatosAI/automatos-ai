@@ -23,7 +23,6 @@ from typing import Any, Awaitable, Callable, Dict, Mapping, Optional, Tuple
 from core.security.driving_user import SUPER_ADMIN, driving_user_id
 from modules.tools.discovery.action_registry import scoped_action_definition
 from modules.tools.discovery.dashboard_standing import unattended_run
-from modules.tools.discovery.handlers_module_pages import role_of_user
 from modules.tools.execution.held_context import the_runs_context
 from modules.tools.partner.store import on_own_session
 from modules.tools.telemetry.actions import (
@@ -32,7 +31,6 @@ from modules.tools.telemetry.actions import (
     TELEMETRY_TOOL_NAMES,
     telemetry_action_definition,
 )
-from modules.tools.telemetry.handlers import run_telemetry_list_metrics, run_telemetry_query
 from modules.tools.telemetry.offer import telemetry_surface_blocked
 
 logger = logging.getLogger(__name__)
@@ -60,6 +58,8 @@ def _authorize_caller_sync(
 ) -> Tuple[bool, Optional[int], bool]:
     """Return ``(allowed, driving_uid, is_unattended)`` using a fail-closed allowlist."""
     if _is_human_caller(caller_context):
+        from modules.tools.discovery.handlers_module_pages import role_of_user
+
         uid = driving_user_id(caller_context)
         super_admin = caller_context.get("system_role") == SUPER_ADMIN
         role = role_of_user(db, workspace_id, uid, super_admin)
@@ -142,6 +142,8 @@ async def _gated_telemetry_run(executor: Any, tool_name: str, call: Mapping[str,
         if blocked is not None:
             result = blocked
             return result
+
+        from modules.tools.telemetry.handlers import run_telemetry_list_metrics, run_telemetry_query
 
         if tool_name == TELEMETRY_LIST_METRICS:
             result = await run_telemetry_list_metrics(workspace_id, agent_id, parameters, user_id=uid, unattended=is_unattended)

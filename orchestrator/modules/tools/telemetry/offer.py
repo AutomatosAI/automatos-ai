@@ -29,17 +29,12 @@ from core.security.lean_grants import lean_turn
 from core.security.room_turn import asked_by_an_end_user, in_a_room_turn, nobodys_authority
 from core.security.surface import server_key_turn, widget_turn
 from modules.tools.discovery.dashboard_standing import unattended_run
-from modules.tools.discovery.handlers_module_pages import role_of_user
 from modules.tools.execution.held_context import the_runs_context
 from modules.tools.telemetry.actions import (
     TELEMETRY_LIST_METRICS,
     TELEMETRY_QUERY,
     list_metrics_schema,
     query_schema,
-)
-from services.dashboards.telemetry.agent_datasources import (
-    authorized_datasources_for_agent,
-    load_workspace_agent,
 )
 
 logger = logging.getLogger(__name__)
@@ -93,6 +88,8 @@ def _offer_explicit_only(
     is_super_admin: bool,
 ) -> Optional[bool]:
     """Return ``False`` (interactive human allowed), ``True`` (verified unattended explicit-only), or ``None`` (suppress)."""
+    from modules.tools.discovery.handlers_module_pages import role_of_user
+
     if driving_user_id is not None or is_super_admin:
         role = role_of_user(db, workspace_id, driving_user_id, is_super_admin is True)
         return False if role in ALLOWED_OFFER_ROLES else None
@@ -122,6 +119,11 @@ def with_telemetry_tools(
         explicit_only = _offer_explicit_only(db, workspace_id, driving_user_id, is_super_admin)
         if explicit_only is None:
             return tools
+        from services.dashboards.telemetry.agent_datasources import (
+            authorized_datasources_for_agent,
+            load_workspace_agent,
+        )
+
         agent = load_workspace_agent(db, workspace_id, agent_id)
         datasources = authorized_datasources_for_agent(db, workspace_id, agent, explicit_only=explicit_only)
     except Exception:  # noqa: BLE001 — fail-closed if telemetry lookup fails; keep session healthy
