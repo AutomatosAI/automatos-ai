@@ -226,6 +226,30 @@ class AgentRuntime:
 # AgentFactory
 # ---------------------------------------------------------------------------
 
+def _build_field_caller_context(context: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Derive server-trusted caller_context from an AgentFactory ``context`` dict (PRD-229/193/297/311)."""
+    out = {"field_context": context} if context and (context.get("field_id") or context.get("run_id")) else None
+    if context and context.get("source") == "board_task" and context.get("task_id") is not None:
+        out = {**(out or {}), "board_task_id": context.get("task_id")}
+    if context and isinstance(context.get("caller_context"), dict):
+        out = {**(out or {}), **context["caller_context"]}
+    return out
+
+
+def _format_agent_tool_result(name: str, raw: Any) -> Dict[str, Any]:
+    """Fence external tool outputs (telemetry/partner/MCP/Composio) on unattended runs (PRD-295/311)."""
+    from modules.tools.formatting.result_formatter import ToolResultFormatter
+    from modules.tools.untrusted_output import external_source_for_result
+
+    if isinstance(raw, dict) and external_source_for_result(raw, name) is not None:
+        return {
+            "success": bool(raw.get("success", True)),
+            "llm_context": ToolResultFormatter.format_for_llm(raw, name),
+            "raw_result": raw,
+        }
+    return {"success": True, "llm_context": json.dumps(raw), "raw_result": raw}
+
+
 class AgentFactory:
     """
     Creates and manages user-defined agents.
@@ -1208,6 +1232,8 @@ class AgentFactory:
 
             # System prompt: explicit OR ContextService
             context_result = None  # Populated when ContextService builds the prompt
+            _field_caller_context = _build_field_caller_context(context)
+            from modules.tools.telemetry.offer import telemetry_offer_context
 
             if system_prompt:
                 messages.append({"role": "system", "content": system_prompt})
@@ -1225,17 +1251,18 @@ class AgentFactory:
                     # into context_result.messages would be discarded. Resolution happens
                     # below after the user prompt is appended — single chokepoint for
                     # both system_prompt-bypass and ContextService paths.
-                    context_result = await ContextService(self.db_session).build_context(
-                        mode=mode,
-                        agent=db_agent,
-                        workspace_id=agent_runtime.workspace_id,
-                        task_description=prompt,
-                        # Narrow the dispatcher enum to task-relevant actions —
-                        # without a query this lane shipped all 137 every run.
-                        query=prompt,
-                        conversation=conversation,
-                        llm_manager=agent_runtime.llm_manager,  # PRD-285 §5.5: sized to its own model
-                    )
+                    with telemetry_offer_context(_field_caller_context):
+                        context_result = await ContextService(self.db_session).build_context(
+                            mode=mode,
+                            agent=db_agent,
+                            workspace_id=agent_runtime.workspace_id,
+                            task_description=prompt,
+                            # Narrow the dispatcher enum to task-relevant actions —
+                            # without a query this lane shipped all 137 every run.
+                            query=prompt,
+                            conversation=conversation,
+                            llm_manager=agent_runtime.llm_manager,  # PRD-285 §5.5: sized to its own model
+                        )
                     # PRD-201 S4: carry the assembler's cache-stable prefix on the
                     # system message so the Anthropic client can place its
                     # cache_control breakpoint there. Non-Anthropic providers
@@ -1273,12 +1300,13 @@ class AgentFactory:
                 # back to the full enum if SEMANTIC_TOOL_ROUTING is off,
                 # the prompt is empty, or ranking fails. Awaited on this
                 # loop — never bridged through a helper thread.
-                tool_schemas = await get_tools_for_agent_async(
-                    agent_id=agent_runtime.agent_id,
-                    db_session=self.db_session,
-                    workspace_id=agent_runtime.workspace_id,
-                    query=prompt,
-                )
+                with telemetry_offer_context(_field_caller_context):
+                    tool_schemas = await get_tools_for_agent_async(
+                        agent_id=agent_runtime.agent_id,
+                        db_session=self.db_session,
+                        workspace_id=agent_runtime.workspace_id,
+                        query=prompt,
+                    )
 
             # F155: a task run under the widget mark (a widget-born mission's) is
             # offered only what the widget key's scopes allow and none of the
@@ -1397,35 +1425,7 @@ class AgentFactory:
                     # PRD-178 S1 (F020): thread the calling task's field context
                     # so PlatformActionExecutor binds field tools to THIS run's
                     # field_id — never a `.first()` guess over concurrent missions.
-                    # PRD-229: also thread it when the context carries the calling
-                    # task/run identity (run_id) even without a field, so
-                    # ask_orchestrator can resolve its subject from server context.
-                    _field_caller_context = (
-                        {"field_context": context}
-                        if context and (context.get("field_id") or context.get("run_id"))
-                        else None
-                    )
-                    # PRD-193 S1/S4 (P2-12): a confirmation ask fired on a
-                    # board-task run must link its grant back to the task
-                    # (details.board_task_id), so the grant API's existing
-                    # board re-queue resumes the run into the now-active
-                    # grant. api/board_tasks passes source/task_id in context.
-                    if (
-                        context
-                        and context.get("source") == "board_task"
-                        and context.get("task_id") is not None
-                    ):
-                        _field_caller_context = {
-                            **(_field_caller_context or {}),
-                            "board_task_id": context.get("task_id"),
-                        }
-                    # PRD-297 US-401: carry the confirming person's server-built caller_context
-                    # through board-task runs so every tool runs with that person's permissions.
-                    if context and isinstance(context.get("caller_context"), dict):
-                        _field_caller_context = {
-                            **(_field_caller_context or {}),
-                            **context["caller_context"],
-                        }
+                    # _field_caller_context built above before tool loading (PRD-229/193/297/311)
 
                     async def _agent_tool_cb(name, args, call_id, ws_id):
                         # PRD-201 S5: the Anthropic memory tool is client-executed —
@@ -1477,11 +1477,7 @@ class AgentFactory:
                                 workspace_id=ws_id,
                                 caller_context=_cb_caller_context,
                             )
-                            return {
-                                "success": True,
-                                "llm_context": json.dumps(raw),
-                                "raw_result": raw,
-                            }
+                            return _format_agent_tool_result(name, raw)
                         except Exception as tool_err:
                             self.logger.error(f"    [TRACE] {name} failed: {tool_err}")
                             return {

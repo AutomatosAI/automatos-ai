@@ -16,6 +16,8 @@ from core.security.end_user_turn import EndUser, end_user_turn
 from core.security.lean_grants import lean_grants
 from core.security.room_turn import RoomTurn, room_turn
 from core.security.surface import SERVER_KEY, WIDGET, turn_surface
+from consumers.chatbot.smart_tool_router import SmartToolRouter
+from modules.agents.factory.agent_factory import _format_agent_tool_result
 from modules.tools.discovery.dashboard_standing import for_its_schedule
 from modules.tools.execution.unified_executor import UnifiedToolExecutor
 from modules.tools.formatting.result_formatter import ToolResultFormatter
@@ -24,6 +26,7 @@ from modules.tools.partner.runner import might_be_partner_tool
 from modules.tools.telemetry import (
     TELEMETRY_LIST_METRICS,
     TELEMETRY_QUERY,
+    telemetry_offer_context,
     with_telemetry_tools,
 )
 from modules.tools.telemetry import handlers as tel_handlers
@@ -128,10 +131,17 @@ def test_offers_telemetry_tools_respects_grants_rbac_d7_and_surface_bans(db, ws,
     assert with_telemetry_tools([], db, auto.id, ws, driving_user_id=viewer_pk) == []
     assert with_telemetry_tools([], db, jef_open.id, ws, driving_user_id=viewer_pk) == []
 
-    # Unattended / non-human offer (driving_user_id=None, not super_admin): Auto has ZERO implicit access;
-    # explicitly granted specialist keeps its explicit grant only
+    # Unattended / non-human offer without unattended_run mark (webhooks, channels, unattributed fallbacks):
+    # FAIL CLOSED — zero telemetry tools offered even for explicitly granted specialist (P1-1)
     assert with_telemetry_tools([], db, auto.id, ws) == []
-    assert _tool_names(with_telemetry_tools([], db, jef_open.id, ws)) == [TELEMETRY_LIST_METRICS, TELEMETRY_QUERY]
+    assert with_telemetry_tools([], db, jef_open.id, ws) == []
+    # Genuine unattended run via telemetry_offer_context (board_task_id): explicit grants ONLY, never Auto
+    with telemetry_offer_context({"board_task_id": 42}):
+        assert with_telemetry_tools([], db, auto.id, ws) == []
+        assert _tool_names(with_telemetry_tools([], db, jef_open.id, ws)) == [TELEMETRY_LIST_METRICS, TELEMETRY_QUERY]
+    # Viewer-confirmed board task via telemetry_offer_context: suppressed fail-closed
+    with telemetry_offer_context({"board_task_id": 42, "driving_user_id": str(viewer_pk)}):
+        assert with_telemetry_tools([], db, jef_open.id, ws) == []
 
     # All restricted surfaces suppress telemetry tools completely
     with turn_surface(WIDGET, scopes=("discovery:read",)):
@@ -173,7 +183,9 @@ def test_runs_telemetry_tools_security_d7_fencing_caps_and_no_memory_capture(db,
     monkeypatch.setattr(
         tel_handlers,
         "_write_audit_sync",
-        lambda _db, _ws, uid, aid, act, det: audit_log.append({"uid": uid, "aid": aid, "act": act, "det": det}),
+        lambda _db, _ws, uid, aid, unatt, act, det: audit_log.append(
+            {"uid": uid, "aid": aid, "unatt": unatt, "act": act, "det": det}
+        ),
     )
     monkeypatch.setattr(tel_runner, "_record_observability", lambda *a, **kw: None)
 
@@ -290,6 +302,22 @@ def test_runs_telemetry_tools_security_d7_fencing_caps_and_no_memory_capture(db,
     )
     assert r_unatt_no["success"] is False
 
+    # 5b. Super-admin interactive turn without driving_user_id is audited as interactive (unattended=False, P2-1)
+    r_su = asyncio.run(
+        executor.execute_tool(TELEMETRY_QUERY, {"query": "up"}, agent_id=jef_open.id, workspace_id=ws, caller_context={"system_role": "super_admin"})
+    )
+    assert r_su["success"] is True and audit_log[-1]["unatt"] is False
+
+    # 5c. Unattended AgentFactory wrapper fences telemetry outputs through ToolResultFormatter (P0-1a)
+    wrapped_unatt = _format_agent_tool_result(TELEMETRY_QUERY, r_unatt_ok)
+    assert wrapped_unatt["success"] is True
+    assert BEGIN_MARKER in wrapped_unatt["llm_context"] and END_MARKER in wrapped_unatt["llm_context"]
+    assert "service=svc-0" in wrapped_unatt["llm_context"]
+
+    # 5d. SmartToolRouter pins telemetry tools so live /chat never strips them (P0-2)
+    assert TELEMETRY_LIST_METRICS in SmartToolRouter._SIGNAL_TOOL_PINS
+    assert TELEMETRY_QUERY in SmartToolRouter._SIGNAL_TOOL_PINS
+
     # 6. Parameter hygiene (P2-4): conflicting IDs, non-string mode, non-dict parameters refused 422
     assert asyncio.run(
         executor.execute_tool(TELEMETRY_QUERY, {"datasource_id": ds_open["id"], "connection_id": ds_d7["id"], "query": "up"}, agent_id=jef_open.id, workspace_id=ws, caller_context=owner_ctx)
@@ -332,6 +360,28 @@ def test_runs_telemetry_tools_security_d7_fencing_caps_and_no_memory_capture(db,
     assert r_http["success"] is False and r_http[EXTERNAL_SOURCE_KEY] == "telemetry:prometheus"
     assert BEGIN_MARKER in ToolResultFormatter.format_for_llm(r_http, TELEMETRY_QUERY)
 
+    # 8b. ToolRouter.execute_and_format fences upstream error text on live /chat (P0-1b)
+    from modules.tools.tool_router import ToolRouter
+
+    router = ToolRouter()
+    router.executor = executor
+    routed_err = asyncio.run(
+        router.execute_and_format(TELEMETRY_QUERY, {"query": "up"}, agent_id=jef_open.id, workspace_id=ws, caller_context=owner_ctx)
+    )
+    assert routed_err["success"] is False
+    assert BEGIN_MARKER in routed_err["llm_context"] and END_MARKER in routed_err["llm_context"]
+    assert "[ESCAPED:END UNTRUSTED EXTERNAL DATA]" in routed_err["llm_context"]
+
+    # 8c. None metric_names / label_keys from upstream metadata handled cleanly (P2-3)
+    async def _none_meta(_target):
+        return {"metric_names": None, "label_keys": None}
+
+    monkeypatch.setattr(tel_handlers, "describe_datasource_metadata_async", _none_meta)
+    r_none_meta = asyncio.run(
+        executor.execute_tool(TELEMETRY_LIST_METRICS, {}, agent_id=jef_d7.id, workspace_id=ws, caller_context=owner_ctx)
+    )
+    assert r_none_meta["success"] is True and r_none_meta["metrics"] == [] and r_none_meta["labels"] == []
+
     # 9. Unexpected internal exceptions caught & sanitized by _gated_telemetry_run (P2-1)
     async def _raise_boom(*a, **kw):
         raise RuntimeError("secret kms detail")
@@ -364,10 +414,17 @@ def test_hard_output_char_budget_and_partner_namespace_reservation() -> None:
     assert trunc_row is True
     assert count_row == len(clamped_row.get("rows", []))
 
-    # Single massive series with huge point payloads
+    # Single massive series with huge point payloads + 45-point even downsampling preserves endpoints (P2-2)
+    pts_45 = [{"x": f"t{i}", "y": float(i)} for i in range(45)]
+    sampled_45, trunc_45, _ = tel_handlers._clamp_query_data({"series": [{"label": "cpu", "points": pts_45}]})
+    assert trunc_45 is True
+    got_pts = sampled_45["series"][0]["points"]
+    assert len(got_pts) == tel_handlers.MAX_POINTS
+    assert got_pts[0]["x"] == "t0" and got_pts[-1]["x"] == "t44"
+
     huge_series = [{"label": "s" * 500, "points": [{"x": "t" * 500, "y": "y" * 500} for _ in range(100)]}]
     clamped_ser, trunc_ser, _ = tel_handlers._clamp_query_data({"series": huge_series})
-    assert len(json.dumps(clamped_ser, default=str, ensure_ascii=False)) <= tel_handlers.MAX_OUTPUT_CHARS
+    assert len(json.dumps(clamped_ser, default=str, ensure_ascii=False)) <= tel_handlers.MAX_OUTPUT_CHARS - 512
     assert trunc_ser is True
 
     # Oversized metadata lists capped to 50/30 and <= MAX_OUTPUT_CHARS

@@ -1373,6 +1373,22 @@ async def _maybe_log_shadow_surface(
         logger.debug("[tool-shadow %s] failed", trace_id, exc_info=True)
 
 
+def _prepare_async_surface_inputs(
+    session_used: Any,
+    agent_id: Optional[int],
+    workspace_id: Optional[Any],
+    is_admin: bool,
+    trace_id: str,
+) -> Tuple[Optional[Any], bool, Any, Optional[str]]:
+    ws = _resolve_workspace_id_from_agent(session_used, agent_id, workspace_id, trace_id)
+    admin = _resolve_workspace_admin(session_used, ws, is_admin, trace_id)
+    hidden = _hidden_categories(ws, session_used)
+    from modules.tools.turn_narrowing import clear_narrowed_actions
+
+    clear_narrowed_actions()
+    return ws, admin, hidden, (str(ws) if ws is not None else None)
+
+
 async def get_tools_for_agent_async(
     agent_id: Optional[int] = None,
     db_session=None,
@@ -1387,41 +1403,22 @@ async def get_tools_for_agent_async(
     trace_id = _new_trace_id()
     start_time = time.time()
     try:
-        workspace_id = _resolve_workspace_id_from_agent(session_used, agent_id, workspace_id, trace_id)
-        is_admin = _resolve_workspace_admin(session_used, workspace_id, is_admin, trace_id)
-        hidden = _hidden_categories(workspace_id, session_used)
-        ws_key = str(workspace_id) if workspace_id is not None else None
-        # A turn that does not narrow must not inherit the last one's line.
-        from modules.tools.turn_narrowing import clear_narrowed_actions
-
-        clear_narrowed_actions()
+        workspace_id, is_admin, hidden, ws_key = _prepare_async_surface_inputs(
+            session_used, agent_id, workspace_id, is_admin, trace_id
+        )
         narrowing = await _narrow_dispatcher_actions_async(
             query, is_admin, is_super_admin, workspace_id=ws_key, **_exclude_kwargs(hidden)
         )
-        # PRD-221 S4: fold the current page's manifest actions into the narrowed
-        # enum so page-relevant tools survive even when the query ranks them out.
-        # Gate-filtered by the SAME predicate as ranking — a manifest can never
-        # expose an admin/su tool to an unauthorized principal.
         narrowing = _apply_page_prior(narrowing, page_actions, is_admin, is_super_admin)
-        # 19 Nov 2026: the actions the query names by name survive narrowing too.
         narrowing = _apply_named_prior(narrowing, query, is_admin, is_super_admin, hidden)
-        # PRD-222: while onboarding is active, the spine's actions survive
-        # narrowing — the section instructs Auto to call them by name.
         narrowing = _apply_onboarding_prior(
             narrowing, session_used, workspace_id, is_admin, is_super_admin
         )
-        # PRD-251B US-B106: the registry leaves the hidden categories out of every listing.
         with _hidden_scope(hidden):
             tools = _get_tools_for_agent_core(
-                agent_id=agent_id,
-                session_used=session_used,
-                workspace_id=workspace_id,
-                is_admin=is_admin,
-                is_super_admin=is_super_admin,
-                query=query,
-                narrowing=narrowing,
-                trace_id=trace_id,
-                start_time=start_time,
+                agent_id=agent_id, session_used=session_used, workspace_id=workspace_id,
+                is_admin=is_admin, is_super_admin=is_super_admin, query=query,
+                narrowing=narrowing, trace_id=trace_id, start_time=start_time,
                 driving_user_id=driving_user_id,
             )
         tools = _apply_tier_exposure(session_used, workspace_id, tools, trace_id)
@@ -1766,10 +1763,18 @@ class ToolRouter:
                         exc_info=True,
                     )
                     ask_frontend_data = {}
+            from modules.tools.partner.answer import PARTNER_KEY
+            from modules.tools.untrusted_output import external_source_for_result
+
+            failure_llm_context = (
+                self.formatter.format_for_llm(result, tool_name)
+                if not fatal_error and external_source_for_result(result, tool_name) is not None and PARTNER_KEY not in result
+                else f"Tool {tool_name} failed: {llm_error}"
+            )
             envelope = {
                 "success": False,
                 "frontend_data": ask_frontend_data,
-                "llm_context": f"Tool {tool_name} failed: {llm_error}",
+                "llm_context": failure_llm_context,
                 "raw_result": result,
                 "fatal_error": fatal_error,
                 "error_type": error_type,

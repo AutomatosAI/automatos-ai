@@ -167,10 +167,11 @@ def _write_audit_sync(
     workspace_id: Any,
     user_id: Optional[int],
     agent_id: Any,
+    unattended: bool,
     action: str,
     details: Dict[str, Any],
 ) -> None:
-    if user_id is None and isinstance(agent_id, int) and not isinstance(agent_id, bool) and agent_id > 0:
+    if unattended and isinstance(agent_id, int) and not isinstance(agent_id, bool) and agent_id > 0:
         caller = caller_of_maker(db, workspace_id, {KIND: AGENT, IDENT: str(agent_id)})
     else:
         caller = PageCaller(workspace_id=workspace_id, user_id=user_id, role="editor")
@@ -182,11 +183,14 @@ async def _record_audit(
     workspace_id: Any,
     user_id: Optional[int],
     agent_id: Any,
+    unattended: bool,
     action: str,
     details: Dict[str, Any],
 ) -> None:
     try:
-        await asyncio.to_thread(on_own_session, _write_audit_sync, workspace_id, user_id, agent_id, action, details)
+        await asyncio.to_thread(
+            on_own_session, _write_audit_sync, workspace_id, user_id, agent_id, unattended, action, details
+        )
     except Exception:  # noqa: BLE001 — audit best-effort after read-only query; never leak internals
         logger.warning("[telemetry-tools] failed to write audit row for %s", action, exc_info=True)
 
@@ -225,6 +229,13 @@ def _clamp_point(pt: Any) -> Any:
     return {"x": _clamp_str(pt.get("x"), 64), "y": safe_y}
 
 
+def _downsample_points(pts: List[Any], cap: int) -> List[Any]:
+    if len(pts) <= cap:
+        return pts
+    last = len(pts) - 1
+    return [pts[round(i * last / (cap - 1))] for i in range(cap)]
+
+
 def _clamp_series(raw_series: List[Any]) -> Tuple[Dict[str, Any], bool]:
     truncated = len(raw_series) > MAX_SERIES
     clamped: List[Dict[str, Any]] = []
@@ -234,8 +245,7 @@ def _clamp_series(raw_series: List[Any]) -> Tuple[Dict[str, Any], bool]:
         pts = item.get("points") if isinstance(item.get("points"), list) else []
         if len(pts) > MAX_POINTS:
             truncated = True
-            step = max(1, len(pts) // MAX_POINTS)
-            pts = pts[::step][:MAX_POINTS]
+            pts = _downsample_points(pts, MAX_POINTS)
         clamped.append({"label": _clamp_str(item.get("label"), 120), "points": [_clamp_point(p) for p in pts]})
     return {"series": clamped}, truncated
 
@@ -249,7 +259,7 @@ def _halve_series_points(series: List[Dict[str, Any]]) -> bool:
     for item in series:
         pts = item.get("points", [])
         if len(pts) > 1:
-            item["points"] = pts[: max(1, len(pts) // 2)]
+            item["points"] = pts[::2]
             changed = True
     return changed
 
@@ -270,7 +280,8 @@ def _shrink_one_step(out: Dict[str, Any]) -> Tuple[Dict[str, Any], bool]:
 
 
 def _shrink_to_char_budget(out: Dict[str, Any], truncated: bool) -> Tuple[Dict[str, Any], bool]:
-    while _serialized_len(out) > MAX_OUTPUT_CHARS:
+    budget = MAX_OUTPUT_CHARS - 512
+    while _serialized_len(out) > budget:
         truncated = True
         out, keep_going = _shrink_one_step(out)
         if not keep_going:
@@ -347,6 +358,7 @@ async def _fetch_metadata_upstream(
     workspace_id: Any,
     user_id: Optional[int],
     agent_id: Any,
+    unattended: bool,
     started: float,
 ) -> Tuple[Optional[Mapping[str, Any]], Optional[Dict[str, Any]]]:
     ext_source = f"telemetry:{snapshot.engine}"
@@ -357,7 +369,7 @@ async def _fetch_metadata_upstream(
         msg = exc.message if isinstance(exc, PageProblem) else str(exc)
         took_ms = int((time.monotonic() - started) * 1000)
         await _record_audit(
-            workspace_id, user_id, agent_id, AUDIT_METRICS_LISTED,
+            workspace_id, user_id, agent_id, unattended, AUDIT_METRICS_LISTED,
             {"datasource_id": snapshot.connection_id, "engine": snapshot.engine, "agent_id": agent_id, "ok": False, "error_code": "telemetry_upstream_error", "took_ms": took_ms},
         )
         return None, _err(msg, code="telemetry_upstream_error", status=502, external_source=ext_source)
@@ -384,18 +396,18 @@ async def run_telemetry_list_metrics(
         return err or _err(AGENT_DATASOURCE_DENIED_GENERIC, code="telemetry_agent_denied", status=403)
 
     outline, upstream_err = await _fetch_metadata_upstream(
-        snapshot, workspace_id=workspace_id, user_id=user_id, agent_id=agent_id, started=started
+        snapshot, workspace_id=workspace_id, user_id=user_id, agent_id=agent_id, unattended=unattended, started=started
     )
     if upstream_err is not None or outline is None:
         return upstream_err or _err("Metadata probe failed.", code="telemetry_upstream_error", status=502)
 
     needle = str(parameters.get("search") or "").strip().lower()
-    raw_metrics = [m for m in outline.get("metric_names", []) if not needle or needle in str(m).lower()]
-    raw_labels = [k for k in outline.get("label_keys", []) if not needle or needle in str(k).lower()]
+    raw_metrics = [m for m in (outline.get("metric_names") or []) if not needle or needle in str(m).lower()]
+    raw_labels = [k for k in (outline.get("label_keys") or []) if not needle or needle in str(k).lower()]
     metrics, labels, truncated = _clamp_metadata_lists(raw_metrics, raw_labels)
     took_ms = int((time.monotonic() - started) * 1000)
     await _record_audit(
-        workspace_id, user_id, agent_id, AUDIT_METRICS_LISTED,
+        workspace_id, user_id, agent_id, unattended, AUDIT_METRICS_LISTED,
         {"datasource_id": snapshot.connection_id, "engine": snapshot.engine, "agent_id": agent_id, "ok": True, "metric_count": len(metrics), "took_ms": took_ms},
     )
     return {
@@ -417,21 +429,33 @@ async def run_telemetry_list_metrics(
     }
 
 
+def _validate_query(parameters: Mapping[str, Any]) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
+    raw_query = parameters.get("query")
+    if not isinstance(raw_query, str) or not raw_query.strip():
+        return None, _err("query must be a non-empty PromQL or LogQL string.", code="telemetry_bad_query", status=422)
+    query = raw_query.strip()
+    if len(query) > MAX_QUERY_CHARS:
+        return None, _err(f"query exceeds maximum length of {MAX_QUERY_CHARS} characters.", code="telemetry_bad_query", status=422)
+    return query, None
+
+
 async def _execute_query_upstream(
     snapshot: DatasourceSnapshot,
     *,
     query: str,
     shape_kind: str,
     mode: str,
-    rng: Optional[int],
-    step: Optional[int],
-    limit: Optional[int],
+    parameters: Mapping[str, Any],
     workspace_id: Any,
     user_id: Optional[int],
     agent_id: Any,
+    unattended: bool,
     started: float,
 ) -> Tuple[Optional[Mapping[str, Any]], Optional[Dict[str, Any]]]:
     ext_source = f"telemetry:{snapshot.engine}"
+    rng = _int_param(parameters, "range_seconds", DEFAULT_RANGE_SECONDS, 1, MAX_RANGE_SECONDS)
+    step = _int_param(parameters, "step_seconds", None, 5, MAX_RANGE_SECONDS)
+    limit = _int_param(parameters, "limit", MAX_ROWS, 1, MAX_ROWS)
     try:
         target = await materialize_target_async(snapshot)
         raw_data, _enforced = await query_datasource_async(
@@ -441,7 +465,7 @@ async def _execute_query_upstream(
     except QueryScopeRefused as exc:
         took_ms = int((time.monotonic() - started) * 1000)
         await _record_audit(
-            workspace_id, user_id, agent_id, AUDIT_QUERIED,
+            workspace_id, user_id, agent_id, unattended, AUDIT_QUERIED,
             {"datasource_id": snapshot.connection_id, "engine": snapshot.engine, "mode": mode, "agent_id": agent_id, "ok": False, "error_code": "telemetry_scope_refused", "took_ms": took_ms},
         )
         return None, _err(str(exc), code="telemetry_scope_refused", status=422)
@@ -449,65 +473,13 @@ async def _execute_query_upstream(
         msg = exc.message if isinstance(exc, PageProblem) else str(exc)
         took_ms = int((time.monotonic() - started) * 1000)
         await _record_audit(
-            workspace_id, user_id, agent_id, AUDIT_QUERIED,
+            workspace_id, user_id, agent_id, unattended, AUDIT_QUERIED,
             {"datasource_id": snapshot.connection_id, "engine": snapshot.engine, "mode": mode, "agent_id": agent_id, "ok": False, "error_code": "telemetry_upstream_error", "took_ms": took_ms},
         )
         return None, _err(msg, code="telemetry_upstream_error", status=502, external_source=ext_source)
 
 
-async def run_telemetry_query(
-    workspace_id: Any,
-    agent_id: Any,
-    parameters: Mapping[str, Any],
-    *,
-    user_id: Optional[int] = None,
-    unattended: bool = False,
-) -> Dict[str, Any]:
-    """Execute ``telemetry_query`` (read-only tenant-enforced PromQL/LogQL Q&A gated by ``allow_agent_read``)."""
-    started = time.monotonic()
-    raw_query = parameters.get("query")
-    if not isinstance(raw_query, str) or not raw_query.strip():
-        return _err("query must be a non-empty PromQL or LogQL string.", code="telemetry_bad_query", status=422)
-    query = raw_query.strip()
-    if len(query) > MAX_QUERY_CHARS:
-        return _err(f"query exceeds maximum length of {MAX_QUERY_CHARS} characters.", code="telemetry_bad_query", status=422)
-
-    raw_ds_id, id_err = _extract_datasource_id(parameters)
-    if id_err is not None:
-        return id_err
-    snapshot, err = await asyncio.to_thread(
-        on_own_session, _resolve_snapshot_sync, workspace_id, agent_id, raw_ds_id,
-        require_agent_read=True, explicit_only=unattended,
-    )
-    if err is not None or snapshot is None:
-        return err or _err(AGENT_DATASOURCE_DENIED_GENERIC, code="telemetry_agent_denied", status=403)
-
-    mode, shape_kind, mode_err = _resolve_mode_and_shape(snapshot.engine, parameters.get("mode"))
-    if mode_err is not None or mode is None or shape_kind is None:
-        return mode_err or _err("Invalid query mode.", code="telemetry_bad_mode", status=422)
-
-    raw_data, upstream_err = await _execute_query_upstream(
-        snapshot,
-        query=query,
-        shape_kind=shape_kind,
-        mode=mode,
-        rng=_int_param(parameters, "range_seconds", DEFAULT_RANGE_SECONDS, 1, MAX_RANGE_SECONDS),
-        step=_int_param(parameters, "step_seconds", None, 5, MAX_RANGE_SECONDS),
-        limit=_int_param(parameters, "limit", MAX_ROWS, 1, MAX_ROWS),
-        workspace_id=workspace_id,
-        user_id=user_id,
-        agent_id=agent_id,
-        started=started,
-    )
-    if upstream_err is not None or raw_data is None:
-        return upstream_err or _err("Telemetry query failed.", code="telemetry_upstream_error", status=502)
-
-    clamped, truncated, count = _clamp_query_data(raw_data)
-    took_ms = int((time.monotonic() - started) * 1000)
-    await _record_audit(
-        workspace_id, user_id, agent_id, AUDIT_QUERIED,
-        {"datasource_id": snapshot.connection_id, "engine": snapshot.engine, "mode": mode, "agent_id": agent_id, "ok": True, "result_count": count, "truncated": truncated, "took_ms": took_ms},
-    )
+def _query_response(snapshot: DatasourceSnapshot, mode: str, clamped: Dict[str, Any], truncated: bool, took_ms: int) -> Dict[str, Any]:
     return {
         "success": True,
         EXTERNAL_SOURCE_KEY: f"telemetry:{snapshot.engine}",
@@ -522,6 +494,46 @@ async def run_telemetry_query(
         "truncated": truncated,
         "took_ms": took_ms,
     }
+
+
+async def run_telemetry_query(
+    workspace_id: Any,
+    agent_id: Any,
+    parameters: Mapping[str, Any],
+    *,
+    user_id: Optional[int] = None,
+    unattended: bool = False,
+) -> Dict[str, Any]:
+    """Execute ``telemetry_query`` (read-only tenant-enforced PromQL/LogQL Q&A gated by ``allow_agent_read``)."""
+    started = time.monotonic()
+    query, q_err = _validate_query(parameters)
+    if q_err is not None or query is None:
+        return q_err or _err("Invalid query.", code="telemetry_bad_query", status=422)
+    raw_ds_id, id_err = _extract_datasource_id(parameters)
+    if id_err is not None:
+        return id_err
+    snapshot, err = await asyncio.to_thread(
+        on_own_session, _resolve_snapshot_sync, workspace_id, agent_id, raw_ds_id,
+        require_agent_read=True, explicit_only=unattended,
+    )
+    if err is not None or snapshot is None:
+        return err or _err(AGENT_DATASOURCE_DENIED_GENERIC, code="telemetry_agent_denied", status=403)
+    mode, shape_kind, mode_err = _resolve_mode_and_shape(snapshot.engine, parameters.get("mode"))
+    if mode_err is not None or mode is None or shape_kind is None:
+        return mode_err or _err("Invalid query mode.", code="telemetry_bad_mode", status=422)
+    raw_data, upstream_err = await _execute_query_upstream(
+        snapshot, query=query, shape_kind=shape_kind, mode=mode, parameters=parameters,
+        workspace_id=workspace_id, user_id=user_id, agent_id=agent_id, unattended=unattended, started=started,
+    )
+    if upstream_err is not None or raw_data is None:
+        return upstream_err or _err("Telemetry query failed.", code="telemetry_upstream_error", status=502)
+    clamped, truncated, count = _clamp_query_data(raw_data)
+    took_ms = int((time.monotonic() - started) * 1000)
+    await _record_audit(
+        workspace_id, user_id, agent_id, unattended, AUDIT_QUERIED,
+        {"datasource_id": snapshot.connection_id, "engine": snapshot.engine, "mode": mode, "agent_id": agent_id, "ok": True, "result_count": count, "truncated": truncated, "took_ms": took_ms},
+    )
+    return _query_response(snapshot, mode, clamped, truncated, took_ms)
 
 
 __all__ = [

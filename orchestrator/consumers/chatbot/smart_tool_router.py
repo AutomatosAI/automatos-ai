@@ -106,6 +106,8 @@ class SmartToolRouter:
     # modules/tools/widget_callback.py::WIDGET_OPEN_CALLBACK_FORM_NAME.
     _SIGNAL_TOOL_PINS = frozenset({
         "widget_open_callback_form",
+        "telemetry_list_metrics",
+        "telemetry_query",
     })
 
     # Platform tools that are always useful and must survive intent filtering.

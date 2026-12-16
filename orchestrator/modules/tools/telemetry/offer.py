@@ -3,10 +3,12 @@
 Mirrors ``modules/tools/partner/offer.py`` and ``modules/tools/mcp_out``:
 - No-op while ``DASHBOARD_TELEMETRY_ENABLED`` is off.
 - Fail-closed on restricted surfaces: widget, server key, room, end-user, product turn, nobody's-authority, lean turns.
-- Enforces human RBAC at offer time (workspace ``viewer`` and non-members see zero telemetry tool schemas and zero
-  datasource names/IDs).
-- On unattended / non-human turns (``driving_user_id is None and not is_super_admin``), enforces explicit per-agent
-  grants only (never Auto's implicit workspace-wide grant).
+- Fail-closed caller allowlist (mirrors ``runner.py:_authorize_caller_sync``):
+  1. Interactive human turns -> ``owner``/``admin``/``editor`` (or ``super_admin``) only; workspace ``viewer`` and
+     non-members see zero telemetry tool schemas and zero datasource names/IDs.
+  2. Verified unattended agent runs (``dashboard_standing.unattended_run`` over ``the_runs_context()`` merged with
+     server-bound ``telemetry_offer_context``) -> explicit per-agent grants only (never Auto's implicit wildcard).
+  3. Everything else (webhooks, external channels, unattributed fallbacks) -> suppressed fail-closed.
 - Offers ``telemetry_list_metrics`` when the calling agent has >= 1 authorized enabled telemetry datasource.
 - Offers ``telemetry_query`` ONLY when >= 1 authorized enabled telemetry datasource has ``allow_agent_read=True`` (D7).
 """
@@ -14,15 +16,21 @@ from __future__ import annotations
 
 import functools
 import logging
-from typing import Any, Callable, Dict, List, Optional
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional
 
 from config import config
 from core.database.session_health import rollback_if_aborted
+from core.security.driving_user import SUPER_ADMIN
+from core.security.driving_user import driving_user_id as extract_driving_user_id
 from core.security.end_user_turn import on_a_products_turn
 from core.security.lean_grants import lean_turn
 from core.security.room_turn import asked_by_an_end_user, in_a_room_turn, nobodys_authority
 from core.security.surface import server_key_turn, widget_turn
+from modules.tools.discovery.dashboard_standing import unattended_run
 from modules.tools.discovery.handlers_module_pages import role_of_user
+from modules.tools.execution.held_context import the_runs_context
 from modules.tools.telemetry.actions import (
     TELEMETRY_LIST_METRICS,
     TELEMETRY_QUERY,
@@ -38,6 +46,18 @@ logger = logging.getLogger(__name__)
 
 Schemas = List[Dict[str, Any]]
 ALLOWED_OFFER_ROLES = frozenset({"owner", "admin", "editor"})
+_HUMAN_INDICATOR_KEYS = ("driving_user_id", "user_id", "conversation_id", "turn_id", "system_role")
+_offer_caller_ctx: ContextVar[Optional[Mapping[str, Any]]] = ContextVar("telemetry_offer_caller_ctx", default=None)
+
+
+@contextmanager
+def telemetry_offer_context(caller_context: Optional[Mapping[str, Any]]) -> Iterator[None]:
+    """Bind server-built caller context (e.g. board_task/mission/confirming user) during offer-time tool loading."""
+    token = _offer_caller_ctx.set(caller_context if isinstance(caller_context, Mapping) else None)
+    try:
+        yield
+    finally:
+        _offer_caller_ctx.reset(token)
 
 
 def telemetry_surface_blocked() -> bool:
@@ -59,17 +79,31 @@ def _schema_name(schema: Any) -> Optional[str]:
     return fn.get("name") if isinstance(fn, dict) else None
 
 
+def _has_human_indicators(ctx: Mapping[str, Any]) -> bool:
+    actor = str(ctx.get("actor_type") or "").strip().lower()
+    if actor in ("user", "human", "user_direct"):
+        return True
+    return any(ctx.get(key) not in (None, "") for key in _HUMAN_INDICATOR_KEYS)
+
+
 def _offer_explicit_only(
     db: Any,
     workspace_id: Any,
     driving_user_id: Optional[int],
     is_super_admin: bool,
 ) -> Optional[bool]:
-    """Return ``False`` (interactive human allowed), ``True`` (unattended explicit-only), or ``None`` (suppress)."""
+    """Return ``False`` (interactive human allowed), ``True`` (verified unattended explicit-only), or ``None`` (suppress)."""
     if driving_user_id is not None or is_super_admin:
         role = role_of_user(db, workspace_id, driving_user_id, is_super_admin is True)
         return False if role in ALLOWED_OFFER_ROLES else None
-    return True
+    held = _offer_caller_ctx.get()
+    if isinstance(held, Mapping) and _has_human_indicators(held):
+        uid = extract_driving_user_id(held)
+        super_admin = held.get("system_role") == SUPER_ADMIN
+        role = role_of_user(db, workspace_id, uid, super_admin)
+        return False if role in ALLOWED_OFFER_ROLES else None
+    effective_ctx: Dict[str, Any] = {**(the_runs_context() or {}), **(held or {})}
+    return True if unattended_run(effective_ctx) is not None else None
 
 
 def with_telemetry_tools(
@@ -123,4 +157,10 @@ def offers_telemetry_tools(core: Callable[..., Schemas]) -> Callable[..., Schema
     return wrapped
 
 
-__all__ = ["ALLOWED_OFFER_ROLES", "offers_telemetry_tools", "telemetry_surface_blocked", "with_telemetry_tools"]
+__all__ = [
+    "ALLOWED_OFFER_ROLES",
+    "offers_telemetry_tools",
+    "telemetry_offer_context",
+    "telemetry_surface_blocked",
+    "with_telemetry_tools",
+]

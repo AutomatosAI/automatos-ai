@@ -10,7 +10,7 @@ from modules.tools.telemetry.actions import (
     telemetry_action_definition,
 )
 from modules.tools.telemetry.answer import reads_a_telemetry_answer_whole
-from modules.tools.telemetry.offer import offers_telemetry_tools, with_telemetry_tools
+from modules.tools.telemetry.offer import offers_telemetry_tools, telemetry_offer_context, with_telemetry_tools
 from modules.tools.telemetry.runner import runs_telemetry_tools
 
 __all__ = [
@@ -23,5 +23,6 @@ __all__ = [
     "reads_a_telemetry_answer_whole",
     "runs_telemetry_tools",
     "telemetry_action_definition",
+    "telemetry_offer_context",
     "with_telemetry_tools",
 ]
