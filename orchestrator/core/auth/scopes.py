@@ -139,6 +139,10 @@ ROUTING_READ = "routing:read"
 ROOMS_READ = "rooms:read"
 ROOMS_POST = "rooms:post"
 ROOMS_MANAGE = "rooms:manage"
+# PRD-300 (the owner's decision of 15 Dec 2026): a server key reads the workspace's dashboards and builds them, over
+# MCP and the dashboard routes. No key sees a figure: a feed's answer is its outline.
+DASHBOARDS_READ = "dashboards:read"
+DASHBOARDS_WRITE = "dashboards:write"
 
 # PRD-195 S8 (G1): SDK scopes speak the canonical vocabulary — the legacy
 # workflows:* strings are renamed to missions:* + playbooks:* (CLAUDE.md §10).
@@ -221,4 +225,6 @@ VALID_PERMISSIONS: List[str] = [
     ROOMS_READ,  # PRD-303: a product's rooms, read for, posted in for and managed for its end users
     ROOMS_POST,
     ROOMS_MANAGE,
+    DASHBOARDS_READ,  # PRD-300: a server key reads and builds dashboards, and sees no figure
+    DASHBOARDS_WRITE,
 ]

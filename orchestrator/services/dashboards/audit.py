@@ -13,6 +13,9 @@ by the database's clock: the once-a-minute refresh and the hourly limit of trial
 Wave 2 (US-204, US-205): a version saved by going back names the version it came from (``restored_from``), and a
 person's read of a dashboard writes "opened" at most once a UTC day (``opened_today``, one query on the index
 ``ix_audit_logs_workspace_created``, bound by the dashboard and the person).
+
+An act of a server key or an agent (15 Dec 2026, ``makers``) has no ``users`` row: its ``actor_type`` is the maker's
+kind and its details name the maker, which is where the history reads who saved what (``authors``).
 """
 from __future__ import annotations
 
@@ -25,6 +28,7 @@ from sqlalchemy.orm import Session
 from core.models.dashboards import Dashboard
 from core.models.module_host import PageDocument
 from core.workspaces.audit import AuditLog
+from services.dashboards.makers import maker_details, maker_of
 from services.module_host.module_pages import PageCaller
 
 AUDIT_RESOURCE = "dashboard"
@@ -53,17 +57,27 @@ def versions_named(rows: Iterable[PageDocument]) -> Dict[str, Any]:
     return {"versions": [{"version": str(row.id), "status": row.status} for row in rows]}
 
 
+def _actor(caller: PageCaller, details: Mapping[str, Any]) -> Dict[str, Any]:
+    """Who acted, as the audit row's columns, and its ``details`` with the maker named when a key or an agent did."""
+    maker = maker_of(caller)
+    if maker is None:
+        return {"user_id": caller.user_id, "actor_type": ACTOR_PERSON, "details": dict(details)}
+    return {"user_id": None, "actor_type": maker.kind, "details": {**details, **maker_details(maker)}}
+
+
 def audit(db: Session, caller: PageCaller, dashboard: Dashboard, action: str, details: Mapping[str, Any]) -> None:
-    """Add the act's audit row to the caller's transaction: who, which dashboard, what, and ``details``."""
-    db.add(AuditLog(workspace_id=dashboard.workspace_id, user_id=caller.user_id, actor_type=ACTOR_PERSON,
-                    action=action, resource_type=AUDIT_RESOURCE, resource_id=str(dashboard.id),
-                    resource_name=dashboard.title, details=dict(details)))
+    """Add the act's audit row to the caller's transaction: who, which dashboard, what, and ``details``. A key's or an
+    agent's row is flushed: the act's own answer reads its maker's name from it, before the caller commits."""
+    db.add(AuditLog(workspace_id=dashboard.workspace_id, action=action, resource_type=AUDIT_RESOURCE,
+                    resource_id=str(dashboard.id), resource_name=dashboard.title, **_actor(caller, details)))
+    if maker_of(caller) is not None:
+        db.flush()
 
 
 def audit_workspace(db: Session, caller: PageCaller, action: str, details: Mapping[str, Any]) -> None:
     """Add an act's audit row that belongs to no one dashboard (a feed tried) to the caller's transaction."""
-    db.add(AuditLog(workspace_id=caller.workspace_id, user_id=caller.user_id, actor_type=ACTOR_PERSON,
-                    action=action, resource_type=AUDIT_RESOURCE, details=dict(details)))
+    db.add(AuditLog(workspace_id=caller.workspace_id, action=action, resource_type=AUDIT_RESOURCE,
+                    **_actor(caller, details)))
 
 
 def acts_since(db: Session, workspace_id: Any, action: str, seconds: int, resource_id: Optional[str] = None) -> int:

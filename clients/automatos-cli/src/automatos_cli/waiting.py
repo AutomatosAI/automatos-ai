@@ -24,6 +24,8 @@ DEFAULT_WAIT_INTERVAL = 3.0
 MAX_POLL_INTERVAL = 10.0
 CHAT_ACTION_TIMEOUT = 120.0
 CHAT_TURN_WAIT_SECONDS = 90.0
+DEFAULT_ACTION_TIMEOUT = 30.0
+FEED_ACTION_TIMEOUT = 120.0  # a call that runs a dashboard's feeds waits for the apps they read
 
 
 def warn_if_short_chat_timeout(timeout: Optional[float]) -> None:
@@ -158,6 +160,7 @@ def execute_action_with_wait(
     wait: bool = False,
     wait_timeout: float = DEFAULT_WAIT_TIMEOUT,
     wait_interval: float = DEFAULT_WAIT_INTERVAL,
+    default_timeout: float = DEFAULT_ACTION_TIMEOUT,
     sleep_fn: Callable[[float], None] = time.sleep,
     clock_fn: Callable[[], float] = time.monotonic,
 ) -> ToolResult:
@@ -166,7 +169,7 @@ def execute_action_with_wait(
         validate_wait_options(wait_timeout, wait_interval)
     allow_trunc = ctx.output_mode == OutputMode.RAW
     is_chat = action == "chat_with_agent"
-    default_t = CHAT_ACTION_TIMEOUT if is_chat else 30.0
+    default_t = CHAT_ACTION_TIMEOUT if is_chat else default_timeout
     min_env_t = CHAT_ACTION_TIMEOUT if is_chat else None
     with ctx.make_client(default_timeout=default_t, min_env_timeout=min_env_t) as client:
         if wait:
@@ -199,11 +202,13 @@ def run_and_emit(
     wait: bool = False,
     wait_timeout: float = DEFAULT_WAIT_TIMEOUT,
     wait_interval: float = DEFAULT_WAIT_INTERVAL,
+    default_timeout: float = DEFAULT_ACTION_TIMEOUT,
     table_renderer: Optional[Callable[[Any], Tuple[Tuple[str, ...], list[Tuple[Any, ...]]]]] = None,
 ) -> None:
     """Shared helper for curated verbs: run action, handle optional wait, and emit formatted output."""
     res = execute_action_with_wait(
         ctx, action, params, wait=wait, wait_timeout=wait_timeout, wait_interval=wait_interval,
+        default_timeout=default_timeout,
     )
     if ctx.output_mode == OutputMode.TABLE and table_renderer is not None:
         headers, rows = table_renderer(res.data)
@@ -214,8 +219,10 @@ def run_and_emit(
 
 __all__ = [
     "CHAT_ACTION_TIMEOUT",
+    "DEFAULT_ACTION_TIMEOUT",
     "DEFAULT_WAIT_INTERVAL",
     "DEFAULT_WAIT_TIMEOUT",
+    "FEED_ACTION_TIMEOUT",
     "emit_wait_outcome",
     "ensure_can_wait",
     "execute_action_with_wait",

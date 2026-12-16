@@ -47,9 +47,9 @@ SESSION_UNAVAILABLE_TOOL_PREFIXES = ("composio_execute", "platform_", "search_kn
 # The Automatos tools a session DOES have — PRD-245 W1's loopback MCP bridge,
 # read from the ONE definition (``services/session_tools.py``), so the prompt,
 # the claim payload, the host's gate and the agent form can never disagree.
-from services.session_tools import tool_names as _session_tool_names
+from services.session_tool_groups import DEFAULT_SESSION_TOOL_GROUPS, tools_for_groups
 
-SESSION_TOOLS_AVAILABLE: Sequence[str] = _session_tool_names()
+SESSION_TOOLS_AVAILABLE: Sequence[str] = tuple(tools_for_groups(DEFAULT_SESSION_TOOL_GROUPS))
 TOOLS_HEADER = "## Tools in this session"
 # F167: a session wrote that a command "needed your approval, and it went through"
 # when nobody had been asked. To the session, a command that runs looks the same

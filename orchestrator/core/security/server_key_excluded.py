@@ -47,7 +47,6 @@ EXCLUDED: Mapping[str, str] = MappingProxyType({
     "platform_query_loki_logs": PLATFORM_ADMIN,
     "platform_query_prometheus": PLATFORM_ADMIN,
     "platform_revoke_api_key": PLATFORM_ADMIN,
-    "platform_save_dashboard": PLATFORM_ADMIN,
     "platform_set_autonomy_level": PLATFORM_ADMIN,
     "platform_set_member_role": PLATFORM_ADMIN,
     "platform_set_power_mode": PLATFORM_ADMIN,
@@ -75,18 +74,14 @@ EXCLUDED: Mapping[str, str] = MappingProxyType({
     "platform_ask_agent": A_PERSON_ONLY,  # only in a room's live turn (its mark), for the person the chain acts for; refused elsewhere
     "platform_ask_orchestrator": A_PERSON_ONLY,  # asks Auto mid-run, bound to the calling run's server-set task; Auto stays a person's (D2)
     "platform_cancel_follow_up": A_PERSON_ONLY,  # cancels the person's own follow-up from Auto; refused for no person or not Auto
-    "platform_change_dashboard": A_PERSON_ONLY,  # hands a changed draft to the asking person's screen (PRD-300), as the draft tool
     "platform_checkpoint_thread": A_PERSON_ONLY,  # checkpoints the current conversation, by the server-set chat
-    "platform_draft_dashboard": A_PERSON_ONLY,  # hands a draft to the asking person's screen (PRD-300): its service judges that person, and a key has none
     "platform_find_agent": A_PERSON_ONLY,  # only in a room's live turn (its mark), for the person the chain acts for; refused elsewhere
     "platform_get_brief": A_PERSON_ONLY,  # the person's brief; a call made for nobody is refused
     "platform_harness_apply": A_PERSON_ONLY,  # runs only as the resume of the owner's Approve click on a HARNESS card
-    "platform_list_dashboard_sources": A_PERSON_ONLY,  # a dashboard is made and read by a person (PRD-300): its service judges the asking person, and a key has none
     "platform_list_follow_ups": A_PERSON_ONLY,  # the person's own follow-ups from Auto; refused for no person or not Auto
     "platform_my_actions": A_PERSON_ONLY,  # what Auto did in the asking person's chats; with no person it reads nothing
     "platform_offer_replies": A_PERSON_ONLY,  # reply chips under Auto's question in a person's chat; chat only
     "platform_propose_brand_kit": A_PERSON_ONLY,  # files an approval card on the calling agent's own ticket (server-set); a key has no ticket
-    "platform_read_dashboard": A_PERSON_ONLY,  # a dashboard is a person's (PRD-300), as above
     "platform_reject_mission": A_PERSON_ONLY,  # declines a Mission plan's approval; a key never decides one (D3)
     "platform_reply_to_ask": A_PERSON_ONLY,  # only in a room's live turn (its mark), answering an ask addressed to the calling agent
     "platform_resume_context": A_PERSON_ONLY,  # where the person left off: their threads, by the server-set user
@@ -96,7 +91,6 @@ EXCLUDED: Mapping[str, str] = MappingProxyType({
     "platform_search_chat_history": A_PERSON_ONLY,  # the asking person's own chats, or the room of the turn; with no person it reads nothing
     "platform_show_dashboard_tile": A_PERSON_ONLY,  # a tile drawn in the asking person's own reply (PRD-300): its service judges that person, and a key has none
     "platform_suggest_next_step": A_PERSON_ONLY,  # a check-in's suggestion card for a person; refused without a check-in's server-set run
-    "platform_try_dashboard_feed": A_PERSON_ONLY,  # a dashboard is a person's (PRD-300), as above
     # plumbing: the platform's own jobs, telemetry and Auto's own catalogue search, and what only a run's own
     # agents or a ticket session's folder can use.
     "platform_field_inject": PLUMBING,  # writes into a Mission's shared field, its agents' own working memory; a key has no Mission run

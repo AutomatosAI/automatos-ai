@@ -20,7 +20,8 @@ After the handler, on a server key's turn:
 
 - what it made is recorded as the key's: a Playbook it creates is ``created_by`` the key (``sdk:<key id>``,
   ``server_key_principal``), with no user (``created_by_user_id`` stays empty); a timer it sets names the key
-  in its ``schedule_config`` (``set_by``). Every change is also the key's row in the tool log (US-104);
+  in its ``schedule_config`` (``set_by``), and a Playbook whose words or steps it changes names it in its
+  ``changelog`` (``services.key_work_marks``). Every change is also the key's row in the tool log (US-104);
 - the change is committed. The key's call runs on a session of its own that is closed after it
   (``services/mcp_server/runner.py``); the handlers flush and leave the commit to their caller;
 - a delete's answer says what went with the Playbook (``what_a_delete_takes``, which the person a key's
@@ -69,6 +70,7 @@ SCHEDULING_FAILED = "scheduling failed"
 # What a key reads in its place.
 TIMER_NOT_SET = "The timer could not be set. The details are in the server's log."
 
+_CHANGES_THE_WORK = frozenset({UPDATE, ADD_STEP, UPDATE_STEP, DELETE_STEP})
 _OWNERS_ON_UPDATE = ("execution_config", "schedule_config", fields.WAIT_FOR_ME)
 
 
@@ -100,6 +102,7 @@ async def _on_the_keys_turn(action: str, handler: Handler, db: Any, workspace_id
     out = _as_a_key_reads_it(await handler(db, workspace_id, call))
     if isinstance(out, dict) and out.get("success") is True:
         _RECORDS.get(action, _nothing_more)(db, workspace_id, out)
+        _changed_by_the_key(db, workspace_id, action, call)
         db.commit()
         return {**out, TOOK_WITH_IT: takes} if takes else out
     return out
@@ -327,7 +330,23 @@ _RULES: Dict[str, Rule] = {CREATE: _create, UPDATE: _update, ADD_STEP: _add_step
 
 
 def _nothing_more(db: Any, workspace_id: Any, out: Dict[str, Any]) -> None:
-    """Most changes are recorded in the tool log alone: the Playbook has no column naming who changed it."""
+    """What a change records beside the tool log is ``_changed_by_the_key``'s."""
+
+
+def _changed_by_the_key(db: Any, workspace_id: Any, action: str, call: Dict[str, Any]) -> None:
+    """The Playbook whose words or steps the key changed names the key in its changelog (PRD-300 §5.9)."""
+    from core.models.core import WorkflowTemplate
+    from core.security.surface import server_key_principal
+    from services.key_work_marks import mark_playbook_changed
+
+    principal = server_key_principal()
+    if action not in _CHANGES_THE_WORK or not principal:
+        return
+    playbook = db.query(WorkflowTemplate).filter(WorkflowTemplate.id == call.get(PLAYBOOK_ID),
+                                                 WorkflowTemplate.workspace_id == workspace_id).first()
+    if playbook is not None:
+        mark_playbook_changed(playbook, principal, action)
+        db.flush()
 
 
 def _created_by_the_key(db: Any, workspace_id: Any, out: Dict[str, Any]) -> None:

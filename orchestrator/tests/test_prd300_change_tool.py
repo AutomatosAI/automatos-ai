@@ -374,7 +374,8 @@ def test_it_is_offered_only_while_dashboards_are_on(monkeypatch):
 
 def test_it_is_wired_listed_and_refused_where_the_draft_is():
     from core.page_manifest import get_page
-    from core.security.server_key_excluded import A_PERSON_ONLY, EXCLUDED
+    from core.security.server_key_actions import SCOPE_OF
+    from core.security.server_key_excluded import EXCLUDED
     from modules.tools.discovery.platform_executor import PLATFORM_HANDLERS, _DRIVER_AWARE_ACTIONS
     from modules.tools.discovery.question_turns import REFUSED_ON_A_QUESTION
     from modules.tools.discovery.room_reads import KEPT_FOR_LATER_RUNS, ROOM_CLASSES
@@ -383,7 +384,7 @@ def test_it_is_wired_listed_and_refused_where_the_draft_is():
     assert TOOL in _DRIVER_AWARE_ACTIONS and TOOL in REFUSED_ON_A_QUESTION and TOOL in KEPT_FOR_LATER_RUNS
     assert [label for label, members in ROOM_CLASSES.items() if TOOL in members] == [
         label for label, members in ROOM_CLASSES.items() if "platform_draft_dashboard" in members]
-    assert EXCLUDED[TOOL] == A_PERSON_ONLY
+    assert SCOPE_OF[TOOL] == SCOPE_OF["platform_draft_dashboard"] == "dashboards:write" and TOOL not in EXCLUDED
     assert TOOL in get_page("dashboards").actions
 
 

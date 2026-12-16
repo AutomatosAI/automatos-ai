@@ -1,6 +1,12 @@
 """Dashboard handlers for PlatformActionExecutor (PRD-300 §5.9, US-113; the draft, §5.13, US-206; the change tool;
 the tile in the chat).
 
+**A server key, and an agent on the workspace's own work** (the owner's decision of 15 Dec 2026, §5.9): the executor
+says so in ``MAKER_PARAM`` (``dashboard_standing``), and the call is made as that key or agent
+(``services.dashboards.makers``), never as a person. Their draft is a check and their change a save
+(``dashboard_maker_tools``), because they have no screen to hand a draft to. The tools for the rest of what the routes
+do (a title or audience, the history, going back, a refresh, a delete) live in ``handlers_dashboard_manage``.
+
 All seven call the dashboards service (``services.dashboards``), which runs the same checks as the dashboard routes:
 who may open, make and change a dashboard, the page check, the feeds' checks, the workspace's limits and approval.
 The handlers add none of those rules and remove none. Who the call is made for comes from ``_driving_user_id`` (and
@@ -58,7 +64,9 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from modules.tools.discovery.actions_dashboards import dashboards_on
+from modules.tools.discovery import dashboard_maker_tools as makers_tools
 from modules.tools.discovery.dashboard_change import changed_draft
+from modules.tools.discovery.dashboard_standing import MAKER_PARAM, caller_of_maker
 from modules.tools.discovery.dashboard_tile import built_tile, handed_over
 from modules.tools.discovery.dashboard_held_read import held_of, held_or_saved
 from modules.tools.discovery.dashboard_reads import (
@@ -69,6 +77,7 @@ from modules.tools.discovery.handlers_module_pages import role_of_user
 from modules.policy.roles import WorkspaceRole
 from services.dashboards.access import as_uuid
 from services.dashboards.draft import check_draft
+from services.dashboards.makers import maker_of
 from services.dashboards.reading import list_dashboards, read_dashboard
 from services.dashboards.records import NewDashboard, checked_described_as, checked_title, make_dashboard
 from services.dashboards.shapes.outline import outline_of
@@ -117,21 +126,27 @@ def switched_off() -> Optional[Dict[str, Any]]:
 
 
 def driving_caller(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> PageCaller:
-    """The caller the server says the call is made for: the driving person's id and their real role (None for
-    nobody, which no manager's act accepts)."""
+    """The caller the server says the call is made for: the server key or the agent that makes it
+    (``dashboard_standing``), else the driving person's id and their real role (None for nobody, which no manager's
+    act accepts)."""
+    if makers_tools.by_a_maker(params):
+        return caller_of_maker(db, workspace_id, params[MAKER_PARAM])
     user_id = params.get("_driving_user_id")
     role = role_of_user(db, workspace_id, user_id, params.get("_driving_super_admin") is True)
     return PageCaller(workspace_id=workspace_id, user_id=user_id, role=role)
 
 
 def reading_caller(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> PageCaller:
-    """The caller a read is made as: the driving person, or a viewer with no person when nobody drives the call."""
+    """The caller a read is made as: the key, agent or person the call is made by, or a viewer with no person when
+    nobody makes it."""
+    if makers_tools.by_a_maker(params):
+        return driving_caller(db, workspace_id, params)
     if params.get("_driving_user_id") is None and params.get("_driving_super_admin") is not True:
         return PageCaller(workspace_id=workspace_id, user_id=None, role=NOBODY_READS_AS)
     return driving_caller(db, workspace_id, params)
 
 
-def _id_of(params: Mapping[str, Any]) -> Optional[Any]:
+def id_of(params: Mapping[str, Any]) -> Optional[Any]:
     """The dashboard id the call names, or None when it names none."""
     value = params.get("dashboard_id")
     if isinstance(value, str):
@@ -158,9 +173,11 @@ def _read(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Dict[st
     if part is not None:
         return part_answer(part, offset) or refusal(UNKNOWN_PART)
     caller = reading_caller(db, workspace_id, params)
-    dashboard_id = _id_of(params)
+    dashboard_id = id_of(params)
     if dashboard_id is None:
         return list_answer(list_dashboards(db, caller)["dashboards"], offset)
+    if makers_tools.by_a_maker(params):
+        return makers_tools.read_one(db, caller, dashboard_id, offset)
     read = read_dashboard(db, caller, dashboard_id)  # the saved read first: the dashboard is the caller's to open
     held = held_of(params, dashboard_id)
     return dashboard_answer(read, offset) if held is None else held_or_saved(db, caller, read, held, offset)
@@ -185,20 +202,21 @@ async def read_dashboard_tool(db: Session, workspace_id: UUID, params: Dict[str,
     return switched_off() or await answered_off_loop(_read, NOT_READ, db, workspace_id, params)
 
 
-def _note_of(params: Mapping[str, Any]) -> Optional[str]:
+def note_of(params: Mapping[str, Any]) -> Optional[str]:
     note = params.get("note")
     return note if isinstance(note, str) else None
 
 
 def _stored(db: Session, caller: PageCaller, params: Mapping[str, Any]) -> Dict[str, Any]:
-    """Make the dashboard (no id, marked as made by Auto) or save a version of it, through the service."""
-    dashboard_id = _id_of(params)
+    """Make the dashboard (no id; marked as made by Auto when a person asked for it, else its key or agent is its
+    maker) or save a version of it, through the service."""
+    dashboard_id = id_of(params)
     if dashboard_id is None:
         new = NewDashboard(title=params.get("title"), document=params.get("document"),
                            described_as=params.get("described_as"), audience=params.get("audience"),
-                           note=_note_of(params), made_by_auto=True)
+                           note=note_of(params), made_by_auto=maker_of(caller) is None)
         return make_dashboard(db, caller, new)
-    return save_dashboard_version(db, caller, dashboard_id, params.get("document"), _note_of(params))
+    return save_dashboard_version(db, caller, dashboard_id, params.get("document"), note_of(params))
 
 
 def _saved_sentence(made: bool, waits: bool) -> str:
@@ -208,17 +226,23 @@ def _saved_sentence(made: bool, waits: bool) -> str:
     return SAVED_WAITING if waits else SAVED_SHOWN
 
 
-def _save(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Dict[str, Any]:
-    """The save, synchronously: committed once, or rolled back and re-raised when the service refuses or fails."""
+def kept(db: Session, work: Callable[[], Dict[str, Any]]) -> Dict[str, Any]:
+    """``work()`` committed once, or rolled back and raised again when the service refuses or fails."""
     try:
-        answer = _stored(db, driving_caller(db, workspace_id, params), params)
+        answer = work()
         db.commit()
     except Exception:
         db.rollback()
         raise
+    return answer
+
+
+def _save(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Dict[str, Any]:
+    """The save, synchronously, committed once (``kept``)."""
+    answer = kept(db, lambda: _stored(db, driving_caller(db, workspace_id, params), params))
     waits = answer.get("waiting") is not None
     return {"success": True, "dashboard": answer["dashboard"], "waiting": waits,
-            "message": _saved_sentence(_id_of(params) is None, waits)}
+            "message": _saved_sentence(id_of(params) is None, waits)}
 
 
 async def save_dashboard_tool(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -261,7 +285,8 @@ async def try_dashboard_feed_tool(db: Session, workspace_id: UUID, params: Dict[
         logger.exception("[dashboards] Auto's trial of a feed failed")
         return refusal(NOT_TRIED)
     feed = params.get("feed")
-    return outlined(answer, feed.get("shape") if isinstance(feed, Mapping) else None, source_kind_of(feed))
+    told = outlined(answer, feed.get("shape") if isinstance(feed, Mapping) else None, source_kind_of(feed))
+    return makers_tools.tried(told, answer, feed) if makers_tools.by_a_maker(params) else told
 
 
 def _drafted(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Dict[str, Any]:
@@ -270,7 +295,7 @@ def _drafted(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Dict
     caller = driving_caller(db, workspace_id, params)
     title = checked_title(params.get("title"))
     described_as = checked_described_as(params.get("described_as"))
-    dashboard_id = _id_of(params)
+    dashboard_id = id_of(params)
     checked = check_draft(db, caller, params.get("document"), dashboard_id)
     draft = {"title": title, "described_as": described_as, "document": checked.document,
              "dashboard_id": str(as_uuid(dashboard_id)) if dashboard_id is not None else None}
@@ -278,18 +303,41 @@ def _drafted(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Dict
 
 
 async def draft_dashboard_tool(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """platform_draft_dashboard: check a draft for the person the call is made for and hand it to their screen."""
-    return switched_off() or await answered_off_loop(_drafted, NOT_DRAFTED, db, workspace_id, params)
+    """platform_draft_dashboard: check a draft for the person the call is made for and hand it to their screen; for a
+    server key or an agent, check it and try its feeds (``dashboard_maker_tools.checked``)."""
+    off = switched_off()
+    if off is None and makers_tools.by_a_maker(params):
+        return await _checked_for_a_maker(db, workspace_id, params)
+    return off or await answered_off_loop(_drafted, NOT_DRAFTED, db, workspace_id, params)
+
+
+async def _checked_for_a_maker(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
+    """A key's or an agent's draft, checked with its feeds tried; a refusal is its sentence."""
+    from api.dashboards_common import committing_work
+
+    work = committing_work(db)
+    try:
+        caller = await work(driving_caller, workspace_id, params)
+        return await makers_tools.checked(caller, params, id_of(params), work)
+    except PageProblem as problem:
+        return refusal(problem.message)
+    except Exception:
+        logger.exception("[dashboards] a key's or an agent's draft could not be checked")
+        return refusal(NOT_DRAFTED)
 
 
 def _changed(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Dict[str, Any]:
-    """The change, synchronously, for the person the call is made for, writing nothing (as the draft)."""
-    return changed_draft(db, driving_caller(db, workspace_id, params), params)
+    """The change, synchronously: a draft for the person the call is made for, writing nothing; for a server key or
+    an agent, a new version saved."""
+    caller = driving_caller(db, workspace_id, params)
+    if makers_tools.by_a_maker(params):
+        return kept(db, lambda: makers_tools.changed(db, caller, params))
+    return changed_draft(db, caller, params)
 
 
 async def change_dashboard_tool(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """platform_change_dashboard: make a small change to a dashboard's tile and hand the result to the person's
-    screen as a draft."""
+    screen as a draft, or save it for a server key or an agent."""
     return switched_off() or await answered_off_loop(_changed, NOT_CHANGED, db, workspace_id, params)
 
 
@@ -318,6 +366,6 @@ async def show_dashboard_tile_tool(db: Session, workspace_id: UUID, params: Dict
 __all__ = [
     "DOCUMENT_IS_DATA", "HANDED_OVER", "KEYS_HIDDEN", "NOT_CHANGED", "NOT_DRAFTED", "NOT_RUN_HERE", "NOT_SHOWN",
     "OUTLINES_ONLY", "SWITCHED_OFF", "answered_off_loop", "change_dashboard_tool", "draft_dashboard_tool",
-    "driving_caller", "outlined", "read_dashboard_tool", "reading_caller", "refusal", "save_dashboard_tool",
+    "driving_caller", "id_of", "kept", "note_of", "outlined", "read_dashboard_tool", "reading_caller", "refusal", "save_dashboard_tool",
     "show_dashboard_tile_tool", "switched_off", "try_dashboard_feed_tool",
 ]

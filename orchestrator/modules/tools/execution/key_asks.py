@@ -62,11 +62,13 @@ def asking_key() -> Optional[str]:
 
 def a_key_must_ask(action_def: Any) -> bool:
     """On a server key's turn, whether ``action_def`` waits for a person: it asks for confirmation, or it is
-    on ``WAITS_FOR_A_PERSON``. False on every other turn, whose rules are unchanged."""
+    on ``WAITS_FOR_A_PERSON``, and it is not one the owner lets a key's call run (``LIVE_ON_A_KEYS_CALL``). False on
+    every other turn, whose rules are unchanged."""
     from core.security.server_key_actions import WAITS_FOR_A_PERSON
+    from core.security.server_key_route_actions import LIVE_ON_A_KEYS_CALL
     from core.security.surface import server_key_turn
 
-    if action_def is None or not server_key_turn():
+    if action_def is None or not server_key_turn() or action_def.name in LIVE_ON_A_KEYS_CALL:
         return False
     return bool(action_def.requires_confirmation) or action_def.name in WAITS_FOR_A_PERSON
 
@@ -97,13 +99,14 @@ def the_asking_key(db: Any, workspace_id: Any) -> Optional[KeyAsker]:
     if principal is None:
         return None
     try:
-        return KeyAsker(principal, _key_name(db, workspace_id, principal))
+        return KeyAsker(principal, key_name(db, workspace_id, principal))
     except Exception:  # noqa: BLE001 — the card still says a key asked; the name is only missing
         logger.exception("[key-asks] could not read the name of %s", principal)
         return KeyAsker(principal, None)
 
 
-def _key_name(db: Any, workspace_id: Any, principal: str) -> Optional[str]:
+def key_name(db: Any, workspace_id: Any, principal: str) -> Optional[str]:
+    """The name of the workspace's key ``principal`` names, from its row, or None."""
     from core.models.sdk_api_keys import SdkApiKey
 
     key_id = key_id_of(principal)
@@ -199,5 +202,5 @@ def pending_subjects(db: Any, workspace_id: Any, principal: str) -> frozenset:
 
 
 __all__ = ["ASKED_BY", "KEY_LANE", "MAX_PENDING_ASKS_PER_KEY", "OVER_THE_CAP", "KeyAsker", "a_key_must_ask",
-           "a_keys_call", "asked_by", "asking_key", "asking_key_of", "key_id_of", "opens_on_this_call",
+           "a_keys_call", "asked_by", "asking_key", "asking_key_of", "key_id_of", "key_name", "opens_on_this_call",
            "pending_subjects", "refused_over_the_cap", "said_by", "the_asking_key"]

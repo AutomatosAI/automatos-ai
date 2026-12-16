@@ -29,6 +29,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Tuple
 
+from services.session_dashboard_tools import DASHBOARD_TOOLS
 from services.session_file_reads import (run_read_document, run_read_step_file, scope_read_document,
                                          scope_read_step_file)
 from services.session_work_tools import GROUP_TOOL_SPECS
@@ -49,7 +50,8 @@ PLATFORM_DISPATCHER = "platform_execute"
 DISPATCH_PLATFORM_ACTION = "platform_action"
 DISPATCH_TOOL_NAME = "tool_name"
 # The tools that work the ticket: a Deliverable on its card (F341), a page in its folder (PRD-255 US-012), its brand card (US-014), a send that waits for the owner on Auto's ticket (PRD-256 FX-011: owner_only.asks_before_a_send reads it).
-CARD_ATTRIBUTED_TOOLS = ("generate_document", "render_preview", "propose_brand_kit", "save_approved_brand_kit", "composio_execute")
+CARD_ATTRIBUTED_TOOLS = ("generate_document", "render_preview", "propose_brand_kit", "save_approved_brand_kit", "composio_execute",
+                         *DASHBOARD_TOOLS)  # PRD-300: an agent builds a dashboard on its ticket
 
 # A session may not move its own ticket OUT of ``in_progress`` at all.
 #

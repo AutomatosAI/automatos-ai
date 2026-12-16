@@ -278,6 +278,15 @@ def _agent_id_of(params: Any) -> Optional[int]:
         return None
 
 
+def _run_of_a_dashboard_call(action: str, ctx: Dict[str, Any]) -> Dict[str, str]:
+    """PRD-300: the kind of the workspace's own work an agent asked to delete a dashboard on, so the call a person
+    approves runs as that agent; empty for a person's call, a key's and every other action's."""
+    from modules.tools.discovery.dashboard_standing import MAKER_ACTIONS, RUN_KEY, unattended_run
+
+    run = unattended_run(ctx) if action in MAKER_ACTIONS else None
+    return {RUN_KEY: run} if run is not None else {}
+
+
 def _grant_details(action: str, params: Any, description: Optional[str], ctx: Dict[str, Any],
                    lane: str) -> Dict[str, Any]:
     """The grant's ``details``: the exact call, its hash, the lane and the caller
@@ -287,6 +296,7 @@ def _grant_details(action: str, params: Any, description: Optional[str], ctx: Di
     caller_snapshot = {
         k: ctx.get(k) for k in _CALLER_SNAPSHOT_KEYS if ctx.get(k) is not None
     }
+    caller_snapshot = {**caller_snapshot, **_run_of_a_dashboard_call(action, ctx)}
     details: Dict[str, Any] = {
         "action": action,
         "params": canonical_params(params),

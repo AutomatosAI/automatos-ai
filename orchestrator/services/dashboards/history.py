@@ -22,6 +22,7 @@ from services.a2ui_pages.catalogue import DASHBOARD
 from services.a2ui_pages.compare import changes_between
 from services.dashboards.access import key_of, managed_dashboard
 from services.dashboards.answers import plain, version_of, when
+from services.dashboards.authors import makers_for
 from services.dashboards.names import people_names
 from services.page_documents import store
 from services.module_host.module_pages import NOT_FOUND, UNFIT, PageCaller, PageProblem
@@ -39,7 +40,8 @@ def dashboard_history(db: Session, caller: PageCaller, dashboard_id: Any) -> Dic
     dashboard = managed_dashboard(db, caller, dashboard_id)
     rows = store.history(db, key_of(dashboard))
     names = people_names(db, dashboard.workspace_id, (row.created_by for row in rows))
-    return {"versions": [version_of(row, caller, names) for row in reversed(rows)]}
+    makers = makers_for(db, dashboard, *(row.created_by for row in rows))
+    return {"versions": [version_of(row, caller, names, makers) for row in reversed(rows)]}
 
 
 def _side(row: Optional[PageDocument]) -> Dict[str, Any]:

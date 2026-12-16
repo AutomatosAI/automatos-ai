@@ -2,7 +2,7 @@
 
 * With the switch off each answers 404 before anything is read (the route list of
   ``test_prd300_w1_dashboards_switch.py`` holds them, so its tests cover them too; here once more, with a body).
-* A server key is refused (403, the sentence), before the permission is asked and before anything is stored.
+* A server key without a dashboards scope is refused (403) before anything is stored.
 * An editor and a viewer are refused (403): each is a manager's route.
 
 Real Postgres, in a transaction rolled back at the end (``savepoint_session``).
@@ -52,12 +52,12 @@ def _call(client, method, path, body, made):
 
 
 @pytest.mark.parametrize("method,path,body", s.NEW_ROUTES)
-def test_a_server_key_is_refused(db, ws, made, method, path, body):
+def test_a_server_key_without_a_dashboards_scope_is_refused(db, ws, made, method, path, body):
     before = s.stored_counts(db, ws)
 
     answer = _call(d.client_factory(db)(h.server_key(ws)), method, path, body, made)
 
-    assert (answer.status_code, answer.json()["detail"]) == (403, dashboards_common.SERVER_KEY_REFUSED)
+    assert answer.status_code == 403
     assert s.stored_counts(db, ws) == before
 
 

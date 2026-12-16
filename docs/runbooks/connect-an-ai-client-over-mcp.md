@@ -140,6 +140,11 @@ and a person approves or denies it in Studio, where the card names the key that 
 under the key's scopes as they stand then. The client reads the outcome with `get_approval`. No tool approves,
 denies or revokes: that stays a person's. A key holds at most 20 pending approvals.
 
+**Dashboards.** A key holding `dashboards:write` (and `dashboards:read`) builds a dashboard: it lists what a feed
+can read, reads the guide, tries a feed, checks a draft and saves. What it saves is shown at once, unless the install
+holds page changes for approval; a delete waits for a person. It reads how each feed goes and the outline of its
+data, never a figure.
+
 **A ticket that waits.** A ticket a key assigns to an agent can turn Blocked: where the workspace approves each
 ticket before an agent runs it, that approval is the board's own, not one the key asked for, so `list_approvals`
 does not show it to the key. `platform_get_task` and `platform_list_tasks` say why a ticket waits in

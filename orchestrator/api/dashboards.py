@@ -27,8 +27,12 @@
   (``{note?}``: a replaced version's document saved again, 409 for any other status): a manager's
   (``workspace:manage``).
 
-On every route, in this order: the switch (404 while ``DASHBOARDS_ENABLED`` is off), no server key (403), the
-workspace permission. A dashboard id that is not one, or names a dashboard the caller may not open or change, or
+On every route, in this order: the switch (404 while ``DASHBOARDS_ENABLED`` is off), then the caller: a member whose
+role holds the workspace permission above, or a server key (the owner's decision of 15 Dec 2026) holding
+``dashboards:read`` for a read or ``dashboards:write`` for what makes, changes, tries, drafts or refreshes. A key is
+named on what it makes, its save is shown as a person's is, and it reads outlines (``feeds``, ``data_outline``) where a
+person reads figures. Deleting a dashboard and deciding a version that waits stay a person's (403 for a key): a key
+asks for a delete over MCP, where a person approves it. A dashboard id that is not one, or names a dashboard the caller may not open or change, or
 one of another workspace, is the same 404 with the same sentence. Static paths are declared before
 ``/{dashboard_id}``: routes match in the order they are declared.
 
@@ -45,14 +49,17 @@ from pydantic import BaseModel, ConfigDict
 from sqlalchemy.orm import Session
 
 from api.dashboards_common import (
-    MANAGE, MEMBER, NO_KEY, answered, caller_of, committed, committing_work, dashboards_enabled,
+    MANAGE, MANAGER_READS, NO_KEY, NO_KEY_DECIDES, NO_KEY_DELETES, READS, WRITES, answered, caller_of, committed,
+    committing_work, dashboards_enabled,
 )
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
+from core.auth.server_key_gate import is_server_key
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from services.a2ui_pages.catalogue import catalog_document, describe_catalogue
 from services.dashboards.draft import draft_dashboard
+from services.dashboards.figureless import FEEDS_KEY, draft_without_figures, read_without_figures, trial_said
 from services.dashboards.history import compare_dashboard, dashboard_history
 from services.dashboards.live import dashboard_data, read_with_data, refresh_dashboard
 from services.dashboards.opened import keep_opened
@@ -68,8 +75,8 @@ router = APIRouter(prefix="/api/dashboards", tags=["dashboards"], dependencies=[
 
 DASHBOARD_PATH = "/{dashboard_id}"
 VERSION_PATH = DASHBOARD_PATH + "/versions/{version_id}"
-MEMBERS = [NO_KEY, Depends(require_workspace_permission(MEMBER))]
-MANAGERS = [NO_KEY, Depends(require_workspace_permission(MANAGE))]
+A_PERSON = [NO_KEY_DECIDES, NO_KEY, Depends(require_workspace_permission(MANAGE))]
+A_PERSON_DELETES = [NO_KEY_DELETES, NO_KEY, Depends(require_workspace_permission(MANAGE))]
 
 
 class NewDashboardBody(BaseModel):
@@ -129,140 +136,150 @@ class DashboardVersionBody(BaseModel):
     note: Optional[str] = None
 
 
-@router.get("", dependencies=MEMBERS)
-def get_dashboards(ctx: RequestContext = Depends(get_request_context_hybrid),
+@router.get("")
+def get_dashboards(ctx: RequestContext = Depends(READS),
                    db: Session = Depends(get_db)) -> Dict[str, Any]:
     """The dashboards the caller may open, newest change first."""
     return answered(lambda: list_dashboards(db, caller_of(db, ctx)))
 
 
-@router.post("", status_code=status.HTTP_201_CREATED, dependencies=MANAGERS)
-def post_dashboard(body: NewDashboardBody, ctx: RequestContext = Depends(get_request_context_hybrid),
+@router.post("", status_code=status.HTTP_201_CREATED)
+def post_dashboard(body: NewDashboardBody, ctx: RequestContext = Depends(WRITES),
                    db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Make a dashboard and its first version; the dashboard as it now stands."""
     new = NewDashboard(title=body.title, document=body.document, described_as=body.described_as,
-                       audience=body.audience, note=body.note, made_by_auto=body.made_by_auto)
+                       audience=body.audience, note=body.note,
+                       made_by_auto=body.made_by_auto and not is_server_key(ctx))
     return committed(db, lambda: make_dashboard(db, caller_of(db, ctx), new))
 
 
-@router.get("/catalogue", dependencies=MEMBERS)
+@router.get("/catalogue", dependencies=[Depends(READS)])
 def get_dashboard_catalogue() -> Dict[str, Any]:
     """Core's A2UI 1.0 catalog document, and the same catalogue in words."""
     return {"catalogue": catalog_document(), "words": describe_catalogue()}
 
 
-@router.get("/sources", dependencies=MANAGERS)
+@router.get("/sources")
 def get_dashboard_sources(app: Optional[str] = Query(None), datasource: Optional[str] = Query(None),
-                          ctx: RequestContext = Depends(get_request_context_hybrid),
+                          ctx: RequestContext = Depends(MANAGER_READS),
                           db: Session = Depends(get_db)) -> Dict[str, Any]:
     """What a dashboard can read: core's reads, modules' record types, connected apps, and (when telemetry is
     enabled) workspace datasources; with ``app``, its read-only actions; with ``datasource``, its D7 outline."""
     return answered(lambda: dashboard_sources(db, caller_of(db, ctx), app, datasource=datasource))
 
 
-@router.post("/feeds/try", dependencies=MANAGERS)
-async def post_feed_try(body: FeedTryBody, ctx: RequestContext = Depends(get_request_context_hybrid),
+@router.post("/feeds/try")
+async def post_feed_try(body: FeedTryBody, ctx: RequestContext = Depends(WRITES),
                         db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Run one feed definition once and store nothing: its state, its shaped data and the outline of the answer."""
     caller = await asyncio.to_thread(caller_of, db, ctx)
     try:
+        if is_server_key(ctx):
+            return trial_said(await try_feed(caller, body.feed, db_work=committing_work(db), ctx=None), body.feed)
         return await try_feed(caller, body.feed, db_work=committing_work(db), ctx=ctx)
     except PageProblem as problem:
         raise HTTPException(status_code=problem.status, detail=problem.message) from None
 
 
-@router.post("/draft", dependencies=MANAGERS)
-async def post_dashboard_draft(body: DraftBody, ctx: RequestContext = Depends(get_request_context_hybrid),
+@router.post("/draft")
+async def post_dashboard_draft(body: DraftBody, ctx: RequestContext = Depends(WRITES),
                                db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Check a document as a save checks it and read it once with its feeds' data, storing nothing."""
     caller = await asyncio.to_thread(caller_of, db, ctx)
     try:
+        if is_server_key(ctx):
+            return await draft_without_figures(caller, body.document, body.dashboard_id, db_work=committing_work(db))
         return await draft_dashboard(caller, body.document, body.dashboard_id, db_work=committing_work(db), ctx=ctx)
     except PageProblem as problem:
         raise HTTPException(status_code=problem.status, detail=problem.message) from None
 
 
-@router.get("/starters", dependencies=MANAGERS)
-def get_dashboard_starters(ctx: RequestContext = Depends(get_request_context_hybrid),
+@router.get("/starters")
+def get_dashboard_starters(ctx: RequestContext = Depends(MANAGER_READS),
                            db: Session = Depends(get_db)) -> Dict[str, Any]:
     """The starting points a first visit offers, each with the apps it needs and whether they are connected."""
     return answered(lambda: list_starters(db, caller_of(db, ctx)))
 
 
-@router.get(DASHBOARD_PATH, dependencies=MEMBERS)
-def get_dashboard(dashboard_id: str, ctx: RequestContext = Depends(get_request_context_hybrid),
+@router.get(DASHBOARD_PATH)
+def get_dashboard(dashboard_id: str, ctx: RequestContext = Depends(READS),
                   db: Session = Depends(get_db)) -> Dict[str, Any]:
     """The dashboard as this caller reads it, with its feeds' data as A2UI messages; the person's "opened" row
-    is kept."""
+    is kept. A server key reads each feed's outline in place of the messages, and keeps no row."""
+    if is_server_key(ctx):
+        return answered(lambda: read_without_figures(db, caller_of(db, ctx), dashboard_id))
     answer = answered(lambda: read_with_data(db, ctx, caller_of(db, ctx), dashboard_id))
     keep_opened(db)
     return answer
 
 
-@router.get(f"{DASHBOARD_PATH}/data", dependencies=MEMBERS)
-def get_dashboard_data(dashboard_id: str, ctx: RequestContext = Depends(get_request_context_hybrid),
+@router.get(f"{DASHBOARD_PATH}/data")
+def get_dashboard_data(dashboard_id: str, ctx: RequestContext = Depends(READS),
                        db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """The dashboard's feeds' data alone, as one ``updateDataModel`` message."""
+    """The dashboard's feeds' data alone, as one ``updateDataModel`` message; a server key reads their outlines."""
+    if is_server_key(ctx):
+        read = answered(lambda: read_without_figures(db, caller_of(db, ctx), dashboard_id))
+        return {key: read[key] for key in (FEEDS_KEY, "refreshed_at")}
     return answered(lambda: dashboard_data(db, ctx, caller_of(db, ctx), dashboard_id))
 
 
-@router.post(f"{DASHBOARD_PATH}/refresh", dependencies=MANAGERS)
-def post_dashboard_refresh(dashboard_id: str, ctx: RequestContext = Depends(get_request_context_hybrid),
+@router.post(f"{DASHBOARD_PATH}/refresh")
+def post_dashboard_refresh(dashboard_id: str, ctx: RequestContext = Depends(WRITES),
                            db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Make the dashboard's tool feeds due now, so the next tick runs them; once a minute."""
     return committed(db, lambda: refresh_dashboard(db, caller_of(db, ctx), dashboard_id))
 
 
-@router.patch(DASHBOARD_PATH, dependencies=MANAGERS)
+@router.patch(DASHBOARD_PATH)
 def patch_dashboard(dashboard_id: str, body: DashboardChangeBody,
-                    ctx: RequestContext = Depends(get_request_context_hybrid),
+                    ctx: RequestContext = Depends(WRITES),
                     db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Change the dashboard's title or audience; the dashboard as it now stands."""
     return committed(db, lambda: change_dashboard(db, caller_of(db, ctx), dashboard_id, body.title, body.audience))
 
 
-@router.delete(DASHBOARD_PATH, dependencies=MANAGERS)
+@router.delete(DASHBOARD_PATH, dependencies=A_PERSON_DELETES)
 def remove_dashboard(dashboard_id: str, ctx: RequestContext = Depends(get_request_context_hybrid),
                      db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Delete the dashboard, its versions and its stored feed values."""
     return committed(db, lambda: delete_dashboard(db, caller_of(db, ctx), dashboard_id))
 
 
-@router.put(f"{DASHBOARD_PATH}/version", dependencies=MANAGERS)
+@router.put(f"{DASHBOARD_PATH}/version")
 def put_dashboard_version(dashboard_id: str, body: DashboardVersionBody,
-                          ctx: RequestContext = Depends(get_request_context_hybrid),
+                          ctx: RequestContext = Depends(WRITES),
                           db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Save a new version of the dashboard; the dashboard as it now stands."""
     return committed(db, lambda: save_dashboard_version(db, caller_of(db, ctx), dashboard_id, body.document,
                                                         body.note))
 
 
-@router.get(f"{DASHBOARD_PATH}/versions", dependencies=MANAGERS)
-def get_dashboard_versions(dashboard_id: str, ctx: RequestContext = Depends(get_request_context_hybrid),
+@router.get(f"{DASHBOARD_PATH}/versions")
+def get_dashboard_versions(dashboard_id: str, ctx: RequestContext = Depends(MANAGER_READS),
                            db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Every version of the dashboard, newest first."""
     return answered(lambda: dashboard_history(db, caller_of(db, ctx), dashboard_id))
 
 
-@router.get(f"{DASHBOARD_PATH}/compare", dependencies=MANAGERS)
+@router.get(f"{DASHBOARD_PATH}/compare")
 def compare_dashboard_versions(dashboard_id: str, against: str = Query(...),
-                               ctx: RequestContext = Depends(get_request_context_hybrid),
+                               ctx: RequestContext = Depends(MANAGER_READS),
                                db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Two versions side by side, ``against`` the one shown before or the one that waits, with what changed."""
     return answered(lambda: compare_dashboard(db, caller_of(db, ctx), dashboard_id, against))
 
 
-@router.get(VERSION_PATH, dependencies=MANAGERS)
+@router.get(VERSION_PATH)
 def get_dashboard_version(dashboard_id: str, version_id: str,
-                          ctx: RequestContext = Depends(get_request_context_hybrid),
+                          ctx: RequestContext = Depends(MANAGER_READS),
                           db: Session = Depends(get_db)) -> Dict[str, Any]:
     """One version of the dashboard's history, with its document."""
     return answered(lambda: read_version(db, caller_of(db, ctx), dashboard_id, version_id))
 
 
-@router.post(f"{VERSION_PATH}/restore", dependencies=MANAGERS)
+@router.post(f"{VERSION_PATH}/restore")
 def restore_dashboard_version(dashboard_id: str, version_id: str, body: Optional[RestoreBody] = None,
-                              ctx: RequestContext = Depends(get_request_context_hybrid),
+                              ctx: RequestContext = Depends(WRITES),
                               db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Save a replaced version's document again as a new version; the dashboard as it now stands. The body may
     be left out."""
@@ -270,7 +287,7 @@ def restore_dashboard_version(dashboard_id: str, version_id: str, body: Optional
     return committed(db, lambda: restore_version(db, caller_of(db, ctx), dashboard_id, version_id, note))
 
 
-@router.post(f"{DASHBOARD_PATH}/versions/{{version_id}}/approve", dependencies=MANAGERS)
+@router.post(f"{DASHBOARD_PATH}/versions/{{version_id}}/approve", dependencies=A_PERSON)
 def approve_dashboard_version(dashboard_id: str, version_id: str,
                               ctx: RequestContext = Depends(get_request_context_hybrid),
                               db: Session = Depends(get_db)) -> Dict[str, Any]:
@@ -278,7 +295,7 @@ def approve_dashboard_version(dashboard_id: str, version_id: str,
     return committed(db, lambda: decide_dashboard_version(db, caller_of(db, ctx), dashboard_id, version_id, True))
 
 
-@router.post(f"{DASHBOARD_PATH}/versions/{{version_id}}/refuse", dependencies=MANAGERS)
+@router.post(f"{DASHBOARD_PATH}/versions/{{version_id}}/refuse", dependencies=A_PERSON)
 def refuse_dashboard_version(dashboard_id: str, version_id: str,
                              ctx: RequestContext = Depends(get_request_context_hybrid),
                              db: Session = Depends(get_db)) -> Dict[str, Any]:

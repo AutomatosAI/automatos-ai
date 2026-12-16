@@ -2,7 +2,8 @@
 lists; its own tests are in test_prd300_w2_draft_tool.py).
 
 * Each is registered with its level, ``admin_only`` and confirmation; the save tool is a manager's write that asks
-  first, is refused on a how-to question and is refused in a room; every tool has a handler, is driver-aware and
+  first (no longer ``admin_only`` since 15 Dec 2026: a server key and an agent save too, and the confirmation gate and
+  the service refuse every other caller, ``test_prd300_keys_and_agents_standing.py``), is refused on a how-to question and is refused in a room; every tool has a handler, is driver-aware and
   is in exactly one room class; so is the draft, a manager's tool that does not ask. Every parameter has a description, and the descriptions say the order of the
   calls and what a document is.
 * While ``DASHBOARDS_ENABLED`` is off no tool is offered and a call of any is refused with a sentence before the
@@ -87,7 +88,7 @@ def _member(monkeypatch, role):
 
 @pytest.mark.parametrize("name, level, admin_only, asks", [
     (SOURCES, "read", False, False), (READ, "read", False, False),
-    (TRY, "write", False, False), (SAVE, "write", True, True), (DRAFT, "write", False, False),
+    (TRY, "write", False, False), (SAVE, "write", False, True), (DRAFT, "write", False, False),
     (TILE, "write", False, False)])
 def test_each_tool_is_registered_with_its_level_and_flags(name, level, admin_only, asks):
     action = _definition(name)

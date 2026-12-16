@@ -9,13 +9,14 @@ from typing import Any, Dict, Iterable, Optional, TextIO
 from automatos_cli.errors import ConfigError
 
 
-def _load_input_object(input_spec: str, stdin: TextIO) -> Dict[str, Any]:
+def load_json_object(input_spec: str, stdin: TextIO, option: str = "--input") -> Dict[str, Any]:
+    """The JSON object an option names: inline JSON, ``@file`` or ``-`` for stdin. Errors name ``option``."""
     if input_spec == "-":
         raw = stdin.read()
     elif input_spec.startswith("@"):
         raw_path = input_spec[1:].strip()
         if not raw_path:
-            raise ConfigError("--input '@' requires a file path.")
+            raise ConfigError(f"{option} '@' requires a file path.")
         path = Path(raw_path)
         try:
             raw = path.read_text(encoding="utf-8")
@@ -26,9 +27,9 @@ def _load_input_object(input_spec: str, stdin: TextIO) -> Dict[str, Any]:
     try:
         parsed = json.loads(raw)
     except ValueError as exc:
-        raise ConfigError(f"Invalid JSON for --input: {exc}") from exc
+        raise ConfigError(f"Invalid JSON for {option}: {exc}") from exc
     if not isinstance(parsed, dict):
-        raise ConfigError("--input must contain a JSON object.")
+        raise ConfigError(f"{option} must contain a JSON object.")
     return parsed
 
 
@@ -61,11 +62,11 @@ def parse_call_params(
     """Merge ``--input`` JSON object with ``-p`` key=value / key:=<json> overrides."""
     merged: Dict[str, Any] = {}
     if input_spec is not None:
-        merged.update(_load_input_object(input_spec, stdin or sys.stdin))
+        merged.update(load_json_object(input_spec, stdin or sys.stdin))
     for spec in param_specs:
         key, val = _parse_one_pair(spec)
         merged[key] = val
     return merged
 
 
-__all__ = ["parse_call_params"]
+__all__ = ["load_json_object", "parse_call_params"]

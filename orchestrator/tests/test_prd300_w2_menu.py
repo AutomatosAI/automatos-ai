@@ -7,7 +7,7 @@
 * ``match`` makes Dashboards the active entry on ``/dashboards`` and below it, and on no other path.
 * ``/dashboards`` is a host-owned route: a theme that sets its own page there is refused (``HOST_OWNED_PAGE``),
   and the shared corpus holds the same case.
-* The page manifest has the key ``dashboards`` at ``/dashboards``, listing the six dashboard tools.
+* The page manifest has the key ``dashboards`` at ``/dashboards``, listing the eleven dashboard tools that are not one tile.
 
 DB-free, as ``tests/test_prd289_w1_menu.py``: the workspace row comes from a stand-in, the plan tiers are this
 file's, and no module is visible.
@@ -41,7 +41,9 @@ DASHBOARDS_ENTRY = {
 CORE_IDS = ["chat", "cmd", "assign", "deliv", "agents", "tools", "kb", "market", "team", "analytics", "admin"]
 CASES = Path(__file__).resolve().parent / "fixtures" / "themes" / "cases.json"
 TOOLS = ("platform_read_dashboard", "platform_list_dashboard_sources", "platform_try_dashboard_feed",
-         "platform_draft_dashboard", "platform_change_dashboard", "platform_save_dashboard")
+         "platform_draft_dashboard", "platform_change_dashboard", "platform_save_dashboard",
+         "platform_update_dashboard", "platform_read_dashboard_history", "platform_restore_dashboard_version",
+         "platform_refresh_dashboard", "platform_delete_dashboard")
 
 
 class _Db:

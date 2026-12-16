@@ -114,14 +114,17 @@ def module_answer(db: Session, viewer: PageCaller, feed: Feed) -> Tuple[Dict[str
     return in_savepoint(db, read)
 
 
-def automatos_outcome(db: Session, ctx: RequestContext, viewer: PageCaller, feed: Feed, now: datetime,
+def automatos_outcome(db: Session, ctx: Optional[RequestContext], viewer: PageCaller, feed: Feed, now: datetime,
                       with_outline: bool = False) -> FeedOutcome:
     """An automatos feed read now as the viewer (module docstring), with the outline of the read's answer when
-    asked. Never raises."""
+    asked. With no request context (a server key, an agent: nobody to run the read as) it is not run: ``ok`` with no
+    data. Never raises."""
     started = time.monotonic()
     problem = feed_problem(db, viewer.workspace_id, feed)
     if problem is not None:
         return FeedOutcome(problem.status, None, problem.message, took_since(started))
+    if ctx is None:
+        return FeedOutcome(STATUS_OK, None, None, took_since(started), outline_only(feed) if with_outline else None)
     try:
         answer = automatos_answer(db, ctx, viewer, feed)
     except _NotYours:

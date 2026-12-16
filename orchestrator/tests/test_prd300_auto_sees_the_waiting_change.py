@@ -29,13 +29,14 @@ import pytest
 from api import chat
 from api.chat_models import ChatRequest
 from config import config
-from modules.tools.discovery import actions_dashboards, dashboard_guide, dashboard_reads
+from modules.tools.discovery import dashboard_guide, dashboard_reads
 from modules.tools.discovery import dashboard_held_read as held_read
 from modules.tools.discovery import handlers_dashboards as handlers
 from modules.tools.discovery.dashboard_held_read import (
     ABOUT_UNSAVED_KEY, HELD_NOT_READ, HELD_PARAM, READ_ACTION, UNSAVED_KEY, UNSAVED_SAYS, held_for_the_call,
 )
 from modules.tools.execution.server_params import SERVER_PARAMS
+from services.dashboards import tool_parameters
 from services.dashboards.checks import CheckedVersion
 from services.dashboards.held import (
     HELD_DASHBOARD_KEY, HELD_DOCUMENT_MAX_BYTES, HeldDashboard, clean_held_dashboard, held_dashboard_of,
@@ -341,7 +342,7 @@ def _definition(name):
 def test_a_draft_and_a_save_start_from_a_read_marked_unsaved(name):
     said = _definition(name).parameters["properties"]["document"]["description"]
 
-    assert actions_dashboards.FROM_THE_READ in said and "unsaved" in said
+    assert tool_parameters.FROM_THE_READ in said and "unsaved" in said
 
 
 def test_the_read_says_what_unsaved_means():

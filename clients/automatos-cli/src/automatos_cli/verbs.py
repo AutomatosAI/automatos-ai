@@ -75,6 +75,26 @@ CURATED_VERBS: Tuple[VerbSpec, ...] = (
     VerbSpec("memory search", "platform_search_memory", ("query",), ("limit",)),
     VerbSpec("memory store", "platform_store_memory", ("content",), ("type", "importance", "scope", "pinned")),
     VerbSpec("memory profiles", "platform_list_memory_profiles"),
+    # Dashboards
+    VerbSpec("dashboards list", "platform_read_dashboard", (), ("offset",)),
+    VerbSpec("dashboards get", "platform_read_dashboard", ("dashboard_id",), ("offset",)),
+    VerbSpec("dashboards guide", "platform_read_dashboard", ("part",), ("offset",)),
+    VerbSpec("dashboards sources", "platform_list_dashboard_sources", (), ("app", "search", "datasource", "offset")),
+    VerbSpec("dashboards try-feed", "platform_try_dashboard_feed", ("feed",)),
+    VerbSpec("dashboards check", "platform_draft_dashboard", ("document", "title"), ("dashboard_id",)),
+    VerbSpec(
+        "dashboards create", "platform_save_dashboard", ("document", "title"), ("described_as", "audience", "note"),
+    ),
+    VerbSpec("dashboards save", "platform_save_dashboard", ("document", "dashboard_id"), ("note",)),
+    VerbSpec(
+        "dashboards change", "platform_change_dashboard", ("dashboard_id", "tile"),
+        ("kind", "width", "label", "colour_each_bar", "ring", "trend", "move_to", "remove"),
+    ),
+    VerbSpec("dashboards update", "platform_update_dashboard", ("dashboard_id",), ("title", "audience")),
+    VerbSpec("dashboards history", "platform_read_dashboard_history", ("dashboard_id",), ("version", "against", "offset")),
+    VerbSpec("dashboards restore", "platform_restore_dashboard_version", ("dashboard_id", "version"), ("note",)),
+    VerbSpec("dashboards refresh", "platform_refresh_dashboard", ("dashboard_id",)),
+    VerbSpec("dashboards delete", "platform_delete_dashboard", ("dashboard_id",)),
 )
 
 __all__ = ["CURATED_VERBS", "VerbSpec"]

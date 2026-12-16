@@ -28,6 +28,7 @@ from config import config
 from core.auth.scope_descriptions import NOT_ON_THE_KEY_SCREEN, SCOPE_WORDS, ScopeWords
 from core.auth.scopes import AGENTS_CHAT, APPROVALS_READ, MCP_CONNECT, PLAYBOOKS_EXECUTE, VALID_PERMISSIONS
 from core.security.server_key_actions import OFFERED_BY_SCOPE, READ_SUFFIX, WAITS_FOR_A_PERSON, WRITE_SUFFIX
+from core.security.server_key_route_actions import LIVE_ON_A_KEYS_CALL
 
 logger = logging.getLogger(__name__)
 
@@ -124,7 +125,8 @@ def _action(name: str, scope: str, registry: Any) -> KeyScopeAction:
         logger.warning("Offered action %s is not in the action registry", name)
         level: Level = READ_LEVEL if scope.endswith(READ_SUFFIX) else WRITE_LEVEL
         return KeyScopeAction(name=name, description="", level=level, waits_for_a_person=name in WAITS_FOR_A_PERSON)
-    waits = bool(getattr(definition, "requires_confirmation", False)) or name in WAITS_FOR_A_PERSON
+    asks = bool(getattr(definition, "requires_confirmation", False)) or name in WAITS_FOR_A_PERSON
+    waits = asks and name not in LIVE_ON_A_KEYS_CALL
     return KeyScopeAction(name=name, description=one_line(definition.description),
                           level=_level(definition.permission_level), waits_for_a_person=waits)
 

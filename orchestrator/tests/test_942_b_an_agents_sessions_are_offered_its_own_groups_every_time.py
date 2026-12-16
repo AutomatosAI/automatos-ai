@@ -19,6 +19,9 @@ from services import session_tools_rpc as rpc
 
 CORE = ("board_summary", "list_tasks", "update_ticket", "submit_report", "ask_human", "composio_execute",
         "search_knowledge", "search_documents", "read_document", "record_memory", "read_step_file")
+# PRD-300: in the list, and offered only to an agent whose owner turned the group on.
+OPT_IN = groups.group_of("save_dashboard").tools
+DEFAULT_TOOLS = tuple(name for name in st.tool_names() if name not in OPT_IN)
 
 
 def _agent(**config):
@@ -43,15 +46,26 @@ def test_the_catalogue_is_the_agreed_seven_and_core_is_the_agreed_eleven():
     assert groups.GROUP_IDS == ("data", "graph", "documents", "playbooks", "reports", "missions", "socials")
     assert groups.DEFAULT_SESSION_TOOL_GROUPS == groups.GROUP_IDS
     assert groups.CORE_TOOLS == CORE
-    # every session tool is core or in exactly one group
-    grouped = [name for g in groups.SESSION_TOOL_GROUPS for name in g.tools]
+    # every session tool is core or in exactly one group, an opt-in one included
+    grouped = [name for g in groups.CATALOGUE for name in g.tools]
     assert sorted(CORE + tuple(grouped)) == sorted(st.tool_names()) and len(set(grouped)) == len(grouped)
 
 
 def test_absent_is_every_group_and_empty_is_core_only():
-    assert groups.agent_tool_names(_agent()) == st.tool_names()
+    assert groups.agent_tool_names(_agent()) == DEFAULT_TOOLS
     assert groups.agent_tool_names(_agent(session_tool_groups=[])) == CORE
-    assert groups.agent_tool_names(_agent(session_tool_groups=None)) == st.tool_names()
+    assert groups.agent_tool_names(_agent(session_tool_groups=None)) == DEFAULT_TOOLS
+
+
+def test_an_opt_in_group_is_offered_only_to_an_agent_whose_owner_turned_it_on():
+    assert groups.OPT_IN_GROUP_IDS == ("connectors", "dashboards") and len(OPT_IN) == 11
+    assert not set(OPT_IN) & set(groups.agent_tool_names(_agent()))
+    assert groups.agent_tool_names(_agent(session_tool_groups=["dashboards"])) == CORE + OPT_IN
+    both = _agent(session_tool_groups=["dashboards", "data"])
+    assert groups.agent_tool_names(both) == CORE + ("query_database",) + OPT_IN
+    assert [t["name"] for t in _listed(_session(both, 2001))] == list(groups.agent_tool_names(both))
+    refused = groups.not_offered_text(_session(_agent(), 2001), "save_dashboard")
+    assert "Dashboards tool group" in refused and "the owner turns on" in refused
 
 
 def test_the_order_is_core_then_display_order_whatever_was_saved():
@@ -89,4 +103,4 @@ def test_the_claim_carries_the_agents_own_names(monkeypatch):
 
 
 def test_settings_show_the_default_agents_list():
-    assert [d["name"] for d in groups.default_definitions()] == list(st.tool_names())
+    assert [d["name"] for d in groups.default_definitions()] == list(DEFAULT_TOOLS)

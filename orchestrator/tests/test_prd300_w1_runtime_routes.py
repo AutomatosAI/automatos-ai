@@ -11,7 +11,7 @@
   is 429. Another workspace's connection is never used (422, nothing runs, nothing audited).
 * ``try_feed`` called with no request context (as Auto's tool calls it) answers a core read's declared outline,
   with no data, and does not run the read.
-* A server key is refused on the four new routes.
+* A server key with no dashboards scope is refused on the four new routes.
 
 Real Postgres, in a transaction rolled back at the end (``savepoint_session``). Every seed a route could roll back
 is committed first. The executor is ``FakeExecutor``; nothing calls Composio.
@@ -23,7 +23,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from api import activity, dashboards_common
+from api import activity
 from config import config
 from core.models.dashboards import DashboardFeedValue
 from services.dashboards import audit, feed_run
@@ -265,14 +265,13 @@ def test_with_no_request_context_a_core_read_answers_its_declared_outline_and_is
     assert len(_tried(db, ws)) == 1
 
 
-def test_a_server_key_is_refused_on_the_new_routes(db, ws, owner, client_for, shop, executor):
+def test_a_server_key_without_a_dashboards_scope_is_refused_on_the_new_routes(db, ws, owner, client_for, shop, executor):
     dashboard_id = r.dashboard_id_of(r.make(db, r.caller_of(ws, owner[1]), {"orders": r.orders_feed(*shop)}))
     client = client_for(h.server_key(ws))
 
     answers = [client.get(SOURCES), client.post(TRY, json={"feed": r.orders_feed(*shop)}),
                client.get(d.url(dashboard_id, "/data")), client.post(d.url(dashboard_id, "/refresh"))]
 
-    assert [(a.status_code, a.json()["detail"]) for a in answers] == [
-        (403, dashboards_common.SERVER_KEY_REFUSED)] * 4
+    assert [a.status_code for a in answers] == [403] * 4
     assert executor.calls == []
 

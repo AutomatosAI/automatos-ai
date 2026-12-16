@@ -18,13 +18,14 @@ from sqlalchemy.orm import Session
 from core.models import Agent
 from core.models.core import BoardTask
 from services.board_drag_rules import as_patched, drag_refusal
+from services.key_work_marks import WORDED_BY_KEYS
 from services.module_host.module_keys import without_host_tags
 from services.module_host.module_paused import agent_pause_refusal
 
 # The fields a PATCH writes as they were sent (checked by check_fields first).
 FIELDS_AS_SENT = ("description", "priority", "review_mode", "result", "error_message", "tags", "planning_data")
 EVER_LEFT_INBOX_KEY = "_ever_left_inbox"
-_SERVER_PLANNING_KEYS = ("previous_runs", EVER_LEFT_INBOX_KEY)
+_SERVER_PLANNING_KEYS = ("previous_runs", EVER_LEFT_INBOX_KEY, WORDED_BY_KEYS)
 
 
 def mark_left_inbox(task: BoardTask) -> None:

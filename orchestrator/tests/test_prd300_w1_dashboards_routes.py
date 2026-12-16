@@ -9,8 +9,8 @@
 * Title and audience change; a save adds a row and shows it, the one before replaced; the history lists them
   newest first; compare names what changed; the approval routes answer 404 here.
 * Delete removes the dashboard, every version and its stored feed values.
-* Another workspace's dashboard answers 404 on every route that takes an id; a server key is refused on every
-  route (403) before anything is read.
+* Another workspace's dashboard answers 404 on every route that takes an id; a server key without a dashboards scope
+  is refused on every route (403) before anything is read.
 * Each act writes its audit row, and no audit row holds a document. The catalogue route answers core's catalog
   document and its words.
 
@@ -350,7 +350,7 @@ def test_another_workspaces_dashboard_answers_404_on_every_route_that_takes_an_i
     assert len(_versions(db, ws, dashboard_id)) == 1
 
 
-def test_a_server_key_is_refused_on_every_route(db, ws, manager, client_for):
+def test_a_server_key_without_a_dashboards_scope_is_refused_on_every_route(db, ws, manager, client_for):
     dashboard_id = d.make_one(manager)["dashboard"]["id"]
     client = client_for(h.server_key(ws))
     version = d.NO_SUCH_ID
@@ -367,8 +367,9 @@ def test_a_server_key_is_refused_on_every_route(db, ws, manager, client_for):
         client.post(d.url(dashboard_id, f"/versions/{version}/approve")),
         client.post(d.url(dashboard_id, f"/versions/{version}/refuse")),
     ]
-    assert [(a.status_code, a.json()["detail"]) for a in answers] == [
-        (403, dashboards_common.SERVER_KEY_REFUSED)] * 11
+    assert [a.status_code for a in answers] == [403] * 11
+    # Deleting and deciding a version that waits stay a person's (the owner's decision of 15 Dec 2026).
+    assert [answers[at].json()["detail"] for at in (5, 9, 10)] == [dashboards_common.SERVER_KEY_REFUSED] * 3
     assert len(_versions(db, ws, dashboard_id)) == 1
 
 

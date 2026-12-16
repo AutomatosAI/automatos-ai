@@ -22,7 +22,7 @@ rows. The data is for the person's screen, never given to a model.
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -94,7 +94,7 @@ async def _tool_state(feed: Feed, caller: PageCaller, source: Dict[str, Any], db
     return tool_draft_state(feed, source, outcome, now)
 
 
-async def _read_state(feed: Feed, caller: PageCaller, ctx: RequestContext, db_work: DbWork,
+async def _read_state(feed: Feed, caller: PageCaller, ctx: Optional[RequestContext], db_work: DbWork,
                       now: datetime) -> Dict[str, Any]:
     """One automatos or module feed of a draft, read now as the caller."""
     if feed.kind == KIND_AUTOMATOS:
@@ -104,11 +104,11 @@ async def _read_state(feed: Feed, caller: PageCaller, ctx: RequestContext, db_wo
     return outcome_state(outcome, feed, read_source(feed), now)
 
 
-async def draft_dashboard(caller: PageCaller, document: Any, dashboard_id: Optional[Any], *, db_work: DbWork,
-                          ctx: RequestContext, executor: Optional[Any] = None,
-                          now: Optional[datetime] = None) -> Dict[str, Any]:
-    """The draft checked and read once with its feeds' data (module docstring). ``db_work`` runs each piece of
-    database work off the event loop and commits it. Raises ``PageProblem`` (403, 404 or 422); never 429."""
+async def draft_states(caller: PageCaller, document: Any, dashboard_id: Optional[Any], *, db_work: DbWork,
+                       ctx: Optional[RequestContext], executor: Optional[Any] = None,
+                       now: Optional[datetime] = None) -> Tuple[CheckedVersion, Dict[str, Dict[str, Any]]]:
+    """The draft checked, and each of its feeds' states (module docstring). ``ctx`` is None for a server key and an
+    agent, who are nobody to run one of core's reads as: that feed is then not run. Raises ``PageProblem``."""
     moment = now or utc_now()
     checked = await db_work(check_draft, caller, document, dashboard_id)
     sources = await db_work(draft_sources, caller.workspace_id, checked)
@@ -118,7 +118,17 @@ async def draft_dashboard(caller: PageCaller, document: Any, dashboard_id: Optio
             states[feed.key] = await _tool_state(feed, caller, sources[feed.key], db_work, executor, moment)
         else:
             states[feed.key] = await _read_state(feed, caller, ctx, db_work, moment)
+    return checked, states
+
+
+async def draft_dashboard(caller: PageCaller, document: Any, dashboard_id: Optional[Any], *, db_work: DbWork,
+                          ctx: RequestContext, executor: Optional[Any] = None,
+                          now: Optional[datetime] = None) -> Dict[str, Any]:
+    """The draft checked and read once with its feeds' data (module docstring). ``db_work`` runs each piece of
+    database work off the event loop and commits it. Raises ``PageProblem`` (403, 404 or 422); never 429."""
+    checked, states = await draft_states(caller, document, dashboard_id, db_work=db_work, ctx=ctx, executor=executor,
+                                         now=now)
     return {"document": checked.document, "messages": [with_data_model(checked.document, data_model_of(states))]}
 
 
-__all__ = ["DRAFT_SURFACE_ID", "admit_draft_feed", "check_draft", "draft_dashboard", "tool_draft_state"]
+__all__ = ["DRAFT_SURFACE_ID", "admit_draft_feed", "check_draft", "draft_dashboard", "draft_states", "tool_draft_state"]

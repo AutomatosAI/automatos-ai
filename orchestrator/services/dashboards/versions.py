@@ -10,9 +10,9 @@ dashboard has no default.
   ``editions.current().page_changes_need_approval``, waiting (an older waiting version is withdrawn; there the
   save needs a person).
 * **Approve or refuse** (``decide_dashboard_version``) the version that waits, as a module's page has it: 404 where
-  changes need no approval; another manager than its author approves; any manager refuses; a version with no
-  recorded author is refused or saved again, never approved. Approved, it is checked again, feeds and limit
-  included, then shown.
+  changes need no approval; another manager than its author approves (any manager, for one a server key or an agent
+  saved: ``authors``); any manager refuses; a version with no recorded author is refused or saved again, never
+  approved. Approved, it is checked again, feeds and limit included, then shown. Only a person decides.
 
 A version becomes shown in exactly two places: ``store_version`` when it does not wait, and ``_approve``. Both
 bring the dashboard's stored feed rows in line with the shown version's tool feeds (``feed_rows.follow_shown``),
@@ -35,6 +35,7 @@ from services.dashboards.answers import dashboard_answer
 from services.dashboards.audit import (
     VERSION_APPROVED, VERSION_REFUSED, VERSION_SAVED, VERSION_WAITING, audit, versions_named,
 )
+from services.dashboards.authors import makers_for
 from services.dashboards.checks import CheckedVersion, checked_version
 from services.dashboards.feed_rows import follow_shown
 from services.page_documents import store
@@ -104,7 +105,7 @@ def _waiting_to_decide(db: Session, caller: PageCaller, dashboard: Dashboard, ve
         raise PageProblem(NOT_FOUND, NOT_THE_WAITING)
     if caller.user_id is None:
         raise PageProblem(FORBIDDEN, NO_PERSON)
-    if approve and waiting.created_by is None:
+    if approve and waiting.created_by is None and makers_for(db, dashboard, None).of_version(waiting.id) is None:
         raise PageProblem(CONFLICT, NO_KNOWN_AUTHOR)
     if approve and waiting.created_by == caller.user_id:
         raise PageProblem(FORBIDDEN, OWN_VERSION)

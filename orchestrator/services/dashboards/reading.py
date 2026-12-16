@@ -11,7 +11,7 @@ Every query is filtered by the caller's workspace. Nothing here writes.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, FrozenSet, List, Mapping, Optional
+from typing import Any, Dict, FrozenSet, Mapping, NamedTuple, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -19,13 +19,23 @@ from core.models.dashboards import Dashboard
 from core.models.module_host import PAGE_OWNER_DASHBOARD, PAGE_SHOWN, PAGE_WAITING, PageDocument
 from services.dashboards.access import DASHBOARD_PAGE, manages, may_open, opened_dashboard
 from services.dashboards.answers import can_approve, dashboard_answer, record_of
-from services.dashboards.names import people_names
+from services.dashboards.authors import NO_MAKERS, Makers, makers_of, nameless
+from services.dashboards.names import Names, people_names
 from services.module_host.module_pages import PageCaller
 
 
 def read_dashboard(db: Session, caller: PageCaller, dashboard_id: Any) -> Dict[str, Any]:
     """The dashboard as this caller reads it; 404 when it is not there or the caller may not open it."""
     return dashboard_answer(db, caller, opened_dashboard(db, caller, dashboard_id))
+
+
+class _Read(NamedTuple):
+    """What the list reads once for all its dashboards: names, makers, and which show a version or have one waiting."""
+
+    names: Names
+    makers: Mapping[str, Makers]
+    shown: FrozenSet[str]
+    waiting: Mapping[str, Tuple[Optional[int], str]]
 
 
 def _owners_with(db: Session, workspace_id: Any, status: str) -> FrozenSet[str]:
@@ -39,15 +49,26 @@ def _owners_with(db: Session, workspace_id: Any, status: str) -> FrozenSet[str]:
     return frozenset(owner_id for (owner_id,) in rows)
 
 
-def _waiting_savers(db: Session, workspace_id: Any) -> Mapping[str, Optional[int]]:
-    """``{dashboard id (as text): users.id of who saved the version that waits}`` for the workspace."""
-    rows = (db.query(PageDocument.owner_id, PageDocument.created_by)
+def _waiting_savers(db: Session, workspace_id: Any) -> Mapping[str, Tuple[Optional[int], str]]:
+    """``{dashboard id (as text): (users.id of who saved the version that waits, the version's id)}``."""
+    rows = (db.query(PageDocument.owner_id, PageDocument.created_by, PageDocument.id)
             .filter(PageDocument.workspace_id == workspace_id,
                     PageDocument.owner_kind == PAGE_OWNER_DASHBOARD,
                     PageDocument.page_id == DASHBOARD_PAGE,
                     PageDocument.status == PAGE_WAITING)
             .all())
-    return {owner_id: created_by for owner_id, created_by in rows}
+    return {owner_id: (created_by, str(version)) for owner_id, created_by, version in rows}
+
+
+def _listed(dashboard: Dashboard, caller: PageCaller, read: _Read) -> Dict[str, Any]:
+    """One dashboard as the list gives it to this caller."""
+    key = str(dashboard.id)
+    made = read.makers.get(key, NO_MAKERS)
+    saver, version = read.waiting.get(key, (None, None))
+    waits = key in read.waiting
+    return {**record_of(dashboard, read.names, made), "shown": key in read.shown,
+            "waiting": waits if manages(caller) else None,
+            "can_approve": can_approve(caller, saver, waits, made.of_version(version) is not None)}
 
 
 def list_dashboards(db: Session, caller: PageCaller) -> Dict[str, Any]:
@@ -60,18 +81,14 @@ def list_dashboards(db: Session, caller: PageCaller) -> Dict[str, Any]:
                   .order_by(Dashboard.updated_at.desc(), Dashboard.id)
                   .all())
     shown = _owners_with(db, caller.workspace_id, PAGE_SHOWN)
-    manager = manages(caller)
-    waiting = _waiting_savers(db, caller.workspace_id) if manager else {}
+    waiting = _waiting_savers(db, caller.workspace_id) if manages(caller) else {}
     opened = [dashboard for dashboard in dashboards if may_open(caller, dashboard, str(dashboard.id) in shown)]
     names = people_names(db, caller.workspace_id,
-                         [user for d in opened for user in (d.created_by, d.updated_by)] + list(waiting.values()))
-    listed: List[Dict[str, Any]] = [
-        {**record_of(dashboard, names), "shown": str(dashboard.id) in shown,
-         "waiting": (str(dashboard.id) in waiting) if manager else None,
-         "can_approve": can_approve(caller, waiting.get(str(dashboard.id)), str(dashboard.id) in waiting)}
-        for dashboard in opened
-    ]
-    return {"dashboards": listed}
+                         [user for d in opened for user in (d.created_by, d.updated_by)]
+                         + [saver for saver, _ in waiting.values()])
+    unnamed = [d.id for d in opened if nameless(d) or waiting.get(str(d.id), (0, ""))[0] is None]
+    read = _Read(names, makers_of(db, caller.workspace_id, unnamed), shown, waiting)
+    return {"dashboards": [_listed(dashboard, caller, read) for dashboard in opened]}
 
 
 __all__ = ["list_dashboards", "read_dashboard"]

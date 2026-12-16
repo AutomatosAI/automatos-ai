@@ -9,6 +9,7 @@ from __future__ import annotations
 from typing import Callable, Dict, Mapping, Tuple
 
 from modules.tools.discovery import (
+    handlers_dashboard_manage,
     route_handlers_agents_a,
     route_handlers_agents_b,
     route_handlers_knowledge_a,
@@ -27,6 +28,7 @@ from modules.tools.discovery import (
 )
 
 _TABLES: Tuple[Mapping[str, Callable], ...] = (
+    handlers_dashboard_manage.HANDLERS,  # PRD-300, 15 Dec 2026
     route_handlers_agents_a.HANDLERS,
     route_handlers_agents_b.HANDLERS,
     route_handlers_knowledge_a.HANDLERS,

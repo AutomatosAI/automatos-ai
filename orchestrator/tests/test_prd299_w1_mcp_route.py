@@ -170,10 +170,12 @@ def test_a_key_that_may_call_nothing_is_listed_nothing(new_session, workspace, c
     assert list_tools(client, key["key"]) == [] == list_tools(client, key["key"], list_all=True)
 
 
-def test_every_offered_tools_hints_match_its_registry_entry():
+def test_every_offered_tools_hints_match_its_registry_entry(monkeypatch):
+    from config import config
     from modules.tools.discovery.action_registry import get_action_registry
     from services.mcp_server.catalogue import ROUTE_TOOLS, hints, tools_for
 
+    monkeypatch.setattr(config, "DASHBOARDS_ENABLED", True)  # PRD-300: its actions are offered only while it is on
     tools = [tool for tool in tools_for(EVERY_OPENED_SCOPE, list_all=True) if tool["name"] not in ROUTE_TOOLS]
     assert {tool["name"] for tool in tools} == set(OFFERED)
     for tool in tools:

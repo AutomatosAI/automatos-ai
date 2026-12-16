@@ -196,7 +196,7 @@ from modules.tools.discovery.handlers_dashboards import (  # PRD-300 US-113
     change_dashboard_tool, draft_dashboard_tool, read_dashboard_tool, save_dashboard_tool, show_dashboard_tile_tool, try_dashboard_feed_tool,
 )
 from modules.tools.discovery.handlers_dashboard_sources import list_dashboard_sources_tool  # PRD-300 US-113
-from modules.tools.discovery.dashboard_held_read import held_for_the_call  # PRD-300: the change waiting on screen
+from modules.tools.discovery.dashboard_standing import maker_for_the_call  # PRD-300: the waiting change, the maker
 from modules.tools.discovery.handlers_module_records import (  # PRD-290 US-104
     change_module_record, create_module_record, list_module_records,
 )
@@ -464,7 +464,7 @@ def _human_directed_admin(db, workspace_id, caller_context) -> bool:
 # These actions ask on every lane nobody is instructing (a ticket, a mission, a playbook) even with the
 # dial on, because what they do cannot be taken back: a public link, once shared, stays shared. An
 # owner's or admin's own chat turn still runs them (PRD-256 US-004's owner-only list asks there too).
-ASKS_EVEN_UNDER_FULL_AUTONOMY = frozenset({"workspace_get_public_url"})
+ASKS_EVEN_UNDER_FULL_AUTONOMY = frozenset({"workspace_get_public_url", "platform_delete_dashboard"})  # PRD-300
 
 
 def _dial_skips_the_card(action_def: Any, full_autonomy: bool) -> bool:
@@ -1050,7 +1050,7 @@ class PlatformActionExecutor:
         params = _kept_with_the_memory(action_name, params, caller_context)
         params = self._listed_for_the_caller(action_name, params, caller_context, full_autonomy)
         params = agent_of_the_call(action_name, params, caller_context)  # PRD-290: a record's agent, the server's
-        params = held_for_the_call(action_name, params, caller_context)  # PRD-300: the read sees the waiting change
+        params = maker_for_the_call(action_name, params, caller_context)  # PRD-300: the waiting change, and the maker
         return read_as_the_room(action_name, params)  # PRD-289 §5.6: a room's turn reads these as no one
 
     def _bound_to_the_run(

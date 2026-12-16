@@ -264,3 +264,162 @@ actions:
     source: authored
   - text: show me a tile of orders today that i can add to a dashboard
     source: authored
+  platform_update_dashboard:
+  - text: rename the orders dashboard to Sales
+    source: example
+  - text: let everyone in the workspace open the ops dashboard
+    source: example
+  - text: change the title of the support dashboard
+    source: authored
+  - text: call the weekly page Operations instead
+    source: authored
+  - text: only owners and admins should see the revenue dashboard
+    source: authored
+  - text: share the sales dashboard with the whole team
+    source: authored
+  - text: who can open this dashboard, change it to managers only
+    source: authored
+  - text: give the dashboard a better name
+    source: authored
+  - text: open the orders page up to the workspace
+    source: authored
+  - text: retitle the tickets dashboard
+    source: authored
+  - text: make the finance dashboard managers only
+    source: authored
+  - text: dashboard name is wrong, it should be Shop orders
+    source: authored
+  - text: stop the rest of the team opening the cost dashboard
+    source: authored
+  - text: set the audience of the ops dashboard to workspace
+    source: authored
+  - text: rename dashboard
+    source: authored
+  - text: 'the board of figures needs a new title: Monday numbers'
+    source: authored
+  platform_read_dashboard_history:
+  - text: who changed the sales dashboard last?
+    source: example
+  - text: what changed on the dashboard since the last version?
+    source: example
+  - text: show me the versions of the orders dashboard
+    source: authored
+  - text: dashboard history
+    source: authored
+  - text: list every save of the ops dashboard
+    source: authored
+  - text: when was the support dashboard last changed
+    source: authored
+  - text: what did the agent change on the dashboard
+    source: authored
+  - text: compare the dashboard with the version before it
+    source: authored
+  - text: what is in the version that waits for approval
+    source: authored
+  - text: which older versions of the sales page can we bring back
+    source: authored
+  - text: read version three of the dashboard
+    source: authored
+  - text: has anyone edited the revenue dashboard this month
+    source: authored
+  - text: show the notes on the dashboard's versions
+    source: authored
+  - text: what would the waiting version change
+    source: authored
+  - text: did someone remove a tile from the dashboard yesterday
+    source: authored
+  - text: see the past versions of this dashboard
+    source: authored
+  platform_restore_dashboard_version:
+  - text: put the dashboard back to how it was
+    source: example
+  - text: go back to last week's version of the sales dashboard
+    source: example
+  - text: restore the previous version of the orders dashboard
+    source: authored
+  - text: undo the last change to the ops dashboard
+    source: authored
+  - text: roll the dashboard back
+    source: authored
+  - text: bring back the version with the refunds chart
+    source: authored
+  - text: revert the support dashboard
+    source: authored
+  - text: the old dashboard was better, put it back
+    source: authored
+  - text: use yesterday's version of the dashboard again
+    source: authored
+  - text: the agent broke the dashboard, go back one version
+    source: authored
+  - text: reinstate the first version of the revenue page
+    source: authored
+  - text: restore dashboard version
+    source: authored
+  - text: take the dashboard back to before the new tiles
+    source: authored
+  - text: save the older version of the dashboard again
+    source: authored
+  - text: can we have the dashboard from Monday back
+    source: authored
+  platform_refresh_dashboard:
+  - text: refresh the orders dashboard
+    source: example
+  - text: pull the latest figures onto the dashboard
+    source: example
+  - text: update the numbers on the sales dashboard now
+    source: authored
+  - text: the dashboard looks old, refresh it
+    source: authored
+  - text: run the dashboard's feeds again
+    source: authored
+  - text: get fresh data for the ops dashboard
+    source: authored
+  - text: reload the figures on the support dashboard
+    source: authored
+  - text: refresh dashboard
+    source: authored
+  - text: make the dashboard fetch from the shop app again
+    source: authored
+  - text: the figures are from this morning, pull them again
+    source: authored
+  - text: rerun the feeds behind the revenue page
+    source: authored
+  - text: bring the dashboard up to date
+    source: authored
+  - text: fetch new numbers for the dashboard before the meeting
+    source: authored
+  - text: sync the dashboard with the crm now
+    source: authored
+  - text: refresh the stale tiles on the dashboard
+    source: authored
+  platform_delete_dashboard:
+  - text: delete the old orders dashboard
+    source: example
+  - text: remove the test dashboard
+    source: example
+  - text: get rid of the dashboard nobody opens
+    source: authored
+  - text: delete dashboard
+    source: authored
+  - text: throw away the draft sales page we saved
+    source: authored
+  - text: we no longer need the support dashboard, delete it
+    source: authored
+  - text: remove the ops dashboard and its history
+    source: authored
+  - text: bin the duplicate revenue dashboard
+    source: authored
+  - text: take the launch dashboard out of the workspace
+    source: authored
+  - text: erase the dashboard the agent made yesterday
+    source: authored
+  - text: delete both the dashboard and its versions
+    source: authored
+  - text: clear out the old weekly dashboard
+    source: authored
+  - text: the trial dashboard can go
+    source: authored
+  - text: permanently delete the finance dashboard
+    source: authored
+  - text: drop the dashboard called Test
+    source: authored

@@ -38,7 +38,7 @@ read when it moves) comes after the card was given, and its answer says the card
 Every change is recorded as the key's where the board records who made it: its principal
 (``sdk:<key id>``, ``core.security.surface.server_key_principal``), on the card's notes, a stop and
 a run kept on record (``who_changes``). A key's note is the key's, never "an agent's" or the
-owner's. The work a move starts later runs as the workspace's own (``ticket_later_work``).
+owner's. A card a key gave new words to keeps the key's principal (``services.key_work_marks``). The work a move starts later runs as the workspace's own (``ticket_later_work``).
 """
 from __future__ import annotations
 
@@ -46,6 +46,8 @@ import functools
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
 from sqlalchemy.orm import Session
+
+from services.key_work_marks import mark_ticket_worded, words_the_ticket
 
 Handler = Callable[[Session, Any, Dict[str, Any]], Awaitable[Dict[str, Any]]]
 
@@ -253,6 +255,8 @@ def a_keys_edit(update: Handler) -> Handler:
         refusal = edit_refusal(named.card, named.params, key) or edit_fields_refusal(named.card, named.params)
         if refusal:
             return _refused(refusal)
+        if key and words_the_ticket(named.params):  # PRD-300: staged first, so the edit's own commit keeps it
+            mark_ticket_worded(named.card, key)
         return await _edited_with_the_keys_note(update, db, workspace_id, named.params, named.card.id, key)
     return wrapped
 
