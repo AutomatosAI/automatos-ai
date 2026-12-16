@@ -38,7 +38,7 @@ TELEMETRY_BINDING = (
     f".../data/{TOTAL}.")
 CHART_RULE = ("A Chart of a telemetry series feed has one entry in series for each series to draw ({first}, "
               "{second}, at most {most}). Its x is always a time, so {fits} fit, never {others}. "
-              "platform_show_dashboard_tile draws one series, as {default} when kind is left out.")
+              "platform_show_dashboard_tile draws up to {most} series, as {default} when kind is left out.")
 TABLE_RULE = ("A telemetry table's rows from a LogQL log query (it starts with {start}) have the columns {log}: give "
               "its Table presentation: \"{presentation}\" and {time} a datetime format. From a PromQL query or a "
               "LogQL metric query they have {metric}. A log query takes a table shape (or a value: its count of "

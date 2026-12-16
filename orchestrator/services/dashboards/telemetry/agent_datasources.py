@@ -216,6 +216,23 @@ def calling_agent_id_of(caller: Optional[PageCaller]) -> Optional[int]:
     return None
 
 
+def datasource_allows_agent_read(db: Session, workspace_id: Any, datasource_id: Any) -> bool:
+    """True iff ``datasource_id`` is an enabled datasource in ``workspace_id`` with ``allow_agent_read=True``."""
+    canon = _canonical_uuid(datasource_id)
+    if canon is None or workspace_id is None:
+        return False
+    row = (
+        db.query(TelemetryDatasource.allow_agent_read)
+        .filter(
+            TelemetryDatasource.workspace_id == workspace_id,
+            TelemetryDatasource.id == UUID(canon),
+            TelemetryDatasource.is_enabled.is_(True),
+        )
+        .first()
+    )
+    return bool(row[0]) if row is not None and isinstance(row[0], bool) else False
+
+
 def agent_id_can_use_datasource(
     db: Session,
     workspace_id: Any,
@@ -240,6 +257,7 @@ __all__ = [
     "authorized_datasources_for_agent",
     "calling_agent_id_of",
     "canonicalize_telemetry_datasources_configuration",
+    "datasource_allows_agent_read",
     "load_workspace_agent",
     "max_telemetry_datasources_per_agent",
     "telemetry_datasource_list_errors",

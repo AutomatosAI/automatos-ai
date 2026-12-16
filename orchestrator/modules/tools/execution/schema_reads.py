@@ -60,6 +60,11 @@ KEYS_SENT: Dict[str, Dict[str, str]] = {
 }
 # The keys of the dispatcher's envelope: a direct call sent in it has these and no others.
 ENVELOPE_KEYS = frozenset({ACTION_KEY, PARAMS_KEY})
+# PRD-311 Wave 2: dashboard feed actions whose models sometimes flatten feed/source keys to top level.
+FEED_ENVELOPE_ACTIONS = frozenset({"platform_try_dashboard_feed", "platform_show_dashboard_tile"})
+FEED_TOP_KEYS = ("source", "shape", "every", "thresholds", "alert")
+FEED_JSON_OBJECT_KEYS = frozenset({"source", "shape", "thresholds", "alert"})
+DATASOURCE_SOURCE_KEYS = ("connection_id", "engine", "query", "range_seconds", "step_seconds", "limit")
 OBJECT_TYPE = "object"
 CONTAINER_TYPES = frozenset({OBJECT_TYPE, "array"})
 # A parameter that also takes text keeps text as text: only a container-only parameter is decoded.
@@ -118,12 +123,76 @@ def keys_read(action_name: str, params: Dict[str, Any]) -> Dict[str, Any]:
     return renamed
 
 
+def _decode_maybe_object(value: Any) -> Any:
+    if isinstance(value, str):
+        parsed = params_object(value)
+        return parsed if isinstance(parsed, dict) else value
+    return value
+
+
+def _wrap_datasource_source(container: Dict[str, Any]) -> Dict[str, Any]:
+    """If ``container`` holds flattened datasource keys without ``source``, wrap them into ``source``."""
+    if "source" in container or not ("connection_id" in container and "query" in container):
+        return container
+    wrapped = dict(container)
+    if wrapped.get("kind") == "datasource":
+        wrapped.pop("kind")
+    source: Dict[str, Any] = {"kind": "datasource"}
+    for key in DATASOURCE_SOURCE_KEYS:
+        if key in wrapped:
+            source[key] = wrapped.pop(key)
+    wrapped["source"] = source
+    return wrapped
+
+
+def _extract_top_level_feed(action_name: str, out: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Pop misplaced top-level feed/datasource keys from ``out`` into a ``feed`` dict, or return None."""
+    has_feed_keys = "source" in out or "shape" in out
+    has_ds_keys = "connection_id" in out and "query" in out
+    if not (has_feed_keys or has_ds_keys):
+        return None
+    feed: Dict[str, Any] = {}
+    for key in FEED_TOP_KEYS:
+        if key in out:
+            val = out.pop(key)
+            feed[key] = _decode_maybe_object(val) if key in FEED_JSON_OBJECT_KEYS else val
+    if has_ds_keys and "source" not in feed:
+        if action_name == "platform_try_dashboard_feed" and out.get("kind") == "datasource":
+            out.pop("kind")
+        feed["source"] = {"kind": "datasource", **{k: out.pop(k) for k in DATASOURCE_SOURCE_KEYS if k in out}}
+    return feed
+
+
+def normalize_dashboard_feed_params(action_name: str, params: Any) -> Any:
+    """PRD-311 W2: wrap misplaced top-level feed/datasource keys into ``params['feed']`` when missing."""
+    if action_name not in FEED_ENVELOPE_ACTIONS or not isinstance(params, dict):
+        return params
+    out = dict(params)
+    raw_feed = _decode_maybe_object(out.get("feed"))
+    if isinstance(raw_feed, dict):
+        normalized_feed = _wrap_datasource_source(raw_feed)
+        if normalized_feed is not raw_feed:
+            logger.info("[%s] %s wrapped flattened datasource keys into feed.source", TRACE, action_name)
+        if normalized_feed is not out.get("feed"):
+            out["feed"] = normalized_feed
+        return out
+    if raw_feed is not None:
+        return out
+    feed = _extract_top_level_feed(action_name, out)
+    if feed is None:
+        return out
+    out["feed"] = feed
+    logger.info("[%s] %s wrapped top-level feed keys into feed envelope", TRACE, action_name)
+    return out
+
+
 def action_params_read(action_name: str, params: Any) -> Tuple[str, Any]:
     """The action a call runs and its params, read as its schema takes them."""
     name = ACTION_NAMES.get(action_name, action_name)
     if not isinstance(params, dict):
         return name, params
     params = keys_read(name, params)
+    params = normalize_dashboard_feed_params(name, params)
     action_def = _action(name)
     return name, containers_decoded(action_def, params) if action_def is not None else params
 
@@ -152,7 +221,7 @@ def envelope_opened(tool_name: str, parameters: Any) -> Any:
         return parameters
     from modules.tools.execution.unified_executor import undeclared_params
 
-    inner = keys_read(name, inner)
+    inner = normalize_dashboard_feed_params(name, keys_read(name, inner))
     if undeclared_params(action_def, inner):
         return parameters
     logger.info("[%s] %s came in platform_execute's envelope: run with the params inside it", ENVELOPE_TRACE,
@@ -193,4 +262,7 @@ def _inner_read(parameters: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     return {**read, PARAMS_KEY: params} if PARAMS_KEY in parameters else read
 
 
-__all__ = ["ACTION_NAMES", "KEYS_SENT", "as_the_schema_reads", "containers_decoded", "envelope_opened", "keys_read"]
+__all__ = [
+    "ACTION_NAMES", "KEYS_SENT", "as_the_schema_reads", "containers_decoded", "envelope_opened", "keys_read",
+    "normalize_dashboard_feed_params",
+]

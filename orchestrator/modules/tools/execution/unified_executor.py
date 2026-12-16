@@ -989,6 +989,8 @@ class UnifiedToolExecutor:
                     for k, v in parameters.items():
                         if k not in ("action", "params") and k not in action_params:
                             action_params[k] = v
+                from modules.tools.execution.schema_reads import normalize_dashboard_feed_params
+                action_params = normalize_dashboard_feed_params(action_name, action_params)
                 if not action_name:
                     result = {"success": False, "error": "Missing required field: action", "tool": tool_name}
                     return result

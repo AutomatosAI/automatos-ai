@@ -65,11 +65,11 @@ import math
 import re
 import unicodedata
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from services.a2ui_pages.catalogue import (
     A2UI_VERSION, CATALOG_ID, CHART_KINDS, COMPONENT_ID_MAX, FEEDS_EXTENSION, FEEDS_ROOT, LABEL_MAX, RING, ROOT_ID,
-    TREND,
+    SERIES_MAX, TREND,
 )
 from services.a2ui_pages.chart_kinds import CHART_KIND_RULES, GRID_DATA, POINTS_DATA, rule_of
 from services.a2ui_pages.formats import CURRENCY_PATTERN, CURRENCY_STYLE
@@ -330,10 +330,12 @@ def _telemetry_figure(asked: TileAsked) -> Dict[str, Any]:
     return {"component": STAT, "label": asked.label, "value": _bound(asked, "value"), "format": dict(number)}
 
 
-def _telemetry_chart(asked: TileAsked) -> Dict[str, Any]:
-    """A telemetry series: one series, its first, of a kind its time on x fits (module docstring)."""
+def _telemetry_chart(asked: TileAsked, series_labels: Optional[Sequence[str]] = None) -> Dict[str, Any]:
+    """A telemetry series: 1 to ``SERIES_MAX`` series of a kind its time on x fits (PRD-311 Wave 2)."""
+    labels = list(series_labels[:SERIES_MAX]) if series_labels else [asked.label]
+    series = [{"label": label, "points": _bound(asked, series_points(idx))} for idx, label in enumerate(labels)]
     return {"component": CHART, "label": asked.label, "kind": asked.kind or TELEMETRY_CHART_KINDS[0],
-            "series": [{"label": asked.label, "points": _bound(asked, series_points(0))}], **_money(asked)}
+            "series": series, **_money(asked)}
 
 
 def _telemetry_column(key: str) -> Dict[str, Any]:
@@ -360,8 +362,10 @@ _TELEMETRY_LAID_OUT: Mapping[str, Callable[[TileAsked], Dict[str, Any]]] = {
 }
 
 
-def one_tile(asked: TileAsked) -> Dict[str, Any]:
+def one_tile(asked: TileAsked, *, series_labels: Optional[Sequence[str]] = None) -> Dict[str, Any]:
     """The tile alone: its id, its component and properties by the shape's kind (module docstring), its feed."""
+    if asked.feed.kind == KIND_DATASOURCE and asked.feed.shape["kind"] == SERIES:
+        return {"id": asked.key, **_telemetry_chart(asked, series_labels=series_labels), "feed": asked.key}
     laid_out = _TELEMETRY_LAID_OUT if asked.feed.kind == KIND_DATASOURCE else _LAID_OUT
     return {"id": asked.key, **laid_out[asked.feed.shape["kind"]](asked), "feed": asked.key}
 
@@ -375,11 +379,14 @@ def feed_definition(feed: Feed) -> Dict[str, Any]:
             **thresholds}
 
 
-def one_tile_document(asked: TileAsked) -> Dict[str, Any]:
+def one_tile_document(asked: TileAsked, *, series_labels: Optional[Sequence[str]] = None) -> Dict[str, Any]:
     """The dashboard document of the one tile (module docstring): a new dict on every call."""
     return {"version": A2UI_VERSION, "createSurface": {
         "catalogId": CATALOG_ID,
-        "components": [{"id": ROOT_ID, "component": "Stack", "children": [asked.key]}, one_tile(asked)],
+        "components": [
+            {"id": ROOT_ID, "component": "Stack", "children": [asked.key]},
+            one_tile(asked, series_labels=series_labels),
+        ],
         "metadata": {"extensions": {FEEDS_EXTENSION: {asked.key: feed_definition(asked.feed)}}},
     }}
 

@@ -129,10 +129,11 @@ def register_tools_llms_actions(registry: ActionRegistry) -> None:
     registry.register(ActionDefinition(
         name="platform_list_datasources",
         description=(
-            "List all data sources — document collections (RAG knowledge base) and "
-            "database connections (NL2SQL). Shows document counts, chunk totals, file "
-            "types, and database connection details. Use when the user asks about their "
-            "data, documents, databases, or what knowledge is available."
+            "List all data sources — document collections (RAG knowledge base), "
+            "database connections (NL2SQL), and live telemetry datasources (Prometheus/AMP, Loki). "
+            "Shows document counts, chunk totals, file types, database connection details, "
+            "and enabled workspace telemetry datasources (scoped to the calling agent). Use when "
+            "the user asks about their data, documents, databases, Prometheus/Loki, or cluster telemetry."
         ),
         category="discovery",
         parameters={
@@ -140,18 +141,19 @@ def register_tools_llms_actions(registry: ActionRegistry) -> None:
             "properties": {
                 "type": {
                     "type": "string",
-                    "enum": ["documents", "databases", "all"],
+                    "enum": ["documents", "databases", "telemetry", "all"],
                     "description": "Filter by data source type. Defaults to 'all'.",
                 },
             },
             "required": [],
         },
         permission_level="read",
-        tags=["data", "documents", "databases", "rag", "nl2sql", "discovery"],
+        tags=["data", "documents", "databases", "rag", "nl2sql", "telemetry", "prometheus", "loki", "observability", "discovery"],
         examples=[
             "what data sources do I have?",
             "show my databases",
             "what documents are indexed?",
+            "what Prometheus or Loki datasources are connected?",
             "list datasources",
         ],
     ))

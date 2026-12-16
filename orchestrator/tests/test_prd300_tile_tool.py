@@ -369,13 +369,27 @@ def _series(count):
                        for n in range(count)]}
 
 
-def test_a_trial_that_answers_more_than_one_series_is_refused_with_the_count(switched_on, owner, checks, trial):
+def test_a_trial_that_answers_multiple_series_draws_multi_series_with_d7_neutral_labels(switched_on, owner, checks, trial):
     trial.answer = {**OK, "data": _series(3)}
 
     answer = _show_live({"kind": "series"})
 
-    assert answer == {"success": False, "error": dashboard_tile.MORE_THAN_ONE_SERIES.format(count=3)}
-    assert len(trial.tried) == 1 and all(word not in answer["error"] for word in LOOKS_LIKE_KEYS)
+    assert answer["success"] is True and answer["shown_as"] == "Chart"
+    tile = answer["frontend_data"]["dashboard_card"]["document"]["createSurface"]["components"][1]
+    assert len(tile["series"]) == 3
+    assert [s["points"] for s in tile["series"]] == [_bound(f"series/{i}/points") for i in range(3)]
+    assert [s["label"] for s in tile["series"]] == ["Series 1", "Series 2", "Series 3"]
+    assert all(word not in json.dumps(answer["data_outline"]) for word in LOOKS_LIKE_KEYS)
+    assert all(word not in answer["message"] for word in LOOKS_LIKE_KEYS)
+
+    # More than SERIES_MAX (5) series caps at 5 and notes the cap without leaking label names
+    trial.answer = {**OK, "data": _series(7)}
+    capped = _show_live({"kind": "series"})
+    assert capped["success"] is True
+    capped_tile = capped["frontend_data"]["dashboard_card"]["document"]["createSurface"]["components"][1]
+    assert len(capped_tile["series"]) == 5
+    assert dashboard_tile.TOP_SERIES_NOTE.format(shown=5, total=7) in capped["message"]
+    assert all(word not in capped["message"] for word in LOOKS_LIKE_KEYS)
 
 
 def test_a_trial_that_answers_no_series_is_handed_over_saying_the_tile_is_empty(switched_on, owner, checks, trial):

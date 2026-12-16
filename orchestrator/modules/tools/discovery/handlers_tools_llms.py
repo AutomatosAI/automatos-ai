@@ -84,23 +84,31 @@ async def list_llms(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> 
     return await run_in_threadpool(listed, db, workspace_id, params)   # database reads: off the event loop
 
 
-async def list_datasources(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """List all data sources -- documents (RAG) and databases (NL2SQL). On a server key's turn the documents
-    are counted as a key reads them, and no database is named (``document_counts_key_view``)."""
+def _list_datasources_sync(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
+    """Synchronous DB reads for ``list_datasources`` (run off the event loop via ``run_in_threadpool``)."""
     from modules.tools.discovery.document_counts_key_view import names_databases
+    from modules.tools.discovery.telemetry_datasource_listing import telemetry_datasources_for_turn
 
     ds_type = params.get("type", "all")
     result: Dict[str, Any] = {"success": True}
 
-    # RAG document collections
     if ds_type in ("all", "documents"):
         result["documents"] = _document_sources(db, workspace_id)
-
-    # NL2SQL database connections
     if ds_type in ("all", "databases") and names_databases():
         result["databases"] = _database_sources(db, workspace_id)
-
+    if ds_type in ("all", "telemetry"):
+        telemetry = telemetry_datasources_for_turn(db, workspace_id, params)
+        if telemetry is not None:
+            result["telemetry_datasources"] = telemetry
     return result
+
+
+async def list_datasources(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
+    """List all data sources -- documents (RAG), databases (NL2SQL), and live telemetry datasources.
+    On a server key's turn the documents are counted as a key reads them, no database is named
+    (``document_counts_key_view``), and telemetry datasources require ``dashboards:read`` with
+    ``tenant_values`` omitted (``telemetry_datasource_listing``)."""
+    return await run_in_threadpool(_list_datasources_sync, db, workspace_id, params)
 
 
 def _document_sources(db: Session, workspace_id: UUID) -> Dict[str, Any]:

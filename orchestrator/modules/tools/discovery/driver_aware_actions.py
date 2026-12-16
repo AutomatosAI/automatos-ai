@@ -35,6 +35,7 @@ DRIVER_AWARE_ACTIONS: Tuple[str, ...] = (
     "platform_browse_end_user_memories", "platform_resume_end_user", "platform_store_end_user_memory",
     "platform_record_end_user_consent", "platform_delete_end_user_memory", "platform_erase_end_user",
     "platform_list_modules", "platform_get_module",   # a module's row as the person's role sees it
+    "platform_list_datasources",                      # PRD-311 W2: role & agent-scoped telemetry datasources
     "platform_save_mission_as_playbook",              # the Playbook's creator
     "platform_delete_social_post",                    # held to the person's documents:delete, as the route is
     "platform_set_agent_persona",                     # Auto's own row only for a person

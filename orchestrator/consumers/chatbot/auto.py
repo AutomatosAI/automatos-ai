@@ -293,7 +293,15 @@ _PLATFORM_KEYWORDS = {
     "platform_list_datasources": [
         "what data", "data sources", "what databases", "list datasources",
         "what documents", "rag sources", "nl2sql", "queryable databases",
-        "what repos are indexed",
+        "what repos are indexed", "telemetry datasources", "prometheus datasources",
+        "loki datasources", "observability datasources", "monitoring datasources",
+    ],
+    "platform_list_dashboard_sources": [
+        "dashboard sources", "what metrics are available", "list telemetry metrics",
+        "available prometheus metrics", "cluster metrics",
+    ],
+    "platform_show_dashboard_tile": [
+        "show me a graph", "show me a chart", "plot a chart", "graph of", "chart of",
     ],
     "platform_query_data": [
         "query the database", "query data", "how many users",
@@ -1367,7 +1375,11 @@ class AutoBrain:
 
     @staticmethod
     def _match_platform_query(msg_lower: str) -> Optional[str]:
+        from modules.tools.discovery.handlers_monitoring import prometheus_available
+
         for tool_name, phrases in _PLATFORM_KEYWORDS.items():
+            if tool_name == "platform_query_prometheus" and not prometheus_available():
+                continue
             for phrase in phrases:
                 # Word-boundary match to avoid false triggers on substrings
                 if re.search(r'\b' + re.escape(phrase) + r'\b', msg_lower):

@@ -31,6 +31,7 @@ RECORD_TOOLS = frozenset({
 # so per-agent telemetry datasource grants are enforced in interactive /chat turns too.
 AGENT_SCOPED_TOOLS = frozenset({
     "platform_show_dashboard_tile",
+    "platform_list_datasources",
 })
 CALLING_AGENT_KEY = "calling_agent_id"
 AGENT_PARAM = "_agent_id"
