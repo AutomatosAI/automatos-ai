@@ -43,7 +43,7 @@
  * else its `dashboard_card@1` part) goes to ThreadCards with its chat and the reply's time, which says when its figures
  * are read; none on a read-only chat, whose viewer is not the one Auto answered.
  */
-import { useMemo } from 'react'
+import { memo, useMemo } from 'react'
 import { DashboardDraftCard } from '@/components/dashboards/draft/draft-card'
 import { Message, type MessageProps } from './message'
 import { ReceiptsBlock } from './receipts-block'
@@ -55,6 +55,8 @@ import {
   followUpsOfMessage,
   modelKeysOfMessage,
   replyChipsOfMessage,
+  turnPartsOf,
+  type LiveTurnParts,
 } from '@/lib/chat/turn-parts'
 import { repliedAtOf } from '@/lib/dashboards/card-reads'
 import type { FollowUpLinesProps } from '@/components/proactive/follow-up-line'
@@ -83,39 +85,53 @@ function MessageAndReceipts(props: MessageProps) {
   )
 }
 
+const EMPTY_TURN_PARTS: LiveTurnParts = {}
+
 /** The reply chips a message offers, and where it sits; none on a read-only chat. */
-function threadReplyChips({ chatId, message, isReadonly }: MessageProps): ThreadReplyChipsProps | undefined {
-  const chips = isReadonly ? undefined : replyChipsOfMessage(message)
+function threadReplyChips(
+  { chatId, message, isReadonly }: MessageProps,
+  saved: LiveTurnParts,
+): ThreadReplyChipsProps | undefined {
+  const chips = isReadonly ? undefined : replyChipsOfMessage(message, saved)
   return chips ? { chatId, messageId: message.id, chips } : undefined
 }
 
 /** The follow-ups a message's turn scheduled, with its chat; none when it scheduled none. */
-function threadFollowUps({ chatId, message }: MessageProps): FollowUpLinesProps | undefined {
-  const followUps = followUpsOfMessage(message)
+function threadFollowUps({ chatId, message }: MessageProps, saved: LiveTurnParts): FollowUpLinesProps | undefined {
+  const followUps = followUpsOfMessage(message, saved)
   return followUps.length > 0 ? { chatId, followUps } : undefined
 }
 
 /** The apps a message asked the person to connect; none when it asked for none, and none on a read-only chat. */
-function threadConnectApps({ message, isReadonly }: MessageProps): ThreadConnectAppsProps | undefined {
-  const apps = isReadonly ? [] : connectAppsOfMessage(message)
+function threadConnectApps(
+  { message, isReadonly }: MessageProps,
+  saved: LiveTurnParts,
+): ThreadConnectAppsProps | undefined {
+  const apps = isReadonly ? [] : connectAppsOfMessage(message, saved)
   return apps.length > 0 ? { apps } : undefined
 }
 
 /** The providers a message asked a key for; none when it asked for none, and none on a read-only chat. */
-function threadModelKeys({ message, isReadonly }: MessageProps): ThreadModelKeysProps | undefined {
-  const keys = isReadonly ? [] : modelKeysOfMessage(message)
+function threadModelKeys(
+  { message, isReadonly }: MessageProps,
+  saved: LiveTurnParts,
+): ThreadModelKeysProps | undefined {
+  const keys = isReadonly ? [] : modelKeysOfMessage(message, saved)
   return keys.length > 0 ? { keys } : undefined
 }
 
 /** The Deliverables a message's turn produced (live or reloaded from `deliverable_card@1`). */
-function threadDeliverables({ message }: MessageProps): ThreadDeliverablesProps | undefined {
-  const deliverables = deliverableCardsOfMessage(message)
+function threadDeliverables({ message }: MessageProps, saved: LiveTurnParts): ThreadDeliverablesProps | undefined {
+  const deliverables = deliverableCardsOfMessage(message, saved)
   return deliverables.length > 0 ? { deliverables } : undefined
 }
 
 /** The dashboard tile a message drew, with its chat and when it was made; none on a read-only chat. */
-function threadDashboardCard({ chatId, message, isReadonly }: MessageProps): ThreadDashboardCardProps | undefined {
-  const card = isReadonly ? undefined : dashboardCardOfMessage(message)
+function threadDashboardCard(
+  { chatId, message, isReadonly }: MessageProps,
+  saved: LiveTurnParts,
+): ThreadDashboardCardProps | undefined {
+  const card = isReadonly ? undefined : dashboardCardOfMessage(message, saved)
   return card ? { card, chatId, repliedAt: repliedAtOf(message) } : undefined
 }
 
@@ -124,8 +140,12 @@ function threadCalibration({ chatId, isReadonly }: MessageProps, { calibration }
   return calibration ? { chatId, calibration, isReadonly } : undefined
 }
 
-export function MessageWithReceipts(props: MessageProps) {
+export const MessageWithReceipts = memo(function MessageWithReceipts(props: MessageProps) {
   const thread = useMemo(() => threadPartsOf(props.message), [props.message])
+  const savedTurnParts = useMemo(
+    () => (props.message.role === 'assistant' ? turnPartsOf(props.message.parts) : EMPTY_TURN_PARTS),
+    [props.message.role, props.message.parts],
+  )
   useRenderedMessage(props.chatId, props.message.id)
   if (props.message.role !== 'assistant') return <MessageAndReceipts {...props} />
   return (
@@ -136,17 +156,17 @@ export function MessageWithReceipts(props: MessageProps) {
       <ThreadCards
         brief={thread.brief}
         suggestionIds={thread.suggestionIds}
-        replyChips={threadReplyChips(props)}
-        followUps={threadFollowUps(props)}
+        replyChips={threadReplyChips(props, savedTurnParts)}
+        followUps={threadFollowUps(props, savedTurnParts)}
         calibration={threadCalibration(props, thread)}
-        connectApps={threadConnectApps(props)}
-        modelKeys={threadModelKeys(props)}
-        deliverables={threadDeliverables(props)}
-        dashboardCard={threadDashboardCard(props)}
+        connectApps={threadConnectApps(props, savedTurnParts)}
+        modelKeys={threadModelKeys(props, savedTurnParts)}
+        deliverables={threadDeliverables(props, savedTurnParts)}
+        dashboardCard={threadDashboardCard(props, savedTurnParts)}
       />
       {props.message.dashboardDraft && !props.isReadonly && (
         <DashboardDraftCard draft={props.message.dashboardDraft} chatId={props.chatId} />
       )}
     </>
   )
-}
+})

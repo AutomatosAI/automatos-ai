@@ -1,6 +1,6 @@
 'use client'
 
-import { useMemo } from 'react'
+import { memo, useMemo } from 'react'
 import { motion } from 'framer-motion'
 import { User, Code, FileText, Database, ChevronRight, Zap, AlertCircle } from 'lucide-react'
 import { Badge } from '@/components/ui/badge'
@@ -46,8 +46,9 @@ function extractImages(content: string): { text: string; images: ChatImage[] } {
 // shrinks rather than changes. Its dark-tone prose variants were dropped (PRD-259 S-010a):
 // @tailwindcss/typography is not installed, so they never generated a rule.
 const proseClass = "prose prose-sm md:prose-base max-w-none space-y-3 break-words [overflow-wrap:anywhere] prose-headings:text-foreground prose-p:text-foreground prose-a:text-primary"
+const REMARK_PLUGINS = [remarkGfm]
 
-export function Message({
+export const Message = memo(function Message({
   chatId,
   message,
   isLoading,
@@ -84,7 +85,7 @@ export function Message({
         {cleanText && (
           <ReactMarkdown
             key={`${keyPrefix}md`}
-            remarkPlugins={[remarkGfm]}
+            remarkPlugins={REMARK_PLUGINS}
             className={proseClass}
             components={chatMarkdownComponents}
           >
@@ -508,4 +509,4 @@ export function Message({
       </div>
     </motion.div>
   )
-}
+})
