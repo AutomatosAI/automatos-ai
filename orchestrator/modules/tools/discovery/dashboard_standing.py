@@ -44,7 +44,7 @@ RESTORE, DELETE = "platform_restore_dashboard_version", "platform_delete_dashboa
 CHANGE = "platform_change_dashboard"
 MAKER_ACTIONS = frozenset({
     "platform_list_dashboard_sources", "platform_try_dashboard_feed", "platform_read_dashboard",
-    "platform_read_dashboard_history", "platform_draft_dashboard", CHANGE,
+    "platform_read_dashboard_history", "platform_draft_dashboard", "platform_compose_dashboard", CHANGE,
     "platform_refresh_dashboard", SAVE, UPDATE, RESTORE, DELETE,
 })
 # In a person's chat these ask for a yes; from a key, or an agent on a manager's work, they are stored on the call. A

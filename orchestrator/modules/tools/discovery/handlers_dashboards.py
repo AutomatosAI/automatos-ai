@@ -66,6 +66,13 @@ from starlette.concurrency import run_in_threadpool
 from modules.tools.discovery.actions_dashboards import dashboards_on
 from modules.tools.discovery import dashboard_maker_tools as makers_tools
 from modules.tools.discovery.dashboard_change import changed_draft
+from modules.tools.discovery.dashboard_compose import (
+    build_composed_draft,
+    multi_series_from_trial,
+    rebuild_composed_multi_series,
+    telemetry_series_tiles,
+    trial_feed_for_tile,
+)
 from modules.tools.discovery.dashboard_standing import MAKER_PARAM, caller_of_maker
 from modules.tools.discovery.dashboard_tile import (
     SHOWN_STATUSES,
@@ -410,9 +417,62 @@ def _multi_series_from_trial(built: Any, trial: Mapping[str, Any]) -> Optional[l
     return series if isinstance(series, list) and len(series) > 1 else None
 
 
+async def compose_dashboard_tool(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
+    """platform_compose_dashboard: synthesize a multi-tile A2UI dashboard on the server, auto-wire multi-series
+    telemetry charts (respecting D7 neutral labels when allow_agent_read=False or on maker turns), and hand over
+    as a draft (or figureless check + document on maker turns)."""
+    off = switched_off()
+    if off is not None:
+        return off
+    from api.dashboards_common import committing_work
+
+    work = committing_work(db)
+    dashboard_id = id_of(params)
+    try:
+        caller = await work(driving_caller, workspace_id, params)
+        built = await work(build_composed_draft, caller, params, dashboard_id)
+        series_by_key: Dict[str, list] = {}
+        for tile in telemetry_series_tiles(built):
+            try:
+                trial = await try_feed(caller, trial_feed_for_tile(tile), db_work=work, ctx=None)
+            except PageProblem:
+                continue
+            raw_series = multi_series_from_trial(trial)
+            if raw_series is not None:
+                series_by_key[tile.asked.key] = raw_series
+        if series_by_key:
+            built = await work(rebuild_composed_multi_series, caller, built, series_by_key)
+        if makers_tools.by_a_maker(params):
+            maker_params = {
+                "title": built.composed.title,
+                "described_as": built.composed.described_as,
+                "document": built.document,
+            }
+            checked = await makers_tools.checked(caller, maker_params, dashboard_id, work)
+            return {**checked, "document": built.document, "tile_count": len(built.composed.tiles)}
+    except PageProblem as problem:
+        return refusal(problem.message)
+    except Exception:
+        logger.exception("[dashboards] Auto's compose dashboard tool failed")
+        return refusal(NOT_DRAFTED)
+    draft = {
+        "title": built.composed.title,
+        "described_as": built.composed.described_as,
+        "document": built.document,
+        "dashboard_id": built.dashboard_id,
+    }
+    return {
+        "success": True,
+        "message": HANDED_OVER,
+        "tile_count": len(built.composed.tiles),
+        "frontend_data": {DRAFT_KEY: draft},
+    }
+
+
 __all__ = [
     "DOCUMENT_IS_DATA", "HANDED_OVER", "KEYS_HIDDEN", "NOT_CHANGED", "NOT_DRAFTED", "NOT_RUN_HERE", "NOT_SHOWN",
-    "OUTLINES_ONLY", "SWITCHED_OFF", "answered_off_loop", "change_dashboard_tool", "draft_dashboard_tool",
-    "driving_caller", "id_of", "kept", "note_of", "outlined", "read_dashboard_tool", "reading_caller", "refusal", "save_dashboard_tool",
-    "show_dashboard_tile_tool", "switched_off", "try_dashboard_feed_tool",
+    "OUTLINES_ONLY", "SWITCHED_OFF", "answered_off_loop", "change_dashboard_tool", "compose_dashboard_tool",
+    "draft_dashboard_tool", "driving_caller", "id_of", "kept", "note_of", "outlined", "read_dashboard_tool",
+    "reading_caller", "refusal", "save_dashboard_tool", "show_dashboard_tile_tool", "switched_off",
+    "try_dashboard_feed_tool",
 ]

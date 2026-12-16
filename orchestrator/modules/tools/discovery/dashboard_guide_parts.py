@@ -39,7 +39,8 @@ GUIDE_INDEX: Tuple[str, ...] = (
     "part \"page\", then \"rules\", \"components\", \"charts\" and \"example\", one part a call. Each part fits "
     "in one answer. "
     "A change to tiles already there needs no guide: use platform_change_dashboard. One tile in the chat needs only "
-    "the rules: use platform_show_dashboard_tile.",
+    "the rules: use platform_show_dashboard_tile. To build a multi-tile dashboard without writing raw A2UI JSON, "
+    "use platform_compose_dashboard.",
     "page: what a dashboard document is (one A2UI createSurface message), its ids, its tree and its bindings.",
     "rules: feeds and the forms of a source, every in whole seconds, shapes and their field paths (each "
     "starts with /), binding a tile to a feed's data, time words, the reads only managers see, layout and choice.",

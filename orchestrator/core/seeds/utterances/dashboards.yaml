@@ -196,6 +196,37 @@ actions:
     source: authored
   - text: give me a first cut of a team dashboard
     source: authored
+  platform_compose_dashboard:
+  - text: build a cluster monitoring dashboard with CPU, memory and error rate tiles
+    source: example
+  - text: compose a multi-tile dashboard from our Prometheus metrics
+    source: example
+  - text: compose a dashboard
+    source: phrase_map
+  - text: build a monitoring dashboard
+    source: phrase_map
+  - text: create a cluster dashboard
+    source: phrase_map
+  - text: multi-tile dashboard
+    source: phrase_map
+  - text: observability dashboard
+    source: phrase_map
+  - text: assemble a dashboard with a stat tile, a line chart and an error table
+    source: authored
+  - text: put together a telemetry dashboard with sections and threshold alerts
+    source: authored
+  - text: lay out a Prometheus dashboard for our cluster health
+    source: authored
+  - text: generate a multi-panel dashboard showing request rates and latency
+    source: authored
+  - text: build an ops dashboard with half-width stats and a full-width chart
+    source: authored
+  - text: create a dashboard from our Loki logs and Prometheus series
+    source: authored
+  - text: compose a new dashboard draft for me to review and save
+    source: authored
+  - text: make a four-tile SRE overview dashboard with alert rules
+    source: authored
   platform_change_dashboard:
   - text: make the tasks chart a line chart
     source: example

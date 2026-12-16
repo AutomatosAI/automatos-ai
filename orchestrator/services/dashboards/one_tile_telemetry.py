@@ -43,14 +43,14 @@ def _refused(sentence: str) -> PageProblem:
     return PageProblem(UNFIT, sentence)
 
 
-def check_telemetry_feed(feed: Feed) -> None:
+def check_telemetry_feed(feed: Feed, *, allow_alert: bool = False) -> None:
     """A telemetry feed one tile can draw (module docstring); ``PageProblem`` (422) with one sentence otherwise."""
     kind = feed.shape.get("kind")
     if kind not in DATASOURCE_SHAPE_KINDS:
         raise _refused(NOT_A_TELEMETRY_SHAPE.format(shapes=SHAPES_SAID, kind=shown(kind)))
     if is_log_series(feed.kind, feed.source, feed.shape):
         raise _refused(LOG_QUERY_NOT_SERIES.format(key=feed.key))
-    if feed.alert is not None:
+    if not allow_alert and feed.alert is not None:
         raise _refused(ALERT_NOT_IN_THE_CHAT)
 
 

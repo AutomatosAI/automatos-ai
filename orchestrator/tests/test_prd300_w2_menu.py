@@ -41,7 +41,8 @@ DASHBOARDS_ENTRY = {
 CORE_IDS = ["chat", "cmd", "assign", "deliv", "agents", "tools", "kb", "market", "team", "analytics", "admin"]
 CASES = Path(__file__).resolve().parent / "fixtures" / "themes" / "cases.json"
 TOOLS = ("platform_read_dashboard", "platform_list_dashboard_sources", "platform_try_dashboard_feed",
-         "platform_draft_dashboard", "platform_change_dashboard", "platform_save_dashboard",
+         "platform_draft_dashboard", "platform_compose_dashboard", "platform_change_dashboard",
+         "platform_save_dashboard",
          "platform_update_dashboard", "platform_read_dashboard_history", "platform_restore_dashboard_version",
          "platform_refresh_dashboard", "platform_delete_dashboard")
 

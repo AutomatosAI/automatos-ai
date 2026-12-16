@@ -264,3 +264,39 @@ def restore_parameters() -> Dict[str, Any]:
         version={"type": "string", "description": "The version to bring back, " + A_VERSION},
         note={"type": "string", "description": "Optional: one short sentence saying why, kept in the history."},
     )
+
+
+def compose_parameters() -> Dict[str, Any]:
+    """platform_compose_dashboard: deterministic server-side multi-tile dashboard composer (PRD-311 D5)."""
+    from services.a2ui_pages.catalogue import CHART_KINDS, FEEDS_MAX, LABEL_MAX, PART_WIDTHS, SECTION_TITLE_MAX
+
+    tile_schema: Dict[str, Any] = {
+        "type": "object",
+        "properties": {
+            "label": {"type": "string", "description": f"Tile label, 1 to {LABEL_MAX} characters."},
+            "feed": {"type": "object", "description": feed_words() + " Telemetry feeds keep thresholds and alert."},
+            "kind": {"type": "string", "enum": list(CHART_KINDS), "description": "Optional chart kind for series/pairs/grid."},
+            "width": {"type": "string", "enum": list(PART_WIDTHS), "description": "Optional tile width on the 12-column grid."},
+            "section": {"type": "string", "description": f"Optional top-level Section title (1 to {SECTION_TITLE_MAX} chars)."},
+            "target": {"type": "number", "description": "Optional positive target for a single-figure tile (Progress)."},
+            "ring": {"type": "boolean", "description": "Optional, with target only: true draws a ring."},
+            "currency": {"type": "string", "description": "Optional 3-letter ISO currency code such as EUR."},
+        },
+        "required": ["label", "feed"],
+    }
+    return {
+        "type": "object",
+        "properties": {
+            "title": {"type": "string", "description": "The dashboard's title, 1 to 120 characters."},
+            "tiles": {
+                "type": "array",
+                "minItems": 1,
+                "maxItems": FEEDS_MAX,
+                "items": tile_schema,
+                "description": f"1 to {FEEDS_MAX} tiles to lay out in order on the dashboard.",
+            },
+            "described_as": {"type": "string", "description": "Optional: the person's own sentence of what they asked for."},
+            "dashboard_id": {"type": "string", "description": "Optional: existing dashboard id to replace with a new draft."},
+        },
+        "required": ["title", "tiles"],
+    }

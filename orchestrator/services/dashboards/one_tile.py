@@ -231,7 +231,7 @@ def _currency_of(value: Any, shape_kind: str) -> Optional[str]:
     return value
 
 
-def tile_of(params: Mapping[str, Any]) -> TileAsked:
+def tile_of(params: Mapping[str, Any], *, allow_alert: bool = False) -> TileAsked:
     """What ``params`` ask for, checked (module docstring); ``PageProblem`` (422) with one sentence otherwise. The
     sentence the person said is passed on as given: the caller checks it as a dashboard's."""
     label = _label_of(params.get(LABEL_KEY))
@@ -239,7 +239,7 @@ def tile_of(params: Mapping[str, Any]) -> TileAsked:
     feed = _feed_of(key, params.get(FEED_KEY))
     telemetry = feed.kind == KIND_DATASOURCE
     if telemetry:
-        check_telemetry_feed(feed)
+        check_telemetry_feed(feed, allow_alert=allow_alert)
     shape_kind = feed.shape["kind"]
     target = _target_of(params.get(TARGET_KEY), shape_kind)
     return TileAsked(label=label, key=key, feed=feed, kind=_kind_of(params.get(KIND_KEY), shape_kind, telemetry),
@@ -370,13 +370,14 @@ def one_tile(asked: TileAsked, *, series_labels: Optional[Sequence[str]] = None)
     return {"id": asked.key, **laid_out[asked.feed.shape["kind"]](asked), "feed": asked.key}
 
 
-def feed_definition(feed: Feed) -> Dict[str, Any]:
-    """The checked feed as it stands in a document: ``{source, shape, every?, thresholds?}``, a new dict. A
-    telemetry feed keeps its thresholds, so the card draws the same Warn and Critical lines as the saved page."""
+def feed_definition(feed: Feed, *, include_alert: bool = False) -> Dict[str, Any]:
+    """The checked feed as it stands in a document: ``{source, shape, every?, thresholds?, alert?}``, a new dict. A
+    telemetry feed keeps its thresholds (and its alert when composing a full dashboard)."""
     every = {"every": feed.every} if feed.every is not None else {}
     thresholds = {"thresholds": dict(feed.thresholds)} if feed.thresholds is not None else {}
+    alert = {"alert": copy.deepcopy(dict(feed.alert))} if include_alert and feed.alert is not None else {}
     return {"source": copy.deepcopy(dict(feed.source)), "shape": copy.deepcopy(dict(feed.shape)), **every,
-            **thresholds}
+            **thresholds, **alert}
 
 
 def one_tile_document(asked: TileAsked, *, series_labels: Optional[Sequence[str]] = None) -> Dict[str, Any]:
