@@ -770,6 +770,7 @@ class StreamingChatService:
             is_super_admin=is_super_admin,
             # F351: a document conversation's template actions survive the ranking too.
             page_actions=with_document_actions(page_actions, getattr(self, "_document_turn", False)),
+            driving_user_id=getattr(self, "_driving_user_id", None),
         )
         if skill_tools:
             all_tools = (all_tools or []) + skill_tools

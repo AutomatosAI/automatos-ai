@@ -165,14 +165,24 @@ def load_workspace_agent(db: Session, workspace_id: Any, agent_id: Optional[int]
     )
 
 
-def agent_can_use_telemetry_datasource(db: Session, agent: Any, datasource_id: Any) -> bool:
-    """True iff ``agent`` is authorized to access ``datasource_id`` (Auto: all enabled; specialist: explicit grant)."""
+def agent_can_use_telemetry_datasource(
+    db: Session,
+    agent: Any,
+    datasource_id: Any,
+    *,
+    explicit_only: bool = False,
+) -> bool:
+    """True iff ``agent`` is authorized to access ``datasource_id``.
+
+    When ``explicit_only=True`` (unattended runs, PRD-311 D4.1), even Auto requires an explicit grant
+    in ``agent.configuration["telemetry_datasources"]`` rather than implicit workspace access.
+    """
     if agent is None:
         return False
     canon = _canonical_uuid(datasource_id)
     if canon is None:
         return False
-    if is_workspace_auto(agent):
+    if not explicit_only and is_workspace_auto(agent):
         return True
     return canon in telemetry_datasources_named(getattr(agent, "configuration", None))
 
@@ -181,6 +191,8 @@ def authorized_datasources_for_agent(
     db: Session,
     workspace_id: Any,
     agent: Any,
+    *,
+    explicit_only: bool = False,
 ) -> List[TelemetryDatasource]:
     """All enabled workspace ``TelemetryDatasource`` rows that ``agent`` is authorized to use, ordered by name."""
     if agent is None:
@@ -192,7 +204,7 @@ def authorized_datasources_for_agent(
         TelemetryDatasource.workspace_id == workspace_id,
         TelemetryDatasource.is_enabled.is_(True),
     )
-    if not is_workspace_auto(agent):
+    if explicit_only or not is_workspace_auto(agent):
         granted = telemetry_datasources_named(getattr(agent, "configuration", None))
         if not granted:
             return []

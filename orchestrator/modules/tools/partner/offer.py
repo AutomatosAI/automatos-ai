@@ -311,10 +311,14 @@ def taken_names(db: Any, pack: PartnerPack) -> List[str]:
     """The pack's tool names that one of the platform's own tools already has."""
     from modules.tools.execution.unified_executor import TOOL_ALIASES
     from modules.tools.registry.tool_registry import get_tool_registry
+    from modules.tools.telemetry.actions import TELEMETRY_TOOL_NAMES
 
     registry = get_tool_registry(db)
     names = [full_tool_name(pack.name, tool) for tool in pack.tools]
-    return [name for name in names if name in TOOL_ALIASES or registry.get_tool(name) is not None]
+    return [
+        name for name in names
+        if name in TOOL_ALIASES or name in TELEMETRY_TOOL_NAMES or registry.get_tool(name) is not None
+    ]
 
 
 __all__ = ["CONFIG_KEY", "granted_packs", "granted_partner_schemas", "module_state_for_pack",

@@ -999,6 +999,7 @@ def _get_tools_for_agent_core(
     narrowing: Tuple[Optional[List[str]], Optional[str]],
     trace_id: str,
     start_time: float,
+    driving_user_id: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     """Shared body for get_tools_for_agent / get_tools_for_agent_async.
 
@@ -1267,6 +1268,7 @@ def get_tools_for_agent(
     is_admin: bool = False,
     query: Optional[str] = None,
     is_super_admin: bool = False,
+    driving_user_id: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     session_used = db_session or SessionLocal()
     trace_id = _new_trace_id()
@@ -1308,6 +1310,7 @@ def get_tools_for_agent(
                 narrowing=narrowing,
                 trace_id=trace_id,
                 start_time=start_time,
+                driving_user_id=driving_user_id,
             )
     except Exception as e:
         logger.error(f"[tool-trace {trace_id}] Error loading tools from registry: {e}")
@@ -1378,6 +1381,7 @@ async def get_tools_for_agent_async(
     query: Optional[str] = None,
     is_super_admin: bool = False,
     page_actions: Optional[List[str]] = None,
+    driving_user_id: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     session_used = db_session or SessionLocal()
     trace_id = _new_trace_id()
@@ -1418,6 +1422,7 @@ async def get_tools_for_agent_async(
                 narrowing=narrowing,
                 trace_id=trace_id,
                 start_time=start_time,
+                driving_user_id=driving_user_id,
             )
         tools = _apply_tier_exposure(session_used, workspace_id, tools, trace_id)
         await _maybe_log_shadow_surface(

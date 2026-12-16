@@ -56,6 +56,32 @@ def list_metrics_schema(datasources: Sequence[TelemetryDatasource]) -> Dict[str,
     }
 
 
+_QUERY_PROPERTIES: Dict[str, Any] = {
+    "datasource_id": {
+        "type": "string",
+        "description": (
+            "UUID of the authorized telemetry datasource (must have allow_agent_read enabled). "
+            "Optional when only one readable datasource is authorized."
+        ),
+    },
+    "query": {
+        "type": "string",
+        "description": "Read-only PromQL or LogQL expression (tenant matchers enforced automatically).",
+    },
+    "mode": {
+        "type": "string",
+        "enum": ["instant", "range", "logs"],
+        "description": (
+            "Query mode: 'instant' (current Prometheus values, default for Prometheus), "
+            "'range' (time series over range_seconds), or 'logs' (recent Loki log lines, default for Loki)."
+        ),
+    },
+    "range_seconds": {"type": "integer", "description": "Lookback window in seconds (1 to 86400; default 300)."},
+    "step_seconds": {"type": "integer", "description": "Optional step interval in seconds for range queries."},
+    "limit": {"type": "integer", "description": "Maximum rows/log lines returned (1 to 25; default 25)."},
+}
+
+
 def query_schema(datasources: Sequence[TelemetryDatasource]) -> Dict[str, Any]:
     """OpenAI function schema for ``telemetry_query`` (read-only tenant-enforced Q&A)."""
     readable = [ds for ds in datasources if bool(ds.allow_agent_read)]
@@ -71,43 +97,7 @@ def query_schema(datasources: Sequence[TelemetryDatasource]) -> Dict[str, Any]:
                 "graph or chart card in chat, use platform_show_dashboard_tile instead. "
                 f"Readable datasources: {available}."
             ),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "datasource_id": {
-                        "type": "string",
-                        "description": (
-                            "UUID of the authorized telemetry datasource (must have allow_agent_read enabled). "
-                            "Optional when only one readable datasource is authorized."
-                        ),
-                    },
-                    "query": {
-                        "type": "string",
-                        "description": "Read-only PromQL or LogQL expression (tenant matchers enforced automatically).",
-                    },
-                    "mode": {
-                        "type": "string",
-                        "enum": ["instant", "range", "logs"],
-                        "description": (
-                            "Query mode: 'instant' (current Prometheus values, default for Prometheus), "
-                            "'range' (time series over range_seconds), or 'logs' (recent Loki log lines, default for Loki)."
-                        ),
-                    },
-                    "range_seconds": {
-                        "type": "integer",
-                        "description": "Lookback window in seconds (1 to 86400; default 300).",
-                    },
-                    "step_seconds": {
-                        "type": "integer",
-                        "description": "Optional step interval in seconds for range queries.",
-                    },
-                    "limit": {
-                        "type": "integer",
-                        "description": "Maximum rows/log lines returned (1 to 25; default 25).",
-                    },
-                },
-                "required": ["query"],
-            },
+            "parameters": {"type": "object", "properties": dict(_QUERY_PROPERTIES), "required": ["query"]},
         },
     }
 
