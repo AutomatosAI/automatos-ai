@@ -303,6 +303,10 @@ _PLATFORM_KEYWORDS = {
     "platform_show_dashboard_tile": [
         "show me a graph", "show me a chart", "plot a chart", "graph of", "chart of",
     ],
+    "platform_compose_dashboard": [
+        "compose a dashboard", "build a monitoring dashboard", "create a cluster dashboard",
+        "multi-tile dashboard", "observability dashboard",
+    ],
     "platform_query_data": [
         "query the database", "query data", "how many users",
         "what's our mrr", "current revenue", "latest metrics",

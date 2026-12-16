@@ -222,7 +222,8 @@ KEPT_FOR_LATER_RUNS = frozenset({
     # a dashboard made or changed: its tool feeds run on a timer later (PRD-300 US-113); its draft, refused as
     # the save is (US-206), and a change handed over as a draft, refused as the draft is (13 Dec); a tile drawn in
     # the reply, refused as the draft is: a room's members would see a manager's figures (13 Dec)
-    "platform_save_dashboard", "platform_draft_dashboard", "platform_change_dashboard", "platform_show_dashboard_tile",
+    "platform_save_dashboard", "platform_draft_dashboard", "platform_compose_dashboard", "platform_change_dashboard",
+    "platform_show_dashboard_tile",
     # Playbooks and templates made or removed; apps, skills, plugins, models and an agent's tools; the
     # autonomy dial, power mode, channels, workspace, system and reporting settings; a Mission stopped
     "platform_create_playbook", "platform_delete_playbook", "platform_delete_playbook_step",

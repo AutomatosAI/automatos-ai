@@ -58,7 +58,7 @@ def test_absent_is_every_group_and_empty_is_core_only():
 
 
 def test_an_opt_in_group_is_offered_only_to_an_agent_whose_owner_turned_it_on():
-    assert groups.OPT_IN_GROUP_IDS == ("connectors", "dashboards") and len(OPT_IN) == 11
+    assert groups.OPT_IN_GROUP_IDS == ("connectors", "dashboards") and len(OPT_IN) == 12
     assert not set(OPT_IN) & set(groups.agent_tool_names(_agent()))
     assert groups.agent_tool_names(_agent(session_tool_groups=["dashboards"])) == CORE + OPT_IN
     both = _agent(session_tool_groups=["dashboards", "data"])

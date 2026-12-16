@@ -55,6 +55,7 @@ ROUTE_SCOPE_OF: Mapping[str, str] = MappingProxyType({
     "platform_read_dashboard_history": "dashboards:read",
     # dashboards:write
     "platform_change_dashboard": "dashboards:write",
+    "platform_compose_dashboard": "dashboards:write",
     "platform_delete_dashboard": "dashboards:write",
     "platform_draft_dashboard": "dashboards:write",
     "platform_refresh_dashboard": "dashboards:write",

@@ -62,10 +62,17 @@ def datasources_list(ctx: AppContext) -> None:
         data = client.request_json("GET", "/api/dashboards/datasources")
     items: List[Dict[str, Any]] = list(data.get("datasources") or []) if isinstance(data, dict) else []
     rows = [
-        (d.get("id"), d.get("name"), d.get("engine"), d.get("auth_mode"), d.get("credential_name") or d.get("credential_id") or "-")
+        (
+            d.get("id"),
+            d.get("name"),
+            d.get("engine"),
+            d.get("auth_mode"),
+            "on" if d.get("allow_agent_read") is True else "off",
+            d.get("credential_name") or d.get("credential_id") or "-",
+        )
         for d in items
     ]
-    emit_data(items, ctx.output_mode, table_headers=("ID", "NAME", "ENGINE", "AUTH", "CREDENTIAL"), table_rows=rows)
+    emit_data(items, ctx.output_mode, table_headers=("ID", "NAME", "ENGINE", "AUTH", "AGENT_READ", "CREDENTIAL"), table_rows=rows)
 
 
 @datasources_group.command("cluster-defaults", help="Inspect locked Enterprise cluster telemetry proxy defaults.")
@@ -89,6 +96,12 @@ def datasources_cluster_defaults(ctx: AppContext) -> None:
 @click.option("--tenant-value", "tenant_values", multiple=True, required=True, help="Allowed tenant label value (repeatable).")
 @click.option("--min-interval", type=int, default=None, help="Optional minimum refresh interval in seconds.")
 @click.option("--disabled", is_flag=True, help="Create the datasource in disabled state.")
+@click.option(
+    "--agent-read/--no-agent-read",
+    "allow_agent_read",
+    default=None,
+    help="Allow agents to read query values in chat (D7; omit to use the install's edition default).",
+)
 @click.pass_obj
 def datasources_create(
     ctx: AppContext,
@@ -101,6 +114,7 @@ def datasources_create(
     tenant_values: Tuple[str, ...],
     min_interval: Optional[int],
     disabled: bool,
+    allow_agent_read: Optional[bool],
 ) -> None:
     if auth_mode not in ("none", "cluster_proxy") and credential_id is None:
         raise ConfigError(f"--credential-id is required when --auth-mode is '{auth_mode}'. Create one with 'automatos credentials create' or 'add-vault-ref'.")
@@ -117,6 +131,8 @@ def datasources_create(
         body["credential_id"] = credential_id
     if min_interval is not None:
         body["min_interval_seconds"] = min_interval
+    if allow_agent_read is not None:
+        body["allow_agent_read"] = allow_agent_read
     with _human_client(ctx) as client:
         created = client.request_json("POST", "/api/dashboards/datasources", json_body=body)
     if ctx.output_mode == OutputMode.TABLE:
@@ -135,6 +151,12 @@ def datasources_create(
 @click.option("--tenant-label", default=None, help="New tenant label key.")
 @click.option("--tenant-value", "tenant_values", multiple=True, help="Replace allowed tenant values (repeatable).")
 @click.option("--enable/--disable", "enabled", default=None, help="Enable or disable the datasource.")
+@click.option(
+    "--agent-read/--no-agent-read",
+    "allow_agent_read",
+    default=None,
+    help="Enable or disable agent Q&A query reads in chat (D7).",
+)
 @click.pass_obj
 def datasources_update(
     ctx: AppContext,
@@ -146,6 +168,7 @@ def datasources_update(
     tenant_label: Optional[str],
     tenant_values: Tuple[str, ...],
     enabled: Optional[bool],
+    allow_agent_read: Optional[bool],
 ) -> None:
     patch: Dict[str, Any] = {}
     if name is not None:
@@ -162,6 +185,8 @@ def datasources_update(
         patch["tenant_values"] = [v.strip() for v in tenant_values if v.strip()]
     if enabled is not None:
         patch["is_enabled"] = enabled
+    if allow_agent_read is not None:
+        patch["allow_agent_read"] = allow_agent_read
     if not patch:
         raise ConfigError("Provide at least one field option to update.")
     safe_id = _safe_datasource_id(datasource_id)

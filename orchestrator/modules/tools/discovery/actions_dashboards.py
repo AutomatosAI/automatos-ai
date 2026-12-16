@@ -1,6 +1,6 @@
 """Dashboard ActionDefinitions: Auto composes a dashboard for a workspace manager (PRD-300 §5.9, US-113, US-206).
 
-Seven tools. To make one, in this order: ``platform_list_dashboard_sources`` (what a feed can read),
+Eight tools. To make one, in this order: ``platform_list_dashboard_sources`` (what a feed can read),
 ``platform_try_dashboard_feed`` (one feed run once, answered as outlines only), ``platform_read_dashboard`` (the
 dashboards the person may open, or one with its document; and, a part a call, the guide: what a page is, the rules,
 the components and a worked example, each part fitting what a chat keeps of one answer),
@@ -17,7 +17,7 @@ runs every check the routes run, so a document holds only what the catalogue lis
 workspace may read.
 
 A server key with a dashboards scope and an agent on the workspace's own work (a ticket, a schedule, a Mission, a
-Playbook) call six of them too, all but the tile (the owner's decision of 15 Dec 2026; ``dashboard_standing``). They
+Playbook) call seven of them too, all but the tile (the owner's decision of 15 Dec 2026; ``dashboard_standing``). They
 have no screen, so their draft is a check with each feed tried, and their change and their save store a version at once.
 The five tools for the rest of what the dashboard routes do are in ``actions_dashboard_manage``.
 
@@ -27,8 +27,8 @@ refused), and each handler refuses a call with a sentence while it is off.
 
 from config import config
 from services.dashboards.tool_parameters import (
-    GUIDE_PARTS, change_parameters, draft_parameters, feed_words, read_parameters, save_parameters, sources_parameters,
-    try_parameters,
+    GUIDE_PARTS, change_parameters, compose_parameters, draft_parameters, feed_words, read_parameters, save_parameters,
+    sources_parameters, try_parameters,
 )
 
 from .action_registry import ActionDefinition, ActionRegistry
@@ -277,10 +277,37 @@ def _register_tile(registry: ActionRegistry) -> None:
     ))
 
 
+def _register_compose(registry: ActionRegistry) -> None:
+    """The tool that synthesizes a multi-tile dashboard on the server from flat tile specs (PRD-311 D5)."""
+    registry.register(ActionDefinition(
+        name="platform_compose_dashboard",
+        description=(
+            "Compose a multi-tile dashboard on the server from a title and a flat list of tiles "
+            "[{label, feed, kind?, width?, section?, target?, currency?, ring?}], for a workspace owner or admin: "
+            "the server synthesizes a valid A2UI 1.0 createSurface document (collision-free IDs, layout widths, "
+            "flat Sections, thresholds & alert rules, and multi-series telemetry charts up to 5 series) and hands "
+            "it to the person's screen as a draft, storing nothing. Prefer this over writing raw A2UI JSON with "
+            "platform_draft_dashboard when building a new dashboard or multi-tile telemetry page. "
+            + CHECKS_WITH_NO_SCREEN + " " + USE_THE_CHANGE_TOOL
+        ),
+        category=DASHBOARDS_CATEGORY,
+        parameters=compose_parameters(),
+        permission_level="write",
+        requires_confirmation=False,
+        available=dashboards_on,
+        tags=DASHBOARD_TAGS,
+        examples=[
+            "build a cluster monitoring dashboard with CPU, memory and error rate tiles",
+            "compose a multi-tile dashboard from our Prometheus metrics",
+        ],
+    ))
+
+
 def register_dashboard_actions(registry: ActionRegistry) -> None:
-    """Register the seven dashboard tools (module docstring)."""
+    """Register the eight dashboard tools (module docstring)."""
     _register_reads(registry)
     _register_changes(registry)
     _register_draft(registry)
+    _register_compose(registry)
     _register_change(registry)
     _register_tile(registry)

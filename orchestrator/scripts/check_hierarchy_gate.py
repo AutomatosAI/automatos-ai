@@ -144,6 +144,9 @@ ALLOW_LIST: Set[str] = {
     # anyone but a workspace owner or admin (access.check_manager), and a dashboard named is one of the caller's
     # workspace; no agent, ticket or member to scope.
     "platform_draft_dashboard",
+    # PRD-311 Wave 4 (D5): synthesizes a multi-tile dashboard draft on the server and hands it over; the dashboards
+    # service refuses anyone but a workspace owner or admin (access.check_manager) and checks per-agent grants.
+    "platform_compose_dashboard",
     # PRD-300 (13 Dec 2026): makes a small change to a dashboard's tile and hands it over as a draft, storing nothing
     # and running no feed; the dashboards service refuses anyone but a workspace owner or admin
     # (access.check_manager) and a dashboard not of the caller's workspace; no agent, ticket or member to scope.

@@ -20,6 +20,7 @@ from typing import Any, Dict, Mapping, Tuple
 
 from services.dashboards.tool_parameters import (
     change_parameters,
+    compose_parameters,
     draft_parameters,
     history_parameters,
     one_dashboard_parameters,
@@ -38,8 +39,8 @@ ACTION_PREFIX = "platform_"
 # In the order they are used: look, try, check, save, then everything done to one that exists.
 DASHBOARD_TOOLS: Tuple[str, ...] = (
     "list_dashboard_sources", "try_dashboard_feed", "read_dashboard", "read_dashboard_history", "draft_dashboard",
-    "save_dashboard", "change_dashboard", "update_dashboard", "restore_dashboard_version", "refresh_dashboard",
-    "delete_dashboard",
+    "compose_dashboard", "save_dashboard", "change_dashboard", "update_dashboard", "restore_dashboard_version",
+    "refresh_dashboard", "delete_dashboard",
 )
 _ACTION_NAMES = re.compile(r"\b" + ACTION_PREFIX + "(" + "|".join(DASHBOARD_TOOLS) + r")\b")
 NEEDS = "{tool} needs {fields}."
@@ -114,6 +115,13 @@ DASHBOARD_TOOL_SPECS: Tuple[Dict[str, Any], ...] = (
         "once, and the answer says how each went. Nothing is saved. Correct what is refused and check again, then "
         "call save_dashboard.",
         draft_parameters(),
+    ),
+    _spec(
+        "compose_dashboard",
+        "Synthesize a multi-tile dashboard document from a title and flat tile specs [{label, feed, kind?, width?, "
+        "section?, target?, currency?, ring?}], check it as a save checks it, and try each feed once. Nothing is "
+        "saved; pass the returned document to save_dashboard when every feed reads.",
+        compose_parameters(),
     ),
     _spec(
         "save_dashboard",

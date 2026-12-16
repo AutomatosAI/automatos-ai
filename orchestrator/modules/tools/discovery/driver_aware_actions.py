@@ -21,7 +21,7 @@ DRIVER_AWARE_ACTIONS: Tuple[str, ...] = (
     "platform_read_module_page", "platform_change_module_page",   # PRD-288 W3 (D43): the page service judges the person
     "platform_list_dashboard_sources", "platform_try_dashboard_feed",   # PRD-300 US-113: the dashboards service
     "platform_read_dashboard", "platform_save_dashboard",               # judges the person, as the page service does
-    "platform_draft_dashboard",                                         # US-206: a draft is checked for that person
+    "platform_draft_dashboard", "platform_compose_dashboard",           # US-206 & PRD-311 W4: draft checked for person
     "platform_change_dashboard",                                        # 13 Dec: a change, checked as a draft is
     "platform_show_dashboard_tile",                                     # 13 Dec: a tile in the chat, as a draft is
     "platform_update_dashboard", "platform_delete_dashboard",           # 15 Dec: the rest of what the routes do,
