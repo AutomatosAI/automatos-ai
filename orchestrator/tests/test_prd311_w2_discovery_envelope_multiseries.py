@@ -262,9 +262,17 @@ def test_auto_keyword_routing_and_feed_envelope_normalization(monkeypatch) -> No
     )
     assert unwrapped["label"] == "Requests" and unwrapped["feed"]["source"]["connection_id"] == ds_id
 
-    # Unrelated action untouched
+    # Unrelated action and non-dict params (F181/F321 refusal contract) left untouched
     raw_other = {"source": "x", "shape": "y"}
     assert normalize_dashboard_feed_params("platform_list_agents", raw_other) == raw_other
+    assert normalize_dashboard_feed_params("platform_show_dashboard_tile", "not-json") == "not-json"
+    assert normalize_dashboard_feed_params("platform_try_dashboard_feed", [1, 2]) == [1, 2]
+    # Top-level JSON-string feed decoded cleanly into a dict
+    p_json_feed = normalize_dashboard_feed_params(
+        "platform_try_dashboard_feed",
+        {"feed": '{"source": {"kind": "datasource", "connection_id": "' + ds_id + '", "engine": "prometheus", "query": "up"}, "shape": {"kind": "value"}}'},
+    )
+    assert isinstance(p_json_feed["feed"], dict) and p_json_feed["feed"]["source"]["connection_id"] == ds_id
 
 
 # ── 4. Multi-series telemetry chat tiles (D7 + truncation/dedup + 16 KiB) ─────

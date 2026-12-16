@@ -163,17 +163,18 @@ def _extract_top_level_feed(action_name: str, out: Dict[str, Any]) -> Optional[D
     return feed
 
 
-def normalize_dashboard_feed_params(action_name: str, params: Dict[str, Any]) -> Dict[str, Any]:
+def normalize_dashboard_feed_params(action_name: str, params: Any) -> Any:
     """PRD-311 W2: wrap misplaced top-level feed/datasource keys into ``params['feed']`` when missing."""
-    if action_name not in FEED_ENVELOPE_ACTIONS:
+    if action_name not in FEED_ENVELOPE_ACTIONS or not isinstance(params, dict):
         return params
     out = dict(params)
     raw_feed = _decode_maybe_object(out.get("feed"))
     if isinstance(raw_feed, dict):
         normalized_feed = _wrap_datasource_source(raw_feed)
         if normalized_feed is not raw_feed:
-            out["feed"] = normalized_feed
             logger.info("[%s] %s wrapped flattened datasource keys into feed.source", TRACE, action_name)
+        if normalized_feed is not out.get("feed"):
+            out["feed"] = normalized_feed
         return out
     if raw_feed is not None:
         return out
