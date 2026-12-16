@@ -67,7 +67,7 @@ def test_the_tool_list_is_the_one_definition_and_is_stable():
                      "list_social_posts", "get_social_plan",       # the research playbook's three
                      "add_social_topics", "get_social_history",
                      "list_dashboard_sources", "try_dashboard_feed",       # PRD-300: the opt-in Dashboards group
-                     "read_dashboard", "read_dashboard_history", "draft_dashboard", "save_dashboard",
+                     "read_dashboard", "read_dashboard_history", "draft_dashboard", "compose_dashboard", "save_dashboard",
                      "change_dashboard", "update_dashboard", "restore_dashboard_version", "refresh_dashboard",
                      "delete_dashboard")
     assert st.tool_names() == names                      # stable per process

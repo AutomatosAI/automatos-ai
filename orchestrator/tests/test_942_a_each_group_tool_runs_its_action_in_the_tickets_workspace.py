@@ -110,7 +110,7 @@ def test_the_writes_say_so_and_the_rest_only_read():
     assert writes == {"generate_document", "run_playbook", "create_template", "update_template",
                       "propose_brand_kit", "save_approved_brand_kit",
                       "create_social_post", "update_social_post", "submit_social_post", "add_social_topics",
-                      "try_dashboard_feed", "draft_dashboard", "save_dashboard", "change_dashboard",
+                      "try_dashboard_feed", "draft_dashboard", "compose_dashboard", "save_dashboard", "change_dashboard",
                       "update_dashboard", "restore_dashboard_version", "refresh_dashboard", "delete_dashboard"}
 
 
