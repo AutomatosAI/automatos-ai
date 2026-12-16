@@ -97,6 +97,8 @@ def db(test_engine, monkeypatch):
 
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
     monkeypatch.setattr(config, "AUTOMATOS_VERSION", "dev")
+    monkeypatch.setattr(config, "DASHBOARDS_ENABLED", True)
+    monkeypatch.setattr(config, "DASHBOARD_TELEMETRY_ENABLED", True)
     monkeypatch.setattr(ds_svc, "resolve_telemetry_target", lambda url: url)
     session, finish = h.savepoint_session(test_engine)
     yield session
