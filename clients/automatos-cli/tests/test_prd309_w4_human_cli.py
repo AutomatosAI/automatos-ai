@@ -371,9 +371,9 @@ def test_local_paired_login_whoami_and_logout_revokes_device(tmp_path: Path):
     assert missing.exit_code == int(ExitCode.AUTH_OR_USAGE)
     assert "--pairing-code" in missing.output
 
-    # --pairing-code without --user refused
+    # --pairing-code (even empty) without --user refused
     no_user = _run(
-        ["auth", "login", "--url", "http://127.0.0.1:8000", "--pairing-code", "ABCD-1234"],
+        ["auth", "login", "--url", "http://127.0.0.1:8000", "--pairing-code", ""],
         transport=transport,
         config_path=cfg_path,
     )
@@ -395,8 +395,79 @@ def test_local_paired_login_whoami_and_logout_revokes_device(tmp_path: Path):
     assert pair_bodies[0]["platform"] == "web"
     assert pair_bodies[0]["install_id"].startswith("cli-")
 
+    sess_path = tmp_path / "session.json"
+    assert sess_path.exists()
+    if os.name != "nt":
+        assert stat.S_IMODE(sess_path.stat().st_mode) == 0o600
+
+    # Saved local_paired session authenticates auth whoami cleanly
+    who = _run(["auth", "whoami", "--json"], transport=transport, config_path=cfg_path)
+    assert who.exit_code == 0, who.output
+    assert json.loads(who.stdout)["auth_type"] == "device"
+    assert "amd_paired_secret_token_987654" not in who.output
+
     # Logout --user revokes the paired device via DELETE /api/v1/mobile/devices/{device_id}
     out = _run(["auth", "logout", "--user", "--json"], transport=transport, config_path=cfg_path)
     assert out.exit_code == 0, out.output
     assert json.loads(out.stdout)["server_revoked"] is True
     assert any(m == "DELETE" and p == "/api/v1/mobile/devices/22222222-2222-2222-2222-222222222222" for m, p, _, _ in seen)
+
+
+def test_local_paired_failure_cleanup_secret_redaction_and_mode_guard(tmp_path: Path):
+    revoked = []
+
+    def fail_whoami_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/auth/cli/config":
+            return httpx.Response(200, json={"edition": "local", "mode": "local_paired", "supported": True})
+        if request.url.path == "/api/v1/mobile/pair":
+            return httpx.Response(
+                200,
+                json={
+                    "device_id": "33333333-3333-3333-3333-333333333333",
+                    "workspace_id": "00000000-0000-0000-0000-0000000000c1",
+                    "token": "amd_orphan_secret_token_xyz999",
+                },
+            )
+        if request.url.path == "/api/v1/auth/cli/whoami":
+            return httpx.Response(500, json={"detail": "boom amd_orphan_secret_token_xyz999"})
+        if request.url.path == "/api/v1/mobile/devices/33333333-3333-3333-3333-333333333333" and request.method == "DELETE":
+            revoked.append(request.url.path)
+            return httpx.Response(200, json={"revoked": True})
+        return httpx.Response(404)
+
+    cfg_path = tmp_path / "config.toml"
+    failed = _run(
+        ["auth", "login", "--user", "--url", "http://127.0.0.1:8000", "--pairing-code", "SECRET-CODE-99", "--json"],
+        transport=httpx.MockTransport(fail_whoami_handler),
+        config_path=cfg_path,
+    )
+    assert failed.exit_code != 0
+    assert revoked == ["/api/v1/mobile/devices/33333333-3333-3333-3333-333333333333"]
+    assert "amd_orphan_secret_token_xyz999" not in failed.output
+    assert "SECRET-CODE-99" not in failed.output
+
+    # Pairing code echoed by server error on /pair must be redacted too
+    def pair_echo_err(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/v1/auth/cli/config":
+            return httpx.Response(200, json={"edition": "local", "mode": "local_paired", "supported": True})
+        return httpx.Response(401, json={"detail": "bad code SECRET-CODE-88"})
+
+    echoed = _run(
+        ["auth", "login", "--user", "--url", "http://127.0.0.1:8000", "--pairing-code", "SECRET-CODE-88", "--json"],
+        transport=httpx.MockTransport(pair_echo_err),
+        config_path=cfg_path,
+    )
+    assert echoed.exit_code == int(ExitCode.AUTH_OR_USAGE)
+    assert "SECRET-CODE-88" not in echoed.output
+
+    # --pairing-code against local_operator mode must fail rather than silently ignoring flag
+    def local_op(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"edition": "local", "mode": "local_operator", "supported": True})
+
+    wrong_mode = _run(
+        ["auth", "login", "--user", "--url", "http://127.0.0.1:8000", "--pairing-code", "ABCD-1234", "--json"],
+        transport=httpx.MockTransport(local_op),
+        config_path=cfg_path,
+    )
+    assert wrong_mode.exit_code == int(ExitCode.AUTH_OR_USAGE)
+    assert "LOCAL_REMOTE_ACCESS=paired" in wrong_mode.output

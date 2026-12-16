@@ -321,7 +321,7 @@ def _select_metric_names(metric_names: Sequence[str], engine: str) -> List[str]:
     if len(unique) <= MAX_METRICS_RETURNED or engine != ENGINE_PROMETHEUS:
         return unique[:MAX_METRICS_RETURNED]
     unique_set = set(unique)
-    preserved = [m for m in _PRIORITY_PROMETHEUS_METRICS if m in unique_set]
+    preserved = [m for m in _PRIORITY_PROMETHEUS_METRICS if m in unique_set][:MAX_METRICS_RETURNED]
     preserved_set = set(preserved)
     remaining_slots = max(0, MAX_METRICS_RETURNED - len(preserved))
     tail = [m for m in unique if m not in preserved_set][:remaining_slots]

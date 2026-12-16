@@ -165,7 +165,7 @@ def load_sessions(
             session_token=str(entry.get("session_token") or ""),
             email=entry.get("email"),
             workspace_id=entry.get("workspace_id"),
-            device_id=entry.get("device_id"),
+            device_id=entry["device_id"] if isinstance(entry.get("device_id"), str) else None,
             idle_expires_at=entry.get("idle_expires_at"),
             absolute_expires_at=entry.get("absolute_expires_at"),
             allow_insecure_http=entry.get("allow_insecure_http") is True,

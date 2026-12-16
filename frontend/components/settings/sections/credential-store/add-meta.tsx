@@ -61,6 +61,11 @@ export function AddMeta({ form, types }: { readonly form: ReturnType<typeof useA
                 <option key={type.id} value={String(type.id)}>{typeLabel(type, duplicateNames)}</option>
               ))}
             </select>
+            {typeFilter.trim() !== '' && filteredTypes.length === 0 && (
+              <p role="status" aria-live="polite" className="m-0 text-[11px] text-muted-foreground">
+                No credential types match &ldquo;{typeFilter.trim()}&rdquo;.
+              </p>
+            )}
           </div>
         )}
       />

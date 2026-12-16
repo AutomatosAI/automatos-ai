@@ -82,6 +82,10 @@ def _login_user_session(
     sess_path = default_session_path(ctx.config_path, environ)
     # Validate existing session.json permissions and syntax BEFORE launching browser PKCE / minting a server session.
     existing = load_sessions(sess_path, env=environ)
+    def _register_secret(secret_val: str) -> None:
+        if secret_val:
+            ctx.active_secret = secret_val
+
     res = run_brokered_pkce_login(
         base_url,
         timeout=timeout,
@@ -91,6 +95,7 @@ def _login_user_session(
         transport=ctx.transport,
         pairing_code=pairing_code,
         pairing_code_provider=_prompt_pairing_code,
+        on_secret=_register_secret,
     )
     mode = str(res.get("mode") or "oidc_broker")
     raw_token = str(res.get("session_token") or "")
@@ -148,7 +153,7 @@ def auth_login(ctx: AppContext, api_key_stdin: bool, as_user: bool, no_browser: 
             raise ConfigError("Do not combine --user with --api-key-stdin.")
         _login_user_session(ctx, login_url, name, allow_http, timeout, no_browser, pairing_code=pairing_code)
         return
-    if pairing_code:
+    if pairing_code is not None:
         raise ConfigError("--pairing-code requires --user.")
     mcp_url = normalize_mcp_url(login_url, allow_insecure_http=allow_http)
     api_key = _read_key_for_login(api_key_stdin)
@@ -237,7 +242,7 @@ def _revoke_stored_human_session(ctx: AppContext, stored: HumanSession, environ:
         return False
     if stored.mode == "oidc_broker":
         method, path = "POST", "/api/v1/auth/sign-out"
-    elif stored.mode == "local_paired" and stored.device_id and _SAFE_DEVICE_ID_RE.fullmatch(stored.device_id):
+    elif stored.mode == "local_paired" and isinstance(stored.device_id, str) and _SAFE_DEVICE_ID_RE.fullmatch(stored.device_id):
         method, path = "DELETE", f"/api/v1/mobile/devices/{quote(stored.device_id, safe='')}"
     else:
         return False

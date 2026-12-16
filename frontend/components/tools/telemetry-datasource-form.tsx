@@ -67,7 +67,7 @@ const PREFERRED_TYPES_BY_AUTH_MODE: Readonly<Partial<Record<TelemetryAuthMode, r
   bearer: ['telemetry_bearer_token', 'httpBearerAuth'],
   proxy_token: ['telemetry_bearer_token', 'httpBearerAuth'],
   basic: ['telemetry_basic_auth', 'httpBasicAuth'],
-  header: ['telemetry_custom_header', 'httpHeaderAuth'],
+  header: ['telemetry_custom_header'],
 }
 
 function credentialOptionLabel(c: Credential): string {

@@ -8,7 +8,6 @@
 import { useState } from 'react'
 import { Activity, Plus } from 'lucide-react'
 
-import type { TelemetryDatasource } from '@/lib/api/datasources'
 import { TelemetryDatasourceForm } from './telemetry-datasource-form'
 import {
   ClusterQuickConnectCard,
@@ -20,9 +19,10 @@ import { useTelemetryDatasources } from './use-telemetry-datasources'
 
 export function TelemetryDatasourcesSection() {
   const s = useTelemetryDatasources()
-  const [pendingDelete, setPendingDelete] = useState<TelemetryDatasource | null>(null)
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null)
   if (s.available !== true) return null
   const hasClusterDatasource = s.datasources.some((d) => d.auth_mode === 'cluster_proxy')
+  const pendingDelete = pendingDeleteId ? s.datasources.find((d) => d.id === pendingDeleteId) ?? null : null
 
   return (
     <section
@@ -43,7 +43,10 @@ export function TelemetryDatasourcesSection() {
         </div>
         <button
           type="button"
-          onClick={() => (s.showForm ? s.setShowForm(false) : s.openForm(null))}
+          onClick={() => {
+            setPendingDeleteId(null)
+            if (s.showForm) { s.setShowForm(false) } else { s.openForm(null) }
+          }}
           className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90"
         >
           <Plus className="h-3.5 w-3.5" />
@@ -69,10 +72,10 @@ export function TelemetryDatasourcesSection() {
         <ConfirmDeleteBanner
           datasource={pendingDelete}
           busy={s.busy}
-          onCancel={() => setPendingDelete(null)}
+          onCancel={() => setPendingDeleteId(null)}
           onConfirm={() => {
             const target = pendingDelete
-            setPendingDelete(null)
+            setPendingDeleteId(null)
             void s.handleDelete(target)
           }}
         />
@@ -118,8 +121,8 @@ export function TelemetryDatasourcesSection() {
               test={s.testResults[ds.id]}
               busy={s.busy}
               onTest={() => void s.handleTest(ds)}
-              onEdit={() => s.openForm(ds)}
-              onDelete={() => setPendingDelete(ds)}
+              onEdit={() => { setPendingDeleteId(null); s.openForm(ds) }}
+              onDelete={() => { s.setDeleteConflict(null); setPendingDeleteId(ds.id) }}
             />
           ))}
         </ul>
