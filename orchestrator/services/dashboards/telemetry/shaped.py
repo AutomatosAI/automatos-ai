@@ -27,7 +27,7 @@ from __future__ import annotations
 from typing import Any, FrozenSet, Mapping, Optional, Tuple, Union
 
 from services.dashboards.feeds.definition import KIND_DATASOURCE
-from services.dashboards.shapes.apply import shaped_keys
+from services.dashboards.shapes.apply import shaped_keys, written_keys
 
 ENGINE_LOKI = "loki"
 # A LogQL log query starts with its stream selector, perhaps inside brackets (``({app="shop"})``); a metric query
@@ -83,6 +83,12 @@ def feed_data_keys(source_kind: Optional[str], shape: Any) -> FrozenSet[str]:
     return TELEMETRY_DATA_KEYS if source_kind == KIND_DATASOURCE else shaped_keys(shape)
 
 
+def feed_written_keys(source_kind: Optional[str], shape: Any) -> FrozenSet[str]:
+    """The keys a feed's shaped data holds, for a caller told the keys alone: a telemetry feed's own, else the ones its
+    shape writes (``shapes.apply.written_keys``)."""
+    return TELEMETRY_DATA_KEYS if source_kind == KIND_DATASOURCE else written_keys(shape)
+
+
 def source_kind_of(definition: Any) -> Optional[str]:
     """The kind of a feed definition's source as sent (before any check), or None."""
     source = definition.get("source") if isinstance(definition, Mapping) else None
@@ -94,5 +100,5 @@ __all__ = [
     "LOG_COLUMNS", "LOG_PRESENTATION", "LOG_QUERY_NOT_SERIES", "LOG_QUERY_START", "LOG_TIME", "METRIC_COLUMNS", "POINTS",
     "POINT_X", "POINT_Y",
     "ROWS", "SERIES", "SERIES_LABEL", "TELEMETRY_CHART_KINDS", "TELEMETRY_DATA_KEYS", "TOTAL", "VALUE",
-    "feed_data_keys", "is_log_query", "is_log_series", "series_points", "source_kind_of", "table_columns",
+    "feed_data_keys", "feed_written_keys", "is_log_query", "is_log_series", "series_points", "source_kind_of", "table_columns",
 ]

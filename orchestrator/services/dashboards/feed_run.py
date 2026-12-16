@@ -49,6 +49,7 @@ from services.dashboards.feeds.definition import Feed
 from services.dashboards.feeds.problem import STATUS_FAILED, FeedProblem
 from services.dashboards.feeds.unread_said import declared_note, fields_said, lists_said
 from services.dashboards.shapes.apply import apply_shape, rows_of
+from services.dashboards.shapes.check import ROWS
 from services.dashboards.shapes.cutoff import looks_cut_off
 from services.dashboards.shapes.errors import ShapeRefused
 from services.dashboards.shapes.outline import outline_of, schema_names
@@ -185,7 +186,7 @@ def shaped_outcome(feed: Feed, answer: Any, params: Mapping[str, Any], now: date
     try:
         rows = rows_of(feed.shape, answer)
     except ShapeRefused as refused:
-        return failed(refused.message + lists_said(output_schema))
+        return failed(refused.message + lists_said(output_schema, feed.shape.get(ROWS)))
     try:
         data = apply_shape(feed.shape, answer, now=now)
     except ShapeRefused as refused:

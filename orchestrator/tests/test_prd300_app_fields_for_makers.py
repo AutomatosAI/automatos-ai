@@ -24,7 +24,7 @@ from services.dashboards.feeds.action_fields import (
 from services.dashboards.feeds.definition import checked_feed
 from services.dashboards.feeds.schema_walk import VARIANTS_MAX, answer_node, declares
 from services.dashboards.feeds.unread_said import declared_note, fields_said
-from services.dashboards.shapes.apply import shaped_keys
+from services.dashboards.shapes.apply import written_keys
 from services.dashboards.shapes.outline import outline_of, sample_of, to_depth
 from services.dashboards.shapes.pointers import MISSING, read_pointer
 from services.dashboards.shapes.unread import CELL, DATE, NOT_THERE, NUMBER, unread_fields
@@ -213,6 +213,7 @@ def test_a_field_that_neither_the_answer_nor_the_schema_has_fails_the_run_and_na
 def test_the_sentence_gives_the_closest_names_and_a_wrong_list_gives_the_lists():
     assert 'Close to it: "/metricValues/0/value"' in _ran({**VISITS, "field": "/metricValue/0/value"}).error
     assert _ran({**VISITS, "rows": "/row"}).error.endswith('The action\'s lists: "/rows".')
+    assert "The action's lists" not in _ran(VISITS, answer={"rowCount": 0}).error       # the list it asked for
 
 
 def test_a_field_the_schema_names_but_the_answer_leaves_out_is_a_note_and_the_run_stands():
@@ -297,4 +298,4 @@ def test_an_outlines_sample_holds_no_value_and_a_cut_outline_stops_at_its_depth(
      {"rows", "total", "name"}),
 ])
 def test_the_keys_of_shaped_data_are_its_own_kinds(shape, keys):
-    assert shaped_keys(shape) == keys
+    assert written_keys(shape) == keys

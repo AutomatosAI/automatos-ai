@@ -68,10 +68,13 @@ def close_to(pointer: str, names: Sequence[str]) -> str:
     return CLOSE_TO_IT.format(names=_named(close)) if close else ""
 
 
-def lists_said(schema: Any) -> str:
+def lists_said(schema: Any, asked: Any = None) -> str:
     """`` The action's lists: "/orders".``: where a shape's ``rows`` may point, or nothing when the schema does not
-    say."""
-    lists = list_paths(schema)[:NAMED_MAX]
+    say, or names the list ``asked`` for (the app left it out this time)."""
+    lists = list_paths(schema)
+    if asked in lists:
+        return ""
+    lists = lists[:NAMED_MAX]
     return ITS_LISTS.format(names=_named([pointer or "the answer itself" for pointer in lists])) if lists else ""
 
 

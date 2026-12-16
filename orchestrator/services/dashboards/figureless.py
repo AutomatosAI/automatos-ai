@@ -5,7 +5,7 @@ A key and an agent build dashboards; neither sees a figure. What they read in pl
 
     {"status", "error", "fetched_at", "tried_at", "every", "source", "describe", "data_outline", "note"?}
 
-* ``data_outline`` is ``{"keys": [...]}``, every key the feed's shape writes into its data (``feed_data_keys``), read
+* ``data_outline`` is ``{"keys": [...]}``, every key the feed's shape writes into its data (``feed_written_keys``), read
   from the definition and never from the data: a length or an empty list would tell how many rows passed a ``where``
   the caller chose, which is a figure;
 * a trial's ``outline`` of the raw answer keeps its names and types and loses its counts (``without_counts``);
@@ -33,7 +33,7 @@ from services.dashboards.feed_states import feed_states, refreshed_at
 from services.dashboards.feeds.definition import KIND_AUTOMATOS
 from services.dashboards.shapes.outline import CUT, LIST_KEY, MAP_KEY
 from services.dashboards.shown import feeds_by_key
-from services.dashboards.telemetry.shaped import feed_data_keys, source_kind_of
+from services.dashboards.telemetry.shaped import feed_written_keys, source_kind_of
 from services.module_host.module_pages import PageCaller
 
 SAID_KEYS = ("status", "error", "fetched_at", "tried_at", "every", "source", "describe")
@@ -57,7 +57,7 @@ def data_keys_said(data: Any, definition: Any) -> Optional[Dict[str, Any]]:
     if data is None:
         return None
     shape = definition.get("shape") if isinstance(definition, Mapping) else None
-    return {"keys": sorted(feed_data_keys(source_kind_of(definition), shape))}
+    return {"keys": sorted(feed_written_keys(source_kind_of(definition), shape))}
 
 
 def feed_said(state: Mapping[str, Any], definition: Any) -> Dict[str, Any]:
