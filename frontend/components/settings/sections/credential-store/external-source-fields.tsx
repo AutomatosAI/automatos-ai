@@ -87,7 +87,7 @@ export function ExternalSourceFields({
   onChangePlain,
 }: {
   readonly sourceKind: Exclude<CredentialSourceKind, 'internal_encrypted'>
-  readonly type: CredentialType
+  readonly type: CredentialType | null | undefined
   readonly external: ExternalSourceDraft
   readonly plainData: Readonly<Record<string, unknown>>
   readonly onChangeExternal: (patch: Partial<ExternalSourceDraft>) => void
@@ -95,7 +95,7 @@ export function ExternalSourceFields({
 }) {
   const { workspaceId } = useWorkspace()
   const [copiedExternalId, setCopiedExternalId] = useState(false)
-  const nonSecret = plainFields(type.schema_definition)
+  const nonSecret = type ? plainFields(type.schema_definition) : []
 
   return (
     <div className="flex flex-col gap-3 rounded-lg border border-border/80 bg-muted/20 p-3.5" data-testid="external-source-fields">

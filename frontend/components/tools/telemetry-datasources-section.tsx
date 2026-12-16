@@ -5,11 +5,14 @@
  * manages workspace Prometheus & Loki connections bound to Credential Store entries
  * (Local Encrypted, AWS Secrets Manager, Azure Key Vault) or 1-click Enterprise Cluster Proxy.
  */
+import { useState } from 'react'
 import { Activity, Plus } from 'lucide-react'
 
+import type { TelemetryDatasource } from '@/lib/api/datasources'
 import { TelemetryDatasourceForm } from './telemetry-datasource-form'
 import {
   ClusterQuickConnectCard,
+  ConfirmDeleteBanner,
   DeleteConflictBanner,
   TelemetryDatasourceRow,
 } from './telemetry-datasource-cards'
@@ -17,6 +20,7 @@ import { useTelemetryDatasources } from './use-telemetry-datasources'
 
 export function TelemetryDatasourcesSection() {
   const s = useTelemetryDatasources()
+  const [pendingDelete, setPendingDelete] = useState<TelemetryDatasource | null>(null)
   if (s.available !== true) return null
   const hasClusterDatasource = s.datasources.some((d) => d.auth_mode === 'cluster_proxy')
 
@@ -61,6 +65,19 @@ export function TelemetryDatasourcesSection() {
         </div>
       )}
 
+      {pendingDelete && !s.deleteConflict && (
+        <ConfirmDeleteBanner
+          datasource={pendingDelete}
+          busy={s.busy}
+          onCancel={() => setPendingDelete(null)}
+          onConfirm={() => {
+            const target = pendingDelete
+            setPendingDelete(null)
+            void s.handleDelete(target)
+          }}
+        />
+      )}
+
       {s.deleteConflict && (
         <DeleteConflictBanner
           conflict={s.deleteConflict}
@@ -102,7 +119,7 @@ export function TelemetryDatasourcesSection() {
               busy={s.busy}
               onTest={() => void s.handleTest(ds)}
               onEdit={() => s.openForm(ds)}
-              onDelete={() => void s.handleDelete(ds)}
+              onDelete={() => setPendingDelete(ds)}
             />
           ))}
         </ul>

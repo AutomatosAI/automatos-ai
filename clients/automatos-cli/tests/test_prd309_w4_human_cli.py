@@ -311,3 +311,92 @@ def test_datasources_alerts_whoami_and_logout_revocation(tmp_path: Path):
     for bad_path in ("/sign-in/cli#frag", "/sign-in/cli?x=1", "/api/../secret", "/api\\evil", "https://evil.example/x"):
         with pytest.raises(ConfigError):
             validate_relative_api_path(bad_path)
+
+
+def test_local_paired_login_whoami_and_logout_revokes_device(tmp_path: Path):
+    seen = []
+    pair_bodies = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append((request.method, request.url.path, request.headers.get("authorization"), request.headers.get("x-workspace-id")))
+        if request.url.path == "/api/v1/auth/cli/config":
+            return httpx.Response(
+                200,
+                json={
+                    "edition": "local",
+                    "mode": "local_paired",
+                    "supported": True,
+                    "whoami_path": "/api/v1/auth/cli/whoami",
+                    "message": "This local install requires a paired device token (Settings -> Phones & devices).",
+                },
+            )
+        if request.url.path == "/api/v1/mobile/pair" and request.method == "POST":
+            body = json.loads(request.content)
+            pair_bodies.append(body)
+            return httpx.Response(
+                200,
+                json={
+                    "device_id": "22222222-2222-2222-2222-222222222222",
+                    "workspace_id": "00000000-0000-0000-0000-0000000000c1",
+                    "token": "amd_paired_secret_token_987654",
+                    "rotate_after": "2027-01-15T00:00:00Z",
+                },
+            )
+        if request.url.path == "/api/v1/auth/cli/whoami":
+            assert request.headers.get("authorization") == "Bearer amd_paired_secret_token_987654"
+            return httpx.Response(
+                200,
+                json={
+                    "user_id": 1,
+                    "email": "local@automatos.local",
+                    "workspace_id": "00000000-0000-0000-0000-0000000000c1",
+                    "role": "super_admin",
+                    "edition": "local",
+                    "auth_type": "device",
+                },
+            )
+        if request.url.path == "/api/v1/mobile/devices/22222222-2222-2222-2222-222222222222" and request.method == "DELETE":
+            return httpx.Response(200, json={"revoked": True})
+        return httpx.Response(404)
+
+    cfg_path = tmp_path / "config.toml"
+    transport = httpx.MockTransport(handler)
+
+    # Without --pairing-code in non-TTY, fail with actionable guidance
+    missing = _run(
+        ["auth", "login", "--user", "--url", "http://127.0.0.1:8000", "--json"],
+        transport=transport,
+        config_path=cfg_path,
+    )
+    assert missing.exit_code == int(ExitCode.AUTH_OR_USAGE)
+    assert "--pairing-code" in missing.output
+
+    # --pairing-code without --user refused
+    no_user = _run(
+        ["auth", "login", "--url", "http://127.0.0.1:8000", "--pairing-code", "ABCD-1234"],
+        transport=transport,
+        config_path=cfg_path,
+    )
+    assert no_user.exit_code == int(ExitCode.AUTH_OR_USAGE)
+    assert "--pairing-code requires --user" in no_user.output
+
+    # Pair cleanly via --pairing-code, never echo raw amd_ token
+    res = _run(
+        ["auth", "login", "--user", "--url", "http://127.0.0.1:8000", "--pairing-code", "ABCD-1234", "--json"],
+        transport=transport,
+        config_path=cfg_path,
+    )
+    assert res.exit_code == 0, res.output
+    data = json.loads(res.stdout)
+    assert data["mode"] == "local_paired"
+    assert data["workspace_id"] == "00000000-0000-0000-0000-0000000000c1"
+    assert "amd_paired_secret_token_987654" not in res.output
+    assert pair_bodies[0]["code"] == "ABCD-1234"
+    assert pair_bodies[0]["platform"] == "web"
+    assert pair_bodies[0]["install_id"].startswith("cli-")
+
+    # Logout --user revokes the paired device via DELETE /api/v1/mobile/devices/{device_id}
+    out = _run(["auth", "logout", "--user", "--json"], transport=transport, config_path=cfg_path)
+    assert out.exit_code == 0, out.output
+    assert json.loads(out.stdout)["server_revoked"] is True
+    assert any(m == "DELETE" and p == "/api/v1/mobile/devices/22222222-2222-2222-2222-222222222222" for m, p, _, _ in seen)

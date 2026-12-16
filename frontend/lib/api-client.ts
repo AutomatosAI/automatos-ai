@@ -1533,8 +1533,11 @@ class ApiClient {
    * Call this from a React component that has access to useAuth()
    */
   public setClerkTokenGetter(getter: () => Promise<string | null>) {
+    const firstInstall = !this.getClerkToken
     this.getClerkToken = getter
-    if (process.env.NODE_ENV !== 'production') console.log('✅ Clerk token getter configured')
+    if (firstInstall && process.env.NODE_ENV !== 'production') {
+      console.log('✅ Clerk token getter configured')
+    }
   }
 
   // PRD-168 S3: the mock config/control system is removed — dev uses the real

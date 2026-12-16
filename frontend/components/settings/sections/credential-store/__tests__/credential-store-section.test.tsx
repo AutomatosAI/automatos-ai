@@ -257,7 +257,7 @@ describe('Delete and Test', () => {
 
     const box = within(await screen.findByTestId('confirm-with-tick'))
     expect(api.del).not.toHaveBeenCalled()
-    expect(box.getByText('It is used by Billing Playbook, which stop working.')).toBeInTheDocument()
+    expect(box.getByText('It is used by Billing Playbook, which will stop working.')).toBeInTheDocument()
     expect(box.getByRole('button', { name: 'Delete credential' })).toBeDisabled()
 
     fireEvent.click(box.getByRole('checkbox'))

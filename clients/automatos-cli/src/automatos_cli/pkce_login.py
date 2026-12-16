@@ -6,6 +6,7 @@ import hashlib
 import hmac
 import re
 import secrets
+import socket
 import sys
 import threading
 import webbrowser
@@ -16,6 +17,7 @@ from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx
 
+from automatos_cli import __version__
 from automatos_cli.errors import AuthError, ConfigError
 from automatos_cli.rest_client import HumanApiClient, validate_relative_api_path
 
@@ -166,6 +168,64 @@ def _run_oidc_broker_exchange(
     )
 
 
+def _run_local_paired_exchange(
+    client: HumanApiClient,
+    cfg: Dict[str, Any],
+    *,
+    pairing_code: Optional[str],
+    pairing_code_provider: Optional[Callable[[], str]],
+    timeout: float,
+    allow_insecure_http: bool,
+    verbose: bool,
+    transport: Optional[httpx.BaseTransport],
+) -> Dict[str, Any]:
+    raw_code = (pairing_code or "").strip()
+    if not raw_code and pairing_code_provider is not None:
+        raw_code = (pairing_code_provider() or "").strip()
+    if not raw_code:
+        msg = str(cfg.get("message") or "This local install requires a paired device token.")
+        raise ConfigError(
+            f"{msg} Mint a code with 'mint_pairing_code.py' (or Settings -> Phones & devices) "
+            "and re-run with --pairing-code <CODE>."
+        )
+    host = re.sub(r"[^A-Za-z0-9._-]", "", socket.gethostname() or "local")[:48] or "local"
+    install_id = f"cli-{secrets.token_hex(12)}"
+    paired = client.request_json(
+        "POST",
+        "/api/v1/mobile/pair",
+        json_body={
+            "code": raw_code,
+            "name": f"automatos-cli ({host})"[:120],
+            "platform": "web",
+            "app_version": __version__[:32],
+            "install_id": install_id,
+        },
+    )
+    token = str(paired.get("token") or "").strip()
+    if not token:
+        raise AuthError("Server did not return a paired device token.")
+    workspace_id = str(paired.get("workspace_id") or "").strip() or None
+    device_id = str(paired.get("device_id") or "").strip() or None
+    whoami_path = validate_relative_api_path(str(cfg.get("whoami_path") or "/api/v1/auth/cli/whoami"))
+    with HumanApiClient(
+        client.base_url,
+        token,
+        workspace_id=workspace_id,
+        timeout=timeout,
+        allow_insecure_http=allow_insecure_http,
+        verbose=verbose,
+        transport=transport,
+    ) as authed:
+        who = authed.request_json("GET", whoami_path)
+    return {
+        "mode": "local_paired",
+        "session_token": token,
+        "device_id": device_id,
+        "workspace_id": workspace_id or who.get("workspace_id"),
+        "whoami": who,
+    }
+
+
 def run_brokered_pkce_login(
     base_url: str,
     *,
@@ -176,8 +236,10 @@ def run_brokered_pkce_login(
     verbose: bool = False,
     transport: Optional[httpx.BaseTransport] = None,
     browser_opener: Optional[Callable[[str], bool]] = None,
+    pairing_code: Optional[str] = None,
+    pairing_code_provider: Optional[Callable[[], str]] = None,
 ) -> Dict[str, Any]:
-    """Run edition discovery and execute Automatos-brokered PKCE sign-in (or local operator check)."""
+    """Run edition discovery and execute Automatos-brokered PKCE sign-in (or local operator/paired flow)."""
     with HumanApiClient(
         base_url,
         timeout=timeout,
@@ -194,7 +256,16 @@ def run_brokered_pkce_login(
             who = client.request_json("GET", whoami_path)
             return {"mode": mode, "session_token": "", "whoami": who}
         if mode == "local_paired":
-            raise ConfigError(str(cfg.get("message") or "This local install requires device pairing."))
+            return _run_local_paired_exchange(
+                client,
+                cfg,
+                pairing_code=pairing_code,
+                pairing_code_provider=pairing_code_provider,
+                timeout=timeout,
+                allow_insecure_http=allow_insecure_http,
+                verbose=verbose,
+                transport=transport,
+            )
         if mode != "oidc_broker":
             raise ConfigError(f"Unsupported CLI auth mode '{mode}'.")
         exchanged = _run_oidc_broker_exchange(

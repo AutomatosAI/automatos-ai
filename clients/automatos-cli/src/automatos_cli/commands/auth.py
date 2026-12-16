@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
+from typing import Mapping, Optional
+from urllib.parse import quote
 
 import click
 
@@ -56,7 +59,24 @@ def _read_key_for_login(api_key_stdin: bool) -> str:
     return validate_api_key(key)
 
 
-def _login_user_session(ctx: AppContext, login_url: str, name: str, allow_http: bool, timeout: float, no_browser: bool) -> None:
+_SAFE_DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9-]{1,128}$")
+
+
+def _prompt_pairing_code() -> str:
+    if not sys.stdin.isatty():
+        return ""
+    return click.prompt("One-time pairing code (Settings -> Phones & devices)", err=True).strip()
+
+
+def _login_user_session(
+    ctx: AppContext,
+    login_url: str,
+    name: str,
+    allow_http: bool,
+    timeout: float,
+    no_browser: bool,
+    pairing_code: Optional[str] = None,
+) -> None:
     environ = ctx.env if ctx.env is not None else os.environ
     base_url = normalize_api_base_url(login_url, allow_insecure_http=allow_http)
     sess_path = default_session_path(ctx.config_path, environ)
@@ -69,10 +89,12 @@ def _login_user_session(ctx: AppContext, login_url: str, name: str, allow_http: 
         open_browser=not no_browser,
         verbose=ctx.verbose,
         transport=ctx.transport,
+        pairing_code=pairing_code,
+        pairing_code_provider=_prompt_pairing_code,
     )
     mode = str(res.get("mode") or "oidc_broker")
     raw_token = str(res.get("session_token") or "")
-    token = validate_session_token(raw_token) if (mode == "oidc_broker" or raw_token) else ""
+    token = validate_session_token(raw_token) if (mode in ("oidc_broker", "local_paired") or raw_token) else ""
     if token:
         ctx.active_secret = token
     who = res.get("whoami") if isinstance(res.get("whoami"), dict) else {}
@@ -83,6 +105,7 @@ def _login_user_session(ctx: AppContext, login_url: str, name: str, allow_http: 
         session_token=token,
         email=res.get("email") or who.get("email"),
         workspace_id=res.get("workspace_id") or who.get("workspace_id"),
+        device_id=res.get("device_id"),
         idle_expires_at=res.get("idle_expires_at"),
         absolute_expires_at=res.get("absolute_expires_at"),
         allow_insecure_http=allow_http,
@@ -108,8 +131,9 @@ def _login_user_session(ctx: AppContext, login_url: str, name: str, allow_http: 
 @click.option("--api-key-stdin", is_flag=True, help="Read the server key from stdin instead of a hidden prompt.")
 @click.option("--user", "as_user", is_flag=True, help="Sign in as a human user via browser PKCE (Enterprise/Local).")
 @click.option("--no-browser", is_flag=True, help="Print the authorization URL instead of launching a browser.")
+@click.option("--pairing-code", default=None, help="One-time pairing code for LOCAL_REMOTE_ACCESS=paired local installs.")
 @click.pass_obj
-def auth_login(ctx: AppContext, api_key_stdin: bool, as_user: bool, no_browser: bool) -> None:
+def auth_login(ctx: AppContext, api_key_stdin: bool, as_user: bool, no_browser: bool, pairing_code: Optional[str]) -> None:
     environ = ctx.env if ctx.env is not None else os.environ
     # Validate existing config.toml permissions upfront before prompting or making network calls.
     cfg = load_config(ctx.config_path, env=environ)
@@ -122,8 +146,10 @@ def auth_login(ctx: AppContext, api_key_stdin: bool, as_user: bool, no_browser: 
     if as_user:
         if api_key_stdin:
             raise ConfigError("Do not combine --user with --api-key-stdin.")
-        _login_user_session(ctx, login_url, name, allow_http, timeout, no_browser)
+        _login_user_session(ctx, login_url, name, allow_http, timeout, no_browser, pairing_code=pairing_code)
         return
+    if pairing_code:
+        raise ConfigError("--pairing-code requires --user.")
     mcp_url = normalize_mcp_url(login_url, allow_insecure_http=allow_http)
     api_key = _read_key_for_login(api_key_stdin)
     ctx.active_secret = api_key
@@ -206,6 +232,32 @@ def auth_whoami(ctx: AppContext) -> None:
     emit_data(payload, ctx.output_mode, table_headers=("FIELD", "VALUE"), table_rows=rows)
 
 
+def _revoke_stored_human_session(ctx: AppContext, stored: HumanSession, environ: Mapping[str, str]) -> bool:
+    if not (stored.session_token and stored.url):
+        return False
+    if stored.mode == "oidc_broker":
+        method, path = "POST", "/api/v1/auth/sign-out"
+    elif stored.mode == "local_paired" and stored.device_id and _SAFE_DEVICE_ID_RE.fullmatch(stored.device_id):
+        method, path = "DELETE", f"/api/v1/mobile/devices/{quote(stored.device_id, safe='')}"
+    else:
+        return False
+    ctx.active_secret = stored.session_token
+    try:
+        with HumanApiClient(
+            stored.url,
+            stored.session_token,
+            workspace_id=stored.workspace_id,
+            timeout=resolve_timeout(ctx.timeout, environ),
+            allow_insecure_http=stored.allow_insecure_http or ctx.allow_insecure_http,
+            verbose=ctx.verbose,
+            transport=ctx.transport,
+        ) as client:
+            client.request_json(method, path)
+            return True
+    except CliError:
+        return False
+
+
 @auth_group.command("logout", help="Remove the stored API key (or --user human session) for a profile.")
 @common_options
 @click.option("--user", "as_user", is_flag=True, help="Clear the stored human session instead of the server key.")
@@ -219,23 +271,7 @@ def auth_logout(ctx: AppContext, as_user: bool) -> None:
         sessions_map = load_sessions(sess_path, env=environ)
         if target not in sessions_map:
             raise ConfigError(f"No human session stored for profile '{target}'.")
-        stored_session = sessions_map[target]
-        server_revoked = False
-        if stored_session.mode == "oidc_broker" and stored_session.session_token and stored_session.url:
-            ctx.active_secret = stored_session.session_token
-            try:
-                with HumanApiClient(
-                    stored_session.url,
-                    stored_session.session_token,
-                    timeout=resolve_timeout(ctx.timeout, environ),
-                    allow_insecure_http=stored_session.allow_insecure_http or ctx.allow_insecure_http,
-                    verbose=ctx.verbose,
-                    transport=ctx.transport,
-                ) as client:
-                    client.request_json("POST", "/api/v1/auth/sign-out")
-                    server_revoked = True
-            except CliError:
-                server_revoked = False
+        server_revoked = _revoke_stored_human_session(ctx, sessions_map[target], environ)
         del sessions_map[target]
         save_sessions(sessions_map, sess_path, env=environ)
         if ctx.output_mode == OutputMode.TABLE:

@@ -63,6 +63,18 @@ export function sourceKindBadge(kind: CredentialSourceKind | null | undefined): 
   return 'Encrypted'
 }
 
+const PREFERRED_TYPES_BY_AUTH_MODE: Readonly<Partial<Record<TelemetryAuthMode, readonly string[]>>> = {
+  bearer: ['telemetry_bearer_token', 'httpBearerAuth'],
+  proxy_token: ['telemetry_bearer_token', 'httpBearerAuth'],
+  basic: ['telemetry_basic_auth', 'httpBasicAuth'],
+  header: ['telemetry_custom_header', 'httpHeaderAuth'],
+}
+
+function credentialOptionLabel(c: Credential): string {
+  const typeTag = c.credential_type_display_name || c.credential_type_name
+  return typeTag ? `${c.name} — ${typeTag} (${sourceKindBadge(c.source_kind)})` : `${c.name} (${sourceKindBadge(c.source_kind)})`
+}
+
 function CredentialPickerBlock({
   authMode,
   credentialId,
@@ -80,6 +92,10 @@ function CredentialPickerBlock({
   readonly onSelectCredential: (id: number | null) => void
   readonly onCredentialCreated: (cred: Credential) => void
 }) {
+  const preferred = new Set(PREFERRED_TYPES_BY_AUTH_MODE[authMode] ?? [])
+  const recommended = credentials.filter((c) => preferred.has(c.credential_type_name))
+  const other = credentials.filter((c) => !preferred.has(c.credential_type_name))
+
   return (
     <div className="space-y-2">
       <div className="flex flex-wrap items-end gap-2">
@@ -92,11 +108,24 @@ function CredentialPickerBlock({
             className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs"
           >
             <option value="">Select a credential…</option>
-            {credentials.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.name} ({sourceKindBadge(c.source_kind)})
-              </option>
-            ))}
+            {recommended.length > 0 && other.length > 0 ? (
+              <>
+                <optgroup label="Recommended telemetry credentials">
+                  {recommended.map((c) => (
+                    <option key={c.id} value={c.id}>{credentialOptionLabel(c)}</option>
+                  ))}
+                </optgroup>
+                <optgroup label="Other credentials">
+                  {other.map((c) => (
+                    <option key={c.id} value={c.id}>{credentialOptionLabel(c)}</option>
+                  ))}
+                </optgroup>
+              </>
+            ) : (
+              credentials.map((c) => (
+                <option key={c.id} value={c.id}>{credentialOptionLabel(c)}</option>
+              ))
+            )}
           </select>
         </label>
         <button

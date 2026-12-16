@@ -23,6 +23,7 @@ from services.dashboards.telemetry.datasources import (
 )
 from services.dashboards.telemetry.http_client import TelemetryHttpError
 from services.dashboards.telemetry.label_enforcer import QueryScopeRefused
+from services.dashboards.telemetry.shaped import is_log_query
 from services.module_host.module_pages import PageProblem
 
 
@@ -69,7 +70,7 @@ async def run_datasource_feed(
             now=now or datetime.now(timezone.utc),
         )
         took_ms = int((time.monotonic() - started) * 1000)
-        outline = datasource_shape_outline(shape_kind) if with_outline else None
+        outline = datasource_shape_outline(shape_kind, is_log=is_log_query(feed.source)) if with_outline else None
         return FeedOutcome(STATUS_OK, data, None, took_ms, outline=outline, keys_hidden=False)
     except QueryScopeRefused as exc:
         took_ms = int((time.monotonic() - started) * 1000)

@@ -70,6 +70,7 @@ class HumanSession:
     session_token: str = ""
     email: Optional[str] = None
     workspace_id: Optional[str] = None
+    device_id: Optional[str] = None
     idle_expires_at: Optional[str] = None
     absolute_expires_at: Optional[str] = None
     allow_insecure_http: bool = False
@@ -164,6 +165,7 @@ def load_sessions(
             session_token=str(entry.get("session_token") or ""),
             email=entry.get("email"),
             workspace_id=entry.get("workspace_id"),
+            device_id=entry.get("device_id"),
             idle_expires_at=entry.get("idle_expires_at"),
             absolute_expires_at=entry.get("absolute_expires_at"),
             allow_insecure_http=entry.get("allow_insecure_http") is True,
@@ -192,6 +194,7 @@ def save_sessions(
             "session_token": s.session_token,
             "email": s.email,
             "workspace_id": s.workspace_id,
+            "device_id": s.device_id,
             "idle_expires_at": s.idle_expires_at,
             "absolute_expires_at": s.absolute_expires_at,
             "allow_insecure_http": s.allow_insecure_http,
@@ -240,7 +243,7 @@ def _resolve_stored_human_connection(
         raise ConfigError(
             f"Refusing to send stored human session for '{profile_name}' ({stored.url}) to a different origin ({base_url})."
         )
-    if stored.mode == "oidc_broker" and not stored.session_token:
+    if stored.mode in ("oidc_broker", "local_paired") and not stored.session_token:
         raise ConfigError(f"Human session for '{profile_name}' is empty. Run 'automatos auth login --user --url {base_url}'.")
     if stored.session_token:
         validate_session_token(stored.session_token)
