@@ -146,8 +146,19 @@ export function WorkspaceAlertsPanel() {
           Could not load workspace alerts. Try refreshing.
         </p>
       ) : alerts.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-border p-8 text-center text-xs text-muted-foreground">
-          No workspace alerts match the current filter.
+        <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-border p-8 text-center text-xs text-muted-foreground">
+          <p className="m-0">No workspace alerts match the current filter.</p>
+          <p className="m-0">
+            Configure threshold alert rules on live telemetry dashboard tiles, or connect Prometheus / Loki in{' '}
+            <Link href={`${TOOLS_PATH}#telemetry-datasources`} className="font-medium text-foreground underline underline-offset-2">
+              Tools
+            </Link>
+            {' '}and{' '}
+            <Link href="/dashboards" className="font-medium text-foreground underline underline-offset-2">
+              Dashboards
+            </Link>
+            .
+          </p>
         </div>
       ) : (
         <ul className="m-0 flex list-none flex-col gap-3 p-0">

@@ -5,11 +5,13 @@
  * manages workspace Prometheus & Loki connections bound to Credential Store entries
  * (Local Encrypted, AWS Secrets Manager, Azure Key Vault) or 1-click Enterprise Cluster Proxy.
  */
+import { useState } from 'react'
 import { Activity, Plus } from 'lucide-react'
 
 import { TelemetryDatasourceForm } from './telemetry-datasource-form'
 import {
   ClusterQuickConnectCard,
+  ConfirmDeleteBanner,
   DeleteConflictBanner,
   TelemetryDatasourceRow,
 } from './telemetry-datasource-cards'
@@ -17,8 +19,10 @@ import { useTelemetryDatasources } from './use-telemetry-datasources'
 
 export function TelemetryDatasourcesSection() {
   const s = useTelemetryDatasources()
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null)
   if (s.available !== true) return null
   const hasClusterDatasource = s.datasources.some((d) => d.auth_mode === 'cluster_proxy')
+  const pendingDelete = pendingDeleteId ? s.datasources.find((d) => d.id === pendingDeleteId) ?? null : null
 
   return (
     <section
@@ -39,7 +43,10 @@ export function TelemetryDatasourcesSection() {
         </div>
         <button
           type="button"
-          onClick={() => (s.showForm ? s.setShowForm(false) : s.openForm(null))}
+          onClick={() => {
+            setPendingDeleteId(null)
+            if (s.showForm) { s.setShowForm(false) } else { s.openForm(null) }
+          }}
           className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90"
         >
           <Plus className="h-3.5 w-3.5" />
@@ -59,6 +66,19 @@ export function TelemetryDatasourcesSection() {
         <div role="status" className="rounded-md bg-muted px-3 py-2 text-xs text-foreground">
           {s.statusMsg}
         </div>
+      )}
+
+      {pendingDelete && !s.deleteConflict && (
+        <ConfirmDeleteBanner
+          datasource={pendingDelete}
+          busy={s.busy}
+          onCancel={() => setPendingDeleteId(null)}
+          onConfirm={() => {
+            const target = pendingDelete
+            setPendingDeleteId(null)
+            void s.handleDelete(target)
+          }}
+        />
       )}
 
       {s.deleteConflict && (
@@ -101,8 +121,8 @@ export function TelemetryDatasourcesSection() {
               test={s.testResults[ds.id]}
               busy={s.busy}
               onTest={() => void s.handleTest(ds)}
-              onEdit={() => s.openForm(ds)}
-              onDelete={() => void s.handleDelete(ds)}
+              onEdit={() => { setPendingDeleteId(null); s.openForm(ds) }}
+              onDelete={() => { s.setDeleteConflict(null); setPendingDeleteId(ds.id) }}
             />
           ))}
         </ul>

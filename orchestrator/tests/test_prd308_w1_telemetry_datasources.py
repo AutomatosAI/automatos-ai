@@ -382,6 +382,44 @@ def test_query_bounds_and_auth_headers():
     assert hdrs["Authorization"] == "Bearer tok-123"
     assert hdrs["X-Automatos-Workspace-Id"] == "ws-1"
     assert datasource_shape_outline("value") == {"value": "number"}
+    assert datasource_shape_outline("table") == {
+        "rows": {"list": 1, "first": {"metric": "text", "label": "text", "value": "number"}},
+        "total": "number",
+    }
+    assert datasource_shape_outline("table", is_log=True) == {
+        "rows": {"list": 1, "first": {"timestamp": "text", "level": "text", "app": "text", "message": "text"}},
+        "total": "number",
+    }
+
+
+def test_metadata_discovery_preserves_up_beyond_200_metric_cap(monkeypatch):
+    monkeypatch.setattr(config, "AUTH_EDITION", "local")
+    many_metrics = [f"go_gc_metric_{i:03d}" for i in range(250)] + ["up", "process_resident_memory_bytes"]
+
+    async def fake_get(base_url, path, params, **kwargs):
+        if path == "/api/v1/label/__name__/values":
+            return {"status": "success", "data": many_metrics}
+        if path == "/api/v1/labels":
+            return {"status": "success", "data": ["__name__", "job", "namespace"]}
+        raise AssertionError(f"Unexpected path called: {path}")
+
+    monkeypatch.setattr("services.dashboards.telemetry.adapters.telemetry_get_json_async", fake_get)
+    target = DatasourceTarget(
+        connection_id=str(uuid4()),
+        workspace_id=str(uuid4()),
+        name="Local Prom",
+        engine="prometheus",
+        base_url="http://127.0.0.1:9090",
+        auth_mode="none",
+        credential=None,
+        tenant_label="namespace",
+        tenant_values=("local-demo",),
+    )
+    outline = asyncio.run(describe_datasource_metadata_async(target))
+    assert len(outline["metric_names"]) == 200
+    assert "up" in outline["metric_names"]
+    assert "process_resident_memory_bytes" in outline["metric_names"]
+    assert outline["metric_names"] == sorted(outline["metric_names"])
 
 
 def test_metadata_discovery_never_calls_unscoped_prometheus_metadata(monkeypatch):

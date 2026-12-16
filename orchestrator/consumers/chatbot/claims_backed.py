@@ -289,10 +289,17 @@ def _connected(r: Receipt) -> bool:
     return _starts("connect_")(r) and not _says(SIGN_IN_LINK_ONLY)(r)
 
 
+# PRD-300 (15 Dec 2026): a dashboard drafted or changed is on the person's screen, unsaved: it backs what was made of it
+# ("I've added a Tasks by status bar chart", "I've changed it to a pie chart"), never "saved" (no tool saves one unasked).
+_DASHBOARD_CHANGED = _starts("draft_dashboard", "change_dashboard")
+_DASHBOARD_MADE = _starts("draft_dashboard", "show_dashboard_tile")
+
+
 # The verb families: the claim's verb → what done write backs it. A verb in none is backed by its
 # stem (``_unfamiliar``, P256-FIX-RVW-36).
 FAMILIES: Tuple[Tuple[FrozenSet[str], Backs], ...] = (
-    (frozenset({"created", "built", "generated"}), _starts("create_", "generate_", "make_", "build_", "sandbox_create")),
+    (frozenset({"created", "built", "generated"}),
+     _any(_starts("create_", "generate_", "make_", "build_", "sandbox_create"), _DASHBOARD_MADE)),
     (frozenset({"approved", "closed", "completed", "finished"}), _any(_starts("approve_"), _says("moved to done"))),
     (frozenset({"started", "launched", "kicked", "resumed", "initiated", "triggered"}),
      _any(_starts("start_", "launch_", "execute_", "run_", "resume_", "trigger_", "approve_mission",
@@ -311,21 +318,25 @@ FAMILIES: Tuple[Tuple[FrozenSet[str], Backs], ...] = (
     # with ``replaces`` replaced the old one, so a memory backs "replaced" (never "changed": A697 holds).
     (frozenset({"updated", "changed", "renamed", "reverted", "switched", "edited", "amended", "modified",
                 "adjusted", "fixed", "configured"}),
-     _starts("update_", "configure_", "set_", "edit_", "rename_", "patch_", "revert_", "upload_", "sandbox_exec")),
+     _any(_starts("update_", "configure_", "set_", "edit_", "rename_", "patch_", "revert_", "upload_", "sandbox_exec"),
+          _DASHBOARD_CHANGED)),
     (frozenset({"replaced"}),
-     _any(_MEMORY, _starts("update_", "configure_", "set_", "edit_", "rename_", "patch_", "revert_", "upload_"))),
+     _any(_MEMORY, _starts("update_", "configure_", "set_", "edit_", "rename_", "patch_", "revert_", "upload_"),
+          _DASHBOARD_CHANGED)),
     (frozenset({"deleted", "cancelled", "canceled", "archived", "unassigned"}),
      _any(_starts("delete_", "unassign_", "remove_", "cancel_", "archive_", "sandbox_destroy"), _says("moved to cancelled"))),
     # F379 (FX-007 keeps it): "I've removed the tasting notes from the carousel" is an edit of the post.
-    (frozenset({"removed"}), _starts("delete_", "unassign_", "remove_", "update_", "edit_", "disconnect_", "sandbox_exec", "sandbox_destroy")),
+    (frozenset({"removed"}),
+     _any(_starts("delete_", "unassign_", "remove_", "update_", "edit_", "disconnect_", "sandbox_exec", "sandbox_destroy"),
+          _DASHBOARD_CHANGED)),
     (frozenset({"scheduled"}),
      _any(_starts("schedule_", "create_playbook", "create_schedule", "update_schedule"), _CALENDAR)),
     (frozenset({"assigned"}), _any(_starts("assign_"), _says("agent set", "sent back to its agent"))),
     # F222 (FX-007 keeps it): an empty copy of a marketplace playbook is a create, never an install.
     (frozenset({"installed"}), _starts("install_")),
-    (frozenset({"moved"}), _moved),
+    (frozenset({"moved"}), _any(_moved, _DASHBOARD_CHANGED)),
     # P256-FIX-RVW-6: the verbs that said only "work happened" (A697's shape) now need their own kind.
-    (frozenset({"added"}), _starts("add_", "assign_", "create_", "install_")),
+    (frozenset({"added"}), _any(_starts("add_", "assign_", "create_", "install_"), _DASHBOARD_CHANGED)),
     (frozenset({"paused", "disabled", "enabled", "activated", "deactivated", "turned off", "turned on"}),
      _starts(*_SETTING)),
     # F337 (FX-007 keeps it): "I've set up an invoice template" over a generate_document.
