@@ -181,7 +181,7 @@ export function AgentTelemetryDatasourcesSection({
         )}
         {isLoading ? (
           <p className="text-sm text-muted-foreground">{TELEMETRY_DS_LOADING}</p>
-        ) : isError ? (
+        ) : isError && !isUnavailable ? (
           <p className="text-sm text-destructive">{TELEMETRY_DS_LOAD_ERROR}</p>
         ) : options.length === 0 ? (
           <p className="text-sm text-muted-foreground" data-testid="agent-telemetry-ds-empty">

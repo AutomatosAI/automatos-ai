@@ -3,8 +3,6 @@ and per-agent dashboard discovery/admission enforcement.
 """
 from __future__ import annotations
 
-import asyncio
-from datetime import datetime, timezone
 from uuid import uuid4
 
 import pytest
@@ -43,7 +41,6 @@ from services.dashboards.telemetry.agent_datasources import (
 from services.dashboards.telemetry.datasources import (
     NewDatasource,
     create_datasource,
-    datasource_view,
     update_datasource,
 )
 from services.dashboards.trial import admit_trial
