@@ -97,20 +97,43 @@ _CHECKS: Mapping[str, Callable[[Session, Any, Feed], Optional[FeedProblem]]] = {
 }
 
 
-def feed_problem(db: Session, workspace_id: Any, feed: Feed) -> Optional[FeedProblem]:
+def feed_problem(
+    db: Session,
+    workspace_id: Any,
+    feed: Feed,
+    *,
+    agent_id: Optional[int] = None,
+) -> Optional[FeedProblem]:
     """Why this feed may not run in this workspace now, or None. For a tool feed: Composio is off on the install,
     the app is not connected, the action is denied, is not in the action cache, does not only read, or its
     parameters do not pass the action's cached input schema. For a module feed: the module or the type is not
     there, or ``where`` does not fit. For an automatos feed: the read is not one of ``NAMED_READS`` or a parameter
-    is not one it takes."""
-    return _CHECKS[feed.kind](db, workspace_id, feed)
+    is not one it takes. For a datasource feed on an agent turn: the agent must be authorized for that datasource."""
+    problem = _CHECKS[feed.kind](db, workspace_id, feed)
+    if problem is not None:
+        return problem
+    if feed.kind == KIND_DATASOURCE and agent_id is not None:
+        from services.dashboards.telemetry.agent_datasources import (
+            AGENT_DATASOURCE_DENIED_GENERIC,
+            agent_id_can_use_datasource,
+        )
+
+        if not agent_id_can_use_datasource(db, workspace_id, agent_id, feed.source.get("connection_id")):
+            return FeedProblem(STATUS_UNAVAILABLE, AGENT_DATASOURCE_DENIED_GENERIC)
+    return None
 
 
-def check_allowed(db: Session, workspace_id: Any, feeds: Sequence[Feed]) -> None:
+def check_allowed(
+    db: Session,
+    workspace_id: Any,
+    feeds: Sequence[Feed],
+    *,
+    agent_id: Optional[int] = None,
+) -> None:
     """``FeedRefused``, with its sentence, for the first of ``feeds`` that has a problem in this workspace now.
     Called when a version is saved."""
     for feed in feeds:
-        problem = feed_problem(db, workspace_id, feed)
+        problem = feed_problem(db, workspace_id, feed, agent_id=agent_id)
         if problem is not None:
             raise FeedRefused(problem.message)
 

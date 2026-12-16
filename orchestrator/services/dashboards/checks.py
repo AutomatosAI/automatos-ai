@@ -100,7 +100,14 @@ def check_tool_feed_limit(db: Session, workspace_id: Any, dashboard_id: Any, fee
         raise PageProblem(UNFIT, OVER_THE_LIMIT.format(this=this, others=others, total=this + others, limit=limit))
 
 
-def checked_document(db: Session, workspace_id: Any, document: Any, surface_id: str) -> CheckedVersion:
+def checked_document(
+    db: Session,
+    workspace_id: Any,
+    document: Any,
+    surface_id: str,
+    *,
+    agent_id: Optional[int] = None,
+) -> CheckedVersion:
     """Steps 2 to 4 of the module docstring: ``document`` as a dashboard page on ``surface_id`` whose feeds have
     a feed's structure and that the workspace may have now; 422 with the sentence of the first that fails."""
     try:
@@ -110,7 +117,7 @@ def checked_document(db: Session, workspace_id: Any, document: Any, surface_id: 
     try:
         feeds = checked_feeds(page.feeds)
         check_chart_fits(components_of(page.document), feeds)
-        check_allowed(db, workspace_id, feeds)
+        check_allowed(db, workspace_id, feeds, agent_id=agent_id)
     except FeedRefused as refused:
         raise PageProblem(UNFIT, refused.message) from None
     return CheckedVersion(document=page.document, feeds=feeds)
@@ -149,12 +156,19 @@ def check_datasource_feed_limit(db: Session, workspace_id: Any, dashboard_id: An
         raise PageProblem(UNFIT, OVER_LIVE_LIMIT.format(this=this, others=others, total=this + others, limit=limit))
 
 
-def checked_version(db: Session, workspace_id: Any, dashboard_id: Any, document: Any,
-                    note: Optional[str] = None) -> CheckedVersion:
+def checked_version(
+    db: Session,
+    workspace_id: Any,
+    dashboard_id: Any,
+    document: Any,
+    note: Optional[str] = None,
+    *,
+    agent_id: Optional[int] = None,
+) -> CheckedVersion:
     """``document`` as a version of the dashboard ``dashboard_id`` that passed every check, in the module
     docstring's order; 422 with the sentence of the first that fails."""
     check_note(note)
-    checked = checked_document(db, workspace_id, document, dashboard_surface_id(dashboard_id))
+    checked = checked_document(db, workspace_id, document, dashboard_surface_id(dashboard_id), agent_id=agent_id)
     check_tool_feed_limit(db, workspace_id, dashboard_id, checked.feeds)
     check_datasource_feed_limit(db, workspace_id, dashboard_id, checked.feeds)
     return checked

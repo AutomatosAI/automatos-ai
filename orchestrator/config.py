@@ -2751,6 +2751,8 @@ class Config:
     MODULE_RECORD_WAIT_MAX_SECONDS: int = int(os.getenv("MODULE_RECORD_WAIT_MAX_SECONDS", "60"))
     # PRD-297 §5.1, §5.9 (US-101): the most modules one agent may be set to work with in its configuration.
     AGENT_MAX_MODULES: int = int(os.getenv("AGENT_MAX_MODULES", "10"))
+    # PRD-311 D1: the most workspace telemetry datasources one agent may be granted in its configuration.
+    AGENT_MAX_TELEMETRY_DATASOURCES: int = int(os.getenv("AGENT_MAX_TELEMETRY_DATASOURCES", "10"))
     # PRD-297 §5.4, §5.9 (US-201): the most tools one built-in module may register.
     MODULE_MAX_TOOLS: int = int(os.getenv("MODULE_MAX_TOOLS", "20"))
     # Who a workspace asks for a module it may not use, shown on the Modules screen under "Ask for it"

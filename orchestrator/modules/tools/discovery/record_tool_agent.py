@@ -27,6 +27,11 @@ RECORD_TOOLS = frozenset({
     "platform_list_module_records", "platform_get_module_record",
     "platform_create_module_record", "platform_change_module_record",
 })
+# PRD-311 D1: additional non-maker dashboard tools that must know the server-verified calling agent
+# so per-agent telemetry datasource grants are enforced in interactive /chat turns too.
+AGENT_SCOPED_TOOLS = frozenset({
+    "platform_show_dashboard_tile",
+})
 CALLING_AGENT_KEY = "calling_agent_id"
 AGENT_PARAM = "_agent_id"
 AGENT_PARAMS = (AGENT_PARAM, "_agent_name")
@@ -46,7 +51,7 @@ def _is_a_dashboard_tool(tool_name: str) -> bool:
 
 def _tracks_calling_agent(tool_name: str) -> bool:
     """Whether ``tool_name`` receives the server-side calling agent id (record, dashboard and built-in module tools)."""
-    if tool_name in RECORD_TOOLS or _is_a_dashboard_tool(tool_name):
+    if tool_name in RECORD_TOOLS or tool_name in AGENT_SCOPED_TOOLS or _is_a_dashboard_tool(tool_name):
         return True
     from services.module_host.built_in.tools import is_built_in_tool
 

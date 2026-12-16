@@ -130,11 +130,17 @@ def switched_off() -> Optional[Dict[str, Any]]:
 def driving_caller(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> PageCaller:
     """The caller the server says the call is made for: the server key or the agent that makes it
     (``dashboard_standing``), else the driving person's id and their real role (None for nobody, which no manager's
-    act accepts)."""
+    act accepts). When a server-verified calling agent id rides on ``_agent_id`` (``record_tool_agent``),
+    returns ``AgentPageCaller`` so per-agent telemetry datasource grants are enforced (PRD-311 D1)."""
     if makers_tools.by_a_maker(params):
         return caller_of_maker(db, workspace_id, params[MAKER_PARAM])
     user_id = params.get("_driving_user_id")
     role = role_of_user(db, workspace_id, user_id, params.get("_driving_super_admin") is True)
+    raw_agent_id = params.get("_agent_id")
+    if isinstance(raw_agent_id, int) and not isinstance(raw_agent_id, bool) and raw_agent_id > 0:
+        from services.dashboards.telemetry.agent_datasources import AgentPageCaller
+
+        return AgentPageCaller(workspace_id=workspace_id, user_id=user_id, role=role, agent_id=raw_agent_id)
     return PageCaller(workspace_id=workspace_id, user_id=user_id, role=role)
 
 

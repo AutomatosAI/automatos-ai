@@ -67,7 +67,7 @@ def _make_sqlite_db():
             "engine TEXT NOT NULL, base_url TEXT NOT NULL, auth_mode TEXT NOT NULL DEFAULT 'none', "
             "credential_encrypted TEXT, credential_id INTEGER, tenant_label TEXT NOT NULL, "
             "tenant_values JSON NOT NULL, min_interval_seconds INTEGER, "
-            "is_enabled BOOLEAN NOT NULL DEFAULT 1, created_by INTEGER, "
+            "is_enabled BOOLEAN NOT NULL DEFAULT 1, allow_agent_read BOOLEAN NOT NULL DEFAULT 0, created_by INTEGER, "
             "created_at DATETIME, updated_at DATETIME, "
             "UNIQUE (workspace_id, name))"
         ))

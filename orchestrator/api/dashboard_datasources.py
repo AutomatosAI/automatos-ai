@@ -68,6 +68,7 @@ class CreateDatasourceBody(BaseModel):
     credential_id: Optional[int] = None
     min_interval_seconds: Optional[int] = None
     is_enabled: bool = True
+    allow_agent_read: Optional[bool] = None
 
 
 class UpdateDatasourceBody(BaseModel):
@@ -82,6 +83,7 @@ class UpdateDatasourceBody(BaseModel):
     tenant_values: Optional[List[str]] = None
     min_interval_seconds: Optional[int] = None
     is_enabled: Optional[bool] = None
+    allow_agent_read: Optional[bool] = None
 
 
 @router.get("/cluster-defaults", dependencies=MANAGERS)
@@ -158,6 +160,7 @@ async def post_telemetry_datasource(
         credential_id=body.credential_id,
         min_interval_seconds=body.min_interval_seconds,
         is_enabled=body.is_enabled,
+        allow_agent_read=body.allow_agent_read,
     )
     mode = (body.auth_mode or "").strip().lower()
     cluster_defaults = await _prefetch_cluster_defaults(db, ctx, requested_mode=mode)

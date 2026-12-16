@@ -53,11 +53,13 @@ StateAndNote = Tuple[Dict[str, Any], Optional[str]]
 def check_draft(db: Session, caller: PageCaller, document: Any, dashboard_id: Optional[Any] = None) -> CheckedVersion:
     """Step 1 of the module docstring: the draft's document checked as a save checks it, but for the note and
     the limit. 403, 404 or 422 with a sentence. Writes nothing."""
+    from services.dashboards.telemetry.agent_datasources import calling_agent_id_of
+
     check_manager(caller)
     surface_id = DRAFT_SURFACE_ID
     if dashboard_id is not None:
         surface_id = dashboard_surface_id(managed_dashboard(db, caller, dashboard_id).id)
-    return checked_document(db, caller.workspace_id, document, surface_id)
+    return checked_document(db, caller.workspace_id, document, surface_id, agent_id=calling_agent_id_of(caller))
 
 
 def admit_draft_feed(db: Session, caller: PageCaller, feed: Feed) -> bool:

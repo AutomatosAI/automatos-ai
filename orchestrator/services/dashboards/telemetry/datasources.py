@@ -95,6 +95,12 @@ class NewDatasource:
     credential_id: Optional[int] = None
     min_interval_seconds: Optional[int] = None
     is_enabled: bool = True
+    allow_agent_read: Optional[bool] = None
+
+
+def default_allow_agent_read() -> bool:
+    """PRD-311 D1/D4: default True on local single-operator installs, False (DPO fail-closed) on multi-person/Enterprise."""
+    return not editions.current().multi_person
 
 
 def telemetry_min_interval_seconds() -> int:
@@ -153,6 +159,7 @@ def datasource_view(
         "tenant_values": list(row.tenant_values or []),
         "min_interval_seconds": row.min_interval_seconds,
         "is_enabled": bool(row.is_enabled),
+        "allow_agent_read": bool(getattr(row, "allow_agent_read", False)),
         "created_at": row.created_at.isoformat() if row.created_at else None,
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
     }
@@ -172,6 +179,7 @@ class DatasourceSnapshot:
     bound_credential: Optional[BoundCredentialSnapshot]
     tenant_label: str
     tenant_values: Tuple[str, ...]
+    allow_agent_read: bool = False
 
 
 def _snapshot_of(db: Session, row: TelemetryDatasource) -> DatasourceSnapshot:
@@ -187,6 +195,7 @@ def _snapshot_of(db: Session, row: TelemetryDatasource) -> DatasourceSnapshot:
         bound_credential=bound,
         tenant_label=row.tenant_label,
         tenant_values=tuple(str(v) for v in (row.tenant_values or [])),
+        allow_agent_read=bool(getattr(row, "allow_agent_read", False)),
     )
 
 
@@ -363,6 +372,11 @@ def create_datasource(
             defaults=cluster_defaults,
         )
     cred_id, encrypted, summary = _resolve_create_auth(db, caller.workspace_id, spec, auth_mode)
+    allow_read = (
+        bool(spec.allow_agent_read)
+        if spec.allow_agent_read is not None
+        else default_allow_agent_read()
+    )
     row = TelemetryDatasource(
         workspace_id=caller.workspace_id,
         name=name,
@@ -375,6 +389,7 @@ def create_datasource(
         tenant_values=values,
         min_interval_seconds=min_iv,
         is_enabled=bool(spec.is_enabled),
+        allow_agent_read=allow_read,
         created_by=caller.user_id,
     )
     db.add(row)
@@ -613,6 +628,8 @@ def update_datasource(
     row.tenant_label, row.tenant_values, row.min_interval_seconds = label, values, min_iv
     if patch.get("is_enabled") is not None:
         row.is_enabled = bool(patch["is_enabled"])
+    if patch.get("allow_agent_read") is not None:
+        row.allow_agent_read = bool(patch["allow_agent_read"])
     row.updated_at = utc_now()
     try:
         db.flush()

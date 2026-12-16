@@ -48,6 +48,7 @@ def _reject_invalid_runtime(configuration, *, previous=None) -> None:
     from core.security.memory_audience import AUDIENCE_KEY, audience_errors
     from modules.memory.memory_profiles import slug_errors
     from modules.tools.partner.offer import partner_pack_errors
+    from services.dashboards.telemetry.agent_datasources import telemetry_datasource_list_errors
     from services.module_host.agent_modules import module_list_errors
     from core.cli_runtime import validate_runtime_configuration
 
@@ -58,6 +59,7 @@ def _reject_invalid_runtime(configuration, *, previous=None) -> None:
         + audience_errors((configuration or {}).get(AUDIENCE_KEY), f"configuration.{AUDIENCE_KEY}")  # Waves 2, 4
     errors = errors + partner_pack_errors(configuration)  # PRD-275: partner_packs is a list of pack names
     errors = errors + module_list_errors(configuration, previous=previous)  # PRD-297 US-101
+    errors = errors + telemetry_datasource_list_errors(configuration, previous=previous)  # PRD-311 D1
     if errors:
         raise HTTPException(status_code=400, detail={"errors": errors})
 
@@ -67,6 +69,30 @@ def _reject_unavailable_modules(db: Session, workspace_id: Any, configuration: A
     from services.module_host.agent_modules import workspace_module_errors
 
     errors = workspace_module_errors(db, workspace_id, configuration, previous=previous)
+    if errors:
+        raise HTTPException(status_code=400, detail={"errors": errors})
+
+
+def _reject_unavailable_telemetry_datasources(
+    db: Session,
+    ctx: RequestContext,
+    configuration: Any,
+    previous: Any = None,
+) -> None:
+    """PRD-311 D1: require workspace:manage to add new telemetry_datasources and verify each is enabled."""
+    from core.auth.workspace_permission import workspace_permission_granted
+    from services.dashboards.telemetry.agent_datasources import (
+        added_telemetry_datasources,
+        workspace_telemetry_datasource_errors,
+    )
+
+    added = added_telemetry_datasources(configuration, previous=previous)
+    if added and not workspace_permission_granted(db, ctx, "workspace:manage"):
+        raise HTTPException(
+            status_code=403,
+            detail="Permission denied: workspace:manage is required to grant telemetry datasources to an agent.",
+        )
+    errors = workspace_telemetry_datasource_errors(db, ctx.workspace_id, configuration, previous=previous)
     if errors:
         raise HTTPException(status_code=400, detail={"errors": errors})
 
@@ -534,6 +560,7 @@ def create_agents_bulk(agents: List[AgentCreate], ctx: RequestContext = Depends(
         for agent_data in agents:
             _reject_invalid_runtime(agent_data.configuration)  # PRD-234 S1a
             _reject_unavailable_modules(db, ctx.workspace_id, agent_data.configuration)  # PRD-297 US-101
+            _reject_unavailable_telemetry_datasources(db, ctx, agent_data.configuration)  # PRD-311 D1
             tags = _normalize_tags(getattr(agent_data, 'tags', None))
             # Check if agent with this name already exists in workspace
             existing = db.query(Agent).filter(Agent.workspace_id == ctx.workspace_id, Agent.name == agent_data.name).first()
@@ -602,6 +629,7 @@ def create_agent(agent_data: AgentCreate, ctx: RequestContext = Depends(get_requ
         tags = _normalize_tags(agent_data.tags if hasattr(agent_data, 'tags') else None)
         _reject_invalid_runtime(agent_data.configuration)  # PRD-234 S1a
         _reject_unavailable_modules(db, ctx.workspace_id, agent_data.configuration)  # PRD-297 US-101
+        _reject_unavailable_telemetry_datasources(db, ctx, agent_data.configuration)  # PRD-311 D1
         clean_team, manager_id = _resolve_agent_org_fields(db, ctx.workspace_id, agent_data)  # #831
 
         # Create agent with workspace
@@ -971,6 +999,7 @@ def _update_agent_settings(db: Session, ctx: RequestContext, agent: Agent, agent
         merged = {**previous, **agent_update.configuration}
         _reject_invalid_runtime(merged, previous=previous)  # PRD-234 S1a & PRD-297 US-101
         _reject_unavailable_modules(db, ctx.workspace_id, agent_update.configuration, previous=previous)  # PRD-297
+        _reject_unavailable_telemetry_datasources(db, ctx, agent_update.configuration, previous=previous)  # PRD-311 D1
         agent.configuration = merged
 
     # Handle tool updates (NEW: agent_app_assignments)

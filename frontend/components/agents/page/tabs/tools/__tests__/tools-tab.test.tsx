@@ -11,8 +11,10 @@ const world = vi.hoisted(() => ({
   setField: vi.fn(),
   assigned: [4] as number[],
   modules: [] as string[],
+  telemetryDatasources: [] as string[],
   picker: vi.fn(),
   modulesRows: [] as Array<{ id: string; name: string; description: string; state: string }>,
+  datasourceRows: [] as Array<Record<string, unknown>>,
   api: { get: vi.fn(), put: vi.fn(), post: vi.fn(), request: vi.fn() },
 }))
 
@@ -20,6 +22,14 @@ vi.mock('@/lib/api-client', () => ({ apiClient: world.api }))
 vi.mock('@/hooks/use-modules', () => ({
   useModulesCatalog: () => ({ data: { modules: world.modulesRows }, isLoading: false, isError: false }),
   useModules: () => ({ data: world.modulesRows, isLoading: false, isError: false }),
+}))
+vi.mock('@/hooks/use-telemetry-datasources-catalog', () => ({
+  useTelemetryDatasourcesCatalog: () => ({
+    data: world.datasourceRows,
+    canManage: true,
+    isLoading: false,
+    isError: false,
+  }),
 }))
 vi.mock('../../../agent-page-context', () => ({
   useAgentPage: () => ({
@@ -29,7 +39,11 @@ vi.mock('../../../agent-page-context', () => ({
 }))
 vi.mock('../../../draft/settings-draft', () => ({
   useSettingsDraft: () => ({
-    form: { assigned_tools: world.assigned, modules: world.modules },
+    form: {
+      assigned_tools: world.assigned,
+      modules: world.modules,
+      telemetry_datasources: world.telemetryDatasources,
+    },
     setField: world.setField,
     updateToolIds: world.updateToolIds,
   }),

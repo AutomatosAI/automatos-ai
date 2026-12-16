@@ -197,10 +197,18 @@ def _sources(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Dict
     datasource = _text(params, "datasource")
     if datasource is not None:
         from config import config
+        from services.dashboards.telemetry.agent_datasources import (
+            AGENT_DATASOURCE_DENIED_GENERIC,
+            agent_id_can_use_datasource,
+            calling_agent_id_of,
+        )
         from services.dashboards.telemetry.datasources import TELEMETRY_OFF, datasource_metadata_sync
 
         if not config.DASHBOARD_TELEMETRY_ENABLED:
             raise PageProblem(UNFIT, TELEMETRY_OFF)
+        agent_id = calling_agent_id_of(caller)
+        if not agent_id_can_use_datasource(db, workspace_id, agent_id, datasource):
+            raise PageProblem(UNFIT, AGENT_DATASOURCE_DENIED_GENERIC)
         return datasource_answer(datasource_metadata_sync(db, workspace_id, datasource), offset)
     if app is None:
         return fitted_sources(dashboard_sources(db, caller, None), offset)
