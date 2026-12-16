@@ -75,7 +75,7 @@ However, live operator testing in the browser on `https://automatos.ddefstudios.
 
 ---
 
-## 5. Architecture & Key Design Decisions (D1–D8)
+## 5. Architecture & Key Design Decisions (D1–D6)
 
 ### D1 — Per-Agent Telemetry Datasource Assignment & `allow_agent_read` Model
 1. **Per-Datasource `allow_agent_read` Column (`orchestrator/core/models/dashboards.py`):**
