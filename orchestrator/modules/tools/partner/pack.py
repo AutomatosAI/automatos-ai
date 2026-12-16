@@ -32,7 +32,7 @@ PARAMETER_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,40}")
 FIELD_PATH = re.compile(r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*")
 PATH = re.compile(r"(/([A-Za-z0-9_~-][A-Za-z0-9._~-]*|\{[A-Za-z][A-Za-z0-9_]{0,40}\}))+")
 PLACEHOLDER = re.compile(r"\{([A-Za-z][A-Za-z0-9_]{0,40})\}")
-RESERVED_PACK_NAMES = frozenset({"platform", "workspace", "composio", "widget"})
+RESERVED_PACK_NAMES = frozenset({"platform", "workspace", "composio", "widget", "telemetry"})
 
 HTTPMethod = Literal["GET", "POST", "PUT", "PATCH", "DELETE"]
 OperationRisk = Literal["read", "external_write", "destructive"]
