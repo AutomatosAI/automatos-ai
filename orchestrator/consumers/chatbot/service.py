@@ -47,6 +47,7 @@ from consumers.chatbot.atom_prompt import (
     atom_memory_block, atom_system_prompt, resolve_atom_attachments, todays_line_off_loop,
 )
 from consumers.chatbot.chat_history import history_page  # PRD-266 US-007b: the paged chat list
+from consumers.chatbot.calls_counted import counts_to_cap  # PRD-300: guide reads spend no cap
 from consumers.chatbot.prompt_analyzer import get_prompt_analyzer
 from consumers.chatbot.primitive_heartbeat import _emit_chat_primitive
 from consumers.chatbot.streaming import get_streaming_handler
@@ -1553,7 +1554,7 @@ class StreamingChatService:
             )
             last_tool_name = name
 
-            cumulative_attempts[name] = cumulative_attempts.get(name, 0) + 1
+            cumulative_attempts[name] = cumulative_attempts.get(name, 0) + counts_to_cap(name, args)
             tool_rounds.setdefault(name, set()).add(_round_index)
 
             # F030: the same tool failing the same way is not worth another go.

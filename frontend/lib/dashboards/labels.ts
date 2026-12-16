@@ -307,7 +307,9 @@ export const UNREADABLE_TRIAL = 'The answer to the trial could not be read. Try 
 export const UNREADABLE_ALERTS = 'Workspace alerts could not be read. Try again.'
 
 // ===== Drawing a page (components/a2ui/page-surface.tsx) =====
-export const SURFACE_REFUSED = 'This dashboard cannot be shown: this version of Automatos cannot draw how it is laid out.'
+/** Most often the page was opened before Automatos was updated, so it does not know a part the server does (15 Dec 2026). */
+export const SURFACE_REFUSED =
+  'This dashboard cannot be drawn here. Automatos may have been updated since you opened this page: reload the page.'
 export const FIGURES_REFUSED = 'This dashboard cannot be shown: its latest figures could not be read. Try again.'
 
 // ===== A list, a target and a section, drawn (components/dashboards/tiles/) =====
