@@ -533,16 +533,17 @@ export function DatabaseQueryExplorer({ selectedSource, sources, onSourceDeleted
           <CardContent>
             <div className="space-y-2">
               {queryHistory.map((item, idx) => (
-                <div
+                <button
+                  type="button"
                   key={idx}
-                  className="p-3 border rounded-lg hover:bg-muted/50 cursor-pointer"
+                  className="w-full text-left p-3 border rounded-lg hover:bg-muted/50 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                   onClick={() => setQuery(item.query)}
                 >
                   <p className="font-medium text-sm">{item.query}</p>
                   <p className="text-xs text-muted-foreground">
                     {new Date(item.timestamp).toLocaleString()} • {item.rowCount} rows
                   </p>
-                </div>
+                </button>
               ))}
             </div>
           </CardContent>

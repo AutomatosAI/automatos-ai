@@ -13,7 +13,7 @@
  * before the next open one takes it; hidden, it goes at once. While it shows a suggestion, that suggestion's card in
  * the thread steps aside (mission-suggestion-presence.ts), so its Start and Hide are on screen once.
  */
-import { useEffect, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type FocusEvent } from 'react'
 import { useSuggestions } from '@/hooks/use-suggestions'
 import type { Suggestion } from '@/lib/proactive/types'
 import { markSuggestionPinned, useMissionSuggestionOpen } from './mission-suggestion-presence'
@@ -44,16 +44,22 @@ function NewestSuggestion({ owner }: { readonly owner: string }) {
     setOpenedId(newest.id)
     holder.current?.focus()
   }
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (!opened || event.key !== 'Escape' || event.defaultPrevented) return
-    setOpenedId(null)
-    holder.current?.focus()
-  }
+  useEffect(() => {
+    const el = holder.current
+    if (!el || !opened) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      setOpenedId(null)
+      holder.current?.focus()
+    }
+    el.addEventListener('keydown', onKeyDown)
+    return () => el.removeEventListener('keydown', onKeyDown)
+  }, [opened])
   const onBlur = (event: FocusEvent<HTMLDivElement>) => {
     if (opened && !event.currentTarget.contains(event.relatedTarget as Node | null)) setOpenedId(null)
   }
   return (
-    <div ref={holder} tabIndex={-1} data-testid="pinned-suggestion" className="outline-none" onKeyDown={onKeyDown} onBlur={onBlur}>
+    <div ref={holder} tabIndex={-1} data-testid="pinned-suggestion" className="outline-none" onBlur={onBlur}>
       <SuggestionCard
         key={newest.id}
         suggestion={newest}

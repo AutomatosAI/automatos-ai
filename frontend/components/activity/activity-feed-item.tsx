@@ -288,6 +288,10 @@ export function ActivityFeedItemCard({ item, animationDelay = 0, isNew = false, 
     }
   }
 
+  const isCardClickable =
+    (item.type === 'recipe' && Boolean(item.source_url)) ||
+    (Boolean(onViewItem) && item.type === 'routine')
+
   return (
     <motion.div
       initial={prefersReducedMotion ? false : { opacity: 0, y: 20 }}
@@ -297,9 +301,7 @@ export function ActivityFeedItemCard({ item, animationDelay = 0, isNew = false, 
       className={cn(isNew && !prefersReducedMotion && 'log-entry-new')}
     >
       <div
-        onClick={handleCardClick}
-        className={`glass-card card-glow border-l-[3px] ${typeConfig.borderColor} hover:border-primary/20 transition-all duration-300 p-3 sm:p-4 space-y-2 ${onViewItem && (item.type === 'recipe' || item.type === 'routine') ? 'cursor-pointer' : ''
-          }`}
+        className={`relative glass-card card-glow border-l-[3px] ${typeConfig.borderColor} hover:border-primary/20 transition-all duration-300 p-3 sm:p-4 space-y-2`}
       >
         {/* Row 1: Type + Name + Time */}
         <div className="flex items-center justify-between gap-2">
@@ -311,9 +313,19 @@ export function ActivityFeedItemCard({ item, animationDelay = 0, isNew = false, 
               {typeConfig.label}
             </span>
             <span className="text-muted-foreground/50 shrink-0">·</span>
-            <span className="text-sm font-medium truncate">
-              {item.name}
-            </span>
+            {isCardClickable ? (
+              <button
+                type="button"
+                onClick={handleCardClick}
+                className="text-sm font-medium truncate text-left rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 after:absolute after:inset-0"
+              >
+                {item.name}
+              </button>
+            ) : (
+              <span className="text-sm font-medium truncate">
+                {item.name}
+              </span>
+            )}
           </div>
           {relativeTime && (
             <span className="text-xs text-muted-foreground shrink-0">
@@ -385,7 +397,7 @@ export function ActivityFeedItemCard({ item, animationDelay = 0, isNew = false, 
         )}
 
         {/* Actions */}
-        <div className="flex flex-col sm:flex-row items-stretch sm:items-center sm:justify-end gap-2 pt-1">
+        <div className="relative z-10 flex flex-col sm:flex-row items-stretch sm:items-center sm:justify-end gap-2 pt-1">
           <Button
             variant="ghost"
             size="sm"

@@ -64,25 +64,32 @@ export function DatabaseSourcesCard({ sources, loading, activeId, onSelect, onSy
             {sources.map((source) => (
               <div
                 key={source.id}
-                onClick={() => onSelect(source.id)}
-                className={`p-4 border rounded-lg cursor-pointer transition-colors ${
+                className={`p-4 border rounded-lg transition-colors ${
                   String(activeId) === String(source.id)
                     ? 'border-primary ring-1 ring-primary bg-primary/5'
                     : 'hover:border-primary/50'
                 }`}
               >
-                <div className="flex items-center justify-between mb-2">
-                  <div className="flex items-center gap-2">
-                    <Database className="w-5 h-5 text-success" />
-                    <span className="font-medium">{source.name}</span>
+                <button
+                  type="button"
+                  onClick={() => onSelect(source.id)}
+                  aria-pressed={String(activeId) === String(source.id)}
+                  className="block w-full text-left rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                >
+                  <div className="flex items-center justify-between mb-2">
+                    <div className="flex items-center gap-2">
+                      <Database className="w-5 h-5 text-success" />
+                      <span className="font-medium">{source.name}</span>
+                    </div>
+                    <Badge variant="outline">{source.dialect}</Badge>
                   </div>
-                  <Badge variant="outline">{source.dialect}</Badge>
-                </div>
-                <p className="text-sm text-muted-foreground mb-2">
-                  {source.tables_count} tables • Last synced {source.last_synced}
-                </p>
+                  <p className="text-sm text-muted-foreground mb-2">
+                    {source.tables_count} tables • Last synced {source.last_synced}
+                  </p>
+                </button>
                 <div className="flex gap-2">
                   <Button
+                    type="button"
                     variant="outline"
                     size="sm"
                     onClick={() => onSync(source.id)}
@@ -90,8 +97,10 @@ export function DatabaseSourcesCard({ sources, loading, activeId, onSelect, onSy
                     Sync Schema
                   </Button>
                   <Button
+                    type="button"
                     variant="outline"
                     size="sm"
+                    aria-label={`Delete ${source.name}`}
                     className="text-destructive hover:text-destructive hover:bg-destructive/10"
                     onClick={() => onDelete({ id: Number(source.id), name: String(source.name) })}
                   >

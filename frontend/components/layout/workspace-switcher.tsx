@@ -102,6 +102,7 @@ function WorkspaceDropdownList({ items, activeId, collapsed, onSelect, onClose }
     <div
       ref={listRef}
       role="listbox"
+      tabIndex={-1}
       aria-label="Available workspaces"
       data-testid="workspace-switcher-list"
       onKeyDown={handleKeyDown}
