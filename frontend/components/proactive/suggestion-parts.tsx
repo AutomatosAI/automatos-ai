@@ -8,7 +8,7 @@
  * the pinned line. The words here are the card's own control labels; the suggestion's title and
  * detail are model-written and drawn as text only, never as markup.
  */
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { HIDE_REASONS, type HideReason, type ProposedAction, type Suggestion } from '@/lib/proactive/types'
 import { AiCaption, PRIMARY_BUTTON_CLASS, QUIET_BUTTON_CLASS } from './card-parts'
 
@@ -92,18 +92,25 @@ export interface SuggestionActionsProps {
 export function SuggestionActions({ suggestion, starting, busy, primary = true, onStart, onHide }: SuggestionActionsProps) {
   const [menuOpen, setMenuOpen] = useState(false)
   const hideButton = useRef<HTMLButtonElement>(null)
+  const containerRef = useRef<HTMLDivElement>(null)
   const menuId = useId()
   const credits = creditsOf(suggestion.est_credits)
   const startName = `Start: ${suggestion.title}${credits ? ` (${credits})` : ''}`
-  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'Escape' || !menuOpen) return
-    // Escape is spent on the menu, so a surface around the card (the pinned card, US-W01b) leaves it alone.
-    event.preventDefault()
-    setMenuOpen(false)
-    hideButton.current?.focus()
-  }
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el || !menuOpen) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      // Escape is spent on the menu, so a surface around the card (the pinned card, US-W01b) leaves it alone.
+      event.preventDefault()
+      setMenuOpen(false)
+      hideButton.current?.focus()
+    }
+    el.addEventListener('keydown', onKeyDown)
+    return () => el.removeEventListener('keydown', onKeyDown)
+  }, [menuOpen])
   return (
-    <div className="flex flex-wrap items-center gap-2" onKeyDown={onKeyDown}>
+    <div ref={containerRef} className="flex flex-wrap items-center gap-2">
       <button
         type="button"
         aria-label={startName}

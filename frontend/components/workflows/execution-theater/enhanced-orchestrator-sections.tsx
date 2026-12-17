@@ -199,19 +199,21 @@ export function OverviewTab({
       {/* Memory Activity Summary */}
       <Card className="glass-card">
         <CardHeader>
-          <div
-            className="flex items-center justify-between cursor-pointer"
+          <button
+            type="button"
+            aria-expanded={expandedSections.has('memory')}
+            className="w-full text-left flex items-center justify-between cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             onClick={() => onToggleSection('memory')}
           >
             <CardTitle className="flex items-center">
-              <Brain className="w-5 h-5 mr-2" />
+              <Brain className="w-5 h-5 mr-2" aria-hidden="true" />
               Memory System Activity
             </CardTitle>
             {expandedSections.has('memory') ?
-              <ChevronDown className="w-5 h-5" /> :
-              <ChevronRight className="w-5 h-5" />
+              <ChevronDown className="w-5 h-5" aria-hidden="true" /> :
+              <ChevronRight className="w-5 h-5" aria-hidden="true" />
             }
-          </div>
+          </button>
         </CardHeader>
         <AnimatePresence>
           {expandedSections.has('memory') && (
@@ -262,19 +264,21 @@ export function OverviewTab({
       {/* Communication Summary */}
       <Card className="glass-card">
         <CardHeader>
-          <div
-            className="flex items-center justify-between cursor-pointer"
+          <button
+            type="button"
+            aria-expanded={expandedSections.has('communication')}
+            className="w-full text-left flex items-center justify-between cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
             onClick={() => onToggleSection('communication')}
           >
             <CardTitle className="flex items-center">
-              <MessageSquare className="w-5 h-5 mr-2" />
+              <MessageSquare className="w-5 h-5 mr-2" aria-hidden="true" />
               Inter-Agent Communication
             </CardTitle>
             {expandedSections.has('communication') ?
-              <ChevronDown className="w-5 h-5" /> :
-              <ChevronRight className="w-5 h-5" />
+              <ChevronDown className="w-5 h-5" aria-hidden="true" /> :
+              <ChevronRight className="w-5 h-5" aria-hidden="true" />
             }
-          </div>
+          </button>
         </CardHeader>
         <AnimatePresence>
           {expandedSections.has('communication') && (

@@ -44,12 +44,19 @@ export interface StatusMenuProps {
 export function StatusMenu({ status, current, busy, onChoose }: StatusMenuProps) {
   const [open, setOpen] = useState(false)
   const ref = useCloseOnOutside(open, () => setOpen(false))
+  useEffect(() => {
+    const el = ref.current
+    if (!el || !open) return
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') setOpen(false) }
+    el.addEventListener('keydown', onKeyDown)
+    return () => el.removeEventListener('keydown', onKeyDown)
+  }, [open, ref])
   const pick = (choice: StatusChoice) => {
     setOpen(false)
     onChoose(choice)
   }
   return (
-    <div ref={ref} className="relative" onKeyDown={(event) => { if (event.key === 'Escape') setOpen(false) }}>
+    <div ref={ref} className="relative">
       <button type="button" data-testid="agent-status-control" aria-haspopup="listbox" aria-expanded={open}
         aria-label={statusButtonLabel(status.word)} disabled={busy} onClick={() => setOpen((was) => !was)}
         className={cn('inline-flex h-7 items-center gap-1.5 rounded-full border border-border bg-secondary pl-2.5 pr-2 text-xs font-medium disabled:opacity-60',

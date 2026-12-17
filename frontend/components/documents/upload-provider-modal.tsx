@@ -155,14 +155,14 @@ export function UploadProviderModal({
                       const isSelected = selectedProviderId === provider.id
 
                       return (
-                        <div
+                        <label
                           key={provider.id}
+                          htmlFor={provider.id}
                           className={`flex items-center space-x-3 p-4 rounded-lg border-2 transition-all cursor-pointer ${
                             isSelected
                               ? 'border-primary bg-primary/5'
                               : 'border-border hover:border-primary/50'
                           }`}
-                          onClick={() => setSelectedProviderId(provider.id)}
                         >
                           <RadioGroupItem value={provider.id} id={provider.id} />
                           <div className="flex items-center gap-3 flex-1">
@@ -170,9 +170,9 @@ export function UploadProviderModal({
                               <Icon className={`w-5 h-5 ${provider.color}`} />
                             </div>
                             <div className="flex-1">
-                              <Label htmlFor={provider.id} className="font-medium cursor-pointer">
+                              <span className="text-sm font-medium leading-none">
                                 {provider.name}
-                              </Label>
+                              </span>
                               <p className="text-xs text-muted-foreground">
                                 {provider.type === 'manual'
                                   ? 'Upload directly to Automatos'
@@ -186,7 +186,7 @@ export function UploadProviderModal({
                               </Badge>
                             )}
                           </div>
-                        </div>
+                        </label>
                       )
                     })}
                   </div>
