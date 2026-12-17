@@ -195,6 +195,29 @@ def _sandbox_container_spec(
     }
 
 
+def _pod_metadata(pod_name: str, namespace: str, session_id: str, egress_mode: str) -> Dict[str, Any]:
+    return {
+        "name": pod_name,
+        "namespace": namespace,
+        "labels": {
+            "app.kubernetes.io/component": "coding-sandbox",
+            "app.kubernetes.io/managed-by": "automatos-sandbox-runner",
+            "automatos.ai/sandbox-session": session_id[:63],
+            "automatos.ai/egress-mode": egress_mode,
+        },
+    }
+
+
+def _pod_security_context() -> Dict[str, Any]:
+    return {
+        "runAsNonRoot": True,
+        "runAsUser": 1000,
+        "runAsGroup": 1000,
+        "fsGroup": 1000,
+        "seccompProfile": {"type": "RuntimeDefault"},
+    }
+
+
 def build_k8s_pod_manifest(spec: Mapping[str, Any], cfg: K8sRunnerConfig) -> Dict[str, Any]:
     """Build a Kubernetes Pod manifest conforming strictly to ``restricted`` PodSecurity."""
     namespace = _validate_namespace(cfg.namespace)
@@ -219,16 +242,7 @@ def build_k8s_pod_manifest(spec: Mapping[str, Any], cfg: K8sRunnerConfig) -> Dic
     return {
         "apiVersion": "v1",
         "kind": "Pod",
-        "metadata": {
-            "name": pod_name,
-            "namespace": namespace,
-            "labels": {
-                "app.kubernetes.io/component": "coding-sandbox",
-                "app.kubernetes.io/managed-by": "automatos-sandbox-runner",
-                "automatos.ai/sandbox-session": session_id[:63],
-                "automatos.ai/egress-mode": egress_mode,
-            },
-        },
+        "metadata": _pod_metadata(pod_name, namespace, session_id, egress_mode),
         "spec": {
             "restartPolicy": "Never",
             "activeDeadlineSeconds": ttl_s,
@@ -236,13 +250,7 @@ def build_k8s_pod_manifest(spec: Mapping[str, Any], cfg: K8sRunnerConfig) -> Dic
             "hostNetwork": False,
             "hostPID": False,
             "hostIPC": False,
-            "securityContext": {
-                "runAsNonRoot": True,
-                "runAsUser": 1000,
-                "runAsGroup": 1000,
-                "fsGroup": 1000,
-                "seccompProfile": {"type": "RuntimeDefault"},
-            },
+            "securityContext": _pod_security_context(),
             "containers": [container],
             "volumes": volumes,
         },
