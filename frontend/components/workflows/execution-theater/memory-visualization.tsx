@@ -33,8 +33,8 @@ export function MemoryVisualization({
             <Brain className="w-5 h-5 text-agent" />
             <h2 className="font-semibold">Memory Network</h2>
           </div>
-          <Button variant="ghost" size="icon" onClick={onClose}>
-            <X className="w-4 h-4" />
+          <Button aria-label="Close memory network" variant="ghost" size="icon" onClick={onClose}>
+            <X className="w-4 h-4" aria-hidden="true" />
           </Button>
         </div>
 

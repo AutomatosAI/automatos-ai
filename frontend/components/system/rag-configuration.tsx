@@ -218,11 +218,11 @@ export function RAGConfiguration() {
                   <span>{selectedConfig.name}</span>
                 </div>
                 <div className="flex space-x-2">
-                  <Button variant="outline" size="sm">
-                    <Edit className="w-4 h-4" />
+                  <Button aria-label="Edit configuration" variant="outline" size="sm">
+                    <Edit className="w-4 h-4" aria-hidden="true" />
                   </Button>
-                  <Button variant="outline" size="sm">
-                    <Trash2 className="w-4 h-4" />
+                  <Button aria-label="Delete configuration" variant="outline" size="sm">
+                    <Trash2 className="w-4 h-4" aria-hidden="true" />
                   </Button>
                 </div>
               </CardTitle>

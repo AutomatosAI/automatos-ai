@@ -218,8 +218,8 @@ export function AppSidebar({ user, onChatSelect, onNewChat, activeChatId = null,
                 {user.name || user.email || 'User'}
               </div>
             </div>
-            <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground p-1">
-              <Settings className="w-4 h-4" />
+            <Button aria-label="User settings" variant="ghost" size="sm" className="text-muted-foreground hover:text-foreground p-1">
+              <Settings className="w-4 h-4" aria-hidden="true" />
             </Button>
           </div>
         </div>

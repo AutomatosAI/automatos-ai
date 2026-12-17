@@ -203,21 +203,21 @@ export default function WidgetMarketplacePage() {
                 Featured Widgets
               </h2>
               <div className="flex gap-1">
-                <Button
+                <Button aria-label="Scroll featured widgets left"
                   variant="ghost"
                   size="sm"
                   className="h-8 w-8 p-0"
                   onClick={() => featuredScrollRef.current?.scrollBy({ left: -320, behavior: 'smooth' })}
                 >
-                  <ChevronLeft className="h-4 w-4" />
+                  <ChevronLeft className="h-4 w-4" aria-hidden="true" />
                 </Button>
-                <Button
+                <Button aria-label="Scroll featured widgets right"
                   variant="ghost"
                   size="sm"
                   className="h-8 w-8 p-0"
                   onClick={() => featuredScrollRef.current?.scrollBy({ left: 320, behavior: 'smooth' })}
                 >
-                  <ChevronRight className="h-4 w-4" />
+                  <ChevronRight className="h-4 w-4" aria-hidden="true" />
                 </Button>
               </div>
             </div>
@@ -351,7 +351,7 @@ export default function WidgetMarketplacePage() {
           </p>
 
           <Select value={sort} onValueChange={setSort}>
-            <SelectTrigger className="w-[180px]">
+            <SelectTrigger aria-label="Sort widgets" className="w-[180px]">
               <SelectValue placeholder="Sort by" />
             </SelectTrigger>
             <SelectContent>

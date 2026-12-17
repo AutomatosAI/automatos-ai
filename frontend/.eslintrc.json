@@ -1,6 +1,15 @@
 {
   "extends": ["next/core-web-vitals"],
   "rules": {
+    "jsx-a11y/control-has-associated-label": [
+      "error",
+      {
+        "controlComponents": ["Button"],
+        "ignoreElements": ["audio", "canvas", "embed", "input", "td", "textarea", "tr", "video"],
+        "ignoreRoles": ["grid", "listbox", "menu", "menubar", "radiogroup", "row", "tablist", "toolbar", "tree", "treegrid"],
+        "depth": 5
+      }
+    ],
     "no-restricted-syntax": [
       "error",
       {
@@ -18,6 +27,18 @@
       {
         "selector": "TemplateElement[value.raw=/orange-[0-9]/]",
         "message": "PRD-169 S3: use the `warning` semantic token, not Tailwind `orange-*` (template-literal className)."
+      },
+      {
+        "selector": "JSXElement[openingElement.name.name=/^(Button|button)$/]:not(:has(JSXOpeningElement JSXAttribute[name.name=/^(aria-label|aria-labelledby|srLabel)$/])):not(:has(JSXOpeningElement JSXSpreadAttribute)):not(:has(> JSXText[value=/\\S/])):not(:has(> JSXExpressionContainer)):not(:has(> JSXFragment)):not(:has(> JSXElement[openingElement.selfClosing=false])):not(:has(> JSXElement[openingElement.name.name=/Label$|Text$|Badge$|^img$/])):has(> JSXElement[openingElement.selfClosing=true])",
+        "message": "WCAG 4.1.2: Icon-only <Button> or <button> must provide an accessible name via aria-label, aria-labelledby, or srLabel."
+      },
+      {
+        "selector": "JSXOpeningElement[name.name='Button']:has(JSXAttribute[name.name='size'][value.value='icon']):not(:has(JSXAttribute[name.name=/^(aria-label|aria-labelledby|srLabel)$/])):not(:has(JSXSpreadAttribute))",
+        "message": "WCAG 4.1.2: <Button size=\"icon\"> must provide an accessible name via aria-label, aria-labelledby, or srLabel."
+      },
+      {
+        "selector": "JSXOpeningElement[name.name='SelectTrigger']:not(:has(JSXAttribute[name.name=/^(aria-label|aria-labelledby|id)$/])):not(:has(JSXSpreadAttribute))",
+        "message": "WCAG 4.1.2: <SelectTrigger> must provide an accessible name via aria-label, aria-labelledby, or id paired with a <Label htmlFor>."
       }
     ]
   }

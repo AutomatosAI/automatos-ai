@@ -184,8 +184,8 @@ export function ConfigureRAGModal({ isOpen, onClose, onConfigCreated }: Configur
               </p>
             </div>
           </div>
-          <Button variant="ghost" size="sm" onClick={handleClose}>
-            <X className="w-4 h-4" />
+          <Button aria-label="Close" variant="ghost" size="sm" onClick={handleClose}>
+            <X className="w-4 h-4" aria-hidden="true" />
           </Button>
         </div>
 
@@ -239,7 +239,7 @@ export function ConfigureRAGModal({ isOpen, onClose, onConfigCreated }: Configur
                     onValueChange={(value) => handleInputChange('embedding_model', value)}
                     disabled={!!createdConfig}
                   >
-                    <SelectTrigger className="mt-1">
+                    <SelectTrigger aria-label="Embedding model" className="mt-1">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -303,7 +303,7 @@ export function ConfigureRAGModal({ isOpen, onClose, onConfigCreated }: Configur
                     onValueChange={(value) => handleInputChange('retrieval_strategy', value)}
                     disabled={!!createdConfig}
                   >
-                    <SelectTrigger className="mt-1">
+                    <SelectTrigger aria-label="Retrieval strategy" className="mt-1">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>

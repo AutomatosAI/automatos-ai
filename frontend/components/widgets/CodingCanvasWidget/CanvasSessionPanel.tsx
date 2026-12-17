@@ -174,13 +174,13 @@ export function CanvasSessionPanel({ session, workspaceId }: CanvasSessionPanelP
             className="flex-1 resize-none rounded-md border border-border bg-background px-2 py-1.5 text-sm outline-none focus:ring-1 focus:ring-ring"
             data-testid="canvas-composer-input"
           />
-          <Button
+          <Button aria-label="Send prompt"
             type="submit"
             size="sm"
             disabled={!prompt.trim()}
             data-testid="canvas-composer-send"
           >
-            <Send className="h-3.5 w-3.5" />
+            <Send className="h-3.5 w-3.5" aria-hidden="true" />
           </Button>
         </form>
       )}

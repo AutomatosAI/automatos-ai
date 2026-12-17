@@ -272,8 +272,8 @@ export function AgentReportsWidget({ className }: AgentReportsWidgetProps) {
         </div>
         <Popover>
           <PopoverTrigger asChild>
-            <Button variant="ghost" size="icon" className="h-7 w-7">
-              <Settings2 className="w-3.5 h-3.5" />
+            <Button aria-label="Configure pinned agents" variant="ghost" size="icon" className="h-7 w-7">
+              <Settings2 className="w-3.5 h-3.5" aria-hidden="true" />
             </Button>
           </PopoverTrigger>
           <PopoverContent className="w-56 p-2" align="end">

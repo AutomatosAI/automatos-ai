@@ -118,9 +118,9 @@ export function IconSelector({
                     hover:bg-primary/10 hover:scale-105 active:scale-95
                     ${value === icon.id ? 'bg-primary/20 ring-1 ring-primary' : ''}
                   `}
-                                    title={icon.name}
+                                    title={icon.name} aria-label={icon.name}
                                 >
-                                    <PremiumIcon name={icon.id} size={32} />
+                                    <PremiumIcon name={icon.id} size={32} aria-hidden="true" />
                                 </button>
                             ))}
                         </div>

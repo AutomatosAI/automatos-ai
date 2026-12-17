@@ -64,7 +64,7 @@ export function EditorTabs({
               <span className="truncate flex-1">{tab.name}</span>
 
               {/* Close button */}
-              <button
+              <button aria-label={`Close ${tab.name}`}
                 className={cn(
                   'flex-shrink-0 p-0.5 rounded hover:bg-muted/60',
                   'opacity-0 group-hover:opacity-100 transition-opacity',
@@ -75,7 +75,7 @@ export function EditorTabs({
                   onCloseTab(tab.path)
                 }}
               >
-                <X className="h-3 w-3" />
+                <X className="h-3 w-3" aria-hidden="true" />
               </button>
             </div>
           )

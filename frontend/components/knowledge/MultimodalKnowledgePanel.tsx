@@ -355,7 +355,7 @@ export function MultimodalKnowledgePanel() {
         </div>
         
         <Select value={activeType} onValueChange={setActiveType}>
-          <SelectTrigger className="w-48">
+          <SelectTrigger aria-label="Filter knowledge by type" className="w-48">
             <SelectValue placeholder="All Types" />
           </SelectTrigger>
           <SelectContent>
@@ -448,8 +448,8 @@ export function MultimodalKnowledgePanel() {
 
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
-                              <Button variant="ghost" size="icon" className="h-8 w-8">
-                                <MoreVertical className="w-4 h-4" />
+                              <Button aria-label="Knowledge item actions" variant="ghost" size="icon" className="h-8 w-8">
+                                <MoreVertical className="w-4 h-4" aria-hidden="true" />
                               </Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end">

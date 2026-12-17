@@ -162,13 +162,13 @@ export function ProviderBrowser({
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
-          <Button
+          <Button aria-label="Go back"
             variant="ghost"
             size="icon"
             onClick={onBack}
             className="hover:bg-secondary"
           >
-            <ArrowLeft className="w-5 h-5" />
+            <ArrowLeft className="w-5 h-5" aria-hidden="true" />
           </Button>
           <div>
             <h2 className="text-2xl font-bold">{providerName}</h2>
@@ -372,7 +372,7 @@ export function ProviderBrowser({
           />
         </div>
         <Select value={filterStatus} onValueChange={setFilterStatus}>
-          <SelectTrigger className="w-[180px] bg-secondary/50">
+          <SelectTrigger aria-label="Filter files by status" className="w-[180px] bg-secondary/50">
             <SelectValue placeholder="Filter by status" />
           </SelectTrigger>
           <SelectContent>

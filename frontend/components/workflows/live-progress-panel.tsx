@@ -169,8 +169,8 @@ export function LiveProgressPanel({ workflowId, workflowName, isOpen, onClose }:
                 Auto Refresh
               </Button>
               
-              <Button variant="ghost" size="icon" onClick={onClose}>
-                <X className="w-4 h-4" />
+              <Button aria-label="Close live progress" variant="ghost" size="icon" onClick={onClose}>
+                <X className="w-4 h-4" aria-hidden="true" />
               </Button>
             </div>
           </div>

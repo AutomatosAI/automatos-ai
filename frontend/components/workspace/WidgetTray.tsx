@@ -145,7 +145,7 @@ export function WidgetTray() {
                   </span>
 
                   {/* Close button */}
-                  <Button
+                  <Button aria-label={`Close ${widget.title}`}
                     variant="ghost"
                     size="sm"
                     className={cn(
@@ -157,7 +157,7 @@ export function WidgetTray() {
                       removeWidget(id)
                     }}
                   >
-                    <X className="h-3 w-3" />
+                    <X className="h-3 w-3" aria-hidden="true" />
                   </Button>
                 </div>
               )

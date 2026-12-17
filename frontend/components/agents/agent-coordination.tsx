@@ -311,7 +311,7 @@ export function AgentCoordination({ agents, selectedAgentId }: AgentCoordination
                     value={coordinationConfig.strategy}
                     onValueChange={(value) => setCoordinationConfig(prev => ({ ...prev, strategy: value }))}
                   >
-                    <SelectTrigger>
+                    <SelectTrigger aria-label="Coordination strategy">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -333,7 +333,7 @@ export function AgentCoordination({ agents, selectedAgentId }: AgentCoordination
                     value={coordinationConfig.priority}
                     onValueChange={(value) => setCoordinationConfig(prev => ({ ...prev, priority: value }))}
                   >
-                    <SelectTrigger>
+                    <SelectTrigger aria-label="Coordination priority">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -476,7 +476,7 @@ export function AgentCoordination({ agents, selectedAgentId }: AgentCoordination
                     value={reasoningConfig.strategy}
                     onValueChange={(value) => setReasoningConfig(prev => ({ ...prev, strategy: value }))}
                   >
-                    <SelectTrigger>
+                    <SelectTrigger aria-label="Reasoning strategy">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>

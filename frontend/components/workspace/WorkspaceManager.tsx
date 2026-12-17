@@ -256,7 +256,7 @@ export function WorkspaceManager({ className }: WorkspaceManagerProps) {
         {/* Action menu */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button
+            <Button aria-label="Workspace actions"
               variant="ghost"
               size="icon"
               className={cn(
@@ -265,7 +265,7 @@ export function WorkspaceManager({ className }: WorkspaceManagerProps) {
               )}
               onClick={(e) => e.stopPropagation()}
             >
-              <MoreHorizontal className="h-4 w-4" />
+              <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-40">

@@ -182,9 +182,9 @@ export function InteractiveTerminal({ workspaceId, className, initialCwd }: Inte
           size="icon"
           className="h-5 w-5 text-muted-foreground hover:text-gray-200"
           onClick={handleClear}
-          title="Clear terminal"
+          title="Clear terminal" aria-label="Clear terminal"
         >
-          <Trash2 className="h-3 w-3" />
+          <Trash2 className="h-3 w-3" aria-hidden="true" />
         </Button>
       </div>
 

@@ -424,10 +424,10 @@ export function AttachmentCard({ attachment }: { attachment: EmailAttachment }) 
             e.stopPropagation()
             handleDownload()
           }}
-          title="Download"
+          title="Download" aria-label="Download"
           disabled={downloading}
         >
-          <Download className="h-4 w-4" />
+          <Download className="h-4 w-4" aria-hidden="true" />
         </Button>
       )}
     </div>

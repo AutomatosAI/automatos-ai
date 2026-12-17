@@ -126,8 +126,8 @@ export function HistoryTab() {
                       </div>
                     </div>
                     
-                    <Button variant="ghost" size="icon">
-                      <Eye className="w-4 h-4" />
+                    <Button aria-label="View execution details" variant="ghost" size="icon">
+                      <Eye className="w-4 h-4" aria-hidden="true" />
                     </Button>
                   </div>
                 </CardContent>

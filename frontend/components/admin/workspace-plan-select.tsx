@@ -197,9 +197,9 @@ export function WorkspacePlanSelect({
         onValueChange={handleSelect}
         disabled={disabled || saving || tiers.length === 0}
       >
-        <SelectTrigger className="h-7 w-[124px] text-xs capitalize">
+        <SelectTrigger aria-label="Workspace plan" className="h-7 w-[124px] text-xs capitalize">
           {saving ? (
-            <Loader2 className="h-3 w-3 animate-spin" />
+            <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
           ) : (
             <SelectValue placeholder="—" />
           )}
