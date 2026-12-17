@@ -9,29 +9,48 @@
  * are real.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import React from 'react'
 
-const { createMock, prepareMock, joinWaitlistMock } = vi.hoisted(() => ({
+const {
+  createMock,
+  prepareMock,
+  attemptMock,
+  authenticateWithRedirectMock,
+  setActiveMock,
+  joinWaitlistMock,
+  pushMock,
+  authState,
+  navState,
+} = vi.hoisted(() => ({
   createMock: vi.fn(),
   prepareMock: vi.fn(),
+  attemptMock: vi.fn(),
+  authenticateWithRedirectMock: vi.fn(),
+  setActiveMock: vi.fn(),
   joinWaitlistMock: vi.fn(),
+  pushMock: vi.fn(),
+  authState: { isLoaded: true },
+  navState: { params: new URLSearchParams('') },
 }))
 
 vi.mock('@clerk/nextjs', () => ({
   useSignUp: () => ({
-    isLoaded: true,
+    isLoaded: authState.isLoaded,
     signUp: {
       create: createMock,
       prepareEmailAddressVerification: prepareMock,
-      attemptEmailAddressVerification: vi.fn(),
-      authenticateWithRedirect: vi.fn(),
+      attemptEmailAddressVerification: attemptMock,
+      authenticateWithRedirect: authenticateWithRedirectMock,
     },
-    setActive: vi.fn(),
+    setActive: setActiveMock,
   }),
   useClerk: () => ({ joinWaitlist: joinWaitlistMock }),
 }))
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }))
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: pushMock, replace: vi.fn() }),
+  useSearchParams: () => navState.params,
+}))
 vi.mock('next/image', () => ({
   default: (props: { alt?: string; src?: unknown }) =>
     React.createElement('img', { alt: props.alt ?? '', src: typeof props.src === 'string' ? props.src : '' }),
@@ -53,19 +72,26 @@ const WAITLIST_MODE = { errors: [{ code: 'sign_up_restricted_waitlist', message:
 function submitSignUp(email = EMAIL) {
   fireEvent.change(screen.getByLabelText('Email'), { target: { value: email } })
   fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'correct-horse-battery' } })
-  const form = screen.getByRole('button', { name: /join waitlist/i }).closest('form')
+  const form = screen.getByRole('button', { name: /create account/i }).closest('form')
   if (!form) throw new Error('the sign-up form is not rendered')
   fireEvent.submit(form)
 }
 
 beforeEach(() => {
+  authState.isLoaded = true
+  navState.params = new URLSearchParams('')
   createMock.mockReset()
   prepareMock.mockReset()
+  attemptMock.mockReset()
+  authenticateWithRedirectMock.mockReset()
+  setActiveMock.mockReset()
   joinWaitlistMock.mockReset()
+  pushMock.mockReset()
   vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
 afterEach(() => {
+  vi.useRealTimers()
   cleanup()
   vi.restoreAllMocks()
 })
@@ -157,5 +183,166 @@ describe('SignUpForm outside waitlist mode', () => {
     expect(await screen.findByText('That email address is taken.')).toBeInTheDocument()
     expect(joinWaitlistMock).not.toHaveBeenCalled()
     expect(screen.queryByRole('heading', { name: ON_THE_LIST })).toBeNull()
+  })
+})
+
+describe('VerifyEmailForm recovery and numeric input', () => {
+  async function reachVerifyStep() {
+    createMock.mockResolvedValue({})
+    prepareMock.mockResolvedValue({})
+    render(<SignUpForm />)
+    submitSignUp()
+    await screen.findByRole('heading', { name: 'Verify Email' })
+    prepareMock.mockClear()
+  }
+
+  it('uses numeric input attributes and strips non-digit characters', async () => {
+    await reachVerifyStep()
+
+    const codeInput = screen.getByLabelText('Verification Code')
+    expect(codeInput).toHaveAttribute('inputMode', 'numeric')
+    expect(codeInput).toHaveAttribute('pattern', '[0-9]*')
+
+    fireEvent.change(codeInput, { target: { value: '12a-34b5678' } })
+    expect(codeInput).toHaveValue('123456')
+  })
+
+  it('resends verification code with confirmation and 30-second cooldown', async () => {
+    await reachVerifyStep()
+    vi.useFakeTimers()
+
+    const resendBtn = screen.getByRole('button', { name: /resend code/i })
+    expect(resendBtn).toBeEnabled()
+
+    await act(async () => {
+      fireEvent.click(resendBtn)
+      await Promise.resolve()
+    })
+
+    expect(prepareMock).toHaveBeenCalledTimes(1)
+    expect(prepareMock).toHaveBeenCalledWith({ strategy: 'email_code' })
+    expect(screen.getByRole('status')).toHaveTextContent(/new verification code/i)
+    expect(screen.getByRole('button', { name: /resend code \(30s\)/i })).toBeDisabled()
+
+    await act(async () => {
+      vi.advanceTimersByTime(10_000)
+    })
+    expect(screen.getByRole('button', { name: /resend code \(20s\)/i })).toBeDisabled()
+
+    await act(async () => {
+      vi.advanceTimersByTime(20_000)
+    })
+    expect(screen.getByRole('button', { name: /^resend code$/i })).toBeEnabled()
+  })
+
+  it('returns to sign-up form on Change email with email intact and code/error cleared', async () => {
+    await reachVerifyStep()
+    attemptMock.mockRejectedValue({ errors: [{ longMessage: 'Incorrect verification code.' }] })
+
+    const codeInput = screen.getByLabelText('Verification Code')
+    fireEvent.change(codeInput, { target: { value: '123456' } })
+    fireEvent.submit(codeInput.closest('form')!)
+    expect(await screen.findByText('Incorrect verification code.')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /change email/i }))
+
+    expect(await screen.findByRole('heading', { name: 'Create your account' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Email')).toHaveValue(EMAIL)
+    expect(screen.queryByText('Incorrect verification code.')).toBeNull()
+
+    // Re-entering verification starts with an empty code
+    submitSignUp()
+    await screen.findByRole('heading', { name: 'Verify Email' })
+    expect(screen.getByLabelText('Verification Code')).toHaveValue('')
+  })
+
+  it('redirects to sanitized redirect_url after email verification completes', async () => {
+    navState.params = new URLSearchParams('redirect_url=/marketplace?tab=agents')
+    attemptMock.mockResolvedValue({ status: 'complete', createdSessionId: 'sess_123' })
+    setActiveMock.mockResolvedValue(undefined)
+
+    await reachVerifyStep()
+    const codeInput = screen.getByLabelText('Verification Code')
+    fireEvent.change(codeInput, { target: { value: '654321' } })
+    fireEvent.submit(codeInput.closest('form')!)
+
+    await waitFor(() => expect(pushMock).toHaveBeenCalledWith('/marketplace?tab=agents'))
+  })
+})
+
+describe('SignUpForm OAuth hardening and redirect sanitization', () => {
+  it('disables all sign-up controls while OAuth redirect is pending and passes safe redirect_url', async () => {
+    navState.params = new URLSearchParams('redirect_url=/marketplace?tab=agents')
+    let rejectOAuth!: (reason?: unknown) => void
+    authenticateWithRedirectMock.mockImplementation(
+      () => new Promise((_, reject) => { rejectOAuth = reject }),
+    )
+
+    render(<SignUpForm />)
+    fireEvent.click(screen.getByRole('button', { name: /github/i }))
+
+    expect(authenticateWithRedirectMock).toHaveBeenCalledWith({
+      strategy: 'oauth_github',
+      redirectUrl: '/sso-callback?redirect_url=%2Fmarketplace%3Ftab%3Dagents',
+      redirectUrlComplete: '/marketplace?tab=agents',
+    })
+    expect(screen.getByRole('button', { name: /github/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /google/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /create account/i })).toBeDisabled()
+
+    await act(async () => {
+      rejectOAuth({ errors: [{ longMessage: 'OAuth provider is temporarily unavailable.' }] })
+      await Promise.resolve()
+    })
+
+    expect(await screen.findByText('OAuth provider is temporarily unavailable.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /github/i })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /google/i })).toBeEnabled()
+    expect(screen.getByRole('button', { name: /create account/i })).toBeEnabled()
+  })
+
+  it.each(['//evil.example', 'https://evil.example/steal', 'javascript:alert(1)'])(
+    'falls back to "/" for unsafe redirect_url %s',
+    async (unsafeUrl) => {
+      navState.params = new URLSearchParams({ redirect_url: unsafeUrl })
+      authenticateWithRedirectMock.mockResolvedValue(undefined)
+
+      render(<SignUpForm />)
+      fireEvent.click(screen.getByRole('button', { name: /google/i }))
+
+      expect(authenticateWithRedirectMock).toHaveBeenCalledWith({
+        strategy: 'oauth_google',
+        redirectUrl: '/sso-callback',
+        redirectUrlComplete: '/',
+      })
+    },
+  )
+
+  it('disables OAuth and submit controls before Clerk finishes loading', () => {
+    authState.isLoaded = false
+    render(<SignUpForm />)
+
+    expect(screen.getByRole('button', { name: /github/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /google/i })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /create account/i })).toBeDisabled()
+  })
+})
+
+describe('SignUpForm accessibility and light-mode contrast', () => {
+  it('exposes dynamic aria-label on the password visibility toggle and avoids dark-only contrast classes', () => {
+    const { container } = render(<SignUpForm />)
+
+    expect(screen.getByRole('heading', { name: 'Create your account' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /create account/i })).toBeInTheDocument()
+
+    const toggle = screen.getByRole('button', { name: 'Show password' })
+    expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'password')
+    fireEvent.click(toggle)
+    expect(screen.getByRole('button', { name: 'Hide password' })).toBeInTheDocument()
+    expect(screen.getByLabelText('Password')).toHaveAttribute('type', 'text')
+
+    expect(container.innerHTML).not.toContain('hover:text-white')
+    expect(container.innerHTML).not.toContain('bg-black/50')
+    expect(screen.getByText('Or register with')).toHaveClass('bg-card')
   })
 })
