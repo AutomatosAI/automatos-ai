@@ -34,6 +34,68 @@ const WIDGET_ICONS: Record<string, React.ComponentType<{ className?: string }>> 
   file: File,
 }
 
+interface CanvasTabProps {
+  id: string
+  title: string
+  type: string
+  isActive: boolean
+  onSelect: () => void
+  onClose: (e: React.MouseEvent) => void
+}
+
+function CanvasTab({ id, title, type, isActive, onSelect, onClose }: CanvasTabProps) {
+  const Icon = WIDGET_ICONS[type] || FileText
+  return (
+    <div
+      className={cn(
+        'group flex items-center gap-1 pr-1.5 border-r border-border',
+        'hover:bg-muted/50 transition-colors min-w-[120px] max-w-[200px]',
+        isActive
+          ? 'bg-background border-b-2 border-b-primary'
+          : 'bg-muted/20'
+      )}
+    >
+      <button
+        type="button"
+        role="tab"
+        id={`canvas-tab-${id}`}
+        aria-selected={isActive}
+        aria-controls="canvas-tabpanel"
+        tabIndex={isActive ? 0 : -1}
+        onClick={onSelect}
+        className={cn(
+          'flex flex-1 min-w-0 items-center gap-2 pl-3 pr-1 py-2 text-left',
+          'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset'
+        )}
+      >
+        <Icon className={cn(
+          'h-4 w-4 flex-shrink-0',
+          isActive ? 'text-primary' : 'text-muted-foreground'
+        )} aria-hidden="true" />
+        <span className={cn(
+          'text-sm truncate flex-1',
+          isActive ? 'text-foreground font-medium' : 'text-muted-foreground'
+        )}>
+          {title}
+        </span>
+      </button>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        aria-label={`Close ${title}`}
+        className={cn(
+          'h-5 w-5 p-0 opacity-60 hover:opacity-100 hover:bg-destructive/20',
+          'transition-opacity'
+        )}
+        onClick={onClose}
+      >
+        <X className="h-3 w-3" />
+      </Button>
+    </div>
+  )
+}
+
 export function Canvas({ className, width = 1200, onClose }: CanvasProps) {
   const widgets = useWorkspaceStore((s) => s.widgets)
   const widgetIds = useWorkspaceStore((s) => s.widgetIds)
@@ -114,59 +176,16 @@ export function Canvas({ className, width = 1200, onClose }: CanvasProps) {
             {widgetIds.map((id) => {
               const widget = widgets[id]
               if (!widget) return null
-
-              const isActive = id === effectiveActiveId
-              const Icon = WIDGET_ICONS[widget.type] || FileText
-
               return (
-                <div
+                <CanvasTab
                   key={id}
-                  className={cn(
-                    'group flex items-center gap-1 pr-1.5 border-r border-border',
-                    'hover:bg-muted/50 transition-colors min-w-[120px] max-w-[200px]',
-                    isActive
-                      ? 'bg-background border-b-2 border-b-primary'
-                      : 'bg-muted/20'
-                  )}
-                >
-                  <button
-                    type="button"
-                    role="tab"
-                    id={`canvas-tab-${id}`}
-                    aria-selected={isActive}
-                    aria-controls="canvas-tabpanel"
-                    tabIndex={isActive ? 0 : -1}
-                    onClick={() => setActiveWidget(id)}
-                    className={cn(
-                      'flex flex-1 min-w-0 items-center gap-2 pl-3 pr-1 py-2 text-left',
-                      'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset'
-                    )}
-                  >
-                    <Icon className={cn(
-                      'h-4 w-4 flex-shrink-0',
-                      isActive ? 'text-primary' : 'text-muted-foreground'
-                    )} aria-hidden="true" />
-                    <span className={cn(
-                      'text-sm truncate flex-1',
-                      isActive ? 'text-foreground font-medium' : 'text-muted-foreground'
-                    )}>
-                      {widget.title}
-                    </span>
-                  </button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon"
-                    aria-label={`Close ${widget.title}`}
-                    className={cn(
-                      'h-5 w-5 p-0 opacity-60 hover:opacity-100 hover:bg-destructive/20',
-                      'transition-opacity'
-                    )}
-                    onClick={(e) => handleCloseTab(e, id)}
-                  >
-                    <X className="h-3 w-3" />
-                  </Button>
-                </div>
+                  id={id}
+                  title={widget.title}
+                  type={widget.type}
+                  isActive={id === effectiveActiveId}
+                  onSelect={() => setActiveWidget(id)}
+                  onClose={(e) => handleCloseTab(e, id)}
+                />
               )
             })}
             </div>
