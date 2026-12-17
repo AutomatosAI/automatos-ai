@@ -8,6 +8,8 @@ import { redirect, useSearchParams } from 'next/navigation'
 import { isRouteAvailableInEdition } from '@/lib/auth-edition'
 import { getSafeRedirectUrl } from '@/lib/safe-redirect'
 
+const DEFAULT_CALLBACK_ERROR = "We couldn't complete your sign-in. Please try again."
+
 function CallbackShell({ children }: { children: React.ReactNode }) {
   return (
     <div className="min-h-screen flex items-center justify-center bg-background px-6 py-12">
@@ -20,7 +22,7 @@ function CallbackShell({ children }: { children: React.ReactNode }) {
 
 function CallbackLoadingContent({ children }: { children?: React.ReactNode }) {
   return (
-    <div className="space-y-4">
+    <div className="space-y-4" role="status" aria-live="polite">
       <Loader2
         className="mx-auto h-8 w-8 animate-spin text-primary"
         aria-hidden="true"
@@ -40,14 +42,14 @@ function CallbackLoadingContent({ children }: { children?: React.ReactNode }) {
           href="/sign-up"
           className="font-medium text-primary hover:text-primary/80 hover:underline"
         >
-          Return to sign up
+          Back to sign up
         </Link>
       </p>
     </div>
   )
 }
 
-function CallbackErrorContent() {
+function CallbackErrorContent({ message }: { message: string }) {
   return (
     <div className="space-y-4" role="alert">
       <AlertCircle
@@ -58,16 +60,14 @@ function CallbackErrorContent() {
         <h1 className="text-lg font-semibold text-foreground">
           Authentication failed
         </h1>
-        <p className="text-sm text-muted-foreground">
-          We couldn&apos;t complete your sign-in. Please try again.
-        </p>
+        <p className="text-sm text-muted-foreground">{message}</p>
       </div>
       <div className="pt-2">
         <Link
           href="/sign-up"
           className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 transition-colors"
         >
-          Return to sign up
+          Back to sign up
         </Link>
       </div>
     </div>
@@ -75,17 +75,17 @@ function CallbackErrorContent() {
 }
 
 interface ErrorBoundaryState {
-  hasError: boolean
+  errorMessage: string | null
 }
 
 class CallbackErrorBoundary extends Component<
   { children: React.ReactNode },
   ErrorBoundaryState
 > {
-  state: ErrorBoundaryState = { hasError: false }
+  state: ErrorBoundaryState = { errorMessage: null }
 
-  static getDerivedStateFromError(): ErrorBoundaryState {
-    return { hasError: true }
+  static getDerivedStateFromError(error: Error): ErrorBoundaryState {
+    return { errorMessage: error?.message || DEFAULT_CALLBACK_ERROR }
   }
 
   componentDidCatch(error: Error): void {
@@ -93,8 +93,8 @@ class CallbackErrorBoundary extends Component<
   }
 
   render() {
-    if (this.state.hasError) {
-      return <CallbackErrorContent />
+    if (this.state.errorMessage) {
+      return <CallbackErrorContent message={this.state.errorMessage} />
     }
     return this.props.children
   }
@@ -102,15 +102,14 @@ class CallbackErrorBoundary extends Component<
 
 function SSOCallbackInner() {
   const searchParams = useSearchParams()
-  const hasOAuthError = Boolean(
-    searchParams?.get('error') || searchParams?.get('error_description'),
-  )
+  const callbackError =
+    searchParams?.get('error_description') || searchParams?.get('error')
   const fallbackRedirectUrl = getSafeRedirectUrl(
     searchParams?.get('redirect_url'),
   )
 
-  if (hasOAuthError) {
-    return <CallbackErrorContent />
+  if (callbackError) {
+    return <CallbackErrorContent message={callbackError} />
   }
 
   return (
@@ -132,6 +131,7 @@ export default function SSOCallbackPage() {
   if (!isRouteAvailableInEdition('/sso-callback')) {
     redirect('/')
   }
+
   return (
     <CallbackShell>
       <Suspense fallback={<CallbackLoadingContent />}>

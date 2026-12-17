@@ -4,6 +4,7 @@
  * PRD-287 §4.4 — the list, top to bottom: search, filters, a count, the models grouped by provider,
  * "Show more" while the server has more, and the footer. The arrow keys walk the rows.
  */
+import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import { Loader2 } from 'lucide-react'
 
 import { ErrorState } from '@/components/shared/error-state'
@@ -49,11 +50,25 @@ function MoreButton({ browser }: { browser: ModelBrowser }) {
 
 function Groups({ browser, mode, permission }: ModelListProps) {
   const { catalog } = browser
+  const groupsRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    const el = groupsRef.current
+    if (!el) return
+    const onKeyDown = (event: KeyboardEvent) => {
+      moveRowFocus({
+        key: event.key,
+        currentTarget: el,
+        preventDefault: () => event.preventDefault(),
+      } as unknown as ReactKeyboardEvent<HTMLElement>)
+    }
+    el.addEventListener('keydown', onKeyDown)
+    return () => el.removeEventListener('keydown', onKeyDown)
+  }, [browser.groups.length, catalog.loading, catalog.failed])
   if (catalog.loading) return <LoadingState variant="inline" label={LOADING_MODELS} />
   if (catalog.failed) return <ErrorState description={MODELS_FAILED} onRetry={catalog.retry} className="py-6" />
   if (browser.groups.length === 0) return <p className="py-4 text-sm text-muted-foreground" data-testid="no-models">{NO_MODELS}</p>
   return (
-    <div className="space-y-4" onKeyDown={moveRowFocus} data-testid="model-groups">
+    <div ref={groupsRef} className="space-y-4" data-testid="model-groups">
       {browser.groups.map((group: ModelGroup) => (
         <ProviderGroupSection
           key={group.provider}

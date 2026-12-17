@@ -98,4 +98,27 @@ describe('WorkspaceProvider', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(localStorage.getItem('last_active_workspace')).toBe('ws-paused')
   })
+
+  it('resolves /api/workspaces/current base URL via apiBaseUrl() runtime injection', async () => {
+    const win = window as Window & { __NEXT_PUBLIC_API_URL__?: string }
+    const previous = win.__NEXT_PUBLIC_API_URL__
+    win.__NEXT_PUBLIC_API_URL__ = 'https://runtime-api.automatos.test/'
+    try {
+      const answered = vi.fn(async () => ({ id: 'ws-rt', name: 'Runtime', settings: {} }))
+      const fetchMock = vi.fn(async () => ({ ok: true, status: 200, json: answered }))
+      globalThis.fetch = fetchMock as unknown as typeof fetch
+
+      const client = new QueryClient()
+      render(<QueryClientProvider client={client}><WorkspaceProvider><div /></WorkspaceProvider></QueryClientProvider>)
+      await settled(answered)
+
+      expect(fetchMock).toHaveBeenCalledWith(
+        'https://runtime-api.automatos.test/api/workspaces/current',
+        expect.any(Object),
+      )
+    } finally {
+      if (previous === undefined) delete win.__NEXT_PUBLIC_API_URL__
+      else win.__NEXT_PUBLIC_API_URL__ = previous
+    }
+  })
 })

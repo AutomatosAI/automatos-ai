@@ -96,7 +96,7 @@ describe('/sso-callback page', () => {
     expect(container.firstChild).toHaveClass('min-h-screen', 'bg-background')
     expect(screen.getByRole('heading', { name: 'Completing sign-in...' })).toBeInTheDocument()
     expect(screen.getByText('Please wait while we finish authenticating your account.')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Return to sign up' })).toHaveAttribute('href', '/sign-up')
+    expect(screen.getByRole('link', { name: 'Back to sign up' })).toHaveAttribute('href', '/sign-up')
     expect(screen.getByTestId('clerk-sso-callback')).toBeInTheDocument()
 
     const props = callbackPropsMock.mock.calls[0][0]
@@ -136,7 +136,8 @@ describe('/sso-callback page', () => {
 
     expect(screen.getByRole('alert')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Authentication failed' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Return to sign up' })).toHaveAttribute('href', '/sign-up')
+    expect(screen.getByText('access_denied')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Back to sign up' })).toHaveAttribute('href', '/sign-up')
     expect(screen.queryByTestId('clerk-sso-callback')).toBeNull()
   })
 
@@ -148,7 +149,8 @@ describe('/sso-callback page', () => {
 
     expect(screen.getByRole('alert')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Authentication failed' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Return to sign up' })).toHaveAttribute('href', '/sign-up')
+    expect(screen.getByText('Clerk callback failure')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Back to sign up' })).toHaveAttribute('href', '/sign-up')
   })
 
   it.each(['local', 'enterprise'] as const)(

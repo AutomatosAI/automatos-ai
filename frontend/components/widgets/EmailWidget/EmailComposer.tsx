@@ -198,18 +198,21 @@ export function EmailComposer({
   // ---------------------------------------------------------------------------
   if (isMinimized) {
     return (
-      <div
+      <button
+        type="button"
         className={cn(
-          'flex items-center justify-between px-3 py-2',
-          'bg-muted/50 border-t border-border/30 cursor-pointer'
+          'w-full text-left flex items-center justify-between px-3 py-2',
+          'bg-muted/50 border-t border-border/30 cursor-pointer',
+          'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset'
         )}
         onClick={onMinimize}
+        aria-expanded={false}
       >
         <span className="text-sm font-medium truncate">
           {replyTo ? `Re: ${replyTo.subject}` : 'New Message'}
         </span>
-        <ChevronUp className="h-4 w-4 text-muted-foreground" />
-      </div>
+        <ChevronUp className="h-4 w-4 text-muted-foreground" aria-hidden="true" />
+      </button>
     )
   }
 

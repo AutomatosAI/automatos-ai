@@ -233,7 +233,13 @@ function AutoChatTab({ currentPage, onClose }: { currentPage: string; onClose?: 
         {threadsOpen && (
           <>
             {/* Click-outside catcher */}
-            <div className="fixed inset-0 z-10" onClick={() => setThreadsOpen(false)} />
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label="Close threads menu"
+              className="fixed inset-0 z-10 cursor-default"
+              onClick={() => setThreadsOpen(false)}
+            />
             <div className="absolute left-2 right-2 top-7 z-20 overflow-hidden rounded-xl border border-border/60 bg-background/95 backdrop-blur-xl shadow-xl">
               <button
                 onClick={startNewThread}
@@ -593,7 +599,7 @@ export function AutoWidget({
   }
 
   return (
-    <div className={`fixed ${positionClasses[position]} z-[60]`}>
+    <div className={`fixed ${positionClasses[position]} z-40`}>
       <AnimatePresence mode="wait">
         {isOpen && (
           <motion.div

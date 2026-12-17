@@ -1468,13 +1468,21 @@ function themeIdPath(themeId: string): string {
 
 /** The error `request` throws for a non-2xx response. */
 export interface ApiHttpError extends Error {
-  /** The HTTP status (absent on a 401, whose message names the sign-in instead). */
+  /** The HTTP status code returned by the API. */
   status?: number
   /** PRD-261 §2.2: the parsed JSON body, when the response had one (step-up's top-level `clerk_error`). */
   body?: unknown
   /** The response's headers, such as a 429's `Retry-After`. */
   headers?: Headers
+  /** True when the failure is a transient client-side auth error that may be retried. */
+  retryable?: boolean
+  /** Machine-readable error code for client-side auth errors. */
+  code?: string
 }
+
+export const SESSION_EXPIRED_MESSAGE = 'Your session has expired. Sign in again to continue.'
+export const CLERK_TOKEN_TIMEOUT_MS = 8_000
+const TOKEN_TIMEOUT = Symbol('clerk-token-timeout')
 
 /**
  * The error for a non-2xx response: the message is the body's `detail` (a string, or the JSON of a structured
@@ -1501,10 +1509,7 @@ async function httpErrorOf(response: Response): Promise<ApiHttpError> {
   const attached = { headers: response.headers, ...(errorBody === undefined ? {} : { body: errorBody }) }
   if (response.status === 401) {
     reportUnauthorized(errorBody)
-    return Object.assign(new Error(
-      'HTTP 401: Unauthorized (missing/invalid Clerk token). ' +
-      'Make sure you are signed in and the API client is configured with Clerk.'
-    ), attached)
+    return Object.assign(new Error(SESSION_EXPIRED_MESSAGE), { status: 401, ...attached })
   }
   return Object.assign(new Error(detail || `HTTP ${response.status}`), { status: response.status, ...attached })
 }
@@ -1568,21 +1573,34 @@ class ApiClient {
     return headers
   }
 
-  /** The Clerk token, or null when there is no getter, it fails, or it takes over 2 s. */
+  /**
+   * The Clerk token, or null when there is no getter or it returns null (e.g. local/enterprise or
+   * signed-out public routes). If the getter exceeds `CLERK_TOKEN_TIMEOUT_MS`, abort with a
+   * retryable auth error rather than sending an unauthenticated request.
+   */
   private async clerkTokenOrNull(): Promise<string | null> {
     if (!this.getClerkToken) return null
+    let timerId: ReturnType<typeof setTimeout> | undefined
     try {
-      // Add 2 second timeout to prevent hanging indefinitely
       const tokenPromise = this.getClerkToken()
-      const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000))
-      const token = await Promise.race([tokenPromise, timeoutPromise])
-      if (!token) {
-        console.warn('⚠️ Clerk token fetch timed out after 2s - proceeding without auth')
+      const timeoutPromise = new Promise<typeof TOKEN_TIMEOUT>((resolve) => {
+        timerId = setTimeout(() => resolve(TOKEN_TIMEOUT), CLERK_TOKEN_TIMEOUT_MS)
+      })
+      const result = await Promise.race([tokenPromise, timeoutPromise])
+      if (result === TOKEN_TIMEOUT) {
+        console.warn(`⚠️ Clerk token fetch timed out after ${CLERK_TOKEN_TIMEOUT_MS}ms — aborting request`)
+        throw Object.assign(new Error('Authentication timed out. Please try again.'), {
+          retryable: true,
+          code: 'auth_token_timeout',
+        })
       }
-      return token
+      return result
     } catch (error) {
+      if ((error as ApiHttpError | null)?.code === 'auth_token_timeout') throw error
       console.warn('⚠️ Failed to get Clerk token:', error)
       return null
+    } finally {
+      if (timerId !== undefined) clearTimeout(timerId)
     }
   }
 

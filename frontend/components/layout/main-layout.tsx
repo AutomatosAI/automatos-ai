@@ -208,7 +208,7 @@ function ClassicShell({ children, fullBleed, autoWidget, isMobileLayout, isStudi
             }
           >
             {isStudio ? (
-              <StudioRail />
+              <StudioRail onNavigate={() => setMobileMenuOpen(false)} />
             ) : (
               <MobileSidebar onNavigate={() => setMobileMenuOpen(false)} />
             )}
