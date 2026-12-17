@@ -5,9 +5,10 @@ import { useRouter, useSearchParams } from 'next/navigation'
 import { useAuth, useUser, SignIn, SignUp } from '@clerk/nextjs'
 import { useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '@/lib/api-client'
+import { apiBaseUrl } from '@/lib/api-base-url'
 import { forgetMenus } from '@/lib/menu/forget'
 import { resetNonQueryWorkspaceStores } from '@/components/workspace-provider'
-import { CheckCircle2, AlertCircle, Loader2, Mail } from 'lucide-react'
+import { ArrowLeft, CheckCircle2, AlertCircle, Loader2, Mail, RotateCcw } from 'lucide-react'
 import Link from 'next/link'
 import { SaasOnlyNotice } from '@/components/local/saas-only-notice'
 import { isRouteAvailableInEdition } from '@/lib/auth-edition'
@@ -86,7 +87,7 @@ function AcceptInvitationInner() {
             setInfoError('No invitation token provided in the link.')
             return
         }
-        const baseUrl = process.env.NEXT_PUBLIC_API_URL || ''
+        const baseUrl = apiBaseUrl()
         fetch(`${baseUrl}/api/team/invitation-info?token=${encodeURIComponent(token)}`)
             .then(async (r) => {
                 if (!r.ok) {
@@ -127,7 +128,11 @@ function AcceptInvitationInner() {
             .then((res) => {
                 setAccepted(res)
                 if (typeof window !== 'undefined') {
-                    localStorage.setItem('last_active_workspace', res.workspace_id)
+                    try {
+                        localStorage.setItem('last_active_workspace', res.workspace_id)
+                    } catch {
+                        // Ignore blocked storage environments.
+                    }
                 }
                 setTimeout(() => router.push('/chat'), 1500)
             })
@@ -195,6 +200,7 @@ function AcceptInvitationInner() {
                 inviteEmail={info.email}
                 signedInEmail={signedInEmail}
                 isMismatch={isMismatch}
+                onRetry={() => setAcceptError(null)}
                 onSwitchAccount={() => switchAccountOnInvite(queryClient, signOut, redirectBack)}
             />
         )
@@ -214,35 +220,50 @@ function SignUpInvitationState({ info, token }: { info: InvitationInfo; token: s
     // Pre-fill email and offer sign-up; Clerk will route the user back here.
     const redirectBack = `/accept-invitation?token=${encodeURIComponent(token)}`
     return (
-        <Shell wide>
-            <div className="space-y-6">
-                <div className="text-center space-y-2">
-                    <Mail className="w-8 h-8 text-primary mx-auto" />
-                    <h1 className="text-2xl font-semibold">
+        <div className="min-h-screen flex items-center justify-center bg-background px-4 py-8 sm:px-6">
+            <div className="relative z-10 w-full max-w-[400px] space-y-6">
+                <header className="flex flex-col items-center text-center">
+                    <div
+                        aria-hidden="true"
+                        className="mb-4 flex h-12 w-12 items-center justify-center rounded-full border border-border/60 bg-muted/60"
+                    >
+                        <Mail className="h-5 w-5 text-muted-foreground" />
+                    </div>
+                    <h1 className="text-2xl font-semibold tracking-tight text-foreground">
                         Join {info.workspace_name}
                     </h1>
-                    <p className="text-muted-foreground text-sm">
+                    <p className="mt-2 text-sm leading-relaxed text-muted-foreground">
                         {info.inviter_name ? `${info.inviter_name} invited you` : "You've been invited"} to collaborate as{' '}
-                        <span className="text-foreground font-medium">{info.role}</span>.
+                        <span className="font-medium text-foreground">{info.role}</span>.
+                        <br />
+                        Sign up with <span className="font-medium text-foreground">{info.email}</span> to accept.
                     </p>
-                    <p className="text-xs text-muted-foreground/70">
-                        Sign up with <span className="text-foreground">{info.email}</span> to accept.
-                    </p>
-                </div>
+                </header>
 
                 <SignUp
                     appearance={{
                         elements: {
-                            rootBox: 'mx-auto',
-                            card: 'bg-card border border-border',
+                            rootBox: 'w-full mx-auto',
+                            cardBox: 'w-full shadow-none',
+                            card: 'w-full bg-card border border-border rounded-2xl shadow-sm',
                         },
                     }}
                     initialValues={{ emailAddress: info.email }}
                     redirectUrl={redirectBack}
                     signInUrl={`/sign-in?redirect_url=${encodeURIComponent(redirectBack)}`}
                 />
+
+                <div className="flex justify-center">
+                    <Link
+                        href="/chat"
+                        className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
+                    >
+                        <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                        Back to chat
+                    </Link>
+                </div>
             </div>
-        </Shell>
+        </div>
     )
 }
 
@@ -251,6 +272,7 @@ interface AcceptErrorStateProps {
     inviteEmail: string
     signedInEmail: string | null
     isMismatch: boolean
+    onRetry: () => void
     onSwitchAccount: () => Promise<void>
 }
 
@@ -259,6 +281,7 @@ function AcceptErrorState({
     inviteEmail,
     signedInEmail,
     isMismatch,
+    onRetry,
     onSwitchAccount,
 }: AcceptErrorStateProps) {
     const [switchingAccount, setSwitchingAccount] = useState(false)
@@ -279,6 +302,17 @@ function AcceptErrorState({
                 <AlertCircle className="w-12 h-12 text-destructive" />
                 <h1 className="text-2xl font-semibold">Could not accept invitation</h1>
                 <p className="text-muted-foreground text-sm">{error}</p>
+                {!isMismatch && (
+                    <button
+                        type="button"
+                        data-testid="accept-invite-retry"
+                        onClick={onRetry}
+                        className="inline-flex items-center justify-center gap-1.5 rounded-md bg-primary px-4 py-2 text-xs font-medium text-primary-foreground hover:bg-primary/90"
+                    >
+                        <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
+                        Retry
+                    </button>
+                )}
                 {isMismatch && signedInEmail && (
                     <>
                         <p className="text-xs text-warning">
@@ -305,10 +339,10 @@ function AcceptErrorState({
     )
 }
 
-function Shell({ children, wide = false }: { children: React.ReactNode; wide?: boolean }) {
+function Shell({ children }: { children: React.ReactNode }) {
     return (
         <div className="min-h-screen flex items-center justify-center bg-background px-6 py-12">
-            <div className={`relative z-10 w-full ${wide ? 'max-w-md' : 'max-w-sm'} bg-card border border-border rounded-md p-8`}>
+            <div className="relative z-10 w-full max-w-sm bg-card border border-border rounded-md p-8">
                 {children}
             </div>
         </div>

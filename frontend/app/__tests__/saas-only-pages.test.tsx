@@ -75,7 +75,7 @@ const pages = {
   devReset: () => import('@/app/dev/reset-onboarding/page'),
 }
 
-async function load(edition: 'local' | 'saas', key: keyof typeof pages) {
+async function load(edition: 'local' | 'saas' | 'enterprise', key: keyof typeof pages) {
   vi.stubEnv('NEXT_PUBLIC_AUTH_EDITION', edition)
   const mod = await pages[key]()
   return mod.default
@@ -152,6 +152,17 @@ describe('/accept-invitation', () => {
 
     expect(screen.getByTestId('saas-only-notice')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Invitations' })).toBeInTheDocument()
+    expect(globalThis.fetch).not.toHaveBeenCalled()
+  })
+
+  it('enterprise: renders Enterprise-specific notice copy instead of local copy; no Clerk hook runs', async () => {
+    const AcceptInvitationPage = await load('enterprise', 'invitation')
+    render(<AcceptInvitationPage />)
+
+    expect(screen.getByTestId('saas-only-notice')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Invitations' })).toBeInTheDocument()
+    expect(screen.getByText(/identity provider/i)).toBeInTheDocument()
+    expect(screen.queryByText(NOTICE)).toBeNull()
     expect(globalThis.fetch).not.toHaveBeenCalled()
   })
 
