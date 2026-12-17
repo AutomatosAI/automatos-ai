@@ -563,15 +563,32 @@ export function AnalyticsComposio({ days }: Props) {
                     <Fragment key={agent.agent_id}>
                       <tr
                         className="border-b border-border/30 hover:bg-secondary/20 transition-colors cursor-pointer"
-                        onClick={() => toggleAgent(agent.agent_id)}
+                        onClick={(e) => {
+                          if (
+                            (e.target as HTMLElement).closest('button, a, input, select, textarea, [role="button"], [role="menuitem"]') ||
+                            window.getSelection()?.toString()
+                          ) {
+                            return
+                          }
+                          toggleAgent(agent.agent_id)
+                        }}
                       >
                         <td className="p-4">
                           {isExpanded
-                            ? <ChevronDown className="w-4 h-4 text-muted-foreground" />
-                            : <ChevronRight className="w-4 h-4 text-muted-foreground" />
+                            ? <ChevronDown className="w-4 h-4 text-muted-foreground" aria-hidden="true" />
+                            : <ChevronRight className="w-4 h-4 text-muted-foreground" aria-hidden="true" />
                           }
                         </td>
-                        <td className="p-4 font-medium text-sm">{agent.agent_name}</td>
+                        <td className="p-4 font-medium text-sm">
+                          <button
+                            type="button"
+                            aria-expanded={isExpanded}
+                            onClick={() => toggleAgent(agent.agent_id)}
+                            className="text-left font-medium text-sm rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                          >
+                            {agent.agent_name}
+                          </button>
+                        </td>
                         <td className="p-4 text-sm">{agent.tools.length} tool{agent.tools.length !== 1 ? 's' : ''}</td>
                         <td className="p-4 text-sm font-medium">{totalUsage}</td>
                       </tr>

@@ -110,7 +110,7 @@ export function Canvas({ className, width = 1200, onClose }: CanvasProps) {
       <div className="flex-shrink-0 border-b border-border bg-muted/30">
         <div className="flex items-center">
           <ScrollArea className="flex-1">
-            <div className="flex" role="tablist" aria-label="Open widgets" onKeyDown={handleTabKeyDown}>
+            <div className="flex" role="tablist" tabIndex={-1} aria-label="Open widgets" onKeyDown={handleTabKeyDown}>
             {widgetIds.map((id) => {
               const widget = widgets[id]
               if (!widget) return null
@@ -121,32 +121,40 @@ export function Canvas({ className, width = 1200, onClose }: CanvasProps) {
               return (
                 <div
                   key={id}
-                  role="tab"
-                  id={`canvas-tab-${id}`}
-                  aria-selected={isActive}
-                  aria-controls="canvas-tabpanel"
-                  tabIndex={isActive ? 0 : -1}
-                  onClick={() => setActiveWidget(id)}
                   className={cn(
-                    'group flex items-center gap-2 px-3 py-2 border-r border-border cursor-pointer',
+                    'group flex items-center gap-1 pr-1.5 border-r border-border',
                     'hover:bg-muted/50 transition-colors min-w-[120px] max-w-[200px]',
-                    'focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 focus-visible:ring-inset',
                     isActive
                       ? 'bg-background border-b-2 border-b-primary'
                       : 'bg-muted/20'
                   )}
                 >
-                  <Icon className={cn(
-                    'h-4 w-4 flex-shrink-0',
-                    isActive ? 'text-primary' : 'text-muted-foreground'
-                  )} />
-                  <span className={cn(
-                    'text-sm truncate flex-1',
-                    isActive ? 'text-foreground font-medium' : 'text-muted-foreground'
-                  )}>
-                    {widget.title}
-                  </span>
+                  <button
+                    type="button"
+                    role="tab"
+                    id={`canvas-tab-${id}`}
+                    aria-selected={isActive}
+                    aria-controls="canvas-tabpanel"
+                    tabIndex={isActive ? 0 : -1}
+                    onClick={() => setActiveWidget(id)}
+                    className={cn(
+                      'flex flex-1 min-w-0 items-center gap-2 pl-3 pr-1 py-2 text-left',
+                      'focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset'
+                    )}
+                  >
+                    <Icon className={cn(
+                      'h-4 w-4 flex-shrink-0',
+                      isActive ? 'text-primary' : 'text-muted-foreground'
+                    )} aria-hidden="true" />
+                    <span className={cn(
+                      'text-sm truncate flex-1',
+                      isActive ? 'text-foreground font-medium' : 'text-muted-foreground'
+                    )}>
+                      {widget.title}
+                    </span>
+                  </button>
                   <Button
+                    type="button"
                     variant="ghost"
                     size="icon"
                     aria-label={`Close ${widget.title}`}

@@ -393,38 +393,41 @@ export function AttachmentCard({ attachment }: { attachment: EmailAttachment }) 
   return (
     <div
       className={cn(
-        'flex items-center gap-3 px-3 py-2.5 rounded-lg',
+        'flex items-center gap-2 px-2 py-1.5 rounded-lg',
         'bg-muted/40 border border-border/40',
         'hover:bg-muted/60 hover:border-border/60 transition-colors',
-        'group cursor-pointer'
+        'group'
       )}
-      onClick={handleDownload}
-      role="button"
-      tabIndex={0}
     >
-      <div className="text-xl flex-shrink-0">
-        {getFileIcon(attachment.mimeType)}
-      </div>
+      <button
+        type="button"
+        onClick={handleDownload}
+        disabled={downloading}
+        className="flex flex-1 min-w-0 items-center gap-3 px-1 py-1 text-left rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+      >
+        <div className="text-xl flex-shrink-0" aria-hidden="true">
+          {getFileIcon(attachment.mimeType)}
+        </div>
 
-      <div className="flex-1 min-w-0">
-        <div className="text-sm font-medium truncate text-foreground/90">
-          {attachment.filename}
+        <div className="flex-1 min-w-0">
+          <div className="text-sm font-medium truncate text-foreground/90">
+            {attachment.filename}
+          </div>
+          <div className="text-xs text-muted-foreground">
+            {formatFileSize(attachment.size)}
+          </div>
         </div>
-        <div className="text-xs text-muted-foreground">
-          {formatFileSize(attachment.size)}
-        </div>
-      </div>
+      </button>
 
       {(apiPath || downloadUrl) && (
         <Button
+          type="button"
           variant="ghost"
           size="icon"
-          className="h-8 w-8 flex-shrink-0 opacity-0 group-hover:opacity-100 transition-opacity"
-          onClick={(e) => {
-            e.stopPropagation()
-            handleDownload()
-          }}
+          className="h-8 w-8 flex-shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity"
+          onClick={handleDownload}
           title="Download"
+          aria-label={`Download ${attachment.filename}`}
           disabled={downloading}
         >
           <Download className="h-4 w-4" />

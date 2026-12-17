@@ -357,7 +357,18 @@ function ActivityTableRow({ item: it, onRowClick }: { item: ActivityFeedItem; on
   const tone = toneFor(agName)
   const kind = statusKind(it.status)
   return (
-    <tr onClick={() => onRowClick(it)} style={{ cursor: 'pointer' }}>
+    <tr
+      onClick={(e) => {
+        if (
+          (e.target as HTMLElement).closest('button, a, input, select, textarea, [role="button"], [role="menuitem"]') ||
+          window.getSelection()?.toString()
+        ) {
+          return
+        }
+        onRowClick(it)
+      }}
+      style={{ cursor: 'pointer' }}
+    >
       <td className="mono">
         <div>{fmtClock(it.started_at)}</div>
         <div
@@ -376,7 +387,13 @@ function ActivityTableRow({ item: it, onRowClick }: { item: ActivityFeedItem; on
         {typeWord(it.type)}
       </td>
       <td>
-        <div className="nm">{numberedTitle(it.number, it.name)}</div>
+        <button
+          type="button"
+          onClick={() => onRowClick(it)}
+          className="nm block text-left rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        >
+          {numberedTitle(it.number, it.name)}
+        </button>
         {it.summary && (
           <div
             style={{

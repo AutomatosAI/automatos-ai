@@ -357,15 +357,28 @@ function TableView({
         <tbody>
           {needsYouFirst(missions).map((m) => {
             return (
-              <tr key={m.id} onClick={() => onOpen(m.id)}>
+              <tr
+                key={m.id}
+                onClick={(e) => {
+                  if (
+                    (e.target as HTMLElement).closest('button, a, input, select, textarea, [role="button"], [role="menuitem"]') ||
+                    window.getSelection()?.toString()
+                  ) {
+                    return
+                  }
+                  onOpen(m.id)
+                }}
+              >
                 <td className="mono">
                   <span style={{ color: 'hsl(var(--accent))', fontWeight: 700 }}>
                     {shortId(m.id)}
                   </span>
                 </td>
                 <td>
-                  <div
-                    className="nm"
+                  <button
+                    type="button"
+                    onClick={() => onOpen(m.id)}
+                    className="nm block text-left rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                     style={{
                       overflow: 'hidden',
                       textOverflow: 'ellipsis',
@@ -374,7 +387,7 @@ function TableView({
                     }}
                   >
                     {m.goal}
-                  </div>
+                  </button>
                 </td>
                 <td>
                   <MissionStatusCell mission={m} />
