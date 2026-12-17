@@ -26,6 +26,7 @@ import shlex
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from sandbox_client import WorkspaceSandboxClient, execute_workspace_command
 from url_guard import is_render_request_blocked, validate_http_url
 from worker_config import max_binary_write_bytes
 from workspace_manager import SecurityError, WorkspaceManager
