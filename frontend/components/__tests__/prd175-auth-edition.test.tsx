@@ -82,9 +82,12 @@ describe('PRD-175 — providers.tsx mount gate', () => {
     // The local branch mounts LocalAuthProvider instead of ClerkProvider.
     expect(src).toContain('LocalAuthProvider')
     // The `Providers` component itself must NOT return ClerkProvider directly —
-    // its top-level element is the edition-aware AuthBoundary, so no Clerk symbol
-    // is reached in `local`.
-    expect(src).toMatch(/export function Providers[\s\S]*?return\s*\(\s*<AuthBoundary/)
+    // it delegates auth to the edition-aware AuthBoundary (inside ThemeProvider
+    // so Clerk appearance can read the active theme), so no Clerk symbol is
+    // reached in `local`.
+    const providersFn = src.slice(src.indexOf('export function Providers'))
+    expect(providersFn).toContain('<AuthBoundary>')
+    expect(providersFn).not.toContain('<ClerkProvider')
     // And the `local` branch short-circuits before any ClerkProvider is rendered.
     expect(src).toMatch(/if\s*\(\s*!isSaaS\s*\)[\s\S]*?LocalAuthProvider/)
   })
