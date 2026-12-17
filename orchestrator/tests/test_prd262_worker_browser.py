@@ -144,7 +144,9 @@ def test_the_parity_job_checks_the_built_worker():
         "docker run --rm --entrypoint python parity-wk-local -c 'import playwright'",
     ):
         assert needle in script, needle
-    # The render uses the worker's own launch arguments.
+    # The render uses the worker's own launch arguments (without --disable-web-security).
     executor = (WORKER / "executor.py").read_text()
-    for arg in ("--no-sandbox", "--disable-dev-shm-usage", "--allow-file-access-from-files", "--disable-web-security"):
+    for arg in ("--no-sandbox", "--disable-dev-shm-usage", "--allow-file-access-from-files"):
         assert f'"{arg}"' in executor and f'"{arg}"' in script, arg
+    assert '"--disable-web-security"' not in executor
+    assert '"--disable-web-security"' not in script
