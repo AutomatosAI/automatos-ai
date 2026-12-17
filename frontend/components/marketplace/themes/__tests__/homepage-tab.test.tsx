@@ -165,4 +165,38 @@ describe('the Marketplace’s Themes tab', () => {
     expect(screen.getByRole('tab', { name: 'Skills' })).toHaveAttribute('data-state', 'active')
     expect(screen.getByLabelText('Search the marketplace')).toHaveValue('pdf-tools')
   })
+
+  it('shows dynamic edge fade cues when category tabs overflow and centers the active tab', () => {
+    const scrollIntoView = vi.fn()
+    const origScrollIntoView = HTMLElement.prototype.scrollIntoView
+    HTMLElement.prototype.scrollIntoView = scrollIntoView
+
+    try {
+      nav.params = new URLSearchParams({ tab: 'capabilities' })
+      render(<MarketplaceHomepage />)
+
+      const tablist = screen.getByRole('tablist', { name: 'Marketplace categories' })
+      Object.defineProperty(tablist, 'scrollWidth', { configurable: true, value: 520 })
+      Object.defineProperty(tablist, 'clientWidth', { configurable: true, value: 350 })
+      Object.defineProperty(tablist, 'scrollLeft', { configurable: true, writable: true, value: 0 })
+
+      fireEvent.scroll(tablist)
+      expect(screen.getByTestId('marketplace-tabs-fade-right')).toBeInTheDocument()
+      expect(screen.queryByTestId('marketplace-tabs-fade-left')).not.toBeInTheDocument()
+
+      ;(tablist as { scrollLeft: number }).scrollLeft = 80
+      fireEvent.scroll(tablist)
+      expect(screen.getByTestId('marketplace-tabs-fade-left')).toBeInTheDocument()
+      expect(screen.getByTestId('marketplace-tabs-fade-right')).toBeInTheDocument()
+
+      chooseTab('Playbooks')
+      expect(scrollIntoView).toHaveBeenCalledWith({
+        block: 'nearest',
+        inline: 'center',
+        behavior: 'smooth',
+      })
+    } finally {
+      HTMLElement.prototype.scrollIntoView = origScrollIntoView
+    }
+  })
 })

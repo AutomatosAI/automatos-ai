@@ -7,6 +7,7 @@
  * (lib/provenance.ts). The answer is yes, with the media kind and the date, or no.
  */
 import { useRef, useState, type ChangeEvent } from 'react'
+import { Button } from '@/components/ui/button'
 import {
   CONTENT_CREDENTIALS_VERIFY_URL,
   ProvenanceCheckError,
@@ -61,7 +62,7 @@ function AnswerPanel({ answer }: { answer: ProvenanceAnswer }) {
   )
 }
 
-function StatePanel({ state }: { state: CheckState }) {
+function StatePanel({ state, onRetry }: { state: CheckState; onRetry?: () => void }) {
   if (state.step === 'idle') return null
   return (
     <div className="space-y-3 rounded-lg border border-border bg-card p-4 text-card-foreground">
@@ -76,7 +77,16 @@ function StatePanel({ state }: { state: CheckState }) {
       {state.step === 'hashing' && <p className="text-sm text-muted-foreground">Fingerprinting the file on this device…</p>}
       {state.step === 'checking' && <p className="text-sm text-muted-foreground">Checking the fingerprint…</p>}
       {state.step === 'answered' && <AnswerPanel answer={state.answer} />}
-      {state.step === 'failed' && <p role="alert" className="text-sm text-destructive">{state.message}</p>}
+      {state.step === 'failed' && (
+        <div className="space-y-3">
+          <p role="alert" className="text-sm text-destructive">{state.message}</p>
+          {onRetry && (
+            <Button type="button" variant="outline" size="sm" onClick={onRetry}>
+              Retry
+            </Button>
+          )}
+        </div>
+      )}
     </div>
   )
 }
@@ -85,10 +95,10 @@ function StatePanel({ state }: { state: CheckState }) {
 export function ProvenanceCheck() {
   const [state, setState] = useState<CheckState>({ step: 'idle' })
   const latest = useRef(0)
+  const lastFile = useRef<File | null>(null)
 
-  const onFile = async (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0]
-    if (!file) return
+  const runCheck = async (file: File) => {
+    lastFile.current = file
     const run = latest.current + 1
     latest.current = run
     const fileName = file.name
@@ -104,6 +114,17 @@ export function ProvenanceCheck() {
       if (latest.current !== run) return
       setState({ step: 'failed', fileName, message: failureMessage(error) })
     }
+  }
+
+  const onFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0]
+    event.target.value = ''
+    if (!file) return
+    await runCheck(file)
+  }
+
+  const onRetry = () => {
+    if (lastFile.current) void runCheck(lastFile.current)
   }
 
   return (
@@ -123,7 +144,7 @@ export function ProvenanceCheck() {
         </p>
       </div>
       <div aria-live="polite">
-        <StatePanel state={state} />
+        <StatePanel state={state} onRetry={lastFile.current ? onRetry : undefined} />
       </div>
       <p className="text-sm text-muted-foreground">
         Files that carry Content Credentials (C2PA), from Automatos or any other tool, can also be checked at{' '}

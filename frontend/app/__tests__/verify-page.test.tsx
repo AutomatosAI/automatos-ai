@@ -87,6 +87,32 @@ describe('/verify — check a file without uploading it', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Too many checks from your address')
   })
 
+  it('lets the user retry the exact same file after a failure and resets the file input', async () => {
+    get
+      .mockRejectedValueOnce(Object.assign(new Error('Too many checks'), { status: 429 }))
+      .mockResolvedValueOnce({ made_by_automatos_ai: true, kind: 'video', date: '2026-10-19' })
+      .mockResolvedValueOnce({ made_by_automatos_ai: false })
+
+    render(<VerifyPage />)
+
+    const input = screen.getByLabelText('Choose a file to check') as HTMLInputElement
+    const file = new File(['frames'], 'clip.mp4', { type: 'video/mp4' })
+    fireEvent.change(input, { target: { files: [file] } })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Too many checks from your address')
+    expect(input.value).toBe('')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+
+    expect(await screen.findByText('Made by Automatos AI: yes')).toBeInTheDocument()
+    expect(get).toHaveBeenCalledTimes(2)
+
+    // Re-selecting the same file triggers onChange again
+    fireEvent.change(input, { target: { files: [file] } })
+    expect(await screen.findByText('Made by Automatos AI: no')).toBeInTheDocument()
+    expect(get).toHaveBeenCalledTimes(3)
+  })
+
   it('links Content Credentials for C2PA files', () => {
     render(<VerifyPage />)
     const link = screen.getByRole('link', { name: 'contentcredentials.org/verify' })

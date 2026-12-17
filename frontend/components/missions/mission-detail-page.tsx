@@ -10,7 +10,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Textarea } from '@/components/ui/textarea'
-import { PageHeader } from '@/components/shared'
+import { PageHeader, ErrorState } from '@/components/shared'
 import {
   Dialog,
   DialogContent,
@@ -20,6 +20,12 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog'
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetTitle,
+} from '@/components/ui/sheet'
 import {
   ResizableHandle,
   ResizablePanel,
@@ -34,8 +40,10 @@ import { MissionResultsPanel } from './mission-results-panel'
 import { MissionFieldPanel } from './mission-field-panel'
 import { MissionDeliverablesPanel } from './mission-deliverables-panel'
 import { approveBody, BUDGET_MIN_TOKENS } from './approve-body'
+import { useIsBelowWidth } from '@/hooks/use-below-width'
 import { useMission, usePauseMission, useResumeMission, useCancelMission, useApproveMission, useRejectMission, useSaveAsRoutine, useReplanMission, useRerunMission } from '@/hooks/use-missions-api'
 import { useMissionStore } from '@/stores/mission-store'
+import type { MissionDetailResponse, TaskResponse } from '@/types/missions'
 import { computeMissionStats, TERMINAL_RUN_STATES } from '@/types/missions'
 import {
   Select,
@@ -66,9 +74,219 @@ function missionDisplayTitle(goal: string, config?: Record<string, unknown>): st
   return clause.length > 90 ? `${clause.slice(0, 90).trimEnd()}…` : clause
 }
 
+const MOBILE_BREAKPOINT_PX = 768
+
+type DetailTab = 'activity' | 'field' | 'deliverables'
+type MobilePane = 'dag' | 'details'
+
+interface MissionDetailPaneProps {
+  missionId: string
+  mission: MissionDetailResponse
+  isTerminal: boolean
+  rightTab: DetailTab
+  onRightTabChange: (tab: DetailTab) => void
+}
+
+function MissionDetailPane({
+  missionId,
+  mission,
+  isTerminal,
+  rightTab,
+  onRightTabChange,
+}: MissionDetailPaneProps) {
+  const tabClass = (active: boolean) =>
+    cn(
+      'px-2.5 py-1 text-xs font-medium rounded-md transition-colors',
+      active ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground',
+    )
+
+  return (
+    <div className="h-full flex flex-col overflow-hidden">
+      <div className="p-3 border-b border-border flex items-center gap-1 shrink-0">
+        <button
+          type="button"
+          onClick={() => onRightTabChange('activity')}
+          className={tabClass(rightTab === 'activity')}
+        >
+          {isTerminal ? 'Results' : 'Activity'}
+        </button>
+        <button
+          type="button"
+          onClick={() => onRightTabChange('deliverables')}
+          className={cn(tabClass(rightTab === 'deliverables'), 'flex items-center gap-1')}
+        >
+          <Package className="w-3 h-3" />
+          Deliverables
+        </button>
+        <button
+          type="button"
+          onClick={() => onRightTabChange('field')}
+          className={cn(tabClass(rightTab === 'field'), 'flex items-center gap-1')}
+        >
+          <Brain className="w-3 h-3" />
+          Field
+        </button>
+      </div>
+      {rightTab === 'field' ? (
+        <MissionFieldPanel missionId={missionId} className="flex-1 min-h-0 overflow-y-auto" />
+      ) : rightTab === 'deliverables' ? (
+        <MissionDeliverablesPanel missionId={missionId} className="flex-1 min-h-0 overflow-y-auto" />
+      ) : isTerminal ? (
+        <MissionResultsPanel mission={mission} className="flex-1 min-h-0 overflow-y-auto" />
+      ) : (
+        <MissionActivityFeed events={mission.recent_events} className="flex-1 min-h-0 overflow-y-auto" />
+      )}
+    </div>
+  )
+}
+
+interface MissionWorkspacePanelsProps {
+  missionId: string
+  mission: MissionDetailResponse
+  isTerminal: boolean
+  isMobile: boolean
+  selectedTaskId: string | null
+  selectedTask: TaskResponse | null
+  rightTab: DetailTab
+  onRightTabChange: (tab: DetailTab) => void
+  onTaskSelect: (taskId: string) => void
+  onCloseInspector: () => void
+}
+
+function MissionWorkspacePanels({
+  missionId,
+  mission,
+  isTerminal,
+  isMobile,
+  selectedTaskId,
+  selectedTask,
+  rightTab,
+  onRightTabChange,
+  onTaskSelect,
+  onCloseInspector,
+}: MissionWorkspacePanelsProps) {
+  const [mobilePane, setMobilePane] = useState<MobilePane>('dag')
+  const dagMode = mission.state === 'awaiting_approval' ? 'plan' : 'execution'
+
+  if (isMobile) {
+    return (
+      <div className="flex flex-col h-full min-h-0" data-testid="mission-mobile-layout">
+        <div
+          role="tablist"
+          aria-label="Mission view"
+          className="flex items-center gap-1 p-2 border-b border-border bg-background shrink-0"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobilePane === 'dag'}
+            onClick={() => setMobilePane('dag')}
+            className={cn(
+              'flex-1 px-3 py-1.5 text-xs font-medium rounded-md transition-colors',
+              mobilePane === 'dag'
+                ? 'bg-muted text-foreground'
+                : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            DAG
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mobilePane === 'details'}
+            onClick={() => setMobilePane('details')}
+            className={cn(
+              'flex-1 px-3 py-1.5 text-xs font-medium rounded-md transition-colors',
+              mobilePane === 'details'
+                ? 'bg-muted text-foreground'
+                : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
+            {isTerminal ? 'Results & Details' : 'Activity & Details'}
+          </button>
+        </div>
+
+        <div className="flex-1 min-h-0 w-full">
+          {mobilePane === 'dag' ? (
+            <MissionDAGCanvas
+              tasks={mission.tasks}
+              mode={dagMode}
+              selectedTaskId={selectedTaskId}
+              onTaskSelect={onTaskSelect}
+              className="h-full min-h-[360px] w-full"
+            />
+          ) : (
+            <MissionDetailPane
+              missionId={missionId}
+              mission={mission}
+              isTerminal={isTerminal}
+              rightTab={rightTab}
+              onRightTabChange={onRightTabChange}
+            />
+          )}
+        </div>
+
+        <Sheet open={Boolean(selectedTask)} onOpenChange={(open) => { if (!open) onCloseInspector() }}>
+          <SheetContent
+            side="bottom"
+            className="w-full max-w-full max-h-[85vh] p-0 rounded-t-2xl overflow-hidden [&>button:last-child]:hidden"
+          >
+            <SheetTitle className="sr-only">{selectedTask?.title ?? 'Task inspector'}</SheetTitle>
+            <SheetDescription className="sr-only">Task execution details</SheetDescription>
+            {selectedTask && (
+              <TaskInspector
+                task={selectedTask}
+                onClose={onCloseInspector}
+                className="w-full max-w-full border-0 rounded-none shadow-none max-h-[85vh]"
+              />
+            )}
+          </SheetContent>
+        </Sheet>
+      </div>
+    )
+  }
+
+  return (
+    <ResizablePanelGroup direction="horizontal" className="h-full">
+      <ResizablePanel defaultSize={60} minSize={30}>
+        <div className="relative h-full">
+          <MissionDAGCanvas
+            tasks={mission.tasks}
+            mode={dagMode}
+            selectedTaskId={selectedTaskId}
+            onTaskSelect={onTaskSelect}
+            className="h-full"
+          />
+
+          {selectedTask && (
+            <TaskInspector
+              task={selectedTask}
+              onClose={onCloseInspector}
+              className="absolute top-4 right-4 w-80 max-h-[80%] z-10"
+            />
+          )}
+        </div>
+      </ResizablePanel>
+
+      <ResizableHandle withHandle />
+
+      <ResizablePanel defaultSize={isTerminal ? 50 : 40} minSize={25}>
+        <MissionDetailPane
+          missionId={missionId}
+          mission={mission}
+          isTerminal={isTerminal}
+          rightTab={rightTab}
+          onRightTabChange={onRightTabChange}
+        />
+      </ResizablePanel>
+    </ResizablePanelGroup>
+  )
+}
+
 export function MissionDetailPage({ missionId }: MissionDetailPageProps) {
   const router = useRouter()
-  const { data: mission, isLoading } = useMission(missionId)
+  const { data: mission, isLoading, isError, error, refetch } = useMission(missionId)
+  const isMobile = useIsBelowWidth(MOBILE_BREAKPOINT_PX, false)
   const { selectedTaskId, setSelectedTaskId } = useMissionStore()
 
   const pauseMutation = usePauseMission()
@@ -121,12 +339,32 @@ export function MissionDetailPage({ missionId }: MissionDetailPageProps) {
     return `${hours}h ${minutes % 60}m`
   }
 
-  if (isLoading || !mission) {
+  if (isLoading) {
     return (
       <div className="space-y-6 p-6">
         <Skeleton className="h-8 w-64" />
         <Skeleton className="h-20 w-full" />
         <Skeleton className="h-96 w-full" />
+      </div>
+    )
+  }
+
+  if (isError || !mission) {
+    return (
+      <div className="space-y-4 p-4 md:p-6">
+        <Link
+          href="/assignments?tab=missions"
+          className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground transition-colors"
+        >
+          <ArrowLeft className="w-3.5 h-3.5" />
+          Back to Missions
+        </Link>
+        <ErrorState
+          title={isError ? 'Unable to load mission' : 'Mission not found'}
+          error={isError ? error : undefined}
+          description={isError ? undefined : 'This mission could not be found or is no longer available.'}
+          onRetry={() => void refetch()}
+        />
       </div>
     )
   }
@@ -540,136 +778,18 @@ export function MissionDetailPage({ missionId }: MissionDetailPageProps) {
 
       {/* Main content */}
       <div className="flex-1 min-h-0">
-        <ResizablePanelGroup direction="horizontal" className="h-full">
-          {/* DAG panel */}
-          <ResizablePanel defaultSize={60} minSize={30}>
-            <div className="relative h-full">
-              <MissionDAGCanvas
-                tasks={mission.tasks}
-                mode={mission.state === 'awaiting_approval' ? 'plan' : 'execution'}
-                selectedTaskId={selectedTaskId}
-                onTaskSelect={handleTaskSelect}
-                className="h-full"
-              />
-
-              {/* Task inspector overlay */}
-              {selectedTask && (
-                <TaskInspector
-                  task={selectedTask}
-                  onClose={handleCloseInspector}
-                  className="absolute top-4 right-4 w-80 max-h-[80%] z-10"
-                />
-              )}
-            </div>
-          </ResizablePanel>
-
-          <ResizableHandle withHandle />
-
-          {/* Right panel: Results / Activity Feed */}
-          <ResizablePanel defaultSize={isTerminal ? 50 : 40} minSize={25}>
-            {isTerminal ? (
-              <div className="h-full flex flex-col overflow-hidden">
-                <div className="p-3 border-b border-border flex items-center gap-1 shrink-0">
-                  <button
-                    onClick={() => setRightTab('activity')}
-                    className={cn(
-                      'px-2.5 py-1 text-xs font-medium rounded-md transition-colors',
-                      rightTab === 'activity'
-                        ? 'bg-muted text-foreground'
-                        : 'text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    Results
-                  </button>
-                  <button
-                    onClick={() => setRightTab('deliverables')}
-                    className={cn(
-                      'px-2.5 py-1 text-xs font-medium rounded-md transition-colors flex items-center gap-1',
-                      rightTab === 'deliverables'
-                        ? 'bg-muted text-foreground'
-                        : 'text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    <Package className="w-3 h-3" />
-                    Deliverables
-                  </button>
-                  <button
-                    onClick={() => setRightTab('field')}
-                    className={cn(
-                      'px-2.5 py-1 text-xs font-medium rounded-md transition-colors flex items-center gap-1',
-                      rightTab === 'field'
-                        ? 'bg-muted text-foreground'
-                        : 'text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    <Brain className="w-3 h-3" />
-                    Field
-                  </button>
-                </div>
-                {rightTab === 'field' ? (
-                  <MissionFieldPanel missionId={missionId} className="flex-1 min-h-0 overflow-y-auto" />
-                ) : rightTab === 'deliverables' ? (
-                  <MissionDeliverablesPanel missionId={missionId} className="flex-1 min-h-0 overflow-y-auto" />
-                ) : (
-                  <MissionResultsPanel
-                    mission={mission}
-                    className="flex-1 min-h-0 overflow-y-auto"
-                  />
-                )}
-              </div>
-            ) : (
-              <div className="h-full flex flex-col overflow-hidden">
-                <div className="p-3 border-b border-border flex items-center gap-1 shrink-0">
-                  <button
-                    onClick={() => setRightTab('activity')}
-                    className={cn(
-                      'px-2.5 py-1 text-xs font-medium rounded-md transition-colors',
-                      rightTab === 'activity'
-                        ? 'bg-muted text-foreground'
-                        : 'text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    Activity
-                  </button>
-                  <button
-                    onClick={() => setRightTab('deliverables')}
-                    className={cn(
-                      'px-2.5 py-1 text-xs font-medium rounded-md transition-colors flex items-center gap-1',
-                      rightTab === 'deliverables'
-                        ? 'bg-muted text-foreground'
-                        : 'text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    <Package className="w-3 h-3" />
-                    Deliverables
-                  </button>
-                  <button
-                    onClick={() => setRightTab('field')}
-                    className={cn(
-                      'px-2.5 py-1 text-xs font-medium rounded-md transition-colors flex items-center gap-1',
-                      rightTab === 'field'
-                        ? 'bg-muted text-foreground'
-                        : 'text-muted-foreground hover:text-foreground',
-                    )}
-                  >
-                    <Brain className="w-3 h-3" />
-                    Field
-                  </button>
-                </div>
-                {rightTab === 'field' ? (
-                  <MissionFieldPanel missionId={missionId} className="flex-1 min-h-0 overflow-y-auto" />
-                ) : rightTab === 'deliverables' ? (
-                  <MissionDeliverablesPanel missionId={missionId} className="flex-1 min-h-0 overflow-y-auto" />
-                ) : (
-                  <MissionActivityFeed
-                    events={mission.recent_events}
-                    className="flex-1 min-h-0 overflow-y-auto"
-                  />
-                )}
-              </div>
-            )}
-          </ResizablePanel>
-        </ResizablePanelGroup>
+        <MissionWorkspacePanels
+          missionId={missionId}
+          mission={mission}
+          isTerminal={isTerminal}
+          isMobile={isMobile}
+          selectedTaskId={selectedTaskId}
+          selectedTask={selectedTask}
+          rightTab={rightTab}
+          onRightTabChange={setRightTab}
+          onTaskSelect={handleTaskSelect}
+          onCloseInspector={handleCloseInspector}
+        />
       </div>
     </div>
   )

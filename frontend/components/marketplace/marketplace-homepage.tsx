@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useRef } from 'react'
 import { useSearchParams, useRouter } from 'next/navigation'
 import { motion } from 'framer-motion'
 import {
@@ -216,6 +216,80 @@ function RecommendationsRail({ items, title, onItemClick }: { items: Marketplace
 
 // ── Main Page ───────────────────────────────────────────────────────
 
+const SCROLL_FADE_THRESHOLD_PX = 2
+
+function MarketplaceCategoryTabList({ selectedTab }: { selectedTab: string }) {
+  const listRef = useRef<HTMLDivElement>(null)
+  const [fade, setFade] = useState({ left: false, right: false })
+
+  const updateFade = useCallback(() => {
+    const el = listRef.current
+    if (!el) return
+    const maxScroll = el.scrollWidth - el.clientWidth
+    const nextLeft = el.scrollLeft > SCROLL_FADE_THRESHOLD_PX
+    const nextRight = maxScroll > SCROLL_FADE_THRESHOLD_PX && el.scrollLeft < maxScroll - SCROLL_FADE_THRESHOLD_PX
+    setFade((prev) => (prev.left === nextLeft && prev.right === nextRight ? prev : { left: nextLeft, right: nextRight }))
+  }, [])
+
+  useEffect(() => {
+    updateFade()
+    const el = listRef.current
+    if (!el) return
+    window.addEventListener('resize', updateFade)
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(updateFade) : null
+    observer?.observe(el)
+    return () => {
+      window.removeEventListener('resize', updateFade)
+      observer?.disconnect()
+    }
+  }, [updateFade])
+
+  useEffect(() => {
+    const list = listRef.current
+    if (!list) return
+    if (list.scrollWidth > list.clientWidth) {
+      const active = list.querySelector<HTMLElement>('[role="tab"][data-state="active"]')
+      active?.scrollIntoView?.({ block: 'nearest', inline: 'center', behavior: 'smooth' })
+    }
+    updateFade()
+  }, [selectedTab, updateFade])
+
+  return (
+    <div className="relative inline-flex max-w-full overflow-hidden rounded-full">
+      <TabsList
+        ref={listRef}
+        aria-label="Marketplace categories"
+        onScroll={updateFade}
+        className="bg-secondary/50 max-w-full overflow-x-auto scrollbar-hide"
+      >
+        {CATEGORY_TABS.map((tab) => {
+          const Icon = TAB_ICONS[tab.value]
+          return (
+            <TabsTrigger key={tab.value} value={tab.value} className="flex items-center gap-1.5 shrink-0">
+              {Icon && <Icon className="h-4 w-4 shrink-0" />}
+              {tab.label}
+            </TabsTrigger>
+          )
+        })}
+      </TabsList>
+      {fade.left && (
+        <div
+          aria-hidden="true"
+          data-testid="marketplace-tabs-fade-left"
+          className="pointer-events-none absolute inset-y-0 left-0 w-10 rounded-l-full bg-gradient-to-r from-background via-background/80 to-transparent"
+        />
+      )}
+      {fade.right && (
+        <div
+          aria-hidden="true"
+          data-testid="marketplace-tabs-fade-right"
+          className="pointer-events-none absolute inset-y-0 right-0 w-12 rounded-r-full bg-gradient-to-l from-background via-background/80 to-transparent"
+        />
+      )}
+    </div>
+  )
+}
+
 function MarketplaceCategoryTabs({ searchQuery, workspaceId }: { searchQuery: string; workspaceId: string }) {
   const searchParams = useSearchParams()
   const [opened] = useState(() => openedMarketplaceTab(searchParams?.get('tab')))
@@ -230,17 +304,7 @@ function MarketplaceCategoryTabs({ searchQuery, workspaceId }: { searchQuery: st
       transition={{ duration: 0.5, delay: 0.3 }}
     >
       <Tabs value={selectedTab} onValueChange={setSelectedTab} className="space-y-6">
-        <TabsList className="bg-secondary/50">
-          {CATEGORY_TABS.map((tab) => {
-            const Icon = TAB_ICONS[tab.value]
-            return (
-              <TabsTrigger key={tab.value} value={tab.value} className="flex items-center gap-1.5">
-                {Icon && <Icon className="h-4 w-4" />}
-                {tab.label}
-              </TabsTrigger>
-            )
-          })}
-        </TabsList>
+        <MarketplaceCategoryTabList selectedTab={selectedTab} />
 
         <TabsContent value={THEMES_TAB_VALUE} className="mt-0">
           <tabs.Themes searchQuery={searchQuery} link={link?.tab === THEMES_TAB_VALUE ? link : null} />
