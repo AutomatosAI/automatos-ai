@@ -10,7 +10,12 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { apiClient, type ApiHttpError } from '@/lib/api-client'
+import {
+  apiClient,
+  CLERK_TOKEN_TIMEOUT_MS,
+  SESSION_EXPIRED_MESSAGE,
+  type ApiHttpError,
+} from '@/lib/api-client'
 
 // step_up.py step_up_body(10): Clerk's reverificationError at the top level, plus code and detail.
 const STEP_UP_BODY = {
@@ -49,6 +54,8 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  apiClient.setClerkTokenGetter(async () => null)
+  vi.useRealTimers()
   vi.unstubAllGlobals()
   vi.restoreAllMocks()
 })
@@ -97,17 +104,47 @@ describe('apiClient error body', () => {
     expect('body' in error).toBe(false)
   })
 
-  it('keeps the 401 message (and no status) unchanged, with the body attached', async () => {
+  it('attaches status 401 and plain user-facing copy with the body attached', async () => {
     stubFetch(jsonResponse(401, { detail: 'Not authenticated' }, 'Unauthorized'))
 
     const error = await caught(apiClient.getThemeSettings())
 
-    expect(error.message).toBe(
-      'HTTP 401: Unauthorized (missing/invalid Clerk token). ' +
-        'Make sure you are signed in and the API client is configured with Clerk.',
-    )
-    expect(error.status).toBeUndefined()
+    expect(error.message).toBe(SESSION_EXPIRED_MESSAGE)
+    expect(error.message).not.toContain('Clerk')
+    expect(error.status).toBe(401)
     expect(error.body).toEqual({ detail: 'Not authenticated' })
+  })
+
+  it('waits past 2s for a slow Clerk token and sends the Bearer header when it resolves in time', async () => {
+    vi.useFakeTimers()
+    const fetchMock = stubFetch(jsonResponse(200, { installs: [] }))
+    apiClient.setClerkTokenGetter(
+      () => new Promise((resolve) => setTimeout(() => resolve('slow-jwt'), 3_000)),
+    )
+
+    const pending = apiClient.getInstalledThemes()
+    await vi.advanceTimersByTimeAsync(3_000)
+    await expect(pending).resolves.toEqual({ installs: [] })
+
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+    const init = fetchMock.mock.calls[0][1] as RequestInit
+    expect((init.headers as Record<string, string>)['Authorization']).toBe('Bearer slow-jwt')
+  })
+
+  it('aborts with a retryable auth error instead of sending an unauthenticated request when getClerkToken times out', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const fetchMock = stubFetch(jsonResponse(200, { installs: [] }))
+    apiClient.setClerkTokenGetter(() => new Promise<string | null>(() => {}))
+
+    const caughtError = caught(apiClient.getInstalledThemes())
+    await vi.advanceTimersByTimeAsync(CLERK_TOKEN_TIMEOUT_MS)
+    const error = await caughtError
+
+    expect(error).toBeInstanceOf(Error)
+    expect(error.retryable).toBe(true)
+    expect(error.code).toBe('auth_token_timeout')
+    expect(fetchMock).not.toHaveBeenCalled()
   })
 
   it('keeps the response headers, so a 429 can say when to try again', async () => {

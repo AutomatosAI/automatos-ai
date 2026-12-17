@@ -203,11 +203,15 @@ describe('/settings (US-301)', () => {
     expect(world.replace).not.toHaveBeenCalled()
   })
 
-  it('shows the list first on a phone, with no section open', async () => {
+  it('shows the list first on a phone, with no section open, scrollable inside fullBleed', async () => {
     world.phone = true
     show(<SettingsPage />)
 
-    expect(await screen.findByTestId('settings-phone-list')).toBeInTheDocument()
+    const phoneList = await screen.findByTestId('settings-phone-list')
+    expect(phoneList).toBeInTheDocument()
+    expect(phoneList.className).toContain('flex-1')
+    expect(phoneList.className).toContain('min-h-0')
+    expect(phoneList.className).toContain('overflow-y-auto')
     expect(screen.queryByTestId('settings-section')).toBeNull()
     expect(rows().some((row) => row.hasAttribute('aria-current'))).toBe(false)
     expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument()

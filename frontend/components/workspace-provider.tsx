@@ -4,6 +4,7 @@ import { createContext, useContext, useState, useEffect, useRef, ReactNode } fro
 import { useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useAuth, useOrganization } from '@/lib/auth-hooks'
 import { usePathname } from 'next/navigation'
+import { apiBaseUrl } from '@/lib/api-base-url'
 import type { WorkspaceSocialsState, WorkspaceVoiceLiveState } from '@/lib/api-client'
 import { withSession } from '@/lib/enterprise/session-transport'
 import { cancelPendingChatSessionSave } from '@/stores/chat-session-store'
@@ -246,7 +247,7 @@ async function fetchCurrentWorkspaceResponse(
     previousId: string | null,
     allowFallback = true,
 ): Promise<Response> {
-    const endpoint = `${process.env.NEXT_PUBLIC_API_URL}/api/workspaces/current`
+    const endpoint = `${apiBaseUrl().replace(/\/$/, '')}/api/workspaces/current`
     const requestInit = (workspaceId: string | null) =>
         withSession({
             headers: {

@@ -593,7 +593,7 @@ export function AutoWidget({
   }
 
   return (
-    <div className={`fixed ${positionClasses[position]} z-[60]`}>
+    <div className={`fixed ${positionClasses[position]} z-40`}>
       <AnimatePresence mode="wait">
         {isOpen && (
           <motion.div

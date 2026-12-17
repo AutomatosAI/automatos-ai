@@ -26,7 +26,7 @@ import shlex
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from sandbox_client import WorkspaceSandboxClient, execute_workspace_command
+from url_guard import is_render_request_blocked, validate_http_url
 from worker_config import max_binary_write_bytes
 from workspace_manager import SecurityError, WorkspaceManager
 
@@ -366,16 +366,16 @@ class WorkspaceToolExecutor:
         return self.ws.is_sensitive_path(target)
 
     async def _gate_render_request(self, route) -> None:
-        """F178: every request of a rendered page passes here, sub-resources
-        included. Chromium runs with --allow-file-access-from-files, so a
-        workspace page could iframe .ssh/<key> or another workspace's files and
-        the screenshot would show them. A file:// URL this gate cannot judge is
-        refused."""
+        """F178 / SSRF guard: every request of a rendered page passes here,
+        sub-resources and redirects included. Refuses protected/out-of-workspace
+        file:// URLs, non-public http(s):// targets, and disallowed schemes.
+        Fails closed on any unexpected error."""
         url = route.request.url
         try:
-            blocked = self._file_url_blocked(url)
+            blocked, _ = await is_render_request_blocked(url, self._file_url_blocked)
         except Exception:  # noqa: BLE001 — fail closed
-            blocked = url.startswith("file:")
+            logger.exception("html_to_png gate error for %s in %s", url[:200], self.ws.workspace_id[:8])
+            blocked = True
         if blocked:
             logger.warning("html_to_png refused %s in %s", url[:200], self.ws.workspace_id[:8])
             await route.abort()
@@ -447,16 +447,10 @@ class WorkspaceToolExecutor:
                 ),
             }
 
-        # ── Validate URL scheme ──────────────────────────────────────
-        # file:// must point inside this workspace. http(s):// is fine because
-        # the worker container has no inbound network path back to the
-        # orchestrator; outbound HTTPS to render templates from CDNs is OK.
+        # ── Validate URL scheme & SSRF ───────────────────────────────
         if url.startswith("file://"):
-            file_path = url[len("file://"):]
             # Strip query string and fragment before resolving as a filesystem
-            # path — Playwright handles ?params correctly but Path() would
-            # treat the entire string (including params) as a filename and
-            # fail with ENAMETOOLONG on long query strings.
+            # path — Playwright handles ?params correctly.
             from urllib.parse import urlparse
             parsed = urlparse(url)
             file_path_clean = parsed.path
@@ -481,7 +475,11 @@ class WorkspaceToolExecutor:
                     "success": False,
                     "error": f"file:// target does not exist: {file_path_clean}",
                 }
-        elif not (url.startswith("http://") or url.startswith("https://")):
+        elif url.startswith(("http://", "https://")):
+            ok, reason = await asyncio.to_thread(validate_http_url, url)
+            if not ok:
+                return {"success": False, "error": f"Blocked URL: {reason}"}
+        else:
             return {
                 "success": False,
                 "error": "url must be file://, http://, or https://",
@@ -510,7 +508,6 @@ class WorkspaceToolExecutor:
                         "--no-sandbox",
                         "--disable-dev-shm-usage",
                         "--allow-file-access-from-files",
-                        "--disable-web-security",
                     ],
                 )
                 try:

@@ -67,7 +67,7 @@ function SettingsLoading() {
 
 function PhoneList({ groups }: { readonly groups: readonly SettingsGroupView[] }) {
   return (
-    <div className="flex w-full flex-col" data-testid="settings-phone-list">
+    <div className="flex min-h-0 flex-1 w-full flex-col overflow-y-auto" data-testid="settings-phone-list">
       <h1 className="m-0 px-4 pb-3 pt-5 font-serif text-[26px] font-medium leading-tight text-foreground">
         {SETTINGS_TITLE}
       </h1>
