@@ -7,7 +7,7 @@
  * - **API key**, a secret (D32): Set or Not set, when and by whom; Replace and Remove for an owner or admin,
  *   saved on its own with its own Save key; never shown. A reader sees the state and who can change it.
  * - The fields the provider's key carries (Azure's endpoint, your own server's address, an organization key's
- *   workspace), sent with the key.
+ *   workspace), sent with the key. Your own server's Save address sends the key typed above it too, if any.
  * - **Use my key**, a switch saved at once.
  * - **Key check**: the key's state and Test.
  * - Your own server's models; Azure's deployments for this workspace.
@@ -104,6 +104,8 @@ function useCarriedInputs(saved: ApiKeyOut | undefined) {
 export function ProviderCard({ view, registry, access, writes }: ProviderCardProps) {
   const slug = view.provider.value
   const { address, setAddress, workspaceId, setWorkspaceId } = useCarriedInputs(view.keys[0])
+  const [typedKey, setTypedKey] = useState('')
+  const [addressSaves, setAddressSaves] = useState(0)
   const optional = keyIsOptional(registry, slug)
   const saved = view.keys[0]
   const editable = !access.readOnly && access.keysLock === null
@@ -112,11 +114,16 @@ export function ProviderCard({ view, registry, access, writes }: ProviderCardPro
     provider: slug, value, saved: view.keys, keyOptional,
     extras: carriedExtras(registry, slug, { address, workspaceId }),
   })
+  const saveAddress = async () => {
+    await save(typedKey, true)
+    setAddressSaves((count) => count + 1) // draws the key's row again, so its field closes with the key saved
+  }
   const help = [API_KEY_HELP, optional ? KEY_OPTIONAL_HELP : null, ...providerNotes(registry, slug)].filter(Boolean).join(' ')
   return (
     <div id={providerBlockAnchor(canonicalProvider(slug))} data-testid="provider-block" data-provider={slug}>
       <SettingsCard alwaysOpen title={view.provider.label} description={<ProviderLine view={view} registry={registry} />}>
         <SecretField
+          key={addressSaves} onTyped={setTypedKey}
           label={API_KEY_LABEL} help={help} isSet={view.keys.length > 0} setAt={saved?.set_at} setBy={saved?.set_by_name}
           readOnly={access.readOnly} lockedReason={keyReason} testId="workspace-key"
           onSave={(value) => save(value)} onRemove={view.keys.length > 0 ? () => writes.removeKeys(view.keys) : undefined}
@@ -127,7 +134,7 @@ export function ProviderCard({ view, registry, access, writes }: ProviderCardPro
         <CarriedFields
           registry={registry} provider={slug} lockedReason={editable ? null : keyReason ?? MANAGERS_ONLY}
           address={address} onAddress={setAddress} workspaceId={workspaceId} onWorkspaceId={setWorkspaceId}
-          onSaveAddressAlone={optional ? () => save('', true) : undefined}
+          onSaveAddress={optional ? saveAddress : undefined}
         />
         <OwnKeyRow view={view} access={access} writes={writes} />
         {saved && (
