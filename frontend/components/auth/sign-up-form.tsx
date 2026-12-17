@@ -3,11 +3,6 @@
 import { useState } from 'react'
 import { useClerk, useSignUp } from '@clerk/nextjs'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { motion, AnimatePresence } from 'framer-motion'
-import { AlertCircle } from 'lucide-react'
-import { Card, CardContent, CardHeader, CardFooter } from '@/components/ui/card'
-import { Alert, AlertDescription } from '@/components/ui/alert'
-import Link from 'next/link'
 import {
     buildSsoCallbackUrl,
     extractClerkErrorCode,
@@ -15,12 +10,7 @@ import {
     sanitizeRedirectUrl,
 } from '@/lib/auth-redirect'
 import {
-    LegalLinks,
-    OAuthSignUpButtons,
-    SignUpEmailForm,
-    SignUpHeading,
-    VerifyEmailForm,
-    WaitlistJoined,
+    SignUpCard,
     useResendCooldown,
     type OAuthSignUpStrategy,
 } from './sign-up-parts'
@@ -151,53 +141,28 @@ export function SignUpForm() {
     }
 
     return (
-        <motion.div
-            initial={{ opacity: 0, scale: 0.95 }}
-            animate={{ opacity: 1, scale: 1 }}
-            transition={{ duration: 0.3 }}
-            className="w-full max-w-md"
-        >
-            <Card className="overflow-hidden border-border bg-card">
-                <CardHeader className="space-y-1 text-center pb-8 pt-8">
-                    <SignUpHeading email={email} onWaitlist={onWaitlist} pendingVerification={pendingVerification} />
-                </CardHeader>
-                <CardContent className="space-y-6">
-                    {error && (
-                        <Alert variant="destructive" className="bg-destructive/10 border-destructive/20 text-destructive">
-                            <AlertCircle className="h-4 w-4" />
-                            <AlertDescription>{error}</AlertDescription>
-                        </Alert>
-                    )}
-                    <AnimatePresence mode="wait">
-                        {onWaitlist ? (
-                            <motion.div key="waitlist-success" initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="text-center py-6 space-y-4">
-                                <WaitlistJoined />
-                            </motion.div>
-                        ) : !pendingVerification ? (
-                            <motion.div key="signup-form" initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="space-y-6">
-                                <OAuthSignUpButtons onSelect={signUpWith} disabled={!isLoaded || isBusy} loadingStrategy={oauthLoading} />
-                                <SignUpEmailForm email={email} password={password} isLoading={isLoading} disabled={!isLoaded || isBusy}
-                                    onEmailChange={setEmail} onPasswordChange={setPassword} onSubmit={handleSubmit} />
-                            </motion.div>
-                        ) : (
-                            <motion.div key="verification-form" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }} className="space-y-6">
-                                <VerifyEmailForm code={code} isLoading={isLoading} isResending={isResending}
-                                    resendCooldown={resendCooldown} resendMessage={resendMessage}
-                                    onCodeChange={setCode} onSubmit={handleVerify} onResend={handleResendCode} onChangeEmail={handleChangeEmail} />
-                            </motion.div>
-                        )}
-                    </AnimatePresence>
-                </CardContent>
-                <CardFooter className="flex flex-col items-center gap-3 border-t border-border/30 pt-6">
-                    <p className="text-sm text-muted-foreground">
-                        Already have an account?{' '}
-                        <Link href="/sign-in" className="text-primary hover:text-primary/90 font-medium hover:underline transition-all">
-                            Sign in
-                        </Link>
-                    </p>
-                    <LegalLinks />
-                </CardFooter>
-            </Card>
-        </motion.div>
+        <SignUpCard
+            email={email}
+            password={password}
+            code={code}
+            error={error}
+            onWaitlist={onWaitlist}
+            pendingVerification={pendingVerification}
+            isLoaded={isLoaded}
+            isLoading={isLoading}
+            isBusy={isBusy}
+            oauthLoading={oauthLoading}
+            isResending={isResending}
+            resendCooldown={resendCooldown}
+            resendMessage={resendMessage}
+            onEmailChange={setEmail}
+            onPasswordChange={setPassword}
+            onCodeChange={setCode}
+            onOAuthSelect={signUpWith}
+            onSubmit={handleSubmit}
+            onVerify={handleVerify}
+            onResend={handleResendCode}
+            onChangeEmail={handleChangeEmail}
+        />
     )
 }

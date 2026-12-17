@@ -6,12 +6,13 @@
  * keeps the state, the Clerk calls and the step transitions.
  */
 import { useEffect, useState } from 'react'
-import { motion } from 'framer-motion'
-import { Eye, EyeOff, Lock, Mail, ArrowRight, ArrowLeft, Loader2, CheckCircle2, RefreshCw } from 'lucide-react'
+import { motion, AnimatePresence } from 'framer-motion'
+import { Eye, EyeOff, Lock, Mail, ArrowRight, ArrowLeft, Loader2, CheckCircle2, RefreshCw, AlertCircle } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { CardTitle, CardDescription } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardFooter, CardTitle, CardDescription } from '@/components/ui/card'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import Link from 'next/link'
 import Image from 'next/image'
 import { PRIVACY_POLICY_URL, TERMS_URL } from '@/lib/legal-links'
@@ -376,5 +377,105 @@ export function VerifyEmailForm({
                 </button>
             </div>
         </form>
+    )
+}
+
+export interface SignUpCardProps {
+    email: string
+    password: string
+    code: string
+    error: string | null
+    onWaitlist: boolean
+    pendingVerification: boolean
+    isLoaded: boolean
+    isLoading: boolean
+    isBusy: boolean
+    oauthLoading: OAuthSignUpStrategy | null
+    isResending: boolean
+    resendCooldown: number
+    resendMessage: string | null
+    onEmailChange: (value: string) => void
+    onPasswordChange: (value: string) => void
+    onCodeChange: (value: string) => void
+    onOAuthSelect: (strategy: OAuthSignUpStrategy) => void
+    onSubmit: (e: React.FormEvent) => void
+    onVerify: (e: React.FormEvent) => void
+    onResend: () => void
+    onChangeEmail: () => void
+}
+
+/** Card layout and animated step switcher for the sign-up flow. */
+export function SignUpCard({
+    email,
+    password,
+    code,
+    error,
+    onWaitlist,
+    pendingVerification,
+    isLoaded,
+    isLoading,
+    isBusy,
+    oauthLoading,
+    isResending,
+    resendCooldown,
+    resendMessage,
+    onEmailChange,
+    onPasswordChange,
+    onCodeChange,
+    onOAuthSelect,
+    onSubmit,
+    onVerify,
+    onResend,
+    onChangeEmail,
+}: SignUpCardProps) {
+    return (
+        <motion.div
+            initial={{ opacity: 0, scale: 0.95 }}
+            animate={{ opacity: 1, scale: 1 }}
+            transition={{ duration: 0.3 }}
+            className="w-full max-w-md"
+        >
+            <Card className="overflow-hidden border-border bg-card">
+                <CardHeader className="space-y-1 text-center pb-8 pt-8">
+                    <SignUpHeading email={email} onWaitlist={onWaitlist} pendingVerification={pendingVerification} />
+                </CardHeader>
+                <CardContent className="space-y-6">
+                    {error && (
+                        <Alert variant="destructive" className="bg-destructive/10 border-destructive/20 text-destructive">
+                            <AlertCircle className="h-4 w-4" />
+                            <AlertDescription>{error}</AlertDescription>
+                        </Alert>
+                    )}
+                    <AnimatePresence mode="wait">
+                        {onWaitlist ? (
+                            <motion.div key="waitlist-success" initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="text-center py-6 space-y-4">
+                                <WaitlistJoined />
+                            </motion.div>
+                        ) : !pendingVerification ? (
+                            <motion.div key="signup-form" initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="space-y-6">
+                                <OAuthSignUpButtons onSelect={onOAuthSelect} disabled={!isLoaded || isBusy} loadingStrategy={oauthLoading} />
+                                <SignUpEmailForm email={email} password={password} isLoading={isLoading} disabled={!isLoaded || isBusy}
+                                    onEmailChange={onEmailChange} onPasswordChange={onPasswordChange} onSubmit={onSubmit} />
+                            </motion.div>
+                        ) : (
+                            <motion.div key="verification-form" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: 20 }} className="space-y-6">
+                                <VerifyEmailForm code={code} isLoading={isLoading} isResending={isResending}
+                                    resendCooldown={resendCooldown} resendMessage={resendMessage}
+                                    onCodeChange={onCodeChange} onSubmit={onVerify} onResend={onResend} onChangeEmail={onChangeEmail} />
+                            </motion.div>
+                        )}
+                    </AnimatePresence>
+                </CardContent>
+                <CardFooter className="flex flex-col items-center gap-3 border-t border-border/30 pt-6">
+                    <p className="text-sm text-muted-foreground">
+                        Already have an account?{' '}
+                        <Link href="/sign-in" className="text-primary hover:text-primary/90 font-medium hover:underline transition-all">
+                            Sign in
+                        </Link>
+                    </p>
+                    <LegalLinks />
+                </CardFooter>
+            </Card>
+        </motion.div>
     )
 }
