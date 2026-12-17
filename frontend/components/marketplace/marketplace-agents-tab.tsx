@@ -12,6 +12,7 @@ import { AGENT_CATEGORIES as UNIFIED_CATEGORIES } from '@/lib/agent-constants'
 import { MarketplaceItemModal } from './marketplace-item-modal'
 import { useSystemRole } from '@/contexts/role-context'
 import { useMarketplaceAccess } from './access/marketplace-access'
+import { VisitorCatalogError } from './public/visitor-catalog-error'
 import {
   AgentGridCard,
   AgentListRow,
@@ -92,7 +93,7 @@ export function MarketplaceAgentsTab({ searchQuery }: MarketplaceAgentsTabProps)
   const { signedIn } = useMarketplaceAccess()
 
   // Fetch all marketplace agents (filter client-side by unified category)
-  const { data: rawAgents = [], isLoading, refetch } = useMarketplaceItems({
+  const { data: rawAgents = [], isLoading, isError, isFetching, refetch } = useMarketplaceItems({
     type: 'agent',
     search: searchQuery || undefined,
     limit: 100
@@ -115,6 +116,8 @@ export function MarketplaceAgentsTab({ searchQuery }: MarketplaceAgentsTabProps)
 
       {isLoading ? (
         <AgentsLoading list={viewMode === 'list'} />
+      ) : !signedIn && isError ? (
+        <VisitorCatalogError subject="agents" retrying={isFetching} onRetry={() => void refetch()} />
       ) : agents.length === 0 ? (
         <div className="text-center py-12 text-muted-foreground">
           <Bot className="w-12 h-12 mx-auto mb-4 opacity-50" />

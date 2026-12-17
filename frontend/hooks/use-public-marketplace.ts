@@ -25,6 +25,7 @@ export function usePublicThemes() {
     queryKey: publicMarketplaceKeys.themes,
     queryFn: getPublicThemes,
     staleTime: PUBLIC_STALE_MS,
+    retry: false,
   })
 }
 
@@ -34,6 +35,7 @@ export function usePublicThemeDetail(listingId: string | null) {
     queryKey: publicMarketplaceKeys.themes,
     queryFn: getPublicThemes,
     staleTime: PUBLIC_STALE_MS,
+    retry: false,
     select: (listings) => listings.find((listing) => listing.listingId === listingId),
   })
 }

@@ -11,7 +11,7 @@ import path from 'path'
 import { createPathMatcher } from '@clerk/shared/pathMatcher'
 import { describe, expect, it } from 'vitest'
 
-import { PUBLIC_ROUTES, isPublicPath } from '@/lib/public-routes'
+import { PUBLIC_ROUTES, STATELESS_PUBLIC_ROUTES, isPublicPath, isStatelessPublicPath } from '@/lib/public-routes'
 
 const PATHS = [
   '/', '/chat', '/agents', '/sign-in', '/sign-in/factor-one', '/sign-inx', '/sign-up', '/reset-password',
@@ -39,5 +39,13 @@ describe('the public routes', () => {
     expect(middleware).toContain('createRouteMatcher([...PUBLIC_ROUTES])')
     expect(middleware).toContain('isPublicPath(request.nextUrl.pathname)')
     expect(isPublicPath(null)).toBe(false)
+  })
+
+  it('splits stateless public routes (/go/pair, /verify, /verify/(.*)) from session-aware public routes', () => {
+    expect(STATELESS_PUBLIC_ROUTES).toEqual(['/verify', '/verify/(.*)', '/go/pair'])
+    expect(['/go/pair', '/verify', '/verify/abc'].map(isStatelessPublicPath)).toEqual([true, true, true])
+    expect(['/marketplace', '/verify-email', '/go/pairing', '/agents', null].map(isStatelessPublicPath)).toEqual([
+      false, false, false, false, false,
+    ])
   })
 })
