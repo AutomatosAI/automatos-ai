@@ -15,6 +15,7 @@ import os
 import posixpath
 import re
 import time
+import uuid
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -26,6 +27,7 @@ _FORBIDDEN_NAMESPACES = frozenset({"default", "kube-system", "kube-public", "kub
 _ALLOWED_EGRESS_MODES = frozenset({"proxy_only", "mirror_allowlist"})
 _SA_TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/token"
 _SA_CA_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+_SENSITIVE_MASKED_DIRS = (".ssh", ".aws", ".gcp", ".canvas")
 
 
 class K8sRunnerConfigError(ValueError):
@@ -46,6 +48,7 @@ class K8sRunnerConfig:
     ca_bundle_configmap: Optional[str] = "automatos-git-proxy-ca"
     pod_ready_timeout_s: float = 60.0
     pod_poll_interval_s: float = 0.5
+    workspaces_pvc_name: Optional[str] = None
 
     @classmethod
     def from_env(cls) -> "K8sRunnerConfig":
@@ -56,12 +59,14 @@ class K8sRunnerConfig:
         host = (os.getenv("KUBERNETES_SERVICE_HOST") or "kubernetes.default.svc").strip()
         port = (os.getenv("KUBERNETES_SERVICE_PORT") or "443").strip()
         ca_cm = (os.getenv("SANDBOX_GIT_PROXY_CA_CONFIGMAP") or "automatos-git-proxy-ca").strip() or None
+        ws_pvc = (os.getenv("SANDBOX_WORKSPACES_PVC_NAME") or "").strip() or None
         return cls(
             namespace=ns,
             allowed_images=allowed,
             require_pinned_digest=require_digest,
             api_base_url=f"https://{host}:{port}",
             ca_bundle_configmap=ca_cm,
+            workspaces_pvc_name=ws_pvc,
         )
 
 
@@ -105,15 +110,47 @@ def _validate_rel_path(path: str, *, allow_dot: bool = False) -> str:
     return norm
 
 
-def _pod_volumes_and_mounts(cfg: K8sRunnerConfig) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, str]]]:
-    volumes: List[Dict[str, Any]] = [
-        {"name": "workspace", "emptyDir": {"sizeLimit": f"{cfg.ephemeral_storage_mb}Mi"}},
-        {"name": "tmp", "emptyDir": {"sizeLimit": "256Mi"}},
-    ]
-    mounts: List[Dict[str, Any]] = [
-        {"name": "workspace", "mountPath": "/workspace"},
-        {"name": "tmp", "mountPath": "/tmp"},
-    ]
+def _validate_workspace_id(workspace_id: str) -> str:
+    clean = str(workspace_id or "").strip()
+    try:
+        if str(uuid.UUID(clean)) != clean:
+            raise K8sRunnerConfigError("workspace_id must be a canonical lowercase UUID.")
+    except ValueError:
+        raise K8sRunnerConfigError("workspace_id must be a canonical lowercase UUID.") from None
+    return clean
+
+
+def _pod_volumes_and_mounts(
+    cfg: K8sRunnerConfig,
+    *,
+    mount_workspace: bool = False,
+    workspace_id: str = "",
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, str]]]:
+    if mount_workspace:
+        if not cfg.workspaces_pvc_name:
+            raise K8sRunnerConfigError("SANDBOX_WORKSPACES_PVC_NAME must be configured to mount a workspace.")
+        ws_id = _validate_workspace_id(workspace_id)
+        volumes: List[Dict[str, Any]] = [
+            {"name": "workspace", "persistentVolumeClaim": {"claimName": cfg.workspaces_pvc_name}},
+            {"name": "tmp", "emptyDir": {"sizeLimit": "256Mi"}},
+        ]
+        mounts: List[Dict[str, Any]] = [
+            {"name": "workspace", "mountPath": "/workspace", "subPath": ws_id},
+            {"name": "tmp", "mountPath": "/tmp"},
+        ]
+        for idx, dirname in enumerate(_SENSITIVE_MASKED_DIRS):
+            mask_name = f"mask-{idx}"
+            volumes.append({"name": mask_name, "emptyDir": {"sizeLimit": "1Mi"}})
+            mounts.append({"name": mask_name, "mountPath": f"/workspace/{dirname}", "readOnly": True})
+    else:
+        volumes = [
+            {"name": "workspace", "emptyDir": {"sizeLimit": f"{cfg.ephemeral_storage_mb}Mi"}},
+            {"name": "tmp", "emptyDir": {"sizeLimit": "256Mi"}},
+        ]
+        mounts = [
+            {"name": "workspace", "mountPath": "/workspace"},
+            {"name": "tmp", "mountPath": "/tmp"},
+        ]
     env: List[Dict[str, str]] = [{"name": "HOME", "value": "/tmp"}]
     if cfg.ca_bundle_configmap:
         volumes.append({"name": "git-proxy-ca", "configMap": {"name": cfg.ca_bundle_configmap}})
@@ -170,7 +207,11 @@ def build_k8s_pod_manifest(spec: Mapping[str, Any], cfg: K8sRunnerConfig) -> Dic
     cpu_limit = max(0.25, min(float(spec.get("cpu_limit") or 2.0), 8.0))
     memory_mb = max(256, min(int(spec.get("memory_mb") or 2048), 16384))
     ttl_s = max(60, min(int(spec.get("ttl_seconds") or 3600), 14400))
-    volumes, mounts, env = _pod_volumes_and_mounts(cfg)
+    volumes, mounts, env = _pod_volumes_and_mounts(
+        cfg,
+        mount_workspace=bool(spec.get("mount_workspace")),
+        workspace_id=str(spec.get("workspace_id") or ""),
+    )
     container = _sandbox_container_spec(
         image_ref=image_ref, ttl_s=ttl_s, cpu_limit=cpu_limit,
         memory_mb=memory_mb, ephemeral_storage_mb=cfg.ephemeral_storage_mb, mounts=mounts, env=env,
@@ -303,7 +344,7 @@ class K8sRunnerBackend:
             "driver": self.backend_name,
             "external_ref": f"{ns}/{pod_name}",
             "source_ip": pod_ip,
-            "workdir": "/workspace/repo",
+            "workdir": "/workspace" if spec.get("mount_workspace") else "/workspace/repo",
         }
 
     async def sync_repo(

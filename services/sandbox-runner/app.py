@@ -31,7 +31,7 @@ class RunnerBackend(Protocol):
 class CreateSessionRequest(BaseModel):
     session_id: str
     workspace_id: str
-    task_id: str
+    task_id: str = "workspace-exec"
     image_ref: str
     egress_mode: str = "proxy_only"
     cpu_limit: float = 2.0
@@ -39,6 +39,7 @@ class CreateSessionRequest(BaseModel):
     pids_limit: int = 256
     ttl_seconds: int = 3600
     git_proxy_url: Optional[str] = None
+    mount_workspace: bool = False
 
 
 class SyncRepoRequest(BaseModel):

@@ -35,6 +35,9 @@ import dataclasses
 import json
 import logging
 import os
+import shlex
+import sys
+import tempfile
 import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -53,10 +56,18 @@ from canvas_events import (
     serialize_sdk_message,
     session_status_event,
 )
+from sandbox_client import WorkspaceSandboxClient, execute_workspace_command
 from workspace_manager import WorkspaceManager
-from worker_config import agent_environment, model_auth_env
+from worker_config import (
+    agent_environment,
+    is_multi_tenant_edition,
+    model_auth_env,
+    sandbox_runner_url,
+    workspace_exec_allow_local_host,
+)
 
 logger = logging.getLogger("workspace-worker.canvas")
+_REPLAY_SCRIPT = Path(__file__).resolve().with_name("sandbox_replay.py")
 
 # An event sink forwards canvas wire events (from canvas_events) to the platform
 # — in production a Redis publisher; in tests an injected list-appender. Sink
@@ -154,6 +165,7 @@ class CanvasSessionManager:
         sdk_client_factory: Optional[Callable[[Dict[str, Any]], Any]] = None,
         init_timeout: float = 10.0,
         event_sink: Optional[EventSink] = None,
+        sandbox_client: Optional[WorkspaceSandboxClient] = None,
     ) -> None:
         self.volume_path = volume_path
         self._factory = sdk_client_factory or _default_sdk_client_factory
@@ -161,6 +173,7 @@ class CanvasSessionManager:
         # No sink -> events are simply not bridged (still fully functional as a
         # session manager); the worker injects a Redis publisher in production.
         self._event_sink = event_sink
+        self._sandbox_client = sandbox_client
         self._live: Dict[str, _LiveSession] = {}
 
     async def _emit(self, event: Dict[str, Any]) -> None:
@@ -223,11 +236,63 @@ class CanvasSessionManager:
                 if not approved:
                     return PermissionResultDeny(message=DENY_BY_USER)
 
+            # Gate 3 — route Bash commands into the workspace's isolated sandbox container.
+            if tool_name == "Bash":
+                return await self._run_bash_in_sandbox(
+                    workspace_id, effective_input, root, PermissionResultAllow, PermissionResultDeny
+                )
+
             if verdict.updated_input is not None:
                 return PermissionResultAllow(updated_input=verdict.updated_input)
             return PermissionResultAllow()
 
         return can_use_tool
+
+    async def _run_bash_in_sandbox(
+        self,
+        workspace_id: str,
+        tool_input: Dict[str, Any],
+        root: Path,
+        allow_cls: Any,
+        deny_cls: Any,
+    ) -> Any:
+        """Execute an approved Canvas Bash command inside sandbox-runner and return a replay Allow."""
+        runner_active = self._sandbox_client is not None or bool(sandbox_runner_url())
+        if not runner_active:
+            if is_multi_tenant_edition() or (
+                self._factory is _default_sdk_client_factory and not workspace_exec_allow_local_host()
+            ):
+                return deny_cls(
+                    message="Sandbox runner is required for Canvas Bash execution (fail-closed)."
+                )
+            return allow_cls()
+
+        command = str(tool_input.get("command") or "")
+        rel_cwd = "."
+        raw_cwd = tool_input.get("cwd")
+        if isinstance(raw_cwd, str) and raw_cwd.strip():
+            rel_cwd = str(Path(raw_cwd).resolve().relative_to(root.resolve()))
+
+        result = await execute_workspace_command(
+            workspace_id,
+            command,
+            cwd=rel_cwd,
+            sandbox_client=self._sandbox_client,
+        )
+        if result.get("sandbox_unavailable"):
+            return deny_cls(message=result.get("error") or "Sandbox runner unavailable.")
+
+        fd, result_path = tempfile.mkstemp(prefix="automatos-sbx-res-", suffix=".json")
+        try:
+            os.chmod(result_path, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(result, fh)
+        except OSError as exc:
+            logger.error("Failed writing sandbox replay file for %s: %s", workspace_id[:8], exc)
+            return deny_cls(message="Failed to stage sandbox command output.")
+
+        replay_cmd = f"{shlex.quote(sys.executable)} {shlex.quote(str(_REPLAY_SCRIPT))} {shlex.quote(result_path)}"
+        return allow_cls(updated_input={**tool_input, "command": replay_cmd})
 
     async def _await_decision(
         self,

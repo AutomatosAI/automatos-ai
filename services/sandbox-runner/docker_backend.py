@@ -17,6 +17,7 @@ import posixpath
 import re
 import tarfile
 import time
+import uuid
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -26,6 +27,8 @@ _UID_GID_RE = re.compile(r"^(\d+):(\d+)$")
 _CA_CONTAINER_PATH = "/etc/ssl/certs/automatos-git-proxy-ca.crt"
 _MAX_ARTIFACT_BYTES = 2 * 1024 * 1024
 _SUPPORTED_EGRESS_MODES = frozenset({"proxy_only"})
+_SENSITIVE_ENTRY_NAMES = frozenset({".ssh", ".gitconfig", ".aws", ".gcp", ".workspace_meta.json", ".canvas"})
+_SENSITIVE_ENTRY_PREFIXES = (".task_env_",)
 
 
 class RunnerConfigError(ValueError):
@@ -45,6 +48,7 @@ class DockerRunnerConfig:
     pull_policy: str = "never"
     require_internal_network: bool = True
     docker_bin: str = "docker"
+    workspaces_host_root: Optional[str] = None
 
     @classmethod
     def from_env(cls) -> "DockerRunnerConfig":
@@ -54,12 +58,14 @@ class DockerRunnerConfig:
         network = (os.getenv("SANDBOX_DOCKER_NETWORK") or "automatos-sandbox-internal").strip()
         uid_gid = (os.getenv("SANDBOX_CONTAINER_UID_GID") or "1000:1000").strip()
         pull_policy = (os.getenv("SANDBOX_DOCKER_PULL_POLICY") or "never").strip().lower()
+        ws_root = (os.getenv("SANDBOX_WORKSPACES_HOST_ROOT") or "").strip() or None
         return cls(
             network_name=network,
             allowed_images=allowed,
             ca_cert_host_path=ca_path,
             container_uid_gid=uid_gid,
             pull_policy=pull_policy,
+            workspaces_host_root=ws_root,
         )
 
 
@@ -107,6 +113,46 @@ def _validate_rel_path(path: str, *, allow_dot: bool = False) -> str:
     return norm
 
 
+def _is_sensitive_entry(name: str) -> bool:
+    folded = name.lower()
+    return folded in _SENSITIVE_ENTRY_NAMES or folded.startswith(_SENSITIVE_ENTRY_PREFIXES)
+
+
+def _validate_workspace_id(workspace_id: str) -> str:
+    clean = str(workspace_id or "").strip()
+    try:
+        if str(uuid.UUID(clean)) != clean:
+            raise RunnerConfigError("workspace_id must be a canonical lowercase UUID.")
+    except ValueError:
+        raise RunnerConfigError("workspace_id must be a canonical lowercase UUID.") from None
+    return clean
+
+
+def _workspace_mount_args(workspace_id: str, workspaces_host_root: Optional[str]) -> List[str]:
+    """Build bind-mount args for a single workspace root, masking sensitive entries."""
+    if not workspaces_host_root:
+        raise RunnerConfigError("SANDBOX_WORKSPACES_HOST_ROOT must be configured to mount a workspace.")
+    ws_id = _validate_workspace_id(workspace_id)
+    root_real = os.path.realpath(workspaces_host_root)
+    ws_dir = os.path.realpath(os.path.join(root_real, ws_id))
+    if os.path.dirname(ws_dir) != root_real or os.path.basename(ws_dir) != ws_id:
+        raise RunnerConfigError("Workspace mount path escapes SANDBOX_WORKSPACES_HOST_ROOT.")
+    if "docker.sock" in ws_dir:
+        raise RunnerConfigError("Docker socket mounts are strictly forbidden.")
+    args: List[str] = ["--volume", f"{ws_dir}:/workspace:rw"]
+    if not os.path.isdir(ws_dir):
+        return args
+    for entry in sorted(os.listdir(ws_dir)):
+        if not _is_sensitive_entry(entry):
+            continue
+        full = os.path.join(ws_dir, entry)
+        if os.path.isdir(full):
+            args.extend(["--tmpfs", f"/workspace/{entry}:ro,noexec,nosuid,size=64k,mode=0000"])
+        else:
+            args.extend(["--volume", f"/dev/null:/workspace/{entry}:ro"])
+    return args
+
+
 def build_docker_run_argv(
     spec: Mapping[str, Any],
     cfg: DockerRunnerConfig,
@@ -124,6 +170,10 @@ def build_docker_run_argv(
     memory_mb = max(256, min(int(spec.get("memory_mb") or 2048), 16384))
     pids_limit = max(32, min(int(spec.get("pids_limit") or 256), 1024))
     ttl_s = max(60, min(int(spec.get("ttl_seconds") or 3600), 14400))
+    if spec.get("mount_workspace"):
+        ws_mount_args = _workspace_mount_args(str(spec.get("workspace_id") or ""), cfg.workspaces_host_root)
+    else:
+        ws_mount_args = ["--tmpfs", f"/workspace:rw,nosuid,size=1024m,uid={uid},gid={gid},mode=0700"]
 
     argv: List[str] = [
         cfg.docker_bin, "run", "-d", "--rm",
@@ -139,7 +189,7 @@ def build_docker_run_argv(
         "--user", f"{uid}:{gid}",
         "--network", network,
         "--tmpfs", f"/tmp:rw,noexec,nosuid,size=256m,uid={uid},gid={gid},mode=0700",
-        "--tmpfs", f"/workspace:rw,nosuid,size=1024m,uid={uid},gid={gid},mode=0700",
+        *ws_mount_args,
         "--workdir", "/workspace",
         "--entrypoint", "sleep",
         "-e", "HOME=/tmp",
@@ -256,7 +306,7 @@ class DockerRunnerBackend:
                 "driver": self.backend_name,
                 "external_ref": container_id,
                 "source_ip": source_ip,
-                "workdir": "/workspace/repo",
+                "workdir": "/workspace" if spec.get("mount_workspace") else "/workspace/repo",
             }
         except Exception:
             await _run_cmd([self._cfg.docker_bin, "rm", "-f", cname], timeout_s=15)

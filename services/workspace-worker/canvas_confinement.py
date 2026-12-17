@@ -83,17 +83,12 @@ def confine_path(root: Path, supplied: str) -> Path:
 
 
 def _command_escape_reason(command: str, root: Path) -> Optional[str]:
-    """Return a denial reason if *command* references paths outside the
-    workspace mount, else ``None``.
+    """Defense-in-depth lexical check for obvious workspace-escape patterns.
 
-    Two gates:
-      1. Cross-tenant: any reference to the workspaces volume root that is
-         not immediately scoped to THIS workspace's directory.
-      2. Traversal: any ``..`` path component.
-
-    Absolute system paths (``/usr/bin/python3`` …) stay allowed — parity
-    with the existing ``workspace_files`` POST /exec surface, where the
-    container is the boundary for system files.
+    NOTE: This lexical filter is NOT the primary tenant boundary. All Canvas
+    Bash commands are routed into per-workspace isolated containers managed by
+    ``services/sandbox-runner`` (see ``canvas_session_service.py``) where only
+    the caller's workspace directory is mounted.
     """
     base = root.resolve()
     volume_root = base.parent

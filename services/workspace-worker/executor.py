@@ -26,6 +26,7 @@ import shlex
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from sandbox_client import WorkspaceSandboxClient, execute_workspace_command
 from worker_config import max_binary_write_bytes
 from workspace_manager import SecurityError, WorkspaceManager
 
@@ -115,12 +116,13 @@ class WorkspaceToolExecutor:
     Uses WorkspaceManager for path validation and security.
     """
 
-    def __init__(self, workspace_manager: WorkspaceManager) -> None:
+    def __init__(
+        self,
+        workspace_manager: WorkspaceManager,
+        sandbox_client: Optional[WorkspaceSandboxClient] = None,
+    ) -> None:
         self.ws = workspace_manager
-
-    # =========================================================================
-    # Shell command execution
-    # =========================================================================
+        self._sandbox_client = sandbox_client
 
     async def execute_command(
         self,
@@ -129,110 +131,71 @@ class WorkspaceToolExecutor:
         cwd: Optional[str] = None,
         env_extras: Optional[Dict[str, str]] = None,
     ) -> Dict[str, Any]:
-        """Execute a shell command within the workspace.
-
-        Args:
-            command: Shell command string to execute.
-            timeout: Max seconds before kill.
-            cwd: Working directory relative to workspace root. None = workspace root.
-            env_extras: Additional env vars to set for this command.
-
-        Returns:
-            Dict with exit_code, stdout, stderr, duration_ms, truncated.
-        """
-        # 1. Validate command against whitelist
-        validation = self._validate_command(command)
-        if validation:
-            return {"error": validation, "exit_code": -1, "stdout": "", "stderr": ""}
-
-        # 2. Intercept `cd` — it's a shell builtin, not a binary, so we can't
-        # subprocess it. Resolve + validate on the server and return the new
-        # relative path (from workspace root) in stdout so the interactive
-        # terminal can use it as the cwd for subsequent commands.
+        """Execute a shell command within the workspace's isolated sandbox container."""
+        if not command or not command.strip():
+            return {"error": "Empty command", "exit_code": -1, "stdout": "", "stderr": ""}
         cd_result = self._try_handle_cd(command, cwd)
         if cd_result is not None:
             return cd_result
-
-        # 3. Resolve working directory
-        if cwd:
-            work_dir = self.ws.resolve_safe_path(cwd)
-        else:
-            work_dir = self.ws.root
-
+        try:
+            work_dir = self.ws.resolve_safe_path(cwd) if cwd else self.ws.root
+        except SecurityError as exc:
+            return {"error": str(exc), "exit_code": -1, "stdout": "", "stderr": str(exc)}
         if not work_dir.exists():
             return {"error": f"Working directory does not exist: {cwd}", "exit_code": -1}
+        rel_cwd = str(work_dir.relative_to(self.ws.root.resolve()))
+        return await execute_workspace_command(
+            self.ws.workspace_id,
+            command,
+            cwd=rel_cwd,
+            timeout=timeout,
+            sandbox_client=self._sandbox_client,
+            local_fallback=lambda: self._execute_local_host_command(command, work_dir, timeout, env_extras),
+        )
 
-        # 3. Build sandboxed environment
+    async def _execute_local_host_command(
+        self,
+        command: str,
+        work_dir: Path,
+        timeout: int,
+        env_extras: Optional[Dict[str, str]],
+    ) -> Dict[str, Any]:
+        """Explicit opt-in local-edition host execution (never used in multi-tenant editions)."""
+        validation = self._validate_command(command)
+        if validation:
+            return {"error": validation, "exit_code": -1, "stdout": "", "stderr": ""}
         env = self._build_sandboxed_env(env_extras)
-
-        # 4. Execute
-        logger.info("Executing in %s: %s", self.ws.workspace_id[:8], command[:100])
-
+        logger.info("Executing (local host opt-in) in %s: %s", self.ws.workspace_id[:8], command[:100])
         import time
         start = time.monotonic()
-
         try:
-            # Use shell mode for compound commands (pipes, &&, etc).
-            # SECURITY: _validate_command already verified each segment against
-            # the command whitelist and blocked patterns before reaching here.
-            has_shell_operators = any(op in command for op in ("|", "&&", "||", ";", ">", "<"))
-            if has_shell_operators:
+            if any(op in command for op in ("|", "&&", "||", ";", ">", "<")):
                 proc = await asyncio.create_subprocess_shell(
-                    command,
-                    cwd=str(work_dir),
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                    env=env,
+                    command, cwd=str(work_dir), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env,
                 )
             else:
-                argv = shlex.split(command)
                 proc = await asyncio.create_subprocess_exec(
-                    *argv,
-                    cwd=str(work_dir),
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                    env=env,
+                    *shlex.split(command), cwd=str(work_dir), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE, env=env,
                 )
-
             try:
-                stdout_bytes, stderr_bytes = await asyncio.wait_for(
-                    proc.communicate(), timeout=timeout
-                )
+                stdout_bytes, stderr_bytes = await asyncio.wait_for(proc.communicate(), timeout=timeout)
             except asyncio.TimeoutError:
                 proc.kill()
                 await proc.wait()
-                elapsed = int((time.monotonic() - start) * 1000)
                 return {
-                    "exit_code": -1,
-                    "stdout": "",
-                    "stderr": f"Command timed out after {timeout}s",
-                    "duration_ms": elapsed,
-                    "timed_out": True,
+                    "exit_code": -1, "stdout": "", "stderr": f"Command timed out after {timeout}s",
+                    "duration_ms": int((time.monotonic() - start) * 1000), "timed_out": True,
                 }
-
-            elapsed = int((time.monotonic() - start) * 1000)
-
-            # Truncate output if needed
-            stdout = stdout_bytes[:MAX_STDOUT_BYTES].decode("utf-8", errors="replace")
-            stderr = stderr_bytes[:MAX_STDERR_BYTES].decode("utf-8", errors="replace")
-            truncated = len(stdout_bytes) > MAX_STDOUT_BYTES or len(stderr_bytes) > MAX_STDERR_BYTES
-
             return {
                 "exit_code": proc.returncode,
-                "stdout": stdout,
-                "stderr": stderr,
-                "duration_ms": elapsed,
-                "truncated": truncated,
+                "stdout": stdout_bytes[:MAX_STDOUT_BYTES].decode("utf-8", errors="replace"),
+                "stderr": stderr_bytes[:MAX_STDERR_BYTES].decode("utf-8", errors="replace"),
+                "duration_ms": int((time.monotonic() - start) * 1000),
+                "truncated": len(stdout_bytes) > MAX_STDOUT_BYTES or len(stderr_bytes) > MAX_STDERR_BYTES,
             }
-
-        except Exception as e:
-            logger.error("Command execution error in %s: %s", self.ws.workspace_id[:8], e)
-            return {
-                "exit_code": -1,
-                "stdout": "",
-                "stderr": str(e),
-                "error": str(e),
-            }
+        except Exception as e:  # noqa: BLE001 — surfaced as command failure to caller
+            logger.exception("Command execution error in %s", self.ws.workspace_id[:8])
+            return {"exit_code": -1, "stdout": "", "stderr": str(e), "error": str(e)}
 
     # =========================================================================
     # File operations (sandboxed)

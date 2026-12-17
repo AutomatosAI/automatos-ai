@@ -30,6 +30,8 @@ async def exec_handler(request):
 
     executor = WorkspaceToolExecutor(ws_manager)
     result = await executor.execute_command(command, timeout=timeout, cwd=cwd)
+    if result.get("sandbox_unavailable"):
+        return json_response(result, status=503)
     return json_response(result)
 
 
@@ -76,6 +78,8 @@ async def git_handler(request):
         args = body.get("args", "")
         command = f"git {operation} {args}".strip()
         result = await executor.execute_command(command, timeout=120, cwd=cwd)
+    if result.get("sandbox_unavailable"):
+        return json_response(result, status=503)
     return json_response(result)
 
 
