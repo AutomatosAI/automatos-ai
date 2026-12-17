@@ -33,6 +33,8 @@ export interface SecretFieldProps {
   readonly setBy?: string | null
   /** Saves a new value; rejects when the save was refused. */
   readonly onSave: (value: string) => Promise<void>
+  /** Told the new value while it is typed and not saved, for a caller with a second button that saves it. */
+  readonly onTyped?: (value: string) => void
   /** Removes the saved value; rejects when refused. Absent: no Remove. */
   readonly onRemove?: () => Promise<void>
   /** A line in the Remove question saying what else removing it takes away (who loses access). */
@@ -106,7 +108,7 @@ export function SecretField(props: SecretFieldProps) {
     >
       {showForm && (
         <NewSecretForm
-          label={label} saveLabel={saveLabel} busy={busy} onSave={saveNew}
+          label={label} saveLabel={saveLabel} busy={busy} onSave={saveNew} onTyped={props.onTyped}
           onCancel={isSet ? () => { saving.reset(); setReplacing(false) } : undefined}
         />
       )}

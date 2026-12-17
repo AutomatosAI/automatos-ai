@@ -29,7 +29,9 @@ import { ADD_KEY_PATH } from '@/components/settings/use-add-api-key'
 import { WHERE_CALLS_GO_KEY } from '@/components/settings/use-where-calls-go'
 import { DraftRefusal } from '@/components/shared/page/draft/draft-model'
 import { apiClient } from '@/lib/api-client'
-import { EMPTY_KEY, KEY_TEST_FAILED, keySavedButFailed, newKeyRefused } from './copy'
+import {
+  ADDRESS_NEEDS_THE_KEY, EMPTY_KEY, KEY_TEST_FAILED, addressSavedButFailed, keySavedButFailed, newAddressRefused, newKeyRefused,
+} from './copy'
 import { BYOK_KEY, BYOK_PATH, KEYS_KEY } from './use-models-read'
 
 /** What a key may carry beside itself: Azure's endpoint, your own server's address, a billed workspace. */
@@ -62,22 +64,31 @@ function said(error: unknown): unknown {
   return error instanceof Error && typeof status !== 'number' ? new DraftRefusal(error.message) : error
 }
 
-function payloadOf({ provider, value, extras, keyOptional }: SaveKeyRequest): AddKeyPayload {
+/** Is a real key saved? The server masks an address saved with no key as an empty string (PRD-285 §5.3). */
+function hasSavedKey(saved: readonly ApiKeyOut[]): boolean {
+  return saved.some((key) => key.masked_key !== '')
+}
+
+/** What is sent. An empty key is sent only where the provider takes one and no real key would be replaced by it. */
+function payloadOf({ provider, value, extras, keyOptional, saved }: SaveKeyRequest): AddKeyPayload {
   const typed = value.trim()
   if (!typed && !keyOptional) throw new DraftRefusal(EMPTY_KEY)
+  if (!typed && hasSavedKey(saved)) throw new DraftRefusal(ADDRESS_NEEDS_THE_KEY)
   return { provider, api_key: typed, ...extras }
 }
 
 async function addOrReplace(request: SaveKeyRequest, offer: (answer: KeyFollowUpFields) => void): Promise<void> {
   const payload = payloadOf(request)
+  const [savedButFailed, refused] = payload.api_key
+    ? [keySavedButFailed, newKeyRefused] : [addressSavedButFailed, newAddressRefused]
   if (request.saved.length === 0) {
     const added = await apiClient.post<ApiKeyOut>(ADD_KEY_PATH, payload)
-    if (added.validation && !added.validation.valid) throw new DraftRefusal(keySavedButFailed(added.validation.message))
+    if (added.validation && !added.validation.valid) throw new DraftRefusal(savedButFailed(added.validation.message))
     offer(added)
     return
   }
   const result = await replaceKey({ payload, oldKeys: request.saved }).catch((error: unknown) => { throw said(error) })
-  if (!result.replaced) throw new DraftRefusal(newKeyRefused(result.message))
+  if (!result.replaced) throw new DraftRefusal(refused(result.message))
   offer(result.saved)
 }
 
