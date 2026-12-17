@@ -1,8 +1,131 @@
 'use client'
 
+import React, { Component, Suspense } from 'react'
 import { AuthenticateWithRedirectCallback } from '@clerk/nextjs'
-import { redirect } from 'next/navigation'
+import { AlertCircle, Loader2 } from 'lucide-react'
+import Link from 'next/link'
+import { redirect, useSearchParams } from 'next/navigation'
 import { isRouteAvailableInEdition } from '@/lib/auth-edition'
+import { getSafeRedirectUrl } from '@/lib/safe-redirect'
+
+function CallbackShell({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-background px-6 py-12">
+      <div className="relative z-10 w-full max-w-md rounded-lg border border-border bg-card p-8 text-center text-card-foreground shadow-sm">
+        {children}
+      </div>
+    </div>
+  )
+}
+
+function CallbackLoadingContent({ children }: { children?: React.ReactNode }) {
+  return (
+    <div className="space-y-4">
+      <Loader2
+        className="mx-auto h-8 w-8 animate-spin text-primary"
+        aria-hidden="true"
+      />
+      <div className="space-y-1">
+        <h1 className="text-lg font-semibold text-foreground">
+          Completing sign-in...
+        </h1>
+        <p className="text-sm text-muted-foreground">
+          Please wait while we finish authenticating your account.
+        </p>
+      </div>
+      {children}
+      <p className="pt-2 text-xs text-muted-foreground">
+        Taking too long or ran into an issue?{' '}
+        <Link
+          href="/sign-up"
+          className="font-medium text-primary hover:text-primary/80 hover:underline"
+        >
+          Return to sign up
+        </Link>
+      </p>
+    </div>
+  )
+}
+
+function CallbackErrorContent() {
+  return (
+    <div className="space-y-4" role="alert">
+      <AlertCircle
+        className="mx-auto h-8 w-8 text-destructive"
+        aria-hidden="true"
+      />
+      <div className="space-y-1">
+        <h1 className="text-lg font-semibold text-foreground">
+          Authentication failed
+        </h1>
+        <p className="text-sm text-muted-foreground">
+          We couldn&apos;t complete your sign-in. Please try again.
+        </p>
+      </div>
+      <div className="pt-2">
+        <Link
+          href="/sign-up"
+          className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 transition-colors"
+        >
+          Return to sign up
+        </Link>
+      </div>
+    </div>
+  )
+}
+
+interface ErrorBoundaryState {
+  hasError: boolean
+}
+
+class CallbackErrorBoundary extends Component<
+  { children: React.ReactNode },
+  ErrorBoundaryState
+> {
+  state: ErrorBoundaryState = { hasError: false }
+
+  static getDerivedStateFromError(): ErrorBoundaryState {
+    return { hasError: true }
+  }
+
+  componentDidCatch(error: Error): void {
+    console.error('SSO callback error:', error)
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return <CallbackErrorContent />
+    }
+    return this.props.children
+  }
+}
+
+function SSOCallbackInner() {
+  const searchParams = useSearchParams()
+  const hasOAuthError = Boolean(
+    searchParams?.get('error') || searchParams?.get('error_description'),
+  )
+  const fallbackRedirectUrl = getSafeRedirectUrl(
+    searchParams?.get('redirect_url'),
+  )
+
+  if (hasOAuthError) {
+    return <CallbackErrorContent />
+  }
+
+  return (
+    <CallbackErrorBoundary>
+      <CallbackLoadingContent>
+        <AuthenticateWithRedirectCallback
+          signInUrl="/sign-in"
+          signUpUrl="/sign-up"
+          signInFallbackRedirectUrl={fallbackRedirectUrl}
+          signUpFallbackRedirectUrl={fallbackRedirectUrl}
+        />
+      </CallbackLoadingContent>
+    </CallbackErrorBoundary>
+  )
+}
 
 export default function SSOCallbackPage() {
   // PRD-233 S7: Clerk's SSO return leg — no login in the local edition; send home.
@@ -10,10 +133,10 @@ export default function SSOCallbackPage() {
     redirect('/')
   }
   return (
-    <AuthenticateWithRedirectCallback
-      afterSignInUrl="/"
-      afterSignUpUrl="/"
-      redirectUrl="/"
-    />
+    <CallbackShell>
+      <Suspense fallback={<CallbackLoadingContent />}>
+        <SSOCallbackInner />
+      </Suspense>
+    </CallbackShell>
   )
 }
