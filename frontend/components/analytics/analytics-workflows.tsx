@@ -210,22 +210,35 @@ export function AnalyticsWorkflows({ days }: Props) {
                   <Fragment key={wf.id}>
                     <tr
                       className="border-b border-border/30 hover:bg-secondary/20 cursor-pointer transition-colors"
-                      onClick={() => setExpandedWf(expandedWf === wf.id.toString() ? null : wf.id.toString())}
+                      onClick={(e) => {
+                        if (
+                          (e.target as HTMLElement).closest('button, a, input, select, textarea, [role="button"], [role="menuitem"]') ||
+                          window.getSelection()?.toString()
+                        ) {
+                          return
+                        }
+                        setExpandedWf(expandedWf === wf.id.toString() ? null : wf.id.toString())
+                      }}
                     >
                       <td className="p-4">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="shrink-0">
+                        <button
+                          type="button"
+                          aria-expanded={expandedWf === wf.id.toString()}
+                          onClick={() => setExpandedWf(expandedWf === wf.id.toString() ? null : wf.id.toString())}
+                          className="flex items-center gap-2 min-w-0 w-full text-left rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                        >
+                          <span className="shrink-0" aria-hidden="true">
                             {expandedWf === wf.id.toString() ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
                           </span>
                           {wf.source === 'mission' ? (
-                            <Rocket className="w-3.5 h-3.5 text-purple-400 shrink-0" />
+                            <Rocket className="w-3.5 h-3.5 text-purple-400 shrink-0" aria-hidden="true" />
                           ) : (
-                            <GitBranch className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                            <GitBranch className="w-3.5 h-3.5 text-blue-400 shrink-0" aria-hidden="true" />
                           )}
                           <span className="font-medium truncate" title={wf.name}>
                             {wf.name}
                           </span>
-                        </div>
+                        </button>
                       </td>
                       <td className="p-4">{wf.totalRuns}</td>
                       <td className="p-4">
@@ -345,15 +358,28 @@ export function AnalyticsWorkflows({ days }: Props) {
                   <Fragment key={recipe.id}>
                     <tr
                       className="border-b border-border/30 hover:bg-secondary/20 cursor-pointer transition-colors"
-                      onClick={() => setExpandedRecipe(expandedRecipe === recipe.id ? null : recipe.id)}
+                      onClick={(e) => {
+                        if (
+                          (e.target as HTMLElement).closest('button, a, input, select, textarea, [role="button"], [role="menuitem"]') ||
+                          window.getSelection()?.toString()
+                        ) {
+                          return
+                        }
+                        setExpandedRecipe(expandedRecipe === recipe.id ? null : recipe.id)
+                      }}
                     >
                       <td className="p-4">
-                        <div className="flex items-center gap-2">
-                          {expandedRecipe === recipe.id ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                        <button
+                          type="button"
+                          aria-expanded={expandedRecipe === recipe.id}
+                          onClick={() => setExpandedRecipe(expandedRecipe === recipe.id ? null : recipe.id)}
+                          className="flex items-center gap-2 w-full text-left rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                        >
+                          {expandedRecipe === recipe.id ? <ChevronUp className="w-4 h-4" aria-hidden="true" /> : <ChevronDown className="w-4 h-4" aria-hidden="true" />}
                           <span className="font-medium">{recipe.name}</span>
-                          {recipe.isSystem && <Shield className="w-3.5 h-3.5 text-[hsl(var(--info))]" />}
-                          {recipe.isFeatured && <Star className="w-3.5 h-3.5 text-[hsl(var(--warning))] fill-[hsl(var(--warning))]" />}
-                        </div>
+                          {recipe.isSystem && <Shield className="w-3.5 h-3.5 text-[hsl(var(--info))]" aria-hidden="true" />}
+                          {recipe.isFeatured && <Star className="w-3.5 h-3.5 text-[hsl(var(--warning))] fill-[hsl(var(--warning))]" aria-hidden="true" />}
+                        </button>
                       </td>
                       <td className="p-4 text-muted-foreground">{recipe.stepsCount}</td>
                       <td className="p-4">{recipe.useCount}</td>

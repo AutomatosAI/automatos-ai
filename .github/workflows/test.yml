@@ -1397,7 +1397,7 @@ jobs:
           from executor import WorkspaceToolExecutor
           from workspace_manager import WorkspaceManager
 
-          ARGS = ["--no-sandbox", "--disable-dev-shm-usage", "--allow-file-access-from-files", "--disable-web-security"]
+          ARGS = ["--no-sandbox", "--disable-dev-shm-usage", "--allow-file-access-from-files"]
           PNG = b"\x89PNG\r\n\x1a\n"
           FIXTURES = {
               "latin": "<p id='text' style='font: 32px sans-serif'>Automatos render check</p>",

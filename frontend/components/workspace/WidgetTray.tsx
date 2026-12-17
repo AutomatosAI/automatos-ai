@@ -116,46 +116,51 @@ export function WidgetTray() {
                 <div
                   key={id}
                   className={cn(
-                    'group relative flex items-center gap-2 px-3 py-2 rounded-lg',
-                    'bg-muted/40 hover:bg-muted/70 cursor-pointer transition-all duration-150',
+                    'group relative flex items-center gap-1 pr-1.5 rounded-lg',
+                    'bg-muted/40 hover:bg-muted/70 transition-all duration-150',
                     'min-w-[140px] max-w-[200px] flex-shrink-0',
                     'border border-transparent',
                     isActive && 'ring-2 ring-primary/50 bg-primary/5 border-primary/20'
                   )}
-                  onClick={() => setActiveWidget(id)}
                 >
-                  {/* Icon */}
-                  <span
-                    className={cn(
-                      'flex-shrink-0 text-muted-foreground',
-                      isActive && 'text-primary'
-                    )}
+                  <button
+                    type="button"
+                    onClick={() => setActiveWidget(id)}
+                    className="flex flex-1 min-w-0 items-center gap-2 pl-3 pr-1 py-2 text-left rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
                   >
-                    {getWidgetIcon(widget.type)}
-                  </span>
+                    {/* Icon */}
+                    <span
+                      className={cn(
+                        'flex-shrink-0 text-muted-foreground',
+                        isActive && 'text-primary'
+                      )}
+                      aria-hidden="true"
+                    >
+                      {getWidgetIcon(widget.type)}
+                    </span>
 
-                  {/* Title */}
-                  <span
-                    className={cn(
-                      'text-sm truncate flex-1',
-                      isActive ? 'text-foreground font-medium' : 'text-foreground/80'
-                    )}
-                  >
-                    {widget.title}
-                  </span>
+                    {/* Title */}
+                    <span
+                      className={cn(
+                        'text-sm truncate flex-1',
+                        isActive ? 'text-foreground font-medium' : 'text-foreground/80'
+                      )}
+                    >
+                      {widget.title}
+                    </span>
+                  </button>
 
                   {/* Close button */}
-                  <Button aria-label={`Close ${widget.title}`}
+                  <Button
+                    type="button"
                     variant="ghost"
                     size="sm"
+                    aria-label={`Close ${widget.title}`}
                     className={cn(
-                      'h-5 w-5 p-0 opacity-0 group-hover:opacity-100 transition-opacity',
+                      'h-5 w-5 p-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity',
                       'hover:bg-destructive/10 hover:text-destructive'
                     )}
-                    onClick={(e) => {
-                      e.stopPropagation()
-                      removeWidget(id)
-                    }}
+                    onClick={() => removeWidget(id)}
                   >
                     <X className="h-3 w-3" aria-hidden="true" />
                   </Button>

@@ -39,41 +39,47 @@ export function EditorTabs({
 
   return (
     <div className="flex items-center border-b border-border/40 bg-muted/20 min-h-[34px]">
-      <div className="flex-1 flex items-center overflow-x-auto">
+      <div className="flex-1 flex items-center overflow-x-auto" role="tablist" aria-label="Open files">
         {tabs.map((tab) => {
           const isActive = tab.path === activeTabPath
           return (
             <div
               key={tab.path}
               className={cn(
-                'group flex items-center gap-1.5 px-3 py-1.5 text-xs cursor-pointer',
-                'border-r border-border/30 hover:bg-muted/40 transition-colors',
+                'group flex items-center border-r border-border/30 hover:bg-muted/40 transition-colors',
                 'max-w-[180px] min-w-[80px]',
                 isActive
                   ? 'bg-background text-foreground border-b-2 border-b-primary'
                   : 'text-muted-foreground'
               )}
-              onClick={() => onSelectTab(tab.path)}
             >
-              {/* Dirty indicator */}
-              {tab.isDirty && (
-                <span className="w-1.5 h-1.5 rounded-full bg-warning flex-shrink-0" />
-              )}
+              <button
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => onSelectTab(tab.path)}
+                className="flex flex-1 min-w-0 items-center gap-1.5 pl-3 pr-1 py-1.5 text-xs text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+              >
+                {/* Dirty indicator */}
+                {tab.isDirty && (
+                  <span className="w-1.5 h-1.5 rounded-full bg-warning flex-shrink-0" aria-hidden="true" />
+                )}
 
-              {/* File name */}
-              <span className="truncate flex-1">{tab.name}</span>
+                {/* File name */}
+                <span className="truncate flex-1">{tab.name}</span>
+              </button>
 
               {/* Close button */}
-              <button aria-label={`Close ${tab.name}`}
+              <button
+                type="button"
+                aria-label={`Close ${tab.name}`}
                 className={cn(
-                  'flex-shrink-0 p-0.5 rounded hover:bg-muted/60',
-                  'opacity-0 group-hover:opacity-100 transition-opacity',
+                  'flex-shrink-0 mr-1.5 p-0.5 rounded hover:bg-muted/60',
+                  'opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100 transition-opacity',
+                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1',
                   isActive && 'opacity-60'
                 )}
-                onClick={(e) => {
-                  e.stopPropagation()
-                  onCloseTab(tab.path)
-                }}
+                onClick={() => onCloseTab(tab.path)}
               >
                 <X className="h-3 w-3" aria-hidden="true" />
               </button>

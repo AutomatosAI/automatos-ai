@@ -172,7 +172,7 @@ export function InteractiveTerminal({ workspaceId, className, initialCwd }: Inte
   return (
     <div
       className={cn('flex flex-col h-full bg-[#1e1e1e] text-gray-100 font-mono text-sm', className)}
-      onClick={handleContainerClick}
+      onPointerUp={handleContainerClick}
     >
       {/* Terminal toolbar */}
       <div className="flex items-center justify-between px-3 py-1 border-b border-[#333] bg-[#252526] text-xs text-muted-foreground shrink-0">

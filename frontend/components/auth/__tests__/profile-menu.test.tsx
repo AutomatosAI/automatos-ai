@@ -43,6 +43,7 @@ vi.mock('@radix-ui/react-dropdown-menu', () => {
 })
 
 import { ProfileMenu } from '../profile-menu'
+import { DRAFT_STORAGE_KEY, keepChatDraft, setDraftOwner } from '@/lib/enterprise/kept-chat-draft'
 import { keepMenu, keptMenuKey } from '@/lib/menu/keep'
 import { getMenuState, resetMenu, showMenu } from '@/lib/menu/store'
 import { CORE_MENU } from '@/lib/menu/__tests__/menu-fixture'
@@ -51,8 +52,11 @@ afterEach(() => {
   cleanup()
   resetMenu()
   window.localStorage.clear()
+  window.sessionStorage.clear()
+  setDraftOwner(null)
   auth.signOut.mockReset()
   auth.router.push.mockReset()
+  vi.restoreAllMocks()
 })
 
 describe('Profile and Settings (PRD-293 §4.3)', () => {
@@ -99,5 +103,52 @@ describe('Logout', () => {
     expect(getMenuState()).toEqual({ status: 'loading', menu: null })
     expect(client.getQueryData(['menu', 'ws-1'])).toBeUndefined()
     await waitFor(() => expect(auth.router.push).toHaveBeenCalledWith('/'))
+  })
+
+  it('succeeds when localStorage.removeItem throws, clears all React Query caches, and forgets kept chat draft', async () => {
+    auth.signOut.mockResolvedValue(undefined)
+    vi.spyOn(console, 'warn').mockImplementation(() => {})
+    keepChatDraft('secret draft', window.sessionStorage, Date.now(), 'user_1')
+    setDraftOwner('user_1')
+
+    const client = new QueryClient()
+    client.setQueryData(['workspace', 'ws-1'], { id: 'ws-1' })
+    client.setQueryData(['agents'], [{ id: 'a-1' }])
+    const clearSpy = vi.spyOn(client, 'clear')
+
+    vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(() => {
+      throw new DOMException('Storage disabled', 'SecurityError')
+    })
+
+    render(
+      <QueryClientProvider client={client}>
+        <ProfileMenu />
+      </QueryClientProvider>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Logout/ }))
+
+    await waitFor(() => expect(auth.signOut).toHaveBeenCalledTimes(1))
+    expect(clearSpy).toHaveBeenCalledTimes(1)
+    expect(client.getQueryData(['workspace', 'ws-1'])).toBeUndefined()
+    expect(client.getQueryData(['agents'])).toBeUndefined()
+    await waitFor(() => expect(auth.router.push).toHaveBeenCalledWith('/'))
+  })
+
+  it('removes kept chat draft from sessionStorage on sign-out', async () => {
+    auth.signOut.mockResolvedValue(undefined)
+    keepChatDraft('draft to forget', window.sessionStorage, Date.now(), 'user_1')
+    setDraftOwner('user_1')
+
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <ProfileMenu />
+      </QueryClientProvider>,
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Logout/ }))
+
+    await waitFor(() => expect(auth.signOut).toHaveBeenCalledTimes(1))
+    expect(window.sessionStorage.getItem(DRAFT_STORAGE_KEY)).toBeNull()
   })
 })

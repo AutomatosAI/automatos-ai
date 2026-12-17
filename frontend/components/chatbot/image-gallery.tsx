@@ -47,41 +47,44 @@ export function ImageGallery({ images }: ImageGalleryProps) {
     <>
       <div className={`${gridClass} my-3`}>
         {visibleImages.map((img, idx) => (
-          <button
+          <div
             key={idx}
-            onClick={() => openLightbox(idx)}
             className="group relative overflow-hidden rounded-xl border border-primary/10 bg-black/20 transition-all duration-220"
           >
-            <img
-              src={img.src}
-              alt={img.alt}
-              className={`w-full object-contain ${
-                images.length === 1 ? 'max-h-[480px]' : 'max-h-[280px]'
-              }`}
-              loading="lazy"
-            />
+            <button
+              type="button"
+              onClick={() => openLightbox(idx)}
+              className="block w-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+            >
+              <img
+                src={img.src}
+                alt={img.alt}
+                className={`w-full object-contain ${
+                  images.length === 1 ? 'max-h-[480px]' : 'max-h-[280px]'
+                }`}
+                loading="lazy"
+              />
+
+              {/* Overflow badge on last cell */}
+              {idx === maxVisible - 1 && overflow > 0 && (
+                <div className="absolute inset-0 flex items-center justify-center bg-black/50 backdrop-blur-sm">
+                  <span className="text-2xl font-bold text-white">+{overflow}</span>
+                </div>
+              )}
+            </button>
 
             {/* Download overlay */}
-            <div className="absolute inset-0 flex items-end justify-end p-2 opacity-0 group-hover:opacity-100 transition-opacity">
-              <span
-                role="button"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  handleDownload(img.src, img.alt)
-                }}
-                className="rounded-lg bg-black/60 p-1.5 text-white/80 hover:text-white hover:bg-black/80 transition-colors"
+            <div className="pointer-events-none absolute inset-0 flex items-end justify-end p-2 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity">
+              <button
+                type="button"
+                aria-label={`Download ${img.alt || 'image'}`}
+                onClick={() => handleDownload(img.src, img.alt)}
+                className="pointer-events-auto rounded-lg bg-black/60 p-1.5 text-white/80 hover:text-white hover:bg-black/80 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
               >
                 <Download className="w-4 h-4" />
-              </span>
+              </button>
             </div>
-
-            {/* Overflow badge on last cell */}
-            {idx === maxVisible - 1 && overflow > 0 && (
-              <div className="absolute inset-0 flex items-center justify-center bg-black/50 backdrop-blur-sm">
-                <span className="text-2xl font-bold text-white">+{overflow}</span>
-              </div>
-            )}
-          </button>
+          </div>
         ))}
       </div>
 

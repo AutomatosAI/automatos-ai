@@ -15,6 +15,7 @@ Security features:
 """
 
 import os
+import shlex
 import subprocess
 import shutil
 import json
@@ -51,8 +52,41 @@ class ActionExecutor:
         'cut', 'sort', 'uniq', 'tr',
     }
 
+    # Fixed system directories from which allowlisted executables may be resolved
+    TRUSTED_BIN_DIRS = ("/usr/bin", "/bin")
+
     # Shell metacharacters that enable command chaining/injection
-    SHELL_METACHARACTERS = set(';|&$`><(){}')
+    SHELL_METACHARACTERS = set(';|&$`><(){}\n\r\x00')
+
+    # Long flags that read/write files, dereference symlinks, or execute programs
+    BLOCKED_LONG_FLAGS = frozenset({
+        "--output",
+        "--file",
+        "--files-from",
+        "--files0-from",
+        "--exclude-from",
+        "--magic-file",
+        "--random-source",
+        "--temporary-directory",
+        "--compress-program",
+        "--reference",
+        "--set",
+        "--compile",
+        "--dereference",
+        "--dereference-recursive",
+        "--dereference-command-line",
+        "--dereference-command-line-symlink-to-dir",
+    })
+
+    # Per-command short flags that read/write files, dereference symlinks, or alter state
+    BLOCKED_SHORT_FLAGS = {
+        "sort": frozenset({"o", "T"}),
+        "grep": frozenset({"f", "R"}),
+        "file": frozenset({"f", "m", "L", "C"}),
+        "date": frozenset({"f", "r", "s"}),
+        "ls": frozenset({"L", "H"}),
+        "stat": frozenset({"L"}),
+    }
 
     # Dangerous patterns to block
     DANGEROUS_PATTERNS = [
@@ -74,7 +108,7 @@ class ActionExecutor:
             self.workspace_root = Path(workspace_root).resolve()
         else:
             # Create a temporary workspace
-            self.workspace_root = Path(tempfile.mkdtemp(prefix="automatos_workspace_"))
+            self.workspace_root = Path(tempfile.mkdtemp(prefix="automatos_workspace_")).resolve()
         
         # Ensure workspace exists
         self.workspace_root.mkdir(parents=True, exist_ok=True)
@@ -275,44 +309,95 @@ class ActionExecutor:
             self._audit_action("list_directory", {"path": dir_path}, str(e), False)
             return False, [str(e)]
     
-    def _validate_command(self, command: str) -> bool:
+    def _resolve_trusted_executable(self, command_name: str) -> str:
+        """Resolve an allowlisted command strictly from fixed system directories."""
+        for bin_dir in self.TRUSTED_BIN_DIRS:
+            candidate = Path(bin_dir) / command_name
+            if candidate.is_file() and os.access(candidate, os.X_OK):
+                return str(candidate)
+        raise SecurityError(f"Command not found in trusted system directories: {command_name}")
+
+    def _validate_long_flag(self, arg: str) -> None:
+        """Reject blocked long flags (including GNU prefix abbreviations) and unsafe path values."""
+        flag_name, has_eq, flag_val = arg.partition("=")
+        if len(flag_name) > 2 and any(
+            blocked.startswith(flag_name) for blocked in self.BLOCKED_LONG_FLAGS
+        ):
+            raise SecurityError(f"Flag is not allowed for security reasons: {flag_name}")
+        if has_eq and flag_val and any(tok in flag_val for tok in ("/", "\\", "..")):
+            self._validate_path(flag_val)
+
+    def _validate_short_flag(self, base_command: str, arg: str) -> None:
+        """Reject blocked short flags (including bundled/attached forms) and path-like flag values."""
+        short_chars = arg[1:]
+        blocked_short = self.BLOCKED_SHORT_FLAGS.get(base_command, frozenset())
+        if any(ch in blocked_short for ch in short_chars):
+            raise SecurityError(f"Flag is not allowed for '{base_command}': {arg}")
+        if any(tok in short_chars for tok in ("/", "\\", "..")):
+            raise SecurityError(f"Path-like value in flag is not allowed: {arg}")
+
+    def _validate_flag_arg(self, base_command: str, arg: str) -> None:
+        """Validate a single flag argument for the given allowlisted command."""
+        if arg.startswith("--"):
+            self._validate_long_flag(arg)
+        else:
+            self._validate_short_flag(base_command, arg)
+
+    def _validate_command_args(self, base_command: str, args: List[str]) -> None:
+        """Validate all command arguments, confining every non-flag argument to workspace_root."""
+        end_of_options = False
+        positional_count = 0
+        for arg in args:
+            if not end_of_options and arg == "--":
+                end_of_options = True
+                continue
+            if not end_of_options and arg.startswith("-") and arg != "-":
+                self._validate_flag_arg(base_command, arg)
+                continue
+            positional_count += 1
+            if base_command == "uniq" and positional_count > 1:
+                raise SecurityError("Output file argument is not allowed for 'uniq'")
+            self._validate_path(arg)
+
+    def _validate_command(self, command: str) -> List[str]:
         """
-        Validate a shell command for safety
+        Validate a shell command for safety and return the resolved argv list.
 
         Args:
             command: Command to validate
 
         Returns:
-            True if command is safe
+            Resolved argv list safe to pass to subprocess.run(..., shell=False)
 
         Raises:
-            SecurityError: If command is dangerous
+            SecurityError: If command is dangerous or escapes workspace_root
         """
-        # Block shell metacharacters that enable injection
         if any(ch in command for ch in self.SHELL_METACHARACTERS):
             raise SecurityError("Shell metacharacters are not allowed in commands")
 
-        # Check for dangerous patterns
         for pattern in self.DANGEROUS_PATTERNS:
             if re.search(pattern, command):
-                raise SecurityError(f"Dangerous command pattern detected")
+                raise SecurityError("Dangerous command pattern detected")
 
-        # Extract the base command
-        parts = command.split()
-        if not parts:
+        try:
+            cmd_args = shlex.split(command)
+        except ValueError as e:
+            raise SecurityError(f"Invalid command syntax: {e}") from e
+
+        if not cmd_args:
             raise ValueError("Empty command")
 
-        base_command = parts[0]
-
-        # Check if command is in whitelist
-        if '/' in base_command:
-            base_command = os.path.basename(base_command)
+        base_command = cmd_args[0]
+        if "/" in base_command or "\\" in base_command:
+            raise SecurityError(f"Path-qualified executables are not allowed: {base_command}")
 
         if base_command not in self.SAFE_COMMANDS:
             raise SecurityError(f"Command not whitelisted: {base_command}")
 
-        return True
-    
+        resolved_executable = self._resolve_trusted_executable(base_command)
+        self._validate_command_args(base_command, cmd_args[1:])
+        return [resolved_executable, *cmd_args[1:]]
+
     def execute_command(
         self,
         command: str,
@@ -336,12 +421,8 @@ class ActionExecutor:
             if shell:
                 raise SecurityError("shell=True is not allowed for security reasons")
 
-            # Validate command safety
-            self._validate_command(command)
-
-            # Split into args list — safe because metacharacters are already blocked
-            import shlex
-            cmd_args = shlex.split(command)
+            # Parse once and validate executable, flags, and workspace-confined paths
+            cmd_args = self._validate_command(command)
 
             # Execute in workspace directory (no shell)
             result = subprocess.run(

@@ -207,63 +207,72 @@ export function WorkspaceManager({ className }: WorkspaceManagerProps) {
       <div
         key={ws.id}
         className={cn(
-          'group flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer',
+          'group flex items-center gap-2 px-2 py-1.5 rounded-xl',
           'hover:bg-muted/50 transition-colors',
           isActive && 'bg-primary/5 ring-1 ring-primary/20'
         )}
-        onClick={() => handleOpenWorkspace(ws.id)}
       >
-        {/* Layout mode icon */}
-        <div
+        <button
+          type="button"
+          onClick={() => handleOpenWorkspace(ws.id)}
           className={cn(
-            'flex h-8 w-8 items-center justify-center rounded-lg bg-muted/50 flex-shrink-0',
-            isActive && 'bg-primary/10'
+            'flex flex-1 min-w-0 items-center gap-3 px-1 py-1 text-left rounded-lg',
+            'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2'
           )}
         >
-          <LayoutModeIcon
-            mode={ws.layout_mode}
-            className={cn(
-              'h-4 w-4 text-muted-foreground',
-              isActive && 'text-primary'
-            )}
-          />
-        </div>
-
-        {/* Name + description */}
-        <div className="flex-1 min-w-0">
+          {/* Layout mode icon */}
           <div
             className={cn(
-              'text-sm font-medium truncate',
-              isActive ? 'text-foreground' : 'text-foreground/90'
+              'flex h-8 w-8 items-center justify-center rounded-lg bg-muted/50 flex-shrink-0',
+              isActive && 'bg-primary/10'
             )}
           >
-            {ws.name}
+            <LayoutModeIcon
+              mode={ws.layout_mode}
+              className={cn(
+                'h-4 w-4 text-muted-foreground',
+                isActive && 'text-primary'
+              )}
+            />
           </div>
-          {ws.description && (
-            <div className="text-xs text-muted-foreground truncate mt-0.5">
-              {ws.description.length > 60
-                ? ws.description.slice(0, 60) + '...'
-                : ws.description}
-            </div>
-          )}
-        </div>
 
-        {/* Relative time */}
-        <span className="text-xs text-muted-foreground flex-shrink-0 hidden sm:block">
-          {relativeTime(ws.updated_at)}
-        </span>
+          {/* Name + description */}
+          <div className="flex-1 min-w-0">
+            <div
+              className={cn(
+                'text-sm font-medium truncate',
+                isActive ? 'text-foreground' : 'text-foreground/90'
+              )}
+            >
+              {ws.name}
+            </div>
+            {ws.description && (
+              <div className="text-xs text-muted-foreground truncate mt-0.5">
+                {ws.description.length > 60
+                  ? ws.description.slice(0, 60) + '...'
+                  : ws.description}
+              </div>
+            )}
+          </div>
+
+          {/* Relative time */}
+          <span className="text-xs text-muted-foreground flex-shrink-0 hidden sm:block">
+            {relativeTime(ws.updated_at)}
+          </span>
+        </button>
 
         {/* Action menu */}
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <Button aria-label="Workspace actions"
+            <Button
+              type="button"
               variant="ghost"
               size="icon"
+              aria-label={`Workspace actions for ${ws.name}`}
               className={cn(
-                'h-7 w-7 flex-shrink-0 opacity-0 group-hover:opacity-100',
+                'h-7 w-7 flex-shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100',
                 'transition-opacity'
               )}
-              onClick={(e) => e.stopPropagation()}
             >
               <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
             </Button>

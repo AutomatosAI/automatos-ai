@@ -116,8 +116,11 @@ export function ReportViewer({ reportId, onClose }: ReportViewerProps) {
   return (
     <>
       {/* Backdrop */}
-      <div
-        className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm"
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label="Close report viewer"
+        className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm cursor-default"
         onClick={onClose}
       />
 
