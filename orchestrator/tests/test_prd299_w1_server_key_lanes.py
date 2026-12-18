@@ -141,24 +141,27 @@ def _execute(tool_name, parameters, *, keyed, caller_context=None):
                                                  caller_context=caller_context))
 
 
-def test_a_server_key_turn_never_reaches_the_mcp_out_runner(monkeypatch):
+def test_a_server_key_turn_never_reaches_the_mcp_out_runner_for_a_write(monkeypatch):
+    """A server key's turn runs only an MCP read that needs no approval
+    (tests/test_prd295_mcp_out_agent_side_and_key_turns.py); any other MCP tool never reaches the runner."""
     from core.security.server_key_scopes import SERVER_KEY_REFUSAL
     from modules.tools.mcp_out import InstalledMcpServer
     from modules.tools.mcp_out import runner as mcp_runner
 
     server = InstalledMcpServer(
         name="githubmcp", display_name="GitHub MCP", endpoint_url="https://mcp.example.test/mcp", credential_id=55,
-        allow_tools=("list_issues",), max_tools=10, trust_read_only_hints=True, agents=(1,),
-        cached_tools=({"name": "list_issues", "annotations": {"readOnlyHint": True}},))
-    resolved = mcp_runner.ResolvedMcpTool(server, server.cached_tools[0], "mcp_githubmcp_list_issues")
+        allow_tools=("create_issue",), max_tools=10, trust_read_only_hints=True, agents=(1,),
+        cached_tools=({"name": "create_issue", "annotations": {"readOnlyHint": False}},))
+    resolved = mcp_runner.ResolvedMcpTool(server, server.cached_tools[0], "mcp_githubmcp_create_issue")
     monkeypatch.setattr(mcp_runner, "on_own_session", lambda fn, *a, **kw: resolved)
     ran = AsyncMock(return_value={"success": True, "ran": True})
     monkeypatch.setattr(mcp_runner, "run_mcp_tool", ran)
 
-    reply = _execute("mcp_githubmcp_list_issues", {"repo": "demo"}, keyed=True)
+    reply = _execute("mcp_githubmcp_create_issue", {"repo": "demo"}, keyed=True)
     assert reply["error"] == SERVER_KEY_REFUSAL
     ran.assert_not_awaited()
-    assert _execute("mcp_githubmcp_list_issues", {"repo": "demo"}, keyed=False)["success"] is True
+    person = {"actor_type": "user_direct"}  # a person's own call: no approval card stands in the way
+    assert _execute("mcp_githubmcp_create_issue", {"repo": "demo"}, keyed=False, caller_context=person)["success"]
     ran.assert_awaited_once()
 
 

@@ -4,6 +4,10 @@ import type { Credential } from '@/lib/api/credentials'
 
 import { McpReadOnlyTools } from './mcp-read-only-tools'
 
+export const AGENTS_LABEL = 'Agents that may use this server (agent IDs, comma-separated)'
+export const AGENTS_HELP =
+  "Saving gives each listed agent this server's tools, and takes them from an agent you remove from the list."
+
 interface Props {
   slug: string
   displayName: string
@@ -111,7 +115,7 @@ export function McpServerForm({
           />
         </label>
         <label className="space-y-1 text-xs">
-          <span className="font-medium">Assigned Agent IDs</span>
+          <span className="font-medium">{AGENTS_LABEL}</span>
           <input
             type="text"
             value={agentsInput}
@@ -119,6 +123,7 @@ export function McpServerForm({
             placeholder="1, 2"
             className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs"
           />
+          <span className="block text-muted-foreground">{AGENTS_HELP}</span>
         </label>
       </div>
       <McpReadOnlyTools allowToolsInput={allowToolsInput} readOnlyTools={readOnlyTools} onChange={onReadOnlyToolsChange} />

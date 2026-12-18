@@ -236,6 +236,27 @@ def _checked_endpoint_and_limits(endpoint_url: str, max_tools: int, agent_ids: S
     return url
 
 
+def _server_row(db: Any, ws_uuid: UUID, tid: str, display_name: str) -> Any:
+    """The workspace's stored row for ``tid``, or a new one added to the session."""
+    from core.models.tool_assignments import WorkspaceToolConfig
+
+    row = (
+        db.query(WorkspaceToolConfig)
+        .filter(WorkspaceToolConfig.workspace_id == ws_uuid, WorkspaceToolConfig.tool_id == tid)
+        .first()
+    )
+    if row is None:
+        row = WorkspaceToolConfig(workspace_id=ws_uuid, tool_id=tid, display_name=display_name)
+        db.add(row)
+    return row
+
+
+def _stored_agent_ids(row: Any) -> Tuple[int, ...]:
+    """The agents a stored server row names (none for a new row)."""
+    cfg = row.configuration if isinstance(getattr(row, "configuration", None), Mapping) else {}
+    return tuple(a for a in (cfg.get("agents") or ()) if isinstance(a, int) and not isinstance(a, bool))
+
+
 def install_mcp_server(
     db: Any,
     workspace_id: Any,
@@ -250,25 +271,23 @@ def install_mcp_server(
     agent_ids: Sequence[int] = (),
     read_only_tools: Sequence[str] = (),
 ) -> InstalledMcpServer:
-    """Register or update a workspace MCP-Out server; ``read_only_tools`` must name pinned ``allow_tools``."""
-    from core.models.tool_assignments import WorkspaceToolConfig
+    """Register or update a workspace MCP-Out server; ``read_only_tools`` must name pinned ``allow_tools``.
+    The server's agent list sets both sides of the dual grant (``agent_grants``): each listed agent, which
+    must be one of this workspace's, is given the server's name, and an agent dropped from the list loses
+    it, in the same transaction as the server's row."""
+    from modules.tools.mcp_out.agent_grants import checked_workspace_agents, grant_server_to_agents
 
     slug = validate_server_name(name)
     allow = _tool_names(allow_tools)
     read_only = _checked_read_only_tools(allow, read_only_tools)
     url = _checked_endpoint_and_limits(endpoint_url, max_tools, agent_ids)
     _validate_bound_credential(db, workspace_id, credential_id, url)
+    agent_set = sorted({int(a) for a in agent_ids if isinstance(a, int) and not isinstance(a, bool)})
+    agents = checked_workspace_agents(db, workspace_id, agent_set)
 
     ws_uuid = _uuid(workspace_id)
-    tid = tool_id_for(slug)
-    row = (
-        db.query(WorkspaceToolConfig)
-        .filter(WorkspaceToolConfig.workspace_id == ws_uuid, WorkspaceToolConfig.tool_id == tid)
-        .first()
-    )
-    if row is None:
-        row = WorkspaceToolConfig(workspace_id=ws_uuid, tool_id=tid, display_name=display_name or slug)
-        db.add(row)
+    row = _server_row(db, ws_uuid, tool_id_for(slug), display_name or slug)
+    previous_agents = _stored_agent_ids(row)
     row.display_name = (display_name or slug).strip()[:120]
     row.enabled = True
     row.credential_id = int(credential_id) if credential_id is not None else None
@@ -278,10 +297,11 @@ def install_mcp_server(
         "read_only_tools": list(read_only),
         "max_tools": int(max_tools),
         "trust_read_only_hints": bool(trust_read_only_hints),
-        "agents": sorted({int(a) for a in agent_ids if isinstance(a, int) and not isinstance(a, bool)}),
+        "agents": agent_set,
     }
     if not isinstance(row.cached_metadata, dict):
         row.cached_metadata = {"tools": []}
+    grant_server_to_agents(db, workspace_id, slug, agents, previous_agents)
     db.commit()
     parsed = _row_to_server(row)
     assert parsed is not None
@@ -311,7 +331,10 @@ def update_cached_tools(db: Any, workspace_id: Any, server_name: str, tools: Seq
 
 
 def remove_mcp_server(db: Any, workspace_id: Any, server_name: str) -> bool:
+    """Remove a workspace MCP-Out server and take its name off every agent of the workspace that lists it,
+    in one transaction."""
     from core.models.tool_assignments import WorkspaceToolConfig
+    from modules.tools.mcp_out.agent_grants import revoke_server_from_agents
 
     slug = validate_server_name(server_name)
     removed = (
@@ -322,6 +345,8 @@ def remove_mcp_server(db: Any, workspace_id: Any, server_name: str) -> bool:
         )
         .delete(synchronize_session=False)
     )
+    if removed:
+        revoke_server_from_agents(db, workspace_id, slug)
     db.commit()
     return bool(removed)
 

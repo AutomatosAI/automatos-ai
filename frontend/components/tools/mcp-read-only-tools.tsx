@@ -10,7 +10,7 @@ import { pinnedToolsOf } from './mcp-connector-types'
 
 export const ONLY_READS_LABEL = 'Only reads'
 export const ONLY_READS_HELP =
-  'A ticked tool runs without asking a person first. Tick it only for tools that change nothing, such as search, look up or list.'
+  'A ticked tool runs without asking a person first, and a product chatting with the agent through a server key can run it too. Tick it only for tools that change nothing, such as search, look up or list.'
 
 interface Props {
   allowToolsInput: string

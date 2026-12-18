@@ -4,6 +4,8 @@ Mirrors ``partner.runner.runs_partner_tools``:
 1. Matches ``mcp_<server>_<tool>`` for an agent that passes the dual-grant check.
 2. Materializes an ``ActionDefinition`` using strict annotation precedence (``policy.py``) and
    scopes it around ``_widget_gate``, fail-closed confirmation check, and ``_policy_gate_check``.
+   On a server key's turn (PRD-299) the gate lets through only a granted read that needs no approval
+   (``_a_keys_turn_may_run``); any other MCP tool is refused there as every unoffered action is.
 3. Resolves optional credential auth headers (enforcing ``scope_kind`` isolation and host match),
    invokes remote ``tools/call`` over DNS-pinned HTTPS (``purpose="mcp"``), writes a fail-closed
    ``CredentialAuditLog`` when a credential is used, records telemetry/trace, and tags the result
@@ -23,6 +25,7 @@ from urllib.parse import urlparse
 
 from modules.tools.discovery.action_registry import scoped_action_definition
 from modules.tools.mcp_out.client import MCPClientError, McpClient
+from modules.tools.mcp_out.lean import runs_without_approval_as_a_read
 from modules.tools.mcp_out.policy import mcp_action_definition
 from modules.tools.mcp_out.registry import (
     InstalledMcpServer,
@@ -261,6 +264,20 @@ def _record_mcp_run_observability(
     )
 
 
+def _a_keys_turn_may_run(resolved: ResolvedMcpTool, trace: str) -> bool:
+    """A server key's turn (PRD-299) may run this MCP-Out tool: one its agent is granted in its own workspace
+    (``resolve_mcp_tool`` found it through the dual grant) that the server's policy answers is a read that runs
+    without asking a person (``classify_server_tool`` gives ``("read", False)``: the admin's "Only reads" list,
+    or a trusted ``readOnlyHint``). Any other MCP tool is refused on a key's turn as before
+    (``core.security.server_key_scopes``). False off a key's turn: nothing changes there."""
+    from core.security.surface import server_key_turn
+
+    if not server_key_turn() or not runs_without_approval_as_a_read(resolved.server, resolved.tool_meta):
+        return False
+    logger.info("[tool-trace %s] server key turn may run MCP read '%s'", trace, resolved.full_name)
+    return True
+
+
 async def _gated_mcp_run(executor: Any, resolved: ResolvedMcpTool, call: Mapping[str, Any]) -> Dict[str, Any]:
     tool_name = resolved.full_name
     parameters = call.get("parameters") if isinstance(call.get("parameters"), dict) else {}
@@ -280,7 +297,8 @@ async def _gated_mcp_run(executor: Any, resolved: ResolvedMcpTool, call: Mapping
         )
         with scoped_action_definition(action_def):
             blocked = (
-                executor._widget_gate(tool_name, parameters, trace)
+                executor._widget_gate(tool_name, parameters, trace,
+                                      server_key_cleared=_a_keys_turn_may_run(resolved, trace))
                 or _confirmation_block_if_plane_inactive(action_def, call)
                 or executor._policy_gate_check(
                     tool_name,
