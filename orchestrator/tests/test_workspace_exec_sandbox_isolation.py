@@ -1,526 +1,301 @@
-"""Workspace command execution isolation via per-workspace sandbox-runner containers.
+"""The sandbox runner's side of workspace command isolation (opt-in, SANDBOX_RUNNER_URL).
 
-Verifies all five security requirements:
-  1. ``POST /workspaces/{workspace_id}/exec`` routes to per-workspace sessions in
-     ``services/sandbox-runner/app.py`` and preserves ``{exit_code, stdout, stderr,
-     duration_ms, truncated}``.
-  2. Canvas SDK ``Bash`` execution in ``canvas_session_service.py`` routes into the
-     same per-workspace sandbox container instead of running on the shared worker host.
-  3. Only ``/workspaces/{workspace_id}`` is mounted into each tenant container (never
-     the parent ``/workspaces`` volume), with non-root UID, dropped capabilities,
-     read-only rootfs, PID/memory/CPU limits, and proxy-only egress.
-  4. Sensitive workspace entries (``.ssh``, ``.gitconfig``, ``.aws``, ``.gcp``,
-     ``.workspace_meta.json``, ``.canvas``, ``.task_env_*``) are masked in sandbox
-     containers and blocked by file-browser routes.
-  5. Multi-tenant editions (``saas`` and ``enterprise``) fail closed (HTTP 503 /
-     ``PermissionResultDeny``) when ``sandbox-runner`` is unavailable, never falling
-     back to host-process execution.
+- Each workspace container mounts that workspace alone, and both backends mask the
+  same list (``workspace_masks``) whether or not the entries exist yet.
+- A create request only reuses a live container or pod built from the same spec;
+  one left with another spec (no workspace mount, another image) is replaced.
+- A container that is really gone answers 404, so the worker recreates it; a
+  command that merely prints "No such container" is not mistaken for that.
+- Workspace sessions are capped (429) and idle ones are destroyed.
 """
 
 from __future__ import annotations
 
-import asyncio
-import importlib.util
-import shlex
-import subprocess
-import sys
+import json
 import uuid
-from pathlib import Path
-from types import ModuleType, SimpleNamespace
 from typing import Any, Dict, List, Optional, Tuple
 
 import httpx
 import pytest
-from starlette.testclient import TestClient
 
-_REPO_ROOT = Path(__file__).resolve().parents[2]
-_RUNNER_DIR = _REPO_ROOT / "services" / "sandbox-runner"
-_WORKER_DIR = _REPO_ROOT / "services" / "workspace-worker"
+from tests.helpers_sandbox_runner import load_runner_module, runner_sibling
 
-
-def _load_module(directory: Path, name: str, alias: str):
-    path = directory / f"{name}.py"
-    spec = importlib.util.spec_from_file_location(alias, path)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[alias] = mod
-    spec.loader.exec_module(mod)
-    return mod
+_IMAGE = "automatos/sandbox-python:latest"
+_PINNED = "registry.internal/sandbox@sha256:" + "a" * 64
 
 
-def _import_worker_modules(monkeypatch):
-    monkeypatch.setattr(sys, "path", [str(_WORKER_DIR), *sys.path])
-    for mod_name in ("worker_config", "sandbox_client", "executor", "canvas_session_service", "workspace_manager"):
-        sys.modules.pop(mod_name, None)
-    import canvas_session_service
-    import executor
-    import sandbox_client
-    import worker_config
-    import workspace_manager
-
-    return SimpleNamespace(
-        worker_config=worker_config,
-        sandbox_client=sandbox_client,
-        executor=executor,
-        canvas=canvas_session_service,
-        workspace_manager=workspace_manager,
+def _docker_cfg(docker_mod, root: Optional[str] = "/srv/automatos/workspaces"):
+    return docker_mod.DockerRunnerConfig(
+        network_name="automatos-sandbox-internal", allowed_images=(_IMAGE,), workspaces_host_root=root,
     )
 
 
-# ---------------------------------------------------------------------------
-# 1. Docker & K8s sandbox-runner mount isolation and sensitive-file masking
-# ---------------------------------------------------------------------------
+def _ws_spec(ws_id: str, image: str = _IMAGE, **extra: Any) -> Dict[str, Any]:
+    return {"session_id": f"ws-{ws_id}", "workspace_id": ws_id, "image_ref": image,
+            "mount_workspace": True, "egress_mode": "proxy_only", **extra}
 
 
-def test_docker_backend_mounts_only_tenant_workspace_and_masks_sensitive_entries(tmp_path):
-    docker_mod = _load_module(_RUNNER_DIR, "docker_backend", "sandbox_runner_docker_ws_test")
-    ws_a = str(uuid.uuid4())
-    ws_b = str(uuid.uuid4())
-    ws_a_dir = tmp_path / ws_a
-    ws_b_dir = tmp_path / ws_b
-    ws_a_dir.mkdir()
-    ws_b_dir.mkdir()
-    (ws_a_dir / ".ssh").mkdir()
-    (ws_a_dir / ".ssh" / "id_ed25519").write_text("PRIVATE KEY")
-    (ws_a_dir / ".canvas").mkdir()
-    (ws_a_dir / ".gitconfig").write_text("[user]\nname=secret\n")
-    (ws_a_dir / ".workspace_meta.json").write_text("{}")
-    (ws_a_dir / ".task_env_abc").write_text("SECRET=1")
-    (ws_a_dir / "hello.txt").write_text("ok")
+def _mounts_of(argv: List[str]) -> List[str]:
+    return [argv[i + 1] for i, a in enumerate(argv[:-1]) if a in ("--volume", "--tmpfs")]
 
-    cfg = docker_mod.DockerRunnerConfig(
-        network_name="automatos-sandbox-internal",
-        allowed_images=("automatos/sandbox-python:latest",),
-        workspaces_host_root=str(tmp_path),
-    )
-    cname, argv = docker_mod.build_docker_run_argv(
-        {
-            "session_id": f"ws-{ws_a}",
-            "workspace_id": ws_a,
-            "image_ref": "automatos/sandbox-python:latest",
-            "mount_workspace": True,
-            "egress_mode": "proxy_only",
-            "cpu_limit": 2.0,
-            "memory_mb": 1024,
-            "pids_limit": 128,
-        },
-        cfg,
-    )
-    assert cname.startswith("automatos-sbx-ws-")
-    # Only WS_A is mounted at /workspace — never the parent volume and never WS_B.
-    assert f"{ws_a_dir.resolve()}:/workspace:rw" in argv
-    assert not any(f"{tmp_path.resolve()}:/" in a for a in argv)
+
+# ── mounts and masks ─────────────────────────────────────────────────────────
+
+
+def test_docker_mounts_only_the_workspace_and_masks_the_shared_list_even_before_it_exists():
+    docker_mod = load_runner_module("docker_backend", "sbx_iso_docker_mounts")
+    masks = runner_sibling("workspace_masks")
+    ws_a, ws_b = str(uuid.uuid4()), str(uuid.uuid4())
+
+    _, argv = docker_mod.build_docker_run_argv(_ws_spec(ws_a, pids_limit=128), _docker_cfg(docker_mod))
+
+    mounts = _mounts_of(argv)
+    assert f"/srv/automatos/workspaces/{ws_a}:/workspace:rw" in mounts
+    assert not any(m.startswith("/srv/automatos/workspaces:") for m in mounts)
     assert not any(ws_b in a for a in argv)
-    # Hardening invariants
-    assert "--cap-drop=ALL" in argv
-    assert "--security-opt=no-new-privileges" in argv
-    assert "--read-only" in argv
-    assert "--pids-limit" in argv and "128" in argv
-    assert "--memory" in argv and "1024m" in argv
-    assert "--user" in argv and "1000:1000" in argv
-    assert "--network" in argv and "automatos-sandbox-internal" in argv
-    # Sensitive dirs masked with empty mode=0000 ro tmpfs; sensitive files masked with /dev/null
-    assert "/workspace/.ssh:ro,noexec,nosuid,size=64k,mode=0000" in argv
-    assert "/workspace/.canvas:ro,noexec,nosuid,size=64k,mode=0000" in argv
-    assert "/dev/null:/workspace/.gitconfig:ro" in argv
-    assert "/dev/null:/workspace/.workspace_meta.json:ro" in argv
-    assert "/dev/null:/workspace/.task_env_abc:ro" in argv
-    # Non-sensitive file is not masked
-    assert not any("/workspace/hello.txt" in a for a in argv)
+    for path in masks.masked_dir_paths():
+        assert f"{path}:ro,noexec,nosuid,size=64k,mode=0000" in mounts
+    for path in masks.masked_file_paths():
+        assert f"/dev/null:{path}:ro" in mounts
+    assert masks.masked_dir_paths() == ("/workspace/.canvas",)
+    assert masks.masked_file_paths() == ("/workspace/.workspace_meta.json",)
+    for flag in ("--cap-drop=ALL", "--security-opt=no-new-privileges", "--read-only"):
+        assert flag in argv
+    assert f"automatos.sandbox.spec={masks.spec_fingerprint(_ws_spec(ws_a, pids_limit=128))}" in argv
 
 
-def test_docker_backend_workspace_mount_fails_closed_on_missing_root_or_bad_uuid(tmp_path):
-    docker_mod = _load_module(_RUNNER_DIR, "docker_backend", "sandbox_runner_docker_ws_err_test")
-    no_root_cfg = docker_mod.DockerRunnerConfig(
-        network_name="automatos-sandbox-internal",
-        allowed_images=("automatos/sandbox-python:latest",),
-        workspaces_host_root=None,
-    )
-    with pytest.raises(docker_mod.RunnerConfigError, match="SANDBOX_WORKSPACES_HOST_ROOT"):
-        docker_mod.build_docker_run_argv(
-            {
-                "session_id": "ws-test",
-                "workspace_id": str(uuid.uuid4()),
-                "image_ref": "automatos/sandbox-python:latest",
-                "mount_workspace": True,
-            },
-            no_root_cfg,
-        )
-
-    cfg = docker_mod.DockerRunnerConfig(
-        network_name="automatos-sandbox-internal",
-        allowed_images=("automatos/sandbox-python:latest",),
-        workspaces_host_root=str(tmp_path),
-    )
-    for bad_ws in ("../escape", "not-a-uuid", str(uuid.uuid4()).upper(), ""):
+def test_docker_workspace_mount_fails_closed_on_bad_root_or_workspace_id():
+    docker_mod = load_runner_module("docker_backend", "sbx_iso_docker_refusals")
+    ws = str(uuid.uuid4())
+    for root, message in ((None, "SANDBOX_WORKSPACES_HOST_ROOT"), ("relative/dir", "absolute host path")):
+        with pytest.raises(docker_mod.RunnerConfigError, match=message):
+            docker_mod.build_docker_run_argv(_ws_spec(ws), _docker_cfg(docker_mod, root))
+    for bad in ("../escape", "not-a-uuid", ws.upper(), ""):
         with pytest.raises(docker_mod.RunnerConfigError, match="canonical lowercase UUID"):
-            docker_mod.build_docker_run_argv(
-                {
-                    "session_id": "ws-test",
-                    "workspace_id": bad_ws,
-                    "image_ref": "automatos/sandbox-python:latest",
-                    "mount_workspace": True,
-                },
-                cfg,
-            )
+            docker_mod.build_docker_run_argv(_ws_spec(bad), _docker_cfg(docker_mod))
 
 
-def test_k8s_backend_mounts_only_workspace_subpath_and_masks_sensitive_dirs():
-    k8s_mod = _load_module(_RUNNER_DIR, "k8s_backend", "sandbox_runner_k8s_ws_test")
-    ws_a = str(uuid.uuid4())
-    cfg = k8s_mod.K8sRunnerConfig(
-        namespace="automatos-sandboxes",
-        allowed_images=("registry.internal/sandbox@sha256:" + "a" * 64,),
-        workspaces_pvc_name="automatos-workspaces-pvc",
-    )
-    manifest = k8s_mod.build_k8s_pod_manifest(
-        {
-            "session_id": f"ws-{ws_a}",
-            "workspace_id": ws_a,
-            "image_ref": cfg.allowed_images[0],
-            "mount_workspace": True,
-            "egress_mode": "proxy_only",
-        },
-        cfg,
-    )
+def _k8s_manifest(k8s_mod, ws_id: str, pvc: Optional[str] = "automatos-workspaces"):
+    cfg = k8s_mod.K8sRunnerConfig(namespace="automatos-sandboxes", allowed_images=(_PINNED,), workspaces_pvc_name=pvc)
+    return k8s_mod.build_k8s_pod_manifest(_ws_spec(ws_id, _PINNED), cfg)
+
+
+def test_k8s_mounts_the_workspace_subpath_and_masks_the_same_list_as_docker():
+    k8s_mod = load_runner_module("k8s_backend", "sbx_iso_k8s_masks")
+    docker_mod = load_runner_module("docker_backend", "sbx_iso_docker_same_list")
+    masks = runner_sibling("workspace_masks")
+    ws = str(uuid.uuid4())
+
+    manifest = _k8s_manifest(k8s_mod, ws)
     mounts = manifest["spec"]["containers"][0]["volumeMounts"]
-    ws_mount = next(m for m in mounts if m["name"] == "workspace")
-    assert ws_mount["mountPath"] == "/workspace"
-    assert ws_mount["subPath"] == ws_a
-    masked_paths = {m["mountPath"] for m in mounts if m["name"].startswith("mask-")}
-    assert masked_paths == {"/workspace/.ssh", "/workspace/.aws", "/workspace/.gcp", "/workspace/.canvas"}
+    volumes = {v["name"]: v for v in manifest["spec"]["volumes"]}
+    workspace = next(m for m in mounts if m["name"] == "workspace")
+    assert (workspace["mountPath"], workspace["subPath"]) == ("/workspace", ws)
+    masked = {m["mountPath"]: m for m in mounts if m["name"].startswith("mask-")}
+    for path in masks.masked_dir_paths():
+        assert masked[path]["readOnly"] is True and "emptyDir" in volumes[masked[path]["name"]]
+    for path in masks.masked_file_paths():
+        assert masked[path]["readOnly"] is True and masked[path]["subPath"]
+        assert "downwardAPI" in volumes[masked[path]["name"]]
+    _, argv = docker_mod.build_docker_run_argv(_ws_spec(ws), _docker_cfg(docker_mod))
+    docker_masked = {m.split(":")[0] for m in _mounts_of(argv) if m.startswith("/workspace/")}
+    docker_masked |= {m.split(":")[1] for m in _mounts_of(argv) if m.startswith("/dev/null:")}
+    assert set(masked) == docker_masked
+    assert manifest["metadata"]["labels"]["automatos.ai/sandbox-spec"] == masks.spec_fingerprint(_ws_spec(ws, _PINNED))
 
-    # Missing PVC fails closed
-    no_pvc = k8s_mod.K8sRunnerConfig(
-        namespace="automatos-sandboxes",
-        allowed_images=cfg.allowed_images,
-        workspaces_pvc_name=None,
-    )
     with pytest.raises(k8s_mod.K8sRunnerConfigError, match="SANDBOX_WORKSPACES_PVC_NAME"):
-        k8s_mod.build_k8s_pod_manifest(
-            {"session_id": f"ws-{ws_a}", "workspace_id": ws_a, "image_ref": cfg.allowed_images[0], "mount_workspace": True},
-            no_pvc,
-        )
+        _k8s_manifest(k8s_mod, ws, pvc=None)
 
 
-# ---------------------------------------------------------------------------
-# 2. Fail-closed behavior in multi-tenant (saas / enterprise) editions
-# ---------------------------------------------------------------------------
+# ── a create request reuses only the same spec ──────────────────────────────
 
 
-@pytest.mark.parametrize("edition", ["saas", "enterprise"])
+class _FakeDocker:
+    """Answers the docker CLI calls the backend makes."""
+
+    def __init__(self, existing_label: Optional[str], running: bool = True, exec_err: bytes = b"") -> None:
+        self.existing_label = existing_label
+        self.running = running
+        self.exec_err = exec_err
+        self.calls: List[List[str]] = []
+
+    async def __call__(self, argv, **_kw) -> Tuple[int, bytes, bytes, int, bool]:
+        self.calls.append(list(argv))
+        verb = argv[1]
+        if verb == "network":
+            return 0, b"true\n", b"", 1, False
+        if verb == "inspect" and "{{.State.Running}}" in argv[3]:
+            if self.existing_label is None:
+                return 1, b"", b"Error: No such object", 1, False
+            return 0, f"{self.existing_label}|{str(self.running).lower()}\n".encode(), b"", 1, False
+        if verb == "inspect":
+            return 0, b"172.30.0.9 \n", b"", 1, False
+        if verb == "rm":
+            self.existing_label = None
+            return 0, b"", b"", 1, False
+        if verb == "exec":
+            return (1 if self.exec_err else 0), b"", self.exec_err, 3, False
+        return 0, b"cid-123\n", b"", 1, False  # docker run
+
+
+def _docker_backend(docker_mod, fake: _FakeDocker, monkeypatch):
+    monkeypatch.setattr(docker_mod, "_run_cmd", fake)
+    return docker_mod.DockerRunnerBackend(_docker_cfg(docker_mod))
+
+
 @pytest.mark.asyncio
-async def test_multi_tenant_fails_closed_when_sandbox_runner_unavailable(monkeypatch, tmp_path, edition):
-    mods = _import_worker_modules(monkeypatch)
-    monkeypatch.setenv("AUTH_EDITION", edition)
-    monkeypatch.setenv("WORKSPACE_EXEC_ALLOW_LOCAL_HOST", "true")  # MUST be ignored in multi-tenant
-    monkeypatch.delenv("SANDBOX_RUNNER_URL", raising=False)
-    monkeypatch.delenv("SANDBOX_LOCAL_RUNNER_URL", raising=False)
-    monkeypatch.delenv("SANDBOX_K8S_RUNNER_URL", raising=False)
+async def test_docker_create_reuses_a_container_built_from_the_same_spec(monkeypatch):
+    docker_mod = load_runner_module("docker_backend", "sbx_iso_docker_reuse")
+    masks = runner_sibling("workspace_masks")
+    ws = str(uuid.uuid4())
+    fake = _FakeDocker(existing_label=masks.spec_fingerprint(_ws_spec(ws)))
 
-    ws_id = str(uuid.uuid4())
-    ws_mgr = mods.workspace_manager.WorkspaceManager(ws_id, str(tmp_path))
-    ws_mgr.ensure_workspace_exists()
-    ex = mods.executor.WorkspaceToolExecutor(ws_mgr)
+    info = await _docker_backend(docker_mod, fake, monkeypatch).create_session(_ws_spec(ws))
 
-    res = await ex.execute_command("echo should-not-run")
-    assert res["success"] is False
-    assert res["sandbox_unavailable"] is True
-    assert res["exit_code"] == -1
-    assert "multi-tenant" in res["error"].lower()
-    assert "should-not-run" not in res["stdout"]
+    assert info["workspace_mounted"] is True and info["workspace_id"] == ws and info["workdir"] == "/workspace"
+    assert not any(call[1] in ("run", "rm") for call in fake.calls)
+
+
+@pytest.mark.parametrize("label,running", [("0" * 40, True), (None, True), ("", False)])
+@pytest.mark.asyncio
+async def test_docker_create_replaces_a_container_from_another_spec(monkeypatch, label, running):
+    """The stale-session case: a container left without the workspace mount is never reused."""
+    docker_mod = load_runner_module("docker_backend", "sbx_iso_docker_replace")
+    ws = str(uuid.uuid4())
+    fake = _FakeDocker(existing_label=label, running=running)
+
+    await _docker_backend(docker_mod, fake, monkeypatch).create_session(_ws_spec(ws))
+
+    verbs = [call[1] for call in fake.calls]
+    assert "run" in verbs
+    if label is not None:
+        assert verbs.index("rm") < verbs.index("run")
 
 
 @pytest.mark.asyncio
-async def test_local_edition_requires_explicit_opt_in_without_sandbox_runner(monkeypatch, tmp_path):
-    mods = _import_worker_modules(monkeypatch)
-    monkeypatch.setenv("AUTH_EDITION", "local")
-    monkeypatch.setenv("ENVIRONMENT", "development")
-    monkeypatch.delenv("SANDBOX_RUNNER_URL", raising=False)
-    monkeypatch.delenv("WORKSPACE_EXEC_ALLOW_LOCAL_HOST", raising=False)
+async def test_docker_exec_reports_a_gone_container_but_not_a_command_that_says_so(monkeypatch):
+    docker_mod = load_runner_module("docker_backend", "sbx_iso_docker_gone")
+    limits = runner_sibling("session_limits")
+    ws = str(uuid.uuid4())
+    gone = _FakeDocker(existing_label=None, exec_err=b"Error response from daemon: No such container: x")
+    with pytest.raises(limits.SandboxSessionNotFound):
+        await _docker_backend(docker_mod, gone, monkeypatch).exec(f"ws-{ws}", argv=["true"], cwd=".")
 
-    ws_id = str(uuid.uuid4())
-    ws_mgr = mods.workspace_manager.WorkspaceManager(ws_id, str(tmp_path))
-    ws_mgr.ensure_workspace_exists()
-    ex = mods.executor.WorkspaceToolExecutor(ws_mgr)
-
-    refused = await ex.execute_command("echo hi")
-    assert refused["sandbox_unavailable"] is True
-    assert refused["exit_code"] == -1
-
-    monkeypatch.setenv("WORKSPACE_EXEC_ALLOW_LOCAL_HOST", "true")
-    allowed = await ex.execute_command("echo hi")
-    assert allowed["exit_code"] == 0
-    assert "hi" in allowed["stdout"]
+    alive = _FakeDocker(existing_label="x", exec_err=b"No such container")
+    result = await _docker_backend(docker_mod, alive, monkeypatch).exec(f"ws-{ws}", argv=["sh"], cwd=".")
+    assert result["exit_code"] == 1 and "No such container" in result["stderr"]
 
 
-# ---------------------------------------------------------------------------
-# 3. End-to-end routing: worker /exec -> sandbox-runner ASGI app
-# ---------------------------------------------------------------------------
+def _k8s_backend(k8s_mod, handler):
+    cfg = k8s_mod.K8sRunnerConfig(namespace="automatos-sandboxes", allowed_images=(_PINNED,),
+                                  workspaces_pvc_name="automatos-workspaces", pod_poll_interval_s=0.01)
+    return k8s_mod.K8sRunnerBackend(cfg=cfg, sa_token="t", transport=httpx.MockTransport(handler))
 
 
-class _IsolatedFakeRunnerBackend:
-    """In-process RunnerBackend simulating per-workspace container rootfs isolation."""
+@pytest.mark.parametrize("same_spec", [True, False])
+@pytest.mark.asyncio
+async def test_k8s_create_reuses_a_matching_pod_and_replaces_another(same_spec):
+    k8s_mod = load_runner_module("k8s_backend", "sbx_iso_k8s_conflict")
+    masks = runner_sibling("workspace_masks")
+    ws = str(uuid.uuid4())
+    label = masks.spec_fingerprint(_ws_spec(ws, _PINNED)) if same_spec else "stale"
+    state = {"posts": 0, "deleted": False}
 
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            state["posts"] += 1
+            if state["posts"] == 1:
+                return httpx.Response(409, json={"reason": "AlreadyExists"})
+            body = json.loads(request.content)
+            return httpx.Response(201, json={"metadata": body["metadata"], "status": {"phase": "Running", "podIP": "10.0.0.8"}})
+        if request.method == "DELETE":
+            state["deleted"] = True
+            return httpx.Response(200, json={})
+        if state["deleted"]:
+            return httpx.Response(404, json={})
+        pod = {"metadata": {"labels": {"automatos.ai/sandbox-spec": label}},
+               "status": {"phase": "Running", "podIP": "10.0.0.7"}}
+        return httpx.Response(200, json=pod)
+
+    info = await _k8s_backend(k8s_mod, handler).create_session(_ws_spec(ws, _PINNED))
+
+    assert info["workspace_mounted"] is True and info["workspace_id"] == ws
+    assert (state["posts"], state["deleted"], info["source_ip"]) == (
+        (1, False, "10.0.0.7") if same_spec else (2, True, "10.0.0.8"))
+
+
+# ── caps, idle teardown and 404 through the app ──────────────────────────────
+
+
+class _CountingBackend:
     backend_name = "docker_local"
 
-    def __init__(self) -> None:
-        self.sessions: Dict[str, Dict[str, Any]] = {}
-        self.exec_calls: List[Tuple[str, List[str], Optional[str]]] = []
+    def __init__(self, gone: Optional[set] = None) -> None:
+        self.created: List[str] = []
+        self.destroyed: List[str] = []
+        self.gone = gone or set()
 
     async def create_session(self, spec: Dict[str, Any]) -> Dict[str, Any]:
-        assert spec["mount_workspace"] is True
-        assert spec["egress_mode"] == "proxy_only"
-        sid = spec["session_id"]
-        self.sessions[sid] = dict(spec)
-        return {
-            "session_id": sid,
-            "driver": self.backend_name,
-            "external_ref": f"ctr-{sid[:12]}",
-            "source_ip": "172.30.0.10",
-            "workdir": "/workspace",
-        }
+        self.created.append(spec["session_id"])
+        return {"session_id": spec["session_id"], "workdir": "/workspace", "workspace_mounted": True,
+                "workspace_id": spec["workspace_id"]}
 
-    async def sync_repo(self, session_id: str, **kwargs) -> Dict[str, Any]:
-        return {}
-
-    async def exec(
-        self,
-        session_id: str,
-        *,
-        argv: List[str],
-        cwd: Optional[str],
-        timeout_s: int,
-        max_output_bytes: int = 65536,
-    ) -> Dict[str, Any]:
-        self.exec_calls.append((session_id, list(argv), cwd))
-        # Simulate container rootfs: parent of /workspace is / (contains only container root dirs, never sibling workspaces)
-        return {
-            "exit_code": 0,
-            "stdout": "['bin', 'dev', 'etc', 'tmp', 'usr', 'workspace']\n",
-            "stderr": "",
-            "duration_ms": 12,
-            "truncated": False,
-        }
-
-    async def copy_files(self, session_id: str, files_b64: Dict[str, str]) -> None:
-        pass
-
-    async def read_artifacts(self, session_id: str, paths: List[str]) -> Dict[str, str]:
-        return {}
+    async def exec(self, session_id: str, **_kw) -> Dict[str, Any]:
+        if session_id in self.gone:
+            raise runner_sibling("session_limits").SandboxSessionNotFound(session_id)
+        return {"exit_code": 0, "stdout": "", "stderr": "", "duration_ms": 1, "truncated": False}
 
     async def destroy_session(self, session_id: str) -> None:
-        self.sessions.pop(session_id, None)
+        self.destroyed.append(session_id)
 
 
-def _asgi_requester(runner_app, token: str):
-    transport = httpx.ASGITransport(app=runner_app)
-
-    async def _req(method: str, path: str, payload: Optional[Dict[str, Any]], timeout_s: float) -> Tuple[int, Dict[str, Any]]:
-        async with httpx.AsyncClient(transport=transport, base_url="http://sandbox-runner") as client:
-            resp = await client.request(
-                method,
-                path,
-                json=payload,
-                headers={"Authorization": f"Bearer {token}"},
-                timeout=timeout_s,
-            )
-            return resp.status_code, (resp.json() if resp.content else {})
-
-    return _req
+def _runner_client(app_mod, backend, max_sessions: int = 2):
+    limits = runner_sibling("session_limits")
+    app = app_mod.create_runner_app(backend, auth_token="tok",
+                                    limits=limits.RunnerLimits(max_workspace_sessions=max_sessions))
+    client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://runner",
+                               headers={"Authorization": "Bearer tok"})
+    return app, client
 
 
 @pytest.mark.asyncio
-async def test_exec_routes_to_sandbox_runner_and_hides_sibling_workspaces(monkeypatch, tmp_path):
-    app_mod = _load_module(_RUNNER_DIR, "app", "sandbox_runner_app_ws_test")
-    backend = _IsolatedFakeRunnerBackend()
-    runner_app = app_mod.create_runner_app(backend, auth_token="runner-tok")
-
-    mods = _import_worker_modules(monkeypatch)
-    monkeypatch.setenv("AUTH_EDITION", "saas")
-    ws_a = str(uuid.uuid4())
-    ws_b = str(uuid.uuid4())
-    (tmp_path / ws_a).mkdir()
-    (tmp_path / ws_b).mkdir()
-
-    client = mods.sandbox_client.WorkspaceSandboxClient(
-        base_url="http://sandbox-runner",
-        token="runner-tok",
-        image_ref="automatos/sandbox-python:latest",
-        requester=_asgi_requester(runner_app, "runner-tok"),
-    )
-    ws_mgr = mods.workspace_manager.WorkspaceManager(ws_a, str(tmp_path))
-    ex = mods.executor.WorkspaceToolExecutor(ws_mgr, sandbox_client=client)
-
-    res1 = await ex.execute_command("ls ..")
-    assert set(res1.keys()) == {"exit_code", "stdout", "stderr", "duration_ms", "truncated"}
-    assert res1["exit_code"] == 0
-    assert ws_b not in res1["stdout"]
-
-    py_cmd = 'python3 -c "print(sorted(__import__(\'os\').listdir(__import__(\'os\').path.dirname(__import__(\'os\').getcwd()))))"'
-    res2 = await ex.execute_command(py_cmd)
-    assert res2["exit_code"] == 0
-    assert ws_b not in res2["stdout"]
-
-    # Session was created once and reused for both exec calls
-    assert list(backend.sessions.keys()) == [f"ws-{ws_a}"]
-    assert len(backend.exec_calls) == 2
-
-
-def test_worker_http_exec_returns_503_when_sandbox_unavailable_in_saas(monkeypatch, tmp_path):
-    monkeypatch.setattr(sys, "path", [str(_WORKER_DIR), *sys.path])
-    monkeypatch.setenv("WORKSPACE_VOLUME_PATH", str(tmp_path))
-    monkeypatch.setenv("AUTH_EDITION", "saas")
-    monkeypatch.setenv("WORKER_INTERNAL_TOKEN", "internal-tok")
-    monkeypatch.delenv("SANDBOX_RUNNER_URL", raising=False)
-    monkeypatch.delenv("SANDBOX_LOCAL_RUNNER_URL", raising=False)
-    monkeypatch.delenv("SANDBOX_K8S_RUNNER_URL", raising=False)
-    monkeypatch.setitem(sys.modules, "automatos_metrics", SimpleNamespace(add_starlette_metrics=lambda app, **_: None))
-
-    import worker_http
-
-    worker = SimpleNamespace(_worker_id="w-saas", _active_tasks={}, concurrency=1, _redis=None, health_port=0, _running=True)
-    ws_id = str(uuid.uuid4())
-    with TestClient(worker_http.build_app(worker)) as http:
-        resp = http.post(
-            f"/workspaces/{ws_id}/exec",
-            json={"command": "ls .."},
-            headers={"X-Internal-Token": "internal-tok"},
-        )
-    assert resp.status_code == 503
-    body = resp.json()
-    assert body["sandbox_unavailable"] is True
-    assert body["exit_code"] == -1
-
-
-# ---------------------------------------------------------------------------
-# 4. Canvas SDK Bash routed to sandbox-runner (and fail-closed in multi-tenant)
-# ---------------------------------------------------------------------------
-
-
-class _Allow:
-    def __init__(self, updated_input: Optional[Dict[str, Any]] = None) -> None:
-        self.updated_input = updated_input
-
-
-class _Deny:
-    def __init__(self, message: str = "") -> None:
-        self.message = message
-
-
-class _DummyClient:
-    def __init__(self, option_kwargs: Dict[str, Any]) -> None:
-        self.option_kwargs = option_kwargs
-        self._closed = asyncio.Event()
-
-    async def connect(self) -> None:
-        pass
-
-    async def disconnect(self) -> None:
-        self._closed.set()
-
-    async def receive_messages(self):
-        yield SimpleNamespace(subtype="init", data={"session_id": "sdk-sbx-1"})
-        await self._closed.wait()
+async def test_app_caps_workspace_sessions_and_answers_404_for_a_gone_session():
+    app_mod = load_runner_module("app", "sbx_iso_app_caps")
+    ws1, ws2, ws3 = (str(uuid.uuid4()) for _ in range(3))
+    backend = _CountingBackend(gone={f"ws-{ws2}"})
+    _, client = _runner_client(app_mod, backend)
+    async with client:
+        assert (await client.post("/v1/sessions", json=_ws_spec(ws1))).status_code == 200
+        assert (await client.post("/v1/sessions", json=_ws_spec(ws2))).status_code == 200
+        assert (await client.post("/v1/sessions", json=_ws_spec(ws1))).status_code == 200  # same session: no new slot
+        refused = await client.post("/v1/sessions", json=_ws_spec(ws3))
+        assert refused.status_code == 429
+        gone = await client.post(f"/v1/sessions/ws-{ws2}/exec", json={"argv": ["true"]})
+        assert gone.status_code == 404
+        assert (await client.post("/v1/sessions", json=_ws_spec(ws3))).status_code == 200  # ws2's slot freed
+    assert f"ws-{ws3}" in backend.created
 
 
 @pytest.mark.asyncio
-async def test_canvas_bash_routes_through_sandbox_runner_and_replays_output(monkeypatch, tmp_path):
-    app_mod = _load_module(_RUNNER_DIR, "app", "sandbox_runner_app_canvas_test")
-    backend = _IsolatedFakeRunnerBackend()
-    runner_app = app_mod.create_runner_app(backend, auth_token="runner-tok")
+async def test_idle_workspace_sessions_are_destroyed_and_used_ones_kept():
+    limits = runner_sibling("session_limits")
+    now = [1000.0]
+    tracker = limits.WorkspaceSessionTracker(limits.RunnerLimits(workspace_idle_seconds=60), clock=lambda: now[0])
+    tracker.admit("ws-idle")
+    tracker.admit("ws-busy")
+    now[0] += 50
+    tracker.touch("ws-busy")
+    now[0] += 20
+    backend = _CountingBackend()
 
-    mods = _import_worker_modules(monkeypatch)
-    fake_sdk = ModuleType("claude_agent_sdk")
-    fake_sdk.PermissionResultAllow = _Allow  # type: ignore[attr-defined]
-    fake_sdk.PermissionResultDeny = _Deny  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "claude_agent_sdk", fake_sdk)
-    monkeypatch.setenv("AUTH_EDITION", "saas")
+    reaped = await limits.reap_idle_sessions(backend, tracker)
 
-    ws_a = str(uuid.uuid4())
-    ws_b = str(uuid.uuid4())
-    (tmp_path / ws_b).mkdir()
-
-    sbx_client = mods.sandbox_client.WorkspaceSandboxClient(
-        base_url="http://sandbox-runner",
-        token="runner-tok",
-        image_ref="automatos/sandbox-python:latest",
-        requester=_asgi_requester(runner_app, "runner-tok"),
-    )
-    events: List[Dict[str, Any]] = []
-    calls: List[Dict[str, Any]] = []
-
-    def factory(opts):
-        calls.append(opts)
-        return _DummyClient(opts)
-
-    async def sink(ev):
-        events.append(ev)
-
-    mgr = mods.canvas.CanvasSessionManager(
-        str(tmp_path),
-        sdk_client_factory=factory,
-        init_timeout=2.0,
-        event_sink=sink,
-        sandbox_client=sbx_client,
-    )
-    await mgr.start_session(ws_a)
-    gate = calls[0]["can_use_tool"]
-
-    # Python expression that bypasses lexical regexes MUST run inside sandbox-runner, not on host!
-    py_cmd = 'python3 -c "print(sorted(__import__(\'os\').listdir(__import__(\'os\').path.dirname(__import__(\'os\').getcwd()))))"'
-    task = asyncio.create_task(gate("Bash", {"command": py_cmd}, None))
-    await asyncio.sleep(0.05)
-    req_id = [e for e in events if e["event_type"] == "canvas.permission.request"][-1]["data"]["request_id"]
-    await mgr.decide(ws_a, req_id, True)
-    decision = await asyncio.wait_for(task, timeout=2.0)
-
-    assert isinstance(decision, _Allow)
-    assert decision.updated_input is not None
-    replay_cmd = decision.updated_input["command"]
-    assert "sandbox_replay.py" in replay_cmd
-    assert len(backend.exec_calls) == 1
-
-    # Executing the replay command prints the container's output (no ws_b) and cleans up the temp file
-    proc = subprocess.run(shlex.split(replay_cmd), capture_output=True, text=True, check=False)
-    assert proc.returncode == 0
-    assert ws_b not in proc.stdout
-    assert "workspace" in proc.stdout
-
-    await mgr.stop_session(ws_a)
+    assert reaped == ["ws-idle"] and backend.destroyed == ["ws-idle"]
+    assert tracker.live_count() == 1
 
 
-@pytest.mark.asyncio
-async def test_canvas_bash_fails_closed_in_saas_without_sandbox_runner(monkeypatch, tmp_path):
-    mods = _import_worker_modules(monkeypatch)
-    fake_sdk = ModuleType("claude_agent_sdk")
-    fake_sdk.PermissionResultAllow = _Allow  # type: ignore[attr-defined]
-    fake_sdk.PermissionResultDeny = _Deny  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "claude_agent_sdk", fake_sdk)
-    monkeypatch.setenv("AUTH_EDITION", "saas")
-    monkeypatch.delenv("SANDBOX_RUNNER_URL", raising=False)
-
-    ws_a = str(uuid.uuid4())
-    events: List[Dict[str, Any]] = []
-    calls: List[Dict[str, Any]] = []
-
-    def factory(opts):
-        calls.append(opts)
-        return _DummyClient(opts)
-
-    async def sink(ev):
-        events.append(ev)
-
-    mgr = mods.canvas.CanvasSessionManager(str(tmp_path), sdk_client_factory=factory, init_timeout=2.0, event_sink=sink)
-    await mgr.start_session(ws_a)
-    gate = calls[0]["can_use_tool"]
-
-    task = asyncio.create_task(gate("Bash", {"command": "echo hi"}, None))
-    await asyncio.sleep(0.05)
-    req_id = [e for e in events if e["event_type"] == "canvas.permission.request"][-1]["data"]["request_id"]
-    await mgr.decide(ws_a, req_id, True)
-    decision = await asyncio.wait_for(task, timeout=2.0)
-
-    assert isinstance(decision, _Deny)
-    assert "sandbox runner" in decision.message.lower()
-    await mgr.stop_session(ws_a)
+def test_runner_limits_come_from_the_environment_with_safe_defaults():
+    limits = runner_sibling("session_limits")
+    env = {"SANDBOX_MAX_WORKSPACE_SESSIONS": "5", "SANDBOX_WORKSPACE_IDLE_SECONDS": "",
+           "SANDBOX_REAPER_INTERVAL_SECONDS": "-3"}
+    assert limits.RunnerLimits.from_env(env) == limits.RunnerLimits(max_workspace_sessions=5)

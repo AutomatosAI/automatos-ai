@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 import base64
-import importlib.util
-import sys
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Dict, List, Optional
@@ -16,6 +14,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from config import config
+from tests.helpers_sandbox_runner import load_runner_module
 from core.models.credentials import CredentialAuditLog
 from core.models.sandbox_git_grants import SandboxGitGrant
 from core.models.sandbox_sessions import STATUS_DESTROYED, SandboxSession
@@ -27,18 +26,10 @@ from services.sandbox.manager import _DRIVERS, SandboxManager, register_sandbox_
 from services.sandbox.protocol import SandboxPolicyError
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_RUNNER_DIR = _REPO_ROOT / "services" / "sandbox-runner"
 
 
 def _load_runner_module(name: str):
-    path = _RUNNER_DIR / f"{name}.py"
-    mod_name = f"sandbox_runner_{name}"
-    spec = importlib.util.spec_from_file_location(mod_name, path)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[mod_name] = mod
-    spec.loader.exec_module(mod)
-    return mod
+    return load_runner_module(name)
 
 
 class _InMemoryRunnerBackend:
