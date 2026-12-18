@@ -72,7 +72,7 @@ def test_docker_workspace_mount_fails_closed_on_bad_root_or_workspace_id():
             docker_mod.build_docker_run_argv(_ws_spec(ws), _docker_cfg(docker_mod, root))
     for bad in ("../escape", "not-a-uuid", ws.upper(), ""):
         with pytest.raises(docker_mod.RunnerConfigError, match="canonical lowercase UUID"):
-            docker_mod.build_docker_run_argv(_ws_spec(bad), _docker_cfg(docker_mod))
+            docker_mod.build_docker_run_argv({**_ws_spec(ws), "workspace_id": bad}, _docker_cfg(docker_mod))
 
 
 def _k8s_manifest(k8s_mod, ws_id: str, pvc: Optional[str] = "automatos-workspaces"):

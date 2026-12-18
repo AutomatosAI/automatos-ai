@@ -70,8 +70,7 @@
 #     PRD-251 D3). Without it, rendering a post says it needs the media profile.
 #   - Voice: Add --profile voice (voice-tts, Auto's server voice) and VOICE_TTS_URL=http://voice-tts:8100 in .env
 #   - Sandbox: Add --profile sandbox (sandbox-runner) and SANDBOX_RUNNER_URL=http://sandbox-runner:8090
-#     plus the settings in self-hosting.md §5a in .env: the worker then runs agents' commands
-#     in one isolated container per workspace. Off by default; without it nothing changes.
+#     (self-hosting.md §5a) for one isolated container per workspace; off by default.
 #   - Core, six containers without the worker (PRD-262 US-040): `make up CORE=1`, or
 #     docker compose -f docker-compose.yml -f docker-compose.core.yml up -d
 #     The override puts the workspace-worker behind a `workspace` profile, so
@@ -112,8 +111,7 @@ services:
       retries: 5
       start_period: 60s
       start_interval: 1s
-    networks:
-      - automatos
+    networks: [automatos]
 
   # ===========================================================================
   # Redis Cache & Session Store
@@ -147,8 +145,7 @@ services:
       retries: 5
       start_period: 30s
       start_interval: 1s
-    networks:
-      - automatos
+    networks: [automatos]
 
   # ===========================================================================
   # minio-volume-owner — hands MinIO's volume to MinIO's own user (PRD-262 US-041)
@@ -237,8 +234,7 @@ services:
       retries: 5
       start_period: 30s
       start_interval: 1s
-    networks:
-      - automatos
+    networks: [automatos]
   # (minio-init deleted — S4's storage factory calls ensure_bucket() on first
   # use for every bucket against any S3-compatible endpoint, so the one-shot mc
   # container was an extra 82 MB image doing work the app now does itself.)
@@ -257,8 +253,7 @@ services:
       - "${BIND_ADDRESS:-127.0.0.1}:${QDRANT_PORT:-6333}:6333"
     volumes:
       - qdrant_data:/qdrant/storage
-    networks:
-      - automatos
+    networks: [automatos]
 
   backend:
     # The image CI publishes (PRD-262 US-036), pulled before anything is built.
@@ -460,8 +455,7 @@ services:
       # (Docker Engine 25 or later), so the frontend, which waits for a healthy
       # backend, starts within about 2 s of the backend answering /health.
       start_interval: 1s
-    networks:
-      - automatos
+    networks: [automatos]
 
   # ===========================================================================
   # Frontend (Next.js)
@@ -515,8 +509,7 @@ services:
       NODE_ENV: production
     ports:
       - "${WEB_PUBLISH_ADDRESS:-${BIND_ADDRESS:-127.0.0.1}}:${FRONTEND_PORT:-3000}:3000"
-    networks:
-      - automatos
+    networks: [automatos]
 
   # ===========================================================================
   # Workspace Worker — the Code Canvas runtime (PRD-56 Phase 2 · PRD-170 · PRD-233 S1)
@@ -555,13 +548,8 @@ services:
     # the workspace volume (CHOWN; DAC_OVERRIDE to walk folders it doesn't own) and drop to
     # uid 1000 (SETUID, SETGID) with setpriv --no-new-privs; nothing after needs a capability.
     # The chart adds none: it never starts the worker as root.
-    cap_drop:
-      - ALL
-    cap_add:
-      - CHOWN
-      - DAC_OVERRIDE
-      - SETUID
-      - SETGID
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, SETUID, SETGID]
     depends_on:
       redis:
         condition: service_healthy
@@ -597,8 +585,7 @@ services:
       # default (automatos_logging.py); off locally, like the backend.
       LOG_RELAY_ENABLED: "false"
       SERVICE_NAME: workspace-worker
-      # Opt-in command isolation (the `sandbox` profile, self-hosting.md §5a). Empty
-      # SANDBOX_RUNNER_URL, the default: commands run in this container, as always.
+      # Opt-in command isolation (--profile sandbox, self-hosting.md §5a); empty = run in worker.
       SANDBOX_RUNNER_URL: ${SANDBOX_RUNNER_URL:-}
       SANDBOX_RUNNER_TOKEN: ${SANDBOX_RUNNER_TOKEN:-}
       SANDBOX_WORKSPACE_IMAGE: ${SANDBOX_WORKSPACE_IMAGE:-}
@@ -627,11 +614,7 @@ services:
       # your machine. LOCAL_PROJECTS_MOUNT=rw lets the Canvas editor save into
       # your repositories directly (decision D-B).
       - ${LOCAL_PROJECTS_DIR:-./workspaces/projects}:/workspaces/${DEFAULT_WORKSPACE_ID:-00000000-0000-0000-0000-0000000000c1}/projects:${LOCAL_PROJECTS_MOUNT:-ro}
-    deploy:
-      resources:
-        limits:
-          cpus: '2.0'
-          memory: 2G
+    deploy: {resources: {limits: {cpus: '2.0', memory: 2G}}}
     # PRD-262 US-038: probed every second while it starts (start_interval, Docker Engine
     # 25 or later), within a start period long enough for a slow first start.
     healthcheck:
@@ -641,8 +624,7 @@ services:
       retries: 3
       start_period: 60s
       start_interval: 1s
-    networks:
-      - automatos
+    networks: [automatos]
 
   # ===========================================================================
   # media-render — the Socials renderer (PRD-251 D3). Add with: --profile media
@@ -684,11 +666,7 @@ services:
       - media_render_data:/var/lib/media-render
     # Chrome renders the frames; the CI job runs the image with 1 GB of /dev/shm too.
     shm_size: "1gb"
-    deploy:
-      resources:
-        limits:
-          cpus: '4.0'
-          memory: 8G
+    deploy: {resources: {limits: {cpus: '4.0', memory: 8G}}}
     healthcheck:
       # Python's urllib: the image carries no curl (PRD-262 US-051).
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/health', timeout=4)"]
@@ -699,8 +677,7 @@ services:
       # PRD-262 US-038: probed every second while it starts (Docker Engine 25 or later),
       # within a start period long enough for the renderer's first start.
       start_interval: 1s
-    networks:
-      - automatos
+    networks: [automatos]
 
   # voice-tts: Auto's server voice, Kokoro streamed as MP3 (services/voice-tts).
   # Port 8100 stays inside the compose network. Add with: --profile voice
@@ -715,9 +692,7 @@ services:
       LOG_RELAY_ENABLED: "false"
       SERVICE_NAME: voice-tts
       VOICE_TTS_TOKEN: ${VOICE_TTS_TOKEN:-}
-    deploy:
-      resources:
-        limits: {cpus: '2.0', memory: 2G}
+    deploy: {resources: {limits: {cpus: '2.0', memory: 2G}}}
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8100/healthz', timeout=4)"]
       interval: 30s
@@ -725,65 +700,36 @@ services:
       retries: 3
       start_period: 60s
       start_interval: 1s
-    networks:
-      - automatos
+    networks: [automatos]
 
-  # ===========================================================================
-  # sandbox-runner — opt-in command isolation for the workspace worker. Add with:
-  # --profile sandbox, then SANDBOX_RUNNER_URL=http://sandbox-runner:8090 and the
-  # settings in docs/getting-started/self-hosting.md §5a in .env.
-  # ===========================================================================
-  # The worker asks it for one container per workspace (ws-<workspace_id>), with only that
-  # workspace's folder mounted, and runs agents' commands there. The containers sit on
-  # automatos-sandbox-internal, a Docker network with no route out (no internet), which the
-  # runner checks exists with Internal=true before it starts one.
-  # PRD-296 decision D3 (open): this is the "local-sandbox-runner sidecar" option. It holds the
-  # host's Docker socket, which is root on the host; nothing else in the stack gets it, and the
-  # runner holds no database, Redis or model credential. Hosted (Railway) runs no runner.
+  # sandbox-runner — opt-in command isolation (--profile sandbox, self-hosting.md §5a).
+  # PRD-296 D3 (open): local sidecar with host Docker socket (no DB/Redis/LLM secrets);
+  # spawns one container per workspace on --internal automatos-sandbox-internal. Hosted runs none.
   sandbox-runner:
-    build:
-      context: ./services/sandbox-runner
-      dockerfile: Dockerfile
+    build: {context: ./services/sandbox-runner, dockerfile: Dockerfile}
     container_name: automatos_sandbox_runner
     restart: unless-stopped
     profiles: ["sandbox"]
-    # The socket's group on the host (Linux: `getent group docker | cut -d: -f3`); 0 suits
-    # Docker Desktop, whose socket belongs to root's group.
-    group_add:
-      - "${SANDBOX_DOCKER_GID:-0}"
+    group_add: ["${SANDBOX_DOCKER_GID:-0}"]
     read_only: true
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     environment:
       SANDBOX_RUNNER_BACKEND: docker_local
-      # The same value as the worker's SANDBOX_RUNNER_TOKEN; empty: the runner refuses every call.
       SANDBOX_RUNNER_TOKEN: ${SANDBOX_RUNNER_TOKEN:-}
-      # Comma-separated; the worker's SANDBOX_WORKSPACE_IMAGE must be one of them.
       SANDBOX_ALLOWED_IMAGES: ${SANDBOX_ALLOWED_IMAGES:-}
       SANDBOX_DOCKER_NETWORK: automatos-sandbox-internal
       SANDBOX_CONTAINER_UID_GID: ${SANDBOX_CONTAINER_UID_GID:-1000:1000}
       SANDBOX_DOCKER_PULL_POLICY: ${SANDBOX_DOCKER_PULL_POLICY:-never}
-      # The Docker host's absolute path of the workspaces folder: the bind source of each
-      # workspace's /workspace (self-hosting.md §5a says how to find it).
       SANDBOX_WORKSPACES_HOST_ROOT: ${SANDBOX_WORKSPACES_HOST_ROOT:-}
       SANDBOX_MAX_WORKSPACE_SESSIONS: ${SANDBOX_MAX_WORKSPACE_SESSIONS:-20}
       SANDBOX_WORKSPACE_IDLE_SECONDS: ${SANDBOX_WORKSPACE_IDLE_SECONDS:-900}
       SANDBOX_REAPER_INTERVAL_SECONDS: ${SANDBOX_REAPER_INTERVAL_SECONDS:-60}
-      # The docker CLI's config, on the scratch tmpfs: the root file system is read-only.
       DOCKER_CONFIG: /tmp/.docker
-    tmpfs:
-      - /tmp:size=16m
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-    deploy:
-      resources:
-        limits: {cpus: '0.5', memory: 256M}
-    # Not on automatos-sandbox-internal: a workspace container cannot reach the runner. Create
-    # that network once, outside compose: docker network create --internal automatos-sandbox-internal
-    networks:
-      - automatos
+    tmpfs: ["/tmp:size=16m"]
+    volumes: ["/var/run/docker.sock:/var/run/docker.sock"]
+    deploy: {resources: {limits: {cpus: '0.5', memory: 256M}}}
+    networks: [automatos]
 
   # ===========================================================================
   # ADMIN TOOLS PROFILE - Add with: --profile all
@@ -801,8 +747,7 @@ services:
       ADMINER_DESIGN: nette
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${ADMINER_PORT:-8080}:8080"
-    networks:
-      - automatos
+    networks: [automatos]
 
   # ===========================================================================
   # SearXNG - self-hosted web search for agents (PRD-240 S5). No key.
@@ -824,8 +769,7 @@ services:
       - searxng_cache:/var/cache/searxng
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${SEARXNG_PORT:-8888}:8080"
-    networks:
-      - automatos
+    networks: [automatos]
 
 # =============================================================================
 # Volumes - Persistent Data Storage
@@ -833,35 +777,19 @@ services:
 volumes:
   backend_data:
   searxng_cache:
-  postgres_data:
-    driver: local
-    name: automatos_postgres_data
-  redis_data:
-    driver: local
-    name: automatos_redis_data
-  minio_data:
-    driver: local
-    name: automatos_minio_data
-  qdrant_data:
-    driver: local
-    name: automatos_qdrant_data
-  backend_logs:
-    driver: local
-    name: automatos_backend_logs
+  postgres_data: {driver: local, name: automatos_postgres_data}
+  redis_data: {driver: local, name: automatos_redis_data}
+  minio_data: {driver: local, name: automatos_minio_data}
+  qdrant_data: {driver: local, name: automatos_qdrant_data}
+  backend_logs: {driver: local, name: automatos_backend_logs}
   # F220: every workspace's files but the local one's (which is your folder).
-  workspaces_data:
-    driver: local
-    name: automatos_workspaces_data
+  workspaces_data: {driver: local, name: automatos_workspaces_data}
   # PRD-264 EUAI-06b: media-render's own C2PA signing certificate (local edition).
-  media_render_data:
-    driver: local
-    name: automatos_media_render_data
+  media_render_data: {driver: local, name: automatos_media_render_data}
 
 # =============================================================================
 # Networks
 # =============================================================================
 networks:
-  automatos:
-    driver: bridge
-    name: automatos_network
+  automatos: {driver: bridge, name: automatos_network}
 
