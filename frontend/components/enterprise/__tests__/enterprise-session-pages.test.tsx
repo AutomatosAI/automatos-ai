@@ -106,6 +106,30 @@ describe('public pages stay public', () => {
     await waitFor(() => expect(api.get).toHaveBeenCalledWith('/api/v1/auth/me'))
     expect(screen.getByText('the shop window')).toBeTruthy()
   })
+
+  it.each(['/go/pair', '/verify', '/verify/abc'])('skips GET /api/v1/auth/me and logs zero errors on stateless route %s', (path) => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      nav.pathname = path
+      api.get.mockRejectedValue(new Error('network down'))
+      render(<EnterpriseSessionProvider><p>stateless page</p></EnterpriseSessionProvider>)
+      expect(screen.getByText('stateless page')).toBeTruthy()
+      expect(api.get).not.toHaveBeenCalled()
+      expect(errorSpy).not.toHaveBeenCalled()
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
+
+  it('asks who-am-I when navigating from a stateless route to a session-aware or protected route', async () => {
+    api.get.mockRejectedValue(unauthorized())
+    const navigate = vi.fn()
+    const { rerender } = renderHook(({ path }) => useSessionState(path, navigate), { initialProps: { path: '/go/pair' } })
+    expect(api.get).not.toHaveBeenCalled()
+
+    rerender({ path: '/marketplace' })
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/api/v1/auth/me'))
+  })
 })
 
 describe('"Your session ended"', () => {
