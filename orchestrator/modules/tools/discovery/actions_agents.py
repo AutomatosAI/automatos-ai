@@ -19,6 +19,7 @@ from core.cli_runtime import CLI_PROVIDERS, RUNTIME_KINDS
 
 from .action_registry import ActionDefinition, ActionRegistry
 from .actions_agent_create import register_create_agent_action  # 19 Oct: left register_agents_actions
+from .agent_thinking_level import PARAMETER as THINKING_LEVEL, SCHEMA_PROPERTY as THINKING_LEVEL_PROPERTY
 
 RUNTIME_DESCRIPTION = (
     "How the agent runs: 'api' (the platform's models, chosen by model_id) or 'cli' (a session of "
@@ -223,7 +224,7 @@ def register_agents_actions(registry: ActionRegistry) -> None:
         name="platform_update_agent",
         description=(
             "Update an existing agent's configuration. Can change name, description, "
-            "status, model, system prompt, temperature, tags, team, job_title, or reports_to_id. "
+            "status, model, system prompt, temperature, thinking level, tags, team, job_title, or reports_to_id. "
             "Use when the user asks to modify, update, or reconfigure an agent. "
             "Provide agent_name or agent_id."
         ),
@@ -288,6 +289,7 @@ def register_agents_actions(registry: ActionRegistry) -> None:
                     "type": "integer",
                     "description": "Agent ID of the manager this agent reports to (org hierarchy).",
                 },
+                THINKING_LEVEL: THINKING_LEVEL_PROPERTY,
             },
             "required": [],
         },
@@ -300,6 +302,7 @@ def register_agents_actions(registry: ActionRegistry) -> None:
             "deactivate the DevOps agent",
             "change the support agent's model to claude sonnet",
             "update agent 3's system prompt to be more formal",
+            "set the research agent's thinking level to low",
         ],
         accepts=("provider",),
     ))

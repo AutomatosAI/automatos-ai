@@ -6,7 +6,8 @@
  * - Runtime (an API model, or a session on the person's machine) is drawn only while the server says
  *   session mode is on (D19, `useSessionModeOn`), never by the edition's name, with the note "What the
  *   choice changes" beside it.
- * - An API agent gets PRD-287's closed field and its five settings. A session agent gets the session line,
+ * - An API agent gets PRD-287's closed field, its own thinking level (PRD-293 D26 as amended 18 Dec 2026) and
+ *   its five settings. A session agent gets the session line,
  *   CLI, Model (optional), the workspace folder group and the session tools, and none of the five settings
  *   (D18): their stored values stay in the model_config, untouched, for a return to an API model.
  * - A session agent where session mode is off says so and offers the move to an API model; a session
@@ -44,6 +45,7 @@ import { RuntimeChoice } from './model/runtime-choice'
 import { SessionLine, SessionShape } from './model/session-shape'
 import { SessionOffNotice } from './model/session-off-notice'
 import { SessionToolsSection } from './model/session-tools-section'
+import { ThinkingLevelField } from './model/thinking-level-field'
 import { useSessionToolReads, type SessionToolReads } from './model/use-session-reads'
 
 /** Both columns are cards, as the tab's one card was. */
@@ -58,7 +60,7 @@ interface ShapeProps {
 
 function ModelShape({ shape, sessionMode }: ShapeProps) {
   const { canEdit } = useAgentPage()
-  const { form, setRuntimeField, setModelConfig } = useSettingsDraft()
+  const { form, setField, setRuntimeField, setModelConfig } = useSettingsDraft()
   switch (shape) {
     case 'session':
       return <SessionShape value={form.runtime_fields} onChange={setRuntimeField} canEdit={canEdit} />
@@ -67,7 +69,15 @@ function ModelShape({ shape, sessionMode }: ShapeProps) {
     case 'session-unknown':
       return <SessionLine />
     default:
-      return <ApiModelShape config={form.model_config} canEdit={canEdit} onChange={setModelConfig} />
+      return (
+        <>
+          <ApiModelShape config={form.model_config} canEdit={canEdit} onChange={setModelConfig} />
+          <ThinkingLevelField
+            config={form.model_config} level={form.thinking_level} canEdit={canEdit}
+            onChange={(level) => setField('thinking_level', level)}
+          />
+        </>
+      )
   }
 }
 
