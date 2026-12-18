@@ -163,9 +163,9 @@ export function WidgetBase({
               size="icon"
               className="h-7 w-7"
               onClick={() => setConfigOpen(true)}
-              title="Widget settings"
+              title="Widget settings" aria-label="Widget settings"
             >
-              <Settings className="h-3.5 w-3.5" />
+              <Settings className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
           )}
 
@@ -177,11 +177,11 @@ export function WidgetBase({
               className="h-7 w-7"
               onClick={onRefresh}
               disabled={isLoading}
-              title="Refresh"
+              title="Refresh" aria-label="Refresh"
             >
               <RefreshCw
                 className={cn('h-3.5 w-3.5', isLoading && 'animate-spin')}
-              />
+              aria-hidden="true" />
             </Button>
           )}
 
@@ -189,8 +189,8 @@ export function WidgetBase({
           {hasDropdownActions && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon" className="h-7 w-7">
-                  <MoreVertical className="h-3.5 w-3.5" />
+                <Button aria-label="More widget actions" variant="ghost" size="icon" className="h-7 w-7">
+                  <MoreVertical className="h-3.5 w-3.5" aria-hidden="true" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-40">
@@ -231,9 +231,9 @@ export function WidgetBase({
               size="icon"
               className="h-7 w-7"
               onClick={onMaximize}
-              title="Maximize"
+              title="Maximize" aria-label="Maximize"
             >
-              <Maximize2 className="h-3.5 w-3.5" />
+              <Maximize2 className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
           )}
 
@@ -244,9 +244,9 @@ export function WidgetBase({
               size="icon"
               className="h-7 w-7 hover:bg-destructive/10 hover:text-destructive"
               onClick={onClose}
-              title="Close"
+              title="Close" aria-label="Close"
             >
-              <X className="h-3.5 w-3.5" />
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
           )}
         </div>

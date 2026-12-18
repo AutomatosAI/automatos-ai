@@ -118,9 +118,9 @@ export function FileList({
               size="icon"
               className="h-7 w-7"
               onClick={handleNavigateUp}
-              title="Go up"
+              title="Go up" aria-label="Go up"
             >
-              <ChevronUp className="h-4 w-4" />
+              <ChevronUp className="h-4 w-4" aria-hidden="true" />
             </Button>
           )}
           <code className="text-xs text-muted-foreground truncate flex-1">

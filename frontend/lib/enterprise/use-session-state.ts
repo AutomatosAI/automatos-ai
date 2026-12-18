@@ -18,7 +18,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
 import { onUnauthorized } from '@/lib/api-unauthorized'
-import { isPublicPath } from '@/lib/public-routes'
+import { isPublicPath, isStatelessPublicPath } from '@/lib/public-routes'
 
 import { currentPath, fetchWhoAmI, type WhoAmI } from './auth-api'
 import { setDraftOwner } from './kept-chat-draft'
@@ -99,15 +99,16 @@ function useEndedSession(): { ended: boolean; endedReason: string | null } {
 }
 
 /**
- * Ask who-am-I on arrival off the sign-in page, and again only when a page that needs a person is
- * opened by someone the API did not know: never on each navigation inside the app.
+ * Ask who-am-I on arrival off the sign-in page and stateless public routes, and again only when a
+ * page that needs a person is opened by someone the API did not know: never on each navigation
+ * inside the app.
  */
-function useAskOnArrival(gate: PageGate, load: SessionLoad, ask: () => Promise<void>): void {
+function useAskOnArrival(gate: PageGate, stateless: boolean, load: SessionLoad, ask: () => Promise<void>): void {
   const loadRef = useRef(load)
   loadRef.current = load
   const askedRef = useRef(false)
   useEffect(() => {
-    if (gate === 'sign-in') {
+    if (gate === 'sign-in' || stateless) {
       askedRef.current = false
       return
     }
@@ -117,7 +118,7 @@ function useAskOnArrival(gate: PageGate, load: SessionLoad, ask: () => Promise<v
     }
     // Keyed on what the page needs only; `ask` is stable for a stable navigate.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [gate])
+  }, [gate, stateless])
 }
 
 export function useSessionState(
@@ -128,6 +129,7 @@ export function useSessionState(
   const [who, setWho] = useState<WhoAmI | null>(null)
   const [workspaceId, setWorkspaceId] = useState<string | null>(null)
   const gate = pageGateOf(pathname)
+  const stateless = isStatelessPublicPath(pathname)
   const gateRef = useRef(gate)
   gateRef.current = gate
 
@@ -153,7 +155,7 @@ export function useSessionState(
     }
   }, [navigate])
 
-  useAskOnArrival(gate, load, reload)
+  useAskOnArrival(gate, stateless, load, reload)
   const { ended, endedReason } = useEndedSession()
   return {
     load, who, workspaceId, ended, endedReason,

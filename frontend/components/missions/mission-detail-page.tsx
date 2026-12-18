@@ -678,7 +678,7 @@ export function MissionDetailPage({ missionId }: MissionDetailPageProps) {
                   value={maxConcurrentOverride ?? String(mission.max_concurrent)}
                   onValueChange={(v) => setMaxConcurrentOverride(v)}
                 >
-                  <SelectTrigger className="h-7 w-16 text-xs !rounded-md">
+                  <SelectTrigger aria-label="Max concurrent steps" className="h-7 w-16 text-xs !rounded-md">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>

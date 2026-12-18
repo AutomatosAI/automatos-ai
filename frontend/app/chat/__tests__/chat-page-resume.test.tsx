@@ -8,10 +8,10 @@
  * server-side reaches <Chat> as `initialAwaitingReply`.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup, waitFor } from '@testing-library/react'
+import { render, screen, cleanup, waitFor, fireEvent } from '@testing-library/react'
 import React from 'react'
 
-const nav = vi.hoisted(() => ({ search: '', push: vi.fn(), replace: vi.fn() }))
+const nav = vi.hoisted(() => ({ search: '', push: vi.fn(), replace: vi.fn(), isMobile: false }))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: nav.push, replace: nav.replace }),
   useSearchParams: () => new URLSearchParams(nav.search),
@@ -21,14 +21,46 @@ vi.mock('@/components/layout/main-layout', () => ({
   MainLayout: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }))
 vi.mock('@/hooks/use-page-api', () => ({ usePageAPI: () => {} }))
-vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => false, useIsTabletOrBelow: () => false }))
+vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => nav.isMobile, useIsTabletOrBelow: () => nav.isMobile }))
 vi.mock('@/hooks/use-studio-theme', () => ({ useIsStudio: () => false }))
 vi.mock('@/components/local/first-run-nudge', () => ({ FirstRunNudge: () => null }))
 // PRD-244 D5: the Auto now rail/pill read the floor through react-query hooks — not this test's concern.
 vi.mock('@/components/chatbot/auto-now-rail', () => ({ AutoNowRail: () => null }))
 vi.mock('@/components/chatbot/auto-now-pill', () => ({ AutoNowPill: () => null }))
 vi.mock('@/hooks/use-auto-now', () => ({ useAutoNowOpen: () => [false, () => {}] }))
-vi.mock('@/components/chatbot/sidebar', () => ({ AppSidebar: () => <div data-testid="history" /> }))
+vi.mock('@/components/chatbot/sidebar', () => ({
+  AppSidebar: ({
+    onChatSelect,
+    onNewChat,
+  }: {
+    onChatSelect?: (chat: Record<string, unknown>, messages: unknown[]) => void
+    onNewChat?: () => void
+  }) => (
+    <div data-testid="history">
+      <button
+        type="button"
+        onClick={() =>
+          onChatSelect?.(
+            {
+              id: 'c-pick',
+              userId: 'u-1',
+              title: 'Picked chat',
+              createdAt: '2026-09-07T10:00:00Z',
+              updatedAt: '2026-09-07T10:00:00Z',
+              visibility: 'private',
+            },
+            [],
+          )
+        }
+      >
+        Pick chat
+      </button>
+      <button type="button" onClick={onNewChat}>
+        Start new chat
+      </button>
+    </div>
+  ),
+}))
 vi.mock('@/components/chatbot/studio-chat-shell', () => ({
   StudioChatShell: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
 }))
@@ -78,6 +110,7 @@ beforeEach(() => {
   localStorage.clear()
   vi.clearAllMocks()
   nav.search = ''
+  nav.isMobile = false
   useChatSessionStore.setState({ key: null, hydrated: false, session: EMPTY_CHAT_SESSION })
   api.getChatSession.mockResolvedValue({ activeChatId: null, draftOpen: false, openChatIds: [], lastReadAt: {}, updatedAt: null })
   api.putChatSession.mockResolvedValue(undefined)
@@ -142,5 +175,29 @@ describe('ChatPage resume', () => {
     render(<ChatPage />)
     await waitFor(() => expect(screen.getByTestId('chat')).toHaveAttribute('data-id', 'ok'))
     expect(useChatSessionStore.getState().session.openChatIds).toEqual(['ok'])
+  })
+
+  it('Classic mobile chat renders a History button that opens the sheet and closes on select or new chat', async () => {
+    nav.isMobile = true
+    saveChatSession(KEY, withChatOpened(EMPTY_CHAT_SESSION, 'c1', Date.now()))
+    render(<ChatPage />)
+    await screen.findByTestId('chat')
+
+    const historyBtn = screen.getByRole('button', { name: 'History' })
+    expect(historyBtn).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByTestId('history')).toBeNull()
+
+    fireEvent.click(historyBtn)
+    expect(historyBtn).toHaveAttribute('aria-expanded', 'true')
+    expect(await screen.findByTestId('history')).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Pick chat' }))
+    await waitFor(() => expect(screen.queryByTestId('history')).toBeNull())
+    expect(screen.getByTestId('chat')).toHaveAttribute('data-id', 'c-pick')
+
+    fireEvent.click(historyBtn)
+    expect(await screen.findByTestId('history')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Start new chat' }))
+    await waitFor(() => expect(screen.queryByTestId('history')).toBeNull())
   })
 })

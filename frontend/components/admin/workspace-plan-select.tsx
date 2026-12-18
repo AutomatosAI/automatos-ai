@@ -197,9 +197,9 @@ export function WorkspacePlanSelect({
         onValueChange={handleSelect}
         disabled={disabled || saving || tiers.length === 0}
       >
-        <SelectTrigger className="h-7 w-[124px] text-xs capitalize">
+        <SelectTrigger aria-label="Workspace plan" className="h-7 w-[124px] text-xs capitalize">
           {saving ? (
-            <Loader2 className="h-3 w-3 animate-spin" />
+            <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
           ) : (
             <SelectValue placeholder="—" />
           )}
@@ -226,11 +226,15 @@ export function WorkspacePlanSelect({
       </Select>
 
       {pending && (
-        <div
-          className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4"
-          onClick={() => !saving && setPending(null)}
-        >
-          <Card className="max-w-md w-full" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 flex items-center justify-center z-50 p-4">
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="Close plan change dialog"
+            className="fixed inset-0 bg-black/50 cursor-default"
+            onClick={() => !saving && setPending(null)}
+          />
+          <Card className="relative z-10 max-w-md w-full">
             <CardContent className="p-6 space-y-4">
               <div className="flex items-center gap-2 text-warning">
                 <AlertTriangle className="h-5 w-5" />

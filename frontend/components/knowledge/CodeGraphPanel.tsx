@@ -447,18 +447,18 @@ export function CodeGraphPanel() {
                       variant="outline"
                       onClick={() => handleReindex(project.id)}
                       disabled={loading}
-                      title="Re-index this project"
+                      title="Re-index this project" aria-label="Re-index this project"
                     >
-                      <RotateCw className="w-3 h-3" />
+                      <RotateCw className="w-3 h-3" aria-hidden="true" />
                     </Button>
                     <Button 
                       size="sm" 
                       variant="outline"
                       onClick={() => handleDeleteProject(project.id)}
                       disabled={loading}
-                      title="Delete this project"
+                      title="Delete this project" aria-label="Delete this project"
                     >
-                      <Trash2 className="w-3 h-3" />
+                      <Trash2 className="w-3 h-3" aria-hidden="true" />
                     </Button>
                   </div>
                 </CardContent>
@@ -490,7 +490,7 @@ export function CodeGraphPanel() {
             <CardContent className="space-y-4">
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <Select value={selectedProject} onValueChange={setSelectedProject}>
-                  <SelectTrigger>
+                  <SelectTrigger aria-label="Select project">
                     <SelectValue placeholder="Select project" />
                   </SelectTrigger>
                   <SelectContent>
@@ -503,7 +503,7 @@ export function CodeGraphPanel() {
                 </Select>
 
                 <Select value={searchMode} onValueChange={(v) => setSearchMode(v as 'symbol' | 'semantic')}>
-                  <SelectTrigger>
+                  <SelectTrigger aria-label="Search mode">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>

@@ -555,12 +555,14 @@ export function InteractiveWorkflowExecution({ workflowId }: { workflowId: numbe
 
                 return (
                   <div key={activity.id} className="border border-border/30 rounded-lg p-3">
-                    <div
-                      className="flex items-center justify-between cursor-pointer"
+                    <button
+                      type="button"
+                      aria-expanded={isExpanded}
+                      className="w-full text-left flex items-center justify-between cursor-pointer rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
                       onClick={() => toggleAgentExpansion(activity.id)}
                     >
                       <div className="flex items-center space-x-3">
-                        <StatusIcon className={`w-4 h-4 ${getStatusColor(activity.status).split(' ')[0]}`} />
+                        <StatusIcon className={`w-4 h-4 ${getStatusColor(activity.status).split(' ')[0]}`} aria-hidden="true" />
                         <div>
                           <p className="font-medium">{activity.agentName}</p>
                           <p className="text-sm text-muted-foreground">{activity.currentTask}</p>
@@ -568,9 +570,9 @@ export function InteractiveWorkflowExecution({ workflowId }: { workflowId: numbe
                       </div>
                       <div className="flex items-center space-x-2">
                         <div className="text-sm font-medium">{Math.round(activity.progress)}%</div>
-                        {isExpanded ? <ChevronDown className="w-4 h-4" /> : <ChevronRight className="w-4 h-4" />}
+                        {isExpanded ? <ChevronDown className="w-4 h-4" aria-hidden="true" /> : <ChevronRight className="w-4 h-4" aria-hidden="true" />}
                       </div>
-                    </div>
+                    </button>
 
                     <div className="mt-2">
                       <Progress value={activity.progress} className="h-1" />

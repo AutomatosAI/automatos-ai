@@ -93,13 +93,13 @@ function LatestRunLink({ recipeId }: { recipeId: string }) {
       variant="ghost"
       size="sm"
       className="h-8 w-8 p-0"
-      title="View latest execution"
+      title="View latest execution" aria-label="View latest execution"
       onClick={(e) => {
         e.stopPropagation()
         window.location.href = `/activity/execution?id=${execId}&recipeId=${recipeId}`
       }}
     >
-      <ExternalLink className="w-3.5 h-3.5" />
+      <ExternalLink className="w-3.5 h-3.5" aria-hidden="true" />
     </Button>
   )
 }
@@ -467,15 +467,15 @@ export function PlaybooksTab({
                         <LatestRunLink recipeId={playbook.template_id || String(playbook.id || '')} />
                         {!playbook.is_system && (
                           <>
-                            <Button variant="ghost" size="sm" className="h-8 w-8 p-0" onClick={() => dialog.edit(playbook)} title="Edit">
-                              <Edit className="w-3.5 h-3.5" />
+                            <Button variant="ghost" size="sm" className="h-8 w-8 p-0" onClick={() => dialog.edit(playbook)} title="Edit" aria-label="Edit">
+                              <Edit className="w-3.5 h-3.5" aria-hidden="true" />
                             </Button>
                             <Button
                               variant="ghost" size="sm" className="h-8 w-8 p-0 text-[hsl(var(--destructive))] hover:text-[hsl(var(--destructive))]/80"
                               onClick={() => dialog.remove(playbook)}
-                              title="Delete"
+                              title="Delete" aria-label="Delete"
                             >
-                              <Trash2 className="w-3.5 h-3.5" />
+                              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                             </Button>
                           </>
                         )}

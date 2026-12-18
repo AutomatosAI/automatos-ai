@@ -48,10 +48,10 @@ export function PinAgentPicker({
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          title="Pin an agent"
+          title="Pin an agent" aria-label="Pin an agent"
           className={cn(pillBase, inactiveStyle)}
         >
-          <Plus className="h-4 w-4 md:h-3.5 md:w-3.5 text-primary" />
+          <Plus className="h-4 w-4 md:h-3.5 md:w-3.5 text-primary" aria-hidden="true" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="center" className="w-56">

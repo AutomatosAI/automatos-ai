@@ -57,8 +57,11 @@ export function ViewPlaybookModal({
   return (
     <>
       {/* Backdrop */}
-      <div
-        className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50"
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label="Close playbook modal"
+        className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 cursor-default"
         onClick={onClose}
       />
 
@@ -100,8 +103,8 @@ export function ViewPlaybookModal({
                     )}
                   </>
                 )}
-                <Button variant="ghost" size="icon" onClick={onClose}>
-                  <X className="w-5 h-5" />
+                <Button aria-label="Close" variant="ghost" size="icon" onClick={onClose}>
+                  <X className="w-5 h-5" aria-hidden="true" />
                 </Button>
               </div>
             </div>
@@ -247,76 +250,85 @@ export function ViewPlaybookModal({
                       </div>
                     ) : executions && executions.length > 0 ? (
                       <div className="space-y-2">
-                        {executions.slice(0, 5).map((exec) => (
-                          <div
-                            key={exec.id}
-                            role={onViewExecution ? "button" : undefined}
-                            tabIndex={onViewExecution ? 0 : undefined}
-                            className={cn(
-                              "flex items-center gap-3 bg-secondary/30 rounded-lg px-4 py-3 border border-border/30",
-                              onViewExecution && "cursor-pointer hover:border-primary/30 hover:bg-secondary/50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-                            )}
-                            onClick={() => onViewExecution?.(exec.execution_id || String(exec.id))}
-                            onKeyDown={(e) => {
-                              if (onViewExecution && (e.key === 'Enter' || e.key === ' ')) {
-                                e.preventDefault()
-                                onViewExecution(exec.execution_id || String(exec.id))
-                              }
-                            }}
-                          >
-                            {/* Status icon */}
-                            <div className={cn(
-                              'w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0',
-                              exec.status === 'completed' && 'bg-[hsl(var(--success))]/20',
-                              exec.status === 'failed' && 'bg-destructive/20',
-                              exec.status === 'running' && 'bg-primary/20',
-                              exec.status === 'pending' && 'bg-muted/40',
-                            )}>
-                              {exec.status === 'completed' ? (
-                                <CheckCircle className="w-4 h-4 text-[hsl(var(--success))]" />
-                              ) : exec.status === 'failed' ? (
-                                <XCircle className="w-4 h-4 text-destructive" />
-                              ) : exec.status === 'running' ? (
-                                <Loader2 className="w-4 h-4 text-primary animate-spin" />
-                              ) : (
-                                <Clock className="w-4 h-4 text-muted-foreground" />
-                              )}
-                            </div>
-
-                            {/* Info */}
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center gap-2">
-                                <Badge
-                                  variant="outline"
-                                  className={cn(
-                                    'text-[10px] h-4 capitalize',
-                                    exec.status === 'completed' && 'border-[hsl(var(--success))]/30 text-[hsl(var(--success))]',
-                                    exec.status === 'failed' && 'border-destructive/30 text-destructive',
-                                    exec.status === 'running' && 'border-primary/30 text-primary',
-                                    exec.status === 'pending' && 'border-border text-muted-foreground',
-                                  )}
-                                >
-                                  {exec.status}
-                                </Badge>
-                                {exec.current_step != null && exec.total_steps != null && exec.status !== 'completed' && (
-                                  <span className="text-[10px] text-muted-foreground">
-                                    Step {exec.current_step}/{exec.total_steps}
-                                  </span>
+                        {executions.slice(0, 5).map((exec) => {
+                          const execContent = (
+                            <>
+                              {/* Status icon */}
+                              <div className={cn(
+                                'w-8 h-8 rounded-full flex items-center justify-center flex-shrink-0',
+                                exec.status === 'completed' && 'bg-[hsl(var(--success))]/20',
+                                exec.status === 'failed' && 'bg-destructive/20',
+                                exec.status === 'running' && 'bg-primary/20',
+                                exec.status === 'pending' && 'bg-muted/40',
+                              )}>
+                                {exec.status === 'completed' ? (
+                                  <CheckCircle className="w-4 h-4 text-[hsl(var(--success))]" />
+                                ) : exec.status === 'failed' ? (
+                                  <XCircle className="w-4 h-4 text-destructive" />
+                                ) : exec.status === 'running' ? (
+                                  <Loader2 className="w-4 h-4 text-primary animate-spin" />
+                                ) : (
+                                  <Clock className="w-4 h-4 text-muted-foreground" />
                                 )}
                               </div>
-                            </div>
 
-                            {/* Duration + timestamp */}
-                            <div className="flex items-center gap-3 flex-shrink-0 text-[11px] text-muted-foreground">
-                              {exec.total_duration_ms != null && (
-                                <span>{(exec.total_duration_ms / 1000).toFixed(1)}s</span>
-                              )}
-                              {exec.started_at && (
-                                <span>{new Date(exec.started_at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
-                              )}
+                              {/* Info */}
+                              <div className="flex-1 min-w-0">
+                                <div className="flex items-center gap-2">
+                                  <Badge
+                                    variant="outline"
+                                    className={cn(
+                                      'text-[10px] h-4 capitalize',
+                                      exec.status === 'completed' && 'border-[hsl(var(--success))]/30 text-[hsl(var(--success))]',
+                                      exec.status === 'failed' && 'border-destructive/30 text-destructive',
+                                      exec.status === 'running' && 'border-primary/30 text-primary',
+                                      exec.status === 'pending' && 'border-border text-muted-foreground',
+                                    )}
+                                  >
+                                    {exec.status}
+                                  </Badge>
+                                  {exec.current_step != null && exec.total_steps != null && exec.status !== 'completed' && (
+                                    <span className="text-[10px] text-muted-foreground">
+                                      Step {exec.current_step}/{exec.total_steps}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* Duration + timestamp */}
+                              <div className="flex items-center gap-3 flex-shrink-0 text-[11px] text-muted-foreground">
+                                {exec.total_duration_ms != null && (
+                                  <span>{(exec.total_duration_ms / 1000).toFixed(1)}s</span>
+                                )}
+                                {exec.started_at && (
+                                  <span>{new Date(exec.started_at).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</span>
+                                )}
+                              </div>
+                            </>
+                          )
+
+                          if (onViewExecution) {
+                            return (
+                              <button
+                                key={exec.id}
+                                type="button"
+                                className="w-full text-left flex items-center gap-3 bg-secondary/30 rounded-lg px-4 py-3 border border-border/30 cursor-pointer hover:border-primary/30 hover:bg-secondary/50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                                onClick={() => onViewExecution(exec.execution_id || String(exec.id))}
+                              >
+                                {execContent}
+                              </button>
+                            )
+                          }
+
+                          return (
+                            <div
+                              key={exec.id}
+                              className="flex items-center gap-3 bg-secondary/30 rounded-lg px-4 py-3 border border-border/30"
+                            >
+                              {execContent}
                             </div>
-                          </div>
-                        ))}
+                          )
+                        })}
                       </div>
                     ) : (
                       <div className="text-center py-6 text-muted-foreground">

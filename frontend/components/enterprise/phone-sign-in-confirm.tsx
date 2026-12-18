@@ -9,8 +9,9 @@
  * answered) and Cancel. A refusal the API sent here (`?error=`) is one sentence and no button; so is
  * nothing waiting (no cookie, expired, already used or cancelled).
  */
-import { Suspense, useEffect, useState } from 'react'
+import { Suspense, useCallback, useEffect, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
+import { Loader2 } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import {
@@ -23,6 +24,7 @@ import {
   PHONE_ONLY_IF_YOU_STARTED,
   PHONE_REMOVED_BEFORE,
   PHONE_TITLE,
+  PHONE_WAITING_TIMEOUT_MS,
   NOTHING_WAITING_CODE,
   type PhoneWaiting,
   cancelPhoneSignIn,
@@ -33,17 +35,17 @@ import {
   phoneSigningInAs,
   refusalCodeOf,
 } from '@/lib/enterprise/phone-sign-in'
-import { LOADING } from '@/lib/enterprise/messages'
+import { LOADING, TRY_AGAIN } from '@/lib/enterprise/messages'
 
 type Shown =
   | { readonly kind: 'loading' }
   | { readonly kind: 'waiting'; readonly waiting: PhoneWaiting; readonly busy: boolean; readonly failed: boolean }
-  | { readonly kind: 'said'; readonly sentence: string; readonly alert: boolean }
+  | { readonly kind: 'said'; readonly sentence: string; readonly alert: boolean; readonly retryable: boolean }
 
 const LOADING_STATE: Shown = { kind: 'loading' }
 
-function said(sentence: string, alert = false): Shown {
-  return { kind: 'said', sentence, alert }
+function said(sentence: string, alert = false, retryable = false): Shown {
+  return { kind: 'said', sentence, alert, retryable }
 }
 
 function ready(waiting: PhoneWaiting, busy = false, failed = false): Shown {
@@ -62,23 +64,38 @@ function afterRefusal(error: unknown, waiting: PhoneWaiting): Shown {
 
 function usePhoneSignIn(refusal: string | null) {
   const [shown, setShown] = useState<Shown>(refusal === null ? LOADING_STATE : said(refusal, true))
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     if (refusal !== null) return undefined
     let live = true
-    fetchPhoneWaiting()
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), PHONE_WAITING_TIMEOUT_MS)
+    setShown(LOADING_STATE)
+    fetchPhoneWaiting(controller.signal)
       .then((waiting) => {
         if (!live) return
         setShown(waiting === null ? said(PHONE_NOTHING_WAITING) : ready(waiting))
       })
       .catch((error: unknown) => {
+        if (!live) return
         console.warn('[phone sign-in] what waits could not be read', error)
-        if (live) setShown(said(PHONE_FAILED, true))
+        setShown(said(PHONE_FAILED, true, true))
+      })
+      .finally(() => {
+        clearTimeout(timer)
       })
     return () => {
       live = false
+      clearTimeout(timer)
+      controller.abort()
     }
-  }, [refusal])
+  }, [refusal, attempt])
+
+  const retry = useCallback(() => {
+    setShown(LOADING_STATE)
+    setAttempt((count) => count + 1)
+  }, [])
 
   const act = async (waiting: PhoneWaiting, step: 'continue' | 'cancel') => {
     setShown(ready(waiting, true))
@@ -95,7 +112,7 @@ function usePhoneSignIn(refusal: string | null) {
       setShown(afterRefusal(error, waiting))
     }
   }
-  return { shown, act }
+  return { shown, act, retry }
 }
 
 type WaitingProps = {
@@ -125,7 +142,7 @@ function Waiting({ shown, act }: WaitingProps) {
 
 function PhoneCard() {
   const params = useSearchParams()
-  const { shown, act } = usePhoneSignIn(phoneRefusalMessage(params.get(PHONE_ERROR_PARAM)))
+  const { shown, act, retry } = usePhoneSignIn(phoneRefusalMessage(params.get(PHONE_ERROR_PARAM)))
 
   return (
     <main className="flex min-h-screen items-center justify-center bg-background p-6 text-foreground">
@@ -134,11 +151,23 @@ function PhoneCard() {
         className="w-full max-w-sm space-y-5 rounded-2xl border border-border bg-card p-6 text-card-foreground"
       >
         <h1 id="phone-sign-in-title" className="text-xl font-semibold">{PHONE_TITLE}</h1>
-        {shown.kind === 'loading' && <p className="text-sm text-muted-foreground">{LOADING}</p>}
+        {shown.kind === 'loading' && (
+          <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" data-testid="phone-sign-in-spinner" />
+            <span>{LOADING}</span>
+          </div>
+        )}
         {shown.kind === 'said' && (
-          <p role={shown.alert ? 'alert' : 'status'} className={shown.alert ? 'text-sm text-destructive' : 'text-sm'}>
-            {shown.sentence}
-          </p>
+          <div className="space-y-4">
+            <p role={shown.alert ? 'alert' : 'status'} className={shown.alert ? 'text-sm text-destructive' : 'text-sm'}>
+              {shown.sentence}
+            </p>
+            {shown.retryable && (
+              <Button type="button" onClick={retry}>
+                {TRY_AGAIN}
+              </Button>
+            )}
+          </div>
         )}
         {shown.kind === 'waiting' && <Waiting shown={shown} act={act} />}
       </section>

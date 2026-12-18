@@ -145,9 +145,9 @@ export function MemberRow({ member, onRoleChange, onRemove, actions }: MemberRow
                         size="icon"
                         onClick={() => onRemove(member.id)}
                         className="opacity-0 group-hover:opacity-100 text-muted-foreground hover:text-red-400 hover:bg-red-400/10 transition-all"
-                        title="Remove member"
+                        title="Remove member" aria-label="Remove member"
                     >
-                        <Trash2 className="w-4 h-4" />
+                        <Trash2 className="w-4 h-4" aria-hidden="true" />
                     </Button>
                 )}
             </div>

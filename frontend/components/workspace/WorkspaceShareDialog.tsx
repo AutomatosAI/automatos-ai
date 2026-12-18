@@ -293,7 +293,7 @@ export function WorkspaceShareDialog({
               value={newPermission}
               onValueChange={(v) => setNewPermission(v as SharePermission)}
             >
-              <SelectTrigger className="w-[120px]">
+              <SelectTrigger aria-label="New member permission" className="w-[120px]">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -306,9 +306,9 @@ export function WorkspaceShareDialog({
               size="icon"
               onClick={handleAddUser}
               disabled={isSaving || !newEmail.trim()}
-              title="Add user"
+              title="Add user" aria-label="Add user"
             >
-              <UserPlus className="h-4 w-4" />
+              <UserPlus className="h-4 w-4" aria-hidden="true" />
             </Button>
           </div>
           {addError && (
@@ -386,7 +386,7 @@ export function WorkspaceShareDialog({
                         }
                         disabled={isSaving}
                       >
-                        <SelectTrigger className="w-[110px] h-8 text-xs">
+                        <SelectTrigger aria-label="Member permission" className="w-[110px] h-8 text-xs">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
@@ -400,9 +400,9 @@ export function WorkspaceShareDialog({
                         className="h-7 w-7 flex-shrink-0 text-muted-foreground hover:text-destructive"
                         onClick={() => handleRemove(idx)}
                         disabled={isSaving}
-                        title="Remove access"
+                        title="Remove access" aria-label="Remove access"
                       >
-                        <X className="h-4 w-4" />
+                        <X className="h-4 w-4" aria-hidden="true" />
                       </Button>
                     </>
                   )}

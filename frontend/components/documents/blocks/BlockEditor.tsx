@@ -120,7 +120,7 @@ function HeadingEditor({ block, onChange, variables }: { block: HeadingBlock; on
   return (
     <div className="space-y-2">
       <Select value={String(block.level)} onValueChange={(v) => onChange({ ...block, level: Number(v) })}>
-        <SelectTrigger className="w-28"><SelectValue /></SelectTrigger>
+        <SelectTrigger aria-label="Heading level" className="w-28"><SelectValue /></SelectTrigger>
         <SelectContent>
           {[1, 2, 3, 4, 5, 6].map((l) => (
             <SelectItem key={l} value={String(l)}>{`Heading ${l}`}</SelectItem>
@@ -142,7 +142,7 @@ function ImageEditor({ block, onChange }: { block: ImageBlock; onChange: (b: Blo
       <div>
         <Label className="text-xs">Source</Label>
         <Select value={block.source} onValueChange={(v) => onChange({ ...block, source: v as ImageBlock['source'] })}>
-          <SelectTrigger><SelectValue /></SelectTrigger>
+          <SelectTrigger aria-label="Image source"><SelectValue /></SelectTrigger>
           <SelectContent>
             <SelectItem value="brand_logo">Brand logo</SelectItem>
             <SelectItem value="url">URL</SelectItem>
@@ -225,8 +225,8 @@ function TableEditor({ block, onChange, variables }: { block: TableBlock; onChan
                   </td>
                 ))}
                 <td className="pl-1">
-                  <Button type="button" size="icon" variant="ghost" className="h-7 w-7 text-destructive" onClick={() => removeRow(r)}>
-                    <Minus className="h-3.5 w-3.5" />
+                  <Button aria-label={`Remove row ${r + 1}`} type="button" size="icon" variant="ghost" className="h-7 w-7 text-destructive" onClick={() => removeRow(r)}>
+                    <Minus className="h-3.5 w-3.5" aria-hidden="true" />
                   </Button>
                 </td>
               </tr>
@@ -234,8 +234,8 @@ function TableEditor({ block, onChange, variables }: { block: TableBlock; onChan
             <tr>
               {Array.from({ length: nCols }).map((_, c) => (
                 <td key={c} className="text-center">
-                  <Button type="button" size="icon" variant="ghost" className="h-6 w-6 text-destructive" onClick={() => removeCol(c)}>
-                    <Minus className="h-3 w-3" />
+                  <Button aria-label={`Remove column ${c + 1}`} type="button" size="icon" variant="ghost" className="h-6 w-6 text-destructive" onClick={() => removeCol(c)}>
+                    <Minus className="h-3 w-3" aria-hidden="true" />
                   </Button>
                 </td>
               ))}
@@ -366,14 +366,14 @@ export function BlockEditor({ blocks, variables, onChange }: BlockEditorProps) {
               {BLOCK_LABELS[block.type]}
             </div>
             <div className="flex gap-0.5">
-              <Button type="button" size="icon" variant="ghost" className="h-7 w-7" onClick={() => move(i, -1)} disabled={i === 0}>
-                <ChevronUp className="h-3.5 w-3.5" />
+              <Button aria-label="Move block up" type="button" size="icon" variant="ghost" className="h-7 w-7" onClick={() => move(i, -1)} disabled={i === 0}>
+                <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
-              <Button type="button" size="icon" variant="ghost" className="h-7 w-7" onClick={() => move(i, 1)} disabled={i === blocks.length - 1}>
-                <ChevronDown className="h-3.5 w-3.5" />
+              <Button aria-label="Move block down" type="button" size="icon" variant="ghost" className="h-7 w-7" onClick={() => move(i, 1)} disabled={i === blocks.length - 1}>
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
-              <Button type="button" size="icon" variant="ghost" className="h-7 w-7 text-destructive" onClick={() => removeAt(i)}>
-                <Trash2 className="h-3.5 w-3.5" />
+              <Button aria-label="Remove block" type="button" size="icon" variant="ghost" className="h-7 w-7 text-destructive" onClick={() => removeAt(i)}>
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
             </div>
           </div>

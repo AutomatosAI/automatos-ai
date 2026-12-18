@@ -355,7 +355,7 @@ export function MultimodalKnowledgePanel() {
         </div>
         
         <Select value={activeType} onValueChange={setActiveType}>
-          <SelectTrigger className="w-48">
+          <SelectTrigger aria-label="Filter knowledge by type" className="w-48">
             <SelectValue placeholder="All Types" />
           </SelectTrigger>
           <SelectContent>
@@ -448,8 +448,8 @@ export function MultimodalKnowledgePanel() {
 
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
-                              <Button variant="ghost" size="icon" className="h-8 w-8">
-                                <MoreVertical className="w-4 h-4" />
+                              <Button aria-label="Knowledge item actions" variant="ghost" size="icon" className="h-8 w-8">
+                                <MoreVertical className="w-4 h-4" aria-hidden="true" />
                               </Button>
                             </DropdownMenuTrigger>
                             <DropdownMenuContent align="end">
@@ -560,8 +560,15 @@ export function MultimodalKnowledgePanel() {
 
       {/* Details Modal */}
       {selectedItem && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50" onClick={() => setSelectedItem(null)}>
-          <Card className="glass-card max-w-4xl max-h-[80vh] overflow-auto m-4" onClick={(e) => e.stopPropagation()}>
+        <div className="fixed inset-0 flex items-center justify-center z-50">
+          <button
+            type="button"
+            tabIndex={-1}
+            aria-label="Close details modal"
+            className="fixed inset-0 bg-black/50 cursor-default"
+            onClick={() => setSelectedItem(null)}
+          />
+          <Card className="relative z-10 glass-card max-w-4xl max-h-[80vh] overflow-auto m-4">
             <CardHeader>
               <div className="flex items-center justify-between">
                 <CardTitle className="flex items-center space-x-2">

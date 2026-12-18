@@ -16,12 +16,12 @@
  * asks for it. Sign-out removes it (`forgetChatDraft`). Storage errors (blocked site data, a full
  * store) mean nothing is kept, never a throw.
  *
- * The chat box registers what it holds (`useKeptChatDraft`). In `local` and `saas` the hook does
- * nothing at all (a build-time constant, so the rules of hooks hold).
+ * The chat box registers what it holds (`useKeptChatDraft`). Active in `enterprise` and `saas`;
+ * in `local` the hook does nothing at all (a build-time constant, so the rules of hooks hold).
  */
 import { useEffect, useRef } from 'react'
 
-import { isEnterprise } from '@/lib/edition-name'
+import { resolveEdition } from '@/lib/edition-name'
 
 export const DRAFT_STORAGE_KEY = 'automatos-chat-draft'
 export const DRAFT_TTL_MS = 30 * 60 * 1000
@@ -40,6 +40,7 @@ interface KeptDraft {
 let currentDraft: () => string = () => ''
 /** The signed-in person's id, as the session provider last named them; null before it knows. */
 let draftOwner: string | null = null
+const ownerListeners = new Set<() => void>()
 
 function tabStorage(): DraftStorage | null {
   try {
@@ -98,6 +99,9 @@ export function settleKeptDraft(
 export function setDraftOwner(owner: string | null, storage: DraftStorage | null = tabStorage(), now: number = Date.now()): void {
   draftOwner = owner
   settleKeptDraft(owner, storage, now)
+  if (owner !== null) {
+    Array.from(ownerListeners).forEach((listener) => listener())
+  }
 }
 
 /** Keep `text` (the registered chat box's, by default) for `owner`'s next chat box in this tab; nothing without an owner. */
@@ -135,16 +139,33 @@ export function takeChatDraft(
   }
 }
 
-/** Enterprise: register the chat box's text, and give it back the text its person kept before a sign-in. */
-function useEnterpriseKeptChatDraft(text: string, setText: (text: string) => void): void {
+/** Enterprise & SaaS: register the chat box's text, and give it back the text its person kept before a sign-in. */
+function useActiveKeptChatDraft(text: string, setText: (text: string) => void): void {
   const latest = useRef(text)
   latest.current = text
   useEffect(() => {
-    const kept = takeChatDraft()
-    if (kept !== null) setText(kept)
     const read = () => latest.current
     currentDraft = read
+
+    const restoreOnce = (): boolean => {
+      const kept = takeChatDraft()
+      if (kept === null) return false
+      if (!latest.current) setText(kept)
+      return true
+    }
+
+    const onOwnerReady = () => {
+      if (restoreOnce() || draftOwner !== null) {
+        ownerListeners.delete(onOwnerReady)
+      }
+    }
+
+    if (!restoreOnce() && draftOwner === null) {
+      ownerListeners.add(onOwnerReady)
+    }
+
     return () => {
+      ownerListeners.delete(onOwnerReady)
       if (currentDraft === read) currentDraft = () => ''
     }
     // Once per mounted chat box: the setter is React's own and stable.
@@ -154,6 +175,8 @@ function useEnterpriseKeptChatDraft(text: string, setText: (text: string) => voi
 
 function useNoKeptChatDraft(_text: string, _setText: (text: string) => void): void {}
 
-export const useKeptChatDraft: (text: string, setText: (text: string) => void) => void = isEnterprise
-  ? useEnterpriseKeptChatDraft
+const supportsKeptChatDraft = resolveEdition() !== 'local'
+
+export const useKeptChatDraft: (text: string, setText: (text: string) => void) => void = supportsKeptChatDraft
+  ? useActiveKeptChatDraft
   : useNoKeptChatDraft

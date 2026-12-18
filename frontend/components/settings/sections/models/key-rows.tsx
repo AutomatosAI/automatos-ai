@@ -73,15 +73,15 @@ export interface KeyFieldRowProps {
   readonly onChange: (next: string) => void
   /** Why the field cannot be changed here (a reader, or a lock); null when it can. Then it is drawn as text. */
   readonly lockedReason: string | null
-  /** Saves the field alone, for a provider whose key may be empty. */
-  readonly onSaveAlone?: () => Promise<void>
+  /** Saves the field from its own button, for a provider whose key may be empty. */
+  readonly onSave?: () => Promise<void>
   readonly testId?: string
 }
 
 /** A field a key carries; sent with the key when it is saved. */
 export function KeyFieldRow(props: KeyFieldRowProps) {
-  const alone = useInstantSave()
-  const { lockedReason, onSaveAlone } = props
+  const saving = useInstantSave()
+  const { lockedReason, onSave } = props
   const help = [props.help, SAVED_WITH_THE_KEY].filter(Boolean).join(' ')
   return (
     <SettingRow
@@ -92,16 +92,16 @@ export function KeyFieldRow(props: KeyFieldRowProps) {
           <input id={ids.controlId} aria-describedby={ids.helpId} type="url" autoComplete="off" spellCheck={false}
             className={INPUT_CLASS} placeholder={props.placeholder ?? undefined} value={props.value}
             onChange={(event) => props.onChange(event.target.value)} />
-          {onSaveAlone && (
-            <Button type="button" variant="outline" className={OUTLINE_BUTTON} disabled={alone.phase === 'saving' || !props.value.trim()}
-              onClick={() => { void alone.run(onSaveAlone) }}>
+          {onSave && (
+            <Button type="button" variant="outline" className={OUTLINE_BUTTON} disabled={saving.phase === 'saving' || !props.value.trim()}
+              onClick={() => { void saving.run(onSave) }}>
               {SAVE_ADDRESS}
             </Button>
           )}
         </>
       )}
     >
-      <RefusedLine save={alone} />
+      <RefusedLine save={saving} />
     </SettingRow>
   )
 }

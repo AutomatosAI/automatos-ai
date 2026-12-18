@@ -163,9 +163,9 @@ export function AgentListRow({ agent, iconMappings, isAdmin, onOpen }: {
             </div>
             <CloudItemBadges kind="agent" id={agent.id} className="mt-1" />
           </div>
-          <Button variant="ghost" size="sm" className="h-8 w-8 p-0 shrink-0"
+          <Button aria-label={`Install ${agent.name}`} variant="ghost" size="sm" className="h-8 w-8 p-0 shrink-0"
             onClick={(e) => { e.stopPropagation(); onOpen(agent) }}>
-            <Download className="w-4 h-4" />
+            <Download className="w-4 h-4" aria-hidden="true" />
           </Button>
         </div>
       </CardContent>
@@ -177,8 +177,8 @@ function AgentCardAdminMenu({ agent, admin }: { agent: MarketplaceAgent; admin: 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm" className="h-8 w-8 p-0" onClick={(e) => e.stopPropagation()}>
-          <MoreVertical className="h-4 w-4" />
+        <Button aria-label="Agent actions" variant="ghost" size="sm" className="h-8 w-8 p-0" onClick={(e) => e.stopPropagation()}>
+          <MoreVertical className="h-4 w-4" aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">

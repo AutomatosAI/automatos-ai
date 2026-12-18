@@ -80,9 +80,9 @@ export function SidebarHistoryItem({ chat, onDelete, onSelect, isActive = false 
         size="sm"
         className="opacity-0 group-hover:opacity-100 h-6 w-6 p-0 text-muted-foreground hover:text-[hsl(var(--destructive))]"
         onClick={handleDelete}
-        title="Delete"
+        title="Delete" aria-label="Delete"
       >
-        <Trash2 className="w-3.5 h-3.5" />
+        <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
       </Button>
     </button>
   )

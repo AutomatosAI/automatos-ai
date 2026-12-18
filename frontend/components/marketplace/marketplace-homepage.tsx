@@ -23,7 +23,15 @@ import { SyncButton } from './cloud/sync-button'
 import { CloudItemsLayer } from './cloud/cloud-items-layer'
 import { useMarketplaceAccess } from './access/marketplace-access'
 import { useMarketplaceTabs } from './marketplace-tab-set'
-import { MEMBER_LEDE, POPULAR_TITLE, VISITOR_EYEBROW, VISITOR_LEDE } from './public/copy'
+import {
+  ENTERPRISE_VISITOR_EYEBROW,
+  ENTERPRISE_VISITOR_LEDE,
+  MEMBER_LEDE,
+  POPULAR_TITLE,
+  VISITOR_EYEBROW,
+  VISITOR_LEDE,
+} from './public/copy'
+import { isEnterprise } from '@/lib/auth-edition'
 import { apiClient, getAdminWorkspaceOverride } from '@/lib/api-client'
 import { useWorkspace } from '@/hooks/use-workspace'
 import { useFeaturedItems, useToggleFeatured } from '@/hooks/use-marketplace-api'
@@ -135,14 +143,14 @@ function FeaturedBanner({ items, isAdmin, onItemClick }: { items: MarketplaceIte
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
                   {isAdmin && (
-                    <Button
+                    <Button aria-label="Toggle featured"
                       variant="ghost"
                       size="icon"
                       className="h-7 w-7 text-primary/60 hover:text-primary"
                       onClick={(e) => { e.stopPropagation(); toggleFeatured.mutate({ id: item.id, type: item.type }) }}
                       disabled={toggleFeatured.isLoading}
                     >
-                      <Star className="h-3 w-3 fill-current" />
+                      <Star className="h-3 w-3 fill-current" aria-hidden="true" />
                     </Button>
                   )}
                   <span className="text-xs text-muted-foreground">{formatInstalls(item.install_count)}</span>
@@ -400,11 +408,11 @@ export function MarketplaceHomepage() {
       <PageHeader
         title="Community"
         titleAccent="Marketplace"
-        eyebrow={signedIn ? 'Workspace · what to install' : VISITOR_EYEBROW}
-        lede={signedIn ? MEMBER_LEDE : VISITOR_LEDE}
+        eyebrow={signedIn ? 'Workspace · what to install' : isEnterprise ? ENTERPRISE_VISITOR_EYEBROW : VISITOR_EYEBROW}
+        lede={signedIn ? MEMBER_LEDE : isEnterprise ? ENTERPRISE_VISITOR_LEDE : VISITOR_LEDE}
         actions={
           <>
-            <SyncButton />
+            {signedIn && <SyncButton />}
             {isSuperAdmin && (
               <AdminWorkspaceSwitcher onWorkspaceChange={handleAdminWorkspaceChange} />
             )}
@@ -438,7 +446,7 @@ export function MarketplaceHomepage() {
       <RecommendationsRail items={recItems} title={signedIn ? 'Recommended for You' : POPULAR_TITLE} onItemClick={setSelectedItem} />
 
       {/* ── Category Tabs ───────────────────────────────────── */}
-      <CloudItemsLayer />
+      {signedIn && <CloudItemsLayer />}
       <MarketplaceCategoryTabs searchQuery={searchQuery} workspaceId={effectiveWorkspaceId} />
 
       {/* A ?tab=&item=&add=1 link's detail modal, for every tab but Themes (PRD-270 K22) */}

@@ -20,6 +20,7 @@ import { isCloudItem } from '@/lib/marketplace/cloud-item-rows'
 import type { CloudItemKey, CloudItemKind } from '@/lib/marketplace/cloud-item-rows'
 import { cn } from '@/lib/utils'
 
+import { useMarketplaceAccess } from '../access/marketplace-access'
 import { CLOUD_BADGE, REVIEWED_BADGE } from './item-copy'
 
 interface CloudItemBadgesProps {
@@ -45,5 +46,6 @@ function HeldCloudItemBadges({ kind, id, className }: CloudItemBadgesProps) {
 }
 
 export function CloudItemBadges(props: CloudItemBadgesProps) {
-  return holdsCloudItems() ? <HeldCloudItemBadges {...props} /> : null
+  const { signedIn } = useMarketplaceAccess()
+  return signedIn && holdsCloudItems() ? <HeldCloudItemBadges {...props} /> : null
 }

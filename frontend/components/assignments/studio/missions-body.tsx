@@ -355,50 +355,72 @@ function TableView({
           </tr>
         </thead>
         <tbody>
-          {needsYouFirst(missions).map((m) => {
-            return (
-              <tr key={m.id} onClick={() => onOpen(m.id)}>
-                <td className="mono">
-                  <span style={{ color: 'hsl(var(--accent))', fontWeight: 700 }}>
-                    {shortId(m.id)}
-                  </span>
-                </td>
-                <td>
-                  <div
-                    className="nm"
-                    style={{
-                      overflow: 'hidden',
-                      textOverflow: 'ellipsis',
-                      whiteSpace: 'nowrap',
-                      maxWidth: 480,
-                    }}
-                  >
-                    {m.goal}
-                  </div>
-                </td>
-                <td>
-                  <MissionStatusCell mission={m} />
-                </td>
-                <td>
-                  <span className="ag">{m.created_by || '—'}</span>
-                </td>
-                <td className="mono" style={{ textAlign: 'right' }}>
-                  {fmtTokens(m.tokens_used)}
-                </td>
-                <td className="mono" style={{ color: 'var(--fg-3)' }}>
-                  {m.updated_at
-                    ? new Date(m.updated_at).toLocaleDateString('en-GB', {
-                        day: '2-digit',
-                        month: 'short',
-                      })
-                    : '—'}
-                </td>
-              </tr>
-            )
-          })}
+          {needsYouFirst(missions).map((m) => (
+            <MissionTableRow key={m.id} mission={m} onOpen={onOpen} />
+          ))}
         </tbody>
       </table>
     </div>
+  )
+}
+
+function MissionTableRow({
+  mission: m,
+  onOpen,
+}: {
+  mission: MissionResponse
+  onOpen: (id: string) => void
+}) {
+  return (
+    <tr
+      onClick={(e) => {
+        if (
+          (e.target as HTMLElement).closest('button, a, input, select, textarea, [role="button"], [role="menuitem"]') ||
+          window.getSelection()?.toString()
+        ) {
+          return
+        }
+        onOpen(m.id)
+      }}
+    >
+      <td className="mono">
+        <span style={{ color: 'hsl(var(--accent))', fontWeight: 700 }}>
+          {shortId(m.id)}
+        </span>
+      </td>
+      <td>
+        <button
+          type="button"
+          onClick={() => onOpen(m.id)}
+          className="nm block text-left rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+          style={{
+            overflow: 'hidden',
+            textOverflow: 'ellipsis',
+            whiteSpace: 'nowrap',
+            maxWidth: 480,
+          }}
+        >
+          {m.goal}
+        </button>
+      </td>
+      <td>
+        <MissionStatusCell mission={m} />
+      </td>
+      <td>
+        <span className="ag">{m.created_by || '—'}</span>
+      </td>
+      <td className="mono" style={{ textAlign: 'right' }}>
+        {fmtTokens(m.tokens_used)}
+      </td>
+      <td className="mono" style={{ color: 'var(--fg-3)' }}>
+        {m.updated_at
+          ? new Date(m.updated_at).toLocaleDateString('en-GB', {
+              day: '2-digit',
+              month: 'short',
+            })
+          : '—'}
+      </td>
+    </tr>
   )
 }
 
