@@ -2,7 +2,7 @@
 
 media-render's build is to copy the Kokoro files and the music library from
 ghcr.io/<owner>/automatos-media-assets instead of fetching them from GitHub releases
-and ende.app on every build. images.yml's ``media-assets`` job publishes the image;
+on every build. images.yml's ``media-assets`` job publishes the image;
 ``scripts/ci/media_assets.py`` fetches and checks the files, lays the image out, and
 checks the published image again. This suite pins:
 

@@ -31,7 +31,7 @@
 
 # Where the Kokoro files and the music tracks come from (PRD-262 US-053):
 # - `fetch`, the default: the assets-fetch stage downloads them from their GitHub
-#   release and ende.app into the layout of the media assets image;
+#   releases into the layout of the media assets image;
 # - the media assets image, ghcr.io/automatosai/automatos-media-assets, once it is
 #   published and public (images.yml's media-assets job): its own stage,
 #   `FROM ghcr.io/automatosai/automatos-media-assets:<tag>@sha256:<digest> AS assets-image`,
