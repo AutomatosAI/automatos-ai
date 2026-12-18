@@ -22,12 +22,23 @@ const PATHS = [
   '/api/themes/files', '/api/chat', '/verify', '/verify/abc', '/verify-email', '/verification',
   '/.well-known/apple-app-site-association', '/.well-known/assetlinks.json', '/.well-known/other',
   '/go/pair', '/go/pairing', '/go', '/marketplace', '/marketplace/publish', '/marketplaces', '/team',
+  '/safe-mode', '/safe-mode/test', '/safe-mode/extra', '/safe-mode-other', '/safe-mode-debug',
 ]
 
 describe('the public routes', () => {
   it("are read by isPublicPath exactly as Clerk's matcher reads them", () => {
     const clerk = createPathMatcher([...PUBLIC_ROUTES])
     expect(PATHS.map((each) => [each, isPublicPath(each)])).toEqual(PATHS.map((each) => [each, clerk(each)]))
+  })
+
+  it('matches /safe-mode as an exact path while keeping sibling paths protected', () => {
+    const clerk = createPathMatcher([...PUBLIC_ROUTES])
+    expect(isPublicPath('/safe-mode')).toBe(true)
+    expect(clerk('/safe-mode')).toBe(true)
+    for (const protectedPath of ['/safe-mode/test', '/safe-mode/extra', '/safe-mode-other', '/safe-mode-debug']) {
+      expect(isPublicPath(protectedPath), protectedPath).toBe(false)
+      expect(clerk(protectedPath), protectedPath).toBe(false)
+    }
   })
 
   it('allow legacy auth routes without exposing /auth or near-miss prefixes', () => {

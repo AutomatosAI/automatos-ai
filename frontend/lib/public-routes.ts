@@ -47,6 +47,9 @@ export const PUBLIC_ROUTES: readonly string[] = [
   "/.well-known/assetlinks.json",
   // PRD-270 US-270-08a: the Marketplace's shop window, browsed signed out. The exact path: /marketplace/publish and the rest stay protected.
   "/marketplace",
+  // PRD-261 A-04c: emergency theme recovery page, reachable signed out or during a backend
+  // outage. Exact path: /safe-mode/test and /safe-mode-other stay protected.
+  "/safe-mode",
 ];
 
 const ANY_REST = "(.*)";
