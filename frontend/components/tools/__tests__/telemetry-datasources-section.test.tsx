@@ -32,7 +32,11 @@ vi.mock('@/lib/api/credentials', () => ({
   listCredentials: credApi.list,
   listCredentialTypes: credApi.types,
   createCredential: credApi.create,
+  updateCredential: vi.fn(),
+  deleteCredential: vi.fn(),
 }))
+// Saving goes through useStepUp (`useCredentialRequests`); credential-create-step-up.test.tsx proves the prompt.
+vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetcher }))
 
 vi.mock('@/hooks/use-workspace', () => ({
   useWorkspace: () => ({ workspaceId: '11111111-1111-1111-1111-111111111111' }),

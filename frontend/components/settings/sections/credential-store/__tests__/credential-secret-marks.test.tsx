@@ -22,7 +22,7 @@ vi.mock('@/lib/api/credentials', () => ({
   updateCredential: api.update, deleteCredential: api.del, testCredential: api.test, createCredential: api.create,
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
-// The page's changes go through useStepUp (credential-step-up.ts); credential-step-up.test.tsx proves the prompt.
+// The page's changes go through useStepUp (`useCredentialRequests`); credential-step-up.test.tsx proves the prompt.
 vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetcher }))
 vi.mock('@/hooks/use-workspace', () => ({ useWorkspace: () => ({ workspaceId: 'ws-a', loading: false, error: null }) }))
 vi.mock('next/navigation', () => ({

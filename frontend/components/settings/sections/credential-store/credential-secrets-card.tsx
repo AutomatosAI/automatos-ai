@@ -11,7 +11,7 @@ import { SettingsCard } from '@/components/settings/parts/settings-card'
 import { NO_SECRETS, SECRETS_LINE, SECRETS_TITLE } from './copy'
 import { bridgeNoteOf, saveSecret, type BridgeNote } from './credential-commands'
 import { secretFields, type CredentialRow } from './credential-model'
-import { useCredentialRequests } from './credential-step-up'
+import { useCredentialRequests } from '@/components/shared/credentials/use-credential-requests'
 import { withOverride } from './field-overrides'
 import { useRefreshCredentials, type CredentialDetail } from './use-credentials'
 

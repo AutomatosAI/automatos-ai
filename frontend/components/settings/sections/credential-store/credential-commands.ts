@@ -1,6 +1,6 @@
 /**
  * PRD-293 US-407 / PRD-309 D3 — the requests that change a credential, each through the existing typed client,
- * sent through the step-up `update` the caller holds (`useCredentialRequests`, credential-step-up.ts).
+ * sent through the step-up `update` the caller holds (`useCredentialRequests`).
  *
  * `PUT /api/credentials/{id}` performs server-side partial merge preserving untouched secret fields, so the
  * browser never fetches or echoes stored secrets.
@@ -9,7 +9,7 @@ import { DraftRefusal } from '@/components/shared/page/draft/draft-model'
 import type { Credential, CredentialUpdateRequest } from '@/lib/api/credentials'
 
 import { BRIDGE_ERROR_PREFIX, BRIDGE_ERROR_UNKNOWN, EMPTY_SECRET, NAME_REQUIRED, UNSUPPORTED_FALLBACK } from './copy'
-import type { UpdateCredential } from './credential-step-up'
+import type { UpdateCredential } from '@/components/shared/credentials/use-credential-requests'
 
 /** What a person changed in the Details card: only the changed fields are present. */
 export interface DetailEdits {

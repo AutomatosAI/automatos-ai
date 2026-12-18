@@ -4,7 +4,7 @@
  * PRD-293 US-407, D17 / PRD-309 D4 — Delete asks once, with a box to tick, and says what uses the credential.
  * If the server returns `409 Conflict` with `{ detail: { message, used_by } }`, the dialog surfaces the exact
  * references and message, and confirming again sends `DELETE /api/credentials/{id}?force=true`. Both go through
- * step-up (credential-step-up.ts).
+ * step-up (`useCredentialRequests`).
  */
 import { useState } from 'react'
 
@@ -22,7 +22,7 @@ import {
   deleteTitle, usedByChange,
 } from './copy'
 import type { CredentialRow } from './credential-model'
-import { useCredentialRequests } from './credential-step-up'
+import { useCredentialRequests } from '@/components/shared/credentials/use-credential-requests'
 import { useRefreshCredentials } from './use-credentials'
 
 interface DeleteConflict {

@@ -15,7 +15,7 @@ import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
 import { missingFields } from './copy'
 import { saveDetails, bridgeNoteOf, type BridgeNote, type DetailEdits } from './credential-commands'
 import { emptyRequiredFields, tagsOf, type CredentialRow } from './credential-model'
-import { useCredentialRequests } from './credential-step-up'
+import { useCredentialRequests } from '@/components/shared/credentials/use-credential-requests'
 import { withOverride } from './field-overrides'
 import { useRefreshCredentials, type CredentialDetail } from './use-credentials'
 

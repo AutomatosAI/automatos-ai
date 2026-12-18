@@ -14,7 +14,7 @@ import type { Credential, CredentialSourceKind, CredentialType } from '@/lib/api
 
 import { NAME_REQUIRED, NOT_CREATED_FALLBACK, TYPE_REQUIRED, missingFields } from './copy'
 import { isShown, plainFields, tagsOf } from './credential-model'
-import { useCredentialRequests } from './credential-step-up'
+import { useCredentialRequests } from '@/components/shared/credentials/use-credential-requests'
 import { EMPTY_EXTERNAL, type ExternalSourceDraft } from './external-source-fields'
 import { withOverride } from './field-overrides'
 

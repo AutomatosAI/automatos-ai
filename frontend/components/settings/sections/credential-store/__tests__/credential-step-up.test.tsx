@@ -3,7 +3,7 @@
  *
  * In SaaS the server refuses creating, editing or deleting a credential without a sign-in from the last few
  * minutes, with HTTP 403 and Clerk's reverification hint. The page sends those requests through `useStepUp`
- * (credential-step-up.ts), so the person is asked to confirm it's them and the request is sent once more, instead
+ * (`useCredentialRequests`), so the person is asked to confirm it's them and the request is sent once more, instead
  * of a dead end ("Confirm it's you to continue…" with no way to confirm).
  *
  * As in api-keys-step-up.test.tsx: the real `apiClient` and lib/api/credentials run over a stubbed `fetch`, so the
@@ -173,7 +173,7 @@ describe('Settings → Credentials, editing and deleting (saas)', () => {
   it('an edit and a delete each confirm it is the person, then go once more', async () => {
     const sent = stubCredentials([json(STEP_UP_BODY, 403), json(SAVED), json(STEP_UP_BODY, 403), new Response(null, { status: 204 })])
     vi.stubEnv('NEXT_PUBLIC_AUTH_EDITION', 'saas')
-    const { useCredentialRequests } = await import('../credential-step-up')
+    const { useCredentialRequests } = await import('@/components/shared/credentials/use-credential-requests')
     const { saveSecret } = await import('../credential-commands')
     const { result } = renderHook(() => useCredentialRequests())
 
