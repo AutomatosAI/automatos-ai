@@ -153,6 +153,15 @@ def classify_server_tool(server: InstalledMcpServer, tool_meta: Mapping[str, Any
     )
 
 
+def admin_marked_read(server: InstalledMcpServer, tool_meta: Mapping[str, Any]) -> bool:
+    """A workspace admin ticked this tool "Only reads" on ``server`` and the policy answers it is a read
+    that runs without asking a person (so never a tool the server marks ``destructiveHint``). A read only
+    by the server's own ``readOnlyHint`` does not count: this is the admin's word alone, the one rule a
+    server key's turn (PRD-299) may run an MCP tool by (``runner``)."""
+    name = str(tool_meta.get("name") or "").strip()
+    return bool(name) and name in server.read_only_tools and classify_server_tool(server, tool_meta) == ("read", False)
+
+
 def effective_tools_for_server(server: InstalledMcpServer) -> List[Dict[str, Any]]:
     """Fail-closed allowlist filter: empty ``allow_tools`` offers zero tools until admin pins them."""
     if not server.allow_tools:

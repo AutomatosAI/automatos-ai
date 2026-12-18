@@ -8,7 +8,9 @@ As with partner tools (PRD-295 D8), a lean turn is granted only the tools that r
 asking a person (``registry.classify_server_tool`` answers ``("read", False)``: the server's trusted
 ``readOnlyHint``, or the admin's "Only reads" list), unless the agent's ``lean_partner_writes_enabled``
 is on; then every pinned tool, each still behind the runner's approval gate. A server key's turn
-(PRD-299) is offered, and runs, only those reads, whatever that switch says (``runner._a_keys_turn_may_run``). A call still goes through
+(PRD-299) is offered, and runs, only the tools an admin ticked "Only reads" (``registry.admin_marked_read``),
+whatever that switch says: a read only by the server's own hint is not offered there
+(``runner._a_keys_turn_may_run``). A call still goes through
 ``runner.runs_mcp_tools``, which reads the dual grant again and fences the answer as untrusted output.
 
 Reading MCP metadata never costs a turn: a failure is logged and the turn goes on without MCP tools.
@@ -23,6 +25,7 @@ from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from modules.tools.mcp_out.registry import (
     InstalledMcpServer,
+    admin_marked_read,
     classify_server_tool,
     effective_tools_for_server,
     full_mcp_tool_name,
@@ -107,9 +110,9 @@ def _agent_workspace(db: Any, agent_id: Any) -> Optional[Any]:
 
 
 def granted_lean_mcp_schemas(db: Any, agent_id: Any, granted: Optional[Iterable[str]], *,
-                             reads_only: bool = False) -> Schemas:
-    """A lean turn's surface: the schemas of the agent's MCP-Out tools that its grants name; only those that
-    read without approval when ``reads_only`` (a server key's turn runs no other, ``runner``)."""
+                             admin_reads_only: bool = False) -> Schemas:
+    """A lean turn's surface: the schemas of the agent's MCP-Out tools that its grants name; only those an
+    admin ticked "Only reads" when ``admin_reads_only`` (a server key's turn runs no other, ``runner``)."""
     allowed: Set[str] = {n for n in (granted or ()) if split_mcp_tool_name(n) is not None}
     if db is None or agent_id is None or not allowed:
         return []
@@ -121,7 +124,8 @@ def granted_lean_mcp_schemas(db: Any, agent_id: Any, granted: Optional[Iterable[
     if workspace_id is None:
         return []
     schemas = [mcp_tool_schema(server, meta)
-               for server, meta in _lean_tools_or_none(db, agent_id, workspace_id, read_only=reads_only)]
+               for server, meta in _lean_tools_or_none(db, agent_id, workspace_id, read_only=False)
+               if not admin_reads_only or admin_marked_read(server, meta)]
     return [schema for schema in schemas if schema["function"]["name"] in allowed]
 
 
@@ -133,17 +137,17 @@ def _schema_name(schema: Any) -> Optional[str]:
 async def with_lean_mcp_tools(surface: Schemas, agent_id: Any, granted: Optional[Iterable[str]]) -> Schemas:
     """``surface`` and the granted MCP-Out schemas, as a new list, read on a session of their own off the
     event loop. A name already offered is not offered again. Nothing is read when no grant is an MCP tool.
-    On a server key's turn only the reads that need no approval are offered: the only MCP tools it may run."""
+    On a server key's turn only the tools an admin ticked "Only reads" are offered: the only MCP tools it may run."""
     from core.security.surface import server_key_turn
     from modules.tools.partner.store import on_own_session
 
     names = list(granted or ())
     if not any(split_mcp_tool_name(n) is not None for n in names):
         return surface
-    reads_only = server_key_turn()
+    admin_reads_only = server_key_turn()
     try:
         found = await asyncio.to_thread(on_own_session, granted_lean_mcp_schemas, agent_id, names,
-                                        reads_only=reads_only)
+                                        admin_reads_only=admin_reads_only)
     except Exception:  # noqa: BLE001 — never break a turn because MCP metadata could not be read
         logger.exception("[mcp-out] failed to load MCP tools for lean agent %s", agent_id)
         return surface

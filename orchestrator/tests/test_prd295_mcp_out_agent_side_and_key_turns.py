@@ -9,11 +9,13 @@ Proves:
   and the route answers 422.
 - ``remove_mcp_server`` takes the server off every agent of its workspace that lists it, and no other
   workspace's agent.
-- On a server key's turn, an MCP tool the turn's agent is granted and the server answers is a read with
-  no approval runs (reaches the call); a write, a destructive tool on the "Only reads" list, a tool not
-  granted to this agent, and a platform action the key's scopes do not open are refused as before. The
-  lean gate still refuses what a lean turn was not granted.
-- A server key's lean turn is offered only those reads, even when the agent's writes are switched on.
+- On a server key's turn, an MCP tool the turn's agent is granted and an admin ticked "Only reads" runs
+  (reaches the call); a read only by the server's trusted ``readOnlyHint`` (still run on a lean turn off
+  the key), a write, a destructive tool on the "Only reads" list, a tool not granted to this agent, and a
+  platform action the key's scopes do not open are refused as before. The lean gate still refuses what a
+  lean turn was not granted.
+- A server key's lean turn is offered only the admin's ticked reads, even when the agent's writes are
+  switched on.
 """
 
 from __future__ import annotations
@@ -40,6 +42,7 @@ NO_GRANT = ("mcp:connect",)
 SEARCH = {"name": "search_exercises", "description": "Search exercises", "inputSchema": {"type": "object"}}
 LOG = {"name": "log_workout", "description": "Log a workout", "inputSchema": {"type": "object"}}
 WIPE = {"name": "wipe_log", "annotations": {"destructiveHint": True}, "inputSchema": {"type": "object"}}
+HINTED = {"name": "list_muscles", "annotations": {"readOnlyHint": True}, "inputSchema": {"type": "object"}}
 
 
 # --- a session that answers SQLAlchemy equality and IN filters over rows it holds ---------------
@@ -167,8 +170,9 @@ def test_removing_a_server_takes_it_off_every_agent_of_its_workspace_only():
 def _server(**changes: Any) -> InstalledMcpServer:
     base = dict(
         name="wger", display_name="wger", endpoint_url=URL, credential_id=None,
-        allow_tools=("search_exercises", "log_workout", "wipe_log"), max_tools=30, trust_read_only_hints=False,
-        agents=(AGENT,), cached_tools=(SEARCH, LOG, WIPE), read_only_tools=("search_exercises", "wipe_log"),
+        allow_tools=("search_exercises", "log_workout", "wipe_log", "list_muscles"), max_tools=30,
+        trust_read_only_hints=True, agents=(AGENT,), cached_tools=(SEARCH, LOG, WIPE, HINTED),
+        read_only_tools=("search_exercises", "wipe_log"),
     )
     return InstalledMcpServer(**{**base, **changes})
 
@@ -214,6 +218,19 @@ def test_a_server_key_turn_refuses_a_write_and_a_destructive_tool(key_turn):
     key_turn.assert_not_awaited()
 
 
+def test_a_read_only_by_the_servers_hint_is_refused_on_a_key_turn_and_runs_on_a_lean_turn(key_turn):
+    from core.security.lean_grants import lean_grants
+    from core.security.server_key_scopes import SERVER_KEY_REFUSAL
+
+    assert mcp_registry.classify_server_tool(_server(), HINTED) == ("read", False)  # a read, by the hint alone
+    assert not mcp_registry.admin_marked_read(_server(), HINTED)
+    with lean_grants(["mcp_wger_list_muscles"]):
+        assert _execute("mcp_wger_list_muscles")["error"] == SERVER_KEY_REFUSAL
+        key_turn.assert_not_awaited()
+        assert _execute("mcp_wger_list_muscles", keyed=False) == {"success": True, "ran": True}
+    key_turn.assert_awaited_once()
+
+
 def test_a_server_key_turn_refuses_an_mcp_read_not_granted_to_its_agent(key_turn):
     from core.security.server_key_scopes import SERVER_KEY_REFUSAL
 
@@ -245,7 +262,7 @@ def test_off_a_key_turn_nothing_changes(key_turn):
 
 # --- what a server key's lean turn is offered ---------------------------------------------------
 
-def test_a_server_key_turn_is_offered_only_the_ticked_reads(monkeypatch):
+def test_a_server_key_turn_is_offered_only_the_admins_ticked_reads(monkeypatch):
     from core.security.surface import SERVER_KEY, turn_surface
     from modules.tools.partner import store
 
@@ -254,7 +271,7 @@ def test_a_server_key_turn_is_offered_only_the_ticked_reads(monkeypatch):
     db = NS(query=lambda _model: NS(filter=lambda *_c: NS(first=lambda: agent)))
     monkeypatch.setattr(store, "on_own_session", lambda work, *a, **kw: work(db, *a, **kw))
     monkeypatch.setattr(mcp_lean, "installed_mcp_servers", lambda _db, _ws, names=None: [_server()])
-    granted = ["mcp_wger_search_exercises", "mcp_wger_log_workout", "mcp_wger_wipe_log"]
+    granted = ["mcp_wger_search_exercises", "mcp_wger_log_workout", "mcp_wger_wipe_log", "mcp_wger_list_muscles"]
 
     def offered() -> List[str]:
         return [s["function"]["name"] for s in asyncio.run(mcp_lean.with_lean_mcp_tools([], AGENT, granted))]
