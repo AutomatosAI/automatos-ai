@@ -9,6 +9,12 @@
 export const PUBLIC_ROUTES: readonly string[] = [
   "/sign-in(.*)",
   "/sign-up(.*)",
+  // Legacy auth redirect routes. Segment-bounded (like /verify) so /auth and near-misses
+  // such as /auth/signin-extra or /auth/signups stay protected.
+  "/auth/signin",
+  "/auth/signin/(.*)",
+  "/auth/signup",
+  "/auth/signup/(.*)",
   "/reset-password(.*)",
   "/sso-callback(.*)",
   "/accept-invitation(.*)",
