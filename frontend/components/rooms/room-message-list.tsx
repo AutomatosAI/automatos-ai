@@ -36,6 +36,8 @@ export interface RoomMessageListProps {
   readonly approvals?: readonly FiledApproval[]
   readonly onApprovalDecided?: (key: string) => void
   readonly onApprovalClosed?: (key: string) => void
+  readonly canPost?: boolean
+  readonly onReply?: (view: RoomMessageView) => void
 }
 
 /** What changes when the bottom of the list changes: the newest message, its length, and open approval count. */
@@ -95,6 +97,8 @@ export function RoomMessageList({
   approvals = [],
   onApprovalDecided,
   onApprovalClosed,
+  canPost = false,
+  onReply,
 }: RoomMessageListProps) {
   const bottom = useRef<HTMLDivElement>(null)
   const following = useRef(true)
@@ -127,7 +131,9 @@ export function RoomMessageList({
       ) : (
         <ol className="space-y-1" aria-label="Messages">
           {views.map((view) => (
-            view.line ? <RoomAskLine key={view.id} view={view} /> : <RoomMessageItem key={view.id} view={view} />
+            view.line
+              ? <RoomAskLine key={view.id} view={view} />
+              : <RoomMessageItem key={view.id} view={view} canPost={canPost} onReply={onReply} />
           ))}
         </ol>
       )}
