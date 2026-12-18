@@ -1414,7 +1414,7 @@ jobs:
   # media-render's build is to copy the Kokoro model and voices and the music tracks
   # from it, pinned as its own stage (`FROM …automatos-media-assets:<tag>@sha256:…
   # AS assets-image`, FR-9, picked by its MEDIA_ASSETS build arg), instead of fetching
-  # them from GitHub releases and ende.app on every build. PR builds never push to
+  # them from GitHub releases on every build. PR builds never push to
   # GHCR, so this job publishes it, and only on a manual run on main with
   # `media_assets`.
   # - scripts/ci/media_assets.py fetches every file services/media-render/kokoro/
