@@ -302,7 +302,6 @@ def register_agents_actions(registry: ActionRegistry) -> None:
             "deactivate the DevOps agent",
             "change the support agent's model to claude sonnet",
             "update agent 3's system prompt to be more formal",
-            "set the research agent's thinking level to low",
         ],
         accepts=("provider",),
     ))
