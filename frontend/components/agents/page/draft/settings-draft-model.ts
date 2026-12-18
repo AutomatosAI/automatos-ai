@@ -46,6 +46,8 @@ export interface SettingsForm {
   readonly telemetry_datasources: readonly string[]
   /** Runtime and every session field (`components/agents/runtime-section.tsx`). */
   readonly runtime_fields: RuntimeFields
+  /** PRD-293 D26 as amended 18 Dec 2026: the agent's own thinking level (`configuration.thinking_level`), 'off' when none is stored. */
+  readonly thinking_level: string
 }
 
 export type SettingsField = keyof SettingsForm
@@ -59,6 +61,7 @@ export const SETTINGS_FIELD_TABS: Readonly<Record<SettingsField, AgentPageTab>> 
   agent_type: 'general',
   model_config: 'model',
   runtime_fields: 'model',
+  thinking_level: 'model',
   assigned_tools: 'tools',
   modules: 'tools',
   telemetry_datasources: 'tools',
@@ -67,6 +70,7 @@ export const SETTINGS_FIELD_TABS: Readonly<Record<SettingsField, AgentPageTab>> 
 const SETTINGS_FIELDS = Object.keys(SETTINGS_FIELD_TABS) as SettingsField[]
 const SETTINGS_TABS: readonly AgentPageTab[] = ['general', 'model', 'tools']
 const DEFAULT_CATEGORY = 'custom'
+const DEFAULT_THINKING_LEVEL = 'off'
 
 /**
  * The body of `PUT /api/agents/{id}`: only what changed. Every field of the route's `AgentUpdate` is
@@ -125,6 +129,12 @@ export function telemetryDatasourcesOf(configuration: PageAgent['configuration']
   )
 }
 
+/** The agent's stored thinking level, or 'off' when it has none (`configuration.thinking_level`). */
+export function thinkingLevelOf(configuration: PageAgent['configuration']): string {
+  const stored = configuration?.thinking_level
+  return typeof stored === 'string' && stored ? stored : DEFAULT_THINKING_LEVEL
+}
+
 /** The form for an agent as loaded: `modelRead` is `GET /api/agents/{id}/model-config`'s answer. */
 export function settingsFormOf(agent: PageAgent, modelRead: unknown): SettingsForm {
   return {
@@ -138,6 +148,7 @@ export function settingsFormOf(agent: PageAgent, modelRead: unknown): SettingsFo
     modules: modulesOf(agent.configuration),
     telemetry_datasources: telemetryDatasourcesOf(agent.configuration),
     runtime_fields: runtimeFieldsFromConfiguration(agent.configuration),
+    thinking_level: thinkingLevelOf(agent.configuration),
   }
 }
 
@@ -212,13 +223,14 @@ function identityPart(form: SettingsForm, dirty: Dirty): AgentUpdatePayload {
   }
 }
 
-/** The configuration keys that changed: category, runtime keys, modules and telemetry datasources; null when none did. */
+/** The configuration keys that changed: category, runtime keys, modules, telemetry datasources and the thinking level; null when none did. */
 function configurationPart(form: SettingsForm, dirty: Dirty, category: string): Record<string, unknown> | null {
   const configuration = {
     ...when(dirty.has('agent_type'), () => ({ category })),
     ...when(dirty.has('runtime_fields'), () => runtimeConfiguration(normalizeRuntimeFields(form.runtime_fields))),
     ...when(dirty.has('modules'), () => ({ modules: [...form.modules] })),
     ...when(dirty.has('telemetry_datasources'), () => ({ telemetry_datasources: [...form.telemetry_datasources] })),
+    ...when(dirty.has('thinking_level'), () => ({ thinking_level: form.thinking_level })),
   }
   return Object.keys(configuration).length > 0 ? configuration : null
 }

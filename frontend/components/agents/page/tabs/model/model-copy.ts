@@ -62,3 +62,7 @@ export const ADVANCED_TITLE = 'Advanced'
 
 export const ON = 'On'
 export const OFF = 'Off'
+
+/** PRD-293 D26 as the owner amended it on 18 Dec 2026: the agent's own thinking level. */
+export const THINKING_LABEL = 'Thinking'
+export const THINKING_AGENT_HELP = 'How long this agent reasons before it answers. A higher level costs more per answer.'

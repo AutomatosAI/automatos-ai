@@ -11,11 +11,16 @@
  * Each load resets the module registry and mocks `apiClient` with the test's own `request`, so the shared
  * lazy import (`lazy-api-client.ts`) hands every read that mock. Session mode is a stand-in too unless the
  * test asks for the real read (`realSessionMode`). The closed model field, the slider and the help mark are
- * stand-ins: they have their own tests, and the slider needs a layout jsdom does not have.
+ * stand-ins: they have their own tests, and the slider needs a layout jsdom does not have. So is the catalogue's
+ * answer on whether the model takes a thinking level (`useThinkingSupport`, tested with Settings → Auto): the
+ * test says it (`thinkingSupport`, 'unsupported' unless given), and the form's `thinking_level` is written
+ * through `setField`.
  */
 import { useState, type ComponentType, type ReactNode } from 'react'
 import { render } from '@testing-library/react'
 import { vi } from 'vitest'
+
+import type { ThinkingSupport } from '@/components/settings/orchestrator-settings-config'
 
 export type Detail = Record<string, unknown>
 export type ApiRequest = (path: string, init?: unknown) => Promise<unknown>
@@ -29,6 +34,7 @@ export interface Stand {
   agentPage: unknown
   draft: unknown
   sessionMode: SessionModeStandIn
+  thinking: { support: ThinkingSupport; retry: () => void }
 }
 
 export interface LoadOptions {
@@ -52,6 +58,7 @@ const MOCKED = [
   '@/components/models/model-field',
   '@/components/ui/slider',
   '@/components/ui/help-tooltip',
+  '@/components/settings/sections/auto/use-thinking-support',
 ]
 
 function mockStandIns(stand: Stand, request: ApiRequest, options: LoadOptions) {
@@ -82,12 +89,16 @@ function mockStandIns(stand: Stand, request: ApiRequest, options: LoadOptions) {
     ),
   }))
   vi.doMock('@/components/ui/help-tooltip', () => ({ InlineHelp: () => null }))
+  vi.doMock('@/components/settings/sections/auto/use-thinking-support', () => ({ useThinkingSupport: () => stand.thinking }))
 }
 
 /** The Model tab and the runtime helpers, loaded afresh over the stand-ins. */
 export async function loadModelTab(request: ApiRequest, options: LoadOptions = {}): Promise<LoadedModelTab> {
   vi.resetModules()
-  const stand: Stand = { agentPage: null, draft: null, sessionMode: { on: true, failed: false } }
+  const stand: Stand = {
+    agentPage: null, draft: null, sessionMode: { on: true, failed: false },
+    thinking: { support: 'unsupported', retry: vi.fn() },
+  }
   mockStandIns(stand, request, options)
   const { default: ModelTab } = await import('@/components/agents/page/tabs/model-tab')
   const runtime = await import('@/components/agents/runtime-section')
@@ -110,6 +121,8 @@ export interface RenderOptions {
   readonly canEdit?: boolean
   /** The stand-in's answer for session mode (ignored with `realSessionMode`). */
   readonly sessionMode?: SessionModeStandIn
+  /** Whether the model shown takes a thinking level, as the catalogue would answer ('unsupported' unless given). */
+  readonly thinkingSupport?: ThinkingSupport
   /** Wraps the page, e.g. in a QueryClientProvider for the real session mode read. */
   readonly wrapper?: ComponentType<{ children: ReactNode }>
 }
@@ -117,6 +130,8 @@ export interface RenderOptions {
 export interface RenderedModelTab {
   readonly setRuntimeField: ReturnType<typeof vi.fn>
   readonly setModelConfig: ReturnType<typeof vi.fn>
+  /** Every `setField` (the thinking level). */
+  readonly setField: ReturnType<typeof vi.fn>
   /** What the page's Save would send: the configuration fragment and the model_config. */
   readonly onSave: ReturnType<typeof vi.fn>
 }
@@ -128,6 +143,7 @@ type FormRuntimeFields = ReturnType<RuntimeModule['runtimeFieldsFromConfiguratio
 interface StandInForm {
   readonly model_config: Detail
   readonly runtime_fields: FormRuntimeFields
+  readonly thinking_level: string
 }
 
 interface PageProps {
@@ -141,6 +157,7 @@ function Page({ loaded, options, spies }: PageProps) {
   const [form, setForm] = useState<StandInForm>(() => ({
     model_config: { ...(options.modelConfig ?? {}) },
     runtime_fields: runtime.runtimeFieldsFromConfiguration(options.configuration ?? {}),
+    thinking_level: typeof options.configuration?.thinking_level === 'string' ? options.configuration.thinking_level : 'off',
   }))
   stand.agentPage = {
     agentId: options.agentId ?? DEFAULT_AGENT_ID,
@@ -149,6 +166,10 @@ function Page({ loaded, options, spies }: PageProps) {
   }
   stand.draft = {
     form,
+    setField: (key: string, value: unknown) => {
+      spies.setField(key, value)
+      setForm((prev) => ({ ...prev, [key]: value }))
+    },
     setRuntimeField: (key: string, value: unknown) => {
       spies.setRuntimeField(key, value)
       setForm((prev) => ({ ...prev, runtime_fields: { ...prev.runtime_fields, [key]: value } as FormRuntimeFields }))
@@ -172,8 +193,9 @@ function Page({ loaded, options, spies }: PageProps) {
 
 /** Draws the Model tab of a saved agent in the page stand-in. */
 export function renderModelTab(loaded: LoadedModelTab, options: RenderOptions = {}): RenderedModelTab {
-  const spies: RenderedModelTab = { setRuntimeField: vi.fn(), setModelConfig: vi.fn(), onSave: vi.fn() }
+  const spies: RenderedModelTab = { setRuntimeField: vi.fn(), setModelConfig: vi.fn(), setField: vi.fn(), onSave: vi.fn() }
   loaded.stand.sessionMode = options.sessionMode ?? { on: true, failed: false }
+  loaded.stand.thinking = { support: options.thinkingSupport ?? 'unsupported', retry: vi.fn() }
   render(<Page loaded={loaded} options={options} spies={spies} />, options.wrapper ? { wrapper: options.wrapper } : undefined)
   return spies
 }

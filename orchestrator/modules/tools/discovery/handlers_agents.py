@@ -8,14 +8,13 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from modules.tools.discovery.actions_agent_create import AGENT_TYPES, DEFAULT_AGENT_TYPE
-from modules.tools.discovery.agent_listing import (
-    assigned_skills, assigned_tools, runs_on, runtime_of as _runtime_of, tool_and_skill_counts,
-)
+from modules.tools.discovery.agent_listing import assigned_skills, assigned_tools, runs_on, runtime_of as _runtime_of, tool_and_skill_counts
 from modules.tools.discovery.agent_key_writes import CREATE, DELETE, UNASSIGN_SKILL, UPDATE, a_keys_agent_write
 from modules.tools.discovery.agent_made_by import describes_the_agent, lists_the_team
 from modules.tools.discovery.agent_model_checks import model_change_refusal, model_not_offered, validate_update_model
 from modules.tools.discovery.agent_profiles import profiles_of
 from modules.tools.discovery.agent_runtime import sets_the_runtime_on_create, sets_the_runtime_on_update
+from modules.tools.discovery.agent_thinking_level import sets_the_thinking_level_on_update
 from services.session_capability_gaps import agent_session_view
 
 logger = logging.getLogger(__name__)
@@ -492,6 +491,7 @@ def _set_status(db: Session, agent: Any, params: Dict[str, Any]) -> Tuple[List[s
 
 @a_keys_agent_write(UPDATE)  # PRD-299 Wave 2
 @sets_the_runtime_on_update  # FX-016: runtime api → cli, a session's CLI and model
+@sets_the_thinking_level_on_update  # PRD-293 D26 as amended 18 Dec 2026: every agent's own level
 async def update_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     agent, err = _resolve_agent(db, workspace_id, params)
     if err:
