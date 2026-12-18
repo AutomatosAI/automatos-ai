@@ -18,7 +18,7 @@ import os
 import ssl
 from pathlib import Path
 from types import MappingProxyType
-from typing import Dict, Mapping, Optional
+from typing import Any, Dict, Mapping, Optional
 
 # Workspace mount root inside the worker container (PRD-233 S1). Compose
 # bind-mounts the host directory ``${AUTOMATOS_WORKSPACE_DIR:-./workspaces}``
@@ -290,3 +290,91 @@ def database_tls_params() -> Dict[str, str]:
     if mode in DATABASE_CERTIFICATE_CHECKING_MODES:
         params.update(NO_GSS_ENCRYPTION)
     return params
+
+
+# Optional per-workspace sandbox runner (services/sandbox-runner). Off unless
+# SANDBOX_RUNNER_URL is set: with it unset, commands run on the worker exactly as
+# before in every edition. The orchestrator's PRD-296 settings
+# (SANDBOX_LOCAL_RUNNER_URL, SANDBOX_K8S_RUNNER_URL) never switch it on.
+SANDBOX_RUNNER_URL_ENV = "SANDBOX_RUNNER_URL"
+SANDBOX_RUNNER_TOKEN_ENV = "SANDBOX_RUNNER_TOKEN"
+SANDBOX_WORKSPACE_IMAGE_ENV = "SANDBOX_WORKSPACE_IMAGE"
+SANDBOX_EXEC_CPU_LIMIT_ENV = "SANDBOX_EXEC_CPU_LIMIT"
+SANDBOX_EXEC_MEMORY_MB_ENV = "SANDBOX_EXEC_MEMORY_MB"
+SANDBOX_EXEC_PIDS_LIMIT_ENV = "SANDBOX_EXEC_PIDS_LIMIT"
+SANDBOX_EXEC_TTL_SECONDS_ENV = "SANDBOX_EXEC_TTL_SECONDS"
+SANDBOX_GIT_TRANSFER_MAX_BYTES_ENV = "SANDBOX_GIT_TRANSFER_MAX_BYTES"
+DEFAULT_SANDBOX_CPU_LIMIT = 2.0
+DEFAULT_SANDBOX_MEMORY_MB = 2048
+DEFAULT_SANDBOX_PIDS_LIMIT = 256
+DEFAULT_SANDBOX_TTL_SECONDS = 3600
+DEFAULT_SANDBOX_GIT_TRANSFER_MAX_BYTES = 512 * 1024 * 1024
+# Workspace containers get no general egress: package installs need an image with
+# the dependencies baked in or an internal mirror (PRD-296 decision D5).
+SANDBOX_WORKSPACE_EGRESS_MODE = "proxy_only"
+# Worker-only state kept beside the workspace directories, never inside one, so a
+# workspace container (which mounts only <root>/<workspace_id>) cannot read it.
+WORKER_PRIVATE_DIR_NAME = ".worker-private"
+
+
+def sandbox_runner_url() -> str:
+    """Base URL of the sandbox runner; empty means commands run on the worker."""
+    return os.environ.get(SANDBOX_RUNNER_URL_ENV, "").strip().rstrip("/")
+
+
+def sandbox_runner_enabled() -> bool:
+    return bool(sandbox_runner_url())
+
+
+def sandbox_runner_token() -> str:
+    """Bearer token the worker presents to the sandbox runner."""
+    return os.environ.get(SANDBOX_RUNNER_TOKEN_ENV, "").strip()
+
+
+def sandbox_workspace_image() -> str:
+    """Image for workspace containers; must be in the runner's SANDBOX_ALLOWED_IMAGES."""
+    return os.environ.get(SANDBOX_WORKSPACE_IMAGE_ENV, "").strip()
+
+
+def _env_positive_int(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    return int(raw) if raw.isdigit() and int(raw) > 0 else default
+
+
+def _env_positive_float(name: str, default: float) -> float:
+    raw = os.environ.get(name, "").strip()
+    try:
+        value = float(raw) if raw else default
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
+def sandbox_exec_limits() -> Dict[str, Any]:
+    """Resource limits requested for each workspace container (the runner clamps them)."""
+    return {
+        "cpu_limit": _env_positive_float(SANDBOX_EXEC_CPU_LIMIT_ENV, DEFAULT_SANDBOX_CPU_LIMIT),
+        "memory_mb": _env_positive_int(SANDBOX_EXEC_MEMORY_MB_ENV, DEFAULT_SANDBOX_MEMORY_MB),
+        "pids_limit": _env_positive_int(SANDBOX_EXEC_PIDS_LIMIT_ENV, DEFAULT_SANDBOX_PIDS_LIMIT),
+        "ttl_seconds": _env_positive_int(SANDBOX_EXEC_TTL_SECONDS_ENV, DEFAULT_SANDBOX_TTL_SECONDS),
+    }
+
+
+def sandbox_git_transfer_max_bytes() -> int:
+    """Largest git bundle the worker moves between a workspace container and its mirror."""
+    return _env_positive_int(SANDBOX_GIT_TRANSFER_MAX_BYTES_ENV, DEFAULT_SANDBOX_GIT_TRANSFER_MAX_BYTES)
+
+
+# PRD-282: the install's exact private endpoints, ``purpose=host:port`` comma-separated,
+# the setting the orchestrator reads. The worker honours only ``git_proxy`` entries,
+# for git remotes on the sandbox-runner path (sandbox_git_remote).
+OUTBOUND_PRIVATE_ALLOW_ENV = "OUTBOUND_PRIVATE_ALLOW"
+
+
+def outbound_private_allow() -> str:
+    """``OUTBOUND_PRIVATE_ALLOW``; empty on the hosted edition, which never reaches private hosts."""
+    if os.environ.get(AUTH_EDITION_ENV, "").strip().lower() == "saas":
+        return ""
+    if os.environ.get("RAILWAY_ENVIRONMENT", "").strip():
+        return ""
+    return os.environ.get(OUTBOUND_PRIVATE_ALLOW_ENV, "")

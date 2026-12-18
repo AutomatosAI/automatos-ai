@@ -62,6 +62,19 @@ spec:
               value: workspace-worker
             - name: LOG_RELAY_ENABLED
               value: "false"
+            {{- if include "automatos.sandboxRunnerEnabled" . }}
+            # Command isolation (sandboxRunner in values.yaml): off, none of these is set and
+            # the worker runs commands in its own container.
+            - name: SANDBOX_RUNNER_URL
+              value: {{ include "automatos.sandboxRunnerUrl" . | quote }}
+            - name: SANDBOX_WORKSPACE_IMAGE
+              value: {{ .Values.sandboxRunner.workspaceImage | quote }}
+            - name: SANDBOX_RUNNER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: SANDBOX_RUNNER_TOKEN
+            {{- end }}
             {{- with include "automatos.workerLogFormatEnv" . | trim }}
             {{- . | nindent 12 }}
             {{- end }}

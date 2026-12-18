@@ -24,82 +24,16 @@ import os
 import re
 import shlex
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
+from command_policy import ALLOWED_COMMANDS, BLOCKED_RE
+from sandbox_client import WorkspaceSandboxClient, run_in_sandbox
+from sandbox_git import SandboxGit
 from url_guard import is_render_request_blocked, validate_http_url
-from worker_config import max_binary_write_bytes
+from worker_config import max_binary_write_bytes, sandbox_runner_enabled
 from workspace_manager import SecurityError, WorkspaceManager
 
 logger = logging.getLogger(__name__)
-
-# =============================================================================
-# Command whitelist — only these binaries can execute
-# =============================================================================
-
-ALLOWED_COMMANDS: set[str] = {
-    # Shell builtins / interpreters
-    "sh", "bash",
-    "cd", "pwd", "export", "source", "test", "true", "false",
-
-    # Version control
-    "git",
-
-    # Python ecosystem
-    "python", "python3", "pip", "pip3", "uv",
-    "pytest", "ruff", "black", "mypy", "isort", "flake8",
-    "coverage", "tox", "python3.12",
-
-    # Node.js ecosystem
-    "node", "npm", "npx", "pnpm", "yarn",
-    "vitest", "jest", "tsc", "eslint", "prettier",
-
-    # General tools
-    "ls", "cat", "grep", "egrep", "fgrep", "rg",
-    "find", "tree", "wc", "sort", "uniq", "cut", "tr",
-    "head", "tail", "diff", "patch", "jq", "sed", "awk",
-    "xargs", "tee", "less", "more",
-    "curl", "wget",
-    "make", "cmake",
-    "tar", "gzip", "gunzip", "zip", "unzip", "bzip2",
-    "touch", "mkdir", "cp", "mv", "rm", "ln", "chmod",
-    "echo", "printf", "env", "which", "whoami", "id",
-    "date", "basename", "dirname", "realpath", "readlink",
-    "stat", "file", "du", "df",
-    "ps", "kill", "sleep", "timeout",
-    "clear", "reset",
-
-    # Language runtimes (polyglot repos)
-    "cargo", "go", "ruby", "java", "javac", "mvn", "gradle",
-    "rustc", "gcc", "g++",
-
-    # Docker (read-only inspection, not container escape)
-    "docker-compose",
-}
-
-# Patterns that are ALWAYS blocked, even if the binary is whitelisted
-BLOCKED_PATTERNS: list[str] = [
-    r"rm\s+-rf\s+/\s*$",        # rm -rf /
-    r"rm\s+-rf\s+/[^w]",        # rm -rf /anything (but not /workspaces)
-    r"\bsudo\b",                 # privilege escalation
-    r"\bsu\s",                   # user switching
-    r"\bchmod\s+777\b",          # dangerous permissions
-    r"\bkubectl\b",              # k8s access
-    r">\s*/dev/",                # device access
-    r"\bmkfs\b",                 # filesystem formatting
-    r"\bdd\s+if=",              # raw disk operations
-    r"\biptables\b",            # firewall manipulation
-    r"\bsystemctl\b",           # service management
-    r"\bpasswd\b",              # password changes
-    r"\buseradd\b",             # user creation
-    r"\buserdel\b",             # user deletion
-    r"\bmount\b",               # filesystem mounting
-    r"\bumount\b",              # filesystem unmounting
-    r"`",                        # backtick execution
-    r"\n",                       # embedded newlines
-]
-
-# Compiled blocked patterns for performance
-_BLOCKED_RE = [re.compile(p) for p in BLOCKED_PATTERNS]
 
 # Maximum output sizes
 MAX_STDOUT_BYTES = 100_000    # 100KB
@@ -116,8 +50,22 @@ class WorkspaceToolExecutor:
     Uses WorkspaceManager for path validation and security.
     """
 
-    def __init__(self, workspace_manager: WorkspaceManager) -> None:
+    def __init__(
+        self,
+        workspace_manager: WorkspaceManager,
+        sandbox_client: Optional[WorkspaceSandboxClient] = None,
+    ) -> None:
         self.ws = workspace_manager
+        # Set only by tests; in service the runner comes from SANDBOX_RUNNER_URL.
+        self._sandbox_client = sandbox_client
+
+    @property
+    def sandbox_client(self) -> Optional[WorkspaceSandboxClient]:
+        return self._sandbox_client
+
+    def uses_sandbox(self) -> bool:
+        """True when commands go to the sandbox runner (opt-in, SANDBOX_RUNNER_URL)."""
+        return self._sandbox_client is not None or sandbox_runner_enabled()
 
     # =========================================================================
     # Shell command execution
@@ -162,6 +110,13 @@ class WorkspaceToolExecutor:
 
         if not work_dir.exists():
             return {"error": f"Working directory does not exist: {cwd}", "exit_code": -1}
+
+        # With a sandbox runner configured the command runs in this workspace's
+        # container and never on this host (fail closed if the runner can't).
+        if self.uses_sandbox():
+            return await run_in_sandbox(
+                self.ws, command, cwd=self.ws.relative_cwd(cwd), timeout=timeout, client=self._sandbox_client,
+            )
 
         # 3. Build sandboxed environment
         env = self._build_sandboxed_env(env_extras)
@@ -691,17 +646,20 @@ class WorkspaceToolExecutor:
             logger.info("Repo %s already cached, pulling updates", repo_name)
             return await self._git_pull(repo_name, branch)
 
-        # Build clone command with -- separator (PRD-70 FIX-01)
-        cmd_parts = ["git", "clone"]
-        if shallow:
-            cmd_parts.extend(["--depth", "1"])
-        if branch:
-            cmd_parts.extend(["--branch", branch])
-        cmd_parts.append("--")  # End of options — positional args only after this
-        cmd_parts.extend([repo_url, str(repo_path)])
-
-        cmd = " ".join(shlex.quote(p) for p in cmd_parts)
-        result = await self.execute_command(cmd, timeout=300)
+        if self.uses_sandbox():
+            # Through the worker's mirror; a full clone (see sandbox_git).
+            result = await SandboxGit(self.ws, self._sandbox_client).clone(repo_url, branch, repo_path.name)
+        else:
+            # Build clone command with -- separator (PRD-70 FIX-01)
+            cmd_parts = ["git", "clone"]
+            if shallow:
+                cmd_parts.extend(["--depth", "1"])
+            if branch:
+                cmd_parts.extend(["--branch", branch])
+            cmd_parts.append("--")  # End of options — positional args only after this
+            cmd_parts.extend([repo_url, str(repo_path)])
+            cmd = " ".join(shlex.quote(p) for p in cmd_parts)
+            result = await self.execute_command(cmd, timeout=300)
 
         if result.get("exit_code") == 0:
             # Update workspace metadata
@@ -722,15 +680,13 @@ class WorkspaceToolExecutor:
         if not repo_path.exists():
             return {"error": f"Repo not cached: {repo_name}. Clone it first."}
 
-        cmd = "git pull"
-        if branch:
-            cmd = f"git checkout {shlex.quote(branch)} && git pull"
-
-        result = await self.execute_command(
-            cmd,
-            timeout=120,
-            cwd=f"repos/{repo_name}",
-        )
+        if self.uses_sandbox():
+            result = await SandboxGit(self.ws, self._sandbox_client).pull(f"repos/{repo_path.name}", branch)
+        else:
+            cmd = "git pull"
+            if branch:
+                cmd = f"git checkout {shlex.quote(branch)} && git pull"
+            result = await self.execute_command(cmd, timeout=120, cwd=f"repos/{repo_name}")
         result["repo_path"] = str(repo_path.relative_to(self.ws.root))
         result["cached"] = True
         return result
@@ -841,7 +797,7 @@ class WorkspaceToolExecutor:
             return "Empty command"
 
         # Check blocked patterns first (highest priority)
-        for pattern in _BLOCKED_RE:
+        for pattern in BLOCKED_RE:
             if pattern.search(command):
                 return f"Command blocked by security policy: matches pattern '{pattern.pattern}'"
 

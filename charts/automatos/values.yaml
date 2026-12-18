@@ -435,6 +435,47 @@ worker:
   affinity: {}
   topologySpreadConstraints: []
 
+# Command isolation for the worker (services/sandbox-runner, k8s_sandbox_runner backend). OFF by
+# default, and it must stay off for now: the runner's Kubernetes backend has no pod-exec bridge
+# (services/sandbox-runner/main.py builds it without one), so it can create a workspace's pod but
+# cannot run a command in it; on, every workspace command fails closed with 503. These values
+# exist so the wiring can be reviewed. Off, nothing here renders and the worker runs commands in
+# its own container, as before.
+# On: a Deployment and a Service for the runner in the release's namespace, and the worker gets
+# SANDBOX_RUNNER_URL, SANDBOX_RUNNER_TOKEN and SANDBOX_WORKSPACE_IMAGE. Both Secrets (the chart's
+# and the worker's) must hold SANDBOX_RUNNER_TOKEN, the same value. The chart creates no RBAC: the
+# account serviceAccountName names needs pods (create, get, delete) and pods/exec in
+# sandboxNamespace (services/sandbox-runner/manifests/rbac.yaml is a reference).
+sandboxRunner:
+  enabled: false
+  # No registry publishes the runner's image: build services/sandbox-runner and push it to yours.
+  # repository is required when enabled.
+  image:
+    repository: ""
+    tag: ""
+    digest: ""
+    pullPolicy: ""
+  # Required when enabled: an account you made, bound as above.
+  serviceAccountName: ""
+  # Where the workspace pods run (SANDBOX_K8S_NAMESPACE). A pod mounts only a claim in its own
+  # namespace, so this must hold the worker's workspaces claim; empty: the worker's namespace.
+  sandboxNamespace: ""
+  # The image of each workspace's pod (the worker's SANDBOX_WORKSPACE_IMAGE), pinned by digest
+  # (name@sha256:...). Required when enabled.
+  workspaceImage: ""
+  # Further images the runner may start (SANDBOX_ALLOWED_IMAGES); workspaceImage is always allowed.
+  allowedImages: []
+  # SANDBOX_MAX_WORKSPACE_SESSIONS, SANDBOX_WORKSPACE_IDLE_SECONDS, SANDBOX_REAPER_INTERVAL_SECONDS.
+  maxWorkspaceSessions: 20
+  workspaceIdleSeconds: 900
+  reaperIntervalSeconds: 60
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 256Mi
+
 # Session mode (PRD-234): agents that run as the operator's own Claude Code, Codex or
 # Copilot sessions, through the CLI host on the operator's machine
 # (`make cli-host` with `--url` set to this cluster's address). Local edition only:

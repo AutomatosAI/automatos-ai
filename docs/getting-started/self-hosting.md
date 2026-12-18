@@ -519,7 +519,7 @@ workspace worker, six containers instead of seven (§1b, §5):
 
 **Optional profiles.** Each profile adds its services to the default stack:
 `docker compose --profile <profile> up -d`, or name the service, as below. All
-but `media` and `voice` pull a published image.
+but `media`, `voice` and `sandbox` pull a published image.
 
 | Profile | Service | Container | Image / build | Host port (variable) | What it does |
 |---|---|---|---|---|---|
@@ -527,6 +527,7 @@ but `media` and `voice` pull a published image.
 | `search` | `searxng` | `automatos_searxng` | `searxng/searxng` | 8888 (`SEARXNG_PORT`) | Web search for agents, with no key. Also set `SEARXNG_URL=http://searxng:8080` in `.env` ([§7a](#7a-web-access-for-agents-prd-240)). |
 | `media` | `media-render` | `automatos_media_render` | built here from `./services/media-render`; nothing publishes it | none — port 8090 stays inside the compose network | Renders a Socials post (a template, your brand kit, the Kokoro voice and the music) into an MP4 or PNG: `docker compose --profile media up -d media-render`, which builds it the first time. See [Media rendering](#7b-media-rendering-the-media-profile). |
 | `voice` | `voice-tts` | `automatos_voice_tts` | built here from `./services/voice-tts`; nothing publishes it | none — port 8100 stays inside the compose network | Auto's server voice: Kokoro speaks Auto's replies as MP3 for the phone and the web quick-ask. `docker compose --profile voice up -d voice-tts`, which builds it the first time, then `VOICE_TTS_URL=http://voice-tts:8100` in `.env`. See [Auto's server voice](#7c-autos-server-voice-the-voice-profile). |
+| `sandbox` | `sandbox-runner` | `automatos_sandbox_runner` | built here from `./services/sandbox-runner`; nothing publishes it | none — port 8090 stays inside the compose network | Opt-in command isolation: the worker runs agents' commands in one container per workspace instead of in its own. `docker compose --profile sandbox up -d sandbox-runner`, then the settings in [§5a](#5a-command-isolation-the-sandbox-profile) in `.env`. |
 
 Memory used to be an optional profile of its own. It is in the default stack
 now and that profile is gone: an `.env` or a command that still names it starts
@@ -799,6 +800,104 @@ profile and its files live **on your machine**:
   5) are overridable in `.env`. `WORKER_INTERNAL_TOKEN` is an optional shared
   secret between backend and worker; the worker port is never published, so
   it is off by default.
+
+## 5a. Command isolation (the `sandbox` profile)
+
+Off by default, and off on hosted. Without it, which is how every install
+starts, the worker runs agents' commands in its own container, as §5 says,
+in every edition. Hosted (Automatos Cloud, on Railway) runs no sandbox runner
+and keeps exactly that behaviour.
+
+With it, the worker sends each command to `sandbox-runner`, which keeps **one
+container per workspace** (named for the workspace, `ws-<workspace_id>`,
+created on its first command and reused after that). Only that workspace's
+folder is mounted in it, at `/workspace`; the container runs as a non-root
+user with every capability dropped, a read-only root file system, PID, memory
+and CPU limits, and no network route out. What runs there: `POST /exec`,
+`workspace_exec` steps, the Deliverables search (`/files/grep`), the local
+`/git` operations (`status`, `diff`, `commit`, …) and the Bash commands you
+approve in Code Canvas. The worker's command allowlist still checks each
+command first. Inside the container `.canvas/` and `.workspace_meta.json` are
+empty and read-only.
+
+When a runner is configured and cannot be reached, is misconfigured or is at
+capacity, the command fails with HTTP 503 and `sandbox_unavailable: true`
+(a Canvas Bash command is denied). It never falls back to running on the
+worker: an install that asked for isolation does not lose it silently.
+
+**Git.** `git clone`, `pull`, `fetch` and `push` need the network and your
+deploy key, and the container has neither. With a runner on, the worker does
+them itself against a copy of the repository it alone can write
+(`<WORKSPACE_VOLUME_PATH>/.worker-private/<workspace_id>/git-mirrors/`), and
+moves commits in and out of the workspace's repository as git bundles; it
+never reads the git configuration in the workspace, which the container can
+change. The deploy key, the git identity and the per-task environment files
+are written to `<WORKSPACE_VOLUME_PATH>/.worker-private/<workspace_id>/`,
+outside the folder the container sees. On this path `/git` accepts only
+`push [-u] [origin] [<branch>|HEAD]`, `pull [origin] [<branch>]` and `fetch [origin]`,
+and a clone is a full clone, not a shallow one.
+
+**Packages.** The containers have no internet: `pip install` and `npm install`
+from the public registries fail. Use a workspace image with your dependencies
+already in it, or an internal package mirror reachable on the sandbox network.
+No setting opens general egress (how dependencies should be provided is
+PRD-296 decision D5, still open).
+
+**Turn it on.**
+
+1. Create the sandboxes' network once, with no route out, and build and start the runner:
+   `docker network create --internal automatos-sandbox-internal`, then
+   `docker compose --profile sandbox up -d sandbox-runner`. The runner refuses
+   to start a container until that network exists with `Internal=true`, and is
+   not on it itself, so a workspace container cannot reach it.
+   It drives your Docker Engine through the host's Docker socket (PRD-296
+   decision D3's "local sandbox runner sidecar" option). The socket is root on
+   the host: the runner holds no database, Redis or model credential, and
+   nothing else in the stack gets the socket.
+2. Choose a workspace image: one with a shell, `git` and the tools your agents
+   use, by digest (`name:tag@sha256:…`), present on the Docker host (the
+   runner does not pull by default).
+3. Find the workspaces folder's path **on the Docker host**:
+   `docker volume inspect automatos_workspaces_data --format '{{ .Mountpoint }}'`.
+4. Set in `.env`, then recreate the worker (`docker compose up -d workspace-worker`):
+
+| Variable | Read by | Default | What it does |
+|---|---|---|---|
+| `SANDBOX_RUNNER_URL` | worker | empty (off) | `http://sandbox-runner:8090`. The one switch: empty, commands run in the worker. The worker ignores `SANDBOX_LOCAL_RUNNER_URL` and `SANDBOX_K8S_RUNNER_URL`, which stay the API's coding-sandbox settings (PRD-296). |
+| `SANDBOX_RUNNER_TOKEN` | worker and runner | empty | A long random value, the same in both. Required: the runner refuses every call without it. |
+| `SANDBOX_WORKSPACE_IMAGE` | worker | empty | The workspace image from step 2. Required; it must be in `SANDBOX_ALLOWED_IMAGES`. |
+| `SANDBOX_ALLOWED_IMAGES` | runner | empty | Comma-separated images the runner may start. Empty: it starts none. |
+| `SANDBOX_WORKSPACES_HOST_ROOT` | runner | empty | The absolute path from step 3. Each workspace's container mounts `<this>/<workspace_id>`. |
+| `SANDBOX_CONTAINER_UID_GID` | runner | `1000:1000` | The user the containers run as: the worker's, so both can write the files. |
+| `SANDBOX_DOCKER_PULL_POLICY` | runner | `never` | Docker's `--pull` for the workspace image. |
+| `SANDBOX_DOCKER_GID` | compose | `0` | The Docker socket's group on the host, so the runner (uid 10001) can use it. Linux: `getent group docker \| cut -d: -f3`. Docker Desktop: `0`. |
+| `SANDBOX_EXEC_CPU_LIMIT` | worker | `2.0` | CPUs per workspace container. |
+| `SANDBOX_EXEC_MEMORY_MB` | worker | `2048` | Memory per workspace container. |
+| `SANDBOX_EXEC_PIDS_LIMIT` | worker | `256` | Processes per workspace container. |
+| `SANDBOX_EXEC_TTL_SECONDS` | worker | `3600` | How long a container lives at most (the runner keeps it between 60 and 14400); the next command makes a new one. |
+| `SANDBOX_GIT_TRANSFER_MAX_BYTES` | worker | `536870912` | The largest git bundle the worker takes out of a container on a push. |
+| `OUTBOUND_PRIVATE_ALLOW` | worker | empty | Its `git_proxy=host:port` entries let the worker clone from a private git server for a sandboxed workspace (RFC1918 / IPv6 ULA only). Without one, a clone's host must be public. |
+| `SANDBOX_MAX_WORKSPACE_SESSIONS` | runner | `20` | Workspace containers at once; past it a new one is refused (429) and the command fails with 503. |
+| `SANDBOX_WORKSPACE_IDLE_SECONDS` | runner | `900` | A workspace container unused this long is removed. |
+| `SANDBOX_REAPER_INTERVAL_SECONDS` | runner | `60` | How often the runner looks for idle containers. |
+
+The runner keeps its count and its idle clock in memory: containers made
+before a runner restart are not counted or removed for being idle; they end at
+their TTL.
+
+**The local workspace.** Your deliverables folder (`AUTOMATOS_WORKSPACE_DIR`,
+§5) is a bind mount of its own, not part of `automatos_workspaces_data`, so
+`<SANDBOX_WORKSPACES_HOST_ROOT>/<DEFAULT_WORKSPACE_ID>` is an empty folder on
+the Docker host and the local workspace's container would see nothing of your
+files. Every other workspace works as described. On Linux you can point
+`AUTOMATOS_WORKSPACE_DIR` at `<SANDBOX_WORKSPACES_HOST_ROOT>/<DEFAULT_WORKSPACE_ID>`
+so the two are one folder; on Docker Desktop that path is inside Docker's
+virtual machine, not on your Mac or PC. When your deliverables folder's owner
+is not uid 1000 (§5, *Linux ownership note*), set `SANDBOX_CONTAINER_UID_GID`
+to its `uid:gid`.
+
+Kubernetes: the chart's `sandboxRunner` values (disabled by default) are in
+`charts/automatos/README.md`.
 
 ## 6. Object storage — MinIO, and the real-S3 option
 

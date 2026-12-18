@@ -1,0 +1,108 @@
+suite: The worker's command isolation, the sandbox runner (off by default)
+# Off, the runner renders nothing and the worker gets none of its settings, so commands run in the
+# worker's own container, as before (default_render_test.yaml pins the worker's whole render). On,
+# a Deployment and a Service for the runner, and the worker gets the runner's address, the
+# workspace image and the shared token from its Secret.
+templates:
+  - templates/sandbox-runner.yaml
+  - templates/worker.yaml
+release:
+  name: demo
+  namespace: automatos
+set:
+  existingSecret: automatos-secrets
+tests:
+  - it: renders no runner by default
+    template: templates/sandbox-runner.yaml
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: gives the worker no runner setting by default
+    template: templates/worker.yaml
+    documentIndex: 0
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SANDBOX_RUNNER_URL}
+          any: true
+  - it: renders no runner for values with no sandboxRunner key
+    template: templates/sandbox-runner.yaml
+    set:
+      sandboxRunner: null
+    asserts:
+      - hasDocuments: {count: 0}
+  - it: refuses to render on without the runner's image
+    template: templates/sandbox-runner.yaml
+    set:
+      sandboxRunner:
+        enabled: true
+        serviceAccountName: sandbox-runner
+        workspaceImage: registry.example/workspace@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - failedTemplate:
+          errorPattern: "sandboxRunner.image.repository is required"
+  - it: renders the runner's Deployment and Service when on
+    template: templates/sandbox-runner.yaml
+    set:
+      sandboxRunner:
+        enabled: true
+        image:
+          repository: registry.example/sandbox-runner
+          digest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+        serviceAccountName: sandbox-runner
+        workspaceImage: registry.example/workspace@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - hasDocuments: {count: 2}
+      - isKind: {of: Deployment}
+        documentIndex: 0
+      - isKind: {of: Service}
+        documentIndex: 1
+      - equal:
+          path: metadata.name
+          value: demo-automatos-sandbox-runner
+        documentIndex: 0
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SANDBOX_RUNNER_BACKEND, value: k8s_sandbox_runner}
+        documentIndex: 0
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SANDBOX_K8S_NAMESPACE, value: automatos}
+        documentIndex: 0
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SANDBOX_WORKSPACES_PVC_NAME, value: demo-automatos-workspaces}
+        documentIndex: 0
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SANDBOX_ALLOWED_IMAGES
+            value: registry.example/workspace@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        documentIndex: 0
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.capabilities.drop
+          value: ["ALL"]
+        documentIndex: 0
+  - it: points the worker at the runner when on
+    template: templates/worker.yaml
+    documentIndex: 0
+    set:
+      sandboxRunner:
+        enabled: true
+        image:
+          repository: registry.example/sandbox-runner
+        serviceAccountName: sandbox-runner
+        workspaceImage: registry.example/workspace@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: SANDBOX_RUNNER_URL, value: "http://demo-automatos-sandbox-runner.automatos.svc:8090"}
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SANDBOX_WORKSPACE_IMAGE
+            value: registry.example/workspace@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SANDBOX_RUNNER_TOKEN
+            valueFrom: {secretKeyRef: {name: automatos-secrets, key: SANDBOX_RUNNER_TOKEN}}
