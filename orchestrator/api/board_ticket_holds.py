@@ -32,7 +32,8 @@ ANSWER_ITS_QUESTION = ("{label} is waiting on a question ({grants}): answer it i
 APPROVED_AND_RUNS = "{label} is approved ({grants}) and runs now."
 APPROVED_BUT_WAITS = ("{label} is approved ({grants}), but it did not start: it is {column}. "
                       "Run now starts it.")
-# A ticket that is on its way once its hold is given.
+APPROVED_NO_AGENT = "{label} is approved ({grants}), but no agent is on it: assign one and it runs."
+# A ticket that is on its way once its hold is given (the dispatcher claims only an assigned agent's).
 STARTED = ("assigned", "in_progress")
 
 
@@ -79,11 +80,31 @@ def _refusal(db: Session, ctx: Any, task: Any, holds: List[ApprovalGrant]) -> Op
     return None
 
 
-async def approve_its_hold(db: Session, ctx: Any, task: Any) -> Optional[Dict[str, Any]]:
-    """A person's Approve on ``task`` held by pending approval grants: each is given as ``/grant``
-    gives it, and the answer says what happened. None when nothing pending holds the ticket."""
-    from api.approval_grants import give_the_approval
+def _what_happened(db: Session, task: Any, holds: List[ApprovalGrant]) -> str:
+    """The answer's words, as the ticket stands once its holds are given."""
     from api.board_card_moves import COLUMN_WORDS, label_of
+
+    label, grants = label_of(db, task, capital=True), _numbers(holds)
+    if task.status not in STARTED:
+        return APPROVED_BUT_WAITS.format(label=label, grants=grants, column=COLUMN_WORDS.get(task.status, task.status))
+    if task.status == "assigned" and not task.assigned_agent_id:
+        return APPROVED_NO_AGENT.format(label=label, grants=grants)
+    return APPROVED_AND_RUNS.format(label=label, grants=grants)
+
+
+def _keep_the_note(db: Session, task: Any, note: str) -> None:
+    """Approve's note, kept on the ticket as an Approve note (#0345's), committed."""
+    from services.ticket_verdict import keep_approval_note
+
+    keep_approval_note(db, task_id=task.id, workspace_id=task.workspace_id, note=note)
+    db.commit()
+
+
+async def approve_its_hold(db: Session, ctx: Any, task: Any, note: str = "") -> Optional[Dict[str, Any]]:
+    """A person's Approve on ``task`` held by pending approval grants: each is given as ``/grant``
+    gives it, Approve's ``note`` is kept on the ticket, and the answer says what happened. None when
+    nothing pending holds the ticket."""
+    from api.approval_grants import give_the_approval
 
     holds = pending_holds(db, ctx.workspace_id, task.id)
     if not holds:
@@ -94,13 +115,11 @@ async def approve_its_hold(db: Session, ctx: Any, task: Any) -> Optional[Dict[st
     _may_give(db, ctx, holds)
     for grant in holds:
         await give_the_approval(db, ctx, grant)
+    if note:
+        _keep_the_note(db, task, note)
     db.refresh(task)
-    label, grants = label_of(db, task, capital=True), _numbers(holds)
-    message = (APPROVED_AND_RUNS.format(label=label, grants=grants) if task.status in STARTED else
-               APPROVED_BUT_WAITS.format(label=label, grants=grants,
-                                         column=COLUMN_WORDS.get(task.status, task.status)))
     return {"success": True, "task_id": task.id, "status": task.status, "applied": True,
-            "granted": [grant.id for grant in holds], "message": message}
+            "granted": [grant.id for grant in holds], "message": _what_happened(db, task, holds)}
 
 
 __all__ = ["approve_its_hold", "pending_holds"]

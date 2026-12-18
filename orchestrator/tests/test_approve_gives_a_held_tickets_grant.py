@@ -71,8 +71,12 @@ def board(db_session, seed_workspace, monkeypatch):
     owner = _person(db_session, ws)
     db_session.execute(text("UPDATE workspaces SET owner_id = :uid WHERE id = CAST(:ws AS uuid)"),
                        {"uid": owner.pk, "ws": str(ws)})
+    agent = db_session.execute(
+        text("INSERT INTO agents (name, agent_type, workspace_id, status, configuration) "
+             "VALUES ('Field Writer', 'custom', CAST(:w AS uuid), 'active', CAST('{}' AS json)) RETURNING id"),
+        {"w": str(ws)}).scalar()
     db_session.commit()
-    return NS(db=db_session, ws=ws, owner=owner, seen=seen)
+    return NS(db=db_session, ws=ws, owner=owner, seen=seen, agent=agent)
 
 
 def _person(db, workspace_id, role=None) -> NS:
@@ -96,12 +100,14 @@ def _clerk(board, person=None) -> RequestContext:
     return RequestContext(workspace_id=board.ws, user=user, auth_type="clerk")
 
 
-def _held(board, kind=KIND_APPROVAL):
-    """A ticket the policy parked, and the pending grant (of ``kind``) that holds it."""
+def _held(board, kind=KIND_APPROVAL, *, agent=True):
+    """A ticket the policy parked (its agent on it unless ``agent`` is False), and the pending grant
+    (of ``kind``) that holds it."""
     from core.models.core import BoardTask
 
     task = BoardTask(workspace_id=board.ws, title="Weekly field note draft", priority="medium", source_type="user",
-                     status="blocked", review_mode="auto", runtime_ref={}, planning_data={})
+                     status="blocked", review_mode="auto", runtime_ref={}, planning_data={},
+                     assigned_agent_id=board.agent if agent else None)
     board.db.add(task)
     board.db.flush()
     asks = kind == KIND_QUESTION
@@ -119,10 +125,10 @@ def _held_by(grant) -> str:
     return f"Awaiting human approval (grant #{grant.id}): {POLICY}"
 
 
-def _approve(board, task, ctx):
+def _approve(board, task, ctx, body=None):
     from api.board_tasks import approve_task
 
-    return asyncio.run(approve_task(task.id, _Req({}), ctx=ctx, db=board.db))
+    return asyncio.run(approve_task(task.id, _Req(body or {}), ctx=ctx, db=board.db))
 
 
 def _state(board, task, grant):
@@ -144,6 +150,28 @@ def test_a_persons_approve_grants_the_hold_and_the_ticket_runs(board):
     assert _state(board, task, grant) == ("assigned", None, "granted")
     assert board.seen.notified == [task.id]
     assert board.seen.audits == [("approval_grant:granted", grant.id)]
+
+
+def test_approves_note_is_kept_on_the_ticket(board):
+    from core.models.core import BoardTask
+
+    task, grant = _held(board)
+
+    _approve(board, task, _clerk(board), {"note": "Keep it under 300 words."})
+
+    board.db.expire_all()
+    notes = [n["note"] for n in (board.db.get(BoardTask, task.id).runtime_ref or {}).get("session_notes") or []]
+    assert notes == ["Approved: Keep it under 300 words."]                     # the note was dropped
+    assert _state(board, task, grant)[2] == "granted"
+
+
+def test_a_ticket_with_no_agent_is_approved_but_not_said_to_run(board):
+    task, grant = _held(board, agent=False)
+
+    answer = _approve(board, task, _clerk(board))
+
+    assert _state(board, task, grant)[2] == "granted"
+    assert answer["message"].endswith(f"is approved (grant #{grant.id}), but no agent is on it: assign one and it runs.")
 
 
 @pytest.mark.parametrize("caller", [

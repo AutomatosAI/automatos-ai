@@ -88,7 +88,7 @@ async def approve_outside_review(db: Session, ctx: Any, task: Any, note: str) ->
     if task.status == "blocked":
         from api.board_ticket_holds import approve_its_hold
 
-        given = await approve_its_hold(db, ctx, task)
+        given = await approve_its_hold(db, ctx, task, note)
         if given is not None:
             return given
     label = label_of(db, task, capital=True)
