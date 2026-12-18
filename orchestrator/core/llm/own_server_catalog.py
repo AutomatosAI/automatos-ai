@@ -69,12 +69,13 @@ def _entry_fields(entry: Any) -> Dict[str, Any]:
         max_output = own.default_max_output_tokens(context_window)
     refusal = own.size_refusal(context_window, max_output)
     functions, vision = _flag(entry, "supports_functions", True), _flag(entry, "supports_vision", False)
-    if refusal is None and (functions is None or vision is None):
-        refusal = "supports_functions and supports_vision must be true or false"
+    reasoning = _flag(entry, "supports_reasoning", False)
+    if refusal is None and None in (functions, vision, reasoning):
+        refusal = "supports_functions, supports_vision and supports_reasoning must be true or false"
     if refusal:
         return {"refused": f"{model_id}: {refusal}"}
     return own.row_fields(model_id, context_window, max_output, supports_functions=functions,
-                          supports_vision=vision, display_name=None, workspace_id=None)
+                          supports_vision=vision, supports_reasoning=reasoning, display_name=None, workspace_id=None)
 
 
 def _upsert(db: Any, fields: Dict[str, Any]) -> Any:
