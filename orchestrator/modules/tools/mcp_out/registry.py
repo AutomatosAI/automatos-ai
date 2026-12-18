@@ -153,6 +153,15 @@ def classify_server_tool(server: InstalledMcpServer, tool_meta: Mapping[str, Any
     )
 
 
+def admin_marked_read(server: InstalledMcpServer, tool_meta: Mapping[str, Any]) -> bool:
+    """A workspace admin ticked this tool "Only reads" on ``server`` and the policy answers it is a read
+    that runs without asking a person (so never a tool the server marks ``destructiveHint``). A read only
+    by the server's own ``readOnlyHint`` does not count: this is the admin's word alone, the one rule a
+    server key's turn (PRD-299) may run an MCP tool by (``runner``)."""
+    name = str(tool_meta.get("name") or "").strip()
+    return bool(name) and name in server.read_only_tools and classify_server_tool(server, tool_meta) == ("read", False)
+
+
 def effective_tools_for_server(server: InstalledMcpServer) -> List[Dict[str, Any]]:
     """Fail-closed allowlist filter: empty ``allow_tools`` offers zero tools until admin pins them."""
     if not server.allow_tools:
@@ -236,6 +245,32 @@ def _checked_endpoint_and_limits(endpoint_url: str, max_tools: int, agent_ids: S
     return url
 
 
+def _stored_row(db: Any, ws_uuid: UUID, tid: str) -> Any:
+    """The workspace's stored row for ``tid``, or None."""
+    from core.models.tool_assignments import WorkspaceToolConfig
+
+    return (
+        db.query(WorkspaceToolConfig)
+        .filter(WorkspaceToolConfig.workspace_id == ws_uuid, WorkspaceToolConfig.tool_id == tid)
+        .first()
+    )
+
+
+def _new_row(db: Any, ws_uuid: UUID, tid: str, display_name: str) -> Any:
+    """A new row for ``tid``, added to the session."""
+    from core.models.tool_assignments import WorkspaceToolConfig
+
+    row = WorkspaceToolConfig(workspace_id=ws_uuid, tool_id=tid, display_name=display_name)
+    db.add(row)
+    return row
+
+
+def _stored_agent_ids(row: Any) -> Tuple[int, ...]:
+    """The agents a stored server row names (none for a new row)."""
+    cfg = row.configuration if isinstance(getattr(row, "configuration", None), Mapping) else {}
+    return tuple(a for a in (cfg.get("agents") or ()) if isinstance(a, int) and not isinstance(a, bool))
+
+
 def install_mcp_server(
     db: Any,
     workspace_id: Any,
@@ -250,25 +285,23 @@ def install_mcp_server(
     agent_ids: Sequence[int] = (),
     read_only_tools: Sequence[str] = (),
 ) -> InstalledMcpServer:
-    """Register or update a workspace MCP-Out server; ``read_only_tools`` must name pinned ``allow_tools``."""
-    from core.models.tool_assignments import WorkspaceToolConfig
+    """Register or update a workspace MCP-Out server; ``read_only_tools`` must name pinned ``allow_tools``.
+    The server's agent list sets both sides of the dual grant (``agent_grants``): each listed agent, which
+    must be one of this workspace's, is given the server's name, and an agent dropped from the list loses
+    it, in the same transaction as the server's row."""
+    from modules.tools.mcp_out.agent_grants import checked_workspace_agents, grant_server_to_agents
 
     slug = validate_server_name(name)
     allow = _tool_names(allow_tools)
     read_only = _checked_read_only_tools(allow, read_only_tools)
     url = _checked_endpoint_and_limits(endpoint_url, max_tools, agent_ids)
     _validate_bound_credential(db, workspace_id, credential_id, url)
-
-    ws_uuid = _uuid(workspace_id)
-    tid = tool_id_for(slug)
-    row = (
-        db.query(WorkspaceToolConfig)
-        .filter(WorkspaceToolConfig.workspace_id == ws_uuid, WorkspaceToolConfig.tool_id == tid)
-        .first()
-    )
-    if row is None:
-        row = WorkspaceToolConfig(workspace_id=ws_uuid, tool_id=tid, display_name=display_name or slug)
-        db.add(row)
+    agent_set = {int(a) for a in agent_ids if isinstance(a, int) and not isinstance(a, bool)}
+    ws_uuid, tid = _uuid(workspace_id), tool_id_for(slug)
+    stored = _stored_row(db, ws_uuid, tid)
+    previous_agents = _stored_agent_ids(stored) if stored is not None else ()
+    agents = checked_workspace_agents(db, workspace_id, agent_set, already=previous_agents)
+    row = stored if stored is not None else _new_row(db, ws_uuid, tid, display_name or slug)
     row.display_name = (display_name or slug).strip()[:120]
     row.enabled = True
     row.credential_id = int(credential_id) if credential_id is not None else None
@@ -278,10 +311,11 @@ def install_mcp_server(
         "read_only_tools": list(read_only),
         "max_tools": int(max_tools),
         "trust_read_only_hints": bool(trust_read_only_hints),
-        "agents": sorted({int(a) for a in agent_ids if isinstance(a, int) and not isinstance(a, bool)}),
+        "agents": sorted(agents),
     }
     if not isinstance(row.cached_metadata, dict):
         row.cached_metadata = {"tools": []}
+    grant_server_to_agents(db, workspace_id, slug, agents, previous_agents)
     db.commit()
     parsed = _row_to_server(row)
     assert parsed is not None
@@ -311,7 +345,10 @@ def update_cached_tools(db: Any, workspace_id: Any, server_name: str, tools: Seq
 
 
 def remove_mcp_server(db: Any, workspace_id: Any, server_name: str) -> bool:
+    """Remove a workspace MCP-Out server and take its name off every agent of the workspace that lists it,
+    in one transaction."""
     from core.models.tool_assignments import WorkspaceToolConfig
+    from modules.tools.mcp_out.agent_grants import revoke_server_from_agents
 
     slug = validate_server_name(server_name)
     removed = (
@@ -322,6 +359,8 @@ def remove_mcp_server(db: Any, workspace_id: Any, server_name: str) -> bool:
         )
         .delete(synchronize_session=False)
     )
+    if removed:
+        revoke_server_from_agents(db, workspace_id, slug)
     db.commit()
     return bool(removed)
 
