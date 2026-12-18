@@ -629,27 +629,12 @@ def _execute_validated_sql_credentials(
 
 
 def _execute_validated_sql_url(source: DatabaseKnowledgeSource, creds: Dict[str, Any], dialect: str):
-    """Build the SQLAlchemy URL (escapes credential values) or raise 400 for an unsupported dialect."""
-    from sqlalchemy.engine import URL as SAURL
-    if dialect.startswith("postgres"):
-        return SAURL.create(
-            drivername="postgresql+psycopg2",
-            username=creds.get('user'),
-            password=creds.get('password'),
-            host=creds.get('host'),
-            port=int(creds.get('port', 5432)),
-            database=creds.get('database'),
-        )
-    if dialect.startswith("mysql"):
-        return SAURL.create(
-            drivername="mysql+pymysql",
-            username=creds.get('user'),
-            password=creds.get('password'),
-            host=creds.get('host'),
-            port=int(creds.get('port', 3306)),
-            database=creds.get('database'),
-        )
-    raise HTTPException(status_code=400, detail=f"Unsupported dialect: {source.dialect}")
+    """Validate host and build guarded SQLAlchemy URL/connect_args, or raise 400."""
+    from modules.nl2sql.connection import build_guarded_db_connection
+    try:
+        return build_guarded_db_connection(creds, dialect)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 def _execute_validated_sql_run(
@@ -658,7 +643,7 @@ def _execute_validated_sql_run(
     source_id: int,
     sql: str,
     validated_sql: str,
-    url,
+    conn_spec,
     dialect: str,
 ):
     """Run the validated SQL against the external engine; audit success or failure.
@@ -666,7 +651,13 @@ def _execute_validated_sql_run(
     Returns (columns, rows, duration_ms).
     """
     from sqlalchemy import create_engine, text
-    engine = create_engine(url, pool_pre_ping=True, pool_size=5, max_overflow=5)
+    engine = create_engine(
+        conn_spec.url,
+        connect_args=conn_spec.connect_args,
+        pool_pre_ping=True,
+        pool_size=5,
+        max_overflow=5,
+    )
 
     # Execute with timeout if supported (Postgres SET LOCAL statement_timeout)
     rows: List[Dict[str, Any]] = []
@@ -699,6 +690,8 @@ def _execute_validated_sql_run(
         )
         logging.getLogger(__name__).error(f"SQL query execution failed for source {source_id}: {e}", exc_info=True)
         raise HTTPException(status_code=400, detail="Query execution failed")
+    finally:
+        engine.dispose()
     return columns, rows, duration_ms
 
 
@@ -727,9 +720,9 @@ def execute_validated_sql(
     validated_sql, reasons = _execute_validated_sql_validate(db, source, source_id, sql, payload)
     creds = _execute_validated_sql_credentials(db, source, source_id, sql, validated_sql)
     dialect = source.dialect.lower()
-    url = _execute_validated_sql_url(source, creds, dialect)
+    conn_spec = _execute_validated_sql_url(source, creds, dialect)
     columns, rows, duration_ms = _execute_validated_sql_run(
-        db, source, source_id, sql, validated_sql, url, dialect
+        db, source, source_id, sql, validated_sql, conn_spec, dialect
     )
 
     return {
