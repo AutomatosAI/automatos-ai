@@ -223,7 +223,7 @@ def _credit_back(workspace_id, _factory, monkeypatch):
 
 @pytest.mark.parametrize("helper, row", [
     (_tool_grant, ("approval_pending", "Approval needed: send_email", "approval_grant", "7")),
-    (_board_grant, ("approval_pending", "Approval needed: board task 42", "approval_grant", "8")),
+    (_board_grant, ("approval_pending", "Approval needed: ticket 42", "approval_grant", "8")),  # no such ticket
     (_social_post, ("approval_pending", "Social post needs approval: Launch week", "social_post", str(POST_ID))),
     (_social_outcome, ("social_post_published", "Social post published: Launch week", "social_post",
                        str(POST_ID))),
@@ -235,3 +235,19 @@ def test_a_row_dispatched_on_a_session_of_its_own_is_still_there_after(ws, db_se
     asyncio.run(helper(ws, own_sessions, monkeypatch))
 
     assert _bell(db_session, ws) == [(None, *row)]  # the workspace's, not one person's
+
+
+def test_a_held_tickets_approval_names_it_by_its_board_number(ws, db_session, own_sessions):
+    """18 Dec 2026: the bell said "board task 522", the row id, which read as #0522, another ticket."""
+    from core.models.core import BoardTask
+    from services import board_approval
+
+    held = BoardTask(workspace_id=uuid.UUID(ws), title="Weekly field note", status="blocked", priority="medium",
+                     source_type="user", review_mode="auto", workspace_seq=7, runtime_ref={}, planning_data={})
+    db_session.add(held)
+    db_session.commit()
+
+    asyncio.run(board_approval._dispatch_approval_pending(
+        ws, grant_id=9, subject_id=str(held.id), risk_tier=None, reason="Ask before it runs", estimated_cost_usd=0))
+
+    assert _bell(db_session, ws) == [(None, "approval_pending", "Approval needed: ticket #0007", "approval_grant", "9")]

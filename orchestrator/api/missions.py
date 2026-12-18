@@ -523,7 +523,7 @@ def import_mission_plan(
 
 
 class ApprovalPolicyRequest(BaseModel):
-    policy: Optional[str] = Field(None, description="always_ask | auto_below_budget | full_auto")
+    policy: Optional[str] = Field(None, description="always_ask | auto_below_budget | full_auto; a person's own ticket is not held")
     approval_dollar_ceiling: Optional[float] = Field(None, ge=0)
     auto_proceed_after_seconds: Optional[int] = Field(None, ge=1)
 
