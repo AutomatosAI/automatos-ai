@@ -641,8 +641,6 @@ export function Chat({
     },
   })
 
-  const regenerate = () => reload()
-
   // PRD-82A US-008: Handle /mission slash command + US-003: Mission mode intercept
   const handleSendMessage = useCallback(
     (message: any) => {
@@ -1089,7 +1087,7 @@ export function Chat({
                           message={message}
                           isLoading={isTyping && index === messages.length - 1}
                           setMessages={setMessages}
-                          regenerate={regenerate}
+                          regenerate={reload}
                           isReadonly={isReadonly}
                           onArtifactSelect={handleArtifactSelect}
                           onLaunchAsMission={handleLaunchPlanAsMission}
@@ -1221,7 +1219,7 @@ export function Chat({
                             message={message}
                             isLoading={isTyping && index === messages.length - 1}
                             setMessages={setMessages}
-                            regenerate={regenerate}
+                            regenerate={reload}
                             isReadonly={isReadonly}
                             onArtifactSelect={handleArtifactSelect}
                           onLaunchAsMission={handleLaunchPlanAsMission}
@@ -1463,7 +1461,7 @@ export function Chat({
                       message={message}
                       isLoading={isTyping && index === messages.length - 1}
                       setMessages={setMessages}
-                      regenerate={regenerate}
+                      regenerate={reload}
                       isReadonly={isReadonly}
                       onArtifactSelect={handleArtifactSelect}
                       onCodeSelect={handleCodeSelect}
