@@ -806,17 +806,16 @@ class AgentFactory:
     ) -> Dict[str, Any]:
         """The agent's LLM config: its own model_config → the forced or
         orchestrator tier from settings, then the orchestrator-seat policy. Sized for
-        ``workspace_id``'s calls (PRD-285 §5.4). On the orchestrator seat it carries Auto's
-        thinking level, which only a workspace's own Auto row has (PRD-293 US-204, D26)."""
+        ``workspace_id``'s calls (PRD-285 §5.4). It carries the agent's own thinking level, on
+        the seat or off it: Auto's and every other agent's (PRD-293 US-204, D26 as amended 18 Dec 2026)."""
+        from core.thinking_level import stored_thinking_level
+
         llm_config_dict = self._tier_llm_config(
             db_agent, agent_id, use_orchestrator_llm, force_llm_tier, workspace_id=workspace_id)
         is_auto = getattr(db_agent, "name", "") == "Auto" and bool(getattr(db_agent, "is_system_agent", False))
-        if not (use_orchestrator_llm or force_llm_tier == "orchestrator_llm" or is_auto):
-            return llm_config_dict
-        from services.orchestrator_auto_agent import auto_thinking_level
-
-        seated = self._seat_policy_config(db_agent, agent_id, llm_config_dict)
-        return {**seated, "thinking_level": auto_thinking_level(db_agent)}
+        if use_orchestrator_llm or force_llm_tier == "orchestrator_llm" or is_auto:
+            llm_config_dict = self._seat_policy_config(db_agent, agent_id, llm_config_dict)
+        return {**llm_config_dict, "thinking_level": stored_thinking_level(db_agent)}
 
     def _settings_tier_config(self, tier_config: Dict[str, Any], agent_llm_config: Dict[str, Any]) -> Dict[str, Any]:
         """An agent on the orchestrator tier from settings (its own temperature wins)."""
@@ -978,7 +977,7 @@ class AgentFactory:
         provider_str, model_id_str, resolved = await self._activation_key(
             llm_config_dict, db_agent.name, effective_ws_id,
         )
-        llm_config = await with_thinking_level_async(LLMConfig(  # Auto's level, off the loop (PRD-293 US-204)
+        llm_config = await with_thinking_level_async(LLMConfig(  # the agent's level, off the loop (PRD-293 US-204)
             provider=stored_provider_enum(provider_str),
             model=model_id_str,
             base_url=workload_identity_region(
