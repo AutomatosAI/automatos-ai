@@ -597,3 +597,18 @@ Nothing when otel.enabled is false.
 {{- end }}
 {{- end }}
 {{- end }}
+
+{{/*
+The worker's command isolation (sandboxRunner): "true" when on and the worker is on. Values
+written before the key existed have none, so a missing key reads as off.
+*/}}
+{{- define "automatos.sandboxRunnerEnabled" -}}
+{{- if and .Values.worker.enabled (.Values.sandboxRunner | default dict).enabled -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/* The address the worker reaches the sandbox runner at: its Service in the release's namespace. */}}
+{{- define "automatos.sandboxRunnerUrl" -}}
+{{- printf "http://%s-sandbox-runner.%s.svc:8090" (include "automatos.fullname" .) .Release.Namespace -}}
+{{- end }}

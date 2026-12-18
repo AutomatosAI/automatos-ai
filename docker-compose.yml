@@ -69,6 +69,9 @@
 #   - Media: Add --profile media (media-render, the Socials video/image renderer;
 #     PRD-251 D3). Without it, rendering a post says it needs the media profile.
 #   - Voice: Add --profile voice (voice-tts, Auto's server voice) and VOICE_TTS_URL=http://voice-tts:8100 in .env
+#   - Sandbox: Add --profile sandbox (sandbox-runner) and SANDBOX_RUNNER_URL=http://sandbox-runner:8090
+#     plus the settings in self-hosting.md §5a in .env: the worker then runs agents' commands
+#     in one isolated container per workspace. Off by default; without it nothing changes.
 #   - Core, six containers without the worker (PRD-262 US-040): `make up CORE=1`, or
 #     docker compose -f docker-compose.yml -f docker-compose.core.yml up -d
 #     The override puts the workspace-worker behind a `workspace` profile, so
@@ -594,6 +597,16 @@ services:
       # default (automatos_logging.py); off locally, like the backend.
       LOG_RELAY_ENABLED: "false"
       SERVICE_NAME: workspace-worker
+      # Opt-in command isolation (the `sandbox` profile, self-hosting.md §5a). Empty
+      # SANDBOX_RUNNER_URL, the default: commands run in this container, as always.
+      SANDBOX_RUNNER_URL: ${SANDBOX_RUNNER_URL:-}
+      SANDBOX_RUNNER_TOKEN: ${SANDBOX_RUNNER_TOKEN:-}
+      SANDBOX_WORKSPACE_IMAGE: ${SANDBOX_WORKSPACE_IMAGE:-}
+      SANDBOX_EXEC_CPU_LIMIT: ${SANDBOX_EXEC_CPU_LIMIT:-}
+      SANDBOX_EXEC_MEMORY_MB: ${SANDBOX_EXEC_MEMORY_MB:-}
+      SANDBOX_EXEC_PIDS_LIMIT: ${SANDBOX_EXEC_PIDS_LIMIT:-}
+      SANDBOX_EXEC_TTL_SECONDS: ${SANDBOX_EXEC_TTL_SECONDS:-}
+      SANDBOX_GIT_TRANSFER_MAX_BYTES: ${SANDBOX_GIT_TRANSFER_MAX_BYTES:-}
     volumes:
       # F220: every workspace's files (/workspaces/<workspace_id>/…) in a named
       # volume. Without it, any workspace but the local one lived in this
@@ -712,6 +725,63 @@ services:
       retries: 3
       start_period: 60s
       start_interval: 1s
+    networks:
+      - automatos
+
+  # ===========================================================================
+  # sandbox-runner — opt-in command isolation for the workspace worker. Add with:
+  # --profile sandbox, then SANDBOX_RUNNER_URL=http://sandbox-runner:8090 and the
+  # settings in docs/getting-started/self-hosting.md §5a in .env.
+  # ===========================================================================
+  # The worker asks it for one container per workspace (ws-<workspace_id>), with only that
+  # workspace's folder mounted, and runs agents' commands there. The containers sit on
+  # automatos-sandbox-internal, a Docker network with no route out (no internet), which the
+  # runner checks exists with Internal=true before it starts one.
+  # PRD-296 decision D3 (open): this is the "local-sandbox-runner sidecar" option. It holds the
+  # host's Docker socket, which is root on the host; nothing else in the stack gets it, and the
+  # runner holds no database, Redis or model credential. Hosted (Railway) runs no runner.
+  sandbox-runner:
+    build:
+      context: ./services/sandbox-runner
+      dockerfile: Dockerfile
+    container_name: automatos_sandbox_runner
+    restart: unless-stopped
+    profiles: ["sandbox"]
+    # The socket's group on the host (Linux: `getent group docker | cut -d: -f3`); 0 suits
+    # Docker Desktop, whose socket belongs to root's group.
+    group_add:
+      - "${SANDBOX_DOCKER_GID:-0}"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      SANDBOX_RUNNER_BACKEND: docker_local
+      # The same value as the worker's SANDBOX_RUNNER_TOKEN; empty: the runner refuses every call.
+      SANDBOX_RUNNER_TOKEN: ${SANDBOX_RUNNER_TOKEN:-}
+      # Comma-separated; the worker's SANDBOX_WORKSPACE_IMAGE must be one of them.
+      SANDBOX_ALLOWED_IMAGES: ${SANDBOX_ALLOWED_IMAGES:-}
+      SANDBOX_DOCKER_NETWORK: automatos-sandbox-internal
+      SANDBOX_CONTAINER_UID_GID: ${SANDBOX_CONTAINER_UID_GID:-1000:1000}
+      SANDBOX_DOCKER_PULL_POLICY: ${SANDBOX_DOCKER_PULL_POLICY:-never}
+      # The Docker host's absolute path of the workspaces folder: the bind source of each
+      # workspace's /workspace (self-hosting.md §5a says how to find it).
+      SANDBOX_WORKSPACES_HOST_ROOT: ${SANDBOX_WORKSPACES_HOST_ROOT:-}
+      SANDBOX_MAX_WORKSPACE_SESSIONS: ${SANDBOX_MAX_WORKSPACE_SESSIONS:-20}
+      SANDBOX_WORKSPACE_IDLE_SECONDS: ${SANDBOX_WORKSPACE_IDLE_SECONDS:-900}
+      SANDBOX_REAPER_INTERVAL_SECONDS: ${SANDBOX_REAPER_INTERVAL_SECONDS:-60}
+      # The docker CLI's config, on the scratch tmpfs: the root file system is read-only.
+      DOCKER_CONFIG: /tmp/.docker
+    tmpfs:
+      - /tmp:size=16m
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+    deploy:
+      resources:
+        limits: {cpus: '0.5', memory: 256M}
+    # Not on automatos-sandbox-internal: a workspace container cannot reach the runner. Create
+    # that network once, outside compose: docker network create --internal automatos-sandbox-internal
     networks:
       - automatos
 
