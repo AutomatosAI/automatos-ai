@@ -27,9 +27,9 @@ from pathlib import Path
 from typing import Dict, List, Optional, Any, Tuple
 from datetime import datetime
 from functools import lru_cache
-from collections import OrderedDict
 
 from core.builtin_skills import builtin_skill_paths, read_seed
+from modules.agents.services.skill_cache import StampedSkillCache
 from core.security.git_sanitizer import (
     validate_git_url as _secure_validate_git_url,
     validate_branch as _secure_validate_branch,
@@ -184,42 +184,6 @@ def extract_repo_name(git_url: str) -> str:
 # LRU Cache for Resource Loading (Level 3)
 # ============================================================================
 
-class LRUCache:
-    """Simple LRU cache implementation"""
-    
-    def __init__(self, max_size: int):
-        self.cache = OrderedDict()
-        self.max_size = max_size
-    
-    def get(self, key: str) -> Optional[Any]:
-        """Get value and move to end (most recent)"""
-        if key not in self.cache:
-            return None
-        
-        self.cache.move_to_end(key)
-        return self.cache[key]
-    
-    def put(self, key: str, value: Any):
-        """Put value and evict oldest if needed"""
-        if key in self.cache:
-            self.cache.move_to_end(key)
-        else:
-            if len(self.cache) >= self.max_size:
-                # Remove oldest (first item)
-                self.cache.popitem(last=False)
-        
-        self.cache[key] = value
-    
-    def delete_prefix(self, prefix: str) -> None:
-        """Remove all cached items whose key starts with prefix"""
-        for key in [k for k in self.cache if isinstance(k, str) and k.startswith(prefix)]:
-            self.cache.pop(key, None)
-
-    def clear(self):
-        """Clear all cached items"""
-        self.cache.clear()
-
-
 def _resolve_and_validate_source_name(
     git_url: str, source_name: Optional[str]
 ) -> Tuple[Optional[str], Optional[str]]:
@@ -264,10 +228,11 @@ class SkillLoader:
         # Create base directory
         os.makedirs(SkillLoaderConfig.SKILLS_BASE_DIR, exist_ok=True)
         
-        # Initialize caches (keyed by skill.id to prevent cross-workspace collisions)
-        self.metadata_cache: Dict[int, Dict[str, Any]] = {}  # Level 1: {skill_id: metadata}
-        self.core_content_cache: Dict[int, str] = {}  # Level 2: {skill_id: core_content}
-        self.resource_cache = LRUCache(SkillLoaderConfig.RESOURCE_CACHE_SIZE)  # Level 3: LRU {f"{skill_id}:{path}": content}
+        # Keyed by skill.id (no cross-workspace collisions) and checked against the row's
+        # version on every read, so a write in any process shows on the next read.
+        self.metadata_cache = StampedSkillCache()  # Level 1
+        self.core_content_cache = StampedSkillCache()  # Level 2
+        self.resource_cache = StampedSkillCache(SkillLoaderConfig.RESOURCE_CACHE_SIZE)  # Level 3, part = resource path
         
         logger.info("SkillLoader initialized")
     
@@ -936,9 +901,10 @@ class SkillLoader:
         if not skill:
             return None
 
-        if skill.id is not None and skill.id in self.metadata_cache:
+        cached = self.metadata_cache.get(skill)
+        if cached is not None:
             logger.debug(f"Metadata cache hit: skill_id={skill.id}")
-            return dict(self.metadata_cache[skill.id])
+            return dict(cached)
 
         if skill.skill_metadata:
             metadata = dict(skill.skill_metadata)
@@ -954,8 +920,7 @@ class SkillLoader:
 
         metadata["id"] = skill.id
 
-        if skill.id is not None:
-            self.metadata_cache[skill.id] = metadata
+        self.metadata_cache.put(skill, metadata)
 
         logger.debug(f"Loaded metadata for skill_id={skill.id} ({skill.name})")
         return dict(metadata)
@@ -1105,15 +1070,15 @@ class SkillLoader:
         if not skill:
             return None
 
-        if skill.id is not None and skill.id in self.core_content_cache:
+        cached = self.core_content_cache.get(skill)
+        if cached is not None:
             logger.debug(f"Core content cache hit: skill_id={skill.id}")
-            return self.core_content_cache[skill.id]
+            return cached
 
         core_content = self._resolve_core_content(skill, db)
 
         if core_content:
-            if skill.id is not None:
-                self.core_content_cache[skill.id] = core_content
+            self.core_content_cache.put(skill, core_content)
             tokens = estimate_tokens(core_content)
             logger.info(f"Loaded core content for skill_id={skill.id} ({skill.name}): ~{tokens} tokens")
         else:
@@ -1170,12 +1135,10 @@ class SkillLoader:
             logger.warning(f"Rejected resource path for skill_id={skill.id} ({skill.name}): escapes base directory")
             return None
 
-        cache_key = f"{skill.id}:{resource_path}"
-        if skill.id is not None:
-            cached = self.resource_cache.get(cache_key)
-            if cached is not None:
-                logger.debug(f"Resource cache hit: {cache_key}")
-                return cached
+        cached = self.resource_cache.get(skill, resource_path)
+        if cached is not None:
+            logger.debug(f"Resource cache hit: skill_id={skill.id} {resource_path}")
+            return cached
 
         if not os.path.isfile(full_path):
             logger.warning(f"Resource not found: {full_path}")
@@ -1188,8 +1151,7 @@ class SkillLoader:
             logger.error(f"Error reading skill resource {full_path}: {e}", exc_info=True)
             return None
 
-        if skill.id is not None:
-            self.resource_cache.put(cache_key, content)
+        self.resource_cache.put(skill, content, resource_path)
 
         self._record_resource_load(skill, resource_path, content, db)
         return content
@@ -1293,10 +1255,10 @@ class SkillLoader:
     # ========================================================================
     
     def invalidate_skill(self, skill_id: int) -> None:
-        """Evict all cached progressive disclosure entries for a single skill ID."""
-        self.metadata_cache.pop(skill_id, None)
-        self.core_content_cache.pop(skill_id, None)
-        self.resource_cache.delete_prefix(f"{skill_id}:")
+        """Evict a skill's entries in this process; other processes see the write through the row stamp."""
+        self.metadata_cache.evict(skill_id)
+        self.core_content_cache.evict(skill_id)
+        self.resource_cache.evict(skill_id)
 
     def clear_caches(self):
         """Clear all caches"""

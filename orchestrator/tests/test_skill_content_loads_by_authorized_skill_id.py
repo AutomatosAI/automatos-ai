@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import sys
+from datetime import datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import UUID, uuid4
@@ -299,11 +300,11 @@ def test_invalidate_skill_evicts_only_target_skill_id(db_session, loader_instanc
 
     assert skill_a.id not in loader_instance.metadata_cache
     assert skill_a.id not in loader_instance.core_content_cache
-    assert loader_instance.resource_cache.get(f"{skill_a.id}:notes.md") is None
+    assert loader_instance.resource_cache.get(skill_a, "notes.md") is None
 
     assert skill_b.id in loader_instance.metadata_cache
     assert skill_b.id in loader_instance.core_content_cache
-    assert loader_instance.resource_cache.get(f"{skill_b.id}:notes.md") == "TENANT_B_RESOURCE_PUBLIC"
+    assert loader_instance.resource_cache.get(skill_b, "notes.md") == "TENANT_B_RESOURCE_PUBLIC"
 
 
 def test_marketplace_skill_still_loads_all_levels(client, db_session, tmp_path):
@@ -375,3 +376,68 @@ def test_level3_rejects_symlink_escape_and_sibling_prefix_bypass(client, db_sess
     )
     assert sibling_resp.status_code == 404
 
+
+def _load_all_levels(loader, skill, db_session):
+    return (
+        loader.load_metadata_for_skill(skill),
+        loader.load_core_for_skill(skill, db_session),
+        loader.load_resource_for_skill(skill, "notes.md", db=db_session),
+    )
+
+
+def test_every_orm_write_moves_updated_at():
+    """The row stamp relies on this: any ORM write to a skill row sets updated_at."""
+    assert Skill.__table__.c.updated_at.onupdate is not None
+
+
+def test_a_write_that_never_evicts_shows_in_every_loader(db_session, loader_instance, tmp_path):
+    """A writer in another process (a portability import, a git sync) evicts nothing here.
+
+    Two loaders stand for two API workers. Both cached the old row; after the write
+    both read the new body, metadata and resource on their next call.
+    """
+    _, _, skill, _ = _seed_colliding_skills(db_session, tmp_path)
+    other_worker = SkillLoader(db_session)
+    for loader in (loader_instance, other_worker):
+        assert _load_all_levels(loader, skill, db_session)[1] == "TENANT_A_PRIVATE_MARKER"
+
+    skill.prompt_template = "REIMPORTED_BODY"
+    skill.skill_metadata = {"name": "shared-skill-name", "secret_tag": "REIMPORTED_META"}
+    (Path(skill.filesystem_path) / "notes.md").write_text("REIMPORTED_RESOURCE", encoding="utf-8")
+    # Postgres's now() moves on every write; SQLite's CURRENT_TIMESTAMP is whole
+    # seconds, so within one test second the write moves it by hand.
+    skill.updated_at = (skill.updated_at or datetime(2026, 1, 1)) + timedelta(seconds=1)
+    db_session.commit()
+
+    for loader in (loader_instance, other_worker):
+        metadata, core, resource = _load_all_levels(loader, skill, db_session)
+        assert core == "REIMPORTED_BODY"
+        assert metadata["secret_tag"] == "REIMPORTED_META"
+        assert resource == "REIMPORTED_RESOURCE"
+
+
+def test_a_new_content_hash_alone_is_a_miss(db_session, loader_instance, tmp_path):
+    """A builtin refresh writes prompt_template and content_hash; the hash moves the stamp."""
+    _, _, skill, _ = _seed_colliding_skills(db_session, tmp_path)
+    updated_at = skill.updated_at
+    loader_instance.load_core_for_skill(skill, db_session)
+
+    skill.prompt_template = "REFRESHED_BUILTIN_BODY"
+    skill.content_hash = "f" * 64
+    skill.updated_at = updated_at
+    db_session.commit()
+
+    assert loader_instance.load_core_for_skill(skill, db_session) == "REFRESHED_BUILTIN_BODY"
+
+
+def test_an_unchanged_row_is_served_from_the_cache(db_session, loader_instance, tmp_path, monkeypatch):
+    _, _, skill, _ = _seed_colliding_skills(db_session, tmp_path)
+    calls = []
+    resolve = loader_instance._resolve_core_content
+    monkeypatch.setattr(
+        loader_instance, "_resolve_core_content", lambda row, db: calls.append(row.id) or resolve(row, db)
+    )
+
+    assert loader_instance.load_core_for_skill(skill, db_session) == "TENANT_A_PRIVATE_MARKER"
+    assert loader_instance.load_core_for_skill(skill, db_session) == "TENANT_A_PRIVATE_MARKER"
+    assert calls == [skill.id]
