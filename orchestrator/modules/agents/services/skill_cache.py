@@ -22,7 +22,8 @@ def row_stamp(skill: Any) -> Optional[RowStamp]:
     """The row's version as an entry records it; None for an unsaved row, which is never cached."""
     if getattr(skill, "id", None) is None:
         return None
-    return (skill.updated_at, skill.content_hash)
+    # getattr: callers may hand in a stand-in row (a test double) without the version columns.
+    return (getattr(skill, "updated_at", None), getattr(skill, "content_hash", None))
 
 
 class StampedSkillCache:
