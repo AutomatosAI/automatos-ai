@@ -17,9 +17,17 @@ import posixpath
 import re
 import tarfile
 import time
-import uuid
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+
+from session_limits import SandboxSessionNotFound
+from workspace_masks import (
+    WORKSPACE_MOUNT_PATH,
+    is_canonical_workspace_id,
+    masked_dir_paths,
+    masked_file_paths,
+    spec_fingerprint,
+)
 
 _SAFE_SESSION_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,80}$")
 _SAFE_IMAGE_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:/@-]{1,240}$")
@@ -27,8 +35,8 @@ _UID_GID_RE = re.compile(r"^(\d+):(\d+)$")
 _CA_CONTAINER_PATH = "/etc/ssl/certs/automatos-git-proxy-ca.crt"
 _MAX_ARTIFACT_BYTES = 2 * 1024 * 1024
 _SUPPORTED_EGRESS_MODES = frozenset({"proxy_only"})
-_SENSITIVE_ENTRY_NAMES = frozenset({".ssh", ".gitconfig", ".aws", ".gcp", ".workspace_meta.json", ".canvas"})
-_SENSITIVE_ENTRY_PREFIXES = (".task_env_",)
+_SPEC_LABEL = "automatos.sandbox.spec"
+_NO_SUCH_CONTAINER = "no such container"
 
 
 class RunnerConfigError(ValueError):
@@ -113,43 +121,35 @@ def _validate_rel_path(path: str, *, allow_dot: bool = False) -> str:
     return norm
 
 
-def _is_sensitive_entry(name: str) -> bool:
-    folded = name.lower()
-    return folded in _SENSITIVE_ENTRY_NAMES or folded.startswith(_SENSITIVE_ENTRY_PREFIXES)
-
-
 def _validate_workspace_id(workspace_id: str) -> str:
     clean = str(workspace_id or "").strip()
-    try:
-        if str(uuid.UUID(clean)) != clean:
-            raise RunnerConfigError("workspace_id must be a canonical lowercase UUID.")
-    except ValueError:
-        raise RunnerConfigError("workspace_id must be a canonical lowercase UUID.") from None
+    if not is_canonical_workspace_id(clean):
+        raise RunnerConfigError("workspace_id must be a canonical lowercase UUID.")
     return clean
 
 
 def _workspace_mount_args(workspace_id: str, workspaces_host_root: Optional[str]) -> List[str]:
-    """Build bind-mount args for a single workspace root, masking sensitive entries."""
+    """Bind-mount one workspace at /workspace and mask the worker's own state in it.
+
+    The masks come from ``workspace_masks`` (shared with the Kubernetes backend) and
+    are applied whether or not the entry exists: the worker creates both before it
+    asks for a session, so nothing is created on the host here. Secrets are never in
+    this directory when a runner is configured (the worker keeps them outside it).
+    """
     if not workspaces_host_root:
         raise RunnerConfigError("SANDBOX_WORKSPACES_HOST_ROOT must be configured to mount a workspace.")
     ws_id = _validate_workspace_id(workspace_id)
-    root_real = os.path.realpath(workspaces_host_root)
-    ws_dir = os.path.realpath(os.path.join(root_real, ws_id))
-    if os.path.dirname(ws_dir) != root_real or os.path.basename(ws_dir) != ws_id:
-        raise RunnerConfigError("Workspace mount path escapes SANDBOX_WORKSPACES_HOST_ROOT.")
+    root = posixpath.normpath(workspaces_host_root)
+    if not posixpath.isabs(root):
+        raise RunnerConfigError("SANDBOX_WORKSPACES_HOST_ROOT must be an absolute host path.")
+    ws_dir = posixpath.join(root, ws_id)
     if "docker.sock" in ws_dir:
         raise RunnerConfigError("Docker socket mounts are strictly forbidden.")
-    args: List[str] = ["--volume", f"{ws_dir}:/workspace:rw"]
-    if not os.path.isdir(ws_dir):
-        return args
-    for entry in sorted(os.listdir(ws_dir)):
-        if not _is_sensitive_entry(entry):
-            continue
-        full = os.path.join(ws_dir, entry)
-        if os.path.isdir(full):
-            args.extend(["--tmpfs", f"/workspace/{entry}:ro,noexec,nosuid,size=64k,mode=0000"])
-        else:
-            args.extend(["--volume", f"/dev/null:/workspace/{entry}:ro"])
+    args: List[str] = ["--volume", f"{ws_dir}:{WORKSPACE_MOUNT_PATH}:rw"]
+    for path in masked_dir_paths():
+        args.extend(["--tmpfs", f"{path}:ro,noexec,nosuid,size=64k,mode=0000"])
+    for path in masked_file_paths():
+        args.extend(["--volume", f"/dev/null:{path}:ro"])
     return args
 
 
@@ -180,6 +180,7 @@ def build_docker_run_argv(
         f"--pull={cfg.pull_policy}",
         "--name", cname,
         "--label", f"automatos.sandbox.session_id={session_id}",
+        "--label", f"{_SPEC_LABEL}={spec_fingerprint(spec)}",
         "--cap-drop=ALL",
         "--security-opt=no-new-privileges",
         "--read-only",
@@ -289,9 +290,51 @@ class DockerRunnerBackend:
                 f"Docker sandbox network '{self._cfg.network_name}' must exist with Internal=true. {detail}"
             )
 
+    def _session_info(self, spec: Mapping[str, Any], container_id: str, source_ip: Optional[str]) -> Dict[str, Any]:
+        session_id = str(spec["session_id"])
+        return {
+            "session_id": session_id,
+            "driver": self.backend_name,
+            "external_ref": container_id,
+            "source_ip": source_ip,
+            "workdir": WORKSPACE_MOUNT_PATH if spec.get("mount_workspace") else "/workspace/repo",
+            "workspace_id": str(spec.get("workspace_id") or ""),
+            "workspace_mounted": bool(spec.get("mount_workspace")),
+        }
+
+    async def _existing_spec(self, cname: str) -> Optional[str]:
+        """The spec label of a running container named ``cname``, or None."""
+        rc, out, _, _, _ = await _run_cmd(
+            [self._cfg.docker_bin, "inspect", "-f",
+             f'{{{{index .Config.Labels "{_SPEC_LABEL}"}}}}|{{{{.State.Running}}}}', cname],
+            timeout_s=10,
+        )
+        if rc != 0:
+            return None
+        label, _, running = out.decode("utf-8", errors="replace").strip().partition("|")
+        return label if running.strip().lower() == "true" else ""
+
+    async def _reuse_if_same(self, spec: Mapping[str, Any], cname: str) -> Optional[Dict[str, Any]]:
+        """Return the live container for this exact spec; remove one that differs.
+
+        A container left by an earlier worker or runner process with another spec
+        (no workspace mount, another image or limits) is never reused.
+        """
+        existing = await self._existing_spec(cname)
+        if existing is None:
+            return None
+        if existing == spec_fingerprint(spec):
+            self._sessions[str(spec["session_id"])] = cname
+            return self._session_info(spec, cname, await self._inspect_ip(cname))
+        await _run_cmd([self._cfg.docker_bin, "rm", "-f", cname], timeout_s=30)
+        return None
+
     async def create_session(self, spec: Mapping[str, Any]) -> Dict[str, Any]:
         cname, argv = build_docker_run_argv(spec, self._cfg)
         await self._verify_internal_network()
+        reused = await self._reuse_if_same(spec, cname)
+        if reused is not None:
+            return reused
         try:
             rc, out, err, _, _ = await _run_cmd(argv, timeout_s=60)
             if rc != 0:
@@ -300,14 +343,7 @@ class DockerRunnerBackend:
             session_id = str(spec["session_id"])
             self._sessions[session_id] = cname
             self._synced[session_id] = False
-            source_ip = await self._inspect_ip(cname)
-            return {
-                "session_id": session_id,
-                "driver": self.backend_name,
-                "external_ref": container_id,
-                "source_ip": source_ip,
-                "workdir": "/workspace" if spec.get("mount_workspace") else "/workspace/repo",
-            }
+            return self._session_info(spec, container_id, await self._inspect_ip(cname))
         except Exception:
             await _run_cmd([self._cfg.docker_bin, "rm", "-f", cname], timeout_s=15)
             raise
@@ -380,6 +416,8 @@ class DockerRunnerBackend:
         cap = max(256, min(int(max_output_bytes), 65536))
         cmd = [self._cfg.docker_bin, "exec", "-w", workdir, cname, "timeout", "-s", "KILL", "--", str(clamped_t), *argv]
         rc, out, err, duration_ms, truncated = await _run_cmd(cmd, timeout_s=clamped_t + 10, max_output_bytes=cap)
+        if rc != 0 and _NO_SUCH_CONTAINER in err.decode("utf-8", errors="replace").lower():
+            await self._raise_if_gone(session_id, cname)
         return {
             "exit_code": rc,
             "stdout": _scrub_gtok(out.decode("utf-8", errors="replace")),
@@ -387,6 +425,17 @@ class DockerRunnerBackend:
             "duration_ms": duration_ms,
             "truncated": truncated,
         }
+
+    async def _raise_if_gone(self, session_id: str, cname: str) -> None:
+        """Raise SandboxSessionNotFound when the container really is gone.
+
+        Checked with ``docker inspect`` so a command that merely prints the same
+        words is never mistaken for a missing session (and never run twice).
+        """
+        if await self._existing_spec(cname) is None:
+            self._sessions.pop(session_id, None)
+            self._synced.pop(session_id, None)
+            raise SandboxSessionNotFound(f"Sandbox session {session_id} no longer exists.")
 
     async def copy_files(self, session_id: str, files_b64: Mapping[str, str]) -> None:
         """Stream files via ``docker exec -i <cname> tar -x -C /workspace`` (works on --read-only)."""
@@ -438,5 +487,5 @@ class DockerRunnerBackend:
         cname = self._sessions.pop(session_id, None) or _container_name(session_id)
         rc, _, err, _, _ = await _run_cmd([self._cfg.docker_bin, "rm", "-f", cname], timeout_s=30)
         err_txt = err.decode("utf-8", errors="replace")
-        if rc != 0 and "no such container" not in err_txt.lower():
+        if rc != 0 and _NO_SUCH_CONTAINER not in err_txt.lower():
             raise RunnerExecError(_scrub_gtok(err_txt.strip() or "docker rm failed"))

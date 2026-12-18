@@ -15,7 +15,6 @@ import asyncio
 import contextlib
 import importlib.util
 import json
-import os
 import socket
 import sys
 import types
@@ -55,8 +54,6 @@ async def worker_server(monkeypatch, volume):
                         "WORKER_HEALTH_PORT": str(port), "AUTH_EDITION": "local",
                         "ENVIRONMENT": "development"}.items():
         monkeypatch.setenv(name, value)
-    if not os.environ.get("SANDBOX_RUNNER_URL") and "WORKSPACE_EXEC_ALLOW_LOCAL_HOST" not in os.environ:
-        monkeypatch.setenv("WORKSPACE_EXEC_ALLOW_LOCAL_HOST", "true")
     worker = load_worker_main(monkeypatch, volume).WorkspaceWorker()
     server = asyncio.create_task(worker._health_server())
     base = f"http://127.0.0.1:{port}"

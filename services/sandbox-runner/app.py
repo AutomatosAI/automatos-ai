@@ -5,12 +5,21 @@ Authenticates callers via constant-time ``SANDBOX_RUNNER_TOKEN`` bearer check (o
 ingress in Enterprise Kubernetes deployments).
 """
 
+import asyncio
+import contextlib
 import hmac
 import os
-from typing import Any, Dict, List, Optional, Protocol
+from typing import Any, AsyncIterator, Dict, List, Optional, Protocol
 
 from fastapi import Depends, FastAPI, Header, HTTPException
 from pydantic import BaseModel, Field
+from session_limits import (
+    RunnerLimits,
+    SandboxSessionNotFound,
+    SessionCapacityError,
+    WorkspaceSessionTracker,
+    run_idle_reaper,
+)
 
 
 class RunnerBackend(Protocol):
@@ -80,18 +89,53 @@ def _make_auth_dependency(expected_token: str):
     return verify_token
 
 
-def _register_session_routes(app: FastAPI, backend: RunnerBackend, auth_dep: Any) -> None:
+async def _create_tracked_session(
+    backend: RunnerBackend, tracker: WorkspaceSessionTracker, req: CreateSessionRequest,
+) -> Dict[str, Any]:
+    """Create a session; a workspace session needs a free slot (429 when none)."""
+    try:
+        if req.mount_workspace:
+            tracker.admit(req.session_id)
+        return await backend.create_session(req.model_dump())
+    except SessionCapacityError as exc:
+        raise HTTPException(status_code=429, detail=str(exc)) from None
+    except ValueError as exc:
+        tracker.forget(req.session_id)
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except RuntimeError as exc:
+        tracker.forget(req.session_id)
+        raise HTTPException(status_code=502, detail=str(exc)) from None
+
+
+async def _exec_tracked(
+    backend: RunnerBackend, tracker: WorkspaceSessionTracker, session_id: str, req: ExecRequest,
+) -> Dict[str, Any]:
+    """Run argv in a session; 404 when its container or pod is gone, so the caller recreates it."""
+    tracker.touch(session_id)
+    try:
+        return await backend.exec(
+            session_id, argv=req.argv, cwd=req.cwd, timeout_s=req.timeout_s,
+            max_output_bytes=max(256, min(int(req.max_output_bytes), 65536)),
+        )
+    except SandboxSessionNotFound as exc:
+        tracker.forget(session_id)
+        raise HTTPException(status_code=404, detail=str(exc)) from None
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from None
+    except RuntimeError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from None
+
+
+def _register_session_routes(
+    app: FastAPI, backend: RunnerBackend, auth_dep: Any, tracker: WorkspaceSessionTracker,
+) -> None:
     @app.post("/v1/sessions", dependencies=[auth_dep])
     async def create_session(req: CreateSessionRequest) -> Dict[str, Any]:
-        try:
-            return await backend.create_session(req.model_dump())
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from None
-        except RuntimeError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from None
+        return await _create_tracked_session(backend, tracker, req)
 
     @app.post("/v1/sessions/{session_id}/sync-repo", dependencies=[auth_dep])
     async def sync_repo(session_id: str, req: SyncRepoRequest) -> Dict[str, Any]:
+        tracker.touch(session_id)
         try:
             return await backend.sync_repo(
                 session_id, proxy_url=req.proxy_url, repo=req.repo,
@@ -104,6 +148,7 @@ def _register_session_routes(app: FastAPI, backend: RunnerBackend, auth_dep: Any
 
     @app.delete("/v1/sessions/{session_id}", dependencies=[auth_dep])
     async def destroy_session(session_id: str) -> Dict[str, str]:
+        tracker.forget(session_id)
         try:
             await backend.destroy_session(session_id)
             return {"status": "destroyed"}
@@ -111,21 +156,16 @@ def _register_session_routes(app: FastAPI, backend: RunnerBackend, auth_dep: Any
             raise HTTPException(status_code=502, detail=str(exc)) from None
 
 
-def _register_io_routes(app: FastAPI, backend: RunnerBackend, auth_dep: Any) -> None:
+def _register_io_routes(
+    app: FastAPI, backend: RunnerBackend, auth_dep: Any, tracker: WorkspaceSessionTracker,
+) -> None:
     @app.post("/v1/sessions/{session_id}/exec", dependencies=[auth_dep])
     async def exec_cmd(session_id: str, req: ExecRequest) -> Dict[str, Any]:
-        try:
-            return await backend.exec(
-                session_id, argv=req.argv, cwd=req.cwd, timeout_s=req.timeout_s,
-                max_output_bytes=max(256, min(int(req.max_output_bytes), 65536)),
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from None
-        except RuntimeError as exc:
-            raise HTTPException(status_code=502, detail=str(exc)) from None
+        return await _exec_tracked(backend, tracker, session_id, req)
 
     @app.post("/v1/sessions/{session_id}/files", dependencies=[auth_dep])
     async def copy_files(session_id: str, req: CopyFilesRequest) -> Dict[str, str]:
+        tracker.touch(session_id)
         try:
             await backend.copy_files(session_id, req.files_b64)
             return {"status": "ok"}
@@ -136,6 +176,7 @@ def _register_io_routes(app: FastAPI, backend: RunnerBackend, auth_dep: Any) -> 
 
     @app.post("/v1/sessions/{session_id}/artifacts", dependencies=[auth_dep])
     async def read_artifacts(session_id: str, req: ReadArtifactsRequest) -> Dict[str, Any]:
+        tracker.touch(session_id)
         try:
             return {"files_b64": await backend.read_artifacts(session_id, req.paths)}
         except ValueError as exc:
@@ -144,20 +185,44 @@ def _register_io_routes(app: FastAPI, backend: RunnerBackend, auth_dep: Any) -> 
             raise HTTPException(status_code=502, detail=str(exc)) from None
 
 
+def _idle_reaper_lifespan(backend: RunnerBackend, tracker: WorkspaceSessionTracker, interval_s: int):
+    """Run the idle workspace-session reaper for as long as the server runs."""
+
+    @contextlib.asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        reaper = asyncio.create_task(run_idle_reaper(backend, tracker, interval_s))
+        try:
+            yield
+        finally:
+            reaper.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await reaper
+
+    return lifespan
+
+
 def create_runner_app(
     backend: RunnerBackend,
     *,
     auth_token: Optional[str] = None,
+    limits: Optional[RunnerLimits] = None,
 ) -> FastAPI:
     """Build the standalone FastAPI runner application for a given backend."""
     token = auth_token if auth_token is not None else (os.getenv("SANDBOX_RUNNER_TOKEN") or "").strip()
     auth_dep = Depends(_make_auth_dependency(token))
-    app = FastAPI(title="Automatos Sandbox Runner", version="1.0.0")
+    resolved_limits = limits or RunnerLimits.from_env()
+    tracker = WorkspaceSessionTracker(resolved_limits)
+    app = FastAPI(
+        title="Automatos Sandbox Runner",
+        version="1.0.0",
+        lifespan=_idle_reaper_lifespan(backend, tracker, resolved_limits.reaper_interval_seconds),
+    )
+    app.state.session_tracker = tracker
 
     @app.get("/healthz")
     async def healthz() -> Dict[str, str]:
         return {"status": "ok", "backend": backend.backend_name}
 
-    _register_session_routes(app, backend, auth_dep)
-    _register_io_routes(app, backend, auth_dep)
+    _register_session_routes(app, backend, auth_dep, tracker)
+    _register_io_routes(app, backend, auth_dep, tracker)
     return app
