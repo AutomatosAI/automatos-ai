@@ -1,7 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 
-import { McpConnectorsSection } from '../mcp-connectors-section'
+import { McpConnectorsSection, type McpServerView } from '../mcp-connectors-section'
 
 const getMock = vi.fn()
 const putMock = vi.fn()
@@ -112,4 +112,74 @@ describe('McpConnectorsSection (PRD-295 S2.2)', () => {
       )
     })
   })
+
+  it("opens a saved server's values on Edit and saves them all back with the change", async () => {
+    getMock.mockResolvedValue({ servers: [savedServer({ agents: [] })] })
+    putMock.mockResolvedValue({})
+
+    render(<McpConnectorsSection />)
+    expect(await screen.findByText(/no agents: no agent can use it/)).toBeTruthy()
+    fireEvent.click(screen.getByLabelText('Edit MCP wgercatalogue'))
+
+    const slug = screen.getByPlaceholderText('e.g. githubmcp') as HTMLInputElement
+    expect(slug.value).toBe('wgercatalogue')
+    expect(slug.readOnly).toBe(true)
+    expect((screen.getByPlaceholderText('list_issues, get_pull_request') as HTMLInputElement).value).toBe(
+      'search_ingredients, get_ingredient',
+    )
+    expect(screen.getByLabelText('search_ingredients: Only reads')).toBeChecked()
+    expect(screen.getByLabelText('get_ingredient: Only reads')).toBeChecked()
+    expect(screen.getByRole('alert').textContent).toMatch(/No agents listed/)
+
+    fireEvent.change(screen.getByPlaceholderText(/Type agent IDs/), { target: { value: '700, 701' } })
+    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.click(screen.getByText('Save changes'))
+
+    await waitFor(() => {
+      expect(putMock).toHaveBeenCalledWith('/api/mcp-connectors/wgercatalogue', {
+        display_name: 'Fourteen catalogue',
+        endpoint_url: 'https://catalogue.example.test/mcp',
+        credential_id: 7,
+        allow_tools: ['search_ingredients', 'get_ingredient'],
+        max_tools: 30,
+        trust_read_only_hints: false,
+        read_only_tools: ['search_ingredients', 'get_ingredient'],
+        agents: [700, 701],
+      })
+      expect(screen.getByText('Saved MCP server "wgercatalogue".')).toBeTruthy()
+    })
+  })
+
+  it('opens Add empty after an Edit was closed', async () => {
+    getMock.mockResolvedValue({ servers: [savedServer({ agents: [700] })] })
+
+    render(<McpConnectorsSection />)
+    expect(await screen.findByText(/1 agent\(s\)/)).toBeTruthy()
+    fireEvent.click(screen.getByLabelText('Edit MCP wgercatalogue'))
+    fireEvent.click(screen.getByText('Close'))
+    fireEvent.click(screen.getByText('Add MCP Server'))
+
+    const slug = screen.getByPlaceholderText('e.g. githubmcp') as HTMLInputElement
+    expect(slug.value).toBe('')
+    expect(slug.readOnly).toBe(false)
+    expect(screen.getByText('Register MCP Server')).toBeTruthy()
+  })
 })
+
+function savedServer(changes: Partial<McpServerView>): McpServerView {
+  return {
+    name: 'wgercatalogue',
+    display_name: 'Fourteen catalogue',
+    endpoint_url: 'https://catalogue.example.test/mcp',
+    credential_id: 7,
+    allow_tools: ['search_ingredients', 'get_ingredient'],
+    max_tools: 30,
+    trust_read_only_hints: false,
+    read_only_tools: ['search_ingredients', 'get_ingredient'],
+    agents: [],
+    discovered_tool_count: 28,
+    effective_tool_count: 2,
+    tools: [],
+    ...changes,
+  }
+}
