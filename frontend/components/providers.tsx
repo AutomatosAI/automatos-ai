@@ -4,6 +4,7 @@
 import { ClerkProvider } from '@clerk/nextjs'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MotionConfig } from 'framer-motion'
+import { useTheme } from 'next-themes'
 import { useState } from 'react'
 import { ThemeProvider } from './theme-provider'
 import { WorkspaceProvider } from './workspace-provider'
@@ -33,14 +34,70 @@ import { EnterpriseSessionProvider } from './enterprise/enterprise-session-provi
 // picker entry like any other theme (D1a); the default stays `system` until
 // the Wave-4 pass is signed (D1b).
 
+const CLERK_SHARED_VARIABLES = {
+  fontFamily: 'system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif',
+  borderRadius: '0.5rem', // Studio uses 6-10px corners
+}
+
+const CLERK_LIGHT_VARIABLES = {
+  ...CLERK_SHARED_VARIABLES,
+  colorPrimary: '#1a1814',         // near-black — positive primary
+  colorTextOnPrimaryBackground: '#fbf8f1',
+  colorBackground: '#ffffff',      // white paper card
+  colorText: '#1a1814',            // warm ink
+  colorInputBackground: '#fbf8f1', // cream surface
+  colorInputText: '#1a1814',
+  colorTextSecondary: '#5a5448',   // muted ink
+  colorNeutral: '#1a1814',
+  colorDanger: '#c44a1a',          // burnt orange — consequence
+}
+
+// Matches `.studio.dark` tokens in app/globals.css:L290-L308.
+const CLERK_DARK_VARIABLES = {
+  ...CLERK_SHARED_VARIABLES,
+  colorPrimary: '#f0e8db',         // cream CTA on dark ink (--primary: 38 40% 90%)
+  colorTextOnPrimaryBackground: '#1a1714',
+  colorBackground: '#221f1c',      // dark paper card (--card: 30 10% 12%)
+  colorText: '#f0e8db',            // cream text (--foreground: 38 40% 90%)
+  colorInputBackground: '#1a1714', // ink ground (--background: 30 12% 9%)
+  colorInputText: '#f0e8db',
+  colorTextSecondary: '#b0a38d',   // muted cream (--muted-foreground: 38 18% 62%)
+  colorNeutral: '#f0e8db',
+  colorDanger: '#e86235',          // lifted burnt orange (--destructive: 15 80% 56%)
+}
+
+const CLERK_ELEMENTS = {
+  card: 'border border-border bg-card',
+  headerTitle: 'text-foreground',
+  headerSubtitle: 'text-muted-foreground',
+  socialButtonsBlockButton:
+    'bg-card hover:bg-secondary text-foreground border border-border rounded-md',
+  socialButtonsProviderIcon__github: 'dark:invert',
+  dividerLine: 'bg-border',
+  dividerText: 'text-muted-foreground',
+  formFieldLabel: 'text-foreground',
+  formFieldInput:
+    'bg-background border border-border text-foreground placeholder:text-muted-foreground rounded-md',
+  formButtonPrimary:
+    'bg-primary hover:bg-primary/90 text-primary-foreground rounded-md',
+  footer: 'bg-card bg-none border-t border-border',
+  footerAction: 'bg-transparent',
+  footerActionText: 'text-muted-foreground',
+  footerActionLink: 'text-primary hover:text-primary/80',
+}
+
 // PRD-175 (F008): the auth boundary is edition-conditional and is the ONLY thing
-// that differs between editions — everything below it (RoleProvider, ThemeProvider,
+// that differs between editions — everything below it (RoleProvider,
 // WorkspaceProvider, children) is identical. In `saas` the boundary is Clerk +
 // ClerkApiClientProvider (the real token getter); in `local` it is LocalAuthProvider
 // (a no-op token getter over the same seam), and NO Clerk symbol executes.
 // PRD-277 US-501: in `enterprise` it is EnterpriseSessionProvider (the API's session cookie, who
 // the person is from the API), and again NO Clerk symbol executes.
-function AuthBoundary({ children }: { children: React.ReactNode }) {
+export function AuthBoundary({ children }: { children: React.ReactNode }) {
+  // Default to dark before client hydration to match ThemeProvider defaultTheme="dark".
+  const { resolvedTheme } = useTheme()
+  const variables = resolvedTheme === 'light' ? CLERK_LIGHT_VARIABLES : CLERK_DARK_VARIABLES
+
   if (isEnterprise) {
     return <EnterpriseSessionProvider>{children}</EnterpriseSessionProvider>
   }
@@ -51,36 +108,11 @@ function AuthBoundary({ children }: { children: React.ReactNode }) {
     <ClerkProvider
       signInFallbackRedirectUrl="/"
       signUpFallbackRedirectUrl="/"
-      // Clerk theming — Studio-aligned. Studio is the locked rebrand direction,
-      // so the Clerk surfaces (sign-in/sign-up/user menu/avatar ring) use the
-      // Studio palette across all themes. Reads as brand-coherent in classic
-      // mode too because Studio's primary (near-black) is a neutral.
-      // PRD §1 semantic lock + audit cross-cutting A.
+      // Clerk theming — Studio-aligned and synced with next-themes light/dark mode.
       appearance={{
         baseTheme: undefined,
-        variables: {
-          colorPrimary: '#1a1814',         // near-black — positive primary
-          colorBackground: '#ffffff',      // white paper card
-          colorText: '#1a1814',            // warm ink
-          colorInputBackground: '#fbf8f1', // cream surface
-          colorInputText: '#1a1814',
-          colorTextSecondary: '#5a5448',   // muted ink
-          colorDanger: '#c44a1a',          // burnt orange — consequence
-          fontFamily: 'system-ui, -apple-system, BlinkMacSystemFont, Segoe UI, Roboto, sans-serif',
-          borderRadius: '0.5rem',          // Studio uses 6-10px corners
-        },
-        elements: {
-          card: 'border border-border bg-card',
-          headerTitle: 'text-foreground',
-          headerSubtitle: 'text-muted-foreground',
-          socialButtonsBlockButton:
-            'bg-card hover:bg-secondary text-foreground border border-border rounded-md',
-          formFieldInput:
-            'bg-background border border-border text-foreground placeholder:text-muted-foreground rounded-md',
-          formButtonPrimary:
-            'bg-primary hover:bg-primary/90 text-primary-foreground rounded-md',
-          footerActionLink: 'text-primary hover:text-primary/80',
-        },
+        variables,
+        elements: CLERK_ELEMENTS,
         layout: {
           logoImageUrl: '/brand/automatos-mark-hi.png',
         },
@@ -119,20 +151,20 @@ export function Providers({ children, initialUiStyle, initialTone, initialTheme 
   }))
 
   return (
-    <AuthBoundary>
-      {/* framer-motion ignores the reader's motion preference unless asked: "user" skips its transform
-          and layout animations when they want reduced motion, as globals.css does for CSS motion. */}
-      <MotionConfig reducedMotion="user">
-      <RoleProvider>
-        <ThemeProvider
-          attribute="class"
-          defaultTheme="dark"
-          enableSystem
-          themes={['light', 'dark']}
-          storageKey="automatos-theme"
-          disableTransitionOnChange
-          forcedTheme={lookTone}
-        >
+    <ThemeProvider
+      attribute="class"
+      defaultTheme="dark"
+      enableSystem
+      themes={['light', 'dark']}
+      storageKey="automatos-theme"
+      disableTransitionOnChange
+      forcedTheme={lookTone}
+    >
+      <AuthBoundary>
+        {/* framer-motion ignores the reader's motion preference unless asked: "user" skips its transform
+            and layout animations when they want reduced motion, as globals.css does for CSS motion. */}
+        <MotionConfig reducedMotion="user">
+        <RoleProvider>
           <UiStyleProvider initialStyle={initialUiStyle} installedTheme={initialTheme}>
           <QueryClientProvider client={queryClient}>
             <WorkspaceProvider>
@@ -169,9 +201,9 @@ export function Providers({ children, initialUiStyle, initialTone, initialTheme 
             </WorkspaceProvider>
           </QueryClientProvider>
           </UiStyleProvider>
-        </ThemeProvider>
-      </RoleProvider>
-      </MotionConfig>
-    </AuthBoundary>
+        </RoleProvider>
+        </MotionConfig>
+      </AuthBoundary>
+    </ThemeProvider>
   )
 }
