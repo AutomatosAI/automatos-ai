@@ -27,21 +27,28 @@ def _uuid(val: Any) -> UUID:
 
 
 def _workspace_agents(db: Any, workspace_id: Any, agent_ids: Iterable[int]) -> List[Any]:
-    """The workspace's agents with these ids; no query when there are none."""
+    """The workspace's agents with these ids, locked for this transaction so a concurrent edit of the
+    same agent cannot write its whole configuration over this one; no query when there are none."""
     from core.models import Agent
 
     ids = sorted(set(agent_ids))
     if not ids:
         return []
-    return db.query(Agent).filter(Agent.workspace_id == _uuid(workspace_id), Agent.id.in_(ids)).all()
+    query = db.query(Agent).filter(Agent.workspace_id == _uuid(workspace_id), Agent.id.in_(ids))
+    return query.with_for_update().all()
 
 
-def checked_workspace_agents(db: Any, workspace_id: Any, agent_ids: Iterable[int]) -> Dict[int, Any]:
-    """The workspace's agents ``agent_ids`` name, by id; ``McpConfigError`` when an id names no agent of
-    this workspace (another workspace's agent reads the same as a missing one)."""
+def checked_workspace_agents(
+    db: Any, workspace_id: Any, agent_ids: Iterable[int], *, already: Iterable[int] = (),
+) -> Dict[int, Any]:
+    """The workspace's agents ``agent_ids`` name, by id; ``McpConfigError`` when a newly listed id names no
+    agent of this workspace (another workspace's agent reads the same as a missing one). An id the server
+    ``already`` listed whose agent is gone (deleted since) is dropped without a refusal, so the form can
+    still be saved."""
     wanted = sorted(set(agent_ids))
     found = {int(agent.id): agent for agent in _workspace_agents(db, workspace_id, wanted)}
-    missing = [str(agent_id) for agent_id in wanted if agent_id not in found]
+    stored = set(already)
+    missing = [str(agent_id) for agent_id in wanted if agent_id not in found and agent_id not in stored]
     if missing:
         raise McpConfigError("These agent ids name no agent of this workspace: " + ", ".join(missing) + ".")
     return found
@@ -85,7 +92,7 @@ def revoke_server_from_agents(db: Any, workspace_id: Any, server_name: str) -> N
     """Take ``server_name`` off every agent of the workspace that lists it."""
     from core.models import Agent
 
-    for agent in db.query(Agent).filter(Agent.workspace_id == _uuid(workspace_id)).all():
+    for agent in db.query(Agent).filter(Agent.workspace_id == _uuid(workspace_id)).with_for_update().all():
         configuration = agent.configuration if isinstance(agent.configuration, Mapping) else {}
         raw = configuration.get(AGENT_CONFIG_KEY)
         if isinstance(raw, (list, tuple)) and any(_names_this_server(entry, server_name) for entry in raw):

@@ -274,7 +274,7 @@ def _a_keys_turn_may_run(resolved: ResolvedMcpTool, trace: str) -> bool:
 
     if not server_key_turn() or not admin_marked_read(resolved.server, resolved.tool_meta):
         return False
-    logger.info("[tool-trace %s] server key turn may run MCP read '%s'", trace, resolved.full_name)
+    logger.debug("[tool-trace %s] server key turn: MCP read '%s' passes the key's scopes", trace, resolved.full_name)
     return True
 
 

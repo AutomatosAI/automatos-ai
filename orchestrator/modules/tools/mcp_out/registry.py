@@ -245,18 +245,23 @@ def _checked_endpoint_and_limits(endpoint_url: str, max_tools: int, agent_ids: S
     return url
 
 
-def _server_row(db: Any, ws_uuid: UUID, tid: str, display_name: str) -> Any:
-    """The workspace's stored row for ``tid``, or a new one added to the session."""
+def _stored_row(db: Any, ws_uuid: UUID, tid: str) -> Any:
+    """The workspace's stored row for ``tid``, or None."""
     from core.models.tool_assignments import WorkspaceToolConfig
 
-    row = (
+    return (
         db.query(WorkspaceToolConfig)
         .filter(WorkspaceToolConfig.workspace_id == ws_uuid, WorkspaceToolConfig.tool_id == tid)
         .first()
     )
-    if row is None:
-        row = WorkspaceToolConfig(workspace_id=ws_uuid, tool_id=tid, display_name=display_name)
-        db.add(row)
+
+
+def _new_row(db: Any, ws_uuid: UUID, tid: str, display_name: str) -> Any:
+    """A new row for ``tid``, added to the session."""
+    from core.models.tool_assignments import WorkspaceToolConfig
+
+    row = WorkspaceToolConfig(workspace_id=ws_uuid, tool_id=tid, display_name=display_name)
+    db.add(row)
     return row
 
 
@@ -291,12 +296,12 @@ def install_mcp_server(
     read_only = _checked_read_only_tools(allow, read_only_tools)
     url = _checked_endpoint_and_limits(endpoint_url, max_tools, agent_ids)
     _validate_bound_credential(db, workspace_id, credential_id, url)
-    agent_set = sorted({int(a) for a in agent_ids if isinstance(a, int) and not isinstance(a, bool)})
-    agents = checked_workspace_agents(db, workspace_id, agent_set)
-
-    ws_uuid = _uuid(workspace_id)
-    row = _server_row(db, ws_uuid, tool_id_for(slug), display_name or slug)
-    previous_agents = _stored_agent_ids(row)
+    agent_set = {int(a) for a in agent_ids if isinstance(a, int) and not isinstance(a, bool)}
+    ws_uuid, tid = _uuid(workspace_id), tool_id_for(slug)
+    stored = _stored_row(db, ws_uuid, tid)
+    previous_agents = _stored_agent_ids(stored) if stored is not None else ()
+    agents = checked_workspace_agents(db, workspace_id, agent_set, already=previous_agents)
+    row = stored if stored is not None else _new_row(db, ws_uuid, tid, display_name or slug)
     row.display_name = (display_name or slug).strip()[:120]
     row.enabled = True
     row.credential_id = int(credential_id) if credential_id is not None else None
@@ -306,7 +311,7 @@ def install_mcp_server(
         "read_only_tools": list(read_only),
         "max_tools": int(max_tools),
         "trust_read_only_hints": bool(trust_read_only_hints),
-        "agents": agent_set,
+        "agents": sorted(agents),
     }
     if not isinstance(row.cached_metadata, dict):
         row.cached_metadata = {"tools": []}

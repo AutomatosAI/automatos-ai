@@ -62,6 +62,10 @@ class _Query:
     def all(self) -> List[Any]:
         return [row for row in self.db.rows(self.model) if all(_matches(row, c) for c in self.criteria)]
 
+    def with_for_update(self) -> "_Query":
+        self.db.locked.append(self.model)
+        return self
+
     def first(self) -> Any:
         found = self.all()
         return found[0] if found else None
@@ -79,6 +83,7 @@ class _DB:
 
         self.stored: Dict[Any, List[Any]] = {Agent: list(agents), WorkspaceToolConfig: list(servers)}
         self.commits = 0
+        self.locked: List[Any] = []
 
     def rows(self, model: Any) -> List[Any]:
         return self.stored.setdefault(model, [])
@@ -138,6 +143,30 @@ def test_another_workspaces_agent_or_a_missing_one_is_refused_before_anything_is
     from core.models.tool_assignments import WorkspaceToolConfig
 
     assert db.rows(WorkspaceToolConfig) == []
+
+
+def test_the_agents_written_are_locked_for_the_transaction():
+    from core.models import Agent
+
+    db = _DB(_agent(1), _agent(2, mcp_servers=["wger"]))
+    _install(db, [1, 2])
+    _install(db, [1])
+    assert db.locked and set(db.locked) == {Agent}
+    db.locked.clear()
+    mcp_registry.remove_mcp_server(db, WS, "wger")
+    assert db.locked == [Agent]
+
+
+def test_an_agent_deleted_since_does_not_stop_the_form_being_saved():
+    from core.models import Agent
+
+    db = _DB(_agent(1), _agent(2))
+    _install(db, [1, 2])
+    db.stored[Agent] = [row for row in db.rows(Agent) if row.id != 2]
+    server = _install(db, [1, 2])
+    assert server.agents == (1,)
+    with pytest.raises(McpConfigError, match="name no agent of this workspace: 7"):
+        _install(db, [1, 7])
 
 
 def test_the_route_answers_422_for_another_workspaces_agent():
