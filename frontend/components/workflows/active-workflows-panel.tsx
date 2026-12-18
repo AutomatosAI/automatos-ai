@@ -377,20 +377,20 @@ export function ActiveWorkflowsPanel({ onWorkflowClick, onPlaybookRunClick: onRe
             className="pl-10 pr-10"
           />
           {searchQuery && (
-            <Button
+            <Button aria-label="Clear search"
               variant="ghost"
               size="sm"
               onClick={() => setSearchQuery('')}
               className="absolute right-1 top-1/2 transform -translate-y-1/2 h-7 w-7 p-0"
             >
-              <X className="w-4 h-4" />
+              <X className="w-4 h-4" aria-hidden="true" />
             </Button>
           )}
         </div>
 
         <Select value={statusFilter} onValueChange={setStatusFilter}>
-          <SelectTrigger className="w-[180px]">
-            <Filter className="w-4 h-4 mr-2" />
+          <SelectTrigger aria-label="Filter workflows by status" className="w-[180px]">
+            <Filter className="w-4 h-4 mr-2" aria-hidden="true" />
             <SelectValue placeholder="Filter by status" />
           </SelectTrigger>
           <SelectContent>
@@ -551,8 +551,8 @@ export function ActiveWorkflowsPanel({ onWorkflowClick, onPlaybookRunClick: onRe
 
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="sm" onClick={(e) => e.stopPropagation()}>
-                          <MoreVertical className="w-4 h-4" />
+                        <Button aria-label="Workflow actions" variant="ghost" size="sm" onClick={(e) => e.stopPropagation()}>
+                          <MoreVertical className="w-4 h-4" aria-hidden="true" />
                         </Button>
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
@@ -764,9 +764,9 @@ export function ActiveWorkflowsPanel({ onWorkflowClick, onPlaybookRunClick: onRe
           </DialogHeader>
           <div className="space-y-4 py-4">
             <div className="space-y-2">
-              <label className="text-sm font-medium">Delete workflows older than:</label>
+              <label htmlFor="cleanup-workflows-days" className="text-sm font-medium">Delete workflows older than:</label>
               <Select value={cleanupDays} onValueChange={setCleanupDays}>
-                <SelectTrigger>
+                <SelectTrigger id="cleanup-workflows-days">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

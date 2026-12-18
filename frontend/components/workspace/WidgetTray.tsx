@@ -162,7 +162,7 @@ export function WidgetTray() {
                     )}
                     onClick={() => removeWidget(id)}
                   >
-                    <X className="h-3 w-3" />
+                    <X className="h-3 w-3" aria-hidden="true" />
                   </Button>
                 </div>
               )

@@ -109,7 +109,7 @@ export function MetricsOverviewCard({
                 value={selectedExecutionId ?? undefined}
                 onValueChange={onSelectExecution}
               >
-                <SelectTrigger className="w-[220px]">
+                <SelectTrigger aria-label="Select execution" className="w-[220px]">
                   <SelectValue placeholder="Select execution" />
                 </SelectTrigger>
                 <SelectContent>

@@ -179,7 +179,7 @@ export function ImportGitModal({ open, onOpenChange, onSuccess }: ImportGitModal
             <div className="space-y-2">
               <Label htmlFor="branch">Git Branch</Label>
               <Select value={branch} onValueChange={setBranch} disabled={loading}>
-                <SelectTrigger>
+                <SelectTrigger id="branch">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

@@ -215,18 +215,18 @@ function AutoChatTab({ currentPage, onClose }: { currentPage: string; onClose?: 
             size="sm"
             onClick={startNewThread}
             className="h-6 w-6 p-0 shrink-0 text-muted-foreground hover:text-foreground"
-            title="New thread"
+            title="New thread" aria-label="New thread"
           >
-            <Plus className="w-3.5 h-3.5" />
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
           </Button>
           <Button
             variant="ghost"
             size="sm"
             onClick={openFullChat}
             className="h-6 w-6 p-0 shrink-0 text-muted-foreground hover:text-foreground"
-            title="Open in full chat"
+            title="Open in full chat" aria-label="Open in full chat"
           >
-            <ArrowUpRight className="w-3.5 h-3.5" />
+            <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
           </Button>
         </div>
 
@@ -440,22 +440,22 @@ function WidgetConversation({
             className="flex-1 text-sm h-9 bg-secondary/30 border-border/50"
           />
           {isLoading ? (
-            <Button
+            <Button aria-label="Stop generating"
               size="sm"
               variant="ghost"
               onClick={stop}
               className="h-9 w-9 p-0 shrink-0"
             >
-              <X className="w-4 h-4" />
+              <X className="w-4 h-4" aria-hidden="true" />
             </Button>
           ) : (
-            <Button
+            <Button aria-label="Send message"
               size="sm"
               onClick={handleSend}
               disabled={!inputValue.trim()}
               className="h-9 w-9 p-0 shrink-0 bg-primary/80 hover:bg-primary"
             >
-              <Send className="w-4 h-4" />
+              <Send className="w-4 h-4" aria-hidden="true" />
             </Button>
           )}
         </div>
@@ -621,13 +621,13 @@ export function AutoWidget({
                   <p className="text-[10px] text-muted-foreground">Your AI assistant</p>
                 </div>
               </div>
-              <Button
+              <Button aria-label="Close chat widget"
                 variant="ghost"
                 size="sm"
                 onClick={() => setIsOpen(false)}
                 className="text-muted-foreground hover:text-foreground h-7 w-7 p-0"
               >
-                <X className="w-4 h-4" />
+                <X className="w-4 h-4" aria-hidden="true" />
               </Button>
             </div>
 
@@ -683,9 +683,9 @@ export function AutoWidget({
 
                     <div className="grid grid-cols-2 gap-2">
                       <div className="space-y-1">
-                        <Label className="text-xs">Severity</Label>
+                        <Label htmlFor="chat-widget-severity" className="text-xs">Severity</Label>
                         <Select value={severity} onValueChange={setSeverity} disabled={formState === 'loading'}>
-                          <SelectTrigger className="text-sm">
+                          <SelectTrigger id="chat-widget-severity" className="text-sm">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -696,9 +696,9 @@ export function AutoWidget({
                         </Select>
                       </div>
                       <div className="space-y-1">
-                        <Label className="text-xs">Category</Label>
+                        <Label htmlFor="chat-widget-category" className="text-xs">Category</Label>
                         <Select value={category} onValueChange={setCategory} disabled={formState === 'loading'}>
-                          <SelectTrigger className="text-sm">
+                          <SelectTrigger id="chat-widget-category" className="text-sm">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -716,14 +716,14 @@ export function AutoWidget({
                       {screenshot ? (
                         <div className="relative rounded-lg overflow-hidden border border-border">
                           <img src={screenshot} alt="Screenshot preview" className="w-full max-h-32 object-contain bg-black/5" />
-                          <Button
+                          <Button aria-label="Remove screenshot"
                             type="button"
                             variant="ghost"
                             size="sm"
                             onClick={() => setScreenshot(null)}
                             className="absolute top-1 right-1 h-6 w-6 p-0 bg-black/50 hover:bg-black/70 text-white rounded-full"
                           >
-                            <Trash2 className="w-3 h-3" />
+                            <Trash2 className="w-3 h-3" aria-hidden="true" />
                           </Button>
                         </div>
                       ) : (
@@ -809,9 +809,9 @@ export function AutoWidget({
           onClick={() => setIsOpen((v) => !v)}
           className="w-12 h-12 rounded-full bg-primary/90 hover:bg-primary shadow-lg transition-all duration-300 group p-0"
           size="lg"
-          title="Ask Auto"
+          title="Ask Auto" aria-label="Ask Auto"
         >
-          <Bot className="w-5 h-5 md:w-6 md:h-6 text-primary-foreground group-hover:scale-110 transition-transform" />
+          <Bot className="w-5 h-5 md:w-6 md:h-6 text-primary-foreground group-hover:scale-110 transition-transform" aria-hidden="true" />
         </Button>
       </motion.div>
     </div>

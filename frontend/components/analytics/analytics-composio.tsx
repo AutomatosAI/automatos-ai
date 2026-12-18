@@ -549,7 +549,7 @@ export function AnalyticsComposio({ days }: Props) {
             <table className="w-full">
               <thead className="sticky top-0 bg-card z-10">
                 <tr className="border-b border-border/50">
-                  <th className="text-left p-4 text-xs font-medium text-muted-foreground w-8"></th>
+                  <th className="text-left p-4 text-xs font-medium text-muted-foreground w-8"><span className="sr-only">Expand</span></th>
                   <th className="text-left p-4 text-xs font-medium text-muted-foreground">Agent</th>
                   <th className="text-left p-4 text-xs font-medium text-muted-foreground">Tools</th>
                   <th className="text-left p-4 text-xs font-medium text-muted-foreground">Total Usage</th>

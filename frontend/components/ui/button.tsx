@@ -33,21 +33,48 @@ const buttonVariants = cva(
   }
 )
 
-export interface ButtonProps
-  extends React.ButtonHTMLAttributes<HTMLButtonElement>,
-    VariantProps<typeof buttonVariants> {
-  asChild?: boolean
-}
+type ButtonBaseProps = React.ButtonHTMLAttributes<HTMLButtonElement> &
+  Omit<VariantProps<typeof buttonVariants>, "size"> & {
+    asChild?: boolean
+    /** Optional screen-reader-only label rendered as `<span className="sr-only">`. */
+    srLabel?: string
+  }
+
+type IconButtonAccessibleName =
+  | { "aria-label": string; "aria-labelledby"?: string; srLabel?: string }
+  | { "aria-label"?: string; "aria-labelledby": string; srLabel?: string }
+  | { "aria-label"?: string; "aria-labelledby"?: string; srLabel: string }
+
+export type ButtonProps =
+  | (ButtonBaseProps & {
+      size?: Exclude<VariantProps<typeof buttonVariants>["size"], "icon">
+    })
+  | (ButtonBaseProps & {
+      size?: VariantProps<typeof buttonVariants>["size"]
+    } & IconButtonAccessibleName)
 
 const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
-  ({ className, variant, size, asChild = false, ...props }, ref) => {
-    const Comp = asChild ? Slot : "button"
+  ({ className, variant, size, asChild = false, srLabel, children, ...props }, ref) => {
+    if (asChild) {
+      return (
+        <Slot
+          className={cn(buttonVariants({ variant, size, className }))}
+          ref={ref}
+          {...props}
+        >
+          {children}
+        </Slot>
+      )
+    }
     return (
-      <Comp
+      <button
         className={cn(buttonVariants({ variant, size, className }))}
         ref={ref}
         {...props}
-      />
+      >
+        {children}
+        {srLabel ? <span className="sr-only">{srLabel}</span> : null}
+      </button>
     )
   }
 )

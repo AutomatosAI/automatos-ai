@@ -28,12 +28,12 @@ export function DocumentsTeamFilter({ documents, teamFilter, onTeamFilterChange 
   return (
     <div className="flex flex-wrap items-center gap-3">
       <div className="flex items-center gap-2">
-        <Filter className="w-4 h-4 text-muted-foreground" />
+        <Filter className="w-4 h-4 text-muted-foreground" aria-hidden="true" />
         <Select
           value={teamFilter ?? 'all'}
           onValueChange={(v) => onTeamFilterChange(v === 'all' ? null : v)}
         >
-          <SelectTrigger className="w-[240px]">
+          <SelectTrigger aria-label="Filter documents by team" className="w-[240px]">
             <SelectValue placeholder="All teams" />
           </SelectTrigger>
           <SelectContent>

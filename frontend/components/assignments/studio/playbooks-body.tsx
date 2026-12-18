@@ -445,13 +445,13 @@ function ListView({
       <table className="act-table">
         <thead>
           <tr>
-            <th style={{ width: 38 }}></th>
+            <th style={{ width: 38 }}><span className="sr-only">Icon</span></th>
             <th>Playbook</th>
             <th style={{ width: 160 }}>Trigger</th>
             <th style={{ width: 70, textAlign: 'right' }}>Steps</th>
             <th style={{ width: 80, textAlign: 'right' }}>Runs</th>
             <th style={{ width: 90, textAlign: 'right' }}>Success</th>
-            <th style={{ width: 250 }}></th>
+            <th style={{ width: 250 }}><span className="sr-only">Actions</span></th>
           </tr>
         </thead>
         <tbody>

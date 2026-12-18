@@ -430,7 +430,7 @@ export function AttachmentCard({ attachment }: { attachment: EmailAttachment }) 
           aria-label={`Download ${attachment.filename}`}
           disabled={downloading}
         >
-          <Download className="h-4 w-4" />
+          <Download className="h-4 w-4" aria-hidden="true" />
         </Button>
       )}
     </div>

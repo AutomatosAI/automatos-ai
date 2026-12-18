@@ -56,9 +56,9 @@ export function MarketplaceCard({ item, onClick, isAdmin, onToggleFeatured }: Ma
                   e.stopPropagation()
                   onToggleFeatured(item.id)
                 }}
-                title={item.is_featured ? 'Remove from featured' : 'Feature this item'}
+                title={item.is_featured ? 'Remove from featured' : 'Feature this item'} aria-label={item.is_featured ? 'Remove from featured' : 'Feature this item'}
               >
-                <Star className={`h-4 w-4 ${item.is_featured ? 'text-primary fill-primary' : 'text-muted-foreground'}`} />
+                <Star className={`h-4 w-4 ${item.is_featured ? 'text-primary fill-primary' : 'text-muted-foreground'}`} aria-hidden="true" />
               </Button>
             )}
             {item.is_featured && !isAdmin && (

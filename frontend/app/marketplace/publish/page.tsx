@@ -673,14 +673,14 @@ export default function PublishWizardPage() {
                 onChange={(e) => updateScreenshot(i, e.target.value)}
                 className={errors[`screenshot_${i}`] ? 'border-destructive' : ''}
               />
-              <Button
+              <Button aria-label={`Remove screenshot ${i + 1}`}
                 type="button"
                 variant="ghost"
                 size="icon"
                 className="shrink-0 text-muted-foreground hover:text-destructive"
                 onClick={() => removeScreenshot(i)}
               >
-                <X className="w-4 h-4" />
+                <X className="w-4 h-4" aria-hidden="true" />
               </Button>
             </div>
           ))}
@@ -791,7 +791,7 @@ export default function PublishWizardPage() {
                 value={form.currency}
                 onValueChange={(v) => updateField('currency', v)}
               >
-                <SelectTrigger className="w-[100px]">
+                <SelectTrigger aria-label="Currency" className="w-[100px]">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

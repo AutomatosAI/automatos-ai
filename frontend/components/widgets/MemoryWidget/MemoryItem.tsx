@@ -132,9 +132,9 @@ export function MemoryItem({
             size="icon"
             className="h-6 w-6 flex-shrink-0 opacity-0 group-hover:opacity-100 hover:text-destructive"
             onClick={() => onDelete(memory.id)}
-            title="Delete memory"
+            title="Delete memory" aria-label="Delete memory"
           >
-            <Trash2 className="h-3.5 w-3.5" />
+            <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
           </Button>
         )}
       </div>

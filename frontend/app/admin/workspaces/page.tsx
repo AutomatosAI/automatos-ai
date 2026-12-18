@@ -484,9 +484,9 @@ function AdminWorkspacesConsole() {
                               variant="outline"
                               onClick={() => handleRestore(w.id)}
                               disabled={actionId === w.id}
-                              title="Restore"
+                              title="Restore" aria-label="Restore"
                             >
-                              <RotateCcw className="h-3.5 w-3.5" />
+                              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                             </Button>
                           ) : (
                             <>
@@ -496,9 +496,9 @@ function AdminWorkspacesConsole() {
                                   variant="outline"
                                   onClick={() => handleResume(w.id)}
                                   disabled={actionId === w.id}
-                                  title="Enable"
+                                  title="Enable" aria-label="Enable"
                                 >
-                                  <Play className="h-3.5 w-3.5" />
+                                  <Play className="h-3.5 w-3.5" aria-hidden="true" />
                                 </Button>
                               ) : (
                                 <Button
@@ -509,9 +509,9 @@ function AdminWorkspacesConsole() {
                                     setPauseReason('')
                                   }}
                                   disabled={actionId === w.id}
-                                  title="Disable"
+                                  title="Disable" aria-label="Disable"
                                 >
-                                  <Pause className="h-3.5 w-3.5" />
+                                  <Pause className="h-3.5 w-3.5" aria-hidden="true" />
                                 </Button>
                               )}
                               <Button
@@ -523,9 +523,9 @@ function AdminWorkspacesConsole() {
                                 }}
                                 disabled={actionId === w.id}
                                 className="text-destructive hover:text-destructive/80"
-                                title="Delete"
+                                title="Delete" aria-label="Delete"
                               >
-                                <Trash2 className="h-3.5 w-3.5" />
+                                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                               </Button>
                             </>
                           )}

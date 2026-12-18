@@ -1122,8 +1122,8 @@ export function ExecutionKitchen({
                 </>
               )
             )}
-            <Button variant="ghost" size="icon" onClick={() => setIsFullscreen(!isFullscreen)}>
-              {isFullscreen ? <Minimize2 className="w-4 h-4" /> : <Maximize2 className="w-4 h-4" />}
+            <Button aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'} variant="ghost" size="icon" onClick={() => setIsFullscreen(!isFullscreen)}>
+              {isFullscreen ? <Minimize2 className="w-4 h-4" aria-hidden="true" /> : <Maximize2 className="w-4 h-4" aria-hidden="true" />}
             </Button>
           </div>
         </div>

@@ -81,8 +81,8 @@ export function GitHubImportModal({ open, onClose, onImportComplete, initialUrl 
             <Github className="w-5 h-5" />
             <h2 className="text-lg font-semibold">Import from GitHub</h2>
           </div>
-          <Button variant="ghost" size="sm" onClick={handleClose}>
-            <X className="w-4 h-4" />
+          <Button aria-label="Close" variant="ghost" size="sm" onClick={handleClose}>
+            <X className="w-4 h-4" aria-hidden="true" />
           </Button>
         </div>
 

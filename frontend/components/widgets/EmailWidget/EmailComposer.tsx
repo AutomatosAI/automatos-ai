@@ -233,9 +233,9 @@ export function EmailComposer({
               size="icon"
               className="h-7 w-7"
               onClick={onMinimize}
-              title="Minimize"
+              title="Minimize" aria-label="Minimize"
             >
-              <ChevronDown className="h-4 w-4" />
+              <ChevronDown className="h-4 w-4" aria-hidden="true" />
             </Button>
           )}
           <Button
@@ -243,9 +243,9 @@ export function EmailComposer({
             size="icon"
             className="h-7 w-7"
             onClick={handleDiscard}
-            title="Discard"
+            title="Discard" aria-label="Discard"
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </Button>
         </div>
       </div>
@@ -368,10 +368,10 @@ export function EmailComposer({
               variant="ghost"
               size="sm"
               className="h-8"
-              title="Attach file (not yet implemented)"
+              title="Attach file (not yet implemented)" aria-label="Attach file (not yet implemented)"
               disabled
             >
-              <Paperclip className="h-4 w-4" />
+              <Paperclip className="h-4 w-4" aria-hidden="true" />
             </Button>
             <Button
               variant="ghost"

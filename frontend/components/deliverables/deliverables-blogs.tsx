@@ -185,9 +185,9 @@ function BlogPostCard({
             size="icon"
             className="h-7 w-7"
             onClick={() => onEdit(post)}
-            title="Edit"
+            title="Edit" aria-label="Edit"
           >
-            <Pencil className="w-3.5 h-3.5" />
+            <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
           </Button>
 
           {post.status === 'draft' ? (
@@ -196,9 +196,9 @@ function BlogPostCard({
               size="icon"
               className="h-7 w-7 text-[hsl(var(--success))]"
               onClick={() => onPublish(post)}
-              title="Publish"
+              title="Publish" aria-label="Publish"
             >
-              <ArrowUpFromLine className="w-3.5 h-3.5" />
+              <ArrowUpFromLine className="w-3.5 h-3.5" aria-hidden="true" />
             </Button>
           ) : post.status === 'published' ? (
             <Button
@@ -206,9 +206,9 @@ function BlogPostCard({
               size="icon"
               className="h-7 w-7 text-[hsl(var(--warning))]"
               onClick={() => onUnpublish(post)}
-              title="Unpublish"
+              title="Unpublish" aria-label="Unpublish"
             >
-              <ArrowDownToLine className="w-3.5 h-3.5" />
+              <ArrowDownToLine className="w-3.5 h-3.5" aria-hidden="true" />
             </Button>
           ) : null}
 
@@ -218,10 +218,10 @@ function BlogPostCard({
                 variant="ghost"
                 size="icon"
                 className="h-7 w-7 text-destructive"
-                title={canEdit ? 'Delete' : 'Viewers have read-only access'}
+                title={canEdit ? 'Delete' : 'Viewers have read-only access'} aria-label={canEdit ? 'Delete' : 'Viewers have read-only access'}
                 disabled={!canEdit}
               >
-                <Trash2 className="w-3.5 h-3.5" />
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
               </Button>
             </AlertDialogTrigger>
             <AlertDialogContent>
