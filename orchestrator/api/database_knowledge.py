@@ -634,7 +634,7 @@ def _execute_validated_sql_url(source: DatabaseKnowledgeSource, creds: Dict[str,
     try:
         return build_guarded_db_connection(creds, dialect)
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e)) from e
 
 
 def _execute_validated_sql_run(
