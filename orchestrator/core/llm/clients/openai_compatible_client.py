@@ -459,7 +459,7 @@ class OpenAICompatibleProvider(BaseLLMProvider):
         """PRD-256 US-008: the shared chat request, sampling only for a model that
         takes it (``accepts_sampling_params``: no temperature to a Claude 4.6+ id). Your own model server
         gets its system text only at the start (``own_server_messages.system_first``)."""
-        if getattr(self.spec, "kind", None) == registry.KIND_OWN:
+        if getattr(getattr(self, "spec", None), "kind", None) == registry.KIND_OWN:
             messages = system_first(messages)
         return chat_kwargs(self.config, messages, sampling=accepts_sampling_params(self.config.model),
                            completion_tokens=False)
