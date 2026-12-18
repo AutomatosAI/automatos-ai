@@ -6,7 +6,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { FORMER_MEMBER, REMOVED_MESSAGE } from '../constants'
-import { isRemoved, messageText, toMessageViews, type ShownMessage } from '../message-view'
+import { isRemoved, messageText, replyPreview, toMessageViews, type ShownMessage } from '../message-view'
 
 function message(id: string, overrides: Partial<ShownMessage> = {}): ShownMessage {
   return {
@@ -22,26 +22,50 @@ function message(id: string, overrides: Partial<ShownMessage> = {}): ShownMessag
 }
 
 describe('toMessageViews', () => {
-  it('names a person, and says the message is mine when its author is me', () => {
+  it('names a person, carries authorId/authorType, and says the message is mine when its author is me', () => {
     const [view] = toMessageViews([message('m1')], 1)
-    expect(view).toMatchObject({ authorName: 'Ada', authorKind: 'person', mine: true, removed: false, text: 'text of m1' })
+    expect(view).toMatchObject({
+      authorId: 1,
+      authorType: 'user',
+      authorName: 'Ada',
+      authorKind: 'person',
+      mine: true,
+      removed: false,
+      text: 'text of m1',
+    })
     expect(toMessageViews([message('m1')], 2)[0].mine).toBe(false)
     expect(toMessageViews([message('m1')], null)[0].mine).toBe(false)
   })
 
-  it('names an agent as an agent, never as mine', () => {
+  it('names an agent as an agent with authorId/authorType, never as mine', () => {
     const [view] = toMessageViews([message('m1', { role: 'assistant', author: { type: 'agent', id: 1, name: 'Auto' } })], 1)
-    expect(view).toMatchObject({ authorName: 'Auto', authorKind: 'agent', mine: false })
+    expect(view).toMatchObject({ authorId: 1, authorType: 'agent', authorName: 'Auto', authorKind: 'agent', mine: false })
   })
 
-  it('shows a message with no author as a former member’s', () => {
+  it('shows a message with no author as a former member’s with null authorId/authorType', () => {
     const [view] = toMessageViews([message('m1', { author: null })], 1)
-    expect(view).toMatchObject({ authorName: FORMER_MEMBER, authorKind: 'former', mine: false, text: 'text of m1' })
+    expect(view).toMatchObject({
+      authorId: null,
+      authorType: null,
+      authorName: FORMER_MEMBER,
+      authorKind: 'former',
+      mine: false,
+      text: 'text of m1',
+    })
   })
 
   it('shows exactly [{type: "removed"}] as the removed line, with no author', () => {
     const [view] = toMessageViews([message('m1', { parts: [{ type: 'removed' }] })], 1)
-    expect(view).toMatchObject({ removed: true, authorName: null, authorKind: null, mine: false, text: REMOVED_MESSAGE, replyTo: null })
+    expect(view).toMatchObject({
+      removed: true,
+      authorId: null,
+      authorType: null,
+      authorName: null,
+      authorKind: null,
+      mine: false,
+      text: REMOVED_MESSAGE,
+      replyTo: null,
+    })
   })
 
   it('is not removed when a removed part sits beside others', () => {
@@ -74,5 +98,14 @@ describe('toMessageViews', () => {
 describe('messageText', () => {
   it('joins the text parts, skipping parts with no text', () => {
     expect(messageText([{ type: 'text', text: 'one' }, { type: 'removed' }, { type: 'text', text: 'two' }])).toBe('one\n\ntwo')
+  })
+})
+
+describe('replyPreview', () => {
+  it('flattens whitespace and truncates long text with an ellipsis', () => {
+    expect(replyPreview('  line one\n\nline two  ')).toBe('line one line two')
+    const long = 'a'.repeat(120)
+    expect(replyPreview(long)).toHaveLength(80)
+    expect(replyPreview(long).endsWith('…')).toBe(true)
   })
 })

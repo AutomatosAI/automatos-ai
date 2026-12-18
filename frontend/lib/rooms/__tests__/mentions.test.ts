@@ -7,7 +7,9 @@ import { describe, expect, it } from 'vitest'
 
 import {
   EMPTY_DRAFT,
+  MAX_MENTIONS_PER_MESSAGE,
   MENTION_LIST_MAX,
+  appendMention,
   insertMention,
   mentionCandidates,
   mentionQueryAt,
@@ -129,5 +131,52 @@ describe('what is sent', () => {
       { type: 'user', id: 3 },
       { type: 'user', id: 2 },
     ])
+  })
+})
+
+describe('appendMention', () => {
+  it('inserts @Name into an empty draft without an open @query', () => {
+    const inserted = appendMention(EMPTY_DRAFT, AUTO)
+    expect(inserted.draft.text).toBe('@Auto ')
+    expect(inserted.caret).toBe('@Auto '.length)
+    expect(mentionsToSend(inserted.draft)).toEqual([{ type: 'agent', id: 7 }])
+  })
+
+  it('preserves existing draft text and avoids double spaces', () => {
+    const fromText = appendMention(typed('please check logs'), AUTO)
+    expect(fromText.draft.text).toBe('please check logs @Auto ')
+    expect(mentionsToSend(fromText.draft)).toEqual([{ type: 'agent', id: 7 }])
+
+    const second = appendMention(fromText.draft, RESEARCHER)
+    expect(second.draft.text).toBe('please check logs @Auto @Researcher ')
+    expect(mentionsToSend(second.draft)).toEqual([
+      { type: 'agent', id: 7 },
+      { type: 'agent', id: 9 },
+    ])
+  })
+
+  it('does not duplicate an already-mentioned member or a hand-typed @Name', () => {
+    const once = appendMention(EMPTY_DRAFT, AUTO)
+    const twice = appendMention(once.draft, AUTO)
+    expect(twice.draft).toEqual(once.draft)
+    expect(twice.caret).toBe(once.draft.text.length)
+
+    const handTyped = appendMention(typed('@Auto pull the last 50 logs'), AUTO)
+    expect(handTyped.draft.text).toBe('@Auto pull the last 50 logs')
+    expect(mentionsToSend(handTyped.draft)).toEqual([{ type: 'agent', id: 7 }])
+  })
+
+  it(`respects the ${MAX_MENTIONS_PER_MESSAGE} mention cap`, () => {
+    const members = Array.from({ length: MAX_MENTIONS_PER_MESSAGE + 1 }, (_, i): RoomCandidate => ({
+      type: 'agent',
+      id: i + 1,
+      name: `Agent${i}`,
+    }))
+    let draft = EMPTY_DRAFT
+    for (const member of members) {
+      draft = appendMention(draft, member).draft
+    }
+    expect(mentionsToSend(draft)).toHaveLength(MAX_MENTIONS_PER_MESSAGE)
+    expect(draft.text).not.toContain(`@Agent${MAX_MENTIONS_PER_MESSAGE}`)
   })
 })

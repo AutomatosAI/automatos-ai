@@ -5,9 +5,10 @@
  * drops a picked member whose `@Name` is no longer in the text, so the mentions sent always match the names in it
  * (lib/rooms/mentions.ts). The list is open while the caret is in an `@query` and someone matches it.
  */
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
 import {
   EMPTY_DRAFT,
+  appendMention,
   insertMention,
   mentionCandidates,
   mentionQueryAt,
@@ -32,6 +33,8 @@ export interface MentionDraftHandle {
   readonly edit: (text: string, caret: number) => void
   /** Pick a member for the open `@query`; answers where the caret goes, or null when no list is open. */
   readonly pick: (member: RoomCandidate) => number | null
+  /** Programmatically insert a member mention without an open `@query`; answers where the caret goes. */
+  readonly addMention: (member: RoomCandidate) => number
   readonly move: (step: 1 | -1) => void
   readonly close: () => void
   /** Put a draft in place (cleared after a send, given back when the send failed). */
@@ -42,6 +45,8 @@ export function useMentionDraft({ members, agents, self }: MentionDraftInput): M
   const [draft, setDraft] = useState<MentionDraft>(EMPTY_DRAFT)
   const [query, setQuery] = useState<MentionQuery | null>(null)
   const [active, setActive] = useState(0)
+  const draftRef = useRef(draft)
+  draftRef.current = draft
 
   const options = useMemo(
     () => (query ? mentionCandidates(members, query.query, { agents, self }) : []),
@@ -49,19 +54,31 @@ export function useMentionDraft({ members, agents, self }: MentionDraftInput): M
   )
 
   const edit = useCallback((text: string, caret: number) => {
-    setDraft((held) => ({ text, mentions: presentMentions({ text, mentions: held.mentions }) }))
+    const next: MentionDraft = { text, mentions: presentMentions({ text, mentions: draftRef.current.mentions }) }
+    draftRef.current = next
+    setDraft(next)
     setQuery(mentionQueryAt(text, caret))
     setActive(0)
   }, [])
 
   const pick = useCallback((member: RoomCandidate): number | null => {
     if (!query) return null
-    const inserted = insertMention(draft, query, member)
+    const inserted = insertMention(draftRef.current, query, member)
+    draftRef.current = inserted.draft
     setDraft(inserted.draft)
     setQuery(null)
     setActive(0)
     return inserted.caret
-  }, [draft, query])
+  }, [query])
+
+  const addMention = useCallback((member: RoomCandidate): number => {
+    const inserted = appendMention(draftRef.current, member)
+    draftRef.current = inserted.draft
+    setDraft(inserted.draft)
+    setQuery(null)
+    setActive(0)
+    return inserted.caret
+  }, [])
 
   const move = useCallback((step: 1 | -1) => {
     setActive((index) => (options.length === 0 ? 0 : (index + step + options.length) % options.length))
@@ -70,10 +87,11 @@ export function useMentionDraft({ members, agents, self }: MentionDraftInput): M
   const close = useCallback(() => setQuery(null), [])
 
   const replace = useCallback((next: MentionDraft) => {
+    draftRef.current = next
     setDraft(next)
     setQuery(null)
     setActive(0)
   }, [])
 
-  return { draft, options, active: Math.min(active, Math.max(0, options.length - 1)), edit, pick, move, close, replace }
+  return { draft, options, active: Math.min(active, Math.max(0, options.length - 1)), edit, pick, addMention, move, close, replace }
 }
