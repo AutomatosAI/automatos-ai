@@ -137,6 +137,20 @@ describe('public pages stay public', () => {
     }
   })
 
+  it.each(['/go/pair', '/verify', '/verify/abc'])('skips GET /api/v1/auth/me and logs zero errors on stateless route %s', (path) => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      nav.pathname = path
+      api.get.mockRejectedValue(new Error('network down'))
+      render(<EnterpriseSessionProvider><p>stateless page</p></EnterpriseSessionProvider>)
+      expect(screen.getByText('stateless page')).toBeTruthy()
+      expect(api.get).not.toHaveBeenCalled()
+      expect(errorSpy).not.toHaveBeenCalled()
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
+
   it('suppresses SessionEndedDialog on /safe-mode even when signed in and a 401 fires', async () => {
     nav.pathname = '/safe-mode'
     api.get.mockResolvedValue(who())
@@ -147,6 +161,16 @@ describe('public pages stay public', () => {
     act(() => reportUnauthorized({ detail: { code: 'session_ended', reason: 'expired' } }))
     expect(screen.getByText('safe mode recovery')).toBeTruthy()
     expect(screen.queryByText(SESSION_ENDED_TITLE)).toBeNull()
+  })
+
+  it('asks who-am-I when navigating from a stateless route to a session-aware or protected route', async () => {
+    api.get.mockRejectedValue(unauthorized())
+    const navigate = vi.fn()
+    const { rerender } = renderHook(({ path }) => useSessionState(path, navigate), { initialProps: { path: '/go/pair' } })
+    expect(api.get).not.toHaveBeenCalled()
+
+    rerender({ path: '/marketplace' })
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/api/v1/auth/me'))
   })
 })
 

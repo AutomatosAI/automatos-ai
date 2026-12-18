@@ -9,6 +9,8 @@ from datetime import datetime, date
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
+from ..connection import build_guarded_db_connection
+
 logger = logging.getLogger(__name__)
 
 
@@ -77,20 +79,14 @@ class DatabaseIntrospectionService:
         self.engine = self._create_engine()
 
     def _create_engine(self):
-        host = self.credential.get("host")
-        port = str(self.credential.get("port"))
-        database = self.credential.get("database")
-        user = self.credential.get("user")
-        password = self.credential.get("password")
-
-        if self.dialect == "postgres":
-            url = f"postgresql+psycopg2://{user}:{password}@{host}:{port}/{database}"
-        elif self.dialect == "mysql":
-            url = f"mysql+pymysql://{user}:{password}@{host}:{port}/{database}"
-        else:
-            raise ValueError(f"Unsupported dialect: {self.dialect}")
-
-        return create_engine(url, pool_pre_ping=True, pool_size=5, max_overflow=5)
+        conn_spec = build_guarded_db_connection(self.credential, self.dialect)
+        return create_engine(
+            conn_spec.url,
+            connect_args=conn_spec.connect_args,
+            pool_pre_ping=True,
+            pool_size=5,
+            max_overflow=5,
+        )
 
     def introspect(self, include_samples: bool = True, sample_limit: int = 5) -> Dict[str, Any]:
         started = time.time()

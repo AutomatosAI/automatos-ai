@@ -23,7 +23,15 @@ import { SyncButton } from './cloud/sync-button'
 import { CloudItemsLayer } from './cloud/cloud-items-layer'
 import { useMarketplaceAccess } from './access/marketplace-access'
 import { useMarketplaceTabs } from './marketplace-tab-set'
-import { MEMBER_LEDE, POPULAR_TITLE, VISITOR_EYEBROW, VISITOR_LEDE } from './public/copy'
+import {
+  ENTERPRISE_VISITOR_EYEBROW,
+  ENTERPRISE_VISITOR_LEDE,
+  MEMBER_LEDE,
+  POPULAR_TITLE,
+  VISITOR_EYEBROW,
+  VISITOR_LEDE,
+} from './public/copy'
+import { isEnterprise } from '@/lib/auth-edition'
 import { apiClient, getAdminWorkspaceOverride } from '@/lib/api-client'
 import { useWorkspace } from '@/hooks/use-workspace'
 import { useFeaturedItems, useToggleFeatured } from '@/hooks/use-marketplace-api'
@@ -336,11 +344,11 @@ export function MarketplaceHomepage() {
       <PageHeader
         title="Community"
         titleAccent="Marketplace"
-        eyebrow={signedIn ? 'Workspace · what to install' : VISITOR_EYEBROW}
-        lede={signedIn ? MEMBER_LEDE : VISITOR_LEDE}
+        eyebrow={signedIn ? 'Workspace · what to install' : isEnterprise ? ENTERPRISE_VISITOR_EYEBROW : VISITOR_EYEBROW}
+        lede={signedIn ? MEMBER_LEDE : isEnterprise ? ENTERPRISE_VISITOR_LEDE : VISITOR_LEDE}
         actions={
           <>
-            <SyncButton />
+            {signedIn && <SyncButton />}
             {isSuperAdmin && (
               <AdminWorkspaceSwitcher onWorkspaceChange={handleAdminWorkspaceChange} />
             )}
@@ -374,7 +382,7 @@ export function MarketplaceHomepage() {
       <RecommendationsRail items={recItems} title={signedIn ? 'Recommended for You' : POPULAR_TITLE} onItemClick={setSelectedItem} />
 
       {/* ── Category Tabs ───────────────────────────────────── */}
-      <CloudItemsLayer />
+      {signedIn && <CloudItemsLayer />}
       <MarketplaceCategoryTabs searchQuery={searchQuery} workspaceId={effectiveWorkspaceId} />
 
       {/* A ?tab=&item=&add=1 link's detail modal, for every tab but Themes (PRD-270 K22) */}
