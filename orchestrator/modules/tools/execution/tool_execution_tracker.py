@@ -66,6 +66,13 @@ def _extract_query_from_args(tool_name: str, tool_args: Dict[str, Any]) -> Optio
     return None
 
 
+def _is_mcp_out_tool(name: str) -> bool:
+    """``name`` is a workspace MCP-Out server's tool, by its full ``mcp_<server>_<tool>`` name."""
+    from modules.tools.mcp_out.registry import split_mcp_tool_name
+
+    return split_mcp_tool_name(name) is not None
+
+
 class ToolExecutionTracker:
     """Tracks tool executions within one conversation turn to prevent looping.
 
@@ -97,6 +104,10 @@ class ToolExecutionTracker:
         "write_file": 5,
         "platform_default": 25,
         "workspace_default": 8,
+        # A workspace MCP-Out server's tool (``mcp_<server>_<tool>``, PRD-295): a ceiling, as for
+        # search_knowledge (F120). A dish of six foods is six distinct lookups; at the default 5
+        # the sixth went unlooked-up. Repeats are still caught by the exact and similar checks.
+        "mcp_default": 12,
         "default": 5,
     }
 
@@ -167,6 +178,8 @@ class ToolExecutionTracker:
             return self.TOOL_RETRY_LIMITS.get("workspace_default", self.TOOL_RETRY_LIMITS["default"])
         if effective_key.startswith("platform_") or counting_key.startswith("platform_"):
             return self.TOOL_RETRY_LIMITS.get("platform_default", self.TOOL_RETRY_LIMITS["default"])
+        if _is_mcp_out_tool(effective_key):
+            return self.TOOL_RETRY_LIMITS["mcp_default"]
         return self.TOOL_RETRY_LIMITS["default"]
 
     def should_skip_execution(

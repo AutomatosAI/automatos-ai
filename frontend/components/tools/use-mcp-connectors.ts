@@ -38,7 +38,8 @@ async function submitMcpServer(input: SaveServerInput): Promise<{ ok: boolean; m
     read_only_tools,
     agents,
   })
-  return { ok: true, message: `Registered MCP server "${name}".` }
+  const done = existing ? 'Saved' : 'Registered'
+  return { ok: true, message: `${done} MCP server "${name}".` }
 }
 
 async function refreshMcpServerTools(name: string): Promise<string> {
@@ -81,10 +82,17 @@ function useMcpServerFields() {
     setSlug(''); setDisplayName(''); setEndpointUrl(''); setCredentialId(null)
     setAllowToolsInput(''); setAgentsInput(''); setTrustHints(false); setReadOnlyTools([])
   }
+  /** Fill the form with a saved server's values, so a save keeps what is not changed. */
+  const fillFrom = (srv: McpServerView) => {
+    setSlug(srv.name); setDisplayName(srv.display_name); setEndpointUrl(srv.endpoint_url)
+    setCredentialId(srv.credential_id); setAllowToolsInput(srv.allow_tools.join(', '))
+    setAgentsInput(srv.agents.join(', ')); setTrustHints(srv.trust_read_only_hints)
+    setReadOnlyTools([...srv.read_only_tools])
+  }
   return {
     slug, setSlug, displayName, setDisplayName, endpointUrl, setEndpointUrl, credentialId, setCredentialId,
     allowToolsInput, setAllowToolsInput, agentsInput, setAgentsInput, trustHints, setTrustHints,
-    readOnlyTools, setReadOnlyTools, resetFields,
+    readOnlyTools, setReadOnlyTools, resetFields, fillFrom,
   }
 }
 
@@ -96,6 +104,7 @@ export function useMcpConnectors() {
   const fields = useMcpServerFields()
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [editing, setEditing] = useState<string | null>(null)
   const withBusy = useBusyAction(setBusy)
 
   const refresh = useCallback(async () => {
@@ -108,7 +117,18 @@ export function useMcpConnectors() {
 
   useEffect(() => { void refresh() }, [refresh])
 
-  const resetForm = () => { setShowForm(false); fields.resetFields() }
+  const resetForm = () => { setShowForm(false); setEditing(null); fields.resetFields() }
+
+  /** The section's Add/Close button: Close drops the form; Add opens it empty. */
+  const toggleAddForm = () => {
+    if (showForm) { resetForm(); return }
+    fields.resetFields(); setEditing(null); setShowForm(true)
+  }
+
+  /** A card's Edit: the form opens holding that server's saved values. */
+  const startEdit = (srv: McpServerView) => {
+    fields.fillFrom(srv); setEditing(srv.name); setShowForm(true); setStatusMsg(null)
+  }
 
   const handleSave = () => withBusy(async () => {
     setStatusMsg(null)
@@ -131,7 +151,7 @@ export function useMcpConnectors() {
   })
 
   return {
-    ...fields, available, servers, credentials, showForm, setShowForm,
+    ...fields, available, servers, credentials, showForm, toggleAddForm, editing, startEdit,
     statusMsg, busy, handleSave, handleRefreshTools, handleRemove,
   }
 }

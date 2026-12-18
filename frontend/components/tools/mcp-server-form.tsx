@@ -2,11 +2,8 @@
 
 import type { Credential } from '@/lib/api/credentials'
 
+import { McpAgentsField } from './mcp-agents-field'
 import { McpReadOnlyTools } from './mcp-read-only-tools'
-
-export const AGENTS_LABEL = 'Agents that may use this server (agent IDs, comma-separated)'
-export const AGENTS_HELP =
-  "Saving gives each listed agent this server's tools, and takes them from an agent you remove from the list."
 
 interface Props {
   slug: string
@@ -18,6 +15,8 @@ interface Props {
   agentsInput: string
   trustHints: boolean
   readOnlyTools: readonly string[]
+  /** The form holds a saved server, opened by its card's Edit: its slug is kept. */
+  editing: boolean
   busy: boolean
   onSlugChange: (v: string) => void
   onDisplayNameChange: (v: string) => void
@@ -40,6 +39,7 @@ export function McpServerForm({
   agentsInput,
   trustHints,
   readOnlyTools,
+  editing,
   busy,
   onSlugChange,
   onDisplayNameChange,
@@ -60,6 +60,7 @@ export function McpServerForm({
             type="text"
             value={slug}
             onChange={(e) => onSlugChange(e.target.value)}
+            readOnly={editing}
             placeholder="e.g. githubmcp"
             className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs"
           />
@@ -114,17 +115,7 @@ export function McpServerForm({
             className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs"
           />
         </label>
-        <label className="space-y-1 text-xs">
-          <span className="font-medium">{AGENTS_LABEL}</span>
-          <input
-            type="text"
-            value={agentsInput}
-            onChange={(e) => onAgentsChange(e.target.value)}
-            placeholder="1, 2"
-            className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-xs"
-          />
-          <span className="block text-muted-foreground">{AGENTS_HELP}</span>
-        </label>
+        <McpAgentsField agentsInput={agentsInput} onChange={onAgentsChange} />
       </div>
       <McpReadOnlyTools allowToolsInput={allowToolsInput} readOnlyTools={readOnlyTools} onChange={onReadOnlyToolsChange} />
       <label className="flex items-center gap-2 text-xs">
@@ -137,7 +128,7 @@ export function McpServerForm({
         onClick={onSave}
         className="rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground disabled:opacity-50"
       >
-        {busy ? 'Saving…' : 'Register MCP Server'}
+        {busy ? 'Saving…' : editing ? 'Save changes' : 'Register MCP Server'}
       </button>
     </div>
   )
