@@ -349,7 +349,8 @@ export function MissionDetailPage({ missionId }: MissionDetailPageProps) {
     )
   }
 
-  if (isError || !mission) {
+  // Only when there is no mission to show: a failed 10s poll keeps the loaded mission on screen.
+  if (!mission) {
     return (
       <div className="space-y-4 p-4 md:p-6">
         <Link

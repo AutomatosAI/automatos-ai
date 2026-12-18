@@ -6,6 +6,7 @@ const documentsQuery = vi.hoisted(() => ({
   data: [] as unknown[],
   isLoading: false,
   isError: false,
+  isLoadingError: false,
   error: null as Error | null,
   refetch: vi.fn(),
 }))
@@ -92,6 +93,7 @@ beforeEach(() => {
   documentsQuery.data = []
   documentsQuery.isLoading = false
   documentsQuery.isError = false
+  documentsQuery.isLoadingError = false
   documentsQuery.error = null
   documentsQuery.refetch.mockReset()
 })
@@ -112,6 +114,7 @@ describe('DocumentManagement loading and error states', () => {
 
   it('shows ErrorState with retry when useDocuments fails', () => {
     documentsQuery.isError = true
+    documentsQuery.isLoadingError = true
     documentsQuery.error = new Error('Documents API 503')
 
     render(<DocumentManagement />)
@@ -123,6 +126,17 @@ describe('DocumentManagement loading and error states', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
     expect(documentsQuery.refetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps DocumentTabs when a background refetch fails after a successful load', () => {
+    documentsQuery.data = [{ id: 1, filename: 'kept.pdf' }]
+    documentsQuery.isError = true
+    documentsQuery.error = new Error('Documents API 502')
+
+    render(<DocumentManagement />)
+
+    expect(screen.getByTestId('document-tabs')).toBeInTheDocument()
+    expect(screen.queryByText('Unable to load documents')).not.toBeInTheDocument()
   })
 
   it('renders DocumentTabs when useDocuments succeeds', () => {

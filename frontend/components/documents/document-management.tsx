@@ -48,7 +48,8 @@ export function DocumentManagement() {
   const {
     data: documents = [],
     isLoading: documentsLoading,
-    isError: documentsError,
+    // isLoadingError, not isError: a failed background poll keeps the loaded list on screen.
+    isLoadingError: documentsError,
     error: documentsErrorDetail,
     refetch: refreshDocuments,
   } = useDocuments(teamFilter ?? undefined)

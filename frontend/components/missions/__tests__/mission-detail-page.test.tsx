@@ -144,6 +144,16 @@ describe('MissionDetailPage error states and mobile layout', () => {
     expect(missionQuery.refetch).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps the loaded mission on screen when a background poll fails', () => {
+    missionQuery.isError = true
+    missionQuery.error = new Error('Bad gateway')
+
+    render(<MissionDetailPage missionId="mission-123" />)
+
+    expect(screen.queryByText('Unable to load mission')).not.toBeInTheDocument()
+    expect(screen.getByTestId('resizable-panel-group')).toBeInTheDocument()
+  })
+
   it('renders ErrorState when loading finishes without a mission', () => {
     missionQuery.data = undefined
     missionQuery.isLoading = false
