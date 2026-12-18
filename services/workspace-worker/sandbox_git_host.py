@@ -58,6 +58,8 @@ _HARDENING = (
     "protocol.allow=never", "protocol.https.allow=always", "protocol.ssh.allow=always",
     "submodule.recurse=false", "fetch.recurseSubmodules=false", "push.gpgSign=false",
     "gc.auto=0", "maintenance.auto=false", "http.sslVerify=true",
+    # A redirect would reach a host sandbox_git_remote never checked.
+    "http.followRedirects=false",
 )
 
 

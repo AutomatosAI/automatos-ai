@@ -331,3 +331,29 @@ async def test_a_clone_of_an_internal_address_never_reaches_git(monkeypatch, tmp
     cloned = await mods.git.SandboxGit(ws, _LocalBox(ws)).clone("https://127.0.0.1/acme/app.git", None, "app")
 
     assert cloned["exit_code"] == 1 and "refused" in cloned["stderr"] and calls == []
+
+
+@pytest.mark.asyncio
+async def test_fetch_and_push_check_the_recorded_remote_again(monkeypatch, tmp_path, remote):
+    """A name checked at clone time may resolve to an internal address later."""
+    mods = _worker(monkeypatch)
+    ws, box = await _cloned(mods, monkeypatch, tmp_path, remote)
+    checked: List[str] = []
+
+    async def now_internal(url: str) -> None:
+        checked.append(url)
+        raise mods.host.GitTransferError("With command isolation on, this git remote is refused: internal.")
+
+    monkeypatch.setattr(mods.git, "guard_remote", now_internal)
+
+    fetched = await mods.git.SandboxGit(ws, box).fetch("repos/remote")
+    pushed = await mods.git.SandboxGit(ws, box).push("repos/remote", "")
+
+    assert fetched["exit_code"] == 1 and "refused" in fetched["stderr"]
+    assert pushed["exit_code"] == 1 and "refused" in pushed["stderr"]
+    assert checked == [str(remote), str(remote)]
+
+
+def test_host_side_git_follows_no_redirect(monkeypatch):
+    argv = _worker(monkeypatch).host.hardened_git_argv(["fetch", "origin"])
+    assert "http.followRedirects=false" in argv

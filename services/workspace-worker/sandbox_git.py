@@ -147,10 +147,19 @@ class SandboxGit:
             result = await run_host_git(self.ws, ["-C", str(mirror), "remote", "set-url", "origin", url])
             if result["exit_code"] != 0:
                 return result
+        else:
+            await self._guard_recorded_remote(mirror)
         return await run_host_git(self.ws, [
             "-C", str(mirror), "fetch", "--prune", "origin",
             "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*",
         ])
+
+    async def _guard_recorded_remote(self, mirror: Path) -> None:
+        """Check the mirror's recorded remote again: its name may resolve elsewhere now."""
+        recorded = await run_host_git(self.ws, ["-C", str(mirror), "remote", "get-url", "origin"], allow_local=True)
+        if recorded["exit_code"] != 0:
+            raise GitTransferError("The worker's copy of this repository has no remote.")
+        await guard_remote(str(recorded["stdout"]).strip())
 
     async def _hand_in(self, repo_rel: str) -> Result:
         """Copy every mirror ref into the container's ``refs/remotes/origin/*`` via a bundle."""
