@@ -37,6 +37,7 @@ vi.mock('@/lib/auth-edition', () => ({
 
 vi.mock('@/lib/edition-name', () => ({
   isEnterprise: false,
+  resolveEdition: () => 'saas',
 }))
 
 vi.mock('@/components/clerk-api-client-provider', () => ({
