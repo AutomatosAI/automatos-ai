@@ -455,8 +455,8 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
 
         <div className="flex items-center gap-2 flex-shrink-0">
           <Select value={sortBy} onValueChange={setSortBy}>
-            <SelectTrigger className="w-[140px] bg-secondary/50 border-secondary">
-              <ArrowUpDown className="w-3 h-3 mr-1" />
+            <SelectTrigger aria-label="Sort plugins" className="w-[140px] bg-secondary/50 border-secondary">
+              <ArrowUpDown className="w-3 h-3 mr-1" aria-hidden="true" />
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -654,8 +654,8 @@ function FeaturedPluginCard({
           </div>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button variant="ghost" size="sm" className="h-8 w-8 p-0 flex-shrink-0" onClick={(e) => e.stopPropagation()}>
-                <MoreVertical className="h-4 w-4" />
+              <Button aria-label="Plugin actions" variant="ghost" size="sm" className="h-8 w-8 p-0 flex-shrink-0" onClick={(e) => e.stopPropagation()}>
+                <MoreVertical className="h-4 w-4" aria-hidden="true" />
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">

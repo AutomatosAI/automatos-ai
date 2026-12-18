@@ -29,9 +29,10 @@ export function Header({ onMenuClick }: HeaderProps) {
             variant="ghost"
             size="icon"
             onClick={onMenuClick}
+            aria-label="Toggle navigation menu"
             className="text-primary hover:text-primary/80 hover:bg-primary/5"
           >
-            <Menu className="w-5 h-5" />
+            <Menu className="w-5 h-5" aria-hidden="true" />
           </Button>
 
           {/* Brand (replaces non-functional search) */}

@@ -51,9 +51,9 @@ export function EmailActions({
           size={compact ? 'icon' : 'sm'}
           className={compact ? 'h-7 w-7' : 'h-8'}
           onClick={() => onReply(email)}
-          title="Reply"
+          title="Reply" aria-label="Reply"
         >
-          <Reply className="h-4 w-4" />
+          <Reply className="h-4 w-4" aria-hidden="true" />
           {!compact && <span className="ml-1">Reply</span>}
         </Button>
       )}
@@ -65,9 +65,9 @@ export function EmailActions({
           size={compact ? 'icon' : 'sm'}
           className={compact ? 'h-7 w-7' : 'h-8'}
           onClick={() => onForward(email)}
-          title="Forward"
+          title="Forward" aria-label="Forward"
         >
-          <Forward className="h-4 w-4" />
+          <Forward className="h-4 w-4" aria-hidden="true" />
           {!compact && <span className="ml-1">Forward</span>}
         </Button>
       )}
@@ -79,12 +79,12 @@ export function EmailActions({
           size="icon"
           className="h-7 w-7"
           onClick={() => onToggleRead(email.id, !email.isRead)}
-          title={email.isRead ? 'Mark as unread' : 'Mark as read'}
+          title={email.isRead ? 'Mark as unread' : 'Mark as read'} aria-label={email.isRead ? 'Mark as unread' : 'Mark as read'}
         >
           {email.isRead ? (
-            <Mail className="h-4 w-4" />
+            <Mail className="h-4 w-4" aria-hidden="true" />
           ) : (
-            <MailOpen className="h-4 w-4" />
+            <MailOpen className="h-4 w-4" aria-hidden="true" />
           )}
         </Button>
       )}
@@ -96,9 +96,9 @@ export function EmailActions({
           size="icon"
           className="h-7 w-7"
           onClick={() => onToggleStar(email.id)}
-          title="Star"
+          title="Star" aria-label="Star"
         >
-          <Star className="h-4 w-4" />
+          <Star className="h-4 w-4" aria-hidden="true" />
         </Button>
       )}
 
@@ -109,9 +109,9 @@ export function EmailActions({
           size="icon"
           className="h-7 w-7"
           onClick={() => onArchive(email.id)}
-          title="Archive"
+          title="Archive" aria-label="Archive"
         >
-          <Archive className="h-4 w-4" />
+          <Archive className="h-4 w-4" aria-hidden="true" />
         </Button>
       )}
 
@@ -122,9 +122,9 @@ export function EmailActions({
           size="icon"
           className="h-7 w-7 hover:text-destructive"
           onClick={() => onDelete(email.id)}
-          title="Delete"
+          title="Delete" aria-label="Delete"
         >
-          <Trash2 className="h-4 w-4" />
+          <Trash2 className="h-4 w-4" aria-hidden="true" />
         </Button>
       )}
     </div>

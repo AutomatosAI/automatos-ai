@@ -67,37 +67,37 @@ export function ArtifactViewer({ artifact, onClose }: ArtifactViewerProps) {
         </div>
         
         <div className="flex items-center space-x-2 ml-4">
-          <Button
+          <Button aria-label="Copy artifact"
             variant="ghost"
             size="sm"
             onClick={handleCopy}
             className="text-muted-foreground hover:text-foreground"
           >
-            <Copy className="w-4 h-4" />
+            <Copy className="w-4 h-4" aria-hidden="true" />
           </Button>
-          <Button
+          <Button aria-label="Download artifact"
             variant="ghost"
             size="sm"
             onClick={handleDownload}
             className="text-muted-foreground hover:text-foreground"
           >
-            <Download className="w-4 h-4" />
+            <Download className="w-4 h-4" aria-hidden="true" />
           </Button>
-          <Button
+          <Button aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
             variant="ghost"
             size="sm"
             onClick={() => setIsFullscreen(!isFullscreen)}
             className="text-muted-foreground hover:text-foreground"
           >
-            <Maximize2 className="w-4 h-4" />
+            <Maximize2 className="w-4 h-4" aria-hidden="true" />
           </Button>
-          <Button
+          <Button aria-label="Close artifact viewer"
             variant="ghost"
             size="sm"
             onClick={onClose}
             className="text-muted-foreground hover:text-foreground"
           >
-            <X className="w-4 h-4" />
+            <X className="w-4 h-4" aria-hidden="true" />
           </Button>
         </div>
       </div>

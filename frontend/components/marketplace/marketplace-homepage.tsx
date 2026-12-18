@@ -143,14 +143,14 @@ function FeaturedBanner({ items, isAdmin, onItemClick }: { items: MarketplaceIte
                 </div>
                 <div className="flex items-center gap-1 shrink-0">
                   {isAdmin && (
-                    <Button
+                    <Button aria-label="Toggle featured"
                       variant="ghost"
                       size="icon"
                       className="h-7 w-7 text-primary/60 hover:text-primary"
                       onClick={(e) => { e.stopPropagation(); toggleFeatured.mutate({ id: item.id, type: item.type }) }}
                       disabled={toggleFeatured.isLoading}
                     >
-                      <Star className="h-3 w-3 fill-current" />
+                      <Star className="h-3 w-3 fill-current" aria-hidden="true" />
                     </Button>
                   )}
                   <span className="text-xs text-muted-foreground">{formatInstalls(item.install_count)}</span>

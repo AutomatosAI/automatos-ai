@@ -90,7 +90,7 @@ export function DataTableEditor({ block, onChange }: DataTableEditorProps) {
                 aria-label={`Column ${i + 1} label`}
               />
               <Select value={c.align || 'left'} onValueChange={(align) => setColumn(i, { align: align as DataTableColumn['align'] })}>
-                <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+                <SelectTrigger aria-label={`Column ${i + 1} alignment`} className="h-8 text-xs"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {ALIGN.map((a) => (
                     <SelectItem key={a} value={a as string}>{a}</SelectItem>

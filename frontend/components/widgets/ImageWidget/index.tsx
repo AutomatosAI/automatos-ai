@@ -209,14 +209,14 @@ export function ImageWidget({
         <div className="flex items-center justify-between px-3 py-2 border-t border-border/30 bg-muted/20">
           {/* Zoom slider */}
           <div className="flex items-center gap-2 flex-1 max-w-[200px]">
-            <Button
+            <Button aria-label="Zoom out"
               variant="ghost"
               size="sm"
               className="h-7 w-7 p-0"
               onClick={handleZoomOut}
               disabled={zoom <= 0.25}
             >
-              <ZoomOut className="h-3.5 w-3.5" />
+              <ZoomOut className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
             <Slider
               value={[zoom]}
@@ -226,14 +226,14 @@ export function ImageWidget({
               step={0.1}
               className="flex-1"
             />
-            <Button
+            <Button aria-label="Zoom in"
               variant="ghost"
               size="sm"
               className="h-7 w-7 p-0"
               onClick={handleZoomIn}
               disabled={zoom >= 4}
             >
-              <ZoomIn className="h-3.5 w-3.5" />
+              <ZoomIn className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
           </div>
 
@@ -242,13 +242,13 @@ export function ImageWidget({
             <span className="text-xs text-muted-foreground w-12 text-center font-mono">
               {Math.round(zoom * 100)}%
             </span>
-            <Button
+            <Button aria-label="Rotate image"
               variant="ghost"
               size="sm"
               className="h-7 w-7 p-0"
               onClick={handleRotate}
             >
-              <RotateCw className="h-3.5 w-3.5" />
+              <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
           </div>
 

@@ -31,7 +31,7 @@ import core.seeds.seed_auto_agent as auto_seed
 from consumers.chatbot import personality
 from core.llm.clients.base import LLMConfig, LLMProvider
 from core.llm.reasoning_request import OFF, THINKING_LEVELS, with_thinking_level
-from services.orchestrator_auto_agent import auto_thinking_level
+from core.thinking_level import stored_thinking_level
 
 ORCH = Path(__file__).resolve().parents[1]
 REVISION, PARENT = "prd293_w2_thinking_off_20261205", "prd293_w1_spend_limit_20261205"
@@ -69,9 +69,9 @@ def test_a_newly_seeded_auto_is_off_and_activation_sends_it_nothing(monkeypatch)
     agent = auto_seed.seed_auto_agent(db, uuid.uuid4())
 
     assert agent.configuration["thinking_level"] == OFF
-    assert auto_thinking_level(agent) == OFF
+    assert stored_thinking_level(agent) == OFF
     config = LLMConfig(provider=LLMProvider.OPENROUTER, model="m", max_tokens=4000)
-    assert with_thinking_level(config, auto_thinking_level(agent)) == config
+    assert with_thinking_level(config, stored_thinking_level(agent)) == config
 
 
 def test_the_route_takes_the_dials_four_levels_and_no_other():

@@ -142,13 +142,13 @@ export function MemoryViewer({
                 <Copy className="w-3.5 h-3.5" />
               )}
             </Button>
-            <Button
+            <Button aria-label="Delete memory"
               variant="ghost"
               size="sm"
               className="h-7 w-7 p-0 text-destructive hover:text-destructive"
               onClick={() => onDelete(memory.id)}
             >
-              <Trash2 className="w-3.5 h-3.5" />
+              <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
             </Button>
           </div>
         </div>

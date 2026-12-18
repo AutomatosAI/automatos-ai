@@ -254,7 +254,7 @@ export function AddDatabaseModal({ isOpen, onClose, onSuccess }: AddDatabaseModa
                   value={formData.credential_id}
                   onValueChange={(value) => setFormData({ ...formData, credential_id: value })}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger aria-label="Database credential">
                     <SelectValue placeholder="Select a credential" />
                   </SelectTrigger>
                   <SelectContent>
@@ -284,7 +284,7 @@ export function AddDatabaseModal({ isOpen, onClose, onSuccess }: AddDatabaseModa
                   value={formData.dialect}
                   onValueChange={(value) => setFormData({ ...formData, dialect: value })}
                 >
-                  <SelectTrigger>
+                  <SelectTrigger aria-label="Database dialect">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>

@@ -669,7 +669,7 @@ function FilterBar({
 
       {/* Status dropdown */}
       <Select value={statusFilter} onValueChange={onStatusChange}>
-        <SelectTrigger className="w-[140px] min-h-[44px] sm:min-h-0 sm:h-7 text-xs bg-secondary/50 shrink-0">
+        <SelectTrigger aria-label="Filter by status" className="w-[140px] min-h-[44px] sm:min-h-0 sm:h-7 text-xs bg-secondary/50 shrink-0">
           <SelectValue />
         </SelectTrigger>
         <SelectContent>

@@ -100,15 +100,15 @@ export function ImageGallery({ images }: ImageGalleryProps) {
               />
 
               {/* Close */}
-              <button
+              <button aria-label="Close lightbox"
                 onClick={closeLightbox}
                 className="absolute top-4 right-4 rounded-full bg-black/60 p-2 text-white/80 hover:text-white hover:bg-black/80 transition-colors"
               >
-                <X className="w-5 h-5" />
+                <X className="w-5 h-5" aria-hidden="true" />
               </button>
 
               {/* Download */}
-              <button
+              <button aria-label="Download image"
                 onClick={() =>
                   handleDownload(
                     images[lightboxIndex].src,
@@ -117,23 +117,23 @@ export function ImageGallery({ images }: ImageGalleryProps) {
                 }
                 className="absolute top-4 right-16 rounded-full bg-black/60 p-2 text-white/80 hover:text-white hover:bg-black/80 transition-colors"
               >
-                <Download className="w-5 h-5" />
+                <Download className="w-5 h-5" aria-hidden="true" />
               </button>
 
               {/* Prev/Next */}
               {images.length > 1 && (
                 <>
-                  <button
+                  <button aria-label="Previous image"
                     onClick={prev}
                     className="absolute left-4 top-1/2 -translate-y-1/2 rounded-full bg-black/60 p-2 text-white/80 hover:text-white hover:bg-black/80 transition-colors"
                   >
-                    <ChevronLeft className="w-6 h-6" />
+                    <ChevronLeft className="w-6 h-6" aria-hidden="true" />
                   </button>
-                  <button
+                  <button aria-label="Next image"
                     onClick={next}
                     className="absolute right-4 top-1/2 -translate-y-1/2 rounded-full bg-black/60 p-2 text-white/80 hover:text-white hover:bg-black/80 transition-colors"
                   >
-                    <ChevronRight className="w-6 h-6" />
+                    <ChevronRight className="w-6 h-6" aria-hidden="true" />
                   </button>
                 </>
               )}

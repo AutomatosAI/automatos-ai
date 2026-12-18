@@ -2,7 +2,8 @@
 
 A key holding ``agents:write`` changes its workspace's agents and the instructions they carry (rule W1):
 an agent's name, description, persona (``system_prompt``), job title, tags, its model and temperature by
-the checks each handler already makes (``agent_model_checks``, the model limit, the catalogue), the
+the checks each handler already makes (``agent_model_checks``, the model limit, the catalogue), its thinking
+level (off, low, medium or high, checked by ``agent_thinking_level``: the owner's word, 18 Dec 2026), the
 skills that are instructions alone, and a heartbeat's timer and prompt. It never sets an owner's dial or
 anything that widens what an agent may use, run or read (rule W2). Each such field in a key's call is
 refused with a sentence naming it, every time, and nothing is changed:
@@ -66,7 +67,7 @@ MADE = frozenset({"description", "system_prompt", "tags", "job_title", "model_id
                   "temperature", "runtime"})
 KEY_FIELDS: Mapping[str, FrozenSet[str]] = {
     CREATE: MADE | {"name", "agent_type"},
-    UPDATE: MADE | NAMES | {"new_name", "status"},
+    UPDATE: MADE | NAMES | {"new_name", "status", "thinking_level"},  # thinking_level: the owner's word, 18 Dec 2026
     DELETE: NAMES,
     ASSIGN_SKILL: NAMES | SKILL,
     ASSIGN_PLUGIN: NAMES | {"plugin_id", "plugin_slug"},

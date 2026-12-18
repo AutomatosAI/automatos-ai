@@ -169,7 +169,7 @@ export function PlaybookInputBuilder({ value, onChange, onValidation, hasTrigger
                     value={field.type}
                     onValueChange={(val) => updateField(index, { type: val as InputField['type'] })}
                   >
-                    <SelectTrigger className="bg-secondary/50 rounded-lg text-sm h-8">
+                    <SelectTrigger aria-label="Input field type" className="bg-secondary/50 rounded-lg text-sm h-8">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -214,14 +214,14 @@ export function PlaybookInputBuilder({ value, onChange, onValidation, hasTrigger
                 </div>
               </div>
 
-              <Button
+              <Button aria-label="Remove input field"
                 type="button"
                 variant="ghost"
                 size="icon"
                 onClick={() => removeField(index)}
                 className="text-muted-foreground hover:text-destructive h-8 w-8 mt-4"
               >
-                <Trash2 className="w-3.5 h-3.5" />
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
               </Button>
             </div>
           </div>

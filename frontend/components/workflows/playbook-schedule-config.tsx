@@ -276,7 +276,7 @@ export function PlaybookScheduleConfig({ webhookId }: PlaybookScheduleConfigProp
                       className="bg-secondary/50 rounded-xl font-mono text-xs pr-10"
                     />
                   </div>
-                  <Button
+                  <Button aria-label="Copy webhook URL"
                     type="button"
                     variant="outline"
                     size="icon"
@@ -287,7 +287,7 @@ export function PlaybookScheduleConfig({ webhookId }: PlaybookScheduleConfigProp
                         : 'border-primary/50 hover:border-primary hover:shadow-[0_0_12px_hsl(var(--primary)/0.3)]'
                     }`}
                   >
-                    {copied ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+                    {copied ? <Check className="w-4 h-4" aria-hidden="true" /> : <Copy className="w-4 h-4" aria-hidden="true" />}
                   </Button>
                 </div>
                 <p className="text-xs text-muted-foreground/60">

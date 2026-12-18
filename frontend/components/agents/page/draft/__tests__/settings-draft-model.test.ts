@@ -181,3 +181,26 @@ describe('storedAgentType', () => {
     expect(storedAgentType('marketing', 'security_expert')).toBe('custom')
   })
 })
+
+describe("the agent's thinking level (PRD-293 D26 as amended 18 Dec 2026)", () => {
+  it('reads the stored level, and off when none is stored', () => {
+    expect(formOf().thinking_level).toBe('off')
+    expect(formOf({ configuration: { runtime: 'api', thinking_level: 'medium' } }).thinking_level).toBe('medium')
+  })
+
+  it('marks the Model tab when it changes', () => {
+    const saved = formOf()
+    expect(dirtySettingsTabs({ ...saved, thinking_level: 'low' }, saved)).toEqual(['model'])
+  })
+
+  it('saves a changed level as configuration.thinking_level, and nothing else', () => {
+    const saved = formOf()
+    expect(agentUpdatePayload({ ...saved, thinking_level: 'low' }, saved, 'security_expert'))
+      .toEqual({ configuration: { thinking_level: 'low' } })
+  })
+
+  it('sends no level when it did not change', () => {
+    const saved = formOf({ configuration: { runtime: 'api', thinking_level: 'high' } })
+    expect(agentUpdatePayload({ ...saved, name: 'Invoices' }, saved, 'security_expert')).toEqual({ name: 'Invoices' })
+  })
+})

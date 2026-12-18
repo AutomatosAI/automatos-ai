@@ -12,8 +12,8 @@ from sqlalchemy.dialects.postgresql import ARRAY as PG_ARRAY, JSONB, UUID
 from core.database.base import Base
 # PRD-251 S1.2: the social template formats live with their contract, which is pure.
 from core.social_templates import SOCIAL_TEMPLATE_FORMATS
-# F271: so do a playbook schedule's types.
-from core.playbook_schedule import schedule_problem
+from core.playbook_schedule import schedule_problem  # F271: so do a playbook schedule's types.
+from core.thinking_level import AgentConfiguration  # an agent's thinking level is checked where it enters
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from datetime import datetime
@@ -777,7 +777,7 @@ class AgentCreate(BaseModel):
     description: Optional[str] = None
     job_title: Optional[str] = Field(None, max_length=120)
     agent_type: str  # Flexible agent type - no enum restriction
-    configuration: Optional[Dict[str, Any]] = None
+    configuration: AgentConfiguration = None
     skill_ids: Optional[List[int]] = []
     tool_ids: Optional[List[int]] = []  # NEW: Phase 3 - Tools
     tags: Optional[List[str]] = []
@@ -793,7 +793,7 @@ class AgentUpdate(BaseModel):
     agent_type: Optional[str] = None  # Allow updating agent type/category
     marketplace_category: Optional[str] = None  # UI category (Research, Marketing, etc.)
     status: Optional[AgentStatus] = None
-    configuration: Optional[Dict[str, Any]] = None
+    configuration: AgentConfiguration = None
     skill_ids: Optional[List[int]] = None
     tool_ids: Optional[List[int]] = None  # NEW: Allow updating tool assignments
     tags: Optional[List[str]] = None

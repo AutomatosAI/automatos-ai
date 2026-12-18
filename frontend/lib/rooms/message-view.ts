@@ -14,7 +14,7 @@ import type { ChatMessage, Receipt } from '@/types'
 import { receiptsOf } from '@/lib/chat/receipts'
 import { ANSWERED, ASKED, REPLIED_TO, UNANSWERED_STATES, askReason, askStateLabel } from './ask-copy'
 import { FORMER_MEMBER, REMOVED_MESSAGE } from './constants'
-import type { RoomAuthor, RoomMessage, RoomMessagePart } from './types'
+import type { MemberType, RoomAuthor, RoomMessage, RoomMessagePart } from './types'
 
 export type AuthorKind = 'person' | 'agent' | 'former'
 
@@ -46,6 +46,9 @@ export interface ReplyView {
 export interface RoomMessageView {
   readonly id: string
   readonly removed: boolean
+  /** Null on a removed message or former member. */
+  readonly authorId: number | null
+  readonly authorType: MemberType | null
   /** Null on a removed message. */
   readonly authorName: string | null
   readonly authorKind: AuthorKind | null
@@ -120,6 +123,11 @@ function cut(text: string, limit: number): string {
   return flat.length <= limit ? flat : `${flat.slice(0, limit - 1)}${ELLIPSIS}`
 }
 
+/** Single-line truncated preview for a reply banner. */
+export function replyPreview(text: string): string {
+  return cut(text, REPLY_PREVIEW_MAX)
+}
+
 function replyView(replyTo: string | null, byId: ReadonlyMap<string, ShownMessage>): ReplyView | null {
   if (!replyTo) return null
   const answered = byId.get(replyTo)
@@ -180,6 +188,8 @@ export function toMessageView(
     return {
       ...base,
       removed: true,
+      authorId: null,
+      authorType: null,
       authorName: null,
       authorKind: null,
       mine: false,
@@ -197,6 +207,8 @@ export function toMessageView(
   return {
     ...base,
     removed: false,
+    authorId: message.author?.id ?? null,
+    authorType: message.author?.type ?? null,
     authorName: author.name,
     authorKind: author.kind,
     mine,

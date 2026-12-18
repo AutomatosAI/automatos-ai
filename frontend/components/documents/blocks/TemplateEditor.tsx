@@ -115,11 +115,11 @@ export function TemplateEditor({
           <Input value={draft.name} onChange={(e) => patch({ name: e.target.value })} placeholder="Weekly Report" />
         </div>
         <div>
-          <Label className="flex items-center text-xs">
+          <Label htmlFor="template-editor-category" className="flex items-center text-xs">
             Category <FieldHelp id="deliverables.templates.editor.category" />
           </Label>
           <Select value={draft.category} onValueChange={changeCategory}>
-            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectTrigger id="template-editor-category"><SelectValue /></SelectTrigger>
             <SelectContent>
               {CATEGORIES.map((c) => (
                 <SelectItem key={c} value={c}>{c[0].toUpperCase() + c.slice(1)}</SelectItem>
@@ -133,11 +133,11 @@ export function TemplateEditor({
           )}
         </div>
         <div>
-          <Label className="flex items-center text-xs">
+          <Label htmlFor="template-editor-format" className="flex items-center text-xs">
             Default format <FieldHelp id="deliverables.templates.editor.format" />
           </Label>
           <Select value={draft.format} onValueChange={(format) => patch({ format })}>
-            <SelectTrigger><SelectValue /></SelectTrigger>
+            <SelectTrigger id="template-editor-format"><SelectValue /></SelectTrigger>
             <SelectContent>
               {FORMATS.map((f) => (
                 <SelectItem key={f} value={f}>{f.toUpperCase()}</SelectItem>

@@ -104,7 +104,7 @@ export function DatabaseSourcesCard({ sources, loading, activeId, onSelect, onSy
                     className="text-destructive hover:text-destructive hover:bg-destructive/10"
                     onClick={() => onDelete({ id: Number(source.id), name: String(source.name) })}
                   >
-                    <Trash2 className="w-4 h-4" />
+                    <Trash2 className="w-4 h-4" aria-hidden="true" />
                   </Button>
                 </div>
               </div>

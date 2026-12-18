@@ -28,6 +28,9 @@ export const EMPTY_DRAFT: MentionDraft = Object.freeze({ text: '', mentions: Obj
 /** How many members the `@` list shows at once. */
 export const MENTION_LIST_MAX = 8
 
+/** Maximum distinct mentions allowed in one message (orchestrator/api/rooms_models.py MENTIONS_IN_ONE_MESSAGE_MAX). */
+export const MAX_MENTIONS_PER_MESSAGE = 50
+
 const AT = '@'
 const SPACE = /\s/
 const WORD_CHAR = /[\p{L}\p{N}_]/u
@@ -85,6 +88,23 @@ export function insertMention(draft: MentionDraft, at: MentionQuery, member: Roo
   const picked: MentionToken = { type: member.type, id: member.id, name: member.name }
   const mentions = known ? draft.mentions : [...draft.mentions, picked]
   return { draft: { text, mentions }, caret: at.start + token.length }
+}
+
+/** Programmatically attach `@Name ` without an open `@query`, keeping existing text and avoiding duplicates. */
+export function appendMention(draft: MentionDraft, member: RoomCandidate): InsertedMention {
+  const current = presentMentions(draft)
+  if (current.some((mention) => sameMember(mention, member)) || current.length >= MAX_MENTIONS_PER_MESSAGE) {
+    return { draft, caret: draft.text.length }
+  }
+  const picked: MentionToken = { type: member.type, id: member.id, name: member.name }
+  const known = draft.mentions.some((mention) => sameMember(mention, member))
+  const mentions = known ? draft.mentions : [...draft.mentions, picked]
+  if (presentMentions({ text: draft.text, mentions }).some((mention) => sameMember(mention, member))) {
+    return { draft: { text: draft.text, mentions }, caret: draft.text.length }
+  }
+  const separator = draft.text.length > 0 && !SPACE.test(draft.text.charAt(draft.text.length - 1)) ? ' ' : ''
+  const text = `${draft.text}${separator}${AT}${member.name} `
+  return { draft: { text, mentions }, caret: text.length }
 }
 
 type Range = readonly [number, number]

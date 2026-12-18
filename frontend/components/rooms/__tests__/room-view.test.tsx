@@ -7,12 +7,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import React from 'react'
 import { useChatApprovalsStore } from '@/lib/chat-controller/approvals'
-import type { Room } from '@/lib/rooms/types'
+import type { Room, RoomMessage } from '@/lib/rooms/types'
 
 const state = vi.hoisted(() => ({
   room: null as unknown,
+  messages: [] as RoomMessage[],
   error: null as unknown,
   sending: false,
+  send: vi.fn(async () => ({ sent: true, error: null })),
 }))
 const listApprovalGrants = vi.hoisted(() => vi.fn(async () => ({ grants: [] as unknown[] })))
 
@@ -27,8 +29,8 @@ vi.mock('@/hooks/use-approval-grants', () => ({
 vi.mock('@/hooks/use-open-room', () => ({
   useOpenRoom: () => ({
     detail: { data: state.room, error: state.error, isInitialLoading: false, refetch: vi.fn() },
-    messages: { messages: [], hasMore: false, nextBefore: null, loaded: true, error: null, loadingEarlier: false, reloadLatest: vi.fn(), loadEarlier: vi.fn() },
-    send: { own: null, turns: [], sending: state.sending, send: vi.fn(), stop: vi.fn() },
+    messages: { messages: state.messages, hasMore: false, nextBefore: null, loaded: true, error: null, loadingEarlier: false, reloadLatest: vi.fn(), loadEarlier: vi.fn() },
+    send: { own: null, turns: [], sending: state.sending, canStop: false, send: state.send, stop: vi.fn() },
     changed: vi.fn(),
   }),
 }))
@@ -64,7 +66,8 @@ function show(workspaceRole = 'editor') {
 
 afterEach(() => {
   cleanup()
-  Object.assign(state, { room: null, error: null, sending: false })
+  state.send = vi.fn(async () => ({ sent: true, error: null }))
+  Object.assign(state, { room: null, messages: [], error: null, sending: false })
   listApprovalGrants.mockReset()
   listApprovalGrants.mockResolvedValue({ grants: [] })
   useChatApprovalsStore.setState({ filed: [] })
@@ -190,5 +193,81 @@ describe('RoomView', () => {
     await waitFor(() => {
       expect(screen.queryByTestId('room-approvals')).toBeNull()
     })
+  })
+
+  it('attaches @Agent and replyTo when replying to an eligible agent, skips @mention for human/inactive agents, and clears on room switch', async () => {
+    state.room = room('member', {
+      members: [
+        { type: 'user', id: 5, name: 'Rita', role: 'member', addedAt: null },
+        { type: 'user', id: 6, name: 'Sam', role: 'member', addedAt: null },
+        { type: 'agent', id: 7, name: 'Auto', role: 'member', addedAt: null, status: 'active', canAnswer: true },
+        { type: 'agent', id: 8, name: 'PausedBot', role: 'member', addedAt: null, status: 'paused', canAnswer: false },
+      ],
+    })
+    state.messages = [
+      {
+        id: 'm-agent',
+        role: 'assistant',
+        author: { type: 'agent', id: 7, name: 'Auto' },
+        mentions: [],
+        replyTo: null,
+        parts: [{ type: 'text', text: 'Should I pull the last 50 logs?' }],
+        createdAt: '2026-12-10T10:00:00Z',
+      },
+      {
+        id: 'm-human',
+        role: 'user',
+        author: { type: 'user', id: 6, name: 'Sam' },
+        mentions: [],
+        replyTo: null,
+        parts: [{ type: 'text', text: 'Checking Grafana now.' }],
+        createdAt: '2026-12-10T10:01:00Z',
+      },
+      {
+        id: 'm-paused',
+        role: 'assistant',
+        author: { type: 'agent', id: 8, name: 'PausedBot' },
+        mentions: [],
+        replyTo: null,
+        parts: [{ type: 'text', text: 'Earlier alert.' }],
+        createdAt: '2026-12-10T10:02:00Z',
+      },
+    ]
+
+    const { rerender } = render(
+      <RoomView roomId="r1" workspaceId="w1" workspaceRole="editor" onBack={vi.fn()} onGone={vi.fn()} />,
+    )
+    const box = screen.getByLabelText(COMPOSER_LABEL) as HTMLTextAreaElement
+
+    // 1. Reply to eligible active agent -> attaches @Auto and sets reply banner
+    fireEvent.click(screen.getByRole('button', { name: 'Reply to Auto' }))
+    expect(document.activeElement).toBe(box)
+    expect(box.value).toBe('@Auto ')
+    expect(screen.getByTestId('room-reply-banner')).toHaveTextContent('Replying to Auto: Should I pull the last 50 logs?')
+
+    fireEvent.change(box, { target: { value: '@Auto Yes please' } })
+    fireEvent.keyDown(box, { key: 'Enter' })
+    await waitFor(() =>
+      expect(state.send).toHaveBeenCalledWith({
+        text: '@Auto Yes please',
+        mentions: [{ type: 'agent', id: 7 }],
+        replyTo: 'm-agent',
+      }),
+    )
+
+    // 2. Reply to human -> sets reply banner without inserting any @mention
+    fireEvent.click(screen.getByRole('button', { name: 'Reply to Sam' }))
+    expect(box.value).toBe('')
+    expect(screen.getByTestId('room-reply-banner')).toHaveTextContent('Replying to Sam: Checking Grafana now.')
+
+    // 3. Reply to paused/inactive agent -> sets reply banner without inserting invalid @PausedBot
+    fireEvent.click(screen.getByRole('button', { name: 'Reply to PausedBot' }))
+    expect(box.value).toBe('')
+    expect(screen.getByTestId('room-reply-banner')).toHaveTextContent('Replying to PausedBot: Earlier alert.')
+
+    // 4. Switching rooms clears replyTarget
+    state.room = room('member', { id: 'r2', title: 'Other' })
+    rerender(<RoomView roomId="r2" workspaceId="w1" workspaceRole="editor" onBack={vi.fn()} onGone={vi.fn()} />)
+    await waitFor(() => expect(screen.queryByTestId('room-reply-banner')).toBeNull())
   })
 })

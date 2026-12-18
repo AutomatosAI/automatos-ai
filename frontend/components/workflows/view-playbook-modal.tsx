@@ -103,8 +103,8 @@ export function ViewPlaybookModal({
                     )}
                   </>
                 )}
-                <Button variant="ghost" size="icon" onClick={onClose}>
-                  <X className="w-5 h-5" />
+                <Button aria-label="Close" variant="ghost" size="icon" onClick={onClose}>
+                  <X className="w-5 h-5" aria-hidden="true" />
                 </Button>
               </div>
             </div>

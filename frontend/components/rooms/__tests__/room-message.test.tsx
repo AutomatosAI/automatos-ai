@@ -93,6 +93,38 @@ describe('RoomMessageItem', () => {
     const bubbleColumn = item.querySelector(':scope > div')
     expect(bubbleColumn).toHaveClass('min-w-0', 'flex-1')
   })
+
+  it('renders an accessible Reply button only when canPost is true and the message is neither removed nor pending', () => {
+    const onReply = vi.fn()
+    const messages: ShownMessage[] = [
+      message('m1', { role: 'assistant', author: { type: 'agent', id: 7, name: 'Auto' }, parts: [{ type: 'text', text: 'Need logs?' }] }),
+      message('m2', { author: { type: 'user', id: 5, name: 'Rita' }, parts: [{ type: 'text', text: 'Sending' }], pending: true }),
+      message('m3', { author: { type: 'user', id: 9, name: 'Gone' }, parts: [{ type: 'removed' }] }),
+    ]
+    const views = toMessageViews(messages, 5)
+    render(
+      <ol>
+        {views.map((view) => (
+          <RoomMessageItem key={view.id} view={view} canPost onReply={onReply} />
+        ))}
+      </ol>,
+    )
+    const buttons = screen.getAllByRole('button', { name: /reply/i })
+    expect(buttons).toHaveLength(1)
+    expect(buttons[0]).toHaveAccessibleName('Reply to Auto')
+    buttons[0].click()
+    expect(onReply).toHaveBeenCalledWith(views[0])
+
+    cleanup()
+    render(
+      <ol>
+        {views.map((view) => (
+          <RoomMessageItem key={view.id} view={view} canPost={false} onReply={onReply} />
+        ))}
+      </ol>,
+    )
+    expect(screen.queryByRole('button', { name: /reply/i })).toBeNull()
+  })
 })
 
 describe('RoomListItem', () => {

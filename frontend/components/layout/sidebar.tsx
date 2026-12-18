@@ -324,7 +324,7 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
           </motion.div>
         )}
 
-        <button
+        <button aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           onClick={() => onToggle(!collapsed)}
           className="p-1 rounded-full hover:bg-secondary/50 transition-colors"
         >
@@ -333,7 +333,7 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
               'w-5 h-5 transition-transform duration-300',
               collapsed && 'rotate-180'
             )}
-          />
+          aria-hidden="true" />
         </button>
       </div>
 

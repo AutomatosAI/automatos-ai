@@ -132,13 +132,13 @@ export function LocalStorageBrowser({
       {/* Header */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-4">
-          <Button
+          <Button aria-label="Go back"
             variant="ghost"
             size="icon"
             onClick={onBack}
             className="hover:bg-secondary"
           >
-            <ArrowLeft className="w-5 h-5" />
+            <ArrowLeft className="w-5 h-5" aria-hidden="true" />
           </Button>
           <div>
             <h2 className="text-2xl font-bold">Automatos Storage</h2>
@@ -271,8 +271,8 @@ export function LocalStorageBrowser({
 
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
-                            <Button variant="ghost" size="icon" className="h-8 w-8">
-                              <MoreVertical className="w-4 h-4" />
+                            <Button aria-label="Document actions" variant="ghost" size="icon" className="h-8 w-8">
+                              <MoreVertical className="w-4 h-4" aria-hidden="true" />
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
@@ -328,8 +328,8 @@ export function LocalStorageBrowser({
                         </div>
                         <DropdownMenu>
                           <DropdownMenuTrigger asChild>
-                            <Button variant="ghost" size="icon" className="h-7 w-7" onClick={(e) => e.stopPropagation()}>
-                              <MoreVertical className="w-4 h-4" />
+                            <Button aria-label="Document actions" variant="ghost" size="icon" className="h-7 w-7" onClick={(e) => e.stopPropagation()}>
+                              <MoreVertical className="w-4 h-4" aria-hidden="true" />
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">

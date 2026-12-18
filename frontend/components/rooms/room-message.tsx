@@ -129,17 +129,24 @@ export function MessageBody({ view }: { view: RoomMessageView }) {
   )
 }
 
-export function RoomMessageItem({ view }: { view: RoomMessageView }) {
+export interface RoomMessageItemProps {
+  readonly view: RoomMessageView
+  readonly canPost?: boolean
+  readonly onReply?: (view: RoomMessageView) => void
+}
+
+export function RoomMessageItem({ view, canPost = false, onReply }: RoomMessageItemProps) {
   if (view.removed) {
     return <li className="px-2 py-1 text-sm italic text-muted-foreground">{view.text}</li>
   }
   const kind = view.authorKind ?? 'former'
   const name = view.authorName ?? ''
+  const showReply = canPost && Boolean(onReply) && !view.pending
   return (
     <li className={cn('flex gap-3 rounded-xl px-2 py-2', view.pending && 'opacity-80')} aria-busy={view.pending || undefined}>
       <AuthorMark kind={kind} name={name} />
       <div className="min-w-0 flex-1 space-y-1">
-        <div className="flex flex-wrap items-baseline gap-x-2">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <span className="text-sm font-semibold text-foreground">{view.mine ? `${name} (you)` : name}</span>
           {kind !== 'former' && (
             <span className={cn('text-xs', kind === 'agent' ? 'text-agent' : 'text-muted-foreground')}>{KIND_LABELS[kind]}</span>
@@ -148,6 +155,21 @@ export function RoomMessageItem({ view }: { view: RoomMessageView }) {
             <span className="text-xs text-muted-foreground">{SENDING}</span>
           ) : (
             <MessageTime at={view.createdAt} />
+          )}
+          {showReply && onReply && (
+            <button
+              type="button"
+              aria-label={`Reply to ${name || FORMER_MEMBER}`}
+              onClick={() => onReply(view)}
+              className={cn(
+                'rounded px-1.5 py-0.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                kind === 'agent'
+                  ? 'bg-agent/10 text-agent hover:bg-agent/20'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+              )}
+            >
+              Reply
+            </button>
           )}
         </div>
         {view.replyTo && <ReplyLine reply={view.replyTo} />}
