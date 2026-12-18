@@ -876,6 +876,7 @@ PRD-296 decision D5, still open).
 | `SANDBOX_EXEC_PIDS_LIMIT` | worker | `256` | Processes per workspace container. |
 | `SANDBOX_EXEC_TTL_SECONDS` | worker | `3600` | How long a container lives at most (the runner keeps it between 60 and 14400); the next command makes a new one. |
 | `SANDBOX_GIT_TRANSFER_MAX_BYTES` | worker | `536870912` | The largest git bundle the worker takes out of a container on a push. |
+| `OUTBOUND_PRIVATE_ALLOW` | worker | empty | Its `git_proxy=host:port` entries let the worker clone from a private git server for a sandboxed workspace (RFC1918 / IPv6 ULA only). Without one, a clone's host must be public. |
 | `SANDBOX_MAX_WORKSPACE_SESSIONS` | runner | `20` | Workspace containers at once; past it a new one is refused (429) and the command fails with 503. |
 | `SANDBOX_WORKSPACE_IDLE_SECONDS` | runner | `900` | A workspace container unused this long is removed. |
 | `SANDBOX_REAPER_INTERVAL_SECONDS` | runner | `60` | How often the runner looks for idle containers. |
