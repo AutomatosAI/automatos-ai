@@ -9,8 +9,9 @@
   raw "Task must be in review status (currently: done)" (#0345): "a card that finishes
   by itself can't take a next-time note; only a Reject reaches the agent". The note
   is now kept on the card as an Approve note, which its agent's next runs carry when
-  it says what to do next time (``services.ticket_redo.agent_lessons``). Approve in
-  any other column says, in words, what it needs.
+  it says what to do next time (``services.ticket_redo.agent_lessons``). A person's
+  Approve on a Blocked card held by a pending approval grant gives that grant
+  (``api.board_ticket_holds``). Approve in any other column says, in words, what it needs.
 - The board's Assign left no note on the card (#0313, #0332), while Auto's does
   ("Auto · Gave this to Analyst, in chat."). It now says "you · Gave this to …".
 - PRD-256 US-005 (#0065): a person's Approve closes a card that lacks the Socials post or
@@ -77,12 +78,19 @@ def left_as_it_is(db: Session, task: Any) -> Dict[str, Any]:
                         "there is nothing to cancel.")}
 
 
-def approve_outside_review(db: Session, task: Any, note: str) -> Dict[str, Any]:
-    """Approve on a ticket that is not in Review. A Done one keeps the note as an
-    Approve note (#0345); any other column is a 422 that says what Approve needs.
-    Commits the note."""
+async def approve_outside_review(db: Session, ctx: Any, task: Any, note: str) -> Dict[str, Any]:
+    """Approve on a ticket that is not in Review. A Blocked one held by a pending approval
+    grant has it given, as Governance's Grant gives it (``board_ticket_holds``, a person's
+    only); a Done one keeps the note as an Approve note (#0345); any other column is a 422
+    that says what Approve needs. Commits the note."""
     from services.ticket_verdict import keep_approval_note
 
+    if task.status == "blocked":
+        from api.board_ticket_holds import approve_its_hold
+
+        given = await approve_its_hold(db, ctx, task)
+        if given is not None:
+            return given
     label = label_of(db, task, capital=True)
     if task.status != "done":
         needs = APPROVE_NEEDS.get(task.status, "only a ticket in Review can be approved")

@@ -860,7 +860,7 @@ async def approve_task(
     if is_mission_card(task):  # F291: Approve on a mission's card approves its waiting plan
         return approve_from_its_card(db, ctx, task, note=note)
     if task.status != "review":  # F294: in words; a card that finished by itself keeps the note
-        return approve_outside_review(db, task, note)
+        return await approve_outside_review(db, ctx, task, note)
     by_a_person = done_by_hand(db, ctx, task)  # PRD-256 US-005 (#0065): a person's closes it; any other's needs it
     action_result, approval_action = None, (task.planning_data or {}).get("approval_action")
 
