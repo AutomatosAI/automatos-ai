@@ -10,6 +10,7 @@ import { describe, expect, it } from 'vitest'
 
 import { enterpriseMiddleware } from '@/lib/enterprise/session-middleware'
 import { SESSION_COOKIE_NAME } from '@/lib/enterprise/session-transport'
+import { isPublicPath } from '@/lib/public-routes'
 
 const PUBLIC = new Set(['/sign-in', '/verify', '/go/pair'])
 const middleware = enterpriseMiddleware((request) => PUBLIC.has(request.nextUrl.pathname))
@@ -41,5 +42,19 @@ describe('PRD-277 US-502 — the enterprise middleware', () => {
 
   it('does not take an empty cookie for a session', () => {
     expect(visit('/settings', `${SESSION_COOKIE_NAME}=`).status).toBe(307)
+  })
+
+  it('allows /safe-mode without a cookie while redirecting sibling paths when wired to isPublicPath', () => {
+    const appMiddleware = enterpriseMiddleware((request) => isPublicPath(request.nextUrl.pathname))
+    const send = (href: string) => appMiddleware(new NextRequest(new URL(href, 'https://automatos.example.test')))
+
+    expect(passedThrough(send('/safe-mode'))).toBe(true)
+    for (const protectedPath of ['/safe-mode/test', '/safe-mode/extra', '/safe-mode-other', '/safe-mode-debug']) {
+      const answer = send(protectedPath)
+      expect(answer.status, protectedPath).toBe(307)
+      const location = new URL(answer.headers.get('location') ?? '')
+      expect(location.pathname).toBe('/sign-in')
+      expect(location.searchParams.get('return_to')).toBe(protectedPath)
+    }
   })
 })
