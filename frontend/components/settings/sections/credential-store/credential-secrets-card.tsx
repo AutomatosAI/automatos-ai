@@ -11,6 +11,7 @@ import { SettingsCard } from '@/components/settings/parts/settings-card'
 import { NO_SECRETS, SECRETS_LINE, SECRETS_TITLE } from './copy'
 import { bridgeNoteOf, saveSecret, type BridgeNote } from './credential-commands'
 import { secretFields, type CredentialRow } from './credential-model'
+import { useCredentialRequests } from './credential-step-up'
 import { withOverride } from './field-overrides'
 import { useRefreshCredentials, type CredentialDetail } from './use-credentials'
 
@@ -23,9 +24,10 @@ export interface SecretsCardProps {
 
 export function CredentialSecretsCard({ row, detail, readOnly, onNote }: SecretsCardProps) {
   const refresh = useRefreshCredentials()
+  const { update } = useCredentialRequests()
   const fields = secretFields(detail.type.schema_definition).map((field) => withOverride(detail.type.name, field))
   const save = (name: string) => async (value: string) => {
-    const answer = await saveSecret(row.id, name, value)
+    const answer = await saveSecret(update, row.id, name, value)
     onNote(bridgeNoteOf(answer))
     await refresh()
   }

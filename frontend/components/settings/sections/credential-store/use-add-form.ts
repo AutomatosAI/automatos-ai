@@ -2,7 +2,7 @@
 
 /**
  * PRD-293 US-407 — the add form's state and its one request: the type chosen, the name, environment,
- * description and tags, and the type's fields. Create (`POST /api/credentials/`) checks the type, the name and
+ * description and tags, and the type's fields. Create (`POST /api/credentials/`, under step-up) checks the type, the name and
  * the required fields first and says what is missing in words; a refusal keeps everything typed. The add form
  * is its own action, not part of the section's Save.
  */
@@ -10,10 +10,11 @@ import { useState } from 'react'
 
 import { DraftRefusal } from '@/components/shared/page/draft/draft-model'
 import { useInstantSave } from '@/components/settings/parts/use-instant-save'
-import { createCredential, type Credential, type CredentialSourceKind, type CredentialType } from '@/lib/api/credentials'
+import type { Credential, CredentialSourceKind, CredentialType } from '@/lib/api/credentials'
 
 import { NAME_REQUIRED, NOT_CREATED_FALLBACK, TYPE_REQUIRED, missingFields } from './copy'
 import { isShown, plainFields, tagsOf } from './credential-model'
+import { useCredentialRequests } from './credential-step-up'
 import { EMPTY_EXTERNAL, type ExternalSourceDraft } from './external-source-fields'
 import { withOverride } from './field-overrides'
 
@@ -92,6 +93,7 @@ function buildExternalConfig(values: AddValues, type: CredentialType): Record<st
 export function useAddForm(types: readonly CredentialType[], onCreated: (saved: Credential) => void) {
   const [values, setValues] = useState<AddValues>(EMPTY)
   const save = useInstantSave()
+  const requests = useCredentialRequests()
   const type = types.find((candidate) => String(candidate.id) === values.typeId)
   const set = (patch: Partial<AddValues>) => setValues((prev) => ({ ...prev, ...patch }))
   const setExternal = (patch: Partial<ExternalSourceDraft>) =>
@@ -120,7 +122,7 @@ export function useAddForm(types: readonly CredentialType[], onCreated: (saved: 
           description: values.description || undefined,
           tags: tagsOf(values.tags),
         }
-    const saved = await createCredential(payload)
+    const saved = await requests.create(payload)
     onCreated(saved)
   }, NOT_CREATED_FALLBACK)
   return { values, type, save, set, setExternal, chooseType, setField, create }
