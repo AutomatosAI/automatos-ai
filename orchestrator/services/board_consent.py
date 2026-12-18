@@ -12,8 +12,17 @@ durable, audited on the row (``granted_by``), and expires like any other.
 Extended the same day ("all tasks just jump straight to blocked"): on the LOCAL
 edition there is one operator, so a ticket they file and assign — on the board,
 or by asking Auto in chat — is their approval too, and it is recorded at
-creation so the dispatcher's claim finds an active grant. SaaS keeps the
-maker/checker posture: a filed ticket still waits for a Governance approval.
+creation so the dispatcher's claim finds an active grant.
+
+Extended on every edition (the owner's decision, 2026-12-18): a ticket a PERSON
+files and assigns, or assigns on the board, is their approval too. A person is
+the request's lane (``done_needs_an_artifact.a_persons_request``: a Clerk
+sign-in, a paired phone or browser, a signed-in session). It runs at once and
+comes to Review as normal. An edition with several people keeps holding what a
+server key, an agent, Auto, a schedule or another ticket's run files, and any
+filer not known to be a person. Mission plans and the per-command gate
+(deletes, publishing, sending) are unchanged. The local edition is unchanged:
+its one operator's filing is already the approval (``creation_is_consent``).
 """
 from __future__ import annotations
 
@@ -112,16 +121,27 @@ def consent_for_lane_ticket(
     )
 
 
+def filed_by_a_person(ctx: Any) -> bool:
+    """The request that files or assigns a ticket is a person's own, by its lane. Not a server
+    key, an in-process call for Auto or an agent, or a request with no credential: those, and
+    anything unknown, are held by the policy (fail safe)."""
+    from services.done_needs_an_artifact import a_persons_request
+
+    return a_persons_request(ctx)
+
+
 def consent_for_created_ticket(
     db: Any, *, workspace_id: Any, task: Any, actor: str, why: str, commit: bool = True,
+    by_a_person: bool = False,
 ) -> str:
-    """Pre-approve a ticket the operator just filed AND assigned (local edition).
+    """Pre-approve a ticket just filed AND assigned: by a person (``by_a_person``, on
+    every edition), or by anyone on the local edition (its one operator).
 
-    Returns ``"skipped"`` when the edition asks, or the ticket is not about to be
+    Returns ``"skipped"`` when neither holds, or the ticket is not about to be
     dispatched (unassigned, or not in ``assigned``); otherwise the outcome of
     :func:`record_operator_consent`, which ``commit`` is passed to.
     """
-    if not creation_is_consent():
+    if not (by_a_person or creation_is_consent()):
         return SKIPPED
     agent_id = getattr(task, "assigned_agent_id", None)
     if getattr(task, "status", None) != "assigned" or not agent_id:

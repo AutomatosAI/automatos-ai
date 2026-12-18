@@ -35,7 +35,7 @@ from core.utils.background_tasks import launch_guarded
 from core.cli_runtime import RUNTIME_API, RUNTIME_CLI, runtime_kind_of  # PRD-234 S1a
 from services.board_consent import (  # PRD-234: a human's board action is the approval
     WHY_ASSIGNED_BY_HAND, WHY_MOVED_TO_IN_PROGRESS, WHY_RUN_NOW, actor_ref as _operator_ref,
-    consent_for_created_ticket, record_operator_consent,
+    consent_for_created_ticket, filed_by_a_person, record_operator_consent,
 )
 from services.board_dispatcher import RUN_ID_KEY, notify_task_available
 from services.run_callbacks import sends_run_callback
@@ -597,8 +597,8 @@ async def update_task(
             and task.assigned_agent_id and task.source_type != "recipe":
         # F275: the owner's Assign is their approval, as creating it assigned is
         # (PRD-234 D16): #0192 waited on grant #1220 for the owner's own click.
-        consent_for_created_ticket(db, workspace_id=ctx.workspace_id, task=task,
-                                   actor=_operator_ref(ctx), why=WHY_ASSIGNED_BY_HAND)
+        consent_for_created_ticket(db, workspace_id=ctx.workspace_id, task=task, actor=_operator_ref(ctx),
+                                   why=WHY_ASSIGNED_BY_HAND, by_a_person=filed_by_a_person(ctx))
         _note_no_host_for_cli(db, task)  # F272: the line says who it waits for now, as on create
         # PRD-161: assigning notifies the dispatch loop (single spine); the loop
         # claims 'assigned' tasks only, so re-assigning a running task is a no-op.

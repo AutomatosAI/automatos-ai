@@ -73,7 +73,7 @@ policy and its approval settings:
 | The Balanced policy | "Balanced policy: ask before anything that sends to other people or acts in another app" |
 | The Strict policy | "Strict policy: ask before any change in this workspace" |
 | The Permissive policy | "Permissive policy: ask only before anything that deletes or can't be undone" |
-| Mission and ticket approval: always ask | "Ask before any Mission or task runs" |
+| Mission and ticket approval: always ask | "Ask before a Mission runs, or a task an agent or a key filed" |
 | Mission and ticket approval: ask above the budget | "Ask before work that costs more than your approval ceiling" |
 | Mission and ticket approval: full autonomy, while it is off | "Ask before work runs while full autonomy is off" |
 

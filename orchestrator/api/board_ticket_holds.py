@@ -1,8 +1,8 @@
 """Approve on a ticket held for a person's approval gives that approval (18 Dec 2026).
 
-A workspace policy such as "Ask before any Mission or task runs" parks a ticket ``blocked`` with a
-pending approval grant whose subject is the ticket ("Awaiting human approval (grant #N): …"). The
-board's Approve on that ticket answered 422 ("it is waiting for something before it can go on"), so
+A workspace policy such as "Ask before a Mission runs, or a task an agent or a key filed" parks a
+ticket ``blocked`` with a pending approval grant whose subject is the ticket ("Awaiting human
+approval (grant #N): …"). The board's Approve on that ticket answered 422 ("it is waiting for something before it can go on"), so
 the owner approved the ticket and then had to grant the same hold again in Governance. A person's
 Approve now gives the ticket's pending approval grants through the one path ``POST
 /approval-grants/{id}/grant`` takes (``api.approval_grants.give_the_approval``), so the ticket runs.

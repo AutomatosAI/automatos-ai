@@ -35,7 +35,9 @@ from core.auth.dependencies import RequestContext
 from core.auth.server_key_gate import API_KEY_FILER
 from core.models import Agent
 from core.models.core import BoardTask
-from services.board_consent import WHY_CREATED_AND_ASSIGNED, actor_ref, consent_for_created_ticket
+from services.board_consent import (
+    WHY_CREATED_AND_ASSIGNED, actor_ref, consent_for_created_ticket, filed_by_a_person,
+)
 from services.board_dispatcher import notify_task_available
 from services.board_events import notify_board_event
 from services.board_sla import PRIORITY_SLA_HOURS
@@ -141,11 +143,13 @@ def file_ticket(db: Session, ctx: RequestContext, columns: Dict[str, Any],
     # PRD-234 D16: the operator created AND assigned it — on the local edition that
     # is the approval, staged here so it commits with the ticket: committed after it,
     # the dispatcher could claim the row first and park it. PRD-274 W1: a server key
-    # is not the operator; its ticket meets the workspace's approval policy.
+    # is not the operator; its ticket meets the workspace's approval policy. 2026-12-18: on every
+    # edition a person's own ticket is their approval (board_consent.filed_by_a_person).
     if dispatched and task.created_by_type != API_KEY_FILER:
         consent_for_created_ticket(
             db, workspace_id=ctx.workspace_id, task=task,
             actor=actor_ref(ctx), why=WHY_CREATED_AND_ASSIGNED, commit=False,
+            by_a_person=filed_by_a_person(ctx),
         )
 
     # PRD-180 S1 (F090): push the new card to subscribed Command Centres.
