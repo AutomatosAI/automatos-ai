@@ -35,6 +35,8 @@ interface OwnServerModelFields {
   context_window?: number
   supports_functions?: boolean
   supports_vision?: boolean
+  /** It thinks before it answers: an agent's thinking level is sent to it. */
+  supports_reasoning?: boolean
   display_name?: string
 }
 
@@ -57,6 +59,7 @@ export interface ServerModelFormValues {
   max_output_tokens: string
   supports_functions: boolean
   supports_vision: boolean
+  supports_reasoning: boolean
 }
 
 /** The form open in the dialog: a model to add, or an added one (its row `id`) to change. */

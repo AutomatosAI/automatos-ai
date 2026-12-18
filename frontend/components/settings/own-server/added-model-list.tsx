@@ -49,6 +49,9 @@ export function AddedModelList({ models, isLoading, removingId, onEdit, onRemove
               {model.supports_vision && (
                 <Badge variant="outline" className="text-xs">Can read images</Badge>
               )}
+              {model.supports_reasoning && (
+                <Badge variant="outline" className="text-xs">Thinks before it answers</Badge>
+              )}
             </div>
           </div>
           <div className="flex items-center gap-2">
