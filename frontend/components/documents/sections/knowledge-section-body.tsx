@@ -17,6 +17,9 @@ interface KnowledgeSectionBodyProps {
   readonly section: KbSection
   /** What the Documents section needs from the page: its documents, Studio's team filter and the page's upload. */
   readonly documents: BackendDocument[]
+  readonly isLoading?: boolean
+  readonly isError?: boolean
+  readonly error?: unknown
   readonly teamFilterBar: ReactNode
   readonly upload: DocumentUpload
   readonly onOpenUpload: () => void
@@ -27,7 +30,7 @@ interface KnowledgeSectionBodyProps {
 
 /** PRD-291 §4.10 — the one section on screen; the others are not mounted. */
 export function KnowledgeSectionBody(props: KnowledgeSectionBodyProps) {
-  const { section, documents, teamFilterBar, upload, onOpenUpload, canEdit, onRefreshDocuments } = props
+  const { section, documents, isLoading, isError, error, teamFilterBar, upload, onOpenUpload, canEdit, onRefreshDocuments } = props
   switch (section) {
     case 'database':
       return <DatabaseSection />
@@ -41,6 +44,9 @@ export function KnowledgeSectionBody(props: KnowledgeSectionBodyProps) {
       return (
         <DocumentsSection
           documents={documents}
+          isLoading={isLoading}
+          isError={isError}
+          error={error}
           teamFilterBar={teamFilterBar}
           upload={upload}
           onOpenUpload={onOpenUpload}

@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from 'react'
 
+import { ErrorState, LoadingState } from '@/components/shared'
 import { useWorkspace } from '@/components/workspace-provider'
 import type { SearchResult } from '@/hooks/use-semantic-search-api'
 
@@ -16,6 +17,9 @@ import { keptOneOf, useKeptChoice } from './use-kept-choice'
 interface DocumentsSectionProps {
   /** The documents under the page's team filter. */
   readonly documents: BackendDocument[]
+  readonly isLoading?: boolean
+  readonly isError?: boolean
+  readonly error?: unknown
   /** Studio's team filter, drawn at the top of this section; null where Classic draws it above the sections. */
   readonly teamFilterBar: ReactNode
   readonly upload: DocumentUpload
@@ -32,18 +36,38 @@ interface DocumentsSectionProps {
  * it was while the page stayed mounted; a kept tab that is not one of the six opens Library. The provider opened and
  * the search result picked live here, so they hold while the person stays in the section and reset on a move.
  */
-export function DocumentsSection({ documents, teamFilterBar, upload, onOpenUpload, canEdit, onRefreshDocuments }: DocumentsSectionProps) {
+export function DocumentsSection({
+  documents,
+  isLoading,
+  isError,
+  error,
+  teamFilterBar,
+  upload,
+  onOpenUpload,
+  canEdit,
+  onRefreshDocuments,
+}: DocumentsSectionProps) {
   const [keptTab, setTab] = useKeptChoice('documents-tab', useWorkspace().workspace?.id)
   const tab = keptOneOf(keptTab, DOCUMENT_TAB_IDS, DEFAULT_DOCUMENT_TAB)
   const [provider, setProvider] = useState<OpenedProvider | null>(null)
   const [searchResult, setSearchResult] = useState<SearchResult | null>(null)
   const actions = useDocumentActions(documents)
 
+  const handleRetry = onRefreshDocuments ? () => void onRefreshDocuments() : undefined
+
   return (
     <div className="space-y-6">
       {/* Studio (PRD-244): the Documents section owns the team filter that scopes it. */}
       {teamFilterBar}
-      {provider !== null ? (
+      {isLoading ? (
+        <LoadingState variant="list" label="Loading documents…" />
+      ) : isError ? (
+        <ErrorState
+          title="Unable to load documents"
+          error={error}
+          onRetry={handleRetry}
+        />
+      ) : provider !== null ? (
         <DocumentProviderView
           provider={provider}
           documents={documents}
