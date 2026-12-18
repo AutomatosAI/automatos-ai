@@ -567,8 +567,8 @@ export function BusinessGraphPanel() {
             <p className="text-xs text-muted-foreground font-mono break-all">{selectedNode.source_file}</p>
           )}
         </div>
-        <button type="button" onClick={() => setSelectedNode(null)} className="text-muted-foreground hover:text-foreground">
-          <X className="w-4 h-4" />
+        <button aria-label="Close node details" type="button" onClick={() => setSelectedNode(null)} className="text-muted-foreground hover:text-foreground">
+          <X className="w-4 h-4" aria-hidden="true" />
         </button>
       </div>
       {connectedEdges.length > 0 && (
@@ -606,8 +606,8 @@ export function BusinessGraphPanel() {
           className="pl-9 bg-transparent border-white/10"
         />
         {searchTerm && (
-          <button type="button" onClick={() => setSearchTerm('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
-            <X className="w-3.5 h-3.5" />
+          <button aria-label="Clear search" type="button" onClick={() => setSearchTerm('')} className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
           </button>
         )}
       </div>

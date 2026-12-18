@@ -274,7 +274,7 @@ export function WorkspaceManager({ className }: WorkspaceManagerProps) {
                 'transition-opacity'
               )}
             >
-              <MoreHorizontal className="h-4 w-4" />
+              <MoreHorizontal className="h-4 w-4" aria-hidden="true" />
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-40">

@@ -354,7 +354,7 @@ export function FeaturedShowcaseCard({
 
         {/* ── Admin toggle (top-right) ──────────────────────────── */}
         {isAdmin && (
-          <Button
+          <Button aria-label="Toggle featured"
             variant="ghost"
             size="sm"
             className="absolute top-3 right-3 z-10 text-primary hover:text-primary/80 hover:bg-primary/10"
@@ -364,7 +364,7 @@ export function FeaturedShowcaseCard({
             }}
             disabled={toggleDisabled}
           >
-            <Star className="h-4 w-4 fill-current" />
+            <Star className="h-4 w-4 fill-current" aria-hidden="true" />
           </Button>
         )}
 

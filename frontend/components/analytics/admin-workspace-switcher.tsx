@@ -49,8 +49,8 @@ export function AdminWorkspaceSwitcher({ onWorkspaceChange }: Props) {
 
   return (
     <Select value={current} onValueChange={handleChange}>
-      <SelectTrigger className="w-44 bg-secondary/50">
-        <Building className="w-3.5 h-3.5 mr-1.5 text-muted-foreground" />
+      <SelectTrigger aria-label="Select workspace" className="w-44 bg-secondary/50">
+        <Building className="w-3.5 h-3.5 mr-1.5 text-muted-foreground" aria-hidden="true" />
         <SelectValue placeholder="My Workspace" />
       </SelectTrigger>
       <SelectContent>

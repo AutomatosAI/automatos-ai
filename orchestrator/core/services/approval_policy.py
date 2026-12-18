@@ -26,6 +26,11 @@ Policy levels (OpenHands-style):
         downgrades to "ask" (fail-safe: never run unsupervised without the gate).
 
 Fail-safe: an unreadable / corrupt setting falls back to ``always_ask``.
+
+Board tickets meet the same levels (``services.board_approval``), except a ticket a
+person files and assigns, or assigns on the board: that is their approval
+(``services.board_consent``, 2026-12-18). What a server key, an agent, Auto, a
+schedule or another ticket's run files is still held.
 """
 
 from __future__ import annotations

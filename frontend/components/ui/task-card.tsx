@@ -46,11 +46,11 @@ export function TaskCard({
             </CardTitle>
           </div>
           <div className="flex space-x-2">
-            <Button variant="ghost" size="icon" onClick={() => onEdit(id)}>
-              <Pencil className="h-4 w-4" />
+            <Button aria-label="Edit task" variant="ghost" size="icon" onClick={() => onEdit(id)}>
+              <Pencil className="h-4 w-4" aria-hidden="true" />
             </Button>
-            <Button variant="ghost" size="icon" onClick={() => onDelete(id)}>
-              <Trash2 className="h-4 w-4" />
+            <Button aria-label="Delete task" variant="ghost" size="icon" onClick={() => onDelete(id)}>
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
             </Button>
           </div>
         </CardHeader>

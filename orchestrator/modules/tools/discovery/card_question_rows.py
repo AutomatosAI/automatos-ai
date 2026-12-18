@@ -25,6 +25,7 @@ AGENT_FIELDS: Tuple[Tuple[str, str, Callable[[Any], Any]], ...] = (
     ("job_title", "job title", lambda agent: agent.job_title),
     ("reports_to_id", "reports to", lambda agent: agent.reports_to_id),
     ("tags", "tags", lambda agent: agent.tags),
+    ("thinking_level", "thinking level", lambda agent: (agent.configuration or {}).get("thinking_level") or "off"),
 )
 # platform_update_task / platform_update_task_status: param → the ticket's column.
 TASK_FIELDS: Tuple[Tuple[str, str], ...] = (

@@ -226,7 +226,7 @@ export function TemplatesTab({ onUseTemplate, onOpenCreateModal }: TemplatesTabP
           </div>
           
           <Select value={selectedCategory} onValueChange={setSelectedCategory}>
-            <SelectTrigger className="w-[180px] bg-secondary/50 border-secondary">
+            <SelectTrigger aria-label="Filter templates by category" className="w-[180px] bg-secondary/50 border-secondary">
               <SelectValue placeholder="Category" />
             </SelectTrigger>
             <SelectContent>
@@ -240,7 +240,7 @@ export function TemplatesTab({ onUseTemplate, onOpenCreateModal }: TemplatesTabP
           </Select>
 
           <Select value={selectedDifficulty} onValueChange={setSelectedDifficulty}>
-            <SelectTrigger className="w-[180px] bg-secondary/50 border-secondary">
+            <SelectTrigger aria-label="Filter templates by difficulty" className="w-[180px] bg-secondary/50 border-secondary">
               <SelectValue placeholder="Difficulty" />
             </SelectTrigger>
             <SelectContent>
@@ -344,29 +344,29 @@ export function TemplatesTab({ onUseTemplate, onOpenCreateModal }: TemplatesTabP
                       <Plus className="w-3 h-3 mr-2" />
                       Use
                     </Button>
-                    <Button 
+                    <Button aria-label="View template" 
                       variant="outline" 
                       size="sm"
                       onClick={() => handleViewClick(template)}
                     >
-                      <Eye className="w-3 h-3" />
+                      <Eye className="w-3 h-3" aria-hidden="true" />
                     </Button>
                     {!template.is_system && (
                       <>
-                        <Button 
+                        <Button aria-label="Edit template" 
                           variant="outline" 
                           size="sm"
                           onClick={() => handleEditClick(template)}
                         >
-                          <Edit className="w-3 h-3" />
+                          <Edit className="w-3 h-3" aria-hidden="true" />
                         </Button>
-                        <Button 
+                        <Button aria-label="Delete template" 
                           variant="outline" 
                           size="sm"
                           onClick={() => handleDeleteClick(template)}
                           className="text-destructive hover:text-destructive/80"
                         >
-                          <Trash2 className="w-3 h-3" />
+                          <Trash2 className="w-3 h-3" aria-hidden="true" />
                         </Button>
                       </>
                     )}
@@ -752,7 +752,7 @@ function TemplateForm({ form, onChange, onSubmit, onCancel, isLoading, submitLab
             value={form.category}
             onValueChange={(value) => onChange({ ...form, category: value })}
           >
-            <SelectTrigger className="bg-secondary/50 border-secondary">
+            <SelectTrigger aria-label="Template category" className="bg-secondary/50 border-secondary">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -772,7 +772,7 @@ function TemplateForm({ form, onChange, onSubmit, onCancel, isLoading, submitLab
             value={form.difficulty}
             onValueChange={(value) => onChange({ ...form, difficulty: value })}
           >
-            <SelectTrigger className="bg-secondary/50 border-secondary">
+            <SelectTrigger aria-label="Template difficulty" className="bg-secondary/50 border-secondary">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

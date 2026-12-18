@@ -1,13 +1,15 @@
 /**
- * PRD-293 US-407 / PRD-309 D3 — the requests that change a credential, each through the existing typed client.
+ * PRD-293 US-407 / PRD-309 D3 — the requests that change a credential, each through the existing typed client,
+ * sent through the step-up `update` the caller holds (`useCredentialRequests`).
  *
  * `PUT /api/credentials/{id}` performs server-side partial merge preserving untouched secret fields, so the
  * browser never fetches or echoes stored secrets.
  */
 import { DraftRefusal } from '@/components/shared/page/draft/draft-model'
-import { updateCredential, type Credential, type CredentialUpdateRequest } from '@/lib/api/credentials'
+import type { Credential, CredentialUpdateRequest } from '@/lib/api/credentials'
 
 import { BRIDGE_ERROR_PREFIX, BRIDGE_ERROR_UNKNOWN, EMPTY_SECRET, NAME_REQUIRED, UNSUPPORTED_FALLBACK } from './copy'
+import type { UpdateCredential } from '@/components/shared/credentials/use-credential-requests'
 
 /** What a person changed in the Details card: only the changed fields are present. */
 export interface DetailEdits {
@@ -19,13 +21,13 @@ export interface DetailEdits {
 }
 
 /** Saves one secret on its own via server-side partial merge. An empty value is never sent. */
-export async function saveSecret(id: number, field: string, value: string): Promise<Credential> {
+export async function saveSecret(update: UpdateCredential, id: number, field: string, value: string): Promise<Credential> {
   if (value.trim() === '') throw new DraftRefusal(EMPTY_SECRET)
-  return updateCredential(id, { credential_data: { [field]: value } })
+  return update(id, { credential_data: { [field]: value } })
 }
 
 /** Saves the changed non-secret fields via server-side partial merge (untouched secrets stay on the server). */
-export async function saveDetails(id: number, edits: DetailEdits): Promise<Credential> {
+export async function saveDetails(update: UpdateCredential, id: number, edits: DetailEdits): Promise<Credential> {
   if (edits.name !== undefined && edits.name.trim() === '') throw new DraftRefusal(NAME_REQUIRED)
   const body: CredentialUpdateRequest = {
     ...(edits.name !== undefined && { name: edits.name.trim() }),
@@ -35,7 +37,7 @@ export async function saveDetails(id: number, edits: DetailEdits): Promise<Crede
       ? { external_source_config: { ...edits.externalSourceConfig } }
       : edits.data && { credential_data: { ...edits.data } }),
   }
-  return updateCredential(id, body)
+  return update(id, body)
 }
 
 /** What a save or a create says about the connection made through the integration platform. */

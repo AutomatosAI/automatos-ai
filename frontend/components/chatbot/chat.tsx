@@ -641,8 +641,6 @@ export function Chat({
     },
   })
 
-  const regenerate = () => reload()
-
   // PRD-82A US-008: Handle /mission slash command + US-003: Mission mode intercept
   const handleSendMessage = useCallback(
     (message: any) => {
@@ -1089,7 +1087,7 @@ export function Chat({
                           message={message}
                           isLoading={isTyping && index === messages.length - 1}
                           setMessages={setMessages}
-                          regenerate={regenerate}
+                          regenerate={reload}
                           isReadonly={isReadonly}
                           onArtifactSelect={handleArtifactSelect}
                           onLaunchAsMission={handleLaunchPlanAsMission}
@@ -1157,12 +1155,12 @@ export function Chat({
                           >
                             <Target className="h-4 w-4 shrink-0" />
                             <span className="flex-1">Mission Mode — Describe your goal and an AI team will execute it</span>
-                            <button
+                            <button aria-label="Exit Mission Mode"
                               type="button"
                               onClick={() => setMissionMode(false)}
                               className="shrink-0 rounded p-0.5 hover:bg-primary/20 transition-colors"
                             >
-                              <X className="h-3.5 w-3.5" />
+                              <X className="h-3.5 w-3.5" aria-hidden="true" />
                             </button>
                           </motion.div>
                         )}
@@ -1221,7 +1219,7 @@ export function Chat({
                             message={message}
                             isLoading={isTyping && index === messages.length - 1}
                             setMessages={setMessages}
-                            regenerate={regenerate}
+                            regenerate={reload}
                             isReadonly={isReadonly}
                             onArtifactSelect={handleArtifactSelect}
                           onLaunchAsMission={handleLaunchPlanAsMission}
@@ -1256,12 +1254,12 @@ export function Chat({
                             >
                               <Target className="h-4 w-4 shrink-0" />
                               <span className="flex-1">Mission Mode — Describe your goal and an AI team will execute it</span>
-                              <button
+                              <button aria-label="Exit Mission Mode"
                                 type="button"
                                 onClick={() => setMissionMode(false)}
                                 className="shrink-0 rounded p-0.5 hover:bg-warning/20 transition-colors"
                               >
-                                <X className="h-3.5 w-3.5" />
+                                <X className="h-3.5 w-3.5" aria-hidden="true" />
                               </button>
                             </motion.div>
                           )}
@@ -1396,12 +1394,12 @@ export function Chat({
                     >
                       <Target className="h-4 w-4 shrink-0" />
                       <span className="flex-1">Mission Mode — Describe your goal and an AI team will execute it</span>
-                      <button
+                      <button aria-label="Exit Mission Mode"
                         type="button"
                         onClick={() => setMissionMode(false)}
                         className="shrink-0 rounded p-0.5 hover:bg-primary/20 transition-colors"
                       >
-                        <X className="h-3.5 w-3.5" />
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
                     </motion.div>
                   )}
@@ -1463,7 +1461,7 @@ export function Chat({
                       message={message}
                       isLoading={isTyping && index === messages.length - 1}
                       setMessages={setMessages}
-                      regenerate={regenerate}
+                      regenerate={reload}
                       isReadonly={isReadonly}
                       onArtifactSelect={handleArtifactSelect}
                       onCodeSelect={handleCodeSelect}
@@ -1519,6 +1517,7 @@ export function Chat({
               <Button
                 variant="outline"
                 size="icon"
+                aria-label="Scroll to latest messages"
                 className="rounded-full shadow-lg"
                 onClick={() => {
                   messagesContainerRef.current?.scrollTo({
@@ -1527,7 +1526,7 @@ export function Chat({
                   })
                 }}
               >
-                <ArrowDown className="h-4 w-4" />
+                <ArrowDown className="h-4 w-4" aria-hidden="true" />
               </Button>
             </motion.div>
           )}
@@ -1565,12 +1564,12 @@ export function Chat({
                     >
                       <Target className="h-4 w-4 shrink-0" />
                       <span className="flex-1">Mission Mode — Describe your goal and an AI team will execute it</span>
-                      <button
+                      <button aria-label="Exit Mission Mode"
                         type="button"
                         onClick={() => setMissionMode(false)}
                         className="shrink-0 rounded p-0.5 hover:bg-primary/20 transition-colors"
                       >
-                        <X className="h-3.5 w-3.5" />
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
                     </motion.div>
                   )}

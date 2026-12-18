@@ -2,14 +2,15 @@
 
 /**
  * PRD-309 Wave 2 — Inline "Create credential…" subform for Telemetry Datasources
- * (Local Encrypted, AWS Secrets Manager, or Azure Key Vault on non-SaaS installs).
+ * (Local Encrypted, AWS Secrets Manager, or Azure Key Vault on non-SaaS installs). Creating goes through
+ * step-up (`useCredentialRequests`): a hosted person whose sign-in is old confirms it's them.
  */
 import { useState } from 'react'
 
+import { useCredentialRequests, type CreateCredential } from '@/components/shared/credentials/use-credential-requests'
 import { useWorkspace } from '@/hooks/use-workspace'
 import { isSaaS } from '@/lib/auth-edition'
 import {
-  createCredential,
   listCredentialTypes,
   type Credential,
   type CredentialSourceKind,
@@ -42,6 +43,7 @@ const EMPTY_FIELDS: InlineFields = {
 }
 
 async function submitInlineCredential(
+  createCredential: CreateCredential,
   name: string,
   authMode: TelemetryAuthMode,
   sourceKind: CredentialSourceKind,
@@ -218,6 +220,7 @@ export function InlineCreateCredential({
   const [fields, setFields] = useState<InlineFields>(EMPTY_FIELDS)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const { create } = useCredentialRequests()
   const targetTypeName = AUTH_TYPE_FOR_MODE[authMode] ?? 'telemetry_bearer_token'
   const patchFields = (patch: Partial<InlineFields>) => setFields((prev) => ({ ...prev, ...patch }))
 
@@ -225,7 +228,7 @@ export function InlineCreateCredential({
     setError(null)
     if (!name.trim()) { setError('Credential name is required.'); return }
     setSaving(true)
-    try { onCreated(await submitInlineCredential(name, authMode, sourceKind, fields)) }
+    try { onCreated(await submitInlineCredential(create, name, authMode, sourceKind, fields)) }
     catch (err) { setError(err instanceof Error ? err.message : 'Failed to create credential.') }
     finally { setSaving(false) }
   }

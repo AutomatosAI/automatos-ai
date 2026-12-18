@@ -259,7 +259,7 @@ export function AnalyticsAgents({ days }: Props) {
       {/* Filter */}
       <div className="flex items-center gap-3">
         <Select value={filterStatus} onValueChange={setFilterStatus}>
-          <SelectTrigger className="w-40 bg-secondary/50">
+          <SelectTrigger aria-label="Filter agents by status" className="w-40 bg-secondary/50">
             <SelectValue placeholder="Status" />
           </SelectTrigger>
           <SelectContent>

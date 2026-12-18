@@ -276,6 +276,7 @@ async def _gated_mcp_run(executor: Any, resolved: ResolvedMcpTool, call: Mapping
             resolved.tool_meta,
             trust_read_only_hints=resolved.server.trust_read_only_hints,
             admin_reviewed_allow_tools=resolved.server.allow_tools,
+            admin_read_only_tools=resolved.server.read_only_tools,
         )
         with scoped_action_definition(action_def):
             blocked = (

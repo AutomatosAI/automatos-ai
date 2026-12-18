@@ -83,13 +83,15 @@ def lean_partner_writes_allowed(agent: Any) -> bool:
 
 def lean_grant_for(db: Any, agent_id: Any) -> Optional[List[str]]:
     """The turn's grants when ``agent_id`` is a lean agent; None for any other turn. The tools
-    of the partner packs the agent lists (PRD-275 / PRD-295 D8) are filtered to read-only ops
-    by default so lean turns never gain unguarded external writes."""
+    of the partner packs the agent lists (PRD-275 / PRD-295 D8), its built-in module tools and its
+    dual-granted MCP-Out tools (PRD-295 S2.1) are filtered to read-only ones by default so lean
+    turns never gain unguarded external writes."""
     from config import config
 
     if not getattr(config, "LEAN_TURNS_ENABLED", False):
         return None
     from core.models import Agent
+    from modules.tools.mcp_out.lean import lean_mcp_tool_names
     from modules.tools.partner.offer import partner_tool_names
     from services.module_host.built_in.tools import built_in_module_tool_names
 
@@ -101,6 +103,7 @@ def lean_grant_for(db: Any, agent_id: Any) -> Optional[List[str]]:
         *granted_names(agent),
         *partner_tool_names(db, agent, read_only=read_only),
         *built_in_module_tool_names(db, agent, read_only=read_only),
+        *lean_mcp_tool_names(db, agent, read_only=read_only),
     ]
 
 
@@ -180,12 +183,13 @@ def lean_turn_of(chat: Any) -> bool:
 
 def offers_a_lean_turn_its_grants(get_tools: Callable[..., Any]) -> Callable[..., Any]:
     """Wrap ``StreamingChatService._get_tools``: a lean turn is offered its grants, nothing else.
-    Its granted partner tools (PRD-275) are workspace data, read on a session of their own, off
-    the event loop."""
+    Its granted partner tools (PRD-275), built-in module tools and MCP-Out tools (PRD-295) are
+    workspace data, read on a session of their own, off the event loop."""
     @functools.wraps(get_tools)
     async def wrapped(chat: Any, *args: Any, **kwargs: Any) -> List[Dict[str, Any]]:
         if not lean_turn_of(chat):
             return await get_tools(chat, *args, **kwargs)
+        from modules.tools.mcp_out.lean import with_lean_mcp_tools
         from modules.tools.partner.offer import granted_partner_schemas, partner_tools_enabled
         from modules.tools.partner.store import on_own_session
         from services.module_host.built_in.registry import REGISTRY as BUILT_IN_REGISTRY
@@ -202,7 +206,7 @@ def offers_a_lean_turn_its_grants(get_tools: Callable[..., Any]) -> Callable[...
                 on_own_session, granted_built_in_module_schemas, agent_id, chat._lean_actions,
             )
             surface = [*surface, *built_in]
-        return surface
+        return await with_lean_mcp_tools(surface, agent_id, chat._lean_actions)
     return wrapped
 
 

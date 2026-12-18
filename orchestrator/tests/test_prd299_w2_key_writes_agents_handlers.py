@@ -12,6 +12,8 @@ handler is called directly on a server key's turn, as it runs once a person says
   else, lends it nobody's standing, and a widget's turn keeps its refusal;
 - a protected agent is never asked about on a key's turn: the confirmation card's lookup names it refused;
 - every field each action takes is either the key's or refused by name;
+- a key sets an agent's thinking level (the owner's word, 18 Dec 2026), and one outside off, low, medium and
+  high is refused with nothing changed;
 - a field a key sends as null is not sent: it changes nothing the rules did not judge (a heartbeat's dials,
   a session agent's model, a new agent's type), and a null never turns a refused call into an allowed one.
 
@@ -216,6 +218,29 @@ def test_every_field_an_action_takes_is_the_keys_or_refused_by_name(action):
         assert refused is not None and refused["refused_field"] == field, (action, field)
         assert refused["error"] == REFUSED_FIELDS.get(field, NOT_A_KEYS_FIELD.format(field=field))
     assert all(field_refusal(action, {field: "x"}) is None for field in KEY_FIELDS[action])
+
+
+def test_a_key_sets_an_agents_thinking_level_and_keeps_the_rest_of_its_configuration(kitchen):
+    """The owner's word, 18 Dec 2026: a key may set an agent's thinking level, as it may its model."""
+    from modules.tools.discovery.handlers_agents import update_agent
+
+    baker = kitchen["ids"]["baker"]
+    done = _on_the_keys_turn(update_agent, kitchen, {"agent_id": baker, "thinking_level": "low"})
+    assert done["success"] is True and done["changes"] == ["thinking level: off → low"]
+    configuration = agent_row(kitchen["new_session"], baker).configuration
+    assert configuration["thinking_level"] == "low" and configuration["heartbeat"] == dict(HEARTBEAT)
+
+
+@pytest.mark.parametrize("level", ["max", "minimal", "HIGH"])
+def test_a_keys_thinking_level_outside_the_four_is_refused_and_nothing_changes(kitchen, level):
+    from core.thinking_level import LEVEL_REFUSED
+    from modules.tools.discovery.handlers_agents import update_agent
+
+    baker = kitchen["ids"]["baker"]
+    done = _on_the_keys_turn(update_agent, kitchen, {"agent_id": baker, "new_name": "Head Baker", "thinking_level": level})
+    assert done["success"] is False and LEVEL_REFUSED in done["error"]
+    row = agent_row(kitchen["new_session"], baker)
+    assert row.name == "Baker" and "thinking_level" not in (row.configuration or {})
 
 
 def test_an_agent_a_key_made_says_so():

@@ -2,6 +2,8 @@
 
 import type { Credential } from '@/lib/api/credentials'
 
+import { McpReadOnlyTools } from './mcp-read-only-tools'
+
 interface Props {
   slug: string
   displayName: string
@@ -11,6 +13,7 @@ interface Props {
   allowToolsInput: string
   agentsInput: string
   trustHints: boolean
+  readOnlyTools: readonly string[]
   busy: boolean
   onSlugChange: (v: string) => void
   onDisplayNameChange: (v: string) => void
@@ -19,6 +22,7 @@ interface Props {
   onAllowToolsChange: (v: string) => void
   onAgentsChange: (v: string) => void
   onTrustHintsChange: (v: boolean) => void
+  onReadOnlyToolsChange: (v: string[]) => void
   onSave: () => void
 }
 
@@ -31,6 +35,7 @@ export function McpServerForm({
   allowToolsInput,
   agentsInput,
   trustHints,
+  readOnlyTools,
   busy,
   onSlugChange,
   onDisplayNameChange,
@@ -39,6 +44,7 @@ export function McpServerForm({
   onAllowToolsChange,
   onAgentsChange,
   onTrustHintsChange,
+  onReadOnlyToolsChange,
   onSave,
 }: Props) {
   return (
@@ -115,6 +121,7 @@ export function McpServerForm({
           />
         </label>
       </div>
+      <McpReadOnlyTools allowToolsInput={allowToolsInput} readOnlyTools={readOnlyTools} onChange={onReadOnlyToolsChange} />
       <label className="flex items-center gap-2 text-xs">
         <input type="checkbox" checked={trustHints} onChange={(e) => onTrustHintsChange(e.target.checked)} />
         <span>Trust remote readOnlyHint annotations (admin-verified server only)</span>

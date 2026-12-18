@@ -7,7 +7,7 @@
  *
  * The field starts empty and is never given a value; it is emptied once the new value is saved.
  */
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 
 import {
   AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -37,12 +37,18 @@ export interface NewSecretFormProps {
   readonly onSave: (value: string) => Promise<boolean>
   /** Present while replacing a saved value. */
   readonly onCancel?: () => void
+  /** Told what is typed and not saved yet, '' once the field is emptied or closed. Pass a stable function. */
+  readonly onTyped?: (value: string) => void
   readonly busy: boolean
 }
 
 /** The empty field under the row, with its own Save key. */
-export function NewSecretForm({ label, saveLabel, onSave, onCancel, busy }: NewSecretFormProps) {
+export function NewSecretForm({ label, saveLabel, onSave, onCancel, onTyped, busy }: NewSecretFormProps) {
   const [typed, setTyped] = useState('')
+  useEffect(() => {
+    onTyped?.(typed)
+    return () => onTyped?.('')
+  }, [typed, onTyped])
   const empty = typed.trim() === ''
   const submit = async () => {
     if (busy || empty) return

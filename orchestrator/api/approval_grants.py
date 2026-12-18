@@ -35,9 +35,11 @@ from core.auth.workspace_admin import (require_grant_answerer, require_grant_rev
 from core.database.database import get_db
 from core.models.approval_grants import KIND_QUESTION, SUBJECT_BOARD_TASK, ApprovalGrant, GrantStatus, answered_as_a_question
 from api.approval_grant_lapses import the_card_can_run
+from api.approval_grant_refusals import approval_not_question, question_not_approval  # F091-A2
 from core.services.approval_grants import approval_values
 from core.models.core import BoardTask
 from modules.policy.ai_act import oversight_for_risk
+from services import click_memory
 from services.click_memory import APPROVED, DECLINED, remembers_the_decision
 from services.click_results import answered_in_the_room, denied_in_the_chat, executed_summary, failed_summary, said_in_the_chat
 from services.mcp_server.approvals import runs_for_its_key
@@ -149,32 +151,6 @@ def list_grants(
     return {"grants": as_a_question_reader_sees_them(db, ctx, shown)}  # PRD-292
 
 
-# F091-A2 (night 3): the two kinds keep their own verbs (PRD-225), but a refusal
-# says exactly what to call instead — the real id, the real options. The old text
-# said "approval-grants/{id}/answer" literally.
-_GRANTS_PATH = "/api/v1/approval-grants"
-_DENY_WORDS = ("deny", "no", "refuse", "reject", "decline", "stop", "cancel")
-
-
-def question_not_approval(grant: ApprovalGrant) -> str:
-    """The 422 for /grant on a question: the exact /answer call to make."""
-    options = [str(o) for o in (grant.options or []) if str(o).strip()]
-    body = (f'{{"option": "<one of: {", ".join(options)}>"}}' if options
-            else '{"answer_text": "<your answer>"}')
-    return (f"Grant {grant.id} is a question, not an approval — answer it: "
-            f"POST {_GRANTS_PATH}/{grant.id}/answer with {body}. "
-            "The /grant route is only for approval rows.")
-
-
-def approval_not_question(grant: ApprovalGrant, said: str) -> str:
-    """The 422 for /answer on an approval: the exact /deny or /grant call."""
-    deny = f"to refuse it: POST {_GRANTS_PATH}/{grant.id}/deny"
-    allow = f"to approve it: POST {_GRANTS_PATH}/{grant.id}/grant"
-    first, second = (deny, allow) if said.strip().lower().startswith(_DENY_WORDS) else (allow, deny)
-    return (f"Grant {grant.id} is an approval, not a question — {first}; {second}. "
-            "The /answer route is only for questions.")
-
-
 def _load_grant(db: Session, ctx: RequestContext, grant_id: int) -> ApprovalGrant:
     grant = (
         db.query(ApprovalGrant)
@@ -187,14 +163,21 @@ def _load_grant(db: Session, ctx: RequestContext, grant_id: int) -> ApprovalGran
 
 
 @router.post("/{grant_id}/grant", dependencies=[Depends(answered_by_its_asker)])  # PRD-289: a room card's asker
-@remembers_the_decision(APPROVED)  # P256-FIX-N13-4: the owner's click reaches what Auto knows
 async def grant_approval(
     grant_id: int,
     ctx: RequestContext = Depends(require_grant_answerer),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """Approve a pending grant (a human says yes) and re-queue any blocked subject."""
-    grant = _load_grant(db, ctx, grant_id)
+    grant = await give_the_approval(db, ctx, _load_grant(db, ctx, grant_id))
+    return {"grant": grant.to_dict()}
+
+
+async def give_the_approval(db: Session, ctx: RequestContext, grant: ApprovalGrant) -> ApprovalGrant:
+    """A person's yes to ``grant``: the one path ``/grant`` and a held ticket's Approve
+    (``api.board_ticket_holds``) both take. The caller has already checked who may answer it
+    (``require_grant_answerer``, ``answered_by_its_asker``). Flips it PENDING -> GRANTED once,
+    commits, resumes its subject, posts the click's line, audits it and remembers the decision."""
     # PRD-225: a question is answered, never approved — /answer is its only
     # completion path (a yes/no can't stand in for a free-text decision).
     if grant.kind == KIND_QUESTION:
@@ -223,7 +206,8 @@ async def grant_approval(
         click_msg = said_in_the_chat(db, grant)  # PRD-256 FX-009: the chat's next turn reads what the click ran
     queue_room_approval_followup(db, grant, click_msg)
     _audit(db, ctx, "approval_grant:granted", grant)
-    return {"grant": grant.to_dict()}
+    await click_memory.remember_the_click(db, ctx, grant.id, APPROVED)  # P256-FIX-N13-4: the owner's click reaches what Auto knows
+    return grant
 
 
 def _cas_grant(db: Session, grant: ApprovalGrant, *, actor: str, now: datetime) -> bool:

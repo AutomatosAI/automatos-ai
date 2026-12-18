@@ -144,7 +144,7 @@ describe('ClerkApiClientProvider SaaS 401 listener', () => {
     expect(screen.getByRole('button', { name: SIGN_IN_AGAIN })).toBeTruthy()
   })
 
-  it.each(['/sign-in', '/sign-in/factor-one', '/marketplace', '/verify', '/verify/abc'])(
+  it.each(['/sign-in', '/sign-in/factor-one', '/marketplace', '/verify', '/verify/abc', '/safe-mode'])(
     'suppresses the modal on public or sign-in route %s',
     (route) => {
       mocks.pathname = route

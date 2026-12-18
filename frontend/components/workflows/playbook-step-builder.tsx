@@ -247,7 +247,7 @@ export function PlaybookStepBuilder() {
                 </span>
               </div>
               <div className="flex items-center gap-1">
-                <Button
+                <Button aria-label="Move step up"
                   type="button"
                   variant="ghost"
                   size="icon"
@@ -255,9 +255,9 @@ export function PlaybookStepBuilder() {
                   disabled={index === 0}
                   onClick={() => moveStep(index, 'up')}
                 >
-                  <ChevronUp className="w-3.5 h-3.5" />
+                  <ChevronUp className="w-3.5 h-3.5" aria-hidden="true" />
                 </Button>
-                <Button
+                <Button aria-label="Move step down"
                   type="button"
                   variant="ghost"
                   size="icon"
@@ -265,16 +265,16 @@ export function PlaybookStepBuilder() {
                   disabled={index === steps.length - 1}
                   onClick={() => moveStep(index, 'down')}
                 >
-                  <ChevronDown className="w-3.5 h-3.5" />
+                  <ChevronDown className="w-3.5 h-3.5" aria-hidden="true" />
                 </Button>
-                <Button
+                <Button aria-label="Remove step"
                   type="button"
                   variant="ghost"
                   size="icon"
                   className="h-7 w-7 text-[hsl(var(--destructive))] hover:text-[hsl(var(--destructive))]/80 hover:bg-[hsl(var(--destructive))]/10"
                   onClick={() => removeStep(index)}
                 >
-                  <Trash2 className="w-3.5 h-3.5" />
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
                 </Button>
               </div>
             </div>

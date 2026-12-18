@@ -62,7 +62,7 @@ export function PublicSkillsTab({ searchQuery }: { searchQuery: string }) {
   const query = (searchQuery || localSearch).trim().toLowerCase()
   const shown = useMemo(() => skills.filter((keyed) => matches(keyed, query)), [skills, query])
 
-  if (read.isLoading || read.isError) return <PublicReadState read={read} />
+  if (read.isLoading || read.isError) return <PublicReadState read={read} subject="skills" />
   const add = (key: string) => () => requireSignIn(SKILLS_TAB, key)
   return (
     <div className="space-y-6" data-testid="public-skills-tab">

@@ -1,90 +1,128 @@
 'use client'
 
 import React, { Component, Suspense } from 'react'
-import Link from 'next/link'
 import { AuthenticateWithRedirectCallback } from '@clerk/nextjs'
-import { redirect, useSearchParams } from 'next/navigation'
 import { AlertCircle, Loader2 } from 'lucide-react'
+import Link from 'next/link'
+import { redirect, useSearchParams } from 'next/navigation'
 import { isRouteAvailableInEdition } from '@/lib/auth-edition'
-import { sanitizeRedirectUrl } from '@/lib/auth-redirect'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
-import { Alert, AlertDescription } from '@/components/ui/alert'
-import { Button } from '@/components/ui/button'
+import { getSafeRedirectUrl } from '@/lib/safe-redirect'
+
+const DEFAULT_CALLBACK_ERROR = "We couldn't complete your sign-in. Please try again."
+
+function CallbackShell({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="min-h-screen flex items-center justify-center bg-background px-6 py-12">
+      <div className="relative z-10 w-full max-w-md rounded-lg border border-border bg-card p-8 text-center text-card-foreground shadow-sm">
+        {children}
+      </div>
+    </div>
+  )
+}
+
+function CallbackLoadingContent({ children }: { children?: React.ReactNode }) {
+  return (
+    <div className="space-y-4" role="status" aria-live="polite">
+      <Loader2
+        className="mx-auto h-8 w-8 animate-spin text-primary"
+        aria-hidden="true"
+      />
+      <div className="space-y-1">
+        <h1 className="text-lg font-semibold text-foreground">
+          Completing sign-in...
+        </h1>
+        <p className="text-sm text-muted-foreground">
+          Please wait while we finish authenticating your account.
+        </p>
+      </div>
+      {children}
+      <p className="pt-2 text-xs text-muted-foreground">
+        Taking too long or ran into an issue?{' '}
+        <Link
+          href="/sign-up"
+          className="font-medium text-primary hover:text-primary/80 hover:underline"
+        >
+          Back to sign up
+        </Link>
+      </p>
+    </div>
+  )
+}
+
+function CallbackErrorContent({ message }: { message: string }) {
+  return (
+    <div className="space-y-4" role="alert">
+      <AlertCircle
+        className="mx-auto h-8 w-8 text-destructive"
+        aria-hidden="true"
+      />
+      <div className="space-y-1">
+        <h1 className="text-lg font-semibold text-foreground">
+          Authentication failed
+        </h1>
+        <p className="text-sm text-muted-foreground">{message}</p>
+      </div>
+      <div className="pt-2">
+        <Link
+          href="/sign-up"
+          className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 transition-colors"
+        >
+          Back to sign up
+        </Link>
+      </div>
+    </div>
+  )
+}
 
 interface ErrorBoundaryState {
   errorMessage: string | null
 }
 
-class SSOCallbackErrorBoundary extends Component<{ children: React.ReactNode }, ErrorBoundaryState> {
+class CallbackErrorBoundary extends Component<
+  { children: React.ReactNode },
+  ErrorBoundaryState
+> {
   state: ErrorBoundaryState = { errorMessage: null }
 
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
-    return { errorMessage: error?.message || 'We could not complete sign-in. Please try again.' }
+    return { errorMessage: error?.message || DEFAULT_CALLBACK_ERROR }
+  }
+
+  componentDidCatch(error: Error): void {
+    console.error('SSO callback error:', error)
   }
 
   render() {
     if (this.state.errorMessage) {
-      return <SSOCallbackErrorView message={this.state.errorMessage} />
+      return <CallbackErrorContent message={this.state.errorMessage} />
     }
     return this.props.children
   }
 }
 
-function SSOCallbackErrorView({ message }: { message: string }) {
-  return (
-    <Card className="w-full max-w-md border-border bg-card">
-      <CardHeader className="text-center space-y-1">
-        <CardTitle className="text-xl font-bold text-foreground">Authentication failed</CardTitle>
-        <CardDescription className="text-muted-foreground">
-          We couldn&apos;t finish signing you in.
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-4">
-        <Alert variant="destructive" className="bg-destructive/10 border-destructive/20 text-destructive">
-          <AlertCircle className="h-4 w-4" />
-          <AlertDescription>{message}</AlertDescription>
-        </Alert>
-        <Button asChild className="w-full font-medium">
-          <Link href="/sign-up">Back to sign up</Link>
-        </Button>
-      </CardContent>
-    </Card>
-  )
-}
-
-function SSOCallbackLoadingShell() {
-  return (
-    <Card className="w-full max-w-md border-border bg-card" role="status" aria-live="polite">
-      <CardHeader className="text-center space-y-2 pb-4">
-        <div className="flex justify-center">
-          <Loader2 className="h-8 w-8 animate-spin text-primary" aria-hidden="true" />
-        </div>
-        <CardTitle className="text-xl font-bold text-foreground">Completing sign-in...</CardTitle>
-        <CardDescription className="text-muted-foreground">
-          Please wait while we finish setting up your account.
-        </CardDescription>
-      </CardHeader>
-    </Card>
-  )
-}
-
-function SSOCallbackContent() {
+function SSOCallbackInner() {
   const searchParams = useSearchParams()
-  const callbackError = searchParams?.get('error_description') || searchParams?.get('error')
-  const redirectTarget = sanitizeRedirectUrl(searchParams?.get('redirect_url'))
+  const callbackError =
+    searchParams?.get('error_description') || searchParams?.get('error')
+  const fallbackRedirectUrl = getSafeRedirectUrl(
+    searchParams?.get('redirect_url'),
+  )
 
   if (callbackError) {
-    return <SSOCallbackErrorView message={callbackError} />
+    return <CallbackErrorContent message={callbackError} />
   }
 
   return (
-    <SSOCallbackErrorBoundary>
-      <SSOCallbackLoadingShell />
-      <AuthenticateWithRedirectCallback
-        signInFallbackRedirectUrl={redirectTarget}
-        signUpFallbackRedirectUrl={redirectTarget}
-      />
-    </SSOCallbackErrorBoundary>
+    <CallbackErrorBoundary>
+      <CallbackLoadingContent>
+        <AuthenticateWithRedirectCallback
+          signInUrl="/sign-in"
+          signUpUrl="/sign-up"
+          signInFallbackRedirectUrl={fallbackRedirectUrl}
+          signUpFallbackRedirectUrl={fallbackRedirectUrl}
+        />
+      </CallbackLoadingContent>
+    </CallbackErrorBoundary>
   )
 }
 
@@ -95,10 +133,10 @@ export default function SSOCallbackPage() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background px-6 py-12">
-      <Suspense fallback={<SSOCallbackLoadingShell />}>
-        <SSOCallbackContent />
+    <CallbackShell>
+      <Suspense fallback={<CallbackLoadingContent />}>
+        <SSOCallbackInner />
       </Suspense>
-    </div>
+    </CallbackShell>
   )
 }

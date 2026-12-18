@@ -183,9 +183,9 @@ function CardTopRow({ task, onDelete }: Pick<BoardCardProps, 'task' | 'onDelete'
               onDelete(task.id)
             }}
             className="opacity-0 group-hover:opacity-100 transition-opacity p-0.5 rounded hover:bg-destructive/10"
-            title="Delete task"
+            title="Delete task" aria-label="Delete task"
           >
-            <Trash2 className="w-3 h-3 text-muted-foreground hover:text-destructive" />
+            <Trash2 className="w-3 h-3 text-muted-foreground hover:text-destructive" aria-hidden="true" />
           </button>
         )}
       </div>

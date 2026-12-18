@@ -122,7 +122,9 @@ export function EnterpriseSessionProvider({ children }: { children: ReactNode })
   return (
     <EnterpriseSessionContext.Provider value={session}>
       {notice ?? children}
-      {state.ended && state.load === 'signed-in' && !state.onSignInPage && <SessionEndedDialog reason={state.endedReason} />}
+      {state.ended && state.load === 'signed-in' && !state.onSignInPage && !state.onPublicPage && (
+        <SessionEndedDialog reason={state.endedReason} />
+      )}
     </EnterpriseSessionContext.Provider>
   )
 }

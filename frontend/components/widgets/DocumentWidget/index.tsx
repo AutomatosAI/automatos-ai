@@ -216,9 +216,9 @@ function ChunkItem({ index, chunk, onCopy, onViewInDocument, isCopied }: ChunkIt
               size="sm"
               className="h-6 px-2 text-xs text-info hover:text-info/80 hover:bg-[#3a3a3a]"
               onClick={() => onViewInDocument(index)}
-              title="View in Document"
+              title="View in Document" aria-label="View in Document"
             >
-              <Eye className="h-3 w-3" />
+              <Eye className="h-3 w-3" aria-hidden="true" />
             </Button>
           )}
           <Button

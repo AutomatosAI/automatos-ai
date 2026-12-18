@@ -204,8 +204,8 @@ export function KnowledgeGraphExplorer() {
           className="h-8 pl-7 text-xs bg-black/30 border-white/10"
         />
         {search && (
-          <button type="button" onClick={() => { setSearch(''); setMatches(null) }} className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
-            <X className="w-3 h-3" />
+          <button aria-label="Clear search" type="button" onClick={() => { setSearch(''); setMatches(null) }} className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground">
+            <X className="w-3 h-3" aria-hidden="true" />
           </button>
         )}
       </div>
@@ -265,8 +265,8 @@ export function KnowledgeGraphExplorer() {
           )}
           <p className="text-[11px] text-muted-foreground">{connectionCount} connection{connectionCount === 1 ? '' : 's'} in view</p>
         </div>
-        <button type="button" onClick={() => setSelectedNode(null)} className="text-muted-foreground hover:text-foreground shrink-0">
-          <X className="w-4 h-4" />
+        <button aria-label="Close node details" type="button" onClick={() => setSelectedNode(null)} className="text-muted-foreground hover:text-foreground shrink-0">
+          <X className="w-4 h-4" aria-hidden="true" />
         </button>
       </div>
 
@@ -277,7 +277,7 @@ export function KnowledgeGraphExplorer() {
         {pathStart?.id === selectedNode.id ? (
           <div className="text-[11px] text-primary flex items-center gap-1.5 px-1">
             <Route className="w-3 h-3" /> Path start set — click another node
-            <button type="button" onClick={() => setPathStart(null)} className="ml-auto text-muted-foreground hover:text-foreground"><X className="w-3 h-3" /></button>
+            <button aria-label="Clear path start" type="button" onClick={() => setPathStart(null)} className="ml-auto text-muted-foreground hover:text-foreground"><X className="w-3 h-3" aria-hidden="true" /></button>
           </div>
         ) : (
           <Button size="sm" variant="outline" className="justify-start h-8 text-xs" onClick={() => setPathStart(selectedNode)}>
@@ -314,8 +314,8 @@ export function KnowledgeGraphExplorer() {
                 className="h-7 text-sm max-w-xs bg-black/30 border-white/10"
                 autoFocus
               />
-              <Button size="sm" className="h-7 px-2" onClick={() => void saveLabel()}><Check className="w-3.5 h-3.5" /></Button>
-              <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => setEditingLabel(false)}><X className="w-3.5 h-3.5" /></Button>
+              <Button aria-label="Save cluster name" size="sm" className="h-7 px-2" onClick={() => void saveLabel()}><Check className="w-3.5 h-3.5" aria-hidden="true" /></Button>
+              <Button aria-label="Cancel rename" size="sm" variant="ghost" className="h-7 px-2" onClick={() => setEditingLabel(false)}><X className="w-3.5 h-3.5" aria-hidden="true" /></Button>
             </>
           ) : (
             <>
@@ -324,9 +324,9 @@ export function KnowledgeGraphExplorer() {
                 type="button"
                 onClick={() => { setLabelDraft(activeCommunityTitle); setEditingLabel(true) }}
                 className="text-muted-foreground hover:text-foreground"
-                title="Rename cluster"
+                title="Rename cluster" aria-label="Rename cluster"
               >
-                <Pencil className="w-3.5 h-3.5" />
+                <Pencil className="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             </>
           )}

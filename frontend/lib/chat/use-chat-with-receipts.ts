@@ -56,12 +56,20 @@ export type ChatWithReceipts = Chat & {
  * it does nothing: `sendMessage` would refuse, and the message must not leave the list unsent.
  */
 function useAskAgain({ messages, setMessages, sendMessage, isLoading }: Chat): () => void {
+  const latestRef = useRef({ messages, setMessages, sendMessage, isLoading })
+  latestRef.current = { messages, setMessages, sendMessage, isLoading }
   return useCallback(() => {
-    const turn = lastTurn(messages)
-    if (isLoading || !turn) return
-    setMessages(turn.kept)
-    void sendMessage(turn.content)
-  }, [messages, setMessages, sendMessage, isLoading])
+    const {
+      messages: currentMessages,
+      setMessages: currentSetMessages,
+      sendMessage: currentSendMessage,
+      isLoading: currentIsLoading,
+    } = latestRef.current
+    const turn = lastTurn(currentMessages)
+    if (currentIsLoading || !turn) return
+    currentSetMessages(turn.kept)
+    void currentSendMessage(turn.content)
+  }, [])
 }
 
 export function useChatWithReceipts(options: ChatOptions): ChatWithReceipts {

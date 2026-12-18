@@ -23,6 +23,8 @@ vi.mock('@/lib/api/credentials', () => ({
   updateCredential: api.update, deleteCredential: api.del, testCredential: api.test, createCredential: api.create,
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+// The page's changes go through useStepUp (`useCredentialRequests`); credential-step-up.test.tsx proves the prompt.
+vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetcher }))
 vi.mock('@/hooks/use-workspace', () => ({ useWorkspace: () => ({ workspaceId: 'ws-a', loading: false, error: null }) }))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: nav.push, replace: nav.replace }),
@@ -188,7 +190,7 @@ describe('a credential opened in place', () => {
     fireEvent.change(secret.getByPlaceholderText('Paste the new value'), { target: { value: '   ' } })
     expect(secret.getByRole('button', { name: 'Save key' })).toBeDisabled()
     expect(api.update).not.toHaveBeenCalled()
-    await expect(saveSecret(1, 'password', '  ')).rejects.toThrow('An empty value is never saved')
+    await expect(saveSecret(api.update, 1, 'password', '  ')).rejects.toThrow('An empty value is never saved')
     expect(api.update).not.toHaveBeenCalled()
   })
 

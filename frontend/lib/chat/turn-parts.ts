@@ -132,8 +132,16 @@ function deliverableCardOfPart(value: unknown): TurnDeliverableCard | undefined 
 }
 
 /** Each value once, the first of each key, in order. */
-function onceEach<T>(values: readonly T[], keyOf: (value: T) => unknown): T[] {
-  return values.filter((value, index) => values.findIndex((other) => keyOf(other) === keyOf(value)) === index)
+export function onceEach<T>(values: readonly T[], keyOf: (value: T) => unknown): T[] {
+  const seen = new Set<unknown>()
+  const result: T[] = []
+  for (const value of values) {
+    const key = keyOf(value)
+    if (seen.has(key)) continue
+    seen.add(key)
+    result.push(value)
+  }
+  return result
 }
 
 /** The turn's parts in a list of parts, live or saved: the first chips part with a reply left, each follow-up once,
@@ -183,37 +191,37 @@ type WithTurnParts = Pick<
 >
 
 /** The replies an assistant message offers: live from the frame, else from its saved part; undefined when none. */
-export function replyChipsOfMessage(message: WithTurnParts): string[] | undefined {
+export function replyChipsOfMessage(message: WithTurnParts, saved?: LiveTurnParts): string[] | undefined {
   if (message.role !== 'assistant') return undefined
-  return message.replyChips ?? turnPartsOf(message.parts).replyChips
+  return message.replyChips ?? (saved ?? turnPartsOf(message.parts)).replyChips
 }
 
 /** The follow-ups an assistant message's turn scheduled: live from the frame, else from its saved parts. */
-export function followUpsOfMessage(message: WithTurnParts): TurnFollowUp[] {
+export function followUpsOfMessage(message: WithTurnParts, saved?: LiveTurnParts): TurnFollowUp[] {
   if (message.role !== 'assistant') return []
-  return message.followUps ?? turnPartsOf(message.parts).followUps ?? []
+  return message.followUps ?? (saved ?? turnPartsOf(message.parts)).followUps ?? []
 }
 
 /** The apps an assistant message asked the person to connect: live from the frame, else from its saved parts. */
-export function connectAppsOfMessage(message: WithTurnParts): TurnConnectApp[] {
+export function connectAppsOfMessage(message: WithTurnParts, saved?: LiveTurnParts): TurnConnectApp[] {
   if (message.role !== 'assistant') return []
-  return message.connectApps ?? turnPartsOf(message.parts).connectApps ?? []
+  return message.connectApps ?? (saved ?? turnPartsOf(message.parts)).connectApps ?? []
 }
 
 /** The providers an assistant message asked a key for: live from the frame, else from its saved parts, in order. */
-export function modelKeysOfMessage(message: WithTurnParts): TurnModelKey[] {
+export function modelKeysOfMessage(message: WithTurnParts, saved?: LiveTurnParts): TurnModelKey[] {
   if (message.role !== 'assistant') return []
-  return message.modelKeys ?? turnPartsOf(message.parts).modelKeys ?? []
+  return message.modelKeys ?? (saved ?? turnPartsOf(message.parts)).modelKeys ?? []
 }
 
 /** The Deliverables an assistant message created: live from `turn_parts`, else from saved `deliverable_card@1` parts. */
-export function deliverableCardsOfMessage(message: WithTurnParts): TurnDeliverableCard[] {
+export function deliverableCardsOfMessage(message: WithTurnParts, saved?: LiveTurnParts): TurnDeliverableCard[] {
   if (message.role !== 'assistant') return []
-  return message.deliverableCards ?? turnPartsOf(message.parts).deliverableCards ?? []
+  return message.deliverableCards ?? (saved ?? turnPartsOf(message.parts)).deliverableCards ?? []
 }
 
 /** The dashboard tile an assistant message drew: live from the frame, else from its saved parts; undefined when none. */
-export function dashboardCardOfMessage(message: WithTurnParts): TurnDashboardCard | undefined {
+export function dashboardCardOfMessage(message: WithTurnParts, saved?: LiveTurnParts): TurnDashboardCard | undefined {
   if (message.role !== 'assistant') return undefined
-  return message.dashboardCard ?? turnPartsOf(message.parts).dashboardCard
+  return message.dashboardCard ?? (saved ?? turnPartsOf(message.parts)).dashboardCard
 }

@@ -285,7 +285,7 @@ export function ContextEngineering() {
                   <CardTitle className="flex items-center justify-between">
                     <span>RAG Performance Metrics</span>
                     <Select value={selectedTimeRange} onValueChange={setSelectedTimeRange}>
-                      <SelectTrigger className="w-24 bg-secondary/50">
+                      <SelectTrigger aria-label="RAG metrics time range" className="w-24 bg-secondary/50">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>

@@ -33,5 +33,6 @@ def test_the_coordinator_records_the_step_through_it():
 
     from services.coordinator_service import CoordinatorService
 
-    assert "record_task_completion(db, task, as_step_failure(result))" in inspect.getsource(
+    # The coordinator records the step off the event loop: to_thread(record_task_completion, db, task, ...).
+    assert "MissionDispatcher.record_task_completion, db, task, as_step_failure(result)" in inspect.getsource(
         CoordinatorService._record_task_result)
