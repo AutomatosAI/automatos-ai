@@ -306,6 +306,7 @@ describe('TelemetryDatasourcesSection (PRD-309 Wave 2)', () => {
         allowToolsInput=""
         agentsInput=""
         trustHints={false}
+        readOnlyTools={[]}
         busy={false}
         onSlugChange={vi.fn()}
         onDisplayNameChange={vi.fn()}
@@ -314,6 +315,7 @@ describe('TelemetryDatasourcesSection (PRD-309 Wave 2)', () => {
         onAllowToolsChange={vi.fn()}
         onAgentsChange={vi.fn()}
         onTrustHintsChange={vi.fn()}
+        onReadOnlyToolsChange={vi.fn()}
         onSave={vi.fn()}
       />,
     )

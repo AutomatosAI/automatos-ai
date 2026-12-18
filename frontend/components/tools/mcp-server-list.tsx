@@ -5,6 +5,9 @@ import { RefreshCw, ShieldAlert, ShieldCheck, Trash2 } from 'lucide-react'
 
 import type { McpServerView } from './mcp-connector-types'
 
+/** The chip's hover text for a tool an admin marked "Only reads". */
+const ONLY_READS_MARKED = 'Marked "Only reads" by an admin: runs without asking a person'
+
 interface Props {
   servers: McpServerView[]
   busy: boolean
@@ -61,6 +64,7 @@ function McpServerCard({ srv, busy, confirming, onRefreshTools, onRemoveClick }:
           {srv.tools.slice(0, 12).map((t) => (
             <span
               key={t.name}
+              title={t.marked_read_only ? ONLY_READS_MARKED : undefined}
               className="inline-flex items-center gap-1 rounded-full border border-border px-2 py-0.5 text-[11px]"
             >
               {t.requires_confirmation ? (
