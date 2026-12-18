@@ -363,3 +363,18 @@ def sandbox_exec_limits() -> Dict[str, Any]:
 def sandbox_git_transfer_max_bytes() -> int:
     """Largest git bundle the worker moves between a workspace container and its mirror."""
     return _env_positive_int(SANDBOX_GIT_TRANSFER_MAX_BYTES_ENV, DEFAULT_SANDBOX_GIT_TRANSFER_MAX_BYTES)
+
+
+# PRD-282: the install's exact private endpoints, ``purpose=host:port`` comma-separated,
+# the setting the orchestrator reads. The worker honours only ``git_proxy`` entries,
+# for git remotes on the sandbox-runner path (sandbox_git_remote).
+OUTBOUND_PRIVATE_ALLOW_ENV = "OUTBOUND_PRIVATE_ALLOW"
+
+
+def outbound_private_allow() -> str:
+    """``OUTBOUND_PRIVATE_ALLOW``; empty on the hosted edition, which never reaches private hosts."""
+    if os.environ.get(AUTH_EDITION_ENV, "").strip().lower() == "saas":
+        return ""
+    if os.environ.get("RAILWAY_ENVIRONMENT", "").strip():
+        return ""
+    return os.environ.get(OUTBOUND_PRIVATE_ALLOW_ENV, "")

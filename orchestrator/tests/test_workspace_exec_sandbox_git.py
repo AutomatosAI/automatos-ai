@@ -21,8 +21,8 @@ from typing import Any, Dict, List, Optional
 import pytest
 
 _WORKER_DIR = Path(__file__).resolve().parents[2] / "services" / "workspace-worker"
-_WORKER_MODULES = ("worker_config", "command_policy", "sandbox_client", "sandbox_git_host", "sandbox_git",
-                   "executor", "workspace_manager")
+_WORKER_MODULES = ("worker_config", "command_policy", "sandbox_client", "sandbox_git_host", "sandbox_git_remote",
+                   "sandbox_git", "executor", "workspace_manager", "url_guard")
 _IDENTITY = {"GIT_AUTHOR_NAME": "Test", "GIT_AUTHOR_EMAIL": "t@example.com",
              "GIT_COMMITTER_NAME": "Test", "GIT_COMMITTER_EMAIL": "t@example.com"}
 
@@ -35,9 +35,15 @@ def _worker(monkeypatch) -> SimpleNamespace:
     import executor
     import sandbox_git
     import sandbox_git_host
+    import sandbox_git_remote
     import workspace_manager
 
-    return SimpleNamespace(executor=executor, git=sandbox_git, host=sandbox_git_host, wm=workspace_manager)
+    return SimpleNamespace(executor=executor, git=sandbox_git, host=sandbox_git_host, remote=sandbox_git_remote,
+                           wm=workspace_manager)
+
+
+async def _any_host(url: str) -> None:
+    """The test remote is a local path, which has no host to check."""
 
 
 def _git(*args: str, cwd: Path) -> str:
@@ -83,6 +89,7 @@ def remote(tmp_path) -> Path:
 async def test_clone_push_and_pull_go_through_the_mirror_and_never_open_the_workspace(monkeypatch, tmp_path, remote):
     mods = _worker(monkeypatch)
     monkeypatch.setattr(mods.git, "validate_remote_url", lambda url: url)  # the test remote is a local path
+    monkeypatch.setattr(mods.git, "guard_remote", _any_host)
     monkeypatch.setattr(mods.host, "_HARDENING", (*mods.host._HARDENING, "protocol.file.allow=always"))
     host_calls: List[List[str]] = []
     real_run = mods.git.run_host_git
@@ -128,6 +135,7 @@ async def test_clone_push_and_pull_go_through_the_mirror_and_never_open_the_work
 async def test_nothing_new_to_push_is_up_to_date(monkeypatch, tmp_path, remote):
     mods = _worker(monkeypatch)
     monkeypatch.setattr(mods.git, "validate_remote_url", lambda url: url)
+    monkeypatch.setattr(mods.git, "guard_remote", _any_host)
     monkeypatch.setattr(mods.host, "_HARDENING", (*mods.host._HARDENING, "protocol.file.allow=always"))
     ws = mods.wm.WorkspaceManager(str(uuid.uuid4()), str(tmp_path / "volume"))
     ws.ensure_workspace_exists()
@@ -224,3 +232,102 @@ def test_a_clone_is_never_moved_through_a_planted_repos_symlink(monkeypatch, tmp
     with pytest.raises(mods.host.GitTransferError):
         mods.host.move_into_repos(ws, work, "app")
     assert list(other.iterdir()) == [] and work.exists()
+
+
+async def _cloned(mods, monkeypatch, tmp_path, remote):
+    monkeypatch.setattr(mods.git, "validate_remote_url", lambda url: url)
+    monkeypatch.setattr(mods.git, "guard_remote", _any_host)
+    monkeypatch.setattr(mods.host, "_HARDENING", (*mods.host._HARDENING, "protocol.file.allow=always"))
+    ws = mods.wm.WorkspaceManager(str(uuid.uuid4()), str(tmp_path / "volume"))
+    ws.ensure_workspace_exists()
+    box = _LocalBox(ws)
+    assert (await mods.executor.WorkspaceToolExecutor(ws, sandbox_client=box)._git_clone(str(remote)))["exit_code"] == 0
+    return ws, box
+
+
+@pytest.mark.asyncio
+async def test_push_and_fetch_use_the_url_recorded_at_clone_not_the_containers(monkeypatch, tmp_path, remote):
+    """The container can rewrite its origin; the worker never connects to it."""
+    mods = _worker(monkeypatch)
+    ws, box = await _cloned(mods, monkeypatch, tmp_path, remote)
+    checkout = ws.root / "repos" / "remote"
+    _git("remote", "set-url", "origin", "https://169.254.169.254/latest/meta-data", cwd=checkout)
+    (checkout / "work.txt").write_text("from the sandbox\n")
+    _git("add", "work.txt", cwd=checkout)
+    _git("commit", "-m", "sandbox work", cwd=checkout)
+    host_calls: List[List[str]] = []
+    real_run = mods.git.run_host_git
+
+    async def spy(ws_, args, **kw):
+        host_calls.append(list(args))
+        return await real_run(ws_, args, **kw)
+
+    monkeypatch.setattr(mods.git, "run_host_git", spy)
+
+    assert (await mods.git.SandboxGit(ws, box).push("repos/remote", "origin main"))["exit_code"] == 0
+    assert (await mods.git.SandboxGit(ws, box).fetch("repos/remote"))["exit_code"] == 0
+    assert "sandbox work" in _git("--git-dir", str(remote), "log", "--format=%s", "main", cwd=tmp_path)
+    assert host_calls and not any("169.254" in str(a) for call in host_calls for a in call)
+
+
+@pytest.mark.asyncio
+async def test_a_repository_not_cloned_through_the_worker_is_refused(monkeypatch, tmp_path, remote):
+    mods = _worker(monkeypatch)
+    ws, box = await _cloned(mods, monkeypatch, tmp_path, remote)
+    own = ws.root / "repos" / "own"
+    own.mkdir()
+    _git("init", "-b", "main", cwd=own)
+    _git("remote", "add", "origin", str(remote), cwd=own)
+
+    fetched = await mods.git.SandboxGit(ws, box).fetch("repos/own")
+
+    assert fetched["exit_code"] == 1 and "not cloned through the workspace" in fetched["stderr"]
+    assert not mods.host.mirror_path(ws, "repos__own").exists()  # nothing was fetched for it
+
+
+@pytest.mark.parametrize("host,port,allow,edition,refused", [
+    ("127.0.0.1", 443, "", "enterprise", True),
+    ("169.254.169.254", 443, "", "enterprise", True),
+    ("10.0.0.5", 443, "", "enterprise", True),
+    ("10.0.0.5", 443, "git_proxy=10.0.0.5:443", "enterprise", False),
+    ("10.0.0.5", 443, "git_proxy=10.0.0.5:443", "saas", True),
+    ("10.0.0.5", 22, "git_proxy=10.0.0.5:443", "enterprise", True),
+    ("10.0.0.5", 443, "partner=10.0.0.5:443", "enterprise", True),
+    ("127.0.0.1", 443, "git_proxy=127.0.0.1:443", "enterprise", True),
+    ("93.184.216.34", 443, "", "saas", False),
+])
+def test_a_clone_host_must_be_public_or_a_listed_private_git_server(monkeypatch, host, port, allow, edition, refused):
+    mods = _worker(monkeypatch)
+    monkeypatch.setenv("AUTH_EDITION", edition)
+    monkeypatch.delenv("RAILWAY_ENVIRONMENT", raising=False)
+    monkeypatch.setenv("OUTBOUND_PRIVATE_ALLOW", allow)
+
+    assert (mods.remote.refusal_for(host, port) is not None) is refused
+
+
+@pytest.mark.parametrize("url,expected", [
+    ("https://git.example.com/acme/app.git", ("git.example.com", 443)),
+    ("https://git.example.com:8443/acme/app.git", ("git.example.com", 8443)),
+    ("ssh://git@git.example.com:2222/acme/app.git", ("git.example.com", 2222)),
+    ("git@git.example.com:acme/app.git", ("git.example.com", 22)),
+])
+def test_the_host_a_remote_connects_to(monkeypatch, url, expected):
+    assert _worker(monkeypatch).remote.remote_host_port(url) == expected
+
+
+@pytest.mark.asyncio
+async def test_a_clone_of_an_internal_address_never_reaches_git(monkeypatch, tmp_path):
+    mods = _worker(monkeypatch)
+    calls: List[List[str]] = []
+
+    async def no_git(ws_, args, **kw):
+        calls.append(list(args))
+        return {"exit_code": 0, "stdout": "", "stderr": ""}
+
+    monkeypatch.setattr(mods.git, "run_host_git", no_git)
+    ws = mods.wm.WorkspaceManager(str(uuid.uuid4()), str(tmp_path / "volume"))
+    ws.ensure_workspace_exists()
+
+    cloned = await mods.git.SandboxGit(ws, _LocalBox(ws)).clone("https://127.0.0.1/acme/app.git", None, "app")
+
+    assert cloned["exit_code"] == 1 and "refused" in cloned["stderr"] and calls == []

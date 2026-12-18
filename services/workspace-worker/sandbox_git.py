@@ -39,6 +39,7 @@ from sandbox_git_host import (
     run_host_git,
     take_bundle,
 )
+from sandbox_git_remote import guard_remote
 from workspace_manager import WorkspaceManager
 
 _BRANCH_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._/\-]{0,254}$")
@@ -126,15 +127,26 @@ class SandboxGit:
             raise GitTransferError("Run git from inside a repository under the workspace.")
         return rel
 
-    async def _sync_mirror(self, repo_rel: str, url: str) -> Result:
-        """Bring the worker's bare mirror of this repository up to date with the remote."""
+    async def _sync_mirror(self, repo_rel: str, url: Optional[str] = None) -> Result:
+        """Bring the worker's bare mirror of this repository up to date with its remote.
+
+        ``url`` comes only from a clone request (checked by ``guard_remote``). Fetch,
+        pull and push pass none and use the URL the mirror recorded at clone time,
+        never the container's ``origin``, which the container can point anywhere.
+        """
         mirror = mirror_path(self.ws, _mirror_key(repo_rel))
         if not mirror.exists():
+            if url is None:
+                raise GitTransferError(
+                    "This repository was not cloned through the workspace, so the worker has no remote "
+                    "for it. Clone it with git clone first."
+                )
             mirror.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             return await run_host_git(self.ws, ["clone", "--bare", "--", url, str(mirror)])
-        result = await run_host_git(self.ws, ["-C", str(mirror), "remote", "set-url", "origin", url])
-        if result["exit_code"] != 0:
-            return result
+        if url is not None:
+            result = await run_host_git(self.ws, ["-C", str(mirror), "remote", "set-url", "origin", url])
+            if result["exit_code"] != 0:
+                return result
         return await run_host_git(self.ws, [
             "-C", str(mirror), "fetch", "--prune", "origin",
             "+refs/heads/*:refs/heads/*", "+refs/tags/*:refs/tags/*",
@@ -159,8 +171,7 @@ class SandboxGit:
 
     async def _fetch_into_box(self, cwd: Optional[str]) -> Tuple[str, Result]:
         repo_rel = await self._repo_root(cwd)
-        url = validate_remote_url(await self._box_value(["git", "remote", "get-url", "origin"], repo_rel))
-        synced = await self._sync_mirror(repo_rel, url)
+        synced = await self._sync_mirror(repo_rel)
         if synced["exit_code"] != 0:
             return repo_rel, synced
         return repo_rel, await self._hand_in(repo_rel)
@@ -182,6 +193,7 @@ class SandboxGit:
     async def _clone(self, url: str, branch: Optional[str], repo_name: str) -> Result:
         repo_rel = f"repos/{repo_name}"
         url = validate_remote_url(url)
+        await guard_remote(url)
         synced = await self._sync_mirror(repo_rel, url)
         if synced["exit_code"] != 0:
             return synced
@@ -260,9 +272,8 @@ class SandboxGit:
 
     async def _push(self, cwd: Optional[str], branch: Optional[str], set_upstream: bool) -> Result:
         repo_rel = await self._repo_root(cwd)
-        url = validate_remote_url(await self._box_value(["git", "remote", "get-url", "origin"], repo_rel))
         branch = validate_branch(branch or await self._box_value(["git", "symbolic-ref", "--short", "HEAD"], repo_rel))
-        synced = await self._sync_mirror(repo_rel, url)
+        synced = await self._sync_mirror(repo_rel)
         if synced["exit_code"] != 0:
             return synced
         bundle = await self._bundle_out(repo_rel, branch)
