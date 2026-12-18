@@ -144,13 +144,12 @@ def points_at_documents_advice(content: str) -> Optional[str]:
             "often, put them in the skill, so agents don't depend on a search each time.")
 
 
-def _invalidate_skill_cache(skill_name: str, db: Session) -> None:
+def _invalidate_skill_cache(skill_id: int, db: Session) -> None:
     """Clear SkillLoader caches so updated content is served immediately."""
     try:
         from modules.agents.services.skill_loader import get_skill_loader
         loader = get_skill_loader(db)
-        loader.metadata_cache.pop(skill_name, None)
-        loader.core_content_cache.pop(skill_name, None)
+        loader.invalidate_skill(skill_id)
     except Exception:
         pass
 
@@ -430,7 +429,7 @@ async def update_skill(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
         ).delete()
 
         db.commit()
-        _invalidate_skill_cache(fork.name, db)
+        _invalidate_skill_cache(fork.id, db)
         logger.info(
             "[skills] Forked marketplace skill %d -> workspace skill %d (name=%s, %d agent assignments migrated)",
             target.id, fork.id, fork.name, migrated,
@@ -450,7 +449,7 @@ async def update_skill(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
     target.prompt_template = content
     _apply_frontmatter(target, content, params)
     db.commit()
-    _invalidate_skill_cache(target.name, db)
+    _invalidate_skill_cache(target.id, db)
     logger.info("[skills] Updated workspace skill %d (name=%s)", target.id, target.name)
     return {
         "success": True,
@@ -506,7 +505,7 @@ async def delete_workspace_skill(db: Session, workspace_id: UUID, params: Dict[s
     name = skill.name
     db.delete(skill)
     db.commit()
-    _invalidate_skill_cache(name, db)
+    _invalidate_skill_cache(skill_id, db)
 
     logger.info("[skills] Deleted workspace skill %d (name=%s) for workspace %s", skill_id, name, workspace_id)
     return {"success": True, "skill_id": skill_id, "name": name, "message": f"Skill '{name}' deleted."}

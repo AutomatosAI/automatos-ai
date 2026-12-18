@@ -558,14 +558,14 @@ def _get_skill_content_load(skill_loader, skill, level, resource_path, db):
 
     if level == 1:
         # Level 1: Metadata
-        metadata = skill_loader.load_skill_metadata(skill.name, db=db)
+        metadata = skill_loader.load_metadata_for_skill(skill)
         if metadata:
             content = str(metadata)
             estimated_tokens = 50  # Rough estimate for metadata
 
     elif level == 2:
         # Level 2: Core content
-        core_content = skill_loader.load_skill_core(skill.name, db=db)
+        core_content = skill_loader.load_core_for_skill(skill, db)
         if core_content:
             content = core_content
             from modules.agents.services.skill_loader import estimate_tokens
@@ -576,8 +576,8 @@ def _get_skill_content_load(skill_loader, skill, level, resource_path, db):
         if not resource_path:
             raise HTTPException(status_code=400, detail="resource_path required for level 3")
 
-        resource_content = skill_loader.load_skill_resource(skill.name, resource_path, db=db)
-        if resource_content:
+        resource_content = skill_loader.load_resource_for_skill(skill, resource_path, db=db)
+        if resource_content is not None:
             content = resource_content
             from modules.agents.services.skill_loader import estimate_tokens
             estimated_tokens = estimate_tokens(content)
@@ -605,8 +605,8 @@ def get_skill_content(
     try:
         skill = db.query(Skill).filter(Skill.id == skill_id).first()
 
-        # PRD-172 F002: don't serve another workspace's private SKILL.md content.
-        if not skill or not _skill_visible_to(skill, ctx):
+        # PRD-172 F002: don't serve another workspace's private SKILL.md content or deactivated skills.
+        if not skill or not _skill_visible_to(skill, ctx) or not (skill.is_active or caller_is_admin(ctx.user)):
             raise HTTPException(status_code=404, detail="Skill not found")
 
         skill_loader = get_skill_loader(db)

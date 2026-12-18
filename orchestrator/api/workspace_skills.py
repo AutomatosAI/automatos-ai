@@ -361,13 +361,12 @@ def _resolve_user_id(ctx: RequestContext, db: Session) -> Optional[int]:
     return user.id if user else None
 
 
-def _invalidate_skill_cache(skill_name: str, db: Session) -> None:
+def _invalidate_skill_cache(skill_id: int, db: Session) -> None:
     """Clear SkillLoader caches so updated content is served immediately."""
     try:
         from modules.agents.services.skill_loader import get_skill_loader
         loader = get_skill_loader(db)
-        loader.metadata_cache.pop(skill_name, None)
-        loader.core_content_cache.pop(skill_name, None)
+        loader.invalidate_skill(skill_id)
     except Exception:  # SkillLoader not initialized — nothing to clear
         pass
 
@@ -623,7 +622,7 @@ def _update_workspace_skill_fork(
     ).delete()
 
     db.commit()
-    _invalidate_skill_cache(fork.name, db)
+    _invalidate_skill_cache(fork.id, db)
     logger.info(
         "Forked marketplace skill %d -> workspace skill %d (name=%s, %d agent assignments migrated)",
         target.id, fork.id, fork.name, migrated,
@@ -719,7 +718,7 @@ def update_workspace_skill(
     _apply_frontmatter(target, body.content, body)
     target.lock_version = int(target.lock_version or 1) + 1
     db.commit()
-    _invalidate_skill_cache(target.name, db)
+    _invalidate_skill_cache(target.id, db)
     logger.info("Updated workspace skill %d (name=%s)", target.id, target.name)
     return {
         "success": True,
@@ -774,7 +773,7 @@ def delete_workspace_owned_skill(
     name = skill.name
     db.delete(skill)
     db.commit()
-    _invalidate_skill_cache(name, db)
+    _invalidate_skill_cache(skill_id, db)
 
     logger.info("Deleted workspace-owned skill %d (name=%s) for workspace %s", skill_id, name, workspace_id)
     return {"success": True, "skill_id": skill_id}
