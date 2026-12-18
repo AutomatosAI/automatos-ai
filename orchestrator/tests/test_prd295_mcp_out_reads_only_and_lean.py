@@ -190,6 +190,17 @@ def test_a_lean_agent_with_writes_allowed_is_granted_every_pinned_mcp_tool(wger)
     assert {"mcp_wger_search_exercises", "mcp_wger_log_workout", "mcp_wger_wipe_log"} <= set(grants)
 
 
+def test_tools_whose_names_come_out_the_same_are_never_granted(wger, monkeypatch):
+    dotted = {"name": "search.exercises", "description": "Search, another way", "inputSchema": {"type": "object"}}
+    clash = _server(allow_tools=("search_exercises", "search.exercises", "log_workout"),
+                    cached_tools=(SEARCH, dotted, LOG), read_only_tools=("search_exercises",))
+    monkeypatch.setattr(mcp_lean, "installed_mcp_servers", lambda _db, _ws, names=None: [clash])
+    agent = _agent(lean_partner_writes_enabled=True)
+    names = mcp_lean.lean_mcp_tool_names(_db_with(agent), agent, read_only=False)
+    assert names == ["mcp_wger_log_workout"]
+    assert _names(mcp_lean.granted_lean_mcp_schemas(_db_with(agent), AGENT, ["mcp_wger_search_exercises"])) == []
+
+
 def test_another_workspaces_agent_gets_no_mcp_tool(wger):
     stranger = _agent(workspace_id=OTHER_WS)
     assert lean_turn.lean_grant_for(_db_with(stranger), AGENT) == lean_turn.granted_names(stranger)

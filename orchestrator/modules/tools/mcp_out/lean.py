@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections import Counter
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from modules.tools.mcp_out.registry import (
@@ -52,11 +53,25 @@ def _granted_servers(db: Any, agent_id: Any, workspace_id: Any) -> List[Installe
     return [s for s in installed_mcp_servers(db, workspace_id, names) if int(agent_id) in s.agents]
 
 
+def _unshared_tools(server: InstalledMcpServer) -> List[Dict[str, Any]]:
+    """The server's pinned tools whose full name no other pinned tool shares. ``full_mcp_tool_name``
+    cleans and shortens a remote name, so two tools (``log.workout`` and ``log_workout``) can come out
+    as one name; the runner would then run whichever it finds first. Neither is granted to a lean turn,
+    so a grant for one can never run the other."""
+    tools = effective_tools_for_server(server)
+    counts = Counter(full_mcp_tool_name(server.name, str(meta["name"])) for meta in tools)
+    shared = sorted(name for name, count in counts.items() if count > 1)
+    if shared:
+        logger.warning("[mcp-out] server %s: tools sharing a name are not offered to lean turns: %s",
+                       server.name, ", ".join(shared))
+    return [meta for meta in tools if counts[full_mcp_tool_name(server.name, str(meta["name"]))] == 1]
+
+
 def _lean_tools(db: Any, agent_id: Any, workspace_id: Any, *, read_only: bool) -> List[ServerTool]:
     return [
         (server, meta)
         for server in _granted_servers(db, agent_id, workspace_id)
-        for meta in effective_tools_for_server(server)
+        for meta in _unshared_tools(server)
         if not read_only or runs_without_approval_as_a_read(server, meta)
     ]
 
