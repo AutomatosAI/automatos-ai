@@ -1125,6 +1125,26 @@ class SkillLoader:
     # Progressive Disclosure - Level 3: Resources
     # ========================================================================
 
+    def _record_resource_load(
+        self,
+        skill: Skill,
+        resource_path: str,
+        content: str,
+        db: Optional[Session],
+    ) -> None:
+        """Log and audit a Level 3 resource load."""
+        tokens = estimate_tokens(content)
+        logger.info(f"Loaded resource {resource_path} for skill_id={skill.id} ({skill.name}): ~{tokens} tokens")
+        audit_db = db or self.db
+        if audit_db is not None:
+            self._log_audit(
+                db=audit_db,
+                skill_id=skill.id,
+                action="load_resource",
+                status="success",
+                action_details={"resource_path": resource_path, "tokens": tokens}
+            )
+
     def load_resource_for_skill(
         self,
         skill: Skill,
@@ -1136,11 +1156,18 @@ class SkillLoader:
             logger.warning(f"Skill not found or no filesystem path: skill_id={getattr(skill, 'id', None)}")
             return None
 
-        # CodeQL py/path-injection: resource_path is caller-supplied; it must
-        # resolve inside the skill's own filesystem_path, never escape it.
+        # CodeQL py/path-injection: resource_path is caller-supplied; validate with
+        # _secure_validate_skill_path and confine via os.path.realpath + prefix guard
+        # so filesystem operations only ever touch the normalized, bounded path.
         is_valid, error_msg = _secure_validate_skill_path(resource_path, skill.filesystem_path)
         if not is_valid:
             logger.warning(f"Rejected resource path for skill_id={skill.id} ({skill.name}): {error_msg}")
+            return None
+
+        base_dir = os.path.realpath(skill.filesystem_path)
+        full_path = os.path.realpath(os.path.join(base_dir, resource_path))
+        if not full_path.startswith(base_dir + os.sep):
+            logger.warning(f"Rejected resource path for skill_id={skill.id} ({skill.name}): escapes base directory")
             return None
 
         cache_key = f"{skill.id}:{resource_path}"
@@ -1150,13 +1177,13 @@ class SkillLoader:
                 logger.debug(f"Resource cache hit: {cache_key}")
                 return cached
 
-        full_path = Path(skill.filesystem_path) / resource_path
-        if not full_path.exists() or not full_path.is_file():
+        if not os.path.isfile(full_path):
             logger.warning(f"Resource not found: {full_path}")
             return None
 
         try:
-            content = full_path.read_text(encoding='utf-8')
+            with open(full_path, encoding='utf-8') as f:
+                content = f.read()
         except (OSError, UnicodeDecodeError) as e:
             logger.error(f"Error reading skill resource {full_path}: {e}", exc_info=True)
             return None
@@ -1164,19 +1191,7 @@ class SkillLoader:
         if skill.id is not None:
             self.resource_cache.put(cache_key, content)
 
-        tokens = estimate_tokens(content)
-        logger.info(f"Loaded resource {resource_path} for skill_id={skill.id} ({skill.name}): ~{tokens} tokens")
-
-        audit_db = db or self.db
-        if audit_db is not None:
-            self._log_audit(
-                db=audit_db,
-                skill_id=skill.id,
-                action="load_resource",
-                status="success",
-                action_details={"resource_path": resource_path, "tokens": tokens}
-            )
-
+        self._record_resource_load(skill, resource_path, content, db)
         return content
 
     def load_skill_resource(

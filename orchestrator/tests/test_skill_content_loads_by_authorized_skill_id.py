@@ -336,3 +336,42 @@ def test_marketplace_skill_still_loads_all_levels(client, db_session, tmp_path):
     assert "global" in r1.json()["content"]
     assert r2.json()["content"] == "MARKETPLACE_BODY"
     assert r3.json()["content"] == "MARKETPLACE_GUIDE"
+
+
+def test_level3_rejects_symlink_escape_and_sibling_prefix_bypass(client, db_session, tmp_path):
+    ws = uuid4()
+    skill_dir = tmp_path / "skill_root"
+    sibling_dir = tmp_path / "skill_root_evil"
+    skill_dir.mkdir()
+    sibling_dir.mkdir()
+    secret_file = sibling_dir / "secret.md"
+    secret_file.write_text("OUTSIDE_SECRET", encoding="utf-8")
+    (skill_dir / "escape_link.md").symlink_to(secret_file)
+
+    skill = Skill(
+        name="symlink-test-skill",
+        description="Symlink escape check",
+        skill_type="cognitive",
+        prompt_template="BODY",
+        skill_source="workspace-user",
+        skill_version="1.0.0",
+        workspace_id=ws,
+        is_active=True,
+        filesystem_path=str(skill_dir),
+    )
+    db_session.add(skill)
+    db_session.commit()
+
+    headers = {"X-Test-Workspace": str(ws)}
+    symlink_resp = client.get(
+        f"/api/v1/skills/{skill.id}/content?level=3&resource_path=escape_link.md",
+        headers=headers,
+    )
+    assert symlink_resp.status_code == 404
+
+    sibling_resp = client.get(
+        f"/api/v1/skills/{skill.id}/content?level=3&resource_path=../skill_root_evil/secret.md",
+        headers=headers,
+    )
+    assert sibling_resp.status_code == 404
+
