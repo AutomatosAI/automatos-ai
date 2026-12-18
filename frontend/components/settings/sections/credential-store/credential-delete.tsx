@@ -3,7 +3,8 @@
 /**
  * PRD-293 US-407, D17 / PRD-309 D4 — Delete asks once, with a box to tick, and says what uses the credential.
  * If the server returns `409 Conflict` with `{ detail: { message, used_by } }`, the dialog surfaces the exact
- * references and message, and confirming again sends `DELETE /api/credentials/{id}?force=true`.
+ * references and message, and confirming again sends `DELETE /api/credentials/{id}?force=true`. Both go through
+ * step-up (`useCredentialRequests`).
  */
 import { useState } from 'react'
 
@@ -14,13 +15,14 @@ import { ConfirmWithTick, type ConfirmWords } from '@/components/settings/parts/
 import { DangerAction } from '@/components/settings/parts/danger-action'
 import { useInstantSave } from '@/components/settings/parts/use-instant-save'
 import type { ApiHttpError } from '@/lib/api-client'
-import { deleteCredential, type CredentialUse } from '@/lib/api/credentials'
+import type { CredentialUse } from '@/lib/api/credentials'
 
 import {
   DELETE, DELETE_CHANGES, DELETE_CONFIRM, DELETE_INTRO, DELETE_LINE, DELETE_NOTE, DELETE_TICK, DELETE_TITLE,
   deleteTitle, usedByChange,
 } from './copy'
 import type { CredentialRow } from './credential-model'
+import { useCredentialRequests } from '@/components/shared/credentials/use-credential-requests'
 import { useRefreshCredentials } from './use-credentials'
 
 interface DeleteConflict {
@@ -64,12 +66,13 @@ function useDeleteRequest(
   onDeleted?: () => void,
 ) {
   const refresh = useRefreshCredentials()
+  const { remove } = useCredentialRequests()
   return async () => {
     try {
       if (conflict) {
-        await deleteCredential(id, { force: true })
+        await remove(id, { force: true })
       } else {
-        await deleteCredential(id)
+        await remove(id)
       }
       setConflict(null)
       await refresh()

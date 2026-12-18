@@ -15,6 +15,7 @@ import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
 import { missingFields } from './copy'
 import { saveDetails, bridgeNoteOf, type BridgeNote, type DetailEdits } from './credential-commands'
 import { emptyRequiredFields, tagsOf, type CredentialRow } from './credential-model'
+import { useCredentialRequests } from '@/components/shared/credentials/use-credential-requests'
 import { withOverride } from './field-overrides'
 import { useRefreshCredentials, type CredentialDetail } from './use-credentials'
 
@@ -68,6 +69,7 @@ export function useCredentialEdits(row: CredentialRow, detail: CredentialDetail)
   const [edits, setEdits] = useState<Edits>(NO_EDITS)
   const [note, setNote] = useState<BridgeNote | null>(null)
   const refresh = useRefreshCredentials()
+  const { update } = useCredentialRequests()
   const saved = savedMeta(row)
   const dirty = Object.keys(edits.meta).length > 0 || Object.keys(edits.data).length > 0
 
@@ -76,7 +78,7 @@ export function useCredentialEdits(row: CredentialRow, detail: CredentialDetail)
     save: async () => {
       checkRequired(detail, edits.data)
       const sent = edits
-      const answer = await saveDetails(row.id, detailEditsOf(sent, detail))
+      const answer = await saveDetails(update, row.id, detailEditsOf(sent, detail))
       setNote(bridgeNoteOf(answer))
       setEdits((now) => ({ meta: editsSinceSave(now.meta, sent.meta), data: editsSinceSave(now.data, sent.data) }))
       await refresh()

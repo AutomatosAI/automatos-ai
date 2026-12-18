@@ -32,7 +32,11 @@ vi.mock('@/lib/api/credentials', () => ({
   listCredentials: credApi.list,
   listCredentialTypes: credApi.types,
   createCredential: credApi.create,
+  updateCredential: vi.fn(),
+  deleteCredential: vi.fn(),
 }))
+// Saving goes through useStepUp (`useCredentialRequests`); credential-create-step-up.test.tsx proves the prompt.
+vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetcher }))
 
 vi.mock('@/hooks/use-workspace', () => ({
   useWorkspace: () => ({ workspaceId: '11111111-1111-1111-1111-111111111111' }),
@@ -306,6 +310,7 @@ describe('TelemetryDatasourcesSection (PRD-309 Wave 2)', () => {
         allowToolsInput=""
         agentsInput=""
         trustHints={false}
+        readOnlyTools={[]}
         busy={false}
         onSlugChange={vi.fn()}
         onDisplayNameChange={vi.fn()}
@@ -314,6 +319,7 @@ describe('TelemetryDatasourcesSection (PRD-309 Wave 2)', () => {
         onAllowToolsChange={vi.fn()}
         onAgentsChange={vi.fn()}
         onTrustHintsChange={vi.fn()}
+        onReadOnlyToolsChange={vi.fn()}
         onSave={vi.fn()}
       />,
     )

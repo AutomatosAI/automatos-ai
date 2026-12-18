@@ -2,6 +2,8 @@
 
 Stored in ``workspace_tool_config`` with ``tool_id = "mcp:<slug>"`` (no new table required):
 - Enforces fail-closed explicit ``allow_tools`` allowlist (empty = 0 tools offered) and ``max_tools <= 30``
+- Keeps the admin's ``read_only_tools`` ("Only reads"): pinned tools that run without approval even when
+  the server marks none of its tools ``readOnlyHint`` (``policy.classify_mcp_tool`` rule 2)
 - Sanitizes remote tool names (``^[A-Za-z0-9_-]{1,64}$``), descriptions (<=1000 chars), and
   input schemas (``type == "object"``, <=16 KB JSON)
 - Preserves dual-grant agent ceiling (``server.agents`` ∩ ``agent.configuration.mcp_servers``)
@@ -53,6 +55,7 @@ class InstalledMcpServer:
     trust_read_only_hints: bool
     agents: Tuple[int, ...]
     cached_tools: Tuple[Dict[str, Any], ...]
+    read_only_tools: Tuple[str, ...] = ()
 
 
 def _uuid(val: Any) -> UUID:
@@ -104,6 +107,11 @@ def _sanitize_tool_meta(raw: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
     return cleaned
 
 
+def _tool_names(raw: Any) -> Tuple[str, ...]:
+    """The non-empty, stripped tool names in ``raw``, in order, without repeats."""
+    return tuple(dict.fromkeys(str(t).strip() for t in (raw or ()) if str(t).strip()))
+
+
 def _row_to_server(row: Any) -> Optional[InstalledMcpServer]:
     tid = str(getattr(row, "tool_id", "") or "")
     if not tid.startswith(TOOL_ID_PREFIX):
@@ -113,7 +121,8 @@ def _row_to_server(row: Any) -> Optional[InstalledMcpServer]:
     endpoint = str(cfg.get("endpoint_url") or "").strip()
     if not endpoint.startswith("https://"):
         return None
-    allow = tuple(dict.fromkeys(str(t).strip() for t in (cfg.get("allow_tools") or ()) if str(t).strip()))
+    allow = _tool_names(cfg.get("allow_tools"))
+    read_only = tuple(t for t in _tool_names(cfg.get("read_only_tools")) if t in allow)
     max_tools = max(1, min(int(cfg.get("max_tools") or MAX_TOOLS_CAP), MAX_TOOLS_CAP))
     agents = tuple(sorted({int(a) for a in (cfg.get("agents") or ()) if isinstance(a, int) and not isinstance(a, bool)}))
     cached = (row.cached_metadata or {}).get("tools") if isinstance(row.cached_metadata, Mapping) else []
@@ -129,6 +138,18 @@ def _row_to_server(row: Any) -> Optional[InstalledMcpServer]:
         trust_read_only_hints=bool(cfg.get("trust_read_only_hints", False)),
         agents=agents,
         cached_tools=tools,
+        read_only_tools=read_only,
+    )
+
+
+def classify_server_tool(server: InstalledMcpServer, tool_meta: Mapping[str, Any]) -> Tuple[str, bool]:
+    """``(permission_level, requires_confirmation)`` for one of ``server``'s tools, with the admin's
+    trust switch, pinned tools and "Only reads" list (``policy.classify_mcp_tool``)."""
+    return classify_mcp_tool(
+        tool_meta,
+        trust_read_only_hints=server.trust_read_only_hints,
+        admin_reviewed_allow_tools=server.allow_tools,
+        admin_read_only_tools=server.read_only_tools,
     )
 
 
@@ -188,6 +209,33 @@ def _validate_bound_credential(db: Any, workspace_id: Any, credential_id: Option
             )
 
 
+def _checked_read_only_tools(allow: Tuple[str, ...], read_only_tools: Sequence[str]) -> Tuple[str, ...]:
+    """The admin's "Only reads" list, refused when it is too long or names a tool that is not pinned:
+    marking a tool that is not offered would mean nothing, and is most likely a typo."""
+    read_only = _tool_names(read_only_tools)
+    if len(read_only) > MAX_TOOLS_CAP:
+        raise McpConfigError(f"At most {MAX_TOOLS_CAP} tools may be marked as only reading.")
+    unpinned = [t for t in read_only if t not in allow]
+    if unpinned:
+        raise McpConfigError(
+            "Only pinned tools can be marked as only reading; not pinned: " + ", ".join(unpinned) + "."
+        )
+    return read_only
+
+
+def _checked_endpoint_and_limits(endpoint_url: str, max_tools: int, agent_ids: Sequence[int]) -> str:
+    """The server's endpoint URL, stripped, once it and the tool and agent limits are valid."""
+    url = (endpoint_url or "").strip()
+    parsed_url = urlparse(url)
+    if parsed_url.scheme.lower() != "https" or not parsed_url.hostname:
+        raise McpConfigError("MCP server endpoint_url must be a valid https:// URL.")
+    if not (1 <= int(max_tools) <= MAX_TOOLS_CAP):
+        raise McpConfigError(f"max_tools must be between 1 and {MAX_TOOLS_CAP}.")
+    if len(agent_ids) > MAX_AGENTS_PER_SERVER:
+        raise McpConfigError(f"At most {MAX_AGENTS_PER_SERVER} agents may be assigned per MCP server.")
+    return url
+
+
 def install_mcp_server(
     db: Any,
     workspace_id: Any,
@@ -200,18 +248,15 @@ def install_mcp_server(
     max_tools: int = MAX_TOOLS_CAP,
     trust_read_only_hints: bool = False,
     agent_ids: Sequence[int] = (),
+    read_only_tools: Sequence[str] = (),
 ) -> InstalledMcpServer:
+    """Register or update a workspace MCP-Out server; ``read_only_tools`` must name pinned ``allow_tools``."""
     from core.models.tool_assignments import WorkspaceToolConfig
 
     slug = validate_server_name(name)
-    url = (endpoint_url or "").strip()
-    parsed_url = urlparse(url)
-    if parsed_url.scheme.lower() != "https" or not parsed_url.hostname:
-        raise McpConfigError("MCP server endpoint_url must be a valid https:// URL.")
-    if not (1 <= int(max_tools) <= MAX_TOOLS_CAP):
-        raise McpConfigError(f"max_tools must be between 1 and {MAX_TOOLS_CAP}.")
-    if len(agent_ids) > MAX_AGENTS_PER_SERVER:
-        raise McpConfigError(f"At most {MAX_AGENTS_PER_SERVER} agents may be assigned per MCP server.")
+    allow = _tool_names(allow_tools)
+    read_only = _checked_read_only_tools(allow, read_only_tools)
+    url = _checked_endpoint_and_limits(endpoint_url, max_tools, agent_ids)
     _validate_bound_credential(db, workspace_id, credential_id, url)
 
     ws_uuid = _uuid(workspace_id)
@@ -229,7 +274,8 @@ def install_mcp_server(
     row.credential_id = int(credential_id) if credential_id is not None else None
     row.configuration = {
         "endpoint_url": url,
-        "allow_tools": list(dict.fromkeys(str(t).strip() for t in allow_tools if str(t).strip())),
+        "allow_tools": list(allow),
+        "read_only_tools": list(read_only),
         "max_tools": int(max_tools),
         "trust_read_only_hints": bool(trust_read_only_hints),
         "agents": sorted({int(a) for a in agent_ids if isinstance(a, int) and not isinstance(a, bool)}),
@@ -296,12 +342,9 @@ def granted_mcp_servers(db: Any, agent_id: Any, workspace_id: Any) -> Tuple[str,
     return tuple(dict.fromkeys(str(n).strip().lower() for n in raw if isinstance(n, str) and SERVER_NAME_RE.fullmatch(n.strip().lower())))
 
 
-def _tool_to_openai_schema(server: InstalledMcpServer, tool_meta: Mapping[str, Any]) -> Dict[str, Any]:
-    perm, req_conf = classify_mcp_tool(
-        tool_meta,
-        trust_read_only_hints=server.trust_read_only_hints,
-        admin_reviewed_allow_tools=server.allow_tools,
-    )
+def mcp_tool_schema(server: InstalledMcpServer, tool_meta: Mapping[str, Any]) -> Dict[str, Any]:
+    """The OpenAI tool schema for one of ``server``'s tools, its risk noted in the description."""
+    perm, req_conf = classify_server_tool(server, tool_meta)
     full_name = full_mcp_tool_name(server.name, str(tool_meta["name"]))
     schema = tool_meta.get("inputSchema")
     params = dict(schema) if isinstance(schema, Mapping) else {"type": "object", "properties": {}}
@@ -335,7 +378,7 @@ def with_mcp_tools(tools: Schemas, db: Any, agent_id: Any, workspace_id: Any) ->
             if int(agent_id) not in server.agents:
                 continue
             for meta in effective_tools_for_server(server):
-                schema = _tool_to_openai_schema(server, meta)
+                schema = mcp_tool_schema(server, meta)
                 fname = schema["function"]["name"]
                 if fname not in taken:
                     taken.add(fname)

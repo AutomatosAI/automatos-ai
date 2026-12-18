@@ -23,12 +23,12 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from modules.tools.mcp_out.client import MCPClientError, McpClient
-from modules.tools.mcp_out.policy import classify_mcp_tool
 from modules.tools.mcp_out.registry import (
     MAX_AGENTS_PER_SERVER,
     MAX_TOOLS_CAP,
     InstalledMcpServer,
     McpConfigError,
+    classify_server_tool,
     effective_tools_for_server,
     full_mcp_tool_name,
     install_mcp_server,
@@ -50,17 +50,15 @@ class UpsertMcpServerRequest(BaseModel):
     max_tools: int = Field(default=MAX_TOOLS_CAP, ge=1, le=MAX_TOOLS_CAP)
     trust_read_only_hints: bool = False
     agents: List[int] = Field(default_factory=list, max_length=MAX_AGENTS_PER_SERVER)
+    # "Only reads": pinned tools the admin says change nothing, so they run without asking a person.
+    read_only_tools: List[str] = Field(default_factory=list, max_length=MAX_TOOLS_CAP)
 
 
 def _describe_server(server: InstalledMcpServer) -> Dict[str, Any]:
     effective = effective_tools_for_server(server)
     tools_view = []
     for meta in server.cached_tools:
-        perm, req_conf = classify_mcp_tool(
-            meta,
-            trust_read_only_hints=server.trust_read_only_hints,
-            admin_reviewed_allow_tools=server.allow_tools,
-        )
+        perm, req_conf = classify_server_tool(server, meta)
         t_name = str(meta.get("name") or "")
         tools_view.append({
             "name": t_name,
@@ -69,6 +67,7 @@ def _describe_server(server: InstalledMcpServer) -> Dict[str, Any]:
             "permission_level": perm,
             "requires_confirmation": req_conf,
             "allowed": bool(server.allow_tools) and (t_name in server.allow_tools),
+            "marked_read_only": t_name in server.read_only_tools,
         })
     return {
         "name": server.name,
@@ -78,6 +77,7 @@ def _describe_server(server: InstalledMcpServer) -> Dict[str, Any]:
         "allow_tools": list(server.allow_tools),
         "max_tools": server.max_tools,
         "trust_read_only_hints": server.trust_read_only_hints,
+        "read_only_tools": list(server.read_only_tools),
         "agents": list(server.agents),
         "discovered_tool_count": len(server.cached_tools),
         "effective_tool_count": len(effective),
@@ -114,6 +114,7 @@ def upsert_mcp_server(
             max_tools=body.max_tools,
             trust_read_only_hints=body.trust_read_only_hints,
             agent_ids=body.agents,
+            read_only_tools=body.read_only_tools,
         )
     except McpConfigError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None

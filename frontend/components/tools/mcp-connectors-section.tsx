@@ -53,6 +53,7 @@ export function McpConnectorsSection() {
           allowToolsInput={state.allowToolsInput}
           agentsInput={state.agentsInput}
           trustHints={state.trustHints}
+          readOnlyTools={state.readOnlyTools}
           busy={state.busy}
           onSlugChange={state.setSlug}
           onDisplayNameChange={state.setDisplayName}
@@ -61,6 +62,7 @@ export function McpConnectorsSection() {
           onAllowToolsChange={state.setAllowToolsInput}
           onAgentsChange={state.setAgentsInput}
           onTrustHintsChange={state.setTrustHints}
+          onReadOnlyToolsChange={state.setReadOnlyTools}
           onSave={() => void state.handleSave()}
         />
       )}

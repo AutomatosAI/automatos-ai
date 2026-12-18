@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { apiClient } from '@/lib/api-client'
 import { listCredentials, type Credential } from '@/lib/api/credentials'
-import type { McpServerView } from './mcp-connector-types'
+import { pinnedToolsOf, type McpServerView } from './mcp-connector-types'
 
 interface SaveServerInput {
   slug: string
@@ -14,6 +14,7 @@ interface SaveServerInput {
   allowToolsInput: string
   agentsInput: string
   trustHints: boolean
+  readOnlyTools: readonly string[]
   servers: McpServerView[]
 }
 
@@ -23,7 +24,9 @@ async function submitMcpServer(input: SaveServerInput): Promise<{ ok: boolean; m
     return { ok: false, message: 'Provide a lowercase slug and an https:// endpoint URL.' }
   }
   const existing = input.servers.find((s) => s.name === name)
-  const allow_tools = input.allowToolsInput.split(',').map((s) => s.trim()).filter(Boolean)
+  const allow_tools = pinnedToolsOf(input.allowToolsInput)
+  // Only pinned tools can be marked: a tick left on a tool that was since unpinned is dropped.
+  const read_only_tools = input.readOnlyTools.filter((tool) => allow_tools.includes(tool))
   const agents = input.agentsInput.split(',').map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n > 0)
   await apiClient.put(`/api/mcp-connectors/${encodeURIComponent(name)}`, {
     display_name: input.displayName.trim() || name,
@@ -32,6 +35,7 @@ async function submitMcpServer(input: SaveServerInput): Promise<{ ok: boolean; m
     allow_tools,
     max_tools: existing?.max_tools ?? 30,
     trust_read_only_hints: input.trustHints,
+    read_only_tools,
     agents,
   })
   return { ok: true, message: `Registered MCP server "${name}".` }
@@ -63,18 +67,33 @@ async function fetchActiveCredentials(): Promise<Credential[]> {
   }
 }
 
-export function useMcpConnectors() {
-  const [available, setAvailable] = useState<boolean | null>(null)
-  const [servers, setServers] = useState<McpServerView[]>([])
-  const [showForm, setShowForm] = useState(false)
+/** The register form's fields, their setters, and `resetFields`. */
+function useMcpServerFields() {
   const [slug, setSlug] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [endpointUrl, setEndpointUrl] = useState('')
   const [credentialId, setCredentialId] = useState<number | null>(null)
-  const [credentials, setCredentials] = useState<Credential[]>([])
   const [allowToolsInput, setAllowToolsInput] = useState('')
   const [agentsInput, setAgentsInput] = useState('')
   const [trustHints, setTrustHints] = useState(false)
+  const [readOnlyTools, setReadOnlyTools] = useState<string[]>([])
+  const resetFields = () => {
+    setSlug(''); setDisplayName(''); setEndpointUrl(''); setCredentialId(null)
+    setAllowToolsInput(''); setAgentsInput(''); setTrustHints(false); setReadOnlyTools([])
+  }
+  return {
+    slug, setSlug, displayName, setDisplayName, endpointUrl, setEndpointUrl, credentialId, setCredentialId,
+    allowToolsInput, setAllowToolsInput, agentsInput, setAgentsInput, trustHints, setTrustHints,
+    readOnlyTools, setReadOnlyTools, resetFields,
+  }
+}
+
+export function useMcpConnectors() {
+  const [available, setAvailable] = useState<boolean | null>(null)
+  const [servers, setServers] = useState<McpServerView[]>([])
+  const [showForm, setShowForm] = useState(false)
+  const [credentials, setCredentials] = useState<Credential[]>([])
+  const fields = useMcpServerFields()
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const withBusy = useBusyAction(setBusy)
@@ -89,15 +108,12 @@ export function useMcpConnectors() {
 
   useEffect(() => { void refresh() }, [refresh])
 
-  const resetForm = () => {
-    setShowForm(false); setSlug(''); setDisplayName(''); setEndpointUrl(''); setCredentialId(null)
-    setAllowToolsInput(''); setAgentsInput(''); setTrustHints(false)
-  }
+  const resetForm = () => { setShowForm(false); fields.resetFields() }
 
   const handleSave = () => withBusy(async () => {
     setStatusMsg(null)
     try {
-      const res = await submitMcpServer({ slug, displayName, endpointUrl, credentialId, allowToolsInput, agentsInput, trustHints, servers })
+      const res = await submitMcpServer({ ...fields, servers })
       if (res.ok) { resetForm(); await refresh() }
       setStatusMsg(res.message)
     } catch (err: unknown) { setStatusMsg(err instanceof Error ? err.message : 'Failed to save MCP server') }
@@ -115,8 +131,7 @@ export function useMcpConnectors() {
   })
 
   return {
-    available, servers, credentials, showForm, setShowForm, slug, setSlug, displayName, setDisplayName,
-    endpointUrl, setEndpointUrl, credentialId, setCredentialId, allowToolsInput, setAllowToolsInput, agentsInput, setAgentsInput,
-    trustHints, setTrustHints, statusMsg, busy, handleSave, handleRefreshTools, handleRemove,
+    ...fields, available, servers, credentials, showForm, setShowForm,
+    statusMsg, busy, handleSave, handleRefreshTools, handleRemove,
   }
 }
