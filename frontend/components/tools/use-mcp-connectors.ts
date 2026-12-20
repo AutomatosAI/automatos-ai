@@ -135,29 +135,43 @@ function useMcpServerFields() {
   }
 }
 
-export function useMcpConnectors() {
+function useMcpConnectorData() {
   const [available, setAvailable] = useState<boolean | null>(null)
   const [servers, setServers] = useState<McpServerView[]>([])
-  const [showForm, setShowForm] = useState(false)
   const [credentials, setCredentials] = useState<Credential[]>([])
   const [agents, setAgents] = useState<McpWorkspaceAgent[]>([])
+
+  const refresh = useCallback(async () => {
+    try {
+      const res = await apiClient.get<{ servers: McpServerView[] }>('/api/mcp-connectors')
+      setServers(res?.servers ?? [])
+      setAvailable(true)
+      const [creds, workspaceAgents] = await Promise.all([
+        fetchActiveCredentials(),
+        fetchWorkspaceAgents(),
+      ])
+      setCredentials(creds)
+      setAgents(workspaceAgents)
+    } catch {
+      setAvailable(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    void refresh()
+  }, [refresh])
+
+  return { available, servers, credentials, agents, refresh }
+}
+
+export function useMcpConnectors() {
+  const { available, servers, credentials, agents, refresh } = useMcpConnectorData()
+  const [showForm, setShowForm] = useState(false)
   const fields = useMcpServerFields()
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
   const withBusy = useBusyAction(setBusy)
-
-  const refresh = useCallback(async () => {
-    try {
-      const res = await apiClient.get<{ servers: McpServerView[] }>('/api/mcp-connectors')
-      setServers(res?.servers ?? []); setAvailable(true)
-      const [creds, workspaceAgents] = await Promise.all([fetchActiveCredentials(), fetchWorkspaceAgents()])
-      setCredentials(creds)
-      setAgents(workspaceAgents)
-    } catch { setAvailable(false) }
-  }, [])
-
-  useEffect(() => { void refresh() }, [refresh])
 
   const resetForm = () => { setShowForm(false); setEditing(null); fields.resetFields() }
 
