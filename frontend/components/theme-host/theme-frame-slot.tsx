@@ -2,6 +2,7 @@
 
 import type { ReactNode } from 'react'
 
+import { MAIN_CONTENT_ID, SkipLink } from '@/components/layout/skip-link'
 import { frameSlotDraws } from '@/lib/theme-host/chrome-on-screen'
 
 import { PageBoundary } from './page-boundary'
@@ -39,8 +40,15 @@ export function ThemeFrameSlot({ fallback, children, fullBleed, autoWidget }: Th
   if (draws === 'core' || host === null || Frame === null) return <>{fallback}</>
   return (
     <ThemeErrorBoundary fallback={fallback} onError={host.reportRenderFailure}>
+      <SkipLink />
       <Frame fullBleed={fullBleed} autoWidget={autoWidget}>
-        <PageBoundary>{children}</PageBoundary>
+        <div
+          id={MAIN_CONTENT_ID}
+          tabIndex={-1}
+          className={fullBleed ? 'flex-1 min-h-0 flex flex-col focus:outline-none' : 'focus:outline-none'}
+        >
+          <PageBoundary>{children}</PageBoundary>
+        </div>
       </Frame>
     </ThemeErrorBoundary>
   )

@@ -158,9 +158,12 @@ describe('MainLayout at desktop width in the Studio style, through the theme fra
     theme.layout = 'theme'
     host.current = fixtureThemeHost()
     const { container } = renderPage()
-    // The frame slot's own page boundary adds no element: the page sits directly in the frame.
+    // The frame slot's own page boundary adds no element: the page sits directly in the #main-content target inside the frame.
     const frame = await screen.findByTestId(FIXTURE_FRAME)
-    expect(screen.getByTestId('page').parentElement).toBe(frame)
+    const mainTarget = frame.querySelector('#main-content')
+    expect(mainTarget).not.toBeNull()
+    expect(mainTarget!.parentElement).toBe(frame)
+    expect(screen.getByTestId('page').parentElement).toBe(mainTarget)
     expect(container.querySelector('.sh-shell')).toBeNull()
   })
 
