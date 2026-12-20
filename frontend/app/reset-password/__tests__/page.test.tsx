@@ -180,4 +180,59 @@ describe('ResetPasswordPage', () => {
 
         expect(screen.getByRole('button', { name: /reset password/i })).toBeDisabled()
     })
+
+    it('shows the submitted email on step 2 and returns to an editable step 1 on Change email without snapping back', async () => {
+        const createMock = vi.fn().mockResolvedValue({ status: 'needs_first_factor' })
+        const signInValue = {
+            status: 'needs_first_factor',
+            identifier: 'typo@acme.io',
+            create: createMock,
+            attemptFirstFactor: vi.fn().mockRejectedValue({
+                errors: [{ longMessage: 'Invalid verification code.' }],
+            }),
+        }
+        useSignInMock.mockImplementation(() => ({
+            isLoaded: true,
+            signIn: { ...signInValue },
+            setActive: vi.fn(),
+        }))
+
+        const { rerender } = render(<ResetPasswordPage />)
+
+        expect(screen.getByText('typo@acme.io')).toBeInTheDocument()
+        expect(screen.getByText(/sent to/i)).toBeInTheDocument()
+
+        // Populate code and trigger resend cooldown + error on step 2
+        fireEvent.change(screen.getByLabelText(/verification code/i), { target: { value: '000000' } })
+        fireEvent.click(screen.getByRole('button', { name: /resend code/i }))
+        await waitFor(() => {
+            expect(screen.getByRole('button', { name: /resend code \(\d+s\)/i })).toBeDisabled()
+        })
+
+        fireEvent.click(screen.getByRole('button', { name: /change email/i }))
+
+        // Back on step 1 with editable email preserved and notice/cooldown cleared
+        const emailInput = screen.getByLabelText(/email address/i) as HTMLInputElement
+        expect(emailInput.value).toBe('typo@acme.io')
+        expect(screen.queryByLabelText(/verification code/i)).toBeNull()
+        expect(screen.queryByText(/new verification code/i)).toBeNull()
+
+        // Re-render while Clerk still reports needs_first_factor: must stay on step 1
+        rerender(<ResetPasswordPage />)
+        expect(screen.getByLabelText(/email address/i)).toBeInTheDocument()
+        expect(screen.queryByLabelText(/verification code/i)).toBeNull()
+
+        // Edit email and submit again
+        fireEvent.change(emailInput, { target: { value: 'ada@automatos.ai' } })
+        fireEvent.click(screen.getByRole('button', { name: /send reset code/i }))
+
+        await waitFor(() => {
+            expect(createMock).toHaveBeenLastCalledWith({
+                strategy: 'reset_password_email_code',
+                identifier: 'ada@automatos.ai',
+            })
+        })
+        expect(await screen.findByText('ada@automatos.ai')).toBeInTheDocument()
+        expect((screen.getByLabelText(/verification code/i) as HTMLInputElement).value).toBe('')
+    })
 })

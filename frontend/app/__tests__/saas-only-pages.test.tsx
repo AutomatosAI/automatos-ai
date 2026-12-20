@@ -262,23 +262,25 @@ describe('Clerk sign-in sub-flows', () => {
     },
   )
 
-  it('/sso-callback saas: renders error recovery link to /sign-up on callback error query', async () => {
+  it('/sso-callback saas: renders error recovery links to /sign-in and /sign-up on callback error query', async () => {
     searchParamsState.params = new URLSearchParams('error_description=Access+denied+by+provider')
     const SSOCallbackPage = await load('saas', 'sso')
     render(<SSOCallbackPage />)
     expect(screen.getByText('Authentication failed')).toBeInTheDocument()
     expect(screen.getByText('Access denied by provider')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /back to sign up/i })).toHaveAttribute('href', '/sign-up')
+    expect(screen.getByRole('link', { name: /back to sign in/i })).toHaveAttribute('href', '/sign-in')
+    expect(screen.getByRole('link', { name: /create an account/i })).toHaveAttribute('href', '/sign-up')
     expect(screen.queryByTestId('clerk-sso-callback')).toBeNull()
   })
 
-  it('/sso-callback saas: catches callback render errors and offers a link to /sign-up', async () => {
+  it('/sso-callback saas: catches callback render errors and offers links to /sign-in and /sign-up', async () => {
     ssoCallbackThrowState.error = new Error('Session handshake failed')
     const SSOCallbackPage = await load('saas', 'sso')
     render(<SSOCallbackPage />)
     expect(screen.getByText('Authentication failed')).toBeInTheDocument()
     expect(screen.getByText('Session handshake failed')).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: /back to sign up/i })).toHaveAttribute('href', '/sign-up')
+    expect(screen.getByRole('link', { name: /back to sign in/i })).toHaveAttribute('href', '/sign-in')
+    expect(screen.getByRole('link', { name: /create an account/i })).toHaveAttribute('href', '/sign-up')
   })
 })
 
