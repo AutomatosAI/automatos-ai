@@ -278,6 +278,69 @@ function ResetPasswordCard({ step, error, notice, footer, children }: ResetPassw
     )
 }
 
+interface ResetPasswordFooterProps {
+    step: ResetStep
+    isResending: boolean
+    resendCooldown: number
+    resendDisabled: boolean
+    onResendCode: () => void
+}
+
+function ResetPasswordFooter({
+    step,
+    isResending,
+    resendCooldown,
+    resendDisabled,
+    onResendCode,
+}: ResetPasswordFooterProps) {
+    const backLink = (
+        <Link
+            href="/sign-in"
+            className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
+        >
+            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+            Back to sign in
+        </Link>
+    )
+
+    if (step === 'request') {
+        return <div className="flex justify-center">{backLink}</div>
+    }
+
+    return (
+        <div className="flex items-center justify-between gap-4">
+            {backLink}
+            <button
+                type="button"
+                onClick={onResendCode}
+                disabled={resendDisabled}
+                className="text-sm text-muted-foreground hover:text-foreground disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+            >
+                {isResending
+                    ? 'Sending code...'
+                    : resendCooldown > 0
+                        ? `Resend code (${resendCooldown}s)`
+                        : 'Resend code'}
+            </button>
+        </div>
+    )
+}
+
+function useResendCooldown() {
+    const [resendCooldown, setResendCooldown] = useState(0)
+    const isCoolingDown = resendCooldown > 0
+
+    useEffect(() => {
+        if (!isCoolingDown) return
+        const interval = setInterval(() => {
+            setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1))
+        }, 1000)
+        return () => clearInterval(interval)
+    }, [isCoolingDown])
+
+    return { resendCooldown, setResendCooldown }
+}
+
 export default function ResetPasswordPage() {
     // PRD-233 S7: a Clerk sign-in sub-flow — there is no login in the local
     // edition, so send visitors home before the Clerk hook runs (as sign-in does).
@@ -297,7 +360,7 @@ export default function ResetPasswordPage() {
     const [notice, setNotice] = useState<string | null>(null)
     const [isLoading, setIsLoading] = useState(false)
     const [isResending, setIsResending] = useState(false)
-    const [resendCooldown, setResendCooldown] = useState(0)
+    const { resendCooldown, setResendCooldown } = useResendCooldown()
     const router = useRouter()
 
     useEffect(() => {
@@ -310,15 +373,6 @@ export default function ResetPasswordPage() {
             }
         }
     }, [isLoaded, signIn])
-
-    const isCoolingDown = resendCooldown > 0
-    useEffect(() => {
-        if (!isCoolingDown) return
-        const interval = setInterval(() => {
-            setResendCooldown((prev) => (prev <= 1 ? 0 : prev - 1))
-        }, 1000)
-        return () => clearInterval(interval)
-    }, [isCoolingDown])
 
     const handleEditEmail = () => {
         hasHydratedSignInRef.current = true
@@ -408,35 +462,15 @@ export default function ResetPasswordPage() {
     const submitDisabled = !isLoaded || isLoading
     const resendDisabled = submitDisabled || isResending || resendCooldown > 0
     const submittedEmail = email.trim() || signIn?.identifier || ''
-    const backLink = (
-        <Link
-            href="/sign-in"
-            className="inline-flex items-center gap-1.5 text-sm text-muted-foreground hover:text-foreground transition-colors"
-        >
-            <ArrowLeft className="h-4 w-4" aria-hidden="true" />
-            Back to sign in
-        </Link>
+    const footer = (
+        <ResetPasswordFooter
+            step={step}
+            isResending={isResending}
+            resendCooldown={resendCooldown}
+            resendDisabled={resendDisabled}
+            onResendCode={handleResendCode}
+        />
     )
-    const footer =
-        step === 'request' ? (
-            <div className="flex justify-center">{backLink}</div>
-        ) : (
-            <div className="flex items-center justify-between gap-4">
-                {backLink}
-                <button
-                    type="button"
-                    onClick={handleResendCode}
-                    disabled={resendDisabled}
-                    className="text-sm text-muted-foreground hover:text-foreground disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
-                >
-                    {isResending
-                        ? 'Sending code...'
-                        : resendCooldown > 0
-                            ? `Resend code (${resendCooldown}s)`
-                            : 'Resend code'}
-                </button>
-            </div>
-        )
 
     return (
         <ResetPasswordCard step={step} error={error} notice={notice} footer={footer}>
