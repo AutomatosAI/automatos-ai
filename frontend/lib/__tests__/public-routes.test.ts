@@ -64,11 +64,24 @@ describe('the public routes', () => {
     expect(isPublicPath(null)).toBe(false)
   })
 
-  it('splits stateless public routes (/go/pair, /verify, /verify/(.*)) from session-aware public routes', () => {
-    expect(STATELESS_PUBLIC_ROUTES).toEqual(['/verify', '/verify/(.*)', '/go/pair'])
-    expect(['/go/pair', '/verify', '/verify/abc'].map(isStatelessPublicPath)).toEqual([true, true, true])
-    expect(['/marketplace', '/verify-email', '/go/pairing', '/agents', null].map(isStatelessPublicPath)).toEqual([
-      false, false, false, false, false,
+  it('splits stateless public routes (/verify, /verify/(.*), /go/pair, /safe-mode) from session-aware public routes', () => {
+    expect(STATELESS_PUBLIC_ROUTES).toEqual(['/verify', '/verify/(.*)', '/go/pair', '/safe-mode'])
+    expect(['/go/pair', '/verify', '/verify/abc', '/safe-mode'].map(isStatelessPublicPath)).toEqual([
+      true, true, true, true,
     ])
+    expect(['/marketplace', '/verify-email', '/go/pairing', '/safe-mode/test', '/agents', null].map(isStatelessPublicPath)).toEqual([
+      false, false, false, false, false, false,
+    ])
+  })
+
+  it('enforces that every emergency recovery route is stateless public while /marketplace stays session-aware', () => {
+    const emergencyRecoveryRoutes = ['/safe-mode'] as const
+    for (const route of emergencyRecoveryRoutes) {
+      expect(STATELESS_PUBLIC_ROUTES, `${route} must be in STATELESS_PUBLIC_ROUTES`).toContain(route)
+      expect(isPublicPath(route), `${route} must be public`).toBe(true)
+      expect(isStatelessPublicPath(route), `${route} must be stateless public`).toBe(true)
+    }
+    expect(isPublicPath('/marketplace')).toBe(true)
+    expect(isStatelessPublicPath('/marketplace')).toBe(false)
   })
 })

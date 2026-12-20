@@ -2,12 +2,10 @@
 
 import { useEffect, useState, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
-import { useAuth, useUser, SignIn, SignUp } from '@clerk/nextjs'
-import { useQueryClient } from '@tanstack/react-query'
+import { useAuth, useUser, SignUp } from '@clerk/nextjs'
 import { apiClient } from '@/lib/api-client'
 import { apiBaseUrl } from '@/lib/api-base-url'
-import { forgetMenus } from '@/lib/menu/forget'
-import { resetNonQueryWorkspaceStores } from '@/components/workspace-provider'
+import { useAppSignOut } from '@/lib/auth/use-app-sign-out'
 import { ArrowLeft, CheckCircle2, AlertCircle, Loader2, Mail, RotateCcw } from 'lucide-react'
 import Link from 'next/link'
 import { SaasOnlyNotice } from '@/components/local/saas-only-notice'
@@ -30,49 +28,14 @@ interface AcceptResponse {
     already_member: boolean
 }
 
-function clearAccountSessionBeforeSignOut(queryClient: ReturnType<typeof useQueryClient>): string | null {
-    let previousWorkspace: string | null = null
-    try {
-        previousWorkspace = localStorage.getItem('last_active_workspace')
-        localStorage.removeItem('last_active_workspace')
-        localStorage.removeItem('last_active_org')
-    } catch {
-        // Ignore blocked storage environments.
-    }
-    resetNonQueryWorkspaceStores()
-    forgetMenus(queryClient)
-    queryClient.clear()
-    return previousWorkspace
-}
-
-async function switchAccountOnInvite(
-    queryClient: ReturnType<typeof useQueryClient>,
-    signOut: (opts: { redirectUrl: string }) => Promise<void>,
-    redirectBack: string,
-): Promise<void> {
-    const prevWs = clearAccountSessionBeforeSignOut(queryClient)
-    try {
-        await signOut({ redirectUrl: redirectBack })
-    } catch (err) {
-        if (prevWs) {
-            try {
-                localStorage.setItem('last_active_workspace', prevWs)
-            } catch {
-                // Ignore blocked storage environments.
-            }
-        }
-        throw err
-    }
-}
-
 function AcceptInvitationInner() {
     const router = useRouter()
     const searchParams = useSearchParams()
     const token = searchParams.get('token')
 
-    const { isLoaded: authLoaded, isSignedIn, signOut } = useAuth()
+    const { isLoaded: authLoaded, isSignedIn } = useAuth()
     const { user } = useUser()
-    const queryClient = useQueryClient()
+    const appSignOut = useAppSignOut()
 
     const [info, setInfo] = useState<InvitationInfo | null>(null)
     const [infoError, setInfoError] = useState<string | null>(null)
@@ -201,7 +164,7 @@ function AcceptInvitationInner() {
                 signedInEmail={signedInEmail}
                 isMismatch={isMismatch}
                 onRetry={() => setAcceptError(null)}
-                onSwitchAccount={() => switchAccountOnInvite(queryClient, signOut, redirectBack)}
+                onSwitchAccount={() => appSignOut({ redirectUrl: redirectBack, restoreWorkspaceOnError: true })}
             />
         )
     }

@@ -19,6 +19,9 @@ export const STATELESS_PUBLIC_ROUTES: readonly string[] = [
   // PRD-266 US-018d: where a pairing QR opens in a phone's browser. It calls nothing and never pairs.
   // The exact path, like /verify: /go, /go/pairing and /gopher stay protected.
   "/go/pair",
+  // PRD-261 A-04c: emergency theme recovery page, reachable signed out or during a backend
+  // outage with zero backend calls. Exact path: /safe-mode/test and /safe-mode-other stay protected.
+  "/safe-mode",
 ];
 
 export const PUBLIC_ROUTES: readonly string[] = [
@@ -47,9 +50,6 @@ export const PUBLIC_ROUTES: readonly string[] = [
   "/.well-known/assetlinks.json",
   // PRD-270 US-270-08a: the Marketplace's shop window, browsed signed out. The exact path: /marketplace/publish and the rest stay protected.
   "/marketplace",
-  // PRD-261 A-04c: emergency theme recovery page, reachable signed out or during a backend
-  // outage. Exact path: /safe-mode/test and /safe-mode-other stay protected.
-  "/safe-mode",
 ];
 
 const ANY_REST = "(.*)";

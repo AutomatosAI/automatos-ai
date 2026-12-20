@@ -44,9 +44,11 @@ vi.mock('@radix-ui/react-dropdown-menu', () => {
 
 import { ProfileMenu } from '../profile-menu'
 import { DRAFT_STORAGE_KEY, keepChatDraft, setDraftOwner } from '@/lib/enterprise/kept-chat-draft'
+import { STEP_UP_RETURN_STORAGE_KEY, markStepUpPending } from '@/lib/enterprise/step-up-marker'
 import { keepMenu, keptMenuKey } from '@/lib/menu/keep'
 import { getMenuState, resetMenu, showMenu } from '@/lib/menu/store'
 import { CORE_MENU } from '@/lib/menu/__tests__/menu-fixture'
+import { useMissionStore } from '@/stores/mission-store'
 
 afterEach(() => {
   cleanup()
@@ -135,10 +137,13 @@ describe('Logout', () => {
     await waitFor(() => expect(auth.router.push).toHaveBeenCalledWith('/'))
   })
 
-  it('removes kept chat draft from sessionStorage on sign-out', async () => {
+  it('removes kept chat draft, step-up marker, and non-query Zustand workspace stores on sign-out', async () => {
     auth.signOut.mockResolvedValue(undefined)
     keepChatDraft('draft to forget', window.sessionStorage, Date.now(), 'user_1')
     setDraftOwner('user_1')
+    markStepUpPending({ ownerId: 1, beforeAuthTime: '2026-12-01T00:00:00Z' }, window.sessionStorage, Date.now())
+    useMissionStore.getState().setActivePlanningMissionId('mission-42')
+    useMissionStore.getState().setSelectedTaskId('task-7')
 
     render(
       <QueryClientProvider client={new QueryClient()}>
@@ -150,5 +155,8 @@ describe('Logout', () => {
 
     await waitFor(() => expect(auth.signOut).toHaveBeenCalledTimes(1))
     expect(window.sessionStorage.getItem(DRAFT_STORAGE_KEY)).toBeNull()
+    expect(window.sessionStorage.getItem(STEP_UP_RETURN_STORAGE_KEY)).toBeNull()
+    expect(useMissionStore.getState().activePlanningMissionId).toBeNull()
+    expect(useMissionStore.getState().selectedTaskId).toBeNull()
   })
 })
