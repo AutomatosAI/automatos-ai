@@ -204,7 +204,7 @@ export function EmailList({
                 key={email.id}
                 className={cn(
                   'w-full text-left px-3 py-3 transition-all duration-150',
-                  'hover:bg-muted/60 focus:outline-none focus:bg-muted/60',
+                  'hover:bg-muted/60 focus:outline-none focus:bg-muted/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
                   'group relative',
                   selectedId === email.id && 'bg-primary/8 hover:bg-primary/10',
                   !email.isRead && 'bg-primary/5'
