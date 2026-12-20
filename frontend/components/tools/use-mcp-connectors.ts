@@ -4,7 +4,13 @@ import { useCallback, useEffect, useState } from 'react'
 
 import { apiClient } from '@/lib/api-client'
 import { listCredentials, type Credential } from '@/lib/api/credentials'
-import { pinnedToolsOf, type McpServerView } from './mcp-connector-types'
+import {
+  formatAgentIdsError,
+  parseAgentIdsInput,
+  pinnedToolsOf,
+  type McpServerView,
+  type McpWorkspaceAgent,
+} from './mcp-connector-types'
 
 interface SaveServerInput {
   slug: string
@@ -27,7 +33,10 @@ async function submitMcpServer(input: SaveServerInput): Promise<{ ok: boolean; m
   const allow_tools = pinnedToolsOf(input.allowToolsInput)
   // Only pinned tools can be marked: a tick left on a tool that was since unpinned is dropped.
   const read_only_tools = input.readOnlyTools.filter((tool) => allow_tools.includes(tool))
-  const agents = input.agentsInput.split(',').map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n > 0)
+  const { ids: agents, invalidTokens } = parseAgentIdsInput(input.agentsInput)
+  if (invalidTokens.length > 0) {
+    return { ok: false, message: formatAgentIdsError(invalidTokens) }
+  }
   await apiClient.put(`/api/mcp-connectors/${encodeURIComponent(name)}`, {
     display_name: input.displayName.trim() || name,
     endpoint_url: input.endpointUrl.trim(),
@@ -68,6 +77,36 @@ async function fetchActiveCredentials(): Promise<Credential[]> {
   }
 }
 
+interface RawWorkspaceAgent {
+  id?: number | string
+  name?: string | null
+}
+
+function normalizeWorkspaceAgents(raw: unknown): McpWorkspaceAgent[] {
+  const rows = Array.isArray(raw)
+    ? raw
+    : Array.isArray((raw as { items?: unknown } | null)?.items)
+      ? ((raw as { items: unknown[] }).items)
+      : []
+  const agents: McpWorkspaceAgent[] = []
+  for (const row of rows as RawWorkspaceAgent[]) {
+    const id = typeof row?.id === 'number' ? row.id : Number(row?.id)
+    if (!Number.isInteger(id) || id <= 0) continue
+    const name = row?.name?.trim() || `Agent #${id}`
+    agents.push({ id, name })
+  }
+  return agents
+}
+
+async function fetchWorkspaceAgents(): Promise<McpWorkspaceAgent[]> {
+  try {
+    const raw = await apiClient.getAgents()
+    return normalizeWorkspaceAgents(raw)
+  } catch {
+    return []
+  }
+}
+
 /** The register form's fields, their setters, and `resetFields`. */
 function useMcpServerFields() {
   const [slug, setSlug] = useState('')
@@ -101,6 +140,7 @@ export function useMcpConnectors() {
   const [servers, setServers] = useState<McpServerView[]>([])
   const [showForm, setShowForm] = useState(false)
   const [credentials, setCredentials] = useState<Credential[]>([])
+  const [agents, setAgents] = useState<McpWorkspaceAgent[]>([])
   const fields = useMcpServerFields()
   const [statusMsg, setStatusMsg] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
@@ -111,7 +151,9 @@ export function useMcpConnectors() {
     try {
       const res = await apiClient.get<{ servers: McpServerView[] }>('/api/mcp-connectors')
       setServers(res?.servers ?? []); setAvailable(true)
-      setCredentials(await fetchActiveCredentials())
+      const [creds, workspaceAgents] = await Promise.all([fetchActiveCredentials(), fetchWorkspaceAgents()])
+      setCredentials(creds)
+      setAgents(workspaceAgents)
     } catch { setAvailable(false) }
   }, [])
 
@@ -151,7 +193,7 @@ export function useMcpConnectors() {
   })
 
   return {
-    ...fields, available, servers, credentials, showForm, toggleAddForm, editing, startEdit,
+    ...fields, available, servers, credentials, agents, showForm, toggleAddForm, resetForm, editing, startEdit,
     statusMsg, busy, handleSave, handleRefreshTools, handleRemove,
   }
 }
