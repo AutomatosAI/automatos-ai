@@ -333,11 +333,28 @@ export interface AuditLogRow {
   created_at: string | null
   actor_type: string
   user_id: number | null
+  /** The names as they are now (PRD-313 US-301); null when it was nobody, or somebody who is gone. */
+  person?: string | null
+  agent?: string | null
   action: string
   resource_type: string | null
   resource_id: string | null
   resource_name: string | null
   details: Record<string, any>
+  /** An erasure emptied who did it, or what the row said (PRD-313 §4.7). */
+  actor_erased?: boolean
+  content_erased?: boolean
+}
+
+export interface AuditNamed {
+  id: number
+  name: string
+}
+
+/** Who the audit log can be filtered by. */
+export interface AuditWho {
+  people: AuditNamed[]
+  agents: AuditNamed[]
 }
 
 export interface AuditLogResponse {
@@ -350,7 +367,10 @@ export interface AuditLogResponse {
 export interface AuditLogFilters {
   action_prefix?: string
   actor_type?: string
+  person?: number
+  agent?: number
   resource_type?: string
+  resource_id?: string
   since?: string
   until?: string
   limit?: number
@@ -3330,13 +3350,20 @@ class ApiClient {
     const params = new URLSearchParams()
     if (filters.action_prefix) params.set('action_prefix', filters.action_prefix)
     if (filters.actor_type) params.set('actor_type', filters.actor_type)
+    if (filters.person != null) params.set('person', String(filters.person))
+    if (filters.agent != null) params.set('agent', String(filters.agent))
     if (filters.resource_type) params.set('resource_type', filters.resource_type)
+    if (filters.resource_id) params.set('resource_id', filters.resource_id)
     if (filters.since) params.set('since', filters.since)
     if (filters.until) params.set('until', filters.until)
     if (filters.limit != null) params.set('limit', String(filters.limit))
     if (filters.offset != null) params.set('offset', String(filters.offset))
     const qs = params.toString()
     return this.request<AuditLogResponse>(`/api/v1/governance/audit-log${qs ? `?${qs}` : ''}`)
+  }
+
+  async getAuditWho(): Promise<AuditWho> {
+    return this.request<AuditWho>('/api/v1/governance/audit-log/who')
   }
 
   // ===== PRD-196 S4 governance: policy posture + budget editors =====

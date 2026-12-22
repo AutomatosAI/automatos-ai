@@ -46,6 +46,7 @@ vi.mock('@/hooks/use-pinned-agents', () => ({ MAX_PINNED: 6, usePinnedAgents: ()
 vi.mock('@/components/shared', () => ({ PremiumIcon: () => <span data-testid="icon" /> }))
 vi.mock('@/components/workspace-provider', () => ({
   useWorkspace: () => ({ workspace: { id: 'ws-1', role: world.role }, canEdit: world.canEdit }),
+  useWorkspaceOptional: () => ({ workspace: { id: 'ws-1', role: world.role } }),
 }))
 vi.mock('@/hooks/use-agent-api', () => ({
   useAgent: () => ({ data: world.agent, error: world.agentError, refetch: world.refetch }),
@@ -134,6 +135,16 @@ describe('the agent page', () => {
       [expect.stringContaining('Research'), null],
     ])
     expect(within(rows[1]).getByTestId('agent-list-status')).toHaveTextContent('Paused')
+  })
+
+  it('gives an admin the way to the agent\'s history, and nobody else (PRD-313)', () => {
+    renderPage()
+    expect(screen.queryByTestId('agent-history')).toBeNull() // an editor
+    cleanup()
+    world.role = 'admin'
+    renderPage()
+    expect(screen.getByTestId('agent-history')).toHaveAttribute(
+      'href', '/command-center/governance?pane=audit&resource_type=agent&resource_id=12&resource_name=Invoice+Desk')
   })
 
   it('keeps an opened tab mounted, hidden, when another tab opens', () => {

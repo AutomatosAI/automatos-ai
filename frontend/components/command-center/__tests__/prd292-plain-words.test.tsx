@@ -50,6 +50,7 @@ vi.mock('@/hooks/use-governance', () => ({
   useUpdatePolicy: () => ({ isLoading: false, mutateAsync: vi.fn() }),
   useUpdateBudget: () => ({ isLoading: false, mutateAsync: vi.fn() }),
   useGovernanceAuditLog: () => ({ data: stable.audit, isLoading: false, isError: false, error: null }),
+  useAuditWho: () => ({ data: undefined }),
 }))
 const WATCH: WatchRow = vi.hoisted(() => ({
   id: 'w-1', title: 'Watch: Draft the Q4 memo', watch_type: 'scheduled_playbook', target_type: 'mission', target_id: 'run-42',

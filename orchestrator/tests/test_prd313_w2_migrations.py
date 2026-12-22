@@ -39,6 +39,7 @@ def steps():
     """A connection to be rolled back, and this wave's migrations, oldest first."""
     with engine.connect() as conn:
         transaction = conn.begin()
+        conn.execute(text("DROP INDEX ix_audit_logs_resource"))  # the next wave's
         yield conn, [_load(f"prd313_w2_audit_{name}_20261222", conn) for name in ("erasure", "guard", "signed_rows", "seals")]
         transaction.rollback()
 

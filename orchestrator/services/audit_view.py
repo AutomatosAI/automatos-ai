@@ -1,0 +1,113 @@
+"""PRD-313 US-301: reading a workspace's audit log. One place says which rows a set of filters means, and how a row
+is shown, for the Governance page (``api.governance``) and for what is exported.
+
+The workspace is always the caller's own, given apart from the filters, so that no filter can reach another's rows.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+
+from sqlalchemy.orm import Query, Session
+
+from core.models.core import Agent, User
+from core.workspaces.audit import AuditLog
+from core.workspaces.audit_actor import AGENT_ID
+from core.workspaces.models import WorkspaceMember
+
+# A long log is not counted to its end each time a page of it is read.
+MAX_COUNTED = 10_000
+
+
+@dataclass(frozen=True)
+class Filters:
+    action_prefix: Optional[str] = None
+    actor_type: Optional[str] = None
+    person: Optional[int] = None  # who did it, or for whom an agent did
+    agent: Optional[int] = None  # the agent that did it
+    resource_type: Optional[str] = None
+    resource_id: Optional[str] = None  # what it was done to
+    since: Optional[datetime] = None
+    until: Optional[datetime] = None
+
+
+def matching(db: Session, workspace_id: Any, filters: Filters) -> Query:
+    """The workspace's rows that ``filters`` describe, newest first."""
+    rows = db.query(AuditLog).filter(AuditLog.workspace_id == workspace_id)
+    if filters.action_prefix:
+        rows = rows.filter(AuditLog.action.startswith(filters.action_prefix, autoescape=True))
+    for column, wanted in (
+        (AuditLog.actor_type, filters.actor_type), (AuditLog.user_id, filters.person),
+        (AuditLog.resource_type, filters.resource_type), (AuditLog.resource_id, filters.resource_id),
+    ):
+        if wanted not in (None, ""):
+            rows = rows.filter(column == wanted)
+    if filters.agent is not None:
+        rows = rows.filter(AuditLog.details[AGENT_ID].astext == str(filters.agent))
+    if filters.since is not None:
+        rows = rows.filter(AuditLog.created_at >= filters.since)
+    if filters.until is not None:
+        rows = rows.filter(AuditLog.created_at <= filters.until)
+    return rows.order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+
+
+def page(db: Session, workspace_id: Any, filters: Filters, limit: int, offset: int) -> Tuple[List[Dict[str, Any]], int]:
+    """Some of the rows as they are shown, and how many there are, counted up to ``MAX_COUNTED`` + 1."""
+    rows = matching(db, workspace_id, filters)
+    total = rows.order_by(None).with_entities(AuditLog.id).limit(MAX_COUNTED + 1).count()
+    return shown(db, workspace_id, rows.offset(offset).limit(limit).all()), total
+
+
+def shown(db: Session, workspace_id: Any, rows: Sequence[AuditLog]) -> List[Dict[str, Any]]:
+    """The rows with the names, as they are now, of the people and the workspace's agents in them."""
+    people = _people(db, {row.user_id for row in rows})
+    agents = _agents(db, workspace_id, {_agent_of(row) for row in rows})
+    return [{
+        "id": row.id,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "actor_type": row.actor_type,
+        "user_id": row.user_id,
+        "person": people.get(row.user_id),
+        "agent": agents.get(_agent_of(row)),
+        "action": row.action,
+        "resource_type": row.resource_type,
+        "resource_id": row.resource_id,
+        "resource_name": row.resource_name,
+        "details": row.details or {},
+        "actor_erased": row.actor_erased,
+        "content_erased": row.content_erased,
+    } for row in rows]
+
+
+def who(db: Session, workspace_id: Any) -> Dict[str, List[Dict[str, Any]]]:
+    """The people and agents that the log can be filtered by: the members, those who left too, and the agents."""
+    member = db.query(WorkspaceMember.user_id).filter(WorkspaceMember.workspace_id == workspace_id)
+    people = _people(db, (user_id for (user_id,) in member))
+    agents = db.query(Agent.id, Agent.name).filter(Agent.workspace_id == workspace_id)
+    return {"people": _by_name(people), "agents": _by_name(dict(row._tuple() for row in agents))}
+
+
+def _by_name(names: Dict[int, str]) -> List[Dict[str, Any]]:
+    return [{"id": each, "name": name} for each, name in sorted(names.items(), key=lambda pair: (pair[1] or "").lower())]
+
+
+def _agent_of(row: AuditLog) -> Optional[int]:
+    found = (row.details or {}).get(AGENT_ID)
+    return int(found) if isinstance(found, int) or (isinstance(found, str) and found.isdecimal()) else None
+
+
+def _people(db: Session, ids: Iterable[Optional[int]]) -> Dict[int, str]:
+    wanted = [each for each in ids if each is not None]
+    found = db.query(User.id, User.name, User.email).filter(User.id.in_(wanted)) if wanted else ()
+    return {person_id: name or email for person_id, name, email in found}
+
+
+def _agents(db: Session, workspace_id: Any, ids: Iterable[Optional[int]]) -> Dict[int, str]:
+    """By the workspace too: a row's details are not proof that the agent is the workspace's own."""
+    wanted = [each for each in ids if each is not None]
+    found = db.query(Agent.id, Agent.name).filter(Agent.id.in_(wanted), Agent.workspace_id == workspace_id) if wanted else ()
+    return dict(row._tuple() for row in found)
+
+
+__all__ = ["MAX_COUNTED", "Filters", "matching", "page", "shown", "who"]

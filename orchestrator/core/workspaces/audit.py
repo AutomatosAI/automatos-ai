@@ -89,6 +89,9 @@ class AuditLog(Base):
         # columns. Migration prd196_audit_logs_ws_created_idx creates the same
         # index in prod; declared here so create_all-based test DBs match.
         Index("ix_audit_logs_workspace_created", "workspace_id", "created_at"),
+        # One thing's history: who changed this agent (PRD-313 US-301).
+        Index("ix_audit_logs_resource", "workspace_id", "resource_type", "resource_id", "created_at",
+              postgresql_where=text("resource_id IS NOT NULL")),
         # The rows one person made (PRD-313 §4.7): the erasure of their account, and the daily check.
         Index("ix_audit_logs_user", "user_id", postgresql_where=text("user_id IS NOT NULL")),
         # A copy of a signed row would have a good signature (PRD-313 §4.6).

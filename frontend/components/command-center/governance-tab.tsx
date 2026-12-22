@@ -16,9 +16,11 @@
  */
 
 import { useState } from 'react'
+import { useSearchParams } from 'next/navigation'
 import { FilterTabs, TabsContent } from '@/components/shared/filter-tabs'
 import { ApprovalsInbox } from './governance/approvals-inbox'
 import { AuditPane } from './governance/audit-pane'
+import { AUDIT_PANE, PANE_PARAM } from './governance/audit-history'
 import { PolicyPane } from './governance/policy-pane'
 import { CompliancePane } from './governance/compliance-pane'
 import { AdminOnly } from './governance/admin-only'
@@ -51,7 +53,9 @@ interface GovernanceTabProps {
 }
 
 export function GovernanceTab({ variant = 'studio' }: GovernanceTabProps = {}) {
-  const [pane, setPane] = useState<PaneKey>('approvals')
+  // A link to one thing's history opens on Audit (PRD-313 US-301); any other address on the lead pane.
+  const asked = useSearchParams()?.get(PANE_PARAM)
+  const [pane, setPane] = useState<PaneKey>(asked === AUDIT_PANE ? AUDIT_PANE : 'approvals')
   const active = PANES.find((p) => p.key === pane) ?? PANES[0]
 
   if (variant === 'classic') {

@@ -12,6 +12,7 @@ import type {
   GovernanceStatus,
   AuditLogResponse,
   AuditLogFilters,
+  AuditWho,
   PolicyDocument,
   BudgetConfig,
 } from '@/lib/api-client'
@@ -19,6 +20,7 @@ import type {
 export const governanceQueryKeys = {
   status: ['governance', 'status'] as const,
   auditLog: (filters: AuditLogFilters) => ['governance', 'audit-log', filters] as const,
+  auditWho: ['governance', 'audit-who'] as const,
   policy: ['governance', 'policy'] as const,
   budget: ['governance', 'budget'] as const,
 }
@@ -39,6 +41,15 @@ export function useGovernanceAuditLog(filters: AuditLogFilters = {}) {
     queryFn: () => apiClient.getGovernanceAuditLog(filters),
     retry: false,
     keepPreviousData: true,
+  })
+}
+
+/** The people and agents the audit log can be filtered by (PRD-313 US-301). */
+export function useAuditWho() {
+  return useQuery<AuditWho>({
+    queryKey: governanceQueryKeys.auditWho,
+    queryFn: () => apiClient.getAuditWho(),
+    retry: false,
   })
 }
 

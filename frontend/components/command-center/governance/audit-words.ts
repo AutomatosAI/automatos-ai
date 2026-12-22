@@ -1,0 +1,82 @@
+/** PRD-292 §4.7, PRD-313 US-301 — an audit row in words: who acted, on what, and what changed. */
+import type { AuditLogRow } from '@/lib/api-client'
+
+export const ACTION_PREFIXES = [
+  { value: '', label: 'All actions' },
+  { value: 'agent:', label: 'Agents' },
+  { value: 'playbook:', label: 'Playbooks' },
+  { value: 'document:', label: 'Documents' },
+  { value: 'credential', label: 'Credentials' },
+  { value: 'api_key:', label: 'API keys' },
+  { value: 'tool:', label: 'What agents did' },
+  { value: 'policy:', label: 'Policy verdicts' },
+  { value: 'gdpr:', label: 'GDPR' },
+  { value: 'approval_grant:', label: 'Approvals' },
+  { value: 'governance:', label: 'Governance config' },
+  { value: 'audit:', label: 'The audit log itself' },
+  { value: 'content_reported', label: 'Content reports' },
+] as const
+
+export const ACTOR_TYPES = [
+  { value: '', label: 'Any actor' },
+  { value: 'user', label: 'User' },
+  { value: 'agent', label: 'Agent' },
+  { value: 'api_key', label: 'API key' },
+  { value: 'system', label: 'System' },
+] as const
+
+/** Who did it, once their right to erasure emptied it. */
+export const ERASED = 'Erased'
+
+export function when(iso: string | null): string {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime())
+    ? '—'
+    : d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+}
+
+/** The kind of actor: "User", not "user". */
+export function actorWord(actorType: string): string {
+  return ACTOR_TYPES.find((o) => o.value === actorType)?.label ?? actorType
+}
+
+/** A kind of thing in words: "Board task", never "board_task". */
+export function kindWords(resourceType: string | null): string {
+  const kind = (resourceType ?? '').replace(/_/g, ' ')
+  return kind ? kind.charAt(0).toUpperCase() + kind.slice(1) : ''
+}
+
+/** What was acted on, never "board_task:42": its name, else its kind in words and its id. */
+export function resourceWords(row: Pick<AuditLogRow, 'resource_name' | 'resource_type' | 'resource_id'>): string {
+  if (row.resource_name) return row.resource_name
+  return [kindWords(row.resource_type), row.resource_id ?? ''].filter(Boolean).join(' ')
+}
+
+function fieldList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((each): each is string => typeof each === 'string') : []
+}
+
+/** Why, or which fields changed. */
+export function detailSummary(row: AuditLogRow): string {
+  if (row.content_erased) return ERASED
+  const d = row.details || {}
+  const said = d.reason ?? d.verdict ?? d.scope ?? d.status
+  if (said !== undefined && said !== null) return String(said)
+  const changed = fieldList(d.changed)
+  return changed.length > 0 ? `Changed ${changed.map((name) => name.replace(/_/g, ' ')).join(', ')}` : ''
+}
+
+/** The first or the last moment of a day picked in a date field, in the reader's own time zone. */
+export function dayEdge(day: string, edge: 'start' | 'end'): string | undefined {
+  if (!day) return undefined
+  const moment = new Date(`${day}T${edge === 'start' ? '00:00:00.000' : '23:59:59.999'}`)
+  return Number.isNaN(moment.getTime()) ? undefined : moment.toISOString()
+}
+
+/** The server stops counting a long log after this many rows. */
+const MAX_COUNTED = 10_000
+
+export function totalWords(total: number): string {
+  return total > MAX_COUNTED ? `${MAX_COUNTED.toLocaleString('en-GB')}+` : String(total)
+}

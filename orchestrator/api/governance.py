@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional
+from typing import Annotated, Any, Dict, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from sqlalchemy import func
@@ -29,6 +29,7 @@ from core.workspaces.audit import AuditLog
 from modules.policy.budget import load_budget, set_budget
 from modules.policy.flag import policy_plane_enabled
 from modules.policy.policy_document import load_policy_document, set_policy_document
+from services.audit_view import Filters, page, who
 
 logger = logging.getLogger(__name__)
 
@@ -38,6 +39,8 @@ router = APIRouter(
     tags=["governance"],
     dependencies=[Depends(require_workspace_admin)],
 )
+
+MAX_INTEGER = 2**31 - 1  # what an id's column holds
 
 # The policy-verdict look-back for the status tile's verdict counts.
 _STATUS_WINDOW_DAYS = 30
@@ -73,20 +76,6 @@ def _parse_dt(value: Optional[str], field: str) -> Optional[datetime]:
         raise HTTPException(status_code=422, detail=f"invalid {field} datetime: {value!r}")
 
 
-def _audit_row(row: AuditLog) -> Dict[str, Any]:
-    return {
-        "id": row.id,
-        "created_at": row.created_at.isoformat() if row.created_at else None,
-        "actor_type": row.actor_type,
-        "user_id": row.user_id,
-        "action": row.action,
-        "resource_type": row.resource_type,
-        "resource_id": row.resource_id,
-        "resource_name": row.resource_name,
-        "details": row.details or {},
-    }
-
-
 def _retention_status() -> Dict[str, Any]:
     """Report the effective audit-retention window through the canonical S5
     reader (floor-enforced). Resilient before S5 lands: reports ``configured``
@@ -110,7 +99,10 @@ def _retention_status() -> Dict[str, Any]:
 def get_audit_log(
     action_prefix: Optional[str] = None,
     actor_type: Optional[str] = None,
+    person: Annotated[Optional[int], Query(ge=1, le=MAX_INTEGER)] = None,
+    agent: Annotated[Optional[int], Query(ge=1, le=MAX_INTEGER)] = None,
     resource_type: Optional[str] = None,
+    resource_id: Optional[str] = None,
     since: Optional[str] = None,
     until: Optional[str] = None,
     limit: int = Query(50, ge=1, le=500),
@@ -122,31 +114,25 @@ def get_audit_log(
 
     FAIL-CLOSED tenancy: the ``workspace_id`` filter comes from ``ctx``, never
     from a parameter — no combination of filters can return another workspace's
-    rows. Filters: ``action_prefix`` (``policy:`` / ``gdpr:`` /
-    ``approval_grant:``), ``actor_type``, ``resource_type``, ``since``/``until``.
+    rows. ``person`` and ``agent`` are who did it; ``resource_type`` and
+    ``resource_id`` are what it was done to, so the two together are one thing's
+    history. ``total`` stops counting at ``MAX_COUNTED`` + 1.
     """
-    q = db.query(AuditLog).filter(AuditLog.workspace_id == ctx.workspace_id)
-    if action_prefix:
-        q = q.filter(AuditLog.action.like(f"{action_prefix}%"))
-    if actor_type:
-        q = q.filter(AuditLog.actor_type == actor_type)
-    if resource_type:
-        q = q.filter(AuditLog.resource_type == resource_type)
-    since_dt = _parse_dt(since, "since")
-    if since_dt is not None:
-        q = q.filter(AuditLog.created_at >= since_dt)
-    until_dt = _parse_dt(until, "until")
-    if until_dt is not None:
-        q = q.filter(AuditLog.created_at <= until_dt)
+    filters = Filters(
+        action_prefix=action_prefix, actor_type=actor_type, person=person, agent=agent, resource_type=resource_type,
+        resource_id=resource_id, since=_parse_dt(since, "since"), until=_parse_dt(until, "until"),
+    )
+    rows, total = page(db, ctx.workspace_id, filters, limit, offset)
+    return {"rows": rows, "total": total, "limit": limit, "offset": offset}
 
-    total = q.count()
-    rows = q.order_by(AuditLog.created_at.desc()).offset(offset).limit(limit).all()
-    return {
-        "rows": [_audit_row(r) for r in rows],
-        "total": total,
-        "limit": limit,
-        "offset": offset,
-    }
+
+@router.get("/audit-log/who")
+def get_audit_log_who(
+    ctx: RequestContext = Depends(require_workspace_admin),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """The people and agents of this workspace, to filter its audit log by."""
+    return who(db, ctx.workspace_id)
 
 
 def _rows_lost(db: Session, workspace_id: Any, since: datetime) -> int:
