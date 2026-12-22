@@ -14,6 +14,7 @@ import { useState } from 'react'
 import { StateChip } from '@/components/settings/parts/chips'
 import { SettingRow } from '@/components/settings/parts/setting-row'
 import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { settingAnchor } from '@/components/settings/shell/settings-register'
 import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import { DraftRefusal } from '@/components/shared/page/draft/draft-model'
 import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
@@ -24,13 +25,17 @@ import {
   EMPTY_CONFIRM, EMPTY_NOT_CONFIRMED, EMPTY_TITLE, EMPTY_WARNING, LIST_HELP, LIST_LABEL, LIST_LINE, LIST_PART_LABEL,
   LIST_TITLE, NOTHING_BLOCKED, REREAD_FAILED, REREAD_FIRST, REREAD_RETRY, UNREADABLE_STORED, actionsCount, notSlugsLine,
 } from './copy'
-import { denyListEditorText, normalizeDeniedActions, notActionSlugs, parseDeniedActions } from './deny-list'
+import {
+  COMPOSIO_CATEGORY, COMPOSIO_DENIED_ACTIONS_KEY, denyListEditorText, normalizeDeniedActions, notActionSlugs, parseDeniedActions,
+} from './deny-list'
 import { useConfirmEmpty } from './use-confirm-empty'
 import type { ListReread } from './use-blocked-actions-read'
 
 export const BLOCKED_LIST_AREA = 'blocked-list'
 const LIST_PART_ID = 'blocked-list'
 const EDITOR_ROWS = 10
+/** What "Search settings" links to. */
+const LIST_ANCHOR = settingAnchor(COMPOSIO_CATEGORY, COMPOSIO_DENIED_ACTIONS_KEY)
 
 function UnreadableWarning() {
   return (
@@ -82,7 +87,7 @@ function ReadOnlyCard({ stored, reread }: Pick<DenyListCardProps, 'stored' | 're
     <SettingsCard alwaysOpen title={LIST_TITLE} description={LIST_LINE} testId="blocked-list-card">
       <RereadFailed reread={reread} />
       {slugs === null && <UnreadableWarning />}
-      <SettingRow label={LIST_LABEL} readOnly value={slugs === null ? null : actionsCount(slugs.length)}>
+      <SettingRow id={LIST_ANCHOR} label={LIST_LABEL} readOnly value={slugs === null ? null : actionsCount(slugs.length)}>
         <SlugList raw={stored} />
       </SettingRow>
     </SettingsCard>
@@ -114,7 +119,10 @@ function EditorCard({ stored, setHere, reread, onSave }: Omit<DenyListCardProps,
     <SettingsCard alwaysOpen title={LIST_TITLE} description={LIST_LINE} unsaved={dirty} testId="blocked-list-card">
       <RereadFailed reread={reread} />
       {parseDeniedActions(stored) === null && <UnreadableWarning />}
-      <SettingRow label={LIST_LABEL} help={LIST_HELP} marks={<StateChip tone="resting" testId="blocked-count">{actionsCount(slugs.length)}</StateChip>}>
+      <SettingRow
+        id={LIST_ANCHOR} label={LIST_LABEL} help={LIST_HELP}
+        marks={<StateChip tone="resting" testId="blocked-count">{actionsCount(slugs.length)}</StateChip>}
+      >
         <Textarea
           aria-label={LIST_LABEL} value={text} rows={EDITOR_ROWS} spellCheck={false} className="font-mono text-xs"
           readOnly={!reread.current}

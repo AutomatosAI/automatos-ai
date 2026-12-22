@@ -77,8 +77,14 @@ beforeEach(() => {
   r.needsYou = { data: { total: 4 } }
   r.heartbeats = { data: { heartbeats: [{ enabled: true }, { enabled: false }] } }
   r.cost = { data: { summary: { totalCost: 2, totalRequests: 400, cacheShare: 0.25, cacheReadTokens: 12_000 } } }
-  r.errors = { data: { total: 6, by_subsystem: [{ subsystem: 'tools', count: 6, rate: 1 }] } }
-  r.mission = { data: { value: 90, total_executions: 10, successful_executions: 9 } }
+  r.errors = {
+    data: {
+      total: 6,
+      by_subsystem: [{ subsystem: 'tools', count: 6, rate: 1 }],
+      failures: { total: 3, by_type: { recipe: 2, routine: 0, task: 1 } },
+    },
+  }
+  r.mission = { data: { value: 90, total_executions: 14, finished_executions: 10, successful_executions: 9 } }
   r.calls = {}
 })
 
@@ -120,6 +126,43 @@ describe('the "is it working?" strip’s cards', () => {
   it('Errors on the default period opens Activity’s failed items with no period in the address', () => {
     render(<IsItWorkingStrip frame={SUMMARY_1D} />)
     expect(hrefOf('ERRORS')).toBe('/command-center/activity?status=failed')
+  })
+})
+
+describe('what Errors and Missions count (PRD-315 3.1, 3.2)', () => {
+  const said = (label: string) => card(label).textContent
+
+  it('Errors is the failures Activity lists, by kind, not the log of every subsystem', () => {
+    render(<IsItWorkingStrip frame={SUMMARY_7D} />)
+    expect(valueOf('ERRORS').textContent).toBe('3')
+    expect(said('ERRORS')).toContain('2 Playbook runs · 1 task')
+  })
+
+  it('no failures is a healthy 0, whatever a subsystem logged', () => {
+    r.errors = { data: { total: 6, by_subsystem: [], failures: { total: 0, by_type: { recipe: 0, routine: 0, task: 0 } } } }
+    render(<IsItWorkingStrip frame={SUMMARY_7D} />)
+    expect(valueOf('ERRORS').textContent).toBe('0')
+    expect(valueOf('ERRORS').className).toContain('ok')
+    expect(said('ERRORS')).toContain('none')
+  })
+
+  it('an answer without the failures is a dash, never a 0', () => {
+    r.errors = { data: { total: 6, by_subsystem: [] } }
+    render(<IsItWorkingStrip frame={SUMMARY_7D} />)
+    expect(valueOf('ERRORS').textContent).toBe('—')
+  })
+
+  it('Missions is the completed share of the finished ones, and says how many there are', () => {
+    render(<IsItWorkingStrip frame={SUMMARY_7D} />)
+    expect(valueOf('MISSIONS').textContent).toBe('90%')
+    expect(said('MISSIONS')).toContain('9 of 10 completed · 14 missions')
+  })
+
+  it('Missions with none finished is a dash, not 0%', () => {
+    r.mission = { data: { value: 0, total_executions: 2, finished_executions: 0, successful_executions: 0 } }
+    render(<IsItWorkingStrip frame={SUMMARY_7D} />)
+    expect(valueOf('MISSIONS').textContent).toBe('—')
+    expect(said('MISSIONS')).toContain('2 missions · none finished yet')
   })
 })
 

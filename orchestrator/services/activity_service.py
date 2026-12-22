@@ -31,12 +31,17 @@ from services.activity_agent_filter import (
     agent_feed_types, chat_agent_filter, empty_feed, recipe_agent_filter, routine_agent_param, task_agent_filter,
 )
 from services.activity_chat_reader import chat_link, chat_reader_filter
+from services.activity_failures import count_failures
 from services.activity_scheduled_task_items import scheduled_task_items
 from services.activity_social_items import social_post_items
+from services.activity_status_filter import (
+    COMPLETED, FAILED_ONLY, TICKET_STATUS, Wanted, routine_params, run_filter, takes, ticket_statuses, wanted_statuses,
+)
 from services import agent_latest_deliverable
 from services.needs_you import EVERY_ASK, Answers, needs_you_counts
 from services.ticket_numbers import ticket_label, ticket_numbers
 from services.schedule_util import interval_to_cron, is_valid_cron, next_run
+from services.tool_call_markup import as_written
 
 # Board tasks in these states are closed: their SLA deadline is history, not a
 # due time the calendar should show. Mirrors api.board_tasks.VALID_STATUSES.
@@ -123,28 +128,27 @@ class ActivityService:
 
         want_all = types is None or len(types) == 0
         want_types = set(types) if types else set()
+        wanted = wanted_statuses(status)
 
-        if want_all or "chat" in want_types:
+        if (want_all or "chat" in want_types) and takes(wanted, COMPLETED):  # a chat is listed as completed
             items.extend(self._fetch_chats(since, limit + offset, agent_id, reader_id))
 
         if want_all or "routine" in want_types:
-            items.extend(self._fetch_routines(since, limit + offset, agent_id))
+            items.extend(self._fetch_routines(since, limit + offset, agent_id, wanted))
 
         if want_all or "recipe" in want_types:
-            items.extend(self._fetch_recipes(since, limit + offset, agent_id))
+            items.extend(self._fetch_recipes(since, limit + offset, agent_id, wanted))
 
         if want_all or "task" in want_types:
-            items.extend(self._fetch_board_tasks(since, limit + offset, agent_id))
-
-        # Apply status filter after merge
-        if status:
-            mapped = self._map_status_filter(status)
-            items = [i for i in items if i["status"] in mapped]
+            items.extend(self._fetch_board_tasks(since, limit + offset, agent_id, wanted))
 
         # Sort merged results by started_at DESC
         items.sort(key=lambda x: x["started_at"] or "", reverse=True)
 
         total = len(items)
+        if wanted == FAILED_ONLY and agent_id is None:  # PRD-315 3.1: how many failed, as the Errors card counts them
+            failed = count_failures(self.db, self.workspace_id, since)["by_type"]
+            total = sum(count for kind, count in failed.items() if want_all or kind in want_types)
         page = items[offset : offset + limit]
 
         # PRD-221 S12: one bounded query enriches the page with the latest
@@ -290,8 +294,8 @@ class ActivityService:
 
     # ── Routine (Heartbeat) Fetching ──────────────────────────────
 
-    def _fetch_routines(self, since: datetime, max_rows: int,
-                        agent_id: Optional[int] = None) -> List[Dict[str, Any]]:
+    def _fetch_routines(self, since: datetime, max_rows: int, agent_id: Optional[int] = None,
+                        wanted: Wanted = None) -> List[Dict[str, Any]]:
         """Fetch recent heartbeat executions as routine activity items (one agent's, given ``agent_id``)."""
         try:
             rows = self.db.execute(
@@ -314,11 +318,12 @@ class ActivityService:
                       AND hr.created_at >= :since
                       AND (CAST(:agent_id AS text) IS NULL
                            OR (hr.source_type = 'agent' AND hr.source_id = CAST(:agent_id AS text)))
+                      AND CASE WHEN hr.status = 'success' THEN :succeeded ELSE :not_succeeded END
                     ORDER BY hr.created_at DESC
                     LIMIT :lim
                 """),
                 {"ws_id": self._ws_str, "since": since, "lim": max_rows,
-                 "agent_id": routine_agent_param(agent_id)},
+                 "agent_id": routine_agent_param(agent_id), **routine_params(wanted)},
             ).fetchall()
 
             items: List[Dict[str, Any]] = []
@@ -371,8 +376,8 @@ class ActivityService:
 
     # ── Recipe Execution Fetching ─────────────────────────────────
 
-    def _fetch_recipes(self, since: datetime, max_rows: int,
-                       agent_id: Optional[int] = None) -> List[Dict[str, Any]]:
+    def _fetch_recipes(self, since: datetime, max_rows: int, agent_id: Optional[int] = None,
+                       wanted: Wanted = None) -> List[Dict[str, Any]]:
         """Fetch recent recipe executions as activity items (one agent's, given ``agent_id``)."""
         try:
             executions = (
@@ -380,7 +385,7 @@ class ActivityService:
                 .filter(
                     RecipeExecution.workspace_id == self.workspace_id,
                     RecipeExecution.started_at >= since,
-                    *recipe_agent_filter(agent_id),
+                    *recipe_agent_filter(agent_id), *run_filter(wanted),
                 )
                 .order_by(desc(RecipeExecution.started_at))
                 .limit(max_rows)
@@ -460,8 +465,8 @@ class ActivityService:
 
     # ── Board Task Fetching ───────────────────────────────────────
 
-    def _fetch_board_tasks(self, since: datetime, max_rows: int,
-                           agent_id: Optional[int] = None) -> List[Dict[str, Any]]:
+    def _fetch_board_tasks(self, since: datetime, max_rows: int, agent_id: Optional[int] = None,
+                           wanted: Wanted = None) -> List[Dict[str, Any]]:
         """
         Fetch recent board tasks (kanban) as activity items so completions and
         in-flight work surface alongside heartbeats and chats (one agent's, given ``agent_id``).
@@ -480,7 +485,7 @@ class ActivityService:
                     ),
                     # Only show tasks an agent has actually touched. inbox/assigned
                     # tasks aren't "activity" yet — they're queued.
-                    BoardTask.status.in_(("in_progress", "review", "done", "blocked")),
+                    BoardTask.status.in_(ticket_statuses(wanted)),
                     *task_agent_filter(agent_id),
                 )
                 .order_by(desc(BoardTask.updated_at))
@@ -507,13 +512,8 @@ class ActivityService:
         # Map kanban statuses to the activity feed's internal status
         # vocabulary (running/completed/failed/pending) — same shape
         # heartbeats and recipes use, so STATUS_MAP / STATUS_VARIANT_MAP
-        # / _map_status_filter all work without special-casing.
-        feed_status = {
-            "in_progress": "running",
-            "review": "pending",
-            "done": "completed",
-            "blocked": "failed",
-        }.get(t.status, "completed")
+        # work without special-casing (services.activity_status_filter).
+        feed_status = TICKET_STATUS.get(t.status, COMPLETED)
 
         agent = agents_by_id.get(t.assigned_agent_id) if t.assigned_agent_id else None
         agent_info = ({"id": agent.id, "name": agent.name, "avatar_url": getattr(agent, "marketplace_icon", None)}
@@ -750,17 +750,6 @@ class ActivityService:
         return datetime.utcnow() - timedelta(days=days)
 
     @staticmethod
-    def _map_status_filter(status: str) -> set:
-        """Map user-facing status filter to internal statuses."""
-        mapping = {
-            "working": {"running", "pending"},
-            "done": {"completed"},
-            "attention": {"failed"},
-            "upcoming": {"scheduled", "paused"},
-        }
-        return mapping.get(status, {status})
-
-    @staticmethod
     def _extract_message_text(message) -> str:
         """Extract plain text from a Message's JSONB parts field."""
         if not message:
@@ -811,10 +800,8 @@ class ActivityService:
             # "Agent responsive" is boilerplate — so pick by kind, not by the
             # order the checks happen to be appended in.
             details = {}
-            for f in findings:
-                if not isinstance(f, dict):
-                    continue
-                detail = f.get("detail")
+            for f in (each for each in findings if isinstance(each, dict)):
+                detail = as_written(f.get("detail"))  # PRD-315 2.3: a tool call written as text is not a finding
                 if isinstance(detail, str) and detail.strip():
                     details.setdefault(f.get("check"), detail)
             for check in ("llm_analysis", "checklist", "cli_ticket", "agent_health"):

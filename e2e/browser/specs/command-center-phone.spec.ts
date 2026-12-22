@@ -33,15 +33,22 @@ test.describe('the Command Center on a phone, with the numbers showing', () => {
         const { drawn, content } = await heights(page)
         return content - drawn
       }).toBeLessThanOrEqual(ROUNDING_PX)
-      await page.locator(SECTION_BODY).evaluate((body) => body.scrollIntoView({ block: 'end' }))
-      await expect(page.locator(SECTION_BODY)).toBeInViewport()
+      // The parts above can still be loading: one that arrives after the scroll pushes the section down again, so the
+      // scroll is asked for until the section is in view.
+      const body = page.locator(SECTION_BODY)
+      await expect.poll(() => body.evaluate((section) => {
+        section.scrollIntoView({ block: 'end' })
+        const { top, bottom } = section.getBoundingClientRect()
+        return bottom > 0 && top < window.innerHeight
+      })).toBe(true)
+      await expect(body).toBeInViewport()
     })
   }
 
   for (const section of ['board', 'calendar']) {
     test(`${section} keeps a readable height and its own scroll`, { tag: '@smoke' }, async ({ page }) => {
       await openSection(page, section)
-      // Polled: the page is still loading its parts when the section is first attached.
+      // The body is on the page before it is laid out, so its height is waited for, as above.
       await expect.poll(async () => (await heights(page)).drawn).toBeGreaterThanOrEqual(PANEL_FLOOR_PX)
       await expect(page.locator(SECTION_BODY)).toHaveCSS('overflow-y', 'auto')
     })

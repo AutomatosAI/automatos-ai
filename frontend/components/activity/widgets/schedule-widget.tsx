@@ -8,7 +8,7 @@ import type { ScheduleItem } from '@/hooks/use-activity-api'
 import { format, startOfWeek, addDays, isToday, isSameDay, parseISO } from 'date-fns'
 import { cn } from '@/lib/utils'
 import { commandCenterHref } from '@/lib/command-center/sections'
-import { isPausedItem } from '@/components/command-center/calendar-actions'
+import { isPausedItem, soonestFirst } from '@/components/command-center/calendar-actions'
 
 interface ScheduleWidgetProps {
   className?: string
@@ -63,6 +63,10 @@ function WeekCalendar({ items }: { items: ScheduleItem[] }) {
   )
 }
 
+/** How many items Upcoming lists. */
+const UPCOMING_SHOWN = 5
+
+/** PRD-315 2.4: what runs next, soonest first, with nothing whose time has passed (`soonestFirst`). */
 function UpcomingList({ items }: { items: ScheduleItem[] }) {
   if (items.length === 0) {
     return (
@@ -74,7 +78,7 @@ function UpcomingList({ items }: { items: ScheduleItem[] }) {
 
   return (
     <div className="space-y-2">
-      {items.slice(0, 5).map((item) => {
+      {items.slice(0, UPCOMING_SHOWN).map((item) => {
         const nextRun = item.next_run_at ? parseISO(item.next_run_at) : null
         const timeStr = nextRun ? format(nextRun, 'HH:mm') : '--:--'
         const isItemToday = nextRun ? isToday(nextRun) : false
@@ -112,7 +116,7 @@ export function ScheduleWidget({ className }: ScheduleWidgetProps) {
   const items = data?.scheduled ?? []
   // PRD-266 D27: a paused task stays in the feed, but it will not run, so it is
   // neither upcoming nor a dot on its day (the calendar's Next up skips it too).
-  const upcoming = items.filter((item) => !isPausedItem(item))
+  const active = items.filter((item) => !isPausedItem(item))
   const schedulerActive = data?.scheduler_active ?? false
 
   return (
@@ -141,7 +145,7 @@ export function ScheduleWidget({ className }: ScheduleWidgetProps) {
           </p>
         ) : (
           <>
-            <WeekCalendar items={upcoming} />
+            <WeekCalendar items={active} />
             <div>
               <p className="text-[10px] font-medium text-muted-foreground uppercase tracking-wider mb-2">
                 Upcoming
@@ -151,7 +155,7 @@ export function ScheduleWidget({ className }: ScheduleWidgetProps) {
                   Scheduler starting up...
                 </p>
               ) : (
-                <UpcomingList items={upcoming} />
+                <UpcomingList items={soonestFirst(items, Date.now())} />
               )}
             </div>
           </>

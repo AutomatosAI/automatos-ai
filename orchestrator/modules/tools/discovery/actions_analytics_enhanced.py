@@ -11,8 +11,8 @@ def register_analytics_enhanced_actions(registry: ActionRegistry) -> None:
     registry.register(ActionDefinition(
         name="platform_get_success_rate",
         description=(
-            "Get the overall agent success rate as a percentage, with 7-day trend. "
-            "Use when checking how well agents are performing overall, or when "
+            "Get the Mission success rate as a percentage (completed Missions out of the finished ones), "
+            "with 7-day trend. Use when checking how well agents are performing overall, or when "
             "monitoring operational health."
         ),
         category="analytics",

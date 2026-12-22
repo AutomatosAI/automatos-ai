@@ -40,6 +40,8 @@ import {
   useAdminWorkspaceAnalytics,
   useAdminCostAnalytics,
 } from '@/hooks/use-unified-analytics'
+import { formatCount, formatMoney, formatUnitPrice, unlessUnread } from '@/lib/analytics-figures'
+import { askAgain, FiguresFailed, SomeFiguresFailed } from './read-failed'
 
 interface Props {
   days: number
@@ -67,21 +69,6 @@ const PLAN_DONUT_COLORS: Record<string, string> = {
   pilot: '#60a5fa',
   pro: '#a78bfa',
   enterprise: '#fbbf24',
-}
-
-// ─── Helpers ──────────────────────────────────────────────────────────
-
-function formatNumber(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`
-  return n.toFixed(0)
-}
-
-function formatCost(n: number): string {
-  if (n >= 100) return `$${n.toFixed(0)}`
-  if (n >= 1) return `$${n.toFixed(2)}`
-  if (n >= 0.01) return `$${n.toFixed(3)}`
-  return `$${n.toFixed(4)}`
 }
 
 // ─── Period Toggle ────────────────────────────────────────────────────
@@ -126,14 +113,14 @@ function ProviderCostTooltip({ active, payload, label, labels }: any) {
               <span className="w-2.5 h-2.5 rounded-full" style={{ background: p.color }} />
               <span className="text-xs text-foreground">{labels?.[p.dataKey] || p.dataKey}</span>
             </div>
-            <span className="text-xs font-mono font-medium">{formatCost(p.value)}</span>
+            <span className="text-xs font-mono font-medium">{formatMoney(p.value)}</span>
           </div>
         ))}
       </div>
       {total > 0 && (
         <div className="mt-2 pt-2 border-t border-border/30 flex justify-between">
           <span className="text-[10px] text-muted-foreground">Total</span>
-          <span className="text-xs font-mono font-bold">{formatCost(total)}</span>
+          <span className="text-xs font-mono font-bold">{formatMoney(total)}</span>
         </div>
       )}
     </div>
@@ -170,9 +157,16 @@ export function AnalyticsAdmin({ days }: Props) {
   const [period, setPeriod] = useState('30d')
 
   // ─── Data hooks (defense-in-depth: never poll super_admin routes for non-super-admins) ──
-  const { data: dashboard, isLoading: dashLoading } = useAdminDashboard(period, { enabled: isSuperAdmin })
-  const { data: legacyData, isLoading: legacyLoading } = useAdminWorkspaceAnalytics(days, { enabled: isSuperAdmin })
-  const { data: legacyCostData } = useAdminCostAnalytics(period, { enabled: isSuperAdmin })
+  const dashboardRead = useAdminDashboard(period, { enabled: isSuperAdmin })
+  const workspacesRead = useAdminWorkspaceAnalytics(days, { enabled: isSuperAdmin })
+  const costRead = useAdminCostAnalytics(period, { enabled: isSuperAdmin })
+  const { data: dashboard, isLoading: dashLoading } = dashboardRead
+  const { data: legacyData, isLoading: legacyLoading } = workspacesRead
+  const { data: legacyCostData } = costRead
+  // A failed dashboard read is a dash, never $0.00; the other two reads still give the figures they hold.
+  const unread = dashboardRead.isError && !dashboard
+  const costUnread = unread && !legacyCostData
+  const retry = () => askAgain([dashboardRead, workspacesRead, costRead])
 
   // ─── Top spenders sorting ──────────────────────────────────────────
   const [spenderSort, setSpenderSort] = useState<'cost' | 'requests' | 'agents' | 'name'>('cost')
@@ -280,8 +274,12 @@ export function AnalyticsAdmin({ days }: Props) {
     )
   }
 
+  if (unread && !legacyData && !legacyLoading) return <FiguresFailed what="Platform figures" onRetry={retry} />
+
   return (
     <div className="space-y-6">
+      <SomeFiguresFailed show={unread} onRetry={retry} />
+
       {/* ═══ HEADER ═══ */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -304,12 +302,12 @@ export function AnalyticsAdmin({ days }: Props) {
       {/* ═══ HERO STATS ═══ */}
       <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3 md:gap-4">
         {[
-          { label: 'Total Revenue', value: formatCost(totalCost), sub: 'Platform cost this period', icon: DollarSign, iconBg: 'bg-emerald-500/10', iconColor: 'text-emerald-400', accent: 'border-l-emerald-500' },
-          { label: 'MRR Projection', value: formatCost(projectedMrr), sub: `${formatCost(dailyAvg)}/day avg`, icon: TrendingUp, iconBg: 'bg-blue-500/10', iconColor: 'text-blue-400', accent: 'border-l-blue-500' },
+          { label: 'Total Revenue', value: unlessUnread(costUnread, formatMoney(totalCost)), sub: 'Platform cost this period', icon: DollarSign, iconBg: 'bg-emerald-500/10', iconColor: 'text-emerald-400', accent: 'border-l-emerald-500' },
+          { label: 'MRR Projection', value: unlessUnread(unread, formatMoney(projectedMrr)), sub: `${unlessUnread(unread, formatMoney(dailyAvg))}/day avg`, icon: TrendingUp, iconBg: 'bg-blue-500/10', iconColor: 'text-blue-400', accent: 'border-l-blue-500' },
           { label: 'Workspaces', value: dashboard?.overview?.total_workspaces || legacyData?.platformSummary?.totalWorkspaces || 0, sub: 'Active tenants', icon: Building, iconBg: 'bg-purple-500/10', iconColor: 'text-purple-400', accent: 'border-l-purple-500' },
-          { label: 'API Requests', value: formatNumber(dashboard?.overview?.total_requests || legacyData?.platformSummary?.totalApiCalls || 0), sub: 'This period', icon: Activity, iconBg: 'bg-warning/10', iconColor: 'text-warning', accent: 'border-l-warning' },
-          { label: 'Total Tokens', value: formatNumber(dashboard?.overview?.total_tokens || legacyData?.platformSummary?.totalTokens || 0), sub: 'Input + Output', icon: Zap, iconBg: 'bg-cyan-500/10', iconColor: 'text-cyan-400', accent: 'border-l-cyan-500' },
-          { label: 'BYOK Savings', value: formatCost(dashboard?.byok_split?.byok_cost || 0), sub: 'User-provided keys', icon: Key, iconBg: 'bg-amber-500/10', iconColor: 'text-amber-400', accent: 'border-l-amber-500' },
+          { label: 'API Requests', value: formatCount(dashboard?.overview?.total_requests || legacyData?.platformSummary?.totalApiCalls || 0), sub: 'This period', icon: Activity, iconBg: 'bg-warning/10', iconColor: 'text-warning', accent: 'border-l-warning' },
+          { label: 'Total Tokens', value: formatCount(dashboard?.overview?.total_tokens || legacyData?.platformSummary?.totalTokens || 0), sub: 'Input + Output', icon: Zap, iconBg: 'bg-cyan-500/10', iconColor: 'text-cyan-400', accent: 'border-l-cyan-500' },
+          { label: 'BYOK Savings', value: unlessUnread(unread, formatMoney(dashboard?.byok_split?.byok_cost || 0)), sub: 'User-provided keys', icon: Key, iconBg: 'bg-amber-500/10', iconColor: 'text-amber-400', accent: 'border-l-amber-500' },
         ].map((stat, index) => (
           <motion.div key={stat.label} initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, delay: index * 0.06 }}>
             <Card className={`glass-card border-l-2 ${stat.accent} hover:border-l-4 transition-all duration-300`}>
@@ -357,7 +355,7 @@ export function AnalyticsAdmin({ days }: Props) {
                         </defs>
                         <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" strokeOpacity={0.3} vertical={false} />
                         <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} tickFormatter={(v: string) => { const d = new Date(v); return `${d.getMonth() + 1}/${d.getDate()}` }} />
-                        <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} tickFormatter={(v: number) => formatCost(v)} width={60} />
+                        <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} tickFormatter={(v: number) => formatMoney(v)} width={60} />
                         <Tooltip content={<ProviderCostTooltip labels={dashboard.daily_by_provider.labels} />} />
                         {dashboard.daily_by_provider.providers.map((prov, idx) => (
                           <Area key={prov} type="monotone" dataKey={prov} stackId="1" stroke={PROVIDER_COLORS[idx % PROVIDER_COLORS.length]} strokeWidth={2} fill={`url(#adm-g-${idx})`} dot={false} activeDot={{ r: 4, strokeWidth: 2, fill: 'hsl(var(--card))' }} />
@@ -386,8 +384,8 @@ export function AnalyticsAdmin({ days }: Props) {
                       </defs>
                       <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" strokeOpacity={0.3} vertical={false} />
                       <XAxis dataKey="date" axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} />
-                      <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} tickFormatter={(v: number) => formatCost(v)} width={60} />
-                      <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', border: '1px solid hsl(var(--border))', borderRadius: '12px', fontSize: '12px' }} formatter={(value: number) => [formatCost(value), 'Daily Cost']} />
+                      <YAxis axisLine={false} tickLine={false} tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }} tickFormatter={(v: number) => formatMoney(v)} width={60} />
+                      <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', border: '1px solid hsl(var(--border))', borderRadius: '12px', fontSize: '12px' }} formatter={(value: number) => [formatMoney(value), 'Daily Cost']} />
                       <Area type="monotone" dataKey="cost" stroke="#60B5FF" strokeWidth={2} fill="url(#admCostGrad)" dot={false} />
                     </AreaChart>
                   </ResponsiveContainer>
@@ -396,7 +394,7 @@ export function AnalyticsAdmin({ days }: Props) {
                 <div className="h-72 flex items-center justify-center">
                   <div className="text-center">
                     <BarChart3 className="w-12 h-12 mx-auto mb-3 text-muted-foreground/30" />
-                    <p className="text-sm text-muted-foreground">No cost trend data yet</p>
+                    <p className="text-sm text-muted-foreground">{unread ? 'The cost trend did not load' : 'No cost trend data yet'}</p>
                     <p className="text-xs text-muted-foreground/60 mt-1">LLM usage will generate cost data</p>
                   </div>
                 </div>
@@ -429,7 +427,7 @@ export function AnalyticsAdmin({ days }: Props) {
                   <div className="h-48 flex items-center justify-center">
                     <div className="text-center">
                       <PieChartIcon className="w-10 h-10 mx-auto mb-3 text-muted-foreground/30" />
-                      <p className="text-sm text-muted-foreground">No BYOK split data</p>
+                      <p className="text-sm text-muted-foreground">{unread ? 'The split did not load' : 'No BYOK split data'}</p>
                       <p className="text-xs text-muted-foreground/60 mt-1">Usage with API keys will show here</p>
                     </div>
                   </div>
@@ -443,7 +441,7 @@ export function AnalyticsAdmin({ days }: Props) {
                           <Pie data={donutData} dataKey="value" nameKey="name" cx="50%" cy="50%" innerRadius={45} outerRadius={70} paddingAngle={4} strokeWidth={0}>
                             {donutData.map((d, i) => <Cell key={i} fill={d.color} />)}
                           </Pie>
-                          <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', border: '1px solid hsl(var(--border))', borderRadius: '12px', fontSize: '12px' }} formatter={(value: number) => [formatCost(value), 'Cost']} />
+                          <Tooltip contentStyle={{ backgroundColor: 'hsl(var(--card))', border: '1px solid hsl(var(--border))', borderRadius: '12px', fontSize: '12px' }} formatter={(value: number) => [formatMoney(value), 'Cost']} />
                         </PieChart>
                       </ResponsiveContainer>
                     </div>
@@ -458,8 +456,8 @@ export function AnalyticsAdmin({ days }: Props) {
                             <span className="text-xs">{row.label}</span>
                           </div>
                           <div className="text-right">
-                            <span className="text-xs font-mono font-medium">{formatCost(row.cost)}</span>
-                            <span className="text-[10px] text-muted-foreground ml-2">{formatNumber(row.req)} req</span>
+                            <span className="text-xs font-mono font-medium">{formatMoney(row.cost)}</span>
+                            <span className="text-[10px] text-muted-foreground ml-2">{formatCount(row.req)} req</span>
                           </div>
                         </div>
                       ))}
@@ -467,9 +465,9 @@ export function AnalyticsAdmin({ days }: Props) {
                     {platformCost > 0 && (
                       <div className="rounded-lg bg-emerald-500/5 border border-emerald-500/20 p-3">
                         <p className="text-[10px] text-emerald-400 uppercase tracking-wider font-medium mb-1">Your Revenue Exposure</p>
-                        <p className="text-lg font-bold text-emerald-400">{formatCost(platformCost)}</p>
+                        <p className="text-lg font-bold text-emerald-400">{formatMoney(platformCost)}</p>
                         <p className="text-[10px] text-muted-foreground mt-0.5">
-                          Cost on platform keys. BYOK users ({formatCost(byokCost)}) use their own.
+                          Cost on platform keys. BYOK users ({formatMoney(byokCost)}) use their own.
                         </p>
                       </div>
                     )}
@@ -497,10 +495,10 @@ export function AnalyticsAdmin({ days }: Props) {
                 {/* Revenue summary cards */}
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
                   {[
-                    { label: 'Platform Revenue', value: formatCost(dashboard?.byok_split?.platform_cost || totalCost), color: 'text-emerald-400' },
-                    { label: 'Avg per Workspace', value: allWorkspaces.length > 0 ? formatCost(totalCost / allWorkspaces.length) : '$0', color: 'text-blue-400' },
-                    { label: 'Cost per Request', value: (dashboard?.overview?.total_requests || 0) > 0 ? formatCost(totalCost / (dashboard?.overview?.total_requests || 1)) : '$0', color: 'text-purple-400' },
-                    { label: 'Daily Run Rate', value: formatCost(dailyAvg), color: 'text-warning' },
+                    { label: 'Platform Revenue', value: unlessUnread(costUnread, formatMoney(dashboard?.byok_split?.platform_cost || totalCost)), color: 'text-emerald-400' },
+                    { label: 'Avg per Workspace', value: unlessUnread(costUnread, formatMoney(allWorkspaces.length > 0 ? totalCost / allWorkspaces.length : 0)), color: 'text-blue-400' },
+                    { label: 'Cost per Request', value: unlessUnread(unread, formatUnitPrice(dashboard?.overview?.total_requests ? totalCost / dashboard.overview.total_requests : 0)), color: 'text-purple-400' },
+                    { label: 'Daily Run Rate', value: unlessUnread(unread, formatMoney(dailyAvg)), color: 'text-warning' },
                   ].map((item) => (
                     <div key={item.label} className="rounded-lg bg-secondary/20 border border-border/20 p-3">
                       <p className="text-[10px] text-muted-foreground uppercase tracking-wider mb-1">{item.label}</p>
@@ -519,7 +517,7 @@ export function AnalyticsAdmin({ days }: Props) {
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center justify-between mb-1">
                               <span className="text-xs font-medium truncate">{ws.name}</span>
-                              <span className="text-xs font-mono font-medium ml-2">{formatCost(ws.cost)}</span>
+                              <span className="text-xs font-mono font-medium ml-2">{formatMoney(ws.cost)}</span>
                             </div>
                             <div className="h-1.5 w-full rounded-full bg-secondary/30 overflow-hidden">
                               <motion.div
@@ -623,7 +621,7 @@ export function AnalyticsAdmin({ days }: Props) {
             </CardHeader>
             <CardContent>
               <p className="text-xs text-muted-foreground mb-3">
-                Workspaces spending more than 2x the average ({formatCost(totalCost / Math.max(allWorkspaces.length, 1))}/workspace)
+                Workspaces spending more than 2x the average ({formatMoney(totalCost / Math.max(allWorkspaces.length, 1))}/workspace)
               </p>
               <div className="space-y-2">
                 {costAnomalies.map((ws) => (
@@ -636,7 +634,7 @@ export function AnalyticsAdmin({ days }: Props) {
                       </div>
                     </div>
                     <div className="text-right shrink-0 ml-3">
-                      <span className="text-sm font-mono font-bold text-amber-400">{formatCost(ws.cost)}</span>
+                      <span className="text-sm font-mono font-bold text-amber-400">{formatMoney(ws.cost)}</span>
                       <div className="flex items-center gap-1 justify-end">
                         <Badge variant="outline" className={`text-[10px] uppercase ${PLAN_COLORS[(ws.plan || 'starter').toLowerCase()] || PLAN_COLORS.starter}`}>
                           {ws.plan}
@@ -697,8 +695,8 @@ export function AnalyticsAdmin({ days }: Props) {
                       <Badge variant="outline" className={`text-[10px] uppercase ${PLAN_COLORS[(ws.plan || 'starter').toLowerCase()] || PLAN_COLORS.starter}`}>{ws.plan}</Badge>
                     </td>
                     <td className="p-4 text-sm text-right tabular-nums">{ws.agents}</td>
-                    <td className="p-4 text-sm text-right tabular-nums hidden md:table-cell">{formatNumber(ws.requests)}</td>
-                    <td className="p-4 text-sm text-right tabular-nums font-medium">{formatCost(ws.cost)}</td>
+                    <td className="p-4 text-sm text-right tabular-nums hidden md:table-cell">{formatCount(ws.requests)}</td>
+                    <td className="p-4 text-sm text-right tabular-nums font-medium">{formatMoney(ws.cost)}</td>
                     <td className="p-4 hidden lg:table-cell">
                       <div className="flex items-center gap-2">
                         <div className="h-1.5 flex-1 rounded-full bg-secondary/30 overflow-hidden">

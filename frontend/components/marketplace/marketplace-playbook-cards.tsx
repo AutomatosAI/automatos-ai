@@ -40,14 +40,6 @@ interface PlaybookCardProps {
 }
 
 const THOUSAND = 1000
-const FILTER_ACTIVE = 'bg-secondary border-primary/50 text-foreground font-semibold'
-const FILTER_IDLE = 'border-secondary text-muted-foreground hover:bg-secondary'
-const PLAYBOOK_TYPES = [
-  { value: 'all', label: 'All Playbooks' },
-  { value: 'simple', label: 'Simple' },
-  { value: 'complex', label: 'Complex' },
-]
-
 const stepCount = (recipe: PlaybookCardRecipe) => recipe.steps?.length || 0
 const agentCount = (recipe: PlaybookCardRecipe) => (recipe.steps ? new Set(recipe.steps.map((s) => s.agent_id)).size : 0)
 
@@ -66,25 +58,6 @@ function PendingBadge({ small }: { small?: boolean }) {
     <Badge variant="outline" className={`${small ? 'text-[10px] shrink-0' : 'text-xs'} border-warning/30 text-warning`}>
       Pending
     </Badge>
-  )
-}
-
-/** All Playbooks, Simple, Complex. */
-export function PlaybookTypeFilter({ selected, onSelect }: { selected: string; onSelect: (value: string) => void }) {
-  return (
-    <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-thin scrollbar-thumb-secondary scrollbar-track-transparent flex-1">
-      {PLAYBOOK_TYPES.map((type) => (
-        <Button
-          key={type.value}
-          variant={selected === type.value ? 'default' : 'outline'}
-          size="sm"
-          onClick={() => onSelect(type.value)}
-          className={`whitespace-nowrap flex-shrink-0 ${selected === type.value ? FILTER_ACTIVE : FILTER_IDLE}`}
-        >
-          {type.label}
-        </Button>
-      ))}
-    </div>
   )
 }
 

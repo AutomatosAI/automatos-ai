@@ -196,7 +196,7 @@ export function KnowledgeGraphExplorer() {
       </div>
 
       <div className="relative">
-        <Search className="w-3.5 h-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
+        <Search className="pointer-events-none z-10 w-3.5 h-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
         <Input
           value={search}
           onChange={(e) => { setSearch(e.target.value); void runSearch(e.target.value) }}

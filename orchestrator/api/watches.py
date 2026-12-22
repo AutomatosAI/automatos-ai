@@ -35,6 +35,7 @@ from services.rooms.access import caller_person_id
 from services.rooms.audit import NOT_SAVED, ROOM_WATCH_CANCELLED
 from services.rooms.later_work_changes import NotTheirs, RoomChange, audited_change, the_callers_watch
 from services.rooms.listed import watches_kept
+from services.watch_playbooks import with_playbook_ids
 from services.watch_service import WatchService
 
 logger = logging.getLogger(__name__)
@@ -108,7 +109,7 @@ def list_watches(
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """This workspace's watches, newest first. Live-only unless asked. A room's only for a member of its room
-    (PRD-289 §5.11: ``services.rooms.listed``)."""
+    (PRD-289 §5.11: ``services.rooms.listed``). A watch on a Playbook's run names its Playbook (PRD-315 2.25)."""
     watches = WatchService.list_watches(
         db,
         ctx.workspace_id,
@@ -120,7 +121,7 @@ def list_watches(
         kept=watches_kept(caller_person_id(db, ctx)),
     )
     return {
-        "watches": [watch_to_dict(w) for w in watches],
+        "watches": with_playbook_ids(db, ctx.workspace_id, [watch_to_dict(w) for w in watches]),
         "total": len(watches),
     }
 

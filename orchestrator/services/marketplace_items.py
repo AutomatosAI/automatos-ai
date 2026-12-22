@@ -1,6 +1,6 @@
 """The Marketplace's listings of agents and Playbooks, read for the Marketplace page and for platform actions.
 
-``GET /api/marketplace/items``, ``GET /api/marketplace/featured`` and ``GET /api/marketplace/items/{item_id}``
+``GET /api/marketplace/items`` (and ``/items/count``), ``GET /api/marketplace/featured`` and ``GET /api/marketplace/items/{item_id}``
 (``api/marketplace.py``) answer from these functions, and so do ``platform_browse_marketplace_items`` and
 ``platform_get_marketplace_item`` (``modules/tools/discovery/handlers_marketplace_items.py``): one query and one
 shape for every caller. Each function returns plain dicts; a route builds its response model from them.
@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import desc, or_, text
+from sqlalchemy import desc, func, or_, text
 from sqlalchemy.orm import Session
 
 from api.marketplace_listing_fields import card_schedule_config, creator_display_name
@@ -50,7 +50,8 @@ _CARD_APPS_OF = text('''
 
 def _filtered(db: Session, model: Any, include_unapproved: bool, category: Optional[str], search: Optional[str],
               featured: Optional[bool]) -> Any:
-    """The Marketplace's rows of ``model`` matching the filters, most installed first, then newest."""
+    """The Marketplace's rows of ``model`` matching the filters, most installed first, then newest;
+    equal rows by id, so a page never repeats a row of the page before (PRD-315 3.8)."""
     query = db.query(model).filter(model.owner_type == MARKETPLACE_OWNER)
     if not include_unapproved:
         query = query.filter(model.is_approved == True)  # noqa: E712 — SQLAlchemy column comparison
@@ -60,7 +61,7 @@ def _filtered(db: Session, model: Any, include_unapproved: bool, category: Optio
         query = query.filter(or_(model.name.ilike(f'%{search}%'), model.description.ilike(f'%{search}%')))
     if featured is not None:
         query = query.filter(model.is_featured == featured)
-    return query.order_by(desc(model.install_count), desc(model.created_at))
+    return query.order_by(desc(model.install_count), desc(model.created_at), model.id)
 
 
 def listed_agents(db: Session, include_unapproved: bool, category: Optional[str], search: Optional[str],
@@ -103,12 +104,19 @@ def count_items(db: Session, *, include_unapproved: bool, item_type: Optional[st
                 category: Optional[str] = None, search: Optional[str] = None,
                 featured: Optional[bool] = None) -> int:
     """How many listings match the filters, before paging."""
+    return listing_totals(db, include_unapproved=include_unapproved, item_type=item_type, category=category,
+                          search=search, featured=featured)["total"]
+
+
+def listing_totals(db: Session, *, include_unapproved: bool, item_type: Optional[str] = None,
+                   category: Optional[str] = None, search: Optional[str] = None,
+                   featured: Optional[bool] = None) -> Dict[str, int]:
+    """How many listings match the filters, before paging, and how often they were installed in all."""
     with_agents, with_recipes = _types(item_type)
-    total = 0
-    for wanted, model in ((with_agents, Agent), (with_recipes, WorkflowRecipe)):
-        if wanted:
-            total += _filtered(db, model, include_unapproved, category, search, featured).order_by(None).count()
-    return total
+    models = [model for wanted, model in ((with_agents, Agent), (with_recipes, WorkflowRecipe)) if wanted]
+    rows = [_filtered(db, model, include_unapproved, category, search, featured).order_by(None).with_entities(
+        func.count(model.id), func.coalesce(func.sum(model.install_count), 0)).one() for model in models]
+    return {"total": sum(int(total) for total, _ in rows), "installs": sum(int(installs) for _, installs in rows)}
 
 
 # ── A listing's card ───────────────────────────────────────────────────────────
@@ -233,5 +241,5 @@ def item_detail(db: Session, item_type: str, item: Any) -> Dict[str, Any]:
 
 
 __all__ = ["AGENT", "MARKETPLACE_OWNER", "MODELS", "RECIPE", "agent_card", "agent_creator_name", "agent_detail",
-           "count_items", "find_item", "item_detail", "list_items", "listed_agents", "listed_recipes",
+           "count_items", "find_item", "item_detail", "list_items", "listing_totals", "listed_agents", "listed_recipes",
            "recipe_card", "recipe_creator_name", "recipe_detail"]

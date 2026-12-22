@@ -9,7 +9,7 @@ import type { TablePresentation } from '@/lib/a2ui/limits'
 import type { FeedData } from '@/lib/dashboards/types'
 import { cn } from '@/lib/utils'
 
-import { cellText, isFigureColumn, rowsToShow, tableFooter, type TableColumn } from './table-data'
+import { cellText, isFigureColumn, momentKeys, rowsToShow, tableFooter, type TableColumn } from './table-data'
 
 export interface TableViewProps {
   readonly columns: readonly TableColumn[]
@@ -20,6 +20,8 @@ export interface TableViewProps {
   readonly showsFigures: boolean
 }
 
+/** A log keeps its lines' own times: their seconds are what a log is read for. */
+const LOG_MOMENTS: ReadonlySet<string> = new Set()
 const HEAD = 'border-b border-border pb-1.5 pr-2 font-mono text-[10.5px] font-medium uppercase tracking-[0.04em] text-muted-foreground'
 
 function logLevelClass(raw: string): string {
@@ -40,6 +42,7 @@ export function TableView({ columns, rows, limit, data, presentation = 'default'
   if (!showsFigures) return null
   const shown = rowsToShow(rows, limit)
   const isLog = presentation === 'log'
+  const moments = isLog ? LOG_MOMENTS : momentKeys(columns, shown)
 
   return (
     <>
@@ -58,7 +61,7 @@ export function TableView({ columns, rows, limit, data, presentation = 'default'
             {shown.map((row, index) => (
               <tr key={index}>
                 {columns.map((column) => {
-                  const text = cellText(row, column)
+                  const text = cellText(row, column, moments)
                   const isLevelCell = isLog && (column.key === 'level' || column.key === 'severity')
                   return (
                     <td

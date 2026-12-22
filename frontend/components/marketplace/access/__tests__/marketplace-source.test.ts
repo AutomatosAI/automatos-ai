@@ -122,6 +122,7 @@ describe('the seam’s public side', () => {
     expect(hero).toMatchObject({ id: 7, type: 'agent', name: 'Research Assistant', version: '1.0.0', install_count: 40 })
     expect(popular).toEqual([expect.objectContaining({ id: 12, type: 'recipe', install_count: 61 })])
     expect(await seam.counts()).toEqual({ totalItems: 100, totalInstalls: 113 })
+    expect((await seam.counts({ type: 'recipe', search: 'weekly' })).totalItems).toBe((await seam.items({ type: 'recipe', search: 'weekly' })).length)
     expect(api.get.mock.calls.filter(([url]) => url === '/api/public/marketplace/featured')).toHaveLength(1)
   })
 
@@ -142,12 +143,16 @@ describe('the seam’s public side', () => {
   })
 })
 
-describe('the seam’s member side: today’s routes, unchanged', () => {
-  it('counts the first 100 items and adds up their installs', async () => {
-    api.get.mockResolvedValue([{ type: 'agent', id: 1, install_count: 3 }, { type: 'recipe', id: 1, install_count: 4 }])
+describe('the seam’s member side: today’s routes', () => {
+  it('takes the counts from the server, over every item and not the first 100 (PRD-315 3.8)', async () => {
+    api.get.mockResolvedValue({ total: 340, installs: 912 })
 
-    expect(await MEMBER_SOURCE.counts()).toEqual({ totalItems: 2, totalInstalls: 7 })
-    expect(api.get).toHaveBeenCalledWith('/api/marketplace/items?limit=100')
+    expect(await MEMBER_SOURCE.counts()).toEqual({ totalItems: 340, totalInstalls: 912 })
+    expect(api.get).toHaveBeenLastCalledWith('/api/marketplace/items/count')
+    await MEMBER_SOURCE.counts({ type: 'agent', search: undefined })
+    expect(api.get).toHaveBeenLastCalledWith('/api/marketplace/items/count?type=agent')
+    await MEMBER_SOURCE.counts({ type: 'recipe', search: 'week & month' })
+    expect(api.get).toHaveBeenLastCalledWith('/api/marketplace/items/count?type=recipe&search=week+%26+month')
   })
 
   it('recommends the most installed of the first 20 that aren’t featured, six at most', async () => {

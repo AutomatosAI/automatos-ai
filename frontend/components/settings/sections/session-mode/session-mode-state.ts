@@ -5,6 +5,7 @@
  * `.env` lines that set those folders.
  */
 import type { PermissionMode } from '@/components/settings/PermissionModePicker'
+import { NO_HOSTS_SUMMARY } from './copy'
 import type { HostCliInfo } from './host-clis'
 
 export type DefaultFolder = 'projects' | 'sessions'
@@ -99,4 +100,19 @@ export function describeProjectsFolder(s: SessionModeSettings | undefined): Fold
 export function hostStateWord(host: Pick<HostRow, 'status' | 'online'>): string {
   if (host.status !== 'paired') return host.status
   return host.online ? 'connected' : 'not running'
+}
+
+type HostState = Pick<HostRow, 'status' | 'online'>
+
+/** At least one computer finished pairing. A code given out and not used yet is not a computer. */
+export function isAnyPaired(hosts: readonly HostState[]): boolean {
+  return hosts.some((host) => host.status === 'paired')
+}
+
+/** The paired computers in one line (PRD-315 1.15): "2 paired, 1 online". */
+export function hostsSummary(hosts: readonly HostState[]): string {
+  const paired = hosts.filter((host) => host.status === 'paired')
+  if (paired.length === 0) return NO_HOSTS_SUMMARY
+  const online = paired.filter((host) => host.online).length
+  return `${paired.length} paired, ${online === 0 ? 'none' : online} online`
 }

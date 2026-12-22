@@ -99,7 +99,7 @@ export function MemorySearch({
     <div className={cn('space-y-2', className)}>
       {/* Search input */}
       <div className="relative flex items-center">
-        <Search className="absolute left-2.5 h-4 w-4 text-muted-foreground" />
+        <Search className="pointer-events-none z-10 absolute left-2.5 h-4 w-4 text-muted-foreground" />
         <Input
           type="text"
           placeholder="Search memories..."

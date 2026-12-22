@@ -233,7 +233,7 @@ export function StudioChatShell({
         </button>
       </div>
       {openChatIds.length > 0 && (
-        <div className="sh-chat-thread-list" aria-label="Open conversations">
+        <div className="sh-chat-thread-list open" aria-label="Open conversations">
           <div className="sh-chat-thread-empty" style={{ paddingBottom: 2 }}>Open</div>
           {openChatIds.map((chatId) => {
             const isActive = chatId === selectedChatId
@@ -278,8 +278,10 @@ export function StudioChatShell({
               </div>
             )
           })}
-          <div className="sh-chat-thread-empty" style={{ paddingTop: 8, paddingBottom: 2 }}>Recent</div>
         </div>
+      )}
+      {openChatIds.length > 0 && (
+        <div className="sh-chat-thread-empty" style={{ paddingTop: 8, paddingBottom: 2 }}>Recent</div>
       )}
       <div className="sh-chat-thread-list">
         {loadingThreads ? (
@@ -444,8 +446,8 @@ function MissionSection({ missionId, mission, loading }: MissionSectionProps) {
       <div className="sh-chat-rail-empty" aria-label="Mission">
         <p className="sh-chat-rail-eyebrow">Mission · this thread</p>
         <p className="sh-chat-rail-empty-body">
-          No mission attached. Ask the agent to plan one, or open Mission
-          Mode from the composer to start tracking work here.
+          No Mission in this chat yet. Ask for one: once you start it, its
+          progress shows here. The Mission button under the message box opens your Missions.
         </p>
       </div>
     )

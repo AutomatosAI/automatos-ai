@@ -107,7 +107,7 @@ export function MemorySidebar({
       {/* Search */}
       <div className="p-3 border-b border-border/40 space-y-2">
         <div className="relative">
-          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+          <Search className="pointer-events-none z-10 absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
           <Input
             placeholder="Search memories..."
             value={searchInput}

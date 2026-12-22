@@ -70,6 +70,7 @@ vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: v
 
 import { NO_KEY, answer, group } from '@/components/models/__tests__/model-fixtures'
 import type { ProviderGroupInfo } from '@/components/models/model-types'
+import { NO_KEY_YET } from '@/components/models/reason-words'
 import type { ApiKeyOut } from '@/components/settings/api-keys-types'
 import { NOT_ON_OWN_KEY } from '@/components/settings/models/azure/deployment-copy'
 import { OWN_SERVER_LABEL } from '@/components/settings/own-server/own-server-types'
@@ -80,7 +81,7 @@ import {
   ADDRESS_NEEDS_THE_KEY, KEY_STATE_WORDS, TESTING_KEY, TEST_KEY, USING_WORDS, addressLine, newAddressRefused, regionLine,
 } from '../copy'
 import { factsLine } from '../provider-facts'
-import { KEPT_REASON, policy, refusal, renderModels, routeReads, savedKey, spec } from './models-world'
+import { KEPT_REASON, openModels, policy, refusal, routeReads, savedKey, spec } from './models-world'
 import type { World } from './models-world'
 
 const BYOK_PATH = '/api/workspaces/current/byok-preferences'
@@ -127,6 +128,7 @@ async function saveKey(card: Awaited<ReturnType<typeof providerCard>>, value: st
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
   Object.values(api).forEach((fn) => fn.mockReset())
   Object.values(settingsApi).forEach((fn) => fn.mockReset())
   policyApi.fetchModelPolicyResult.mockReset()
@@ -145,9 +147,9 @@ describe('a provider’s card, the line under its name', () => {
     const anthropic = group({ provider: 'anthropic', label: 'Anthropic', callable: false, reason: NO_KEY, key_state: null })
     const bedrock = group({ provider: 'bedrock', label: 'Amazon Bedrock', region: 'eu-west-1' })
     setWorld({ keys: [keyWith(7, 'azure', { base_url: ENDPOINT })] }, [openai, anthropic, bedrock])
-    renderModels(false)
+    await openModels(false)
     expect((await providerCard('openai')).getByTestId('provider-facts')).toHaveTextContent(factsLine(openai) as string)
-    expect((await providerCard('anthropic')).getByTestId('provider-not-callable')).toHaveTextContent(NO_KEY.message)
+    expect((await providerCard('anthropic')).getByTestId('provider-not-callable')).toHaveTextContent(NO_KEY_YET)
     expect((await providerCard('azure')).getByTestId('key-address')).toHaveTextContent(addressLine('Endpoint', ENDPOINT))
     expect((await providerCard('bedrock')).getByTestId('bedrock-region')).toHaveTextContent(regionLine('eu-west-1'))
     expect((await providerCard('openai')).queryByTestId('bedrock-region')).toBeNull()
@@ -156,7 +158,7 @@ describe('a provider’s card, the line under its name', () => {
   it('shows only the saved Bedrock key region when both key and server regions exist, as optional text', async () => {
     const bedrock = group({ provider: 'bedrock', label: 'Amazon Bedrock', region: 'us-east-1' })
     setWorld({ keys: [keyWith(11, 'bedrock', { base_url: 'eu-west-1' })] }, [bedrock])
-    renderModels(false)
+    await openModels(false)
     const card = await providerCard('bedrock')
     expect(card.getByTestId('key-address')).toHaveTextContent(addressLine('Region', 'eu-west-1'))
     expect(card.queryByTestId('bedrock-region')).toBeNull()
@@ -169,7 +171,7 @@ describe('a provider’s card, the key in use and its check', () => {
   it('marks a key that failed its check as inactive, never in use, with the provider’s state', async () => {
     const refused = group({ provider: 'anthropic', label: 'Anthropic', key_state: 'refused' })
     setWorld({ keys: [keyWith(7, 'anthropic', { is_active: false })], byok: { anthropic: true } }, [refused])
-    renderModels(false)
+    await openModels(false)
     const card = await providerCard('anthropic')
     expect(card.getByTestId('key-inactive')).toBeInTheDocument()
     expect(card.getByTestId('key-check')).toHaveTextContent(KEY_STATE_WORDS.refused)
@@ -178,7 +180,7 @@ describe('a provider’s card, the key in use and its check', () => {
 
   it('says the calls go out on the workspace’s key when it is on and works', async () => {
     setWorld({ keys: [savedKey(7, 'anthropic')], byok: { anthropic: true } })
-    renderModels(false)
+    await openModels(false)
     const card = await providerCard('anthropic')
     expect(card.getByTestId('key-in-use')).toHaveTextContent(USING_WORDS.own)
     expect(card.queryByTestId('key-inactive')).toBeNull()
@@ -188,7 +190,7 @@ describe('a provider’s card, the key in use and its check', () => {
     let answerTest: (value: unknown) => void = () => undefined
     api.post.mockReturnValue(new Promise((resolve) => { answerTest = resolve }))
     setWorld({ keys: [savedKey(7, 'anthropic')] })
-    renderModels(false)
+    await openModels(false)
     const check = within((await providerCard('anthropic')).getByTestId('key-check'))
     await act(async () => { fireEvent.click(check.getByRole('button', { name: TEST_KEY })) })
     expect(api.post).toHaveBeenCalledWith('/api/keys/7/test')
@@ -203,7 +205,7 @@ describe('a provider’s card under a lock', () => {
   it('a switch that is on stays free to go off, and only that provider is sent', async () => {
     setWorld({ keys: [savedKey(7, 'anthropic')], byok: { anthropic: true, openai: true }, policy: policy({ use_own_key: KEPT_REASON }) })
     api.put.mockResolvedValue({})
-    renderModels(false)
+    await openModels(false)
     const own = within((await providerCard('anthropic')).getByTestId('own-key-switch'))
     expect(own.queryByTestId('setting-row-locked')).toBeNull()
     await act(async () => { fireEvent.click(own.getByRole('switch')) })
@@ -213,7 +215,7 @@ describe('a provider’s card under a lock', () => {
 
   it('with workspace keys kept to the install, Test is locked with the reason and the saved key can still go', async () => {
     setWorld({ keys: [savedKey(7, 'anthropic')], policy: policy({ workspace_keys: KEPT_REASON }) })
-    renderModels(false)
+    await openModels(false)
     const card = await providerCard('anthropic')
     const check = within(card.getByTestId('key-check'))
     expect(check.getByTestId('setting-row-locked')).toHaveTextContent(KEPT_REASON)
@@ -227,7 +229,7 @@ describe('a provider’s card under a lock', () => {
   ])('the install’s lock on its own model server, %s: managed words, the lock’s sentence, no server models', async (_, host) => {
     const lock = locked({ provider: 'own_server', provider_label: OWN_SERVER_LABEL, host })
     setWorld({ keys: [savedKey(8, 'own_server')], policy: lock })
-    renderModels(false)
+    await openModels(false)
     const card = await providerCard('own_server')
     expect(card.getByTestId('key-in-use')).toHaveTextContent(USING_WORDS.managedOwnServer)
     const key = within(card.getByTestId('workspace-key'))
@@ -239,7 +241,7 @@ describe('a provider’s card under a lock', () => {
   it('the install’s lock on Bedrock says its calls are managed by the install, in the lock’s sentence without a name', async () => {
     const lock = locked({ provider: 'bedrock' })
     setWorld({ policy: lock })
-    renderModels(false)
+    await openModels(false)
     const card = await providerCard('bedrock')
     expect(card.getByTestId('key-in-use')).toHaveTextContent(USING_WORDS.managed)
     const key = within(card.getByTestId('workspace-key'))
@@ -249,14 +251,14 @@ describe('a provider’s card under a lock', () => {
 
   it('unlocked, your own server with a key offers its models; another provider never does', async () => {
     setWorld({ keys: [savedKey(8, 'own_server'), savedKey(7, 'anthropic')] })
-    renderModels(false)
+    await openModels(false)
     expect((await providerCard('own_server')).getByTestId('server-models')).toBeInTheDocument()
     expect((await providerCard('anthropic')).queryByTestId('server-models')).toBeNull()
   })
 
   it('your own server offers its models only once a key or address is saved', async () => {
     setWorld()
-    renderModels(false)
+    await openModels(false)
     expect((await providerCard('own_server')).queryByTestId('server-models')).toBeNull()
   })
 })
@@ -268,7 +270,7 @@ describe('a provider’s card, the fields a key carries', () => {
     setWorld({ keys: [keyWith(7, 'azure', { base_url: ENDPOINT })] })
     api.post.mockResolvedValue(ADDED)
     api.delete.mockResolvedValue({})
-    renderModels(false)
+    await openModels(false)
     const card = await providerCard('azure')
     fireEvent.click(card.getByRole('button', { name: 'Replace' }))
     expect(card.getByLabelText('Endpoint')).toHaveValue(ENDPOINT)
@@ -281,7 +283,7 @@ describe('a provider’s card, the fields a key carries', () => {
     setWorld({ keys: [keyWith(7, 'azure', { base_url: ENDPOINT })] })
     api.post.mockResolvedValue(ADDED)
     api.delete.mockResolvedValue({})
-    renderModels(false)
+    await openModels(false)
     const card = await providerCard('azure')
     fireEvent.click(card.getByRole('button', { name: 'Replace' }))
     fireEvent.change(card.getByLabelText('Endpoint'), { target: { value: OTHER_ENDPOINT } })
@@ -291,14 +293,14 @@ describe('a provider’s card, the fields a key carries', () => {
 
   it('a saved key without an endpoint leaves the field empty', async () => {
     setWorld({ keys: [savedKey(7, 'azure')] })
-    renderModels(false)
+    await openModels(false)
     expect((await providerCard('azure')).getByLabelText('Endpoint')).toHaveValue('')
   })
 
   it('a new Azure key carries its endpoint, with the install’s note on what it must be', async () => {
     setWorld()
     api.post.mockResolvedValue(savedKey(9, 'azure'))
-    renderModels(false)
+    await openModels(false)
     const card = await providerCard('azure')
     expect(card.getByTestId('key-address-field')).toHaveTextContent(GUARDED)
     fireEvent.change(card.getByLabelText('Endpoint'), { target: { value: ENDPOINT } })
@@ -308,7 +310,7 @@ describe('a provider’s card, the fields a key carries', () => {
 
   it('a provider at a fixed address has no endpoint field', async () => {
     setWorld()
-    renderModels(false)
+    await openModels(false)
     const card = await providerCard('openai')
     expect(card.queryByTestId('key-address-field')).toBeNull()
     expect(card.queryByTestId('key-workspace-field')).toBeNull()
@@ -317,7 +319,7 @@ describe('a provider’s card, the fields a key carries', () => {
   it('an organization key carries the workspace it bills', async () => {
     setWorld()
     api.post.mockResolvedValue(savedKey(9, 'anthropic'))
-    renderModels(false)
+    await openModels(false)
     const card = await providerCard('anthropic')
     fireEvent.change(card.getByLabelText('Workspace ID'), { target: { value: ' wrkspc_billed ' } })
     await saveKey(card, 'typed-anthropic-value')
@@ -329,7 +331,7 @@ describe('a provider’s card, the fields a key carries', () => {
   it('your own model server’s address is saved alone, its key empty', async () => {
     setWorld()
     api.post.mockResolvedValue(savedKey(9, 'own_server'))
-    renderModels(false)
+    await openModels(false)
     const card = await providerCard('own_server')
     fireEvent.change(card.getByLabelText('Address'), { target: { value: SERVER } })
     await act(async () => { fireEvent.click(card.getByRole('button', { name: 'Save address' })) })
@@ -349,7 +351,7 @@ describe('your own server’s Save address never loses a key', () => {
   it('sends the key typed above it with the address', async () => {
     setWorld()
     api.post.mockResolvedValue({ ...keyed(9), validation: { valid: true, message: 'ok' } })
-    renderModels(false)
+    await openModels(false)
     const card = await providerCard('own_server')
     typeKey(card)
     fireEvent.change(card.getByLabelText('Address'), { target: { value: SERVER } })
@@ -362,7 +364,7 @@ describe('your own server’s Save address never loses a key', () => {
     setWorld({ keys: [keyed(7)] })
     api.post.mockResolvedValue({ ...keyed(9), validation: { valid: true, message: 'ok' } })
     api.delete.mockResolvedValue({})
-    renderModels(false)
+    await openModels(false)
     const card = await providerCard('own_server')
     fireEvent.click(card.getByRole('button', { name: 'Replace' }))
     typeKey(card)
@@ -377,7 +379,7 @@ describe('your own server’s Save address never loses a key', () => {
     ['a typed key cancelled', true],
   ])('with a key saved and %s, sends nothing and says to type the key again', async (_, cancelled) => {
     setWorld({ keys: [keyed(7)] })
-    renderModels(false)
+    await openModels(false)
     const card = await providerCard('own_server')
     if (cancelled) {
       fireEvent.click(card.getByRole('button', { name: 'Replace' }))
@@ -394,7 +396,7 @@ describe('your own server’s Save address never loses a key', () => {
     setWorld({ keys: [keyWith(7, 'own_server', { base_url: SERVER })] })
     api.post.mockResolvedValue({ ...keyWith(9, 'own_server', {}), ...REFUSED })
     api.delete.mockResolvedValue({})
-    renderModels(false)
+    await openModels(false)
     const card = await providerCard('own_server')
     await saveAddress(card)
     expect(api.post).toHaveBeenCalledWith('/api/keys', { provider: 'own_server', api_key: '', base_url: SERVER })
@@ -408,7 +410,7 @@ describe('a provider’s card, Azure’s deployments for this workspace', () => 
 
   it('are listed without actions, with why, while the workspace is not on its own Azure key', async () => {
     setWorld({}, [azure('install_key')])
-    renderModels(false)
+    await openModels(false)
     const list = (await providerCard('azure')).getByTestId('azure-workspace')
     expect(list).toHaveAttribute('data-writable', 'false')
     expect(list).toHaveAttribute('data-notice', NOT_ON_OWN_KEY)
@@ -416,7 +418,7 @@ describe('a provider’s card, Azure’s deployments for this workspace', () => 
 
   it('are named and changed on the workspace’s own Azure key', async () => {
     setWorld({}, [azure('own_key')])
-    renderModels(false)
+    await openModels(false)
     const list = (await providerCard('azure')).getByTestId('azure-workspace')
     expect(list).toHaveAttribute('data-writable', 'true')
     expect(list).toHaveAttribute('data-notice', '')
@@ -424,7 +426,7 @@ describe('a provider’s card, Azure’s deployments for this workspace', () => 
 
   it('say the lock’s reason when workspace keys are kept to the install', async () => {
     setWorld({ policy: policy({ workspace_keys: KEPT_REASON }) }, [azure('own_key')])
-    renderModels(false)
+    await openModels(false)
     const list = (await providerCard('azure')).getByTestId('azure-workspace')
     expect(list).toHaveAttribute('data-writable', 'false')
     expect(list).toHaveAttribute('data-notice', KEPT_REASON)
@@ -432,7 +434,7 @@ describe('a provider’s card, Azure’s deployments for this workspace', () => 
 
   it('are not drawn for a person who reads the section only', async () => {
     setWorld({}, [azure('own_key')])
-    renderModels(false, true)
+    await openModels(false, true)
     expect((await providerCard('azure')).queryByTestId('azure-workspace')).toBeNull()
   })
 })
@@ -442,7 +444,7 @@ describe('a provider’s card keeps what a key write said when the keys are read
 
   it('a first key that fails its check: the reason stays once the stored, inactive key is read back', async () => {
     setWorld({ keys: [] })
-    renderModels(false)
+    await openModels(false)
     const card = await providerCard('anthropic')
     routeReads(api.get, { keys: [keyWith(9, 'anthropic', { is_active: false })] })
     api.post.mockResolvedValue({ ...keyWith(9, 'anthropic', { is_active: false }), ...failedCheck })
@@ -455,7 +457,7 @@ describe('a provider’s card keeps what a key write said when the keys are read
 
   it('a replace whose old key could not be deleted: the warning stays once both keys are read back', async () => {
     setWorld({ keys: [savedKey(7, 'anthropic')] })
-    renderModels(false)
+    await openModels(false)
     const card = await providerCard('anthropic')
     routeReads(api.get, { keys: [keyWith(9, 'anthropic', { set_by_name: 'Second Setter' }), savedKey(7, 'anthropic')] })
     api.post.mockResolvedValue({ ...keyWith(9, 'anthropic', {}), validation: { valid: true, message: 'ok' } })
@@ -470,7 +472,7 @@ describe('a provider’s card keeps what a key write said when the keys are read
 
   it('a removal that deleted one key of two: the refusal stays once the other key is read back', async () => {
     setWorld({ keys: [savedKey(7, 'anthropic'), keyWith(8, 'anthropic', { set_by_name: 'Second Setter' })] })
-    renderModels(false)
+    await openModels(false)
     const card = await providerCard('anthropic')
     routeReads(api.get, { keys: [keyWith(8, 'anthropic', { set_by_name: 'Second Setter' })] })
     api.delete.mockResolvedValueOnce({}).mockRejectedValueOnce(refusal(404, 'Key not found'))

@@ -5,8 +5,10 @@ import type { ChartSeries } from '../chart-data'
 
 describe('CartesianChart axis & label sizing (PRD-312 Wave 1)', () => {
   it('shortens ISO-8601 timestamps to HH:MM within 24h and D Mon HH:MM across days', () => {
-    expect(formatCategoryTick('2026-12-21T23:08:55.262000+00:00', false)).toBe('23:08')
-    expect(formatCategoryTick('2026-12-21T23:08:55.262000+00:00', true)).toBe('21 Dec 23:08')
+    // 23:08 on 21 December where the reader is (PRD-315 2.10), as the server writes that moment.
+    const moment = new Date(2026, 11, 21, 23, 8, 55, 262).toISOString().replace('Z', '000+00:00')
+    expect(formatCategoryTick(moment, false)).toBe('23:08')
+    expect(formatCategoryTick(moment, true)).toBe('21 Dec 23:08')
     expect(formatCategoryTick('2026-12-21', false)).toBe('2026-12-21')
     expect(formatCategoryTick('Researcher', false)).toBe('Researcher')
   })

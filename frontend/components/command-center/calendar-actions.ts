@@ -43,6 +43,16 @@ export function isPausedItem(item: Pick<ScheduleItem, 'type' | 'paused'>): boole
   return item.type === 'task' && item.paused === true
 }
 
+/**
+ * What runs from `from` (milliseconds) on, soonest first: a paused task never runs, and an item with no time has no
+ * place in the order. The Calendar's Next up and the Schedule widget's Upcoming both read it (PRD-315 2.4), so they
+ * name the same item first.
+ */
+export function soonestFirst(items: readonly ScheduleItem[], from: number): ScheduleItem[] {
+  const at = (item: ScheduleItem) => (item.next_run_at ? new Date(item.next_run_at).getTime() : Number.NaN)
+  return items.filter((item) => !isPausedItem(item) && at(item) >= from).sort((a, b) => at(a) - at(b))
+}
+
 export function agentHref(agentId: number): string {
   return agentPageHref(agentId)
 }

@@ -12,7 +12,7 @@
 import { settingsSectionHref } from '@/lib/settings/sections'
 import type { SettingsGroupView, SettingsIconName, SettingsSection } from '@/lib/settings/sections'
 
-import { SETTINGS_REGISTER, settingAnchor } from './settings-register'
+import { searchedSettings, settingAnchor } from './settings-register'
 
 export type SettingsSearchKind = 'section' | 'setting'
 
@@ -59,7 +59,7 @@ export function sectionSearchEntries(groups: readonly SettingsGroupView[]): Sett
 }
 
 /**
- * One entry per setting of the register with a label, in a section the person has: in the list's order of
+ * One entry per setting of the register with a label and a row, in a section the person has: in the list's order of
  * sections, then the register's. Where it lives is its section and that section's group ("Limits · Workspace").
  * A section everyone has may hold the install's settings (`installSettings`): only the operator, who alone has the
  * Platform group, has rows for those.
@@ -72,8 +72,8 @@ export function settingSearchEntries(groups: readonly SettingsGroupView[]): Sett
 }
 
 function settingsOfSection(section: SettingsSection, groupLabel: string): SettingsSearchEntry[] {
-  return SETTINGS_REGISTER
-    .filter((setting) => setting.section === section.id && setting.label.trim() !== '')
+  return searchedSettings()
+    .filter((setting) => setting.section === section.id)
     .map((setting) => ({
       kind: 'setting' as const,
       label: setting.label,

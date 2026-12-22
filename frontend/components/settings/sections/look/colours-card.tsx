@@ -5,7 +5,7 @@
  * the contrast result of the whole look (every pair reads, or how many do not), and *Make the other tone from
  * this one* (OTHER_TONE_RULE: swap ground and ink, then mix), whose result is checked like any pick. While the
  * look's colours are Studio's own (the *Studio* preset), the fields show them, and the first change starts from
- * them.
+ * them. Closed, the card says the tone, and how many pairs do not read while any does not: Save is off then.
  */
 import { OUTLINE_BUTTON } from '@/components/settings/parts/chips'
 import { SettingRow } from '@/components/settings/parts/setting-row'
@@ -26,9 +26,13 @@ import { isGroupReadOnly, useLookEditor } from './look-editor'
 
 const TONE_OPTIONS = STUDIO_TONES.map((tone) => ({ value: tone, label: TONE_LABELS[tone] }))
 
+/** How many of the look's colour pairs do not read. */
+function useFailingPairs(): number {
+  return useLookEditor().errors.filter((error) => colourPlaceOf(error.path) !== null).length
+}
+
 function ContrastSummary() {
-  const { errors } = useLookEditor()
-  const failing = errors.filter((error) => colourPlaceOf(error.path) !== null).length
+  const failing = useFailingPairs()
   return (
     <p role="status" data-testid="look-contrast-summary"
       className={failing > 0 ? 'm-0 py-3 text-[13px] text-destructive' : 'm-0 py-3 text-[13px] text-muted-foreground'}>
@@ -58,8 +62,10 @@ export function ColoursCard({ opening }: { readonly opening: CardOpening }) {
   const editor = useLookEditor()
   const { tone, setTone } = useEditingTone()
   const readOnly = isGroupReadOnly(editor, 'colours')
+  const failing = useFailingPairs()
+  const summary = failing > 0 ? `${TONE_LABELS[tone]}. ${pairsFail(failing)}` : TONE_LABELS[tone]
   return (
-    <GroupCard group="colours" opening={opening} summary={TONE_LABELS[tone]}>
+    <GroupCard group="colours" opening={opening} summary={summary}>
       <SettingRow
         label={EDITING_TONE} testId="look-colours-tone"
         control={(ids) => <Choice ids={ids} options={TONE_OPTIONS} value={tone} onChange={(next) => setTone(next as StudioTone)} />}

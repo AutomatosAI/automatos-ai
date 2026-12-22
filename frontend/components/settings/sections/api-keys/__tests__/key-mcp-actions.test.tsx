@@ -39,11 +39,14 @@ function key(changes: Partial<SdkApiKey> = {}): SdkApiKey {
 
 function renderRow(apiKey: SdkApiKey) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
+  const view = render(
     <QueryClientProvider client={client}>
       <KeyRow apiKey={apiKey} readOnly onRevoked={vi.fn().mockResolvedValue(undefined)} />
     </QueryClientProvider>,
   )
+  // The key's line opens its detail, where this control is (PRD-315 1.16).
+  fireEvent.click(screen.getByRole('button', { name: apiKey.name }))
+  return view
 }
 
 const opener = () => screen.getByRole('button', { name: KEY_CALLS_TITLE })

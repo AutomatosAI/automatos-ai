@@ -189,6 +189,30 @@ describe('CalendarTab — kinds, lanes, legend', () => {
     expect(lanes).toEqual(['5', '5', '5', '5', '5'])
   })
 
+  // PRD-315 2.11: the dots took the card's second line, and its names were the line cut in half.
+  it('a stacked card is tall enough for its names and its dots', () => {
+    feed.items = ['Vector', 'QA', 'Fixer'].map((n, i) => routine(10 + i, n, 1440, midToday()))
+    const { container } = render(<CalendarTab />)
+    const card = container.querySelector<HTMLElement>('.cc-cal-group')!
+    expect(card.style.height).toBe('44px')
+    expect(Array.from(card.children).map((line) => line.className.split(' ')[0])).toEqual(['nm', 'ttl', 'agents'])
+    expect(card.querySelector('.ttl')!.textContent).toBe('Vector, QA, Fixer')
+    expect(card.querySelector('.nm')).toHaveClass('truncate')
+  })
+
+  it('a stacked card stops where the next item starts, and gives up its dots before its names', () => {
+    const at = midToday()
+    feed.items = [
+      ...['Vector', 'QA', 'Fixer'].map((n, i) => routine(10 + i, n, 1440, at)),
+      deadline(42, 'Fix the calendar', new Date(at.getTime() + 54 * 60_000)),
+    ]
+    const { container } = render(<CalendarTab />)
+    const card = container.querySelector<HTMLElement>('.cc-cal-daycol.today .cc-cal-group')!
+    expect(parseFloat(card.style.height)).toBeCloseTo((54 / 60) * 44)
+    expect(card.querySelector('.ttl')!.textContent).toBe('Vector, QA, Fixer')
+    expect(card.querySelectorAll('.agent-dot')).toHaveLength(0)
+  })
+
   it('a short event box is tall enough for its two lines', () => {
     feed.items = [deadline(1, 'Short', new Date(midToday().getTime() + 60 * 60_000))]
     const { container } = render(<CalendarTab />)

@@ -1,7 +1,8 @@
 """PRD-299 US-301 (analytics): a server key holding analytics:read reads its workspace's numbers over MCP.
 
-The analytics actions count, sum and average the workspace's model calls (``llm_usage``) and runs
-(``workflow_executions``); neither table carries a team or a person. Through POST /api/v1/mcp:
+The analytics actions count, sum and average the workspace's model calls (``llm_usage``), runs
+(``workflow_executions``) and, for the success rate, Missions (``orchestration_runs``, PRD-315 3.2); an answer
+carries no team and no person. Through POST /api/v1/mcp:
 
 - each of the fourteen actions answers the key's own workspace's numbers, and another workspace's model,
   agent or agent type never appears in an answer;
@@ -43,7 +44,8 @@ from tests.helpers_prd299 import (
 ANALYTICS = ("mcp:connect", "analytics:read")
 ANALYTICS_AND_AGENTS = ("mcp:connect", "analytics:read", "agents:read")
 AGENTS = ("mcp:connect", "agents:read")
-TABLES = ("tool_execution_logs", "workflow_executions", "llm_usage", "documents", "agents", "sdk_api_keys")
+TABLES = ("tool_execution_logs", "orchestration_runs", "workflow_executions", "llm_usage", "documents", "agents",
+          "sdk_api_keys")
 OWN_TYPE, OWN_MODEL = "recruiting", "own-model"
 SECOND_TYPE = "writing"
 ELSEWHERE = "elsewhere"  # every name, model and type seeded in the other workspace carries it
@@ -109,6 +111,13 @@ def _runs(s, ws, agent, completed, failed, pending, seconds=RUN_SECONDS):
                                  completed_at=done) for status, done in plan])
 
 
+def _missions(s, ws, *states):
+    from core.models.orchestration import OrchestrationRun
+
+    s.add_all([OrchestrationRun(workspace_id=UUID(ws), goal="Fill the open roles", state=state, config={},
+                                created_by="user_owner", plan={"tasks": []}) for state in states])
+
+
 def _documents(s, ws, visibilities):
     from core.models import Document
 
@@ -119,11 +128,13 @@ def _documents(s, ws, visibilities):
 
 def _seed_own(new_session, ws):
     """One recruiter; two model calls of 100 tokens and $0.25 each; five runs: three of two minutes, one
-    failed, one pending; three documents: one shared, one a team's, one a person's."""
+    failed, one pending; five Missions: three completed, one failed, one running; three documents: one shared, one
+    a team's, one a person's."""
     s = new_session()
     recruiter = _agent(s, ws, "Recruiter", OWN_TYPE)
     _usage(s, ws, recruiter, OWN_MODEL, rows=2, cost=0.25)
     _runs(s, ws, recruiter, completed=3, failed=1, pending=1)
+    _missions(s, ws, "completed", "completed", "completed", "failed", "running")
     _documents(s, ws, [([], True), (["finance"], True), ([], False)])
     s.commit()
     s.close()
@@ -137,6 +148,7 @@ def _seed_elsewhere(new_session, ws):
     _agent(s, ws, f"{ELSEWHERE} Idle", f"{ELSEWHERE}-type", status="inactive")
     _usage(s, ws, agent, f"{ELSEWHERE}-model", rows=3, cost=7.0)
     _runs(s, ws, agent, completed=1, failed=4, pending=2, seconds=600)
+    _missions(s, ws, "completed", "failed", "failed")
     _documents(s, ws, [([], True)])
     s.commit()
     s.close()
@@ -209,7 +221,9 @@ def test_a_key_reads_its_own_workspaces_usage_and_cost_and_never_anothers(floor)
 def test_a_key_reads_its_own_workspaces_runs_and_never_anothers(floor):
     answers = _answers(floor)
     success = answers["platform_get_success_rate"]
-    assert (success["value"], success["total_executions"], success["successful_executions"]) == (60.0, 5, 3)
+    # Of the finished Missions, three of four completed; the one still running is in the count and not the rate.
+    assert (success["value"], success["total_executions"], success["finished_executions"],
+            success["successful_executions"]) == (75.0, 5, 4, 3)
     assert answers["platform_get_completion_time"]["value"] == RUN_SECONDS / 60
     assert answers["platform_get_error_rates"]["error_rates"] == {ALL_AGENT_TYPES: {
         "error_rate": 20.0, "total_executions": 5, "failed_executions": 1, "status": "critical"}}

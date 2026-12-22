@@ -1,0 +1,117 @@
+/**
+ * PRD-315 3.7 — CodeGraph with no project is one card with the button that adds the first, in place of figures at zero
+ * and empty tabs. It waits for the server before it says there are none, and a failed read is not "none".
+ */
+import type { ReactNode } from 'react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const api = vi.hoisted(() => ({ codegraphListProjects: vi.fn(), codegraphIndexGithub: vi.fn() }))
+const toastError = vi.hoisted(() => vi.fn())
+vi.mock('@/lib/api-client', () => ({ apiClient: api }))
+vi.mock('sonner', () => ({ toast: { error: toastError, success: vi.fn() } }))
+vi.mock('../CodeGraphVisualization', () => ({ CodeGraphVisualization: () => null }))
+vi.mock('@/components/theme-host/placement-slot', () => ({
+  EMPTY_STATE_MASCOT_SLOT: 'empty-state.mascot@1', usePlacementBase: () => ({}), PlacementSlot: ({ fallback }: { fallback: ReactNode }) => fallback,
+}))
+
+import { CodeGraphPanel } from '../CodeGraphPanel'
+
+const PROJECT = {
+  id: 1, name: 'sample-project', source_type: 'github', source_url: 'https://github.com/example/sample', branch: 'main', language: 'python',
+  total_files: 12, total_symbols: 3400, total_relationships: 900, last_indexed: '2026-01-02T00:00:00Z', index_duration_seconds: 3, status: 'active',
+}
+const indexButtons = () => screen.queryAllByRole('button', { name: 'Index GitHub Repo' })
+const fill = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+const submit = () => act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Index Repository' })) })
+
+async function openDialogFromEmptyCard() {
+  render(<CodeGraphPanel />)
+  await screen.findByText('No projects yet')
+  fireEvent.click(indexButtons()[0])
+  await screen.findByRole('dialog')
+}
+
+beforeEach(() => {
+  api.codegraphListProjects.mockReset().mockResolvedValue([])
+  api.codegraphIndexGithub.mockReset().mockResolvedValue({})
+  toastError.mockReset()
+  vi.spyOn(console, 'error').mockImplementation(() => undefined)
+})
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+describe('CodeGraph with no projects', () => {
+  it('is one card with the button that adds one: no figures at zero, no empty tabs', async () => {
+    render(<CodeGraphPanel />)
+    expect(await screen.findByText('No projects yet')).toBeInTheDocument()
+    expect(indexButtons()).toHaveLength(1)
+    expect(screen.queryByText('Files Indexed')).toBeNull()
+    expect(screen.queryByRole('tab')).toBeNull()
+  })
+
+  it('does not say there are none before the server has answered', async () => {
+    let answer: (projects: unknown[]) => void = () => undefined
+    api.codegraphListProjects.mockReturnValue(new Promise((resolve) => { answer = resolve }))
+    render(<CodeGraphPanel />)
+    expect(screen.getByText('Loading projects...')).toBeInTheDocument()
+    expect(screen.queryByText('No projects yet')).toBeNull()
+    await act(async () => { answer([PROJECT]) })
+    expect(screen.getByText('sample-project')).toBeInTheDocument()
+  })
+
+  it('a failed read says so, and can be tried again', async () => {
+    api.codegraphListProjects.mockRejectedValueOnce(new Error('The server did not answer'))
+    render(<CodeGraphPanel />)
+    expect(await screen.findByText('Unable to load your projects')).toBeInTheDocument()
+    expect(screen.getByText('The server did not answer')).toBeInTheDocument()
+    expect(screen.queryByText('No projects yet')).toBeNull()
+    expect(indexButtons()).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('No projects yet')).toBeInTheDocument()
+  })
+
+  it('the button indexes the first repository, and its figures and tabs then show', async () => {
+    await openDialogFromEmptyCard()
+    fill('Project Name', 'sample-project')
+    fill('GitHub Repository URL', 'https://github.com/example/sample.git')
+    api.codegraphListProjects.mockResolvedValue([PROJECT])
+    await submit()
+    expect(api.codegraphIndexGithub).toHaveBeenCalledWith({
+      project_name: 'sample-project', github_url: 'https://github.com/example/sample.git', branch: 'main', auth_token: undefined,
+      exclude_patterns: ['node_modules', '__pycache__', '.git', 'dist', 'build', '.next'],
+    })
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(await screen.findByText('Files Indexed')).toBeInTheDocument()
+    expect(screen.getAllByRole('tab')).toHaveLength(3)
+    expect(screen.getByText('sample-project')).toBeInTheDocument()
+  })
+
+  it('the dialog says what is missing and what the server refused, and keeps what was typed', async () => {
+    await openDialogFromEmptyCard()
+    await submit()
+    expect(screen.getByRole('alert')).toHaveTextContent('Project name and GitHub URL are required')
+    expect(api.codegraphIndexGithub).not.toHaveBeenCalled()
+    fill('Project Name', 'sample-project')
+    fill('GitHub Repository URL', 'https://github.com/example/private.git')
+    api.codegraphIndexGithub.mockRejectedValue(new Error('Repository not found'))
+    await submit()
+    expect(screen.getByRole('alert')).toHaveTextContent('Repository not found')
+    expect(screen.getByLabelText('Project Name')).toHaveValue('sample-project')
+    expect(toastError).not.toHaveBeenCalled()
+  })
+
+  it('says so in a toast when the dialog was closed before the server refused', async () => {
+    let refuse: (reason: Error) => void = () => undefined
+    await openDialogFromEmptyCard()
+    fill('Project Name', 'sample-project')
+    fill('GitHub Repository URL', 'https://github.com/example/private.git')
+    api.codegraphIndexGithub.mockReturnValue(new Promise((_resolve, reject) => { refuse = reject }))
+    await submit()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await act(async () => { refuse(new Error('Repository not found')) })
+    expect(toastError).toHaveBeenCalledWith('Could not index the repository', { description: 'Repository not found' })
+  })
+})

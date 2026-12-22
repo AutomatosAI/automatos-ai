@@ -8,23 +8,31 @@
  *   with the server's sentence).
  * - **This install's Azure deployments**: named, changed and removed here; the server refuses a write, in its own
  *   sentence, while the install cannot call Azure itself.
+ *
+ * Closed, the first says when the lists were last updated and the second how many deployments are named.
  */
+import { useCallback } from 'react'
+
 import { OUTLINE_BUTTON } from '@/components/settings/parts/chips'
 import { SettingRow } from '@/components/settings/parts/setting-row'
 import { InstallCard } from '@/components/settings/parts/settings-card'
+import type { CardOpening } from '@/components/settings/parts/use-card-state'
 import { AzureDeployments } from '@/components/settings/models/azure/azure-deployments'
 import {
-  INSTALL_DEPLOYMENTS, INSTALL_DEPLOYMENTS_DESCRIPTION,
+  DEPLOYMENTS_FAILED, INSTALL_DEPLOYMENTS, INSTALL_DEPLOYMENTS_DESCRIPTION, LOADING_DEPLOYMENTS,
 } from '@/components/settings/models/azure/deployment-copy'
+import { useAzureDeployments } from '@/components/settings/models/azure/use-azure-deployments'
 import { lastUpdated, readableTime } from '@/components/settings/models/models-summary'
 import type { ModelsSummaryAnswer } from '@/components/settings/models/models-summary'
 import { isSyncing, useCatalogSync } from '@/components/settings/models/use-catalog-sync'
 import { Button } from '@/components/ui/button'
 import {
   ALL_LISTS_LABEL, LIST_NEVER_UPDATED, MODEL_LISTS_DESCRIPTION, MODEL_LISTS_TITLE, NO_LIST_TO_UPDATE, UPDATE_LIST,
-  UPDATING_LIST, listUpdatedAt, updateListFor,
+  UPDATING_LIST, deploymentsNamedLine, listUpdatedAt, updateListFor,
 } from './copy'
+import { INSTALL_PARTS } from './models-cards'
 import { providerLabelsOf } from './provider-facts'
+import type { UnsavedParts } from './use-unsaved-parts'
 
 type CatalogSync = ReturnType<typeof useCatalogSync>
 
@@ -52,15 +60,21 @@ function ListRow({ label, help, providers, labels, sync, busy, testId }: ListRow
   )
 }
 
-export function ModelListsCard({ answer }: { readonly answer: ModelsSummaryAnswer | null }) {
+export interface ModelListsCardProps {
+  readonly answer: ModelsSummaryAnswer | null
+  readonly opening: CardOpening
+}
+
+export function ModelListsCard({ answer, opening }: ModelListsCardProps) {
   const sync = useCatalogSync()
   const providers = answer?.syncable ?? []
   const labels = providerLabelsOf(answer)
   const when = lastUpdated(answer?.last_synced)
+  const updated = when ? listUpdatedAt(readableTime(when)) : LIST_NEVER_UPDATED
   return (
-    <InstallCard alwaysOpen title={MODEL_LISTS_TITLE} description={MODEL_LISTS_DESCRIPTION} testId="model-lists-card">
+    <InstallCard title={MODEL_LISTS_TITLE} description={MODEL_LISTS_DESCRIPTION} summary={updated} testId="model-lists-card" {...opening}>
       <ListRow
-        label={ALL_LISTS_LABEL} help={when ? listUpdatedAt(readableTime(when)) : LIST_NEVER_UPDATED}
+        label={ALL_LISTS_LABEL} help={updated}
         providers={providers} labels={labels} sync={sync} busy={sync.isLoading} testId="model-list-all"
       />
       {providers.length === 0 && <p className="m-0 py-3 text-[13px] text-muted-foreground">{NO_LIST_TO_UPDATE}</p>}
@@ -74,10 +88,20 @@ export function ModelListsCard({ answer }: { readonly answer: ModelsSummaryAnswe
   )
 }
 
-export function InstallAzureCard() {
+/** The install's deployments; the card carries their title and line, so the list inside repeats neither (PRD-315 1.8). */
+export function InstallAzureCard({ typed, opening }: { readonly typed: UnsavedParts; readonly opening: CardOpening }) {
+  const { list } = useAzureDeployments('install')
+  const { report } = typed
+  const onTyped = useCallback((holds: boolean) => report(INSTALL_PARTS.azure, holds), [report])
+  const named = list.data ? deploymentsNamedLine(list.data.length) : list.isError ? DEPLOYMENTS_FAILED : LOADING_DEPLOYMENTS
   return (
-    <InstallCard alwaysOpen title={INSTALL_DEPLOYMENTS} description={INSTALL_DEPLOYMENTS_DESCRIPTION} testId="install-azure-card">
-      <AzureDeployments scope="install" title={INSTALL_DEPLOYMENTS} description={INSTALL_DEPLOYMENTS_DESCRIPTION} writable />
+    <InstallCard
+      title={INSTALL_DEPLOYMENTS} description={INSTALL_DEPLOYMENTS_DESCRIPTION} summary={named} testId="install-azure-card"
+      unsaved={typed.unsaved.includes(INSTALL_PARTS.azure)} {...opening}
+    >
+      <div className="py-3">
+        <AzureDeployments scope="install" writable onTyped={onTyped} />
+      </div>
     </InstallCard>
   )
 }

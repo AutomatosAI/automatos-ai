@@ -3,9 +3,12 @@
 /**
  * PRD-301 §4.7 (US-302 to US-304) — the look editor on the section frame, shared by You › Look and Workspace look:
  * the read (GET /api/themes/studio-look), the loading shape and a failed read with Retry (then no form, so a failed
- * read is never saved over a real look), the draft as the section's one Save part, the main column (the head, the
- * presets, in You › Look the person's saved looks, the four group cards with Open all and Close all) and the side column (the live preview, and how the
- * layers work with the way to the other section).
+ * read is never saved over a real look), the draft as the section's one Save part, the main column (the head, then
+ * with Open all and Close all the presets, in You › Look the person's saved looks, and the four group cards) and the
+ * side column (the live preview, and how the layers work with the way to the other section).
+ *
+ * Every card starts closed, saying what it holds, and comes back as it was left. Look and Workspace look each keep
+ * their own memory of it (PRD-315 1.10, 1.13).
  *
  * The editor's state is held above the frame, so the main column and the preview in the side column read one
  * draft; its Save part registers inside the frame's draft. Workspace look is read-only for anyone the server says
@@ -33,13 +36,16 @@ import { LookEditorProvider } from './look-editor'
 import { LookHead } from './look-head'
 import { LookPreview } from './look-preview'
 import { PresetsRow } from './presets-row'
-import { SavedLooksRow } from './saved-looks-row'
+import { SAVED_LOOKS_CARD, SavedLooksRow } from './saved-looks-row'
 import { ShapeCard } from './shape-card'
-import { LOOK_AREAS, useLookDraftPart, useLookEditorState } from './use-look-draft'
+import { LOOK_AREAS, PRESETS_AREA, useLookDraftPart, useLookEditorState } from './use-look-draft'
 import type { LookEditorState } from './use-look-draft'
 
 const LOADING_CARDS: LoadingCards = { main: 3, side: 1 }
-const CARD_IDS: readonly string[] = LOOK_GROUPS
+const CARDS_OF: Readonly<Record<LookLayer, readonly string[]>> = {
+  mine: [PRESETS_AREA, SAVED_LOOKS_CARD, ...LOOK_GROUPS],
+  workspace: [PRESETS_AREA, ...LOOK_GROUPS],
+}
 const SECTION_OF: Readonly<Record<LookLayer, SettingsSectionId>> = { mine: 'look', workspace: 'workspace-look' }
 
 /** How a section stores its draft: the person's fields, or the workspace look and its locks. */
@@ -51,13 +57,14 @@ export interface LookEditorWrite {
 
 function LookMain({ editorState }: { readonly editorState: LookEditorState }) {
   useLookDraftPart(editorState)
-  const cards = useCardState(CARD_IDS, 'open')
+  const { layer } = editorState.editor
+  const cards = useCardState(CARDS_OF[layer], 'closed', `settings.${SECTION_OF[layer]}`)
   return (
-    <div className="flex flex-col gap-4" data-testid={`look-editor-${editorState.editor.layer}`}>
+    <div className="flex flex-col gap-4" data-testid={`look-editor-${layer}`}>
       <LookHead />
-      <PresetsRow />
-      {editorState.editor.layer === 'mine' && <SavedLooksRow />}
       <OpenCloseAll cards={cards} />
+      <PresetsRow opening={cards.bind(PRESETS_AREA)} />
+      {layer === 'mine' && <SavedLooksRow opening={cards.bind(SAVED_LOOKS_CARD)} />}
       <ColoursCard opening={cards.bind('colours')} />
       <FontsCard opening={cards.bind('fonts')} />
       <ShapeCard opening={cards.bind('shape')} />

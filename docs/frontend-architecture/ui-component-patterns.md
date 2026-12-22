@@ -28,6 +28,8 @@ This document describes the reusable UI component patterns used throughout the A
 
 For state management patterns and React Query usage, see [19.2 State Management](). For API client patterns, see [19.3 API Client]().
 
+How long a page may be, when its cards fold, and where its tabs and numbers go are in [Page Rules](page-rules.md).
+
 ---
 
 ## Shared Component Library

@@ -66,7 +66,9 @@ vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: v
 
 import { SECTION_SAVE_BAR_TEST_ID } from '@/components/settings/parts/section-frame'
 import { MANAGERS_ONLY } from '../copy'
-import { KEPT_REASON, MODEL_LOCK_REASON, REGISTRY, policy, renderModels, routeReads, savedKey } from './models-world'
+import {
+  KEPT_REASON, MODEL_LOCK_REASON, REGISTRY, actionButtons, openModels, policy, renderModels, routeReads, savedKey,
+} from './models-world'
 import type { World } from './models-world'
 
 function setWorld(world: World = {}) {
@@ -86,6 +88,7 @@ function saveBar() {
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
   Object.values(api).forEach((fn) => fn.mockReset())
   Object.values(settingsApi).forEach((fn) => fn.mockReset())
   policyApi.fetchModelPolicyResult.mockReset()
@@ -102,10 +105,11 @@ describe('Settings → Models, who sees what', () => {
   // or admin); the role itself is the shell's to turn into `readOnly`, tested with the shell.
   it('an owner or admin changes the workspace’s keys and switches, with no install card and no Save bar', async () => {
     setWorld()
-    renderModels(false, false)
+    await openModels(false, false)
     const openai = await providerCard('openai')
     expect(openai.getByTestId('new-secret-form')).toBeInTheDocument()
     expect(within(openai.getByTestId('own-key-switch')).getByRole('switch')).toBeInTheDocument()
+    expect(screen.queryByTestId('install-group')).toBeNull()
     expect(screen.queryByTestId('install-card-orchestrator_llm')).toBeNull()
     expect(screen.queryByTestId('model-lists-card')).toBeNull()
     expect(screen.queryByTestId('install-azure-card')).toBeNull()
@@ -115,11 +119,11 @@ describe('Settings → Models, who sees what', () => {
 
   it('an editor or viewer reads every row with who can change it: no buttons, no field, no Save bar', async () => {
     setWorld({ keys: [savedKey(7, 'anthropic')] })
-    renderModels(false, true)
+    await openModels(false, true)
     const anthropic = await providerCard('anthropic')
     expect(anthropic.getByTestId('secret-state')).toHaveTextContent('Set')
     const cards = within(screen.getByTestId('provider-cards'))
-    expect(cards.queryAllByRole('button')).toHaveLength(0)
+    expect(actionButtons(screen.getByTestId('provider-cards'))).toHaveLength(0)
     expect(cards.queryAllByRole('switch')).toHaveLength(0)
     expect(cards.queryAllByRole('textbox')).toHaveLength(0)
     expect(cards.getAllByText(MANAGERS_ONLY).length).toBeGreaterThan(0)
@@ -135,7 +139,7 @@ describe('Settings → Models, a workspace key', () => {
   it('is saved on its own with its own Save, and the form has no Save bar', async () => {
     setWorld()
     api.post.mockResolvedValue(savedKey(9, 'openai'))
-    renderModels(false)
+    await openModels(false)
     const openai = await providerCard('openai')
     fireEvent.change(openai.getByLabelText('New value for API key'), { target: { value: ' typed-key-value ' } })
     expect(saveBar()).toBeNull()
@@ -147,7 +151,7 @@ describe('Settings → Models, a workspace key', () => {
 
   it('is never sent empty', async () => {
     setWorld()
-    renderModels(false)
+    await openModels(false)
     const openai = await providerCard('openai')
     const save = openai.getByRole('button', { name: 'Save key' })
     expect(save).toBeDisabled()
@@ -160,7 +164,7 @@ describe('Settings → Models, a workspace key', () => {
   it('is removed only after asking once', async () => {
     setWorld({ keys: [savedKey(7, 'anthropic')] })
     api.delete.mockResolvedValue(undefined)
-    renderModels(false)
+    await openModels(false)
     const anthropic = await providerCard('anthropic')
     fireEvent.click(anthropic.getByRole('button', { name: 'Remove' }))
     expect(api.delete).not.toHaveBeenCalled()
@@ -174,7 +178,7 @@ describe('Settings → Models, a workspace key', () => {
 describe('Settings → Models, locked controls', () => {
   it('draws each locked control as a locked row with the server’s reason, and hides none', async () => {
     setWorld({ policy: policy({ workspace_keys: KEPT_REASON, use_own_key: KEPT_REASON, model: MODEL_LOCK_REASON }) })
-    renderModels(false)
+    await openModels(false)
     const openai = await providerCard('openai')
     const key = within(openai.getByTestId('workspace-key'))
     expect(key.getByTestId('setting-row-locked')).toHaveTextContent(KEPT_REASON)

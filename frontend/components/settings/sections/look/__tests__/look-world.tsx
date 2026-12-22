@@ -64,6 +64,11 @@ export async function pressSave(): Promise<void> {
   await act(async () => { fireEvent.click(within(bar).getByRole('button', { name: 'Save' })) })
 }
 
+/** Opens every card of the editor: they start closed (PRD-315 1.13). */
+export function openAllCards(): void {
+  fireEvent.click(screen.getByRole('button', { name: 'Open all' }))
+}
+
 export function group(name: 'colours' | 'fonts' | 'shape' | 'density') {
   return within(screen.getByTestId(`look-group-${name}`))
 }
