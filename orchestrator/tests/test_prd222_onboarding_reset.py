@@ -35,6 +35,7 @@ from services.onboarding_state import (
     advance_onboarding_stage,
     reset_onboarding,
 )
+from tests.helpers_audit_rows import no_legal_holds
 
 
 # --------------------------------------------------------------------------- #
@@ -73,6 +74,11 @@ class _Savepoint:
 
     def rollback(self):
         pass
+
+
+@pytest.fixture(autouse=True)
+def without_holds(monkeypatch):
+    no_legal_holds(monkeypatch)
 
 
 class _FakeDB:

@@ -63,6 +63,7 @@ from core.auth.hybrid import get_request_context_hybrid  # noqa: E402
 from core.database.database import get_db  # noqa: E402
 from services.proactive import follow_ups  # noqa: E402
 from services.proactive.decision_text import STRINGS  # noqa: E402
+from tests.helpers_audit_rows import remove_audit_rows  # noqa: E402
 
 LIST = "/api/proactive/follow-ups"
 CANCEL = "/api/proactive/follow-ups/{}/cancel"
@@ -157,7 +158,8 @@ def _row(s, ws, *, user, chat, agent, minutes, status="active", deliver_as="foll
 
 def _sweep(new_session, workspaces, clerks):
     s = new_session.sweep()
-    for table in ("audit_logs", "agent_scheduled_tasks", "chats", "workspace_members", "agents"):
+    remove_audit_rows(s, "CAST(workspace_id AS text) = ANY(:w)", w=workspaces)
+    for table in ("agent_scheduled_tasks", "chats", "workspace_members", "agents"):
         s.execute(text(f"DELETE FROM {table} WHERE CAST(workspace_id AS text) = ANY(:w)"), {"w": workspaces})
     s.execute(text("DELETE FROM workspaces WHERE CAST(id AS text) = ANY(:w)"), {"w": workspaces})
     s.execute(text("DELETE FROM users WHERE clerk_user_id = ANY(:c)"), {"c": clerks})

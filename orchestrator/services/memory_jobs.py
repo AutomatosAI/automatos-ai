@@ -1,7 +1,7 @@
 """
 MemoryJobScheduler — Background Jobs for Unified Memory (PRD-79)
 ================================================================
-Nine recurring jobs, each a job kind with a platform schedule (PRD-276 Wave 2c): the
+Ten recurring jobs, each a job kind with a platform schedule (PRD-276 Wave 2c): the
 scheduler only queues a slot, and a worker runs it. Each catches up ``latest``: every job sweeps
 all workspaces, so one run after downtime does what the missed runs would have.
 
@@ -21,7 +21,8 @@ all workspaces, so one run after downtime does what the missed runs would have.
 
 4. **Archival** (monthly), 5. **audit retention** (PRD-196 S5), 6. **Qdrant snapshot** (daily,
    PRD-197 S3), 7. **substrate metrics prune** (PRD-197 S4), 8. **thread checkpoints**
-   (PRD-206 S2) and 9. **module record retention** (PRD-288 D37).
+   (PRD-206 S2), 9. **module record retention** (PRD-288 D37) and 10. **audit sealing** (each
+   minute, PRD-313).
 
 All are resilient: one workspace failure does not stop the others. A run that fails as a whole is
 logged and raised, so the queue retries it with the kind's backoff. Synchronous database work runs
@@ -31,6 +32,7 @@ in a thread, off the worker's loop, which renews every running job's lease.
 import asyncio
 import logging
 from datetime import timezone
+from functools import partial
 from typing import Any, Callable, Dict, Optional, Tuple
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -47,6 +49,9 @@ _JOBS: Tuple[Tuple[str, str, str, Optional[str]], ...] = (
     ("memory_l2_l3_promotion", "memory.promotion", "_run_promotion", None),
     ("memory_graphify_archival", "memory.archival", "_run_archival", "MEMORY_ARCHIVAL_ENABLED"),
     ("audit_retention_sweep", "audit.retention_sweep", "_run_audit_retention", None),  # PRD-196 S5
+    ("other_logs_retention", "audit.other_logs_sweep", "_run_other_logs_retention", None),  # PRD-313 US-304
+    ("audit_check", "audit.check", "_run_audit_check", None),  # PRD-313 US-305
+    ("audit_sealing", "audit.seal", "_run_audit_sealing", None),  # PRD-313 US-205
     ("memory_qdrant_snapshot", "memory.snapshot", "_run_snapshot", "MEMORY_SNAPSHOT_ENABLED"),  # PRD-197 S3
     ("substrate_metrics_prune", "substrate.metrics_prune", "_run_substrate_prune", None),  # PRD-197 S4
     ("thread_checkpoint_sweep", "memory.thread_checkpoints", "_run_thread_checkpoints",
@@ -73,6 +78,9 @@ def _trigger(kind: str, config: Any) -> Any:
                                                hour=setting("MEMORY_ARCHIVAL_CRON_HOUR", 3), minute=0,
                                                timezone=timezone.utc),
         "audit.retention_sweep": lambda: interval(seconds=setting("AUDIT_RETENTION_SWEEP_INTERVAL_SECONDS", 86400)),
+        "audit.other_logs_sweep": lambda: interval(seconds=setting("AUDIT_RETENTION_SWEEP_INTERVAL_SECONDS", 86400)),
+        "audit.check": lambda: interval(seconds=setting("AUDIT_RETENTION_SWEEP_INTERVAL_SECONDS", 86400)),
+        "audit.seal": lambda: interval(seconds=setting("AUDIT_SEAL_INTERVAL_SECONDS", 60)),
         "memory.snapshot": lambda: CronTrigger(hour=setting("MEMORY_SNAPSHOT_CRON_HOUR_UTC", 4), minute=0,
                                                timezone=timezone.utc),
         "substrate.metrics_prune": lambda: interval(seconds=setting("SUBSTRATE_METRICS_PRUNE_INTERVAL_SECONDS", 86400)),
@@ -328,12 +336,26 @@ class MemoryJobScheduler:
 
     async def _run_audit_retention(self):
         """PRD-196 S5: hard-delete audit_logs rows past the retention floor and
-        write one summary row per affected workspace, on a session of its own
-        in a thread (the worker's loop renews every running job's lease)."""
+        write one summary row per affected workspace. First it seals any row the job of each minute missed
+        (PRD-313 §4.6); then it tidies up after a workspace or account that was deleted some other way (§4.5), and last it does
+        what waited for a legal hold that is lifted (US-303).
+        A row that could not be sealed still expires on time, so a failed sealing is raised only at the end.
+        Each on a session of its own in a thread (the worker's loop renews every running job's lease)."""
+        from services import audit_erasure
         from services.audit_retention import sweep_expired_audit_logs
+        from services.audit_sealing import seal_new_rows
+        from services.waiting_erasures import run_waiting
 
+        not_sealed: Optional[Exception] = None
+        try:
+            await asyncio.to_thread(_on_own_session, partial(seal_new_rows, every_row=True))
+        except Exception as exc:
+            logger.error("[MemoryJobs] Sealing before the audit retention sweep failed", exc_info=True)
+            not_sealed = exc
         try:
             result = await asyncio.to_thread(_on_own_session, sweep_expired_audit_logs)
+            await asyncio.to_thread(_on_own_session, audit_erasure.tidy)
+            await asyncio.to_thread(run_waiting)
         except Exception:
             logger.error("[MemoryJobs] Audit retention sweep failed", exc_info=True)
             raise
@@ -343,6 +365,34 @@ class MemoryJobScheduler:
             result.get("workspaces_affected", 0),
             result.get("cutoff"),
         )
+        if not_sealed is not None:
+            raise not_sealed
+
+    async def _run_audit_check(self):
+        """PRD-313 US-305: check each audit log that nobody checked for a week."""
+        from services.audit_state import check_those_due
+
+        done = await asyncio.to_thread(_on_own_session, check_those_due)
+        logger.info("[MemoryJobs] Audit logs: %d checked, %d not as written", done["checked"], done["not_intact"])
+
+    async def _run_other_logs_retention(self):
+        """PRD-313 US-304: delete expired rows of the tool, database and credential logs, and clear their text sooner."""
+        from services.other_logs_retention import sweep_other_logs
+
+        done = await asyncio.to_thread(_on_own_session, sweep_other_logs)
+        logger.info("[MemoryJobs] Other logs: %s", done)
+
+    async def _run_audit_sealing(self):
+        """PRD-313 US-205: seal the audit rows that have no seal, on a session of its own in a thread."""
+        from services.audit_sealing import seal_new_rows
+
+        try:
+            result = await asyncio.to_thread(_on_own_session, seal_new_rows)
+        except Exception:
+            logger.error("[MemoryJobs] Audit sealing failed", exc_info=True)
+            raise
+        if result["rows"]:
+            logger.info("[MemoryJobs] Audit sealing: %d row(s) in %d seal(s)", result["rows"], result["seals"])
 
     async def _run_module_record_retention(self):
         """PRD-288 D37: remove module records older than their type's remove_after_days, with one audit row

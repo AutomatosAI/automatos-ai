@@ -153,7 +153,7 @@ def sign(db: Session, workspace_id: Any, change_id: Any, signer: Signer, *, keyi
     if enough:
         _approve_card(db, change, subject_of(signer.user_pk), now)
         move(change, states.SIGNED, by=subject_of(signer.user_pk), now=now)
-    audit(db, change, "signed", user_id=signer.user_pk, keyid=keyid, signature=len(signed), complete=enough)
+    audit(db, change, "change:signed", user_id=signer.user_pk, keyid=keyid, signature=len(signed), complete=enough)
     return change
 
 
@@ -165,7 +165,7 @@ def decline(db: Session, workspace_id: Any, change_id: Any, *, by: str, user_pk:
     if change.state not in (states.REQUESTED, states.DRAFTED, states.SIGNED):
         raise ChangeProblem(CONFLICT, NOT_WAITING.format(state=change.state.replace("_", " ")))
     _say_no(db, change, by=by, now=now, detail=no_words(change))
-    audit(db, change, "declined", user_id=user_pk, collected=change.collected_at is not None)
+    audit(db, change, "change:declined", user_id=user_pk, collected=change.collected_at is not None)
     return change
 
 
@@ -192,4 +192,4 @@ def forget_key(db: Session, workspace_id: Any, keyid: str, *, user_pk: int, now:
         elif change.state == states.SIGNED:
             _say_no(db, change, by=subject_of(user_pk), now=now,
                     detail=KEY_REMOVED if change.collected_at is None else KEY_REMOVED_LATE)
-        audit(db, change, "key_removed", user_id=user_pk, keyid=keyid, collected=change.collected_at is not None)
+        audit(db, change, "change:key_removed", user_id=user_pk, keyid=keyid, collected=change.collected_at is not None)

@@ -22,7 +22,7 @@ from pydantic import BaseModel, field_validator
 from sqlalchemy.orm import Session
 
 from core.database.database import get_db
-from core.auth.module_key_gate import refuse_module_key_on_widget_plane
+from core.auth.module_key_gate import refuse_on_widget_plane
 from core.services.api_key_service import ApiKeyService
 from config import config
 
@@ -151,7 +151,7 @@ def exchange_session_token(
             detail="Invalid or expired API key",
         )
 
-    refuse_module_key_on_widget_plane(api_key_record)  # PRD-288 D17: its token would outlive the switch
+    refuse_on_widget_plane(api_key_record)  # PRD-288 D17: its token would outlive the switch
 
     # --- 2. Only server keys may exchange for session tokens -------------
     if api_key_record.key_type != "server":

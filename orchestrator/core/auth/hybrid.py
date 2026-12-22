@@ -26,6 +26,7 @@ from core.auth.personal_workspace import insert_personal_workspace, seed_new_wor
 from core.auth.user_link import ensure_user_row
 from core.database.database import SessionLocal
 from core.services.api_key_service import ApiKeyService
+from core.workspaces.audit_actor import hold_principal
 
 logger = logging.getLogger(__name__)
 
@@ -34,8 +35,10 @@ def _enrich_log_context(ctx: RequestContext) -> None:
     """Set ContextVars from resolved auth context for structured logging.
 
     Called after auth resolves so every downstream log entry
-    carries workspace_id and user_id automatically.
+    carries workspace_id and user_id automatically, and every audit
+    row the request writes can say who asked (PRD-313 US-102).
     """
+    hold_principal(ctx)
     try:
         from core.utils.logging_adapter import workspace_id_var, user_id_var, tenant_id_var
         if ctx.workspace_id:

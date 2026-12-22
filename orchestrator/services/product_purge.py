@@ -66,11 +66,14 @@ def schedules_the_closed_purge(start: Callable[..., Any]) -> Callable[..., Any]:
 async def purge_closed(job: Any) -> None:
     """A daily slot: purges every product workspace past its grace; raises when any purge was held."""
     from core.jobs.worker import on_own_session
+    from services.legal_holds import UNDER_LEGAL_HOLD
     from services.workspace_purge import purge_workspace_sync
 
     held = []
     for workspace_id in await asyncio.to_thread(on_own_session, _due):
         result = await asyncio.to_thread(purge_workspace_sync, UUID(workspace_id))
+        if result.skipped_reason == UNDER_LEGAL_HOLD:
+            continue  # it is purged once the hold is lifted (services.waiting_erasures)
         if result.skipped_reason:
             held.append(f"{workspace_id} ({result.skipped_reason})")
         else:

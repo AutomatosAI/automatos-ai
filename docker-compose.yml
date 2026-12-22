@@ -328,15 +328,15 @@ services:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
-      # Optional: pin the credential-encryption key instead of the auto-generated
-      # one on the backend_data volume (CREDENTIAL_KEY_FILE in envs/api.defaults).
+      # Optional: pin the credential-encryption key instead of the auto-generated one on the backend_data
+      # volume (CREDENTIAL_KEY_FILE in envs/api.defaults), and sign the audit log's rows (PRD-313).
       CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:-}
+      AUDIT_SIGNING_KEY: ${AUDIT_SIGNING_KEY:-}
+      AUDIT_SIGNING_KEYS_PREVIOUS: ${AUDIT_SIGNING_KEYS_PREVIOUS:-}
       # Composio (hosted tool integrations) — bring your own key; without it the
       # integrations surface stays empty (PRD-233 makes that honest in the UI).
-      # COMPOSIO_KEY is the canonical name (it matches the Railway variable);
-      # config.py accepts COMPOSIO_API_KEY as an alias. BOTH are forwarded — only
-      # COMPOSIO_API_KEY used to be, so a .env carrying COMPOSIO_KEY never reached
-      # the process and integrations stayed off with no way to tell why.
+      # COMPOSIO_KEY is the canonical name (it matches the Railway variable); config.py accepts
+      # COMPOSIO_API_KEY as an alias. BOTH are forwarded: a .env may carry either one.
       COMPOSIO_KEY: ${COMPOSIO_KEY:-}
       COMPOSIO_API_KEY: ${COMPOSIO_API_KEY:-}
       # Firecrawl (the onboarding site scan, api/wizard.py): config.py reads

@@ -6,13 +6,17 @@
  * erase the whole workspace (the API enforces the typed confirmation echo).
  */
 
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '@/lib/api-client'
 import type { GdprSubjectErasureResult, GdprWorkspaceErasureResult } from '@/lib/api-client'
+import { LEGAL_HOLDS_PATH } from '@/lib/governance/legal-holds'
 
 export function useGdprEraseSubject() {
+  const client = useQueryClient()
   return useMutation<GdprSubjectErasureResult, Error, string>({
     mutationFn: (subjectId) => apiClient.eraseGdprSubject(subjectId),
+    // A hold may keep them: the list of what waits then has one more (PRD-313 US-303).
+    onSuccess: () => client.invalidateQueries({ queryKey: [LEGAL_HOLDS_PATH] }),
   })
 }
 

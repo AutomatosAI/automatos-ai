@@ -37,6 +37,7 @@ ACTION_SAYS = {
     service.CONSENT_MUST_BE_TRUE: ("consent must be true: record it only when the product has the person's "
                                    "consent. To forget the person, use platform_erase_end_user."),
 }
+UNDER_A_HOLD = "Nothing was erased yet: a legal hold keeps this person's data. It is erased once the hold is lifted."
 ERASE_UNFINISHED = ("The erase did not finish just now: their record and its erase mark are kept, and nothing new is "
                     "stored for them. Call platform_erase_end_user again to finish it.")
 NOTHING_STORED_HERE = ("Nothing was stored: this turn stores no memory (a product's own chat turn, or a room). "
@@ -150,9 +151,11 @@ async def erase_end_user(db: Any, workspace_id: Any, params: Dict[str, Any]) -> 
         erased = await service.erase(db, workspace_id, params[END_USER_ID])
     except EndUserRefused as refused:
         return _failed(ERASE_UNFINISHED if refused.kind == service.UNAVAILABLE else said_for(refused))
+    if erased.get("held"):
+        return {"success": True, **erased, "message": UNDER_A_HOLD}
     return {"success": True, **erased}
 
 
-__all__ = ["ACTION_SAYS", "ERASE_UNFINISHED", "NOTHING_STORED_HERE", "browse_end_user_memories",
+__all__ = ["ACTION_SAYS", "ERASE_UNFINISHED", "NOTHING_STORED_HERE", "UNDER_A_HOLD", "browse_end_user_memories",
            "delete_end_user_memory", "erase_end_user", "record_end_user_consent", "resume_end_user", "said_for",
            "store_end_user_memory"]

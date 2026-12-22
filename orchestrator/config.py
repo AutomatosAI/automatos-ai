@@ -1386,14 +1386,27 @@ class Config:
     # migration; explicit budgets always win). 0 disables the default.
     AUTONOMY_DEFAULT_BUDGET_USD: float = float(os.getenv("AUTOMATOS_AUTONOMY_DEFAULT_BUDGET_USD", "50"))
 
+    # PRD-313 §4.6: signs each audit row as it is written, so that a changed one is caught. Any random text of at
+    # least 32 characters, the same for every process, kept outside the database. Without it, rows are not signed.
+    # To replace it, put the old one in AUDIT_SIGNING_KEYS_PREVIOUS (comma-separated): those check and never sign.
+    AUDIT_SIGNING_KEY: str = (os.getenv("AUDIT_SIGNING_KEY") or "").strip()
+    AUDIT_SIGNING_KEYS_PREVIOUS: str = (os.getenv("AUDIT_SIGNING_KEYS_PREVIOUS") or "").strip()
+
+    # How often new audit rows are sealed (PRD-313 D5). Until then, a row that somebody deletes is not missed.
+    AUDIT_SEAL_INTERVAL_SECONDS: int = max(10, int(os.getenv("AUDIT_SEAL_INTERVAL_SECONDS", "60")))
+
     # PRD-196 S5 — audit-log retention. EU-AI-Act Art.12 mandates >= 6 months
     # (a floor, so retention is a compliance requirement, not housekeeping) while
     # GDPR data-minimisation forbids forever. Platform-wide default 365 days; a
     # configured value below the 180-day Art.12 floor is CLAMPED UP at read
     # (services/audit_retention.effective_retention_days) — a config can never
-    # dip under the legal floor. No per-workspace override in v1 (Gerard's call).
+    # dip under the legal floor. A workspace's admins may keep theirs for longer, with a
+    # reason, and never for less (PRD-313 US-303, services/audit_retention.Windows).
     AUDIT_RETENTION_DAYS: int = int(os.getenv("AUDIT_RETENTION_DAYS", "365"))
-    # How often the retention sweep runs (default daily).
+    # PRD-313 US-304: the tool, database and credential logs keep their rows as long as the audit log does. What people
+    # wrote in them, the SQL and the error messages are cleared after this many days, never fewer than 35.
+    LOG_TEXT_RETENTION_DAYS: int = int(os.getenv("LOG_TEXT_RETENTION_DAYS", "90"))
+    # How often the retention sweeps run (default daily).
     AUDIT_RETENTION_SWEEP_INTERVAL_SECONDS: int = int(
         os.getenv("AUDIT_RETENTION_SWEEP_INTERVAL_SECONDS", "86400")
     )

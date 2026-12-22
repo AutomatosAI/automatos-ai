@@ -29,7 +29,6 @@ from core.models.system_settings import SystemSetting  # noqa: E402
 from modules.tools.discovery import handlers_workspace as tools  # noqa: E402
 from services.mobile import edition_change  # noqa: E402
 
-ADMIN = SimpleNamespace(auth_type="clerk", user=SimpleNamespace(system_role="admin"))
 MARKED = "enterprise:pairing_on"
 ELSEWHERE = "prd277_w6_contrast"
 
@@ -46,6 +45,15 @@ def db_session(test_engine):
     session.close()
     transaction.rollback()
     connection.close()
+
+
+@pytest.fixture
+def admin(db_session):
+    """An install admin in a workspace, whose audit log says what they changed (PRD-313)."""
+    workspace = uuid.uuid4()
+    db_session.execute(text("INSERT INTO workspaces (id, name, slug) VALUES (:id, 'Settings', :slug)"),
+                       {"id": workspace, "slug": f"prd277-{workspace.hex[:8]}"})
+    return SimpleNamespace(auth_type="clerk", workspace_id=workspace, user=SimpleNamespace(system_role="admin"))
 
 
 @pytest.fixture
@@ -69,18 +77,18 @@ def _marker_value(db) -> str:
     return edition_change.stored_edition(db)
 
 
-def test_the_lists_leave_the_marker_out(db_session, rows):
-    listed = {setting.id for setting in settings_api.list_system_settings(db=db_session, ctx=ADMIN)}
+def test_the_lists_leave_the_marker_out(db_session, rows, admin):
+    listed = {setting.id for setting in settings_api.list_system_settings(db=db_session, ctx=admin)}
     assert rows.other in listed and rows.marker not in listed
-    assert settings_api.list_system_settings(category=edition_change.MARKER_CATEGORY, db=db_session, ctx=ADMIN) == []
+    assert settings_api.list_system_settings(category=edition_change.MARKER_CATEGORY, db=db_session, ctx=admin) == []
 
-    grouped = {group.category for group in settings_api.get_settings_by_category(db=db_session, ctx=ADMIN)}
+    grouped = {group.category for group in settings_api.get_settings_by_category(db=db_session, ctx=admin)}
     assert ELSEWHERE in grouped and edition_change.MARKER_CATEGORY not in grouped
 
 
-def test_a_bulk_update_skips_the_marker_as_a_setting_that_does_not_exist(db_session, rows):
+def test_a_bulk_update_skips_the_marker_as_a_setting_that_does_not_exist(db_session, rows, admin):
     answer = settings_api.bulk_update_settings(
-        request=None, db=db_session, ctx=ADMIN,
+        request=None, db=db_session, ctx=admin,
         updates=[settings_api.BulkUpdateItem(id=rows.marker, value="local"),
                  settings_api.BulkUpdateItem(id=rows.other, value="after")])
 
@@ -90,9 +98,9 @@ def test_a_bulk_update_skips_the_marker_as_a_setting_that_does_not_exist(db_sess
     assert db_session.get(SystemSetting, rows.other).value == "after"
 
 
-def test_a_reset_leaves_the_marker(db_session, rows):
+def test_a_reset_leaves_the_marker(db_session, rows, admin):
     """The marker has a default here, so a reset of its category would move it if the API reached it."""
-    answer = settings_api.reset_settings_to_defaults(category=edition_change.MARKER_CATEGORY, db=db_session, ctx=ADMIN)
+    answer = settings_api.reset_settings_to_defaults(category=edition_change.MARKER_CATEGORY, db=db_session, ctx=admin)
     assert answer == {"message": "Reset 0 settings to default values", "settings": []}
     assert _marker_value(db_session) == MARKED
 
@@ -103,7 +111,7 @@ def test_no_route_makes_a_setting():
                    for route in settings_api.router.routes)
 
 
-def test_autos_settings_tools_neither_list_nor_change_the_marker(db_session, rows):
+def test_autos_settings_tools_neither_list_nor_change_the_marker(db_session, rows, admin):
     listed = asyncio.run(tools.list_system_settings(db_session, None, {}))
     assert {setting["category"] for setting in listed["settings"]} >= {ELSEWHERE}
     assert edition_change.MARKER_CATEGORY not in {setting["category"] for setting in listed["settings"]}

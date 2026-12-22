@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 
 from core.models.core import Agent, Skill, agent_skills
 from core.models.marketplace_plugins import WorkspaceEnabledSkill
+from core.workspaces.audit_capture import changes_to
 from services.marketplace_bundles.module_items import SourceRefused
 from services.module_host.brings import AUTO, Brought, ModuleSkill
 from services.module_host.module_skills_off import MODULE_KEY, MODULE_SOURCE, person_turned_off
@@ -110,8 +111,9 @@ def _give(db: Session, skill: Skill, agents: List[Agent]) -> Tuple[int, ...]:
         agent_skills.c.skill_id == skill.id, agent_skills.c.agent_id.in_(wanted))}
     new = [agent_id for agent_id in wanted if agent_id not in held]
     if new:
-        db.execute(insert(agent_skills), [{"agent_id": agent_id, "skill_id": skill.id, "priority": 0}
-                                          for agent_id in new])
+        with changes_to(db, "agent_skills", skill_id=skill.id, agent_id=new):
+            db.execute(insert(agent_skills), [{"agent_id": agent_id, "skill_id": skill.id, "priority": 0}
+                                              for agent_id in new])
     return tuple(new)
 
 

@@ -156,6 +156,6 @@ def ask_for_change(db: Session, workspace_id: Any, ask: Ask, asker: Asker, *, no
     move(change, states.REQUESTED, by=asker.name, now=now)
     db.add(change)
     db.flush()
-    audit(db, change, "asked", user_id=asker.user_pk, actor_type="agent" if asker.agent_id is not None else "user",
+    audit(db, change, "change:asked", user_id=asker.user_pk, actor_type="agent" if asker.agent_id is not None else "user",
           asked=asked)
     return change

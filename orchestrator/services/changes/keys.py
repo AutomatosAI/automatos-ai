@@ -108,7 +108,7 @@ def add_key(db: Session, workspace_id: Any, user_pk: int, new: NewKey, *, site: 
                       public_key=new.public_key, name=new.name.strip(), synced=synced, created_at=now)
     db.add(key)
     db.flush()
-    _audit(db, key, "added")
+    _audit(db, key, "approver_key:added")
     return key
 
 
@@ -122,10 +122,10 @@ def remove_key(db: Session, workspace_id: Any, user_pk: int, key_row_id: Any, *,
     key.removed_at = now
     db.flush()
     forget_key(db, workspace_id, key.keyid, user_pk=user_pk, now=now)
-    _audit(db, key, "removed")
+    _audit(db, key, "approver_key:removed")
     return key
 
 
 def _audit(db: Session, key: ApproverKey, action: str) -> None:
-    AuditService(db).add(str(key.workspace_id), key.user_id, f"approver_key:{action}", resource_type="approver_key",
+    AuditService(db).add(str(key.workspace_id), key.user_id, action, resource_type="approver_key",
                          resource_id=str(key.id), resource_name=key.name, details={"keyid": key.keyid, "synced": key.synced})

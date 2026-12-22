@@ -34,6 +34,7 @@ from urllib.parse import urlparse
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
+from core.workspaces.audit_capture import changes_to
 from core.auth.scopes import DOCUMENTS_READ, DOCUMENTS_WRITE
 from core.auth.server_key_gate import (
     is_server_key, request_context_or_server_key, require_workspace_permission_or_server_key,
@@ -1818,14 +1819,15 @@ def update_document_team_access(
     from core.team_access import normalize_teams
     clean_teams = normalize_teams(body.team_access)
 
-    result = db.execute(
-        text(
-            "UPDATE documents SET team_access = :teams "
-            "WHERE id = :doc_id AND workspace_id = :ws "
-            "RETURNING id, filename, team_access"
-        ),
-        {"teams": clean_teams, "doc_id": document_id, "ws": str(ctx.workspace_id)},
-    ).fetchone()
+    with changes_to(db, "documents", id=document_id, workspace_id=ctx.workspace_id):
+        result = db.execute(
+            text(
+                "UPDATE documents SET team_access = :teams "
+                "WHERE id = :doc_id AND workspace_id = :ws "
+                "RETURNING id, filename, team_access"
+            ),
+            {"teams": clean_teams, "doc_id": document_id, "ws": str(ctx.workspace_id)},
+        ).fetchone()
     db.commit()
 
     if not result:
@@ -1855,14 +1857,15 @@ def bulk_update_team_access(
     from core.team_access import normalize_teams
     clean_teams = normalize_teams(body.team_access)
 
-    rows = db.execute(
-        text(
-            "UPDATE documents SET team_access = :teams "
-            "WHERE id = ANY(:ids) AND workspace_id = :ws "
-            "RETURNING id, filename, team_access"
-        ),
-        {"teams": clean_teams, "ids": body.document_ids, "ws": str(ctx.workspace_id)},
-    ).fetchall()
+    with changes_to(db, "documents", id=body.document_ids, workspace_id=ctx.workspace_id):
+        rows = db.execute(
+            text(
+                "UPDATE documents SET team_access = :teams "
+                "WHERE id = ANY(:ids) AND workspace_id = :ws "
+                "RETURNING id, filename, team_access"
+            ),
+            {"teams": clean_teams, "ids": body.document_ids, "ws": str(ctx.workspace_id)},
+        ).fetchall()
     db.commit()
 
     return {

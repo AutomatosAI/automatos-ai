@@ -19,9 +19,16 @@ from uuid import uuid4
 
 import pytest
 
+from tests.helpers_audit_rows import no_legal_holds
+
 _ORCH = Path(__file__).resolve().parents[1]
 if str(_ORCH) not in sys.path:
     sys.path.insert(0, str(_ORCH))
+
+
+@pytest.fixture(autouse=True)
+def without_holds(monkeypatch):
+    no_legal_holds(monkeypatch)
 
 
 class _FakeSession:
@@ -90,7 +97,7 @@ def test_gdpr_export_is_audited(monkeypatch):
     monkeypatch.setattr(gdpr_service, "_export_field_memory", lambda ws, subject_id=None: [])
     monkeypatch.setattr(gdpr_service, "_export_durable_memory", lambda ws, subject_id=None: [])
     monkeypatch.setattr(gdpr_service, "_export_workspace_settings", lambda db, ws: None)
-    monkeypatch.setattr(gdpr_service, "_audit_gdpr", lambda db, ws, action, **kw: calls.append(action))
+    monkeypatch.setattr(gdpr_service, "audit_gdpr", lambda db, ws, action, **kw: calls.append(action))
 
     gdpr_service.export_workspace(_FakeSession(), uuid4())
     assert "gdpr:export" in calls
@@ -149,7 +156,7 @@ def test_erasure_is_audited(monkeypatch):
     monkeypatch.setattr(gdpr_service, "_close_workspace", lambda ws: True)
     monkeypatch.setattr(gdpr_service, "_erase_field_memory", lambda ws, subject_id=None: 0)
     monkeypatch.setattr(gdpr_service, "_erase_durable_memory", lambda ws, subject_id=None: 0)
-    monkeypatch.setattr(gdpr_service, "_audit_gdpr", lambda db, ws, action, **kw: calls.append({"action": action, **kw}))
+    monkeypatch.setattr(gdpr_service, "audit_gdpr", lambda db, ws, action, **kw: calls.append({"action": action, **kw}))
 
     gdpr_service.erase_workspace(_FakeSession(), uuid4(), requested_by="user:9")
     assert any(c["action"] == "gdpr:erasure" for c in calls), "erasure must be audited"
@@ -165,7 +172,7 @@ def test_erase_data_subject_entrypoint_exists(monkeypatch):
     monkeypatch.setattr(gdpr_service, "_erase_field_memory", lambda ws, subject_id=None: seen.setdefault("field", subject_id) or 0)
     monkeypatch.setattr(gdpr_service, "_erase_durable_memory", lambda ws, subject_id=None: seen.setdefault("durable", subject_id) or 0)
     monkeypatch.setattr(gdpr_service, "_erase_subject_sql", lambda db, ws, subject_id: {"deleted": 0})
-    monkeypatch.setattr(gdpr_service, "_audit_gdpr", lambda db, ws, action, **kw: None)
+    monkeypatch.setattr(gdpr_service, "audit_gdpr", lambda db, ws, action, **kw: None)
 
     result = gdpr_service.erase_data_subject(
         _FakeSession(), workspace_id=ws, subject_id="cust_123", requested_by="webhook:shopify"
@@ -184,7 +191,7 @@ def test_erasure_reports_gaps(monkeypatch):
     monkeypatch.setattr(gdpr_service, "_erase_field_memory", lambda ws, subject_id=None: 0)
     monkeypatch.setattr(gdpr_service, "_erase_durable_memory", lambda ws, subject_id=None: 0)
     monkeypatch.setattr(gdpr_service, "_erase_subject_sql", lambda db, ws, subject_id: {"deleted": 0})
-    monkeypatch.setattr(gdpr_service, "_audit_gdpr", lambda db, ws, action, **kw: None)
+    monkeypatch.setattr(gdpr_service, "audit_gdpr", lambda db, ws, action, **kw: None)
 
     result = gdpr_service.erase_data_subject(
         _FakeSession(), workspace_id=uuid4(), subject_id="cust_123", requested_by="webhook:shopify"
@@ -261,7 +268,7 @@ def test_erasure_deletes_the_workspaces_provenance_rows_and_no_one_elses(monkeyp
 
     monkeypatch.setattr(gdpr_service, "_erase_field_memory", lambda ws, subject_id=None: 0)
     monkeypatch.setattr(gdpr_service, "_erase_durable_memory", lambda ws, subject_id=None: 0)
-    monkeypatch.setattr(gdpr_service, "_audit_gdpr", lambda db, ws, action, **kw: None)
+    monkeypatch.setattr(gdpr_service, "audit_gdpr", lambda db, ws, action, **kw: None)
     monkeypatch.setattr(workspace_purge, "_build_s3_client", lambda: None)
 
     erased = _seed_marked_workspace(new_session, soft_deleted=True, kind="video")

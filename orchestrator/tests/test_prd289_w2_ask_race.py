@@ -26,11 +26,11 @@ from services.rooms.ask_store import record_ask
 from services.rooms.messages import save_room_message
 from tests.helpers_prd289_asks import BODY, ask_tables  # noqa: F401
 from tests.helpers_prd289_rooms import agent, make_room, person
+from tests.helpers_audit_rows import remove_audit_rows
 
 JOIN_S = 30
 _CLEANUP = (
     "DELETE FROM jobs.jobs WHERE workspace_id = CAST(:w AS uuid)",
-    "DELETE FROM audit_logs WHERE workspace_id = CAST(:w AS uuid)",
     "DELETE FROM agent_asks WHERE workspace_id = CAST(:w AS uuid)",
     "DELETE FROM messages WHERE chat_id = CAST(:c AS uuid)",
     "DELETE FROM chat_members WHERE chat_id = CAST(:c AS uuid)",
@@ -82,6 +82,7 @@ def chain(test_engine, ask_tables, monkeypatch):  # noqa: F811
         db.close()
     yield w
     with test_engine.begin() as conn:
+        remove_audit_rows(conn, "workspace_id = CAST(:w AS uuid)", w=str(w.home))
         for statement in _CLEANUP:
             conn.execute(text(statement), {"w": str(w.home), "c": str(w.room_id), "u": w.ed.pk})
 

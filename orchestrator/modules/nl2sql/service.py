@@ -29,10 +29,10 @@ from core.credentials.resolver import CredentialResolver
 from core.llm import LLMProvider
 from modules.rag import RAGService
 from modules.search.services.context_engineering_service import ContextEngineeringService
-from core.services.audit_service import AuditService
 
 # Module-internal imports
 from .connection import BlockedDatabaseHostError, build_guarded_db_connection
+from .query_audit import QUESTION, TEMPLATE, VALUES, recorded_query
 from .query.nl2sql_service import NaturalLanguageToSQLService
 from .query.validator import SQLValidator, parser_dialect
 from .primitive_heartbeat import _emit_nl2sql_primitive
@@ -70,13 +70,11 @@ class DatabaseKnowledgeService:
         llm_provider: LLMProvider,
         rag_service: RAGService,
         context_engineering: ContextEngineeringService,
-        audit_service: AuditService
     ):
         self.credential_resolver = credential_resolver
         self.llm_provider = llm_provider
         self.rag_service = rag_service
         self.context_engineering = context_engineering
-        self.audit_service = audit_service
         self.schema_cache = {}
         self.analytics_engine = get_pandasai_service()
     
@@ -257,9 +255,10 @@ class DatabaseKnowledgeService:
         conn_spec = build_guarded_db_connection(credentials, source.dialect)
         timeout_s = getattr(source, "query_timeout_seconds", None) or 30
         binds = params or {}
+        came_from = QUESTION if params is None else TEMPLATE
         engine = create_engine(conn_spec.url, connect_args=conn_spec.connect_args, pool_pre_ping=True)
         try:
-            with engine.connect() as conn:
+            with recorded_query(source, came_from) as query, engine.connect() as conn:
                 timeout_sql = self._statement_timeout_sql(source.dialect, timeout_s)
                 if timeout_sql:
                     conn.execute(text(timeout_sql))
@@ -267,6 +266,7 @@ class DatabaseKnowledgeService:
                 result = conn.execute(text(sql), binds)
                 columns = list(result.keys())
                 rows = [dict(zip(columns, row)) for row in result.fetchall()]
+                query.rows = len(rows)
                 return columns, rows
         finally:
             engine.dispose()
@@ -316,7 +316,8 @@ class DatabaseKnowledgeService:
         engine = create_engine(conn_spec.url, connect_args=conn_spec.connect_args, pool_pre_ping=True)
         sampled = 0
         try:
-            with engine.connect() as conn:
+            with recorded_query(source, VALUES) as query, engine.connect() as conn:
+                query.done = True
                 to = self._statement_timeout_sql(source.dialect, 5)
                 if to:
                     conn.execute(text(to))
@@ -1089,6 +1090,5 @@ def get_database_knowledge_service() -> "DatabaseKnowledgeService":
             llm_provider=create_llm_manager(service_name="orchestrator"),
             rag_service=RAGService(),
             context_engineering=ContextEngineeringService(),
-            audit_service=AuditService(),
         )
     return _db_knowledge_service_singleton

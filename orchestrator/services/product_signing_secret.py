@@ -13,7 +13,7 @@ decision 36, said in full on the route).
 - **On record first.** Each read is written to the product's owner workspace's audit log, as a close or a
   restore is (``services.product_lifecycle``), naming the product, the workspace and the caller's address and
   user agent, never the secret. The row is committed before the secret is handed back: when it can't be written
-  (``AuditService.log`` answers None), the read is ``ReadNotRecorded`` and the secret is not given.
+  (``AuditService.save`` answers None), the read is ``ReadNotRecorded`` and the secret is not given.
 """
 from __future__ import annotations
 
@@ -57,13 +57,13 @@ def signing_secret_of(db: Any, product: Product, workspace_id: Any, caller: Call
 
 
 def _audit_read(db: Any, product: Product, workspace: Any, caller: Caller) -> bool:
-    """Writes and commits the read's audit row; False when it couldn't be written (``AuditService.log`` has
+    """Writes and commits the read's audit row; False when it couldn't be written (``AuditService.save`` has
     already rolled back and logged why)."""
     from core.auth.session_audit import browser_fields
     from core.workspaces.audit import AuditService
 
     ip_address, user_agent = browser_fields(caller.ip_address, caller.user_agent)
-    row = AuditService(db).log(workspace_id=str(product.owner_workspace_id), user_id=None, actor_type="system",
+    row = AuditService(db).save(workspace_id=str(product.owner_workspace_id), user_id=None, actor_type="system",
                                action=READ_ACTION, resource_type="workspace", resource_id=str(workspace.id),
                                resource_name=workspace.name, ip_address=ip_address, user_agent=user_agent,
                                details={"product": product.slug,

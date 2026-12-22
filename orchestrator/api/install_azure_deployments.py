@@ -42,6 +42,7 @@ from core.database.database import get_db
 from core.llm import azure_deployments as azure
 from core.llm import install_azure_deployments as install
 from core.llm.model_policy_install import check_install_provider
+from services.model_rows_audit import ADDED, CHANGED, REMOVED, record_model
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/models/azure", tags=["models"])
@@ -113,6 +114,7 @@ def add_install_deployment(
     values = added_values(db, body, model_id, base_model)
     try:
         row = install.add_install_deployment(db, model_id, values)
+        record_model(db, ctx.workspace_id, ADDED, row)
         db.commit()
     except IntegrityError as clash:  # another add of this name landed first
         db.rollback()
@@ -134,6 +136,7 @@ def change_install_deployment(
     _require_writable(db)
     row = _install_row_or_404(db, model_row_id)
     apply_changes(db, row, body)
+    record_model(db, ctx.workspace_id, CHANGED, row)
     db.commit()
     install.forget_install_deployment(row.model_id)  # its window may have changed, for every workspace
     logger.info("Azure deployment on the install changed (row %s) by user %s", row.id, _who(ctx))
@@ -155,6 +158,7 @@ def remove_install_deployment(
     agents, workspaces = install.agents_served(db, model_id)
     if agents:
         raise HTTPException(status.HTTP_409_CONFLICT, install.in_use_sentence(model_id, agents, workspaces))
+    record_model(db, ctx.workspace_id, REMOVED, row)
     db.delete(row)
     db.commit()
     install.forget_install_deployment(model_id)

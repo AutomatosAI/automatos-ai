@@ -23,6 +23,7 @@ and these refuse to touch skills outside that boundary.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from typing import Any, Dict, List, Optional, Tuple
@@ -199,6 +200,18 @@ def _cap(text: Optional[str], limit: int) -> str:
     return text[:limit] + f"\n…[truncated, {len(text) - limit} more chars]"
 
 
+async def _record_run(db: Session, workspace_id: UUID, skill: Any, script: str, result: Dict[str, Any]) -> None:
+    """The skill's own audit row for a script it ran (PRD-313 US-107): never the arguments or the output."""
+    from core.workspaces.audit import AuditService
+    from modules.tools.execution.exec_workspace import exec_failure
+
+    details = {"script": script, "outcome": "failed" if exec_failure(result) else "succeeded",
+               "exit_code": result.get("exit_code", result.get("returncode"))}
+    await asyncio.to_thread(
+        AuditService(db).log, workspace_id, None, "skill:script_run", resource_type="skill", resource_id=skill.id,
+        resource_name=skill.name, details=details)
+
+
 @a_keys_skill_write(RUN)  # PRD-299 Wave 3: a key's script run, after a person's yes, by the key's rule
 async def run_skill_script(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Run a skill's bundled script in the workspace worker; return OUTPUT only.
@@ -273,6 +286,7 @@ async def run_skill_script(db: Session, workspace_id: UUID, params: Dict[str, An
         cwd=base,
         timeout=config.SKILL_SCRIPT_TIMEOUT_SECONDS,
     )
+    await _record_run(db, workspace_id, skill, script_rel, result)
 
     if not result.get("success", True) and "error" in result and "stdout" not in result:
         # Transport/worker error (unreachable, etc.) — no script output produced.

@@ -143,6 +143,9 @@ ROOMS_MANAGE = "rooms:manage"
 # MCP and the dashboard routes. No key sees a figure: a feed's answer is its outline.
 DASHBOARDS_READ = "dashboards:read"
 DASHBOARDS_WRITE = "dashboards:write"
+# PRD-313 US-401: a server key reads the workspace's audit log, sealed entries in order (api/audit_feed.py). A key that
+# has it has no other scope, so that what it is given to can read the log and nothing else.
+AUDIT_READ = "audit:read"
 # PRD-316: the Executor's module collects the changes it is asked for, sends each one back written out, and
 # reports what it did (api/changes_executor.py). It opens those four routes alone: a key with it cannot sign,
 # approve or ask for a change.
@@ -231,5 +234,6 @@ VALID_PERMISSIONS: List[str] = [
     ROOMS_MANAGE,
     DASHBOARDS_READ,  # PRD-300: a server key reads and builds dashboards, and sees no figure
     DASHBOARDS_WRITE,
+    AUDIT_READ,  # PRD-313 US-401: a server key reads the audit log's feed, and that alone
     CHANGES_EXECUTE,  # PRD-316: the Executor collects, drafts and reports changes; it approves none
 ]

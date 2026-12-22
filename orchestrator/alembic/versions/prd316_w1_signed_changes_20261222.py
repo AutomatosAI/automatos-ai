@@ -5,7 +5,7 @@ Three new tables and nothing else: no existing table or row changes. The names m
 from the models, which then gains only a missing index.
 
 Revision ID: prd316_w1_signed_changes_20261222
-Revises: prd307_w1_workspace_budgets_20261222
+Revises: prd313_w4_feed_readers_20261222
 Create Date: 2026-12-22
 """
 from __future__ import annotations
@@ -13,7 +13,7 @@ from __future__ import annotations
 from alembic import op
 
 revision = "prd316_w1_signed_changes_20261222"
-down_revision = "prd307_w1_workspace_budgets_20261222"
+down_revision = "prd313_w4_feed_readers_20261222"
 branch_labels = None
 depends_on = None
 

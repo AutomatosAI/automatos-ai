@@ -8,6 +8,8 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from core.workspaces.audit_capture import changes_to
+
 from modules.tools.discovery.report_key_view import (browses_as_a_key_reads, reads_linked_files,
                                                       reads_the_latest_as_a_key)
 from services.ticket_refs import by_ticket_number
@@ -122,24 +124,25 @@ async def acknowledge_report(
 
     user_id = params.get("_driving_user_id")
     try:
-        result = db.execute(
-            text(
-                """
-                UPDATE agent_reports
-                   SET acknowledged_by = COALESCE(:user_id, acknowledged_by),
-                       acknowledged_at = NOW(),
-                       updated_at      = NOW()
-                 WHERE id = :report_id
-                   AND workspace_id = :workspace_id
-                 RETURNING id
-                """
-            ),
-            {
-                "report_id": report_id,
-                "workspace_id": str(workspace_id),
-                "user_id": user_id,
-            },
-        ).fetchone()
+        with changes_to(db, "agent_reports", id=report_id):
+            result = db.execute(
+                text(
+                    """
+                    UPDATE agent_reports
+                       SET acknowledged_by = COALESCE(:user_id, acknowledged_by),
+                           acknowledged_at = NOW(),
+                           updated_at      = NOW()
+                     WHERE id = :report_id
+                       AND workspace_id = :workspace_id
+                     RETURNING id
+                    """
+                ),
+                {
+                    "report_id": report_id,
+                    "workspace_id": str(workspace_id),
+                    "user_id": user_id,
+                },
+            ).fetchone()
         if result is None:
             return {"success": False, "error": "report not found in this workspace"}
         db.commit()
@@ -170,25 +173,26 @@ async def link_report_to_task(
         return {"success": False, "error": "task_id must be an integer"}
 
     try:
-        result = db.execute(
-            text(
-                """
-                UPDATE agent_reports
-                   SET linked_task_ids = COALESCE(linked_task_ids, '[]'::jsonb)
-                                         || to_jsonb(CAST(:task_id AS int)),
-                       updated_at = NOW()
-                 WHERE id = :report_id
-                   AND workspace_id = :workspace_id
-                   AND NOT (linked_task_ids @> to_jsonb(CAST(:task_id AS int)))
-                 RETURNING id, linked_task_ids
-                """
-            ),
-            {
-                "report_id": report_id,
-                "workspace_id": str(workspace_id),
-                "task_id": task_id_int,
-            },
-        ).fetchone()
+        with changes_to(db, "agent_reports", id=report_id):
+            result = db.execute(
+                text(
+                    """
+                    UPDATE agent_reports
+                       SET linked_task_ids = COALESCE(linked_task_ids, '[]'::jsonb)
+                                             || to_jsonb(CAST(:task_id AS int)),
+                           updated_at = NOW()
+                     WHERE id = :report_id
+                       AND workspace_id = :workspace_id
+                       AND NOT (linked_task_ids @> to_jsonb(CAST(:task_id AS int)))
+                     RETURNING id, linked_task_ids
+                    """
+                ),
+                {
+                    "report_id": report_id,
+                    "workspace_id": str(workspace_id),
+                    "task_id": task_id_int,
+                },
+            ).fetchone()
         if result is None:
             existing = db.execute(
                 text(

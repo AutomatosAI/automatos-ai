@@ -40,7 +40,7 @@ MODULES = ("mcp:connect", "modules:read")
 WITH_TASKS = MODULES + ("tasks:read",)
 OTHER = ("mcp:connect", "marketplace:read")
 LIST, GET = "platform_list_modules", "platform_get_module"
-TABLES = ("tool_execution_logs", "workspace_modules", "audit_logs", "board_tasks", "workspace_members",
+TABLES = ("tool_execution_logs", "workspace_modules", "board_tasks", "workspace_members",
           "sdk_api_keys")
 CONTACT = "modules-desk@example.invalid"
 TICKET_SEQ = 3

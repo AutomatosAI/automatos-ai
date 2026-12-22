@@ -85,6 +85,7 @@ from core.auth.bearer_registry import DEVICE_TOKEN_PREFIX
 from core.auth.pairing import mint_token, secrets_match
 from core.models.core import User
 from core.models.mobile_devices import TOKEN_KINDS, MobileDevice, MobileDeviceKind, MobileDeviceStatus
+from services.mobile import device_audit
 from services.mobile.events import ENROLLED, PUSH_TOKEN_MOVED, REVOKED, ROTATED, with_event
 from services.mobile.pairing import DEVICE_TOKEN_BYTES
 
@@ -325,6 +326,9 @@ def _register_clerk(db: Session, caller: DeviceCaller, install_id: str,
               **(_enrolment(device, now) if enrolling else {})}
     _assign(device, fields)
     db.flush()
+    if enrolling:
+        device_audit.stage(db, action=device_audit.DEVICE_REGISTERED, workspace_id=caller.workspace_id,
+                           actor=caller.user_pk, resource_id=device.id)
     return Registration(device_id=device.id, push_key=fields.get("push_key"))
 
 

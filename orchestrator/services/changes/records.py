@@ -59,9 +59,10 @@ def as_uuid(value: Any) -> Optional[UUID]:
 
 def audit(db: Session, change: ChangeProposal, action: str, *, user_id: Optional[int] = None,
           actor_type: str = "user", **details: Any) -> None:
-    """Add the change's audit row to the caller's transaction."""
+    """Add the change's audit row to the caller's transaction. ``action`` is written out in full where it is given
+    (PRD-313), so that a search for it finds its place."""
     AuditService(db).add(
-        str(change.workspace_id), user_id, f"change:{action}", actor_type=actor_type, resource_type=AUDIT_RESOURCE,
+        str(change.workspace_id), user_id, action, actor_type=actor_type, resource_type=AUDIT_RESOURCE,
         resource_id=str(change.id), resource_name=change.asked.get("template"),
         details={"state": change.state, "ticket": change.asked.get("ticket"), "document_hash": change.document_hash,
                  "executor": change.executor_id, **details},

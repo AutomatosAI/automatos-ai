@@ -90,7 +90,7 @@ def _collect(db: Session, change: ChangeProposal, now: datetime) -> None:
     """The Executor is being given this approval. From here on, taking it back may be too late."""
     if change.collected_at is None:
         change.collected_at = now
-        audit(db, change, "collected", actor_type=MODULE_ACTOR)
+        audit(db, change, "change:collected", actor_type=MODULE_ACTOR)
 
 
 def _approved(db: Session, caller: Caller, now: datetime) -> List[Dict[str, Any]]:
@@ -125,7 +125,7 @@ def _change_of(db: Session, caller: Caller, change_id: Any, now: datetime) -> Ch
 
 def _refuse(db: Session, change: ChangeProposal, code: str, detail: str, now: datetime) -> ChangeProposal:
     move(change, states.REFUSED, by=_by(change), now=now, code=code, detail=detail)
-    audit(db, change, "not_drafted", actor_type=MODULE_ACTOR, code=code, detail=detail)
+    audit(db, change, "change:not_drafted", actor_type=MODULE_ACTOR, code=code, detail=detail)
     return change
 
 
@@ -172,7 +172,7 @@ def _keep(db: Session, change: ChangeProposal, document: Document, now: datetime
     )
     change.approval_grant_id = grant.id
     move(change, states.DRAFTED, by=_by(change), now=now)
-    audit(db, change, "drafted", actor_type=MODULE_ACTOR, risk=document.risk, approval=grant.id)
+    audit(db, change, "change:drafted", actor_type=MODULE_ACTOR, risk=document.risk, approval=grant.id)
 
 
 def take_report(db: Session, caller: Caller, change_id: Any, report: Report, *, now: datetime) -> ChangeProposal:
@@ -186,5 +186,5 @@ def take_report(db: Session, caller: Caller, change_id: Any, report: Report, *, 
         raise ChangeProblem(UNPROCESSABLE, f"status must be one of {', '.join(states.REPORTED)}")
     if states.moves_on(change.state, report.status):
         move(change, report.status, by=_by(change), now=now, code=report.code, detail=report.detail)
-        audit(db, change, report.status, actor_type=MODULE_ACTOR, code=report.code, detail=report.detail, at=report.at)
+        audit(db, change, states.REPORT_ROWS[report.status], actor_type=MODULE_ACTOR, code=report.code, detail=report.detail, at=report.at)
     return change

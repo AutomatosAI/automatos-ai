@@ -351,7 +351,7 @@ def test_no_owner_means_no_notice_and_the_report_stands(floor, notices, limiter,
 
 def test_an_audit_write_that_fails_records_nothing_and_notifies_nobody(floor, notices, limiter, monkeypatch):
     message_id = _chat_message(floor.db, floor.ws, floor.reporter)
-    monkeypatch.setattr(AuditService, "log", lambda self, **kwargs: None)
+    monkeypatch.setattr(AuditService, "save", lambda self, **kwargs: None)
 
     with pytest.raises(service.ReportNotRecorded):
         _file(floor, "message", message_id)

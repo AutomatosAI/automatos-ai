@@ -52,6 +52,7 @@ from core.services.notification_preference_scope import (
     write_workspace_rows,
 )
 from core.services.notification_dispatcher import VALID_EVENT_TYPES
+from core.workspaces.audit import AuditService
 from services.push.preferences import push_row_allowed, push_types, refused_message, with_push_defaults
 
 logger = logging.getLogger(__name__)
@@ -650,6 +651,9 @@ def bulk_update_preferences(
         updated = _bulk_update_preferences_write(db, ctx, user_id, own_rows, affected_event_types)
         if workspace_change:
             updated += write_workspace_rows(db, workspace_id, workspace_rows)
+            AuditService(db).add(  # a person's own choices are theirs alone; where the workspace's events go is not
+                workspace_id, None, "workspace:notifications_changed", resource_type="workspace",
+                resource_id=workspace_id, details={"events": sorted({row.event_type for row in workspace_rows})})
 
         db.commit()
     except HTTPException:

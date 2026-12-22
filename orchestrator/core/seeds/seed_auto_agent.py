@@ -26,6 +26,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from core.models.core import Agent, Skill, agent_skills
 from core.seeds.seed_brand_designer import seed_brand_designer
 from core.seeds.seed_builtin_skills import ensure_builtin_skill
+from core.workspaces.audit_capture import changes_to
 
 logger = logging.getLogger(__name__)
 
@@ -391,12 +392,12 @@ def _assign_skill_to_agent(db: Session, agent: Agent, skill: Skill) -> None:
     race that quadruplicated Auto's platform-management link is closed."""
     from sqlalchemy.dialects.postgresql import insert as pg_insert
 
-    stmt = (
-        pg_insert(agent_skills)
-        .values(agent_id=agent.id, skill_id=skill.id)
-        .on_conflict_do_nothing(index_elements=["agent_id", "skill_id"])
-    )
-    db.execute(stmt)
+    with changes_to(db, "agent_skills", agent_id=agent.id):
+        db.execute(
+            pg_insert(agent_skills)
+            .values(agent_id=agent.id, skill_id=skill.id)
+            .on_conflict_do_nothing(index_elements=["agent_id", "skill_id"])
+        )
     logger.info("Ensured skill '%s' is assigned to agent '%s'", skill.name, agent.name)
 
 

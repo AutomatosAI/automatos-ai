@@ -30,6 +30,7 @@ from api.api_keys import VALID_PERMISSIONS
 from api.end_user_memory import RETENTION_MAX_DAYS
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
+from core.auth.scopes import AUDIT_READ
 from core.database.database import get_db
 from core.models.products import PRODUCT_NAME_MAX, PRODUCT_SLUG_MAX, Product
 from core.utils.timestamps import utc_iso
@@ -77,6 +78,8 @@ class _Editable(BaseModel):
         unknown = [scope for scope in value or [] if scope not in VALID_PERMISSIONS]
         if unknown:
             raise ValueError(f"Unknown scopes: {unknown}. Valid: {VALID_PERMISSIONS}")
+        if AUDIT_READ in (value or []):  # PRD-313 US-401: only a workspace's own admin gives this one
+            raise ValueError(f"A product's key cannot have {AUDIT_READ}")
         return value
 
 
@@ -150,7 +153,7 @@ def _audit(db: Session, ctx: RequestContext, product: Dict[str, Any], action: st
     AuditService(db).log(
         workspace_id=product["owner_workspace_id"], user_id=resolve_internal_user_id(db, ctx),
         action=f"product.{action}", resource_type="product", resource_id=product["id"],
-        resource_name=product["name"], details={**details, "actor_email": getattr(ctx.user, "email", None)})
+        resource_name=product["name"], details=details)
 
 
 @router.get("")

@@ -23,7 +23,13 @@ EXPIRED = "expired"
 
 STATES = (REQUESTED, DRAFTED, SIGNED, APPLYING, APPLIED, HELD, VERIFIED, ROLLING_BACK, ROLLED_BACK, ROLLBACK_BLOCKED,
           REFUSED, DECLINED, EXPIRED)
-REPORTED = (APPLYING, APPLIED, HELD, VERIFIED, ROLLING_BACK, ROLLED_BACK, ROLLBACK_BLOCKED, REFUSED)
+# What the Executor reports, and the audit row each leaves, written out so that a search finds it (PRD-313).
+REPORT_ROWS: Dict[str, str] = {
+    APPLYING: "change:applying", APPLIED: "change:applied", HELD: "change:held", VERIFIED: "change:verified",
+    ROLLING_BACK: "change:rolling_back", ROLLED_BACK: "change:rolled_back",
+    ROLLBACK_BLOCKED: "change:rollback_blocked", REFUSED: "change:refused",
+}
+REPORTED = tuple(REPORT_ROWS)
 # What an ask is compared with, and counted against: nobody has said how it ended.
 STILL_OPEN = (REQUESTED, DRAFTED, SIGNED, APPLYING)
 ENDED: FrozenSet[str] = frozenset({VERIFIED, ROLLED_BACK, ROLLBACK_BLOCKED, REFUSED, DECLINED, EXPIRED})

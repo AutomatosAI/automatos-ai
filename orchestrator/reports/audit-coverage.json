@@ -1,0 +1,1654 @@
+{
+  "reasons": {
+    "stores_nothing": "It answers and stores nothing.",
+    "reads": "It reads, searches, previews or drafts, and changes nothing.",
+    "starts_a_run": "It starts or steers a run. What the agents then do leaves rows of its own (tool:started, tool:finished), and the run itself is kept as a run.",
+    "chat": "A conversation is its own record. What an agent does in it leaves rows (tool:started, tool:finished).",
+    "own_choice": "A person's own choice of what they see or are told. It changes nothing for anybody else.",
+    "opinion": "A rating, a vote or a piece of feedback. It is kept with its author where it was given.",
+    "processing": "It works out again what is stored about the workspace's own things: an index, a cache, a sync, a count. What it is about does not change.",
+    "machine": "One system telling another: a webhook, a heartbeat, a phone renewing its own token. What it causes leaves its own rows.",
+    "bookkeeping": "Counters and measurements the product keeps about its own work.",
+    "first_step": "The first step of two. The step that finishes it leaves the row.",
+    "unused_file": "It keeps a file that nobody sees until something uses it. Using it leaves the row."
+  },
+  "routes": {
+    "DELETE /api/admin/plugins/{plugin_id}": [
+      "plugin:deleted"
+    ],
+    "DELETE /api/admin/products/{product_id}": [
+      "product.deleted"
+    ],
+    "DELETE /api/admin/prompts/{prompt_id}/cases/{case_id}": [
+      "system_prompt_test:updated"
+    ],
+    "DELETE /api/admin/prompts/{prompt_id}/versions/{version_id}": [
+      "system_prompt:deleted"
+    ],
+    "DELETE /api/admin/workspaces/{workspace_id}": [
+      "workspace:updated"
+    ],
+    "DELETE /api/agents/{agent_id}": [
+      "agent:deleted"
+    ],
+    "DELETE /api/agents/{agent_id}/skills/{skill_id}": [
+      "agent:skill_removed"
+    ],
+    "DELETE /api/api-keys/{key_id}": [
+      "api_key:updated"
+    ],
+    "DELETE /api/attachments/{attachment_id}": "unused_file",
+    "DELETE /api/blog/posts/{post_id}": [
+      "blog_post:updated"
+    ],
+    "DELETE /api/channels/{channel_id}": [
+      "channel:deleted",
+      "channels:slack_disconnected"
+    ],
+    "DELETE /api/chat/{chat_id}": "chat",
+    "DELETE /api/cloud-documents/connections/{connection_id}": [
+      "cloud_sync:updated"
+    ],
+    "DELETE /api/code-graph/projects/{project_id}": [
+      "code_project:deleted"
+    ],
+    "DELETE /api/composio/connections/{app_name}": [
+      "app_connection:updated"
+    ],
+    "DELETE /api/composio/triggers/{subscription_id}": [
+      "app_trigger:updated"
+    ],
+    "DELETE /api/context/rag/config/{config_id}": [
+      "search_settings:deleted"
+    ],
+    "DELETE /api/credentials/{credential_id}": [
+      "credential:deleted"
+    ],
+    "DELETE /api/dashboards/datasources/{datasource_id}": [
+      "telemetry_source:deleted"
+    ],
+    "DELETE /api/dashboards/{dashboard_id}": [
+      "dashboard:deleted"
+    ],
+    "DELETE /api/deliverables/{deliverable_id}": [
+      "output:updated",
+      "report:updated",
+      "blog_post:updated"
+    ],
+    "DELETE /api/deliverables/{deliverable_id}/knowledge": [
+      "document:deleted"
+    ],
+    "DELETE /api/documents/brand-kit/fonts/{font_id}": [
+      "workspace:updated"
+    ],
+    "DELETE /api/documents/brand-kit/logo": [
+      "workspace:updated"
+    ],
+    "DELETE /api/documents/brand-kit/logo-dark": [
+      "workspace:updated"
+    ],
+    "DELETE /api/documents/brand-kit/logo-mark": [
+      "workspace:updated"
+    ],
+    "DELETE /api/documents/brand-kit/logo-mono": [
+      "workspace:updated"
+    ],
+    "DELETE /api/documents/brand-kit/references/{ref_id}": [
+      "workspace:updated"
+    ],
+    "DELETE /api/documents/templates/{template_id}": [
+      "document_template:deleted"
+    ],
+    "DELETE /api/documents/{document_id}": [
+      "document:deleted"
+    ],
+    "DELETE /api/documents/{document_id}/pin": "own_choice",
+    "DELETE /api/keys/platform/{provider}": [
+      "credential:deleted"
+    ],
+    "DELETE /api/keys/{key_id}": [
+      "model_key:deleted"
+    ],
+    "DELETE /api/knowledge/graph": [
+      "knowledge_graph:deleted"
+    ],
+    "DELETE /api/knowledge/sources/database/{source_id}": [
+      "database_source:deleted"
+    ],
+    "DELETE /api/knowledge/sources/database/{source_id}/examples/{example_id}": [
+      "database_example:deleted"
+    ],
+    "DELETE /api/marketplace/items/{item_id}": [
+      "agent:deleted",
+      "playbook:deleted"
+    ],
+    "DELETE /api/marketplace/llm/azure/deployments/{model_row_id}": [
+      "model:removed"
+    ],
+    "DELETE /api/marketplace/llm/own-server/models/{model_row_id}": [
+      "model:removed"
+    ],
+    "DELETE /api/mcp-connectors/{name}": [
+      "tool_config:deleted"
+    ],
+    "DELETE /api/memory/end-users/{end_user_id}": [
+      "end_user:erased"
+    ],
+    "DELETE /api/memory/end-users/{end_user_id}/memories/{memory_id}": [
+      "end_user:memory_deleted"
+    ],
+    "DELETE /api/memory/{memory_id}": [
+      "memory:deleted"
+    ],
+    "DELETE /api/missions/{mission_id}": [
+      "mission:deleted"
+    ],
+    "DELETE /api/models/azure/deployments/{model_row_id}": [
+      "model:removed"
+    ],
+    "DELETE /api/models/suggested/{provider}": [
+      "model:suggested_cleared"
+    ],
+    "DELETE /api/modules/{module_id}/package": [
+      "module:package_removed"
+    ],
+    "DELETE /api/modules/{module_id}/pages/{page_id}/version": [
+      "module:page_back_to_default"
+    ],
+    "DELETE /api/modules/{module_id}/records": [
+      "module_record:deleted_all"
+    ],
+    "DELETE /api/modules/{module_id}/records/{type}/{record_id}": [
+      "module_record:deleted"
+    ],
+    "DELETE /api/partner-packs/{name}": [
+      "tool_config:deleted"
+    ],
+    "DELETE /api/patterns/{pattern_id}": [
+      "pattern:deleted"
+    ],
+    "DELETE /api/product-rooms/{room_id}": [
+      "room:deleted"
+    ],
+    "DELETE /api/product-rooms/{room_id}/members": [
+      "room:member_removed"
+    ],
+    "DELETE /api/products/{product_id}/workspaces/{workspace_id}": [
+      "product.workspace_closed"
+    ],
+    "DELETE /api/reports/{report_id}/add-to-knowledge": [
+      "document:deleted"
+    ],
+    "DELETE /api/rooms/kinds/{module_id}/{kind_name}/crew": [
+      "room:crew_reset"
+    ],
+    "DELETE /api/rooms/{room_id}": [
+      "room:deleted"
+    ],
+    "DELETE /api/rooms/{room_id}/members": [
+      "room:member_removed"
+    ],
+    "DELETE /api/rooms/{room_id}/mute": "own_choice",
+    "DELETE /api/routing/rules/{rule_id}": [
+      "routing_rule:updated"
+    ],
+    "DELETE /api/sandboxes/{session_id}": [
+      "sandbox:destroyed"
+    ],
+    "DELETE /api/socials/campaigns/{campaign_id}/posts/{post_id}": [
+      "social_post:updated"
+    ],
+    "DELETE /api/socials/plans/{plan_id}": [
+      "social_plan:deleted"
+    ],
+    "DELETE /api/socials/plans/{plan_id}/topics/{topic_id}": [
+      "social_topic:deleted"
+    ],
+    "DELETE /api/socials/posts/{post_id}": [
+      "social_post:deleted"
+    ],
+    "DELETE /api/socials/voice-examples/{example_id}": [
+      "social_voice_example:deleted"
+    ],
+    "DELETE /api/themes/installs/{install_id}": [
+      "theme:deleted"
+    ],
+    "DELETE /api/v1/approver-keys/{key_id}": [
+      "approver_key:removed",
+      "change:key_removed"
+    ],
+    "DELETE /api/v1/jobs/{job_id}": [
+      "job:cleared"
+    ],
+    "DELETE /api/v1/memory/profiles/{slug}": [
+      "memory_profile:deleted"
+    ],
+    "DELETE /api/v1/memory/{memory_id}": [
+      "memory:deleted"
+    ],
+    "DELETE /api/v1/mobile/devices/{device_id}": [
+      "device:revoked"
+    ],
+    "DELETE /api/v1/scheduled-tasks/{task_id}": [
+      "scheduled_task:updated"
+    ],
+    "DELETE /api/v1/skills/agents/{agent_id}/skills": [
+      "agent:skill_removed"
+    ],
+    "DELETE /api/v1/skills/sources/{source_id}": [
+      "skill_source:updated"
+    ],
+    "DELETE /api/v1/skills/{skill_id}": [
+      "skill:updated"
+    ],
+    "DELETE /api/v1/tasks/{task_id}": [
+      "task:deleted"
+    ],
+    "DELETE /api/v1/tasks/{task_id}/add-to-knowledge": [
+      "document:deleted"
+    ],
+    "DELETE /api/v1/tasks/{task_id}/pull-request": [
+      "task:pull_request_removed"
+    ],
+    "DELETE /api/widget-marketplace/reviews/{review_id}": "opinion",
+    "DELETE /api/widget-marketplace/widgets/{widget_id}/install": [
+      "widget_installation:updated"
+    ],
+    "DELETE /api/workflow-recipes/{recipe_id}": [
+      "playbook:deleted"
+    ],
+    "DELETE /api/workflow-templates/{template_id}": [
+      "playbook:deleted"
+    ],
+    "DELETE /api/workflows/cleanup/old": [
+      "workflow:deleted"
+    ],
+    "DELETE /api/workflows/{workflow_id}": [
+      "workflow:deleted"
+    ],
+    "DELETE /api/workspaces/{workspace_id}/canvas/sessions": [
+      "canvas:session_stopped"
+    ],
+    "DELETE /api/workspaces/{workspace_id}/personas/{persona_id}": [
+      "persona:deleted"
+    ],
+    "DELETE /api/workspaces/{workspace_id}/plugins/{plugin_id}": [
+      "workspace_plugin:updated"
+    ],
+    "DELETE /api/workspaces/{workspace_id}/skills/{skill_id}": [
+      "workspace_skill:deleted"
+    ],
+    "DELETE /api/workspaces/{workspace_id}/skills/{skill_id}/owned": [
+      "skill:deleted"
+    ],
+    "DELETE /api/workspaces/{workspace_id}/team/invitations/{invitation_id}": [
+      "invitation:revoked"
+    ],
+    "DELETE /api/workspaces/{workspace_id}/team/members/{member_id}": [
+      "member:removed"
+    ],
+    "PATCH /api/admin/products/{product_id}": [
+      "product.updated"
+    ],
+    "PATCH /api/admin/workspaces/{workspace_id}/plan": [
+      "workspace.plan_changed"
+    ],
+    "PATCH /api/api-keys/{key_id}": [
+      "api_key:updated"
+    ],
+    "PATCH /api/chat/messages/{message_id}/interviews/{card_id}": [
+      "output:created"
+    ],
+    "PATCH /api/chat/vote": "opinion",
+    "PATCH /api/chat/{chat_id}": "chat",
+    "PATCH /api/code-graph/projects/{project_id}/auto-reindex": [
+      "code_project:updated"
+    ],
+    "PATCH /api/dashboards/datasources/{datasource_id}": [
+      "telemetry_source:updated"
+    ],
+    "PATCH /api/dashboards/{dashboard_id}": [
+      "dashboard:changed"
+    ],
+    "PATCH /api/documents/{document_id}/team-access": [
+      "document:updated"
+    ],
+    "PATCH /api/heartbeat/{heartbeat_id}/toggle": [
+      "agent:updated"
+    ],
+    "PATCH /api/knowledge/graph/community/{community_id}/label": [
+      "knowledge_graph:label_set"
+    ],
+    "PATCH /api/marketplace/llm/azure/deployments/{model_row_id}": [
+      "model:changed"
+    ],
+    "PATCH /api/marketplace/llm/own-server/models/{model_row_id}": [
+      "model:changed"
+    ],
+    "PATCH /api/missions/{mission_id}/plan": [
+      "mission:updated"
+    ],
+    "PATCH /api/missions/{mission_id}/settings": [
+      "mission:updated"
+    ],
+    "PATCH /api/models/azure/deployments/{model_row_id}": [
+      "model:changed"
+    ],
+    "PATCH /api/modules/{module_id}/records/{type}/{record_id}": [
+      "module_record:changed"
+    ],
+    "PATCH /api/partner-packs/{name}/credential": [
+      "tool_config:updated"
+    ],
+    "PATCH /api/product-rooms/{room_id}/members": [
+      "room:renamed"
+    ],
+    "PATCH /api/reports/{report_id}/grade": [
+      "report:updated"
+    ],
+    "PATCH /api/rooms/{room_id}": [
+      "room:renamed"
+    ],
+    "PATCH /api/sites/{site_id}": [
+      "site:updated"
+    ],
+    "PATCH /api/sites/{site_id}/settings": [
+      "site:updated"
+    ],
+    "PATCH /api/socials/campaigns/{campaign_id}": [
+      "social_plan:updated"
+    ],
+    "PATCH /api/socials/posts/{post_id}": [
+      "social_post:updated"
+    ],
+    "PATCH /api/v1/mobile/devices/{device_id}": "own_choice",
+    "PATCH /api/v1/scheduled-tasks/{task_id}/status": [
+      "scheduled_task:updated"
+    ],
+    "PATCH /api/v1/tasks/{task_id}": [
+      "task:updated"
+    ],
+    "PATCH /api/v1/tasks/{task_id}/status": [
+      "task:updated"
+    ],
+    "PATCH /api/verticals/{vertical}/provision/domains": [
+      "api_key:updated"
+    ],
+    "PATCH /api/wizard/profile/{profile_id}": [
+      "business_profile:updated"
+    ],
+    "PATCH /api/workspaces/current/onboarding/checklist": "own_choice",
+    "PATCH /api/workspaces/{workspace_id}/skills/{skill_id}": [
+      "skill:created",
+      "skill:updated"
+    ],
+    "PATCH /api/workspaces/{workspace_id}/team/members/{member_id}/role": [
+      "member:role_changed"
+    ],
+    "POST /api/activity/digest/feedback": "opinion",
+    "POST /api/admin/credentials/rotate/reencrypt": [
+      "credentials:key_reencrypt_started",
+      "credentials:key_reencrypt_finished"
+    ],
+    "POST /api/admin/credentials/rotate/report": [
+      "credentials:key_report_started",
+      "credentials:key_report_finished"
+    ],
+    "POST /api/admin/plugins/backfill-categories": [
+      "plugin:updated"
+    ],
+    "POST /api/admin/plugins/import-github": [
+      "plugin:created"
+    ],
+    "POST /api/admin/plugins/upload": [
+      "plugin:created"
+    ],
+    "POST /api/admin/plugins/{plugin_id}/approve": [
+      "plugin:updated"
+    ],
+    "POST /api/admin/plugins/{plugin_id}/deactivate": [
+      "plugin:updated"
+    ],
+    "POST /api/admin/plugins/{plugin_id}/reject": [
+      "plugin:updated"
+    ],
+    "POST /api/admin/products": [
+      "product.created"
+    ],
+    "POST /api/admin/products/{product_id}/key": [
+      "product.key_replaced"
+    ],
+    "POST /api/admin/prompts/{prompt_id}/cases": [
+      "system_prompt_test:created"
+    ],
+    "POST /api/admin/prompts/{prompt_id}/reset": [
+      "prompts:reset"
+    ],
+    "POST /api/admin/prompts/{prompt_id}/rollback": [
+      "prompts:roll_back"
+    ],
+    "POST /api/admin/prompts/{prompt_id}/runs": "starts_a_run",
+    "POST /api/admin/prompts/{prompt_id}/versions": [
+      "system_prompt:created"
+    ],
+    "POST /api/admin/prompts/{prompt_id}/versions/{version_id}/activate": [
+      "prompts:make_live"
+    ],
+    "POST /api/admin/themes/revocations": [
+      "theme_revocation:created"
+    ],
+    "POST /api/admin/themes/revocations/sync/pull": [
+      "themes:revocation_pull"
+    ],
+    "POST /api/admin/themes/revocations/{revocation_id}/lift": [
+      "themes:revocation_lifted"
+    ],
+    "POST /api/admin/themes/{package_id}/approve": [
+      "theme_package:updated"
+    ],
+    "POST /api/admin/themes/{package_id}/deactivate": [
+      "theme_package:updated"
+    ],
+    "POST /api/admin/themes/{package_id}/reject": [
+      "theme_package:updated"
+    ],
+    "POST /api/admin/themes/{package_id}/report-note": [
+      "theme_review:created"
+    ],
+    "POST /api/admin/themes/{package_id}/signature": [
+      "theme_package:updated"
+    ],
+    "POST /api/admin/workspaces/{workspace_id}/business-invite": [
+      "billing:business_offered"
+    ],
+    "POST /api/admin/workspaces/{workspace_id}/credits": [
+      "workspace.credits_adjusted"
+    ],
+    "POST /api/admin/workspaces/{workspace_id}/legal-holds": [
+      "audit:hold_placed"
+    ],
+    "POST /api/admin/workspaces/{workspace_id}/legal-holds/{hold_id}/lift": [
+      "audit:hold_lifted"
+    ],
+    "POST /api/admin/workspaces/{workspace_id}/pause": [
+      "workspace:updated"
+    ],
+    "POST /api/admin/workspaces/{workspace_id}/purge": [
+      "gdpr:erasure"
+    ],
+    "POST /api/admin/workspaces/{workspace_id}/restore": [
+      "workspace:updated"
+    ],
+    "POST /api/admin/workspaces/{workspace_id}/resume": [
+      "workspace:updated"
+    ],
+    "POST /api/agents/": [
+      "agent:created"
+    ],
+    "POST /api/agents/bulk": [
+      "agent:created"
+    ],
+    "POST /api/agents/reindex-embeddings": "processing",
+    "POST /api/agents/{agent_id}/add-skills": [
+      "agent:skill_added"
+    ],
+    "POST /api/agents/{agent_id}/execute": "starts_a_run",
+    "POST /api/agents/{agent_id}/skills": [
+      "agent:skill_added"
+    ],
+    "POST /api/agents/{agent_id}/test-capabilities": "reads",
+    "POST /api/alerts/ingest": "machine",
+    "POST /api/analytics/charts/generate": "reads",
+    "POST /api/analytics/llm/openrouter/sync": [
+      "openrouter:usage_synced"
+    ],
+    "POST /api/analytics/track/agent-execution": "bookkeeping",
+    "POST /api/analytics/track/context-optimization": "bookkeeping",
+    "POST /api/analytics/track/learning-progress": "bookkeeping",
+    "POST /api/api-keys": [
+      "api_key:created"
+    ],
+    "POST /api/attachments": "unused_file",
+    "POST /api/auto/calibration": [
+      "proactive:calibration_consented",
+      "proactive:calibration_declined"
+    ],
+    "POST /api/auto/calibration/{calibration_id}/accept": [
+      "proactive:calibration_accepted"
+    ],
+    "POST /api/auto/calibration/{calibration_id}/lines/{line_id}/reject": [
+      "proactive:calibration_line_rejected"
+    ],
+    "POST /api/blog/cover-image/upload": "unused_file",
+    "POST /api/blog/missions": [
+      "mission:created"
+    ],
+    "POST /api/blog/posts": [
+      "blog_post:created"
+    ],
+    "POST /api/blog/posts/{post_id}/publish": [
+      "blog_post:updated"
+    ],
+    "POST /api/blog/posts/{post_id}/review": [
+      "blog_post:updated"
+    ],
+    "POST /api/blog/posts/{post_id}/unpublish": [
+      "blog_post:updated"
+    ],
+    "POST /api/bug-reports/": "opinion",
+    "POST /api/cache/clear/{namespace}": "processing",
+    "POST /api/cache/invalidate/cloud/{connection_id}": "processing",
+    "POST /api/channels": [
+      "channel:created"
+    ],
+    "POST /api/channels/slack/oauth/callback": [
+      "channel:created",
+      "channel:updated",
+      "channels:slack_connected"
+    ],
+    "POST /api/channels/slack/oauth/start": "first_step",
+    "POST /api/channels/{channel_id}/start": [
+      "channel:updated"
+    ],
+    "POST /api/channels/{channel_id}/stop": [
+      "channel:updated"
+    ],
+    "POST /api/channels/{channel_id}/test": "reads",
+    "POST /api/chat": "chat",
+    "POST /api/chat/{chat_id}/cancel": "chat",
+    "POST /api/chat/{chat_id}/switch-agent": "chat",
+    "POST /api/cloud-documents/connections/{connection_id}/select-folder": [
+      "cloud_sync:created",
+      "cloud_sync:updated"
+    ],
+    "POST /api/cloud-documents/connections/{connection_id}/sync": [
+      "document:created"
+    ],
+    "POST /api/cloud-documents/rag/query": "reads",
+    "POST /api/code-graph/index/github": [
+      "code_project:created",
+      "code_project:updated"
+    ],
+    "POST /api/code-graph/projects/{project_id}/ask": "reads",
+    "POST /api/code-graph/projects/{project_id}/reindex": [
+      "code_project:reindex_started"
+    ],
+    "POST /api/code-graph/webhook/github": "machine",
+    "POST /api/composio/agents/{agent_id}/apps/{app_name}/disable-all": [
+      "agent:app_action_added",
+      "agent:app_action_changed"
+    ],
+    "POST /api/composio/agents/{agent_id}/apps/{app_name}/enable-all": [
+      "agent:app_action_added",
+      "agent:app_action_changed"
+    ],
+    "POST /api/composio/connect/{app_name}": [
+      "app_connection:created"
+    ],
+    "POST /api/composio/connect/{app_name}/callback": [
+      "app_connection:updated"
+    ],
+    "POST /api/composio/triggers/subscribe": [
+      "app_trigger:created"
+    ],
+    "POST /api/composio/webhook": "machine",
+    "POST /api/connectors/oauth/callback": [
+      "credential:created",
+      "credential:updated"
+    ],
+    "POST /api/connectors/oauth/start": "first_step",
+    "POST /api/connectors/webhook": "machine",
+    "POST /api/context/add": "stores_nothing",
+    "POST /api/context/initialize": "stores_nothing",
+    "POST /api/context/rag/config": [
+      "search_settings:created"
+    ],
+    "POST /api/context/rag/{config_id}/test": "reads",
+    "POST /api/context/summarize": "reads",
+    "POST /api/credentials/": [
+      "credential:created"
+    ],
+    "POST /api/credentials/cache/clear": "processing",
+    "POST /api/credentials/{credential_id}/test": "reads",
+    "POST /api/dashboards": [
+      "dashboard:made"
+    ],
+    "POST /api/dashboards/datasources": [
+      "telemetry_source:created"
+    ],
+    "POST /api/dashboards/datasources/{datasource_id}/test": "reads",
+    "POST /api/dashboards/draft": "reads",
+    "POST /api/dashboards/feeds/try": [
+      "dashboard:feed_tried"
+    ],
+    "POST /api/dashboards/{dashboard_id}/refresh": [
+      "dashboard:refresh_asked"
+    ],
+    "POST /api/dashboards/{dashboard_id}/tiles/{feed_key}/investigate": [
+      "task:created"
+    ],
+    "POST /api/dashboards/{dashboard_id}/versions/{version_id}/approve": [
+      "dashboard:version_approved"
+    ],
+    "POST /api/dashboards/{dashboard_id}/versions/{version_id}/refuse": [
+      "dashboard:version_refused"
+    ],
+    "POST /api/dashboards/{dashboard_id}/versions/{version_id}/restore": [
+      "dashboard:version_saved",
+      "dashboard:version_waiting"
+    ],
+    "POST /api/deliverables/retention": [
+      "output:updated",
+      "report:updated"
+    ],
+    "POST /api/deliverables/{deliverable_id}/knowledge": [
+      "document:created"
+    ],
+    "POST /api/documents/analytics/track": "bookkeeping",
+    "POST /api/documents/brand-kit/fonts": [
+      "workspace:updated"
+    ],
+    "POST /api/documents/brand-kit/logo": [
+      "workspace:updated"
+    ],
+    "POST /api/documents/brand-kit/logo-dark": [
+      "workspace:updated"
+    ],
+    "POST /api/documents/brand-kit/logo-mark": [
+      "workspace:updated"
+    ],
+    "POST /api/documents/brand-kit/logo-mono": [
+      "workspace:updated"
+    ],
+    "POST /api/documents/brand-kit/references": [
+      "workspace:updated"
+    ],
+    "POST /api/documents/brand-kit/style/read": [
+      "workspace:updated"
+    ],
+    "POST /api/documents/bulk-team-access": [
+      "document:updated"
+    ],
+    "POST /api/documents/generate": [
+      "document:created"
+    ],
+    "POST /api/documents/preview-blocks": "reads",
+    "POST /api/documents/rag/retrieve": "reads",
+    "POST /api/documents/reprocess-all": "processing",
+    "POST /api/documents/search": "reads",
+    "POST /api/documents/templates": [
+      "document_template:created"
+    ],
+    "POST /api/documents/templates/upload": [
+      "document_template:created"
+    ],
+    "POST /api/documents/templates/{template_id}/preview": "reads",
+    "POST /api/documents/upload": [
+      "document:created"
+    ],
+    "POST /api/documents/{document_id}/pin": "own_choice",
+    "POST /api/documents/{document_id}/reprocess": "processing",
+    "POST /api/emails": [
+      "email:sent"
+    ],
+    "POST /api/emails/{email_id}/reply": [
+      "email:replied"
+    ],
+    "POST /api/git-proxy/{grant_id}/{owner}/{repo_git}/git-receive-pack": [
+      "git_proxy_push_attempt",
+      "git_proxy_push"
+    ],
+    "POST /api/git-proxy/{grant_id}/{owner}/{repo_git}/git-upload-pack": "reads",
+    "POST /api/github/webhook": "machine",
+    "POST /api/heartbeat/agents/{agent_id}/run": "starts_a_run",
+    "POST /api/heartbeat/orchestrator/run": "starts_a_run",
+    "POST /api/keys": [
+      "model_key:created"
+    ],
+    "POST /api/keys/{key_id}/test": "reads",
+    "POST /api/knowledge/graph/build": [
+      "knowledge_graph:build_started"
+    ],
+    "POST /api/knowledge/graph/import": [
+      "knowledge_graph:imported"
+    ],
+    "POST /api/knowledge/items": [
+      "knowledge_item:created"
+    ],
+    "POST /api/knowledge/search": "reads",
+    "POST /api/knowledge/share": "stores_nothing",
+    "POST /api/knowledge/sources/database/": [
+      "database_source:created"
+    ],
+    "POST /api/knowledge/sources/database/templates/{template_id}/execute": [
+      "database:queried"
+    ],
+    "POST /api/knowledge/sources/database/{source_id}/benchmark/run": [
+      "database:queried"
+    ],
+    "POST /api/knowledge/sources/database/{source_id}/examples": [
+      "database_example:created"
+    ],
+    "POST /api/knowledge/sources/database/{source_id}/examples/import": [
+      "database_example:created"
+    ],
+    "POST /api/knowledge/sources/database/{source_id}/introspect": "processing",
+    "POST /api/knowledge/sources/database/{source_id}/query": [
+      "database:queried"
+    ],
+    "POST /api/knowledge/sources/database/{source_id}/query/sql": [
+      "database:queried"
+    ],
+    "POST /api/knowledge/sources/database/{source_id}/schema/refresh": "processing",
+    "POST /api/knowledge/sources/database/{source_id}/semantic": [
+      "database_metric:created",
+      "database_dimension:created"
+    ],
+    "POST /api/knowledge/upload": [
+      "knowledge_item:created"
+    ],
+    "POST /api/learning/feedback": "stores_nothing",
+    "POST /api/learning/feedback/process": "stores_nothing",
+    "POST /api/marketplace/cloud-sync": [
+      "marketplace:cloud_sync"
+    ],
+    "POST /api/marketplace/items/{item_id}/approve": [
+      "agent:updated",
+      "playbook:updated"
+    ],
+    "POST /api/marketplace/items/{item_id}/install": [
+      "agent:created"
+    ],
+    "POST /api/marketplace/items/{item_id}/toggle-featured": [
+      "agent:updated",
+      "playbook:updated"
+    ],
+    "POST /api/marketplace/llm/azure/deployments": [
+      "model:added"
+    ],
+    "POST /api/marketplace/llm/own-server/models": [
+      "model:added"
+    ],
+    "POST /api/marketplace/llm/sync/{provider}": [
+      "model_catalogue:synced"
+    ],
+    "POST /api/marketplace/packages/{slug}/install": [
+      "workspace_plugin:created",
+      "workspace_skill:created"
+    ],
+    "POST /api/marketplace/submit": [
+      "agent:created"
+    ],
+    "POST /api/marketplace/themes/publish": [
+      "theme_package:created"
+    ],
+    "POST /api/marketplace/themes/submit": [
+      "theme_package:created"
+    ],
+    "POST /api/marketplace/themes/{listing_id}/install": [
+      "theme:created"
+    ],
+    "POST /api/mcp-connectors/{name}/refresh": [
+      "tool_config:updated"
+    ],
+    "POST /api/memory": [
+      "memory:added"
+    ],
+    "POST /api/memory/end-users/{end_user_id}/memories": [
+      "end_user:memory_added"
+    ],
+    "POST /api/missions": [
+      "mission:created"
+    ],
+    "POST /api/missions/import-plan": [
+      "mission:created"
+    ],
+    "POST /api/missions/upload": [
+      "document:created"
+    ],
+    "POST /api/missions/{mission_id}/approve": [
+      "mission:updated"
+    ],
+    "POST /api/missions/{mission_id}/cancel": [
+      "mission:updated"
+    ],
+    "POST /api/missions/{mission_id}/field/query": "reads",
+    "POST /api/missions/{mission_id}/pause": [
+      "mission:updated"
+    ],
+    "POST /api/missions/{mission_id}/reject": [
+      "mission:updated"
+    ],
+    "POST /api/missions/{mission_id}/replan": [
+      "mission:updated"
+    ],
+    "POST /api/missions/{mission_id}/resume": [
+      "mission:updated"
+    ],
+    "POST /api/missions/{mission_id}/save-as-routine": [
+      "playbook:created"
+    ],
+    "POST /api/models/agents/move": [
+      "agent:updated"
+    ],
+    "POST /api/models/azure/deployments": [
+      "model:added"
+    ],
+    "POST /api/models/limit/models": [
+      "workspace_model:created",
+      "workspace_model:updated"
+    ],
+    "POST /api/models/limit/models/remove": [
+      "workspace_model:deleted"
+    ],
+    "POST /api/modules/{module_id}/defaults/{kind}/{key}/replace": [
+      "module:default_replaced"
+    ],
+    "POST /api/modules/{module_id}/install-request": [
+      "module:install_requested"
+    ],
+    "POST /api/modules/{module_id}/key/revoke-previous": [
+      "module:previous_key_revoked"
+    ],
+    "POST /api/modules/{module_id}/key/rotate": [
+      "module:key_rotated"
+    ],
+    "POST /api/modules/{module_id}/off": [
+      "module:switched_off"
+    ],
+    "POST /api/modules/{module_id}/on": [
+      "module:switched_on"
+    ],
+    "POST /api/modules/{module_id}/pages/{page_id}/versions/{version_id}/approve": [
+      "module:page_version_approved"
+    ],
+    "POST /api/modules/{module_id}/pages/{page_id}/versions/{version_id}/refuse": [
+      "module:page_version_refused"
+    ],
+    "POST /api/modules/{module_id}/records-export": [
+      "module_record:exported"
+    ],
+    "POST /api/modules/{module_id}/records/{type}": [
+      "module_record:created"
+    ],
+    "POST /api/modules/{module_id}/records/{type}/{record_id}/actions/{action}": [
+      "module_record:action_run"
+    ],
+    "POST /api/notifications/read-all": "own_choice",
+    "POST /api/notifications/{notification_id}/dismiss": "own_choice",
+    "POST /api/notifications/{notification_id}/read": "own_choice",
+    "POST /api/partner-packs/{name}/dry-run": "reads",
+    "POST /api/patterns/": [
+      "pattern:created"
+    ],
+    "POST /api/policy/abtest/set": [
+      "context_policy:variant_chosen"
+    ],
+    "POST /api/policy/{policy_id}/assemble": "reads",
+    "POST /api/proactive/brief/open": "own_choice",
+    "POST /api/proactive/follow-ups/{follow_up_id}/cancel": [
+      "proactive:follow_up_cancelled"
+    ],
+    "POST /api/proactive/suggestions/{suggestion_id}/hide": [
+      "proactive:suggestion_hidden"
+    ],
+    "POST /api/proactive/suggestions/{suggestion_id}/start": [
+      "proactive:suggestion_started"
+    ],
+    "POST /api/product-rooms": [
+      "room:created"
+    ],
+    "POST /api/product-rooms/{room_id}/agent-posts": "chat",
+    "POST /api/product-rooms/{room_id}/members": [
+      "room:member_added"
+    ],
+    "POST /api/product-rooms/{room_id}/messages": "chat",
+    "POST /api/products/{product_id}/workspaces": [
+      "workspace:created"
+    ],
+    "POST /api/products/{product_id}/workspaces/{workspace_id}/restore": [
+      "product.workspace_restored"
+    ],
+    "POST /api/query/platform-help": "reads",
+    "POST /api/rag/feedback": "opinion",
+    "POST /api/readiness/check": "reads",
+    "POST /api/recommendations/generate": "reads",
+    "POST /api/reports/{report_id}/add-to-knowledge": [
+      "document:created"
+    ],
+    "POST /api/rooms": [
+      "room:created"
+    ],
+    "POST /api/rooms/{room_id}/cancel": "chat",
+    "POST /api/rooms/{room_id}/leave": [
+      "room:member_left"
+    ],
+    "POST /api/rooms/{room_id}/members": [
+      "room:member_added"
+    ],
+    "POST /api/rooms/{room_id}/messages": "chat",
+    "POST /api/rooms/{room_id}/mute": "own_choice",
+    "POST /api/rooms/{room_id}/read": "own_choice",
+    "POST /api/routing/corrections": "opinion",
+    "POST /api/routing/rules": [
+      "routing_rule:created"
+    ],
+    "POST /api/routing/semantic/reindex": "processing",
+    "POST /api/routing/triggers/setup": [
+      "app_trigger:created"
+    ],
+    "POST /api/shopify/connect": [
+      "workspace:store_connected"
+    ],
+    "POST /api/shopify/deactivate": [
+      "workspace:updated"
+    ],
+    "POST /api/shopify/events": "machine",
+    "POST /api/shopify/provision": [
+      "workspace:created"
+    ],
+    "POST /api/shopify/sync": "machine",
+    "POST /api/shopify/sync/orders/start": "processing",
+    "POST /api/shopify/sync/products/start": "processing",
+    "POST /api/sites": [
+      "site:created"
+    ],
+    "POST /api/sites/{site_id}/callback/test": "reads",
+    "POST /api/socials/campaigns": [
+      "social_plan:created"
+    ],
+    "POST /api/socials/campaigns/{campaign_id}/approve": [
+      "social_post:updated"
+    ],
+    "POST /api/socials/campaigns/{campaign_id}/posts/{post_id}": [
+      "social_post:updated"
+    ],
+    "POST /api/socials/compose": "reads",
+    "POST /api/socials/plans": [
+      "social_plan:created"
+    ],
+    "POST /api/socials/plans/draft": "reads",
+    "POST /api/socials/plans/{plan_id}/batches/{batch_key}/approve": [
+      "social_post:updated"
+    ],
+    "POST /api/socials/plans/{plan_id}/end": [
+      "social_plan:updated"
+    ],
+    "POST /api/socials/plans/{plan_id}/pause": [
+      "social_plan:updated"
+    ],
+    "POST /api/socials/plans/{plan_id}/research": "starts_a_run",
+    "POST /api/socials/plans/{plan_id}/resume": [
+      "social_plan:updated"
+    ],
+    "POST /api/socials/plans/{plan_id}/topics": [
+      "social_topic:created"
+    ],
+    "POST /api/socials/posts": [
+      "social_post:created"
+    ],
+    "POST /api/socials/posts/{post_id}/ai-options": [
+      "social_post:updated"
+    ],
+    "POST /api/socials/posts/{post_id}/approve": [
+      "social_post:updated"
+    ],
+    "POST /api/socials/posts/{post_id}/media": [
+      "social_post:updated"
+    ],
+    "POST /api/socials/posts/{post_id}/publish-now": [
+      "social_post:updated"
+    ],
+    "POST /api/socials/posts/{post_id}/reject": [
+      "social_post:updated"
+    ],
+    "POST /api/socials/posts/{post_id}/render": [
+      "social_post:updated"
+    ],
+    "POST /api/socials/posts/{post_id}/request-changes": [
+      "social_post:updated"
+    ],
+    "POST /api/socials/posts/{post_id}/retake": [
+      "social_post:updated"
+    ],
+    "POST /api/socials/posts/{post_id}/retake/undo": [
+      "social_post:updated"
+    ],
+    "POST /api/socials/posts/{post_id}/retry": [
+      "social_post:updated"
+    ],
+    "POST /api/socials/posts/{post_id}/schedule": [
+      "social_post:updated"
+    ],
+    "POST /api/socials/posts/{post_id}/submit": [
+      "social_post:updated"
+    ],
+    "POST /api/socials/posts/{post_id}/unschedule": [
+      "social_post:updated"
+    ],
+    "POST /api/socials/templates/{template_id}/preview-page": "reads",
+    "POST /api/system-settings/bulk-update": [
+      "system_setting.changed"
+    ],
+    "POST /api/system-settings/reset-to-defaults": [
+      "system_setting.reset"
+    ],
+    "POST /api/system/config": [
+      "system_config:created",
+      "system_config:updated"
+    ],
+    "POST /api/system/learning-state/update": "stores_nothing",
+    "POST /api/system/performance-test": "stores_nothing",
+    "POST /api/system/rag": [
+      "search_settings:created"
+    ],
+    "POST /api/system/rag/{config_id}/test": "reads",
+    "POST /api/team/accept-invitation": [
+      "invitation:accepted"
+    ],
+    "POST /api/teams": [
+      "team:created"
+    ],
+    "POST /api/themes/import": [
+      "theme:created"
+    ],
+    "POST /api/themes/installs/{install_id}/opt-in": "own_choice",
+    "POST /api/themes/installs/{install_id}/rollback": [
+      "theme:updated"
+    ],
+    "POST /api/themes/installs/{install_id}/update": [
+      "theme:updated"
+    ],
+    "POST /api/tools/refresh-connections": [
+      "app_connection:updated"
+    ],
+    "POST /api/tools/sync": [
+      "app_catalogue:synced"
+    ],
+    "POST /api/tools/sync/backfill-params": [
+      "app_catalogue:synced"
+    ],
+    "POST /api/tools/{app_name}/actions": [
+      "tool_config:created",
+      "tool_config:updated"
+    ],
+    "POST /api/v1/approval-grants/{grant_id}/answer": [
+      "question:answered"
+    ],
+    "POST /api/v1/approval-grants/{grant_id}/deny": [
+      "approval_grant:denied",
+      "question:dismissed"
+    ],
+    "POST /api/v1/approval-grants/{grant_id}/grant": [
+      "approval_grant:granted"
+    ],
+    "POST /api/v1/approval-grants/{grant_id}/revoke": [
+      "approval_grant:revoked"
+    ],
+    "POST /api/v1/approver-keys": [
+      "approver_key:added"
+    ],
+    "POST /api/v1/auth/cli/authorize": "first_step",
+    "POST /api/v1/auth/cli/exchange": [
+      "auth:sign_in",
+      "auth:sign_in_refused"
+    ],
+    "POST /api/v1/auth/oidc/phone/cancel": "own_choice",
+    "POST /api/v1/auth/oidc/phone/continue": [
+      "auth:sign_in",
+      "auth:sign_in_refused"
+    ],
+    "POST /api/v1/auth/people/{user_id}/deactivate": [
+      "user:deactivated"
+    ],
+    "POST /api/v1/auth/people/{user_id}/sessions/revoke": [
+      "auth:session_revoked"
+    ],
+    "POST /api/v1/auth/people/{user_id}/system-role": [
+      "user:system_role_changed"
+    ],
+    "POST /api/v1/auth/sessions/{session_id}/revoke": [
+      "auth:session_revoked"
+    ],
+    "POST /api/v1/auth/sign-out": [
+      "auth:sign_out"
+    ],
+    "POST /api/v1/billing/checkout": [
+      "billing:checkout_started"
+    ],
+    "POST /api/v1/billing/payment-method": [
+      "billing:card_changed"
+    ],
+    "POST /api/v1/billing/payment-method/setup": "first_step",
+    "POST /api/v1/billing/plan-change": [
+      "billing:plan_changed"
+    ],
+    "POST /api/v1/billing/plan-change/cancel": [
+      "billing:plan_change_undone"
+    ],
+    "POST /api/v1/billing/plan-change/preview": "reads",
+    "POST /api/v1/billing/subscription/cancel": [
+      "billing:plan_cancelled"
+    ],
+    "POST /api/v1/billing/subscription/resume": [
+      "billing:plan_resumed"
+    ],
+    "POST /api/v1/billing/webhooks/stripe": "machine",
+    "POST /api/v1/callbacks/signing-secret/rotate": [
+      "callbacks:signing_secret_replaced"
+    ],
+    "POST /api/v1/changes": [
+      "change:asked"
+    ],
+    "POST /api/v1/changes/hello": [
+      "change:executor_hello"
+    ],
+    "POST /api/v1/changes/{change_id}/decline": [
+      "change:declined"
+    ],
+    "POST /api/v1/changes/{change_id}/draft": [
+      "change:drafted",
+      "change:not_drafted"
+    ],
+    "POST /api/v1/changes/{change_id}/report": [
+      "change:applied",
+      "change:applying",
+      "change:held",
+      "change:refused",
+      "change:rollback_blocked",
+      "change:rolled_back",
+      "change:rolling_back",
+      "change:verified"
+    ],
+    "POST /api/v1/changes/{change_id}/sign": [
+      "change:signed"
+    ],
+    "POST /api/v1/cli-hosts/pair": [
+      "cli_host:updated"
+    ],
+    "POST /api/v1/cli-hosts/pairing-codes": [
+      "cli_host:created"
+    ],
+    "POST /api/v1/cli-hosts/sessions": [
+      "task:created"
+    ],
+    "POST /api/v1/cli-hosts/{host_id}/claim": "machine",
+    "POST /api/v1/cli-hosts/{host_id}/heartbeat": "machine",
+    "POST /api/v1/cli-hosts/{host_id}/tasks/{task_id}/events": "machine",
+    "POST /api/v1/cli-hosts/{host_id}/tasks/{task_id}/result": "machine",
+    "POST /api/v1/cli-hosts/{host_id}/terminal": [
+      "cli_host:terminal_opened"
+    ],
+    "POST /api/v1/gdpr/erase": [
+      "gdpr:erasure"
+    ],
+    "POST /api/v1/gdpr/erase-subject": [
+      "gdpr:erasure"
+    ],
+    "POST /api/v1/governance/audit/export": [
+      "audit:exported"
+    ],
+    "POST /api/v1/governance/audit/verify": [
+      "audit:checked"
+    ],
+    "POST /api/v1/governance/legal-holds": [
+      "audit:hold_placed"
+    ],
+    "POST /api/v1/governance/legal-holds/{hold_id}/lift": [
+      "audit:hold_lifted"
+    ],
+    "POST /api/v1/jobs/{job_id}/retry": [
+      "job:retried"
+    ],
+    "POST /api/v1/mcp": [
+      "tool:started",
+      "tool:finished"
+    ],
+    "POST /api/v1/memory/consolidate": [
+      "memory:consolidated"
+    ],
+    "POST /api/v1/memory/profiles": [
+      "memory_profile:created"
+    ],
+    "POST /api/v1/mobile/devices": [
+      "device:registered"
+    ],
+    "POST /api/v1/mobile/devices/{device_id}/rotate": "machine",
+    "POST /api/v1/mobile/digest/now": "own_choice",
+    "POST /api/v1/mobile/pair": [
+      "device:paired"
+    ],
+    "POST /api/v1/mobile/pairing-codes": [
+      "device:pairing_code_created"
+    ],
+    "POST /api/v1/mobile/sign-in/exchange": [
+      "device:paired"
+    ],
+    "POST /api/v1/reports": [
+      "report:created"
+    ],
+    "POST /api/v1/scheduled-tasks": [
+      "scheduled_task:created"
+    ],
+    "POST /api/v1/scheduled-tasks/{task_id}/cancel": [
+      "scheduled_task:updated"
+    ],
+    "POST /api/v1/scheduled-tasks/{task_id}/pause": [
+      "scheduled_task:updated"
+    ],
+    "POST /api/v1/scheduled-tasks/{task_id}/resume": [
+      "scheduled_task:updated"
+    ],
+    "POST /api/v1/session-tools/mcp": [
+      "tool:started",
+      "tool:finished"
+    ],
+    "POST /api/v1/skills/admin/cleanup-old-mappings": [
+      "skill:deleted"
+    ],
+    "POST /api/v1/skills/agents/{agent_id}/skills": [
+      "agent:skill_added"
+    ],
+    "POST /api/v1/skills/recommend": "reads",
+    "POST /api/v1/skills/sources/git": [
+      "skill_source:created"
+    ],
+    "POST /api/v1/skills/sources/{source_id}/rollback": [
+      "skill_source:updated"
+    ],
+    "POST /api/v1/skills/sources/{source_id}/update": [
+      "skill_source:updated"
+    ],
+    "POST /api/v1/tasks": [
+      "task:created"
+    ],
+    "POST /api/v1/tasks/plan": "reads",
+    "POST /api/v1/tasks/plan/refine": "reads",
+    "POST /api/v1/tasks/{task_id}/add-to-knowledge": [
+      "document:created"
+    ],
+    "POST /api/v1/tasks/{task_id}/approve": [
+      "task:updated"
+    ],
+    "POST /api/v1/tasks/{task_id}/cancel": [
+      "task:updated"
+    ],
+    "POST /api/v1/tasks/{task_id}/rebrief": [
+      "task:updated"
+    ],
+    "POST /api/v1/tasks/{task_id}/reject": [
+      "task:updated"
+    ],
+    "POST /api/v1/tasks/{task_id}/room": [
+      "room:created"
+    ],
+    "POST /api/v1/tasks/{task_id}/run-now": [
+      "task:updated"
+    ],
+    "POST /api/v1/tasks/{task_id}/session-decision": [
+      "task:session_permission_answered"
+    ],
+    "POST /api/v1/watches/{watch_id}/cancel": [
+      "watch:updated",
+      "room:watch_cancelled"
+    ],
+    "POST /api/verticals/{vertical}/gdpr/erase": [
+      "gdpr:erasure"
+    ],
+    "POST /api/verticals/{vertical}/gdpr/erase-subject": [
+      "gdpr:erasure"
+    ],
+    "POST /api/verticals/{vertical}/provision": [
+      "workspace:created"
+    ],
+    "POST /api/voice/arm": [
+      "voice:live_set"
+    ],
+    "POST /api/voice/retell/events": "machine",
+    "POST /api/voice/speech": "chat",
+    "POST /api/voice/web-call": "chat",
+    "POST /api/webhooks/recipe/{webhook_id}": "machine",
+    "POST /api/webhooks/slack/events": "machine",
+    "POST /api/webhooks/ws/{workspace_key}": "machine",
+    "POST /api/widget-marketplace/widgets": [
+      "widget_listing:created"
+    ],
+    "POST /api/widget-marketplace/widgets/{widget_id}/install": [
+      "widget_installation:created",
+      "widget_installation:updated"
+    ],
+    "POST /api/widget-marketplace/widgets/{widget_id}/reviews": "opinion",
+    "POST /api/widget-marketplace/widgets/{widget_id}/submit": [
+      "widget_listing:updated"
+    ],
+    "POST /api/widgets/api/widget/documents/search": "reads",
+    "POST /api/widgets/auth": "machine",
+    "POST /api/widgets/callback": "machine",
+    "POST /api/widgets/chat": "chat",
+    "POST /api/widgets/data/query": [
+      "database:queried"
+    ],
+    "POST /api/widgets/docs/search": "reads",
+    "POST /api/wizard/plan/{profile_id}": "reads",
+    "POST /api/wizard/scan/{profile_id}": [
+      "business_profile:updated"
+    ],
+    "POST /api/wizard/scrape/{profile_id}": [
+      "business_profile:updated"
+    ],
+    "POST /api/wizard/start": [
+      "business_profile:created"
+    ],
+    "POST /api/workflow-recipes": [
+      "playbook:created"
+    ],
+    "POST /api/workflow-recipes/install/{recipe_id}": [
+      "playbook:created"
+    ],
+    "POST /api/workflow-recipes/submit": [
+      "playbook:created"
+    ],
+    "POST /api/workflow-recipes/{recipe_id}/assess-quality": "processing",
+    "POST /api/workflow-recipes/{recipe_id}/execute": "starts_a_run",
+    "POST /api/workflow-recipes/{recipe_id}/executions/{execution_id}/cancel": "starts_a_run",
+    "POST /api/workflow-recipes/{recipe_id}/executions/{execution_id}/rerun": "starts_a_run",
+    "POST /api/workflow-recipes/{recipe_id}/learn": "bookkeeping",
+    "POST /api/workflow-recipes/{recipe_id}/use": "bookkeeping",
+    "POST /api/workflow-templates": [
+      "playbook:created"
+    ],
+    "POST /api/workflow-templates/{template_id}/use": "bookkeeping",
+    "POST /api/workflows": [
+      "workflow:created"
+    ],
+    "POST /api/workflows/executions/{execution_id}/cancel": "starts_a_run",
+    "POST /api/workflows/{workflow_id}/cancel": "starts_a_run",
+    "POST /api/workflows/{workflow_id}/duplicate": [
+      "workflow:created"
+    ],
+    "POST /api/workflows/{workflow_id}/execute-advanced": "starts_a_run",
+    "POST /api/workflows/{workflow_id}/pause": "starts_a_run",
+    "POST /api/workflows/{workflow_id}/resume": "starts_a_run",
+    "POST /api/workspace-move/export": [
+      "workspace_move:export"
+    ],
+    "POST /api/workspace-move/import": [
+      "workspace_move:import"
+    ],
+    "POST /api/workspace-move/import/preview": "reads",
+    "POST /api/workspaces/current/onboarding/reset": [
+      "workspace:onboarding_reset"
+    ],
+    "POST /api/workspaces/current/orchestrator/reset": [
+      "workspace:updated"
+    ],
+    "POST /api/workspaces/current/webhook-address/replace": [
+      "workspace:webhook_address_replaced"
+    ],
+    "POST /api/workspaces/{workspace_id}/canvas/auto-accept": [
+      "canvas:auto_accept_set"
+    ],
+    "POST /api/workspaces/{workspace_id}/canvas/commit": [
+      "canvas:work_pushed"
+    ],
+    "POST /api/workspaces/{workspace_id}/canvas/decision": [
+      "canvas:change_decided"
+    ],
+    "POST /api/workspaces/{workspace_id}/canvas/message": [
+      "canvas:instructed"
+    ],
+    "POST /api/workspaces/{workspace_id}/canvas/sessions": [
+      "canvas:session_started"
+    ],
+    "POST /api/workspaces/{workspace_id}/exec": [
+      "workspace:command_run"
+    ],
+    "POST /api/workspaces/{workspace_id}/github/clone": [
+      "workspace:repository_cloned"
+    ],
+    "POST /api/workspaces/{workspace_id}/personas": [
+      "persona:created"
+    ],
+    "POST /api/workspaces/{workspace_id}/plugins": [
+      "workspace_plugin:created"
+    ],
+    "POST /api/workspaces/{workspace_id}/skills": [
+      "workspace_skill:created"
+    ],
+    "POST /api/workspaces/{workspace_id}/skills/create": [
+      "skill:created"
+    ],
+    "POST /api/workspaces/{workspace_id}/team/invite": [
+      "member:invited"
+    ],
+    "POST /api/workspaces/{workspace_id}/team/waiting/{user_id}": [
+      "member:added_from_waiting"
+    ],
+    "POST /v1/workflows/{workflow_id}/store-orchestration-event": "bookkeeping",
+    "PUT /api/admin/prompts/{prompt_id}/cases/{case_id}": [
+      "system_prompt_test:updated"
+    ],
+    "PUT /api/agents/{agent_id}": [
+      "agent:updated"
+    ],
+    "PUT /api/agents/{agent_id}/model-config": [
+      "agent:updated"
+    ],
+    "PUT /api/agents/{agent_id}/persona": [
+      "agent:updated"
+    ],
+    "PUT /api/agents/{agent_id}/plugins": [
+      "agent:plugin_added",
+      "agent:plugin_removed"
+    ],
+    "PUT /api/blog/posts/{post_id}": [
+      "blog_post:updated"
+    ],
+    "PUT /api/channels/{channel_id}": [
+      "channel:updated"
+    ],
+    "PUT /api/chat/session": "chat",
+    "PUT /api/composio/agents/{agent_id}/apps/{app_name}/features": [
+      "agent:app_action_added",
+      "agent:app_action_changed"
+    ],
+    "PUT /api/context/rag/config/{config_id}": [
+      "search_settings:updated"
+    ],
+    "PUT /api/credentials/{credential_id}": [
+      "credential:updated"
+    ],
+    "PUT /api/dashboards/{dashboard_id}/version": [
+      "dashboard:version_saved",
+      "dashboard:version_waiting"
+    ],
+    "PUT /api/documents/brand-kit": [
+      "workspace:updated"
+    ],
+    "PUT /api/documents/brand-kit/references/{ref_id}": [
+      "workspace:updated"
+    ],
+    "PUT /api/documents/brand-kit/style": [
+      "workspace:updated"
+    ],
+    "PUT /api/documents/templates/{template_id}": [
+      "document_template:updated"
+    ],
+    "PUT /api/heartbeat/agents/{agent_id}/config": [
+      "agent:updated"
+    ],
+    "PUT /api/keys/platform": [
+      "credential:created",
+      "credential:updated"
+    ],
+    "PUT /api/knowledge/sources/database/{source_id}/examples/{example_id}": [
+      "database_example:updated"
+    ],
+    "PUT /api/knowledge/sources/database/{source_id}/examples/{example_id}/verify": [
+      "database_example:updated"
+    ],
+    "PUT /api/mcp-connectors/{name}": [
+      "tool_config:created",
+      "tool_config:updated"
+    ],
+    "PUT /api/memory/end-users/{end_user_id}": [
+      "end_user:created",
+      "end_user:updated"
+    ],
+    "PUT /api/missions/approval-policy": [
+      "workspace:updated"
+    ],
+    "PUT /api/models/limit/switch": [
+      "workspace:updated"
+    ],
+    "PUT /api/models/suggested/{provider}": [
+      "model:suggested_set"
+    ],
+    "PUT /api/modules/{module_id}/package": [
+      "module:package_added",
+      "module:package_replaced"
+    ],
+    "PUT /api/modules/{module_id}/pages/{page_id}/version": [
+      "module:page_version_saved",
+      "module:page_version_waiting"
+    ],
+    "PUT /api/notification-preferences": [
+      "workspace:notifications_changed"
+    ],
+    "PUT /api/notification-preferences/": [
+      "workspace:notifications_changed"
+    ],
+    "PUT /api/partner-packs/{name}": [
+      "tool_config:created",
+      "tool_config:updated"
+    ],
+    "PUT /api/policy/{policy_id}": [
+      "context_policy:created",
+      "context_policy:updated"
+    ],
+    "PUT /api/proactive/me": [
+      "proactive:quiet_hours_changed"
+    ],
+    "PUT /api/proactive/settings": [
+      "proactive:settings_changed"
+    ],
+    "PUT /api/profile": "own_choice",
+    "PUT /api/rooms/kinds/{module_id}/{kind_name}/crew": [
+      "room:crew_set"
+    ],
+    "PUT /api/socials/media-tools": [
+      "workspace:updated"
+    ],
+    "PUT /api/socials/plans/{plan_id}": [
+      "social_plan:updated"
+    ],
+    "PUT /api/socials/plans/{plan_id}/slots/{slot_key:path}": [
+      "social_plan:updated"
+    ],
+    "PUT /api/socials/plans/{plan_id}/topics/{topic_id}": [
+      "social_topic:updated"
+    ],
+    "PUT /api/socials/plans/{plan_id}/topics/{topic_id}/pin": [
+      "social_topic:updated"
+    ],
+    "PUT /api/socials/posts/{post_id}/ai-label": [
+      "social_post:updated"
+    ],
+    "PUT /api/socials/posts/{post_id}/ai-options/{slot}": [
+      "social_post:updated"
+    ],
+    "PUT /api/socials/posts/{post_id}/photos/{slot}": [
+      "social_post:updated"
+    ],
+    "PUT /api/socials/posts/{post_id}/slot": [
+      "social_post:updated"
+    ],
+    "PUT /api/socials/posts/{post_id}/targets": [
+      "social_post:updated"
+    ],
+    "PUT /api/system/config/{config_key}": [
+      "system_config:created",
+      "system_config:updated"
+    ],
+    "PUT /api/themes/choice": "own_choice",
+    "PUT /api/themes/default": [
+      "theme_settings:created",
+      "theme_settings:updated"
+    ],
+    "PUT /api/themes/looks/{theme_id:path}": "own_choice",
+    "PUT /api/themes/settings": [
+      "theme_settings:created",
+      "theme_settings:updated"
+    ],
+    "PUT /api/themes/studio-look/mine": "own_choice",
+    "PUT /api/themes/studio-look/workspace": [
+      "theme_settings:created",
+      "theme_settings:updated"
+    ],
+    "PUT /api/v1/cli-hosts/settings": [
+      "workspace:updated"
+    ],
+    "PUT /api/v1/cli-hosts/{host_id}/tasks/{task_id}/files": "machine",
+    "PUT /api/v1/governance/budget": [
+      "governance:budget_updated"
+    ],
+    "PUT /api/v1/governance/policy": [
+      "governance:policy_updated"
+    ],
+    "PUT /api/v1/governance/retention": [
+      "audit:window_changed"
+    ],
+    "PUT /api/v1/memory/profiles/{slug}": [
+      "memory_profile:updated"
+    ],
+    "PUT /api/v1/mobile/push-consent": [
+      "push:consent_changed"
+    ],
+    "PUT /api/v1/mobile/push-settings": [
+      "workspace:updated"
+    ],
+    "PUT /api/widget-marketplace/reviews/{review_id}": "opinion",
+    "PUT /api/widget-marketplace/widgets/{widget_id}": [
+      "widget_listing:updated"
+    ],
+    "PUT /api/widget-marketplace/widgets/{widget_id}/approve": [
+      "widget_listing:updated"
+    ],
+    "PUT /api/widget-marketplace/widgets/{widget_id}/suspend": [
+      "widget_listing:updated"
+    ],
+    "PUT /api/workflow-recipes/{recipe_id}": [
+      "playbook:updated"
+    ],
+    "PUT /api/workflow-templates/{template_id}": [
+      "playbook:updated"
+    ],
+    "PUT /api/workflows/{workflow_id}": [
+      "workflow:updated"
+    ],
+    "PUT /api/workspaces/current/budget": [
+      "workspace.spending_limit.changed"
+    ],
+    "PUT /api/workspaces/current/byok-preferences": [
+      "workspace:updated"
+    ],
+    "PUT /api/workspaces/current/integrations": [
+      "workspace:updated"
+    ],
+    "PUT /api/workspaces/current/orchestrator": [
+      "workspace:updated"
+    ],
+    "PUT /api/workspaces/current/socials": [
+      "workspace:updated"
+    ],
+    "PUT /api/workspaces/current/voice-live": [
+      "workspace:updated"
+    ],
+    "PUT /api/workspaces/{workspace_id}/files/content": [
+      "file:written"
+    ],
+    "PUT /api/workspaces/{workspace_id}/personas/{persona_id}": [
+      "persona:updated"
+    ]
+  }
+}
