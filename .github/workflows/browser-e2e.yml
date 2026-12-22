@@ -36,6 +36,9 @@ name: browser-e2e
 # PRD-300 Wave 2 added what a module's page is drawn and checked with since it became an A2UI 1.0 message (lib and
 # components of a2ui, the dashboards' tiles and lib that its layout shares, services/a2ui_pages and
 # services/page_documents; services/described_pages keeps one file): the same spec reads them.
+# PRD-315 added the pages whose length specs/page-lengths.spec.ts (@lengths) measures: Settings (all of its
+# components, where its themes, modules and cloud sync folders were listed one by one), the Command Center, the
+# model list, Auto's readiness list (components/proactive), and globals.css, which sets how each page scrolls.
 #
 # workflow_dispatch works only once this file is on main: GitHub dispatches only
 # workflows that exist on the default branch. Before that, the lane runs on a
@@ -78,6 +81,7 @@ on:
       - "frontend/app/layout.tsx"
       - "frontend/app/page.tsx"
       - "frontend/app/not-found.tsx"
+      - "frontend/app/globals.css"
       - "frontend/app/agents/**"
       - "frontend/app/assignments/**"
       - "frontend/app/chat/**"
@@ -88,6 +92,7 @@ on:
       - "frontend/app/missions/**"
       - "frontend/app/playbooks/**"
       - "frontend/app/safe-mode/**"
+      - "frontend/app/settings/**"
       - "frontend/app/x/**"
       - "frontend/app/api/themes/**"
       - "frontend/app/admin/themes/**"
@@ -97,15 +102,13 @@ on:
       - "frontend/components/workspace-provider.tsx"
       - "frontend/components/layout/**"
       - "frontend/components/theme-host/**"
-      - "frontend/components/settings/themes/**"
+      - "frontend/components/settings/**"
       - "frontend/components/marketplace/themes/**"
       - "frontend/components/admin/themes/**"
       - "frontend/components/modules/**"
-      - "frontend/components/settings/modules/**"
-      - "frontend/components/settings/sections/theme/**"
-      - "frontend/components/settings/sections/themes/**"
-      - "frontend/components/settings/sections/modules/**"
-      - "frontend/components/settings/sections/cloud-sync/**"
+      - "frontend/components/command-center/**"
+      - "frontend/components/models/**"
+      - "frontend/components/proactive/**"
       - "frontend/components/ui/theme-toggle.tsx"
       - "frontend/components/shared/**"
       - "frontend/lib/theme-host/**"
@@ -170,6 +173,7 @@ on:
       - "frontend/app/layout.tsx"
       - "frontend/app/page.tsx"
       - "frontend/app/not-found.tsx"
+      - "frontend/app/globals.css"
       - "frontend/app/agents/**"
       - "frontend/app/assignments/**"
       - "frontend/app/chat/**"
@@ -180,6 +184,7 @@ on:
       - "frontend/app/missions/**"
       - "frontend/app/playbooks/**"
       - "frontend/app/safe-mode/**"
+      - "frontend/app/settings/**"
       - "frontend/app/x/**"
       - "frontend/app/api/themes/**"
       - "frontend/app/admin/themes/**"
@@ -189,15 +194,13 @@ on:
       - "frontend/components/workspace-provider.tsx"
       - "frontend/components/layout/**"
       - "frontend/components/theme-host/**"
-      - "frontend/components/settings/themes/**"
+      - "frontend/components/settings/**"
       - "frontend/components/marketplace/themes/**"
       - "frontend/components/admin/themes/**"
       - "frontend/components/modules/**"
-      - "frontend/components/settings/modules/**"
-      - "frontend/components/settings/sections/theme/**"
-      - "frontend/components/settings/sections/themes/**"
-      - "frontend/components/settings/sections/modules/**"
-      - "frontend/components/settings/sections/cloud-sync/**"
+      - "frontend/components/command-center/**"
+      - "frontend/components/models/**"
+      - "frontend/components/proactive/**"
       - "frontend/components/ui/theme-toggle.tsx"
       - "frontend/components/shared/**"
       - "frontend/lib/theme-host/**"
@@ -561,6 +564,37 @@ jobs:
           RECORD_DIR: records
         run: npx playwright test --grep "@smoke|@off|@host|@record" --project=chromium --project=webkit --project=firefox
 
+      # PRD-315: how long each page is, in screens, against its limit, and a picture of every page
+      # (specs/page-lengths.spec.ts). It opens each page with sample data and writes nothing to the backend. It
+      # runs after the specs above, whose load would slow the page it measures, and before the module and theme
+      # specs below, which change the menu and the style. One test at a time on one browser, with its own output
+      # folders. It runs when the specs above failed too.
+      - name: Run the page length spec
+        if: ${{ !cancelled() && steps.specs.outcome != 'skipped' }}
+        working-directory: e2e/browser
+        env:
+          E2E_APP_URL: http://localhost:3000
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report-lengths
+        run: npx playwright test --grep "@lengths" --project=chromium --workers=1 --output=test-results-lengths
+
+      # The folder may not exist when the job failed before Playwright ran.
+      - name: Summarise the page lengths
+        if: ${{ !cancelled() && hashFiles('e2e/browser/page-pictures/lengths.md') != '' }}
+        working-directory: e2e/browser
+        run: |
+          echo "### Page lengths, in screens at 1440 x 900" >> "$GITHUB_STEP_SUMMARY"
+          cat page-pictures/lengths.md >> "$GITHUB_STEP_SUMMARY"
+
+      # On every run, not only a failed one: they are how a person looks at the pages of a pull request.
+      - name: Upload the page pictures
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: page-pictures
+          path: e2e/browser/page-pictures
+          retention-days: 7
+          if-no-files-found: ignore
+
       # PRD-288 Wave 2: a module switched on in the lane's workspace has its section in the menu and its own
       # page (specs/module-page.spec.ts). It adds a module's package to the lane's one backend and switches it
       # on, which changes the menu every other spec's tab reads, so it runs after the specs above, one test at
@@ -677,6 +711,8 @@ jobs:
             e2e/browser/test-results-installed
             e2e/browser/playwright-report-package
             e2e/browser/test-results-package
+            e2e/browser/playwright-report-lengths
+            e2e/browser/test-results-lengths
             e2e/browser/playwright-report-modules
             e2e/browser/test-results-modules
           retention-days: 7
