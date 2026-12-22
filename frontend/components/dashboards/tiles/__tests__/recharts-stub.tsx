@@ -22,7 +22,11 @@ function attributesOf(props: StubProps): Record<string, string> {
   })
   const radius = Array.isArray(props.radius) ? [['data-radius', props.radius.join(',')] as const] : []
   const data = Array.isArray(props.data) ? [['data-count', String(props.data.length)] as const] : []
-  return Object.fromEntries([...shown, ...radius, ...data])
+  const margin =
+    props.margin !== null && typeof props.margin === 'object' && 'right' in props.margin && typeof props.margin.right === 'number'
+      ? [['data-margin-right', String(props.margin.right)] as const]
+      : []
+  return Object.fromEntries([...shown, ...radius, ...data, ...margin])
 }
 
 function part(id: string) {

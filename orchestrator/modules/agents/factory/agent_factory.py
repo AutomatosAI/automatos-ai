@@ -603,10 +603,12 @@ class AgentFactory:
             workload_identity=is_workload_identity(resolved),
         )
 
-        # Bedrock uses IAM auth. On the pod's role (PRD-278) the server holds no secret to give.
+        # Bedrock uses IAM auth for platform credentials. A workspace's own key carries no server
+        # secret and keeps its saved region (#1173); on the pod's role (PRD-278) there is no secret.
         if effective_provider in ("aws_bedrock", "bedrock"):
-            llm_config.secret_key = None if config.AWS_USE_WORKLOAD_IDENTITY else config.AWS_SECRET_ACCESS_KEY
-            llm_config.base_url = config.AWS_REGION or "us-east-1"
+            no_server_secret = resolved.is_byok or config.AWS_USE_WORKLOAD_IDENTITY
+            llm_config.secret_key = None if no_server_secret else config.AWS_SECRET_ACCESS_KEY
+            llm_config.base_url = getattr(resolved, "base_url", None) or config.AWS_REGION or "us-east-1"
 
         self.logger.info(
             f"Creating LLM manager for {agent_name or 'agent'}: "

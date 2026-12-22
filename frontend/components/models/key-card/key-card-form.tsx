@@ -16,6 +16,8 @@ import { Loader2 } from 'lucide-react'
 import { ApiKeyField, ProviderKeyFields } from '@/components/settings/api-key-fields'
 import { Button } from '@/components/ui/button'
 import {
+  endpointInputType,
+  endpointIsOptional,
   endpointLabel,
   endpointNote,
   endpointPlaceholder,
@@ -82,6 +84,8 @@ export function KeyCardForm({ provider, buttonLabel, needsAddress, busy, onSave,
         workspaceIdId={`${ids}-workspace`}
         endpointHint={addressHint}
         endpointLabel={endpointLabel(registry, provider)}
+        endpointType={endpointInputType(registry, provider)}
+        endpointOptional={endpointIsOptional(registry, provider)}
         endpointNote={endpointNote(registry, provider)}
         endpoint={address}
         onEndpointChange={setAddress}

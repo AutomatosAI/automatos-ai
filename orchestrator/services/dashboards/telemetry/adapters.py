@@ -127,6 +127,9 @@ def _iso_from_ns(ts_ns: Any) -> str:
         return ""
 
 
+_PREFERRED_LABEL_KEYS = ("service", "pod", "app", "deployment", "container", "job", "instance")
+
+
 def _series_label(metric: Mapping[str, Any], tenant_label: str) -> str:
     pairs = [
         f"{k}={v}"
@@ -136,6 +139,32 @@ def _series_label(metric: Mapping[str, Any], tenant_label: str) -> str:
     if pairs:
         return ", ".join(pairs)
     return str(metric.get("__name__") or "series")
+
+
+def _batch_series_labels(metrics: Sequence[Mapping[str, Any]], tenant_label: str) -> List[str]:
+    """PRD-312 US-312-07: format concise human-readable series labels across a batch while preserving D7 tenant isolation."""
+    if not metrics:
+        return []
+    # Prefer a single canonical identifying label when it uniquely names every series in the batch.
+    for key in _PREFERRED_LABEL_KEYS:
+        if key == tenant_label:
+            continue
+        values = [str(m.get(key) or "").strip() for m in metrics]
+        if all(values) and len(set(values)) == len(values):
+            return values
+    # Otherwise, only include keys whose values vary across the batch (or fall back to _series_label).
+    if len(metrics) > 1:
+        all_keys = sorted({
+            k for m in metrics for k in m.keys() if k not in ("__name__", tenant_label)
+        })
+        varying = [k for k in all_keys if len({str(m.get(k) or "") for m in metrics}) > 1]
+        if varying:
+            labels = []
+            for m in metrics:
+                parts = [f"{k}={m[k]}" for k in varying if m.get(k) not in (None, "")]
+                labels.append(", ".join(parts) if parts else _series_label(m, tenant_label))
+            return labels
+    return [_series_label(m, tenant_label) for m in metrics]
 
 
 def _pair_value(pair: Any) -> Optional[float]:
@@ -164,10 +193,10 @@ def _shape_prometheus_instant(payload: Mapping[str, Any], shape_kind: str, tenan
 
 def _shape_prometheus_range(payload: Mapping[str, Any], tenant_label: str) -> Dict[str, Any]:
     data = payload.get("data") or {}
-    results = data.get("result") or []
+    results = (data.get("result") or [])[:20]
+    labels = _batch_series_labels([item.get("metric") or {} for item in results], tenant_label)
     series: List[Dict[str, Any]] = []
-    for item in results[:20]:
-        metric = item.get("metric") or {}
+    for item, label in zip(results, labels):
         points: List[Dict[str, Any]] = []
         for pair in (item.get("values") or [])[:MAX_CHART_POINTS]:
             if not isinstance(pair, (list, tuple)) or len(pair) < 2:
@@ -175,7 +204,7 @@ def _shape_prometheus_range(payload: Mapping[str, Any], tenant_label: str) -> Di
             val = _safe_float(pair[1])
             if val is not None:
                 points.append({"x": _iso_from_unix(pair[0]), "y": val})
-        series.append({"label": _series_label(metric, tenant_label), "points": points})
+        series.append({"label": label, "points": points})
     return {"series": series}
 
 

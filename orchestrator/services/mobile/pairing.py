@@ -75,12 +75,13 @@ class PairingCode:
 
 @dataclass(frozen=True)
 class PairedDevice:
-    """A paired device: its ids, its token (in clear exactly once) and when to rotate it."""
+    """A paired device: its ids, its token (in clear exactly once), when to rotate it and when it expires."""
 
     device_id: UUID
     workspace_id: UUID
     token: str
     rotate_after: datetime
+    expires_at: Optional[datetime] = None
 
 
 def _now() -> datetime:
@@ -287,9 +288,12 @@ def enrol(db: Session, pending: MobileDevice, enrolment: Enrolment, now: datetim
     for column, value in fields.items():
         setattr(device, column, value)
     db.flush()
+    from services.mobile import token_age  # token_age imports devices, which imports this module
+
     return PairedDevice(
         device_id=device.id,
         workspace_id=device.workspace_id,
         token=token,
         rotate_after=now + timedelta(days=config.MOBILE_TOKEN_ROTATE_DAYS),
+        expires_at=token_age.expires_at(device, now),
     )

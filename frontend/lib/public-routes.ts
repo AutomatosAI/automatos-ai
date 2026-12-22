@@ -20,7 +20,7 @@ export const STATELESS_PUBLIC_ROUTES: readonly string[] = [
   // The exact path, like /verify: /go, /go/pairing and /gopher stay protected.
   "/go/pair",
   // PRD-261 A-04c: emergency theme recovery page, reachable signed out or during a backend
-  // outage with zero backend calls. Exact path: /safe-mode/test and /safe-mode-other stay protected.
+  // outage without probing /api/v1/auth/me. Exact path: /safe-mode/test and /safe-mode-other stay protected.
   "/safe-mode",
 ];
 

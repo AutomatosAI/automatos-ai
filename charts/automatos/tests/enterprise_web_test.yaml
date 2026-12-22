@@ -97,6 +97,40 @@ tests:
           path: spec.template.spec.containers[0].env
           value:
             - {name: BACKEND_INTERNAL_URL, value: "http://demo-automatos-api:8000"}
+  - it: passes ENTERPRISE_CALLS_COMPOSIO to the enterprise web server only when switched on in config
+    documentIndex: 0
+    set:
+      edition:
+        authEdition: enterprise
+      config:
+        ENTERPRISE_CALLS_COMPOSIO: "true"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ENTERPRISE_CALLS_COMPOSIO, value: "true"}
+  - it: omits ENTERPRISE_CALLS_COMPOSIO from the enterprise web server when config keeps it off
+    documentIndex: 0
+    set:
+      edition:
+        authEdition: enterprise
+      config:
+        ENTERPRISE_CALLS_COMPOSIO: "false"
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - {name: BACKEND_INTERNAL_URL, value: "http://demo-automatos-api:8000"}
+            - {name: MEDIA_ORIGINS, value: ""}
+            - {name: ENTERPRISE_CALLS_CLOUD_SYNC, value: "false"}
+  - it: stops on malformed config.ENTERPRISE_CALLS_COMPOSIO without printing the value
+    set:
+      edition:
+        authEdition: enterprise
+      config:
+        ENTERPRISE_CALLS_COMPOSIO: "maybe"
+    asserts:
+      - failedTemplate:
+          errorPattern: "config\\.ENTERPRISE_CALLS_COMPOSIO must be true or false"
   - it: passes the media origins as they were given
     documentIndex: 0
     set:

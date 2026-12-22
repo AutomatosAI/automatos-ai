@@ -56,6 +56,7 @@ from uuid import UUID
 from sqlalchemy import text
 
 from core.services.notification_columns import fit_columns
+from core.services.notification_links import notice_url
 from core.services.notification_service import send_workspace_notification
 
 logger = logging.getLogger(__name__)
@@ -503,6 +504,7 @@ class NotificationDispatcher:
             status=notice.status,
             agent_name=notice.agent_name,
             message=notice.message,
+            url=notice_url(notice.link_type, notice.link_id),
         )
 
     def _push(self, notice: _Notice, notification_id: Optional[str], quiet: bool) -> bool:
@@ -683,6 +685,7 @@ class NotificationDispatcher:
         status: str,
         agent_name: Optional[str],
         message: Optional[str],
+        url: Optional[str] = None,
     ) -> str:
         """Render a concise multi-line body for Telegram / Slack / webhook.
 
@@ -691,7 +694,9 @@ class NotificationDispatcher:
             {icon} {title}
             Agent: {agent_name}
             {truncated message}
-            🔗 (deep link TODO)
+            🔗 {url}
+
+        The last line is left out when the notice has no address to open.
         """
         icon = _STATUS_ICON.get((status or "ok").lower(), "ℹ️")
         lines: list[str] = [f"{icon} {title}"]
@@ -702,8 +707,8 @@ class NotificationDispatcher:
             if len(truncated) > _MESSAGE_TRUNCATE:
                 truncated = truncated[: _MESSAGE_TRUNCATE - 1].rstrip() + "…"
             lines.append(truncated)
-        # TODO(prd-128): append deep link once link_type → URL resolver exists.
-        lines.append("🔗 (deep link pending)")
+        if url:
+            lines.append(f"🔗 {url}")
         return "\n".join(lines)
 
     # ------------------------------------------------- specific channel

@@ -154,8 +154,11 @@ def load_sessions(
         raise ConfigError(f"Could not read session file '{sess_path}': {exc}") from exc
     if not isinstance(raw, dict):
         return {}
+    raw_sessions = raw.get("sessions")
+    if not isinstance(raw_sessions, dict):
+        return {}
     out: Dict[str, HumanSession] = {}
-    for name, entry in (raw.get("sessions") or {}).items():
+    for name, entry in raw_sessions.items():
         if not isinstance(entry, dict):
             continue
         out[str(name)] = HumanSession(

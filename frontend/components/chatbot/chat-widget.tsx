@@ -42,6 +42,7 @@ import { useChatSessionHydration } from '@/hooks/use-chat-session'
 import { useChatSessionStore } from '@/stores/chat-session-store'
 import { sessionTabs, threadTimeAgo } from '@/lib/chat/chat-session'
 import { WidgetMessage } from './widget-message'
+import { ChatStatusAnnouncer } from './chat-status-announcer'
 import type { Chat, ChatMessage } from '@/types'
 import { useRouter } from 'next/navigation'
 
@@ -400,9 +401,15 @@ function WidgetConversation({
 
   return (
     <WidgetAiLabelFrame>
+      <ChatStatusAnnouncer isBusy={isLoading} />
       {/* Messages area */}
       <div
         ref={scrollRef}
+        role="log"
+        aria-live="polite"
+        aria-relevant="additions"
+        aria-busy={isLoading}
+        aria-label="Auto chat messages"
         className="flex-1 overflow-y-auto px-3 py-2 space-y-3"
       >
         {messages.length === 0 && (
@@ -421,7 +428,7 @@ function WidgetConversation({
         {isLoading && messages[messages.length - 1]?.role === 'user' && (
           <div className="flex justify-start">
             <div className="bg-secondary/40 rounded-xl px-3 py-2">
-              <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" />
+              <Loader2 className="w-4 h-4 animate-spin text-muted-foreground" aria-hidden="true" />
             </div>
           </div>
         )}

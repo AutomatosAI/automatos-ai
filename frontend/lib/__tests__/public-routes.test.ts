@@ -69,8 +69,10 @@ describe('the public routes', () => {
     expect(['/go/pair', '/verify', '/verify/abc', '/safe-mode'].map(isStatelessPublicPath)).toEqual([
       true, true, true, true,
     ])
-    expect(['/marketplace', '/verify-email', '/go/pairing', '/safe-mode/test', '/agents', null].map(isStatelessPublicPath)).toEqual([
-      false, false, false, false, false, false,
+    expect([
+      '/marketplace', '/verify-email', '/go/pairing', '/safe-mode/test', '/safe-mode-other', '/agents', null,
+    ].map(isStatelessPublicPath)).toEqual([
+      false, false, false, false, false, false, false,
     ])
   })
 

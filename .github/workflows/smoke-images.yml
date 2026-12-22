@@ -132,6 +132,7 @@ on:
       - ".github/image-budgets.json"
       - ".grype.yaml"
       - "scripts/ci/image_*.py"
+      - "scripts/ci/promote_edge.py"
       - "scripts/ci/smoke-fresh-clone.sh"
       - "scripts/ci/smoke-loopback-ports.sh"
       - "scripts/ci/smoke_boot.py"
@@ -296,6 +297,9 @@ jobs:
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          version: v0.39.1
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -345,6 +349,9 @@ jobs:
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          version: v0.39.1
+          driver-opts: image=moby/buildkit:v0.35.2@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
 
       # The three builds repeat images.yml's IMAGES (context, target, build args) and
       # labels, and read its amd64 GHA cache without writing it (PRD-262 §9-Q13).

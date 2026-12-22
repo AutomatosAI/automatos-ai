@@ -544,6 +544,11 @@ qdrant:
       memory: 512Mi
     limits:
       memory: 2Gi
+  networkPolicy:
+    # Ingress-only NetworkPolicy: allows TCP 6333 strictly from this release's API pods.
+    # TCP 6334 (gRPC) and all ports other than TCP 6333 are denied from all pods (including
+    # API pods); all other pods (in-namespace and cross-namespace) are denied. Set false to opt out.
+    enabled: true
   # Where the store's pod may run (PRD-280 US-203), as api.nodeSelector and the rest.
   nodeSelector: {}
   tolerations: []

@@ -82,7 +82,7 @@ tests:
             resources: {requests: {storage: 50Gi}}
 
   # The pod spec whole: non-root, read-only root, no capability, the default seccomp profile, no
-  # cluster token, no call home, the key from the Secret only and required (a check stops an empty
+  # cluster token, no call home, no web dashboard, the key from the Secret only and required (a check stops an empty
   # one, then the image's own ./entrypoint.sh runs), and the three volumes it writes.
   - it: runs the store as uid 1000 under "restricted", with a read-only root and a scratch volume for each path it writes
     documentIndex: 0
@@ -113,6 +113,7 @@ tests:
                       exec ./entrypoint.sh
                   env:
                     - {name: QDRANT__TELEMETRY_DISABLED, value: "true"}
+                    - {name: QDRANT__SERVICE__ENABLE_STATIC_CONTENT, value: "false"}
                     - {name: QDRANT_INIT_FILE_PATH, value: /qdrant/init/.qdrant-initialized}
                     - {name: QDRANT__SERVICE__API_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: QDRANT_API_KEY}}}
                   ports:
@@ -151,13 +152,19 @@ tests:
       - matchRegex:
           path: spec.template.spec.containers[0].args[0]
           pattern: QDRANT_API_KEY in the Secret automatos-api-secrets is empty
+  - it: disables the Qdrant web dashboard
+    documentIndex: 0
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: QDRANT__SERVICE__ENABLE_STATIC_CONTENT, value: "false"}
   - it: requires the key, as no reference to it is optional
     documentIndex: 0
     asserts:
       - notExists:
-          path: spec.template.spec.containers[0].env[2].valueFrom.secretKeyRef.optional
+          path: spec.template.spec.containers[0].env[3].valueFrom.secretKeyRef.optional
       - equal:
-          path: spec.template.spec.containers[0].env[2].name
+          path: spec.template.spec.containers[0].env[3].name
           value: QDRANT__SERVICE__API_KEY
   - it: runs under the account serviceAccount.qdrant.name names, with the chart's accounts off
     documentIndex: 0

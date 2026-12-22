@@ -49,16 +49,18 @@ VALIDATION_NONE = "none"
 ATTRIBUTION_TITLE = "Automatos AI"
 
 # How a workspace key's saved endpoint is normalised (``ProviderSpec.endpoint_form``, PRD-285 §5.2).
-ENDPOINT_AS_GIVEN = "as_given"    # stored exactly as typed, after trimming
-ENDPOINT_AZURE_V1 = "azure_v1"    # Azure's resource URL, rewritten to its /openai/v1/ base
+ENDPOINT_AS_GIVEN = "as_given"      # stored exactly as typed, after trimming
+ENDPOINT_AZURE_V1 = "azure_v1"      # Azure's resource URL, rewritten to its /openai/v1/ base
+ENDPOINT_AWS_REGION = "aws_region"  # an AWS region name (eu-west-1), never a URL (#1173)
 
 # PRD-285 §5.3: what is stored, and sent as the bearer, for a server that needs no key. The
 # OpenAI client library needs a non-empty key; a server that takes none ignores it.
 NO_KEY_PLACEHOLDER = "no-key-needed"
 
 # What a key's own endpoint is called on screen and in a refusal: "address" for your own model server
-# (PRD-285: its screens say "Address"), "endpoint" for every other provider (Azure's resource URL, #873).
+# (PRD-285: its screens say "Address"), "region" for Bedrock (#1173), "endpoint" for every other provider.
 ENDPOINT_NOUN_OWN = "address"
+ENDPOINT_NOUN_REGION = "region"
 ENDPOINT_NOUN = "endpoint"
 # PRD-285 §5.12: shown under the endpoint input where the edition guards a workspace's endpoint
 # (``guards_user_endpoints``): the guard at save and the pin at call take only a public https:// address.
@@ -116,6 +118,7 @@ class ProviderSpec:
     # (``guards_user_endpoints``): there only a public https:// address is taken. None: the one above.
     public_endpoint_placeholder: Optional[str] = None
     endpoint_form: str = ENDPOINT_AS_GIVEN  # how a key's saved endpoint is normalised
+    endpoint_noun: Optional[str] = None     # what the key's endpoint is called, if not the default (#1173)
     # The config.py attribute holding the install's own endpoint, for a provider whose key carries one.
     install_endpoint_key: Optional[str] = None
     # PRD-287 R7: the config.py switch that must be on for the env key to count for chat calls, for a
@@ -211,13 +214,14 @@ _SPECS: Tuple[ProviderSpec, ...] = (
         enum_value="azure", env_key="AZURE_OPENAI_API_KEY", aliases=("azure_openai",),
         docs_url=_AZURE_DOCS, setup_note=_AZURE_SETUP, endpoint_placeholder=_AZURE_ENDPOINT_PLACEHOLDER,
         workload_identity=True, names_as_given=True, endpoint_form=ENDPOINT_AZURE_V1,
-        install_endpoint_key="AZURE_OPENAI_ENDPOINT",
+        install_endpoint_key="AZURE_OPENAI_ENDPOINT", embeddings=True,
     ),
     ProviderSpec(
         slug="bedrock", label="AWS Bedrock", kind=KIND_DIRECT, adapter=ADAPTER_BEDROCK,
         enum_value="aws_bedrock", env_key="AWS_ACCESS_KEY_ID", aliases=("aws_bedrock",),
         docs_url="https://console.aws.amazon.com/bedrock", workload_identity=True, embeddings=True,
         env_key_switch="BEDROCK_USES_ENVIRONMENT_CREDENTIALS",
+        endpoint_placeholder="eu-west-1", endpoint_form=ENDPOINT_AWS_REGION, endpoint_noun=ENDPOINT_NOUN_REGION,
     ),
     ProviderSpec(
         slug="grok", label="Grok / xAI", kind=KIND_DIRECT, adapter=ADAPTER_GROK,
@@ -404,6 +408,14 @@ def stored_provider_enum(provider: Optional[str]) -> Optional[LLMProvider]:
         return None
 
 
+def _region_or_default(provider: Optional[str], saved: Optional[str]) -> Optional[str]:
+    if normalize_slug(provider) == "azure":
+        return saved or install_endpoint("azure")
+    from core.llm.clients.bedrock_client import DEFAULT_REGION
+
+    return saved or config.AWS_REGION or DEFAULT_REGION
+
+
 def workload_identity_region(provider: Optional[str], named: Optional[str] = None, *,
                              on_role: bool = False) -> Optional[str]:
     """The region a call for ``provider`` goes to, with ``AWS_USE_WORKLOAD_IDENTITY`` on and a
@@ -413,18 +425,17 @@ def workload_identity_region(provider: Optional[str], named: Optional[str] = Non
     - a config that carries its own key: the region that key names (``named``), and
       ``AWS_REGION`` when it names none.
 
-    None when the setting is off or for any other provider: the caller keeps its own region.
+    With ``AWS_USE_WORKLOAD_IDENTITY`` off, a workspace Bedrock key still keeps the region it
+    names (#1173). Returns None when the caller keeps its own region.
     A Bedrock config carries its region in ``base_url``.
     """
-    if not runs_on_workload_identity(provider):
-        return None
-    if normalize_slug(provider) == "azure":
-        return named if (named and not on_role) else install_endpoint("azure")
-    if named and not on_role:
-        return named
-    from core.llm.clients.bedrock_client import DEFAULT_REGION
-
-    return config.AWS_REGION or DEFAULT_REGION
+    saved = named if (named and not on_role) else None
+    if runs_on_workload_identity(provider):
+        return _region_or_default(provider, saved)
+    spec = get_spec(provider)
+    if spec and spec.endpoint_form == ENDPOINT_AWS_REGION:
+        return saved
+    return None
 
 
 def base_url_for(provider: Optional[str]) -> Optional[str]:
@@ -504,9 +515,11 @@ def _guards_endpoints(guarded: Optional[bool]) -> bool:
 
 
 def endpoint_noun(provider: Optional[str]) -> str:
-    """What a key's own endpoint is called for this provider: "address" for your own model server
-    (kind ``own``, PRD-285), else "endpoint"."""
+    """What a key's own endpoint is called for this provider: its ``endpoint_noun`` when set (Bedrock's
+    "region", #1173), "address" for your own model server (kind ``own``, PRD-285), else "endpoint"."""
     spec = get_spec(provider)
+    if spec is not None and spec.endpoint_noun:
+        return spec.endpoint_noun
     return ENDPOINT_NOUN_OWN if spec is not None and spec.kind == KIND_OWN else ENDPOINT_NOUN
 
 
@@ -520,9 +533,11 @@ def endpoint_placeholder_for(spec: ProviderSpec, guarded: Optional[bool] = None)
 
 
 def endpoint_note(spec: ProviderSpec, guarded: Optional[bool] = None) -> Optional[str]:
-    """``PUBLIC_ENDPOINT_NOTE`` for a provider whose key takes an endpoint, where the edition guards a
+    """``PUBLIC_ENDPOINT_NOTE`` for a provider whose key takes a URL endpoint, where the edition guards a
     workspace's endpoint (PRD-285 §5.12); else None."""
-    return PUBLIC_ENDPOINT_NOTE if spec.endpoint_placeholder and _guards_endpoints(guarded) else None
+    if not spec.endpoint_placeholder or spec.endpoint_form == ENDPOINT_AWS_REGION:
+        return None
+    return PUBLIC_ENDPOINT_NOTE if _guards_endpoints(guarded) else None
 
 
 # A bare model id that names its vendor, for the factory's mismatch rule.
@@ -599,6 +614,7 @@ def to_public_dict(spec: ProviderSpec, billing: Optional[bool] = None,
         "setup_note": spec.setup_note,
         "endpoint_placeholder": endpoint_placeholder_for(spec, guarded),
         "endpoint_note": endpoint_note(spec, guarded),
+        "endpoint_form": spec.endpoint_form,
         "workspace_id_placeholder": spec.workspace_id_placeholder,
     }
 

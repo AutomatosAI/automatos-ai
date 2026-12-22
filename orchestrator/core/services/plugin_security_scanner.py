@@ -346,6 +346,28 @@ def _scan_result_from_response(response: Any, model: str) -> LLMScanResult:
     )
 
 
+async def _call_anthropic_scan(client: Any, model: str, user_text: str) -> Any:
+    """Invoke Anthropic Messages API off the event loop inside a GenAI span."""
+    import asyncio
+    from core.observability.genai import traced_direct_llm_call
+
+    def _call():
+        return client.messages.create(
+            model=model,
+            max_tokens=2048,
+            temperature=0.0,
+            system=LLM_SECURITY_SCAN_PROMPT,
+            messages=[{"role": "user", "content": user_text}],
+        )
+
+    with traced_direct_llm_call(
+        "anthropic", model, request_type="plugin_security_scan",
+    ) as outcome:
+        response = await asyncio.get_running_loop().run_in_executor(None, _call)
+        outcome["response"] = response
+        return response
+
+
 async def llm_security_scan(
     plugin_files: Dict[str, str],
     model: str = None,
@@ -362,7 +384,6 @@ async def llm_security_scan(
     Returns:
         LLMScanResult with status, risk_score, findings, and summary.
     """
-    import asyncio
     import json as _json
 
     from config import config
@@ -397,17 +418,8 @@ async def llm_security_scan(
     client = anthropic.Anthropic(api_key=api_key, default_headers=workspace_headers(workspace_for_key(api_key)))
     user_text = f"Analyze the following plugin files for security issues:\n\n{_scan_files_text(plugin_files)}"
 
-    def _call():
-        return client.messages.create(
-            model=model,
-            max_tokens=2048,
-            temperature=0.0,
-            system=LLM_SECURITY_SCAN_PROMPT,
-            messages=[{"role": "user", "content": user_text}],
-        )
-
     try:
-        response = await asyncio.get_running_loop().run_in_executor(None, _call)
+        response = await _call_anthropic_scan(client, model, user_text)
         return _scan_result_from_response(response, model)
     except _json.JSONDecodeError as e:
         logger.error("Failed to parse LLM scan response as JSON: %s", e)

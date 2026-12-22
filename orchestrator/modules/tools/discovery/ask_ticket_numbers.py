@@ -19,6 +19,7 @@ from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
+from modules.tools.execution.owner_reasons import OWNER_REASON, SENT_WRONG
 from services.ticket_numbers import card_id
 
 logger = logging.getLogger(__name__)
@@ -76,7 +77,12 @@ def asks_by_ticket_number(handler: Handler) -> Handler:
             return await handler(db, workspace_id, params)
         task_id, error = ticket_asked_about(db, workspace_id, ref)
         if error:
-            return {"success": False, "error": error}
+            reason = (
+                "that board task wasn't found in this workspace"
+                if error.startswith("No ticket ")
+                else SENT_WRONG
+            )
+            return {"success": False, "error": error, OWNER_REASON: reason}
         answer = await handler(db, workspace_id, {**params, "subject_id": task_id})
         if not (isinstance(answer, dict) and answer.get("success") and card_id(task_id) is not None):
             return answer

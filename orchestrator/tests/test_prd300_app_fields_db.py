@@ -21,11 +21,17 @@ from modules.tools.discovery import handlers_dashboard_sources as sources
 from modules.tools.discovery import handlers_dashboards as handlers
 from modules.tools.discovery.dashboard_maker_tools import OUTLINES, tried
 from services.dashboards import feed_run
+from services.dashboards.audit import FEED_TRIED, acts_since
+from services.dashboards.draft import check_draft
+from services.dashboards.feeds import choices as choices_module
 from services.dashboards.feeds.action_fields import input_listing, output_listing
 from services.dashboards.figureless import trial_said
 from services.dashboards.makers import MAKER_KEY, Maker, maker_caller
+from services.dashboards.shapes.positions import PAST_THE_START
 from services.dashboards.trial import try_feed
+from services.module_host.module_pages import UNFIT, PageProblem
 from tests import helpers_prd288_w1_modules as h
+from tests import helpers_prd300_dashboards as d
 from tests import helpers_prd300_feeds as f
 from tests import helpers_prd300_runtime as r
 from tests.test_prd300_app_fields_for_makers import REPORT, REPORT_INPUT, REPORT_OUTPUT, VISITS
@@ -128,20 +134,63 @@ def test_a_parameter_with_a_default_is_never_asked_for(db, ws, report, executor)
     assert _try(db, ws, report)["status"] == "ok" and len(executor.calls) == 1
 
 
-@pytest.mark.parametrize("length", [1, 9])
-def test_a_keys_note_never_tells_how_long_a_list_is(db, ws, report, monkeypatch, length):
-    """A field read by its place in the answer's list is there or not by the list's length: a key is told neither."""
-    rows = REPORT["rows"][:1] * length
-    monkeypatch.setattr(feed_run, "default_executor", lambda: r.FakeExecutor(answer=r.result_of({"rows": rows})))
-    feed = r.orders_feed(*report, params=PARAMS, shape={"kind": "value", "field": "/rows/5/metricValues/0/value"})
+def _key_tries(db, ws, report, monkeypatch, field, length, calls):
+    """A server key's trial of a value shape at ``field``, the report's list ``length`` long, and the feed tried. The
+    calls made to the app are added to ``calls``."""
+    fake = r.FakeExecutor(answer=r.result_of({"rows": REPORT["rows"][:1] * length}), calls=calls)
+    monkeypatch.setattr(feed_run, "default_executor", lambda: fake)
+    feed = r.orders_feed(*report, params=PARAMS, shape={"kind": "value", "field": field})
     key = maker_caller(ws, Maker(kind=MAKER_KEY, id="sdk:1"))
 
     async def work(act, *args):
         return act(db, *args)
 
-    told = trial_said(asyncio.run(try_feed(key, feed, db_work=work)), feed)
+    return asyncio.run(try_feed(key, feed, db_work=work)), feed
+
+
+@pytest.mark.parametrize("length", [1, 9])
+def test_a_keys_note_never_tells_how_long_a_list_is(db, ws, report, monkeypatch, length):
+    """A field read at a list's start is there whatever the list's length: a key is told the same either way."""
+    answer, feed = _key_tries(db, ws, report, monkeypatch, "/rows/0/metricValues/0/value", length, [])
+    told = trial_said(answer, feed)
 
     assert (told["status"], told["error"], told["note"]) == ("ok", None, None)
+
+
+@pytest.mark.parametrize("length", [1, 9])
+def test_a_keys_trial_of_a_list_position_past_the_start_is_refused_before_any_call(db, ws, report, monkeypatch,
+                                                                                  length):
+    calls: list = []
+    with pytest.raises(PageProblem) as refused:
+        _key_tries(db, ws, report, monkeypatch, "/rows/5/metricValues/0/value", length, calls)
+
+    assert calls == [] and refused.value.status == UNFIT
+    assert refused.value.message == PAST_THE_START.format(
+        where="the feed 'trial'", pointer="/rows/5/metricValues/0/value", position="5")
+
+
+PAST_START_FEEDS_SHAPE = {"kind": "value", "field": "/rows/3/metricValues/0/value"}
+
+
+def test_a_persons_trial_of_a_list_position_past_the_start_runs(db, ws, report, executor):
+    answer = _try(db, ws, report, shape=PAST_START_FEEDS_SHAPE)
+
+    assert answer.get("success") is not False and len(executor.calls) == 1
+
+
+def test_a_keys_dashboard_with_a_list_position_past_the_start_is_refused_and_a_persons_is_saved(db, ws, report):
+    feeds = {"visits": r.orders_feed(*report, params=PARAMS, shape=PAST_START_FEEDS_SHAPE)}
+    key = maker_caller(ws, Maker(kind=MAKER_KEY, id="sdk:1"))
+
+    with pytest.raises(PageProblem) as refused:
+        r.make(db, key, feeds)
+    with pytest.raises(PageProblem) as drafted:
+        check_draft(db, key, d.document(feeds))
+
+    said = PAST_THE_START.format(where="the feed 'visits'", pointer=PAST_START_FEEDS_SHAPE["field"], position="3")
+    assert refused.value.message == said and drafted.value.message == said
+    owner = h.member(db, ws, "owner")
+    assert r.dashboard_id_of(r.make(db, r.caller_of(ws, owner[1]), feeds))
 
 
 def test_a_key_or_an_agent_is_told_the_keys_of_its_own_shape_and_no_length():
@@ -153,3 +202,62 @@ def test_a_key_or_an_agent_is_told_the_keys_of_its_own_shape_and_no_length():
 
     assert told["data_outline"] == {"keys": ["value"]} and told["about_outlines"] == OUTLINES
     assert told["answer_outline"] == {"rows": {"list": "…", "first": {"value": "text"}}}
+
+
+# --------------------------------------------------------------------------- a parameter's choices (22 Dec 2026)
+
+SUMMARIES = {"accountSummaries": [{"account": "accounts/1", "propertySummaries": [
+    {"property": "sites/1", "displayName": "Shop web"}, {"property": "sites/2", "displayName": "Blog"}]}]}
+
+
+class _ByAction:
+    """An executor that answers each action its own answer and records the calls, in order."""
+
+    def __init__(self, answers):
+        self.answers, self.calls = answers, []
+
+    async def execute(self, action, params, agent_id, workspace_id, app_name=None, skip_validation=False):
+        self.calls.append(action)
+        return self.answers[action]
+
+
+@pytest.fixture
+def listing(db, ws, report, monkeypatch):
+    """The report's app with a listing action whose things are the report's ``property`` choices."""
+    app, _ = report
+    action = f"{app}_LIST_ACCOUNT_SUMMARIES"
+    f.cache_action(db, app, action)
+    db.commit()
+    source = choices_module.ChoiceSource(app=app, param="property", action=action, rows="/accountSummaries",
+                                         each="/propertySummaries", id="/property", name="/displayName",
+                                         id_form=r"sites/[0-9]+")
+    monkeypatch.setattr(choices_module, "CHOICE_SOURCES", (source,))
+    fake = _ByAction({action: r.result_of(SUMMARIES), report[1]: r.result_of(REPORT)})
+    monkeypatch.setattr(feed_run, "default_executor", lambda: fake)
+    return action, fake
+
+
+def test_the_listing_of_one_report_gives_its_property_choices_read_as_a_trial(db, ws, report, listing):
+    answer = _call(sources.list_dashboard_sources_tool, db, ws, app=report[0], search=report[1])
+
+    assert answer["app"]["choices"] == {"property": [{"id": "sites/1", "name": "Shop web"},
+                                                     {"id": "sites/2", "name": "Blog"}]}
+    assert listing[1].calls == [listing[0]]
+    assert acts_since(db, ws, FEED_TRIED, 60) == 1
+
+
+def test_a_listing_of_several_actions_asks_the_app_nothing(db, ws, report, listing):
+    answer = _call(sources.list_dashboard_sources_tool, db, ws, app=report[0])
+
+    assert "choices" not in answer["app"] and listing[1].calls == []
+
+
+def test_a_listing_action_the_workspace_may_not_run_leaves_the_choices_out_and_says_why(db, ws, report, listing,
+                                                                                       monkeypatch):
+    f.deny(monkeypatch, listing[0])
+
+    answer = _call(sources.list_dashboard_sources_tool, db, ws, app=report[0], search=report[1])
+
+    assert "choices" not in answer["app"] and listing[1].calls == []
+    (said,) = answer["app"]["cut"]
+    assert said.startswith("The choices for property could not be read: ") and listing[0] in said
