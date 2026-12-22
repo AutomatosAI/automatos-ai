@@ -37,6 +37,7 @@ from core.database.database import get_db
 from core.models.workspaces import Workspace
 from core.routing.ingestors.webhook import WebhookIngestor, extract_inbound_text
 from services import webhook_dedup
+from services.slack_replies import send_reply
 from config import config
 
 logger = logging.getLogger(__name__)
@@ -805,13 +806,11 @@ async def process_inbound_message(
 
 def _reply_sender(workspace_id: Any, reply_ctx: Dict[str, Any], integrations: Dict[str, Any]):
     """How the routed message's reply is sent: after the HTTP answer at the workspace address, whose caller
-    waits for it; before the job ends for the shared Slack app, so a finished job has answered."""
+    waits for it; before the job ends for the shared Slack app, which is told whether Slack took it
+    (``services.slack_replies`` sends a failed one again)."""
 
-    async def _now(text: str) -> None:
-        try:
-            await _deliver_reply(text, reply_ctx, integrations, workspace_id=workspace_id)
-        except Exception:  # noqa: BLE001 — logged; a reply that fails never runs the agent again
-            logger.exception("[reply] a Slack reply could not be sent for ws=%s", workspace_id)
+    async def _now(text: str) -> bool:
+        return await send_reply(text, reply_ctx, integrations, workspace_id=workspace_id)
 
     async def _soon(text: str) -> None:
         task = asyncio.create_task(_deliver_reply(text, reply_ctx, integrations, workspace_id=workspace_id))

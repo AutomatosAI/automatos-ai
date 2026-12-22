@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Dict, Optional
+from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -48,7 +48,9 @@ class InboundActions:
     execute_agent: Callable[..., Awaitable[Any]]
     dispatch_workflow: Callable[..., Awaitable[str]]
     response_text: Callable[[Any], str]
-    reply: Callable[[str], Awaitable[None]]
+    #: False: the reply was not delivered. None: it is sent later and nobody waits to know. Never raises for
+    #: a failed send: ``_platform_tool`` would take that as its own failure and run the agent a second time.
+    reply: Callable[[str], Awaitable[Optional[bool]]]
 
 
 async def route_inbound(message: InboundMessage, actions: InboundActions) -> Answer:
@@ -78,21 +80,22 @@ async def route_inbound(message: InboundMessage, actions: InboundActions) -> Ans
     }
 
 
-async def _reply(message: InboundMessage, actions: InboundActions, text: str) -> None:
-    if message.can_reply:
-        await actions.reply(text)
+async def _reply(message: InboundMessage, actions: InboundActions, text: str) -> bool:
+    """Replies when the message can be replied to; False when nothing was or will be delivered."""
+    if not message.can_reply:
+        return False
+    return await actions.reply(text) is not False
 
 
-async def _execute(message: InboundMessage, actions: InboundActions, agent_id: int) -> Any:
-    """Runs the agent on the message and replies with what it said."""
+async def _execute(message: InboundMessage, actions: InboundActions, agent_id: int) -> Tuple[Any, bool]:
+    """Runs the agent on the message and replies with what it said: the result, and whether the reply goes."""
     result = await actions.execute_agent(
         agent_id=agent_id,
         content=message.envelope.content,
         metadata=message.envelope.metadata,
         workspace_id=message.workspace_id,
     )
-    await _reply(message, actions, actions.response_text(result))
-    return result
+    return result, await _reply(message, actions, actions.response_text(result))
 
 
 async def _platform_tool(message: InboundMessage, actions: InboundActions) -> Optional[Answer]:
@@ -137,14 +140,14 @@ async def _run_platform_tool(message: InboundMessage, actions: InboundActions) -
     ).first()
     if not auto_agent:
         return None
-    result = await _execute(message, actions, auto_agent.id)
+    result, delivered = await _execute(message, actions, auto_agent.id)
     return {
         "status": "completed",
         "routed": True,
         "route_type": "platform_tool",
         "tool": platform_tool,
         "platform": message.platform,
-        "reply_delivered": message.can_reply,
+        "reply_delivered": delivered,
         "result": result,
     }
 
@@ -172,7 +175,7 @@ def _default_agent(message: InboundMessage) -> int:
 async def _run_agent(message: InboundMessage, actions: InboundActions, decision: Any, agent_id: int) -> Answer:
     """Runs the agent while the caller waits, for webhook callers who want a response."""
     try:
-        result = await _execute(message, actions, agent_id)
+        result, delivered = await _execute(message, actions, agent_id)
     except Exception:  # noqa: BLE001 — logged; the sender and the caller are told it failed
         logger.exception("[webhook/ws] %s execution failed (agent=%s)", decision.route_type, agent_id)
         await _reply(message, actions, FAILED_REPLY)
@@ -190,7 +193,7 @@ async def _run_agent(message: InboundMessage, actions: InboundActions, decision:
         "agent_id": agent_id,
         "confidence": decision.confidence,
         "platform": message.platform,
-        "reply_delivered": message.can_reply,
+        "reply_delivered": delivered,
         "result": result,
     }
 
@@ -201,7 +204,7 @@ async def _run_workflow(message: InboundMessage, actions: InboundActions, decisi
         workflow_id=decision.workflow_id, envelope=message.envelope, db=message.db,
     )
     # Let user know the workflow is running
-    await _reply(
+    delivered = await _reply(
         message, actions,
         f"Your request has been dispatched to a workflow (ID: {execution_id}). "
         "I'll process it in the background.",
@@ -213,6 +216,7 @@ async def _run_workflow(message: InboundMessage, actions: InboundActions, decisi
         "workflow_id": decision.workflow_id,
         "execution_id": execution_id,
         "confidence": decision.confidence,
+        **({"reply_delivered": False} if message.can_reply and not delivered else {}),
     }
 
 

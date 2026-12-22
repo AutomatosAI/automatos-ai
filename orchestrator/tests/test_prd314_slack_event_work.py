@@ -15,14 +15,16 @@ from types import SimpleNamespace
 import pytest
 from sqlalchemy import text
 
-from api import webhooks
+from api import webhook_routing, webhooks
 from channels.slack_app.connections import release
 from channels.slack_app import content
 from channels.slack_app.content import UNNAMED_FILE, message_words
 from channels.slack_app.events import job_body, read_event
+from core.jobs import queue
 from core.jobs.queue import Job
+from core.jobs.registry import kind_of
 from core.models.channels import ChannelConnection
-from services import slack_events
+from services import slack_events, slack_replies
 from tests.helpers_prd314_slack import (  # noqa: F401  (fixtures)
     BOT_USER,
     DM,
@@ -71,7 +73,7 @@ class _Kept:
         return None
 
 
-def run_message(db, channel_id, body, monkeypatch, *, attempts=1, queued_for=TEAM) -> SimpleNamespace:
+def run_message(db, channel_id, body, monkeypatch, *, attempts=1, queued_for=TEAM, deliver=None) -> SimpleNamespace:
     """Runs the queued message with the routing and the reply recorded: ``routed`` and ``replies``."""
     seen = SimpleNamespace(routed=[], replies=[])
 
@@ -88,7 +90,7 @@ def run_message(db, channel_id, body, monkeypatch, *, attempts=1, queued_for=TEA
         return None
 
     monkeypatch.setattr(webhooks, "route_inbound", route)
-    monkeypatch.setattr(webhooks, "_deliver_reply", reply)
+    monkeypatch.setattr(webhooks, "_deliver_reply", deliver or reply)
     monkeypatch.setattr(webhooks, "record_inbound_activity", count)
     monkeypatch.setattr("core.database.database.SessionLocal", lambda: _Kept(db))
     row = row_of(db, channel_id)
@@ -362,3 +364,137 @@ def test_the_queued_job_names_the_team_it_is_for(slack_db, channel):  # noqa: F8
     assert slack_events.accept_event(slack_db, direct_message()) == slack_events.QUEUED
     assert slack_db.execute(text(
         "SELECT payload->>'team_id' FROM jobs.jobs WHERE kind = 'slack.event'")).scalar() == TEAM
+
+
+# ------------------------------------------------------------------ a reply Slack does not take
+
+
+AUTO_SAID = "The bill is paid"
+
+
+def _sender(monkeypatch, outcomes) -> list:
+    """``_deliver_reply`` answering ``outcomes`` in turn (an exception is raised); answers what it was asked."""
+    asked: list = []
+
+    async def deliver(said, reply_ctx, integrations, *, workspace_id=None):
+        asked.append((said, dict(reply_ctx)))
+        outcome = outcomes[min(len(asked), len(outcomes)) - 1]
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(webhooks, "_deliver_reply", deliver)
+    return asked
+
+
+def _routed_answer(db, channel_id, monkeypatch, outcomes, *, platform_tool=False):
+    """Routes one message for real, with a stand-in router and agent: the answer, the runs and the sends."""
+    ran: list = []
+
+    async def execute(**asked):
+        ran.append(asked["agent_id"])
+        return {"response": AUTO_SAID}
+
+    async def decide(message):
+        return SimpleNamespace(route_type="agent", agent_id=7, confidence=1.0, reasoning="")
+
+    async def as_platform_tool(message, actions):
+        _, delivered = await webhook_routing._execute(message, actions, 7)
+        return {"status": "completed", "reply_delivered": delivered}
+
+    monkeypatch.setattr(webhook_routing, "_decide", decide)
+    if platform_tool:
+        monkeypatch.setattr(webhook_routing, "_run_platform_tool", as_platform_tool)
+    asked = _sender(monkeypatch, outcomes)
+    monkeypatch.setattr("core.database.database.SessionLocal", lambda: _Kept(db))
+    workspace_id = row_of(db, channel_id).workspace_id
+    reply_ctx = {"platform": "slack", "channel": DM, "thread_ts": "1700000000.000100",
+                 "connection_id": str(channel_id), "team_id": TEAM}
+    answer = asyncio.run(webhook_routing.route_inbound(
+        webhook_routing.InboundMessage(
+            db=db, workspace_id=workspace_id, platform="slack", body=direct_message("pay it"),
+            envelope=SimpleNamespace(content="pay it", metadata={}), can_reply=True),
+        webhook_routing.InboundActions(
+            execute_agent=execute, dispatch_workflow=webhooks._dispatch_workflow_async,
+            response_text=webhooks._extract_response_text,
+            reply=webhooks._reply_sender(workspace_id, reply_ctx, {}))))
+    return answer, ran, asked
+
+
+def _reply_jobs(db) -> list:
+    return db.execute(text("SELECT id, workspace_id, payload, status, run_at > clock_timestamp() AS later "
+                           "FROM jobs.jobs WHERE kind = 'slack.reply'")).fetchall()
+
+
+def _claimed_reply(db, saved, *, attempts=1) -> Job:
+    """The saved reply as a worker holds it."""
+    claim_id = uuid.uuid4()
+    db.execute(text("UPDATE jobs.jobs SET status = 'running', attempts = :n, claim_id = :c WHERE id = :id"),
+               {"n": attempts, "c": claim_id, "id": saved.id})
+    db.commit()
+    return Job(id=saved.id, kind=slack_replies.SLACK_REPLY_JOB, workspace_id=saved.workspace_id,
+               payload=dict(saved.payload), attempts=attempts, max_attempts=4, claim_id=claim_id)
+
+
+@pytest.mark.parametrize("outcome", [False, RuntimeError("no database")], ids=["refused", "raised"])
+@pytest.mark.parametrize("platform_tool", [False, True], ids=["an agent", "a platform tool"])
+def test_a_failed_reply_is_reported_and_saved_and_the_agent_runs_once(
+        slack_db, channel, monkeypatch, outcome, platform_tool):  # noqa: F811
+    channel_id = channel()
+    answer, ran, _ = _routed_answer(slack_db, channel_id, monkeypatch, [outcome], platform_tool=platform_tool)
+    assert (answer["reply_delivered"], ran) == (False, [7])
+    [job] = _reply_jobs(slack_db)
+    assert job.later and job.payload["reply"]["text"] == AUTO_SAID
+    assert (job.payload["channel_id"], job.payload["team_id"]) == (str(channel_id), TEAM)
+
+
+def test_a_reply_that_goes_saves_nothing(slack_db, channel, monkeypatch):  # noqa: F811
+    answer, _, _ = _routed_answer(slack_db, channel(), monkeypatch, [True])
+    assert answer["reply_delivered"] is True and _reply_jobs(slack_db) == []
+
+
+def test_the_saved_reply_is_only_sent_and_its_words_go_when_the_job_ends(
+        slack_db, channel, monkeypatch):  # noqa: F811
+    _, ran, _ = _routed_answer(slack_db, channel(), monkeypatch, [False])
+    [saved] = _reply_jobs(slack_db)
+    asked = _sender(monkeypatch, [False, True])
+    job = _claimed_reply(slack_db, saved)
+    with pytest.raises(slack_replies.SlackReplyNotSent) as failed:
+        asyncio.run(slack_replies.run_slack_reply(job))
+    assert AUTO_SAID not in str(failed.value)
+    asyncio.run(slack_replies.run_slack_reply(job))
+    assert [(said, where["thread_ts"]) for said, where in asked] == [(AUTO_SAID, "1700000000.000100")] * 2
+    assert ran == [7]
+    assert queue.complete(slack_db, job)
+    assert "reply" not in _reply_jobs(slack_db)[0].payload
+
+
+def test_the_attempts_are_bounded_and_a_given_up_reply_keeps_no_words(
+        slack_db, channel, monkeypatch):  # noqa: F811
+    _routed_answer(slack_db, channel(), monkeypatch, [False])
+    [saved] = _reply_jobs(slack_db)
+    attempts = kind_of(slack_replies.SLACK_REPLY_JOB).max_attempts
+    assert queue.fail(slack_db, _claimed_reply(slack_db, saved, attempts=attempts), "SlackReplyNotSent")
+    [ended] = _reply_jobs(slack_db)
+    assert ended.status == "dead" and "reply" not in ended.payload
+
+
+def test_a_saved_reply_is_not_sent_once_the_row_is_another_teams(slack_db, channel, monkeypatch):  # noqa: F811
+    channel_id = channel()
+    _routed_answer(slack_db, channel_id, monkeypatch, [False])
+    [saved] = _reply_jobs(slack_db)
+    _moved_to_another_team(slack_db, channel_id)
+    asked = _sender(monkeypatch, [True])
+    asyncio.run(slack_replies.run_slack_reply(_claimed_reply(slack_db, saved)))
+    assert asked == []
+
+
+def test_an_interrupted_notice_that_fails_is_saved_to_be_sent_again(slack_db, channel, monkeypatch):  # noqa: F811
+    async def refused(*args, **kwargs):
+        return False
+
+    seen = run_message(slack_db, channel("allow_all"), direct_message("Pay the bill"), monkeypatch, attempts=2,
+                       deliver=refused)
+    assert seen.routed == []
+    [job] = _reply_jobs(slack_db)
+    assert job.payload["reply"]["text"] == slack_events.INTERRUPTED_REPLY

@@ -9,7 +9,8 @@ durable job (PRD-276), keyed by Slack's ``event_id`` so a retry queues nothing.
 
 **When the process restarts.** A message still queued is run by the next worker. One being worked on is not
 run a second time, because its agent may already have acted: the job's second attempt only asks the person,
-in the thread, to send it again. The message's text is removed from the job's row when the job ends.
+in the thread, to send it again. The message's text is removed from the job's row when the job ends. A reply
+Slack does not take, this one included, is sent again by ``services.slack_replies``, which runs no agent.
 """
 from __future__ import annotations
 
@@ -33,6 +34,7 @@ from core.jobs.queue import Job, enqueue
 from core.jobs.registry import job_handler
 from core.models.channels import ChannelConnection
 from core.models.workspaces import Workspace
+from services.slack_replies import send_reply
 
 logger = logging.getLogger(__name__)
 
@@ -124,10 +126,10 @@ async def _work_on(db: Session, job: Job) -> None:
     if row is None or workspace is None or not body:
         logger.info("[slack-app] job %s has no live connection to answer through; nothing was run", job.id)
         return
-    reply_ctx = {**webhooks._extract_reply_context(body, SLACK), "connection_id": str(row.id)}
+    reply_ctx = {**webhooks._extract_reply_context(body, SLACK), "connection_id": str(row.id), "team_id": team_id}
     integrations = (workspace.settings or {}).get("integrations", {})
     if job.attempts > 1:
-        await webhooks._deliver_reply(INTERRUPTED_REPLY, reply_ctx, integrations, workspace_id=workspace.id)
+        await send_reply(INTERRUPTED_REPLY, reply_ctx, integrations, workspace_id=workspace.id)
         return
     answer = await webhooks.process_inbound_message(db, workspace, body, SLACK, reply_ctx, integrations)
     logger.info("[slack-app] job %s ended: status=%s", job.id, answer.get("status"))
