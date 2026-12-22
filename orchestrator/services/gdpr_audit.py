@@ -44,7 +44,7 @@ def audit_gdpr(db: Any, workspace_id: UUID | str, action: str, *, requested_by: 
             action=action,
             resource_type="workspace",
             resource_id=str(workspace_id),
-            resource_name=details.get("subject_id"),
+            resource_name=details.get("reference"),
             details=payload,
             **who,
         )

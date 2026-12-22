@@ -158,6 +158,7 @@ def test_the_sync_sweeps_run_off_the_workers_loop(monkeypatch, method, target, w
         return work(*args, **kwargs)
 
     monkeypatch.setattr(target, recorded)
+    monkeypatch.setattr("services.audit_erasure.tidy", recorded)
     monkeypatch.setattr(memory_jobs, "_on_own_session", lambda fn: fn(object()))
 
     async def run():
@@ -165,7 +166,7 @@ def test_the_sync_sweeps_run_off_the_workers_loop(monkeypatch, method, target, w
         return threading.get_ident()
 
     loop_thread = asyncio.run(run())
-    assert threads and threads[0] != loop_thread
+    assert threads and loop_thread not in threads
 
 
 def test_the_checkpoint_candidates_are_read_off_the_workers_loop(monkeypatch):

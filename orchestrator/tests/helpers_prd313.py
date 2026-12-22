@@ -18,6 +18,7 @@ from core.database.database import engine
 from core.monitoring.request_context import RequestContextMiddleware
 from core.workspaces import audit_failures
 from core.workspaces.audit import AuditLog
+from tests.helpers_audit_rows import remove_workspace_audit
 
 BROWSER = "prd313-browser/1.0"
 KEY_ID = "4242"
@@ -46,6 +47,7 @@ def committed_world() -> Iterator[Any]:
                      {"id": workspace})
         for table in OWNED:
             conn.execute(text(f"DELETE FROM {table} WHERE workspace_id = :id"), {"id": workspace})
+        remove_workspace_audit(conn, workspace)
         conn.execute(text("DELETE FROM workspaces WHERE id = :id"), {"id": workspace})
         conn.execute(text("DELETE FROM users WHERE id = :id"), {"id": person})
 

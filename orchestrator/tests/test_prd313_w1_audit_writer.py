@@ -14,6 +14,7 @@ from core.database.database import engine as app_engine
 from core.workspaces import audit_failures
 from core.workspaces.audit import AuditLog, AuditService
 from core.workspaces.audit_clean import MAX_DETAILS_BYTES, clean_details, json_safe
+from tests.helpers_audit_rows import remove_workspace_audit
 
 ACTION = "prd313:test"
 
@@ -33,6 +34,7 @@ def workspace(engine):
     yield workspace_id
     audit_failures.take(workspace_id)
     with engine.begin() as conn:
+        remove_workspace_audit(conn, workspace_id)
         conn.execute(text("DELETE FROM workspaces WHERE id = :id"), {"id": workspace_id})
 
 
@@ -57,7 +59,7 @@ def _rows(engine, workspace_id, action=ACTION):
             AuditLog.workspace_id == workspace_id, AuditLog.action == action).order_by(AuditLog.id).all()
 
 
-NOBODY = 2_000_000_000  # no users row has this id, so a row naming it cannot be written
+NOBODY = 3_000_000_000  # larger than the column holds, so a row naming it cannot be written
 
 
 def test_add_is_written_with_the_change_and_not_before(engine, db, workspace):
@@ -105,7 +107,7 @@ def test_a_failed_log_undoes_nothing_when_the_callers_session_has_one_connection
 
 def test_log_gives_up_on_a_lock_its_caller_holds(engine, db, workspace, monkeypatch):
     monkeypatch.setattr("core.workspaces.audit.LOCK_TIMEOUT_MS", 200)
-    db.execute(text("SELECT id FROM workspaces WHERE id = :id FOR UPDATE"), {"id": workspace})
+    db.execute(text("LOCK TABLE audit_logs IN SHARE MODE"))
     assert AuditService(db).log(workspace, None, ACTION) is None
     assert audit_failures.held(workspace) == 1
 

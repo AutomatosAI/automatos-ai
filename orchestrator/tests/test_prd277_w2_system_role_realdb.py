@@ -41,6 +41,7 @@ from core.auth.system_role import (  # noqa: E402
     stores_system_role,
 )
 from core.database.database import get_database_url  # noqa: E402
+from tests.helpers_audit_rows import refuse_audit_rows  # noqa: E402
 
 pytestmark = pytest.mark.integration
 
@@ -244,10 +245,11 @@ def test_a_change_made_by_the_system_is_recorded_with_no_person(install, new_ses
     assert row["details"] == {"old_role": None, "new_role": "super_admin"}
 
 
-def test_a_change_whose_audit_row_cannot_be_written_is_rolled_back(install, new_session, edition):
+def test_a_change_whose_audit_row_cannot_be_written_is_rolled_back(install, new_session, edition, monkeypatch):
     edition("enterprise")
+    refuse_audit_rows(monkeypatch)
     actor, target = install.person("actor-gone"), install.person("target-kept", role="user")
-    missing_workspace = uuid.uuid4()                    # the audit row's workspace does not exist
+    missing_workspace = uuid.uuid4()
 
     with pytest.raises(SystemRoleAuditFailed):
         set_system_role(new_session(), user_id=target["id"], role="super_admin",

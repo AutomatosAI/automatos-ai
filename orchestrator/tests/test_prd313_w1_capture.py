@@ -21,6 +21,7 @@ from core.models.database_knowledge import DatabaseKnowledgeSource
 from core.workspaces.audit_actor import acting_for
 from core.workspaces.audit_capture import changes_to, record_with_cursor
 from modules.tools.execution.acting_agent import records_as_its_agent
+from tests.helpers_audit_rows import refuse_audit_rows
 from tests.helpers_prd313 import BROWSER, as_person, committed_world, signed_in_api
 
 PLANTED = "sk-prd313-never-in-a-row"
@@ -149,12 +150,12 @@ def test_a_change_and_its_row_are_saved_together_or_not_at_all(world, db):
     assert _only(world, "agent:updated").details["after"] == {"name": "Grace"}
 
 
-def test_a_row_that_cannot_be_written_stops_the_change(world, db):
+def test_a_row_that_cannot_be_written_stops_the_change(world, db, monkeypatch):
     agent = _agent(db, world)
-    with acting_for(agent.id, 2_000_000_000, None):  # a person who does not exist: the row is refused
-        agent.name = "Grace"
-        with pytest.raises(Exception):
-            db.commit()
+    refuse_audit_rows(monkeypatch)
+    agent.name = "Grace"
+    with pytest.raises(ValueError):
+        db.commit()
     db.rollback()
     assert db.execute(text("SELECT name FROM agents WHERE id = :id"), {"id": agent.id}).scalar_one() == "Ada"
 

@@ -3,7 +3,7 @@ import logging
 from contextlib import contextmanager
 from typing import Any, Iterator, Mapping, Optional
 
-from sqlalchemy import CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, String, event, text
+from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, Index, Integer, String, event, false, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import func
@@ -35,15 +35,12 @@ class AuditLog(Base):
     __tablename__ = "audit_logs"
 
     id = Column(Integer, primary_key=True)
-    # Nullable so post-erasure governance receipts (e.g. ``gdpr:erasure``) and
-    # retention sweeps persist with workspace_id=NULL after hard delete while
-    # ON DELETE CASCADE still cascades workspace-scoped rows cleanly.
-    workspace_id = Column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
-    # Nullable (PRD-181 S1): a non-human actor (agent / system / scheduled) has
-    # no user row. SET NULL on user deletion so a GDPR user-erasure never
-    # orphans an audit row via a dangling FK (the row survives with actor
-    # context preserved in `details`).
-    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    # Neither id is a foreign key (PRD-313 §4.5): deleting a workspace or a person may not change this table
+    # behind its back. ``services.audit_erasure`` does what the erasure asks for, and daily for one it missed.
+    # NULL workspace: what is said about a workspace that is gone, and a retention sweep of such rows.
+    workspace_id = Column(UUID(as_uuid=True), nullable=True)
+    # NULL user (PRD-181 S1): an agent, a schedule or the system acted, or the person was erased.
+    user_id = Column(Integer, nullable=True)
 
     # Who acted — 'user' | 'agent' | 'system' (PRD-181 S1). The fine-grained
     # identity (agent id, tool trace) lives in `details`.
@@ -61,6 +58,10 @@ class AuditLog(Base):
     user_agent = Column(String(500), nullable=True)
 
     created_at = Column(DateTime, server_default=func.now())
+
+    # A person's right to erasure emptied who acted, or what the row says (PRD-313 §4.7).
+    actor_erased = Column(Boolean, nullable=False, default=False, server_default=false())
+    content_erased = Column(Boolean, nullable=False, default=False, server_default=false())
 
     __table_args__ = (
         # PRD-196 S3: the audit-log read view (workspace-scoped, newest-first)

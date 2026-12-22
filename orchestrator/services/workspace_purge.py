@@ -38,6 +38,7 @@ from core.auth.clerk_person import clerk_id_row
 from core.database.database import SessionLocal
 from core.storage import get_s3_client, is_storage_configured
 from core.jobs.erasure import jobs_stop_first
+from services.audit_erasure import close_workspace, erase_person
 from services.products import refused_while_it_owns_a_product
 from services.workspace_purge_stores import (
     erase_workspace_s3_vectors as _erase_workspace_s3_vectors,
@@ -56,6 +57,12 @@ logger = logging.getLogger(__name__)
 # PRD-309 D8: `credential_audit_logs` is retained across workspace deletion and
 # scrubbed in place (`_scrub_credential_audit_logs`) to pseudonymous `actor_hash`.
 _PURGE_SKIP_TABLES: frozenset[str] = frozenset({"credential_audit_logs"})
+
+
+# The audit log and its receipts (PRD-313 §4.5). A full erasure deletes the rows as a step of its own and leaves
+# a receipt (``services.audit_erasure.close_workspace``); an onboarding reset keeps them. The GDPR export still
+# finds both.
+_AUDIT_TABLES: frozenset[str] = frozenset({"audit_logs", "audit_receipts"})
 
 
 def _discover_scoped_tables(db: Session, *, skip: frozenset[str] = frozenset()) -> list[str]:
@@ -384,7 +391,7 @@ def _delete_rows(
         )
         if pre_cascade else {}
     )
-    discovered: set[str] = set(_discover_scoped_tables(db, skip=skip_tables))
+    discovered: set[str] = set(_discover_scoped_tables(db, skip=skip_tables | _AUDIT_TABLES))
     if only_tables is not None:
         discovered &= set(only_tables)
     pending: set[str] = discovered
@@ -455,9 +462,11 @@ def _delete_person(db: Session, user_id: int, result: "PurgeResult") -> None:
     (``services.rooms.erasure``). Without it the row's cascade would delete every room they created,
     other people's words with it, and keep the words they wrote in other people's rooms. In the same pass the
     shared fields of the rooms they wrote in are cleared (``services.rooms.field_erasure``); when that cannot
-    be done it raises, and the purge is rolled back to run again."""
+    be done it raises, and the purge is rolled back to run again. What the audit log says about them goes first,
+    while their account still says what they are called (PRD-313 §4.7)."""
     from services.rooms.field_erasure import erase_person_and_their_room_fields
 
+    erase_person(db, user_id)
     erased = erase_person_and_their_room_fields(db, user_id)
     db.execute(text("DELETE FROM users WHERE id = :id"), {"id": user_id})
     result.rows_deleted["users"] = 1
@@ -553,6 +562,8 @@ def _purge_sql_and_commit(
     _delete_key_service_users(db, service_users, result)
     if owner_leaves and ws.owner_id is not None:
         _delete_person(db, ws.owner_id, result)
+    if audit_rows := close_workspace(db, workspace_id):  # last: the steps above may write a row
+        result.rows_deleted["audit_logs"] = audit_rows
     db.commit()
     result.workspace_row_deleted = True
     return True, clerk_uid

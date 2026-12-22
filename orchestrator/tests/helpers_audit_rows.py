@@ -1,0 +1,30 @@
+"""How a test makes audit rows fail, and how it removes the audit rows it made (PRD-313 §4.5): under the setting the retention job uses, since
+nothing else may delete one. It is for cleaning up. A test of a purge or an erasure lets the app do it."""
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from sqlalchemy import text
+
+from core.workspaces.audit_maintenance import RETENTION, maintenance
+
+
+def refuse_audit_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every row fails as it is saved, whoever writes it: for testing what a change does then."""
+    def refuse(_details: Any) -> Any:
+        raise ValueError("this row cannot be written")
+
+    monkeypatch.setattr("core.workspaces.audit.clean_details", refuse)
+
+
+def remove_audit_rows(db: Any, where: str, **params: Any) -> None:
+    """Delete the rows ``where`` finds, on ``db``'s own transaction: a session, or a connection."""
+    with maintenance(db, RETENTION):
+        db.execute(text(f"DELETE FROM audit_logs WHERE {where}"), params)
+
+
+def remove_workspace_audit(db: Any, workspace_id: Any) -> None:
+    """The workspace's rows and receipts."""
+    remove_audit_rows(db, "workspace_id = CAST(:ws AS uuid)", ws=str(workspace_id))
+    db.execute(text("DELETE FROM audit_receipts WHERE workspace_id = CAST(:ws AS uuid)"), {"ws": str(workspace_id)})

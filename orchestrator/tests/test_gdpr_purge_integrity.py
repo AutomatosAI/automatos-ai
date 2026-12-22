@@ -153,37 +153,18 @@ def test_purge_holds_rolls_back_and_preserves_clerk_on_sql_failure(monkeypatch):
             cleanup.close()
 
 
-class _FakeRetentionQuery:
-    def __init__(self, result):
-        self._result = result
-
-    def filter(self, *a, **kw):
-        return self
-
-    def group_by(self, *a, **kw):
-        return self
-
-    def limit(self, *a, **kw):
-        return self
-
-    def all(self):
-        return self._result
-
-    def delete(self, **kw):
-        return 1
-
-
 class _FakeRetentionDb:
-    def __init__(self):
-        self._calls = 0
+    """Two expired rows with no workspace, then none."""
 
-    def query(self, *args):
-        self._calls += 1
-        if self._calls == 1:
-            return _FakeRetentionQuery([(None, 2)])
-        if self._calls == 2:
-            return _FakeRetentionQuery([(101,)])
-        return _FakeRetentionQuery([])
+    def __init__(self):
+        self._batches = [[(101, None), (102, None)]]
+        self.added = []
+
+    def execute(self, statement, _params=None):
+        return self._batches.pop() if "DELETE FROM audit_logs" in str(statement) and self._batches else []
+
+    def add(self, row):
+        self.added.append(row)
 
     def commit(self):
         pass
@@ -193,8 +174,7 @@ def test_audit_log_nullable_workspace_id_on_gdpr_erasure(monkeypatch):
     """Post-erasure ``gdpr:erasure`` writes ``workspace_id=None`` with ``resource_id`` preserved."""
     col = AuditLog.__table__.c.workspace_id
     assert col.nullable is True
-    fk = next(iter(col.foreign_keys))
-    assert fk.ondelete == "CASCADE"
+    assert not col.foreign_keys, "a deleted workspace's rows go by the purge's own step (PRD-313 §4.5)"
 
     captured: List[Dict[str, Any]] = []
 
@@ -264,7 +244,9 @@ def test_audit_retention_handles_null_workspace_id_rows(monkeypatch):
     import core.workspaces.audit as audit_mod
 
     monkeypatch.setattr(audit_mod, "AuditService", _RecordingAuditService)
-    audit_retention.sweep_expired_audit_logs(_FakeRetentionDb())
+    db = _FakeRetentionDb()
+    audit_retention.sweep_expired_audit_logs(db)
+    assert [(row.kind, row.workspace_id, row.body["ids"]) for row in db.added] == [("rows_expired", None, [[101, 102]])]
     assert len(captured) == 1
     assert captured[0]["action"] == "audit:retention_sweep"
     assert captured[0]["workspace_id"] is None
@@ -556,6 +538,7 @@ def test_purge_rollback_after_workspace_delete_marks_sql_failed(monkeypatch):
     monkeypatch.setattr(workspace_purge, "_purge_external_stores", lambda *_a: True)
     monkeypatch.setattr(workspace_purge, "_key_service_users", lambda *_a: [])
     monkeypatch.setattr(workspace_purge, "_delete_rows", lambda *_a: {"agents": 1})
+    monkeypatch.setattr(workspace_purge, "close_workspace", lambda *_a: 0)
 
     res = workspace_purge.purge_workspace_sync(ws_id)
     assert fake_db.commit_attempted is True
@@ -600,6 +583,7 @@ def test_post_commit_clerk_failure_or_running_loop_never_flips_committed_purge(m
     monkeypatch.setattr(workspace_purge, "_purge_external_stores", lambda *_a: True)
     monkeypatch.setattr(workspace_purge, "_key_service_users", lambda *_a: [])
     monkeypatch.setattr(workspace_purge, "_delete_rows", lambda *_a: {"agents": 1})
+    monkeypatch.setattr(workspace_purge, "close_workspace", lambda *_a: 0)
     monkeypatch.setattr(workspace_purge, "_delete_person", lambda *_a: None)
     monkeypatch.setattr(workspace_purge, "_delete_clerk_user", _boom)
     monkeypatch.setattr(workspace_purge, "_invalidate_workspace_caches", lambda *_a: None)
@@ -717,7 +701,7 @@ def test_real_postgres_failing_table_trigger_holds_rolls_back_and_retries(monkey
         s.close()
 
 
-def test_real_postgres_audit_logs_governance_check_and_cascade():
+def test_real_postgres_audit_logs_governance_check():
     """Real-Postgres proof: migration uses NOT VALID + VALIDATE, governance NULL persists, non-governance fails."""
     from sqlalchemy.exc import IntegrityError
     from core.database.database import SessionLocal
@@ -758,7 +742,7 @@ def test_real_postgres_audit_logs_governance_check_and_cascade():
         )
         s.commit()
 
-        # Direct DELETE FROM workspaces cascades workspace-scoped audit_logs cleanly (no CheckViolation).
+        # A direct DELETE FROM workspaces leaves the log alone (PRD-313 §4.5): the daily check removes its rows.
         s.execute(text("DELETE FROM workspaces WHERE id = CAST(:id AS uuid)"), {"id": str(ws_id)})
         s.commit()
 
@@ -772,7 +756,7 @@ def test_real_postgres_audit_logs_governance_check_and_cascade():
                 {"action": action, "m": marker},
             )
         s.commit()
-        assert s.execute(text("SELECT count(*) FROM audit_logs WHERE resource_id = :m"), {"m": marker}).scalar() == 2
+        assert s.execute(text("SELECT count(*) FROM audit_logs WHERE resource_id = :m"), {"m": marker}).scalar() == 3
 
         # Non-governance NULL-workspace insert MUST be rejected by ck_audit_logs_workspace_or_governance.
         with pytest.raises(IntegrityError):

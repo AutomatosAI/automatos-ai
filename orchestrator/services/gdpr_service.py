@@ -44,6 +44,7 @@ from types import MappingProxyType
 from typing import Any, Dict, List, Mapping, Optional
 from uuid import UUID
 
+from services import audit_erasure
 from services.gdpr_audit import audit_gdpr
 from services.workspace_move.rows import redacted as without_redacted_keys
 from services.workspace_move.rules import looks_secret
@@ -196,9 +197,9 @@ def _erase_subject_sql(db: Any, workspace_id: UUID | str, subject_id: str) -> Di
     # This returns 0 and the gap is surfaced; workspace-level SQL erasure is the
     # supported path today.
     logger.warning(
-        "[gdpr] subject-level SQL erasure requested for subject=%s ws=%s but no "
+        "[gdpr] subject-level SQL erasure requested for ws=%s but no "
         "generic data-subject column exists (GDPR-GAP) — 0 rows",
-        subject_id, workspace_id,
+        workspace_id,
     )
     return {"deleted": 0}
 
@@ -232,6 +233,23 @@ def _erase_durable_memory(workspace_id: UUID | str, subject_id: Optional[str] = 
 # structural gap. Pre-tag rows in the tagged stores are reported separately as
 # an untagged-history caveat (below) — never claimed erased.
 # ---------------------------------------------------------------------------
+
+_AUDIT_GAP: Dict[str, str] = {
+    "store": "audit_log",
+    "reason": "The audit log could not be changed; ask again to finish.",
+}
+
+
+def _erase_from_audit(db: Any, workspace_id: UUID | str, subject_id: str, reference: str) -> Dict[str, Any]:
+    """What the audit log says about them (PRD-313 §4.7), committed."""
+    try:
+        erased = audit_erasure.erase_subject(db, workspace_id, subject_id, reference=reference)
+        db.commit()
+        return erased
+    except Exception:
+        db.rollback()
+        raise
+
 
 _SUBJECT_GAPS: List[Dict[str, str]] = [
     {
@@ -399,12 +417,16 @@ def erase_data_subject(
     field_deleted = _safe(lambda: _erase_field_memory(workspace_id, subject_id), "field_memory")
     durable_deleted = _safe(lambda: _erase_durable_memory(workspace_id, subject_id), "durable_memory")
     sql_result = _safe(lambda: _erase_subject_sql(db, workspace_id, subject_id), "sql") or {"deleted": 0}
+    reference = audit_erasure.new_reference()
+    audit_log = _safe(lambda: _erase_from_audit(db, workspace_id, subject_id, reference), "audit_log")
+    gaps = [*_SUBJECT_GAPS, *([_AUDIT_GAP] if audit_log is None else [])]
 
     # Dynamic + honest (PRD-196 S6): field/durable report real deleted counts;
     # SQL stays a documented gap; pre-tag rows are an untagged-history caveat.
     result = {
         "workspace_id": str(workspace_id),
         "subject_id": subject_id,
+        "reference": reference,  # the one the audit log keeps: it never says who was erased
         "erased_at": datetime.now(timezone.utc).isoformat(),
         "requested_by": requested_by,
         "sql": sql_result,
@@ -412,17 +434,18 @@ def erase_data_subject(
             "field_memory_deleted": field_deleted or 0,
             "durable_memory_deleted": durable_deleted or 0,
         },
-        "gaps": list(_SUBJECT_GAPS),
+        "audit_log": audit_log or {},
+        "gaps": gaps,
         "untagged_history": dict(_UNTAGGED_HISTORY_CAVEAT),
     }
     audit_gdpr(
         db, workspace_id, "gdpr:erasure",
         requested_by=requested_by,
         scope="subject",
-        subject_id=subject_id,
+        reference=reference,
         field_memory_deleted=field_deleted or 0,
         durable_memory_deleted=durable_deleted or 0,
-        gaps=[g["store"] for g in _SUBJECT_GAPS],
+        gaps=[g["store"] for g in gaps],
         untagged_history=True,
     )
     return result

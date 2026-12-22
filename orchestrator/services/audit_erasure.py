@@ -1,0 +1,174 @@
+"""PRD-313 US-201: the audit log and the right to erasure (§4.7).
+
+* **A person** (``erase_person``): the rows they made lose who made them, and the rows that name them lose what
+  they say. The rest of each row stays, with a mark that a part was erased. Their account number goes too,
+  because one number across many rows still points to one person.
+* **Somebody a workspace holds data about** (``erase_subject``), such as a shop's customer: the same, in that
+  workspace.
+* **A workspace** (``close_workspace``): its rows go, and a receipt stays.
+
+Each runs in the caller's transaction, with the deletion it belongs to. ``tidy`` is the daily check for a
+workspace or an account that was deleted some other way: nothing in the database ties a row to either.
+"""
+from __future__ import annotations
+
+import logging
+import uuid
+from collections import Counter
+from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from core.workspaces.audit_maintenance import ERASURE, maintenance
+from core.workspaces.audit_receipts import PERSON_ERASED, WORKSPACE_CLOSED, give_receipt
+from services.audit_names import Named
+
+logger = logging.getLogger(__name__)
+
+# A workspace may have rows a moment before it is saved itself.
+_SETTLED = timedelta(days=1)
+STILL_A_MEMBER = "still_a_member"
+
+# The first look: rows that may name them. ``Named.is_in`` decides.
+_MAY_NAME = text(r"""
+    SELECT id, action, resource_type, resource_id, resource_name, details FROM audit_logs
+    WHERE (CAST(:ws AS uuid) IS NULL OR workspace_id = CAST(:ws AS uuid)) AND NOT content_erased
+      AND (lower(resource_id) = ANY(CAST(:ids AS text[]))
+           OR EXISTS (SELECT 1 FROM unnest(CAST(:said AS text[])) word
+                      WHERE strpos(lower(concat_ws(' ', resource_id, resource_name, details::text)), word) > 0)
+           OR EXISTS (SELECT 1 FROM unnest(CAST(:numbers AS text[])) number
+                      WHERE details::text ~ ('\m' || regexp_replace(number, '\W', '\\\&', 'g') || '\M')))
+""")
+_FORGET_WHO = text("""
+    UPDATE audit_logs SET user_id = NULL, ip_address = NULL, user_agent = NULL, actor_erased = true
+    WHERE user_id = :person AND (CAST(:ws AS uuid) IS NULL OR workspace_id = CAST(:ws AS uuid))
+    RETURNING workspace_id
+""")
+_FORGET_WHAT = text("""
+    UPDATE audit_logs SET resource_id = NULL, resource_name = NULL, details = '{}'::jsonb, content_erased = true
+    WHERE id = ANY(CAST(:rows AS integer[])) RETURNING workspace_id
+""")
+
+
+def new_reference() -> str:
+    """What the answer to a request and its receipt share. It says nothing about the person."""
+    return uuid.uuid4().hex
+
+
+def erase_person(db: Session, user_id: int, *, workspace_id: Any = None, reference: Optional[str] = None) -> Dict[str, Any]:
+    """Call it before the account is deleted: afterwards nothing says what they were called. Without
+    ``workspace_id`` it is every workspace's log."""
+    return _forget(db, _person(db, user_id), workspace_id, reference or new_reference())
+
+
+def erase_subject(db: Session, workspace_id: Any, *subject_ids: str, reference: str) -> Dict[str, Any]:
+    """Somebody named by the workspace's own ids for them, or by their email address. When that is a person with
+    an account here, the rows they made are theirs too, unless they are still a member: an admin could
+    otherwise wipe a colleague's trail, or their own, while the work goes on. The answer says so."""
+    given = {subject_id.strip() for subject_id in subject_ids if subject_id.strip()}
+    account = _account_of(db, {each.lower() for each in given if "@" in each})
+    if account is not None and _is_member(db, workspace_id, account):
+        return {"rows_they_made": 0, "rows_that_named_them": 0, "kept": STILL_A_MEMBER}
+    if account is not None:
+        return erase_person(db, account, workspace_id=workspace_id, reference=reference)
+    return erase_ids(db, workspace_id, *given, reference=reference)
+
+
+def erase_ids(db: Session, workspace_id: Any, *given: str, reference: str) -> Dict[str, Any]:
+    """The rows that name somebody by one of these ids of the workspace's own, who has no account here."""
+    words = frozenset(each.lower() for each in given if "@" in each)
+    return _forget(db, Named(words=words, subjects=frozenset(given)), workspace_id, reference)
+
+
+def close_workspace(db: Session, workspace_id: Any) -> int:
+    """Delete the workspace's rows and the receipts about them, and leave one receipt that says so."""
+    ws = {"ws": str(workspace_id)}
+    first, last, count = db.execute(text(
+        "SELECT min(created_at), max(created_at), count(*) FROM audit_logs WHERE workspace_id = CAST(:ws AS uuid)"
+    ), ws).one()
+    if not count:
+        return 0
+    with maintenance(db, ERASURE):
+        db.execute(text("DELETE FROM audit_logs WHERE workspace_id = CAST(:ws AS uuid)"), ws)
+        db.execute(text("DELETE FROM audit_receipts WHERE workspace_id = CAST(:ws AS uuid) AND kind <> :closed"),
+                   {**ws, "closed": WORKSPACE_CLOSED})
+    give_receipt(db, WORKSPACE_CLOSED, workspace_id, first_row_at=first.isoformat(), last_row_at=last.isoformat(),
+                 rows=count)
+    return count
+
+
+def tidy(db: Session, *, now: Optional[datetime] = None) -> Dict[str, int]:
+    """The rows of a workspace that is gone, and who made a row when their account is gone. Commits each one."""
+    settled = {"before": (now or datetime.now(timezone.utc)) - _SETTLED}
+    workspaces = db.execute(text(
+        "SELECT DISTINCT workspace_id FROM audit_logs a WHERE workspace_id IS NOT NULL AND created_at < :before "
+        "AND NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.id = a.workspace_id)"), settled).scalars().all()
+    removed = 0
+    for workspace_id in workspaces:
+        removed += close_workspace(db, workspace_id)
+        db.commit()
+    people = db.execute(text(
+        "SELECT DISTINCT user_id FROM audit_logs a WHERE user_id IS NOT NULL AND created_at < :before "
+        "AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = a.user_id)"), settled).scalars().all()
+    for user_id in people:
+        erase_person(db, user_id)
+        db.commit()
+    if workspaces or people:
+        logger.warning("[audit] tidied after %d workspace(s) and %d account(s) deleted some other way",
+                       len(workspaces), len(people))
+    return {"workspaces": len(workspaces), "rows": removed, "people": len(people)}
+
+
+def _forget(db: Session, who: Named, workspace_id: Any, reference: str) -> Dict[str, Any]:
+    """Empty both parts, with one receipt for each workspace that had such a row."""
+    where = {"ws": str(workspace_id) if workspace_id is not None else None}
+    rows = db.execute(_MAY_NAME, {**where, "ids": [i.lower() for i in who.ids], "said": who.said, "numbers": who.numbers},
+                      execution_options={"stream_results": True, "yield_per": 1000}).mappings()
+    naming = [row["id"] for row in rows if who.is_in(row)]
+    made: Counter = Counter()
+    named: Counter = Counter()
+    with maintenance(db, ERASURE):
+        if who.account is not None:
+            made.update(db.execute(_FORGET_WHO, {**where, "person": who.account}).scalars())
+        if naming:
+            named.update(db.execute(_FORGET_WHAT, {"rows": naming}).scalars())
+    for workspace in {*made, *named}:
+        give_receipt(db, PERSON_ERASED, workspace, reference=reference, rows_they_made=made[workspace],
+                     rows_that_named_them=named[workspace])
+    return {"rows_they_made": made.total(), "rows_that_named_them": named.total()}
+
+
+def _person(db: Session, user_id: int) -> Named:
+    found = db.execute(text("SELECT * FROM users WHERE id = :id"), {"id": user_id}).mappings().first() or {}
+    called = {column: str(found.get(column) or "").strip().lower() for column in ("email", "clerk_user_id", "username", "name")}
+    words = {word for column in ("email", "clerk_user_id") if (word := called[column])}
+    names = {name for name in (called["username"], called["name"]) if name} - words
+    return Named(words=frozenset(words | {name for name in names if "@" in name}), names=frozenset(names),
+                 account=user_id, memberships=frozenset(_memberships(db, user_id)))
+
+
+def _memberships(db: Session, user_id: int) -> List[str]:
+    """The membership ids that rows know them by, those that have ended included."""
+    return [str(member) for member in db.execute(text(
+        "SELECT CAST(id AS text) FROM workspace_members WHERE user_id = :id UNION "
+        "SELECT resource_id FROM audit_logs WHERE resource_type = 'member' AND resource_id IS NOT NULL "
+        "AND details->>'removed_user_id' = CAST(:id AS text)"), {"id": user_id}).scalars()]
+
+
+def _account_of(db: Session, emails: set[str]) -> Optional[int]:
+    if not emails:
+        return None
+    return db.execute(text("SELECT id FROM users WHERE lower(email) = ANY(:emails) LIMIT 1"),
+                      {"emails": sorted(emails)}).scalar()
+
+
+def _is_member(db: Session, workspace_id: Any, account: int) -> bool:
+    return db.execute(text(
+        "SELECT 1 FROM workspace_members WHERE workspace_id = CAST(:ws AS uuid) AND user_id = :id AND is_active "
+        "UNION ALL SELECT 1 FROM workspaces WHERE id = CAST(:ws AS uuid) AND owner_id = :id LIMIT 1"),
+        {"ws": str(workspace_id), "id": account}).scalar() is not None
+
+
+__all__ = ["STILL_A_MEMBER", "close_workspace", "erase_ids", "erase_person", "erase_subject", "new_reference", "tidy"]

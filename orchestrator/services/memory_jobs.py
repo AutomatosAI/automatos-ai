@@ -328,12 +328,15 @@ class MemoryJobScheduler:
 
     async def _run_audit_retention(self):
         """PRD-196 S5: hard-delete audit_logs rows past the retention floor and
-        write one summary row per affected workspace, on a session of its own
+        write one summary row per affected workspace; then tidy up after a workspace
+        or account that was deleted some other way (PRD-313 §4.5). Each on a session of its own
         in a thread (the worker's loop renews every running job's lease)."""
+        from services import audit_erasure
         from services.audit_retention import sweep_expired_audit_logs
 
         try:
             result = await asyncio.to_thread(_on_own_session, sweep_expired_audit_logs)
+            await asyncio.to_thread(_on_own_session, audit_erasure.tidy)
         except Exception:
             logger.error("[MemoryJobs] Audit retention sweep failed", exc_info=True)
             raise

@@ -26,6 +26,7 @@ from sqlalchemy import text
 
 from api import system_settings as settings_api
 from core.models.system_settings import SystemSetting, SystemSettingResponse
+from tests.helpers_audit_rows import refuse_audit_rows
 from modules.tools.discovery import handlers_workspace as tools
 
 SECRET = "stored-secret-value-for-tests"
@@ -213,9 +214,9 @@ def test_a_reset_with_nothing_to_change_records_nothing(db_session, admin, rows)
     assert len(_audits(db_session, admin.workspace_id)) == 1
 
 
-def test_a_reset_whose_record_cannot_be_written_is_not_made(db_session, admin, rows):
+def test_a_reset_whose_record_cannot_be_written_is_not_made(db_session, admin, rows, monkeypatch):
     _bulk(db_session, admin, {"id": rows.plain, "value": "c"})
-    # A workspace that does not exist: the audit row's workspace reference cannot be written.
+    refuse_audit_rows(monkeypatch)
     nowhere = SimpleNamespace(**{**vars(admin), "workspace_id": uuid.uuid4()})
 
     with pytest.raises(HTTPException) as refused:

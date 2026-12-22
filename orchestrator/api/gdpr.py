@@ -175,8 +175,6 @@ def erase_subject(
         )
     except Exception:
         # CodeQL py/stack-trace-exposure: see erase_my_workspace above.
-        logger.exception(
-            "[gdpr] erase_data_subject failed for ws=%s subject=%s", ctx.workspace_id, subject_id
-        )
+        logger.exception("[gdpr] erase_data_subject failed for ws=%s", ctx.workspace_id)
         raise HTTPException(status_code=500, detail="Subject erasure failed") from None
     return result

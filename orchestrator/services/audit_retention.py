@@ -4,7 +4,7 @@
 Art.12 mandates a >= 6-month floor and GDPR data-minimisation forbids forever.
 This is the retention policy: a config-driven window with a HARD 180-day legal
 floor enforced at read (a configured value below it is clamped up, never honoured),
-a bounded batched delete over the S3 composite index, and one summary audit row
+a bounded batched delete, a receipt of which rows went, and one summary audit row
 per affected workspace so the deletion is itself Art.12-traceable.
 
 Hard-delete only — no soft-delete column, no archive table (the requirement is
@@ -14,8 +14,14 @@ export-before-delete is ever wanted.
 from __future__ import annotations
 
 import logging
+from collections import Counter
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Iterable, List, Optional
+
+from sqlalchemy import text
+
+from core.workspaces.audit_maintenance import RETENTION, maintenance
+from core.workspaces.audit_receipts import ROWS_EXPIRED, give_receipt
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +31,11 @@ AUDIT_RETENTION_FLOOR_DAYS = 180
 
 # Delete in bounded batches so a large backlog never locks the table.
 _DEFAULT_BATCH = 5000
+
+_EXPIRED = text("""
+    DELETE FROM audit_logs WHERE id IN (SELECT id FROM audit_logs WHERE created_at < :cutoff ORDER BY id LIMIT :size)
+    RETURNING id, workspace_id
+""")
 
 
 def effective_retention_days(configured: Optional[int] = None) -> int:
@@ -55,55 +66,52 @@ def compute_cutoff(now: datetime, retention_days: int) -> datetime:
     return now - timedelta(days=days)
 
 
+def _delete_batch(db: Any, cutoff: datetime, size: int) -> Dict[Any, List[int]]:
+    """Delete up to ``size`` expired rows and commit, with a receipt for each workspace that says which: a check
+    of the log can then tell a row that expired from one that somebody removed (PRD-313 §4.8)."""
+    removed: Dict[Any, List[int]] = {}
+    with maintenance(db, RETENTION):
+        for row_id, workspace_id in db.execute(_EXPIRED, {"cutoff": cutoff, "size": size}):
+            removed.setdefault(workspace_id, []).append(row_id)
+    for workspace_id, ids in removed.items():
+        give_receipt(db, ROWS_EXPIRED, workspace_id, cutoff=cutoff.isoformat(), rows=len(ids), ids=as_ranges(ids))
+    db.commit()
+    return removed
+
+
+def as_ranges(ids: Iterable[int]) -> List[List[int]]:
+    """``[1, 2, 3, 7]`` as ``[[1, 3], [7, 7]]``."""
+    ranges: List[List[int]] = []
+    for each in sorted(ids):
+        if ranges and each == ranges[-1][1] + 1:
+            ranges[-1][1] = each
+        else:
+            ranges.append([each, each])
+    return ranges
+
+
 def sweep_expired_audit_logs(
     db: Any,
     *,
     now: Optional[datetime] = None,
     batch_size: int = _DEFAULT_BATCH,
 ) -> Dict[str, Any]:
-    """Delete ``audit_logs`` rows older than the retention cutoff, in bounded
-    batches over the ``ix_audit_logs_workspace_created`` index.
+    """Delete ``audit_logs`` rows older than the retention cutoff, in bounded batches.
 
     Writes ONE ``audit:retention_sweep`` summary row per affected workspace
     (system actor; rows with ``workspace_id IS NULL`` such as post-erasure
     governance receipts record a NULL-workspace summary row). Returns counts.
     """
-    from sqlalchemy import func
-
-    from core.workspaces.audit import AuditLog, AuditService
+    from core.workspaces.audit import AuditService
 
     now = now or datetime.now(timezone.utc)
     retention_days = effective_retention_days()
     cutoff = compute_cutoff(now, retention_days)
 
-    # Per-workspace pre-count for the attributable summary rows.
-    counts: Dict[Any, int] = dict(
-        db.query(AuditLog.workspace_id, func.count(AuditLog.id))
-        .filter(AuditLog.created_at < cutoff)
-        .group_by(AuditLog.workspace_id)
-        .all()
-    )
-
-    total_deleted = 0
-    while True:
-        ids = [
-            row[0]
-            for row in db.query(AuditLog.id)
-            .filter(AuditLog.created_at < cutoff)
-            .limit(batch_size)
-            .all()
-        ]
-        if not ids:
-            break
-        deleted = (
-            db.query(AuditLog)
-            .filter(AuditLog.id.in_(ids))
-            .delete(synchronize_session=False)
-        )
-        db.commit()
-        total_deleted += int(deleted or 0)
-        if not deleted or deleted < batch_size:
-            break
+    counts: Counter = Counter()
+    while batch := _delete_batch(db, cutoff, batch_size):
+        counts.update({workspace_id: len(ids) for workspace_id, ids in batch.items()})
+    total_deleted = counts.total()
 
     audit = AuditService(db)
     for workspace_id, cnt in counts.items():

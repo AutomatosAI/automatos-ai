@@ -33,6 +33,7 @@ from starlette.concurrency import run_in_threadpool
 
 from core.security.memory_audience import audience_of
 from modules.memory.injection_filter import WRITTEN_BY_KEY, deletable_by, visible_to_viewer, without_server_keys
+from services.audit_erasure import erase_ids, new_reference
 
 logger = logging.getLogger(__name__)
 
@@ -267,8 +268,10 @@ def _erase_their_chats(db: Any, workspace_id: Any, end_user_id: str) -> int:
     return their_chats(db, workspace_id, end_user_id).delete(synchronize_session=False)
 
 
-def _forget(db: Any, workspace_id: Any, end_user_id: str, row: Any) -> int:
-    """Deletes their conversations and their consent record, in one commit; how many conversations went."""
+def _forget(db: Any, workspace_id: Any, end_user_id: str, row: Any, reference: str) -> int:
+    """Deletes their conversations and their consent record, and what the audit log says about them, in one
+    commit; how many conversations went."""
+    erase_ids(db, workspace_id, end_user_id, str(row.id), reference=reference)
     deleted = _erase_their_chats(db, workspace_id, end_user_id)
     db.delete(row)
     db.commit()
@@ -342,8 +345,9 @@ async def erase(db: Any, workspace_id: Any, end_user_id: str) -> Dict[str, Any]:
     chat_ids = await run_in_threadpool(their_chat_ids, db, workspace_id, end_user_id)
     if not await forget_their_sessions(service, str(workspace_id), chat_ids):
         raise _unavailable("MEMORY_UNAVAILABLE")  # their chats, record and mark stay for the next erase
-    chats_deleted = await run_in_threadpool(_forget, db, workspace_id, end_user_id, row)
-    return {"end_user_id": end_user_id, "erased": True, "memories_deleted": erased, "chats_deleted": chats_deleted,
+    reference = new_reference()
+    chats_deleted = await run_in_threadpool(_forget, db, workspace_id, end_user_id, row, reference)
+    return {"end_user_id": end_user_id, "erased": True, "reference": reference, "memories_deleted": erased, "chats_deleted": chats_deleted,
             "rooms_left": rooms.rooms_left, "room_messages_erased": rooms.messages_erased}
 
 

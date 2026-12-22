@@ -186,6 +186,8 @@ A trail that cannot forget would block a person's right to erasure. This is our 
 | **A workspace is deleted** | All its audit rows and seals are deleted. A signed closing receipt stays: workspace id, dates, number of rows and the hash of the last seal. The customer can export the log first | A host works for its customer, and at the end must delete or return all personal data unless a law requires it to be kept (GDPR Art. 28(3)(g)). We know of no such law for these rows |
 | **A legal hold applies** | The erasure or deletion waits until the hold is lifted | Data needed for legal claims is exempt (GDPR Art. 17(3)(e)) |
 
+- **A member's own trail stays while they are a member.** Without this, an admin could wipe a colleague's history, or their own, by asking to erase their address. The answer says so. Once they have left, the same request erases it.
+- **A customer's id counts only where one is expected,** such as `customer_id`. An email address counts anywhere.
 - **Marks, not lists.** Each erased part gets a mark signed with the audit key, so a check can tell a true erasure from tampering. The receipt gives the date and the number of rows, never which rows, because a list would link them again.
 - **The receipt does not name the person.** The answer to the erasure request carries a random reference, and the receipt carries the same one.
 - **What is left is still treated with care.** In a workspace of one, "someone changed an agent at 10:02" may still point to a person. So erased rows keep the normal retention period and access rules, on the ground of security and accountability (GDPR Art. 5(1)(e), 5(2) and recital 49).
