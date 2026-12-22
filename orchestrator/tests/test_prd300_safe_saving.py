@@ -8,18 +8,21 @@
   whether or not it names a base: 409, and it keeps waiting. One's own waiting version is replaced, as before, a
   key's by that key too.
 * A save that names no base is stored as before.
-* The tools give and take the same field.
+* The tools give and take the same field. A draft handed over for a dashboard that exists names the version it was
+  made from: the one the model read, else the one shown now; a draft of a new dashboard names none.
 
 Real Postgres, in a transaction rolled back at the end (``savepoint_session``).
 """
 from __future__ import annotations
+
+from types import SimpleNamespace
 
 import pytest
 
 from config import config
 from core.models.module_host import PAGE_SHOWN, PAGE_WAITING, PAGE_WITHDRAWN
 from modules.tools.discovery import dashboard_reads
-from modules.tools.discovery.handlers_dashboards import base_version_of
+from modules.tools.discovery.handlers_dashboards import base_version_of, based
 from services.dashboards import access, base_version, tool_parameters
 from services.page_documents import store
 from tests import helpers_prd288_w1_modules as h
@@ -216,3 +219,23 @@ def test_the_tools_give_and_take_the_base_version():
     read = {"dashboard": {}, "can_change": True, "needs_approval": False, "waiting": None, "document": d.document(),
             "shown_version": "v-3"}
     assert dashboard_reads.dashboard_answer(read, 0)["shown_version"] == "v-3"
+
+
+def test_a_draft_handed_over_names_the_version_it_was_made_from(local_db):
+    ws, owner, _ = _two_managers(local_db)
+    made = d.make_one(owner)
+    dashboard_id, shown = made["dashboard"]["id"], made["shown_version"]
+    caller = SimpleNamespace(workspace_id=ws)
+    draft = {"title": "Shop", "described_as": None, "document": MINE, "dashboard_id": dashboard_id}
+
+    assert based(local_db, caller, draft, {"base_version": " v-read "})["base_version"] == "v-read"
+    assert based(local_db, caller, draft, {})["base_version"] == shown
+    new = {**draft, "dashboard_id": None}
+    assert based(local_db, caller, new, {"base_version": "v-read"}) == new
+
+
+def test_the_draft_tools_take_the_version_read():
+    for parameters in (tool_parameters.draft_parameters(), tool_parameters.change_parameters(),
+                       tool_parameters.compose_parameters()):
+        said = parameters["properties"]["base_version"]["description"]
+        assert said == tool_parameters.DRAFT_BASE_WORDS and "shown_version" in said

@@ -1,8 +1,8 @@
 """PRD-300 Wave 2 (US-206): ``platform_draft_dashboard``, Auto's draft handed to the person's screen.
 
 * The handler checks the draft as the person the call is made for and answers one sentence with
-  ``frontend_data: {"dashboard_draft": {title, described_as, document, dashboard_id}}`` (and ``base_version``, the
-  version shown now, for a draft of an existing dashboard); a refused title or a refusal
+  ``frontend_data: {"dashboard_draft": {title, described_as, document, dashboard_id}}`` (and ``base_version`` for a
+  draft of an existing dashboard: the version read, else the one shown now); a refused title or a refusal
   of the service comes back as its sentence, with nothing handed over.
 * The formatter puts the draft on the chat's ``tool-data`` frame (``format_for_frontend``) and keeps it from the
   model (``format_for_llm``); a failed answer, or one of a tool that is not a platform tool, carries no draft. The
