@@ -42,11 +42,12 @@ _ADD = text(
     "accrued_usd = workspace_budget_spend.accrued_usd + EXCLUDED.accrued_usd, "
     "unpriced_calls_count = workspace_budget_spend.unpriced_calls_count + EXCLUDED.unpriced_calls_count, "
     "updated_at = now()")
-_SET = text(
+# Never down: a reset of the workspace deletes its usage rows, and the money is spent all the same.
+_COUNT = text(
     "INSERT INTO workspace_budget_spend (workspace_id, period_kind, period_key, accrued_usd) "
     "VALUES (CAST(:ws AS uuid), :kind, :key, :spent) "
     "ON CONFLICT (workspace_id, period_kind, period_key) DO UPDATE SET "
-    "accrued_usd = EXCLUDED.accrued_usd, updated_at = now()")
+    "accrued_usd = GREATEST(workspace_budget_spend.accrued_usd, EXCLUDED.accrued_usd), updated_at = now()")
 _RECOUNTED = text("UPDATE workspace_budgets SET recount_after = NULL WHERE workspace_id = CAST(:ws AS uuid)")
 _RECOUNT_LATER = text("UPDATE workspace_budgets SET recount_after = now() + make_interval(secs => :delay) "
                       "WHERE workspace_id = CAST(:ws AS uuid)")
@@ -158,9 +159,9 @@ def ledger_spend(db: Session, workspace_id: UUID, period: Period) -> Decimal:
 
 
 def recount(db: Session, workspace_id: UUID, budget_at: datetime) -> None:
-    """Set the day's and the month's spend to what ``llm_usage`` adds up to. The budget row must be locked."""
+    """Raise the day's and the month's spend to what ``llm_usage`` adds up to. The budget row must be locked."""
     for period in periods_at(budget_at):
-        db.execute(_SET, {"ws": str(workspace_id), "kind": period.kind, "key": period.key,
+        db.execute(_COUNT, {"ws": str(workspace_id), "kind": period.kind, "key": period.key,
                           "spent": ledger_spend(db, workspace_id, period)})
 
 
