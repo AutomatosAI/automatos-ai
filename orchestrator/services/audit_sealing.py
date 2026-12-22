@@ -216,7 +216,7 @@ def _add_seal(db: Session, workspace_id: Any, listed: Sequence[Tuple[int, str, b
     last_row = listed[-1][0] if listed else before["last_row_id"] if before else 0
     seal: Dict[str, Any] = {
         "workspace_id": workspace_id, "number": before["number"] + 1 if before else 1, "created_at": now,
-__all__ = ["BATCH", "NotAllSealed", "drop_expired_seals", "last_seal", "lock_chain", "seal_new_rows", "signing_is_new"]
+        "rows": len(listed), "last_row_id": last_row, "before_signing": bool(key) and signing_is_new(db, now),
         "rows_hash": rows_hash(listed), "previous_hash": before["hash"] if before else None,
     }
     seal["hash"] = seal_hash(seal)

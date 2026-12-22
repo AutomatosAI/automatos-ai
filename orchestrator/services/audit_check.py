@@ -6,6 +6,10 @@ It never repairs anything.
 
 A seal vouches for its rows: it holds the hash of each. So a row signed by a key that is gone still checks, as long
 as the seal's key is known.
+
+A chain may start with seals from before there was a key. Its first signed seal holds them, and with them the word of
+every receipt and mark was signed (``audit_sealing``). So once a chain has a signed seal, nothing unsigned is taken
+for the app's own after it, and no date is relied on: whoever has the database can write any date.
 """
 from __future__ import annotations
 
@@ -16,35 +20,38 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple
 
-from sqlalchemy import text
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from core.workspaces.audit_canonical import row_hash, rows_hash, seal_hash
 from core.workspaces.audit_receipts import ROWS_EXPIRED, SEALS_EXPIRED, AuditReceipt, is_genuine
-from core.workspaces.audit_seals import AuditSeal
+from core.workspaces.audit_seals import AuditSeal, in_chain
 from core.workspaces.audit_signing import ALTERED, KEY_UNKNOWN, NOT_SIGNED, PARTS, Key, check, is_signed_by, known_keys
 from services.audit_anchor import GONE, REPLACED, NotAnAnchor, against, read_anchor
-from services.audit_sealing import SIGNING_IS_NEW, signing_is_new
+from services.audit_sealing import signing_is_new
 
 MISSING = "missing"
 SEAL_ALTERED, SEAL_MISSING, SEAL_NOT_SIGNED = "seal_altered", "seal_missing", "seal_not_signed"
-SEAL_KEY_UNKNOWN, ANCHOR_ALTERED, ANCHORED_SEAL_GONE = "seal_key_unknown", "anchor_altered", "anchored_seal_gone"
+SEAL_KEY_UNKNOWN, RECEIPT_KEY_UNKNOWN = "seal_key_unknown", "receipt_key_unknown"
+ANCHOR_ALTERED, ANCHORED_SEAL_GONE = "anchor_altered", "anchored_seal_gone"
 MAX_LISTED = 500
+CHECKS_AT_ONCE = 4  # in the whole install: each holds a connection for as long as it reads
 _ROWS_AT_ONCE = 5000
-_LOCK_NAMESPACE = 313206
+_LOCK_NAMESPACE, _PLACES_NAMESPACE = 313206, 313207
 _CHAINS = text("SELECT workspace_id FROM audit_seals UNION SELECT workspace_id FROM audit_logs")
 _SEALED_ROWS = text("""
     SELECT s.seal_id, s.row_id, s.row_hash, s.signed, a.* FROM audit_seal_rows s LEFT JOIN audit_logs a ON a.id = s.row_id
     WHERE s.seal_id = ANY(CAST(:seals AS bigint[])) ORDER BY s.seal_id, s.row_id
 """)
 _UNSEALED_ROWS = text("""
-    SELECT a.* FROM audit_logs a WHERE a.workspace_id IS NOT DISTINCT FROM CAST(:ws AS uuid)
+    SELECT a.* FROM audit_logs a
+    WHERE (a.workspace_id = CAST(:ws AS uuid) OR (CAST(:ws AS uuid) IS NULL AND a.workspace_id IS NULL))
       AND NOT EXISTS (SELECT 1 FROM audit_seal_rows s WHERE s.row_id = a.id)
 """)
 
 
 class CheckRunning(RuntimeError):
-    """One check of a workspace's log at a time: each reads all of it."""
+    """One check of a workspace's log at a time, and few in all: each reads the whole of one."""
 
 
 @dataclass
@@ -96,9 +103,7 @@ def check_chain(db: Session, workspace_id: Optional[Any], anchor: Optional[Mappi
     """What is wrong with the workspace's log. ``db`` is a ``snapshot``. Raises ``CheckRunning``, or ``NotAnAnchor``
     for an ``anchor`` that is none or that does not name this workspace."""
     said = str(workspace_id) if workspace_id is not None else None
-    if not db.execute(text("SELECT pg_try_advisory_xact_lock(:space, hashtext(:chain))"),
-                      {"space": _LOCK_NAMESPACE, "chain": said or ""}).scalar():
-        raise CheckRunning("this workspace's audit log is being checked already")
+    _take_a_place(db, said)
     keys = known_keys()
     report = Report(said, signing=bool(keys))
     if anchor is not None:
@@ -107,12 +112,22 @@ def check_chain(db: Session, workspace_id: Optional[Any], anchor: Optional[Mappi
     return report
 
 
+def _take_a_place(db: Session, said: Optional[str]) -> None:
+    """Until ``db``'s transaction ends."""
+    if not db.execute(text("SELECT pg_try_advisory_xact_lock(:space, hashtext(:chain))"),
+                      {"space": _LOCK_NAMESPACE, "chain": said or ""}).scalar():
+        raise CheckRunning("this workspace's audit log is being checked already")
+    take = text("SELECT pg_try_advisory_xact_lock(:space, :place)")
+    if not any(db.execute(take, {"space": _PLACES_NAMESPACE, "place": place}).scalar() for place in range(CHECKS_AT_ONCE)):
+        raise CheckRunning("other audit logs are being checked; try again in a minute")
+
+
 def _check_anchor(db: Session, anchor: Mapping[str, Any], keys: Mapping[str, Key], report: Report) -> None:
     state = read_anchor(anchor, keys)
     named = [chain for chain in anchor["chains"] if chain["workspace_id"] == report.workspace_id]
     if not named:
         raise NotAnAnchor("the anchor does not name this workspace")
-    became = against(db, named[0], keys)
+    became = against(db, named[0], keys, anchor_is_signed=state != NOT_SIGNED)
     report.anchor = {"signature": state, "made_at": anchor.get("made_at"), "number": named[0]["number"], "seal": became}
     if state == ALTERED:  # what it says proves nothing, either way
         report.problem(ANCHOR_ALTERED)
@@ -123,19 +138,34 @@ def _check_anchor(db: Session, anchor: Mapping[str, Any], keys: Mapping[str, Key
 class _Chain:
     def __init__(self, db: Session, workspace_id: Optional[str], keys: Mapping[str, Key], report: Report) -> None:
         self.db, self.workspace_id, self.keys, self.report = db, workspace_id, keys, report
-        self.first_signed = db.execute(text("SELECT min(created_at) FROM audit_seals WHERE signature IS NOT NULL")).scalar()
-        receipts = self._theirs(AuditReceipt).filter(AuditReceipt.kind.in_((ROWS_EXPIRED, SEALS_EXPIRED))).all()
-        self.start = next((r for r in receipts if r.kind == SEALS_EXPIRED), None)
-        self.expired = _Ranges(r for r in receipts if r.kind == ROWS_EXPIRED and is_genuine(r, keys))
-        # An install with no key cannot sign a receipt. It accounts for the rows of seals that have no signature.
-        self.expired_unsigned = _Ranges(r for r in receipts if r.kind == ROWS_EXPIRED and r.signature is None)
+        self.signed_from: Optional[int] = self._seals().filter(AuditSeal.signature.isnot(None)).with_entities(
+            func.min(AuditSeal.number)).scalar()
+        self.may_be_unsigned = not keys or signing_is_new(db, report.checked_at)
+        mine = (AuditReceipt.workspace_id.is_(None) if workspace_id is None else AuditReceipt.workspace_id == workspace_id)
+        receipts = db.query(AuditReceipt).filter(mine, AuditReceipt.kind.in_((ROWS_EXPIRED, SEALS_EXPIRED))).all()
+        self.receipts = [receipt for receipt in receipts if self._is_the_apps(receipt)]
+        self.start = max((each for each in map(_seals_gone, self.receipts) if each), default=None)
+        self.no_start = self.start is None and any(r.kind == SEALS_EXPIRED for r in receipts)
+        self.expired = _Ranges(self.receipts)
 
-    def _theirs(self, model: Any) -> Any:
-        mine = model.workspace_id.is_(None) if self.workspace_id is None else model.workspace_id == self.workspace_id
-        return self.db.query(model).filter(mine)
+    def _seals(self) -> Any:
+        return self.db.query(AuditSeal).filter(in_chain(self.workspace_id))
+
+    def _is_the_apps(self, receipt: AuditReceipt) -> bool:
+        """One whose key is not here is reported once, and taken at its word, so that its rows are not all missing."""
+        if receipt.signature is None:
+            return self.signed_from is None
+        if receipt.key_id not in self.keys:
+            self.report.problem(RECEIPT_KEY_UNKNOWN, receipt=str(receipt.id), key_id=receipt.key_id)
+            return True
+        return is_genuine(receipt, self.keys)
 
     def check(self) -> None:
-        number, before = self._starts_after()
+        number, before = self.start or (0, None)
+        if self.no_start:
+            first = self._seals().with_entities(func.min(AuditSeal.number)).scalar()
+            self.report.problem(SEAL_MISSING, before_seal=first)
+            number, before = (first or 1) - 1, None
         last: Optional[AuditSeal] = None
         for some in self._some_at_a_time():
             for seal in some:
@@ -149,20 +179,10 @@ class _Chain:
             self.report.problem(SEAL_MISSING, seal=number + 1)
         self._check_unsealed_rows()
 
-    def _starts_after(self) -> Tuple[int, Optional[str]]:
-        """The number and hash that the first seal should follow."""
-        if self.start is None:
-            return 0, None
-        if self.start.signature is None or not is_genuine(self.start, self.keys):
-            first = self._theirs(AuditSeal).order_by(AuditSeal.number).first()
-            if first is None or first.signature is not None:
-                self.report.problem(SEAL_MISSING, before_seal=first.number if first else None)
-        return self.start.body["through"], self.start.body["hash"]
-
     def _some_at_a_time(self) -> Iterator[List[AuditSeal]]:
         """The seals in order, in groups that have no more rows than can be read at once."""
         some: List[AuditSeal] = []
-        for seal in self._theirs(AuditSeal).order_by(AuditSeal.number).yield_per(1000):
+        for seal in self._seals().order_by(AuditSeal.number).yield_per(1000):
             if some and sum(each.rows for each in some) + seal.rows > _ROWS_AT_ONCE:
                 yield some
                 some = []
@@ -174,13 +194,13 @@ class _Chain:
         self.report.seals["checked"] += 1
         if seal.number != number + 1:
             self.report.problem(SEAL_MISSING, seal=number + 1, through=seal.number - 1)
-        elif seal.previous_hash != before:
+        elif seal.previous_hash != before and not (self.no_start and before is None):
             self.report.problem(SEAL_ALTERED, seal=seal.number, why="it does not follow the seal before it")
         if seal.hash != seal_hash({column.name: getattr(seal, column.name) for column in AuditSeal.__table__.columns}):
             self.report.problem(SEAL_ALTERED, seal=seal.number, why="its hash is not the hash of what it says")
         elif seal.signature is None:
             self.report.seals["not_signed"] += 1
-            if self.first_signed is not None and seal.created_at - self.first_signed >= SIGNING_IS_NEW:
+            if not self.may_be_unsigned if self.signed_from is None else seal.number > self.signed_from:
                 self.report.problem(SEAL_NOT_SIGNED, seal=seal.number)
         elif seal.key_id not in self.keys:
             self.report.problem(SEAL_KEY_UNKNOWN, seal=seal.number, key_id=seal.key_id)
@@ -202,27 +222,26 @@ class _Chain:
 
     def _check_sealed_row(self, row: Mapping[str, Any], seal: AuditSeal, seal_is_good: bool) -> None:
         if row["id"] is None:
-            if row["row_id"] in self.expired or (seal.signature is None and row["row_id"] in self.expired_unsigned):
+            if row["row_id"] in self.expired:
                 self.report.rows["expired"] += 1
             else:
                 self.report.problem(MISSING, row=row["row_id"], seal=seal.number)
             return
         self._count(row)
-        kind = _wrong(row, seal, seal_is_good, self.keys)
+        kind = _wrong(row, seal, seal_is_good, self.keys, chain_is_signed=self.signed_from is not None)
         if kind:
             self.report.problem(kind, row=row["id"], seal=seal.number)
         elif not row["signed"]:
             self.report.rows["not_signed"] += 1
 
     def _check_unsealed_rows(self) -> None:
-        may_be_from_before = not self.keys or signing_is_new(self.db, self.report.checked_at)
         for row in self.db.execute(_UNSEALED_ROWS, {"ws": self.workspace_id},
                                    execution_options={"yield_per": 1000}).mappings():
             self._count(row)
             self.report.rows["not_sealed_yet"] += 1
             self.report.oldest_unsealed = min(self.report.oldest_unsealed or row["created_at"], row["created_at"])
             kind = check(row, self.keys)
-            if kind == NOT_SIGNED and may_be_from_before:
+            if kind == NOT_SIGNED and self.may_be_unsigned:
                 self.report.rows["not_signed"] += 1
             elif kind in (NOT_SIGNED, ALTERED, KEY_UNKNOWN):
                 self.report.problem(kind, row=row["id"])
@@ -232,14 +251,15 @@ class _Chain:
         self.report.rows["erased"] += 1 if any(row[f"{part}_erased"] for part in PARTS) else 0
 
 
-def _wrong(row: Mapping[str, Any], seal: AuditSeal, seal_is_good: bool, keys: Mapping[str, Key]) -> Optional[str]:
+def _wrong(row: Mapping[str, Any], seal: AuditSeal, seal_is_good: bool, keys: Mapping[str, Key], *,
+           chain_is_signed: bool) -> Optional[str]:
     """What is wrong with a row that a seal lists, if anything."""
     kind = check(row, keys)
     emptied = [part for part in PARTS if row[f"{part}_erased"]]
     if kind == ALTERED or row_hash(row) != row["row_hash"]:
         return ALTERED
-    if seal.signature is not None and any(row[f"{part}_mark"] is None for part in emptied):
-        return ALTERED  # there was a key by then, so an erasure would have left a mark
+    if chain_is_signed and any(row[f"{part}_mark"] is None for part in emptied):
+        return ALTERED  # each got a mark when it was emptied, or when signing began
     if kind == NOT_SIGNED:
         if row["signed"]:
             return ALTERED  # its signature was taken away
@@ -249,16 +269,31 @@ def _wrong(row: Mapping[str, Any], seal: AuditSeal, seal_is_good: bool, keys: Ma
     return None
 
 
+def _rows_gone(receipt: AuditReceipt) -> List[Tuple[int, int]]:
+    """What the receipt says. One without a signature can be anything that somebody wrote."""
+    ids = receipt.body.get("ids") if isinstance(receipt.body, Mapping) else None
+    return [(each[0], each[1]) for each in ids or () if isinstance(each, list) and len(each) == 2
+            and all(isinstance(end, int) for end in each)] if isinstance(ids, list) else []
+
+
+def _seals_gone(receipt: AuditReceipt) -> Optional[Tuple[int, str]]:
+    """The number and hash that the first seal should follow, if the receipt says so."""
+    if receipt.kind != SEALS_EXPIRED or not isinstance(receipt.body, Mapping):
+        return None
+    through, said = receipt.body.get("through"), receipt.body.get("hash")
+    return (through, said) if isinstance(through, int) and isinstance(said, str) else None
+
+
 class _Ranges:
     """The row numbers that some receipts say have expired."""
 
     def __init__(self, receipts: Iterable[AuditReceipt]) -> None:
-        self.ranges = sorted(tuple(each) for receipt in receipts for each in receipt.body["ids"])
+        self.ranges = sorted(each for receipt in receipts if receipt.kind == ROWS_EXPIRED for each in _rows_gone(receipt))
 
     def __contains__(self, row_id: int) -> bool:
         at = bisect_right(self.ranges, (row_id, float("inf"))) - 1
         return at >= 0 and self.ranges[at][0] <= row_id <= self.ranges[at][1]
 
 
-__all__ = ["ANCHORED_SEAL_GONE", "ANCHOR_ALTERED", "MAX_LISTED", "MISSING", "SEAL_ALTERED", "SEAL_KEY_UNKNOWN",
+__all__ = ["ANCHORED_SEAL_GONE", "ANCHOR_ALTERED", "MAX_LISTED", "MISSING", "RECEIPT_KEY_UNKNOWN", "SEAL_ALTERED", "SEAL_KEY_UNKNOWN",
            "SEAL_MISSING", "SEAL_NOT_SIGNED", "CheckRunning", "Report", "chains", "check_chain", "snapshot"]

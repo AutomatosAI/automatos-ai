@@ -9,7 +9,9 @@ nothing can be found from it (``audit_canonical``).
 """
 from __future__ import annotations
 
-from sqlalchemy import BigInteger, Boolean, Column, DateTime, ForeignKey, Index, Integer, String, text
+from typing import Any, Optional
+
+from sqlalchemy import BigInteger, Boolean, Column, DateTime, ForeignKey, Index, Integer, String, cast, literal_column, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.sql import func
 
@@ -56,7 +58,14 @@ class AuditSealRow(Base):
     __table_args__ = (Index("ux_audit_seal_rows_row", "row_id", unique=True),)  # a row is sealed once
 
 
+def in_chain(workspace_id: Optional[Any]) -> Any:
+    """The seals of this workspace or, with None, of the rows with no workspace. As the unique index says it, so that
+    it is used."""
+    none = cast(literal_column(f"'{NO_WORKSPACE}'"), UUID(as_uuid=True))
+    return func.coalesce(AuditSeal.workspace_id, none) == cast(str(workspace_id or NO_WORKSPACE), UUID(as_uuid=True))
+
+
 guard(AuditSeal.__table__)
 guard(AuditSealRow.__table__)
 
-__all__ = ["NO_WORKSPACE", "AuditSeal", "AuditSealRow"]
+__all__ = ["NO_WORKSPACE", "AuditSeal", "AuditSealRow", "in_chain"]
