@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Mapping, Optional, Sequence, Tuple
 
 from config import config
 from core import editions
@@ -458,15 +458,19 @@ def _checked_alert(key: str, kind: str, definition: Mapping[str, Any]) -> Option
     return cleaned
 
 
-def _check_alert_has_a_number(key: str, source: Mapping[str, Any], shape: Mapping[str, Any]) -> None:
-    """An alert rule watches one exact number: never a table, which gives rows, nor a log query's count of lines,
-    which stops at the feed's limit."""
+def check_new_alerts(feeds: Sequence[Feed], kept: FrozenSet[str] = frozenset()) -> None:
+    """``FeedRefused`` for a new or changed feed whose alert rule watches a LogQL log query's count of lines, which
+    stops at the feed's limit and so is never an exact number. ``kept`` holds the digests of the feeds the version
+    shown now already has: those are left as they are, so a dashboard saved before keeps its tile and its alert (the
+    tile saying the count is "at least" its limit) and a change elsewhere on it is still saved. Run where a
+    definition is saved, drafted, tried or laid out, never on a stored one."""
     from services.dashboards.telemetry.shaped import is_log_query  # it reads this module's KIND_DATASOURCE
 
-    if shape.get("kind") == "table":
-        raise _refused(ALERT_ON_A_TABLE, key)
-    if shape.get("kind") == "value" and is_log_query(source):
-        raise _refused(ALERT_ON_A_LOG_COUNT, key)
+    for feed in feeds:
+        if feed.digest in kept:
+            continue
+        if feed.alert is not None and feed.shape.get("kind") == "value" and is_log_query(feed.source):
+            raise _refused(ALERT_ON_A_LOG_COUNT, feed.key)
 
 
 def _digest(key: str, definition: Mapping[str, Any]) -> str:
@@ -495,8 +499,8 @@ def checked_feed(key: str, definition: Any) -> Feed:
     every = _checked_every(key, source["kind"], definition)
     thresholds = _checked_thresholds(key, source["kind"], definition)
     alert = _checked_alert(key, source["kind"], definition)
-    if alert is not None:
-        _check_alert_has_a_number(key, source, shape)
+    if alert is not None and shape.get("kind") == "table":
+        raise _refused(ALERT_ON_A_TABLE, key)
     plain: Dict[str, Any] = {"source": source, "shape": shape}
     if every is not None:
         plain["every"] = every
@@ -518,5 +522,5 @@ def checked_feeds(definitions: Mapping[str, Any]) -> Tuple[Feed, ...]:
 
 __all__ = [
     "EVERY_DEFAULT_SECONDS", "EVERY_MAX_SECONDS", "KINDS", "KIND_AUTOMATOS", "KIND_DATASOURCE",
-    "KIND_MODULE", "KIND_TOOL", "Feed", "checked_feed", "checked_feeds", "where_of",
+    "KIND_MODULE", "KIND_TOOL", "Feed", "check_new_alerts", "checked_feed", "checked_feeds", "where_of",
 ]

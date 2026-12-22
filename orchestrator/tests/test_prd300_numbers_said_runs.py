@@ -6,8 +6,9 @@
   (``feed_run.shaped_outcome``), and a row stores a partial run's sentence beside its data (``store_outcome``).
 * **Data that cannot be stored**: the timer and the telemetry ticker store the run as ``failed`` with a sentence and
   no data, so its tile says so; on Postgres a value feed whose text holds a NUL is stored, cleaned.
-* **A capped log count**: a LogQL log query's value that reaches its limit is ``partial``, "At least N"; an alert
-  rule on such a feed is refused at the check, and so is one on a table, with its own sentence.
+* **A capped log count**: a LogQL log query's value that reaches its limit is ``partial``, "At least N"; a new alert
+  rule on such a feed is refused where it is saved, drafted or tried (a stored one keeps its feed and its alert), and
+  one on a table is refused at the check, with its own sentence.
 * **The worst series**: a value shape whose query answers several series keeps every series' value, and an alert
   watches the one furthest past its threshold.
 * Auto is told a partial trial's own sentence.
@@ -27,7 +28,10 @@ from services.dashboards import feed_claims, feed_rows
 from services.dashboards import feed_scheduler as timer
 from services.dashboards import partial_said as said
 from services.dashboards.feed_run import STATUS_OK, STATUS_PARTIAL, FeedOutcome, shaped_outcome
-from services.dashboards.feeds.definition import ALERT_ON_A_LOG_COUNT, ALERT_ON_A_TABLE, checked_feed
+from services.dashboards.feeds.definition import (
+    ALERT_ON_A_LOG_COUNT, ALERT_ON_A_TABLE, Feed, check_new_alerts, checked_feed,
+)
+from services.dashboards.shown import feeds_by_key
 from services.dashboards.feeds.errors import FeedRefused
 from services.dashboards.feeds.problem import STATUS_FAILED
 from services.dashboards.shapes.apply import Shaped
@@ -104,10 +108,10 @@ def test_a_count_of_exactly_a_page_size_with_no_limit_may_be_a_first_page():
 
 
 def test_a_run_with_rows_dated_in_the_future_says_how_many_it_left_out():
-    shape = {**COUNT, "compare": {"field": "/at", "bucket": "week"}}
+    shape = {"kind": "series", "rows": "/orders", "x": {"field": "/at", "bucket": "day"}, "y": {"agg": "count"}}
     outcome = _ran(shape, {"orders": [{"at": "2026-12-09"}, {"at": "2099-01-01"}]})
-    assert (outcome.status, outcome.data["value"], outcome.error) == (
-        STATUS_PARTIAL, 1, "1 row dated in the future left out.")
+    assert (outcome.status, outcome.data, outcome.error) == (
+        STATUS_PARTIAL, {"points": [{"x": "2026-12-09", "y": 1}]}, "1 row dated in the future left out.")
 
 
 def test_a_row_stores_a_partial_runs_sentence_beside_its_data_and_an_ok_run_clears_it():
@@ -238,13 +242,29 @@ def test_a_metric_query_or_a_table_is_never_capped():
     assert runner.capped_count(table, {"rows": [], "total": 50}) is None
 
 
-def test_an_alert_on_a_log_count_or_a_table_is_refused_with_its_own_sentence():
+def test_a_new_alert_on_a_log_count_or_a_table_is_refused_with_its_own_sentence():
+    stored = checked_feed("errors", {**_datasource('{app="shop"} |= "error"'), "alert": ALERT})
     with pytest.raises(FeedRefused) as on_count:
-        checked_feed("errors", {**_datasource('{app="shop"} |= "error"'), "alert": ALERT})
+        check_new_alerts((stored,))
     assert on_count.value.message == ALERT_ON_A_LOG_COUNT.format(key="errors")
     with pytest.raises(FeedRefused) as on_table:
         checked_feed("errors", {**_datasource('sum(rate({app="shop"}[5m]))', "table"), "alert": ALERT})
     assert on_table.value.message == ALERT_ON_A_TABLE.format(key="errors")
+
+
+def test_a_log_count_alert_the_shown_version_already_has_is_left_alone_on_a_save():
+    stored = checked_feed("errors", {**_datasource('{app="shop"} |= "error"'), "alert": ALERT})
+    check_new_alerts((stored,), frozenset({stored.digest}))
+    changed = checked_feed("errors", {**_datasource('{app="shop"} |= "fatal"'), "alert": ALERT})
+    with pytest.raises(FeedRefused):
+        check_new_alerts((changed,), frozenset({stored.digest}))
+
+
+def test_a_stored_alert_on_a_log_count_keeps_its_feed_and_its_alert():
+    definition = {**_datasource('{app="shop"} |= "error"'), "alert": ALERT}
+    document = {"createSurface": {"metadata": {"extensions": {"app_automatos_feeds": {"errors": definition}}}}}
+    found = feeds_by_key(document)
+    assert isinstance(found["errors"], Feed) and found["errors"].alert is not None
 
 
 def test_an_alert_on_a_metric_querys_value_is_kept():

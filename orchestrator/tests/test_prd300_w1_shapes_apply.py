@@ -3,8 +3,8 @@
 Every expected value is worked out by hand from ``ORDERS`` below and written as a literal. Pinned, for each shape:
 its ordinary case, an empty answer, a missing field, text that holds a number; ``where`` (is, after, before);
 ``compare`` for each bucket size, across a year's end, each period up to the same time into it; a series bucketed
-by hour, day, week and month, with a week that crosses a month and one that crosses a year, filled gaps up to now's
-bucket and the 366-point cap; ``top`` and ``table`` with their order and their limit; the 64 KiB cap at its exact
+by hour, day, week and month, with a week that crosses a month and one that crosses a year, filled gaps and the
+366-point cap; ``top`` and ``table`` with their order and their limit; the 64 KiB cap at its exact
 edge; ``rows_of``; and that nothing given is changed. A series whose rows reach past ``NOW`` is given its own now,
 so its rows are not dated in the future (``test_prd300_numbers_said`` pins those).
 

@@ -101,7 +101,8 @@ def test_where_and_compare_together():
     shape = {**COUNT, "where": [{"field": "/status", "is": "paid"}],
              "compare": {"field": "/created_at", "bucket": "week"}}
     assert shows_of(_tool(shape)) == (
-        "How many orders, where status is paid, this week against the week before, by created_at.")
+        "How many orders, where status is paid, this week so far against the same stretch of the week before, "
+        "by created_at.")
 
 
 # --------------------------------------------------------------------------- asks: time words and parameters
@@ -196,8 +197,8 @@ def test_a_definition_that_no_longer_passes_its_check_shows_nothing():
      "How many orders, with its course over the last 12 weeks of created_at."),
     ({"kind": "sum", "rows": "/orders", "field": "/total_price", "compare": {"field": "/created_at", "bucket": "day"},
       "trend": {"field": "/created_at", "bucket": "day"}},
-     "The sum of total_price, this day against the day before, by created_at, with its course over the last 12 days "
-     "of created_at."),
+     "The sum of total_price, this day so far against the same stretch of the day before, by created_at, with its "
+     "course over the last 12 days of created_at."),
 ])
 def test_pairs_grid_and_trend_say_what_they_show(shape, said):
     assert shows_of(_tool(shape)) == said

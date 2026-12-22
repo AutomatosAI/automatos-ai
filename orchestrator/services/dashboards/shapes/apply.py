@@ -134,7 +134,7 @@ RowsData = Callable[[Mapping[str, Any], List[Any], datetime], Dict[str, Any]]
 # The data of each kind that reads rows, from the rows that passed ``where``.
 _FROM_ROWS: Mapping[str, RowsData] = {
     **{kind: _number_data for kind in NUMBER_KINDS},
-    SERIES: lambda shape, rows, now: series_points(rows, shape[X], shape[Y], now),
+    SERIES: lambda shape, rows, now: series_points(rows, shape[X], shape[Y]),
     TOP: lambda shape, rows, now: top_rows(rows, shape[BY], shape[Y], shape[LIMIT]),
     TABLE: lambda shape, rows, now: table_data(rows, shape[COLUMNS], shape.get(SORT), shape[LIMIT]),
     PAIRS: lambda shape, rows, now: pairs_points(rows, shape[X], shape[Y], shape.get(LABEL)),

@@ -14,7 +14,7 @@ Nothing here writes.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Iterable, Optional, Tuple, Union
+from typing import Any, Dict, FrozenSet, Iterable, Optional, Tuple, Union
 
 from sqlalchemy.orm import Session
 
@@ -51,6 +51,13 @@ def feeds_by_key(document: Optional[Dict[str, Any]]) -> Dict[str, FeedOrRefusal]
 def checked_only(feeds: Dict[str, FeedOrRefusal]) -> Tuple[Feed, ...]:
     """The feeds that passed their check, in their order."""
     return tuple(feed for feed in feeds.values() if isinstance(feed, Feed))
+
+
+def shown_digests(db: Session, workspace_id: Any, dashboard_id: Any) -> FrozenSet[str]:
+    """The digests of the feeds the dashboard's shown version holds that pass their check; none while none is
+    shown. A save leaves these feeds as they are (``feeds.definition.check_new_alerts``)."""
+    feeds = checked_only(feeds_by_key(shown_document(db, workspace_id, dashboard_id)))
+    return frozenset(feed.digest for feed in feeds)
 
 
 def shown_documents(db: Session, dashboard_ids: Iterable[Any]) -> Dict[Tuple[Any, str], Dict[str, Any]]:

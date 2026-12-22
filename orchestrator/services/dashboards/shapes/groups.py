@@ -3,9 +3,8 @@
 ``series`` groups the rows by ``x.field`` and gives ``{"points": [{"x", "y"}]}`` in order of ``x``:
 
 * with a ``bucket``, ``x`` is the key of the row's bucket (``buckets.bucket_key``); a row with no date there is left
-  out, and every empty bucket from the first row's to the one that holds ``now`` is filled (``y`` is 0 for
-  ``count`` and ``sum``, nothing for the others). The buckets end at ``now``'s, never at the newest row's: rows
-  dated after ``now`` are left out before (``future.present_rows``), so none is ever later;
+  out, and every empty bucket between the first and the last is filled (``y`` is 0 for ``count`` and ``sum``,
+  nothing for the others);
 * without one, ``x`` is the value as text (``values.key_text``); a row with none is left out. Keys that hold a
   number come first, in order of the number, then the others in order of their text.
 
@@ -31,19 +30,17 @@ X, Y, POINTS, ROWS, KEY, VALUE = "x", "y", "points", "rows", "key", "value"
 SortKey = Tuple[int, Any, str]
 
 
-def series_points(rows: Sequence[Any], x: Mapping[str, Any], y: Mapping[str, Any], now: datetime) -> Dict[str, Any]:
+def series_points(rows: Sequence[Any], x: Mapping[str, Any], y: Mapping[str, Any]) -> Dict[str, Any]:
     """A ``series``' shaped data (module docstring)."""
     if BUCKET in x:
-        points = _bucketed_points(rows, x[FIELD], x[BUCKET], y, now)
+        points = _bucketed_points(rows, x[FIELD], x[BUCKET], y)
     else:
         points = _keyed_points(rows, x[FIELD], y)
     return {POINTS: points}
 
 
-def _bucketed_points(rows: Sequence[Any], field: str, bucket: str, y: Mapping[str, Any],
-                     now: datetime) -> List[Dict[str, Any]]:
-    """One point for each bucket from the first row's to the one that holds ``now``, empty ones filled, the newest
-    kept. A row in a bucket after ``now``'s is in none."""
+def _bucketed_points(rows: Sequence[Any], field: str, bucket: str, y: Mapping[str, Any]) -> List[Dict[str, Any]]:
+    """One point for each bucket from the first row's to the last row's, empty ones filled, the newest kept."""
     groups: Dict[datetime, List[Any]] = {}
     for row in rows:
         moment = date_of(read_pointer(row, field))
@@ -51,7 +48,7 @@ def _bucketed_points(rows: Sequence[Any], field: str, bucket: str, y: Mapping[st
             groups.setdefault(bucket_start(moment, bucket), []).append(row)
     if not groups:
         return []
-    starts = bucket_starts(min(groups), bucket_start(now, bucket), bucket, POINTS_MAX)
+    starts = bucket_starts(min(groups), max(groups), bucket, POINTS_MAX)
     return [{X: bucket_key(each, bucket), Y: y_of(groups.get(each, []), y)} for each in starts]
 
 

@@ -73,7 +73,7 @@ from services.a2ui_pages.catalogue import (
 )
 from services.a2ui_pages.chart_kinds import CHART_KIND_RULES, GRID_DATA, POINTS_DATA, rule_of
 from services.a2ui_pages.formats import CURRENCY_PATTERN, CURRENCY_STYLE
-from services.dashboards.feeds.definition import KIND_DATASOURCE, Feed, checked_feed
+from services.dashboards.feeds.definition import KIND_DATASOURCE, Feed, check_new_alerts, checked_feed
 from services.dashboards.feeds.errors import FeedRefused
 from services.dashboards.one_tile_telemetry import check_telemetry_feed, telemetry_kind_of, telemetry_limit
 from services.dashboards.shapes.check import (
@@ -175,7 +175,9 @@ def _label_of(value: Any) -> str:
 
 def _feed_of(key: str, value: Any) -> Feed:
     try:
-        return checked_feed(key, value)
+        feed = checked_feed(key, value)
+        check_new_alerts((feed,))
+        return feed
     except FeedRefused as refused:
         raise _refused(refused.message) from None
 

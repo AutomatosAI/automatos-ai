@@ -6,8 +6,9 @@
 * **Rows not counted**: a sum, avg, min or max (and the ``y`` of a top, a series and a grid) says how many rows had a
   field that is there but is not a number; a missing or null field is not one of them, and a count or a table counts
   none. A table sorts the new formats as numbers.
-* **Rows dated in the future**: a series with a bucket, a compare and a trend leave out rows dated after now, and say
-  how many; a series' buckets end at now's bucket, not at the newest row's.
+* **Rows dated in the future**: a series with a dated bucket and a grid with dated columns keep rows dated after now
+  when their buckets fit, and leave them out, saying how many, only when they would push the real points past the
+  cap (one row dated 2099); a compare ends at now by itself, and a trend keeps them.
 * **Like with like**: a compare counts the bucket before only up to the same time into it as now is into its own.
 * **A NUL in a value**: cleaned out, as a key's and a cell's are.
 
@@ -22,6 +23,7 @@ import pytest
 from services.dashboards.shapes.aggregate import uncounted
 from services.dashboards.shapes.apply import Shaped, apply_shape, counted_field, shaped_answer
 from services.dashboards.shapes.check import checked_shape
+from services.dashboards.shapes.filters import same_value
 from services.dashboards.shapes.table import sorted_rows
 from services.dashboards.shapes.values import NUMBER_TEXT_MAX_CHARS, number_of
 
@@ -53,9 +55,16 @@ def test_a_figure_as_people_write_it_is_a_number(text, number):
     "1,5", "1,20", "12,34", "1,2345", "1234,567", "12,345,6", "1.200,50", "1,200 300", "1 200,300", "EUR 1 200,00",
     "$5%", "5 EUR%", "$5 EUR", "(-3)", "-(5)", "(5", "5)", "--5", "+-5", "-$-5",
     "ABC 5", "5 KG", "5 PCS", "$1e3", "1e3%", "$", "%", "()", "n/a", "five", "$.5",
+    "0,500", "007 123", "€1.234", "1.200 €", "EUR 2.500",          # thousands written with a point, or a leading 0
 ])
 def test_anything_that_could_be_read_two_ways_is_not_a_number(text):
     assert number_of(text) is None
+
+
+def test_an_is_test_compares_plain_numbers_only():
+    assert same_value("5", 5) and same_value(" 5.0 ", 5)
+    assert not same_value("5%", 5) and not same_value("$5", 5) and not same_value("1,000", 1000)
+    assert same_value("5%", "5%")
 
 
 def test_the_length_cap_holds_for_a_figure_as_for_plain_digits():
@@ -139,26 +148,33 @@ def test_one_row_dated_2099_no_longer_pushes_the_real_points_off_a_series():
     assert noted.future == 1
 
 
-def test_a_series_ends_at_nows_bucket_not_at_the_newest_row():
-    assert apply_shape(DAYS, _dated("2026-12-07T10:00:00Z"), now=NOW) == {"points": [
-        {"x": "2026-12-07", "y": 1}, {"x": "2026-12-08", "y": 0}, {"x": "2026-12-09", "y": 0},
-        {"x": "2026-12-10", "y": 0}]}
+def test_rows_ahead_are_kept_when_the_buckets_fit():
+    months = {**DAYS, "x": {"field": "/at", "bucket": "month"}}
+    renewals = _noted(months, _dated("2026-11-20", "2027-02-01"))
+    assert (renewals.data, renewals.future) == ({"points": [
+        {"x": "2026-11-01", "y": 1}, {"x": "2026-12-01", "y": 0}, {"x": "2027-01-01", "y": 0},
+        {"x": "2027-02-01", "y": 1}]}, 0)
+    today = _noted(DAYS, _dated("2026-12-10T15:30:00Z", "2026-12-10T15:30:01Z"))
+    assert (today.data, today.future) == ({"points": [{"x": "2026-12-10", "y": 2}]}, 0)
 
 
-def test_a_row_later_today_is_in_the_future_and_one_at_now_is_not():
-    noted = _noted(DAYS, _dated("2026-12-10T15:30:00Z", "2026-12-10T15:30:01Z"))
-    assert (noted.data, noted.future) == ({"points": [{"x": "2026-12-10", "y": 1}]}, 1)
+def test_a_grids_dated_columns_leave_out_rows_that_would_push_the_real_ones_off():
+    grid = {"kind": "grid", "rows": "/rows", "x": {"field": "/at", "bucket": "day"}, "group": {"field": "/n"},
+            "y": {"agg": "count"}}
+    noted = _noted(grid, _dated("2026-12-09", "2026-12-10T09:00:00Z", "2099-01-01"))
+    assert noted.future == 1
+    assert {point["x"] for point in noted.data["points"]} == {"2026-12-09", "2026-12-10"}
 
 
-def test_a_compare_and_a_trend_leave_future_rows_out_of_the_figure_too():
+def test_a_compare_ends_at_now_by_itself_and_a_trend_keeps_rows_ahead():
     answer = _dated("2026-12-09T10:00:00Z", "2026-12-10T18:00:00Z", "2027-03-01", "not a date")
     compared = _noted({"kind": "count", "rows": "/rows", "compare": {"field": "/at", "bucket": "week"}}, answer)
-    assert (compared.data, compared.future) == ({"value": 1, "previous": 0, "change": 1}, 2)
+    assert (compared.data, compared.future) == ({"value": 1, "previous": 0, "change": 1}, 0)
     trended = _noted({"kind": "sum", "rows": "/rows", "field": "/n", "trend": {"field": "/at", "bucket": "day"}},
                      answer)
-    # The figure counts the row of the 9th and the one with no date, never the two in the future.
+    # The figure counts every row; the trend's days end with today's, which holds the row at 18:00.
     assert (trended.data["value"], trended.data["trend"][-2:], trended.future) == (
-        2, [{"x": "2026-12-09", "y": 1}, {"x": "2026-12-10", "y": 0}], 2)
+        4, [{"x": "2026-12-09", "y": 1}, {"x": "2026-12-10", "y": 1}], 0)
 
 
 def test_a_shape_that_buckets_nothing_by_time_keeps_future_rows():
