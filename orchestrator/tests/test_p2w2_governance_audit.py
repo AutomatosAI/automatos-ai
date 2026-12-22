@@ -33,6 +33,7 @@ import tests.conftest as _conftest  # noqa: E402
 _conftest._restore_real_app_modules()
 
 from api import governance as gov  # noqa: E402
+from tests.helpers_audit_rows import remove_audit_rows  # noqa: E402
 
 
 def _ctx(ws):
@@ -99,7 +100,7 @@ def two_workspaces(engine, new_session):
     yield ws_a, ws_b
     s = new_session.sweep()
     for ws in (ws_a, ws_b):
-        s.execute(text("DELETE FROM audit_logs WHERE workspace_id = CAST(:id AS uuid)"), {"id": ws})
+        remove_audit_rows(s, "workspace_id = CAST(:id AS uuid)", id=ws)
         s.execute(text("DELETE FROM approval_grants WHERE workspace_id = CAST(:id AS uuid)"), {"id": ws})
         s.execute(text("DELETE FROM workspaces WHERE id = CAST(:id AS uuid)"), {"id": ws})
     s.commit()

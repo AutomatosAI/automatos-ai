@@ -20,6 +20,7 @@ from typing import Any, Dict, Iterable, List, Optional
 
 from sqlalchemy import text
 from starlette.requests import Request
+from tests.helpers_audit_rows import remove_audit_rows
 
 ROUTE = "/api/v1/mcp"
 PROTOCOL_VERSION = "2025-11-25"
@@ -40,6 +41,7 @@ def make_workspace(new_session: Any, name: str = "prd299-mcp") -> str:
 def drop_workspace(new_session: Any, ws: str, tables: Iterable[str] = WORKSPACE_TABLES) -> None:
     """Remove the workspace and the rows ``tables`` hold for it."""
     s = new_session.sweep()
+    remove_audit_rows(s, "workspace_id = CAST(:id AS uuid)", id=ws)
     for table in tables:
         s.execute(text(f"DELETE FROM {table} WHERE workspace_id = CAST(:id AS uuid)"), {"id": ws})  # noqa: S608
     s.execute(text("DELETE FROM workspaces WHERE id = CAST(:id AS uuid)"), {"id": ws})

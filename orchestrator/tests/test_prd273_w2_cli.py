@@ -14,6 +14,7 @@ from core.models.core import Agent
 from scripts import workspace_move as cli
 from services.workspace_move import storage
 from tests.helpers_prd273_workspace import AUTO_SOUL, FakeObjects, seed_user, seed_workspace_contents
+from tests.helpers_audit_rows import remove_audit_rows
 
 PASSPHRASE = "a passphrase long enough"
 
@@ -216,7 +217,7 @@ def test_cli_export_preview_and_import_round_trip(cli_engine, cli_maker, tmp_pat
         assert rc_stdin == cli.EXIT_OK
     finally:
         for ws_clean in (src_ws, tgt_ws):
-            db.execute(text("DELETE FROM audit_logs WHERE workspace_id = :ws"), {"ws": str(ws_clean)})
+            remove_audit_rows(db, "workspace_id = CAST(:ws AS uuid)", ws=str(ws_clean))
         db.commit()
         _cleanup_workspace(db, src_ws)
         _cleanup_workspace(db, tgt_ws)

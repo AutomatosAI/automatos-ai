@@ -1,4 +1,4 @@
-"""PRD-313 US-201 — its migration, on PostgreSQL, inside a transaction that is rolled back."""
+"""PRD-313 US-201 and US-203 — their migrations, on PostgreSQL, inside a transaction that is rolled back."""
 from __future__ import annotations
 
 import importlib.util
@@ -12,18 +12,23 @@ from sqlalchemy import text
 
 from core.database.database import engine
 
-FILE = Path(__file__).resolve().parents[1] / "alembic" / "versions" / "prd313_w2_audit_erasure_20261222.py"
+VERSIONS = Path(__file__).resolve().parents[1] / "alembic" / "versions"
+
+
+def _load(name, conn):
+    spec = importlib.util.spec_from_file_location(name, VERSIONS / f"{name}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    module.op = Operations(MigrationContext.configure(conn))
+    return module
 
 
 @pytest.fixture
 def steps():
-    spec = importlib.util.spec_from_file_location("prd313_w2_audit_erasure", FILE)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    """A connection to be rolled back, and this wave's migrations, oldest first."""
     with engine.connect() as conn:
         transaction = conn.begin()
-        module.op = Operations(MigrationContext.configure(conn))
-        yield conn, module
+        yield conn, [_load(f"prd313_w2_audit_{name}_20261222", conn) for name in ("erasure", "guard")]
         transaction.rollback()
 
 
@@ -36,16 +41,38 @@ def _shape(conn):
 
 
 def test_down_and_up_again_gives_what_the_models_declare(steps):
-    conn, migration = steps
+    conn, (migration, guard) = steps
     declared = _shape(conn)
     assert declared[1] == 0
     migration.upgrade()
     assert _shape(conn) == declared  # over what create_all built, it changes nothing
     conn.execute(text("INSERT INTO audit_logs (workspace_id, user_id, action) VALUES (gen_random_uuid(), NULL, 'agent:created')"))
     conn.execute(text("INSERT INTO audit_logs (workspace_id, user_id, action) VALUES (NULL, 2000000000, 'gdpr:erasure')"))
+    guard.downgrade()
     migration.downgrade()
     columns, foreign_keys, receipts = _shape(conn)
     assert foreign_keys == 2 and not receipts and "actor_erased" not in columns
     assert conn.execute(text("SELECT count(*) FROM audit_logs WHERE user_id = 2000000000")).scalar() == 0
     migration.upgrade()
     assert _shape(conn) == declared
+
+
+def _guards(conn):
+    """The guard as PostgreSQL has it: what the function does, and the triggers that call it."""
+    functions = conn.execute(text(
+        "SELECT pg_get_functiondef(oid) FROM pg_proc WHERE proname = 'audit_rows_are_written_once'")).scalars().all()
+    triggers = conn.execute(text(
+        "SELECT pg_get_triggerdef(oid) FROM pg_trigger WHERE NOT tgisinternal AND tgrelid IN "
+        "(CAST('audit_logs' AS regclass), CAST('audit_receipts' AS regclass)) ORDER BY 1")).scalars().all()
+    return functions, triggers
+
+
+def test_the_guards_migration_makes_what_create_all_makes(steps):
+    conn, (_, guard) = steps
+    declared = _guards(conn)
+    assert (len(declared[0]), len(declared[1])) == (1, 4)
+    guard.downgrade()
+    assert _guards(conn) == ([], [])
+    guard.upgrade()
+    guard.upgrade()
+    assert _guards(conn) == declared

@@ -12,6 +12,7 @@ from core.database.base import Base
 from core.workspaces import audit_failures
 from core.workspaces.audit_actor import ACTOR_PERSON, ACTOR_SYSTEM, Actor, acting, request_actor
 from core.workspaces.audit_clean import clean_details, fit
+from core.workspaces.audit_guard import ERASABLE, guard
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +77,10 @@ class AuditLog(Base):
             name="ck_audit_logs_workspace_or_governance",
         ),
     )
+
+
+guard(AuditLog.__table__, ERASABLE)
+
 
 @event.listens_for(AuditLog, "before_insert")
 def _storable(_mapper: Any, _connection: Any, row: AuditLog) -> None:

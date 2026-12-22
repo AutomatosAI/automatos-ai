@@ -27,4 +27,5 @@ def remove_audit_rows(db: Any, where: str, **params: Any) -> None:
 def remove_workspace_audit(db: Any, workspace_id: Any) -> None:
     """The workspace's rows and receipts."""
     remove_audit_rows(db, "workspace_id = CAST(:ws AS uuid)", ws=str(workspace_id))
-    db.execute(text("DELETE FROM audit_receipts WHERE workspace_id = CAST(:ws AS uuid)"), {"ws": str(workspace_id)})
+    with maintenance(db, RETENTION):
+        db.execute(text("DELETE FROM audit_receipts WHERE workspace_id = CAST(:ws AS uuid)"), {"ws": str(workspace_id)})

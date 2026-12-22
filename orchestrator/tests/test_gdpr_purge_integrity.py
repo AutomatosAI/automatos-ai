@@ -33,6 +33,7 @@ from config import config
 from core.cache.service import CacheService
 from core.workspaces.audit import AuditLog
 from services import audit_retention, gdpr_audit, gdpr_service, workspace_purge, workspace_purge_stores
+from tests.helpers_audit_rows import remove_audit_rows
 
 
 class _FakePaginator:
@@ -771,7 +772,7 @@ def test_real_postgres_audit_logs_governance_check():
         s.rollback()
     finally:
         s.rollback()
-        s.execute(text("DELETE FROM audit_logs WHERE resource_id = :m"), {"m": marker})
+        remove_audit_rows(s, "resource_id = :m", m=marker)
         s.execute(text("DELETE FROM workspaces WHERE id = CAST(:id AS uuid)"), {"id": str(ws_id)})
         s.commit()
         s.close()

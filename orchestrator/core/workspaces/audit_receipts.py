@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.sql import func
 
 from core.database.base import Base
+from core.workspaces.audit_guard import guard
 
 WORKSPACE_CLOSED, PERSON_ERASED, ROWS_EXPIRED = "workspace_closed", "person_erased", "rows_expired"
 
@@ -30,6 +31,9 @@ class AuditReceipt(Base):
     workspace_id = Column(UUID(as_uuid=True), nullable=True, index=True)
     body = Column(JSONB, nullable=False)
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+guard(AuditReceipt.__table__)
 
 
 def give_receipt(db: Session, kind: str, workspace_id: Optional[Any], **body: Any) -> AuditReceipt:

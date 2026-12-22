@@ -25,6 +25,7 @@ from core.models.products import Product
 from services import run_callbacks
 from services.product_signing_secret import READ_ACTION
 from services.products import mint_key
+from tests.helpers_audit_rows import remove_audit_rows
 
 
 @pytest.fixture(scope="module")
@@ -83,7 +84,7 @@ def _sweep(new_session, owner, products):
     for table in ("workspace_signing_secrets", "sdk_api_keys"):
         s.execute(text(f"DELETE FROM {table} WHERE workspace_id IN ({theirs})"), {"p": products})  # noqa: S608
     s.execute(text(f"DELETE FROM workspaces WHERE id IN ({theirs})"), {"p": products})  # noqa: S608
-    s.execute(text("DELETE FROM audit_logs WHERE workspace_id = CAST(:o AS uuid)"), {"o": owner})
+    remove_audit_rows(s, "workspace_id = CAST(:o AS uuid)", o=owner)
     s.execute(text("DELETE FROM products WHERE owner_workspace_id = CAST(:o AS uuid)"), {"o": owner})
     s.execute(text("DELETE FROM workspaces WHERE id = CAST(:o AS uuid)"), {"o": owner})
     s.commit()

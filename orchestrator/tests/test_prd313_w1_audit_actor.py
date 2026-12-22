@@ -15,6 +15,7 @@ from core.database.database import engine, get_db
 from core.workspaces.audit import AuditLog, AuditService
 from services.gdpr_audit import REQUESTER_ERASED, audit_gdpr
 from tests.helpers_prd313 import BROWSER, KEY_ID, as_key, as_person, committed_world, signed_in_api
+from tests.helpers_audit_rows import remove_audit_rows
 
 ADDRESS = "203.0.113.9"
 
@@ -112,4 +113,4 @@ def test_a_gdpr_row_names_the_requester_and_a_receipt_for_an_erased_one_is_still
         assert "2000000000" not in str(receipt.details)
     finally:
         with engine.begin() as conn:
-            conn.execute(text("DELETE FROM audit_logs WHERE resource_id = :id"), {"id": erased})
+            remove_audit_rows(conn, "resource_id = :id", id=erased)

@@ -1,0 +1,68 @@
+"""PRD-313 §4.5: the database itself refuses to change an audit row.
+
+A trigger refuses UPDATE, DELETE and TRUNCATE on the audit tables. ``audit_maintenance.maintenance`` names the
+two jobs it lets through: an erasure may delete, or empty the parts of a row that can point to a person and
+nothing else; retention may delete. Neither may TRUNCATE.
+
+It stops a bug, a stray script or SQL run without care. It does not stop somebody who means to: the app owns
+the table, and an owner can switch a trigger off.
+
+``create_all`` puts it on a table it makes. An existing install gets it from ``prd313_w2_audit_guard_20261222``,
+which holds the same statements; ``tests/test_prd313_w2_guard.py`` compares the two.
+"""
+from __future__ import annotations
+
+from typing import Sequence, Tuple
+
+from sqlalchemy import DDL, Table, event
+
+from core.workspaces.audit_maintenance import ERASURE, RETENTION, SETTING
+
+FUNCTION = "audit_rows_are_written_once"
+# What an erasure may change in an audit row: who acted, what the row says, and the marks that say it did.
+ERASABLE = (
+    "user_id", "ip_address", "user_agent", "actor_erased",
+    "resource_id", "resource_name", "details", "content_erased",
+)
+
+REFUSE = f"""
+CREATE OR REPLACE FUNCTION {FUNCTION}() RETURNS trigger LANGUAGE plpgsql AS $guard$
+DECLARE
+    purpose text := coalesce(current_setting('{SETTING}', true), '');
+BEGIN
+    IF TG_OP = 'DELETE' AND purpose IN ('{ERASURE}', '{RETENTION}') THEN
+        RETURN OLD;
+    END IF;
+    IF TG_OP = 'UPDATE' AND purpose = '{ERASURE}' AND to_jsonb(NEW) - TG_ARGV = to_jsonb(OLD) - TG_ARGV THEN
+        RETURN NEW;
+    END IF;
+    RAISE EXCEPTION '% on % refused: an audit row is written once', TG_OP, TG_TABLE_NAME
+        USING ERRCODE = 'restrict_violation',
+              HINT = 'Only services/audit_erasure.py and services/audit_retention.py may, each for its own purpose.';
+END
+$guard$
+"""
+
+
+def on_table(table: str, erasable: Sequence[str] = ()) -> Tuple[str, ...]:
+    """The statements that put the guard on ``table``. Safe to run again."""
+    may_empty = ", ".join(f"'{column}'" for column in erasable)
+    return (
+        f"DROP TRIGGER IF EXISTS {table}_written_once ON {table}",
+        f"CREATE TRIGGER {table}_written_once BEFORE UPDATE OR DELETE ON {table} "
+        f"FOR EACH ROW EXECUTE FUNCTION {FUNCTION}({may_empty})",
+        f"DROP TRIGGER IF EXISTS {table}_not_truncated ON {table}",
+        f"CREATE TRIGGER {table}_not_truncated BEFORE TRUNCATE ON {table} "
+        f"FOR EACH STATEMENT EXECUTE FUNCTION {FUNCTION}()",
+    )
+
+
+def guard(table: Table, erasable: Sequence[str] = ()) -> None:
+    """``create_all`` guards ``table`` as it makes it. PostgreSQL only."""
+    for statement in (REFUSE, *on_table(table.name, erasable)):
+        # DDL reads "%" as its own marker, so one that PostgreSQL should see is doubled.
+        ddl = DDL(statement.replace("%", "%%")).execute_if(dialect="postgresql")
+        event.listen(table, "after_create", ddl)
+
+
+__all__ = ["ERASABLE", "FUNCTION", "REFUSE", "guard", "on_table"]
