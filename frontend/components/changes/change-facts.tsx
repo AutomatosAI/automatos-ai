@@ -8,11 +8,11 @@ import type { ChangeDocument, ReadChange } from '@/lib/changes/approval'
 import { visible } from '@/lib/changes/visible'
 
 import { DiffText } from './diff-text'
-import { RISK_WORDS, lengthWords } from './words'
+import { RISK_WORDS, WORKED_OUT_AGAIN, lengthWords } from './words'
 
 function Fact({ name, children }: { readonly name: string; readonly children: ReactNode }) {
   return (
-    <div className="grid gap-x-3 gap-y-0.5 sm:grid-cols-[9rem_1fr]">
+    <div className="grid gap-x-3 gap-y-0.5 sm:grid-cols-[9rem_1fr] sm:items-baseline">
       <dt className="text-xs text-muted-foreground">{name}</dt>
       <dd className="m-0 min-w-0 whitespace-pre-wrap break-words text-sm">{children}</dd>
     </div>
@@ -58,6 +58,8 @@ function Record({ read }: { readonly read: ReadChange }) {
         <Fact name="Proposed by">{visible(document.proposed_by)}</Fact>
         <Fact name="Applied through">{visible(document.target.adapter)}</Fact>
         <Fact name="Expects"><Code>{document.target.expects}</Code></Fact>
+        <Fact name="Patch"><Code>{document.change.patch}</Code></Fact>
+        <Fact name="Patch to undo it"><Code>{document.rollback.patch}</Code></Fact>
       </dl>
       <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border bg-secondary/30 p-2 font-mono" data-testid="change-record">
         {visible(JSON.stringify(document, null, 2))}
@@ -74,6 +76,7 @@ export function ChangeFacts({ read }: { readonly read: ReadChange }) {
       <DiffText title="The exact change" text={document.change.rendered} />
       <dl className="m-0 space-y-1.5"><Check verify={document.verify} /></dl>
       <DiffText title="How it is undone" text={document.rollback.rendered} />
+      <p className="m-0 text-xs text-muted-foreground">{WORKED_OUT_AGAIN}</p>
       <Record read={read} />
     </div>
   )

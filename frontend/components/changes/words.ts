@@ -12,8 +12,11 @@ export const APPROVAL_KEYS_HREF = settingsSectionHref('phones-devices', { hash: 
 const MINUTE = 60
 const MS = 1_000
 
-/** The Executor's code for "somebody else changed the target since this was written". */
+/** The Executor's codes for "somebody else changed the target since this was written", and "its time ran out". */
 const TARGET_CHANGED = 'target_state_changed'
+const TOO_LATE = 'expired'
+/** A refusal that asking for the same change again can get past. */
+const WORTH_ASKING_AGAIN: readonly (string | null)[] = [TARGET_CHANGED, TOO_LATE]
 
 export const CHANGES_HEADING = 'Changes to your systems'
 export const ASK_FOR_A_CHANGE = 'Ask for a change'
@@ -29,6 +32,7 @@ export const SIGNING = 'Waiting for your passkey…'
 export const DECLINE = 'Decline'
 export const TAKE_BACK = 'Take back the approval'
 export const WHAT_SIGNING_DOES = 'Signing approves exactly what is shown above, and nothing else. Your device asks for your fingerprint, your face or its PIN.'
+export const WORKED_OUT_AGAIN = 'The Executor works both out again from the patch in the record before it touches anything, and refuses if they differ from what is shown here.'
 export const ONLY_DECIDERS = 'An owner, admin or editor of this workspace can sign this change.'
 export const NO_KEY_YET = 'You need an approval key to sign. It is a passkey on your phone, your laptop or a security key.'
 export const ADD_A_KEY = 'Add an approval key'
@@ -75,15 +79,18 @@ export function lengthWords(seconds: number): string {
 
 export const wasSigned = (change: ChangeSummary): boolean => change.history.some((step) => step.state === 'signed')
 
+const NOT_IN_TIME = 'Not applied in time. Nothing was changed.'
+
 function refusedWords(change: ChangeSummary): string {
   if (!wasSigned(change)) return 'The Executor did not write this change. Nothing was drafted.'
   if (change.outcome.code === TARGET_CHANGED) return 'The repository changed after you approved this. Nothing was applied.'
+  if (change.outcome.code === TOO_LATE) return NOT_IN_TIME
   return 'The Executor refused this change. Nothing was applied.'
 }
 
 function draftedWords(change: ChangeSummary): string {
   const missing = change.signers_needed - change.signatures.length
-  if (change.signatures.length === 0) return missing === 1 ? 'Waiting for a signature.' : `Waiting for ${missing} signatures.`
+  if (change.signatures.length === 0) return `The exact change is written. It needs ${missing === 1 ? 'one signature' : `the signatures of ${missing} people`}.`
   const names = change.signatures.map((signature) => signature.name ?? 'Someone').join(' and ')
   return `${names} signed. It still needs ${missing === 1 ? 'one more person' : `${missing} more people`}.`
 }
@@ -103,7 +110,7 @@ export function standingWords(change: ChangeSummary): string {
     case 'rollback_blocked': return 'The check failed, and undoing the change would write over other work. Someone has to look.'
     case 'refused': return refusedWords(change)
     case 'declined': return wasSigned(change) ? 'The approval was taken back.' : 'Declined. Nothing was applied.'
-    case 'expired': return wasSigned(change) ? 'Not applied in time. Nothing was changed.' : 'Nobody signed it in time.'
+    case 'expired': return wasSigned(change) ? NOT_IN_TIME : 'Nobody signed it in time.'
   }
 }
 
@@ -115,7 +122,7 @@ export function executorProblem({ id, paused, quiet, last_seen_at: seen }: Chang
 
 /** Whether asking for the same change again is the way on. */
 export const canDraftAgain = (change: ChangeSummary): boolean =>
-  change.state === 'expired' || (change.state === 'refused' && change.outcome.code === TARGET_CHANGED)
+  change.state === 'expired' || (change.state === 'refused' && WORTH_ASKING_AGAIN.includes(change.outcome.code))
 
 /** What a template's value may be, under its field. */
 export function limitWords(param: TemplateParam): string {

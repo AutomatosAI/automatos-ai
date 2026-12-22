@@ -49,7 +49,7 @@ describe('a change that waits for a signature', () => {
     expect(change).toHaveTextContent('Added: +replicas: 12')
     expect(undo).toHaveTextContent('Added: +replicas: 4')
     expect(JSON.parse(screen.getByTestId('change-record').textContent ?? '')).toEqual(document)
-    expect(facts).toHaveTextContent(EXAMPLES.proposal.hash)
+    for (const text of [EXAMPLES.proposal.hash, document.change.patch, document.rollback.patch]) expect(facts).toHaveTextContent(text)
   })
 
   it('sends the approval of the change on the page, over which the passkey was asked', async () => {
@@ -135,6 +135,9 @@ describe('what the ticket says', () => {
     ['the values were outside the limits', { state: 'refused', hash: null, outcome: { code: 'params_out_of_bounds', detail: 'replicas must be from 2 to 20' } }, /Nothing was drafted/],
     ['the repository moved', { state: 'refused', history: [step('signed')], outcome: { code: 'target_state_changed', detail: null } }, /The repository changed after you approved this\. Nothing was applied\./],
     ['the check failed', { state: 'rolled_back', history: [step('signed')], outcome: { code: null, detail: 'errors were 0.07, over 0.01' } }, /the change was undone/],
+    ['nobody has signed yet', {}, /The exact change is written\. It needs one signature\./],
+    ['two people have to sign', { signers_needed: 2 }, /It needs the signatures of 2 people\./],
+    ['the Executor found its time had run out', { state: 'refused', history: [step('signed')], outcome: { code: 'expired', detail: null } }, /Not applied in time\. Nothing was changed\./],
     ['it ran out of time', { state: 'expired', history: [step('signed')] }, /Not applied in time\. Nothing was changed\./],
   ])('%s', (_name, over, text) => {
     show(over)
@@ -147,9 +150,13 @@ describe('what the ticket says', () => {
     expect(screen.queryByText(/has not been in touch/)).toBeNull()
   })
 
-  it('asks for the same change again when it ran out of time', async () => {
+  it.each<[string, Partial<ChangeDetail>]>([
+    ['it ran out of time', { state: 'expired' }],
+    ['the Executor found its time had run out', { state: 'refused', history: [step('signed')], outcome: { code: 'expired', detail: null } }],
+    ['the repository moved', { state: 'refused', history: [step('signed')], outcome: { code: 'target_state_changed', detail: null } }],
+  ])('asks for the same change again when %s', async (_name, over) => {
     api.post.mockResolvedValue({ change: SUMMARY })
-    show({ state: 'expired' })
+    show(over)
     fireEvent.click(screen.getByRole('button', { name: 'Draft again' }))
     await waitFor(() => expect(api.post).toHaveBeenCalled())
     const { ticket: _ticket, option: _option, ...asked } = SUMMARY.asked

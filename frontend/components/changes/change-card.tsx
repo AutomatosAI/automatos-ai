@@ -113,7 +113,7 @@ export function ChangeCard({ change, opened = false }: ChangeCardProps) {
       <Head change={change} />
       <Standing change={change} />
       {written && (
-        <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setChoice(!open)} className={cn(CARD_ACTION_BUTTON, 'self-start')}>
+        <Button size="sm" variant="ghost" aria-expanded={open} onClick={() => setChoice(!open)} className={cn(CARD_ACTION_BUTTON, '-ml-3 self-start')}>
           <Chevron className={CARD_ACTION_ICON} /> {open ? HIDE_IT : READ_IT}
         </Button>
       )}
