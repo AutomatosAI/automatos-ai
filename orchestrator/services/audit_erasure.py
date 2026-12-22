@@ -104,7 +104,8 @@ def erase_ids(db: Session, workspace_id: Any, *given: str, reference: str) -> Di
 
 def close_workspace(db: Session, workspace_id: Any) -> int:
     """Delete the workspace's rows, their seals and the receipts about them, and leave one receipt that says so. It
-    holds the number and hash of the last seal, so that an anchor saved earlier can still be matched to it."""
+    holds the number and hash of the last seal, so that an anchor saved earlier can still be matched to it. The
+    seals go also when every row had expired."""
     ws = {"ws": str(workspace_id)}
     lock_chain(db, workspace_id)
     seal = last_seal(db, workspace_id)
@@ -112,15 +113,15 @@ def close_workspace(db: Session, workspace_id: Any) -> int:
         first, last, count = db.execute(text(
             "WITH gone AS (DELETE FROM audit_logs WHERE workspace_id = CAST(:ws AS uuid) RETURNING created_at) "
             "SELECT min(created_at), max(created_at), count(*) FROM gone"), ws).one()
-        if not count:
+        if not count and seal is None:
             return 0
         db.execute(text("DELETE FROM audit_seal_rows WHERE seal_id IN "
                         "(SELECT id FROM audit_seals WHERE workspace_id = CAST(:ws AS uuid))"), ws)
         db.execute(text("DELETE FROM audit_seals WHERE workspace_id = CAST(:ws AS uuid)"), ws)
         db.execute(text("DELETE FROM audit_receipts WHERE workspace_id = CAST(:ws AS uuid) AND kind <> :closed"),
                    {**ws, "closed": WORKSPACE_CLOSED})
-    give_receipt(db, WORKSPACE_CLOSED, workspace_id, first_row_at=first.isoformat(), last_row_at=last.isoformat(),
-                 rows=count, last_seal=dict(seal) if seal else None)
+    give_receipt(db, WORKSPACE_CLOSED, workspace_id, first_row_at=first.isoformat() if first else None,
+                 last_row_at=last.isoformat() if last else None, rows=count, last_seal={name: seal[name] for name in ("number", "hash")} if seal else None)
     return count
 
 
@@ -130,8 +131,10 @@ def tidy(db: Session, *, now: Optional[datetime] = None) -> Dict[str, int]:
     a person calls ``erase_person`` first."""
     settled = {"before": (now or datetime.now(timezone.utc)) - _SETTLED}
     workspaces = db.execute(text(
-        "SELECT DISTINCT workspace_id FROM audit_logs a WHERE workspace_id IS NOT NULL AND created_at < :before "
-        "AND NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.id = a.workspace_id)"), settled).scalars().all()
+        "SELECT workspace_id FROM (SELECT workspace_id, created_at FROM audit_logs "
+        "UNION ALL SELECT workspace_id, created_at FROM audit_seals) a WHERE workspace_id IS NOT NULL "
+        "AND created_at < :before AND NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.id = a.workspace_id) "
+        "GROUP BY workspace_id"), settled).scalars().all()
     removed = 0
     for workspace_id in workspaces:
         removed += close_workspace(db, workspace_id)
