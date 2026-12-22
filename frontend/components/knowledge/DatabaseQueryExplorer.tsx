@@ -33,7 +33,6 @@ import {
   Download,
   Maximize2,
   History,
-  Send,
   FileDown,
   Trash2,
   RefreshCw,
@@ -201,34 +200,6 @@ export function DatabaseQueryExplorer({ selectedSource, sources, onSourceDeleted
     URL.revokeObjectURL(url)
     
     toast.success('Results exported to CSV')
-  }
-
-  const handleSendToContext = async () => {
-    if (!queryResult || !generatedSQL) {
-      toast.error('No results to send')
-      return
-    }
-
-    try {
-      // Send to Context Engineering
-      await apiClient.request('/api/context/add', {
-        method: 'POST',
-        body: {
-          type: 'database_query',
-          content: {
-            query: query,
-            sql: generatedSQL,
-            results: queryResult.slice(0, 100), // Limit results for context
-            source_id: selectedSourceId,
-            timestamp: new Date().toISOString()
-          }
-        } as any
-      })
-
-      toast.success('Query results added to context')
-    } catch (error: any) {
-      toast.error(error?.message || 'Failed to send to context')
-    }
   }
 
   // PRD-160 S3: thumbs-up saves the question/SQL pair as a VERIFIED training
@@ -475,10 +446,6 @@ export function DatabaseQueryExplorer({ selectedSource, sources, onSourceDeleted
                 <Button variant="ghost" size="sm" onClick={handleMarkVerified}>
                   <ThumbsUp className="h-4 w-4 mr-1" />
                   Save as Verified
-                </Button>
-                <Button variant="ghost" size="sm" onClick={handleSendToContext}>
-                  <Send className="h-4 w-4 mr-1" />
-                  Send to Context
                 </Button>
                 <Button variant="ghost" size="sm" onClick={handleVisualize}>
                   <BarChart className="h-4 w-4 mr-1" />

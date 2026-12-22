@@ -1,0 +1,140 @@
+"""#2102: a mission step that no agent can take, or that a strict blueprint refuses, fails and says why.
+
+The dispatcher marked such a step failed, but a queued (or retrying) step was not allowed to fail, so:
+
+- with no agent for it, the error rolled the tick back and the mission tried again five seconds later, for ever;
+- with a refusal by a strict blueprint, the error was swallowed as "the check could not be made" and the step ran.
+
+These use the real ``transition_task`` and, for the mission's end, the real reconciler.
+"""
+from __future__ import annotations
+
+import asyncio
+from types import SimpleNamespace as NS
+from uuid import UUID
+
+import pytest
+
+from core.models.orchestration_enums import RunState, TaskState
+from modules.coordination import dispatcher as dispatcher_module
+from modules.coordination.dispatcher import MissionDispatcher
+from modules.coordination.reconciler import MissionReconciler
+
+VIOLATION = "agent has no persona"
+
+
+@pytest.fixture
+def mission(db_session, seed_workspace, monkeypatch):
+    """A running mission of two steps, and no embedding calls."""
+    from core.models.orchestration import OrchestrationRun, OrchestrationTask
+
+    monkeypatch.setattr(dispatcher_module.AgentMatcher, "compute_semantic_signals_sync", lambda **_: None)
+    run = OrchestrationRun(workspace_id=UUID(seed_workspace()), goal="Fix the shop page", state=RunState.RUNNING.value,
+                           created_by="user_test", config={}, max_concurrent=1)
+    db_session.add(run)
+    db_session.flush()
+    steps = [OrchestrationTask(run_id=run.id, title=title, description="Do it.", sequence_number=n, agent_role="engineer",
+                               state=TaskState.PENDING.value, state_type="initial", max_retries=3, attempt_number=0)
+             for n, title in enumerate(("Change the page", "Check the page"), start=1)]
+    db_session.add_all(steps)
+    db_session.flush()
+    return NS(db=db_session, run=run, steps=steps)
+
+
+def _matching(monkeypatch, match):
+    monkeypatch.setattr(dispatcher_module.AgentMatcher, "match", lambda **_: match)
+
+
+def _blueprint(monkeypatch, check):
+    monkeypatch.setattr("services.blueprint_validator.check_authority", check)
+
+
+def _reconcile(mission, monkeypatch):
+    told = []
+
+    async def notify(db, run):
+        told.append(run.id)
+
+    monkeypatch.setattr(MissionReconciler, "_notify_run_failed", staticmethod(notify))
+    asyncio.run(MissionReconciler.reconcile(mission.db, mission.run))
+    mission.db.refresh(mission.run)
+    return told
+
+
+@pytest.mark.parametrize("state", [TaskState.PENDING, TaskState.QUEUED, TaskState.RETRYING])
+def test_a_step_no_agent_can_take_fails_with_its_reason(mission, monkeypatch, state):
+    step = mission.steps[0]
+    step.state = state.value
+    mission.db.flush()
+    _matching(monkeypatch, None)
+
+    result = MissionDispatcher._dispatch_single(mission.db, mission.run, step, [])
+
+    assert not result.dispatched and "no_agent_available" in result.error
+    assert step.state == TaskState.FAILED.value and "No roster agent matched for role 'engineer'" in step.failure_detail
+
+
+def test_the_mission_ends_and_its_owner_is_told_once(mission, monkeypatch):
+    _matching(monkeypatch, None)
+
+    MissionDispatcher.dispatch_ready(mission.db, mission.run, [])
+    told = _reconcile(mission, monkeypatch)
+
+    assert mission.run.state == RunState.FAILED.value  # the tick reads running missions only: it is not tried again
+    assert told == [mission.run.id]
+    assert "No roster agent matched for role 'engineer'" in mission.run.stop_detail
+
+
+def test_a_step_a_strict_blueprint_refuses_never_runs(mission, monkeypatch):
+    step = mission.steps[0]
+    _matching(monkeypatch, NS(agent_id=7))
+    _blueprint(monkeypatch, lambda db, workspace_id, agent_id: (False, [VIOLATION]))
+    monkeypatch.setattr(MissionDispatcher, "claim_task", staticmethod(lambda *a: pytest.fail("a refused step was claimed")))
+
+    result = MissionDispatcher._dispatch_single(mission.db, mission.run, step, [])
+
+    assert not result.dispatched and result.error == f"authority_denied: {VIOLATION}"
+    assert step.state == TaskState.FAILED.value and VIOLATION in step.failure_detail
+
+
+def test_a_mission_whose_step_is_refused_ends_too(mission, monkeypatch):
+    _matching(monkeypatch, NS(agent_id=7))
+    _blueprint(monkeypatch, lambda db, workspace_id, agent_id: (False, [VIOLATION]))
+
+    for _ in range(3):  # each step is refused in turn, one a tick
+        MissionDispatcher.dispatch_ready(mission.db, mission.run, [])
+        told = _reconcile(mission, monkeypatch)
+        if mission.run.state == RunState.FAILED.value:
+            break
+
+    assert mission.run.state == RunState.FAILED.value and told == [mission.run.id]
+
+
+def test_an_error_while_refusing_is_never_permission(mission, monkeypatch):
+    def broken(**_):
+        raise RuntimeError("the refusal could not be written")
+
+    _matching(monkeypatch, NS(agent_id=7))
+    _blueprint(monkeypatch, lambda db, workspace_id, agent_id: (False, [VIOLATION]))
+    mission.steps[0].state = TaskState.QUEUED.value
+    mission.db.flush()
+    monkeypatch.setattr(dispatcher_module, "transition_task", broken)
+    monkeypatch.setattr(MissionDispatcher, "claim_task", staticmethod(lambda *a: pytest.fail("a refused step was claimed")))
+
+    with pytest.raises(RuntimeError):
+        MissionDispatcher._dispatch_single(mission.db, mission.run, mission.steps[0], [])
+
+
+@pytest.mark.parametrize("check", [
+    lambda db, workspace_id, agent_id: (True, ["advisory: no job title"]),
+    lambda db, workspace_id, agent_id: (_ for _ in ()).throw(RuntimeError("no such blueprint")),
+])
+def test_advice_and_a_check_that_cannot_be_made_let_the_step_run(mission, monkeypatch, check):
+    claimed = []
+    _matching(monkeypatch, NS(agent_id=7))
+    _blueprint(monkeypatch, check)
+    monkeypatch.setattr(MissionDispatcher, "claim_task", staticmethod(lambda db, task, agent_id: claimed.append(agent_id)))
+
+    result = MissionDispatcher._dispatch_single(mission.db, mission.run, mission.steps[0], [])
+
+    assert claimed == [7] and result.skipped_reason == "claim_failed"  # reached the claim, which this test declines

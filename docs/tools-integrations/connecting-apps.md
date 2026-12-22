@@ -26,7 +26,6 @@ The following files were used as context for generating this wiki page:
 - [orchestrator/alembic/versions/dedupe_skills_unique_workspace_name.py](orchestrator/alembic/versions/dedupe_skills_unique_workspace_name.py)
 - [orchestrator/api/composio.py](orchestrator/api/composio.py)
 - [orchestrator/api/marketplace_plugins.py](orchestrator/api/marketplace_plugins.py)
-- [orchestrator/api/patterns.py](orchestrator/api/patterns.py)
 - [orchestrator/api/recipe_executor.py](orchestrator/api/recipe_executor.py)
 - [orchestrator/api/skills.py](orchestrator/api/skills.py)
 - [orchestrator/api/templates.py](orchestrator/api/templates.py)

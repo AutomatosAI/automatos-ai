@@ -865,25 +865,6 @@ class SkillResponse(BaseModel):
     updated_at: datetime
     created_by: Optional[str] = ""
 
-class PatternCreate(BaseModel):
-    name: str = Field(..., min_length=1, max_length=255)
-    description: Optional[str] = None
-    pattern_type: str
-    pattern_data: Dict[str, Any]
-
-class PatternResponse(BaseModel):
-    id: int
-    name: str
-    description: Optional[str]
-    pattern_type: str
-    pattern_data: Dict[str, Any]
-    usage_count: int
-    effectiveness_score: float
-    is_active: bool
-    created_at: datetime
-    updated_at: datetime
-    created_by: Optional[str] = None
-
 class WorkflowCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=255)
     description: Optional[str] = None
@@ -1888,5 +1869,3 @@ class DigestFeedback(Base):
     state_hash = Column(String(64), nullable=False)
     rating = Column(Integer, nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
-
-

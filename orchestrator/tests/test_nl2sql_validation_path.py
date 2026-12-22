@@ -712,21 +712,18 @@ def _load_nl2sql_heartbeat(monkeypatch):
     """Load ``modules.nl2sql.primitive_heartbeat`` after the test has had
     a chance to swap ``services.heartbeat_service.emit_primitive_finding``
     for a fake. Same pattern as W3-S6 / W3-S8."""
-    # Ensure parent packages are path-stubbed.
+    # Ensure parent packages are path-stubbed; monkeypatch takes them out again, so a later file imports the real ones.
     for _pkg in ("modules", "modules.nl2sql"):
         if _pkg not in sys.modules:
             stub = types.ModuleType(_pkg)
             stub.__path__ = [str(ORCH_ROOT / _pkg.replace(".", "/"))]
-            sys.modules[_pkg] = stub
-
-    # Drop a previously cached version (each test rebinds the fake module).
-    sys.modules.pop("modules.nl2sql.primitive_heartbeat", None)
+            monkeypatch.setitem(sys.modules, _pkg, stub)
 
     spec = importlib.util.spec_from_file_location(
         "modules.nl2sql.primitive_heartbeat", str(PRIMITIVE_HEARTBEAT_PY)
     )
     mod = importlib.util.module_from_spec(spec)
-    sys.modules["modules.nl2sql.primitive_heartbeat"] = mod
+    monkeypatch.setitem(sys.modules, "modules.nl2sql.primitive_heartbeat", mod)
     spec.loader.exec_module(mod)
     return mod
 

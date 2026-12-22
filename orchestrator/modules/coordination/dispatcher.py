@@ -297,6 +297,41 @@ class MissionDispatcher:
         return MissionDispatcher._dispatch_single(db, run, task, agents)
 
     @staticmethod
+    def _refused_by_blueprint(
+        db: Session, run: OrchestrationRun, task: OrchestrationTask, agent_id: int,
+    ) -> Optional[DispatchResult]:
+        """The step failed and its result when a strict blueprint refuses ``agent_id``; None when it may run.
+
+        Only a check that could not be made lets the step run. The refusal itself is outside that ``try``
+        (#2102): an error while recording it must never turn into permission."""
+        try:
+            from services.blueprint_validator import check_authority
+
+            allowed, violations = check_authority(db, run.workspace_id, agent_id)
+        except Exception as e:
+            # Non-fatal: a check that can't be made doesn't block dispatch
+            logger.warning("Authority check failed (non-fatal): %s", e)
+            return None
+        if allowed:
+            if violations:
+                logger.info("Task %s advisory warnings for agent %s: %s", task.id, agent_id, violations)
+            return None
+        reasons = "; ".join(violations)
+        task.failure_reason_code = "authority_denied"
+        task.failure_detail = f"Blueprint violation: {reasons}"
+        transition_task(
+            db=db,
+            task=task,
+            new_state=TaskState.FAILED,
+            actor_type=ActorType.COORDINATOR,
+            actor_id="dispatcher",
+            reason="Authority denied by blueprint",
+        )
+        sync_board_status(db, task)
+        logger.warning("Task %s failed authority check for agent %s: %s", task.id, agent_id, violations)
+        return DispatchResult(dispatched=False, error=f"authority_denied: {reasons}")
+
+    @staticmethod
     @waits_its_turn  # F267 (night 8): while a step is redone or waits for the owner, no other starts
     @runs_on_the_cards_agent  # F287 (night 8): a step goes to the agent its card was given to
     def _dispatch_single(
@@ -388,42 +423,9 @@ class MissionDispatcher:
             )
 
         # --- Authority check (blueprint enforcement) ---
-        try:
-            from services.blueprint_validator import check_authority
-
-            allowed, violations = check_authority(db, run.workspace_id, match_result.agent_id)
-            if not allowed:
-                task.failure_reason_code = "authority_denied"
-                task.failure_detail = f"Blueprint violation: {'; '.join(violations)}"
-                transition_task(
-                    db=db,
-                    task=task,
-                    new_state=TaskState.FAILED,
-                    actor_type=ActorType.COORDINATOR,
-                    actor_id="dispatcher",
-                    reason="Authority denied by blueprint",
-                )
-                sync_board_status(db, task)
-                logger.warning(
-                    "Task %s failed authority check for agent %s: %s",
-                    task.id,
-                    match_result.agent_id,
-                    violations,
-                )
-                return DispatchResult(
-                    dispatched=False,
-                    error=f"authority_denied: {'; '.join(violations)}",
-                )
-            if violations:
-                logger.info(
-                    "Task %s advisory warnings for agent %s: %s",
-                    task.id,
-                    match_result.agent_id,
-                    violations,
-                )
-        except Exception as e:
-            # Non-fatal: authority check failure shouldn't block dispatch
-            logger.warning("Authority check failed (non-fatal): %s", e)
+        refused = MissionDispatcher._refused_by_blueprint(db, run, task, match_result.agent_id)
+        if refused is not None:
+            return refused
 
         # --- Optimistic claim (queued → assigned) ---
         claimed = MissionDispatcher.claim_task(db, task, match_result.agent_id)
