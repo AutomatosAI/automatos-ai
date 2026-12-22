@@ -118,7 +118,7 @@ describe('the answer’s line', () => {
         askMessage('answered'),
         message(MESSAGE_ID, 2, { author: ADA, replyTo: 'q1', parts: [{ type: 'text', text: ANSWER_TEXT }, PART] }),
       ],
-      { nameOf: () => 'Rita', onStale: () => {} },
+      { nameOf: () => 'Rita', onStale: () => {}, send: async () => true },
     )
     expect(screen.getByRole('button', { name: 'Ada answered Scout' })).toHaveAttribute('aria-expanded', 'false')
     expect(screen.queryByText(ANSWER_TEXT)).toBeNull()

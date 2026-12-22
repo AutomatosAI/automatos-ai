@@ -5,6 +5,8 @@ person who may write in that chat or room may submit; a card in another workspac
 anything but the answers is 422. A linked ticket gets the decisions as notes, and a linked Deliverable a decision log,
 only from someone who may write there; the lock stands either way. The people and rooms are ``helpers_prd289_rooms``'.
 """
+# A test takes the imported `world` fixture by its name.
+# ruff: noqa: F811
 from __future__ import annotations
 
 import json
