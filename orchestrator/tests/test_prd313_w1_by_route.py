@@ -25,6 +25,7 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import engine
 from core.models.core import Agent
 from modules.tools.execution.unified_executor import UnifiedToolExecutor
+from services.chat_interviews import register_decision_log
 from services.deliverable_service import DeliverableService
 from tests.helpers_prd313 import as_key, as_person, committed_world, signed_in_api
 
@@ -232,5 +233,15 @@ def test_old_deliverables_are_pruned_with_a_row_each():
         db.commit()
         rows = world.rows("output:updated")
         assert sorted(row.resource_id for row in rows) == sorted(gone) and len(gone) == 2
+        db.execute(text("DELETE FROM deliverables WHERE workspace_id = :w"), {"w": world.workspace})
+        db.commit()
+
+
+def test_an_interviews_decision_log_leaves_a_row():
+    card = {"card_id": "card-1", "title": "Pricing", "target_deliverable_id": str(uuid.uuid4())}
+    with committed_world() as world, Session(bind=engine) as db:
+        assert register_decision_log(db, world.workspace, card, "decisions/pricing.md", user_id=world.person)
+        (row,) = world.rows("output:created")
+        assert "Decisions: Pricing" in json.dumps(row.details)
         db.execute(text("DELETE FROM deliverables WHERE workspace_id = :w"), {"w": world.workspace})
         db.commit()
