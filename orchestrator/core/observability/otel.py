@@ -36,7 +36,7 @@ from __future__ import annotations
 import functools
 import logging
 from contextlib import asynccontextmanager
-from typing import Any, AsyncIterator, Callable, Dict, Optional, Tuple
+from typing import Any, AsyncIterator, Callable, Dict, FrozenSet, Optional, Tuple
 
 from config import config
 from core import editions
@@ -56,6 +56,21 @@ ATTR_REQUEST_ID = "automatos.request_id"
 ATTR_WORKSPACE_ID = "automatos.workspace_id"
 # The server span's URL attributes, under the old and the stable HTTP conventions.
 URL_ATTRIBUTES = ("http.url", "http.target", "url.full", "url.path", "url.query")
+# W3C trace propagation headers sent ONLY to internal / explicitly allowlisted hosts (#1113).
+TRACE_PROPAGATION_HEADERS = ("traceparent", "tracestate")
+# Config attributes pointing at Automatos's own internal services (allowed to receive traceparent).
+INTERNAL_SERVICE_URL_ATTRS = (
+    "WORKER_INTERNAL_URL",
+    "SANDBOX_LOCAL_RUNNER_URL",
+    "SANDBOX_K8S_RUNNER_URL",
+    "SOCIALS_RENDER_URL",
+    "VOICE_TTS_URL",
+    "TELEMETRY_PROXY_URL",
+    "GIT_PROXY_BASE_URL",
+    "DASHBOARD_TELEMETRY_AST_SIDECAR_URL",
+)
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+_GUARD_ATTR = "_automatos_trace_header_guard"
 # What a query value becomes on a span: the key stays, the value never leaves.
 REDACTED = "REDACTED"
 # When OTEL_TRACES_SAMPLER_RATIO is not a number: keep every trace, and say so.
@@ -155,11 +170,128 @@ def _instrument_sqlalchemy(engine: Any) -> None:
     SQLAlchemyInstrumentor().instrument(engine=engine)
 
 
+def _format_host_port(hostname: str, port: int) -> str:
+    return f"[{hostname}]:{port}" if ":" in hostname else f"{hostname}:{port}"
+
+
+def _parse_url_parts(raw: str) -> Optional[Tuple[str, Optional[int], bool]]:
+    """Return ``(hostname, effective_port, has_explicit_port)`` or ``None`` if invalid."""
+    from urllib.parse import urlsplit
+
+    if any(ch in raw for ch in ("\\", "\r", "\n")):
+        return None
+    text = raw.strip()
+    if not text or text.startswith("/"):
+        return None
+    if "://" not in text:
+        if text.count(":") >= 2 and not text.startswith("["):
+            text = f"http://[{text}]"
+        else:
+            text = f"http://{text}"
+    try:
+        parsed = urlsplit(text)
+        hostname = (parsed.hostname or "").rstrip(".").lower()
+        explicit_port = parsed.port
+    except ValueError:
+        return None
+    if not hostname:
+        return None
+    default_port = {"http": 80, "https": 443}.get(parsed.scheme.lower())
+    return hostname, explicit_port if explicit_port is not None else default_port, explicit_port is not None
+
+
+def _normalize_host_entry(raw: str, keep_port_for_loopback_only: bool = False) -> Optional[str]:
+    """Normalize an allowlist entry or service URL to ``hostname`` or ``host:port``."""
+    parts = _parse_url_parts(raw)
+    if parts is None:
+        return None
+    hostname, port, has_explicit_port = parts
+    is_loopback = hostname in _LOOPBACK_HOSTS
+    keep_port = port is not None and (
+        (not keep_port_for_loopback_only or is_loopback) if has_explicit_port
+        else (keep_port_for_loopback_only and is_loopback)
+    )
+    return _format_host_port(hostname, port) if keep_port else hostname
+
+
+def propagated_hosts(extra_raw: str = "") -> FrozenSet[str]:
+    """Normalized lowercase hostnames (and explicit ``host:port`` entries for loopback
+    service URLs and ``OTEL_PROPAGATE_TO_HOSTS``) allowed to receive W3C
+    ``traceparent``/``tracestate`` headers (#1113)."""
+    hosts = set()
+    for attr in INTERNAL_SERVICE_URL_ATTRS:
+        entry = _normalize_host_entry(str(getattr(config, attr, "") or ""), keep_port_for_loopback_only=True)
+        if entry:
+            hosts.add(entry)
+    for raw in (getattr(config, "OTEL_PROPAGATE_TO_HOSTS", ""), extra_raw):
+        for part in str(raw or "").split(","):
+            entry = _normalize_host_entry(part)
+            if entry:
+                hosts.add(entry)
+    return frozenset(hosts)
+
+
+def should_propagate_traceparent(url_or_host: str, allowed_hosts: FrozenSet[str]) -> bool:
+    """True when ``url_or_host`` matches an entry in ``allowed_hosts`` by exact lowercase
+    hostname or exact ``host:port`` (IPv6 bracket-safe, never prefix/suffix matching)."""
+    if not allowed_hosts:
+        return False
+    parts = _parse_url_parts(str(url_or_host or ""))
+    if parts is None:
+        return False
+    hostname, port, _ = parts
+    if hostname in allowed_hosts:
+        return True
+    return port is not None and _format_host_port(hostname, port) in allowed_hosts
+
+
+def _strip_trace_headers_if_untrusted(request: Any) -> None:
+    """Strip ``traceparent`` and ``tracestate`` from an outbound request whose target
+    host is not in :func:`propagated_hosts` (#1113)."""
+    if not tracing_enabled():
+        return
+    url = getattr(request, "url", None)
+    headers = getattr(request, "headers", None)
+    if url is None or headers is None:
+        return
+    if should_propagate_traceparent(str(url), propagated_hosts()):
+        return
+    for name in TRACE_PROPAGATION_HEADERS:
+        headers.pop(name, None)
+
+
+def _install_trace_header_guard(module: Any) -> None:
+    """Wrap ``HTTPTransport.handle_request`` and ``AsyncHTTPTransport.handle_async_request``
+    *before* the OTel instrumentor wraps them, so it runs after ``_inject_propagation_headers``
+    and strips trace headers for non-allowlisted hosts while keeping the CLIENT span (#1113)."""
+    sync_orig = module.HTTPTransport.handle_request
+    if not getattr(sync_orig, _GUARD_ATTR, False):
+        @functools.wraps(sync_orig)
+        def guarded_sync(self: Any, request: Any) -> Any:
+            _strip_trace_headers_if_untrusted(request)
+            return sync_orig(self, request)
+
+        setattr(guarded_sync, _GUARD_ATTR, True)
+        module.HTTPTransport.handle_request = guarded_sync
+
+    async_orig = module.AsyncHTTPTransport.handle_async_request
+    if not getattr(async_orig, _GUARD_ATTR, False):
+        @functools.wraps(async_orig)
+        async def guarded_async(self: Any, request: Any) -> Any:
+            _strip_trace_headers_if_untrusted(request)
+            return await async_orig(self, request)
+
+        setattr(guarded_async, _GUARD_ATTR, True)
+        module.AsyncHTTPTransport.handle_async_request = guarded_async
+
+
 def _instrument_httpx(_: Any = None) -> None:
-    """A span per outbound request, ``traceparent`` sent with it, no query value on its URL
-    (an API key in a query string must not reach the collector)."""
+    """A span per outbound request, ``traceparent`` sent only to internal/allowlisted hosts,
+    no query value on its URL (an API key in a query string must not reach the collector)."""
+    import httpx
     from opentelemetry.instrumentation.httpx import HTTPXClientInstrumentor
 
+    _install_trace_header_guard(httpx)
     HTTPXClientInstrumentor().instrument(request_hook=_scrub_url_attributes,
                                          async_request_hook=_scrub_url_attributes_async)
 
@@ -167,9 +299,12 @@ def _instrument_httpx(_: Any = None) -> None:
 def _instrument_httpx2(_: Any = None) -> None:
     """The same for httpx's fork, httpx2: openai 3.x sends through it, so every
     OpenAI-compatible model call (OpenAI, OpenRouter, NVIDIA, DeepSeek, Grok) gets its
-    HTTP span under the GenAI one, scrubbed the same way (#1112)."""
+    HTTP span under the GenAI one, scrubbed the same way (#1112), without sending
+    ``traceparent`` to external providers (#1113)."""
+    import httpx2
     from opentelemetry.instrumentation.httpx import HTTPX2ClientInstrumentor
 
+    _install_trace_header_guard(httpx2)
     HTTPX2ClientInstrumentor().instrument(request_hook=_scrub_url_attributes,
                                           async_request_hook=_scrub_url_attributes_async)
 
@@ -306,8 +441,52 @@ def _type_only_event(event: Any) -> Any:
     return Event(event.name, kept, event.timestamp)
 
 
+def _template_url_full(url_full: str, route: str) -> str:
+    """Replace path, query, and any userinfo in ``url_full`` with ``route``."""
+    from urllib.parse import urlsplit
+
+    try:
+        parsed = urlsplit(url_full)
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return route
+    if parsed.scheme and hostname:
+        authority = _format_host_port(hostname, port) if port is not None else (
+            f"[{hostname}]" if ":" in hostname else hostname
+        )
+        return f"{parsed.scheme}://{authority}{route}"
+    return route
+
+
+def _templated_server_attributes(span: Any) -> Any:
+    """For matched ``SERVER`` spans, rewrite ``http.target``, ``url.path``, ``http.url``,
+    and ``url.full`` to ``http.route`` so customer filenames never leave the process (#1167).
+    Unmatched spans stay protected by :func:`redact_path` in the request hook."""
+    from opentelemetry.trace import SpanKind
+
+    attributes = span.attributes
+    if span.kind != SpanKind.SERVER or not attributes:
+        return attributes
+    route = attributes.get("http.route")
+    if not isinstance(route, str) or not route:
+        return attributes
+    updates: Dict[str, Any] = {}
+    for key in ("http.target", "url.path"):
+        if isinstance(attributes.get(key), str) and attributes[key] != route:
+            updates[key] = route
+    for key in ("http.url", "url.full"):
+        value = attributes.get(key)
+        if isinstance(value, str):
+            templated = _template_url_full(value, route)
+            if templated != value:
+                updates[key] = templated
+    return {**attributes, **updates} if updates else attributes
+
+
 def error_type_only(span: Any) -> Any:
-    """``span`` as exported: an error keeps its type, never its text (#1107).
+    """``span`` as exported: an error keeps its type, never its text (#1107), and matched
+    ``SERVER`` spans replace raw paths with ``http.route`` (#1167).
 
     The FastAPI and httpx instrumentations record an unhandled exception's message and
     stack trace on the span and put the message in its status; SQLAlchemy puts the
@@ -319,11 +498,12 @@ def error_type_only(span: Any) -> Any:
     from opentelemetry.trace import Status
 
     events = tuple(_type_only_event(event) for event in span.events)
+    attributes = _templated_server_attributes(span)
     status = span.status
     if status.description:
-        status = Status(status.status_code, _failed_type(events, span.attributes, status.description) or None)
+        status = Status(status.status_code, _failed_type(events, attributes, status.description) or None)
     return _rewritten_span_type()(span, name=span.name, context=span.context, parent=span.parent, resource=span.resource,
-                                  attributes=span.attributes, events=events, links=span.links, kind=span.kind,
+                                  attributes=attributes, events=events, links=span.links, kind=span.kind,
                                   status=status, start_time=span.start_time, end_time=span.end_time,
                                   instrumentation_scope=span.instrumentation_scope)
 
@@ -460,11 +640,12 @@ def annotate_request(request_id: str, workspace_id: str = "") -> None:
 
 
 __all__ = [
-    "ATTR_REQUEST_ID", "ATTR_WORKSPACE_ID", "EXCLUDED_URLS", "FASTAPI_TELEMETRY", "REDACTED",
+    "ATTR_REQUEST_ID", "ATTR_WORKSPACE_ID", "EXCLUDED_URLS", "FASTAPI_TELEMETRY", "INTERNAL_SERVICE_URL_ATTRS",
+    "REDACTED", "TRACE_PROPAGATION_HEADERS",
     "annotate_request", "build_provider",
-    "error_type_only", "flush_tracing", "instrument_app", "instrument_libraries", "otlp_headers", "redact_query",
-    "request_rooted_sampler", "sampler_ratio", "start_tracing", "tracing_enabled", "type_only_exporter",
-    "with_tracing",
+    "error_type_only", "flush_tracing", "instrument_app", "instrument_libraries", "otlp_headers", "propagated_hosts",
+    "redact_query", "request_rooted_sampler", "sampler_ratio", "should_propagate_traceparent", "start_tracing",
+    "tracing_enabled", "type_only_exporter", "with_tracing",
 ]
 
 
