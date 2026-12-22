@@ -366,13 +366,10 @@ async def remove_member(
     except (people.MemberNotFound, people.MembershipRefused) as refused:
         raise _membership_refusal(refused) from None
 
-    actor_internal_id = _resolve_internal_user_id(db, ctx)
-    if not actor_internal_id:
-        raise HTTPException(401, "Acting user not found in database")
     audit = AuditService(db)
     audit.log(
         workspace_id=workspace_id,
-        user_id=actor_internal_id,
+        user_id=None,  # the caller, filled in by the writer: a person, or a key
         action="member:removed",
         resource_type="member",
         resource_id=str(member_id),
@@ -444,20 +441,18 @@ async def revoke_pending_invitation(
         except Exception as e:
             logger.error("Failed to revoke Clerk invitation %s: %s", invitation.clerk_invitation_id, e)
 
+    email = invitation.email
     db.delete(invitation)
     db.commit()
 
-    actor_internal_id = _resolve_internal_user_id(db, ctx)
-    if actor_internal_id:
-        audit = AuditService(db)
-        audit.log(
-            workspace_id=workspace_id,
-            user_id=actor_internal_id,
-            action="invitation:revoked",
-            resource_type="invitation",
-            resource_id=str(invitation_id),
-            details={"email": invitation.email},
-        )
+    AuditService(db).log(
+        workspace_id=workspace_id,
+        user_id=None,  # the caller, filled in by the writer: a person, or a key
+        action="invitation:revoked",
+        resource_type="invitation",
+        resource_id=str(invitation_id),
+        details={"email": email},
+    )
     return {"status": "success"}
 
 

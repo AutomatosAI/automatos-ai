@@ -195,6 +195,7 @@ async def give_the_approval(db: Session, ctx: RequestContext, grant: ApprovalGra
     # makes the recorded yes visible to the gate AND durable even if the
     # resume itself crashes; the follow-up commit persists executed_result.
     db.commit()
+    _audit(db, ctx, "approval_grant:granted", grant)  # before the resume, which may raise
     # PRD-193 S4: for tool_call subjects this re-dispatches the stored call
     # (consume-then-execute against the now-committed grant).
     await _requeue_subject(db, grant)
@@ -202,7 +203,6 @@ async def give_the_approval(db: Session, ctx: RequestContext, grant: ApprovalGra
     with in_its_room(db, grant):  # PRD-289 §5.6: a room's line is posted under the card's room mark
         click_msg = said_in_the_chat(db, grant)  # PRD-256 FX-009: the chat's next turn reads what the click ran
     queue_room_approval_followup(db, grant, click_msg)
-    _audit(db, ctx, "approval_grant:granted", grant)
     await click_memory.remember_the_click(db, ctx, grant.id, APPROVED)  # P256-FIX-N13-4: the owner's click reaches what Auto knows
     return grant
 

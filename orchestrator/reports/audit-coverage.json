@@ -541,7 +541,9 @@
       "cloud_sync:created",
       "cloud_sync:updated"
     ],
-    "POST /api/cloud-documents/connections/{connection_id}/sync": "processing",
+    "POST /api/cloud-documents/connections/{connection_id}/sync": [
+      "document:created"
+    ],
     "POST /api/cloud-documents/rag/query": "reads",
     "POST /api/code-graph/index/github": [
       "code_project:created",
@@ -641,7 +643,9 @@
     "POST /api/documents/brand-kit/references": [
       "workspace:updated"
     ],
-    "POST /api/documents/brand-kit/style/read": "reads",
+    "POST /api/documents/brand-kit/style/read": [
+      "workspace:updated"
+    ],
     "POST /api/documents/bulk-team-access": [
       "document:updated"
     ],
@@ -914,7 +918,7 @@
       "app_trigger:created"
     ],
     "POST /api/shopify/connect": [
-      "workspace:updated"
+      "workspace:store_connected"
     ],
     "POST /api/shopify/deactivate": [
       "workspace:updated"
@@ -923,9 +927,7 @@
     "POST /api/shopify/provision": [
       "workspace:created"
     ],
-    "POST /api/shopify/sync": [
-      "workspace:updated"
-    ],
+    "POST /api/shopify/sync": "machine",
     "POST /api/shopify/sync/orders/start": "processing",
     "POST /api/shopify/sync/products/start": "processing",
     "POST /api/sites": [
@@ -1147,11 +1149,11 @@
     "POST /api/v1/memory/profiles": [
       "memory_profile:created"
     ],
-    "POST /api/v1/mobile/devices": "machine",
-    "POST /api/v1/mobile/devices/{device_id}/rotate": "machine",
-    "POST /api/v1/mobile/digest/now": [
-      "mobile:digest_now"
+    "POST /api/v1/mobile/devices": [
+      "device:registered"
     ],
+    "POST /api/v1/mobile/devices/{device_id}/rotate": "machine",
+    "POST /api/v1/mobile/digest/now": "own_choice",
     "POST /api/v1/mobile/pair": [
       "device:paired"
     ],
@@ -1313,7 +1315,7 @@
     ],
     "POST /api/workspace-move/import/preview": "reads",
     "POST /api/workspaces/current/onboarding/reset": [
-      "agent:deleted"
+      "workspace:onboarding_reset"
     ],
     "POST /api/workspaces/current/orchestrator/reset": [
       "workspace:updated"

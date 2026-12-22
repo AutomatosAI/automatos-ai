@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
@@ -15,11 +16,21 @@ from core.database.database import engine
 VERSIONS = Path(__file__).resolve().parents[1] / "alembic" / "versions"
 
 
+class InATransaction(Operations):
+    """An index is built without a lock, which cannot be done inside a transaction: here, the plain way."""
+
+    def execute(self, statement, *args, **kwargs):
+        plain = statement.replace(" CONCURRENTLY", "") if isinstance(statement, str) else statement
+        return super().execute(plain, *args, **kwargs)
+
+
 def _load(name, conn):
     spec = importlib.util.spec_from_file_location(name, VERSIONS / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    module.op = Operations(MigrationContext.configure(conn))
+    context = MigrationContext.configure(conn)
+    context.autocommit_block = nullcontext
+    module.op = InATransaction(context)
     return module
 
 
@@ -37,7 +48,8 @@ def _shape(conn):
     columns = {column["name"]: str(column["type"]) for column in inspector.get_columns("audit_logs")}
     receipts = inspector.has_table("audit_receipts") and {
         column["name"]: (str(column["type"]), column["nullable"]) for column in inspector.get_columns("audit_receipts")}
-    return columns, len(inspector.get_foreign_keys("audit_logs")), receipts
+    indexes = {index["name"] for index in inspector.get_indexes("audit_logs")}
+    return columns, len(inspector.get_foreign_keys("audit_logs")), receipts, indexes
 
 
 def test_down_and_up_again_gives_what_the_models_declare(steps):
@@ -50,8 +62,9 @@ def test_down_and_up_again_gives_what_the_models_declare(steps):
     conn.execute(text("INSERT INTO audit_logs (workspace_id, user_id, action) VALUES (NULL, 2000000000, 'gdpr:erasure')"))
     guard.downgrade()
     migration.downgrade()
-    columns, foreign_keys, receipts = _shape(conn)
+    columns, foreign_keys, receipts, indexes = _shape(conn)
     assert foreign_keys == 2 and not receipts and "actor_erased" not in columns
+    assert "ix_audit_logs_user" in declared[3] and "ix_audit_logs_user" not in indexes
     assert conn.execute(text("SELECT count(*) FROM audit_logs WHERE user_id = 2000000000")).scalar() == 0
     migration.upgrade()
     assert _shape(conn) == declared
