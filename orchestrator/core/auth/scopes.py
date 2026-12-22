@@ -143,6 +143,10 @@ ROOMS_MANAGE = "rooms:manage"
 # MCP and the dashboard routes. No key sees a figure: a feed's answer is its outline.
 DASHBOARDS_READ = "dashboards:read"
 DASHBOARDS_WRITE = "dashboards:write"
+# PRD-316: the Executor's module collects the changes it is asked for, sends each one back written out, and
+# reports what it did (api/changes_executor.py). It opens those four routes alone: a key with it cannot sign,
+# approve or ask for a change.
+CHANGES_EXECUTE = "changes:execute"
 
 # PRD-195 S8 (G1): SDK scopes speak the canonical vocabulary — the legacy
 # workflows:* strings are renamed to missions:* + playbooks:* (CLAUDE.md §10).
@@ -227,4 +231,5 @@ VALID_PERMISSIONS: List[str] = [
     ROOMS_MANAGE,
     DASHBOARDS_READ,  # PRD-300: a server key reads and builds dashboards, and sees no figure
     DASHBOARDS_WRITE,
+    CHANGES_EXECUTE,  # PRD-316: the Executor collects, drafts and reports changes; it approves none
 ]

@@ -291,7 +291,9 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # prd311_w1_allow_agent_read_20261216 — channel_connections.slack_team_id, and one connection per Slack team.
 # 2026-12-22 (PRD-307 Wave 1): prd307_w1_workspace_budgets_20261222 chains onto
 # prd314_slack_team_id_20261222 — the tables of a workspace's spending limits, spend, reservations and alerts.
-EXPECTED_HEAD = "prd307_w1_workspace_budgets_20261222"
+# 2026-12-22 (PRD-316 Wave 1): prd316_w1_signed_changes_20261222 chains onto prd307_w1_workspace_budgets_20261222 —
+# change_proposals, approver_keys and change_executors: a change a person signs before the Executor applies it.
+EXPECTED_HEAD = "prd316_w1_signed_changes_20261222"
 
 
 def _literal(node: ast.AST):
