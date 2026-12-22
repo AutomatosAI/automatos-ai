@@ -1,6 +1,6 @@
 # PRD-313: An audit trail a data protection officer can sign off
 
-**Status:** Draft, 22 Dec 2026. Nothing is built. §9 needs the maintainer's answers before Wave 2 starts.
+**Status:** Ready for review, 22 Dec 2026. Nothing is built. The decisions in §9 are Dave's, given on 22 Dec 2026. One check is open: a DPO confirms D1 before Wave 2 ships.
 **Owner:** Dave Arthur · **Reviewer:** Gerard Kavanagh
 **Grounded on:** `automatos-ai` `main @ f77cc2ee7`, read on 22 Dec 2026.
 **Labels:** **[T]** read in code at `f77cc2ee7`; **[M]** measured by a script on that commit (method in §10); **[S]** tried on a throwaway PostgreSQL 16 on 22 Dec 2026; **[U]** unverified.
@@ -145,7 +145,7 @@ A chain that cannot forget would block a person's right to erasure. The rule:
 
 When a workspace is deleted, its audit rows are kept in this scrubbed form until retention removes them. This replaces today's cascade (G8) and matches what `credential_audit_logs` already does.
 
-Whether a kept digest and pseudonym are acceptable under GDPR is our reading, not legal advice. **[U]** A DPO should confirm it (§9, Q1).
+Whether a kept digest and pseudonym are acceptable under GDPR is our reading, not legal advice. **[U]** A DPO confirms it before Wave 2 ships (§9, D1).
 
 ### 4.8 Retention and legal hold (Wave 3)
 
@@ -174,11 +174,11 @@ The Governance audit pane becomes the single view:
 | Coverage, actor, tool actions (4.1 to 4.4) | Yes | Yes | Yes |
 | Append-only, seals, check (4.5 to 4.7) | Yes | Yes | Yes |
 | One view and evidence export (4.9) | Yes | Yes | Yes |
-| Retention override, legal hold (4.8) | Q3 | Q3 | Yes |
-| Feed (4.10) | Q3 | Q3 | Yes |
+| Retention override, legal hold (4.8) | Yes | Yes | Yes |
+| Feed (4.10) | Yes | Yes | Yes |
 | Managed delivery to monitoring and write-once storage | No | No | Yes, built in the enterprise edition |
 
-The recommendation is that trust in the record is free, and delivering it into a company's own systems is paid for.
+Trust in the record is free. Delivering it into a company's own systems is paid for (§9, D3).
 
 ## 6. Waves and stories
 
@@ -196,7 +196,7 @@ Each wave ships on its own, in pull requests of one story or less.
 
 ### Wave 2: it can be trusted
 
-- **US-201 Erasure and deletion paths.** *Done when:* every path that deletes a workspace or user goes through one function, the scrubbed rows stay, and a receipt is written.
+- **US-201 Erasure and deletion paths.** *Done when:* every path that deletes a workspace or user goes through one function, the scrubbed rows stay, a receipt is written, and a DPO has confirmed D1.
 - **US-202 The append-only guard.** *Done when:* UPDATE, DELETE and TRUNCATE are refused, and retention, erasure, workspace delete and user delete pass on a real PostgreSQL.
 - **US-203 Seals.** *Done when:* a row that commits late is sealed, two workers cannot fork a chain, and existing rows are sealed once, marked "sealed on upgrade".
 - **US-204 Checking.** *Done when:* tests that edit, delete, insert and reorder rows are each reported, and an erased row with a receipt is not.
@@ -231,15 +231,17 @@ Each wave ships on its own, in pull requests of one story or less.
 - A tampering test (edit, delete, insert, reorder, rewrite the chain) is caught in every case that 4.6 says is shown.
 - A DPO, or someone acting as one, answers "who changed this agent, and what was it before?" and "prove this log is unaltered" without help. No DPO has been asked yet **[U]**.
 
-## 9. Questions for the maintainer
+## 9. Decisions
 
-AGENTS.md asks for a maintainer's yes before a migration that changes existing data, or a change to how user data is removed. Waves 2 and 3 do both.
+Given by Dave on 22 Dec 2026. Waves 2 and 3 change existing data and how user data is removed, which AGENTS.md says needs a maintainer's yes. Approving this document gives it.
 
-- **Q1.** May scrubbed audit rows stay after a workspace is deleted? *Recommended: yes, until retention removes them, as credential logs already do. Ask a DPO to confirm.*
-- **Q2.** Should a change fail when its audit row cannot be written? *Recommended: yes, for changes to stored data.*
-- **Q3.** Are legal hold, the retention override and the feed in open core or enterprise only? *Recommended: hold and override in core, because erasure code has to respect them. The feed in core, and managed delivery in enterprise.*
-- **Q4.** Should local and hosted installs record agent actions by default? *Recommended: yes, for write and destructive tools and connected apps.*
-- **Q5.** Is one minute an acceptable time before a row is sealed? *Recommended: yes, as a setting.*
+| # | Decision | Why |
+| --- | --- | --- |
+| **D1** | Scrubbed audit rows stay after a workspace is deleted, until retention removes them | Credential logs already work this way (PRD-309 D8). **Open check:** a DPO confirms it before Wave 2 ships. If the answer is no, the rows are deleted with the workspace and only the receipt stays |
+| **D2** | A change to stored data fails when its audit row cannot be written | Otherwise the log cannot claim to be complete |
+| **D3** | Legal hold, the retention override and the feed are in open core. Managed delivery to monitoring and write-once storage is enterprise only | Erasure code has to respect a hold, so the hold belongs beside it |
+| **D4** | Every edition records agent actions by default: write and destructive tools, and connected apps | What an agent changed is the first thing an owner asks |
+| **D5** | New rows are sealed every minute, as a setting | It keeps the unsealed window short without slowing each change |
 
 ## 10. How the figures were made
 
