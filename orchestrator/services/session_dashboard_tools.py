@@ -85,7 +85,9 @@ DASHBOARD_TOOL_SPECS: Tuple[Dict[str, Any], ...] = (
         "list_dashboard_sources",
         "List what a dashboard's feeds can read: core's named reads with their parameters, the record types of the "
         "workspace's modules, its telemetry datasources and its connected apps. Call it first; call it again with app "
-        "for that app's read actions, what each takes and the fields it answers.",
+        "for that app's read actions, what each takes and the fields it answers. With search set to one action's "
+        "whole name, a parameter that names one of the workspace's own things (a GA4 property) comes with choices: "
+        "put a choice's id in params.",
         sources_parameters(), reads_only=True,
     ),
     _spec(
