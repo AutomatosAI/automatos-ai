@@ -354,7 +354,11 @@ FAMILIES: Tuple[Tuple[FrozenSet[str], Backs], ...] = (
     (frozenset({"booked"}), _any(_placed("book", "booking", "bookings"), _CALENDAR)),
     (frozenset({"ordered", "purchased"}), _placed("order", "orders", "purchase", "purchases")),
     (frozenset({"paid"}), _placed("pay", "payment", "payments", "charge", "charges")),
-    (frozenset({"connected", "linked"}), _any(_connected, _starts("link_", "install_", "update_"))),
+    (frozenset({"connected"}), _any(_connected, _starts("link_", "install_", "update_"))),
+    # PRD-312 US-312-02: "linked" is backed by task-linked room creation without widening "connected".
+    (frozenset({"linked"}), _any(_connected, _starts("link_", "install_", "update_"), _says("linked"))),
+    # PRD-312 US-312-02: opening a room (or war-room incident) backs "I've opened ...".
+    (frozenset({"opened"}), _starts("create_room", "open_")),
     # PRD-286 Wave 4: an app disconnected is said only by a disconnect (platform_disconnect_app).
     (frozenset({"disconnected"}), _starts("disconnect_")),
 )

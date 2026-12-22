@@ -127,6 +127,8 @@ SIGN_IN_LINK_ONLY = "sign-in link given, not connected yet"
 # call. ``APP_CONNECTED`` is a connect's ``status`` when the app is connected outright.
 ASSIGN_APP = "platform_assign_tool_to_agent"
 APP_CONNECTED = "connected"
+# PRD-312 US-312-02: platform_create_room carries linked_task_id when it bidirectionally linked a ticket.
+TASK_LINKED = "task_linked"
 
 
 def answers_in(result: Any) -> List[Dict[str, Any]]:
@@ -201,6 +203,22 @@ def result_effects(result: Any) -> Tuple[str, ...]:
     return effects
 
 
+def _create_room_effects(action: str, result: Any) -> Tuple[str, ...]:
+    """A ``platform_create_room`` call that newly linked a board task (PRD-312 US-312-02)."""
+    if str(action).strip() != "platform_create_room":
+        return ()
+    for answer in answers_in(result):
+        linked_tid = answer.get("linked_task_id")
+        if (
+            isinstance(linked_tid, int)
+            and not isinstance(linked_tid, bool)
+            and linked_tid > 0
+            and answer.get("already_linked") is not True
+        ):
+            return (TASK_LINKED,)
+    return ()
+
+
 def _sign_in_effects(action: str, result: Any) -> Tuple[str, ...]:
     """A ``platform_connect_app`` whose answer is a sign-in link (PRD-286 Wave 4): ``SIGN_IN_NEEDED``;
     () for any other call, whatever its answer's ``status`` says."""
@@ -212,7 +230,7 @@ def _sign_in_effects(action: str, result: Any) -> Tuple[str, ...]:
 def done_effects(action: str, params: Any, result: Any) -> Tuple[str, ...]:
     """What a call that ran did: its params' effects (less a status its answer says was
     ignored, FX-013) and its answer's."""
-    said = result_effects(result) + _sign_in_effects(action, result)
+    said = result_effects(result) + _sign_in_effects(action, result) + _create_room_effects(action, result)
     if STATUS_IGNORED_SAID in said and isinstance(params, dict):
         params = {key: value for key, value in params.items() if key != "status"}
     return call_effects(action, params) + said
@@ -237,5 +255,5 @@ def call_params(tool_name: str, tool_args: Dict[str, Any]) -> Dict[str, Any]:
 
 
 __all__ = ["APP_CONNECTED", "ASSIGN_APP", "CONNECT_APP", "DOCUMENT_MAKES", "GIVEN_AGAIN", "MAKE_REFUSED", "NOT_A_STANDING_RULE", "REVIEWED_BY_YOU", "RUNS_AGAIN_SAID", "SANDBOX_EXEC",
-           "SENT_BACK_SAID", "SIGN_IN_LINK_ONLY", "SIGN_IN_NEEDED", "STATUS_IGNORED_SAID", "STATUS_WORDS", "STEPS_CHECKED", "STEPS_UNCHECKED", "answers_in", "call_effects",
+           "SENT_BACK_SAID", "SIGN_IN_LINK_ONLY", "SIGN_IN_NEEDED", "STATUS_IGNORED_SAID", "STATUS_WORDS", "STEPS_CHECKED", "STEPS_UNCHECKED", "TASK_LINKED", "answers_in", "call_effects",
            "call_params", "command_exit_reason", "command_failed", "done_effects", "is_sandbox_exec", "refused_effects", "result_effects", "what_it_said"]

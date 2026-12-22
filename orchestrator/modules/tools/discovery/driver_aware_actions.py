@@ -42,6 +42,7 @@ DRIVER_AWARE_ACTIONS: Tuple[str, ...] = (
     "platform_submit_marketplace_agent",              # a trusted person's submission is published at once
     "platform_ask_interview",                         # PRD-306: an interview needs a person to answer it
     "platform_update_widget_config",                  # REST asks workspace:manage of the person who asked
+    "platform_create_room",                           # PRD-312 US-312-02: driving human opens & owns the room
 )
 
 __all__ = ["DRIVER_AWARE_ACTIONS"]
