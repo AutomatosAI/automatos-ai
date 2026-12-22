@@ -13,7 +13,7 @@ import Link from 'next/link'
 import { Button } from '@/components/ui/button'
 import {
   DESTRUCTIVE_OUTLINE_BUTTON, FOCUS_RING, OUTLINE_BUTTON, StateChip, type ChipTone,
-} from '@/components/settings/parts/chips'
+} from '@/components/shared/fold/chips'
 import { ConfirmWithTick } from '@/components/settings/parts/confirm-with-tick'
 import { useInstantSave } from '@/components/settings/parts/use-instant-save'
 import { deleteDraft, type PromptChange, type PromptTestRunSummary, type PromptVersion } from '@/lib/api/system-prompts'

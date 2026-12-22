@@ -7,7 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy } from "lucide-react";
 
-import { OUTLINE_BUTTON } from "@/components/settings/parts/chips";
+import { OUTLINE_BUTTON } from "@/components/shared/fold/chips";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ADDRESS_COPIED, COPIED_SHOWN_MS, COPY_ADDRESS } from "./copy";

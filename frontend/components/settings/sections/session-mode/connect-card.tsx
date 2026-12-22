@@ -9,10 +9,10 @@
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 
-import { PART_BUTTON } from '@/components/settings/parts/chips'
+import { PART_BUTTON } from '@/components/shared/fold/chips'
 import { NOT_SAVED_FALLBACK } from '@/components/settings/parts/parts-copy'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
-import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { useInstantSave } from '@/components/settings/parts/use-instant-save'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'

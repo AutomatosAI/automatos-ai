@@ -2,7 +2,7 @@
 
 /** PRD-293 US-407 — the list's search box and environment filter (both kept from today's tab). */
 import { Input } from '@/components/ui/input'
-import { FOCUS_RING } from '@/components/settings/parts/chips'
+import { FOCUS_RING } from '@/components/shared/fold/chips'
 import { cn } from '@/lib/utils'
 
 import { ALL_ENVIRONMENTS, ENVIRONMENTS, ENVIRONMENT_LABEL, SEARCH_LABEL, SEARCH_PLACEHOLDER } from './copy'

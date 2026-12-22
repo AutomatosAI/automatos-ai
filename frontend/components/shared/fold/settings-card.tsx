@@ -21,7 +21,7 @@ import { Building2, ChevronDown, ChevronRight } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { FOCUS_RING, StateChip, UnsavedChip } from './chips'
 import { OPEN_FOLD_EVENT } from './open-folds'
-import { CHANGED, CLOSE_ALL, FOR_THE_WHOLE_INSTALL, OPEN_ALL } from './parts-copy'
+import { CHANGED, CLOSE_ALL, FOR_THE_WHOLE_INSTALL, OPEN_ALL } from './fold-copy'
 import type { CardState } from './use-card-state'
 
 interface CardContent {

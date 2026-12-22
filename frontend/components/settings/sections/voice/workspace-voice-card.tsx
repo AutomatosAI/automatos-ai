@@ -7,7 +7,7 @@
  * editor or a viewer reads the state as words, with who can change it (D29, §4.10).
  */
 import { LOCKED_BY_OPERATOR } from '@/components/settings/parts/parts-copy'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import { SwitchRow } from '@/components/settings/parts/switch-row'
 import { WORKSPACE_CATEGORY, settingAnchor } from '@/components/settings/shell/settings-register'
 import { LIVE_REASON_SENTENCES } from '@/lib/voice/live/refusal'

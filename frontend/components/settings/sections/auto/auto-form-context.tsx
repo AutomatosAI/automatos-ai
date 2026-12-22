@@ -8,7 +8,7 @@
  */
 import { createContext, useContext, type ReactNode } from 'react'
 
-import { ChangedMark } from '@/components/settings/parts/chips'
+import { ChangedMark } from '@/components/shared/fold/chips'
 import { RefusedLine } from '@/components/settings/parts/save-status'
 import { SettingRow } from '@/components/settings/parts/setting-row'
 import type { RowIds } from '@/components/settings/parts/setting-row'

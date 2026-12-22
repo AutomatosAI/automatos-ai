@@ -9,11 +9,11 @@
  * opened on the section already open, Back and Forward: ./use-address-hash.ts), this scrolls to the target once:
  * at once when it is drawn, or as soon as it appears (a section draws most parts after its reads land, a folded
  * card after it opens), for at most `HASH_WAIT_MS`. A target inside a closed card opens the card first
- * (../parts/open-folds.ts), and is scrolled to once it shows.
+ * (components/shared/fold/open-folds.ts), and is scrolled to once it shows.
  */
 import { useEffect } from 'react'
 
-import { isFoldedAway, openFoldsFor } from '@/components/settings/parts/open-folds'
+import { isFoldedAway, openFoldsFor } from '@/components/shared/fold/open-folds'
 import { useAddressHash } from './use-address-hash'
 
 /** How long a section's parts may take to appear before the hash is given up on. */

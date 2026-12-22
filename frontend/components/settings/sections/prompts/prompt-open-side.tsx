@@ -10,7 +10,7 @@ import { useState } from 'react'
 import Link from 'next/link'
 
 import { Button } from '@/components/ui/button'
-import { FOCUS_RING, OUTLINE_BUTTON } from '@/components/settings/parts/chips'
+import { FOCUS_RING, OUTLINE_BUTTON } from '@/components/shared/fold/chips'
 import { SideCard } from '@/components/settings/parts/section-frame'
 import type { StoredPrompt } from '@/lib/api/system-prompts'
 import { cn } from '@/lib/utils'

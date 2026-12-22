@@ -10,8 +10,8 @@
 import Link from 'next/link'
 import { ArrowLeft } from 'lucide-react'
 
-import { FOCUS_RING } from '@/components/settings/parts/chips'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { FOCUS_RING } from '@/components/shared/fold/chips'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import { ModuleAction } from '@/components/settings/modules/module-action'
 import { ModuleRoomCrews, moduleHasRoomsPart } from '@/components/settings/modules/module-room-crews'
 import { NewerDefaults } from '@/components/settings/modules/newer-defaults'

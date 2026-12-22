@@ -10,7 +10,7 @@
 import { SectionFrame } from '@/components/settings/parts/section-frame'
 import type { LoadingCards } from '@/components/settings/parts/section-frame'
 import { SettingRow } from '@/components/settings/parts/setting-row'
-import { OpenCloseAll, SettingsCard } from '@/components/settings/parts/settings-card'
+import { OpenCloseAll, SettingsCard } from '@/components/shared/fold/settings-card'
 import type { SectionBodyProps } from '@/components/settings/shell/section-bodies'
 import { DefaultFolderCard, PermissionModeCard } from './choice-cards'
 import { ConnectCard } from './connect-card'

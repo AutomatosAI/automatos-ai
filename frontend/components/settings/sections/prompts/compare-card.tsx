@@ -7,7 +7,7 @@
  */
 import { useState } from 'react'
 
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import type { PromptVersion } from '@/lib/api/system-prompts'
 
 import { COMPARE_FAILED, COMPARE_FROM, COMPARE_LINE, COMPARE_TITLE, COMPARE_TO, NO_DIFFERENCE, versionOption } from './copy'

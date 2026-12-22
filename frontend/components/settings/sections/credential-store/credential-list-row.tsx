@@ -8,7 +8,7 @@
  */
 import Link from 'next/link'
 
-import { FOCUS_RING, StateChip } from '@/components/settings/parts/chips'
+import { FOCUS_RING, StateChip } from '@/components/shared/fold/chips'
 import { setWhenLine } from '@/components/settings/parts/parts-copy'
 import { ToolLogo } from '@/components/ui/tool-logo'
 import type { CredentialType } from '@/lib/api/credentials'

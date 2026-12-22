@@ -8,7 +8,7 @@ import { useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { OUTLINE_BUTTON } from './chips'
-import { SHOW_MORE, shownOf } from './parts-copy'
+import { SHOW_MORE, shownOf } from './fold-copy'
 
 /** The rows a list shows first, and how many each "Show more" adds. */
 export const LIST_PAGE_SIZE = 20

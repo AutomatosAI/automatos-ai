@@ -39,7 +39,7 @@ async function openPage(page: Page, target: LongPage, { size, hash = '' }: Openi
   await target.expectDrawn(page)
 }
 
-/** The header of a folding card (components/settings/parts/settings-card.tsx): its title, as a button. */
+/** The header of a folding card (components/shared/fold/settings-card.tsx): its title, as a button. */
 function foldButton(card: Locator): Locator {
   return card.locator('h2 > button[aria-expanded]')
 }

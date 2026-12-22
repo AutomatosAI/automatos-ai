@@ -11,15 +11,15 @@
  */
 import { useState } from 'react'
 
-import { StateChip } from '@/components/settings/parts/chips'
+import { StateChip } from '@/components/shared/fold/chips'
 import { SettingRow } from '@/components/settings/parts/setting-row'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import { settingAnchor } from '@/components/settings/shell/settings-register'
 import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import { DraftRefusal } from '@/components/shared/page/draft/draft-model'
 import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
 import { Button } from '@/components/ui/button'
-import { OUTLINE_BUTTON } from '@/components/settings/parts/chips'
+import { OUTLINE_BUTTON } from '@/components/shared/fold/chips'
 import { Textarea } from '@/components/ui/textarea'
 import {
   EMPTY_CONFIRM, EMPTY_NOT_CONFIRMED, EMPTY_TITLE, EMPTY_WARNING, LIST_HELP, LIST_LABEL, LIST_LINE, LIST_PART_LABEL,

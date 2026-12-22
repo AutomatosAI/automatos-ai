@@ -10,7 +10,7 @@ import { useCallback, useState } from 'react'
 
 import { SettingRow } from '@/components/settings/parts/setting-row'
 import type { RowIds } from '@/components/settings/parts/setting-row'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import { editsSinceSave } from '@/components/settings/parts/edits-since-save'
 import { Choice } from '@/components/settings/sections/auto/controls'
 import { useDraftPart } from '@/components/shared/page/draft/draft-registry'

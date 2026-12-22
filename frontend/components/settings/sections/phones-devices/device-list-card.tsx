@@ -8,7 +8,7 @@
  */
 import { useState } from 'react'
 
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import type { MobileDevice } from '@/hooks/use-mobile-devices'
 
 import { DEVICES_TITLE, LIST_REFUSED, NO_DEVICES, devicesLine } from './copy'

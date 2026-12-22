@@ -10,7 +10,7 @@ import Link from 'next/link'
 import { ArrowLeft } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 
-import { FOCUS_RING } from '@/components/settings/parts/chips'
+import { FOCUS_RING } from '@/components/shared/fold/chips'
 import { useDraft } from '@/components/shared/page/draft/draft-registry'
 import { LeaveDialog } from '@/components/shared/page/draft/leave-dialog'
 import { LEAVE_TITLE, unsavedQuestion } from '@/components/shared/page/page-copy'

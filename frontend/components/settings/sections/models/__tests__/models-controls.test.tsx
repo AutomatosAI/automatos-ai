@@ -50,7 +50,8 @@ import { INSTALL_DEPLOYMENTS, NAME_A_DEPLOYMENT } from '@/components/settings/mo
 import { ADD_MODELS, LIMIT_TITLE, removeFromList } from '@/components/settings/models/limit/limit-copy'
 import { ALL_MODELS_TITLE } from '@/components/settings/models/models-copy'
 import { OWN_SERVER_LABEL } from '@/components/settings/own-server/own-server-types'
-import { FOR_THE_WHOLE_INSTALL, REMOVE, REPLACE, SAVE_KEY, newValueLabel } from '@/components/settings/parts/parts-copy'
+import { REMOVE, REPLACE, SAVE_KEY, newValueLabel } from '@/components/settings/parts/parts-copy'
+import { FOR_THE_WHOLE_INSTALL } from '@/components/shared/fold/fold-copy'
 import { resetProviderRegistryCache } from '@/hooks/use-provider-registry'
 import {
   ADD_A_PROVIDER, ALL_LISTS_LABEL, API_KEY_LABEL, COHERE_KEY_LABEL, DEFAULT_LABEL, INSTALL_AREA_LABELS,

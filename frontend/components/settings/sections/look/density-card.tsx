@@ -6,7 +6,7 @@
  * member may change for themselves.
  */
 import { SettingRow } from '@/components/settings/parts/setting-row'
-import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { Choice } from '@/components/settings/sections/auto/controls'
 import { DENSITIES, MOTIONS } from '@/lib/studio-look/contract'
 import type { Density, Motion } from '@/lib/studio-look/contract'

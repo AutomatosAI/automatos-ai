@@ -14,7 +14,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { FOCUS_RING, OUTLINE_BUTTON, PART_BUTTON, TOUCH_TARGET } from './chips'
+import { FOCUS_RING, OUTLINE_BUTTON, PART_BUTTON, TOUCH_TARGET } from '@/components/shared/fold/chips'
 import {
   CANCEL, NEW_VALUE_PLACEHOLDER, OLD_KEY_STAYS, REMOVE, REMOVE_SECRET_BODY, SECRET_NOT_SET, SECRET_SET, newValueLabel,
   removeSecretTitle,

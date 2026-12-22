@@ -6,7 +6,7 @@
  * not here: see the Secrets card.
  */
 import { SettingRow } from '@/components/settings/parts/setting-row'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 
 import {
   DESCRIPTION_LABEL, DETAILS_LINE, DETAILS_TITLE, ENVIRONMENT_HELP, ENVIRONMENT_LABEL, NAME_LABEL, TAGS_HELP, TAGS_LABEL, TYPE_LABEL,

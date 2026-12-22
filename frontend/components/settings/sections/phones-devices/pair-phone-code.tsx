@@ -13,7 +13,7 @@ import { useState } from 'react'
 import { Check, Copy } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import { OUTLINE_BUTTON } from '@/components/settings/parts/chips'
+import { OUTLINE_BUTTON } from '@/components/shared/fold/chips'
 import type { PairingCode } from '@/hooks/use-mobile-devices'
 import { copyToClipboard } from '@/lib/utils'
 

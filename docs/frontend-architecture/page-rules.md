@@ -33,9 +33,9 @@ The parts are in `frontend/components/settings/parts/`:
 ### A folding card with its memory and an anchor
 
 ```tsx
-import { OpenCloseAll, SettingsCard } from '@/components/settings/parts/settings-card'
+import { OpenCloseAll, SettingsCard } from '@/components/shared/fold/settings-card'
 import { SettingRow } from '@/components/settings/parts/setting-row'
-import { useCardState } from '@/components/settings/parts/use-card-state'
+import { useCardState } from '@/components/shared/fold/use-card-state'
 
 // Outside the component: the list must be the same one on every render.
 const CARD_IDS = ['delivery', 'format'] as const
@@ -114,9 +114,9 @@ A figure is counted in one place, and every page reads it from there.
 
 ## Files
 
-- `frontend/components/settings/parts/settings-card.tsx`
-- `frontend/components/settings/parts/use-card-state.ts`
-- `frontend/components/settings/parts/open-folds.ts`
+- `frontend/components/shared/fold/settings-card.tsx`
+- `frontend/components/shared/fold/use-card-state.ts`
+- `frontend/components/shared/fold/open-folds.ts`
 - `frontend/components/settings/parts/setting-row.tsx`
 - `frontend/components/settings/parts/section-frame.tsx`
 - `frontend/components/settings/shell/use-scroll-to-hash.ts`

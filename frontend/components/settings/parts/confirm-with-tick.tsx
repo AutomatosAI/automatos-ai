@@ -12,7 +12,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
-import { OUTLINE_BUTTON, PART_BUTTON } from './chips'
+import { OUTLINE_BUTTON, PART_BUTTON } from '@/components/shared/fold/chips'
 import { CANCEL } from './parts-copy'
 
 /** The words of one confirm box; the section writes them. */

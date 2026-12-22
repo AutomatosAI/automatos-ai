@@ -10,8 +10,8 @@
  */
 import { useMemo } from 'react'
 
-import { useCardState } from '@/components/settings/parts/use-card-state'
-import type { CardOpening, CardState, CardsStart } from '@/components/settings/parts/use-card-state'
+import { useCardState } from '@/components/shared/fold/use-card-state'
+import type { CardOpening, CardState, CardsStart } from '@/components/shared/fold/use-card-state'
 import { isAnyPaired } from './session-mode-state'
 import type { HostRow } from './session-mode-state'
 

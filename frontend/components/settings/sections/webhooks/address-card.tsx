@@ -7,7 +7,7 @@
  * an example request and the body's common fields. A reader sees the address as text, with no copy button.
  */
 import { SettingRow } from "@/components/settings/parts/setting-row";
-import { SettingsCard } from "@/components/settings/parts/settings-card";
+import { SettingsCard } from "@/components/shared/fold/settings-card";
 import { Input } from "@/components/ui/input";
 import {
   ADDRESS_HELP, ADDRESS_LABEL, ADDRESS_LINE, ADDRESS_TITLE, COMMON_FIELDS, EXAMPLE_BODY, EXAMPLE_CONTENT_TYPE,

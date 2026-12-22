@@ -6,7 +6,7 @@
  */
 import Link from 'next/link'
 
-import { FOCUS_RING } from '@/components/settings/parts/chips'
+import { FOCUS_RING } from '@/components/shared/fold/chips'
 import { SideCard } from '@/components/settings/parts/section-frame'
 import { cn } from '@/lib/utils'
 import { KEY_LINE, KEY_LINK, KEY_TITLE } from './copy'

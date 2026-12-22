@@ -14,7 +14,7 @@
  */
 import { AlertTriangle } from 'lucide-react'
 
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import { AGENTS_ONLY_EDITORS, CANNOT_RUN_DESCRIPTION, CANNOT_RUN_FAILED, CANNOT_RUN_TITLE, cannotRunCount, moreCannotRun } from './agent-move-copy'
 import type { AgentCannotRun } from './agent-move-types'
 import { CannotRunRow, FallbackList } from './cannot-run-rows'

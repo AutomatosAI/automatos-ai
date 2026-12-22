@@ -6,7 +6,7 @@
  * no connection cannot be chosen; one that is not active can, with a word on it. Read-only, each value is text.
  */
 import { SettingRow } from '@/components/settings/parts/setting-row'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import { SwitchRow } from '@/components/settings/parts/switch-row'
 import { Button } from '@/components/ui/button'
 import { PLATFORM_LABEL } from '@/lib/channels/types'

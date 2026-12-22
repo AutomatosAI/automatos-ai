@@ -1,27 +1,8 @@
 /**
  * PRD-293 §4.5 to §4.7, §4.9, D24, D32 — the words the shared Settings parts own. A section passes its own
- * words (labels, help, summaries, what a reset changes); these are the ones every section shares.
+ * words (labels, help, summaries, what a reset changes); these are the ones every section shares. The words of the
+ * cards themselves, which other pages use too, are in `components/shared/fold/fold-copy.ts`.
  */
-
-/** The marks a row or a card carries. */
-export const CHANGED = 'Changed'
-export const UNSAVED = 'Unsaved'
-export const RESET = 'Reset'
-
-/** The Reset link's name for a screen reader: which row it resets. */
-export function resetLabel(label: string): string {
-  return `Reset ${label}`
-}
-
-/** Above a section's cards. */
-export const OPEN_ALL = 'Open all'
-export const CLOSE_ALL = 'Close all'
-
-/** Under a list that shows its first rows. */
-export const SHOW_MORE = 'Show more'
-export function shownOf(shown: number, total: number): string {
-  return `${shown} of ${total} shown`
-}
 
 /** Where a value comes from (§4.6): one chip per row. */
 export type ValueSource = 'default' | 'set_here' | 'environment'
@@ -85,6 +66,3 @@ export function setWhenLine(at: string | null | undefined, by: string | null | u
   if (day) return day
   return who ? `By ${who}` : null
 }
-
-/** The mark on an operator's card (§4.9). */
-export const FOR_THE_WHOLE_INSTALL = 'For the whole install'

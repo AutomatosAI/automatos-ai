@@ -8,7 +8,7 @@ import Link from 'next/link'
 import { Plus } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import { PART_BUTTON } from '@/components/settings/parts/chips'
+import { PART_BUTTON } from '@/components/shared/fold/chips'
 import type { SectionBodyProps } from '@/components/settings/shell/section-bodies'
 
 import { ADD_A_CREDENTIAL, NEW_VALUE } from './copy'

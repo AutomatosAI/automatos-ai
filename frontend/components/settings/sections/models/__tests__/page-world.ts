@@ -16,7 +16,7 @@ import { CANNOT_RUN_PATH } from '@/components/settings/models/agents/agent-move-
 import { LIMIT_PATH } from '@/components/settings/models/limit/limit-types'
 import type { LimitRead } from '@/components/settings/models/limit/limit-types'
 import { OWN_SERVER_LABEL } from '@/components/settings/own-server/own-server-types'
-import { FOLD_BODY_ATTRIBUTE } from '@/components/settings/parts/open-folds'
+import { FOLD_BODY_ATTRIBUTE } from '@/components/shared/fold/open-folds'
 import { SETTINGS_REGISTER } from '@/components/settings/shell/settings-register'
 import type { ProviderRegistry } from '@/hooks/use-provider-registry'
 import type { SystemSettingsByCategory } from '@/lib/api/system-settings'

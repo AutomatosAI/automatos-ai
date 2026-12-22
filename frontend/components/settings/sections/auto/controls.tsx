@@ -7,7 +7,7 @@
  */
 import type { ChangeEvent } from 'react'
 
-import { FOCUS_RING, TOUCH_TARGET } from '@/components/settings/parts/chips'
+import { FOCUS_RING, TOUCH_TARGET } from '@/components/shared/fold/chips'
 import type { RowIds } from '@/components/settings/parts/setting-row'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'

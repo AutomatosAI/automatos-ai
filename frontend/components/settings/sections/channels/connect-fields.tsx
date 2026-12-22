@@ -7,7 +7,7 @@
  * row's value as text and no input.
  */
 import { cn } from '@/lib/utils'
-import { FOCUS_RING, TOUCH_TARGET } from '@/components/settings/parts/chips'
+import { FOCUS_RING, TOUCH_TARGET } from '@/components/shared/fold/chips'
 import { SettingRow } from '@/components/settings/parts/setting-row'
 import type { ChannelConfigField, ChannelMode, ChannelPlatform } from '@/components/settings/channels/channel-types'
 

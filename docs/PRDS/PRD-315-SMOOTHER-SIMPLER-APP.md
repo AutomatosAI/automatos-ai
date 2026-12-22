@@ -303,8 +303,8 @@ The Before figures are from a real workspace, on the old code. The spec's figure
 
 ## 9. Technical notes
 
-- **The fold.** `useCardState` gains a storage key; the five sections that use it gain memory at once. When Wave 2 needs the fold outside Settings, `settings-card.tsx` and `use-card-state.ts` move to `components/shared/` and every importer moves with them, in one commit. No re-export is left behind.
-- **Open on a link.** A card's rows stay in the page while it is closed, so a hash can find one that is hidden. Before the page scrolls to it, every closed card around it is asked to open (`settings/parts/open-folds.ts`). A section writes no code for this: it gives the row or the card its `id`.
+- **The fold.** `useCardState` gains a storage key; the five sections that use it gain memory at once. When Wave 2 needs the fold outside Settings, `settings-card.tsx`, `use-card-state.ts` and what they draw with move to `components/shared/fold/` and every importer moves with them, in one commit. No re-export is left behind.
+- **Open on a link.** A card's rows stay in the page while it is closed, so a hash can find one that is hidden. Before the page scrolls to it, every closed card around it is asked to open (`shared/fold/open-folds.ts`). A section writes no code for this: it gives the row or the card its `id`.
 - **Counts.** Reuse the existing summary routes. A new route is a last resort and goes in the route manifest.
 - **File size.** `chat.tsx`, `board-task-viewer.tsx`, `analytics-costs.tsx` and `execution-kitchen.tsx` are over or near the limit. Work in them moves code out before it adds any.
 - **Work in flight.** Open pull requests touch Settings > Channels and Limits, the notification bell, Governance > Audit and the dashboard editor. This PRD's branches take main in before each push.

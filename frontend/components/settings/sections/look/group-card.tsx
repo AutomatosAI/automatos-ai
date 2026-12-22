@@ -10,10 +10,10 @@
  */
 import type { ReactNode } from 'react'
 
-import { StateChip } from '@/components/settings/parts/chips'
+import { StateChip } from '@/components/shared/fold/chips'
 import { SettingRow } from '@/components/settings/parts/setting-row'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
-import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { Switch } from '@/components/ui/switch'
 import type { LockableGroup } from '@/lib/studio-look/contract'
 import { setLock } from '@/lib/studio-look/draft'

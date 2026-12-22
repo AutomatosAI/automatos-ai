@@ -13,10 +13,10 @@ import {
   CLOUD_LEDE, CLOUD_LEDE_THEMES_ONLY, CLOUD_TITLE, NOT_SYNCED_YET, SYNC_NOW, SYNC_OFF, TURN_OFF, TURN_OFF_ENTERPRISE,
   countsLine, itemsHeldLine,
 } from '@/components/marketplace/cloud/copy'
-import { OUTLINE_BUTTON } from '@/components/settings/parts/chips'
+import { OUTLINE_BUTTON } from '@/components/shared/fold/chips'
 import { SideCard } from '@/components/settings/parts/section-frame'
 import { SettingRow } from '@/components/settings/parts/setting-row'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import { Button } from '@/components/ui/button'
 import { useCloudSync } from '@/hooks/use-cloud-sync'
 import { isEnterprise } from '@/lib/edition-name'

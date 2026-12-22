@@ -5,7 +5,7 @@
  * one has stopped working, and each channel's outcome with the server's sentence for it. A channel whose step
  * failed says so, and the replace stands. Done closes it.
  */
-import { OUTLINE_BUTTON, StateChip, type ChipTone } from "@/components/settings/parts/chips";
+import { OUTLINE_BUTTON, StateChip, type ChipTone } from "@/components/shared/fold/chips";
 import { SideCard } from "@/components/settings/parts/section-frame";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

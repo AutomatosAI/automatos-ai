@@ -11,8 +11,8 @@
  */
 import { useMemo, useState } from 'react'
 
-import { OpenCloseAll } from '@/components/settings/parts/settings-card'
-import { useCardState } from '@/components/settings/parts/use-card-state'
+import { OpenCloseAll } from '@/components/shared/fold/settings-card'
+import { useCardState } from '@/components/shared/fold/use-card-state'
 import { editsSinceSave } from '@/components/settings/parts/edits-since-save'
 import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
 import { WhatAutoDependsOn, autoCardStart, useWhatAutoDependsOn } from '@/components/settings/what-auto-depends-on'

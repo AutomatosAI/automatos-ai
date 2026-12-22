@@ -9,8 +9,8 @@
  * PRD-293 US-406: drawn as one card of Billing's main column, under the anchor `#plans` the server's links name.
  * PRD-315 1.14: closed, it says the plan the workspace is on and how many there are.
  */
-import { SettingsCard } from '@/components/settings/parts/settings-card'
-import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import type { BillingPlan, BillingPlans } from '@/hooks/use-billing-plans'
 import { PLANS_ANCHOR, PLANS_LINE, PLANS_TITLE, plansSummary } from './copy'
 import { PlanCard } from './plan-card'

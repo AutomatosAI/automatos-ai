@@ -8,7 +8,7 @@
 import type { ReactNode } from 'react'
 
 import { cn } from '@/lib/utils'
-import { CHANGED, RESET, UNSAVED, resetLabel } from './parts-copy'
+import { CHANGED, RESET, UNSAVED, resetLabel } from './fold-copy'
 
 /** Keyboard focus, the same on every part. */
 export const FOCUS_RING = 'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background'

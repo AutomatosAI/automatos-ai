@@ -9,7 +9,7 @@ import { Button } from '@/components/ui/button'
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
 } from '@/components/ui/dialog'
-import { OUTLINE_BUTTON, PART_BUTTON } from '@/components/settings/parts/chips'
+import { OUTLINE_BUTTON, PART_BUTTON } from '@/components/shared/fold/chips'
 import { CANCEL } from '@/components/settings/parts/parts-copy'
 import { RefusedLine } from '@/components/settings/parts/save-status'
 import { useInstantSave } from '@/components/settings/parts/use-instant-save'

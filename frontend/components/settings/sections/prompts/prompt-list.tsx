@@ -8,8 +8,8 @@
  */
 import { useState } from 'react'
 
-import { SettingsCard } from '@/components/settings/parts/settings-card'
-import { ShowMore, useFirstRows } from '@/components/settings/parts/show-more'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
+import { ShowMore, useFirstRows } from '@/components/shared/fold/show-more'
 
 import { FILTERED_FAILED, LIST_LINE, LIST_TITLE, NO_MATCH, NO_PROMPTS } from './copy'
 import { PromptFiltersBar } from './prompt-filters'

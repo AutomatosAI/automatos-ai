@@ -12,7 +12,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 
 import type { ApiKeyOut } from '@/components/settings/api-keys-types'
-import { OPEN_ALL } from '@/components/settings/parts/parts-copy'
+import { OPEN_ALL } from '@/components/shared/fold/fold-copy'
 import type { ProviderRegistry, ProviderSpec } from '@/hooks/use-provider-registry'
 import type { ModelPolicy, ModelPolicyControl } from '@/lib/api/model-policy'
 import type { SystemSetting } from '@/lib/api/system-settings'

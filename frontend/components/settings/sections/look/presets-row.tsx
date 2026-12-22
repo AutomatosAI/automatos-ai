@@ -9,9 +9,9 @@
  */
 import type { CSSProperties } from 'react'
 
-import { FOCUS_RING } from '@/components/settings/parts/chips'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
-import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import { FOCUS_RING } from '@/components/shared/fold/chips'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import type { StudioFont, StudioLook, StudioPreset, StudioToneColours } from '@/lib/studio-look/contract'
 import { applyPreset, findPreset, presetLook, resetMine } from '@/lib/studio-look/draft'
 import { shownColours } from '@/lib/studio-look/draft-colours'

@@ -11,7 +11,7 @@
  * Drawn only once the plans have been read: "No plan" means the read said so, never that it failed.
  */
 import { SettingRow } from '@/components/settings/parts/setting-row'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import type { BillingPlans } from '@/hooks/use-billing-plans'
 import type { BillingSummary } from '@/hooks/use-billing-summary'
 import { subscriptionNotice, type NoticeTone } from './billing-format'

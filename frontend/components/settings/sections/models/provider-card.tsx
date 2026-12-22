@@ -20,11 +20,11 @@
  */
 import { useState } from 'react'
 
-import { StateChip } from '@/components/settings/parts/chips'
+import { StateChip } from '@/components/shared/fold/chips'
 import { SecretField } from '@/components/settings/parts/secret-field'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
 import { SwitchRow } from '@/components/settings/parts/switch-row'
-import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { OWN_SERVER_PROVIDER } from '@/components/settings/own-server/own-server-types'
 import type { ApiKeyOut } from '@/components/settings/api-keys-types'
 import { keyIsOptional, providerNotes } from '@/hooks/use-provider-registry'

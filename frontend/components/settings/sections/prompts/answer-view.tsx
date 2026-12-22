@@ -5,7 +5,7 @@
  * the live side, underlined on the draft's), the tool calls it asked for (shown, never run), and pass or fail for
  * each check with the reason. An answer whose model call failed says its one sentence instead.
  */
-import { StateChip } from '@/components/settings/parts/chips'
+import { StateChip } from '@/components/shared/fold/chips'
 import type { PromptTestAnswer } from '@/lib/api/system-prompts'
 import { cn } from '@/lib/utils'
 

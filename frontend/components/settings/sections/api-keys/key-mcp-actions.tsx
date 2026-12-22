@@ -9,7 +9,7 @@
 import { useId, useState } from "react";
 
 import type { KeyScopeChoices, SdkApiKey } from "@/components/settings/api-keys/api-key-types";
-import { FOCUS_RING, TOUCH_TARGET } from "@/components/settings/parts/chips";
+import { FOCUS_RING, TOUCH_TARGET } from "@/components/shared/fold/chips";
 import { cn } from "@/lib/utils";
 import { offeredOverMcp } from "./connect-client-model";
 import {
@@ -20,7 +20,7 @@ import { McpActionItem } from "./mcp-action-item";
 import { useKeyScopesRead } from "./use-key-scopes-read";
 
 const LINE = "m-0 text-[12.5px] leading-normal text-muted-foreground";
-/** A text button, as the section's other text buttons are drawn (parts/chips.tsx). */
+/** A text button, as the section's other text buttons are drawn (components/shared/fold/chips.tsx). */
 const TEXT_BUTTON = cn(
   "self-start rounded-sm text-[12.5px] font-medium leading-tight text-foreground underline underline-offset-[3px] hover:text-muted-foreground",
   FOCUS_RING,

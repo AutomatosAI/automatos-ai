@@ -8,7 +8,7 @@
  */
 import type { ReactNode } from 'react'
 
-import { StateChip } from '@/components/settings/parts/chips'
+import { StateChip } from '@/components/shared/fold/chips'
 import type { InstalledTheme } from '@/lib/api-client'
 import {
   DEFAULT_BADGE,

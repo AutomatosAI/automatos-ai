@@ -7,8 +7,8 @@
  * version per install (locked for a person "who may install" leaves out). A reader sees each value in words. Closed,
  * each card says its values in one line (PRD-315 1.15).
  */
-import { SettingsCard } from '@/components/settings/parts/settings-card'
-import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import { SettingsCard } from '@/components/shared/fold/settings-card'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { SwitchRow } from '@/components/settings/parts/switch-row'
 import { PINS_NOTE, themeName } from '@/components/settings/themes/theme-labels'
 import type { InstalledTheme, ThemePinState, ThemeSettings } from '@/lib/api-client'

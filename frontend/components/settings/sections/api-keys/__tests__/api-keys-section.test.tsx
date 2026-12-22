@@ -21,7 +21,7 @@ vi.mock('next/navigation', () => ({
 }))
 
 import { SECTION_SAVE_BAR_TEST_ID } from '@/components/settings/parts/section-frame'
-import { LIST_PAGE_SIZE } from '@/components/settings/parts/show-more'
+import { LIST_PAGE_SIZE } from '@/components/shared/fold/show-more'
 import { ApiKeysHeadAction } from '../api-keys-head-action'
 import { ApiKeysSection } from '../api-keys-section'
 import { CREATE_KEY, EMPTY_TITLE, EMPTY_WHERE, KEY_REVOKED_TOAST } from '../copy'

@@ -8,7 +8,7 @@
  */
 import Link from 'next/link'
 
-import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { settingsSectionHref } from '@/lib/settings/sections'
 import { AutoCard } from './auto-card'
 import { AutoRow, autoAnchor, useAutoForm, useShown } from './auto-form-context'

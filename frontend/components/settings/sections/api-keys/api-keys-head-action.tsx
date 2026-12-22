@@ -11,7 +11,7 @@ import { useState } from "react";
 import { Plus } from "lucide-react";
 
 import { CreatedKeyDialog } from "@/components/settings/api-keys/created-key-dialog";
-import { PART_BUTTON } from "@/components/settings/parts/chips";
+import { PART_BUTTON } from "@/components/shared/fold/chips";
 import type { SectionBodyProps } from "@/components/settings/shell/section-bodies";
 import { Button } from "@/components/ui/button";
 import { ConnectClientLines } from "./connect-client-lines";
