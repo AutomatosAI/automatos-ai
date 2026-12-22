@@ -66,10 +66,12 @@ the value, never what it holds.
 
 {{/*
 The web container's environment in the enterprise edition (PRD-277 US-505, PRD-279 US-402):
-the media origins its server reads when it starts, and (PRD-277 D-12) whether Cloud sync is on,
+the media origins its server reads when it starts, (PRD-277 D-12) whether Cloud sync is on,
 from the API's own value, edition.enterprise.hostedServices.cloudSync, so the content security
-policy allows Automatos Cloud's screenshots only then. BACKEND_INTERNAL_URL, which every edition
-gets, is in frontend.yaml. The web container takes no free-form settings.
+policy allows Automatos Cloud's screenshots only then, and whether Composio is switched on via
+config.ENTERPRISE_CALLS_COMPOSIO so the policy allows Composio app logos only when opted in.
+BACKEND_INTERNAL_URL, which every edition gets, is in frontend.yaml. The web container takes no
+free-form settings.
 */}}
 {{- define "automatos.frontendEnterpriseEnv" -}}
 {{- include "automatos.validateMediaOrigins" . -}}
@@ -80,5 +82,15 @@ gets, is in frontend.yaml. The web container takes no free-form settings.
   value: {{ toString (.Values.frontend.mediaOrigins | default "") | quote }}
 - name: ENTERPRISE_CALLS_CLOUD_SYNC
   value: {{ eq (toString (index $hosted "cloudSync")) "true" | ternary "true" "false" | quote }}
+{{- $composio := (.Values.config | default dict).ENTERPRISE_CALLS_COMPOSIO | default "" | toString | trim | lower }}
+{{- $composioOn := list "1" "true" "yes" "on" }}
+{{- $composioOff := list "" "0" "false" "no" "off" }}
+{{- if not (or (has $composio $composioOn) (has $composio $composioOff)) }}
+{{- fail "config.ENTERPRISE_CALLS_COMPOSIO must be true or false (or 1/0, yes/no, on/off), as the API and enterprise web server read it" }}
+{{- end }}
+{{- if has $composio $composioOn }}
+- name: ENTERPRISE_CALLS_COMPOSIO
+  value: "true"
+{{- end }}
 {{- end }}
 {{- end }}

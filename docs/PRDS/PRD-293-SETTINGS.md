@@ -136,7 +136,7 @@ Who: **everyone** is any workspace member; a **manager** is a workspace owner or
 | Connections | Credentials | `/settings/credentials` | manager | all | — |
 | Connections | Voice | `/settings/voice` | manager | all | Auto Live for the install, the voice provider's key, agent id and webhook secret |
 | Connections | Socials | `/settings/socials` | manager | all | Socials for the install |
-| Developer | API keys | `/settings/api-keys` | manager | hosted (enterprise: D20) | — |
+| Developer | API keys | `/settings/api-keys` | manager | every edition (D37) | — |
 | Developer | Webhooks | `/settings/webhooks` | manager | hosted (enterprise: D20) | — |
 | Developer | Widget | `/settings/widget` | manager | hosted (enterprise: D20) | — |
 | Platform | Prompts | `/settings/prompts` | operator | all | (whole section) |
@@ -476,6 +476,7 @@ Build order, from the handoff: the shell (Wave 3); the shared parts (US-401, US-
 | D23 | The thinking level's default is Off on every install. | The seeded `medium` would switch thinking on everywhere and raise spend with nobody choosing it. |
 | D35 | The design handoff is the page's layout and interaction (§4.5). Where a frame differs from D24 to D30, the decision holds: the list for an editor or viewer (D29), groups by edition (D20), the dial's Off (D26), the environment's lock (D24), no spend limit by default (D27), the Advanced card (D30). | The frames were drawn before those decisions were made. |
 | D36 | **Events for the whole workspace are set by an owner or admin.** Most events (heartbeat, Task, approval, report, Playbook, billing, credits, socials) are sent for the workspace, not to one person, and delivery reads only the workspace's row for them. So Notifications saves an owner's or admin's choice for such an event as the workspace's row; editors and viewers see it read-only, marked "For the whole workspace". Events sent to one person stay that person's own choice. | Found at build: a person's own row for a workspace event changed nothing that was delivered, so the screen saved a choice that did nothing, and D31 (heartbeat reports go where Notifications sends them) could not be true. |
+| D37 | **API keys is on every edition** (the maintainer, 22 Dec 2026). D20 still holds for Webhooks and Widget; the API keys section no longer waits on the `developer` fact, so a local install's owner or admin sees the Developer group with API keys alone. | A self-hosted install's CLI, MCP client or product server signs in with a server key, and until now one could be made only from the command line. The key routes were never gated by edition. |
 
 ---
 

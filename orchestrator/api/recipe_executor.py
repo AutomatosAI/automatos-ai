@@ -2481,43 +2481,66 @@ async def _fail_execution(
         db.rollback()
 
 
+def _safe_agent_id(value: Any) -> Optional[int]:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        return value if value > 0 else None
+    if isinstance(value, str) and value.strip().isdigit():
+        parsed = int(value.strip())
+        return parsed if parsed > 0 else None
+    return None
+
+
+def _positive_finite(value: Any) -> float:
+    import math
+
+    if isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value) and value > 0:
+        return float(value)
+    return 0.0
+
+
+def _agent_step_totals(step_results: List[dict]) -> Dict[int, tuple[float, float]]:
+    """Per-agent ``(duration_ms, tokens_used)`` summed across this execution's steps."""
+    totals: Dict[int, tuple[float, float]] = {}
+    for step in step_results:
+        agent_id = _safe_agent_id(step.get("agent_id")) if isinstance(step, dict) else None
+        if agent_id is None:
+            continue
+        prev_ms, prev_tokens = totals.get(agent_id, (0.0, 0.0))
+        totals[agent_id] = (
+            prev_ms + _positive_finite(step.get("duration_ms")),
+            prev_tokens + _positive_finite(step.get("tokens_used")),
+        )
+    return totals
+
+
 def _update_agent_performance_metrics(
     db: Session,
     step_results: List[dict],
     success: bool,
 ):
-    """Update performance_metrics on every agent that participated in this execution.
-
-    Increments tasks_completed, tracks success/failure counts, and recalculates
-    success_rate.  Follows the same JSONB pattern as UsageTracker.track().
-    """
+    """Update performance_metrics on every agent that participated in this execution."""
+    from services.agent_usage_view import record_task_metrics
     from sqlalchemy.orm.attributes import flag_modified
 
-    # Collect unique agent IDs from step results
-    agent_ids = list({
-        s.get("agent_id") for s in step_results
-        if s.get("agent_id")
-    })
-    if not agent_ids:
+    totals = _agent_step_totals(step_results)
+    if not totals:
         return
 
     try:
-        agents = db.query(Agent).filter(Agent.id.in_(agent_ids)).all()
+        agents = db.query(Agent).filter(Agent.id.in_(list(totals))).all()
+        now_iso = datetime.now(timezone.utc).isoformat()
         for agent in agents:
-            metrics = dict(agent.performance_metrics or {})
-            total = metrics.get("total_tasks_executed", 0) + 1
-            successes = metrics.get("success_count", 0) + (1 if success else 0)
-            failures = metrics.get("failure_count", 0) + (0 if success else 1)
-
-            metrics["total_tasks_executed"] = total
-            metrics["tasks_completed"] = total
-            metrics["success_count"] = successes
-            metrics["failure_count"] = failures
-            metrics["success_rate"] = round(successes / total, 4) if total > 0 else 0
-            metrics["last_task_at"] = datetime.now(timezone.utc).isoformat()
-            metrics["last_task_success"] = success
-
-            agent.performance_metrics = metrics
+            duration_ms, tokens_used = totals.get(agent.id, (0.0, 0.0))
+            agent.performance_metrics = record_task_metrics(
+                agent.performance_metrics,
+                success=success,
+                now_iso=now_iso,
+                duration_ms=duration_ms or None,
+                tokens_used=int(tokens_used) if tokens_used > 0 else None,
+                usage_stats=getattr(agent, "model_usage_stats", None),
+            )
             flag_modified(agent, "performance_metrics")
 
         db.commit()

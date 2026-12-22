@@ -122,7 +122,7 @@ The lane is enforced in the executor, failing closed, by decorators in
 | `platform_actions_only_in_a_check_in` on `UnifiedToolExecutor.execute_tool` | Refuses any tool that is not a platform action, before routing. Composio calls never reach the platform executor, so this layer is the one that stops them. |
 | `reads_only_in_a_check_in` on `PlatformActionExecutor.clear` | Clears a call only when its registered definition is positively `read`, or it is `platform_suggest_next_step`. Writes, destructive actions, unknown actions and any action whose definition can't be read are refused before any other gate. |
 | The web | `platform_web_fetch` and `platform_web_search` are labelled `read` but are neither offered nor cleared in the lane, so nothing read leaves the workspace. |
-| Chat-only actions | `CHAT_ONLY_ACTIONS` (the three follow-up tools and `platform_offer_replies`) are never offered or cleared, so no check-in or follow-up turn schedules, lists, cancels or offers chips. |
+| Chat-only actions | `CHAT_ONLY_ACTIONS` (the three follow-up tools, `platform_offer_replies` and `platform_ask_interview`) are never offered or cleared, so no check-in or follow-up turn schedules, lists, cancels or offers chips. |
 | Admin actions | A follow-up's person may hold any role, so the lane clears nothing that needs an admin. |
 | Side records | `carries_the_check_in` runs every lane call except the suggestion inside `core.read_only_call.reading_only()`. Read actions that keep a record of their own (a code-graph query log, a document's `last_accessed`, the onboarding stamp, a spreadsheet's workspace copy, the NL2SQL audit and training rows, a preview's picture) ask `only_reading()` and skip it. |
 

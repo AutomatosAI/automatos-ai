@@ -132,6 +132,7 @@ on:
       - ".github/image-budgets.json"
       - ".grype.yaml"
       - "scripts/ci/image_*.py"
+      - "scripts/ci/promote_edge.py"
       - "scripts/ci/smoke-fresh-clone.sh"
       - "scripts/ci/smoke-loopback-ports.sh"
       - "scripts/ci/smoke_boot.py"

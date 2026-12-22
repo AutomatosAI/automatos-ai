@@ -69,6 +69,8 @@ export interface KeyFieldRowProps {
   readonly label: string
   readonly help: string | null
   readonly placeholder: string | null
+  readonly inputType?: 'text' | 'url'
+  readonly optional?: boolean
   readonly value: string
   readonly onChange: (next: string) => void
   /** Why the field cannot be changed here (a reader, or a lock); null when it can. Then it is drawn as text. */
@@ -85,11 +87,12 @@ export function KeyFieldRow(props: KeyFieldRowProps) {
   const help = [props.help, SAVED_WITH_THE_KEY].filter(Boolean).join(' ')
   return (
     <SettingRow
-      label={props.label} help={help} readOnly={lockedReason !== null} value={props.value} testId={props.testId}
+      label={props.optional ? `${props.label} (optional)` : props.label} help={help} readOnly={lockedReason !== null}
+      value={props.value} testId={props.testId}
       lockedReason={lockedReason ?? undefined}
       control={(ids) => (
         <>
-          <input id={ids.controlId} aria-describedby={ids.helpId} type="url" autoComplete="off" spellCheck={false}
+          <input id={ids.controlId} aria-describedby={ids.helpId} type={props.inputType ?? 'url'} autoComplete="off" spellCheck={false}
             className={INPUT_CLASS} placeholder={props.placeholder ?? undefined} value={props.value}
             onChange={(event) => props.onChange(event.target.value)} />
           {onSave && (

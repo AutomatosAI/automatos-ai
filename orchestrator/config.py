@@ -2661,6 +2661,10 @@ class Config:
     # A2UI 1.0, filled by feeds (services/a2ui_pages, services/dashboards). Off by default: until it is on,
     # every dashboard route answers 404 and the feeds job does nothing.
     DASHBOARDS_ENABLED: bool = os.getenv("DASHBOARDS_ENABLED", "false").strip().lower() == "true"
+    # Interview cards (PRD-306): Auto asks several decisions at once as a card in a chat or a room, and one person's
+    # submit locks the answers. Off by default: until it is on, the tool is not offered and the submit route answers
+    # 404; a card saved before it was switched off still shows.
+    GRILL_ME_CARDS_ENABLED: bool = os.getenv("GRILL_ME_CARDS_ENABLED", "false").strip().lower() == "true"
     # How often, in seconds, the feeds job looks for tool feeds that are due.
     DASHBOARD_FEEDS_TICK_SECONDS: int = int(os.getenv("DASHBOARD_FEEDS_TICK_SECONDS", "60"))
     # The shortest interval, in seconds, a tool feed may ask to be run at.
