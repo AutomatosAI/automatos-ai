@@ -207,7 +207,7 @@ An owner or admin opens **Settings → Limits**, sets a daily limit, a monthly l
 
 ### 10.4 Not in this pull request
 
-- **A dollar limit per product workspace** (`monthly_budget_usd`, §4.1 item 1). It extends the route in #1522, which is open and not on `main`. A product's workspace is a workspace, so its own manager can already set the limit above.
+- **A dollar limit per product workspace** (`monthly_budget_usd`, §4.1 item 1). It extends the route in #1522 (`PATCH /api/products/{product_id}/workspaces/{workspace_id}`). A product's workspace is a workspace, so its own manager can already set the limit above.
 - **`alert_webhook_url`.** Workspaces already have webhook, Slack and Telegram destinations for notices; a second address for one kind of notice would duplicate them.
 
 ### 10.5 Done when

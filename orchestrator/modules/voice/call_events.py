@@ -110,10 +110,11 @@ async def with_vendor_latency(event: str, call: Any) -> Dict[str, Any]:
 
 
 def _call_row(db: Session, call_id: str, event: str):
-    """The call's row; a call we never minted is stored as a LOUD orphan (phone-lane compat)."""
+    """The call's row, locked until the event is stored: two events of one call can arrive together, and a late
+    ``call_started`` must read what ``call_ended`` wrote. A call we never minted is stored as a LOUD orphan (phone-lane compat)."""
     from core.models.voice_calls import VoiceCall
 
-    row = db.query(VoiceCall).filter(VoiceCall.call_id == call_id).first()
+    row = db.query(VoiceCall).filter(VoiceCall.call_id == call_id).with_for_update().first()
     if row is not None:
         return row, "updated"
     logger.warning(

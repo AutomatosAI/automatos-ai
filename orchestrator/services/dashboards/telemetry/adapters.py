@@ -7,6 +7,7 @@ unscoped ``/loki/api/v1/labels``).
 """
 from __future__ import annotations
 
+import asyncio
 import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -274,7 +275,8 @@ async def _query_prometheus_async(
             headers=headers,
         )
         _check_upstream_status(payload, ENGINE_PROMETHEUS)
-        return _shape_prometheus_range(payload, target.tenant_label, labeller=labeller), enforced
+        shaped = await asyncio.to_thread(_shape_prometheus_range, payload, target.tenant_label, labeller)
+        return shaped, enforced
     payload = await telemetry_get_json_async(
         target.base_url,
         "/api/v1/query",
@@ -282,7 +284,8 @@ async def _query_prometheus_async(
         headers=headers,
     )
     _check_upstream_status(payload, ENGINE_PROMETHEUS)
-    return _shape_prometheus_instant(payload, shape_kind, target.tenant_label, labeller=labeller), enforced
+    shaped = await asyncio.to_thread(_shape_prometheus_instant, payload, shape_kind, target.tenant_label, labeller)
+    return shaped, enforced
 
 
 async def _query_loki_async(
@@ -312,7 +315,8 @@ async def _query_loki_async(
         target.base_url, "/loki/api/v1/query_range", params, headers=headers
     )
     _check_upstream_status(payload, ENGINE_LOKI)
-    return _shape_loki_payload(payload, shape_kind, target.tenant_label, lim, labeller=labeller), enforced
+    shaped = await asyncio.to_thread(_shape_loki_payload, payload, shape_kind, target.tenant_label, lim, labeller)
+    return shaped, enforced
 
 
 async def query_datasource_async(

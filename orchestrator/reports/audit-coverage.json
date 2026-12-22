@@ -332,6 +332,9 @@
     "PATCH /api/product-rooms/{room_id}/members": [
       "room:renamed"
     ],
+    "PATCH /api/products/{product_id}/workspaces/{workspace_id}": [
+      "product.workspace_cap_set"
+    ],
     "PATCH /api/reports/{report_id}/grade": [
       "report:updated"
     ],

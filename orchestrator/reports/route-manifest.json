@@ -1,5 +1,5 @@
 {
-  "route_count": 1188,
+  "route_count": 1189,
   "routes": [
     {
       "method": "GET",
@@ -2579,6 +2579,10 @@
     },
     {
       "method": "DELETE",
+      "path": "/api/products/{product_id}/workspaces/{workspace_id}"
+    },
+    {
+      "method": "PATCH",
       "path": "/api/products/{product_id}/workspaces/{workspace_id}"
     },
     {

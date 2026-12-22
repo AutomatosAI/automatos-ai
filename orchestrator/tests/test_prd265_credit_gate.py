@@ -46,6 +46,7 @@ def balance(monkeypatch):
         return state["funding"]
 
     monkeypatch.setattr(gate, "workspace_funding", _funding)
+    monkeypatch.setattr("services.credits.caps.cap_left", lambda db, ws: None)  # no product cap (PRD-274)
     return state
 
 
@@ -103,6 +104,16 @@ def test_a_long_run_stops_when_its_cost_reaches_the_balance(balance):
         _spent(0.45)
         with pytest.raises(CreditsExhaustedError):
             _call()  # 105 ≥ 100 — the next call stops, instead of overdrawing further
+
+
+def test_many_small_calls_count_a_credit_each_as_the_meter_charges_them(balance):
+    balance["funding"] = Funding(FUNDED_BY_CREDITS, ("trial",), 3)
+    with asks.ask_scope("mission", workspace_id="ws-1"):
+        for _ in range(3):
+            _call()
+            _spent(0.0001)  # far less than a credit, but the meter debits one for each
+        with pytest.raises(CreditsExhaustedError):
+            _call()
 
 
 def test_the_markup_counts_against_the_budget(balance, monkeypatch):

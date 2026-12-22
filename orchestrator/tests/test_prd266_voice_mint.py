@@ -97,6 +97,7 @@ def armed(monkeypatch):
     """Auto Live on, Retell's three credentials present, nothing used this month, credits left."""
     monkeypatch.setattr(live_settings, "voice_live_enabled", lambda: True)
     monkeypatch.setattr(live_billing, "has_credits", lambda db, workspace_id: True)
+    monkeypatch.setattr(live_billing, "under_month_cap", lambda db, workspace_id: True)
     monkeypatch.setattr(
         live_settings, "retell_credentials", lambda: RetellCredentials("key_fx", "sig_fx", "agent_fx")
     )
@@ -225,6 +226,19 @@ def test_saas_a_workspace_with_no_credits_left_is_refused_before_retell_is_asked
     assert response.json() == CREDITS_REFUSAL
     assert vendor["posted"] == []
     assert _minted_rows(db) == []
+
+
+def test_saas_a_workspace_at_its_month_cap_is_refused_with_its_own_code(saas, armed, vendor, monkeypatch):
+    monkeypatch.setattr(live_billing, "under_month_cap", lambda db, workspace_id: False)
+    db = _db(_workspace("pro"))
+
+    response = _post(_clerk_ctx(), db)
+
+    assert response.status_code == 402
+    detail = response.json()["detail"]
+    assert detail == {"code": "workspace_cap_reached", "message": live_billing.MONTH_CAP_REFUSAL_MESSAGE}
+    assert "op up" not in detail["message"]  # a top-up doesn't lift a cap
+    assert vendor["posted"] == [] and _minted_rows(db) == []
 
 
 def test_the_local_edition_never_asks_about_credits(local, armed, vendor, monkeypatch):

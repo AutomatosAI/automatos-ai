@@ -109,11 +109,12 @@ def require_voice_live_plan(db: Session, workspace_id: Any) -> None:
     (``plan_allows_voice_live``). Every default tier has it since PRD-265 D-6; the gate stays
     for a tier table that turns it off. Then D-6: a call is paid by the minute from credits,
     so a workspace that pays in credits and has none left is refused (402, coded
-    ``credits_exhausted``) before Retell is asked (``live_billing.has_credits``)."""
+    ``credits_exhausted``) before Retell is asked (``live_billing.has_credits``). A product's
+    workspace at its month's cap is refused the same way, coded ``workspace_cap_reached`` (PRD-274)."""
     if not editions.current().billing:
         return
     from core.models.workspaces import Workspace
-    from services.credits.routing import CREDITS_EXHAUSTED_CODE
+    from services.credits.routing import CREDITS_EXHAUSTED_CODE, WORKSPACE_CAP_CODE
 
     workspace = db.query(Workspace).filter(Workspace.id == workspace_id).first()
     plan = getattr(workspace, "plan", None)
@@ -127,6 +128,9 @@ def require_voice_live_plan(db: Session, workspace_id: Any) -> None:
         raise MintRefused(
             402, {"code": CREDITS_EXHAUSTED_CODE, "message": live_billing.CREDITS_REFUSAL_MESSAGE}
         )
+    if not live_billing.under_month_cap(db, workspace_id):
+        logger.info("voice_live_mint_denied reason=workspace_cap workspace=%s", workspace_id)
+        raise MintRefused(402, {"code": WORKSPACE_CAP_CODE, "message": live_billing.MONTH_CAP_REFUSAL_MESSAGE})
 
 
 def armed_credentials(ports: MintPorts, workspace_id: Any) -> Any:

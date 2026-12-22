@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { LiveSurface } from '@/components/dashboards/tiles/live-surface'
 import { TableView } from '@/components/dashboards/tiles/table-view'
-import { mergeStreamFeeds, mergedDataMessage } from '@/hooks/use-dashboard'
+import { mergeStreamFeeds, mergedDataMessage, refreshedAtOf } from '@/hooks/use-dashboard'
 import { extractUpdateMessage, parseDashboardSSEFrames, useDashboardStream } from '@/hooks/use-dashboard-stream'
 import { PAGES_CATALOG_ID } from '@/lib/a2ui/catalog-id'
 import { hasFigures } from '@/lib/dashboards/tile-state'
@@ -51,6 +51,27 @@ function makeFeedState(val: number) {
     describe: { asks: [], shows: 'Value.' },
   }
 }
+
+describe('refreshedAtOf', () => {
+  it('takes the latest fetched_at of the tool and datasource feeds, so a snapshot of stored figures is not fresh', () => {
+    const older = { ...makeFeedState(1), fetched_at: '2026-12-15T00:00:00Z' }
+    const newer = { ...makeFeedState(2), fetched_at: '2026-12-15T00:05:00Z' }
+    const core = {
+      ...makeFeedState(3),
+      source: { kind: 'automatos' as const, read: 'board.stats', name: 'Board' },
+      fetched_at: '2026-12-22T09:00:00Z',
+    }
+    const snapshot: DataMessage = {
+      version: '1.0',
+      updateDataModel: { surfaceId: 's', path: '/feeds', value: { cpu: older, mem: newer } },
+    }
+    const merged = mergeStreamFeeds({ board: core }, snapshot)
+
+    expect(refreshedAtOf(merged)).toBe('2026-12-15T00:05:00Z')
+    expect(refreshedAtOf({ board: core })).toBeNull()
+    expect(refreshedAtOf({ cpu: { ...older, fetched_at: null } })).toBeNull()
+  })
+})
 
 describe('parseDashboardSSEFrames & validation', () => {
   it('extracts id, event, JSON data, ignores keepalives, preserves events after comment lines, and keeps partial tail', () => {
