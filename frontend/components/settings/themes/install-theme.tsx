@@ -36,21 +36,21 @@ import {
   SIGNED_BY_AUTOMATOS,
 } from './theme-labels'
 
-export const INSTALL_THEME = 'Install theme'
+export const INSTALL_THEME = 'Add theme'
 export const THEME_PACKAGE_ACCEPT = '.autotheme'
 export const UPLOADS_OFF = 'Private theme uploads are off in this workspace.'
 export const UPLOADS_PLATFORM_ADMINS = 'On this platform only its administrators upload private themes.'
 
-/** Who installs, as a sentence's subject, by the workspace's `installRole` (Settings → Themes says it too). */
+/** Who installs, as a sentence's subject, by the workspace's `installRole` (the Installed themes card says it too). */
 export const WHO_INSTALLS: Readonly<Record<string, string>> = {
   admins: 'a workspace owner or admin',
   owner: 'the workspace owner',
 }
 
 const STATUS_TEXT: Readonly<Record<ThemeUpload['status'], string>> = {
-  installed: 'Installed in this workspace.',
-  update_available: 'Stored as an update to the installed version: review it in the list below.',
-  stored: 'Stored. It is not installed.',
+  installed: 'Added to this workspace.',
+  update_available: 'Stored as an update to the version you have: review it in the list below.',
+  stored: 'Stored. It was not added.',
 }
 
 /**
@@ -59,7 +59,7 @@ const STATUS_TEXT: Readonly<Record<ThemeUpload['status'], string>> = {
  */
 export function installRoleRefusal(settings: ThemeSettings | undefined): string | null {
   if (!settings || settings.canInstall) return null
-  return `In this workspace only ${WHO_INSTALLS[settings.installRole] ?? WHO_INSTALLS.owner} can install themes.`
+  return `In this workspace only ${WHO_INSTALLS[settings.installRole] ?? WHO_INSTALLS.owner} can add themes.`
 }
 
 /** Why this caller can't upload here, or null when the button works. */

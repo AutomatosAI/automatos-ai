@@ -64,7 +64,7 @@ revocation covers.
 | `apply_update(package)` | **Apply update** (`POST /api/themes/installs/{id}/update`), and the platform's auto-update | Target must be newer. `previous_package_id` ← the old package; `package_id` ← the target; a pending offer of the target is cleared |
 | `rollback()` | **Roll back** (`POST /api/themes/installs/{id}/rollback`) | Swaps `package_id` and `previous_package_id`. 409 "There is no earlier version to go back to." without one |
 | `move_back(package)` | The platform only, when a version is taken down | Target must be older. `package_id` ← the target. The version it leaves never becomes the rollback target; `previous_package_id` is cleared only when it is the target. The waiting offer stays |
-| `uninstall()` | **Uninstall** (`DELETE /api/themes/installs/{id}`) | Sets `uninstalled_at`, clears `is_default`, and drops members' choices of it. Looks stay |
+| `uninstall()` | **Remove** (`DELETE /api/themes/installs/{id}`) | Sets `uninstalled_at`, clears `is_default`, and drops members' choices of it. Looks stay |
 
 A pin is set through the workspace theme settings (`PUT /api/themes/settings` with `pins: [{installId, version}]`,
 `services/themes/settings.py`). It may name only a version the install holds: its current, pending or previous one

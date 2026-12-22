@@ -200,7 +200,7 @@ describe('Recent activity', () => {
     world.feedItems = []
     world.feedTotal = 0
     renderTab()
-    expect(within(section('recent')).getByText('No chats, routines, Playbook runs or tasks in the last 30 days.')).toBeTruthy()
+    expect(within(section('recent')).getByText('No chats, routines, Playbook runs or tickets in the last 30 days.')).toBeTruthy()
     cleanup()
     world.feedError = new Error('HTTP 500')
     renderTab()
@@ -434,7 +434,7 @@ describe('the layout (§4.9a)', () => {
     expect(groups.map((group) => group.getAttribute('data-testid'))).toEqual(['stat-row-summary', 'stat-row-tasks', 'stat-row-usage'])
     expect(groups.map((group) => group.style.flexGrow)).toEqual(['3', '2', '4'])
     expect(groups.map((group) => within(group).getAllByTestId('stat-cell').length)).toEqual([3, 2, 4])
-    expect(within(groups[1]).getByText('Tasks')).toBeTruthy()
+    expect(within(groups[1]).getByText('Tickets')).toBeTruthy()
     expect(within(groups[2]).getByText('Usage')).toBeTruthy()
   })
 

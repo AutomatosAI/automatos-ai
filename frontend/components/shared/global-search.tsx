@@ -15,20 +15,26 @@ import {
 import { THEME_SEARCH_WORDS, useGlobalSearch, type SearchResult, type ThemeSearchResult } from '@/hooks/use-global-search'
 import { useActiveTheme } from '@/hooks/use-studio-theme'
 import { useWorkspaceOptional } from '@/components/workspace-provider'
+import { announceHash } from '@/components/settings/shell/use-address-hash'
+import { useSystemRoleOptional } from '@/contexts/role-context'
 import { useUiStyleOptional } from '@/contexts/ui-style-context'
 import { ThemeChoiceSync, styleChoices, useChooseStyle, useWantInstalledThemes } from '@/lib/theme-host/choice-sync'
+import { SettingsResults } from './settings-results'
 
 const CATEGORY_META = {
   pages: { heading: 'Pages', icon: LayoutDashboard },
-  tasks: { heading: 'Tasks', icon: ListTodo },
+  tasks: { heading: 'Tickets', icon: ListTodo },
   agents: { heading: 'Agents', icon: Bot },
   memories: { heading: 'Memories', icon: Brain },
   socials: { heading: 'Socials', icon: Share2 },
 } as const
 
-/** cmdk filters by value too: a result found by its keywords (a post's brief) must match them. */
+/**
+ * cmdk filters by value too: a result found by its keywords (a post's brief), or by its source for this query, must
+ * match them. The id keeps two results with the same name apart.
+ */
 function itemValue(result: SearchResult): string {
-  return [`${result.category}-${result.label}`, result.keywords].filter(Boolean).join(' ')
+  return [`${result.category}-${result.label}`, result.keywords, result.foundBy, result.id].filter(Boolean).join(' ')
 }
 
 function ResultGroup({
@@ -104,8 +110,11 @@ function useStyleChoices() {
  */
 export function GlobalSearch() {
   const router = useRouter()
+  const workspace = useWorkspaceOptional()?.workspace
   // PRD-251 D1: the Socials page and posts are searched only where Socials is offered and on.
-  const socials = useWorkspaceOptional()?.workspace?.socials
+  const socials = workspace?.socials
+  // PRD-315 8.2: whose Settings to search is known only for a signed-in person in a workspace.
+  const hasSettings = useSystemRoleOptional() !== null && Boolean(workspace?.id)
   // PRD-260 M90, PRD-261 A-02b: under a theme, its own pages (its registry entry's nav) are found too.
   const themeNav = useActiveTheme()?.nav
   const chooseStyle = useChooseStyle()
@@ -128,7 +137,15 @@ export function GlobalSearch() {
 
   const handleSelect = (result: SearchResult) => {
     handleOpenChange(false)
-    router.push(result.path)
+    if (result.external) window.open(result.path, '_blank', 'noopener,noreferrer')
+    else router.push(result.path)
+  }
+
+  const handleSettingsSelect = (href: string) => {
+    handleOpenChange(false)
+    // On the section already open the router draws nothing again: the hash is told to it, as Settings search does.
+    announceHash(href)
+    router.push(href)
   }
 
   const handleThemeSelect = (result: ThemeSearchResult) => {
@@ -144,7 +161,7 @@ export function GlobalSearch() {
       <ThemeChoiceSync />
       <CommandDialog open={open} onOpenChange={handleOpenChange}>
         <CommandInput
-          placeholder="Search pages, tasks, agents, memories..."
+          placeholder="Search pages, settings, tickets, agents, memories..."
           value={query}
           onValueChange={setQuery}
         />
@@ -161,6 +178,7 @@ export function GlobalSearch() {
 
           <ResultGroup results={pages} category="pages" onSelect={handleSelect} />
           <ThemeGroup results={themes} onSelect={handleThemeSelect} />
+          {hasSettings && query.trim() !== '' && <SettingsResults query={query} onSelect={handleSettingsSelect} />}
 
           {(pages.length > 0 || themes.length > 0) && hasApiResults && <CommandSeparator />}
 

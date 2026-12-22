@@ -11,6 +11,8 @@
  *   max-depth               4
  *   no-restricted-syntax    the repository's own rules: apiClient instead of fetch('/api…'),
  *                           and design tokens instead of `orange-*` (.eslintrc.json)
+ *   no-alert                the browser's own alert, confirm and prompt boxes (PRD-315 8.5), called
+ *                           bare or through `window`. A local function of the same name is fine.
  *
  * For length and depth it also lints each file as it was at the merge base, and fails only
  * on what the change introduces: a function that is new and too long (or too deep), or one
@@ -40,7 +42,11 @@ const MAX_COMPONENT_LINES = 150
 const MAX_DEPTH = 4
 const MAX_FILE_LINES = 800
 const SHAPE_RULES = new Set(['max-lines-per-function', 'max-depth'])
-const ENFORCED_RULES = new Set([...SHAPE_RULES, 'no-restricted-syntax'])
+const ENFORCED_RULES = new Set([...SHAPE_RULES, 'no-restricted-syntax', 'no-alert'])
+/** What to do instead, for a rule whose own message only names the fault. */
+const INSTEAD = {
+  'no-alert': ' Ask with components/shared/delete-confirmation.tsx; report with a toast or a line in the page.',
+}
 const TEST_FILE = /(^|\/)__tests__\/|\.(test|spec)\.tsx?$/
 const HUNK = /^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@/
 
@@ -166,7 +172,7 @@ async function lintBase(eslint, root, mergeBase, basePath, headPath) {
 
 function toFinding(file, { level, message }) {
   const note = level === 'warning' ? ' Already over the limit before this change.' : ''
-  return { level, file, line: message.line, text: `${message.message} (${message.ruleId})${note}` }
+  return { level, file, line: message.line, text: `${message.message} (${message.ruleId})${INSTEAD[message.ruleId] || ''}${note}` }
 }
 
 async function lintChanged(root, mergeBase, touchedByFile, renamed) {
@@ -214,7 +220,7 @@ async function main() {
 }
 
 module.exports = {
-  changedLines, overlaps, withinComponentAllowance, isFinding, classifyFindings, renamedFiles, fileSizeFinding,
+  changedLines, overlaps, withinComponentAllowance, isFinding, classifyFindings, renamedFiles, fileSizeFinding, toFinding,
 }
 
 if (require.main === module) {

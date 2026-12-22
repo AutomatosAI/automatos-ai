@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-261 — "Installed in this workspace" on the storefront: A-07d's Install theme (owners and
+ * PRD-261 — "Themes in this workspace" on the storefront: A-07d's Install theme (owners and
  * admins) and A-07d's installed list, reused with every action and gate it has (Use this theme for
  * every member; default, review update, roll back and uninstall for `workspace:manage`), laid out
  * as compact rows.

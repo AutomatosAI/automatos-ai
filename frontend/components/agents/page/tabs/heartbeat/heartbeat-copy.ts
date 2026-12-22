@@ -17,19 +17,19 @@ export const HOURS_FROM = 'From'
 export const HOURS_UNTIL = 'Until'
 export const PROMPT_LABEL = 'Heartbeat Prompt'
 export const PROMPT_PLACEHOLDER =
-  'What should this agent check during heartbeat? e.g. Check for new emails, review pending tasks...'
+  'What should this agent check during heartbeat? e.g. Check for new emails, review pending tickets...'
 export const AUTO_ACT_LABEL = 'Auto-Act on Findings'
 export const AUTO_ACT_HINT = 'Agent can take action based on heartbeat results'
 export const REPORT_TO_LABEL = 'Report To'
 export const WEBHOOK_LABEL = 'Webhook URL'
 export const WEBHOOK_PLACEHOLDER = 'https://hooks.slack.com/... or any endpoint'
 export const REPORT_WORKSPACE_OPTION = 'Workspace notifications'
-export const REPORT_AUTO_OPTION = 'Auto (assign task)'
+export const REPORT_AUTO_OPTION = 'Auto (assign ticket)'
 export const REPORT_WEBHOOK_OPTION = 'Webhook URL'
 
 export const REPORT_HELP = {
   orchestrator: 'Goes to this workspace\u2019s notification channels, which are set in',
-  auto: 'Creates a board task assigned to Auto. Auto picks it up on its next tick.',
+  auto: 'Creates a board ticket assigned to Auto. Auto picks it up on its next tick.',
   webhook: 'Results POSTed as JSON to your URL',
 } as const
 export const NOTIFICATION_SETTINGS_LINK = 'Notification preferences'

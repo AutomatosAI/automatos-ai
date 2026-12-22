@@ -76,8 +76,7 @@ Signed in, `/marketplace` is the same page inside the app, with your workspace's
 
 ### Add something, signed out
 
-1. Click **Add to my workspace** on a theme, or the add button on any other item (**Add to Workspace**, **Install**,
-   **Enable for Workspace**). It opens sign-in.
+1. Click **Add to my workspace** on a theme, or **Add to Workspace** on any other item. It opens sign-in.
 2. Sign in. Until the hosted beta opens, there is no sign-up here: join the waitlist instead.
 3. Once you are in, the app opens the Marketplace on that item, with its add dialog ready.
 4. Click it. **Nothing is installed until you do.** The add is the normal one: only workspace owners and admins add
@@ -158,7 +157,7 @@ with nothing asked of Automatos Cloud:
 - **A Playbook:** each step's helper and prompt (a step whose helper isn't here **needs a helper**), and its apps.
 - **A package:** its members and whether each is here, and the connections its setup asks for.
 - **A plugin:** Automatos Cloud's scan report, your install's own check, what it contains, and "Updates apply to
-  every workspace that enabled it".
+  every workspace that added it".
 
 **Add to my workspace** adds it, with the usual permissions and warnings. **Close** adds nothing ("Nothing was added:
 you closed the review."). When you ask Auto to add a Cloud agent, package or plugin in chat, Auto shows the same

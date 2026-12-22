@@ -52,23 +52,23 @@ afterEach(() => {
 })
 
 describe('Enterprise visitor catalog error and sign-in routing', () => {
-  it('routes Enterprise install actions through VisitorAccessProvider to /sign-in?return_to=...', () => {
-    function InstallProbe() {
+  it('routes Enterprise adds through VisitorAccessProvider to /sign-in?return_to=...', () => {
+    function AddProbe() {
       const { requireSignIn } = useMarketplaceAccess()
       return (
         <button type="button" onClick={() => requireSignIn('agents', 42)}>
-          Install
+          Add
         </button>
       )
     }
 
     renderWithQuery(
       <VisitorAccessProvider>
-        <InstallProbe />
+        <AddProbe />
       </VisitorAccessProvider>,
     )
 
-    fireEvent.click(screen.getByRole('button', { name: 'Install' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
     expect(nav.push).toHaveBeenCalledWith('/sign-in?return_to=%2Fmarketplace%3Ftab%3Dagents%26item%3D42%26add%3D1')
     expect(take()).toBe('/marketplace?tab=agents&item=42&add=1')
   })

@@ -4,7 +4,7 @@
  * PRD-301 §4.7 (US-302, US-304) — the look editor's draft, and the draft as one part of the section's Save.
  *
  * The draft starts from the read (`startDraft`) and holds nothing of its own until a control changes it. It is
- * dirty while it differs from where it started: in You › Look by the look's values; in Workspace look also by the
+ * dirty while it differs from where it started: in Your look by the look's values; in Workspace look also by the
  * preset it is based on and by the locks. Its areas are the groups that differ, so the Save bar and the leave
  * question name them.
  *
@@ -24,7 +24,7 @@ import type { StudioLook, StudioLookError, StudioLookState } from '@/lib/studio-
 import { lookErrors, pickHeadingFont, startDraft } from '@/lib/studio-look/draft'
 import type { LookDraft, LookLayer } from '@/lib/studio-look/draft'
 import { LOOK_GROUPS, differingGroups, sameLocks, sameLook } from '@/lib/studio-look/draft-compare'
-import { GROUP_TITLES, MY_PART_LABEL, PRESETS_TITLE, WORKSPACE_PART_LABEL, saveBlocked, weightMoved } from './copy'
+import { GROUP_TITLES, LOOK_TITLES, PRESETS_TITLE, saveBlocked, weightMoved } from './copy'
 import type { LookEditor } from './look-editor'
 
 const PART_ID = 'studio-look'
@@ -133,7 +133,7 @@ export function useLookDraftPart({ editor, control }: LookEditorState): void {
   useDraftPart({
     id: PART_ID,
     area: editor.unsaved,
-    label: editor.layer === 'mine' ? MY_PART_LABEL : WORKSPACE_PART_LABEL,
+    label: LOOK_TITLES[editor.layer],
     dirty: control.dirty,
     blocked: control.checked.length > 0 ? saveBlocked(control.checked.length) : null,
     save: control.save,

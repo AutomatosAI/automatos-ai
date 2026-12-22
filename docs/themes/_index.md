@@ -5,7 +5,7 @@
 
 The following files were used as context for generating this page:
 
-- [frontend/components/settings/sections/themes/themes-section.tsx](../../frontend/components/settings/sections/themes/themes-section.tsx)
+- [frontend/components/settings/sections/themes/workspace-themes.tsx](../../frontend/components/settings/sections/themes/workspace-themes.tsx)
 - [frontend/components/settings/themes/theme-labels.ts](../../frontend/components/settings/themes/theme-labels.ts)
 - [frontend/components/settings/shell/section-bodies.tsx](../../frontend/components/settings/shell/section-bodies.tsx)
 - [frontend/components/ui/theme-toggle.tsx](../../frontend/components/ui/theme-toggle.tsx)
@@ -92,7 +92,7 @@ whether it can be the workspace default.
 
 | Kind | Where it comes from | Label you see | Each member opts in | Can be the workspace default |
 |---|---|---|---|---|
-| **Private upload** | An owner or admin uploads a `.autotheme` file with **Install theme**. Nobody at Automatos reviewed it. | **Private · not reviewed**. The Appearance menu and ⌘K note **Private · opt in first** until you opt in. | Yes, once per version | No |
+| **Private upload** | An owner or admin uploads a `.autotheme` file with **Add theme**. Nobody at Automatos reviewed it. | **Private · not reviewed**. The Appearance menu and ⌘K note **Private · opt in first** until you opt in. | Yes, once per version | No |
 | **Signed upload** | An uploaded `.autotheme` with its signature file (`.sig.json`), verified by an active Automatos signing key. | **Signed by Automatos**, in Settings, the Appearance menu and ⌘K | No | Yes |
 | **Marketplace theme** | Added from **Marketplace › Themes**. Every version listed there was reviewed: by a person at Automatos, or, for an official theme, by the Design Kit's publish run, after its own review passed and the server's automated checks didn't block it. It updates itself unless pinned. | None, or **Signed by Automatos** when its version is signed | No | Yes |
 | **Official** | A Marketplace theme from the reserved `automatos` publisher whose listed version carries a signature an active Automatos key verifies. A reserved name alone is never Official. | **Official** on the Marketplace card, **Signed by Automatos** in Settings | No | Yes |
@@ -119,11 +119,11 @@ top of the app, next to the notifications bell. A theme's own frame shows the sa
 | Get Play, HUD, Arcade or Candy | [Get Play, HUD, Arcade or Candy](installing-and-choosing.md#get-play-hud-arcade-or-candy) |
 | Switch between Classic, Studio and the installed themes | The **Appearance** menu, under **Style** |
 | Switch by name | ⌘K (Ctrl+K), then the **Themes** group. Type "theme", "style" or "appearance" to list them all. |
-| See the installed themes, opt in and choose one | **Settings › Theme** (`/settings/theme`) |
-| Install, update, roll back, uninstall, set the default, change theme settings | **Settings › Themes** (`/settings/themes`), as an owner or admin |
+| See the installed themes, opt in and choose one | **Settings › You › Appearance** (`/settings/appearance`) |
+| Add, update, roll back, remove, set the default, change theme settings | **Settings › Workspace › Appearance** (`/settings/workspace-appearance`), as an owner or admin |
 | Browse the reviewed themes and add one | **Marketplace › Themes** (on the hosted edition, `/marketplace` also opens signed out) |
 | Bring Automatos Cloud's themes into a local install | **Sync with Automatos Cloud**, in the Marketplace header (owners and admins) |
-| Hold a Marketplace theme on its version | **Settings › Themes › Pinned versions** |
+| Hold a Marketplace theme on its version | **Settings › Workspace › Appearance › Pinned versions** |
 | Edit your look | **Appearance › Customise look…**, which opens **Make it yours** (`/looks`) |
 | See the theme's style sheet | `/looks/style` |
 | Get back in when a theme breaks the app | `/safe-mode`, or add `?safe_mode=themes` to any address |
@@ -147,16 +147,16 @@ layouts (see [On your phone](on-your-phone.md)).
 
 The actions that ask you to confirm it's you: installing a theme (from a file or the Marketplace), opting in, making or
 clearing the default, applying an update, rolling back, changing the theme settings and publishing a theme. Choosing
-a theme and uninstalling one never ask.
+a theme and removing one never ask.
 
 ## Pages in this topic
 
-- [Installing and choosing](installing-and-choosing.md): getting Play, HUD, Arcade or Candy, Install theme, the scan
+- [Installing and choosing](installing-and-choosing.md): getting Play, HUD, Arcade or Candy, Add theme, the scan
   report, opting in, choosing, the workspace default and the signature file.
 - [Looks](looks.md): presets, Make it yours, saving, resetting, deleting and sharing a look, where looks are kept,
   reduced motion.
 - [On your phone](on-your-phone.md): a theme's phone layout in a phone's browser, and its phone skin in Automatos Go.
-- [Managing themes](managing-themes.md): updates (a Marketplace theme updates itself), pins, roll back, uninstall,
+- [Managing themes](managing-themes.md): updates (a Marketplace theme updates itself), pins, roll back, remove,
   "Needs update", withdrawn themes, safe mode and the workspace's theme settings.
 - [FAQ](faq.md): the questions people ask first.
 - [Arcade](arcade.md) and [Candy](candy.md): two of Automatos's own themes, their pages and looks, on the web and in

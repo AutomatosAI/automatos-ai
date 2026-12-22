@@ -79,7 +79,7 @@ export const LANE_LABELS: Record<string, string> = {
   watch: 'Watches',
   digest: 'Digests',
   memory_distill: 'Memory distil',
-  thread_checkpoint: 'Thread checkpoints',
+  thread_checkpoint: 'Chat checkpoints',
   complexity_assessor: 'Complexity assessor',
   graph_extraction: 'Knowledge graph',
   graph_community_title: 'Graph communities',

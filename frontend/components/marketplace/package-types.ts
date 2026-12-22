@@ -106,7 +106,24 @@ export const MEMBER_TYPE_LABELS: Record<string, { singular: string; plural: stri
  * the model, with this line: the model runs once the workspace has a key for its provider.
  */
 export const MODEL_MEMBER_TYPE: MemberType = 'llm'
-export const MODEL_MEMBER_NOTE = 'Needs a key for its provider. This package does not install it.'
+export const MODEL_MEMBER_NOTE = 'Needs a key for its provider. This package does not add it.'
+
+/** What became of one member, by the status the answer gives it (services/package_installer.py). */
+const REGISTRATION_WORDS: Readonly<Record<string, string>> = {
+  installed: 'Added',
+  cloned: 'Added',
+  reactivated: 'Added',
+  already_installed: 'Already added',
+  failed: 'Not added',
+  needs_key: 'Needs a key',
+  no_install_needed: 'Ready to use',
+  not_in_catalogue: 'Not in the model list',
+}
+
+/** A status in words; one this page does not know, without its underscores. */
+export function registrationWord(status: string): string {
+  return REGISTRATION_WORDS[status] ?? status.replace(/_/g, ' ')
+}
 
 export function memberRef(m: PackageMember): string {
   return String(m.ref ?? m.id ?? m.slug ?? '')

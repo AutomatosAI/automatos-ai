@@ -93,8 +93,8 @@ describe('the rules behind the words (labels.ts, parts.ts)', () => {
   })
 
   it('names the Task an install request filed by its number, else its id', () => {
-    expect(installRequestedSentence({ task_id: 7, number: '#0042' })).toBe('Install requested: Task #0042.')
-    expect(installRequestedSentence({ task_id: 7, number: null })).toBe('Install requested: Task 7.')
+    expect(installRequestedSentence({ task_id: 7, number: '#0042' })).toBe('Install requested: Ticket #0042.')
+    expect(installRequestedSentence({ task_id: 7, number: null })).toBe('Install requested: Ticket 7.')
   })
 
   it('says the key stops only for a module that has one', () => {

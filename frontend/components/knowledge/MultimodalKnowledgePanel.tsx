@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useEffect } from 'react'
+import { toast } from 'sonner'
 import { motion } from 'framer-motion'
 import { 
   FileText, 
@@ -37,7 +38,10 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { FigureLine } from '@/components/shared/figure-line'
 import { apiClient } from '@/lib/api-client'
+import { DeleteItemQuestion } from './delete-questions'
+import { extractedFigures } from './section-figures'
 
 // Knowledge type icons
 const knowledgeTypeIcons = {
@@ -119,6 +123,7 @@ export function MultimodalKnowledgePanel() {
   const [knowledgeItems, setKnowledgeItems] = useState<KnowledgeItem[]>([])
   const [stats, setStats] = useState<KnowledgeStats | null>(null)
   const [selectedItem, setSelectedItem] = useState<KnowledgeItem | null>(null)
+  const [deleting, setDeleting] = useState<KnowledgeItem | null>(null)
 
   // Load knowledge types on mount
   useEffect(() => {
@@ -237,7 +242,7 @@ export function MultimodalKnowledgePanel() {
       setSelectedItem(details)
     } catch (e: any) {
       console.error('Error fetching item details:', e)
-      alert(`Error: ${e?.message || 'Failed to load details'}`)
+      toast.error(`${item.title} did not open`, { description: e?.message || 'Try again in a moment.' })
     }
   }
 
@@ -246,101 +251,22 @@ export function MultimodalKnowledgePanel() {
     console.log('Download item:', item)
   }
 
-  const handleDeleteItem = async (itemId: number) => {
-    if (!confirm('Are you sure you want to delete this knowledge item?')) return
-    
+  // Once the question is answered (PRD-315 8.5). A refusal is said, then keeps the question open.
+  const handleDeleteItem = async (item: KnowledgeItem) => {
     try {
-      await apiClient.request(`/api/knowledge/items/${itemId}`, { method: 'DELETE' })
-      await loadKnowledgeItems()
-      await loadStats()
+      await apiClient.request(`/api/knowledge/items/${item.id}`, { method: 'DELETE' })
     } catch (e: any) {
-      console.error('Error deleting item:', e)
-      alert(`Error: ${e?.message}`)
+      toast.error(`${item.title} was not deleted`, { description: e?.message || 'Try again in a moment.' })
+      throw e
     }
+    await loadKnowledgeItems()
+    await loadStats()
   }
 
   return (
     <div className="space-y-6">
-      {/* Stats Overview */}
-      {stats && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-          <Card className="glass-card">
-            <CardContent className="p-4">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-2xl bg-black/20 border border-warning/10 flex items-center justify-center shrink-0">
-                    <Database className="w-5 h-5 text-foreground/90" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-2xl font-bold leading-none">{stats.total_items}</div>
-                    <div className="text-sm text-muted-foreground truncate">Total Items</div>
-                  </div>
-                </div>
-                <div className="shrink-0 text-right text-xs text-muted-foreground">
-                  Across all types
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className="glass-card">
-            <CardContent className="p-4">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-2xl bg-black/20 border border-warning/10 flex items-center justify-center shrink-0">
-                    <Table2 className="w-5 h-5 text-foreground/90" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-2xl font-bold leading-none">{stats.by_type?.table || 0}</div>
-                    <div className="text-sm text-muted-foreground truncate">Tables</div>
-                  </div>
-                </div>
-                <div className="shrink-0 text-right text-xs text-muted-foreground">
-                  Structured data
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className="glass-card">
-            <CardContent className="p-4">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-2xl bg-black/20 border border-warning/10 flex items-center justify-center shrink-0">
-                    <ImageIcon className="w-5 h-5 text-foreground/90" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-2xl font-bold leading-none">{stats.by_type?.image || 0}</div>
-                    <div className="text-sm text-muted-foreground truncate">Images</div>
-                  </div>
-                </div>
-                <div className="shrink-0 text-right text-xs text-muted-foreground">
-                  Visual content
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-
-          <Card className="glass-card">
-            <CardContent className="p-4">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-10 h-10 rounded-2xl bg-black/20 border border-warning/10 flex items-center justify-center shrink-0">
-                    <Calculator className="w-5 h-5 text-foreground/90" />
-                  </div>
-                  <div className="min-w-0">
-                    <div className="text-2xl font-bold leading-none">{stats.by_type?.formula || 0}</div>
-                    <div className="text-sm text-muted-foreground truncate">Formulas</div>
-                  </div>
-                </div>
-                <div className="shrink-0 text-right text-xs text-muted-foreground">
-                  Mathematical
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        </div>
-      )}
+      <DeleteItemQuestion target={deleting} onClose={() => setDeleting(null)} onDelete={handleDeleteItem} />
+      {stats && <FigureLine label="Extracted from your documents, by kind" figures={extractedFigures(stats)} />}
 
       {/* Error Display */}
       {error && (
@@ -444,7 +370,7 @@ export function MultimodalKnowledgePanel() {
                               </DropdownMenuItem>
                               <DropdownMenuItem 
                                 className="text-destructive"
-                                onClick={() => handleDeleteItem(item.id)}
+                                onClick={() => setDeleting(item)}
                               >
                                 <Trash2 className="w-4 h-4 mr-2" />
                                 Delete

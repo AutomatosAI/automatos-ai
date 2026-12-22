@@ -25,7 +25,7 @@ import type { ReviewGate } from './review-gate/types'
 
 const STEPS = [
   { id: 'basic', label: 'Basic Configuration', icon: ChefHat },
-  { id: 'steps', label: 'Workflow Steps & Agents', icon: Cpu },
+  { id: 'steps', label: 'Steps & Agents', icon: Cpu },
   { id: 'execution', label: 'Execution Settings', icon: Settings },
   { id: 'schedule', label: 'Scheduling & Triggers', icon: Calendar },
 ] as const
@@ -237,7 +237,7 @@ export function CreatePlaybookModal({ open, onClose, onSave, initialData, recipe
                         <Input
                           id="playbook-name"
                           {...methods.register('name', { required: true, minLength: 3 })}
-                          placeholder="My Workflow Playbook"
+                          placeholder="My Playbook"
                           className="bg-secondary/50 rounded-2xl"
                         />
                         {watchedName.length > 0 && watchedName.length < 3 && (
@@ -249,7 +249,7 @@ export function CreatePlaybookModal({ open, onClose, onSave, initialData, recipe
                         <Textarea
                           id="playbook-description"
                           {...methods.register('description')}
-                          placeholder="Describe what this recipe does..."
+                          placeholder="Describe what this Playbook does..."
                           className="bg-secondary/50 rounded-2xl min-h-[80px]"
                         />
                       </div>

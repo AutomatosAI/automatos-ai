@@ -66,12 +66,13 @@ import { ADD_TO_WORKSPACE, INSTALLED_BADGE, INSTALLED_HEADING, UPDATE_BADGE } fr
 import { PUBLISH_THEME } from '../../themes/publish-theme'
 import { FEATURED_AND_POPULAR, NO_ITEM_MATCHES, POPULAR_TITLE, VISITOR_LEDE } from '../copy'
 import { MarketplacePage } from '../marketplace-page'
+import { IN_WORKSPACE } from '../../words'
 import { PLUGIN_ID, PUBLIC_REQUEST, publicAnswerFor } from './one-page-fixtures'
 
 const ADD = 'Add to Workspace'
 const MEMBER_ONLY = [
   'Recommended for You', 'Import from GitHub', 'Sync with Automatos Cloud', PUBLISH_THEME, INSTALLED_HEADING,
-  INSTALLED_BADGE, UPDATE_BADGE, 'Enabled for Workspace',
+  INSTALLED_BADGE, UPDATE_BADGE, IN_WORKSPACE,
 ]
 
 function renderPage() {
@@ -152,13 +153,13 @@ describe('the page signed out (one page for everyone)', () => {
     expect(screen.getByText(VISITOR_LEDE)).toBeInTheDocument()
 
     expect(await screen.findByText('100 items')).toBeInTheDocument()
-    expect(screen.getByText(/113 installs/)).toBeInTheDocument()
+    expect(screen.getByText('Added 113 times')).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Featured' })).not.toBeInTheDocument()
     await openFeatured()
     expect(screen.getByRole('heading', { name: 'Featured' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Research Assistant' })).toBeInTheDocument()
     expect(screen.getByText('v1.0.0')).toBeInTheDocument()
-    expect(screen.getByText('40 installs')).toBeInTheDocument()
+    expect(screen.getByText('Added 40 times')).toBeInTheDocument()
     expect(screen.getByText('Writer')).toBeInTheDocument()
 
     expect(await screen.findByRole('heading', { name: POPULAR_TITLE })).toBeInTheDocument()
@@ -194,10 +195,10 @@ describe('the page signed out (one page for everyone)', () => {
     renderPage()
 
     await openFeatured()
-    fireEvent.click(screen.getByRole('button', { name: 'Install' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add Research Assistant' }))
     const dialog = await loadedDialog('by Automatos')
     expect(within(dialog).getByText('NOTION')).toBeInTheDocument() // its required app, as the member dialog lists tools
-    expect(within(dialog).queryByText(/installs/)).not.toBeInTheDocument()
+    expect(within(dialog).queryByText(/^Added /)).not.toBeInTheDocument()
     fireEvent.click(within(dialog).getByRole('button', { name: ADD }))
     expectSignInFor('agents', '7')
   })
@@ -206,10 +207,10 @@ describe('the page signed out (one page for everyone)', () => {
 describe('every tab renders its real cards from the public reads, and every add goes to sign-in', () => {
   // [the tab (and Capabilities' sub-tab), lines its card shows, lines it must not, the item's ?tab= and key]
   it.each([
-    [['Agents'], ['Research Assistant', 'by Automatos'], ['installs'], 'agents', '7'],
-    [['Playbooks'], ['Weekly report', 'Reporting'], ['Steps', 'installs'], 'recipes', '12'],
-    [['Capabilities', 'Plugins'], ['Code review', 'v1.2.0', '1 Available'], ['Enabled', 'On'], 'plugins', PLUGIN_ID],
-    [['Capabilities', 'Skills'], ['PDF', 'v1.0.0', '1 Available'], ['Enabled', 'Added'], 'skills', 'pdf'],
+    [['Agents'], ['Research Assistant', 'by Automatos'], ['Added'], 'agents', '7'],
+    [['Playbooks'], ['Weekly report', 'Reporting'], ['Steps', 'Added'], 'recipes', '12'],
+    [['Capabilities', 'Plugins'], ['Code review', 'v1.2.0', '1 Available'], ['Added'], 'plugins', PLUGIN_ID],
+    [['Capabilities', 'Skills'], ['PDF', 'v1.0.0', '1 Available'], ['Added'], 'skills', 'pdf'],
   ])('%s', async (tabs, shows, hides, tab, key) => {
     renderPage()
     for (const name of tabs) chooseTab(name)

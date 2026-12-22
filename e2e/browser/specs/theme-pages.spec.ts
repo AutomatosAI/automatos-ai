@@ -78,8 +78,8 @@ const Q3_PAGES: readonly QPage[] = [
     corePath: new RegExp(`/missions/${UNKNOWN_MISSION}$`),
     core: (frame) => frame.locator(CORE_SKELETON).first(),
   },
-  { name: 'agents', address: '/agents', route: '/agents', corePath: /\/agents$/, core: heading(/^Agent Management$/) },
-  { name: 'knowledge', address: '/documents', route: '/documents', corePath: /\/documents$/, core: heading(/Knowledge/) },
+  { name: 'agents', address: '/agents', route: '/agents', corePath: /\/agents$/, core: heading(/^Roster$/) },
+  { name: 'knowledge', address: '/documents', route: '/documents', corePath: /\/documents$/, core: heading(/^Documents$/) },
   // Under Studio the core /playbooks forwards to the Assignments hub's Playbooks tab (app/playbooks/page.tsx).
   {
     name: 'playbooks',
@@ -93,7 +93,7 @@ const Q3_PAGES: readonly QPage[] = [
     address: '/command-center',
     route: '/command-center',
     corePath: /\/command-center$/,
-    core: heading(/^Command Center$/),
+    core: heading(/^Summary$/),
   },
   // Home has no core page: it forwards to Chat (app/page.tsx).
   { name: 'home', address: '/', route: '/', corePath: /\/chat$/, core: coreComposer },

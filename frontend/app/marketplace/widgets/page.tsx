@@ -180,7 +180,7 @@ export default function WidgetMarketplacePage() {
           title="Widget"
           titleAccent="Marketplace"
           eyebrow="Workspace · extensions"
-          lede="Browse curated widgets, install them with one click, and extend what your workforce can do. Everything is sandboxed; nothing ships to your workspace without your approval."
+          lede="Browse curated widgets, add them with one click, and extend what your workforce can do. Everything is sandboxed; nothing ships to your workspace without your approval."
         />
 
         {/* Search Bar */}

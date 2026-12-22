@@ -1,7 +1,7 @@
 'use client'
 
 import { AgentsSectionPage } from '@/components/agents/sections/agents-section-page'
-import { SkillsSection } from '@/components/agents/sections/skills-section'
+import { WorkspaceSkillsTab } from '@/components/agents/skills/workspace-skills-tab'
 import { usePageAPI } from '@/hooks/use-page-api'
 
 // Force dynamic rendering, as /agents does
@@ -12,7 +12,7 @@ export default function SkillsRoute() {
   usePageAPI('agents')
   return (
     <AgentsSectionPage section="skills">
-      <SkillsSection />
+      <WorkspaceSkillsTab />
     </AgentsSectionPage>
   )
 }

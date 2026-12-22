@@ -16,7 +16,7 @@ export const MOVE_CATEGORIES: readonly CategoryOption[] = Object.freeze([
   { id: 'agents', label: 'Agents & skills', description: 'Workspace agents, skills, teams, routing rules, and Playbooks.', defaultOn: true },
   { id: 'knowledge', label: 'Knowledge & documents', description: 'Documents, their files, knowledge items, and knowledge graphs.', defaultOn: true },
   { id: 'memory', label: 'Memory', description: 'Durable, field, and short-term memories (re-embedded on target).', defaultOn: true },
-  { id: 'chats', label: 'Chats', description: 'Chat history and Auto thread.', defaultOn: true },
+  { id: 'chats', label: 'Chats', description: 'Chat history and your chat with Auto.', defaultOn: true },
   { id: 'deliverables', label: 'Deliverables', description: 'Deliverables, templates, blog posts, and generated files.', defaultOn: true },
   { id: 'board', label: 'Board & schedules', description: 'Board tickets, agent reports, scheduled tasks, watches, and social plans.', defaultOn: false },
 ])

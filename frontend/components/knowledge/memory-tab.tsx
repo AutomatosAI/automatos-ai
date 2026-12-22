@@ -30,10 +30,15 @@ type MemoryFilterKey =
   | 'retry_recovery'
   | 'facts'
 
-export function MemoryTab() {
-  const [filters, setFilters] = useState<MemoryFilters>({ limit: 50 })
+export interface MemoryTabProps {
+  /** The search the page opens with: what ⌘K found a memory by (lib/documents/memory-link.ts). */
+  readonly initialQuery?: string
+}
+
+export function MemoryTab({ initialQuery = '' }: MemoryTabProps) {
+  const [filters, setFilters] = useState<MemoryFilters>({ limit: 50, query: initialQuery || undefined })
   const [activeFilter, setActiveFilter] = useState<MemoryFilterKey>('all')
-  const [searchInput, setSearchInput] = useState('')
+  const [searchInput, setSearchInput] = useState(initialQuery)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
   const [deleteTarget, setDeleteTarget] = useState<string | null>(null)

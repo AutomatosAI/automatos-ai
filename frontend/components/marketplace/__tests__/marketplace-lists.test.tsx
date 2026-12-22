@@ -1,5 +1,5 @@
 /**
- * PRD-315 3.8, 2.35 — the Marketplace's lists open with as many cards as before, say how much of the list that is, and
+ * PRD-315 3.8, 6.2, 2.35 — the Marketplace's lists open with their first cards, say how much of the list that is, and
  * bring more on asking. The Skills tab is searched from the page's one search box.
  * PRD-315 4.6, 4.7: a search filters everything a tab shows, and Plugins has no title or featured row of its own.
  */
@@ -78,18 +78,35 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
-describe('agents and Playbooks', () => {
-  it.each([
-    ['agents', <MarketplaceAgentsTab key="a" searchQuery="" />, 100],
-    ['Playbooks', <MarketplacePlaybooksTab key="p" searchQuery="" />, 50],
-  ])('%s: the first page as before, how many that is, then the next page from the server', async (_name, tab, page) => {
-    serverLists(items(page + 3))
-    renderTab(tab)
-    await waitFor(() => expect(cards(/^Item \d+$/)).toBe(page))
-    expect(await screen.findByText(`Showing ${page} of ${page + 3}`)).toBeInTheDocument()
+describe('Playbooks', () => {
+  it('shows the first page, how many that is, then the next page from the server', async () => {
+    serverLists(items(53))
+    renderTab(<MarketplacePlaybooksTab searchQuery="" />)
+    await waitFor(() => expect(cards(/^Item \d+$/)).toBe(50))
+    expect(await screen.findByText('Showing 50 of 53')).toBeInTheDocument()
     await showMore()
-    await waitFor(() => expect(cards(/^Item \d+$/)).toBe(page + 3))
-    expect(api.getMarketplaceItems).toHaveBeenLastCalledWith(expect.objectContaining({ limit: page, offset: page }))
+    await waitFor(() => expect(cards(/^Item \d+$/)).toBe(53))
+    expect(api.getMarketplaceItems).toHaveBeenLastCalledWith(expect.objectContaining({ limit: 50, offset: 50 }))
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull()
+  })
+})
+
+describe('agents (PRD-315 6.2)', () => {
+  const agents = () => cards(/^Item \d+$/)
+
+  it('opens with twenty-four, says how many there are, and shows twenty-four more until the server has no more', async () => {
+    serverLists(items(103))
+    renderTab(<MarketplaceAgentsTab searchQuery="" />)
+    await waitFor(() => expect(agents()).toBe(24))
+    expect(await screen.findByText('Showing 24 of 103')).toBeInTheDocument()
+    for (const shown of [48, 72, 96]) {
+      await showMore()
+      expect(agents()).toBe(shown)
+    }
+    expect(api.getMarketplaceItems).toHaveBeenCalledTimes(1)
+    await showMore()
+    await waitFor(() => expect(agents()).toBe(103))
+    expect(api.getMarketplaceItems).toHaveBeenLastCalledWith(expect.objectContaining({ limit: 100, offset: 100 }))
     expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull()
   })
 
@@ -97,22 +114,48 @@ describe('agents and Playbooks', () => {
     serverLists(items(120), false)
     api.get.mockRejectedValue(new Error('network'))
     renderTab(<MarketplaceAgentsTab searchQuery="" />)
-    expect(await screen.findByText('Showing the first 100')).toBeInTheDocument()
+    expect(await screen.findByText('Showing the first 24')).toBeInTheDocument()
   })
 
   it('a list that is all on screen has no foot', async () => {
     serverLists(items(3))
     renderTab(<MarketplaceAgentsTab searchQuery="" />)
-    await waitFor(() => expect(cards(/^Item \d+$/)).toBe(3))
+    await waitFor(() => expect(agents()).toBe(3))
     expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull()
   })
 
-  it('a category filters what is loaded, so the foot says how many were looked through', async () => {
+  it('searches on the server, so it finds an agent not drawn yet', async () => {
+    serverLists(items(103))
+    const { rerenderTab } = renderTab(<MarketplaceAgentsTab searchQuery="" />)
+    await waitFor(() => expect(agents()).toBe(24))
+    expect(screen.queryByText('Item 90')).toBeNull()
+    api.getMarketplaceItems.mockImplementation(async ({ search }: { search?: string }) => items(103).filter((item) => item.name.includes(search ?? '')))
+    rerenderTab(<MarketplaceAgentsTab searchQuery="Item 90" />)
+    expect(await screen.findByText('Item 90')).toBeInTheDocument()
+    expect(agents()).toBe(1)
+    expect(api.getMarketplaceItems).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'Item 90' }))
+  })
+
+  it('a category is looked for among all the agents loaded, not the ones drawn', async () => {
+    const all = items(60).map((item) => (item.id > 30 ? { ...item, category: 'legal' } : item))
+    serverLists(all)
+    renderTab(<MarketplaceAgentsTab searchQuery="" />)
+    await waitFor(() => expect(agents()).toBe(24))
+    fireEvent.click(screen.getByRole('button', { name: 'Legal' }))
+    expect(agents()).toBe(24)
+    expect(screen.getByText('Item 31')).toBeInTheDocument()
+    expect(screen.getByText('Showing 24 of 30')).toBeInTheDocument()
+    await showMore()
+    expect(agents()).toBe(30)
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull()
+  })
+
+  it('says how many a category looked through while the server holds more', async () => {
     serverLists(items(120))
     renderTab(<MarketplaceAgentsTab searchQuery="" />)
-    await waitFor(() => expect(cards(/^Item \d+$/)).toBe(100))
+    await waitFor(() => expect(agents()).toBe(24))
     fireEvent.click(screen.getByRole('button', { name: 'Legal' }))
-    expect(cards(/^Item \d+$/)).toBe(0)
+    expect(agents()).toBe(0)
     expect(await screen.findByText('Looked through 100 of 120 so far')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Show more' })).toBeInTheDocument()
   })
@@ -120,11 +163,22 @@ describe('agents and Playbooks', () => {
   it('says so when the next page cannot be read, and keeps the cards', async () => {
     serverLists(items(120))
     renderTab(<MarketplaceAgentsTab searchQuery="" />)
-    await waitFor(() => expect(cards(/^Item \d+$/)).toBe(100))
+    await waitFor(() => expect(agents()).toBe(24))
+    for (let press = 0; press < 3; press += 1) await showMore()
     api.getMarketplaceItems.mockRejectedValue(new Error('network'))
     await showMore()
     await waitFor(() => expect(toastError).toHaveBeenCalledWith('Could not load more from the Marketplace'))
-    expect(cards(/^Item \d+$/)).toBe(100)
+    expect(agents()).toBe(100)
+  })
+
+  it('a failed read says so and can be tried again, and does not say there are none', async () => {
+    api.getMarketplaceItems.mockRejectedValue(new Error('network'))
+    renderTab(<MarketplaceAgentsTab searchQuery="" />)
+    expect(await screen.findByText('The agents did not load')).toBeInTheDocument()
+    expect(screen.queryByText(/No agents found/)).toBeNull()
+    serverLists(items(2))
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    await waitFor(() => expect(agents()).toBe(2))
   })
 })
 
@@ -209,8 +263,8 @@ describe('plugins', () => {
   it('says it could not load, not that there are none', async () => {
     api.listPlugins.mockRejectedValue(new Error('Internal server error'))
     renderTab(<MarketplacePluginsTab searchQuery="" workspaceId="ws-1" />)
-    expect(await screen.findByText('Unable to load capabilities')).toBeInTheDocument()
-    expect(screen.queryByText('No capabilities found')).toBeNull()
+    expect(await screen.findByText('The plugins did not load')).toBeInTheDocument()
+    expect(screen.queryByText('No plugins found')).toBeNull()
   })
 })
 
@@ -244,6 +298,6 @@ describe('skills (PRD-315 2.35)', () => {
 
     rerenderTab(<MarketplaceSkillsTab searchQuery="payroll" workspaceId="ws-1" />)
     expect(screen.getByText('No skills match "payroll"')).toBeInTheDocument()
-    expect(screen.queryByText('Enabled for Workspace')).toBeNull()
+    expect(screen.queryByText('Added to Workspace')).toBeNull()
   })
 })

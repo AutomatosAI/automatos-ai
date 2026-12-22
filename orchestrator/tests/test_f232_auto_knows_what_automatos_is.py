@@ -56,8 +56,8 @@ def test_the_local_edition_says_it_has_no_logins_plans_or_billing(edition):
     assert "nothing runs in a cloud" in facts and "no logins to give anyone" in facts
     # PRD-293 §4.1: its one person is the operator, so the Platform group follows the owner's; of the Developer
     # group only API keys (D37).
-    assert ("Settings has these sections: Profile, Notifications, Phones & devices, Theme, Look, Auto, Models, "
-            "Modules, Themes, Workspace look, Limits, Move workspace, Channels, Credentials, Voice, Socials, API keys, "
+    assert ("Settings has these sections: Profile, Notifications, Phones & devices, Appearance, Auto, Models, "
+            "Modules, Appearance, Limits, Move workspace, Channels, Credentials, Voice, Socials, API keys, "
             "Prompts, Logging, Blocked actions, Icons, Session mode, ") in facts
     assert "About. There is no Billing, Plans or Team Management section." in facts                # #88
     assert "Webhooks" not in facts and "Widget" not in facts
@@ -71,12 +71,23 @@ def test_the_hosted_edition_says_people_sign_in_and_the_plan_sets_the_helpers(ed
     assert "hosted edition" in facts and "signs in with their own account" in facts
     # PRD-265 W2: hosted Settings has Billing, so Auto sends the owner there, not nowhere. The model keys are
     # on Models (PRD-287: once "Model keys"); the Platform group is Automatos staff's, never an owner's.
-    assert ("Settings has these sections: Profile, Notifications, Phones & devices, Theme, Look, Auto, Models, "
-            "Modules, Themes, Workspace look, Limits, Move workspace, Billing, Channels, Credentials, Voice, Socials, "
+    assert ("Settings has these sections: Profile, Notifications, Phones & devices, Appearance, Auto, Models, "
+            "Modules, Appearance, Limits, Move workspace, Billing, Channels, Credentials, Voice, Socials, "
             "API keys, Webhooks, Widget.") in facts
     assert "There is no Billing" not in facts and "Model keys" not in facts and "Prompts" not in facts
     assert ("There is no Plans or Team Management section: the plan, the credits and payments are on the "
             "Billing section.") in facts
+
+
+def test_auto_is_told_which_appearance_is_whose(edition):
+    """PRD-315 8.3: You and Workspace each have a section called Appearance."""
+    from modules.context.sections.product_facts import APPEARANCE_SENTENCE, edition_facts
+
+    for local in (True, False):
+        edition(local)
+        assert edition_facts().endswith(APPEARANCE_SENTENCE)
+    assert "under You, a person's own theme and look" in APPEARANCE_SENTENCE
+    assert "under Workspace, the installed themes" in APPEARANCE_SENTENCE
 
 
 def _section_list() -> list:

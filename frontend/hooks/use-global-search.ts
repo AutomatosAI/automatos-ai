@@ -7,7 +7,9 @@ import type { ThemeNavItem, UiStyle } from '@/lib/theme-host/registry-types'
 import { agentHref } from '@/lib/agents/agent-address'
 import { feedItemHref } from '@/lib/ticket-links'
 import { sectionHref } from '@/lib/command-center/sections'
-import { SETTINGS_HREF } from '@/lib/settings/sections'
+import { memorySearchHref } from '@/lib/documents/memory-link'
+import { SOCIALS_PAGE, menuPages, searchMenuPages, type MenuPage } from '@/lib/menu/pages'
+import { useNavMenuState } from '@/components/layout/nav-sub-entries/use-nav-menu'
 import { SOCIAL_STATUS_LABELS } from '@/components/deliverables/socials/socials-status'
 import { GLOBAL_SEARCH_OPEN_EVENT } from '@/lib/global-search-event'
 
@@ -22,6 +24,10 @@ export interface SearchResult {
   icon?: string
   /** More text the result was found by (a post's brief): the dialog keeps it listed when the query matches it. */
   keywords?: string
+  /** The query its source found it by: the dialog keeps it listed for that query, whatever its label says. */
+  foundBy?: string
+  /** Opens in a new tab (Docs). */
+  external?: boolean
 }
 
 /** PRD-261 A-02c: a style ⌘K switches to (Classic, Studio or an installed theme). */
@@ -34,36 +40,17 @@ export interface ThemeSearchResult {
 }
 
 // PRD-251 S2.1: the Socials page is listed only while the platform offers Socials.
-const SOCIALS_PAGE_ID = 'nav-socials'
-
-const NAVIGATION_PAGES: SearchResult[] = [
-  { id: 'nav-command-centre', label: 'Command Center', category: 'pages', path: '/command-center' },
-  { id: 'nav-assignments', label: 'Assignments', category: 'pages', path: '/assignments' },
-  { id: 'nav-deliverables', label: 'Deliverables', category: 'pages', path: '/deliverables' },
-  { id: 'nav-agents', label: 'Agents', category: 'pages', path: '/agents' },
-  { id: 'nav-chat', label: 'Chat', category: 'pages', path: '/chat' },
-  { id: 'nav-analytics', label: 'Analytics', category: 'pages', path: '/analytics' },
-  { id: 'nav-marketplace', label: 'Marketplace', category: 'pages', path: '/marketplace' },
-  // PRD-293 §4.1: plain /settings opens the first section the person has.
-  { id: 'nav-settings', label: 'Settings', category: 'pages', path: SETTINGS_HREF },
-  // PRD-292 §4.1: the Command Center's sections at their own addresses; Feed and History are one Activity (D1).
-  { id: 'nav-board', label: 'Board', category: 'pages', path: sectionHref('board') },
-  { id: 'nav-calendar', label: 'Calendar', category: 'pages', path: sectionHref('calendar') },
-  { id: 'nav-activity', label: 'Activity', category: 'pages', path: ACTIVITY_HREF },
-  { id: 'nav-playbooks', label: 'Playbooks', category: 'pages', path: '/assignments?tab=playbooks' },
-  { id: 'nav-missions', label: 'Missions', category: 'pages', path: '/assignments?tab=missions' },
-  { id: 'nav-blogs', label: 'Blogs', category: 'pages', path: '/deliverables?tab=blogs' },
-  { id: 'nav-templates', label: 'Templates', category: 'pages', path: '/deliverables?tab=templates' },
-  { id: SOCIALS_PAGE_ID, label: 'Socials', category: 'pages', path: '/deliverables?tab=socials' },
-  { id: 'nav-explorer', label: 'Explorer', category: 'pages', path: '/deliverables/explorer' },
-]
+const SOCIALS_RESULT: SearchResult = {
+  id: `nav-${SOCIALS_PAGE.id}`, label: SOCIALS_PAGE.label, category: 'pages', path: SOCIALS_PAGE.href,
+}
+const NO_PAGES: readonly SearchResult[] = []
 
 /** No theme is the style: no theme pages. */
 const NO_THEME_NAV: readonly ThemeNavItem[] = []
 
 /**
  * PRD-260 M90, PRD-261 A-02b: the active theme's own pages (its registry entry's `nav`), listed
- * only while that theme is the style (elsewhere they show a note), after the core pages.
+ * only while that theme is the style (elsewhere they show a note), after the menu's pages.
  */
 function themePages(nav: readonly ThemeNavItem[]): SearchResult[] {
   return nav.map((item) => ({ id: item.id, label: item.label, category: 'pages' as const, path: item.path }))
@@ -99,12 +86,26 @@ const MIN_QUERY_CHARS = 2
 /** Posts listed per search, as the other sources ask for `limit=5`. */
 const SOCIAL_POSTS_SHOWN = 5
 
-function filterPages(query: string, socialsAvailable: boolean, themeNav: readonly ThemeNavItem[]): SearchResult[] {
-  const core = socialsAvailable ? NAVIGATION_PAGES : NAVIGATION_PAGES.filter((p) => p.id !== SOCIALS_PAGE_ID)
-  const pages = [...core, ...themePages(themeNav)]
-  if (!query) return pages
+/** A page of the served menu; one under an entry says which. */
+function menuPageResult(page: MenuPage, query: string): SearchResult {
+  return {
+    id: `nav-${page.id}`,
+    label: page.label,
+    description: page.under ?? undefined,
+    category: 'pages',
+    path: page.href,
+    external: page.external,
+    foundBy: query,
+  }
+}
+
+/** PRD-315 8.2: the menu's pages by any of their names, then Socials and the theme's own pages by theirs. */
+function filterPages(query: string, menu: readonly MenuPage[], added: readonly SearchResult[]): SearchResult[] {
   const lower = query.toLowerCase()
-  return pages.filter((p) => p.label.toLowerCase().includes(lower))
+  return [
+    ...searchMenuPages(menu, query).map((page) => menuPageResult(page, query)),
+    ...added.filter((page) => page.label.toLowerCase().includes(lower)),
+  ]
 }
 
 // Routes are the real backend prefixes: activity lives at /api/activity and
@@ -118,7 +119,7 @@ async function searchTasks(query: string): Promise<SearchResult[]> {
   // thing itself, as it does on the Activity tab.
   return items.map((t: any) => ({
     id: `task-${t.id}`,
-    label: t.name || t.title || 'Untitled Task',
+    label: t.name || t.title || 'Untitled Ticket',
     description: [t.status, t.agent_name].filter(Boolean).join(' · '),
     category: 'tasks' as const,
     path: feedItemHref(t) ?? ACTIVITY_HREF,
@@ -147,7 +148,9 @@ async function searchMemories(query: string): Promise<SearchResult[]> {
       label: content.length > 80 ? content.slice(0, 80) + '...' : content,
       description: m.created_at ? new Date(m.created_at).toLocaleDateString() : undefined,
       category: 'memories' as const,
-      path: `/command-center?memory_id=${m.id}`,
+      path: memorySearchHref(query),
+      // Memory is searched by meaning, so its words need not be the query's.
+      foundBy: query,
     }
   })
 }
@@ -241,7 +244,8 @@ function useSearchShortcut(setOpen: Dispatch<SetStateAction<boolean>>) {
 }
 
 /**
- * The global search. `socials` is the workspace's Socials state (PRD-251 D1): the
+ * The global search. Its pages are the served menu's (PRD-315 8.2, lib/menu/pages.ts): entries, sub-entries and
+ * modules, under the names the menu gives them. `socials` is the workspace's Socials state (PRD-251 D1): the
  * Socials page is listed while the platform offers it, and posts are searched while
  * this workspace has it on too. Without it (outside a workspace), neither. `themeNav`
  * (PRD-260 M90, PRD-261 A-02b) is the active theme's own pages, listed too. `styleChoices`
@@ -256,7 +260,13 @@ export function useGlobalSearch(
   const [query, setQuery] = useState('')
   const socialsAvailable = socials?.available === true
   const socialsOn = socialsAvailable && socials?.enabled === true
-  const pages = useMemo(() => filterPages(query, socialsAvailable, themeNav), [query, socialsAvailable, themeNav])
+  const { menu } = useNavMenuState()
+  const inMenu = useMemo(() => menuPages(menu), [menu])
+  const added = useMemo(
+    () => [...(socialsAvailable ? [SOCIALS_RESULT] : NO_PAGES), ...themePages(themeNav)],
+    [socialsAvailable, themeNav],
+  )
+  const pages = useMemo(() => filterPages(query, inMenu, added), [query, inMenu, added])
   const themes = useMemo(() => filterThemes(query, styleChoices), [query, styleChoices])
   const { results, loading, error } = useSourceResults(query, socialsOn)
   useSearchShortcut(setOpen)

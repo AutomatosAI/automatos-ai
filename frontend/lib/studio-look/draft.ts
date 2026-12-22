@@ -2,9 +2,9 @@
  * PRD-301 §4.3, §4.7 (US-302, US-304) — the look editor's draft, as pure functions: where a draft starts, every
  * change a control makes, whether it is *Edited*, what a save sends, and the two resets.
  *
- * - **You › Look** (`mine`) edits the look the person sees: the workspace look (else the *Studio* preset) with
+ * - **Your look** (`mine`) edits the look the person sees: the workspace look (else the *Studio* preset) with
  *   their fields on top. A locked group stays the workspace's. Save sends only what differs (D14).
- * - **Workspace › Workspace look** (`workspace`) edits the workspace look and its locks. Save sends the full look,
+ * - **Workspace look** (`workspace`) edits the workspace look and its locks. Save sends the full look,
  *   or `null` when it is plain *Studio* again, so a workspace back on Studio paints nothing.
  *
  * Every update returns a new draft; nothing is changed in place.
@@ -41,7 +41,7 @@ export interface LookDraft {
   readonly layer: LookLayer
   /** The full look being edited: what the preview paints and the check measures. */
   readonly look: StudioLook
-  /** The workspace's locks: changed in Workspace look, read in You › Look. */
+  /** The workspace's locks: changed in Workspace look, read in Your look. */
   readonly locks: StudioLocks
 }
 
@@ -73,7 +73,7 @@ function withLook(draft: LookDraft, change: Partial<StudioLook>): LookDraft {
   return { ...draft, look: { ...draft.look, ...change } }
 }
 
-/** In You › Look a locked group keeps what it shows (the workspace's); every other group takes `next`. */
+/** In Your look a locked group keeps what it shows (the workspace's); every other group takes `next`. */
 function keepLocked(draft: LookDraft, next: StudioLook): StudioLook {
   if (draft.layer === 'workspace') return next
   const { locks, look } = draft
@@ -85,25 +85,25 @@ function keepLocked(draft: LookDraft, next: StudioLook): StudioLook {
   }
 }
 
-/** A preset picked: it replaces the draft (but not a locked group, in You › Look). */
+/** A preset picked: it replaces the draft (but not a locked group, in Your look). */
 export function applyPreset(draft: LookDraft, preset: StudioPreset): LookDraft {
   return { ...draft, look: keepLocked(draft, presetLook(preset)) }
 }
 
 /**
- * A saved look applied in You › Look: it replaces the draft in every group the workspace has not locked, and the
+ * A saved look applied in Your look: it replaces the draft in every group the workspace has not locked, and the
  * save then stores it as the person's fields, diffed against the workspace look like any edit.
  */
 export function applyLook(draft: LookDraft, look: StudioLook): LookDraft {
   return { ...draft, look: keepLocked(draft, look) }
 }
 
-/** The groups the workspace locked, which a preset or a saved look leaves as they are in You › Look. */
+/** The groups the workspace locked, which a preset or a saved look leaves as they are in Your look. */
 export function lockedGroups(draft: LookDraft): readonly LockableGroup[] {
   return draft.layer === 'mine' ? LOCKABLE_GROUPS.filter((group) => draft.locks[group]) : []
 }
 
-/** The *Workspace look* card, and Reset, in You › Look: no fields of the person's, so the look under theirs. */
+/** The *Workspace look* card, and Reset, in Your look: no fields of the person's, so the look under theirs. */
 export function resetMine(draft: LookDraft, base: StudioLook): LookDraft {
   return { ...draft, look: keepLocked(draft, base) }
 }

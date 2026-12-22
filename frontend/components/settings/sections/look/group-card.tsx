@@ -5,7 +5,7 @@
  * it:
  * - In Workspace look, Colours, Fonts and Shape carry a **Lock** row: a switch that takes part in the section's
  *   Save (a reader reads it as words). Locked, members keep the workspace's values for the group.
- * - In You › Look, a group the workspace locked is drawn read-only, with "Set by your workspace".
+ * - In Your look, a group the workspace locked is drawn read-only, with "Set by your workspace".
  * The card says *Unsaved* while the draft differs from the read in this group (or in its lock).
  */
 import type { ReactNode } from 'react'

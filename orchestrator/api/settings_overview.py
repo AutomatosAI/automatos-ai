@@ -120,8 +120,8 @@ _OPERATOR = SectionRule(OPERATOR)
 
 # §4.1, in the list's order (the section ids of frontend/lib/settings/sections.ts).
 SECTION_RULES: Mapping[str, SectionRule] = MappingProxyType({
-    "profile": _ALL, "notifications": _ALL, "phones-devices": _ALL, "theme": _ALL, "look": _ALL,
-    "auto": _ALL, "models": _ALL, "modules": _ALL, "themes": _ALL, "workspace-look": _ALL,
+    "profile": _ALL, "notifications": _ALL, "phones-devices": _ALL, "appearance": _ALL,
+    "auto": _ALL, "models": _ALL, "modules": _ALL, "workspace-appearance": _ALL,
     "limits": _ALL,  # PRD-307: the workspace's own; the install's part of it is its operator's
     "billing": SectionRule(MANAGER, "billing"),
     "channels": _ALL, "credentials": _MANAGERS, "voice": _ALL, "socials": _ALL,

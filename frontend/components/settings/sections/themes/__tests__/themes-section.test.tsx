@@ -1,8 +1,8 @@
 /**
- * PRD-293 US-406 — Settings → Themes on the section frame: Install theme with the scan report, update (compare and
- * apply), rollback, uninstall, the workspace default and the workspace's theme settings, as a manager sees them; the
- * read-only view of an editor or viewer (D29); an admin whom "who may install" leaves out (§4.10); a failed read; the
- * cards that open and close (PRD-315 1.15).
+ * PRD-293 US-406, PRD-315 8.3 — the themes part of Settings → Workspace → Appearance: Install theme with the scan
+ * report, update (compare and apply), rollback, uninstall, the workspace default and the workspace's theme settings,
+ * as a manager sees them; the read-only view of an editor or viewer (D29); an admin whom "who may install" leaves
+ * out (§4.10); a failed read; the cards that open and close (PRD-315 1.15).
  *
  * `@clerk/nextjs` is a double that does what Clerk's `createReverificationHandler` does
  * (`@clerk/shared` react/index.mjs:1529-1576) when the caller passes no `onNeedsReverification`:
@@ -27,6 +27,7 @@ const api = vi.hoisted(() => ({
   rollbackTheme: vi.fn(),
   uninstallTheme: vi.fn(),
   putThemeSettings: vi.fn(),
+  getStudioLook: vi.fn(),
 }))
 const clerk = vi.hoisted(() => ({ openReverification: vi.fn() }))
 const workspaceState = vi.hoisted(() => ({ role: 'owner' }))
@@ -39,7 +40,7 @@ vi.mock('@/contexts/ui-style-context', () => ({ useUiStyleOptional: () => ({ set
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
-  usePathname: () => '/settings/themes',
+  usePathname: () => '/settings/workspace-appearance',
 }))
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: ReactNode; className?: string }) => (
@@ -76,8 +77,8 @@ import {
   stepUpError,
   themeSettings,
 } from '@/components/settings/themes/__tests__/theme-fixtures'
+import { WorkspaceAppearanceSection } from '../../appearance/workspace-appearance-section'
 import { OWNER_ONLY_ROLE, PLATFORM_OFF_LOCK } from '../copy'
-import { ThemesSection } from '../themes-section'
 
 const SCAN_REPORT = {
   schema: 'automatos-theme-scan/v1',
@@ -120,7 +121,7 @@ function chooseFile(): File {
 /** The section once it has read, as it starts: every card of the main column closed. */
 async function renderClosed(role = 'owner', readOnly = false) {
   workspaceState.role = role
-  const view = renderWithQuery(<ThemesSection isOperator={false} readOnly={readOnly} />)
+  const view = renderWithQuery(<WorkspaceAppearanceSection isOperator={false} readOnly={readOnly} />)
   await screen.findByTestId(`installed-theme-${INSTALL_ID}`)
   return view
 }
@@ -135,6 +136,8 @@ async function renderSection(role = 'owner', readOnly = false) {
 beforeEach(() => {
   window.localStorage.clear()
   for (const mock of Object.values(api)) mock.mockReset()
+  // The page's look part is not what these tests are about: its read never answers, so it stays loading.
+  api.getStudioLook.mockReturnValue(new Promise(() => undefined))
   clerk.openReverification.mockReset()
   clerk.openReverification.mockResolvedValue(undefined)
   api.getInstalledThemes.mockResolvedValue({ installs: [installRow()] })
@@ -148,7 +151,7 @@ describe('who sees what', () => {
 
     expect(screen.getByRole('button', { name: INSTALL_THEME })).toBeInTheDocument()
     expect(within(row).getByTestId('theme-manage-actions')).toBeInTheDocument()
-    expect(within(row).getByRole('button', { name: 'Uninstall' })).toBeInTheDocument()
+    expect(within(row).getByRole('button', { name: 'Remove' })).toBeInTheDocument()
     expect(screen.getByRole('switch', { name: 'Members choose their own theme' })).toBeInTheDocument()
     expect(screen.queryByText(MEMBERS_SEE_ONLY)).toBeNull()
     expect(screen.queryByTestId(SECTION_SAVE_BAR_TEST_ID)).toBeNull()
@@ -173,7 +176,7 @@ describe('who sees what', () => {
   it('a failed read shows the failed card with Retry and no list, and Retry reads again', async () => {
     api.getThemeSettings.mockRejectedValueOnce(new Error('offline'))
     workspaceState.role = 'owner'
-    renderWithQuery(<ThemesSection isOperator={false} readOnly={false} />)
+    renderWithQuery(<WorkspaceAppearanceSection isOperator={false} readOnly={false} />)
 
     expect(await screen.findByText('Themes did not load')).toBeInTheDocument()
     expect(screen.queryByTestId('themes-installed')).toBeNull()
@@ -212,7 +215,16 @@ describe('the cards of the main column open and close (PRD-315 1.15)', () => {
     await renderClosed()
     expect(openStates()).toEqual(['false', 'false', 'false'])
     expect(CARDS.map(summaryOf)).toEqual(['3 themes, 1 update', 'Members may choose, admins install', '1 pinned'])
-    expect(screen.getByRole('button', { name: INSTALL_THEME })).toBeVisible()
+    expect(header('themes-install')).toHaveAttribute('aria-expanded', 'false')
+    expect(summaryOf('themes-install')).toBe('Upload a .autotheme file')
+  })
+
+  it('Install a theme says while it is closed why nobody may upload (PRD-315 8.3)', async () => {
+    api.getThemeSettings.mockResolvedValue(
+      themeSettings({ privateUploads: { setting: 'off', source: 'workspace', default: 'on', platform: 'auto', effective: 'off' } }),
+    )
+    await renderClosed()
+    expect(summaryOf('themes-install')).toBe(UPLOADS_OFF)
   })
 
   it('say the other values too', async () => {
@@ -259,8 +271,8 @@ describe('an admin when only the owner may install (§4.10)', () => {
 
     expect(within(row).queryByRole('button', { name: 'Review update' })).toBeNull()
     expect(within(row).queryByRole('button', { name: 'Roll back' })).toBeNull()
-    expect(within(row).getByRole('button', { name: 'Uninstall' })).toBeEnabled()
-    expect(screen.getByTestId('themes-install-locked')).toHaveTextContent('only the workspace owner installs, updates, rolls back and pins')
+    expect(within(row).getByRole('button', { name: 'Remove' })).toBeEnabled()
+    expect(screen.getByTestId('themes-install-locked')).toHaveTextContent('only the workspace owner adds, updates, rolls back and pins')
     expect(screen.getByRole('button', { name: INSTALL_THEME })).toBeDisabled()
   })
 
@@ -268,7 +280,7 @@ describe('an admin when only the owner may install (§4.10)', () => {
     await renderSection('admin')
 
     expect(screen.getByLabelText('Hello theme')).toBeDisabled()
-    expect(screen.getByLabelText('Who may install themes')).toBeDisabled()
+    expect(screen.getByLabelText('Who may add themes')).toBeDisabled()
     expect(within(screen.getByTestId('theme-install-role')).getByTestId('setting-row-locked')).toHaveTextContent(OWNER_ONLY_ROLE)
   })
 })
@@ -314,7 +326,7 @@ describe('Install theme', () => {
     api.getThemeSettings.mockResolvedValue(themeSettings({ canInstall: false, installRole: 'owner' }))
     await renderSection('admin')
 
-    expect(await screen.findByText(/only the workspace owner can install themes/)).toBeInTheDocument()
+    expect(await screen.findByText(/only the workspace owner can add themes/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: INSTALL_THEME })).toBeDisabled()
   })
 })
@@ -365,9 +377,9 @@ describe('update, rollback, uninstall and the default', () => {
   it('uninstalls only after a second, confirming click', async () => {
     api.uninstallTheme.mockResolvedValue({ uninstalled: INSTALL_ID })
     const row = await renderSection()
-    fireEvent.click(within(row).getByRole('button', { name: 'Uninstall' }))
+    fireEvent.click(within(row).getByRole('button', { name: 'Remove' }))
     expect(api.uninstallTheme).not.toHaveBeenCalled()
-    fireEvent.click(within(row).getByRole('button', { name: 'Confirm uninstall' }))
+    fireEvent.click(within(row).getByRole('button', { name: 'Confirm remove' }))
 
     await waitFor(() => expect(api.uninstallTheme).toHaveBeenCalledWith(INSTALL_ID))
   })
@@ -461,7 +473,7 @@ describe('the workspace theme settings (A-07e), each saved at once', () => {
   it('the owner changes who may install', async () => {
     api.putThemeSettings.mockResolvedValue(themeSettings({ installRole: 'owner' }))
     await renderSection('owner')
-    fireEvent.change(screen.getByLabelText('Who may install themes'), { target: { value: 'owner' } })
+    fireEvent.change(screen.getByLabelText('Who may add themes'), { target: { value: 'owner' } })
 
     await waitFor(() => expect(api.putThemeSettings).toHaveBeenCalledWith({ installRole: 'owner' }))
   })

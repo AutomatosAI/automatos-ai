@@ -162,7 +162,7 @@ export function PlaybookScheduleConfig({ webhookId }: PlaybookScheduleConfigProp
             <span className="text-base">▶</span> Manual Execution
           </h4>
           <p className="text-sm text-muted-foreground">
-            This recipe will be executed manually. Use the Execute button on the playbook detail page or call the API directly.
+            This Playbook runs only when you start it: with Run on its page, or through the API.
           </p>
           <div className="p-4 rounded-xl bg-secondary/30 border border-border/20">
             <div className="flex items-center gap-2 text-xs text-muted-foreground mb-2">
@@ -170,7 +170,7 @@ export function PlaybookScheduleConfig({ webhookId }: PlaybookScheduleConfigProp
               <span>Test Run</span>
             </div>
             <p className="text-xs text-muted-foreground/70">
-              After saving, you can test this playbook from the playbook detail view using the Execute button.
+              After saving, you can test this Playbook from its page with the Run button.
             </p>
             <Button
               type="button"
@@ -292,14 +292,14 @@ export function PlaybookScheduleConfig({ webhookId }: PlaybookScheduleConfigProp
                 </div>
                 <p className="text-xs text-muted-foreground/60">
                   Configure this URL as a webhook in your external service (GitHub, Jira, Slack, etc.).
-                  The request body will be passed as input data to the recipe.
+                  The request body will be passed as input data to the Playbook.
                 </p>
               </>
             ) : (
               <div className="p-4 rounded-xl bg-secondary/30 border border-border/20 text-center">
                 <Webhook className="w-6 h-6 mx-auto mb-2 text-muted-foreground/40" />
                 <p className="text-sm text-muted-foreground/70">
-                  Save the recipe to generate a webhook URL
+                  Save the Playbook to generate a webhook URL
                 </p>
                 <p className="text-xs text-muted-foreground/50 mt-1">
                   A unique, persistent URL will be created when this playbook is saved.

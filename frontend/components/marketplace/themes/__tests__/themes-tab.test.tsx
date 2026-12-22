@@ -248,8 +248,8 @@ describe('who sees what', () => {
     api.getThemeListings.mockResolvedValue({ listings: [listing()] })
 
     const row = await screen.findByTestId(`installed-theme-${LISTING_INSTALL_ID}`)
-    fireEvent.click(within(row).getByRole('button', { name: 'Uninstall' }))
-    fireEvent.click(within(row).getByRole('button', { name: 'Confirm uninstall' }))
+    fireEvent.click(within(row).getByRole('button', { name: 'Remove' }))
+    fireEvent.click(within(row).getByRole('button', { name: 'Confirm remove' }))
 
     await waitFor(() => expect(api.uninstallTheme).toHaveBeenCalledWith(LISTING_INSTALL_ID))
     await waitFor(() => expect(within(screen.getByTestId(`theme-listing-${LISTING_ID}`)).queryByText('In this workspace')).not.toBeInTheDocument())
@@ -339,7 +339,7 @@ describe('who installs', () => {
     const detail = await openAurora()
 
     expect(await within(detail).findByTestId('theme-listing-install-refused')).toHaveTextContent(
-      'In this workspace only the workspace owner can install themes.',
+      'In this workspace only the workspace owner can add themes.',
     )
     expect(within(detail).queryByRole('button', { name: ADD_TO_WORKSPACE })).not.toBeInTheDocument()
     expect(api.installThemeListing).not.toHaveBeenCalled()

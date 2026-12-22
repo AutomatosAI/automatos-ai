@@ -95,7 +95,7 @@ describe('CalibrationCard parts', () => {
     const { container } = render(<CalibrationCard calibration={calibration()} />)
     expect(screen.getByRole('article', { name: CALIBRATION_TITLE })).toHaveAttribute('data-state', 'open')
     expect(container.querySelectorAll('li[data-line-id]')).toHaveLength(3)
-    expect(within(lineOf(container, 'l1')).getByText('from 6 Deliverables and 2 Conversations')).toBeInTheDocument()
+    expect(within(lineOf(container, 'l1')).getByText('from 6 Deliverables and 2 Chats')).toBeInTheDocument()
     expect(within(lineOf(container, 'l2')).getByText('from 1 document')).toBeInTheDocument()
     expect(screen.queryByText('A fourth line is never shown.')).toBeNull()
     const offers = screen.getByRole('list', { name: OFFERS_LABEL })

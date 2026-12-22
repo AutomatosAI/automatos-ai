@@ -3,12 +3,12 @@
 /**
  * Marketplace Plugin Detail Modal (PRD-42: US-020)
  * =================================================
- * Shows full plugin information before enabling:
+ * Shows full plugin information before adding it:
  * - Name, version, full description, long_description
  * - Stats: category, token estimate, skills/commands count, enable count
  * - Included skills/commands lists from manifest
  * - Recommended models, source info, security status
- * - Enable/Disable button for workspace
+ * - Add to / Remove from the workspace
  */
 
 import React, { useState, useEffect, useCallback, useRef } from 'react'
@@ -45,6 +45,8 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { apiClient } from '@/lib/api-client'
+
+import { ADDED_LABEL, ADDING_LABEL, ADD_LABEL, IN_WORKSPACE, REMOVE_LABEL } from './words'
 
 // ===================================================================
 // Types
@@ -96,7 +98,7 @@ interface MarketplacePluginDetailModalProps {
   isEnabled: boolean
   isEnabling: boolean
   onEnable: () => void
-  onDisable?: () => void
+  onRemove?: () => void
   isAdmin?: boolean
   onApproved?: () => void
 }
@@ -112,7 +114,7 @@ export function MarketplacePluginDetailModal({
   isEnabled,
   isEnabling,
   onEnable,
-  onDisable,
+  onRemove,
   isAdmin,
   onApproved,
 }: MarketplacePluginDetailModalProps) {
@@ -235,7 +237,7 @@ export function MarketplacePluginDetailModal({
         {loading && (
                 <div className="p-12 flex flex-col items-center justify-center">
                   <Loader2 className="w-8 h-8 animate-spin text-muted-foreground mb-4" />
-                  <p className="text-sm text-muted-foreground">Loading capability details...</p>
+                  <p className="text-sm text-muted-foreground">Loading the plugin...</p>
                 </div>
               )}
 
@@ -348,14 +350,14 @@ export function MarketplacePluginDetailModal({
                         <div className="text-xl font-bold text-primary">~{plugin.token_estimate}</div>
                         <div className="text-xs text-muted-foreground flex items-center justify-center gap-1">
                           <Cpu className="w-3 h-3" />
-                          Agents
+                          Tokens
                         </div>
                       </div>
                       <div className="rounded-lg border border-border/40 bg-secondary/20 p-3 text-center">
                         <div className="text-xl font-bold text-[hsl(var(--success))]">{plugin.enable_count}</div>
                         <div className="text-xs text-muted-foreground flex items-center justify-center gap-1">
                           <Download className="w-3 h-3" />
-                          Enabled
+                          {ADDED_LABEL}
                         </div>
                       </div>
                     </div>
@@ -538,7 +540,7 @@ export function MarketplacePluginDetailModal({
                     )}
                   </div>
 
-                  {/* Footer — Admin actions or Enable/Disable */}
+                  {/* Footer: admin actions, or Add and Remove */}
                   <div className="border-t border-border/40 pt-4">
                     {isAdmin && needsApproval ? (
                       <div className="flex gap-3">
@@ -567,19 +569,19 @@ export function MarketplacePluginDetailModal({
                     ) : plugin.is_active === false ? (
                       <div className="flex items-center justify-center gap-2 p-3 rounded-lg border border-[hsl(var(--destructive))]/30 bg-[hsl(var(--destructive))]/10 text-[hsl(var(--destructive))]">
                         <AlertTriangle className="w-5 h-5 flex-shrink-0" />
-                        <span className="text-sm font-medium">This capability has been deactivated</span>
+                        <span className="text-sm font-medium">This plugin has been deactivated</span>
                       </div>
                     ) : (
                       <div className="flex gap-3">
                         {isEnabled ? (
-                          onDisable ? (
+                          onRemove ? (
                             <Button
-                              onClick={onDisable}
+                              onClick={onRemove}
                               variant="outline"
                               className="flex-1 border-[hsl(var(--destructive))]/30 text-[hsl(var(--destructive))] hover:bg-[hsl(var(--destructive))]/10"
                             >
                               <X className="w-4 h-4 mr-2" />
-                              Disable Capability
+                              {REMOVE_LABEL}
                             </Button>
                           ) : (
                             <Button
@@ -588,7 +590,7 @@ export function MarketplacePluginDetailModal({
                               className="flex-1 bg-secondary/50 border border-white/10"
                             >
                               <CheckCircle className="w-4 h-4 mr-2" />
-                              Enabled for Workspace
+                              {IN_WORKSPACE}
                             </Button>
                           )
                         ) : (
@@ -601,12 +603,12 @@ export function MarketplacePluginDetailModal({
                             {isEnabling ? (
                               <>
                                 <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                                Enabling...
+                                {ADDING_LABEL}
                               </>
                             ) : (
                               <>
                                 <Download className="w-4 h-4 mr-2" />
-                                Enable for Workspace
+                                {ADD_LABEL}
                               </>
                             )}
                           </Button>

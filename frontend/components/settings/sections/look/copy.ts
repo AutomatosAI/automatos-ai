@@ -1,6 +1,6 @@
 /**
- * PRD-301 §4.7 — the words of You › Look and Workspace › Workspace look: the head, the presets, the four group
- * cards, the contrast results, the locks, the preview and the side column.
+ * PRD-301 §4.7 — the words of the look part of the two Appearance pages (a person's own and the workspace's): the
+ * head, the presets, the four group cards, the contrast results, the locks, the preview and how the layers work.
  */
 import type {
   Density,
@@ -12,6 +12,7 @@ import type {
   StudioTone,
 } from '@/lib/studio-look/contract'
 import { joinWords } from '@/components/shared/page/page-copy'
+import type { LookLayer } from '@/lib/studio-look/draft'
 import type { LookGroup } from '@/lib/studio-look/draft-compare'
 
 // The head
@@ -129,8 +130,8 @@ export const DENSITY_LABELS: Readonly<Record<Density, string>> = { compact: 'Com
 export const MOTION_LABELS: Readonly<Record<Motion, string>> = { full: 'Full', reduced: 'Reduced', off: 'Off' }
 
 // Save
-export const MY_PART_LABEL = 'Your look'
-export const WORKSPACE_PART_LABEL = 'Workspace look'
+/** The look's name on each page: its heading, its part of the Save, and what did not load. */
+export const LOOK_TITLES: Readonly<Record<LookLayer, string>> = { mine: 'Your look', workspace: 'Workspace look' }
 export function saveBlocked(count: number): string {
   return `Save is off until every colour pair reads: ${pairsFail(count).toLowerCase()}`
 }
@@ -157,21 +158,18 @@ export const PREVIEW_SAMPLE = {
   answer: 'Up 4% on last week, led by the new plans.',
 } as const
 
-// The side column and the notes
-export const LAYERS_TITLE = 'How the look is set'
+// How the layers work (the side column), and the note under an installed theme
 export const LAYERS_MINE =
   'Your workspace sets the look everyone starts from. What you change here is only yours, and it follows the workspace look in everything you leave alone.'
 export const LAYERS_WORKSPACE =
   'Every member starts from this look. Each may change their own on top, except in the groups you lock. Density and motion are always theirs.'
-export const WORKSPACE_LINK = 'Set the workspace look under Workspace look'
-export const MINE_LINK = 'Change your own under Look'
 export const THEME_LOOKS_TITLE = 'Your theme has its own looks'
 export const THEME_LOOKS_LINE =
   'The theme you use now has looks of its own. This look paints Studio, and applies while you use Studio.'
 export const THEME_LOOKS_LINK = 'Make it yours'
 export const FAILED_DETAIL = 'Studio keeps the look it has now.'
 
-// Saved looks (You › Look only)
+// Saved looks (a person's own page only)
 export const SAVE_AS = 'Save as…'
 export const SAVE_AS_TITLE = 'Save this look'
 export const SAVE_AS_LINE = 'Keeps the look as you see it now, every group, under a name. Your look itself does not change.'

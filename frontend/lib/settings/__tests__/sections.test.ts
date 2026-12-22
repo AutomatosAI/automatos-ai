@@ -36,13 +36,13 @@ const accessList = (who: SettingsPerson) => settingsSectionsFor(who).map(({ sect
 const groupsOf = (who: SettingsPerson) => settingsGroupsFor(who).map((group) => group.label)
 const idsOf = (who: SettingsPerson) => settingsSectionsFor(who).map(({ section }) => section.id)
 
-const YOU_EDIT = ['profile:edit', 'notifications:edit', 'phones-devices:edit', 'theme:edit', 'look:edit']
+const YOU_EDIT = ['profile:edit', 'notifications:edit', 'phones-devices:edit', 'appearance:edit']
 const PLATFORM = ['prompts', 'logging', 'blocked-actions', 'icons']
 
 describe('the sections (§4.1)', () => {
-  it('lists the 27 sections in the five groups, in order', () => {
+  it('lists the 25 sections in the five groups, in order', () => {
     expect(SETTINGS_SECTIONS.map((section) => section.id)).toEqual([...SETTINGS_SECTION_IDS])
-    expect(SETTINGS_SECTION_IDS).toHaveLength(27)
+    expect(SETTINGS_SECTION_IDS).toHaveLength(25)
     const groups = SETTINGS_SECTIONS.map((section) => section.group)
     expect([...new Set(groups)]).toEqual([...SETTINGS_GROUP_IDS])
   })
@@ -62,7 +62,7 @@ describe('who has which section (§4.1, D20, D29)', () => {
     (role) => {
       expect(accessList(person(role))).toEqual([
         ...YOU_EDIT,
-        'auto:read', 'models:read', 'modules:read', 'themes:read', 'workspace-look:read', 'limits:read',
+        'auto:read', 'models:read', 'modules:read', 'workspace-appearance:read', 'limits:read',
         'channels:read', 'voice:read', 'socials:read',
       ])
       expect(groupsOf(person(role))).toEqual(['You', 'Workspace', 'Connections'])
@@ -72,7 +72,7 @@ describe('who has which section (§4.1, D20, D29)', () => {
   it.each(['owner', 'admin'] as const)('a hosted %s has You, Workspace, Connections and Developer, all to change', (role) => {
     expect(accessList(person(role))).toEqual([
       ...YOU_EDIT,
-      'auto:edit', 'models:edit', 'modules:edit', 'themes:edit', 'workspace-look:edit', 'limits:edit',
+      'auto:edit', 'models:edit', 'modules:edit', 'workspace-appearance:edit', 'limits:edit',
       'billing:edit', 'move-workspace:edit',
       'channels:edit', 'credentials:edit', 'voice:edit', 'socials:edit',
       'api-keys:edit', 'webhooks:edit', 'widget:edit',
@@ -184,7 +184,9 @@ describe('every old ?tab= link lands on its section (§4.3)', () => {
     ['tab=api-keys', '/settings/api-keys'],
     ['tab=webhooks', '/settings/webhooks'],
     ['tab=widget-sdk', '/settings/widget'],
-    ['tab=appearance', '/settings/themes'],
+    ['tab=appearance', '/settings/workspace-appearance'],
+    ['tab=themes', '/settings/workspace-appearance#themes'],
+    ['tab=look', '/settings/appearance#look'],
   ])('%s → %s for a hosted owner', (search, target) => {
     expect(legacySettingsHref(query(search), { person: HOSTED_OWNER })).toBe(target)
   })
@@ -211,9 +213,9 @@ describe('every old ?tab= link lands on its section (§4.3)', () => {
       .toBe('/settings/auto?a=1&b=2#x')
   })
 
-  it('Appearance is Themes for a manager and Theme for anyone else', () => {
-    expect(legacySettingsHref(query('tab=appearance'), { person: person('admin') })).toBe('/settings/themes')
-    expect(legacySettingsHref(query('tab=appearance'), { person: person('viewer') })).toBe('/settings/theme')
+  it('Appearance is the workspace page for a manager and their own for anyone else', () => {
+    expect(legacySettingsHref(query('tab=appearance'), { person: person('admin') })).toBe('/settings/workspace-appearance')
+    expect(legacySettingsHref(query('tab=appearance'), { person: person('viewer') })).toBe('/settings/appearance')
   })
 
   it('System Settings is the first Platform section the person has, else /settings', () => {
@@ -232,8 +234,8 @@ describe('every old ?tab= link lands on its section (§4.3)', () => {
     expect(legacySettingsHref(null)).toBeNull()
   })
 
-  it('without the person, Appearance is Theme and System Settings is Prompts', () => {
-    expect(legacySettingsHref(query('tab=appearance'))).toBe('/settings/theme')
+  it('without the person, Appearance is their own and System Settings is Prompts', () => {
+    expect(legacySettingsHref(query('tab=appearance'))).toBe('/settings/appearance')
     expect(legacySettingsHref(query('tab=system-settings'))).toBe('/settings/prompts')
   })
 })
@@ -261,5 +263,34 @@ describe('what an address shows (§4.1, §4.3)', () => {
     expect(at('/settings/auto/more')).toEqual({ kind: 'replace', href: '/settings' })
     expect(at('/settings/prompts')).toEqual({ kind: 'replace', href: '/settings' })
     expect(settingsAddressOf({ pathname: '/settings/billing' }, LOCAL_OPERATOR)).toEqual({ kind: 'replace', href: '/settings' })
+  })
+})
+
+describe('the four sections the Appearance pages took in (PRD-315 8.3)', () => {
+  const OLD = [
+    ['/settings/theme', '/settings/appearance#theme'],
+    ['/settings/look', '/settings/appearance#look'],
+    ['/settings/themes', '/settings/workspace-appearance#themes'],
+    ['/settings/workspace-look', '/settings/workspace-appearance#look'],
+  ] as const
+  const at = (who: SettingsPerson, pathname: string, search = '', hash = '') =>
+    settingsAddressOf({ pathname, params: query(search), hash }, who)
+
+  it('are two entries, both called Appearance, one under You and one under Workspace', () => {
+    const entries = SETTINGS_SECTIONS.filter((section) => section.label === 'Appearance')
+    expect(entries.map(({ id, group }) => [id, group])).toEqual([['appearance', 'you'], ['workspace-appearance', 'workspace']])
+    const labels = SETTINGS_SECTIONS.map((section) => section.label)
+    for (const gone of ['Theme', 'Look', 'Themes', 'Workspace look']) expect(labels).not.toContain(gone)
+  })
+
+  it.each(OLD)('%s opens %s, for a manager and for a reader', (from, to) => {
+    for (const who of [HOSTED_OWNER, person('viewer'), LOCAL_OPERATOR]) {
+      expect(at(who, from)).toEqual({ kind: 'replace', href: to })
+    }
+  })
+
+  it('keeps the query and a hash of its own', () => {
+    expect(at(HOSTED_OWNER, '/settings/themes', 'from=mail', '#theme-pins'))
+      .toEqual({ kind: 'replace', href: '/settings/workspace-appearance?from=mail#theme-pins' })
   })
 })

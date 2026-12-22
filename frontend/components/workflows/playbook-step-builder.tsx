@@ -187,7 +187,7 @@ export function PlaybookStepBuilder() {
       <div className="flex items-center justify-between">
         <div>
           <h3 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider">
-            Workflow Steps
+            Steps
           </h3>
           <p className="text-xs text-muted-foreground mt-1">
             Add steps and assign agents. Use {'{variable_name}'} in prompts for input interpolation.
@@ -395,7 +395,7 @@ export function PlaybookStepBuilder() {
       {/* Empty State */}
       {steps.length === 0 && (
         <div className="p-6 border border-dashed border-border/50 rounded-2xl text-center text-muted-foreground text-sm">
-          No steps configured. Click "Add Step" to begin building your workflow.
+          No steps configured. Click "Add Step" to begin building your Playbook.
         </div>
       )}
     </div>

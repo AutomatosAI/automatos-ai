@@ -4,7 +4,7 @@
  * The Playbooks tab's cards and type filter (marketplace-playbooks-tab.tsx), drawn the same for a
  * member and for a signed-out visitor (PRD-270 §5.7, one page for everyone).
  *
- * Signed out, the public read has no steps and no install counts, so a card shows none of them
+ * Signed out, the public read has no steps and no counts, so a card shows none of them
  * rather than a made-up 0 (useMarketplaceAccess); its Add goes to sign-in (the tab's `onInstall`).
  */
 import { Bot, ChefHat, Download, Eye, FileText, Loader2, MoreVertical } from 'lucide-react'
@@ -17,6 +17,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { Separator } from '@/components/ui/separator'
 
 import { useMarketplaceAccess } from './access/marketplace-access'
+import { ADDING_LABEL, ADD_LABEL, addNamed, addedTimes } from './words'
 
 /** A Marketplace Playbook as `/api/marketplace/items?type=recipe` answers it (or the public read, mapped). */
 export interface PlaybookCardRecipe {
@@ -39,13 +40,8 @@ interface PlaybookCardProps {
   onInstall: (e: React.MouseEvent, recipeId: number) => void
 }
 
-const THOUSAND = 1000
 const stepCount = (recipe: PlaybookCardRecipe) => recipe.steps?.length || 0
 const agentCount = (recipe: PlaybookCardRecipe) => (recipe.steps ? new Set(recipe.steps.map((s) => s.agent_id)).size : 0)
-
-function installsLabel(count: number | undefined): string {
-  return count !== undefined && count >= THOUSAND ? `${(count / THOUSAND).toFixed(1)}k installs` : `${count || 0} installs`
-}
 
 function PlaybookIcon({ recipe, iconMappings, size }: { recipe: PlaybookCardRecipe; iconMappings: Record<string, string>; size: 36 | 40 }) {
   const premiumIconName = (recipe.marketplace_category && iconMappings[recipe.marketplace_category]) || iconMappings['global_recipe'] || null
@@ -79,18 +75,19 @@ export function PlaybookListRow({ recipe, iconMappings, isAdmin, installing, onV
                 <span>&middot;</span>
                 <span>{agentCount(recipe)} Agents</span>
                 <span>&middot;</span>
-                <span>{recipe.install_count || 0} installs</span>
+                <span>{addedTimes(recipe.install_count)}</span>
               </div>
             )}
           </div>
           <Button
+            aria-label={addNamed(recipe.name)}
             variant="ghost"
             size="sm"
             className="h-8 w-8 p-0 shrink-0"
             onClick={(e) => { e.stopPropagation(); onInstall(e, recipe.id) }}
             disabled={installing}
           >
-            {installing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+            {installing ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Download className="w-4 h-4" aria-hidden="true" />}
           </Button>
         </div>
       </CardContent>
@@ -116,7 +113,7 @@ function PlaybookAdminMenu({ recipe, onView }: { recipe: PlaybookCardRecipe; onV
   )
 }
 
-/** Steps and agents, then installs: signed in only (the public read has neither). */
+/** Steps and agents, then how often it was added: signed in only (the public read has neither). */
 function PlaybookStats({ recipe }: { recipe: PlaybookCardRecipe }) {
   const { signedIn } = useMarketplaceAccess()
   if (!signedIn) return null
@@ -132,7 +129,7 @@ function PlaybookStats({ recipe }: { recipe: PlaybookCardRecipe }) {
           <span>{agentCount(recipe)} Agents</span>
         </div>
       </div>
-      <div className="text-xs text-muted-foreground pb-2">{installsLabel(recipe.install_count)}</div>
+      <div className="text-xs text-muted-foreground pb-2">{addedTimes(recipe.install_count)}</div>
     </>
   )
 }
@@ -174,7 +171,7 @@ export function PlaybookGridCard({ recipe, iconMappings, isAdmin, installing, on
         </Button>
         <Button size="sm" variant="outline" disabled={installing}
           onClick={(e) => { e.stopPropagation(); onInstall(e, recipe.id) }}>
-          {installing ? 'Adding...' : 'Add to Workspace'}
+          {installing ? ADDING_LABEL : ADD_LABEL}
         </Button>
       </div>
     </Card>

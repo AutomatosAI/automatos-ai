@@ -26,9 +26,9 @@ export function PlaybooksPanel() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="My"
-        titleAccent="Playbooks"
-        eyebrow="Playbooks · reusable steps"
+        title="Playbooks"
+        titleAccent=""
+        eyebrow="Assignments · reusable steps"
         lede="Multi-step automations you can run on demand. Pick a playbook, fill in the inputs, and the same sequence of agents runs every time."
         actions={
           <>

@@ -59,7 +59,7 @@ export function RebriefDialog({ discussion, open, onOpenChange, onDone }: Rebrie
             rows={8}
             maxLength={MAX_BRIEF_CHARS}
             disabled={rebrief.isLoading}
-            placeholder={unread ? 'Could not read the conversation. Paste or write the brief you agreed.' : 'The brief you agreed with Auto.'}
+            placeholder={unread ? 'Could not read the chat. Paste or write the brief you agreed.' : 'The brief you agreed with Auto.'}
             className="w-full resize-y rounded border border-border bg-background px-2 py-1.5 text-sm outline-none focus:border-primary"
           />
         </label>

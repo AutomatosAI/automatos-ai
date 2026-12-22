@@ -2,7 +2,7 @@
  * PRD-270 US-270-09b (§5.7, §8-Q8, K22) — the member Marketplace's one deep link: a
  * `?tab=<tab>&item=<key>&add=1` link opens that tab's own detail modal on the item, read through
  * the route the tab already calls; a skill's link sets the search instead; an unknown item opens
- * nothing; closing strips `item` and `add`; nothing installs until the click.
+ * nothing; closing strips `item` and `add`; nothing is added until the click.
  *
  * The modals are doubles that show what they were opened on and expose their add and close: this
  * test is about which modal opens on what, and what the deep link itself sends. The modals' own
@@ -52,8 +52,8 @@ vi.mock('@/components/marketplace/marketplace-plugin-detail-modal', () => ({
   MarketplacePluginDetailModal: (props: Closable & { open: boolean; pluginId: string; isEnabled: boolean; onEnable: () => void }) =>
     props.open ? (
       <div data-testid="plugin-modal">
-        {`${props.pluginId} ${props.isEnabled ? 'enabled' : 'not enabled'}`}
-        <button onClick={props.onEnable}>Enable</button>
+        {`${props.pluginId} ${props.isEnabled ? 'added' : 'not added'}`}
+        <button onClick={props.onEnable}>Add</button>
         <CloseButton onClose={props.onClose} />
       </div>
     ) : null,
@@ -139,7 +139,7 @@ describe('each tab’s item opens its modal', () => {
     ['recipes', '7', 'item-modal', 'recipe 7'],
     ['playbooks', '7', 'item-modal', 'recipe 7'],
     ['packages', 'growth-kit', 'package-modal', 'growth-kit'],
-    ['plugins', PLUGIN_ID, 'plugin-modal', `${PLUGIN_ID} not enabled`],
+    ['plugins', PLUGIN_ID, 'plugin-modal', `${PLUGIN_ID} not added`],
   ])('?tab=%s&item=%s opens %s on it', async (tab, item, modal, shown) => {
     renderLink({ tab, item, add: '1' })
 
@@ -239,28 +239,28 @@ describe('closing the modal', () => {
   })
 })
 
-describe('nothing installs until the click', () => {
-  it('a plugin is enabled only when Enable is clicked, then shows as enabled', async () => {
+describe('nothing is added until the click', () => {
+  it('a plugin is added only when Add is clicked, then shows as added', async () => {
     renderLink({ tab: 'plugins', item: PLUGIN_ID, add: '1' })
     await screen.findByTestId('plugin-modal')
     await settle()
     expect(api.post).not.toHaveBeenCalled()
 
     api.post.mockResolvedValue({ success: true })
-    fireEvent.click(screen.getByRole('button', { name: 'Enable' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
 
-    expect(await screen.findByText(`${PLUGIN_ID} enabled`)).toBeInTheDocument()
+    expect(await screen.findByText(`${PLUGIN_ID} added`)).toBeInTheDocument()
     expect(api.post).toHaveBeenCalledTimes(1)
     expect(api.post).toHaveBeenCalledWith(`/api/workspaces/${WORKSPACE}/plugins`, { plugin_id: PLUGIN_ID })
     api.post.mockClear()
   })
 
-  it('a plugin already enabled here opens as enabled', async () => {
+  it('a plugin that is here already opens as added', async () => {
     api.get.mockImplementation(async (path: string) =>
       path === `/api/workspaces/${WORKSPACE}/plugins` ? { items: [{ plugin_id: PLUGIN_ID }] } : answer(path),
     )
     renderLink({ tab: 'plugins', item: PLUGIN_ID, add: '1' })
 
-    expect(await screen.findByText(`${PLUGIN_ID} enabled`)).toBeInTheDocument()
+    expect(await screen.findByText(`${PLUGIN_ID} added`)).toBeInTheDocument()
   })
 })

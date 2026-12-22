@@ -35,6 +35,8 @@ import {
   FileUp,
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { FigureLine } from '@/components/shared/figure-line'
+import { exampleFigures } from './section-figures'
 
 interface TrainingExample {
   id: number
@@ -191,41 +193,7 @@ export function TrainingExamplesManager({ sourceId }: TrainingExamplesManagerPro
 
   return (
     <div className="space-y-4">
-      {/* Stats Bar */}
-      {stats && (
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-          <Card className="glass-card">
-            <CardContent className="p-3 text-center">
-              <div className="text-2xl font-bold">{stats.total_examples}</div>
-              <div className="text-xs text-muted-foreground">Total Examples</div>
-            </CardContent>
-          </Card>
-          <Card className="glass-card">
-            <CardContent className="p-3 text-center">
-              <div className="text-2xl font-bold text-warning">
-                {stats.verified_count}
-              </div>
-              <div className="text-xs text-muted-foreground">Golden SQL</div>
-            </CardContent>
-          </Card>
-          <Card className="glass-card">
-            <CardContent className="p-3 text-center">
-              <div className="text-2xl font-bold text-muted-foreground">
-                {stats.unverified_count}
-              </div>
-              <div className="text-xs text-muted-foreground">Unverified</div>
-            </CardContent>
-          </Card>
-          <Card className="glass-card">
-            <CardContent className="p-3 text-center">
-              <div className="text-2xl font-bold text-info">
-                {stats.auto_generated_count}
-              </div>
-              <div className="text-xs text-muted-foreground">Auto-generated</div>
-            </CardContent>
-          </Card>
-        </div>
-      )}
+      {stats && <FigureLine label="Training example figures" figures={exampleFigures(stats)} />}
 
       {/* Controls */}
       <div className="flex items-center gap-3">

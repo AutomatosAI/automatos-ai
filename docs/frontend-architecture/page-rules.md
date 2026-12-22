@@ -98,8 +98,12 @@ A page has at most one row of tabs, right above what the tabs change. Sub-pages 
 
 The menu label, the page title, the browser tab and the search result use the same words. Buttons that do the same thing do too.
 
-- A Settings section's name is its `label` in `frontend/lib/settings/sections.ts`. The list, the head and the search read it from there, so never type it again.
-- A main page's name is its label in the menu the server sends (`frontend/lib/menu/`).
+- A Settings section's name is its `label` in `frontend/lib/settings/sections.ts`. The list, the head, the browser tab and both searches read it from there, so never type it again.
+- A main page's name is its label in the menu the server sends (`frontend/lib/menu/`). The browser tab and ⌘K read it from there (`frontend/lib/menu/pages.ts`). The heading is written in the page with the same words, and a test compares the two. A page with sub-pages heads each with its own label, and puts the name of the whole above it: "Command Center" over "Board".
+- The browser tab says the page's name, then the product's: "Tools & Integrations · Automatos". One component does it for every page (`frontend/components/layout/page-title.tsx`). A page adds nothing for it: only a page with no row in the menu or in Settings is named by hand, in `frontend/lib/page-title.ts`.
+- A page about one thing (an agent, a Mission, a chat, a room, a dashboard) shows the thing's name in the tab, once the page has loaded it.
+- A page the server gives a title of its own keeps it: the 404, a Marketplace item's link. So does every page for someone signed out.
+- ⌘K finds every row of the menu and every Settings section the person may open. A new page is found as soon as it is in the menu. Other words for a Settings section ("theme", "keys") go in its `words`, in `sections.ts`.
 - The product's own words (Playbook, Mission, Task, Deliverable) are in the table in `AGENTS.md`.
 
 ## 5. One number
@@ -114,7 +118,9 @@ A figure is counted in one place, and every page reads it from there.
 
 - `e2e/browser/specs/page-lengths.spec.ts` opens each page with a busy workspace's data in a real browser. It fails when a page is longer than its limit, or when it scrolls sideways on a phone. Every run also keeps a picture of each page, light and dark, desktop and phone, in the `page-pictures` artifact. How to read them, and how to add a page: `e2e/browser/README.md`.
 - `e2e/browser/specs/main-list-first.spec.ts` opens the pages with a main list. It fails when the first item can't be seen without scrolling, or starts more than two screens down on a phone.
-- The other three rules are checked by a person, on those pictures.
+- `frontend/components/layout/__tests__/one-name.test.tsx` walks the menu and Settings: for every row the label, the browser tab and the ⌘K result use the same words.
+- `frontend/app/__tests__/page-headings.test.ts` compares each page's heading with its label in the menu.
+- The rest is checked by a person, on those pictures: one row of tabs and one number.
 
 ## Files
 
@@ -126,6 +132,12 @@ A figure is counted in one place, and every page reads it from there.
 - `frontend/components/settings/shell/use-scroll-to-hash.ts`
 - `frontend/components/shared/filter-tabs.tsx`
 - `frontend/lib/settings/sections.ts`
+- `frontend/lib/menu/pages.ts`
+- `frontend/lib/page-title.ts`
+- `frontend/components/layout/page-title.tsx`
+- `frontend/hooks/use-page-name.ts`
 - `frontend/hooks/use-needs-you.ts`
 - `e2e/browser/specs/page-lengths.spec.ts`
 - `e2e/browser/specs/main-list-first.spec.ts`
+- `frontend/components/layout/__tests__/one-name.test.tsx`
+- `frontend/app/__tests__/page-headings.test.ts`

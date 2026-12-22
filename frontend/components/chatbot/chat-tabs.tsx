@@ -33,7 +33,7 @@ export function ChatTabs({ tabs, onSelect, onClose, onNew }: ChatTabsProps) {
   return (
     <div
       role="tablist"
-      aria-label="Open conversations"
+      aria-label="Open chats"
       className="flex shrink-0 items-end gap-1 overflow-x-auto border-b border-border/40 px-2 pt-1 [scrollbar-width:thin]"
     >
       {tabs.map((tab) => (

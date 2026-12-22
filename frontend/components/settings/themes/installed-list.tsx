@@ -38,12 +38,12 @@ export function InstalledList({ canManage, decorate, listClassName = STACKED_ROW
   const { chooseInstall, choosing } = useChooseInstall()
   const [comparing, setComparing] = useState<InstalledTheme | null>(null)
 
-  if (installed.isLoading) return <p className="text-sm text-muted-foreground">Loading installed themes…</p>
+  if (installed.isLoading) return <p className="text-sm text-muted-foreground">Loading themes…</p>
   if (installed.isError) return <p className="text-sm text-destructive">{themeErrorMessage(installed.error)}</p>
   const installs = installed.data ?? []
 
   return (
-    <section aria-label="Installed themes" className="space-y-3">
+    <section aria-label="Themes in this workspace" className="space-y-3">
       {installs.length === 0 ? (
         <p className="text-sm text-muted-foreground">{NO_INSTALLS}</p>
       ) : (

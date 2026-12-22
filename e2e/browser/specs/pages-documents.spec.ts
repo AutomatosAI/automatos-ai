@@ -52,7 +52,7 @@ const STATIC_ANSWERS: Readonly<Record<string, unknown>> = {
 }
 const OK = 200
 /** The core Knowledge page's heading (theme-pages.spec.ts): it must not be drawn under the theme's page. */
-const CORE_HEADING = /Knowledge/
+const CORE_HEADING = /^Documents$/
 const SHARING_FAILURE = /Invalid hook call|Minified React error|not in this SDK build/i
 
 /** Answers the endpoints the theme's page reads; returns the paths of the DELETEs it saw. */

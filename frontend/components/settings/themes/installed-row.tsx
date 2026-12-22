@@ -4,7 +4,7 @@
  * PRD-261 A-07d — one installed theme: its badges (PRD §5: "Private · not reviewed", default,
  * update available, "needs update" for a clone whose core page changed, pinned, "Updates itself; pin
  * to hold" for an unpinned Marketplace install (publish contract D1), revoked), "Use
- * this theme" for every member, and the manage actions (default, update, rollback, uninstall)
+ * this theme" for every member, and the manage actions (default, update, rollback, remove)
  * only for `workspace:manage`. The server refuses what the caller may not do; this decides which
  * buttons to show.
  *
@@ -128,7 +128,7 @@ function ManageActions({ install, onReviewUpdate }: { install: InstalledTheme; o
         disabled={busy}
         onClick={() => (confirmingUninstall ? uninstall.mutate(install.installId) : setConfirmingUninstall(true))}
       >
-        {confirmingUninstall ? 'Confirm uninstall' : 'Uninstall'}
+        {confirmingUninstall ? 'Confirm remove' : 'Remove'}
       </Button>
     </div>
   )

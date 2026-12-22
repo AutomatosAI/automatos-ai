@@ -1,5 +1,5 @@
 /**
- * PRD-301 §4.8 (US-304) — named looks in You › Look.
+ * PRD-301 §4.8 (US-304) — named looks in a person's own Appearance.
  *
  * - *Save as…* stores the look as the person sees it now, in full, in `saved`, and sends their fields as the
  *   server has them: the unsaved draft is not saved by it. With 100 saved it says the list is full.
@@ -22,16 +22,19 @@ vi.mock('@/lib/studio-look/tokens', async () => {
 })
 vi.mock('@/lib/studio-look/paint', async () => (await import('./look-world')).fakePaint)
 vi.mock('@/lib/studio-look/fonts', async () => (await import('./look-world')).fakeWebFonts)
+// No workspace is open, so the page's theme part reads nothing and stays loading: these tests are the look's.
+vi.mock('@/components/workspace-provider', () => ({ useWorkspace: () => ({ workspace: null }), useWorkspaceOptional: () => null }))
 vi.mock('@/contexts/ui-style-context', () => ({ useUiStyleOptional: () => ({ style: 'studio' }) }))
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => '/settings/look' }))
+vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetcher }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => '/settings/appearance' }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 vi.mock('@/components/ui/slider', () => ({ Slider: () => null }))
 
 import { PLAIN_LOOK, STUDIO_LOOK, lookState } from '@/lib/studio-look/__tests__/look-fixture'
 import type { SavedStudioLook, StudioLook } from '@/lib/studio-look/contract'
 import { MAX_SAVED_LOOKS } from '@/lib/studio-look/saved-looks'
-import { LookSection } from '../look-section'
-import { WorkspaceLookSection } from '../workspace-look-section'
+import { AppearanceSection } from '../../appearance/appearance-section'
+import { WorkspaceAppearanceSection } from '../../appearance/workspace-appearance-section'
 import { group, openAllCards, pickPreset, pressSave, renderSection, saveBar, serveLook } from './look-world'
 
 const WARM_COLOURS = {
@@ -70,7 +73,7 @@ async function click(element: HTMLElement) {
 describe('Save as…', () => {
   it('sends the full look in saved and leaves the person’s fields as the server has them', async () => {
     serveLook(api, lookState({ fields: { density: 'compact' }, saved: [WARM] }))
-    renderSection(LookSection)
+    renderSection(AppearanceSection)
     await ready()
     pickPreset('Plain')
     fireEvent.click(screen.getByTestId('look-save-as'))
@@ -88,7 +91,7 @@ describe('Save as…', () => {
   it(`says the list is full at ${MAX_SAVED_LOOKS} and saves nothing`, async () => {
     const many = Array.from({ length: MAX_SAVED_LOOKS }, (_, index) => ({ ...WARM, id: `warm-${index}`, name: `Warm ${index}` }))
     serveLook(api, lookState({ saved: many }))
-    renderSection(LookSection)
+    renderSection(AppearanceSection)
     await ready()
     fireEvent.click(screen.getByTestId('look-save-as'))
     const dialog = within(await screen.findByTestId('look-save-as-dialog'))
@@ -101,7 +104,7 @@ describe('Save as…', () => {
 describe('applying a saved look', () => {
   it('takes only the groups the workspace has not locked, says so, and Save sends them as the person’s fields', async () => {
     serveLook(api, lookState({ workspaceLook: PLAIN_LOOK, locks: { colours: true }, saved: [WARM] }))
-    renderSection(LookSection)
+    renderSection(AppearanceSection)
     await ready()
     fireEvent.click(screen.getByRole('button', { name: 'Apply Warm' }))
     expect(screen.getByTestId('saved-look-locked-note')).toHaveTextContent('Colours stayed as your workspace set them: they are locked.')
@@ -118,7 +121,7 @@ describe('applying a saved look', () => {
 
   it('takes every group when none is locked, with no note', async () => {
     serveLook(api, lookState({ workspaceLook: PLAIN_LOOK, saved: [WARM] }))
-    renderSection(LookSection)
+    renderSection(AppearanceSection)
     await ready()
     fireEvent.click(screen.getByRole('button', { name: 'Apply Warm' }))
     expect(screen.queryByTestId('saved-look-locked-note')).toBeNull()
@@ -130,7 +133,7 @@ describe('applying a saved look', () => {
 describe('renaming and deleting a saved look', () => {
   it('Rename stores the new name at once', async () => {
     serveLook(api, lookState({ fields: { density: 'compact' }, saved: [WARM, COOL] }))
-    renderSection(LookSection)
+    renderSection(AppearanceSection)
     await ready()
     fireEvent.click(screen.getByRole('button', { name: 'Rename Cool' }))
     const dialog = within(await screen.findByTestId('saved-look-rename-dialog'))
@@ -144,7 +147,7 @@ describe('renaming and deleting a saved look', () => {
 
   it('Delete asks first: Cancel stores nothing, Delete stores the list without it', async () => {
     serveLook(api, lookState({ saved: [WARM, COOL] }))
-    renderSection(LookSection)
+    renderSection(AppearanceSection)
     await ready()
     fireEvent.click(screen.getByRole('button', { name: 'Delete Warm' }))
     let dialog = within(await screen.findByTestId('saved-look-delete-dialog'))
@@ -165,7 +168,7 @@ describe('renaming and deleting a saved look', () => {
 describe('where saved looks are not', () => {
   it('a reader sees the saved looks and can change none', async () => {
     serveLook(api, lookState({ saved: [WARM] }))
-    renderSection(LookSection, true)
+    renderSection(AppearanceSection, true)
     await ready()
     expect(within(screen.getByTestId('look-saved')).getByText('Warm')).toBeInTheDocument()
     expect(screen.queryByTestId('look-save-as')).toBeNull()
@@ -174,7 +177,7 @@ describe('where saved looks are not', () => {
 
   it('Workspace look has no Save as… and no saved looks', async () => {
     serveLook(api, lookState({ mayManage: true, saved: [WARM] }))
-    renderSection(WorkspaceLookSection)
+    renderSection(WorkspaceAppearanceSection)
     await screen.findByTestId('look-editor-workspace')
     openAllCards()
     expect(screen.queryByTestId('look-save-as')).toBeNull()

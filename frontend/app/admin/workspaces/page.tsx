@@ -34,6 +34,7 @@ import { type PlanTier } from '@/components/admin/workspace-plan-select'
 // PRD-265 US-007: the plan column is the plan dropdown plus the "Business checkout link"
 // action. It keeps the dropdown's name here, so the console body below is unchanged.
 import { WorkspacePlanCell as WorkspacePlanSelect } from '@/components/admin/workspace-plan-cell'
+import { ReviewQueueLinks } from '@/components/admin/review-queue-links'
 
 // ===================================================================
 // Types
@@ -280,6 +281,8 @@ function AdminWorkspacesConsole() {
             </Button>
           }
         />
+
+        <ReviewQueueLinks />
 
         <StatsBar
           loading={loading}

@@ -32,7 +32,7 @@ import type { Chat as ChatType, ChatMessage } from '@/types'
 export const dynamic = 'force-dynamic'
 
 const DRAFT_TITLE = 'New chat'
-const UNTITLED = 'Conversation'
+const UNTITLED = 'Chat'
 /** How many recent conversations seed the tab-title cache. */
 const TITLE_CACHE_ROWS = 20
 
@@ -169,7 +169,7 @@ export default function ChatPage() {
       .catch((err) => {
         if (cancelled || seq !== loadSeqRef.current) return
         console.error('Failed to load conversation:', err)
-        toast.error('That conversation is no longer available')
+        toast.error('That chat is no longer available')
         closeTab(activeId) // stale pointer (deleted, another workspace) — drop the tab
       })
     return () => {
@@ -276,7 +276,7 @@ export default function ChatPage() {
       initialCodeRuntime={runtimeParam}
     />
   ) : (
-    <div className="flex h-full items-center justify-center" role="status" aria-label="Loading conversation">
+    <div className="flex h-full items-center justify-center" role="status" aria-label="Loading chat">
       <div className="h-6 w-6 animate-spin rounded-full border-2 border-primary border-t-transparent" />
     </div>
   )

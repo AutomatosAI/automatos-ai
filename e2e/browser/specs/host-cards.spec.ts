@@ -7,7 +7,7 @@ import { watchPage } from '../support/watch'
 //
 // The host-cards hello theme (fixtures/hello-a12a) renders the SDK's HeaderUtilities in its frame's
 // header, and its route /x/hello-a12a places the SDK's ToolApproval for one grant. The card is the
-// host's own protected surface, and Approve & run posts the host's own decision (answered here),
+// host's own protected surface, and Approve posts the host's own decision (answered here),
 // after which the card shows the host's outcome line and the theme hears 'approved' through
 // onDecided. The theme imports nothing of the host but the SDK.
 
@@ -21,7 +21,7 @@ const GRANT_PATH = `/api/v1/approval-grants/${GRANT_ID}/grant`
 const GRANT_ANSWER = { grant: { id: GRANT_ID, status: 'granted', details: {} } }
 const ACTION = 'platform_delete_document'
 const HELP_BUTTON = 'Help & documentation'
-const APPROVE_BUTTON = 'Approve & run'
+const APPROVE_BUTTON = 'Approve'
 /** The host's outcome line for a grant whose answer reports no run (ToolApprovalWidget executedOutcomeLine). */
 const APPROVED_LINE = 'Approved.'
 const APPROVED = 'approved'

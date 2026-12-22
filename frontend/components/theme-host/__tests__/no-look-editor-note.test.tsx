@@ -84,7 +84,7 @@ interface PageCase {
   readonly noThemeNote: string
   /** The test id of the fixture theme's screen in the page's slot. */
   readonly screenTestId: string
-  /** The core styles the page shows its note under (PRD-301: /looks opens Settings › Look under Studio). */
+  /** The core styles the page shows its note under (PRD-301: /looks opens your look in Settings › Appearance under Studio). */
   readonly noteStyles: readonly UiStyle[]
 }
 
@@ -297,9 +297,9 @@ describe.each(PAGES)('%s in a workspace (W-A8)', (_path, page) => {
 describe('/looks under Studio itself (PRD-301 US-301)', () => {
   const looks = PAGES[0][1]
 
-  it('opens Settings › You › Look in place of the page, with no note', () => {
+  it('opens the look in Settings › You › Appearance in place of the page, with no note', () => {
     renderPage(looks, 'studio', fixtureThemeHost('off'))
-    expect(router.replace).toHaveBeenCalledWith('/settings/look')
+    expect(router.replace).toHaveBeenCalledWith('/settings/appearance#look')
     expect(screen.queryByRole('region', { name: looks.title })).toBeNull()
     expect(screen.queryByText(looks.note)).toBeNull()
   })

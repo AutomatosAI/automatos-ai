@@ -10,6 +10,9 @@
  * (`commandCenterHref`).
  */
 
+/** What the menu calls the page the sections are in: each section's head says it over its own name (PRD-315 8.1). */
+export const COMMAND_CENTER_NAME = 'Command Center'
+
 /** The page, which is also the Summary section. */
 export const COMMAND_CENTER_HREF = '/command-center'
 

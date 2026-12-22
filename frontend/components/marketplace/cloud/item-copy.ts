@@ -25,7 +25,7 @@ export const NO_AGENT_STEP = 'No agent runs this step'
 export const UNNAMED = 'Unnamed'
 export const OPTIONAL = 'optional'
 export const NONE = 'None'
-export const UPDATES_IN_PLACE = 'Updates apply to every workspace that enabled it'
+export const UPDATES_IN_PLACE = 'Updates apply to every workspace that added it'
 
 /** "by Cloud Publisher · Version 1.2.0 · Synced 3d ago": what is known of the item's source. */
 export function publishedLine(publisher: string | null, version: string, synced: string | null): string {
@@ -42,7 +42,7 @@ export const DISCLOSURE_LEDE: Readonly<Record<'agent' | 'playbook' | 'package' |
   agent: 'An agent from Automatos Cloud. Read what it will use before you add it.',
   playbook: 'A Playbook from Automatos Cloud. Read what it will use before you add it.',
   package: 'A package from Automatos Cloud. Read what it will use before you add it.',
-  plugin: 'A plugin from Automatos Cloud. Read what it will use before you enable it.',
+  plugin: 'A plugin from Automatos Cloud. Read what it will use before you add it.',
 }
 
 /** What didn't resolve on this install, by the kind the Sync recorded (resolve.py's SKILL … HELPER). */
@@ -123,7 +123,7 @@ export function newerVersionLine(name: string): string {
   return `${name} has a newer version on Automatos Cloud. Your copy stays as it is.`
 }
 
-/** A Cloud plugin this workspace enabled, updated in place (it runs the new version by reference, K15). */
+/** A Cloud plugin this workspace added, updated in place (it runs the new version by reference, K15). */
 export function pluginUpdatedLine(name: string, version: string): string {
   return `${name} was updated to ${version} on Automatos Cloud; this workspace now runs it.`
 }

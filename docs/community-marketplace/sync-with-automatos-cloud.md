@@ -353,7 +353,7 @@ Adding a Cloud item opens its review first. It is read from this install's rows;
 - **A package:** its members and whether each is here, the connections its setup asks for, its agents' prompts and
   how many steps each of its Playbooks has.
 - **A plugin:** Automatos Cloud's scan report, this install's static check, what it contains, the skills it made
-  here, and "Updates apply to every workspace that enabled it".
+  here, and "Updates apply to every workspace that added it".
 
 **Add to my workspace** sends the install; **Close** sends nothing ("Nothing was added: you closed the review.").
 The review comes before each of the Marketplace's four adds of a Cloud item: an agent, a Playbook, a package, and a

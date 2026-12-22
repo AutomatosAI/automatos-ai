@@ -40,8 +40,12 @@ import { CloudItemBadges } from './cloud/cloud-item-badges'
 import { ListEnd } from '@/components/shared/list-end'
 import type { PluginCategory, PluginSummary } from './plugin-types'
 import { useMarketplaceAccess } from './access/marketplace-access'
-import { FEATURED_TITLE } from './public/copy'
+import { ALL_PLUGINS, FEATURED_TITLE, PLUGINS_LINE } from './public/copy'
+import { RemoveFromWorkspace } from './remove-from-workspace'
 import { POPULAR_ORDER, useMarketplacePlugins } from './use-marketplace-plugins'
+import {
+  ADDED_BY_WORKSPACES, ADDED_LABEL, ADDING_LABEL, ADD_LABEL, addNamed, addedTimes, addedToast, alreadyAddedToast, removedToast,
+} from './words'
 
 // ===================================================================
 // Types
@@ -75,9 +79,7 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
   const [sortBy, setSortBy] = useState<string>(POPULAR_ORDER)
   const [enablingId, setEnablingId] = useState<string | null>(null)
   const [selectedPluginId, setSelectedPluginId] = useState<string | null>(null)
-  const [approvingId, setApprovingId] = useState<string | null>(null)
-  const [deletingId, setDeletingId] = useState<string | null>(null)
-  const [deactivatingId, setDeactivatingId] = useState<string | null>(null)
+  const [removing, setRemoving] = useState<PluginSummary | null>(null)
   const [showImportModal, setShowImportModal] = useState(false)
 
   // Workspace ID: prop (e.g. admin override) wins, else localStorage fallback.
@@ -128,50 +130,7 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
   })
   const { shown: filteredPlugins, refresh: fetchAllPlugins } = catalogue
 
-  // Admin action handlers
-  const handleApprove = async (pluginId: string) => {
-    setApprovingId(pluginId)
-    try {
-      await apiClient.post(`/api/admin/plugins/${pluginId}/approve`)
-      toast('Capability approved and published to marketplace!')
-      fetchAllPlugins()
-    } catch (error: any) {
-      toast.error('Failed to approve capability', { description: error?.message || 'An error occurred' })
-    } finally {
-      setApprovingId(null)
-    }
-  }
-
-  const handleDeactivate = async (pluginId: string) => {
-    setDeactivatingId(pluginId)
-    try {
-      await apiClient.post(`/api/admin/plugins/${pluginId}/deactivate`)
-      toast('Capability deactivated')
-      fetchAllPlugins()
-    } catch (error: any) {
-      toast.error('Failed to deactivate capability', { description: error?.message || 'An error occurred' })
-    } finally {
-      setDeactivatingId(null)
-    }
-  }
-
-  const handleDelete = async (pluginId: string) => {
-    if (!confirm('Are you sure you want to permanently delete this capability? This cannot be undone.')) {
-      return
-    }
-    setDeletingId(pluginId)
-    try {
-      await apiClient.delete(`/api/admin/plugins/${pluginId}`)
-      toast('Capability deleted permanently')
-      fetchAllPlugins()
-    } catch (error: any) {
-      toast.error('Failed to delete capability', { description: error?.message || 'An error occurred' })
-    } finally {
-      setDeletingId(null)
-    }
-  }
-
-  // Enable plugin for workspace
+  // Add the plugin to the workspace
   const handleEnable = async (pluginId: string, pluginName: string) => {
     const wsId = getWorkspaceId()
     if (!wsId) {
@@ -191,22 +150,25 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
       // Update enable_count in local data
       catalogue.moveEnableCount(pluginId, 1)
 
-      toast('Capability Enabled', { description: `${pluginName} has been enabled for your workspace.` })
+      const added = addedToast('Plugin', pluginName)
+      toast(added.title, { description: added.description })
     } catch (err: any) {
-      const msg = err?.message || 'Failed to enable plugin'
+      const msg = err?.message || 'Try again in a moment.'
+      // The server's own words for a plugin that is here already.
       if (msg.includes('already enabled') || msg.includes('409')) {
-        toast('Already Enabled', { description: `${pluginName} is already enabled for your workspace.` })
+        const already = alreadyAddedToast(pluginName)
+        toast(already.title, { description: already.description })
         setEnabledPluginIds((prev) => new Set([...prev, pluginId]))
       } else {
-        toast.error('Error', { description: msg })
+        toast.error('The plugin was not added', { description: msg })
       }
     } finally {
       setEnablingId(null)
     }
   }
 
-  // Disable plugin for workspace
-  const handleDisable = async (pluginId: string, pluginName: string) => {
+  // Remove the plugin from the workspace, once the question is answered. A refusal keeps the question open.
+  const handleRemove = async (pluginId: string, pluginName: string) => {
     const wsId = getWorkspaceId()
     if (!wsId) return
 
@@ -223,13 +185,16 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
       // Decrement enable_count in local data
       catalogue.moveEnableCount(pluginId, -1)
 
-      toast('Capability Disabled', { description: `${pluginName} has been disabled for your workspace.` })
+      const removed = removedToast('Plugin', pluginName)
+      toast(removed.title, { description: removed.description })
+      setSelectedPluginId(null)
     } catch (err: any) {
-      toast.error('Error', { description: err?.message || 'Failed to disable capability' })
+      toast.error('The plugin was not removed', { description: err?.message || 'Try again in a moment.' })
+      throw err
     }
   }
 
-  // Get selected plugin name for disable handler
+  // The plugin whose details are open: what Remove names
   const selectedPlugin = catalogue.all.find((p) => p.id === selectedPluginId) ?? null
 
   // Loading skeleton
@@ -272,7 +237,7 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
       {/* PRD-315 4.7: the page's title is the only one, so this row is what the tab is for, the counts and the import. */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-sm text-muted-foreground">
-          Teach your agents new skills with community-curated capabilities
+          {PLUGINS_LINE}
         </p>
         <div className="flex flex-wrap items-center gap-3">
           {isAdmin && (
@@ -288,7 +253,7 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
             </Button>
           )}
           <StatusBadge size="sm" status="success" dot>
-            {enabledPluginIds.size} Enabled
+            {enabledPluginIds.size} {ADDED_LABEL}
           </StatusBadge>
           <StatusBadge size="sm" status="info">
             {catalogue.available.toLocaleString()} Available
@@ -309,7 +274,7 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
                 : 'border-secondary text-muted-foreground hover:bg-secondary'
             }`}
           >
-            All Capabilities
+            {ALL_PLUGINS}
           </Button>
           {categories.map((cat) => (
             <Button
@@ -347,7 +312,7 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
 
       {/* Plugins Grid */}
       {catalogue.error ? (
-        <ErrorState title="Unable to load capabilities" error={catalogue.error} onRetry={fetchAllPlugins} />
+        <ErrorState title="The plugins did not load" error={catalogue.error} onRetry={fetchAllPlugins} />
       ) : filteredPlugins.length === 0 ? (
         <div className="text-center py-12">
           <div className="w-16 h-16 rounded-lg bg-secondary/30 flex items-center justify-center mx-auto mb-4">
@@ -357,11 +322,11 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
               <Sparkles className="w-8 h-8 text-muted-foreground" />
             )}
           </div>
-          <h3 className="text-lg font-semibold mb-2">No capabilities found</h3>
+          <h3 className="text-lg font-semibold mb-2">No plugins found</h3>
           <p className="text-muted-foreground mb-4">
             {searchQuery
-              ? `No capabilities match "${searchQuery}"`
-              : 'No capabilities available in this category'}
+              ? `No plugins match "${searchQuery}"`
+              : 'No plugins in this category'}
           </p>
           <Button
             variant="outline"
@@ -400,23 +365,24 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
                       <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
                         {plugin.skills_count > 0 && <span>{plugin.skills_count} skills</span>}
                         {plugin.skills_count > 0 && plugin.enable_count > 0 && <span>&middot;</span>}
-                        <span>{plugin.enable_count} enabled</span>
+                        <span>{addedTimes(plugin.enable_count)}</span>
                       </div>
                     </div>
                     {isEnabled ? (
                       <Badge variant="secondary" className="text-xs shrink-0">
                         <CheckCircle className="w-3 h-3 mr-1" />
-                        On
+                        {ADDED_LABEL}
                       </Badge>
                     ) : (
                       <Button
+                        aria-label={addNamed(plugin.name)}
                         variant="ghost"
                         size="sm"
                         className="h-8 w-8 p-0 shrink-0"
                         onClick={(e) => { e.stopPropagation(); handleEnable(plugin.id, plugin.name) }}
                         disabled={enablingId === plugin.id}
                       >
-                        {enablingId === plugin.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+                        {enablingId === plugin.id ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Download className="w-4 h-4" aria-hidden="true" />}
                       </Button>
                     )}
                   </div>
@@ -437,13 +403,6 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
                 isEnabling={enablingId === plugin.id}
                 onEnable={() => handleEnable(plugin.id, plugin.name)}
                 onClick={() => setSelectedPluginId(plugin.id)}
-                isAdmin={isAdmin}
-                isApproving={approvingId === plugin.id}
-                isDeleting={deletingId === plugin.id}
-                isDeactivating={deactivatingId === plugin.id}
-                onApprove={() => handleApprove(plugin.id)}
-                onDeactivate={() => handleDeactivate(plugin.id)}
-                onDelete={() => handleDelete(plugin.id)}
                 globalIcon={globalPluginIcon}
               />
             ))}
@@ -465,14 +424,16 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
             handleEnable(selectedPluginId, selectedPlugin.name)
           }
         }}
-        onDisable={() => {
-          if (selectedPluginId && selectedPlugin) {
-            handleDisable(selectedPluginId, selectedPlugin.name)
-            setSelectedPluginId(null)
-          }
-        }}
+        onRemove={() => setRemoving(selectedPlugin)}
         isAdmin={isAdmin}
         onApproved={fetchAllPlugins}
+      />
+
+      <RemoveFromWorkspace
+        kind="plugin"
+        name={removing?.name ?? null}
+        onClose={() => setRemoving(null)}
+        onRemove={async () => { if (removing) await handleRemove(removing.id, removing.name) }}
       />
 
       {/* GitHub Import Modal (admin only) */}
@@ -503,13 +464,6 @@ interface PluginCardProps {
   isEnabling: boolean
   onEnable: () => void
   onClick: () => void
-  isAdmin?: boolean
-  isApproving?: boolean
-  isDeleting?: boolean
-  isDeactivating?: boolean
-  onApprove?: () => void
-  onDeactivate?: () => void
-  onDelete?: () => void
   globalIcon?: string | null
 }
 
@@ -520,16 +474,8 @@ export function PluginCard({
   isEnabling,
   onEnable,
   onClick,
-  isAdmin,
-  isApproving,
-  isDeleting,
-  isDeactivating,
-  onApprove,
-  onDeactivate,
-  onDelete,
   globalIcon,
 }: PluginCardProps) {
-  const isPending = plugin.approval_status === 'pending'
   const { signedIn } = useMarketplaceAccess() // signed out, the public read has no enable counts
   return (
     <motion.div
@@ -613,7 +559,7 @@ export function PluginCard({
                 <span>{plugin.agents_count}</span>
               </div>
             )}
-            {signedIn && <div className="flex items-center gap-1 ml-auto" title="Enabled by workspaces">
+            {signedIn && <div className="flex items-center gap-1 ml-auto" title={ADDED_BY_WORKSPACES}>
               <Download className="w-3 h-3" />
               <span>{plugin.enable_count}</span>
             </div>}
@@ -631,13 +577,13 @@ export function PluginCard({
             <Button size="sm" variant="secondary"
               className="bg-secondary/50 hover:bg-secondary border border-white/10">
               <CheckCircle className="w-3 h-3 mr-2" />
-              Added
+              {ADDED_LABEL}
             </Button>
           ) : (
             <Button size="sm" variant="outline"
               onClick={(e) => { e.stopPropagation(); onEnable() }}
               disabled={isEnabling}>
-              {isEnabling ? 'Adding...' : 'Add to Workspace'}
+              {isEnabling ? ADDING_LABEL : ADD_LABEL}
             </Button>
           )}
         </div>

@@ -5,7 +5,7 @@
  *  1. Packages tab renders from the packages API; popup shows grouped members +
  *     setup summary.
  *  2. Showcase row lists showcase=true packages first.
- *  3. Install CTA calls the install path and renders the returned manifest.
+ *  3. Add to Workspace calls the install route and says what was added.
  *
  * apiClient + sonner are stubbed so the components render without a backend.
  */
@@ -147,18 +147,18 @@ describe('PackageDetailModal (US-007)', () => {
   })
 
   // PRD-287 (D4): a package installs nothing for a model it lists; the list still names the model.
-  it('names a model member, with the one line that it needs a provider key and is not installed', () => {
+  it('names a model member, with the one line that it needs a provider key and is not added', () => {
     render(<PackageDetailModal pkg={SHOPIFY_MGMT} onClose={() => {}} />)
 
     const modelGroup = screen.getByTestId('member-group-llm')
     expect(within(modelGroup).getByText('GPT')).toBeInTheDocument()
     expect(within(modelGroup).getByTestId('model-member-note')).toHaveTextContent(MODEL_MEMBER_NOTE)
     expect(MODEL_MEMBER_NOTE).toMatch(/key for its provider/)
-    expect(MODEL_MEMBER_NOTE).toMatch(/does not install it/)
+    expect(MODEL_MEMBER_NOTE).toMatch(/does not add it/)
     expect(within(screen.getByTestId('member-group-agent')).queryByTestId('model-member-note')).not.toBeInTheDocument()
   })
 
-  it('install CTA calls the install path and renders the returned manifest', async () => {
+  it('Add to Workspace calls the install route and says what was added', async () => {
     post.mockResolvedValueOnce({
       success: true,
       slug: 'shopify-management',
@@ -176,16 +176,20 @@ describe('PackageDetailModal (US-007)', () => {
     })
 
     render(<PackageDetailModal pkg={SHOPIFY_MGMT} onClose={() => {}} />)
-    fireEvent.click(screen.getByRole('button', { name: /Install package/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add to Workspace' }))
 
     await waitFor(() =>
       expect(post).toHaveBeenCalledWith('/api/marketplace/packages/shopify-management/install'),
     )
 
     const result = await screen.findByTestId('install-result')
-    expect(within(result).getByText(/7 registered to your workspace/)).toBeInTheDocument()
+    expect(within(result).getByText('7 items added to your workspace')).toBeInTheDocument()
     const regs = screen.getByTestId('install-registrations')
     expect(within(regs).getByText(/Store Manager/)).toBeInTheDocument()
+    // What became of each member is said in words, not in the answer's own codes (PRD-315 8.4).
+    expect(within(regs).getByText('Added')).toBeInTheDocument()
+    expect(within(regs).getByText('Needs a key')).toBeInTheDocument()
+    expect(within(regs).queryByText(/cloned|needs_key/)).toBeNull()
     // A model's answer shows its sentence (PRD-287 US-404): the package installed nothing for it.
     expect(within(regs).getByTestId('install-registration-message')).toHaveTextContent(/No API key for OpenAI GPT/)
     // The required-connect surfaces as a guided next step (FR-4).
@@ -200,7 +204,7 @@ describe('PackageDetailModal (US-007)', () => {
       plan_recommendation: 'pro',
     })
     render(<PackageDetailModal pkg={SHOPIFY_MGMT} onClose={() => {}} />)
-    fireEvent.click(screen.getByRole('button', { name: /Install package/i }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add to Workspace' }))
 
     const result = await screen.findByTestId('install-result')
     expect(within(result).getByText(/pick a plan that fits/)).toBeInTheDocument()

@@ -21,6 +21,7 @@ import {
   History,
 } from 'lucide-react'
 import { MainLayout } from '@/components/layout/main-layout'
+import { ADD_LABEL, REMOVE_LABEL, addedTimes, addedToast, removedToast } from '@/components/marketplace/words'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -70,12 +71,6 @@ interface Review {
 // ===================================================================
 // Helpers
 // ===================================================================
-
-function formatInstallCount(count: number): string {
-  if (count >= 1_000_000) return `${(count / 1_000_000).toFixed(1)}M`
-  if (count >= 1_000) return `${(count / 1_000).toFixed(1)}k`
-  return count.toString()
-}
 
 function formatPrice(pricingType: string, priceCents: number | null): string {
   if (pricingType === 'free') return 'Free'
@@ -375,19 +370,21 @@ export default function WidgetDetailPage() {
 
   const handleInstallToggle = async () => {
     if (!widget) return
+    const added = addedToast('Widget', widget.display_name)
+    const removed = removedToast('Widget', widget.display_name)
     try {
       setInstalling(true)
       if (installed) {
         await apiClient.delete(`/api/widget-marketplace/widgets/${widgetId}/install`)
-        toast(`${widget.display_name} uninstalled`)
+        toast(removed.title, { description: removed.description })
         setInstalled(false)
       } else {
         await apiClient.post(`/api/widget-marketplace/widgets/${widgetId}/install`)
-        toast(`${widget.display_name} installed`)
+        toast(added.title, { description: added.description })
         setInstalled(true)
       }
     } catch {
-      toast.error(`Failed to ${installed ? 'uninstall' : 'install'} widget`)
+      toast.error(`${widget.display_name} was not ${installed ? 'removed' : 'added'}`, { description: 'Try again in a moment.' })
     } finally {
       setInstalling(false)
     }
@@ -481,7 +478,7 @@ export default function WidgetDetailPage() {
                     <Separator orientation="vertical" className="h-5 hidden sm:block" />
                     <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
                       <Download className="h-4 w-4 text-[hsl(var(--success))]" />
-                      <span>{formatInstallCount(widget.install_count)} installs</span>
+                      <span>{addedTimes(widget.install_count)}</span>
                     </div>
                     <Separator orientation="vertical" className="h-5 hidden sm:block" />
                     <Badge
@@ -496,7 +493,7 @@ export default function WidgetDetailPage() {
                   </div>
                 </div>
 
-                {/* Install button */}
+                {/* Add and remove */}
                 <div className="flex-shrink-0 self-start">
                   <Button
                     onClick={handleInstallToggle}
@@ -514,7 +511,7 @@ export default function WidgetDetailPage() {
                     ) : (
                       <Download className="h-4 w-4 mr-2" />
                     )}
-                    {installed ? 'Uninstall' : 'Install'}
+                    {installed ? REMOVE_LABEL : ADD_LABEL}
                   </Button>
                 </div>
               </div>

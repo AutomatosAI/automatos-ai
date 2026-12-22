@@ -42,8 +42,8 @@ export const LOOKS_TITLE = 'Make it yours'
 export const LOOKS_NOTE = 'This style has no look to edit. Choose a theme with looks in the Appearance menu to make it yours.'
 export const STYLE_SHEET_TITLE = 'Style sheet'
 export const STYLE_SHEET_NOTE = 'This style has no style sheet. Choose a theme in the Appearance menu to see its own.'
-/** How a workspace with no theme to choose gets one: Marketplace › Themes (Add to my workspace, or Install theme). */
-const GET_A_THEME = 'No theme is installed in this workspace yet. A workspace owner or admin can add one from Marketplace › Themes;'
+/** How a workspace with no theme to choose gets one: Marketplace › Themes (Add to my workspace, or Add theme). */
+const GET_A_THEME = 'No theme has been added to this workspace yet. A workspace owner or admin can add one from Marketplace › Themes;'
 export const LOOKS_NO_THEME_NOTE = `${GET_A_THEME} then choose it in the Appearance menu to make it yours.`
 export const STYLE_SHEET_NO_THEME_NOTE = `${GET_A_THEME} then choose it in the Appearance menu to see its style sheet.`
 export const WIDER_SCREEN_NOTE = "It opens on a laptop or desktop screen: this theme's pages need a wider window."

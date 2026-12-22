@@ -48,7 +48,6 @@ import {
   useAgentSkills, 
   useAddSkillToAgent, 
   useRemoveSkillFromAgent,
-  useDeleteSkill,
   useUpdateSkill
 } from '@/hooks/use-agent-api'
 import { useSkillsApi } from '@/hooks/use-skills-api'
@@ -184,7 +183,6 @@ export function AgentSkills({ agents, selectedAgentId, onAgentSelect }: AgentSki
   const addSkillMutation = useAddSkillToAgent()
   const removeSkillMutation = useRemoveSkillFromAgent()
   const updateSkillMutation = useUpdateSkill()
-  const deleteSkillMutation = useDeleteSkill()
 
   // Get selected agent
   const selectedAgent = selectedAgentId ? agents.find(a => a.id === selectedAgentId) : null
@@ -256,22 +254,6 @@ export function AgentSkills({ agents, selectedAgentId, onAgentSelect }: AgentSki
     setShowConfigureModal(true)
   }
   
-  // Handle skill deletion
-  const handleDeleteSkill = async (skillId: string) => {
-    if (!skillId) return
-    
-    if (!confirm('Are you sure you want to delete this skill? This action cannot be undone.')) {
-      return
-    }
-    
-    try {
-      await deleteSkillMutation.mutateAsync(skillId)
-      toast.success('Skill deleted successfully')
-    } catch (error) {
-      toast.error('Failed to delete skill')
-    }
-  }
-
   // Check if agent has skill
   const agentHasSkill = (skillId: string) => {
     return Array.isArray(agentSkills) ? agentSkills.some(skill => skill.id === skillId) : false
@@ -305,7 +287,7 @@ export function AgentSkills({ agents, selectedAgentId, onAgentSelect }: AgentSki
         <div>
           <h2 className="text-2xl font-bold">Skills Management</h2>
           <p className="text-muted-foreground">
-            Manage agent skills and capabilities across your system
+            Manage agent skills across your system
           </p>
         </div>
 

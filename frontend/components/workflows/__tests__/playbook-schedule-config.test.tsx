@@ -65,7 +65,14 @@ describe('PlaybookScheduleConfig', () => {
     render(<Wrapper />)
 
     // Manual section content should be visible
-    expect(screen.getByText(/executed manually/i)).toBeInTheDocument()
+    expect(screen.getByText(/runs only when you start it/i)).toBeInTheDocument()
+  })
+
+  it.each(['manual', 'cron', 'trigger'])('says Playbook, never recipe, when it is %s (PRD-315 8.4)', (type) => {
+    const { container } = render(<Wrapper defaultType={type} />)
+
+    expect(container.textContent).toMatch(/\S/)
+    expect(container.textContent).not.toMatch(/recipe/i)
   })
 
   // ---------------------------------------------------------------------------

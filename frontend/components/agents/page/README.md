@@ -142,16 +142,37 @@ are `<li>`; `className` is merged (so `gap-4` replaces the default `gap-3`). A t
 | Tab | Main | Side |
 |---|---|---|
 | General | Name, job title, description, category, tags | Facts; Share to Marketplace; Rooms; Delete |
-| Persona | The way of choosing across the top; the personas as a grid of tiles; a custom persona's text at a readable width | none |
-| Capabilities | Skills, in columns, with a filter (D31) | Capabilities from the Marketplace, on the left |
-| Model | Where it runs, the model, the profile | The sliders |
-| Tools | The apps as tiles that fill the width | none |
+| Persona | The way of choosing across the top; the agent's persona, then the others in a card, as tiles; a custom persona's text at a readable width | none |
+| Capabilities | Skills, in columns, with a filter (D31) | Plugins from the Marketplace, on the left |
+| Model | The model and the thinking level; where it runs, a session's folder, the profiles | The five settings, or a session's tools |
+| Tools | The agent's apps as tiles that fill the width, then the other apps, the modules and the telemetry sources | none |
 | Heartbeat | The schedule, where it reports, what it is asked | The last result and Run now |
 | Activity | The numbers in one row; Recent activity beside Reports; Asks beside Replies in rooms | none |
 | New agent | The fields | The category and, where session mode is on, the runtime |
 
-"On the left" (Capabilities) is `sideAt="start"`. A tab with no side column draws no `TabColumns`: it uses
+"On the left" (the plugins) is `sideAt="start"`. A tab with no side column draws no `TabColumns`: it uses
 `TabPair` and `TileGrid` directly. Every field, switch and action is kept (D6): only where it sits changes.
+
+### What is open and what is folded (PRD-315 6.4, 6.5)
+
+Persona, Capabilities and Tools show what the agent has first; the rest is in a closed card with a count. Model
+keeps the model and the thinking level open; each other choice is a closed card whose line says its value. The
+cards are the shared ones (`components/shared/fold/`): `SettingsCard`, `useCardState`, `OpenCloseAll`, `ShowMore`.
+
+| Tab | Always open | Cards that start closed | Kept in this browser as |
+|---|---|---|---|
+| Persona | The way of choosing, the agent's persona, the custom text | Other personas | `agent.persona` |
+| Capabilities | The skills and plugins that are on | Other skills, Other plugins | `agent.capabilities` |
+| Model | Model and Thinking (a session's CLI and model) | Runtime, Workspace folder, Profiles, Temperature, Max output tokens, Advanced, What a session can use | `agent.model` |
+| Tools | The apps the agent has, and the connected ones added in this visit | Other connected apps, Modules, Telemetry Datasources | `agent.tools` |
+
+- **What the agent has is what was last saved.** A row switched on or off keeps its place until Save, so nothing
+  moves under the person's hand.
+- **A filter searches every row,** and a match inside a closed card is shown.
+- **A closed card keeps its fields mounted** and says "Unsaved" when it holds an edit.
+- **A warning is never hidden.** The session tools start open when a session cannot use something or the read
+  failed; a folder the host refuses is said on the closed card.
+- **Open all and Close all** are drawn when a tab has more than one card.
 
 ## A tab
 
@@ -243,7 +264,7 @@ job title, tags and category mark General; `model_config` and `runtime_fields` m
 const { form, setField, setRuntimeField, setModelConfig } = useSettingsDraft()
 <Input value={form.job_title} onChange={(e) => setField('job_title', e.target.value)} />
 <RuntimeChoice value={form.runtime_fields.runtime} onChange={(runtime) => setRuntimeField('runtime', runtime)} canEdit={canEdit} />
-<ApiModelShape config={form.model_config} canEdit={canEdit} onChange={setModelConfig} />   // AgentModelField and the five settings
+<ApiModelShape config={form.model_config} canEdit={canEdit} onChange={setModelConfig} />   // AgentModelField
 ```
 
 A blank name is refused by Save ("Agent name is required"); General should also say so beside the field.
@@ -252,7 +273,7 @@ Resources tab) are not in the form and are never sent.
 
 ## A tab's own part: `useDraftPart()`
 
-A tab that saves through its own call (Persona, Heartbeat) registers a part. The page's one Save runs every
+A tab that saves through its own calls (Persona, Capabilities, Heartbeat) registers a part. The page's one Save runs every
 dirty part, one after another, does not stop at a failure, leaves a failed part dirty, and names it:
 "Persona was not saved." (with the server's own sentence when it refused the change, a 4xx).
 
@@ -286,7 +307,12 @@ useDraftPart({
 ```
 
 Register the part only once the tab's own read has answered (a part that cannot load must not save
-defaults over the agent's settings). A switch that saves at once (Capabilities) registers no part.
+defaults over the agent's settings).
+
+Capabilities registers two parts, one for each list, so a save that fails names the list it failed for. Its
+plugins are saved first and the agent's skills read again before the skills are saved, because turning a plugin
+on also attaches the skills it brings (`tabs/capabilities/use-capabilities.ts`). A skills save sends the added
+skills in one call and each removed skill in its own; the ones that fail stay switched, for the next Save.
 
 `useDraft()` reads the page as a whole: `{ dirty, dirtyAreas, dirtyLabels, saving, failure,
 saveAll(): Promise<boolean>, discardAll() }`. On the agent page the areas are its tabs (`AGENT_DRAFT_AREAS`,

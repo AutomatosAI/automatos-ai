@@ -230,7 +230,7 @@ export function DatabaseQueryExplorer({ selectedSource, sources, onSourceDeleted
     "From document_usage, summarize daily document search volume and average latency for the past 7 days",
     "Plot hourly CPU and memory utilization from the system_metrics table over the last 24 hours",
     "Highlight the most frequent CodeGraph queries this week based on codegraph_query_logs",
-    "Show chat sessions created per day over the last 14 days from the chats table",
+    "Show chats created per day over the last 14 days from the chats table",
     "Report on the fastest agent task completion times this week using task_assignments",
     "List the documents most frequently searched in the past month from document_usage",
     "Compare average tool execution time by tool name over the last 14 days (tool_usage_logs)"

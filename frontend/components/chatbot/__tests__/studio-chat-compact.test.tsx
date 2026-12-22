@@ -106,7 +106,7 @@ describe('the threads list has one home per width', () => {
     width.compact = true
     render(shell())
     expect(document.querySelector('.sh-chat-threads')).toBeNull()
-    fireEvent.click(screen.getByRole('button', { name: 'Show threads' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show chats' }))
     // The sheet is a portal, so it is outside the render container.
     const panel = document.querySelector('[role="dialog"] .sh-chat-threads')
     expect(panel).not.toBeNull()
@@ -187,7 +187,7 @@ describe('compact threads sheet close behavior, header clearance, and error reco
 
     width.compact = true
     render(shell())
-    fireEvent.click(screen.getByRole('button', { name: 'Show threads' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show chats' }))
     const head = document.querySelector('[role="dialog"] .sh-chat-threads-head')
     expect(head).not.toBeNull()
     expect(head!.className).toContain('!pr-11')
@@ -222,20 +222,20 @@ describe('compact threads sheet close behavior, header clearance, and error reco
     )
 
     // 1. Selecting a recent thread closes the sheet
-    fireEvent.click(screen.getByRole('button', { name: 'Show threads' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show chats' }))
     const recentBtn = await screen.findByRole('button', { name: /^Sprint retro/ })
     fireEvent.click(recentBtn)
     await waitFor(() => expect(onSelectChat).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
 
     // 2. Selecting an open tab closes the sheet
-    fireEvent.click(screen.getByRole('button', { name: 'Show threads' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show chats' }))
     fireEvent.click(await screen.findByRole('button', { name: /^Tab thread/ }))
     await waitFor(() => expect(onSelectChat).toHaveBeenCalledTimes(2))
     await waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
 
     // 3. Clicking New closes the sheet
-    fireEvent.click(screen.getByRole('button', { name: 'Show threads' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show chats' }))
     fireEvent.click(screen.getByRole('button', { name: 'New' }))
     expect(onNewChat).toHaveBeenCalledTimes(1)
     await waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
@@ -247,8 +247,8 @@ describe('compact threads sheet close behavior, header clearance, and error reco
     render(shell())
 
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent("Couldn't load conversations")
-    expect(screen.queryByText('No conversations yet')).toBeNull()
+    expect(alert).toHaveTextContent("Couldn't load your chats")
+    expect(screen.queryByText('No chats yet')).toBeNull()
 
     chatApi.getChatHistory.mockResolvedValueOnce([
       {

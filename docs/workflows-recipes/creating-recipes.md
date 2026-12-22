@@ -174,7 +174,7 @@ graph LR
     ScheduleValues --> SharedForm
     SharedForm --> Preview["PlaybookPreviewPanel"]
     Preview --> Complexity["calculateComplexity"]
-    Preview --> Flow["Workflow Flow preview"]
+    Preview --> Flow["Order of the steps"]
 ```
 
 Sources: `frontend/components/workflows/playbook-step-builder.tsx`, `frontend/components/workflows/playbook-execution-config.tsx`, `frontend/components/workflows/playbook-schedule-config.tsx`, `frontend/components/workflows/playbook-preview-panel.tsx`

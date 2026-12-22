@@ -388,8 +388,8 @@ export function DeliverablesBlog({ variant = 'classic' }: DeliverablesBlogProps 
     <div className="space-y-4">
       {/* Header */}
       <PageHeader
-        title="Blog"
-        titleAccent="Posts"
+        title="Blogs"
+        titleAccent=""
         subtitle="Manage published and draft blog content"
         actions={
           <Button size="sm" onClick={handleCreatePost}>

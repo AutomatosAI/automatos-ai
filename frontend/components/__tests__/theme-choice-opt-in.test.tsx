@@ -31,7 +31,8 @@ vi.mock('@/components/workspace-provider', () => ({
 }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 // The local step-up: the opt-in route answers at once (lib/theme-host/api.ts useStepUp).
-vi.mock('@clerk/nextjs', () => ({
+vi.mock('@clerk/nextjs', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@clerk/nextjs')>()),
   useReverification: (fetcher: (...args: unknown[]) => Promise<unknown>) => fetcher,
 }))
 

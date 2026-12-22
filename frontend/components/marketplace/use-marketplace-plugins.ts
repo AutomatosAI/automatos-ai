@@ -116,7 +116,7 @@ export function useMarketplacePlugins({ category, sort, search, isAdmin }: Plugi
     if (query.hasNextPage && (searching || count + SHOWN_STEP > plugins.length)) {
       const next = await query.fetchNextPage()
       if (next.isError) {
-        toast.error('Could not load more capabilities')
+        toast.error('Could not load more plugins')
         return
       }
     }

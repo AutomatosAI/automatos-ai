@@ -7,6 +7,7 @@ import { useState } from 'react'
 import { act, cleanup, render, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+import { OPEN_FOLD_EVENT } from '@/components/shared/fold/open-folds'
 import { SettingsCard } from '@/components/shared/fold/settings-card'
 import { useFollowHashOnce, useScrollToHash } from '../use-scroll-to-hash'
 
@@ -60,6 +61,23 @@ describe('useScrollToHash', () => {
     act(() => showTarget(true))
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(scrollIntoView).toHaveBeenCalledTimes(1)
+  })
+
+  it('asks a closed card again when it was not listening yet (PRD-315 8.3)', async () => {
+    window.history.replaceState(null, '', '/settings/appearance#look')
+    render(<Section initiallyShown={false} />)
+    const card = document.createElement('section')
+    card.id = 'look'
+    card.innerHTML = '<div data-fold-body hidden></div>'
+    const body = card.firstElementChild as HTMLElement
+    document.body.append(card)
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(scrollIntoView).not.toHaveBeenCalled()
+
+    body.addEventListener(OPEN_FOLD_EVENT, () => { body.hidden = false })
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalledTimes(1))
+    expect(scrollIntoView.mock.contexts[0]).toBe(card)
+    card.remove()
   })
 
   it('does nothing without a hash', () => {

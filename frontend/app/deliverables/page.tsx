@@ -113,8 +113,8 @@ export default function DeliverablesPage() {
       ) : (
         <div className="space-y-6">
           <PageHeader
-            title="Your"
-            titleAccent="Deliverables"
+            title="Deliverables"
+            titleAccent=""
             eyebrow="Outputs · the work that landed"
             lede="Every file, report, draft, and template your agents produced. Open, share, fork into a new mission, or post to the books."
           />

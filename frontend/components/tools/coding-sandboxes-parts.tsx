@@ -200,7 +200,7 @@ export function AuditTrail({ audits }: { audits: SandboxAuditView[] }) {
                   {evt.success ? (
                     <CheckCircle2 className="h-3 w-3 shrink-0 text-success" aria-label="Succeeded" />
                   ) : (
-                    <XCircle className="h-3 w-3 shrink-0 text-destructive" aria-label="Denied" />
+                    <XCircle className="h-3 w-3 shrink-0 text-destructive" aria-label="Did not succeed" />
                   )}
                   <span className="shrink-0 font-mono text-[11px] font-medium text-foreground">{evt.action}</span>
                   {statusCode !== null && (

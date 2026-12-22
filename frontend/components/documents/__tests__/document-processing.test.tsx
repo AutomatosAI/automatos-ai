@@ -256,18 +256,25 @@ describe('what the Processing tab opens on (PRD-315 2.16)', () => {
   })
 })
 
-describe('the figures over the lists (PRD-315 3.5)', () => {
-  const figureOf = (label: string) => screen.getByText(label).parentElement?.textContent?.replace(label, '')
+describe('the figures over the lists (PRD-315 3.5, 6.10)', () => {
+  /** The figures of the one line above the lists, in order. */
+  const figures = () => within(screen.getByRole('list', { name: 'Processing figures' })).getAllByRole('listitem').map((item) => item.textContent)
 
   it('have a dash while the queue has not been read, never a zero', () => {
     renderPage()
-    expect(['Processed Today', 'Avg Time', 'Success Rate'].map(figureOf)).toEqual(['—', '—', '—'])
+    expect(figures()).toEqual(['— processed today', '0 being processed', '— average time', '— success rate'])
   })
 
   it('show a zero the queue did send', () => {
     server.queue = { processing: [], pending: [], failed: [], total_processed_today: 0, average_processing_time: 4, success_rate: 0 }
     renderPage()
-    expect(['Processed Today', 'Avg Time', 'Success Rate'].map(figureOf)).toEqual(['0', '4s', '0%'])
+    expect(figures()).toEqual(['0 processed today', '0 being processed', '4s average time', '0% success rate'])
+  })
+
+  it('say what was found besides text when the queue sends it', () => {
+    server.queue = { processing: [], pending: [], failed: [], total_processed_today: 3, average_processing_time: 4, success_rate: 98, multimodal_items_extracted: 1204 }
+    renderPage()
+    expect(figures()).toContain('1,204 tables, images and formulas found')
   })
 })
 
@@ -301,7 +308,7 @@ describe('before the first document (PRD-315 3.7)', () => {
     serverHolds([])
     renderPage(undefined, { onOpenUpload: upload })
     expect(screen.getByText('No documents yet')).toBeInTheDocument()
-    expect(screen.queryByText('Processed Today')).toBeNull()
+    expect(screen.queryByRole('list', { name: 'Processing figures' })).toBeNull()
     expect(screen.queryByRole('group')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Upload documents' }))
     expect(upload).toHaveBeenCalledTimes(1)

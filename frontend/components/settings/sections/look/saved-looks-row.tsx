@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-301 §4.8 (US-304) — *Your saved looks* in You › Look, after the presets: each look the person saved, in small,
+ * PRD-301 §4.8 (US-304) — *Your saved looks* in Your look, after the presets: each look the person saved, in small,
  * with Apply, Rename and Delete.
  *
  * - **Apply** puts the saved look in the draft (it becomes the person's fields, diffed against the workspace look

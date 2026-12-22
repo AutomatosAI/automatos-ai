@@ -1,5 +1,5 @@
 /**
- * PRD-301 — what the look sections' tests share: the stand-ins for the derivation, the check and the paint
+ * PRD-301 — what the tests of the Appearance pages' look share: the stand-ins for the derivation, the check and the paint
  * (another story's modules), a fake server behind the mocked apiClient, and a render inside a fresh query client.
  * Each test file mocks its modules itself (vi.mock is hoisted per file) with the factories below.
  */

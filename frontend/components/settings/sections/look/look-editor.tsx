@@ -1,11 +1,11 @@
 'use client'
 
 /**
- * PRD-301 §4.7 — what every part of the look editor shares: the layer (You › Look or Workspace look), the read,
+ * PRD-301 §4.7 — what every part of the look editor shares: the layer (Your look or Workspace look), the read,
  * the look under a person's, the draft, whether the person may only read, the errors to show (the check's, and the
  * server's for the draft it refused), and the one way to change the draft.
  *
- * A group is read-only for the whole section when the person may only read it (D29), and in You › Look when the
+ * A group is read-only for the whole section when the person may only read it (D29), and in Your look when the
  * workspace locked it ("Set by your workspace"). Density and motion are never locked (D8).
  */
 import { createContext, useContext } from 'react'
@@ -44,7 +44,7 @@ export function useLookEditor(): LookEditor {
   return editor
 }
 
-/** In You › Look, the workspace locked this group. */
+/** In Your look, the workspace locked this group. */
 export function isLockedForMe(editor: Pick<LookEditor, 'layer' | 'draft'>, group: LookGroup): boolean {
   return editor.layer === 'mine' && group !== 'density' && editor.draft.locks[group]
 }

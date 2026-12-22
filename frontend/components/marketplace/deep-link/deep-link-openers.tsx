@@ -5,16 +5,16 @@
  * and, once found, renders that tab's own detail modal on it, open. An item that isn't found renders
  * nothing; a failed read says so in a toast and renders nothing.
  *
- * The modals are the tabs' own, unchanged. Opening one installs nothing: an install, add or enable
- * runs only on the person's click, through the route, permission, who-installs and step-up rules it
- * runs through from its tab (the agent, Playbook and package installs inside their modals; the
- * plugin's enable here, its tab's one request). Applications left the Marketplace (PRD-286 W2), and
+ * The modals are the tabs' own, unchanged. Opening one adds nothing: an add runs only on the
+ * person's click, through the route, permission, who-adds and step-up rules it runs through from its
+ * tab (the agent, Playbook and package adds inside their modals; the plugin's here, its tab's one
+ * request). Applications left the Marketplace (PRD-286 W2), and
  * LLMs left it for Settings → Models (PRD-287 D4).
  *
- * The plugin modal opens for adding: its tab's disable and admin approval stay on the tab. The
- * Plugins tab keeps which plugins are enabled in its own state (read as it mounts), so a plugin
- * enabled here still offers Enable on that grid until the tab is next opened; enabling it again
- * answers Already Enabled.
+ * The plugin modal opens for adding: its tab's remove and admin approval stay on the tab. The
+ * Plugins tab keeps which plugins are added in its own state (read as it mounts), so a plugin added
+ * here still offers Add on that grid until the tab is next opened; adding it again answers
+ * Already added.
  */
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
@@ -26,6 +26,7 @@ import type { ApiHttpError } from '@/lib/api-client'
 import { MarketplaceItemModal } from '../marketplace-item-modal'
 import { MarketplacePluginDetailModal } from '../marketplace-plugin-detail-modal'
 import { PackageDetailModal } from '../package-detail-modal'
+import { addedToast, alreadyAddedToast } from '../words'
 import { enablePlugin, enabledPluginIds, loadMarketplaceItem, loadPackage, loadPlugin } from './deep-link-loaders'
 import type { DeepLinkItemType, FoundPlugin } from './deep-link-loaders'
 
@@ -73,7 +74,7 @@ export function PackageOpener({ item, onClose }: OpenerProps) {
   return <PackageDetailModal pkg={found} onClose={onClose} />
 }
 
-/** The Plugins tab's enable, with its words; true once the plugin is enabled here. */
+/** The Plugins tab's add, with its words; true once the plugin is in this workspace. */
 async function enableWithToast(workspaceId: string, plugin: FoundPlugin): Promise<boolean> {
   if (!workspaceId) {
     toast.error('No workspace', { description: 'No active workspace found. Please select a workspace.' })
@@ -81,15 +82,17 @@ async function enableWithToast(workspaceId: string, plugin: FoundPlugin): Promis
   }
   try {
     await enablePlugin(workspaceId, plugin.id)
-    toast('Capability Enabled', { description: `${plugin.name} has been enabled for your workspace.` })
+    const added = addedToast('Plugin', plugin.name)
+    toast(added.title, { description: added.description })
     return true
   } catch (error) {
     if ((error as ApiHttpError | null)?.status === CONFLICT) {
-      toast('Already Enabled', { description: `${plugin.name} is already enabled for your workspace.` })
+      const already = alreadyAddedToast(plugin.name)
+      toast(already.title, { description: already.description })
       return true
     }
-    console.error(LOG_PREFIX, 'enabling a plugin failed', error)
-    toast.error('Error', { description: `${plugin.name} could not be enabled.` })
+    console.error(LOG_PREFIX, 'adding a plugin failed', error)
+    toast.error('The plugin was not added', { description: `${plugin.name} could not be added. Try again in a moment.` })
     return false
   }
 }

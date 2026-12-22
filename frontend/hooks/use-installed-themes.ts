@@ -200,11 +200,11 @@ export function useRollbackTheme() {
 
 /** Soft-uninstall: looks stay, members who chose it see the workspace default (manage). */
 export function useUninstallTheme() {
-  return useThemeWrite<string, unknown>((installId) => apiClient.uninstallTheme(installId), 'Theme uninstalled.')
+  return useThemeWrite<string, unknown>((installId) => apiClient.uninstallTheme(installId), 'Theme removed.')
 }
 
 /**
- * Change the keys sent, all or none (manage + step-up). Settings → Themes saves each change at once and says
+ * Change the keys sent, all or none (manage + step-up). Settings → Appearance saves each change at once and says
  * "Saved", or why not, beside the row it changed, so this write shows no toast.
  */
 export function usePutThemeSettings() {

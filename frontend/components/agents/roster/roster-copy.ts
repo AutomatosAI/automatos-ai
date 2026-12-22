@@ -7,10 +7,10 @@ import type { RosterFilter } from './roster-model'
 
 export { NEW_AGENT, PINNED_MARK, VIEWER_CANNOT_CREATE } from '../page/agent-page-copy'
 
-export const ROSTER_TITLE = 'Agent Management'
+/** Over each page's own name (Roster, Org Chart, Skills): the menu entry they are under (PRD-315 8.1). */
+export const AGENTS_NAME = 'Agent Management'
 /** The head's one line of text (the Roster-Grid frame's). */
 export const ROSTER_LEDE = "Your agents, what they're good at, and what they're doing."
-export const ROSTER_EYEBROW = 'Workforce'
 export const REFRESH = 'Refresh'
 export const RETRY = 'Retry'
 export const SEARCH_ROSTER = 'Search agents by name, job title, category or capabilities…'
@@ -45,7 +45,7 @@ export function lastRunTitle(when: string): string {
 }
 
 export function tasksLine(count: number): string {
-  return `${count} task${count === 1 ? '' : 's'}`
+  return `${count} ticket${count === 1 ? '' : 's'}`
 }
 
 /** "96% success", from a rate of 0 to 1. */
