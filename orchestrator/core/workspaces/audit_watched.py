@@ -46,6 +46,11 @@ class Watched:
     keyed: FrozenSet[str] = field(default_factory=frozenset)
     # Columns only the system writes. A change to nothing else leaves no row.
     quiet: FrozenSet[str] = field(default_factory=frozenset)
+    # Columns that work moves along: a task's status, a workspace's settings. What a person, a key or an agent
+    # does to them is recorded. What the system does by itself is not: it would fill the log with steps.
+    progress: FrozenSet[str] = field(default_factory=frozenset)
+    # The column that says which workspace. A table's own row can be the workspace.
+    workspace: str = "workspace_id"
     # Many-to-many relationships, each with the watched table that joins it.
     links: Mapping[str, str] = field(default_factory=dict)
 
@@ -200,6 +205,203 @@ WATCHED: Mapping[str, Watched] = MappingProxyType({
     "cli_hosts": Watched(
         "cli_host", values=frozenset({"name", "status", "paired_at", "revoked_at"}),
         quiet=frozenset({"last_seen_at", "capabilities"}),  # the host reports both of itself
+    ),
+    # --- the workspace itself, and the work in it ---
+    # Its deletion is not here: the closing receipt says it (§4.7).
+    "workspaces": Watched(
+        "workspace", workspace="id", values=frozenset({"name", "slug", "plan", "is_active", "paused_at"}),
+        sizes=frozenset({"paused_reason"}), keyed=frozenset({"settings", "plan_limits"}),
+        quiet=frozenset({"onboarding", "clerk_org_id", "is_personal"}), progress=frozenset({"settings"}),
+    ),
+    "teams": Watched("team", values=frozenset({"name"}), quiet=frozenset({"normalized_name"})),
+    "routing_rules": Watched(
+        "routing_rule", name=None,
+        values=frozenset({"source_channel", "target_agent_id", "target_workflow_id", "priority", "is_active"}),
+        sizes=frozenset({"intent_keywords"}),
+    ),
+    "watches": Watched(
+        "watch", name="title",
+        values=frozenset({
+            "title", "watch_type", "target_type", "target_id", "status", "owner_agent_id", "policy", "deadline_at",
+            "check_interval_seconds", "allowed_actions", "action_budget",
+        }),
+        sizes=frozenset({"description", "success_criteria", "failure_criteria"}),
+        quiet=frozenset({
+            "last_checked_at", "next_check_at", "actions_taken", "final_score", "final_verdict", "lineage",
+            "closed_at", "version_id",
+        }),
+        progress=frozenset({"status"}),
+    ),
+    "board_tasks": Watched(
+        "task", name="title",
+        values=frozenset({
+            "title", "status", "priority", "review_mode", "assigned_agent_id", "owner_user_id", "reviewer_user_id",
+            "source_type", "parent_task_id", "sla_deadline",
+        }),
+        sizes=frozenset({"description", "raw_prompt", "review_feedback", "blocked_reason", "attachment_ids", "tags"}),
+        quiet=frozenset({
+            "lock_version", "result", "error_message", "started_at", "completed_at", "blocked_at", "runtime_ref",
+            "lease_until", "attempts", "sla_breach_notified", "workspace_seq", "orchestration_run_id",
+            "orchestration_task_id",
+        }),
+        progress=frozenset({"status", "blocked_reason", "planning_data", "review_feedback"}),
+    ),
+    "orchestration_runs": Watched(
+        "mission", name=None,
+        values=frozenset({"state", "assigned_coordinator_id", "deadline", "token_budget_estimate", "stop_reason"}),
+        sizes=frozenset({"goal"}), keyed=frozenset({"config", "budget_config"}),
+        quiet=frozenset({
+            "state_type", "output_summary", "tokens_used", "replan_count", "stop_detail", "budget_spent",
+            "completion_evidence", "started_at", "completed_at", "version_id",
+        }),
+        progress=frozenset({"state", "stop_reason", "plan", "risks", "config", "token_budget_estimate"}),
+    ),
+    "blog_posts": Watched(
+        "blog_post", name="title",
+        values=frozenset({"title", "slug", "status", "category", "tags", "scheduled_for", "author_agent_id"}),
+        sizes=frozenset({"content", "excerpt"}),
+        quiet=frozenset({"view_count", "reading_time_minutes", "published_at"}),
+    ),
+    "social_campaigns": Watched(
+        "social_plan", values=frozenset({
+            "name", "kind", "status", "approval_mode", "starts_on", "ends_on", "timezone", "late_policy",
+        }),
+        sizes=frozenset({"goal", "audience", "sources", "slot_overrides"}), keyed=frozenset({"cadence", "make"}),
+        quiet=frozenset({"approved_hash_set", "approved_by", "approved_at"}),
+        progress=frozenset({"status", "research"}),
+    ),
+    "social_posts": Watched(
+        "social_post", name="title",
+        values=frozenset({
+            "title", "status", "format", "campaign_id", "scheduled_for", "timezone", "override_unsourced",
+        }),
+        sizes=frozenset({"brief"}),
+        quiet=frozenset({"content_hash", "review_log", "length_seconds", "preview", "approved_hash", "approved_at"}),
+        progress=frozenset({"status", "media", "voice", "footage", "music", "copy", "variables", "look"}),
+    ),
+    "social_topics": Watched(
+        "social_topic", name="title", values=frozenset({"title", "origin", "pinned_on"}), sizes=frozenset({"angle"}),
+        quiet=frozenset({"used_post_id", "used_at"}),
+    ),
+    "social_voice_examples": Watched("social_voice_example", name=None, values=frozenset({"post_id"})),
+    "sites": Watched(
+        "site", name="display_name", values=frozenset({"display_name", "type", "status"}),
+        keyed=frozenset({"settings"}), progress=frozenset({"settings", "capabilities"}),
+    ),
+    "telemetry_datasources": Watched(
+        "telemetry_source",
+        values=frozenset({"name", "engine", "auth_mode", "credential_id", "is_enabled", "allow_agent_read",
+                          "min_interval_seconds"}),
+    ),
+    # --- knowledge ---
+    "memory_profiles": Watched(
+        "memory_profile", values=frozenset({"name", "slug"}),
+        sizes=frozenset({"description", "focus", "keep", "skip", "examples"}),
+    ),
+    "end_users": Watched(  # its id is the site's own name for a visitor, so it is not kept
+        "end_user", name=None, values=frozenset({"retention_days", "consent_recorded_at"}),
+        quiet=frozenset({"erasing_at"}),
+    ),
+    "semantic_metrics": Watched(
+        "database_metric", owner=Ref("database_knowledge_sources", "source_id"),
+        values=frozenset({"name", "aggregation", "is_certified"}), sizes=frozenset({"sql_expression", "description"}),
+        quiet=frozenset({"usage_count", "last_used"}),
+    ),
+    "semantic_dimensions": Watched(
+        "database_dimension", owner=Ref("database_knowledge_sources", "source_id"),
+        values=frozenset({"name", "type"}), sizes=frozenset({"sql_expression", "description"}),
+        quiet=frozenset({"cached_values", "total_unique_values"}),
+    ),
+    "nl2sql_training_examples": Watched(
+        "database_example", name=None, values=frozenset({"database_source_id", "is_verified", "verification_source"}),
+        sizes=frozenset({"question", "sql"}),
+        quiet=frozenset({"usage_count", "last_used_at", "embedding", "embedding_id"}),
+    ),
+    # --- modules, models, looks and what else the workspace has switched on ---
+    "workspace_modules": Watched(
+        "module", name="module_id", values=frozenset({"module_id", "is_on"}),
+        quiet=frozenset({"records_exported_at", "records_export_started_at", "switched_on_at", "switched_off_at"}),
+    ),
+    "page_documents": Watched(
+        "page_version", name="page_id", values=frozenset({"owner_kind", "owner_id", "page_id", "status"}),
+        sizes=frozenset({"note"}), quiet=frozenset({"default_digest", "decided_at"}),
+    ),
+    "workspace_room_kind_crews": Watched(
+        "room_crew", name="room_kind", values=frozenset({"room_kind", "agent_ids", "include_auto"}),
+        quiet=frozenset({"suggested_agents", "suggested_auto"}),
+    ),
+    "workspace_models": Watched(
+        "workspace_model", name=None, item=Ref("llm_models", "model_id", name="model_id"),
+        values=frozenset({"is_active", "source", "approval_status", "approved_roles"}),
+        quiet=frozenset({"installed_at"}),
+    ),
+    "theme_installations": Watched(
+        "theme", name="theme_id", values=frozenset({"theme_id", "pinned_version", "is_default", "uninstalled_at"}),
+        quiet=frozenset({"installed_at", "pending_package_id"}),
+    ),
+    "theme_workspace_settings": Watched(
+        "theme_settings", name=None, key=("workspace_id",),
+        values=frozenset({"private_uploads", "members_may_choose", "install_role"}),
+    ),
+    "voice_profiles": Watched("voice", values=frozenset({"name", "provider", "is_default"})),
+    "workflows": Watched(
+        "workflow", values=frozenset({"name", "status", "is_shared", "priority"}),
+        sizes=frozenset({"description", "goal", "context"}),
+        quiet=frozenset({"last_execution", "success_rate", "complexity_score"}), progress=frozenset({"status"}),
+    ),
+    "patterns": Watched(
+        "pattern", values=frozenset({"name", "pattern_type", "is_active"}), sizes=frozenset({"description"}),
+        quiet=frozenset({"usage_count", "effectiveness_score"}),
+    ),
+    "agent_app_features": Watched(
+        "agent", part="app_action", owner=Ref("agents", "agent_id"), name="action_name",
+        values=frozenset({"app_name", "action_name", "enabled"}), quiet=frozenset({"usage_count", "last_used_at"}),
+    ),
+    "sandbox_git_grants": Watched(
+        "git_access", name="repo",
+        values=frozenset({"repo", "allowed_branch_prefix", "allow_write", "allow_delete", "credential_id",
+                          "expires_at", "revoked_at"}),
+    ),
+    # --- what the whole install shares ---
+    "skill_sources": Watched(
+        "skill_source", name="source_name", values=frozenset({"source_name", "source_type", "git_branch", "status"}),
+        quiet=frozenset({
+            "last_sync_at", "last_sync_status", "last_sync_error", "local_cache_path", "skills_discovered",
+        }),
+    ),
+    "marketplace_plugins": Watched(
+        "plugin", values=frozenset({"slug", "name", "version", "approval_status", "security_status", "is_active",
+                                    "is_featured", "source_type"}),
+        sizes=frozenset({"rejection_reason"}),
+        quiet=frozenset({"enable_count", "materialized_skill_ids", "token_estimate"}),
+    ),
+    "marketplace_widgets": Watched(
+        "widget_listing", values=frozenset({"name", "version", "status", "permissions"}),
+        quiet=frozenset({"install_count", "rating_average", "rating_count", "published_at"}),
+    ),
+    "theme_packages": Watched(
+        "theme_package", name="theme_id", values=frozenset({"theme_id", "version", "status", "reviewed", "source"}),
+        quiet=frozenset({"scan_report", "scan_verdict"}),
+    ),
+    "theme_revocations": Watched(
+        "theme_revocation", name="theme_id", values=frozenset({"theme_id", "version_range", "level", "lifted_at"}),
+        sizes=frozenset({"reason"}),
+    ),
+    "rag_configurations": Watched(
+        "search_settings",
+        values=frozenset({"name", "embedding_model", "chunk_size", "chunk_overlap", "retrieval_strategy", "top_k",
+                          "similarity_threshold", "is_active"}),
+    ),
+    "context_policies": Watched(
+        "context_policy", name="policy_id", values=frozenset({"policy_id", "domain", "max_total_chars", "version"}),
+        sizes=frozenset({"slots"}),
+    ),
+    "system_configurations": Watched(
+        "system_config", name="config_key", values=frozenset({"config_key", "is_active"}),
+    ),
+    "system_prompt_versions": Watched(
+        "system_prompt", name=None, item=Ref("system_prompts", "prompt_id", name="slug"),
+        values=frozenset({"version_number", "status"}), sizes=frozenset({"content", "change_note"}),
     ),
 })
 

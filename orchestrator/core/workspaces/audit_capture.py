@@ -21,7 +21,7 @@ from sqlalchemy.orm import ORMExecuteState, Session
 
 from core.database.base import Base
 from core.workspaces.audit import AuditLog, AuditService, write_with_cursor
-from core.workspaces.audit_actor import Actor, acting, request_workspace
+from core.workspaces.audit_actor import ACTOR_SYSTEM, Actor, acting, request_workspace
 from core.workspaces.audit_watched import STAMPS, WATCHED, Ref, Watched
 
 CREATED, UPDATED, DELETED = "created", "updated", "deleted"
@@ -102,9 +102,11 @@ def _note(watched: Watched, before: Optional[Values], after: Optional[Values]) -
         verb, details = DELETED, {BEFORE: _shown(watched, list(here), here)}
     else:
         verb, details = UPDATED, _update_details(watched, before, after)
-    if details is None:
+    if details is None or (verb == DELETED and watched.workspace == "id"):  # a deleted workspace has no log
         return None
+    steps = verb == UPDATED and watched.progress.issuperset(_changed_columns(watched, before, after))
     return {"watched": watched, "verb": verb, "row": here, "details": {k: v for k, v in details.items() if v},
+            "steps": steps,
             "left": before[WORKSPACE] if before and after and _moved(before, after) else None}
 
 
@@ -135,8 +137,8 @@ def _entry(db: Session, note: Note, seen: Dict[Any, Values]) -> Dict[str, Any]:
     watched, row, verb = note["watched"], note["row"], note["verb"]
     owner, item = _referred(db, watched.owner, row, seen), _referred(db, watched.item, row, seen)
     name = item.get("name") or row.get(watched.name or "") or (owner.get("name") if watched.part is None else None)
-    item_id = row.get(watched.item.column) if watched.item else row.get("id")
-    entry = {"workspace_id": row.get(WORKSPACE) or owner.get("workspace_id"), "resource_type": watched.kind}
+    item_id = row.get(watched.item.column) if watched.item else row.get(watched.key[0])
+    entry = {"workspace_id": row.get(watched.workspace) or owner.get("workspace_id"), "resource_type": watched.kind}
     if watched.part is None:
         return {**entry, "action": f"{watched.kind}:{verb}", "resource_id": item_id, "resource_name": name,
                 "details": note["details"]}
@@ -153,6 +155,8 @@ def _entries(db: Session, notes: List[Note]) -> Iterator[Dict[str, Any]]:
     who: Actor = acting(db)
     seen: Dict[Any, Values] = {}
     for note in notes:
+        if note["steps"] and who.actor_type == ACTOR_SYSTEM:
+            continue
         entry = _entry(db, note, seen)
         if note["watched"].part and entry["resource_name"] is None:
             continue
