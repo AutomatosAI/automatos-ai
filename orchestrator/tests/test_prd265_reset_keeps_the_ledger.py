@@ -12,6 +12,7 @@ from __future__ import annotations
 import uuid
 
 from services import workspace_purge
+from tests.helpers_audit_rows import no_legal_holds
 
 
 class _Result:
@@ -53,7 +54,8 @@ class _DB:
         return _Savepoint()
 
 
-def test_a_reset_keeps_the_ledger_and_balances():
+def test_a_reset_keeps_the_ledger_and_balances(monkeypatch):
+    no_legal_holds(monkeypatch)
     db = _DB(["documents", "agents", "credit_ledger", "credit_balances"])
     workspace_purge.purge_built_artifacts(db, uuid.uuid4(), wipe_s3=False)
     assert "credit_ledger" not in db.deleted and "credit_balances" not in db.deleted
