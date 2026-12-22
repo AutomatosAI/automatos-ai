@@ -1,0 +1,46 @@
+{{- /*
+Ingress-only NetworkPolicy for the memory store (Qdrant): allows TCP 6333 strictly from
+this release's API pods. TCP 6334 (gRPC) and all ports other than TCP 6333 are denied from
+all pods, including API pods; all other pods (in-namespace and cross-namespace) are denied.
+Outbound calls (egress) are not restricted.
+*/ -}}
+{{- if include "automatos.qdrantEnabled" . }}
+{{- $rawNp := (.Values.qdrant).networkPolicy }}
+{{- if and (not (kindIs "invalid" $rawNp)) (not (kindIs "map" $rawNp)) }}
+{{- fail "qdrant.networkPolicy must be a map" }}
+{{- end }}
+{{- $np := $rawNp | default dict }}
+{{- $enabled := true }}
+{{- if hasKey $np "enabled" }}
+{{- $rawEnabled := index $np "enabled" }}
+{{- if not (kindIs "invalid" $rawEnabled) }}
+{{- if not (kindIs "bool" $rawEnabled) }}
+{{- fail "qdrant.networkPolicy.enabled must be a boolean (true or false)" }}
+{{- end }}
+{{- $enabled = $rawEnabled }}
+{{- end }}
+{{- end }}
+{{- if $enabled }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "automatos.fullname" . }}-qdrant
+  labels:
+    {{- include "automatos.labels" . | nindent 4 }}
+    app.kubernetes.io/component: qdrant
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "automatos.selectorLabels" (dict "ctx" $ "component" "qdrant") | nindent 6 }}
+  policyTypes:
+    - Ingress
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "automatos.selectorLabels" (dict "ctx" $ "component" "api") | nindent 14 }}
+      ports:
+        - protocol: TCP
+          port: 6333
+{{- end }}
+{{- end }}

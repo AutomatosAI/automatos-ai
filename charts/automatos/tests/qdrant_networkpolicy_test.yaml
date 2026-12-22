@@ -1,0 +1,132 @@
+suite: Ingress-only NetworkPolicy for Qdrant (#1663)
+templates:
+  - templates/qdrant-networkpolicy.yaml
+release:
+  name: demo
+  namespace: automatos
+set:
+  existingSecret: automatos-secrets
+  qdrant:
+    enabled: true
+tests:
+  - it: renders an ingress-only NetworkPolicy allowing TCP 6333 strictly from API pods by default when qdrant.enabled is true
+    asserts:
+      - hasDocuments: {count: 1}
+      - isAPIVersion: {of: networking.k8s.io/v1}
+      - isKind: {of: NetworkPolicy}
+      - equal:
+          path: metadata.name
+          value: demo-automatos-qdrant
+      - equal:
+          path: metadata.labels["app.kubernetes.io/component"]
+          value: qdrant
+      - equal:
+          path: spec
+          value:
+            podSelector:
+              matchLabels:
+                app.kubernetes.io/name: automatos
+                app.kubernetes.io/instance: demo
+                app.kubernetes.io/component: qdrant
+            policyTypes:
+              - Ingress
+            ingress:
+              - from:
+                  - podSelector:
+                      matchLabels:
+                        app.kubernetes.io/name: automatos
+                        app.kubernetes.io/instance: demo
+                        app.kubernetes.io/component: api
+                ports:
+                  - protocol: TCP
+                    port: 6333
+
+  - it: renders the Qdrant NetworkPolicy when qdrant.networkPolicy is omitted
+    set:
+      qdrant:
+        enabled: true
+        networkPolicy: null
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: NetworkPolicy}
+
+  - it: renders the Qdrant NetworkPolicy when qdrant.networkPolicy.enabled is null
+    set:
+      qdrant:
+        enabled: true
+        networkPolicy:
+          enabled: null
+    asserts:
+      - hasDocuments: {count: 1}
+      - isKind: {of: NetworkPolicy}
+
+  - it: omits the Qdrant NetworkPolicy when qdrant.networkPolicy.enabled is false
+    set:
+      qdrant:
+        networkPolicy:
+          enabled: false
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: omits the Qdrant NetworkPolicy when qdrant.enabled is false
+    set:
+      qdrant:
+        enabled: false
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: omits the Qdrant NetworkPolicy when qdrant is absent (null)
+    set:
+      qdrant: null
+    asserts:
+      - hasDocuments: {count: 0}
+
+  - it: uses fullnameOverride for metadata.name while keeping release selector labels
+    set:
+      fullnameOverride: custom-name
+    asserts:
+      - hasDocuments: {count: 1}
+      - equal:
+          path: metadata.name
+          value: custom-name-qdrant
+      - equal:
+          path: spec.podSelector.matchLabels
+          value:
+            app.kubernetes.io/name: automatos
+            app.kubernetes.io/instance: demo
+            app.kubernetes.io/component: qdrant
+      - equal:
+          path: spec.ingress[0].from[0].podSelector.matchLabels
+          value:
+            app.kubernetes.io/name: automatos
+            app.kubernetes.io/instance: demo
+            app.kubernetes.io/component: api
+
+  - it: fails when qdrant.networkPolicy is not a map
+    set:
+      qdrant:
+        enabled: true
+        networkPolicy: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: "qdrant\\.networkPolicy must be a map"
+
+  - it: fails when qdrant.networkPolicy.enabled is a string
+    set:
+      qdrant:
+        enabled: true
+        networkPolicy:
+          enabled: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: "qdrant\\.networkPolicy\\.enabled must be a boolean \\(true or false\\)"
+
+  - it: fails when qdrant.networkPolicy.enabled is a number
+    set:
+      qdrant:
+        enabled: true
+        networkPolicy:
+          enabled: 123
+    asserts:
+      - failedTemplate:
+          errorPattern: "qdrant\\.networkPolicy\\.enabled must be a boolean \\(true or false\\)"
