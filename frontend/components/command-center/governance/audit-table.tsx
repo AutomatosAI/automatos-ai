@@ -7,7 +7,7 @@
 import type { ReactNode } from 'react'
 import type { AuditLogRow } from '@/lib/api-client'
 import type { AuditThing } from './audit-history'
-import { ERASED, actorWord, detailSummary, resourceWords, when } from './audit-words'
+import { ERASED, OUTSIDER, actorWord, detailSummary, resourceWords, when } from './audit-words'
 
 interface AuditTableProps {
   readonly rows: readonly AuditLogRow[]
@@ -35,6 +35,9 @@ function Actor({ row, onPerson, onAgent }: Pick<AuditTableProps, 'onPerson' | 'o
       {person && userId !== null && (
         <div><NarrowTo label={`Only what ${person} did`} onClick={() => onPerson(userId)}>{person}</NarrowTo></div>
       )}
+      {row.outsider && userId !== null && (
+        <div><NarrowTo label="Only what this person did" onClick={() => onPerson(userId)}>{OUTSIDER}</NarrowTo></div>
+      )}
       {row.actor_erased && <div className="text-muted-foreground">{ERASED}</div>}
     </>
   )
@@ -42,9 +45,9 @@ function Actor({ row, onPerson, onAgent }: Pick<AuditTableProps, 'onPerson' | 'o
 
 function Thing({ row, onThing }: Pick<AuditTableProps, 'onThing'> & { readonly row: AuditLogRow }) {
   const words = resourceWords(row)
-  const { resource_type: type, resource_id: id, resource_name: name } = row
+  const { resource_type: type, resource_id: id } = row
   if (!type || !id) return <>{words}</>
-  return <NarrowTo label={`The history of ${words}`} onClick={() => onThing({ type, id, name })}>{words}</NarrowTo>
+  return <NarrowTo label={`The history of ${words}`} onClick={() => onThing({ type, id })}>{words}</NarrowTo>
 }
 
 export function AuditTable({ rows, onPerson, onAgent, onThing }: AuditTableProps) {

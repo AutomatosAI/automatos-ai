@@ -28,6 +28,9 @@ export const ACTOR_TYPES = [
 /** Who did it, once their right to erasure emptied it. */
 export const ERASED = 'Erased'
 
+/** Somebody who is not one of the workspace's people, such as the operator of the install. The server names no more. */
+export const OUTSIDER = 'Not a member'
+
 export function when(iso: string | null): string {
   if (!iso) return '—'
   const d = new Date(iso)
@@ -76,6 +79,17 @@ export function dayEdge(day: string, edge: 'start' | 'end'): string | undefined 
 
 /** The server stops counting a long log after this many rows. */
 const MAX_COUNTED = 10_000
+
+/** Whether there is a page after this one, when the log was not counted to its end. */
+export function hasMore(offset: number, shown: number, size: number, total: number): boolean {
+  return total > MAX_COUNTED ? shown === size : offset + size < total
+}
+
+/** Under one thing's history: the rows that an erasure left without the thing they were about. */
+export function erasedBesideLine(count: number, kind: string): string {
+  const rows = count === 1 ? '1 entry' : `${totalWords(count)} entries`
+  return `${rows} about this kind of thing (${kind}) no longer say which one: an erasure emptied what they said.`
+}
 
 export function totalWords(total: number): string {
   return total > MAX_COUNTED ? `${MAX_COUNTED.toLocaleString('en-GB')}+` : String(total)

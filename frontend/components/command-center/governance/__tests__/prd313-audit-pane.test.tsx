@@ -7,8 +7,8 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 
 import type { AuditLogRow } from '@/lib/api-client'
 
-const world = vi.hoisted(() => ({ query: '', log: vi.fn() }))
-vi.mock('next/navigation', () => ({ useSearchParams: () => new URLSearchParams(world.query) }))
+const world = vi.hoisted(() => ({ query: '', log: vi.fn(), push: vi.fn() }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: world.push }), useSearchParams: () => new URLSearchParams(world.query) }))
 vi.mock('@/hooks/use-governance', () => ({
   useGovernanceAuditLog: world.log,
   useAuditWho: () => ({ data: { people: [{ id: 7, name: 'Ada' }], agents: [{ id: 12, name: 'Scout' }] } }),
@@ -16,7 +16,7 @@ vi.mock('@/hooks/use-governance', () => ({
 
 import { AuditPane } from '../audit-pane'
 import { auditHistoryHref } from '../audit-history'
-import { dayEdge, detailSummary, totalWords } from '../audit-words'
+import { dayEdge, detailSummary, hasMore, totalWords } from '../audit-words'
 
 function row(over: Partial<AuditLogRow> = {}): AuditLogRow {
   return {
@@ -33,18 +33,33 @@ const show = (rows: AuditLogRow[], total = rows.length) =>
 beforeEach(() => {
   world.query = ''
   world.log.mockReset()
+  world.push.mockReset()
   show([row()])
 })
 afterEach(cleanup)
 
 describe('the audit log', () => {
-  it('opens on one thing from a link, and can be widened again', () => {
-    world.query = auditHistoryHref('agent', 13, 'Invoice Desk').split('?')[1]
-    render(<AuditPane />)
+  it('follows the address to one thing, and leaves it by the address, so that Back works', () => {
+    world.query = auditHistoryHref('agent', 13).split('?')[1]
+    const { rerender } = render(<AuditPane />)
     expect(asked()).toMatchObject({ resource_type: 'agent', resource_id: '13' })
     expect(screen.getByTestId('audit-thing')).toHaveTextContent('History of Invoice Desk')
     fireEvent.click(screen.getByTestId('audit-thing'))
+    expect(world.push).toHaveBeenCalledWith('/command-center/governance?pane=audit')
+    world.query = auditHistoryHref('playbook', 4).split('?')[1]
+    rerender(<AuditPane />)
+    expect(asked()).toMatchObject({ resource_type: 'playbook', resource_id: '4' })
+    world.query = 'pane=audit'
+    rerender(<AuditPane />)
     expect(asked().resource_id).toBeUndefined()
+  })
+
+  it('says how many rows an erasure left out of a history', () => {
+    world.query = 'pane=audit&resource_type=agent&resource_id=13'
+    world.log.mockReturnValue({ data: { rows: [], total: 0, limit: 25, offset: 0, erased_beside: 2 }, isLoading: false, isError: false })
+    render(<AuditPane />)
+    expect(screen.getByTestId('audit-thing')).toHaveTextContent('History of Agent 13')
+    expect(screen.getByText(/^2 entries about this kind of thing \(Agent\) no longer say which one/)).toBeInTheDocument()
   })
 
   it('says who did it and what changed', () => {
@@ -59,7 +74,8 @@ describe('the audit log', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Only what Ada did' }))
     fireEvent.click(screen.getByRole('button', { name: 'Only what Scout did' }))
     fireEvent.click(screen.getByRole('button', { name: 'The history of Invoice Desk' }))
-    expect(asked()).toMatchObject({ person: 7, agent: 12, resource_type: 'agent', resource_id: '13', offset: 0 })
+    expect(asked()).toMatchObject({ person: 7, agent: 12, offset: 0 })
+    expect(world.push).toHaveBeenCalledWith(auditHistoryHref('agent', 13))
     expect(screen.getByLabelText('Filter by person')).toHaveValue('7')
   })
 
@@ -85,6 +101,14 @@ describe('the audit log', () => {
     expect(asked()).toMatchObject({ action_prefix: 'agent:', offset: 0 })
   })
 
+  it('does not name somebody from outside the workspace', () => {
+    show([row({ actor_type: 'user', person: null, agent: null, outsider: true, details: {} })])
+    render(<AuditPane />)
+    fireEvent.click(screen.getByRole('button', { name: 'Only what this person did' }))
+    expect(within(screen.getByRole('table')).getByText('Not a member')).toBeInTheDocument()
+    expect(asked().person).toBe(7)
+  })
+
   it('shows an erased person as erased, with nothing to press', () => {
     show([row({ person: null, user_id: null, agent: null, actor_type: 'user', actor_erased: true, content_erased: true, resource_id: null, resource_name: null, details: {} })])
     render(<AuditPane />)
@@ -102,6 +126,8 @@ describe('its words', () => {
   })
 
   it('says a long log is longer than was counted, and ignores half a date', () => {
+    expect([hasMore(0, 25, 25, 25), hasMore(0, 25, 25, 26), hasMore(10_000, 25, 25, 10_001), hasMore(10_025, 3, 25, 10_001)])
+      .toEqual([false, true, true, false])
     expect([totalWords(12), totalWords(10_001)]).toEqual(['12', '10,000+'])
     expect([dayEdge('', 'start'), dayEdge('2026-', 'end')]).toEqual([undefined, undefined])
   })

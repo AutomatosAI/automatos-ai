@@ -13,6 +13,7 @@ import type { NotificationRow } from '@/hooks/use-notifications-api'
 
 const { useGovernanceAuditLog } = vi.hoisted(() => ({ useGovernanceAuditLog: vi.fn() }))
 
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }), useSearchParams: () => new URLSearchParams() }))
 vi.mock('@/hooks/use-governance', () => ({ useGovernanceAuditLog, useAuditWho: () => ({ data: undefined }) }))
 
 import { AuditPane } from '../audit-pane'

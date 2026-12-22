@@ -336,6 +336,8 @@ export interface AuditLogRow {
   /** The names as they are now (PRD-313 US-301); null when it was nobody, or somebody who is gone. */
   person?: string | null
   agent?: string | null
+  /** Somebody who is not one of the workspace's people. */
+  outsider?: boolean
   action: string
   resource_type: string | null
   resource_id: string | null
@@ -362,6 +364,8 @@ export interface AuditLogResponse {
   total: number
   limit: number
   offset: number
+  /** With one thing's history: rows about the same kind of thing that an erasure left without saying which one. */
+  erased_beside?: number
 }
 
 export interface AuditLogFilters {

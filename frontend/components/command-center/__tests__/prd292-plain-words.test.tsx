@@ -20,6 +20,7 @@ const stable = vi.hoisted(() => ({
 }))
 
 vi.mock('@/components/workspace-provider', () => ({ useWorkspaceOptional: () => null }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }), useSearchParams: () => new URLSearchParams() }))
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: unknown; children: ReactNode }) => <a href={String(href)} {...rest}>{children}</a>,
 }))

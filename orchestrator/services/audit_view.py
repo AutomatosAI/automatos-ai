@@ -5,7 +5,7 @@ The workspace is always the caller's own, given apart from the filters, so that 
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
@@ -59,9 +59,19 @@ def page(db: Session, workspace_id: Any, filters: Filters, limit: int, offset: i
     return shown(db, workspace_id, rows.offset(offset).limit(limit).all()), total
 
 
+def erased_beside(db: Session, workspace_id: Any, filters: Filters) -> int:
+    """How many rows about the same kind of thing had their content erased. Which thing each was about went with it, so
+    one thing's history cannot hold them, and says how many there are instead."""
+    if not (filters.resource_type and filters.resource_id):
+        return 0
+    rows = matching(db, workspace_id, replace(filters, resource_id=None)).filter(AuditLog.content_erased.is_(True))
+    return rows.order_by(None).with_entities(AuditLog.id).limit(MAX_COUNTED + 1).count()
+
+
 def shown(db: Session, workspace_id: Any, rows: Sequence[AuditLog]) -> List[Dict[str, Any]]:
-    """The rows with the names, as they are now, of the people and the workspace's agents in them."""
-    people = _people(db, {row.user_id for row in rows})
+    """The rows with the names, as they are now, of the workspace's own people and agents in them. Somebody who is not
+    one of its people, such as the operator of the install, is told apart and not named."""
+    people = _people(db, workspace_id, {row.user_id for row in rows})
     agents = _agents(db, workspace_id, {_agent_of(row) for row in rows})
     return [{
         "id": row.id,
@@ -69,6 +79,7 @@ def shown(db: Session, workspace_id: Any, rows: Sequence[AuditLog]) -> List[Dict
         "actor_type": row.actor_type,
         "user_id": row.user_id,
         "person": people.get(row.user_id),
+        "outsider": row.user_id is not None and row.user_id not in people,
         "agent": agents.get(_agent_of(row)),
         "action": row.action,
         "resource_type": row.resource_type,
@@ -82,8 +93,7 @@ def shown(db: Session, workspace_id: Any, rows: Sequence[AuditLog]) -> List[Dict
 
 def who(db: Session, workspace_id: Any) -> Dict[str, List[Dict[str, Any]]]:
     """The people and agents that the log can be filtered by: the members, those who left too, and the agents."""
-    member = db.query(WorkspaceMember.user_id).filter(WorkspaceMember.workspace_id == workspace_id)
-    people = _people(db, (user_id for (user_id,) in member))
+    people = _people(db, workspace_id)
     agents = db.query(Agent.id, Agent.name).filter(Agent.workspace_id == workspace_id)
     return {"people": _by_name(people), "agents": _by_name(dict(row._tuple() for row in agents))}
 
@@ -97,9 +107,12 @@ def _agent_of(row: AuditLog) -> Optional[int]:
     return int(found) if isinstance(found, int) or (isinstance(found, str) and found.isdecimal()) else None
 
 
-def _people(db: Session, ids: Iterable[Optional[int]]) -> Dict[int, str]:
-    wanted = [each for each in ids if each is not None]
-    found = db.query(User.id, User.name, User.email).filter(User.id.in_(wanted)) if wanted else ()
+def _people(db: Session, workspace_id: Any, ids: Optional[Iterable[Optional[int]]] = None) -> Dict[int, str]:
+    """The names of the workspace's members, and of those who left: all, or those with one of ``ids``."""
+    found = (db.query(User.id, User.name, User.email).join(WorkspaceMember, WorkspaceMember.user_id == User.id)
+             .filter(WorkspaceMember.workspace_id == workspace_id))
+    if ids is not None:
+        found = found.filter(User.id.in_([each for each in ids if each is not None]))
     return {person_id: name or email for person_id, name, email in found}
 
 
@@ -110,4 +123,4 @@ def _agents(db: Session, workspace_id: Any, ids: Iterable[Optional[int]]) -> Dic
     return dict(row._tuple() for row in found)
 
 
-__all__ = ["MAX_COUNTED", "Filters", "matching", "page", "shown", "who"]
+__all__ = ["MAX_COUNTED", "Filters", "erased_beside", "matching", "page", "shown", "who"]

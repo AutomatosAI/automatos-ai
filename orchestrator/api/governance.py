@@ -29,7 +29,7 @@ from core.workspaces.audit import AuditLog
 from modules.policy.budget import load_budget, set_budget
 from modules.policy.flag import policy_plane_enabled
 from modules.policy.policy_document import load_policy_document, set_policy_document
-from services.audit_view import Filters, page, who
+from services.audit_view import Filters, erased_beside, page, who
 
 logger = logging.getLogger(__name__)
 
@@ -41,6 +41,8 @@ router = APIRouter(
 )
 
 MAX_INTEGER = 2**31 - 1  # what an id's column holds
+# Text that a column can hold: PostgreSQL refuses a NUL.
+_Words = Annotated[Optional[str], Query(max_length=255, pattern=r"^[^\x00]*$")]
 
 # The policy-verdict look-back for the status tile's verdict counts.
 _STATUS_WINDOW_DAYS = 30
@@ -67,12 +69,14 @@ def _audit_governance(db: Session, ctx: RequestContext, action: str, details: Di
 
 
 def _parse_dt(value: Optional[str], field: str) -> Optional[datetime]:
-    """Parse an ISO-8601 datetime filter, surfacing a bad value as 422."""
+    """Parse an ISO-8601 datetime filter, surfacing a bad value as 422. The answer is in UTC and says no time zone, as
+    the column does: the database would compare another in the time zone of its session."""
     if not value:
         return None
     try:
-        return datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except (ValueError, AttributeError, TypeError):
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return moment.astimezone(timezone.utc).replace(tzinfo=None) if moment.tzinfo else moment
+    except (ValueError, AttributeError, TypeError, OverflowError):
         raise HTTPException(status_code=422, detail=f"invalid {field} datetime: {value!r}")
 
 
@@ -97,16 +101,16 @@ def _retention_status() -> Dict[str, Any]:
 
 @router.get("/audit-log")
 def get_audit_log(
-    action_prefix: Optional[str] = None,
-    actor_type: Optional[str] = None,
+    action_prefix: _Words = None,
+    actor_type: _Words = None,
     person: Annotated[Optional[int], Query(ge=1, le=MAX_INTEGER)] = None,
     agent: Annotated[Optional[int], Query(ge=1, le=MAX_INTEGER)] = None,
-    resource_type: Optional[str] = None,
-    resource_id: Optional[str] = None,
+    resource_type: _Words = None,
+    resource_id: _Words = None,
     since: Optional[str] = None,
     until: Optional[str] = None,
     limit: int = Query(50, ge=1, le=500),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=MAX_INTEGER),
     ctx: RequestContext = Depends(require_workspace_admin),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
@@ -116,14 +120,16 @@ def get_audit_log(
     from a parameter — no combination of filters can return another workspace's
     rows. ``person`` and ``agent`` are who did it; ``resource_type`` and
     ``resource_id`` are what it was done to, so the two together are one thing's
-    history. ``total`` stops counting at ``MAX_COUNTED`` + 1.
+    history. ``total`` stops counting at ``MAX_COUNTED`` + 1. ``erased_beside`` is
+    how many rows about that kind of thing no longer say which one it was.
     """
     filters = Filters(
         action_prefix=action_prefix, actor_type=actor_type, person=person, agent=agent, resource_type=resource_type,
         resource_id=resource_id, since=_parse_dt(since, "since"), until=_parse_dt(until, "until"),
     )
     rows, total = page(db, ctx.workspace_id, filters, limit, offset)
-    return {"rows": rows, "total": total, "limit": limit, "offset": offset}
+    return {"rows": rows, "total": total, "limit": limit, "offset": offset,
+            "erased_beside": erased_beside(db, ctx.workspace_id, filters)}
 
 
 @router.get("/audit-log/who")

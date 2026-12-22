@@ -29,6 +29,13 @@ describe('GovernanceTab variants', () => {
     expect(screen.queryByTestId('pane-approvals')).toBeNull()
   })
 
+  it('goes to Audit when a history is opened while it is shown (PRD-313)', () => {
+    const { rerender } = render(<GovernanceTab />)
+    address.query = 'pane=audit&resource_type=agent&resource_id=12'
+    rerender(<GovernanceTab />)
+    expect(screen.getByTestId('pane-audit')).toBeInTheDocument()
+  })
+
   it('Classic uses the shared FilterTabs primitive, no Studio class, and switches panes', () => {
     const { container } = render(<GovernanceTab variant="classic" />)
     expect(container.querySelector('.cc-tabs')).toBeNull()

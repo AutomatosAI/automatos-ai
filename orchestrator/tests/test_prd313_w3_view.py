@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 from contextlib import nullcontext
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -12,13 +13,14 @@ from alembic.operations import Operations
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
-from api.governance import router
+from api.governance import _parse_dt, router
 from core.auth.workspace_admin import require_workspace_admin
 from core.database.database import engine
 from core.models.core import Agent
 from core.workspaces.audit import AuditLog, AuditService
 from services import audit_view
 from services.audit_erasure import erase_person
+from services.audit_view import Filters
 from tests.helpers_prd313 import as_person, committed_world, signed_in_api
 
 LOG = "/api/v1/governance/audit-log"
@@ -101,7 +103,28 @@ def test_the_filters_offer_this_workspaces_people_and_agents(world, agent):
             assert [made["name"] for made in offered["agents"]] == agents
 
 
-@pytest.mark.parametrize("bad", [{"person": "x"}, {"person": 0}, {"agent": 2 ** 31}, {"since": "yesterday"}])
+def test_somebody_from_outside_is_told_apart_and_not_named(db, world):
+    with committed_world() as other:
+        AuditService(db).save(world.workspace, other.person, "agent:updated")
+        (row,) = _seen(world, person=other.person)["rows"]
+        assert (row["person"], row["outsider"]) == (None, True)
+        assert other.email not in str(_seen(world))
+
+
+@pytest.mark.parametrize("zone", ["UTC", "Asia/Tokyo", "America/New_York"])
+def test_a_time_means_the_same_whatever_the_databases_time_zone(db, world, zone):
+    db.add(AuditLog(workspace_id=world.workspace, action="agent:updated", created_at=datetime(2026, 3, 1, 12)))
+    db.commit()
+    db.execute(text(f"SET LOCAL TIME ZONE '{zone}'"))
+    for since, until, count in (("11:59:00Z", "12:01:00Z", 1), ("12:01:00Z", "13:00:00Z", 0), ("13:59:00+02:00", "14:01:00+02:00", 1)):
+        filters = Filters(since=_parse_dt(f"2026-03-01T{since}", "since"), until=_parse_dt(f"2026-03-01T{until}", "until"))
+        assert audit_view.matching(db, world.workspace, filters).count() == count
+
+
+@pytest.mark.parametrize("bad", [
+    {"person": "x"}, {"person": 0}, {"agent": 2 ** 31}, {"since": "yesterday"}, {"until": "9999-12-31T23:59:59-23:00"},
+    {"offset": 10 ** 19}, {"resource_id": "a\x00b"}, {"action_prefix": "\x00"}, {"resource_type": "x" * 256},
+])
 def test_a_filter_that_means_nothing_is_refused(world, bad):
     assert signed_in_api(as_person(world), router, sign_in=require_workspace_admin).get(LOG, params=bad).status_code == 422
 
@@ -112,6 +135,15 @@ def test_an_erased_person_is_shown_as_erased(db, world, agent, rows):
     history = _seen(world, resource_type="agent", resource_id=agent)["rows"]
     changed = next(row for row in history if row["action"] == "agent:updated")
     assert (changed["person"], changed["user_id"], changed["actor_erased"]) == (None, None, True)
+
+
+def test_a_history_says_how_many_rows_no_longer_name_their_thing(db, world, agent, rows):
+    AuditService(db).save(world.workspace, None, "agent:updated", resource_type="agent", resource_id=agent, details={"for": world.email})
+    assert _seen(world, resource_type="agent", resource_id=agent)["erased_beside"] == 0
+    erase_person(db, world.person)
+    db.commit()
+    history = _seen(world, resource_type="agent", resource_id=agent)
+    assert history["erased_beside"] == 1 and _seen(world)["erased_beside"] == 0
 
 
 def test_a_long_log_is_not_counted_to_its_end(world, agent, rows, monkeypatch):

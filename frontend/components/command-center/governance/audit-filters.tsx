@@ -5,8 +5,7 @@ import { X } from 'lucide-react'
 
 import { useAuditWho } from '@/hooks/use-governance'
 import type { AuditNamed } from '@/lib/api-client'
-import type { AuditThing } from './audit-history'
-import { ACTION_PREFIXES, ACTOR_TYPES, resourceWords } from './audit-words'
+import { ACTION_PREFIXES, ACTOR_TYPES } from './audit-words'
 
 export interface AuditChoice {
   readonly actionPrefix: string
@@ -15,12 +14,14 @@ export interface AuditChoice {
   readonly agent: number | null
   readonly from: string
   readonly to: string
-  readonly thing: AuditThing | null
 }
 
 interface AuditFiltersProps {
   readonly choice: AuditChoice
   readonly onChange: (change: Partial<AuditChoice>) => void
+  /** The one thing whose history is shown, by name, and how to show everything again. */
+  readonly history: string | null
+  readonly onEverything: () => void
 }
 
 const FIELD = 'rounded border border-border bg-background px-2 py-1 text-xs'
@@ -49,9 +50,8 @@ function named(all: string, names: readonly AuditNamed[], picked: number | null)
 
 const idOf = (value: string): number | null => (value ? Number(value) : null)
 
-export function AuditFilters({ choice, onChange }: AuditFiltersProps) {
+export function AuditFilters({ choice, onChange, history, onEverything }: AuditFiltersProps) {
   const { data: who } = useAuditWho()
-  const { thing } = choice
   return (
     <>
       <Pick label="Filter by action" value={choice.actionPrefix} options={ACTION_PREFIXES} onPick={(v) => onChange({ actionPrefix: v })} />
@@ -64,10 +64,10 @@ export function AuditFilters({ choice, onChange }: AuditFiltersProps) {
         onChange={(e) => onChange({ from: e.target.value })} />
       <input type="date" aria-label="To" value={choice.to} min={choice.from || undefined} className={FIELD}
         onChange={(e) => onChange({ to: e.target.value })} />
-      {thing && (
-        <button type="button" className={`${FIELD} inline-flex items-center gap-1`} onClick={() => onChange({ thing: null })}
+      {history && (
+        <button type="button" className={`${FIELD} inline-flex items-center gap-1`} onClick={onEverything}
           aria-label="Show everything, not only this history" data-testid="audit-thing">
-          History of {resourceWords({ resource_name: thing.name, resource_type: thing.type, resource_id: thing.id })}
+          History of {history}
           <X className="h-3 w-3" aria-hidden="true" />
         </button>
       )}

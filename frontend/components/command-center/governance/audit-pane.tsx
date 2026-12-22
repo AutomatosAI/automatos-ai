@@ -2,31 +2,38 @@
 
 /**
  * AuditPane — PRD-196 S3 (P2-15, governance I.2), PRD-313 US-301. The one place to look: a filterable, paginated
- * view of this workspace's audit log (ws-admin-gated, ctx-scoped server-side). A link to one thing's history
- * (audit-history.ts) opens it on that thing.
+ * view of this workspace's audit log (ws-admin-gated, ctx-scoped server-side). Whose history it shows is in the
+ * address (audit-history.ts); the other filters are the pane's own.
  */
 
-import { useState } from 'react'
-import { useSearchParams } from 'next/navigation'
+import { useEffect, useState } from 'react'
+import { useRouter, useSearchParams } from 'next/navigation'
 
 import { useGovernanceAuditLog } from '@/hooks/use-governance'
 import { adminOnlyLine } from './admin-only'
 import { AuditFilters } from './audit-filters'
 import type { AuditChoice } from './audit-filters'
-import { thingOfAddress } from './audit-history'
+import { auditHref, thingOfAddress } from './audit-history'
 import { AuditTable } from './audit-table'
-import { dayEdge, totalWords } from './audit-words'
+import { dayEdge, erasedBesideLine, hasMore, kindWords, resourceWords, totalWords } from './audit-words'
 
 const PAGE = 25
 const FORBIDDEN = 403
-const NOTHING: Omit<AuditChoice, 'thing'> = { actionPrefix: '', actorType: '', person: null, agent: null, from: '', to: '' }
+const NOTHING: AuditChoice = { actionPrefix: '', actorType: '', person: null, agent: null, from: '', to: '' }
 
 function loadErrorLine(error: unknown): string {
   const status = (error as { status?: unknown } | null)?.status
   return status === FORBIDDEN ? adminOnlyLine('The audit log') : 'Could not load the audit log.'
 }
 
-function Pages({ offset, total, onOffset }: { readonly offset: number; readonly total: number; readonly onOffset: (offset: number) => void }) {
+interface PagesProps {
+  readonly offset: number
+  readonly shown: number
+  readonly total: number
+  readonly onOffset: (offset: number) => void
+}
+
+function Pages({ offset, shown, total, onOffset }: PagesProps) {
   if (total <= PAGE) return null
   return (
     <div className="flex items-center gap-2 text-xs">
@@ -34,9 +41,9 @@ function Pages({ offset, total, onOffset }: { readonly offset: number; readonly 
         Prev
       </button>
       <span className="text-muted-foreground">
-        {offset + 1}–{Math.min(offset + PAGE, total)} of {totalWords(total)}
+        {shown ? offset + 1 : 0}–{shown ? offset + shown : 0} of {totalWords(total)}
       </span>
-      <button type="button" className="cc-btn" disabled={offset + PAGE >= total} onClick={() => onOffset(offset + PAGE)}>
+      <button type="button" className="cc-btn" disabled={!hasMore(offset, shown, PAGE, total)} onClick={() => onOffset(offset + PAGE)}>
         Next
       </button>
     </div>
@@ -44,17 +51,19 @@ function Pages({ offset, total, onOffset }: { readonly offset: number; readonly 
 }
 
 export function AuditPane() {
-  const params = useSearchParams()
-  const [choice, setChoice] = useState<AuditChoice>(() => ({ ...NOTHING, thing: thingOfAddress(params) }))
+  const router = useRouter()
+  const thing = thingOfAddress(useSearchParams())
+  const [choice, setChoice] = useState<AuditChoice>(NOTHING)
   const [offset, setOffset] = useState(0)
+  useEffect(() => setOffset(0), [thing?.type, thing?.id])
 
   const { data, isLoading, isError, error } = useGovernanceAuditLog({
     action_prefix: choice.actionPrefix || undefined,
     actor_type: choice.actorType || undefined,
     person: choice.person ?? undefined,
     agent: choice.agent ?? undefined,
-    resource_type: choice.thing?.type,
-    resource_id: choice.thing?.id,
+    resource_type: thing?.type,
+    resource_id: thing?.id,
     since: dayEdge(choice.from, 'start'),
     until: dayEdge(choice.to, 'end'),
     limit: PAGE,
@@ -62,6 +71,11 @@ export function AuditPane() {
   })
   const rows = data?.rows ?? []
   const total = data?.total ?? 0
+
+  const named = thing && {
+    resource_type: thing.type, resource_id: thing.id, resource_name: rows.find((row) => row.resource_name)?.resource_name ?? null,
+  }
+  const erasedBeside = (thing && data?.erased_beside) || 0
 
   const change = (part: Partial<AuditChoice>) => {
     setChoice((before) => ({ ...before, ...part }))
@@ -71,7 +85,8 @@ export function AuditPane() {
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <AuditFilters choice={choice} onChange={change} />
+        <AuditFilters choice={choice} onChange={change} history={named && resourceWords(named)}
+          onEverything={() => router.push(auditHref(null))} />
         <span className="ml-auto text-xs text-muted-foreground">{totalWords(total)} total</span>
       </div>
 
@@ -86,11 +101,14 @@ export function AuditPane() {
           rows={rows}
           onPerson={(person) => change({ person })}
           onAgent={(agent) => change({ agent })}
-          onThing={(thing) => change({ thing })}
+          onThing={(next) => router.push(auditHref(next))}
         />
       )}
 
-      <Pages offset={offset} total={total} onOffset={setOffset} />
+      {thing && erasedBeside > 0 && (
+        <p className="text-xs text-muted-foreground">{erasedBesideLine(erasedBeside, kindWords(thing.type))}</p>
+      )}
+      <Pages offset={offset} shown={rows.length} total={total} onOffset={setOffset} />
     </div>
   )
 }

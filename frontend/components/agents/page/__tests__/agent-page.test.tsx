@@ -144,7 +144,7 @@ describe('the agent page', () => {
     world.role = 'admin'
     renderPage()
     expect(screen.getByTestId('agent-history')).toHaveAttribute(
-      'href', '/command-center/governance?pane=audit&resource_type=agent&resource_id=12&resource_name=Invoice+Desk')
+      'href', '/command-center/governance?pane=audit&resource_type=agent&resource_id=12')
   })
 
   it('keeps an opened tab mounted, hidden, when another tab opens', () => {

@@ -15,7 +15,7 @@
  * Policy, S7 adds Compliance — each a working pane, no dead UI.
  */
 
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useSearchParams } from 'next/navigation'
 import { FilterTabs, TabsContent } from '@/components/shared/filter-tabs'
 import { ApprovalsInbox } from './governance/approvals-inbox'
@@ -54,8 +54,12 @@ interface GovernanceTabProps {
 
 export function GovernanceTab({ variant = 'studio' }: GovernanceTabProps = {}) {
   // A link to one thing's history opens on Audit (PRD-313 US-301); any other address on the lead pane.
-  const asked = useSearchParams()?.get(PANE_PARAM)
+  const address = useSearchParams()
+  const asked = address?.get(PANE_PARAM)
   const [pane, setPane] = useState<PaneKey>(asked === AUDIT_PANE ? AUDIT_PANE : 'approvals')
+  useEffect(() => {
+    if (asked === AUDIT_PANE) setPane(AUDIT_PANE)
+  }, [asked, address])
   const active = PANES.find((p) => p.key === pane) ?? PANES[0]
 
   if (variant === 'classic') {

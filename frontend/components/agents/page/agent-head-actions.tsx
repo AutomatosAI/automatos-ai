@@ -51,13 +51,13 @@ export function AgentStatusControl() {
 }
 
 export function AgentHeadActions() {
-  const { agent, agentId, canEdit } = useAgentPage()
+  const { agentId, canEdit } = useAgentPage()
   const isAdmin = useMayManageKnowledge() // the gate the audit log has too: governance/admin-only.tsx
   return (
     <>
       {isAdmin && (
         <Button asChild variant="outline">
-          <Link href={auditHistoryHref('agent', agentId, agent.name)} data-testid="agent-history">
+          <Link href={auditHistoryHref('agent', agentId)} data-testid="agent-history">
             <History className="mr-2 h-4 w-4" aria-hidden="true" />
             {HISTORY}
           </Link>
