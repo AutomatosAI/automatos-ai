@@ -32,7 +32,7 @@ from .shared_clients import shared_client
 from core.llm.anthropic_workspace import CACHE_SECONDS, workspace_for_key, workspace_headers
 from core.llm.no_key import no_key_sentence
 from core.llm.reasoning_anthropic import answer_blocks, replayed_answer, thinking_of, thinking_request
-from core.llm.reasoning_request import effort_for
+from core.llm.reasoning_request import effort_for, level_effort
 from core.llm.reasoning_retry import at_level, at_level_async
 
 try:
@@ -495,8 +495,9 @@ class AnthropicProvider(BaseLLMProvider):
             if on_delta is not None:
                 await on_delta("text", text)
 
-        # effort_for may read the catalogue once: off the event loop, and only when a level is set.
-        effort = await run_blocking(effort_for, self.config) if getattr(self.config, "reasoning_effort", None) else None
+        # effort_for may read the catalogue once: off the event loop, and only when a level is on.
+        has_level = level_effort(getattr(self.config, "reasoning_effort", None)) is not None
+        effort = await run_blocking(effort_for, self.config) if has_level else None
         try:
             response = await at_level_async(lambda asked: self._read_live(messages, tools, _heard, asked),
                                             effort, route=_ROUTE, model=self.config.model)

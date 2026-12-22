@@ -165,11 +165,23 @@ def test_your_own_model_server_keeps_its_sampling_beside_the_level():
     assert (sent["reasoning_effort"], sent["temperature"], sent["max_tokens"]) == ("high", 0.7, 4000)
 
 
-@pytest.mark.parametrize("level", [None, "off"])
-def test_a_config_with_no_level_sends_the_request_it_sent_before(level):
+def test_a_config_with_no_level_sends_the_request_it_sent_before():
     for provider in (LLMProvider.OPENAI, LLMProvider.OPENROUTER, LLMProvider.OWN_SERVER):
-        sent = chat_kwargs(_config(provider=provider, level=level), MESSAGES, sampling=True, completion_tokens=False)
+        sent = chat_kwargs(_config(provider=provider, level=None), MESSAGES, sampling=True, completion_tokens=False)
         assert set(sent) == {"model", "messages", "max_tokens", "temperature"}
+
+
+def test_explicit_off_sends_effort_none_only_on_openrouter_reasoning_models():
+    for provider in (LLMProvider.OPENAI, LLMProvider.OWN_SERVER):
+        sent = chat_kwargs(_config(provider=provider, level="off"), MESSAGES, sampling=True, completion_tokens=False)
+        assert set(sent) == {"model", "messages", "max_tokens", "temperature"}
+    unmarked = chat_kwargs(_config(provider=LLMProvider.OPENROUTER, model=NOT_MARKED, level="off"),
+                           MESSAGES, sampling=True, completion_tokens=False)
+    assert set(unmarked) == {"model", "messages", "max_tokens", "temperature"}
+    marked = chat_kwargs(_config(provider=LLMProvider.OPENROUTER, model=MARKED, level="off"),
+                         MESSAGES, sampling=True, completion_tokens=False)
+    assert marked["extra_body"] == {"reasoning": {"effort": "none"}}
+    assert marked["max_tokens"] == 4000 and marked["temperature"] == 0.7
 
 
 def _openrouter(*answers):

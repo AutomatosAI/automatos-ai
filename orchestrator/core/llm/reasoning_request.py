@@ -20,13 +20,17 @@ amended it on 18 Dec 2026). Agent activation puts it on the agent's config as
 * ``request_fragment`` is what a Chat Completions request carries:
 
   - OpenRouter: ``reasoning: {"effort": ...}`` in the request body (OpenRouter's unified parameter,
-    sent through the SDK's ``extra_body``);
+    sent through the SDK's ``extra_body``); when the level is explicitly ``off`` on a model the
+    catalogue marks as reasoning, it sends ``reasoning: {"effort": "none"}`` so think-by-default
+    models actually turn thinking off rather than burning hidden reasoning tokens (issue #2110).
+    Unset (``None``) leaves the request unchanged.
   - OpenAI, Azure and your own model server: ``reasoning_effort`` at the top of the body. OpenAI and
     Azure then send the request a reasoning model takes (``asks_reasoning_model``: no sampling
     parameters, the budget as ``max_completion_tokens``).
 
-* A refusal of the level is asked once more as the request would have been with the level off
-  (``create_without_refused``), and remembered.
+* A refusal of the level (or of disabling reasoning on a mandatory-reasoning model) is asked once
+  more without ``reasoning`` (``create_without_refused``), and remembered in separate scopes so a
+  mandatory-reasoning model refusing ``effort: "none"`` never suppresses ``low``/``medium``/``high``.
 * The output budget is enlarged once, when the level reaches the model (``thinking_budget``), by the
   route's own rule, and the saved one is kept (``LLMConfig.max_tokens_level_off``): a request that goes
   without the level asks for that. A failover clone, or a turn moved to another model, re-derives its
@@ -49,7 +53,8 @@ from core.llm import providers as registry
 from core.llm.clients.anthropic_limits import nonstreaming_max_tokens
 from core.llm.clients.base import LLMConfig, LLMProvider, run_blocking
 from core.llm.reasoning_claude import THINKING_BUDGETS, thinking_mode
-from core.llm.reasoning_retry import forget_refusals, refusal_remembered, refuses_thinking, remember_refusal
+from core.llm.reasoning_retry import (REFUSAL_SCOPE_OFF, REFUSAL_SCOPE_ON, forget_refusals,
+                                      refusal_remembered, refuses_thinking, remember_refusal)
 from core.thinking_level import OFF, THINKING_LEVELS
 
 logger = logging.getLogger(__name__)
@@ -61,6 +66,7 @@ REASONING_EFFORT = "reasoning_effort"
 EXTRA_BODY = "extra_body"
 OPENROUTER_REASONING = "reasoning"
 EFFORT = "effort"
+OPENROUTER_EFFORT_NONE = "none"
 SAID_CHARS = 200
 
 # The routes, by catalogue slug: those a Chat Completions fragment serves, and those to Claude.
@@ -89,6 +95,11 @@ CatalogueKey = Tuple[str, str, Optional[str]]
 
 
 # ── the level ────────────────────────────────────────────────────────────────
+
+
+def _is_off(level: Any) -> bool:
+    """True when ``level`` explicitly asks for thinking to be off (``"off"``)."""
+    return str(level or "").strip().lower() == OFF
 
 
 def level_effort(level: Any) -> Optional[str]:
@@ -130,14 +141,34 @@ def effort_for(config: LLMConfig) -> Optional[str]:
     return effort if takes_level(config) else None
 
 
+def disables_reasoning(config: Any) -> bool:
+    """True when this call should explicitly ask OpenRouter to keep reasoning off
+    (``reasoning: {"effort": "none"}``): the route is OpenRouter, the config's level is explicitly
+    ``off``, disabling was not refused recently for this model, and the catalogue marks the model as
+    reasoning."""
+    if _slug(config) != _OPENROUTER:
+        return False
+    if not _is_off(getattr(config, "reasoning_effort", None)):
+        return False
+    if refusal_remembered(_OPENROUTER, getattr(config, "model", None), scope=REFUSAL_SCOPE_OFF):
+        return False
+    return takes_level(config)
+
+
 def with_thinking_level(config: LLMConfig, level: Any) -> LLMConfig:
     """A NEW config carrying ``level`` as its ``reasoning_effort``, its output budget enlarged once
     when the route and model take the level (``thinking_budget``), the saved one kept as
-    ``max_tokens_level_off``. Off or unset leaves the config as it is; a config that already carries a
-    level is returned as it is, so the budget is never enlarged twice. It may read the catalogue: call
-    it off the event loop (``with_thinking_level_async``)."""
+    ``max_tokens_level_off``. Explicit ``off`` is kept as ``"off"`` without enlarging the budget or
+    reading the catalogue so OpenRouter can send ``reasoning: {"effort": "none"}`` to think-by-default
+    models. Unset or unknown leaves the config as it is; a config that already carries a level is
+    returned as it is, so the budget is never enlarged twice. It may read the catalogue: call it off
+    the event loop (``with_thinking_level_async``)."""
+    if getattr(config, "reasoning_effort", None):
+        return config
+    if _is_off(level):
+        return replace(config, reasoning_effort=OFF)
     effort = level_effort(level)
-    if effort is None or getattr(config, "reasoning_effort", None):
+    if effort is None:
         return config
     leveled = replace(config, reasoning_effort=effort)
     if not takes_level(leveled):
@@ -148,7 +179,11 @@ def with_thinking_level(config: LLMConfig, level: Any) -> LLMConfig:
 async def with_thinking_level_async(config: LLMConfig, level: Any) -> LLMConfig:
     """``with_thinking_level`` from the event loop: its catalogue read runs in a worker thread, and only
     for a level that is on."""
-    if level_effort(level) is None or getattr(config, "reasoning_effort", None):
+    if getattr(config, "reasoning_effort", None):
+        return config
+    if _is_off(level):
+        return replace(config, reasoning_effort=OFF)
+    if level_effort(level) is None:
         return config
     return await run_blocking(with_thinking_level, config, level)
 
@@ -171,8 +206,10 @@ def rederived(config: LLMConfig) -> LLMConfig:
 
 
 async def for_its_model(config: LLMConfig) -> LLMConfig:
-    """``rederived`` from the event loop (a failover clone): off it, and only for a config with a level."""
-    if not getattr(config, "reasoning_effort", None):
+    """``rederived`` from the event loop (a failover clone): off it, and only for a config with a level
+    that needs a catalogue read or budget reset."""
+    level = getattr(config, "reasoning_effort", None)
+    if level_effort(level) is None and getattr(config, "max_tokens_level_off", None) is None:
         return config
     return await run_blocking(rederived, config)
 
@@ -286,29 +323,45 @@ def forget() -> None:
 
 def request_fragment(config: LLMConfig) -> Dict[str, Any]:
     """What a Chat Completions request to the config's route carries for its level: OpenRouter's
-    ``extra_body`` reasoning, ``reasoning_effort`` for OpenAI, Azure and your own model server, and
-    nothing for any other route or when ``effort_for`` answers None."""
+    ``extra_body`` reasoning (including ``{"effort": "none"}`` when the level is explicitly ``off`` on
+    a reasoning-marked model), ``reasoning_effort`` for OpenAI, Azure and your own model server, and
+    nothing for any other route or when the level is unset."""
     slug = _slug(config)
     if slug not in _FRAGMENT_SLUGS:
         return {}
     effort = effort_for(config)
-    if effort is None:
-        return {}
-    if slug == _OPENROUTER:
-        return {EXTRA_BODY: {OPENROUTER_REASONING: {EFFORT: effort}}}
-    return {REASONING_EFFORT: effort}
+    if effort is not None:
+        if slug == _OPENROUTER:
+            return {EXTRA_BODY: {OPENROUTER_REASONING: {EFFORT: effort}}}
+        return {REASONING_EFFORT: effort}
+    if disables_reasoning(config):
+        return {EXTRA_BODY: {OPENROUTER_REASONING: {EFFORT: OPENROUTER_EFFORT_NONE}}}
+    return {}
+
+
+def asks_thinking(fragment: Mapping[str, Any]) -> bool:
+    """True when ``fragment`` asks the model to think (``low``, ``medium``, ``high``), not to keep
+    thinking off (OpenRouter's ``effort: "none"``)."""
+    if REASONING_EFFORT in fragment:
+        return fragment[REASONING_EFFORT] not in (None, OPENROUTER_EFFORT_NONE)
+    body = fragment.get(EXTRA_BODY)
+    if isinstance(body, Mapping):
+        reasoning = body.get(OPENROUTER_REASONING)
+        if isinstance(reasoning, Mapping):
+            return reasoning.get(EFFORT) not in (None, OPENROUTER_EFFORT_NONE)
+    return False
 
 
 def replays_reasoning(config: Any, fragment: Mapping[str, Any]) -> bool:
-    """True when the request carries the level on OpenRouter: its answer's ``reasoning_details`` then
+    """True when the request asks OpenRouter to think: its answer's ``reasoning_details`` then
     go back on the next tool round (``reasoning_openrouter``)."""
-    return bool(fragment) and _slug(config) == _OPENROUTER
+    return asks_thinking(fragment) and _slug(config) == _OPENROUTER
 
 
 def asks_reasoning_model(config: LLMConfig, fragment: Mapping[str, Any]) -> bool:
     """True when ``fragment`` asks OpenAI or Azure to think: the request then takes a reasoning model's
     shape (no sampling parameters, ``max_completion_tokens``)."""
-    return bool(fragment) and getattr(config, "provider", None) in _REASONING_MODEL_ROUTES
+    return asks_thinking(fragment) and getattr(config, "provider", None) in _REASONING_MODEL_ROUTES
 
 
 def merged(kwargs: Mapping[str, Any], fragment: Mapping[str, Any]) -> Dict[str, Any]:
@@ -348,27 +401,42 @@ def _said(exc: Exception) -> str:
 LevelOff = Callable[[Mapping[str, Any]], Dict[str, Any]]
 
 
+def _sends_disable_reasoning(kwargs: Mapping[str, Any]) -> bool:
+    """True when ``kwargs`` explicitly asks OpenRouter to disable reasoning (``effort: "none"``)."""
+    body = kwargs.get(EXTRA_BODY)
+    if isinstance(body, Mapping):
+        reasoning = body.get(OPENROUTER_REASONING)
+        if isinstance(reasoning, Mapping):
+            return reasoning.get(EFFORT) == OPENROUTER_EFFORT_NONE
+    return False
+
+
 def create_without_refused(create: Callable[..., Any], kwargs: Mapping[str, Any], config: Any,
                            level_off: LevelOff) -> Any:
-    """``create(**kwargs)``; when the request carried the thinking level and the provider refused it
+    """``create(**kwargs)``; when the request carried a reasoning setting and the provider refused it
     (``reasoning_retry.refuses_thinking``, the rule every route reads), the refusal is remembered for
-    the route and model (logged once, at warning) and the call is asked once more as it would have been
-    with the level off (``level_off(kwargs)``: the route's own rebuild). Any other error is raised."""
+    the route and model (logged once, at warning, scoped separately for disabling vs. enabling) and
+    the call is asked once more without ``reasoning`` (``level_off(kwargs)``: the route's own rebuild).
+    Any other error is raised."""
     try:
         return create(**kwargs)
     except Exception as exc:  # noqa: BLE001 — re-raised unless it is the refusal the retry is for
         if not (sends_reasoning(kwargs) and refuses_thinking(exc)):
             raise
         model = getattr(config, "model", None)
-        if remember_refusal(_slug(config), model):
-            logger.warning("[thinking] %s refused the thinking level (%s); asked once more without it",
-                           model, _said(exc)[:SAID_CHARS])
+        disabling = _sends_disable_reasoning(kwargs)
+        scope = REFUSAL_SCOPE_OFF if disabling else REFUSAL_SCOPE_ON
+        if remember_refusal(_slug(config), model, scope=scope):
+            what = "disabling reasoning" if disabling else "the thinking level"
+            logger.warning("[thinking] %s refused %s (%s); asked once more without it",
+                           model, what, _said(exc)[:SAID_CHARS])
     return create(**level_off(kwargs))
 
 
 __all__ = [
-    "FAILED_READ_SECONDS", "OFF", "THINKING_LEVELS", "asks_reasoning_model", "catalogue_marks_reasoning",
-    "create_without_refused", "effort_for", "for_its_model", "forget", "level_effort", "level_off_tokens",
-    "level_reaches", "merged", "rederived", "replays_reasoning", "request_fragment", "sends_reasoning",
-    "takes_level", "thinking_budget", "with_thinking_level", "with_thinking_level_async", "without_reasoning",
+    "FAILED_READ_SECONDS", "OFF", "OPENROUTER_EFFORT_NONE", "THINKING_LEVELS", "asks_reasoning_model",
+    "asks_thinking", "catalogue_marks_reasoning", "create_without_refused", "disables_reasoning",
+    "effort_for", "for_its_model", "forget", "level_effort", "level_off_tokens", "level_reaches",
+    "merged", "rederived", "replays_reasoning", "request_fragment", "sends_reasoning", "takes_level",
+    "thinking_budget", "with_thinking_level", "with_thinking_level_async", "without_reasoning",
 ]

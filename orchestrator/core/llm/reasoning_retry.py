@@ -14,8 +14,8 @@ raised as it came. The errors are read by shape, not by SDK class: the Anthropic
 carry ``status_code``; botocore's ``ClientError`` carries
 ``response["ResponseMetadata"]["HTTPStatusCode"]``.
 
-A refusal is remembered in this process for ``REFUSAL_MEMORY_SECONDS`` per (route, model)
-(``refusal_remembered``): the calls after it go without the level, and without the failed call.
+A refusal is remembered in this process for ``REFUSAL_MEMORY_SECONDS`` per (route, model, scope)
+(``refusal_remembered``): the calls after it go without that setting, and without the failed call.
 Each remembered refusal is logged once, at warning, with what the provider said.
 """
 from __future__ import annotations
@@ -42,6 +42,11 @@ _DETAIL_CHARS = 300
 # How long a refusal is remembered for its route and model, in seconds.
 REFUSAL_MEMORY_SECONDS = 300
 REFUSAL_MEMORY_ENTRIES = 256
+# Refusal scopes: refusing to enable thinking (low/medium/high) is tracked separately from refusing
+# to disable it (OpenRouter's effort: "none" on mandatory-reasoning models), so a mandatory-reasoning
+# model refusing "none" never suppresses explicit low/medium/high calls.
+REFUSAL_SCOPE_ON = "on"
+REFUSAL_SCOPE_OFF = "off"
 
 
 def _now() -> float:
@@ -76,14 +81,14 @@ def refuses_thinking(error: BaseException) -> bool:
 # ── the memory ───────────────────────────────────────────────────────────────
 
 
-def _key(route: Optional[str], model: Optional[str]) -> Tuple[str, str]:
-    return (str(route or ""), str(model or ""))
+def _key(route: Optional[str], model: Optional[str], scope: str = REFUSAL_SCOPE_ON) -> Tuple[str, str, str]:
+    return (str(route or ""), str(model or ""), scope)
 
 
-def remember_refusal(route: Optional[str], model: Optional[str]) -> bool:
-    """Remember that ``route`` refused the level for ``model``; True when it was not remembered
-    already (the caller logs it then, once)."""
-    key = _key(route, model)
+def remember_refusal(route: Optional[str], model: Optional[str], *, scope: str = REFUSAL_SCOPE_ON) -> bool:
+    """Remember that ``route`` refused the thinking setting for ``model`` in ``scope``; True when it
+    was not remembered already (the caller logs it then, once)."""
+    key = _key(route, model, scope)
     with _refusals_lock:
         if key in _refusals:
             return False
@@ -91,10 +96,11 @@ def remember_refusal(route: Optional[str], model: Optional[str]) -> bool:
     return True
 
 
-def refusal_remembered(route: Optional[str], model: Optional[str]) -> bool:
-    """Did ``route`` refuse the level for ``model`` within ``REFUSAL_MEMORY_SECONDS``?"""
+def refusal_remembered(route: Optional[str], model: Optional[str], *, scope: str = REFUSAL_SCOPE_ON) -> bool:
+    """Did ``route`` refuse the thinking setting for ``model`` in ``scope`` within
+    ``REFUSAL_MEMORY_SECONDS``?"""
     with _refusals_lock:
-        return _key(route, model) in _refusals
+        return _key(route, model, scope) in _refusals
 
 
 def forget_refusals() -> None:
@@ -155,6 +161,7 @@ async def at_level_async(call: Callable[[Optional[str]], Awaitable[_T]], effort:
 
 
 __all__ = [
-    "REFUSAL_MEMORY_SECONDS", "asked_once_more", "asked_once_more_async", "at_level", "at_level_async",
-    "forget_refusals", "refusal_remembered", "refuses_thinking", "remember_refusal",
+    "REFUSAL_MEMORY_SECONDS", "REFUSAL_SCOPE_OFF", "REFUSAL_SCOPE_ON", "asked_once_more",
+    "asked_once_more_async", "at_level", "at_level_async", "forget_refusals", "refusal_remembered",
+    "refuses_thinking", "remember_refusal",
 ]
