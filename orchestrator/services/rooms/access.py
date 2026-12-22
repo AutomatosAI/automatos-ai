@@ -235,6 +235,12 @@ def _room_in_workspace(db: Any, workspace_id: Any, chat_id: Any, *,
     return query.first()
 
 
+def people_room_in_workspace(db: Any, workspace_id: Any, chat_id: Any) -> Optional[Chat]:
+    """The room ``chat_id`` names in this workspace, as the people routes know rooms: never a product's room, None for
+    anything else. It says nothing of who may open it: the caller checks the person's membership."""
+    return _room_in_workspace(db, workspace_id, chat_id)
+
+
 __all__ = [
     "ACCESS_DENIED",
     "ACTIVE_IN_WORKSPACE",
@@ -248,6 +254,7 @@ __all__ = [
     "caller_person_id",
     "is_product_room",
     "is_room",
+    "people_room_in_workspace",
     "personal_chat",
     "personal_chat_or_none",
     "product_room_for_end_user",

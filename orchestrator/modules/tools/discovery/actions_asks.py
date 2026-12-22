@@ -1,7 +1,6 @@
 """PRD-225 — the agent-facing ask tool: ``platform_ask_human``.
 
-An executing lane (board task, playbook run, tool call) that can only move with a
-human decision raises a short markdown question. The tool PARKS the subject and
+Work on a Board Task that can only move with a human decision raises a short markdown question. The tool PARKS the subject and
 returns immediately — it never idle-waits for the answer (PRD-226's doctrine
 tells agents to park-and-move-on; this is the mechanism). The answer arrives
 later through the Questions tab or a Telegram reply and resumes the work.
@@ -15,15 +14,14 @@ _ASK_PARAMETERS = {
     "properties": {
         "subject_type": {
             "type": "string",
-            "enum": ["board_task", "playbook_run", "tool_call"],
-            "description": "What the answer unblocks — the kind of work parked.",
+            "enum": ["board_task"],
+            "description": "What the answer unblocks: a Board Task, the only work an answer resumes.",
         },
         "subject_id": {
             "type": "string",
             "description": (
-                "What to park: a board task by its number as the board shows it "
-                "(#0042), or the playbook run id or tool-call id. Must belong to your "
-                "workspace."
+                "The Board Task to park, by its number as the board shows it (#0042). "
+                "Must belong to your workspace."
             ),
         },
         "question": {
@@ -60,8 +58,9 @@ def register_asks_actions(registry: ActionRegistry) -> None:
         description=(
             "Ask a human a question when the work genuinely cannot proceed without a "
             "human decision, credential, or approval — then STOP and move on to other "
-            "work. This PARKS the subject (the board task / playbook run / tool call you "
-            "name) and returns immediately with an ask id; it does NOT wait for the "
+            "work. Use only to park an asynchronous Board Task question; in `/chat` or a "
+            "Room, ask the person directly in your reply. This PARKS the Board Task you "
+            "name and returns immediately with an ask id; it does NOT wait for the "
             "answer. Keep the question a short markdown decision (a sentence or two, "
             "options if there are discrete choices) — never paste a report. Use it "
             "sparingly: prefer deciding yourself when you reasonably can. In a playbook "

@@ -113,7 +113,8 @@ ARRIVED_AS: Tuple[Tuple[type, str], ...] = ((str, "text"), (list, "a list"), (bo
                                             ((int, float), "a number"), (type(None), "nothing"))
 SOMETHING_ELSE = "something else"
 FEEDS_NOT_AN_OBJECT = "The feeds are not an object: write them as {\"<key>\": {\"source\": ..., \"shape\": ...}}."
-UNKNOWN_KEY = "The feed '{key}' has the key {name}, which a feed does not have: use source, shape and every."
+UNKNOWN_KEY = ("The feed '{key}' has the key {name}, which a feed does not have: use source, shape, every, thresholds "
+               "and alert.")
 MISPLACED_KEY = ("The feed '{key}' has the key {name} beside source, and it belongs inside source: write the feed as "
                  "{{\"source\": {forms}, \"shape\": ...}}.")
 MISPLACED_SHAPE_KEY = ("The feed '{key}' has the key {name} beside shape, and it belongs inside shape: write the feed "
@@ -124,9 +125,12 @@ MISPLACED_PART_KEY = ("The feed '{key}' has the key {name} beside shape, and it 
                       "{parts}.")
 MISSING_KEY = "The feed '{key}' has no {name}: every feed has a source and a shape."
 SOURCE_NOT_AN_OBJECT = "The source of the feed '{key}' is not an object."
-UNKNOWN_KIND = "The source of the feed '{key}' has the kind {kind}: use automatos, module or tool."
+UNKNOWN_KIND = "The source of the feed '{key}' has the kind {kind}: use automatos, module, tool or datasource."
 UNKNOWN_SOURCE_KEY = ("The source of the feed '{key}' has the key {name}, which a source of the kind {kind} does not "
                       "have.")
+# The name a model reaches for in place of a datasource source's connection_id (PRD-312 US-312-06).
+DATASOURCE_ID = "datasource_id"
+USE_CONNECTION_ID = " Use \"connection_id\" (the datasource's UUID), not \"datasource_id\"."
 MISSING_SOURCE_KEY = "The source of the feed '{key}' has no {name}, which a source of the kind {kind} needs."
 BAD_READ = "The feed '{key}' names the read {value}: name one of core's reads, as the sources list gives them."
 BAD_READ_PARAMS = "The parameters of the feed '{key}' are not an object of text values, as core's reads take."
@@ -234,7 +238,8 @@ def _check_source_keys(key: str, source: Mapping[str, Any], kind: str, required:
     allowed = SOURCE_KEYS[kind]
     for name in source:
         if name not in allowed:
-            raise _refused(UNKNOWN_SOURCE_KEY, key, name=shown(name), kind=kind)
+            hint = USE_CONNECTION_ID if (kind, name) == (KIND_DATASOURCE, DATASOURCE_ID) else ""
+            raise _refused(UNKNOWN_SOURCE_KEY + hint, key, name=shown(name), kind=kind)
     for name in required:
         if name not in source:
             raise _refused(MISSING_SOURCE_KEY, key, name=name, kind=kind)

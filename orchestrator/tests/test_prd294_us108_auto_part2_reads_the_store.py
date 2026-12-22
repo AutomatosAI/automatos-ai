@@ -206,7 +206,7 @@ def test_the_short_reply_path_reads_its_prompts_off_the_event_loop(store, monkey
         return TODAY
 
     monkeypatch.setattr(svc, "todays_line_off_loop", _today)
-    monkeypatch.setattr("modules.context.sections.product_facts.product_facts", lambda _db, _ws: FACTS)
+    monkeypatch.setattr("modules.context.sections.product_facts.product_facts", lambda _db, _ws, _person=None: FACTS)
     lane = NS(workspace_id="ws-1", db=None, widget_mode=False, prompt_analyzer=NS(
         convert_to_llm_messages=lambda messages, system_prompt, **_k: [
             {"role": "system", "content": system_prompt}, *messages]))

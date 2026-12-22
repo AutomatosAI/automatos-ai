@@ -28,10 +28,13 @@ import logging
 from typing import Any, List, Optional
 
 from modules.context.sections.base import BaseSection, SectionContext
+from modules.context.sections.workspace_modules import TurnPerson, active_modules
 
 logger = logging.getLogger(__name__)
 
 HELPERS_SHOWN = 40
+# The chat's kwarg to the sections: who the turn is for (PRD-312).
+TURN_PERSON = "turn_person"
 LOCAL_EDITION = (
     "This is the local edition of Automatos. It runs on the owner's own computer and is used in a browser "
     "there. It has no sign-in, accounts, teams, plans or billing, so there are no logins to give anyone "
@@ -147,15 +150,17 @@ def helpers_sentence(names: List[str]) -> str:
             f"helper: work goes to one of these, by its name, or to you, never to a name that {listed}.")
 
 
-def product_facts(db: Any, workspace_id: Any) -> str:
-    """The section's text; empty on a public widget turn (F155)."""
+def product_facts(db: Any, workspace_id: Any, person: Optional[TurnPerson] = None) -> str:
+    """The section's text; empty on a public widget turn (F155). ``person`` is who the turn is for: the modules they
+    may see are listed (PRD-312), before the helpers' names, which a cut to the budget takes first."""
     from core.security.surface import keyed_turn
 
     if keyed_turn():
         return ""
     lines = ["## Automatos itself", edition_facts(), UNSURE]
     if db is not None and workspace_id:
-        lines.append(helpers_sentence(helper_names(db, workspace_id)))
+        modules = active_modules(db, workspace_id, person)
+        lines += [*([modules] if modules else []), helpers_sentence(helper_names(db, workspace_id))]
     return "\n".join(lines)
 
 
@@ -165,11 +170,13 @@ class ProductFactsSection(BaseSection):
     name: str = "product_facts"
     priority: int = 2
     # Forty names fit whole. Past the cap the budget cuts from the end, where the names are.
-    max_tokens: Optional[int] = 480
+    # PRD-312: 200 more for the active modules (at most 600 characters), so they never cost a name.
+    max_tokens: Optional[int] = 680
 
     async def render(self, ctx: SectionContext) -> str:
         try:
-            return product_facts(ctx.db_session, ctx.workspace_id)
+            person = (getattr(ctx, "kwargs", None) or {}).get(TURN_PERSON)
+            return product_facts(ctx.db_session, ctx.workspace_id, person)
         except Exception:
             logger.exception("ProductFactsSection.render failed; the prompt goes without it")
             return ""

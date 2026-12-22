@@ -180,7 +180,7 @@ def test_the_atom_prompt_carries_the_same_facts():
     assert "acting for" not in bare
 
     source = (ORCH / "consumers" / "chatbot" / "service.py").read_text(encoding="utf-8")
-    assert "facts=product_facts(self.db, self.workspace_id)" in source
+    assert "facts=await asyncio.to_thread(product_facts, self.db, self.workspace_id," in source  # PRD-312: off the loop
 
 
 def test_autos_doctrine_says_it_never_describes_what_it_hasnt_seen():

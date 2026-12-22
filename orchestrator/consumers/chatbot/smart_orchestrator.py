@@ -174,6 +174,7 @@ class SmartChatOrchestrator:
         model_id: Optional[str] = None,
         viewer_subject_id: Optional[str] = None,
         llm_manager: Optional[Any] = None,
+        turn_person: Optional[Any] = None,
     ) -> OrchestratedRequest:
         """
         Prepare a chat request for the LLM.
@@ -194,6 +195,8 @@ class SmartChatOrchestrator:
             model_id: PRD-127 model identifier for vision capability check
             llm_manager: PRD-285 §5.5 — the turn's manager: the prompt is sized
                 to its model's window, output budget and tools
+            turn_person: PRD-312 — who the turn is for (``TurnPerson``): the
+                product facts list the modules this person may see
 
         Returns:
             OrchestratedRequest ready for LLM
@@ -273,6 +276,7 @@ class SmartChatOrchestrator:
             # PRD-206 S7: the driving human for the Q7 private-scope guard.
             viewer_subject_id=viewer_subject_id,
             llm_manager=llm_manager,  # PRD-285 §5.5: sized to the call's own model
+            turn_person=turn_person,  # PRD-312: whose modules the product facts list
         )
 
         # ─── 4. Update conversation state ───

@@ -26,6 +26,8 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy import text
 
+from modules.tools.discovery.ask_ticket_numbers import NOT_ON_THE_BOARD
+
 MOVED_ASIDE = 500_000
 NEVER_A_NUMBER = 9_999_999
 
@@ -98,7 +100,8 @@ def test_bare_digits_are_the_board_number_and_a_number_no_card_has_is_refused(bo
     missing = asyncio.run(ask_human(board.db, board.ws, {"subject_type": "board_task",
                                                           "subject_id": f"#{NEVER_A_NUMBER}", "question": "?"}))
     assert missing == {"success": False, "error": f"No ticket #{NEVER_A_NUMBER} in this workspace. "
-                                                  "platform_list_tasks shows each ticket's number."}
+                                                  "platform_list_tasks shows each ticket's number.",
+                       "owner_reason": NOT_ON_THE_BOARD, "parked": False}  # PRD-312 US-312-03
 
 
 def test_a_question_about_other_work_is_left_as_it_was():

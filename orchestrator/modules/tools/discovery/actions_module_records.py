@@ -74,8 +74,13 @@ def _get_parameters() -> dict:
 def _create_parameters() -> dict:
     return {
         "type": "object",
-        "properties": {**_address_properties(), **_data_property(
-            "Every field to make the record with, by name: the type's required fields at least.")},
+        "properties": {
+            **_address_properties(),
+            **_data_property("Every field to make the record with, by name: the type's required fields at least."),
+            "room_id": {"type": "string", "description": (
+                "Optional, beside data and never inside it: the room to keep the record with, by the id "
+                "platform_create_room gave. The person must be in it. In a room, leave it out.")},
+        },
         "required": ["module_id", "type", "data"],
     }
 

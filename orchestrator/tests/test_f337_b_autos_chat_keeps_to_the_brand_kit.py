@@ -221,7 +221,7 @@ def test_autos_short_chat_path_says_today_in_the_workspaces_zone(london, monkeyp
     from modules.context.modes import MODE_CONFIGS, ContextMode
     from services.todays_date import today_line
 
-    monkeypatch.setattr("modules.context.sections.product_facts.product_facts", lambda _db, _ws: "")
+    monkeypatch.setattr("modules.context.sections.product_facts.product_facts", lambda _db, _ws, _person=None: "")
     lane = NS(workspace_id=str(london.ws), db=london.db, widget_mode=False, prompt_analyzer=NS(
         convert_to_llm_messages=lambda messages, system_prompt, **_k: [
             {"role": "system", "content": system_prompt}, *messages]))

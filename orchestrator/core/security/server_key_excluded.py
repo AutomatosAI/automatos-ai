@@ -75,6 +75,7 @@ EXCLUDED: Mapping[str, str] = MappingProxyType({
     "platform_ask_orchestrator": A_PERSON_ONLY,  # asks Auto mid-run, bound to the calling run's server-set task; Auto stays a person's (D2)
     "platform_cancel_follow_up": A_PERSON_ONLY,  # cancels the person's own follow-up from Auto; refused for no person or not Auto
     "platform_checkpoint_thread": A_PERSON_ONLY,  # checkpoints the current conversation, by the server-set chat
+    "platform_create_room": A_PERSON_ONLY,  # a room is made by a person, its owner and first member; POST /api/rooms refuses a key too
     "platform_find_agent": A_PERSON_ONLY,  # only in a room's live turn (its mark), for the person the chain acts for; refused elsewhere
     "platform_get_brief": A_PERSON_ONLY,  # the person's brief; a call made for nobody is refused
     "platform_harness_apply": A_PERSON_ONLY,  # runs only as the resume of the owner's Approve click on a HARNESS card

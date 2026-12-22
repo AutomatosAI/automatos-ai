@@ -72,6 +72,7 @@ from core.security.memory_audience import memory_reader, reader_for_agent_id
 # Async-native entries: the chat hot path must never bridge the narrowing
 # embed through a helper thread (freezes the event loop for its duration).
 from modules.tools.tool_router import get_tools_for_agent_async
+from modules.context.sections.workspace_modules import TurnPerson  # PRD-312: whose modules the prompt lists
 from services.dashboards.held import HELD_DASHBOARD_KEY  # PRD-300: the change waiting on the open dashboard
 from services.dashboards.turn_drafts import NO_DRAFTS, TURN_DRAFTS_KEY, drafts_after  # PRD-300: drafts this turn
 from services.page_context import (
@@ -952,7 +953,7 @@ class StreamingChatService:
             atom_system_prompt, agent_runtime.metadata,
             identity=atom_identity_clause(smart_chat.get_user_name()),
             memory_block=memory_block,
-            facts=product_facts(self.db, self.workspace_id),
+            facts=await asyncio.to_thread(product_facts, self.db, self.workspace_id, getattr(self, "_turn_person", None)),
             today=await todays_line_off_loop(self.db, self.workspace_id),  # F337: in the workspace's zone
         )
         llm_messages = self.prompt_analyzer.convert_to_llm_messages(
@@ -994,6 +995,7 @@ class StreamingChatService:
             # PRD-206 S7: viewer for the Q7 private-scope recall guard.
             viewer_subject_id=getattr(self, "_viewer_subject_id", None),
             llm_manager=agent_runtime.llm_manager,  # PRD-285 §5.5: the prompt fits the call's own model
+            turn_person=getattr(self, "_turn_person", None),  # PRD-312: whose modules the prompt lists
         )
         llm_messages = apply_orchestration_to_messages(orchestrated)
         use_tools = orchestrated.tools if orchestrated.requires_tools else None
@@ -1138,7 +1140,7 @@ class StreamingChatService:
         lookup = await the_turns_app_lookup(self, agent_id, latest_text, tool_hints_of(complexity_assessment))
         return apply_app_lookup(llm_messages, use_tools, lookup, agent_id), lookup.found
 
-    def _bind_turn_person(self, user_id: Optional[int]) -> None:
+    def _bind_turn_person(self, user_id: Optional[int], is_super_admin: bool = False) -> None:
         """Remember who this turn is for.
 
         PRD-206 S7: the driving human is the viewer for the Q7 private-scope
@@ -1153,6 +1155,7 @@ class StreamingChatService:
         # PRD-274 W3: an end user's turn reads as the end user; a room's turn as no one (PRD-289), for the asker.
         self._viewer_subject_id = turn_viewer(f"user:{person}" if person else None)
         self._driving_user_id = person
+        self._turn_person = None if self.widget_mode else TurnPerson(person, is_super_admin)  # PRD-312
 
     # ─────────────────────────────────────────────────────────────────────
     # Post-response: memory, metrics
@@ -2311,8 +2314,7 @@ class StreamingChatService:
                 use_orchestrator_llm=use_orchestrator_llm, skip_composio=skip_composio,
                 complexity_assessment=complexity_assessment, mission_mode=mission_mode,
                 plan_mode=plan_mode, team=team, suggest_mission=suggest_mission,
-                force_text_only=force_text_only, is_super_admin=is_super_admin,
-                page_context=page_context, spoken_mode=spoken_mode,
+                force_text_only=force_text_only, is_super_admin=is_super_admin, page_context=page_context, spoken_mode=spoken_mode,
             ):
                 yield chunk
 
@@ -2385,7 +2387,7 @@ class StreamingChatService:
         # PRD-185 S7: start the turn with clean retrieval provenance.
         self._reset_turn_retrieval()
 
-        self._bind_turn_person(user_id)
+        self._bind_turn_person(user_id, is_super_admin)
 
         try:
             # Ensure workspace_id is available

@@ -28,6 +28,7 @@ DRIVER_AWARE_ACTIONS: Tuple[str, ...] = (
     "platform_read_dashboard_history", "platform_refresh_dashboard", "platform_restore_dashboard_version",  # as it
     "platform_list_module_records", "platform_get_module_record",   # PRD-290 US-104: records as the person who asked
     "platform_create_module_record", "platform_change_module_record", "platform_update_system_setting",  # PRD-293 US-109: who set it
+    "platform_create_room",         # PRD-312: a room is made for a person, with their own right to make one
     "platform_get_activity_feed",   # PRD-291 D27: the feed's chats are the asker's own and the visitor conversations
     "platform_acknowledge_report",  # who acknowledged a report
     "platform_connect_channel", "platform_configure_channel",   # PRD-293 US-210: who set a channel's credentials

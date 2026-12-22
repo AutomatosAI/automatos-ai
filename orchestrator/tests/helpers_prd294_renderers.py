@@ -201,7 +201,7 @@ def offline(monkeypatch, store):
     monkeypatch.setattr(service_module, "StreamingChatService", _light_chat(state))
     monkeypatch.setattr(service_module, "atom_memory_block", _no_memory)
     monkeypatch.setattr(service_module, "todays_line_off_loop", _today)
-    monkeypatch.setattr("modules.context.sections.product_facts.product_facts", lambda db, workspace_id: FACTS)
+    monkeypatch.setattr("modules.context.sections.product_facts.product_facts", lambda db, workspace_id, person=None: FACTS)
     monkeypatch.setattr("modules.tools.data_routes.with_data_routes", _same_tools)
     monkeypatch.setattr("modules.tools.first_class_tools.with_first_class", lambda tools, *args, **kwargs: tools)
     monkeypatch.setattr(atom_prompt, "time_of_day", lambda: "Good morning")

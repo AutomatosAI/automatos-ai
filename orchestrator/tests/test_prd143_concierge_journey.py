@@ -658,7 +658,7 @@ async def test_a_turn_binds_its_person_before_it_streams():
     svc.widget_mode = True
     svc._reset_turn_retrieval = lambda: None
     bound: List[Any] = []
-    svc._bind_turn_person = bound.append
+    svc._bind_turn_person = lambda user_id, _super_admin=False: bound.append(user_id)
     turn = svc._stream_response_with_agent_scoped(
         chat_id="widget-chat-1", messages=[{"role": "user", "content": "hi"}],
         agent_id=_AGENT_ID, user_id=_WIDGET_CHAT_OWNER,

@@ -544,12 +544,12 @@ _PLATFORM_KEYWORDS = {
         "create sub-task", "create follow-up task", "task for",
         "raise a bug", "create work item",
     ],
+    "platform_create_room": ["create a room", "open a room", "make a room", "open an incident room", "start a room"],
     "platform_list_tasks": [
         "list tasks", "show tasks", "what tasks", "board tasks",
         "tasks on the board", "my tasks", "show the board",
         "what's in progress", "in progress tasks", "assigned tasks",
-        "inbox tasks", "review tasks", "tasks for agent",
-        "what's assigned to",
+        "inbox tasks", "review tasks", "tasks for agent", "what's assigned to",
     ],
     "platform_board_summary": [
         "board summary", "how's the board", "board overview",

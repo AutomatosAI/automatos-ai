@@ -27,7 +27,8 @@ export const PAGE_MANIFEST: PageManifestEntry[] = [
       "platform_search_memory",
       "platform_store_memory",
       "platform_create_mission",
-      "platform_create_task"
+      "platform_create_task",
+      "platform_create_room"
     ],
     "entities": [
       "chats",

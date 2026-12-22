@@ -39,6 +39,7 @@ from modules.tools.discovery.module_record_writers import require_record_writer
 from services.module_host.records import reach
 from services.module_host.records.access import CONFLICT, FORBIDDEN, Caller, is_on_here
 from services.module_host.records.reach import RecordsProblem, Target
+from services.module_host.records.record_rooms import record_room_id
 from services.module_host.records.store import (
     RecordRefused, Writer, change_record, create_record, list_records, parse_query, run_action,
 )
@@ -218,12 +219,14 @@ def _turn_room_id(workspace_id: Any) -> Optional[str]:
     return str(turn.room_id)
 
 
-def _writer(workspace_id: Any, params: Mapping[str, Any], agent: Optional[Any]) -> Writer:
+def _writer(workspace_id: Any, params: Mapping[str, Any], agent: Optional[Any],
+            room_of: Callable[[int, Optional[str]], Optional[str]] = lambda _user, turn_room: turn_room) -> Writer:
     """The asker as the writer, with ``agent`` writing for them; ``RecordsProblem`` when no person asked.
 
     ``agent`` is the row ``module_record_writers.calling_agent`` read once for the call: the agent the executor put
     back from the server's context (``record_tool_agent``), in this workspace, its name from its row. A
-    ``_agent_name`` parameter is never read, and an agent of another workspace is None and names none."""
+    ``_agent_name`` parameter is never read, and an agent of another workspace is None and names none.
+    ``room_of`` says the room of a record being made from the asker and the turn's room (PRD-312)."""
     user_id = params.get("_driving_user_id")
     if user_id is None:
         raise RecordsProblem(FORBIDDEN, NO_ASKER)
@@ -232,7 +235,7 @@ def _writer(workspace_id: Any, params: Mapping[str, Any], agent: Optional[Any]) 
         user_id=int(user_id),
         agent_id=agent.id if agent else None,
         agent_name=agent.name if agent else None,
-        room_id=_turn_room_id(workspace_id),
+        room_id=room_of(int(user_id), _turn_room_id(workspace_id)),
     )
 
 
@@ -259,7 +262,8 @@ def _create(db: Session, workspace_id: Any, params: Mapping[str, Any], address: 
         target, record_type = reach.changeable(db, workspace_id, caller, address[0], address[1])
         require_on(target)
         agent = require_record_writer(db, workspace_id, params, address[0])
-        writer = _writer(workspace_id, params, agent)
+        writer = _writer(workspace_id, params, agent, lambda user_id, turn_room: record_room_id(
+            db, target, record_type, user_id=user_id, turn_room=turn_room, asked=params.get("room_id")))
         _take_a_write(params)
         record = create_record(db, target.module_id, target.declared, record_type, params["data"], writer)
         return as_data({"success": True, "message": MADE.format(type=record_type.label)},

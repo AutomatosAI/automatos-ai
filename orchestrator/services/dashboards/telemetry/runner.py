@@ -23,6 +23,7 @@ from services.dashboards.telemetry.datasources import (
 )
 from services.dashboards.telemetry.http_client import TelemetryHttpError
 from services.dashboards.telemetry.label_enforcer import QueryScopeRefused
+from services.dashboards.telemetry.series_labels import short_labels
 from services.dashboards.telemetry.shaped import is_log_query
 from services.module_host.module_pages import PageProblem
 
@@ -68,6 +69,7 @@ async def run_datasource_feed(
             step_seconds=feed.source.get("step_seconds"),
             limit=feed.source.get("limit"),
             now=now or datetime.now(timezone.utc),
+            labeller=short_labels,
         )
         took_ms = int((time.monotonic() - started) * 1000)
         outline = datasource_shape_outline(shape_kind, is_log=is_log_query(feed.source)) if with_outline else None

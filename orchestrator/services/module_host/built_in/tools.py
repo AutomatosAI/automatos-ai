@@ -295,7 +295,7 @@ class ModuleRecordsReach:
         self._agent_name = agent_name
         self._room_id = room_id
 
-    def _writer(self) -> Writer:
+    def _writer(self, room_id: Optional[str] = None) -> Writer:
         if self._user_id is None:
             raise _reach().RecordsProblem(FORBIDDEN, NO_ASKER)
         return Writer(
@@ -303,7 +303,7 @@ class ModuleRecordsReach:
             user_id=int(self._user_id),
             agent_id=self._agent_id,
             agent_name=self._agent_name,
-            room_id=self._room_id,
+            room_id=room_id or self._room_id,
         )
 
     def list(
@@ -343,8 +343,10 @@ class ModuleRecordsReach:
         record = reach.record_of(self._db, target, record_type, record_id)
         return reach.shown_one(self._db, target, record_type, record, viewer_user_id=self._user_id)
 
-    def create(self, type_name: str, data: Mapping[str, Any]) -> Dict[str, Any]:
-        """Create one record of ``type_name`` as the asking person and commit."""
+    def create(self, type_name: str, data: Mapping[str, Any], *, room_id: Optional[str] = None) -> Dict[str, Any]:
+        """Create one record of ``type_name`` as the asking person and commit. ``room_id``: the room to keep it with
+        when the turn is in none, checked by ``record_rooms.record_room_id`` (PRD-312)."""
+        from services.module_host.records.record_rooms import record_room_id
         reach = _reach()
 
         def _write() -> Dict[str, Any]:
@@ -352,8 +354,10 @@ class ModuleRecordsReach:
                 self._db, self._workspace_id, self._caller, self._module_id, type_name,
             )
             _require_module_on(target)
+            room = record_room_id(self._db, target, record_type, user_id=self._writer().user_id,
+                                  turn_room=self._room_id, asked=room_id)
             record = create_record(
-                self._db, target.module_id, target.declared, record_type, dict(data), self._writer(),
+                self._db, target.module_id, target.declared, record_type, dict(data), self._writer(room),
             )
             return reach.shown_one(self._db, target, record_type, record, viewer_user_id=self._user_id)
 

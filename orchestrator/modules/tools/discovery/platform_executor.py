@@ -216,12 +216,8 @@ from modules.tools.discovery.handlers_blog import (
     create_blog_post_from_topic,
     generate_cover_image,
 )
-from modules.tools.discovery.handlers_watches import (  # PRD-204 S9
-    create_watch,
-    list_watches,
-    get_watch,
-    cancel_watch,
-)
+from modules.tools.discovery.handlers_watches import cancel_watch, create_watch, get_watch, list_watches  # PRD-204 S9
+from modules.tools.discovery.handlers_rooms import create_room  # PRD-312 US-312-02
 from modules.tools.discovery.handlers_fleet import fleet_status  # PRD-228
 from modules.tools.discovery.handlers_room_asks import ask_agent, find_agent, reply_to_ask  # PRD-289 Wave 2
 from modules.tools.discovery.route_action_handlers import ROUTE_ACTION_HANDLERS  # PRD-299 Wave 4
@@ -1660,6 +1656,7 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     "platform_find_agent": find_agent,
     "platform_ask_agent": ask_agent,
     "platform_reply_to_ask": reply_to_ask,
+    "platform_create_room": create_room,  # PRD-312 US-312-02: made for the person in their chat
 } | ROUTE_ACTION_HANDLERS  # PRD-299 Wave 4: each part's own table (route_action_handlers.py)
 
 

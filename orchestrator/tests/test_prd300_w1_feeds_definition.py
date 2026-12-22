@@ -107,18 +107,31 @@ def test_a_definition_is_never_changed_by_its_check():
 
 def test_an_unknown_source_kind_is_refused_by_name():
     assert _refusal("orders", _with(ORDERS, ("source", "kind"), "sql")) == (
-        "The source of the feed 'orders' has the kind \"sql\": use automatos, module or tool.")
+        "The source of the feed 'orders' has the kind \"sql\": use automatos, module, tool or datasource.")
 
 
 def test_an_unknown_key_in_the_definition_is_refused():
     assert _refusal("orders", _with(ORDERS, ("title",), "Orders")) == (
-        "The feed 'orders' has the key \"title\", which a feed does not have: use source, shape and every.")
+        "The feed 'orders' has the key \"title\", which a feed does not have: use source, shape, every, "
+        "thresholds and alert.")
 
 
 def test_a_key_another_kind_of_source_has_is_refused():
     message = _refusal("board", _with(BOARD, ("source", "action"), "LIST_ORDERS"))
     assert message == ("The source of the feed 'board' has the key \"action\", which a source of the kind "
                        "automatos does not have.")
+
+
+def test_a_datasource_id_is_refused_naming_connection_id_and_never_read_as_it():
+    """PRD-312 US-312-06: the hint is a datasource source's alone, and the key is refused, not renamed."""
+    source = {"kind": "datasource", "datasource_id": "5d1c2f9e-0000-4000-8000-000000000001", "engine": "prometheus",
+              "query": "up"}
+    message = _refusal("cpu", {"source": source, "shape": {"kind": "series"}})
+    assert message == ("The source of the feed 'cpu' has the key \"datasource_id\", which a source of the kind "
+                       "datasource does not have. Use \"connection_id\" (the datasource's UUID), not "
+                       "\"datasource_id\".")
+    other = _refusal("orders", _with(ORDERS, ("source", "datasource_id"), "x"))
+    assert "datasource_id" in other and "connection_id" not in other
 
 
 @pytest.mark.parametrize("missing", ["source", "shape"])

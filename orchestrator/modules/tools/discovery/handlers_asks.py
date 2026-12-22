@@ -24,7 +24,8 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from modules.tools.discovery.ask_key_writes import asked_as, asks_as_the_key
-from modules.tools.discovery.ask_ticket_numbers import asks_by_ticket_number
+from modules.tools.discovery.ask_ticket_numbers import NOT_ON_THE_BOARD, asks_by_ticket_number
+from modules.tools.execution.owner_reasons import SENT_WRONG, refused
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,12 @@ _SUBJECTS = ("board_task", "playbook_run", "tool_call")
 # done/failed are the canonical board terminals (board_tasks.VALID_STATUSES);
 # 'cancelled' is included defensively, matching services/ask_cascade.
 _TERMINAL_STATUSES = ("done", "failed", "cancelled")
+
+# Why a question was not filed, as the person reads it (PRD-312 US-312-03).
+NO_TICKET_NAMED = "it named no ticket to ask about, so no question was filed"
+NO_QUESTION = "it held no question, so none was filed"
+ONLY_ON_A_TICKET = "a question can be parked only on a ticket, so none was filed"
+TICKET_FINISHED = "that ticket is already finished, so no question was filed"
 
 # F091 (night 3): a question card ended in raw "</question><options>…</invoke>"
 # — the asking model wrote the tool call's own markup into the question text.
@@ -63,6 +70,58 @@ def clean_question(question: str, options: Optional[list]) -> Tuple[str, Optiona
     return text[:first.start()].rstrip(), options
 
 
+def _not_asked(error: str, owner_reason: str) -> Dict[str, Any]:
+    """A question that was not filed: ``error`` for the model, ``owner_reason`` for the person (PRD-312 US-312-03:
+    without one the receipt read the model's text back to them)."""
+    return {**refused(error, owner_reason), "parked": False}
+
+
+def _not_an_ask(subject_type: str, subject_id: str, question: str, options: Any) -> Optional[Dict[str, Any]]:
+    """The refusal of a call that is not a question on a board task, before anything is read; None when it is one."""
+    if subject_type not in _SUBJECTS:
+        return _not_asked(f"subject_type must be one of {_SUBJECTS}", SENT_WRONG)
+    if not subject_id:
+        return _not_asked("subject_id is required", NO_TICKET_NAMED)
+    if not question:
+        return _not_asked("question is required", NO_QUESTION)
+    if options is not None and not isinstance(options, list):
+        return _not_asked("options must be a list of strings", SENT_WRONG)
+    # Only a board task has a working park→answer→resume path: the status flip
+    # parks it and _requeue_blocked_task re-queues it on answer, and the agent
+    # re-reads the answer from planning_data.human_qa. A tool_call / playbook_run
+    # question carries no re-dispatchable action, so its answer no-ops the resume
+    # (_resume_tool_call / resume_playbook_run_grant record 'no stored action')
+    # while the human is still told the work "resumed" (P225-RVW-11). Refuse
+    # those subjects up front — honestly, the way a terminal board task is
+    # refused (P225-RVW-8) — rather than staging a row whose answer resumes
+    # nothing. The action's schema offers ``board_task`` alone (PRD-312); a call
+    # that names another subject anyway is told why.
+    if subject_type != "board_task":
+        return _not_asked(f"platform_ask_human cannot park a '{subject_type}' subject: only board_task questions "
+                          "resume on answer in this version", ONLY_ON_A_TICKET)
+    return None
+
+
+def _ticket_to_park(db: Session, workspace_id: UUID, subject_id: str) -> Tuple[Any, Optional[Dict[str, Any]]]:
+    """The workspace's board task the question parks, or the refusal of one that is not there or is finished."""
+    from core.models.core import BoardTask
+
+    try:
+        task_pk = int(subject_id)
+    except (TypeError, ValueError):
+        return None, _not_asked("board_task subject_id must be an integer id", NOT_ON_THE_BOARD)
+    board_task = db.query(BoardTask).filter(BoardTask.id == task_pk, BoardTask.workspace_id == workspace_id).first()
+    if board_task is None:
+        return None, _not_asked("board task not found in this workspace", NOT_ON_THE_BOARD)
+    # A finished task can't be parked, and answering later would no-op the
+    # resume while still telling the human it "resumed" — refuse honestly
+    # before staging any row (P225-RVW-8).
+    if board_task.status in _TERMINAL_STATUSES:
+        return None, _not_asked(f"board task {subject_id} is already {board_task.status}; "
+                                "a finished task cannot be parked or resumed by an answer", TICKET_FINISHED)
+    return board_task, None
+
+
 @asks_as_the_key  # PRD-299 Wave 3: a server key asks only on a card it may move, under its cap
 @asks_by_ticket_number  # P256-FIX-N15-9 (F429): the ticket by its board number, and said by it
 async def ask_human(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -80,67 +139,12 @@ async def ask_human(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> 
     asked_by_agent_id = params.get("_agent_id")
     agent_name = params.get("_agent_name")
 
-    # --- validation -------------------------------------------------------
-    if subject_type not in _SUBJECTS:
-        return {"success": False, "error": f"subject_type must be one of {_SUBJECTS}"}
-    if not subject_id:
-        return {"success": False, "error": "subject_id is required"}
-    if not question:
-        return {"success": False, "error": "question is required"}
-    if options is not None and not isinstance(options, list):
-        return {"success": False, "error": "options must be a list of strings"}
-
-    # Only a board task has a working park→answer→resume path: the status flip
-    # parks it and _requeue_blocked_task re-queues it on answer, and the agent
-    # re-reads the answer from planning_data.human_qa. A tool_call / playbook_run
-    # question carries no re-dispatchable action, so its answer no-ops the resume
-    # (_resume_tool_call / resume_playbook_run_grant record 'no stored action')
-    # while the human is still told the work "resumed" (P225-RVW-11). Refuse
-    # those subjects up front — honestly, the way a terminal board task is
-    # refused (P225-RVW-8) — rather than staging a row whose answer resumes
-    # nothing. Genuine resume for those subjects is a separate re-entry
-    # mechanism, not wired in this version.
-    if subject_type != "board_task":
-        return {
-            "success": False,
-            "parked": False,
-            "error": (
-                f"platform_ask_human cannot park a '{subject_type}' subject: only "
-                "board_task questions resume on answer in this version"
-            ),
-        }
-
-    # The board-task subject is validated against the workspace and parked by a
-    # status flip. playbook_run / tool_call subjects follow the grant precedent
-    # (issue_tool_grant): the pending row IS the park — the subject id references
-    # the parked work, no separate table state to flip.
-    board_task = None
-    if subject_type == "board_task":
-        from core.models.core import BoardTask
-
-        try:
-            task_pk = int(subject_id)
-        except (TypeError, ValueError):
-            return {"success": False, "error": "board_task subject_id must be an integer id"}
-        board_task = (
-            db.query(BoardTask)
-            .filter(BoardTask.id == task_pk, BoardTask.workspace_id == workspace_id)
-            .first()
-        )
-        if board_task is None:
-            return {"success": False, "error": "board task not found in this workspace"}
-        # A finished task can't be parked, and answering later would no-op the
-        # resume while still telling the human it "resumed" — refuse honestly
-        # before staging any row (P225-RVW-8).
-        if board_task.status in _TERMINAL_STATUSES:
-            return {
-                "success": False,
-                "parked": False,
-                "error": (
-                    f"board task {subject_id} is already {board_task.status}; "
-                    "a finished task cannot be parked or resumed by an answer"
-                ),
-            }
+    refusal = _not_an_ask(subject_type, subject_id, question, options)
+    if refusal is not None:
+        return refusal
+    board_task, refusal = _ticket_to_park(db, workspace_id, subject_id)
+    if refusal is not None:
+        return refusal
 
     try:
         ttl_seconds = (

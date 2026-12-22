@@ -117,6 +117,9 @@ ALLOW_LIST: Set[str] = {
     # PRD-289 W3 US-302: keeps a summary in the room's own shared field, the room the turn's mark names
     # (refused outside a room's turn); no agent, ticket or member to scope.
     "platform_room_summary",
+    # PRD-312 US-312-02: makes a new room for the person who asked, whose own rooms:create the handler
+    # checks (refused for no person, and on a room's turn); a create has no existing target to scope.
+    "platform_create_room",
     # PRD-268 US-C03b: writes only a proactive_suggestions row, in the check-in lane (the
     # handler refuses any call that is not a check-in's); no agent, ticket or member to scope.
     "platform_suggest_next_step",

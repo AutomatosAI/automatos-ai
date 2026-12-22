@@ -207,6 +207,7 @@ STARTS_WORK_ELSEWHERE = frozenset({
     # re-opens a ticket, a project's push-driven reindex
     "platform_update_playbook", "platform_create_social_post", "platform_update_social_post",
     "platform_submit_social_post", "platform_ask_human", "platform_codegraph_set_auto_reindex",
+    "platform_create_room",  # PRD-312: another room, with its own agents, is never made from inside one
 })
 # Refused: what changes what later work does on its own: instructions kept where a later run follows them (an
 # agent's, a skill, a Playbook and its steps, a template, the brand kit, the Socials topics, onboarding,

@@ -160,7 +160,7 @@ def test_the_lightweight_lane_holds_the_routes_too(db, graph, monkeypatch):
 
     monkeypatch.setattr(svc, "atom_memory_block", _no_memory)
     monkeypatch.setattr(svc, "atom_system_prompt", lambda *_args, **_kwargs: "atom prompt")
-    monkeypatch.setattr("modules.context.sections.product_facts.product_facts", lambda _db, _ws: "")
+    monkeypatch.setattr("modules.context.sections.product_facts.product_facts", lambda _db, _ws, _person=None: "")
     lane = NS(workspace_id=ws, db=db, widget_mode=False,
               prompt_analyzer=NS(convert_to_llm_messages=lambda messages, **_kwargs: list(messages)))
     question = [{"role": "user", "content": "Have we got enough Guji for October's club boxes?"}]

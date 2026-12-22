@@ -85,7 +85,7 @@ from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Tup
 from consumers.chatbot import claims_by_kind as kinds
 from consumers.chatbot.claim_check import NOT_DONE
 from consumers.chatbot.claims_not_reports import looked_something_up, not_a_report, recalled
-from modules.tools.execution.call_effects import SIGN_IN_LINK_ONLY
+from modules.tools.execution.call_effects import ROOM_LINKED_SAID, ROOM_THERE_SAID, SIGN_IN_LINK_ONLY
 from modules.tools.execution.composio_action import is_slug, slug_stems
 
 Receipt = Dict[str, Any]
@@ -289,6 +289,16 @@ def _connected(r: Receipt) -> bool:
     return _starts("connect_")(r) and not _says(SIGN_IN_LINK_ONLY)(r)
 
 
+def _room_opened(r: Receipt) -> bool:
+    """A room made this turn (PRD-312), not the one its ticket already had."""
+    return _starts("create_room")(r) and not _says(ROOM_THERE_SAID)(r)
+
+
+def _opens(r: Receipt) -> bool:
+    """A call one of whose words is "open": a module's own ``m_<module>__open_incident`` too."""
+    return any("open" in stem.split("_") for stem in _stems(r))
+
+
 # PRD-300 (15 Dec 2026): a dashboard drafted or changed is on the person's screen, unsaved: it backs what was made of it
 # ("I've added a Tasks by status bar chart", "I've changed it to a pie chart"), never "saved" (no tool saves one unasked).
 _DASHBOARD_CHANGED = _starts("draft_dashboard", "compose_dashboard", "change_dashboard")
@@ -345,7 +355,10 @@ FAMILIES: Tuple[Tuple[FrozenSet[str], Backs], ...] = (
     (frozenset({"booked"}), _any(_placed("book", "booking", "bookings"), _CALENDAR)),
     (frozenset({"ordered", "purchased"}), _placed("order", "orders", "purchase", "purchases")),
     (frozenset({"paid"}), _placed("pay", "payment", "payments", "charge", "charges")),
-    (frozenset({"connected", "linked"}), _any(_connected, _starts("link_", "install_", "update_"))),
+    (frozenset({"connected"}), _any(_connected, _starts("link_", "install_", "update_"))),
+    # PRD-312: a room made in chat backs "linked" only when its answer says a ticket was linked to it.
+    (frozenset({"linked"}), _any(_connected, _starts("link_", "install_", "update_"), _says(ROOM_LINKED_SAID))),
+    (frozenset({"opened"}), _any(_room_opened, _opens)),            # of a room only: ``_ROOM_OPENED``
     # PRD-286 Wave 4: an app disconnected is said only by a disconnect (platform_disconnect_app).
     (frozenset({"disconnected"}), _starts("disconnect_")),
 )
@@ -353,6 +366,10 @@ FAMILIES: Tuple[Tuple[FrozenSet[str], Backs], ...] = (
 _PHRASAL = frozenset(verb for verbs, _ in FAMILIES for verb in verbs if " " in verb)
 # P256-FIX-RVW-34: "made" says what it made by what follows it; the family it takes ("made the changes": none).
 _MADE = "made"
+# PRD-312: "opened" is a write's claim when a room is what was opened; "I've opened the report" or "opened an
+# incident in the War Room" is not one of this family.
+_OPENED = "opened"
+_ROOM_OPENED = re.compile(r"\bopened\s+(?:(?!(?:in|on|for|at|to|from)\b)[\w'’-]+\s+){0,4}room\b", re.I)
 _MADE_AS = (
     (re.compile(r"\bmade\s+a\s+note\b", re.I), "noted"),
     (re.compile(r"\bmade\s+(?:[\w'’-]+\s+){1,3}(?:the\s+)?(?:owner|assignee)\b", re.I), "assigned"),
@@ -435,6 +452,8 @@ def _family(verb: str, sentence: str) -> Optional[Backs]:
     if verb == _MADE:
         said = next((family for pattern, family in _MADE_AS if pattern.search(sentence)), None)
         return _of(said) if said else None
+    if verb == _OPENED and not _ROOM_OPENED.search(sentence):
+        return None
     return kinds.document_backs(verb, sentence) or _of(verb)       # RVW-37 (F351): a document needs one made
 
 

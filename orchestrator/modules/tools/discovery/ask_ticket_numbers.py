@@ -19,6 +19,7 @@ from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
+from modules.tools.execution.owner_reasons import refused
 from services.ticket_numbers import card_id
 
 logger = logging.getLogger(__name__)
@@ -31,6 +32,9 @@ ASKED = "Asked the owner about {ticket}; the work carries on meanwhile."
 # A ticket's id is read as the ticket tools read it (``ticket_numbers.card_id``): 12.0, "+12" or True is none.
 NOT_A_TICKET = ("board_task subject_id must be a ticket's number as the board shows it (e.g. #0042) or its id, "
                 "a whole number; got {ref!r}. Nothing was asked.")
+
+# The same, as the person reads it (PRD-312 US-312-03).
+NOT_ON_THE_BOARD = "the ticket it named isn't on this workspace's board, so no question was filed"
 
 
 def ticket_asked_about(db: Session, workspace_id: Any, ref: Any) -> Tuple[Any, Optional[str]]:
@@ -76,7 +80,7 @@ def asks_by_ticket_number(handler: Handler) -> Handler:
             return await handler(db, workspace_id, params)
         task_id, error = ticket_asked_about(db, workspace_id, ref)
         if error:
-            return {"success": False, "error": error}
+            return {**refused(error, NOT_ON_THE_BOARD), "parked": False}
         answer = await handler(db, workspace_id, {**params, "subject_id": task_id})
         if not (isinstance(answer, dict) and answer.get("success") and card_id(task_id) is not None):
             return answer

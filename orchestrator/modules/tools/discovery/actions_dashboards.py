@@ -45,6 +45,10 @@ USE_THE_CHANGE_TOOL = ("For a change to tiles already on a dashboard (a chart's 
 # One tile in the chat (13 Dec 2026): named where Auto is told what can read and try a feed.
 TILE_TOOL = "platform_show_dashboard_tile"
 OR_ONE_TILE = "For one figure, chart or table in the chat instead of a dashboard, call " + TILE_TOOL + " with the feed."
+# Which of the two a telemetry question wants (PRD-312 US-312-06), said on each of them.
+COMPOSE_TOOL = "platform_compose_dashboard"
+ONE_TILE_OR_SEVERAL = ("For ONE figure, chart or table in chat, call " + TILE_TOOL + "; use " + COMPOSE_TOOL
+                       + " for multi-tile dashboards.")
 # Draft what works (14 Dec 2026): a draft saves nothing, so a tile that cannot be made never stops the rest. Said in
 # the guide's rules part (``dashboard_guide``) and in the draft tool's description.
 DRAFT_WHAT_WORKS = ("When a tile's source cannot be found or its feed fails, draft the dashboard with the tiles that "
@@ -262,7 +266,7 @@ def _register_tile(registry: ActionRegistry) -> None:
             "table or a list; a telemetry feed's value as one figure, its series as a chart of up to "
             + str(SERIES_MAX) + " series (line, area or bar) and its table as a table of its rows. You never see "
             "the figures: never state one. The person can add the tile to a dashboard "
-            "from the card. Not on a call, in a channel or on the Dashboards page: there, use "
+            "from the card. " + ONE_TILE_OR_SEVERAL + " Not on a call, in a channel or on the Dashboards page: there, use "
             "platform_draft_dashboard or " + CHANGE_TOOL + ". A feed that does not read is refused with a sentence: "
             "try it with platform_try_dashboard_feed, correct it and call again."
         ),
@@ -288,7 +292,7 @@ def _register_compose(registry: ActionRegistry) -> None:
             "flat Sections, thresholds & alert rules, and multi-series telemetry charts up to 5 series) and hands "
             "it to the person's screen as a draft, storing nothing. Prefer this over writing raw A2UI JSON with "
             "platform_draft_dashboard when building a new dashboard or multi-tile telemetry page. "
-            + CHECKS_WITH_NO_SCREEN + " " + USE_THE_CHANGE_TOOL
+            + ONE_TILE_OR_SEVERAL + " " + CHECKS_WITH_NO_SCREEN + " " + USE_THE_CHANGE_TOOL
         ),
         category=DASHBOARDS_CATEGORY,
         parameters=compose_parameters(),

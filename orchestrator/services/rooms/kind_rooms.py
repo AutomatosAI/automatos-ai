@@ -11,7 +11,8 @@ first members the person listed:
   limit as its reason, and the room is still made;
 * every agent left out is in ``left_out``, by name, with its reason.
 
-A person makes the room: the route refuses any caller that is no person, and nothing else calls this.
+A person makes the room: the route refuses any caller that is no person, and so does ``platform_create_room``
+(PRD-312), which makes one for the person asking in their own chat.
 """
 from __future__ import annotations
 

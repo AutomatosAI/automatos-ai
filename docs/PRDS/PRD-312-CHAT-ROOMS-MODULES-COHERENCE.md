@@ -1,6 +1,6 @@
 # PRD-312: Chat, Rooms, Modules & Telemetry UX Coherence
 
-**Status:** Draft (Handover Ready — Live AWS Evidence Attached)  
+**Status:** Core built. `US-312-04` / `US-312-05` in #2011; `US-312-01`, `-02`, `-03`, `-06` and the backend of `-07` in the PR that carries this line; the chart end labels of `-07` in #2020. Track D (`automatos-enterprise`) follows the core merge. The live journeys of §5.3 have not been run on this code.  
 **Owner:** Dave Arthur / Gerard Kavanagh  
 **Target Repos:** `AutomatosAI/automatos-ai` (Core) + companion release in `AutomatosAI/automatos-enterprise` (`automatos.war-room` `0.2.1` / `0.3.0`)  
 **Product Evidence:** `AutomatosAI/automatos-product` (`#61`) — `insights/2026-12-17-chat-rooms-modules-coherence-live-aws.md`  
