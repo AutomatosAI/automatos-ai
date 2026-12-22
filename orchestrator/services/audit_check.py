@@ -23,7 +23,7 @@ from core.workspaces.audit_canonical import row_hash, rows_hash, seal_hash
 from core.workspaces.audit_receipts import ROWS_EXPIRED, SEALS_EXPIRED, AuditReceipt, is_genuine
 from core.workspaces.audit_seals import AuditSeal
 from core.workspaces.audit_signing import ALTERED, KEY_UNKNOWN, NOT_SIGNED, PARTS, Key, check, is_signed_by, known_keys
-from services.audit_anchor import CLOSED, EXPIRED, GONE, HERE, REPLACED, NotAnAnchor, against, read_anchor
+from services.audit_anchor import GONE, REPLACED, NotAnAnchor, against, read_anchor
 from services.audit_sealing import SIGNING_IS_NEW, signing_is_new
 
 MISSING = "missing"
