@@ -135,7 +135,7 @@ export function RoomMessageList({
         <ol className="space-y-1" aria-label="Messages">
           {views.map((view) => (
             view.line
-              ? <RoomAskLine key={view.id} view={view} />
+              ? <RoomAskLine key={view.id} view={view} interviews={interviews} />
               : <RoomMessageItem key={view.id} view={view} interviews={interviews} canPost={canPost} onReply={onReply} />
           ))}
         </ol>

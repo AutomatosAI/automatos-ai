@@ -104,5 +104,8 @@ export function grillMeCardOfPart(value: unknown, messageId: unknown): TurnGrill
 /** The last good interview in a list of parts, live or saved; a message carries one at most. */
 export function grillMeCardOfParts(parts: unknown, messageId: unknown): TurnGrillMeCard | undefined {
   const list: readonly unknown[] = Array.isArray(parts) ? parts : []
-  return list.map((part) => grillMeCardOfPart(part, messageId)).findLast((card) => card !== undefined)
+  return list
+    .map((part) => grillMeCardOfPart(part, messageId))
+    .filter((card): card is TurnGrillMeCard => card !== undefined)
+    .at(-1)
 }

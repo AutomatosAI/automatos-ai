@@ -139,6 +139,20 @@ export interface RoomInterviews {
   readonly onStale: () => void
 }
 
+/** The interview a message carries, on a message drawn whole and on an ask's or an answer's line. */
+export function RoomInterviewCard({ view, interviews }: { view: RoomMessageView; interviews?: RoomInterviews }) {
+  if (!view.grillMe || !interviews) return null
+  const { nameOf, onStale, send } = interviews
+  return (
+    <GrillMeCard
+      card={view.grillMe}
+      nameOf={nameOf}
+      onStale={onStale}
+      send={send ? (followUp) => send(view, followUp) : undefined}
+    />
+  )
+}
+
 export interface RoomMessageItemProps {
   readonly view: RoomMessageView
   readonly interviews?: RoomInterviews
@@ -152,7 +166,6 @@ export function RoomMessageItem({ view, interviews, canPost = false, onReply }: 
   }
   const kind = view.authorKind ?? 'former'
   const name = view.authorName ?? ''
-  const sendAnswers = interviews?.send
   const showReply = canPost && Boolean(onReply) && !view.pending
   return (
     <li className={cn('flex gap-3 rounded-xl px-2 py-2', view.pending && 'opacity-80')} aria-busy={view.pending || undefined}>
@@ -186,14 +199,7 @@ export function RoomMessageItem({ view, interviews, canPost = false, onReply }: 
         </div>
         {view.replyTo && <ReplyLine reply={view.replyTo} />}
         <MessageBody view={view} />
-        {view.grillMe && interviews && (
-          <GrillMeCard
-            card={view.grillMe}
-            nameOf={interviews.nameOf}
-            onStale={interviews.onStale}
-            send={sendAnswers ? (followUp) => sendAnswers(view, followUp) : undefined}
-          />
-        )}
+        <RoomInterviewCard view={view} interviews={interviews} />
       </div>
     </li>
   )
