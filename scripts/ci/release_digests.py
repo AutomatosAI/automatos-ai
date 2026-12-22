@@ -9,8 +9,8 @@ and a third that runs first:
 
 * ``buildx`` (the merge job, before it creates the index) reads ``docker buildx
   version`` on standard input and stops unless it is ``METADATA_FILE_BUILDX`` or later,
-  the first release with ``imagetools create --metadata-file``. The job uses the
-  runner's own buildx; it downloads none.
+  the first release with ``imagetools create --metadata-file``. Workflows pin buildx
+  and BuildKit explicitly; this version check stays as defense-in-depth.
 * ``index`` (the merge job, every publishing run): the digest of the index that
   ``docker buildx imagetools create --metadata-file`` reports it pushed: the file's
   ``containerimage.descriptor``, the descriptor of the bytes it pushed. The file's
