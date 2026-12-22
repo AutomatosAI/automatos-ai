@@ -42,7 +42,8 @@ threadpool, but for the trial; a change commits once and a ``PageProblem`` rolls
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Dict, Optional
+import uuid
+from typing import Any, Dict, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict
@@ -68,6 +69,7 @@ from services.dashboards.records import NewDashboard, change_dashboard, delete_d
 from services.dashboards.restore import read_version, restore_version
 from services.dashboards.starters import list_starters
 from services.dashboards.trial import dashboard_sources, try_feed
+from services.dashboards.telemetry.stream_hub import get_dashboard_stream_hub, live_push_refused
 from services.dashboards.versions import decide_dashboard_version, save_dashboard_version
 from services.module_host.module_pages import PageProblem
 
@@ -217,14 +219,27 @@ def get_dashboard(dashboard_id: str, ctx: RequestContext = Depends(READS),
     return answer
 
 
-@router.get(f"{DASHBOARD_PATH}/data")
-def get_dashboard_data(dashboard_id: str, ctx: RequestContext = Depends(READS),
-                       db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """The dashboard's feeds' data alone, as one ``updateDataModel`` message; a server key reads their outlines."""
+def _data_read(db: Session, ctx: RequestContext, dashboard_id: str) -> Tuple[Dict[str, Any], Optional[Any]]:
+    """The dashboard's data for the caller, and its workspace when a person read its figures (None for a server
+    key, which reads their outlines)."""
     if is_server_key(ctx):
         read = answered(lambda: read_without_figures(db, caller_of(db, ctx), dashboard_id))
-        return {key: read[key] for key in (FEEDS_KEY, "refreshed_at")}
-    return answered(lambda: dashboard_data(db, ctx, caller_of(db, ctx), dashboard_id))
+        return {key: read[key] for key in (FEEDS_KEY, "refreshed_at")}, None
+    caller = caller_of(db, ctx)
+    return answered(lambda: dashboard_data(db, ctx, caller, dashboard_id)), caller.workspace_id
+
+
+@router.get(f"{DASHBOARD_PATH}/data")
+async def get_dashboard_data(dashboard_id: str, ctx: RequestContext = Depends(READS),
+                             db: Session = Depends(get_db)) -> Dict[str, Any]:
+    """The dashboard's feeds' data alone, as one ``updateDataModel`` message; a server key reads their outlines.
+    Where live streaming is refused (several workers, no Redis: ``stream_hub.live_push_refused``), a person's read
+    keeps the dashboard viewed on this worker (``note_polled``), so its live feeds keep running while the page
+    reads them on its timer."""
+    answer, workspace_id = await asyncio.to_thread(_data_read, db, ctx, dashboard_id)
+    if workspace_id is not None and live_push_refused():
+        get_dashboard_stream_hub().note_polled(workspace_id, uuid.UUID(dashboard_id))
+    return answer
 
 
 @router.post(f"{DASHBOARD_PATH}/refresh")

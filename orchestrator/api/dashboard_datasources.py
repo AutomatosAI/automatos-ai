@@ -4,12 +4,13 @@ Registered in ``router_manifest.py`` BEFORE ``api.dashboards`` so static
 ``/api/dashboards/datasources`` routes match before ``/api/dashboards/{dashboard_id}``.
 All routes enforce ``DASHBOARDS_ENABLED`` + ``DASHBOARD_TELEMETRY_ENABLED`` (404 when off)
 and ``NO_KEY`` (refusing server keys). Credential mutations additionally require
-``require_step_up`` (PRD-277/PRD-295).
+``require_step_up`` (PRD-277/PRD-295). A change or a delete that clears the feeds reading a datasource pushes
+their cleared state to open dashboards after it commits (``purge_push.publish_purge``).
 """
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, ConfigDict
@@ -34,6 +35,7 @@ from services.dashboards.telemetry.datasources import (
     test_datasource_async,
     update_datasource,
 )
+from services.dashboards.telemetry.purge_push import publish_purge
 from services.module_host.module_pages import PageProblem
 
 
@@ -182,29 +184,25 @@ async def patch_telemetry_datasource(
     cluster_defaults = await _prefetch_cluster_defaults(
         db, ctx, requested_mode=requested_mode, datasource_id=datasource_id
     )
-    return await asyncio.to_thread(
+    caller = await asyncio.to_thread(caller_of, db, ctx)
+    answer = await asyncio.to_thread(
         lambda: committed(
             db,
-            lambda: update_datasource(db, caller_of(db, ctx), datasource_id, patch, cluster_defaults=cluster_defaults),
+            lambda: update_datasource(db, caller, datasource_id, patch, cluster_defaults=cluster_defaults),
         )
     )
+    await publish_purge(caller.workspace_id, answer["id"])
+    return answer
 
 
-@router.delete("/{datasource_id}", dependencies=MANAGERS_STEP_UP)
-def delete_telemetry_datasource(
-    datasource_id: str,
-    force: bool = Query(False),
-    ctx: RequestContext = Depends(get_request_context_hybrid),
-    db: Session = Depends(get_db),
-) -> Dict[str, Any]:
-    """Delete a telemetry datasource; 409 listing dependent dashboards unless force=true."""
-    def _run() -> Dict[str, Any]:
-        return delete_datasource(db, caller_of(db, ctx), datasource_id, force=force)
-
+def _deleted(db: Session, ctx: RequestContext, datasource_id: str, force: bool) -> Tuple[Dict[str, Any], Any]:
+    """Delete the datasource and commit: its answer and the caller's workspace; 409 listing dependent dashboards
+    unless ``force``, and a ``PageProblem``'s status and sentence, both rolled back."""
     try:
-        result = _run()
+        caller = caller_of(db, ctx)
+        result = delete_datasource(db, caller, datasource_id, force=force)
         db.commit()
-        return result
+        return result, caller.workspace_id
     except DatasourceInUseError as conflict:
         db.rollback()
         raise HTTPException(
@@ -217,6 +215,20 @@ def delete_telemetry_datasource(
     except PageProblem as problem:
         db.rollback()
         raise HTTPException(status_code=problem.status, detail=problem.message) from None
+
+
+@router.delete("/{datasource_id}", dependencies=MANAGERS_STEP_UP)
+async def delete_telemetry_datasource(
+    datasource_id: str,
+    force: bool = Query(False),
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Delete a telemetry datasource; 409 listing dependent dashboards unless force=true. Its feeds' cleared state
+    is pushed to open dashboards after the commit (``purge_push``)."""
+    result, workspace_id = await asyncio.to_thread(_deleted, db, ctx, datasource_id, force)
+    await publish_purge(workspace_id, result["id"])
+    return result
 
 
 @router.post("/{datasource_id}/test", dependencies=MANAGERS)

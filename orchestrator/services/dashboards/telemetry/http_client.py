@@ -57,8 +57,32 @@ _FORBIDDEN_AUTH_HEADERS = frozenset({
 })
 
 
+TOO_MANY_REQUESTS = 429
+RETRY_AFTER_HEADER = "Retry-After"
+# A Retry-After is read only as a short number of seconds (at most this many digits), and at most a day, the longest
+# a feed's interval may be (``feeds.definition.EVERY_MAX_SECONDS``); anything else is treated as absent.
+RETRY_AFTER_MAX_DIGITS = 6
+RETRY_AFTER_MAX_SECONDS = 86400
+
+
 class TelemetryHttpError(RuntimeError):
-    """Raised when outbound validation, transport, or response limits fail."""
+    """Raised when outbound validation, transport, or response limits fail. ``retry_after``: the seconds a 429
+    answer's ``Retry-After`` asked for, when it gave a number; the feed's next run waits at least that long."""
+
+    def __init__(self, message: str, retry_after: Optional[int] = None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+def retry_after_of(response: httpx.Response) -> Optional[int]:
+    """The whole seconds of a 429 answer's ``Retry-After`` header, at most ``RETRY_AFTER_MAX_SECONDS``; None for no
+    header, a date, anything but a short run of ASCII digits (``RETRY_AFTER_MAX_DIGITS``), or another status."""
+    raw = (response.headers.get(RETRY_AFTER_HEADER) or "").strip()
+    if response.status_code != TOO_MANY_REQUESTS:
+        return None
+    if not (raw.isascii() and raw.isdigit() and len(raw) <= RETRY_AFTER_MAX_DIGITS):
+        return None
+    return min(int(raw), RETRY_AFTER_MAX_SECONDS)
 
 
 class TelemetryUrlRefused(TelemetryHttpError):
@@ -307,7 +331,8 @@ def _check_status(response: httpx.Response) -> None:
     if 300 <= response.status_code < 400:
         raise TelemetryHttpError(f"Telemetry datasource attempted a redirect (HTTP {response.status_code})")
     if response.status_code >= 400:
-        raise TelemetryHttpError(f"Telemetry datasource returned HTTP {response.status_code}")
+        raise TelemetryHttpError(f"Telemetry datasource returned HTTP {response.status_code}",
+                                 retry_after=retry_after_of(response))
 
 
 async def _read_bounded_async(response: httpx.Response, cap: int) -> bytes:
@@ -349,11 +374,12 @@ async def telemetry_get_json_async(
         async with httpx.AsyncClient(follow_redirects=False, timeout=timeout) as client:
             req = build_pinned_request(client, "GET", full_url, target, headers=req_headers)
             async with client.stream(req.method, req.url, headers=req.headers, extensions=req.extensions) as resp:
-                return _parse_json_bytes(await _read_bounded_async(resp, cap))
+                raw = await _read_bounded_async(resp, cap)
     except TelemetryHttpError:
         raise
     except httpx.HTTPError as exc:
         raise TelemetryHttpError(f"Telemetry request failed: {exc.__class__.__name__}") from None
+    return await asyncio.to_thread(_parse_json_bytes, raw)  # up to the cap of JSON: parsed off the event loop
 
 
 def telemetry_get_json_sync(
