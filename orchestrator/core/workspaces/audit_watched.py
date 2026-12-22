@@ -89,6 +89,14 @@ WATCHED: Mapping[str, Watched] = MappingProxyType({
             "install_count", "last_used_at", "lock_version", "changelog",
         }),
     ),
+    # A change to a skill's files alone shows as its content_hash.
+    "skills": Watched(
+        "skill",
+        values=frozenset({"name", "skill_type", "category", "is_active", "tags", "skill_version", "skill_source",
+                          "package_slug"}),
+        sizes=frozenset({"description", "prompt_template", "implementation", "tools_schema"}),
+        quiet=frozenset({"performance_data", "lock_version", "last_sync_at", "filesystem_path"}),
+    ),
     "documents": Watched(
         "document", name="filename",
         values=frozenset({"filename", "file_type", "file_size", "source_type", "is_shared", "team_access", "tags"}),

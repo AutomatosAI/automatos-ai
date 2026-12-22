@@ -22,10 +22,7 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, Mapping, Optional
 from uuid import uuid4
 
-from sqlalchemy.orm import Session
-
 from core.workspaces.audit import AuditService
-from core.workspaces.audit_actor import acting
 
 logger = logging.getLogger(__name__)
 
@@ -81,12 +78,8 @@ def _approval(caller_context: Any) -> Optional[Any]:
 
 
 def _write(db: Any, action: str, fields: Mapping[str, Any], more: Mapping[str, Any]) -> None:
-    with Session(bind=db.get_bind()) as looks_up:  # connects only if the caller must be looked up
-        who = acting(looks_up)
-    AuditService(db).log(
-        fields["workspace_id"], who.user_id, action, actor_type=who.actor_type, ip_address=who.ip_address,
-        user_agent=who.user_agent, resource_type=RESOURCE, resource_name=fields["tool"],
-        details={**who.details, **fields["details"], **more})
+    AuditService(db).log(fields["workspace_id"], None, action, resource_type=RESOURCE, resource_name=fields["tool"],
+                         details={**fields["details"], **more})
 
 
 def note_start(

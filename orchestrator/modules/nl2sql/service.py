@@ -32,6 +32,7 @@ from modules.search.services.context_engineering_service import ContextEngineeri
 
 # Module-internal imports
 from .connection import BlockedDatabaseHostError, build_guarded_db_connection
+from .query_audit import leaves_an_audit_row
 from .query.nl2sql_service import NaturalLanguageToSQLService
 from .query.validator import SQLValidator
 from .primitive_heartbeat import _emit_nl2sql_primitive
@@ -235,6 +236,7 @@ class DatabaseKnowledgeService:
             return f"SET max_execution_time = {ms}"
         return None
 
+    @leaves_an_audit_row  # PRD-313 US-107
     def _run_sql_with_guards(
         self, source, credentials: Dict[str, Any], sql: str,
         params: Optional[Dict[str, Any]] = None,

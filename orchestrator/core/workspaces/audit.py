@@ -10,7 +10,7 @@ from sqlalchemy.sql import func
 
 from core.database.base import Base
 from core.workspaces import audit_failures
-from core.workspaces.audit_actor import ACTOR_PERSON, ACTOR_SYSTEM, request_actor
+from core.workspaces.audit_actor import ACTOR_PERSON, ACTOR_SYSTEM, Actor, acting, request_actor
 from core.workspaces.audit_clean import clean_details, fit
 
 logger = logging.getLogger(__name__)
@@ -125,9 +125,13 @@ class AuditService:
         actor_type: Optional[str] = None,
     ) -> AuditLog:
         """The audit row all three methods write. What a person's row leaves out about who they are, the
-        request being served fills in (``audit_actor``); ``db`` looks the person up. With no ``actor_type``,
-        no person and no request, it was the system."""
-        asked = request_actor(db) if actor_type in (None, ACTOR_PERSON) else None
+        request being served fills in (``audit_actor``); ``db`` looks the person up. With neither a person
+        nor an ``actor_type``, it is whoever is acting: an agent's tool call, the request, or the system."""
+        asked: Optional[Actor] = None
+        if user_id is None and actor_type is None:
+            asked = acting(db)
+        elif actor_type in (None, ACTOR_PERSON):
+            asked = request_actor(db)
         if asked is not None and user_id is None:
             user_id, actor_type, details = asked.user_id, asked.actor_type, {**asked.details, **(details or {})}
         if asked is not None and user_id == asked.user_id:

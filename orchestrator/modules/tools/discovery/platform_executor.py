@@ -336,6 +336,7 @@ logger = logging.getLogger(__name__)
 # tool assignment / heartbeat. The CI audit-grep gate enforces this.
 # ---------------------------------------------------------------------------
 
+from core.security.bypass_audit import record_bypass  # noqa: E402
 from core.security.hierarchy_permissions import (  # noqa: E402
     can_actor_modify,
     TARGET_AGENT,
@@ -998,6 +999,7 @@ class PlatformActionExecutor:
             }
         if not decision.allowed:
             return _hierarchy_refusal(action_name, actor_id, target_type, place, decision)
+        record_bypass(self.db, decision=decision, workspace_id=self.workspace_id, tool=action_name)
         return None
 
     async def _rate_limited(

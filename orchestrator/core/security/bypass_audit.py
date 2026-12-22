@@ -1,78 +1,51 @@
-"""PRD-140 — bypass audit writer.
+"""A permission rule that was passed over leaves a row in the workspace's audit log (PRD-140, PRD-313 US-107).
 
-Records every system-agent / workspace-owner permission bypass into a
-queryable table so the workspace owner can answer "did anyone bypass
-anything in the last 7 days?" without grepping logs.
+The one bypass there is: Auto and the few named system agents may change what the workspace's hierarchy
+would refuse any other agent. The row is in the transaction of the change it allowed. A row that cannot be
+written does not stop the call, because permission was already given: it is logged and counted, and the
+audit log then says that a row is missing.
 
-The writer is fail-soft: if the audit insert fails, the caller still
-proceeds (permission is already granted) but a warning is logged. We
-never block a legitimate bypass on audit-storage failure.
+``permission_bypass_log``, the table PRD-140 made for this, has never had a row: nothing called its writer.
+The audit log says all that it would have said, so this writes to one place.
 """
 
 from __future__ import annotations
 
-import json
 import logging
-from typing import Any, Dict, Optional
+import re
+from typing import Any, Optional
 from uuid import UUID
 
-from sqlalchemy import text
-
 from core.security.hierarchy_permissions import PermissionDecision
+from core.workspaces import audit_failures
+from core.workspaces.audit import AuditService
 
 logger = logging.getLogger(__name__)
 
+BYPASSED = "permission:bypassed"
+_ID = re.compile(r"[0-9]{1,18}|[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
 
-def record_bypass(
-    db,
-    *,
-    decision: PermissionDecision,
-    workspace_id: UUID | str,
-    metadata: Optional[Dict[str, Any]] = None,
-) -> None:
-    """Insert one row into ``permission_bypass_log`` for a granted bypass.
 
-    No-op when ``decision.bypass`` is False. Caller owns the transaction —
-    we do not commit here, matching the pattern used by NotificationDispatcher
-    and ReportService.
-    """
+def _target(decision: PermissionDecision) -> Optional[str]:
+    """The target's id. A model may have typed a name or a sentence there instead: that is not kept."""
+    named = decision.target_id or ""
+    return named if _ID.fullmatch(named) else None
+
+
+def record_bypass(db: Any, *, decision: PermissionDecision, workspace_id: UUID | str, tool: str) -> None:
+    """Record one allowed bypass by ``tool``. Nothing when the hierarchy itself allowed the call. The caller
+    commits. A savepoint keeps a failure here from undoing the caller's work."""
     if not decision.bypass:
         return
-
     try:
-        db.execute(
-            text(
-                """
-                INSERT INTO permission_bypass_log
-                    (workspace_id, actor_agent_id, actor_name, actor_kind,
-                     target_type, target_id, change_type, reason, source, metadata)
-                VALUES
-                    (:workspace_id, :actor_agent_id, :actor_name, :actor_kind,
-                     :target_type, :target_id, :change_type, :reason, :source, :metadata)
-                """
-            ),
-            {
-                "workspace_id": str(workspace_id),
-                "actor_agent_id": decision.actor_agent_id,
-                "actor_name": decision.actor_name or "unknown",
-                "actor_kind": decision.bypass_kind or "unknown",
-                "target_type": decision.target_type or "unknown",
-                "target_id": decision.target_id,
-                "change_type": decision.change_type or "unknown",
-                "reason": decision.reason,
-                "source": decision.source,
-                "metadata": json.dumps(metadata or {}),
-            },
-        )
-    except Exception as exc:
-        # Never block a legitimate bypass on audit failure — but make the
-        # gap visible so the operator knows audit coverage degraded.
-        logger.error(
-            "[bypass_audit] failed to record bypass actor=%s target=%s/%s change=%s: %s",
-            decision.actor_name,
-            decision.target_type,
-            decision.target_id,
-            decision.change_type,
-            exc,
-            exc_info=True,
-        )
+        with db.begin_nested():
+            AuditService(db).add(
+                workspace_id, None, BYPASSED, resource_type=decision.target_type, resource_id=_target(decision),
+                details={"change_type": decision.change_type, "reason": decision.reason, "tool": tool,
+                         "agent_id": decision.actor_agent_id})
+    except Exception:
+        logger.exception("[bypass_audit] a bypass by agent %s was not recorded", decision.actor_agent_id)
+        audit_failures.note(str(workspace_id), BYPASSED)
+
+
+__all__ = ["BYPASSED", "record_bypass"]
