@@ -127,7 +127,7 @@ def test_rows_of_a_workspace_that_is_gone_expire_too(db, world, shop):
     assert _left(db)[2] == []
 
 
-@pytest.mark.parametrize("setting, days", [(1, 30), (60, 60), (9999, 365)])
+@pytest.mark.parametrize("setting, days", [(1, 35), (60, 60), (9999, 365)])
 def test_the_shorter_window_has_limits(monkeypatch, setting, days):
     monkeypatch.setattr(config, "LOG_TEXT_RETENTION_DAYS", setting)
     assert other_logs_retention.text_days(365) == days

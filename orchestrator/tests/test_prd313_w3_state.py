@@ -1,6 +1,7 @@
 """PRD-313 US-305 — how the log is doing, a weekly check, and who read it, on PostgreSQL."""
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -16,7 +17,7 @@ from core.workspaces import audit_failures
 from core.workspaces.audit import AuditLog, AuditService
 from services import audit_state, legal_holds
 from services.audit_check import CheckRunning
-from services.audit_erasure import erase_person
+from services.audit_erasure import erase_person, erase_subject
 from services.audit_sealing import seal_new_rows
 from services.audit_state import CHECKED, READ, check_those_due, state
 from tests.helpers_audit_rows import forget_every_seal, remove_audit_rows
@@ -138,7 +139,7 @@ def test_reading_the_log_leaves_a_row_that_says_what_they_looked_for(world, api)
     api.get(LOG, params={"resource_type": "agent", "resource_id": "13", "person": 7})
     (row,) = world.rows(READ)
     assert row.user_id == world.person and row.ip_address == "203.0.113.9"
-    assert row.details["filters"] == {"thing": "agent:13", "person": 7}
+    assert row.details["filters"] == {"thing": {"type": "agent", "id": "13"}, "person": 7}
 
 
 def test_more_pages_of_the_same_are_one_reading_and_another_question_is_not(db, world, api):
@@ -162,9 +163,42 @@ def test_another_reader_leaves_their_own_row(db, world, api):
     assert {row.user_id for row in world.rows(READ)} == {world.person, world.person + 1}
 
 
-def test_an_erasure_takes_a_person_out_of_what_was_looked_for(db, world, api):
-    api.get(LOG, params={"resource_type": "user", "resource_id": str(world.person)})
+def _membership(db, world):
+    return db.execute(text("SELECT id FROM workspace_members WHERE workspace_id = CAST(:w AS uuid) AND user_id = :u"),
+                      {"w": world.workspace, "u": world.person}).scalar()
+
+
+@pytest.mark.parametrize("looked_for", ("account", "person", "membership", "address"))
+def test_an_erasure_takes_a_person_out_of_what_was_looked_for(db, world, api, looked_for):
+    api.get(LOG, params={
+        "account": {"resource_type": "user", "resource_id": str(world.person)}, "person": {"person": world.person},
+        "membership": {"resource_type": "member", "resource_id": str(_membership(db, world))},
+        "address": {"resource_id": world.email}}[looked_for])
     erase_person(db, world.person, reference="ref-state")
     db.commit()
     (row,) = world.rows(READ)
-    assert row.content_erased and str(world.person) not in str(row.details)
+    assert row.content_erased and row.details == {}
+
+
+@pytest.mark.parametrize("kind", ("end_user", None))
+def test_an_erasure_takes_a_customer_out_of_what_was_looked_for(db, world, api, kind):
+    api.get(LOG, params={"resource_id": "cust-77", **({"resource_type": kind} if kind else {})})
+    api.get(LOG, params={"resource_id": "cust-77", "resource_type": "agent"})  # an agent's own id
+    erase_subject(db, world.workspace, "cust-77", reference="ref-state")
+    db.commit()
+    assert [row.content_erased for row in world.rows(READ)] == [True, False]
+
+
+def test_a_check_with_no_key_says_so(db, world, api, monkeypatch):
+    monkeypatch.setattr(config, "AUDIT_SIGNING_KEY", "")
+    _write(db, world)
+    seal_new_rows(db)
+    api.post("/api/v1/governance/audit/verify")
+    checked = state(db, world.workspace)["last_check"]
+    assert checked["intact"] and not checked["signing"]
+
+
+def test_the_log_of_a_workspace_that_is_gone_is_checked_and_no_row_is_lost(db, world):
+    gone = str(uuid.uuid4())
+    assert audit_state.check(db, gone)["intact"]
+    assert audit_failures.held(gone) == 0

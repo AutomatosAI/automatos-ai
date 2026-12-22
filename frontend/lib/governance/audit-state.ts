@@ -5,7 +5,7 @@ export interface AuditState {
   readonly last_seal: { readonly number: number; readonly sealed_at: string; readonly signed: boolean } | null
   /** When the oldest entry that has no seal yet was written. */
   readonly not_sealed_since: string | null
-  readonly last_check: { readonly checked_at: string; readonly intact: boolean; readonly problems: Readonly<Record<string, number>> } | null
+  readonly last_check: { readonly checked_at: string; readonly intact: boolean; readonly signing: boolean; readonly problems: Readonly<Record<string, number>> } | null
   readonly rows_lost: number
   readonly rows_lost_days: number
   readonly holds: number

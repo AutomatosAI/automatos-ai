@@ -18,7 +18,7 @@ import { detailSummary } from '../audit-words'
 const NOW = new Date('2026-12-22T12:00:00Z').getTime()
 const good = {
   last_seal: { number: 4, sealed_at: '2026-12-22T11:59:00Z', signed: true }, not_sealed_since: '2026-12-22T11:59:30Z',
-  last_check: { checked_at: '2026-12-20T03:00:00Z', intact: true, problems: {} },
+  last_check: { checked_at: '2026-12-20T03:00:00Z', intact: true, problems: {}, signing: true },
   rows_lost: 0, rows_lost_days: 30, holds: 0, waiting: 0, retention_days: 365,
 }
 const wrong = (state: object) => auditStateLines({ ...good, ...state }, NOW).filter((line) => line.isWrong).map((line) => line.text)
@@ -28,7 +28,12 @@ describe('the audit log\'s state', () => {
 
   it('says nothing is wrong when nothing is', () => {
     expect(wrong({})).toEqual([])
-    expect(auditStateLines(good, NOW).map((line) => line.text).slice(2)).toEqual(['No failed writes', 'Kept 365 days'])
+    expect(auditStateLines(good, NOW).map((line) => line.text).slice(2)).toEqual(['No failed writes known', 'Kept 365 days'])
+  })
+
+  it('does not say that an unsigned log is as it was written', () => {
+    const unsigned = { ...good, last_check: { ...good.last_check, signing: false } }
+    expect(auditStateLines(unsigned, NOW)[1].text).toMatch(/nothing found, but there is no key to sign it$/)
   })
 
   it('says what is wrong', () => {
@@ -54,8 +59,8 @@ describe('the audit log\'s state', () => {
   })
 
   it('says what a reader looked for', () => {
-    const read = { action: 'audit:read', details: { filters: { thing: 'agent:13', actor_type: 'user' } } } as unknown as AuditLogRow
-    expect(detailSummary(read)).toBe('History of agent:13. Filtered by actor type')
+    const read = { action: 'audit:read', details: { filters: { thing: { type: 'end_user', id: 'a_13' }, actor_type: 'user' } } } as unknown as AuditLogRow
+    expect(detailSummary(read)).toBe('History of end user a_13. Filtered by actor type')
     expect(detailSummary({ ...read, details: { filters: {} } })).toBe('')
   })
 })
