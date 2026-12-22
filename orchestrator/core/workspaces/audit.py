@@ -122,11 +122,12 @@ class AuditService:
         details: Optional[Mapping[str, Any]] = None,
         ip_address: Optional[str] = None,
         user_agent: Optional[str] = None,
-        actor_type: str = ACTOR_PERSON,
+        actor_type: Optional[str] = None,
     ) -> AuditLog:
         """The audit row all three methods write. What a person's row leaves out about who they are, the
-        request being served fills in (``audit_actor``); ``db`` looks the person up."""
-        asked = request_actor(db) if actor_type == ACTOR_PERSON else None
+        request being served fills in (``audit_actor``); ``db`` looks the person up. With no ``actor_type``,
+        no person and no request, it was the system."""
+        asked = request_actor(db) if actor_type in (None, ACTOR_PERSON) else None
         if asked is not None and user_id is None:
             user_id, actor_type, details = asked.user_id, asked.actor_type, {**asked.details, **(details or {})}
         if asked is not None and user_id == asked.user_id:
@@ -134,7 +135,7 @@ class AuditService:
         return AuditLog(
             workspace_id=workspace_id,
             user_id=user_id,
-            actor_type=actor_type,
+            actor_type=actor_type or (ACTOR_PERSON if user_id is not None else ACTOR_SYSTEM),
             action=action,
             resource_type=resource_type,
             resource_id=str(resource_id) if resource_id is not None else None,

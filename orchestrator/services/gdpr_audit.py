@@ -22,7 +22,7 @@ def _requester(db: Any, requested_by: Optional[str]) -> Dict[str, Any]:
     the requester is gone."""
     given = str(requested_by or "")
     number = given.removeprefix(REQUESTED_BY_PERSON)
-    if not given.startswith(REQUESTED_BY_PERSON) or not number.isdigit():
+    if not given.startswith(REQUESTED_BY_PERSON) or not (number.isascii() and number.isdigit()):
         return {"user_id": None, "actor_type": ACTOR_SYSTEM, "details": {"requested_by": requested_by}}
     if db.execute(text("SELECT 1 FROM users WHERE id = :id"), {"id": int(number)}).fetchone() is None:
         return {"user_id": None, "actor_type": ACTOR_SYSTEM, "details": {REQUESTER_ERASED: True}}
