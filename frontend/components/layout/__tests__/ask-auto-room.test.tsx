@@ -90,7 +90,7 @@ describe('a page that shows the Ask Auto button ends with room for it', () => {
 
   it('is as deep as the button and its distance from the corner', () => {
     const widget = source('components/chatbot/chat-widget.tsx')
-    const button = px(widget, /className="w-(\d+) h-\1 rounded-full bg-primary/) / 4
+    const button = px(widget, /className="w-(\d+) h-\1 rounded-full bg-primary\/90 /) / 4
     const corner = px(widget, /'bottom-right': 'bottom-\d+ right-\d+ md:bottom-(\d+) md:right-\d+'/) / 4
     const room = px(source('components/layout/ask-auto-room.css'), /--ask-auto-room:\s*([\d.]+)rem/)
     expect(button + corner).toBe(64)

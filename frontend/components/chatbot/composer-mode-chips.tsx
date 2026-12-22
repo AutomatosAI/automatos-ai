@@ -44,6 +44,7 @@ export function ModeChips({ modes, onTurnedOff }: ModeChipsProps) {
             key={key}
             type="button"
             data-testid={`mode-chip-${key}`}
+            aria-label={`${name} is on, turn it off`}
             onClick={() => {
               turnOff()
               onTurnedOff()
@@ -55,7 +56,7 @@ export function ModeChips({ modes, onTurnedOff }: ModeChipsProps) {
             )}
           >
             <Icon className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-            <span>{name} is on<span className="sr-only">, turn it off</span></span>
+            <span>{name} is on</span>
             <X className="h-3.5 w-3.5 text-muted-foreground" aria-hidden="true" />
           </button>
         )

@@ -64,9 +64,12 @@ function PhoneFrame({ src, alt }: { src: string; alt: string }) {
   )
 }
 
+/** Beside the hero's words from a 1440 px window up, so the whole stage is about one screen; under them below that. */
+const BESIDE_THE_WORDS = 'flex-[999_1_480px]'
+
 export function HeroDevices({ view, name }: { view: StorefrontView; name: string }) {
   return (
-    <div className={cn('relative min-w-0 flex-[999_1_560px]', view.phone && 'pb-10 pr-[18%]')}>
+    <div className={cn('relative min-w-0', BESIDE_THE_WORDS, view.phone && 'pb-10 pr-[18%]')}>
       <BrowserFrame src={view.web} alt={webScreenAlt(name, view.label)} />
       {view.phone && <PhoneFrame src={view.phone} alt={phoneScreenAlt(name, view.label)} />}
     </div>

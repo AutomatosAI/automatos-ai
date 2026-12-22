@@ -136,9 +136,9 @@ describe('the counts and the pages are of runs', () => {
   })
 
   it("Studio's line and its row say the list was cut", () => {
-    feed.total = RUNS.length + 1
+    feed.total = feed.items.length + 1
     render(<ActivityTab />)
-    expect(screen.getByText(new RegExp(`the newest ${RUNS.length}`))).toBeInTheDocument()
+    expect(screen.getByText(new RegExp(`the newest ${feed.items.length}`))).toBeInTheDocument()
     expect(group()).toHaveTextContent(/3\+ runs/)
   })
 
