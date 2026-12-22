@@ -26,7 +26,8 @@ from core.workspaces.audit_watched import STAMPS, WATCHED, Watched
 
 CREATED, UPDATED, DELETED = "created", "updated", "deleted"
 CHANGED, BEFORE, AFTER, ADDED, REMOVED = "changed", "before", "after", "added", "removed"
-MAX_NAMES = 50
+WORKSPACE = "workspace_id"
+MAX_NAMES, MAX_KEY = 50, 60
 _NOTED = "prd313_noted_changes"
 _UNREAD = "prd313_unread_values"
 _MISSING = object()
@@ -59,7 +60,8 @@ def _named(watched: Watched, columns: List[str], before: Values, after: Values) 
     for column in columns:
         old, new = before.get(column), after.get(column)
         if column in watched.keyed and isinstance(old, Mapping) and isinstance(new, Mapping):
-            names += [f"{column}.{key}" for key in sorted({*old, *new}, key=str) if old.get(key) != new.get(key)]
+            changed = sorted(str(key)[:MAX_KEY] for key in {*old, *new} if old.get(key) != new.get(key))
+            names += [f"{column}.{key}" for key in changed]
         else:
             names.append(column)
     return names[:MAX_NAMES]
@@ -67,7 +69,14 @@ def _named(watched: Watched, columns: List[str], before: Values, after: Values) 
 
 def _changed_columns(watched: Watched, before: Values, after: Values) -> List[str]:
     skipped = STAMPS | watched.quiet
-    return sorted(c for c in after if c not in skipped and before.get(c, _MISSING) != after[c])
+    moved = [WORKSPACE] if _moved(before, after) else []
+    return moved + sorted(c for c in after if c not in skipped and before.get(c, _MISSING) != after[c])
+
+
+def _moved(before: Values, after: Values) -> bool:
+    """Whether the row went from one workspace to another."""
+    old, new = before.get(WORKSPACE), after.get(WORKSPACE)
+    return old is not None and new is not None and str(old) != str(new)
 
 
 def _update_details(watched: Watched, before: Values, after: Values) -> Optional[Dict[str, Any]]:
@@ -94,17 +103,19 @@ def _note(watched: Watched, before: Optional[Values], after: Optional[Values]) -
     if details is None:
         return None
     return {"action": f"{watched.kind}:{verb}", "resource_type": watched.kind, "resource_id": here.get("id"),
-            "resource_name": here.get(watched.name or ""), "workspace_id": here.get("workspace_id"), "details": details}
+            "resource_name": here.get(watched.name or ""), "workspace_id": here.get(WORKSPACE), "details": details,
+            "left": before[WORKSPACE] if before and after and _moved(before, after) else None}
 
 
 def _entries(db: Session, notes: List[Note]) -> Iterator[Dict[str, Any]]:
     """The notes as the writer's arguments, with who made the change. A shared item with no workspace is
     recorded in the workspace the request is for. With neither there is no log to put it in: that is the
-    install changing its own catalogue."""
+    install changing its own catalogue. One that moved is in the log it left and the log it joined."""
     who: Actor = acting(db)
     for note in notes:
-        workspace_id = note["workspace_id"] or request_workspace()
-        if workspace_id is not None:
+        left = note.pop("left")
+        logs = [note["workspace_id"] or request_workspace(), left]
+        for workspace_id in (log for log in logs if log is not None):
             yield {**note, "workspace_id": workspace_id, "details": {**who.details, **note["details"]},
                    "user_id": who.user_id, "actor_type": who.actor_type, "ip_address": who.ip_address,
                    "user_agent": who.user_agent}
@@ -235,7 +246,7 @@ def _write_noted(db: Session, _context: Any) -> None:
 
 def _rows(db: Session, table: Table, where: Any, *, lock: bool = False) -> Dict[Any, Dict[str, Any]]:
     """The matching rows by id, read from the database as they stand in this transaction."""
-    query = select(table).where(where)
+    query = select(table).where(where).order_by(table.c.id)  # two writers lock in one order
     connection = db.connection()
     return {row["id"]: dict(row) for row in connection.execute(query.with_for_update(of=table) if lock else query).mappings()}
 
@@ -261,6 +272,14 @@ def changes_to(db: Session, table_name: str, **match: Any) -> Iterator[None]:
     _compare(db, WATCHED[table_name], before, _rows(db, table, where))
 
 
+def _touched(state: ORMExecuteState, table: Table) -> Any:
+    """Which rows the statement is about to touch. An update given a list of rows names each by its id."""
+    where = state.statement.whereclause
+    if where is None and isinstance(state.parameters, list):
+        return table.c.id.in_([row.get("id") for row in state.parameters])
+    return where if where is not None else table.c.id.isnot(None)
+
+
 @event.listens_for(Session, "do_orm_execute")
 def _bulk(state: ORMExecuteState) -> Any:
     """An ``update()`` or ``delete()`` of a watched table: the rows it is about to touch are read and locked,
@@ -271,8 +290,7 @@ def _bulk(state: ORMExecuteState) -> Any:
     watched = WATCHED.get(getattr(table, "name", ""))
     if watched is None or not _on_postgres(state.session):
         return None
-    where = state.statement.whereclause
-    before = _rows(state.session, table, where if where is not None else table.c.id.isnot(None), lock=True)
+    before = _rows(state.session, table, _touched(state, table), lock=True)
     result = state.invoke_statement()
     after = _rows(state.session, table, table.c.id.in_(list(before))) if before and state.is_update else {}
     _compare(state.session, watched, before, after)
