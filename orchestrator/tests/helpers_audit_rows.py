@@ -33,3 +33,13 @@ def remove_workspace_audit(db: Any, workspace_id: Any) -> None:
                         "(SELECT id FROM audit_seals WHERE workspace_id = CAST(:ws AS uuid))"), ws)
         for table in ("audit_seals", "audit_receipts"):
             db.execute(text(f"DELETE FROM {table} WHERE workspace_id = CAST(:ws AS uuid)"), ws)  # noqa: S608 — two fixed names
+
+
+def forget_every_seal() -> None:
+    """After a test that signs: once an install has a signed seal it seals nothing without a key, and the next test
+    may have none."""
+    from core.database.database import engine
+
+    with engine.begin() as conn, maintenance(conn, RETENTION):
+        for table in ("audit_seal_rows", "audit_seals", "audit_receipts"):
+            conn.execute(text(f"DELETE FROM {table}"))  # noqa: S608 — three fixed names
