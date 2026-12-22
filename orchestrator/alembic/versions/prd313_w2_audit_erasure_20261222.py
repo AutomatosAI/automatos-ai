@@ -4,6 +4,7 @@
   ``services.audit_erasure`` does what an erasure asks for, and checks daily for one it missed.
 * ``actor_erased`` and ``content_erased``: that a person's right to erasure emptied a part of a row.
 * ``audit_receipts``: what is kept when rows go.
+* An index on who acted, built without locking the table.
 
 Safe to run again, and on a database that ``create_all`` made. ``downgrade`` puts the foreign keys back, so it first
 does to rows of a missing workspace or person what they would have done. The receipts go with their table.
@@ -18,6 +19,18 @@ branch_labels = None
 depends_on = None
 
 _PARTS = ("actor_erased", "content_erased")
+_INDEX = "ix_audit_logs_user"
+
+
+def _index_who_acted() -> None:
+    """An index whose build was cut short is there and not valid, so it is dropped first."""
+    with op.get_context().autocommit_block():
+        invalid = op.get_bind().execute(sa.text(
+            "SELECT 1 FROM pg_index i JOIN pg_class c ON c.oid = i.indexrelid "
+            "WHERE c.relname = :name AND NOT i.indisvalid"), {"name": _INDEX}).first()
+        if invalid:
+            op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {_INDEX}")
+        op.execute(f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {_INDEX} ON audit_logs (user_id) WHERE user_id IS NOT NULL")
 
 
 def upgrade() -> None:
@@ -38,10 +51,12 @@ def upgrade() -> None:
         )
         op.create_index("ix_audit_receipts_workspace_id", "audit_receipts", ["workspace_id"])
     op.execute("SET LOCAL lock_timeout TO DEFAULT")
+    _index_who_acted()
 
 
 def downgrade() -> None:
     op.execute("SET LOCAL lock_timeout = '10s'")
+    op.execute(f"DROP INDEX IF EXISTS {_INDEX}")
     op.execute("DROP TABLE IF EXISTS audit_receipts")
     for part in _PARTS:
         op.execute(f"ALTER TABLE audit_logs DROP COLUMN IF EXISTS {part}")

@@ -30,14 +30,15 @@ logger = logging.getLogger(__name__)
 # A workspace may have rows a moment before it is saved itself.
 _SETTLED = timedelta(days=1)
 STILL_A_MEMBER = "still_a_member"
+_PEOPLE_A_DAY = 100  # each is one read of the whole log
 
 # The first look: rows that may name them. ``Named.is_in`` decides.
 _MAY_NAME = text(r"""
-    SELECT id, action, resource_type, resource_id, resource_name, details FROM audit_logs
+    SELECT id, workspace_id, action, resource_type, resource_id, resource_name, details FROM audit_logs
     WHERE (CAST(:ws AS uuid) IS NULL OR workspace_id = CAST(:ws AS uuid)) AND NOT content_erased
       AND (lower(resource_id) = ANY(CAST(:ids AS text[]))
            OR EXISTS (SELECT 1 FROM unnest(CAST(:said AS text[])) word
-                      WHERE strpos(lower(concat_ws(' ', resource_id, resource_name, details::text)), word) > 0)
+                      WHERE strpos(lower(concat_ws(' ', resource_id, resource_name, details::text)), lower(word)) > 0)
            OR EXISTS (SELECT 1 FROM unnest(CAST(:numbers AS text[])) number
                       WHERE details::text ~ ('\m' || regexp_replace(number, '\W', '\\\&', 'g') || '\M')))
 """)
@@ -48,7 +49,7 @@ _FORGET_WHO = text("""
 """)
 _FORGET_WHAT = text("""
     UPDATE audit_logs SET resource_id = NULL, resource_name = NULL, details = '{}'::jsonb, content_erased = true
-    WHERE id = ANY(CAST(:rows AS integer[])) RETURNING workspace_id
+    WHERE id = ANY(CAST(:rows AS integer[])) AND NOT content_erased RETURNING workspace_id
 """)
 
 
@@ -68,12 +69,20 @@ def erase_subject(db: Session, workspace_id: Any, *subject_ids: str, reference: 
     an account here, the rows they made are theirs too, unless they are still a member: an admin could
     otherwise wipe a colleague's trail, or their own, while the work goes on. The answer says so."""
     given = {subject_id.strip() for subject_id in subject_ids if subject_id.strip()}
-    account = _account_of(db, {each.lower() for each in given if "@" in each})
-    if account is not None and _is_member(db, workspace_id, account):
-        return {"rows_they_made": 0, "rows_that_named_them": 0, "kept": STILL_A_MEMBER}
-    if account is not None:
-        return erase_person(db, account, workspace_id=workspace_id, reference=reference)
-    return erase_ids(db, workspace_id, *given, reference=reference)
+    accounts = _accounts_of(db, {each.lower() for each in given if "@" in each})
+    answer: Dict[str, Any] = {"rows_they_made": 0, "rows_that_named_them": 0}
+    done = []
+    for account in accounts.values():
+        if _is_member(db, workspace_id, account):
+            answer["kept"] = STILL_A_MEMBER
+        else:
+            done.append(erase_person(db, account, workspace_id=workspace_id, reference=reference))
+    if others := {each for each in given if each.lower() not in accounts}:
+        done.append(erase_ids(db, workspace_id, *others, reference=reference))
+    for part in done:
+        answer["rows_they_made"] += part["rows_they_made"]
+        answer["rows_that_named_them"] += part["rows_that_named_them"]
+    return answer
 
 
 def erase_ids(db: Session, workspace_id: Any, *given: str, reference: str) -> Dict[str, Any]:
@@ -85,13 +94,12 @@ def erase_ids(db: Session, workspace_id: Any, *given: str, reference: str) -> Di
 def close_workspace(db: Session, workspace_id: Any) -> int:
     """Delete the workspace's rows and the receipts about them, and leave one receipt that says so."""
     ws = {"ws": str(workspace_id)}
-    first, last, count = db.execute(text(
-        "SELECT min(created_at), max(created_at), count(*) FROM audit_logs WHERE workspace_id = CAST(:ws AS uuid)"
-    ), ws).one()
-    if not count:
-        return 0
     with maintenance(db, ERASURE):
-        db.execute(text("DELETE FROM audit_logs WHERE workspace_id = CAST(:ws AS uuid)"), ws)
+        first, last, count = db.execute(text(
+            "WITH gone AS (DELETE FROM audit_logs WHERE workspace_id = CAST(:ws AS uuid) RETURNING created_at) "
+            "SELECT min(created_at), max(created_at), count(*) FROM gone"), ws).one()
+        if not count:
+            return 0
         db.execute(text("DELETE FROM audit_receipts WHERE workspace_id = CAST(:ws AS uuid) AND kind <> :closed"),
                    {**ws, "closed": WORKSPACE_CLOSED})
     give_receipt(db, WORKSPACE_CLOSED, workspace_id, first_row_at=first.isoformat(), last_row_at=last.isoformat(),
@@ -100,7 +108,9 @@ def close_workspace(db: Session, workspace_id: Any) -> int:
 
 
 def tidy(db: Session, *, now: Optional[datetime] = None) -> Dict[str, int]:
-    """The rows of a workspace that is gone, and who made a row when their account is gone. Commits each one."""
+    """The rows of a workspace that is gone, and who made a row when their account is gone. Commits each one.
+    Of such an account only the number is left to look for: what it was called went with it. So whatever deletes
+    a person calls ``erase_person`` first."""
     settled = {"before": (now or datetime.now(timezone.utc)) - _SETTLED}
     workspaces = db.execute(text(
         "SELECT DISTINCT workspace_id FROM audit_logs a WHERE workspace_id IS NOT NULL AND created_at < :before "
@@ -111,12 +121,14 @@ def tidy(db: Session, *, now: Optional[datetime] = None) -> Dict[str, int]:
         db.commit()
     people = db.execute(text(
         "SELECT DISTINCT user_id FROM audit_logs a WHERE user_id IS NOT NULL AND created_at < :before "
-        "AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = a.user_id)"), settled).scalars().all()
+        "AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = a.user_id) LIMIT :most"),
+        {**settled, "most": _PEOPLE_A_DAY}).scalars().all()
     for user_id in people:
         erase_person(db, user_id)
         db.commit()
     if workspaces or people:
-        logger.warning("[audit] tidied after %d workspace(s) and %d account(s) deleted some other way",
+        logger.warning("[audit] tidied after %d workspace(s) and %d account(s) deleted some other way; rows by others "
+                       "may still name those people",
                        len(workspaces), len(people))
     return {"workspaces": len(workspaces), "rows": removed, "people": len(people)}
 
@@ -142,11 +154,22 @@ def _forget(db: Session, who: Named, workspace_id: Any, reference: str) -> Dict[
 
 def _person(db: Session, user_id: int) -> Named:
     found = db.execute(text("SELECT * FROM users WHERE id = :id"), {"id": user_id}).mappings().first() or {}
-    called = {column: str(found.get(column) or "").strip().lower() for column in ("email", "clerk_user_id", "username", "name")}
+    written = {column: str(found.get(column) or "").strip() for column in ("email", "clerk_user_id", "username", "name")}
+    called = {column: value.lower() for column, value in written.items()}
     words = {word for column in ("email", "clerk_user_id") if (word := called[column])}
     names = {name for name in (called["username"], called["name"]) if name} - words
     return Named(words=frozenset(words | {name for name in names if "@" in name}), names=frozenset(names),
-                 account=user_id, memberships=frozenset(_memberships(db, user_id)))
+                 account=user_id, memberships=frozenset(_memberships(db, user_id)),
+                 workspaces=frozenset(_workspaces(db, user_id)), as_written=frozenset(filter(None, written.values())))
+
+
+def _workspaces(db: Session, user_id: int) -> List[str]:
+    """Those they were part of: a member, now or before, or the owner, or somebody who did something there."""
+    return list(db.execute(text(
+        "SELECT CAST(workspace_id AS text) FROM workspace_members WHERE user_id = :id UNION "
+        "SELECT CAST(id AS text) FROM workspaces WHERE owner_id = :id UNION "
+        "SELECT CAST(workspace_id AS text) FROM audit_logs WHERE workspace_id IS NOT NULL AND (user_id = :id "
+        "OR details->>'removed_user_id' = CAST(:id AS text))"), {"id": user_id}).scalars())
 
 
 def _memberships(db: Session, user_id: int) -> List[str]:
@@ -157,11 +180,11 @@ def _memberships(db: Session, user_id: int) -> List[str]:
         "AND details->>'removed_user_id' = CAST(:id AS text)"), {"id": user_id}).scalars()]
 
 
-def _account_of(db: Session, emails: set[str]) -> Optional[int]:
+def _accounts_of(db: Session, emails: set[str]) -> Dict[str, int]:
     if not emails:
-        return None
-    return db.execute(text("SELECT id FROM users WHERE lower(email) = ANY(:emails) LIMIT 1"),
-                      {"emails": sorted(emails)}).scalar()
+        return {}
+    return {email: account for email, account in db.execute(
+        text("SELECT lower(email), id FROM users WHERE lower(email) = ANY(:emails)"), {"emails": sorted(emails)})}
 
 
 def _is_member(db: Session, workspace_id: Any, account: int) -> bool:

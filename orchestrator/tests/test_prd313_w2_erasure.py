@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from core.database.database import SessionLocal, engine
@@ -89,7 +90,8 @@ def test_the_rows_they_made_say_what_happened_and_not_who(db, world, other):
     {"action": "room:member_left", "resource_type": "room", "details": {"newOwnerUserId": "#id"}},
     {"action": "task:updated", "resource_type": "task", "details": {"after": {"owner_user_id": "#id"}}},
     {"action": "task:updated", "resource_type": "task", "details": {"asked_by": "user:{id}"}},
-    {"action": "agent:updated", "resource_name": "Ben Okoro"},
+    {"action": "member:updated", "resource_type": "member", "resource_name": "Ben Okoro"},
+    {"action": "agent:updated", "details": {"reviewer": "#id"}},
     {"action": "agent:updated", "details": {"owner": {"from": "Ben Okoro", "to": None}}},
     {"action": "document:created", "resource_type": "document", "resource_name": "CV of {email}.pdf"},
 ])
@@ -103,6 +105,7 @@ def test_a_row_that_names_them_loses_what_it_says(db, world, other, fields):
             return ben
         return value.format(id=ben, email=email, EMAIL=email.upper()) if isinstance(value, str) else value
 
+    _row(db, world, by=ben)  # a name counts where they have been
     row_id = _row(db, world, by=world.person, **filled(fields))
     assert erase_person(db, ben)["rows_that_named_them"] == 1
     db.commit()
@@ -115,7 +118,11 @@ def test_a_row_that_names_them_loses_what_it_says(db, world, other, fields):
     {"resource_id": "{id}", "resource_name": "Ada"},                                    # an agent with that number
     {"details": {"agent_id": "#id", "changed": ["name"]}},
     {"details": {"member": {"type": "agent", "id": "#id"}}},
+    {"resource_name": "Ben Okoro"},                                                     # an agent called that
+    {"details": {"name": "Ben Okoro"}},
+    {"details": {"max_users": "#id", "retry_limit_per_user": "#id", "ruby": "#id"}},      # a limit, not an account
     {"details": {"email": "not{email}"}},                                                # someone else's address
+    {"details": {"email": "{email}.au"}},
     {"details": {"note": "ben okoro"}},                                                 # a name where none is expected
     {"details": {"after": {"count": "#id"}}},
 ])
@@ -126,6 +133,28 @@ def test_a_row_about_something_else_is_left_alone(db, world, other, fields):
     erase_person(db, ben)
     db.commit()
     assert _read(db, row_id).content_erased is False
+
+
+def test_a_name_counts_only_where_they_were(db, world, other):
+    ben, _ = other
+    with committed_world() as elsewhere:
+        _row(db, world, by=ben)
+        said = {"details": {"owner": "Ben Okoro"}}
+        here, there = _row(db, world, by=world.person, **said), _row(db, elsewhere, by=elsewhere.person, **said)
+        erase_person(db, ben)
+        db.commit()
+        assert [_read(db, row).content_erased for row in (here, there)] == [True, False]
+
+
+@pytest.mark.parametrize("name", ['Dana "DJ" Lee', "A\\B_100%", "Éloïse Đặng"])
+def test_a_name_is_found_however_the_database_writes_it(db, world, other, name):
+    ben, _ = other
+    db.execute(text("UPDATE users SET name = :name WHERE id = :id"), {"name": name, "id": ben})
+    _row(db, world, by=ben)
+    row = _row(db, world, by=world.person, details={"owner_name": name})
+    erase_person(db, ben)
+    db.commit()
+    assert _read(db, row).content_erased is True
 
 
 def test_a_membership_that_ended_does_not_link_their_rows(db, world, other):
@@ -193,6 +222,30 @@ def test_somebody_who_has_left_is_erased_by_their_address(db, world, other):
     assert erase_subject(db, world.workspace, email.upper(), reference=REFERENCE)["rows_they_made"] == 1
     db.commit()
     assert _read(db, row).user_id is None
+
+
+def test_every_id_in_a_request_is_looked_for(db, world, other):
+    ben, email = other
+    rows = [_row(db, world, by=ben), _row(db, world, details={"customer_id": "customer-9"}), _row(db, world, by=world.person)]
+    answer = erase_subject(db, world.workspace, email, "customer-9", world.email, reference=REFERENCE)
+    db.commit()
+    assert answer == {"rows_they_made": 1, "rows_that_named_them": 1, "kept": STILL_A_MEMBER}
+    assert [(row.actor_erased, row.content_erased) for row in (_read(db, each) for each in rows)] == [
+        (True, False), (False, True), (False, False)]
+
+
+def test_a_connectors_own_number_is_not_a_customers(db, world):
+    row = _row(db, world, resource_type="connector", details={"external_id": "4242", "kind": "jira"})
+    assert erase_subject(db, world.workspace, "4242", reference=REFERENCE)["rows_that_named_them"] == 0
+    assert _read(db, row).content_erased is False
+
+
+def test_a_row_for_a_workspace_that_does_not_exist_is_refused(db):
+    assert AuditService(db).save(str(uuid.uuid4()), None, "agent:created") is None
+    AuditService(db).add(str(uuid.uuid4()), None, "agent:created")
+    with pytest.raises(IntegrityError):
+        db.commit()
+    db.rollback()
 
 
 def test_the_request_is_recorded_without_the_name(db, world, monkeypatch):
@@ -286,7 +339,8 @@ def test_an_export_holds_the_log_and_its_receipts(db, world):
 def test_the_daily_check_finds_what_was_deleted_some_other_way(db, world):
     later = datetime.now(timezone.utc) + timedelta(days=2)
     gone, nobody = str(uuid.uuid4()), 2_000_000_000
-    db.add(AuditLog(workspace_id=gone, user_id=None, actor_type="system", action="agent:created"))
+    db.execute(text("INSERT INTO audit_logs (workspace_id, actor_type, action) VALUES (:ws, 'system', 'agent:created')"),
+               {"ws": gone})
     db.commit()
     orphan = _row(db, world, by=nobody, details={"removed_user_id": nobody})
     kept = _row(db, world, by=world.person)
@@ -324,5 +378,5 @@ def test_the_setting_ends_with_its_block_and_its_transaction(db):
 
 
 def test_nobody_is_named_by_an_empty_identity():
-    row = {"action": "a", "resource_type": "user", "resource_id": "1", "resource_name": "", "details": {"name": "", "user_id": None}}
+    row = {"workspace_id": None, "action": "a", "resource_type": "user", "resource_id": "1", "resource_name": "", "details": {"name": "", "user_id": None}}
     assert Named().is_in(row) is False

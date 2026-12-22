@@ -5,6 +5,7 @@ from typing import Any, Iterator, Mapping, Optional
 
 from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, Index, Integer, String, event, false, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import func
 
@@ -18,6 +19,9 @@ logger = logging.getLogger(__name__)
 # How long a row written after the fact waits for a lock before it is counted as lost.
 LOCK_TIMEOUT_MS = 3000
 _TEXT_COLUMNS = ("actor_type", "action", "resource_type", "resource_id", "resource_name", "ip_address", "user_agent")
+
+
+_IS_HERE = "SELECT 1 FROM workspaces WHERE id = CAST({} AS uuid)"
 
 
 class AuditLog(Base):
@@ -69,6 +73,8 @@ class AuditLog(Base):
         # columns. Migration prd196_audit_logs_ws_created_idx creates the same
         # index in prod; declared here so create_all-based test DBs match.
         Index("ix_audit_logs_workspace_created", "workspace_id", "created_at"),
+        # The rows one person made (PRD-313 §4.7): the erasure of their account, and the daily check.
+        Index("ix_audit_logs_user", "user_id", postgresql_where=text("user_id IS NOT NULL")),
         # Only post-erasure governance receipts and NULL-workspace retention sweep
         # summaries may omit workspace_id; all other audit writers stay fail-closed.
         CheckConstraint(
@@ -78,8 +84,22 @@ class AuditLog(Base):
     )
 
 @event.listens_for(AuditLog, "before_insert")
-def _storable(_mapper: Any, _connection: Any, row: AuditLog) -> None:
-    """Every row, whoever built it, is cut and cleaned to what its columns hold (PRD-313 US-101)."""
+def _storable(_mapper: Any, connection: Any, row: AuditLog) -> None:
+    """Every row, whoever built it, is cut and cleaned to what its columns hold (PRD-313 US-101), and is refused
+    for a workspace that does not exist."""
+    if row.workspace_id is not None and connection.dialect.name == "postgresql":
+        _refuse_nowhere(row, connection.execute(text(_IS_HERE.format("(:ws)")), {"ws": str(row.workspace_id)}).scalar())
+    _clean(row)
+
+
+def _refuse_nowhere(row: AuditLog, found: Any) -> None:
+    """What the foreign key did, for a new row only."""
+    if not found:
+        raise IntegrityError("INSERT INTO audit_logs", {"workspace_id": str(row.workspace_id)},
+                             LookupError("an audit row names a workspace that does not exist"))
+
+
+def _clean(row: AuditLog) -> None:
     for name in _TEXT_COLUMNS:
         setattr(row, name, fit(getattr(row, name), AuditLog.__table__.columns[name].type.length))
     row.details = clean_details(row.details)
@@ -89,7 +109,9 @@ def write_with_cursor(cursor: Any, row: AuditLog) -> None:
     """``row`` in the transaction of a psycopg2 cursor, for the few writers that hold one instead of a session."""
     from psycopg2.extras import Json
 
-    _storable(None, None, row)
+    _clean(row)
+    cursor.execute(_IS_HERE.format("(%s)"), (str(row.workspace_id),))
+    _refuse_nowhere(row, cursor.fetchone())
     given = {c.name: getattr(row, c.name) for c in AuditLog.__table__.columns if getattr(row, c.name) is not None}
     values = {**given, "workspace_id": str(row.workspace_id), "details": Json(row.details)}
     columns, named = ", ".join(values), ", ".join(f"%({name})s" for name in values)
