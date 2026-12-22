@@ -27,7 +27,7 @@ from core.models.tool_assignments import WorkspaceToolConfig
 from core.services.api_key_service import ApiKeyService
 from tests.helpers_prd313 import as_person, committed_world, signed_in_api
 
-SECRET = "sk-prd313-never-in-a-row"
+PLANTED = "sk-prd313-never-in-a-row"
 
 
 @pytest.fixture
@@ -49,7 +49,7 @@ def _only(world, action):
 
 def _no_secret(world, *secrets):
     said = json.dumps([[row.details, row.resource_name, row.resource_id] for row in world.rows()])
-    for secret in (SECRET, *secrets):
+    for secret in (PLANTED, *secrets):
         assert secret not in said
 
 
@@ -66,7 +66,7 @@ def _credential(db, world):
     db.add(kind)
     db.flush()
     login = Credential(name="Mail login", credential_type_id=kind.id, workspace_id=world.workspace,
-                       encrypted_data=SECRET, environment="production")
+                       encrypted_data=PLANTED, environment="production")
     db.add(login)
     db.commit()
     return login
@@ -74,7 +74,7 @@ def _credential(db, world):
 
 def test_a_credential_changed_used_and_deleted(world, db):
     login = _credential(db, world)
-    login.encrypted_data = SECRET + "2"
+    login.encrypted_data = PLANTED + "2"
     db.commit()
     login.test_status = "ok"  # a check, not a change
     db.commit()
@@ -93,12 +93,12 @@ def test_a_credential_changed_used_and_deleted(world, db):
 @pytest.mark.asyncio
 async def test_a_token_refreshed_by_itself_is_not_a_change_a_new_one_is(world, db):
     login = _credential(db, world)
-    fresh = httpx.MockTransport(lambda _: httpx.Response(200, json={"access_token": SECRET, "expires_in": 3600}))
-    data = {"refresh_token": SECRET, "provider": "example", "token_url": "https://93.184.216.34/token"}
+    fresh = httpx.MockTransport(lambda _: httpx.Response(200, json={"access_token": PLANTED, "expires_in": 3600}))
+    data = {"refresh_token": PLANTED, "provider": "example", "token_url": "https://93.184.216.34/token"}
     await oauth2_pkce._refresh_locked(db, credential=login, cred_data=data, workspace_id=world.workspace,
                                       acting_user_id=None, transport=fresh)
     assert [r.action for r in world.rows()] == ["credential:created"]
-    login.encrypted_data = SECRET + "2"
+    login.encrypted_data = PLANTED + "2"
     db.commit()
     assert _only(world, "credential:updated").details == {"changed": ["encrypted_data"]}
 
@@ -119,12 +119,12 @@ def test_an_api_key_made_used_and_revoked(world, db):
 
 
 def test_a_channel_connected_paused_and_removed_by_route(world, db):
-    channel = ChannelConnection(workspace_id=world.workspace, platform="telegram", config={"bot_token": SECRET},
-                                status="active", mode="polling", webhook_url=f"https://x.test/{SECRET}")
+    channel = ChannelConnection(workspace_id=world.workspace, platform="telegram", config={"bot_token": PLANTED},
+                                status="active", mode="polling", webhook_url=f"https://x.test/{PLANTED}")
     db.add(channel)
     db.commit()
     api = signed_in_api(as_person(world), channels_api.router, sign_in=get_request_context_hybrid)
-    assert api.put(f"/api/channels/{channel.id}", json={"config": {"bot_token": SECRET + "2"}}).status_code == 200
+    assert api.put(f"/api/channels/{channel.id}", json={"config": {"bot_token": PLANTED + "2"}}).status_code == 200
     assert api.post(f"/api/channels/{channel.id}/stop").status_code == 200
     assert api.delete(f"/api/channels/{channel.id}").status_code == 200
     replaced, stopped = world.rows("channel:updated")
@@ -174,7 +174,7 @@ def test_a_connected_app_and_its_sync_are_in_their_workspaces_log(world, db):
     connection = ComposioConnection(entity_id=entity.id, app_name="GOOGLEDRIVE", status="pending")
     db.add(connection)
     db.commit()
-    connection.status, connection.connection_id = "active", SECRET
+    connection.status, connection.connection_id = "active", PLANTED
     db.add(CloudSyncConfig(connection_id=connection.id, root_folder_path="/Clients/Ada", sync_enabled=True))
     db.commit()
     changed = _only(world, "app_connection:updated")
