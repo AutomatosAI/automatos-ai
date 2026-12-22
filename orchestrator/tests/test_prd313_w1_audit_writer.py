@@ -96,6 +96,13 @@ def test_log_neither_commits_nor_rolls_back_its_callers_work(engine, db, workspa
     assert len(_rows(engine, workspace)) == 1
 
 
+def test_a_failed_log_undoes_nothing_when_the_callers_session_has_one_connection(engine, workspace):
+    with engine.connect() as conn, conn.begin(), Session(bind=conn) as db:
+        _rename(db, workspace)
+        assert AuditService(db).log(workspace, NOBODY, ACTION) is None
+        assert db.execute(text("SELECT name FROM workspaces WHERE id = :id"), {"id": workspace}).scalar_one() == "After"
+
+
 def test_log_gives_up_on_a_lock_its_caller_holds(engine, db, workspace, monkeypatch):
     monkeypatch.setattr("core.workspaces.audit.LOCK_TIMEOUT_MS", 200)
     db.execute(text("SELECT id FROM workspaces WHERE id = :id FOR UPDATE"), {"id": workspace})
@@ -131,13 +138,14 @@ def test_a_long_name_or_an_odd_value_does_not_stop_a_change(engine, db, workspac
         workspace, None, ACTION, resource_name="n" * 900 + "\x00", resource_type="t" * 80, user_agent="u" * 900,
         ip_address="1" * 90,
         details={"nul": "a\x00b", "half": "\ud800", "nan": math.nan, "at": datetime(2026, 12, 22, tzinfo=timezone.utc),
-                 "price": Decimal("2.50"), "id": uuid.UUID(int=1), "set": {"b", "a"}, 7: object(), "raw": b"secret"},
+                 "price": Decimal("2.50"), "id": uuid.UUID(int=1), "set": {"b", "a"}, "huge": 10**5000, 7: object(), "raw": b"secret"},
     )
     db.commit()
     (row,) = _rows(engine, workspace)
     assert (len(row.resource_name), len(row.resource_type), len(row.user_agent), len(row.ip_address)) == (255, 50, 500, 45)
     assert row.details["nul"] == "ab" and row.details["nan"] == "nan" and row.details["price"] == "2.50"
     assert row.details["set"] == ["a", "b"] and row.details["7"] == "<object>" and row.details["raw"] == "<bytes>"
+    assert row.details["huge"] == "<int>"
     assert _name(engine, workspace) == "After"
 
 

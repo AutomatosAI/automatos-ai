@@ -1,7 +1,7 @@
 """PRD-313 US-101: make an audit row storable, so that bad input never stops the change it records.
 
 A change to stored data fails when its audit row cannot be written (PRD-313 D2). The row must
-therefore not fail over a long name, a NUL character or a value JSON has no form for. ``cleaned``
+therefore not fail over a long name, a NUL character or a value JSON has no form for. ``clean_details``
 runs on every ``audit_logs`` insert, whoever built the row.
 """
 from __future__ import annotations
@@ -20,6 +20,8 @@ logger = logging.getLogger(__name__)
 # ``details`` larger than this keeps its size and its field names, and drops its values.
 MAX_DETAILS_BYTES = 64 * 1024
 MAX_DEPTH = 12
+# Python refuses to print an integer past a few thousand digits; one this long is no id and no count.
+MAX_INT_BITS = 256
 TRUNCATED = "truncated"
 _AS_TEXT = (UUID, Decimal, datetime, date, time)
 
@@ -39,8 +41,10 @@ def fit(value: Any, length: Optional[int]) -> Any:
 
 def _scalar(value: Any) -> Any:
     """One value as JSON holds it; a kind JSON has no form for is named by its type, never printed."""
-    if value is None or isinstance(value, (bool, int)):
+    if value is None or isinstance(value, bool):
         return value
+    if isinstance(value, int):
+        return value if value.bit_length() <= MAX_INT_BITS else "<int>"
     if isinstance(value, float):
         return value if math.isfinite(value) else str(value)
     if isinstance(value, str):

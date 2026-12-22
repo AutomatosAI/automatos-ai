@@ -174,7 +174,9 @@ class AuditService:
 def own_session(db: Any) -> Iterator[Session]:
     """A new session on ``db``'s database. It gives up on a lock the caller may be holding, rather than
     wait for it for ever."""
-    session = Session(bind=db.get_bind(), expire_on_commit=False)
+    # On a session bound to one connection there is no second transaction to have: a savepoint inside the
+    # caller's keeps a failure here from undoing the caller's work.
+    session = Session(bind=db.get_bind(), expire_on_commit=False, join_transaction_mode="create_savepoint")
     try:
         if session.get_bind().dialect.name == "postgresql":
             session.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT_MS}ms'"))
