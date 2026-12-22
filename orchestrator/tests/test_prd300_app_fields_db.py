@@ -229,7 +229,8 @@ def listing(db, ws, report, monkeypatch):
     f.cache_action(db, app, action)
     db.commit()
     source = choices_module.ChoiceSource(app=app, param="property", action=action, rows="/accountSummaries",
-                                         each="/propertySummaries", id="/property", name="/displayName")
+                                         each="/propertySummaries", id="/property", name="/displayName",
+                                         id_form=r"sites/[0-9]+")
     monkeypatch.setattr(choices_module, "CHOICE_SOURCES", (source,))
     fake = _ByAction({action: r.result_of(SUMMARIES), report[1]: r.result_of(REPORT)})
     monkeypatch.setattr(feed_run, "default_executor", lambda: fake)
@@ -258,4 +259,5 @@ def test_a_listing_action_the_workspace_may_not_run_leaves_the_choices_out_and_s
     answer = _call(sources.list_dashboard_sources_tool, db, ws, app=report[0], search=report[1])
 
     assert "choices" not in answer["app"] and listing[1].calls == []
-    assert len(answer["app"]["cut"]) == 1 and listing[0] in answer["app"]["cut"][0]
+    (said,) = answer["app"]["cut"]
+    assert said.startswith("The choices for property could not be read: ") and listing[0] in said

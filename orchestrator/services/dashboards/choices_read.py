@@ -23,6 +23,13 @@ logger = logging.getLogger(__name__)
 
 PARAM_KEY, ERROR_KEY = "param", "error"
 NOT_READ = "The choices for {param} could not be read just now: give its value, or try again in a moment."
+REFUSED = "The choices for {param} could not be read: {why}"
+
+
+def _refused(source: ChoiceSource, why: str) -> Dict[str, Any]:
+    """The failed read of ``source``'s choices, its sentence naming the parameter first: a refusal of the listing
+    speaks of a feed the caller never wrote."""
+    return {PARAM_KEY: source.param, ERROR_KEY: REFUSED.format(param=source.param, why=why)}
 
 
 async def read_choices(caller: PageCaller, source: ChoiceSource, *, db_work: DbWork,
@@ -33,18 +40,18 @@ async def read_choices(caller: PageCaller, source: ChoiceSource, *, db_work: DbW
         feed = await db_work(admit_trial, caller, listing_definition(source))
         call = await db_work(tool_call_of, caller.workspace_id, feed)
         if call.problem is not None:
-            return {PARAM_KEY: source.param, ERROR_KEY: call.problem.message}
+            return _refused(source, call.problem.message)
         called = await call_action(source.app, source.action, feed.source["params"], caller.workspace_id, call.label,
                                    executor or feed_run.default_executor(), f"the choices of {source.param}")
     except PageProblem as problem:
-        return {PARAM_KEY: source.param, ERROR_KEY: problem.message}
+        return _refused(source, problem.message)
     except Exception:  # a failed listing never fails the sources answer; the detail goes to the log
         logger.exception("[dashboards] the choices of %s in workspace %s could not be read", source.param,
                          caller.workspace_id)
         return {PARAM_KEY: source.param, ERROR_KEY: NOT_READ.format(param=source.param)}
     if called.failed is not None:
-        return {PARAM_KEY: source.param, ERROR_KEY: called.failed}
+        return _refused(source, called.failed)
     return {PARAM_KEY: source.param, CHOICES_KEY: choices_in(called.answer, source)}
 
 
-__all__ = ["ERROR_KEY", "NOT_READ", "PARAM_KEY", "read_choices"]
+__all__ = ["ERROR_KEY", "NOT_READ", "PARAM_KEY", "REFUSED", "read_choices"]

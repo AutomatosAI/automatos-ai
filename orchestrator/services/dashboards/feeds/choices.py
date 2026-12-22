@@ -8,12 +8,14 @@ action. Ids and names only, never a figure; Auto, a server key and an agent fill
 Which listing action answers which parameter is declared here (``CHOICE_SOURCES``): a parameter's name never says
 it (GA's ``property`` is listed under ``propertySummaries``). A source names the app, the parameter, the listing
 action, the pointer to its list (``rows``), the pointer to a list inside each item when the things are nested
-(``each``: GA lists accounts, each with its properties), and the pointers to a thing's id and name. A thing with no
-text id is skipped; one with no name is named by its id; an id seen twice is listed once. At most ``CHOICES_MAX``
-are listed, each name cut to ``NAME_MAX`` characters.
+(``each``: GA lists accounts, each with its properties), the pointers to a thing's id and name, and the form its id
+must have (``id_form``). A thing whose id is not text of that form is skipped; one with no name is named by its id; an
+id seen twice is listed once. Names are the app's text, so each is one line: control characters and line breaks
+become spaces, runs of spaces one. At most ``CHOICES_MAX`` are listed, each name cut to ``NAME_MAX`` characters.
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any, Dict, Iterable, Iterator, List, Optional, Tuple
 
@@ -23,6 +25,7 @@ CHOICES_MAX = 25
 NAME_MAX = 80
 CHOICES_KEY = "choices"
 LISTING_PROBE = "count"     # the shape a listing action is admitted with: it holds no field and no figure is kept
+_NOT_PLAIN = re.compile(r"[\x00-\x1f\x7f\u2028\u2029\s]+")
 
 
 @dataclass(frozen=True)
@@ -36,11 +39,13 @@ class ChoiceSource:
     each: Optional[str]
     id: str
     name: str
+    id_form: str
 
 
 CHOICE_SOURCES: Tuple[ChoiceSource, ...] = (
     ChoiceSource(app="GOOGLE_ANALYTICS", param="property", action="GOOGLE_ANALYTICS_LIST_ACCOUNT_SUMMARIES",
-                 rows="/accountSummaries", each="/propertySummaries", id="/property", name="/displayName"),
+                 rows="/accountSummaries", each="/propertySummaries", id="/property", name="/displayName",
+                 id_form=r"properties/[0-9]+"),
 )
 
 
@@ -69,14 +74,22 @@ def _things(answer: Any, source: ChoiceSource) -> Iterator[Any]:
 
 
 def _text(value: Any) -> Optional[str]:
-    return value.strip() if isinstance(value, str) and value.strip() else None
+    """``value`` as one line of plain text (module docstring), or None when it holds none."""
+    plain = _NOT_PLAIN.sub(" ", value).strip() if isinstance(value, str) else ""
+    return plain or None
+
+
+def _id_of(thing: Any, source: ChoiceSource) -> Optional[str]:
+    """The thing's id when it is text of the source's form, else None."""
+    value = read_pointer(thing, source.id)
+    return value if isinstance(value, str) and re.fullmatch(source.id_form, value) else None
 
 
 def choices_in(answer: Any, source: ChoiceSource) -> List[Dict[str, str]]:
     """The choices of ``source`` in a listing's answer: ``[{"id", "name"}]``, at most ``CHOICES_MAX``."""
     found: Dict[str, str] = {}
     for thing in _things(answer, source):
-        thing_id = _text(read_pointer(thing, source.id))
+        thing_id = _id_of(thing, source)
         if thing_id is None or thing_id in found:
             continue
         found[thing_id] = (_text(read_pointer(thing, source.name)) or thing_id)[:NAME_MAX]

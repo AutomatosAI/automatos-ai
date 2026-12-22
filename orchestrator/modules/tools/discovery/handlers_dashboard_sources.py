@@ -39,7 +39,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from modules.tools.discovery.dashboard_source_choices import with_choices
+from modules.tools.discovery.dashboard_source_choices import fewer_choices, with_choices
 from modules.tools.discovery.dashboard_source_datasource import datasource_answer
 from modules.tools.discovery.dashboard_source_search import ActionText, Found, found, search_words, short_what
 from modules.tools.discovery.dashboard_sources_overview import fitted_sources
@@ -224,6 +224,23 @@ def _sources(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Dict
     return {LISTED_KEY: listing, OFFSET_KEY: offset, CALLER_KEY: caller}
 
 
+def _keeps_its_input(answer: Mapping[str, Any]) -> bool:
+    """Whether a fitted answer of one action still holds what the action takes."""
+    actions = (answer.get("app") or {}).get("actions") or []
+    return len(actions) != 1 or "input" in actions[0]
+
+
+def fitted_with_choices(listing: Mapping[str, Any], offset: int) -> Answer:
+    """``fitted_listing``, with the choices made fewer, then left out, while they push the action's parameters out
+    of the answer (``dashboard_source_choices.fewer_choices``)."""
+    answer = fitted_listing(listing, offset)
+    for fewer in fewer_choices(listing):
+        if _keeps_its_input(answer):
+            break
+        answer = fitted_listing(fewer, offset)
+    return answer
+
+
 async def list_dashboard_sources_tool(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """platform_list_dashboard_sources: what a dashboard's feeds can read (module docstring)."""
     off = switched_off()
@@ -233,10 +250,10 @@ async def list_dashboard_sources_tool(db: Session, workspace_id: UUID, params: D
     if LISTED_KEY not in answer:
         return answer
     listing = await with_choices(answer[LISTED_KEY], answer[CALLER_KEY], db)
-    return await answered_off_loop(fitted_listing, NOT_LISTED, listing, answer[OFFSET_KEY])
+    return await answered_off_loop(fitted_with_choices, NOT_LISTED, listing, answer[OFFSET_KEY])
 
 
 __all__ = [
-    "ACTIONS_PER_CALL", "app_listing", "fitted_listing", "list_dashboard_sources_tool",
+    "ACTIONS_PER_CALL", "app_listing", "fitted_listing", "fitted_with_choices", "list_dashboard_sources_tool",
     "about_search", "in_window_order", "named_whole", "searched",
 ]
