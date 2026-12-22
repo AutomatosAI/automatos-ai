@@ -663,6 +663,7 @@
     {"match": "POST /api/v1/gdpr/erase-subject", "reason": "platform-admin"},
     {"match": "GET /api/v1/gdpr/export", "reason": "platform-admin"},
     {"match": "GET /api/v1/governance/audit-log", "reason": "platform-admin"},
+    {"match": "GET /api/v1/governance/audit-log/who", "reason": "platform-admin"},
     {"match": "GET /api/v1/governance/audit/anchor", "reason": "platform-admin"},
     {"match": "POST /api/v1/governance/audit/verify", "reason": "platform-admin"},
     {"match": "GET /api/v1/governance/budget", "reason": "platform-admin"},
