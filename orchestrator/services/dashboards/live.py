@@ -26,13 +26,13 @@ from sqlalchemy.orm import Session
 
 from config import config
 from core.auth.dependencies import RequestContext
-from core.models.dashboards import Dashboard, DashboardFeedValue
+from core.models.dashboards import Dashboard
 from services.a2ui_pages.catalogue import FEEDS_ROOT
 from services.a2ui_pages.document import dashboard_surface_id, data_model_update, with_data_model
 from services.dashboards.access import dashboard_to_change, opened_dashboard
 from services.dashboards.answers import dashboard_answer
 from services.dashboards.audit import REFRESH_ASKED, audit, seconds_since_last
-from services.dashboards.feed_rows import utc_now
+from services.dashboards.feed_rows import rows_of, utc_now
 from services.dashboards.feed_states import data_model_of, feed_states, refreshed_at
 from services.dashboards.opened import note_opened
 from services.dashboards.shown import feeds_by_key, shown_document
@@ -100,15 +100,13 @@ def refresh_dashboard(db: Session, caller: PageCaller, dashboard_id: Any) -> Dic
     """Make the dashboard's tool feeds due now (module docstring). Answers ``{"dashboard", "feeds",
     "next_tick_seconds"}``: its id, the keys made due and how often the timer ticks. The dashboard's row is locked
     first (``access.dashboard_to_change``), so two refreshes at once take turns and the second one reads the
-    first one's audit row."""
+    first one's audit row; its feed rows are then locked in ``feed_key`` order, as a save locks them
+    (``feed_rows`` module docstring)."""
     dashboard = dashboard_to_change(db, caller, dashboard_id)
     wait = seconds_left(seconds_since_last(db, dashboard.workspace_id, REFRESH_ASKED, str(dashboard.id)))
     if wait:
         raise RefreshTooSoon(wait)
-    rows = (db.query(DashboardFeedValue)
-            .filter(DashboardFeedValue.workspace_id == dashboard.workspace_id,
-                    DashboardFeedValue.dashboard_id == dashboard.id)
-            .all())
+    rows = rows_of(db, dashboard.workspace_id, dashboard.id, for_update=True).values()  # in feed_key order
     now = utc_now()
     for row in rows:
         row.next_run_at = now

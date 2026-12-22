@@ -134,31 +134,24 @@ def change_dashboard(db: Session, caller: PageCaller, dashboard_id: Any, title: 
 
 def delete_dashboard(db: Session, caller: PageCaller, dashboard_id: Any) -> Dict[str, Any]:
     """Delete the dashboard, all its versions and its stored feed values, a manager's act. Answers
-    ``{"deleted": <its id>, "versions": <how many versions went>}``."""
-    from services.dashboards.feed_rows import utc_now
+    ``{"deleted": <its id>, "versions": <how many versions went>}``. Locks in the order every writer of a
+    dashboard takes (``feed_realign``): its row, then its versions, then its feed rows in ``feed_key`` order, so
+    the deletes that follow wait on nobody."""
+    from services.dashboards.feed_rows import rows_of, utc_now
     from services.dashboards.telemetry.threshold_alerts import resolve_firing_alert_row
 
     dashboard = dashboard_to_change(db, caller, dashboard_id)
     check_author_known(caller)
     now = utc_now()
-    locked_rows = (
-        db.query(DashboardFeedValue)
-        .filter(
-            DashboardFeedValue.workspace_id == dashboard.workspace_id,
-            DashboardFeedValue.dashboard_id == dashboard.id,
-        )
-        .order_by(DashboardFeedValue.feed_key)
-        .with_for_update()
-        .all()
-    )
-    for fv in locked_rows:
+    its_versions = (db.query(PageDocument)
+                    .filter(PageDocument.workspace_id == dashboard.workspace_id,
+                            PageDocument.owner_kind == PAGE_OWNER_DASHBOARD,
+                            PageDocument.owner_id == str(dashboard.id)))
+    its_versions.order_by(PageDocument.id).with_for_update().all()
+    for fv in rows_of(db, dashboard.workspace_id, dashboard.id, for_update=True).values():
         if fv.alert_status == "firing":
             resolve_firing_alert_row(db, fv, now, reason="Dashboard deleted.")
-    versions = (db.query(PageDocument)
-                .filter(PageDocument.workspace_id == dashboard.workspace_id,
-                        PageDocument.owner_kind == PAGE_OWNER_DASHBOARD,
-                        PageDocument.owner_id == str(dashboard.id))
-                .delete(synchronize_session=False))
+    versions = its_versions.delete(synchronize_session=False)
     (db.query(DashboardFeedValue)
      .filter(DashboardFeedValue.workspace_id == dashboard.workspace_id,
              DashboardFeedValue.dashboard_id == dashboard.id)

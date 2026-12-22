@@ -9,7 +9,9 @@
    the parameters' time words resolved now (``shapes.times.resolved_params``), inside
    ``asyncio.wait_for(..., config.DASHBOARD_FEED_TIMEOUT_SECONDS)``;
 3. the answer taken out of the executor's result (``output_of``, as ``services/socials_results.py`` reads it);
-4. ``rows_of`` and ``shaped_answer``, then ``partial_said.run_partial``: ``partial`` when the answer looks cut off,
+4. off the event loop (``asyncio.to_thread``, ``shaped_in_bounds``): an answer larger than
+   ``config.DASHBOARD_FEED_MAX_ANSWER_BYTES`` as JSON is a failed run with ``TOO_LARGE``, never shaped; else
+   ``rows_of`` and ``shaped_answer``, then ``partial_said.run_partial``: ``partial`` when the answer looks cut off,
    when a figure may cover only the first page, or when the shape left rows out (rows not counted, rows dated in
    the future), with a sentence for each reason but the first, which the tile says itself; else ``ok``;
 5. ``feeds.unread_said.fields_said``: a field the shape names that no row has and the action's schema does not name
@@ -34,6 +36,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import json
 import logging
 import time
 from dataclasses import dataclass
@@ -69,6 +72,9 @@ NO_ANSWER = "{label} did not answer this time. The feed tries again at its next 
 TIMED_OUT = ("{label} took longer than {seconds} seconds to answer, so this run was stopped. The feed tries again "
              "at its next interval.")
 RUN_FAILED = "The feed could not be run this time. It tries again at its next interval."
+TOO_LARGE = ("{label} answered more than {megabytes:g} MB, more than a feed shapes. Ask it for less, with a filter or a "
+             "limit in the feed's parameters.")
+BYTES_PER_MEGABYTE = 1024 * 1024
 
 DbWork = Callable[..., Awaitable[Any]]
 
@@ -78,7 +84,11 @@ class FeedOutcome:
     """What one run of a feed gave: its state, the shaped data or nothing, a sentence for a person or nothing (for
     ``partial``, why the figures may not be the whole; ``partial_said``), how long it took, and (on request) the outline of the raw answer. ``note`` is for a person who tries the feed: a
     field the shape names that nothing was read from. ``declared_note`` is the one for a server key or an agent: what
-    the source's own description says of those fields, whatever came back (``feeds.unread_said``)."""
+    the source's own description says of those fields, whatever came back (``feeds.unread_said``). ``retry_after``
+    is how many seconds a live (datasource) feed's source asked to be left alone (its 429 ``Retry-After``, set by
+    the telemetry runner): the next run waits at least that long (``feed_claims.next_after``). A tool feed's run
+    leaves it None: the executor does not pass the provider's headers on, so a rate-limited tool feed backs off by
+    its interval like any failure."""
 
     status: str
     data: Optional[Dict[str, Any]]
@@ -88,6 +98,7 @@ class FeedOutcome:
     keys_hidden: bool = False
     note: Optional[str] = None
     declared_note: Optional[str] = None
+    retry_after: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -201,6 +212,23 @@ def shaped_outcome(feed: Feed, answer: Any, params: Mapping[str, Any], now: date
                        hidden, said.note, declared_note(feed.shape, output_schema))
 
 
+def answer_bytes(answer: Any) -> int:
+    """The size of an app's answer as compact JSON, in bytes (a value JSON cannot hold is counted as its text)."""
+    return len(json.dumps(answer, separators=(",", ":"), default=str).encode("utf-8"))
+
+
+def shaped_in_bounds(feed: Feed, answer: Any, params: Mapping[str, Any], now: datetime, started: float,
+                     known: Optional[FrozenSet[str]], output_schema: Any, label: str) -> FeedOutcome:
+    """``shaped_outcome``, unless the answer is larger than ``config.DASHBOARD_FEED_MAX_ANSWER_BYTES``: then a failed
+    run with ``TOO_LARGE``. Synchronous and CPU-bound, so a run calls it off the event loop."""
+    cap = int(config.DASHBOARD_FEED_MAX_ANSWER_BYTES)
+    if answer_bytes(answer) > cap:
+        logger.warning("[dashboards] the answer for the feed %s is over %d bytes and was not shaped", feed.key, cap)
+        return FeedOutcome(STATUS_FAILED, None, TOO_LARGE.format(label=label, megabytes=cap / BYTES_PER_MEGABYTE),
+                           took_since(started))
+    return shaped_outcome(feed, answer, params, now, started, known, output_schema)
+
+
 @dataclass(frozen=True)
 class Called:
     """What an app's action answered (``answer``), or the sentence for a person when it did not (``failed``)."""
@@ -238,8 +266,8 @@ async def _called(feed: Feed, workspace_id: Any, call: ToolCall, executor: Any, 
                                f"the feed {feed.key}")
     if called.failed is not None:
         return FeedOutcome(STATUS_FAILED, None, called.failed, took_since(started))
-    return shaped_outcome(feed, called.answer, params, now, started, call.known if with_outline else None,
-                          call.output_schema)
+    return await asyncio.to_thread(shaped_in_bounds, feed, called.answer, params, now, started,
+                                   call.known if with_outline else None, call.output_schema, call.label)
 
 
 async def run_tool_feed(feed: Feed, workspace_id: Any, *, db_work: DbWork, executor: Optional[Any] = None,
@@ -259,6 +287,6 @@ async def run_tool_feed(feed: Feed, workspace_id: Any, *, db_work: DbWork, execu
 
 __all__ = [
     "Called", "DbWork", "ENVELOPE_KEYS", "FeedOutcome", "NO_ANSWER", "OwnSessionExecutor", "RUN_FAILED", "STATUS_OK",
-    "STATUS_PARTIAL", "TIMED_OUT", "ToolCall", "default_executor", "feed_executor_type", "known_keys", "refusal_of",
-    "call_action", "run_tool_feed", "shaped_outcome", "tool_call_of",
+    "STATUS_PARTIAL", "TIMED_OUT", "TOO_LARGE", "ToolCall", "answer_bytes", "default_executor", "feed_executor_type",
+    "known_keys", "refusal_of", "call_action", "run_tool_feed", "shaped_in_bounds", "shaped_outcome", "tool_call_of",
 ]

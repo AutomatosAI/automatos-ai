@@ -50,7 +50,7 @@ def register_analytics_actions(registry: ActionRegistry) -> None:
     registry.register(ActionDefinition(
         name="platform_get_cost_breakdown",
         description=(
-            "Get cost breakdown by model, agent, or day. For raw token counts, "
+            "Get cost breakdown by model, agent, day, or work (what the spend paid for). For raw token counts, "
             "use platform_get_llm_usage instead. For a quick composite score, "
             "use platform_get_efficiency_score."
         ),
@@ -69,10 +69,13 @@ def register_analytics_actions(registry: ActionRegistry) -> None:
                 },
                 "group_by": {
                     "type": "string",
-                    "enum": ["model", "agent", "day", "day_and_route"],
+                    "enum": ["model", "agent", "day", "day_and_route", "work"],
                     "description": (
                         "How to group the cost breakdown. Defaults to 'model'. 'day_and_route' gives the cost "
-                        "per day of each route (model and serving provider): the routes, and a series of days."
+                        "per day of each route (model and serving provider): the routes, and a series of days. "
+                        "'work' gives the cost of one finished task, Mission and Playbook run (failed and "
+                        "cancelled ones included), each Playbook's runs and cost, and the spend by outcome: "
+                        "finished, failed, stopped, open, other. A missing average means no figure, not $0."
                     ),
                 },
             },
@@ -84,6 +87,7 @@ def register_analytics_actions(registry: ActionRegistry) -> None:
             "what are my costs?",
             "how much am I spending on LLM?",
             "cost breakdown by agent",
+            "what did my playbooks cost?",
         ],
     ))
 
