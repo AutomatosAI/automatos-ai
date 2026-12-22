@@ -3,8 +3,8 @@
 A run cannot resume in the middle (F140: it keeps no step's whole answer), so a run the limit stops ends there, with
 the reason, and the Playbook runs again from step 1 when the limit allows it, on the same card:
 
-* It changed nothing yet: its card is blocked with the reason, and ``release_playbook_holds`` (the board's dispatch
-  tick) starts it again by itself.
+* It changed nothing yet: its card is blocked with the reason, and ``release_playbook_holds`` starts it again by
+  itself (``services.budgets.releases``, and the board's dispatch tick).
 * It already changed something (a message sent, a record written): running it again would do that twice, so the
   owner is asked, as when a step asks them (``services.playbook_owner_ask``), and their answer runs it.
 * A limit stopped the run before it, too: the owner is asked, or it would be started and stopped in every period.
@@ -107,7 +107,7 @@ def release_playbook_holds(session_factory: Callable[[], Session]) -> List[HeldR
         allowed = {ws for ws in {row.workspace_id for row in held} if stop_reason(db, ws) is None}
         reruns = [_run_again_or_later(db, row.id) for row in held if row.workspace_id in allowed]
         return [rerun for rerun in reruns if rerun is not None]
-    except Exception:  # noqa: BLE001 — a release that fails must not stop the dispatch tick
+    except Exception:  # noqa: BLE001 — a release that fails must not stop the caller's tick
         logger.exception("[budget] held Playbook runs could not be read")
         return []
     finally:

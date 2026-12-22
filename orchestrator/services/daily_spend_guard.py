@@ -236,11 +236,12 @@ def release_spend_holds(db: Session) -> List[int]:
     """PRD-252 R3: send the tickets a spend hold parked back to Assigned once
     their workspace may start new work again (the ceiling was raised, or the
     window rolled over). The park said they would come back on their own, and
-    nothing brought them back. Called on each dispatch tick; commits only when
+    nothing brought them back. Called on each dispatch tick and by
+    ``services.budgets.releases``, which runs without board dispatch; commits only when
     it released something. Returns the released ticket ids."""
     try:
         return _release_spend_holds(db)
-    except Exception:  # noqa: BLE001 — a release that fails must not stop the dispatch tick
+    except Exception:  # noqa: BLE001 — a release that fails must not stop the caller's tick
         logger.exception("[spend-guard] could not release held tickets")
         db.rollback()
         return []

@@ -207,7 +207,7 @@ def test_every_enabled_service_starts_in_order_and_one_failing_stops_none(monkey
     assert started == ["PlaybookSchedulerService", "TaskReconciler", "WatchTicker", "MemoryJobScheduler",
                        "FieldPromotionJobScheduler", "EdgeBuilderScheduler", "ComposioSyncScheduler",
                        "ModelCatalogScheduler", "PromptRouteScheduler", "DashboardFeedsScheduler",
-                       "SandboxReaperScheduler",
+                       "SandboxReaperScheduler", "SpendingLimitReleases",
                        "scheduled tasks and reconcile",
                        "CoordinatorService"]
 

@@ -38,7 +38,7 @@ from core.models.review_entries import REVIEW
 from services.agent_last_run import refreshes_the_flag
 from services.board_events import notify_board_event
 from services.notification_events.review_pending import announce as announce_review_pending
-from services.budgets.playbook_holds import release_playbook_holds
+from services.budgets.releases import start_released_playbooks
 from services.daily_spend_guard import release_spend_holds
 from services.module_host.module_paused import NOT_PAUSED_SQL
 from services.pasted_data import pasted_data_rule
@@ -733,7 +733,6 @@ async def run_dispatch_loop(*, stop_event: Optional["asyncio.Event"] = None) -> 
     """
     from config import config
     from core.database.database import SessionLocal
-    from services.watch_rerun import launch_execution
 
     if not config.BOARD_DISPATCH_ENABLED:
         logger.info("[dispatch] BOARD_DISPATCH_ENABLED is false — loop not started")
@@ -762,9 +761,7 @@ async def run_dispatch_loop(*, stop_event: Optional["asyncio.Event"] = None) -> 
                     _launch_one(task)
                 for breach in tick["breached"]:
                     await _notify_sla_breach(breach)
-                # PRD-307: a Playbook run its workspace's spending limit stopped runs again once it may spend.
-                for run in await asyncio.to_thread(release_playbook_holds, SessionLocal):
-                    launch_execution(run)
+                await start_released_playbooks(SessionLocal)  # PRD-307; services.budgets.releases does it, too
             except Exception:  # noqa: BLE001 — a bad tick must never kill the loop
                 logger.exception("[dispatch] tick failed — continuing")
 
