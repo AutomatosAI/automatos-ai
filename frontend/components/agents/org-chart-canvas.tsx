@@ -1,6 +1,6 @@
 'use client'
 
-import React, { useCallback, useEffect, useMemo } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import ReactFlow, {
   Background,
   Controls,
@@ -10,9 +10,11 @@ import ReactFlow, {
   MarkerType,
   type Node,
   type Edge,
+  type ReactFlowInstance,
 } from 'reactflow'
 import 'reactflow/dist/style.css'
 import { OrgChartNode, type OrgChartNodeData } from './org-chart-node'
+import { NODE_HEIGHT, NODE_WIDTH, openingViewport } from './org-chart-view'
 
 // ── Types ─────────────────────────────────────────────────────
 
@@ -33,7 +35,6 @@ export interface OrgChartAgent {
 interface OrgChartCanvasProps {
   agents: OrgChartAgent[]
   edges: Array<{ from: number; to: number }>
-  onAgentSelect?: (agentId: number) => void
   className?: string
 }
 
@@ -41,10 +42,24 @@ const nodeTypes = { orgAgent: OrgChartNode }
 
 // ── Constants ────────────────────────────────────────────────
 
-const NODE_WIDTH = 220
-const NODE_HEIGHT = 120
 const GAP_X = 40
 const GAP_Y = 60
+const LINE_COLOUR = 'hsl(var(--muted-foreground) / 0.6)'
+
+/** PRD-315 2.8: the zoom buttons and the small map in the theme's colours, in both tones. */
+const CONTROLS_CLASS = [
+  'overflow-hidden rounded-lg border border-border',
+  '[&>button]:!border-border [&>button]:!bg-card [&>button]:!fill-foreground',
+  '[&>button:hover]:!bg-secondary',
+].join(' ')
+const MAP_CLASS = 'overflow-hidden rounded-lg border border-border !bg-card'
+const MAP_MASK = 'hsl(var(--muted) / 0.7)'
+
+function mapColour(node: Node<OrgChartNodeData>): string {
+  if (node.data.isSystemAgent) return 'hsl(var(--primary))'
+  if (node.data.status === 'active') return 'hsl(var(--success))'
+  return 'hsl(var(--muted-foreground))'
+}
 
 // ── Hierarchical tree layout ────────────────────────────────
 
@@ -133,12 +148,12 @@ function layoutTree(roots: TreeNode[]): { nodes: Node<OrgChartNodeData>[]; edges
         type: 'smoothstep',
         animated: false,
         style: {
-          stroke: 'hsl(0, 0%, 35%)',
+          stroke: LINE_COLOUR,
           strokeWidth: 1.5,
         },
         markerEnd: {
           type: MarkerType.ArrowClosed,
-          color: 'hsl(0, 0%, 35%)',
+          color: LINE_COLOUR,
           width: 12,
           height: 12,
         },
@@ -173,7 +188,35 @@ function layoutTree(roots: TreeNode[]): { nodes: Node<OrgChartNodeData>[]; edges
 
 // ── Component ───────────────────────────────────────────────
 
-export function OrgChartCanvas({ agents, edges: edgeList, onAgentSelect, className }: OrgChartCanvasProps) {
+/** Where the chart opens, and again when the team filter draws another chart; a person's own zoom is left alone. */
+function useOpeningView(nodes: Node<OrgChartNodeData>[], edges: Edge[]) {
+  const frame = useRef<HTMLDivElement>(null)
+  const [chart, setChart] = useState<ReactFlowInstance | null>(null)
+
+  useEffect(() => {
+    const box = frame.current
+    if (!chart || !box) return
+    chart.setViewport(openingViewport(nodes, edges, { width: box.clientWidth, height: box.clientHeight }))
+  }, [chart, nodes, edges])
+
+  // Tab moves from agent to agent: bring the one it lands on into view.
+  const showFocused = useCallback((event: React.FocusEvent<HTMLDivElement>) => {
+    const card = event.target.closest<HTMLElement>('.react-flow__node')
+    const node = chart?.getNode(card?.dataset.id ?? '')
+    if (!chart || !node || !event.target.matches(':focus-visible')) return
+    const { x, y } = node.position
+    chart.setCenter(x + NODE_WIDTH / 2, y + NODE_HEIGHT / 2, { zoom: chart.getZoom() })
+  }, [chart])
+
+  return { frame, setChart, showFocused }
+}
+
+/** The browser scrolls a clipped box to a focused card; the chart moves by its own view, so undo that scroll. */
+function undoScroll(event: React.UIEvent<HTMLDivElement>) {
+  event.currentTarget.scrollTo(0, 0)
+}
+
+export function OrgChartCanvas({ agents, edges: edgeList, className }: OrgChartCanvasProps) {
   const { layoutedNodes, layoutedEdges } = useMemo(() => {
     const trees = buildTree(agents, edgeList)
     const { nodes: ln, edges: le } = layoutTree(trees)
@@ -182,6 +225,7 @@ export function OrgChartCanvas({ agents, edges: edgeList, onAgentSelect, classNa
 
   const [nodes, setNodes, onNodesChange] = useNodesState(layoutedNodes)
   const [flowEdges, setEdges, onEdgesChange] = useEdgesState(layoutedEdges)
+  const { frame, setChart, showFocused } = useOpeningView(layoutedNodes, layoutedEdges)
 
   useEffect(() => {
     setNodes(layoutedNodes)
@@ -191,39 +235,26 @@ export function OrgChartCanvas({ agents, edges: edgeList, onAgentSelect, classNa
     setEdges(layoutedEdges)
   }, [layoutedEdges, setEdges])
 
-  const handleNodeClick = useCallback(
-    (_: React.MouseEvent, node: Node<OrgChartNodeData>) => {
-      onAgentSelect?.(node.data.id)
-    },
-    [onAgentSelect],
-  )
-
   return (
-    <div className={className} style={{ width: '100%', height: '100%', minHeight: 500 }}>
+    <div ref={frame} className={className} onFocus={showFocused}>
+      {/* Each card is a link of its own (PRD-315 2.29), so the box around it is not a tab stop too. */}
       <ReactFlow
         nodes={nodes}
         edges={flowEdges}
         nodeTypes={nodeTypes}
         onNodesChange={onNodesChange}
         onEdgesChange={onEdgesChange}
-        onNodeClick={handleNodeClick}
-        fitView
-        fitViewOptions={{ padding: 0.15 }}
+        onInit={setChart}
+        onScroll={undoScroll}
+        nodesFocusable={false}
+        edgesFocusable={false}
         minZoom={0.2}
         maxZoom={1.5}
         proOptions={{ hideAttribution: true }}
       >
-        <Background gap={20} size={1} color="hsl(0, 0%, 12%)" />
-        <Controls showInteractive={false} />
-        <MiniMap
-          nodeColor={(node) => {
-            const data = node.data as OrgChartNodeData
-            if (data.isSystemAgent) return 'hsl(16, 100%, 60%)'
-            if (data.status === 'active') return 'hsl(142, 71%, 45%)'
-            return 'hsl(0, 0%, 40%)'
-          }}
-          maskColor="rgba(0,0,0,0.7)"
-        />
+        <Background gap={20} size={1} color="hsl(var(--border))" />
+        <Controls showInteractive={false} className={CONTROLS_CLASS} />
+        <MiniMap nodeColor={mapColour} maskColor={MAP_MASK} className={MAP_CLASS} />
       </ReactFlow>
     </div>
   )

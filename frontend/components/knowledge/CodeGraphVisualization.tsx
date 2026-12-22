@@ -328,7 +328,7 @@ export function CodeGraphVisualization({ project, projectId }: CodeGraphVisualiz
         {/* Search */}
         <div className="flex gap-2">
           <div className="flex-1 relative">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+            <Search className="pointer-events-none z-10 absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
             <input
               type="text"
               placeholder="Enter symbol name (e.g., AgentFactory, execute_task)..."

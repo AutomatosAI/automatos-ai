@@ -24,6 +24,7 @@ import {
   answerBillingReads,
   answerBillingWrites,
   httpError,
+  leaveCardsOpen,
   ledgerPage,
   renderWithClient,
 } from './billing-fixtures'
@@ -77,6 +78,8 @@ async function openSwitch(plans: BillingPlans, planName: string, writes: Record<
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
+  leaveCardsOpen()
   requestMock.mockReset()
   postMock.mockReset()
   assign.mockReset()

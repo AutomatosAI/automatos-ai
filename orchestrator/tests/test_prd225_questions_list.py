@@ -82,6 +82,11 @@ class _FakeSession:
         columns = [e.key for e in entities] if entities[0] is not model else None
         return _Query([r for r in self.rows if isinstance(r, model)], self.stats, columns)
 
+    def execute(self, statement, params=None):
+        # PRD-315 2.1: which pending approvals still wait is read in SQL (tested on Postgres in
+        # test_prd315_expired_approvals.py). Here none does.
+        return SimpleNamespace(all=lambda: [])
+
 
 def _task(ws, tid, *, parent=None, status="assigned", title=None):
     return BoardTask(

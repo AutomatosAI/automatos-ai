@@ -4,14 +4,18 @@
  * PRD-293 US-405 — Settings → Models (Workspace). Top to bottom:
  *
  * 1. the agents that cannot run, drawn only when there are any, each with its reason and its fix;
- * 2. the default model, the model Auto runs on;
- * 3. one card per provider: the workspace's key (a secret, saved on its own), the fields it carries, "Use my key",
- *    the key's check, your own server's models and Azure's deployments;
- * 4. the limit to chosen models (`#model-limit`);
- * 5. every model the popup lists, to read and search (`?model=` opens one for an owner or admin; a reader is not
+ * 2. the default model, the model Auto runs on (`#model-default`);
+ * 3. the workspace's own providers, one card each: the workspace's key (a secret, saved on its own), the fields it
+ *    carries, "Use my key", the key's check, your own server's models and Azure's deployments;
+ * 4. "Add a provider": the providers the workspace does not use yet, each the same card inside it;
+ * 5. the limit to chosen models (`#model-limit`);
+ * 6. every model the popup lists, to read and search (`?model=` opens one for an owner or admin; a reader is not
  *    taken into a model's details by a link, as they can open none from the list either);
- * 6. for the operator, the cards "For the whole install": the three tiers, reranking, the install's keys, the
+ * 7. for the operator, one group "For the whole install": the three tiers, reranking, the install's keys, the
  *    model lists and the install's Azure deployments.
+ *
+ * The first two stay open: one is an alarm, the other the setting most people come for. Every other card starts
+ * closed with one line saying what it holds, and stays as the person left it in this browser (PRD-315 1.1, 1.10).
  *
  * The section's first read is the workspace's keys, its "use my key" switches and the model policy: its loading
  * shape, or its failed card with Retry and no form. Owners and admins change the workspace's part; editors and
@@ -19,20 +23,28 @@
  * are the install's, a right separate from the workspace role, so an operator who only reads this workspace still
  * uses them. Only the install's rows take part in Save; every key, switch and the default model save on their own.
  */
+import { useMemo } from 'react'
 import { useSearchParams } from 'next/navigation'
 
 import { CannotRunSection } from '@/components/settings/models/agents/cannot-run-section'
 import { AllModelsSection } from '@/components/settings/models/all-models-section'
+import { usableCount } from '@/components/settings/models/models-summary'
 import { useModelsSummary } from '@/components/settings/models/use-models-summary'
+import type { ModelsSummary } from '@/components/settings/models/use-models-summary'
 import { SectionFrame } from '@/components/settings/parts/section-frame'
 import type { LoadingCards } from '@/components/settings/parts/section-frame'
+import { OpenCloseAll } from '@/components/settings/parts/settings-card'
+import { useCardState } from '@/components/settings/parts/use-card-state'
+import type { CardState } from '@/components/settings/parts/use-card-state'
 import type { SectionBodyProps } from '@/components/settings/shell/section-bodies'
 import type { DraftArea } from '@/components/shared/page/draft/draft-registry'
+import { useProviderRegistry } from '@/hooks/use-provider-registry'
 import { MODELS_MODEL_PARAM } from '@/lib/settings/models-links'
-import { INSTALL_AREA_LABELS } from './copy'
+import { INSTALL_AREA_LABELS, SUMMARY_FAILED, modelsFromProviders } from './copy'
 import { DefaultModelCard } from './default-model-card'
 import { InstallCards } from './install-cards'
 import { LimitCard } from './limit-card'
+import { ALL_MODELS_CARD, LIMIT_CARD, MODELS_CARDS, modelsCardIds } from './models-cards'
 import { ModelsSide } from './models-side'
 import { ProviderCards } from './provider-cards'
 import { useInstallModels } from './use-install-models'
@@ -50,7 +62,22 @@ interface ModelsFrameProps {
   readonly install: InstallModels | null
 }
 
+/** The section's cards, closed until the person opens them, kept as they were left. */
+function useModelsCards(runsTheInstall: boolean): CardState {
+  const registry = useProviderRegistry()
+  const ids = useMemo(() => modelsCardIds(registry, runsTheInstall), [registry, runsTheInstall])
+  return useCardState(ids, 'closed', MODELS_CARDS)
+}
+
+/** The closed line of All models: "513 models from 4 providers", or that it could not be read. */
+function allModelsLine({ answer, failed }: ModelsSummary): string | undefined {
+  if (!answer) return failed ? SUMMARY_FAILED : undefined
+  const { models, providers } = usableCount(answer)
+  return modelsFromProviders(models, providers)
+}
+
 function ModelsFrame({ readOnly, install }: ModelsFrameProps) {
+  const cards = useModelsCards(install !== null)
   const models = useModelsRead()
   const summary = useModelsSummary()
   const asked = useSearchParams()?.get(MODELS_MODEL_PARAM) ?? null
@@ -61,12 +88,13 @@ function ModelsFrame({ readOnly, install }: ModelsFrameProps) {
     <>
       <CannotRunSection canMove={!readOnly} canManage={!readOnly} />
       <DefaultModelCard readOnly={readOnly} policy={policy} />
+      <OpenCloseAll cards={cards} />
       <ProviderCards keys={keys} policy={policy} ownKeyOn={models.ownKeyOn} installKeys={models.installKeys}
-        groups={summary.answer?.provider_groups ?? null} readOnly={readOnly} />
-      <LimitCard readOnly={readOnly} summary={summary.answer} />
-      <AllModelsSection linkedModel={linkedModel} />
+        groups={summary.answer?.provider_groups ?? null} settled={!summary.loading} readOnly={readOnly} cards={cards} />
+      <LimitCard readOnly={readOnly} summary={summary.answer} opening={cards.bind(LIMIT_CARD)} />
+      <AllModelsSection linkedModel={linkedModel} summary={allModelsLine(summary)} opening={cards.bind(ALL_MODELS_CARD)} />
       {install && (
-        <InstallCards install={install} policy={policy} installKeys={models.installKeys}
+        <InstallCards install={install} policy={policy} cards={cards} installKeys={models.installKeys}
           installKeysFailed={models.installKeysFailed} retryInstallKeys={models.retryInstallKeys} summary={summary.answer} />
       )}
     </>

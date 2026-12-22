@@ -49,13 +49,15 @@ def _report_status(result: Dict[str, Any]) -> str:
     return "ok" if result.get("status", SUCCESS) == SUCCESS else "warning"
 
 
-def _summary(findings: List[dict]) -> Optional[str]:
-    """The first finding's detail that is not an error."""
-    for finding in findings:
-        detail = finding.get("detail", "")
-        if detail and finding.get("check") != ERROR_CHECK:
-            return detail[:SUMMARY_MAX_CHARS] + "..." if len(detail) > SUMMARY_MAX_CHARS else detail
-    return None
+def summary_of(findings: List[dict]) -> Optional[str]:
+    """What the tick found, in its first finding's words; when it only stopped on an error, that error's sentence
+    (``heartbeat_outcome.FAILED_CHECK_SAYS``), so its notice says what happened (PRD-315 3.4)."""
+    said = [finding for finding in findings if finding.get("detail")]
+    first = next((finding for finding in said if finding.get("check") != ERROR_CHECK), said[0] if said else None)
+    if first is None:
+        return None
+    detail = first["detail"]
+    return detail[:SUMMARY_MAX_CHARS] + "..." if len(detail) > SUMMARY_MAX_CHARS else detail
 
 
 async def _file(db: Any, agent_id: int, workspace_id: str, result: Dict[str, Any]) -> None:
@@ -75,7 +77,7 @@ async def _file(db: Any, agent_id: int, workspace_id: str, result: Dict[str, Any
     filed = await ReportService(db, workspace_id).create_report(
         agent_id=agent_id, agent_name=agent_name, title=f"{agent_name} Heartbeat",
         content=heartbeat_report_content(agent_name, result, metrics), report_type="standup",
-        status=_report_status(result), summary=_summary(findings), metrics=metrics,
+        status=_report_status(result), summary=summary_of(findings), metrics=metrics,
         heartbeat_result_id=result.get("_heartbeat_result_id"),
     )
     if filed.get("success"):

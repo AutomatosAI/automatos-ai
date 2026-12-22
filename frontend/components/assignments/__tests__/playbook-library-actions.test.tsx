@@ -14,9 +14,9 @@ import type { ComponentType } from 'react'
 import type { PlaybookDialogsProps } from '@/components/workflows/playbook-dialogs'
 
 const nav = vi.hoisted(() => ({ push: vi.fn() }))
-const api = vi.hoisted(() => ({ getRecipeExecutions: vi.fn() }))
+const api = vi.hoisted(() => ({ getRecipeExecutions: vi.fn(), execute: vi.fn(), refetch: vi.fn() }))
 const toasts = vi.hoisted(() => ({ shown: vi.fn(), error: vi.fn() }))
-const library = vi.hoisted(() => ({ items: [] as Array<Record<string, unknown>> }))
+const library = vi.hoisted(() => ({ items: [] as Array<Record<string, unknown>>, failed: false }))
 
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: nav.push }),
@@ -26,8 +26,13 @@ vi.mock('next/navigation', () => ({
 vi.mock('@/hooks/use-mobile', () => ({ useIsMobile: () => false, useIsTabletOrBelow: () => false }))
 vi.mock('@/lib/auth-hooks', () => ({ useUser: () => ({ user: { id: 'u-1' } }) }))
 vi.mock('@/hooks/use-playbook-api', () => ({
-  useWorkflowPlaybooks: () => ({ data: { items: library.items, total: library.items.length }, isLoading: false, refetch: vi.fn() }),
-  useExecutePlaybook: () => ({ mutateAsync: vi.fn(), isPending: false }),
+  useWorkflowPlaybooks: () => ({
+    data: library.failed ? undefined : { items: library.items, total: library.items.length },
+    isLoading: false,
+    isError: library.failed,
+    refetch: api.refetch,
+  }),
+  useExecutePlaybook: () => ({ mutateAsync: api.execute, mutate: api.execute, isPending: false }),
 }))
 vi.mock('@/lib/api-client', () => ({ apiClient: { getRecipeExecutions: api.getRecipeExecutions } }))
 vi.mock('sonner', () => ({ toast: Object.assign(toasts.shown, { error: toasts.error }) }))
@@ -80,6 +85,9 @@ const noButton = (name: string) => expect(screen.queryByRole('button', { name })
 
 beforeEach(() => {
   library.items = [DIGEST, SYSTEM, FRESH]
+  library.failed = false
+  api.execute.mockReset()
+  api.refetch.mockReset()
   nav.push.mockReset()
   api.getRecipeExecutions.mockReset()
   toasts.shown.mockReset()
@@ -263,5 +271,62 @@ describe('the list view', () => {
 
     fireEvent.click(row)
     expect(nav.push).toHaveBeenCalledWith('/playbooks?id=weekly-digest-1')
+  })
+})
+
+describe('a Featured Playbook (PRD-315 2.22)', () => {
+  it('opens the Run dialog as every other card does, and starts no run', () => {
+    library.items = [{ ...DIGEST, is_featured: true }, FRESH]
+    const { container } = render(<PlaybooksBody />)
+    const strip = container.querySelector('.mkt-strip') as HTMLElement
+
+    fireEvent.click(within(strip).getByText('Weekly digest'))
+
+    expect(nav.push).toHaveBeenCalledTimes(1)
+    expect(nav.push).toHaveBeenCalledWith('/playbooks?id=weekly-digest-1')
+    expect(api.execute).not.toHaveBeenCalled()
+  })
+})
+
+describe('when a Playbook runs (PRD-315 2.21)', () => {
+  const scheduled = (cron: string) => ({ ...DIGEST, schedule_config: { type: 'cron', cron_expression: cron } })
+
+  it.each([
+    ['*/15 * * * *', /^Every 15 minutes$/],
+    ['0 9 * * 1-5', /^Weekdays at 09:00/],
+  ])('says %s in words, on the card and in the list', (cron, words) => {
+    library.items = [scheduled(cron)]
+    const { container } = render(<PlaybooksBody />)
+    expect(screen.getByText(words)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /List/ }))
+    expect(within(screen.getByRole('table')).getByText(words)).toBeInTheDocument()
+    expect(container).not.toHaveTextContent(cron)
+  })
+
+  it('shows a schedule it cannot put in words as it was written', () => {
+    library.items = [scheduled('5-20/5 9 * * 1#2')]
+    render(<PlaybooksBody />)
+    expect(screen.getByText('5-20/5 9 * * 1#2')).toBeInTheDocument()
+  })
+})
+
+describe('a library with nothing to list (PRD-315 3.5, 3.7)', () => {
+  it('with no Playbooks, is one card whose button makes the first one', () => {
+    library.items = []
+    const onCreate = vi.fn()
+    render(<PlaybooksBody onCreate={onCreate} />)
+    const card = screen.getByText('No playbooks yet').closest('.pg-panel') as HTMLElement
+    fireEvent.click(within(card).getByRole('button', { name: 'New playbook' }))
+    expect(onCreate).toHaveBeenCalledTimes(1)
+  })
+
+  it('that could not be read, says so and asks again', () => {
+    library.failed = true
+    render(<PlaybooksBody />)
+    expect(screen.getByRole('alert')).toHaveTextContent('Playbooks did not load')
+    expect(screen.queryByText('No playbooks yet')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(api.refetch).toHaveBeenCalledTimes(1)
   })
 })

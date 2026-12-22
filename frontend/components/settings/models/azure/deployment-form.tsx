@@ -5,7 +5,7 @@
  * named), which model it runs (typed, or chosen from the model popup in single mode), a shown name, and a
  * size used only when the model has no published one.
  */
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import type { FormEvent } from 'react'
 import { Loader2 } from 'lucide-react'
 
@@ -25,6 +25,8 @@ export interface DeploymentFormProps {
   busy: boolean
   onSave: (values: DeploymentFormValues) => void
   onCancel: () => void
+  /** Told whether a field holds something typed and not saved; false once the form closes. Pass a stable function. */
+  onTyped?: (typed: boolean) => void
 }
 
 interface FieldProps {
@@ -47,10 +49,19 @@ function Field({ id, label, hint, value, onChange, disabled = false, inputMode }
   )
 }
 
-export function DeploymentForm({ target, busy, onSave, onCancel }: DeploymentFormProps) {
+function differs(values: DeploymentFormValues, started: DeploymentFormValues): boolean {
+  return (Object.keys(values) as (keyof DeploymentFormValues)[]).some((field) => values[field] !== started[field])
+}
+
+export function DeploymentForm({ target, busy, onSave, onCancel, onTyped }: DeploymentFormProps) {
   const ids = useId()
   const [values, setValues] = useState<DeploymentFormValues>(target.values)
   const [choosing, setChoosing] = useState(false)
+  const typed = differs(values, target.values)
+  useEffect(() => {
+    onTyped?.(typed)
+    return () => onTyped?.(false)
+  }, [typed, onTyped])
   const set = (field: keyof DeploymentFormValues) => (value: string) => setValues((now) => ({ ...now, [field]: value }))
   const pick = (model: CatalogModel) => setValues((now) => ({ ...now, base_model: model.model_id }))
   const submit = (event: FormEvent) => {

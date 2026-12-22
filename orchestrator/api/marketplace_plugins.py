@@ -175,7 +175,7 @@ def _list_plugins_apply_filters(
         query = query.order_by(asc(MarketplacePlugin.name))
     else:
         query = query.order_by(desc(MarketplacePlugin.enable_count))
-    return query
+    return query.order_by(asc(MarketplacePlugin.id))  # PRD-315 3.8: equal rows keep one order, so no page repeats one
 
 
 def _list_plugins_items(db: Session, plugins: list) -> list:

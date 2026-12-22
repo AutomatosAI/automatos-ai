@@ -9,7 +9,7 @@
  */
 import { useCallback, useState, type PointerEvent, type ReactNode } from 'react'
 
-import { formatValue, type ValueFormat } from '@/lib/dashboards/format'
+import { dateValue, formatValue, readsAsMoment, type ValueFormat } from '@/lib/dashboards/format'
 
 export interface TipLine {
   readonly colour: string
@@ -74,6 +74,12 @@ function entryColour(entry: TipEntry): string {
   return entry.color ?? 'currentColor'
 }
 
+/** A point's name as read: a moment as "21 Dec, 09:00" (PRD-315 2.10), anything else as given. */
+function pointName(label: unknown): string {
+  if (label === undefined) return ''
+  return readsAsMoment(label) ? dateValue(label, true) : String(label)
+}
+
 /** The chart library's readout: its point's name and each series' value. */
 export function ChartTip({ active, payload, label, format }: ChartTipProps) {
   if (active !== true || payload === undefined || payload.length === 0) return null
@@ -82,7 +88,7 @@ export function ChartTip({ active, payload, label, format }: ChartTipProps) {
     name: String(entry.name ?? ''),
     value: formatValue(entry.value, format),
   }))
-  return <TipView content={{ title: label === undefined ? '' : String(label), lines }} />
+  return <TipView content={{ title: pointName(label), lines }} />
 }
 
 interface Placed {

@@ -11,6 +11,7 @@ import { useState } from 'react'
 
 import { SettingRow } from '@/components/settings/parts/setting-row'
 import { editsSinceSave } from '@/components/settings/parts/edits-since-save'
+import { WORKSPACE_CATEGORY, settingAnchor } from '@/components/settings/shell/settings-register'
 import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
 import { DraftRefusal } from '@/components/shared/page/draft/draft-model'
 import { useChangeProactiveSettings } from '@/hooks/use-proactive-settings'
@@ -47,7 +48,7 @@ function CapRow({ name, values, settings, readOnly, onChange }: CapRowProps) {
   return (
     <SettingRow
       label={label} keyName={name} readOnly={readOnly} value={String(settings.caps[name])} testId={`proactive-cap-${name}`}
-      lockedReason={readOnly ? WHO_CAN_CHANGE : undefined}
+      lockedReason={readOnly ? WHO_CAN_CHANGE : undefined} id={settingAnchor(WORKSPACE_CATEGORY, `proactive.caps.${name}`)}
       help={<span className={fits ? undefined : 'text-destructive'}>{help}</span>}
       control={(ids) => <NumberControl ids={ids} value={values[name]} invalid={!fits} onChange={(next) => onChange(name, next)} />}
     />

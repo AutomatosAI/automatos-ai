@@ -13,9 +13,10 @@ export interface PopupKeyFormProps {
   group: ModelGroup
   onSaved: (provider: string) => void
   onCancel: () => void
+  onTyped?: (holds: boolean) => void
 }
 
-export function PopupKeyForm({ group, onSaved, onCancel }: PopupKeyFormProps) {
+export function PopupKeyForm({ group, onSaved, onCancel, onTyped }: PopupKeyFormProps) {
   return (
     <div data-testid="popup-key-form">
       <ApiKeyForm
@@ -23,6 +24,7 @@ export function PopupKeyForm({ group, onSaved, onCancel }: PopupKeyFormProps) {
         header={<h3 className="text-base font-semibold">{addKeyFor(group.label)}</h3>}
         onSaved={() => onSaved(group.provider)}
         onCancel={onCancel}
+        onTyped={onTyped}
       />
     </div>
   )

@@ -2,15 +2,17 @@
  * The answers Settings → Models' tests read: the workspace's keys, its "use my key" switches, the model policy
  * with why each control is locked, whether the install holds each key, the model Auto runs on, the provider
  * registry and the install's model rows. Each test file mocks the modules itself; this file builds the data,
- * routes the reads and draws the section. The install's default model is openai / model-a (each file's
- * `fetchPlatformDefaultRoute` mock answers it).
+ * routes the reads and draws the section, its cards closed as they start (`renderModels`) or all open
+ * (`openModels`). The install's default model is openai / model-a (each file's `fetchPlatformDefaultRoute` mock
+ * answers it).
  */
 import type { ReactNode } from 'react'
 import type { Mock } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 
 import type { ApiKeyOut } from '@/components/settings/api-keys-types'
+import { OPEN_ALL } from '@/components/settings/parts/parts-copy'
 import type { ProviderRegistry, ProviderSpec } from '@/hooks/use-provider-registry'
 import type { ModelPolicy, ModelPolicyControl } from '@/lib/api/model-policy'
 import type { SystemSetting } from '@/lib/api/system-settings'
@@ -166,4 +168,16 @@ export function renderModels(isOperator: boolean, readOnly = false, extra: React
       {extra}
     </QueryClientProvider>,
   )
+}
+
+/** The section with every card open (PRD-315 1.1: they start closed), for a test about what is inside them. */
+export async function openModels(isOperator: boolean, readOnly = false, extra: ReactNode = null) {
+  const view = renderModels(isOperator, readOnly, extra)
+  fireEvent.click(await screen.findByText(OPEN_ALL, {}, { timeout: 3000 }))
+  return view
+}
+
+/** The buttons that change something, without the ones that only open and close a card. */
+export function actionButtons(inside: HTMLElement): HTMLElement[] {
+  return within(inside).queryAllByRole('button').filter((button) => !button.hasAttribute('aria-expanded'))
 }

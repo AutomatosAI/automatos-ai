@@ -2,17 +2,26 @@
  * PRD-293 §4.5 — a card that opens and closes: its header is a button with `aria-expanded`; closed, it shows its
  * title, the summary passed in and the "Changed" and "Unsaved" marks, and its rows are hidden but kept; Open all
  * and Close all open and close every card a section lists; a card marked always open has no button. The cards'
- * state starts closed or open, as the section says.
+ * state starts closed or open, as the section says for all of them or for each (what is kept: ./open-folds.test.tsx).
  */
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import { OpenCloseAll, SettingsCard } from '../settings-card'
-import { useCardState, type CardsStart } from '../use-card-state'
+import { useCardState, type CardsStart, type CardsStartOf } from '../use-card-state'
 
 const IDS = ['model', 'thinking'] as const
 
-function Section({ start, changed = false, unsaved = false }: { readonly start: CardsStart; readonly changed?: boolean; readonly unsaved?: boolean }) {
+/** The model needs a person: it starts open, the other card closed. */
+const modelFirst = (id: string): CardsStart => (id === 'model' ? 'open' : 'closed')
+
+interface SectionProps {
+  readonly start: CardsStartOf
+  readonly changed?: boolean
+  readonly unsaved?: boolean
+}
+
+function Section({ start, changed = false, unsaved = false }: SectionProps) {
   const cards = useCardState(IDS, start)
   return (
     <div>
@@ -89,6 +98,16 @@ describe('a card that opens and closes', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Close all' }))
     expect(header('Model')).toHaveAttribute('aria-expanded', 'false')
     expect(header('Thinking')).toHaveAttribute('aria-expanded', 'false')
+  })
+})
+
+describe('a section that says how each card starts (PRD-315 1.9)', () => {
+  it('starts the one that needs a person open, and it can still be closed', () => {
+    render(<Section start={modelFirst} />)
+    expect(header('Model')).toHaveAttribute('aria-expanded', 'true')
+    expect(header('Thinking')).toHaveAttribute('aria-expanded', 'false')
+    fireEvent.click(header('Model'))
+    expect(header('Model')).toHaveAttribute('aria-expanded', 'false')
   })
 })
 

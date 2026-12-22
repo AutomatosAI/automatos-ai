@@ -42,6 +42,8 @@ Design notes:
 * **Held by the caller** (``holding``): inside the block, the named events are
   not sent at all. The report a ticket's ending files holds its
   ``report_submitted``, since the ticket's own notice said the same thing.
+* **One notice in each place** (``core.services.notification_once``): inside that
+  block a destination one dispatch reached is skipped by the next (PRD-315 3.4).
 """
 
 from __future__ import annotations
@@ -57,6 +59,7 @@ from sqlalchemy import text
 
 from core.services.notification_columns import fit_columns
 from core.services.notification_links import notice_url
+from core.services.notification_once import already_told, mark_told, target_of
 from core.services.notification_service import send_workspace_notification
 
 logger = logging.getLogger(__name__)
@@ -396,11 +399,13 @@ class NotificationDispatcher:
         missed: list[dict[str, Any]] = []
         for pref in prefs:
             destination = _live_destination(pref)
-            if destination is None:
+            target = target_of(pref, destination, notice.user_id)
+            if destination is None or already_told(target):
                 continue
             fired, row_id = await self._fire_logged(notice, pref, destination)
             if fired:
                 dispatched.append(fired)
+                mark_told(target)
             elif destination in _OUTSIDE_DESTINATIONS:
                 missed.append({**pref, "destination": destination})
             notification_id = notification_id or row_id
@@ -432,7 +437,8 @@ class NotificationDispatcher:
         """Log the outside sends that did not go out and post the notice in the bell.
 
         The bell row is for the person the first missed row belongs to (None: the whole
-        workspace). Returns whether it was written, and its id.
+        workspace). Returns whether it was written, and its id: not when that bell already
+        says what happened (``notification_once``).
         """
         logger.warning(
             _NOT_DELIVERED,
@@ -440,8 +446,13 @@ class NotificationDispatcher:
             ", ".join(pref["destination"] for pref in missed),
             self.workspace_id,
         )
+        bell = target_of(missed[0], _IN_APP, notice.user_id)
+        if already_told(bell):
+            return False, None
         try:
-            return True, self._bell_row(notice, missed[0].get("user_id", notice.user_id))
+            row_id = self._bell_row(notice, missed[0].get("user_id", notice.user_id))
+            mark_told(bell)
+            return True, row_id
         except Exception:  # the dispatcher never raises
             logger.exception(
                 "[Dispatcher] The bell row for undelivered event_type=%s failed ws=%s",

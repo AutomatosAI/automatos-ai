@@ -17,7 +17,9 @@ vi.mock('@/components/workspace-provider', () => ({
 }))
 
 import { resetProviderRegistryCache } from '@/hooks/use-provider-registry'
-import { ASK_FOR_A_KEY, CHANGE_THE_LIST, INSTALL_LOCKED, SEARCH_MODELS, SHOW_NO_TOOLS, WORKSPACE_LIMITED } from '../model-copy'
+import {
+  ASK_FOR_A_KEY, CHANGE_THE_LIST, INSTALL_LOCKED, NO_WORKING_KEY, SEARCH_MODELS, SHOW_NO_TOOLS, WORKSPACE_LIMITED,
+} from '../model-copy'
 import { ModelPopup } from '../model-popup'
 import type { ModelPurpose } from '../model-types'
 import {
@@ -55,6 +57,13 @@ async function row(modelId: string): Promise<HTMLElement> {
   }, WAIT)
 }
 
+/** Opens a closed provider's group: what it says and offers is drawn only then (PRD-315 1.3). */
+function openGroup(provider: string): HTMLElement {
+  const closed = group(provider)
+  fireEvent.click(within(closed).getByRole('button', { expanded: false }))
+  return closed
+}
+
 function hasRow(modelId: string): boolean {
   return screen.queryAllByTestId('model-row').some((element) => element.getAttribute('data-model') === modelId)
 }
@@ -72,16 +81,22 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('the groups', () => {
-  it('draws callable providers first and the closed one last, saying what a key would add', async () => {
+  it('draws callable providers first and the closed one last, saying what a key would add once it is opened', async () => {
     renderPopup()
     await row('claude-sonnet')
     expect(groupsInOrder()).toEqual(['anthropic', 'openai'])
     const closed = group('openai')
     expect(closed).toHaveAttribute('data-callable', 'false')
-    expect(within(closed).getByText('A key would add 40 models.')).toBeInTheDocument()
-    expect(within(closed).getByText('No key for this provider. Add one in Settings.')).toBeInTheDocument()
-    expect(within(closed).getByRole('button', { expanded: false })).toBeInTheDocument()
+    expect(within(closed).getByRole('button', { expanded: false })).toHaveTextContent(NO_WORKING_KEY)
+    expect(within(closed).queryByTestId('closed-group-info')).toBeNull()
     expect(hasRow('gpt-x')).toBe(false)
+
+    openGroup('openai')
+    // Each of its models gives the reason too, so what the group says is read in the group's own box.
+    const said = within(within(closed).getByTestId('closed-group-info'))
+    expect(said.getByText('A key would add 40 models.')).toBeInTheDocument()
+    expect(said.getByText('No key for this provider. Add one in Settings.')).toBeInTheDocument()
+    expect(hasRow('gpt-x')).toBe(true)
   })
 
   it('marks the suggested model of a provider, and only that one', async () => {
@@ -104,6 +119,7 @@ describe('Add a key', () => {
   it('is a button for an owner or admin', async () => {
     renderPopup()
     await row('claude-sonnet')
+    openGroup('openai')
     expect(await screen.findByRole('button', { name: 'Add a key for OpenAI' }, WAIT)).toBeInTheDocument()
     expect(screen.queryByText(ASK_FOR_A_KEY)).toBeNull()
   })
@@ -112,6 +128,7 @@ describe('Add a key', () => {
     ws.role = 'editor'
     renderPopup()
     await row('claude-sonnet')
+    openGroup('openai')
     await waitFor(() => expect(screen.getByText(ASK_FOR_A_KEY)).toBeInTheDocument(), WAIT)
     expect(screen.queryByRole('button', { name: /add a key/i })).toBeNull()
   })
@@ -120,6 +137,7 @@ describe('Add a key', () => {
     ws.loading = true
     renderPopup()
     await row('claude-sonnet')
+    openGroup('openai')
     expect(screen.getByTestId('key-control-pending')).toBeInTheDocument()
     expect(screen.queryByText(ASK_FOR_A_KEY)).toBeNull()
     expect(screen.queryByRole('button', { name: /add a key/i })).toBeNull()
@@ -130,6 +148,7 @@ describe('Add a key', () => {
     resetProviderRegistryCache()
     renderPopup()
     await row('claude-sonnet')
+    openGroup('openai')
     await waitFor(() => expect(screen.queryByTestId('key-control-pending')).toBeNull(), WAIT)
     expect(screen.queryByText(ASK_FOR_A_KEY)).toBeNull()
     expect(screen.queryByRole('button', { name: /add a key/i })).toBeNull()
@@ -142,6 +161,7 @@ describe('Add a key', () => {
     })
     const onPick = renderPopup()
     await row('claude-sonnet')
+    openGroup('openai')
     fireEvent.click(await screen.findByRole('button', { name: 'Add a key for OpenAI' }, WAIT))
 
     expect(screen.getByTestId('popup-key-form')).toHaveTextContent('Add a key for OpenAI')

@@ -2,8 +2,8 @@
 
 /**
  * PRD-287 §4.4 — one provider's models. A callable provider is drawn open with who pays; a provider
- * with no working key is drawn closed, saying so in words and with a lock, with what a key would
- * add. The header toggles the group, and its state is announced (`aria-expanded`).
+ * with no working key is drawn closed, saying so in words and with a lock; opened, it says why, what a
+ * key would add, and offers one. The header toggles the group, and its state is announced (`aria-expanded`).
  */
 import { useId } from 'react'
 import { ChevronDown, ChevronRight, Lock } from 'lucide-react'
@@ -68,11 +68,13 @@ export function ProviderGroupSection({ group, open, onToggle, permission, onAddK
         </button>
       </h3>
       <div id={`${ids}-body`} className="space-y-2">
-        {!group.callable && group.info && <ClosedGroupInfo group={group} permission={permission} onAddKey={onAddKey} />}
+        {open && !group.callable && group.info && (
+          <ClosedGroupInfo group={group} permission={permission} onAddKey={onAddKey} mode={mode} />
+        )}
         {open && group.models.length > 0 && (
           <ul className="space-y-2">
             {group.models.map((model) => (
-              <ModelRow key={model.id} model={model} mode={mode} onDetails={onDetails} />
+              <ModelRow key={model.id} model={model} mode={mode} permission={permission} onDetails={onDetails} />
             ))}
           </ul>
         )}

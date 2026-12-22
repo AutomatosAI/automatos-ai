@@ -14,7 +14,7 @@
  * agents that still cannot run. When there is any of that, the form shows it (`KeyFollowUp`, with "Move them
  * too") in its place, and `onSaved` runs on "Done"; otherwise `onSaved` runs at once, as before.
  */
-import { useId, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import type { FormEvent, ReactNode } from 'react'
 import { toast } from 'sonner'
 import { Loader2 } from 'lucide-react'
@@ -47,17 +47,24 @@ export interface ApiKeyFormProps {
   /** A key was saved and did not fail its check. */
   onSaved: (saved: ApiKeyOut) => void
   onCancel: () => void
+  /** Whether something is typed and not saved; false again when the form goes. Must keep its identity. */
+  onTyped?: (holds: boolean) => void
 }
 
 const ADD_KEY_LABEL = 'Add Key'
 
-export function ApiKeyForm({ fixedProvider: provider, header, onSaved, onCancel }: ApiKeyFormProps) {
+export function ApiKeyForm({ fixedProvider: provider, header, onSaved, onCancel, onTyped }: ApiKeyFormProps) {
   const ids = useId()
   const registry = useProviderRegistry()
   const [apiKey, setApiKey] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [endpoint, setEndpoint] = useState('')
   const [workspaceId, setWorkspaceId] = useState('')
+  const typed = [apiKey, displayName, endpoint, workspaceId].some((value) => value.trim() !== '')
+  useEffect(() => {
+    onTyped?.(typed)
+    return () => onTyped?.(false)
+  }, [onTyped, typed])
   const endpointHint = endpointPlaceholder(registry, provider)
   const workspaceHint = workspaceIdPlaceholder(registry, provider)
   // PRD-285: your own model server may need no key; its address field is "Address".

@@ -39,6 +39,9 @@ from core.auth.scopes import DOCUMENTS_READ, DOCUMENTS_WRITE
 from core.auth.server_key_gate import (
     is_server_key, request_context_or_server_key, require_workspace_permission_or_server_key,
 )
+from api.document_counts import (
+    FAILED_STATUS, FINISHED_STATUSES, UNKNOWN_STATUS, scope_counts, team_counts, with_statuses,
+)
 from api.document_search import (
     SEARCH_MAX_LIMIT, aggregated_results, grouped_hits, in_team_scope, search_ask, track_search,
 )
@@ -418,7 +421,7 @@ def _list_documents_query(db, ctx, status, file_type, search, team, source_type,
 
     # Apply filters
     if status:
-        query = query.filter(Document.status == status)
+        query = with_statuses(query, status)
     if file_type:
         query = query.filter(Document.file_type == file_type)
     if content_hash:
@@ -498,7 +501,7 @@ def list_documents(
                 file_type=doc.file_type,
                 file_size=doc.file_size,
                 content_hash=doc.content_hash,
-                status=doc.status,
+                status=doc.status or UNKNOWN_STATUS,
                 chunk_count=doc.chunk_count,
                 tags=doc.tags or [],
                 description=doc.description,
@@ -575,47 +578,16 @@ def unpin_document_from_chat(
 def document_team_counts(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
+    team: Optional[str] = None,
 ):
-    """PRD-158 S3: per-team document counts, aggregated server-side over ALL docs
-    in the workspace (not the paginated ≤100 page). Teams are normalized
-    (lowercased) so mixed-case team_access collapses into one count.
+    """PRD-158 S3: per-team document counts over ALL the workspace's documents, not one page of
+    them (api/document_counts). ``scope`` counts what ``GET /api/documents/`` lists for the same
+    ``team``: how many, their chunks, and how many in each status (PRD-315 3.3).
 
     Registered before GET /{document_id} so the literal path isn't captured.
     """
-    rows = db.execute(
-        text(
-            "SELECT LOWER(TRIM(ta)) AS team, COUNT(DISTINCT d.id) AS cnt "
-            "FROM documents d, unnest(d.team_access) ta "
-            "WHERE d.workspace_id = CAST(:ws AS uuid) AND TRIM(ta) <> '' "
-            "GROUP BY LOWER(TRIM(ta)) ORDER BY team"
-        ),
-        {"ws": str(ctx.workspace_id)},
-    ).fetchall()
-    counts = {r.team: int(r.cnt) for r in rows}
-
-    untagged = db.execute(
-        text("SELECT COUNT(*) FROM documents WHERE workspace_id = CAST(:ws AS uuid) AND team_access = '{}'"),
-        {"ws": str(ctx.workspace_id)},
-    ).scalar()
-    total = db.execute(
-        text("SELECT COUNT(*) FROM documents WHERE workspace_id = CAST(:ws AS uuid)"),
-        {"ws": str(ctx.workspace_id)},
-    ).scalar()
-    # PRD-164 S3 (Q58): agent outputs surface as a team-like scope in the
-    # knowledge filter tree — same response, one extra count.
-    agent_outputs = db.execute(
-        text(
-            "SELECT COUNT(*) FROM documents "
-            "WHERE workspace_id = CAST(:ws AS uuid) AND source_type = 'agent_output'"
-        ),
-        {"ws": str(ctx.workspace_id)},
-    ).scalar()
-    return {
-        "counts": counts,
-        "untagged": int(untagged or 0),
-        "total": int(total or 0),
-        "agent_outputs": int(agent_outputs or 0),
-    }
+    listed = reachable_by(_list_documents_query(db, ctx, None, None, None, team, None, None, None), ctx)
+    return {**team_counts(db, ctx.workspace_id), "scope": scope_counts(listed)}
 
 
 # ``:int`` so a static one-segment route registered further down this file
@@ -1161,14 +1133,14 @@ def _get_queue_status_stats(db, ctx):
 
     processed_today = db.query(Document).filter(
         Document.workspace_id == ctx.workspace_id,
-        Document.status == 'completed',
+        Document.status.in_(FINISHED_STATUSES),
         Document.processed_date >= today_start
     ).count()
 
     # Calculate average processing time (last 100 completed docs)
     recent_completed = db.query(Document).filter(
         Document.workspace_id == ctx.workspace_id,
-        Document.status == 'completed',
+        Document.status.in_(FINISHED_STATUSES),
         Document.processed_date.isnot(None),
         Document.upload_date.isnot(None)
     ).order_by(Document.processed_date.desc()).limit(100).all()
@@ -1185,12 +1157,12 @@ def _get_queue_status_stats(db, ctx):
     # Calculate success rate (last 100 attempts)
     recent_all = db.query(Document).filter(
         Document.workspace_id == ctx.workspace_id,
-        Document.status.in_(['completed', 'failed'])
+        Document.status.in_([*FINISHED_STATUSES, FAILED_STATUS])
     ).order_by(Document.upload_date.desc()).limit(100).all()
 
     success_rate = 0.0
     if recent_all:
-        success_count = sum([1 for doc in recent_all if doc.status == 'completed'])
+        success_count = sum([1 for doc in recent_all if doc.status in FINISHED_STATUSES])
         success_rate = round((success_count / len(recent_all)) * 100, 1)
     return processed_today, avg_time, success_rate
 

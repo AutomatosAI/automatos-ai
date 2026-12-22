@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { PlaybookSuggestionsPanel } from './playbook-suggestions-panel'
 import { PlaybookStepSummary, type PlaybookStepSummaryStep } from './playbook-step-summary'
+import { scheduleInWords } from './schedule-words'
 import { cn } from '@/lib/utils'
 
 interface PlaybookExecutionHistoryItem {
@@ -442,11 +443,11 @@ export function ViewPlaybookModal({
                       <h4 className="text-xs font-semibold mb-3 text-muted-foreground">Scheduling</h4>
                       <div className="text-xs">
                         <Badge variant="outline" className="capitalize text-muted-foreground border-border/40">
-                          {recipe.schedule_config?.type || 'manual'}
+                          {recipe.schedule_config?.type === 'cron' ? 'scheduled' : recipe.schedule_config?.type || 'manual'}
                         </Badge>
                         {recipe.schedule_config?.cron_expression && (
-                          <div className="mt-2 text-muted-foreground">
-                            Cron: <span className="font-mono text-foreground">{recipe.schedule_config.cron_expression}</span>
+                          <div className="mt-2 text-foreground">
+                            {scheduleInWords(recipe.schedule_config.cron_expression, recipe.schedule_config.timezone)}
                           </div>
                         )}
                       </div>

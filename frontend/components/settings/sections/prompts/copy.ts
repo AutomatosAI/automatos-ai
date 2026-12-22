@@ -71,6 +71,12 @@ export function editingFrom(number: number, state: string): string {
 // ===== Versions =====
 export const VERSIONS_TITLE = 'Versions'
 export const VERSIONS_LINE = 'Newest first. Roll back returns to any earlier version.'
+/** The closed card's line (PRD-315 1.15): "3 versions, version 12 live". */
+export function versionsSummary(versions: readonly Pick<PromptVersion, 'version_number' | 'status'>[]): string {
+  const live = versions.find((version) => version.status === 'active')
+  const count = versions.length === 1 ? '1 version' : `${versions.length} versions`
+  return live ? `${count}, version ${live.version_number} live` : `${count}, none live`
+}
 export const STATE_WORDS: Readonly<Record<PromptVersion['status'], string>> = {
   draft: 'Draft',
   active: 'Live',
@@ -270,6 +276,11 @@ export const CASES_TITLE = 'Test cases'
 export const CASES_LINE = 'Each test runs every case. A case needs at least one check.'
 export const NO_CASES = 'This prompt has no test cases yet.'
 export const CASES_FAILED = 'The test cases did not load.'
+/** The closed card's line (PRD-315 1.15): "6 cases". */
+export function casesSummary(count: number): string {
+  if (count === 0) return 'No test cases yet'
+  return count === 1 ? '1 case' : `${count} cases`
+}
 export const ADD_CASE = 'Add a case'
 export const EDIT = 'Edit'
 export const DELETE = 'Delete'

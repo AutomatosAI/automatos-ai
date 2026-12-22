@@ -3,11 +3,13 @@
 /**
  * PRD-265 W2 — the workspace's invoices in the Billing section: number, date, amount, status and
  * "Download PDF". The PDF comes from our API through apiClient and is saved from the page
- * (hooks/use-billing-payment.ts), so the browser never visits Stripe for it.
+ * (hooks/use-billing-payment.ts), so the browser never visits Stripe for it. The first few show, then Show more
+ * (PRD-315 1.14).
  */
 import { useState } from 'react'
 import { Download, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
+import { ShowMore, useFirstRows } from '@/components/settings/parts/show-more'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import { billingErrorMessage } from '@/lib/billing-errors'
@@ -16,6 +18,8 @@ import { formatDay, formatMoney } from './billing-format'
 
 export const NO_INVOICES = 'No invoices yet.'
 export const INVOICES_FAILED = "The invoices couldn't be loaded. Try again in a moment."
+/** How many invoices show first, and how many each Show more adds. */
+export const INVOICES_SHOWN = 5
 
 const STATUS_LABELS: Readonly<Record<string, string>> = {
   paid: 'Paid',
@@ -55,26 +59,30 @@ function InvoiceRow({ invoice, busy, onDownload }: { invoice: Invoice; busy: boo
 }
 
 function InvoiceList({ invoices, downloading, onDownload }: { invoices: Invoice[]; downloading: string | null; onDownload: (invoice: Invoice) => void }) {
+  const list = useFirstRows(invoices, INVOICES_SHOWN)
   if (invoices.length === 0) return <p className="text-sm text-muted-foreground">{NO_INVOICES}</p>
   return (
-    <div className="rounded-xl border border-border">
-      <Table data-testid="billing-invoices-table">
-        <TableHeader>
-          <TableRow>
-            <TableHead>Invoice</TableHead>
-            <TableHead>Date</TableHead>
-            <TableHead className="text-right">Amount</TableHead>
-            <TableHead>Status</TableHead>
-            <TableHead className="text-right">PDF</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {invoices.map((invoice) => (
-            <InvoiceRow key={invoice.id} invoice={invoice} busy={downloading === invoice.id} onDownload={onDownload} />
-          ))}
-        </TableBody>
-      </Table>
-    </div>
+    <>
+      <div className="rounded-xl border border-border">
+        <Table data-testid="billing-invoices-table">
+          <TableHeader>
+            <TableRow>
+              <TableHead>Invoice</TableHead>
+              <TableHead>Date</TableHead>
+              <TableHead className="text-right">Amount</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead className="text-right">PDF</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {list.shown.map((invoice) => (
+              <InvoiceRow key={invoice.id} invoice={invoice} busy={downloading === invoice.id} onDownload={onDownload} />
+            ))}
+          </TableBody>
+        </Table>
+      </div>
+      <ShowMore list={list} testId="billing-invoices-more" />
+    </>
   )
 }
 

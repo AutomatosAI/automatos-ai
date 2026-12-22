@@ -4,16 +4,14 @@ import { DeleteConfirmationModal } from '../delete-confirmation-modal'
 import { DocumentDetailsModal } from '../document-details-modal'
 
 import { downloadDocument } from './download-document'
-import type { BackendDocument } from './types'
 import type { DocumentActions } from './use-document-actions'
 
 interface DocumentDialogsProps {
-  readonly documents: readonly BackendDocument[]
   readonly actions: DocumentActions
 }
 
 /** The Documents section's details and delete dialogs. Moved from document-management.tsx. */
-export function DocumentDialogs({ documents, actions }: DocumentDialogsProps) {
+export function DocumentDialogs({ actions }: DocumentDialogsProps) {
   return (
     <>
       {/* Document Details Modal */}
@@ -22,12 +20,8 @@ export function DocumentDialogs({ documents, actions }: DocumentDialogsProps) {
         open={actions.detailsOpen}
         onClose={actions.closeDetails}
         onDownload={downloadDocument}
-        onDelete={(id) => {
-          const doc = documents.find((d) => d.id === id)
-          if (doc) {
-            actions.askDelete(id, doc.filename)
-          }
-        }}
+        // The dialog names the document it shows, which may be one the page has not listed
+        onDelete={actions.askDelete}
       />
 
       {/* Delete Confirmation Modal */}

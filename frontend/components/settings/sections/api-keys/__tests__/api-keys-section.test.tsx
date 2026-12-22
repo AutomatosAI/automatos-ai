@@ -3,7 +3,8 @@
  * state, scopes; never a value) and what is in use; a failed read, or an answer that is not a list, shows the
  * failed card with Retry and no list, and Retry reads again; an empty list says so; read-only draws the same facts
  * with no Create, no Revoke and no edit; Revoke asks first, with a box to tick, then revokes and reads the list
- * again; a refused revoke says why and keeps the box open; nothing here has a Save bar.
+ * again; a refused revoke says why and keeps the box open; nothing here has a Save bar. Each key is one line whose name
+ * opens the rest, and a long list shows its first keys, then Show more (PRD-315 1.16).
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -20,6 +21,7 @@ vi.mock('next/navigation', () => ({
 }))
 
 import { SECTION_SAVE_BAR_TEST_ID } from '@/components/settings/parts/section-frame'
+import { LIST_PAGE_SIZE } from '@/components/settings/parts/show-more'
 import { ApiKeysHeadAction } from '../api-keys-head-action'
 import { ApiKeysSection } from '../api-keys-section'
 import { CREATE_KEY, EMPTY_TITLE, EMPTY_WHERE, KEY_REVOKED_TOAST } from '../copy'
@@ -127,9 +129,48 @@ describe('Settings → API keys, read', () => {
     answer()
     renderSection(true)
     expect(await screen.findByTestId('api-key-k1')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Backend' }))
     expect(screen.queryByRole('button', { name: CREATE_KEY })).toBeNull()
     expect(screen.queryByRole('button', { name: /^Revoke/ })).toBeNull()
     expect(screen.queryByRole('button', { name: /Edit allowed models/ })).toBeNull()
+  })
+})
+
+describe('Settings → API keys, one line for each key (PRD-315 1.16)', () => {
+  it('shows what tells keys apart, and Revoke, on the line; the rest opens under the name and closes again', async () => {
+    answer()
+    renderSection()
+    const row = within(await screen.findByTestId('api-key-k1'))
+    const name = row.getByRole('button', { name: 'Backend' })
+    expect(name).toHaveAttribute('aria-expanded', 'false')
+    expect(row.getByTestId('key-prefix')).toBeVisible()
+    expect(row.getByTestId('key-status')).toBeVisible()
+    expect(row.getByText('Last used: Never')).toBeVisible()
+    expect(row.getByRole('button', { name: 'Revoke Backend' })).toBeVisible()
+    expect(row.getByTestId('key-detail')).not.toBeVisible()
+
+    fireEvent.click(name)
+    expect(name).toHaveAttribute('aria-expanded', 'true')
+    expect(row.getByText(/^Made /)).toBeVisible()
+    expect(row.getByTestId('key-scopes')).toBeVisible()
+    expect(row.getByRole('button', { name: 'Edit allowed models: Backend' })).toBeVisible()
+    expect(within(screen.getByTestId('api-key-k2')).getByTestId('key-detail')).not.toBeVisible()
+
+    fireEvent.click(name)
+    expect(row.getByTestId('key-detail')).not.toBeVisible()
+  })
+
+  it('a long list shows its first keys, then Show more with how many there are', async () => {
+    const total = LIST_PAGE_SIZE + 3
+    answer(Array.from({ length: total }, (_, index) => key(`n${index}`, `Key ${index}`)))
+    renderSection()
+    await screen.findByTestId('api-key-n0')
+    expect(screen.queryByTestId(`api-key-n${LIST_PAGE_SIZE}`)).toBeNull()
+    expect(screen.getByTestId('api-keys-more')).toHaveTextContent(`${LIST_PAGE_SIZE} of ${total} shown`)
+    expect(screen.getByTestId('api-keys-facts')).toHaveTextContent(`${total} keys in use`)
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }))
+    expect(screen.getByTestId(`api-key-n${total - 1}`)).toBeInTheDocument()
+    expect(screen.queryByTestId('api-keys-more')).toBeNull()
   })
 })
 

@@ -32,13 +32,14 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import PERMISSION_MARKER_ATTR
 from core.database.database import get_db
 from core.llm import call_map
+from core.settings_register import entry_for
 from tests.helpers_prd285_w1_own_server import permitted_context, sqlite_sessions
 from tests.helpers_prd285_w2_call_map import an_install
 
 PATH = "/api/models/where-calls-go"
 ORDER = ["orchestrator", "system", "memory_distilling", "decision_engine", "spoken_model", "blog_cover_image",
          "embeddings", "rerank"]
-ENTRY_KEYS = {"key", "label", "provider", "provider_label", "model", "on_own_server", "set_by", "state"}
+ENTRY_KEYS = {"key", "label", "provider", "provider_label", "model", "on_own_server", "set_by", "setting", "state"}
 OWN = "own_server"
 MODEL = "gpt-oss-20b"
 EMBEDDER = "nomic-embed-text"
@@ -103,6 +104,22 @@ def test_the_route_answers_the_shape_in_order(every_caller_set):
     assert all(set(entry) == ENTRY_KEYS for entry in answer["callers"])
     assert all(entry["state"] in {"on", "off", "not_set"} for entry in answer["callers"])
     assert all(entry["label"] and entry["set_by"] for entry in answer["callers"])
+
+
+def test_each_caller_names_the_setting_that_moves_it_and_the_register_holds_it(every_caller_set):
+    """PRD-315 1.4: the page links each line to the card that changes it, by the setting's place in the
+    settings register. Only the spoken model has none: the server's configuration alone sets it."""
+    answer = _client("ws-1").get(PATH).json()
+    named = {key: entry["setting"] for key, entry in _by_key(answer).items()}
+
+    assert named["orchestrator"] == {"category": "orchestrator_llm", "key": "model"}
+    assert named["system"] == {"category": "system_llm", "key": "model"}
+    assert named["embeddings"] == {"category": "embeddings", "key": "model"}
+    assert named["rerank"] == {"category": "embeddings", "key": "rerank_model"}
+    assert [key for key, setting in named.items() if setting is None] == ["spoken_model"]
+    for setting in filter(None, named.values()):
+        entry = entry_for(setting["category"], setting["key"])
+        assert entry is not None and entry.section == "models"
 
 
 def test_no_key_no_address_path_and_no_credential_in_the_answer(every_caller_set, monkeypatch):

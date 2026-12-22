@@ -15,7 +15,7 @@ import { Fragment, type CSSProperties, type ReactNode } from 'react'
 import { toneFor } from './agent-tones'
 import { buildEventActions, isPausedItem, type EventActionDeps } from './calendar-actions'
 import { EventMenu } from './calendar-event-menu'
-import { KIND_META, collapseCrowded, kindTone, layoutLanes } from './calendar-kinds'
+import { KIND_META, collapseCrowded, kindTone, layoutLanes, type Placed } from './calendar-kinds'
 import {
   HOURS,
   HOUR_PX,
@@ -79,16 +79,41 @@ export function eventAccent(evt: CalEvent, overdue: boolean): string {
   return overdue ? OVERDUE_TONE : kindTone(evt.item.type)
 }
 
+/** A stacked card's three lines: what it holds, the names, the agents' dots. An hour's height holds them. */
+const GROUP_PX = HOUR_PX
+const COLUMN_PX = HOURS.length * HOUR_PX
+const pxOf = (ms: number) => (ms / 3_600_000) * HOUR_PX
+
+/** PRD-315 2.11: a stacked card is as tall as its lines need, as far as the next item in its column (or the column's
+ *  end) leaves room. It was as tall as a short event, two lines, and cut its names in half. */
+function groupHeight(top: number, start: number, end: number, next: number | null): number {
+  const room = Math.min(next === null ? Number.POSITIVE_INFINITY : pxOf(next - start), COLUMN_PX - top)
+  return Math.max(pxOf(end - start), MIN_EVENT_PX, Math.min(GROUP_PX, room))
+}
+
+/** When a placed item starts, in milliseconds. */
+const startOf = (item: Placed<CalEvent>) => (item.kind === 'group' ? item.start : eventSpan(item.evt)[0])
+
+interface GroupCardProps {
+  members: CalEvent[]
+  start: number
+  end: number
+  /** When the next item in the column starts; null when none follows. */
+  next: number | null
+  actionDeps: EventActionDeps
+}
+
 /** A slot with more overlapping events than the column has lanes for: one
- *  card, the members' agent dots, and a submenu per member. */
-function GroupCard({ members, start, end, actionDeps }: { members: CalEvent[]; start: number; end: number; actionDeps: EventActionDeps }) {
+ *  card, the members' agent dots, and a submenu per member. The dots come last
+ *  and only where they fit, so the names are never the line that is cut. */
+function GroupCard({ members, start, end, next, actionDeps }: GroupCardProps) {
   const first = members[0]
   const kinds = new Set(members.map((m) => m.item.type))
   const kind = kinds.size === 1 ? first.item.type : null
   const what = kind ? KIND_META[kind].plural : 'items'
   const names = members.map((m) => (m.item.type === 'routine' && m.agent ? m.agent : m.name))
   const top = (first.hour - START_HR) * HOUR_PX + (first.min / 60) * HOUR_PX
-  const height = Math.max(((end - start) / 3_600_000) * HOUR_PX, MIN_EVENT_PX)
+  const height = groupHeight(top, start, end, next)
   const groups = members.map((m) => ({
     label: `${hhmm(m)} ${m.name}${isPausedItem(m.item) ? ' · Paused' : ''}`,
     actions: buildEventActions(m.item, actionDeps),
@@ -111,15 +136,17 @@ function GroupCard({ members, start, end, actionDeps }: { members: CalEvent[]; s
         }}
         title={`${members.length} ${what}: ${names.join(', ')} — click for actions`}
       >
-        <div className="nm">
+        <div className="nm truncate">
           {hhmm(first)} · {members.length} {what}
-          <span className="agents">
+        </div>
+        <div className="ttl">{names.join(', ')}</div>
+        {height >= GROUP_PX && (
+          <div className="agents" style={{ display: 'flex', marginLeft: 0, marginTop: 2 }}>
             {members.slice(0, 8).map((m) => (
               <span key={m.id} className="agent-dot" style={{ background: toneFor(m.agent).bg }} />
             ))}
-          </span>
-        </div>
-        <div className="ttl">{names.join(', ')}</div>
+          </div>
+        )}
       </button>
     </EventMenu>
   )
@@ -168,15 +195,16 @@ function GridEvent({ evt, lane, lanes, actionDeps, social }: GridEventProps) {
         }}
         title={`${kind}: ${evt.name} — click for actions`}
       >
-        <div className="nm">
+        {/* One line, so a long agent name is cut with "…" and never pushes the event's own name out of its box. */}
+        <div className="nm truncate">
           {timeLabel(evt)}
+          {evt.due && <DueTag overdue={overdue} />}
           {evt.agent && (
             <span style={{ marginLeft: 6, opacity: 0.85 }}>
               <span className="agent-dot" style={{ background: tone.bg }} />
               {evt.agent}
             </span>
           )}
-          {evt.due && <DueTag overdue={overdue} />}
         </div>
         <div className="ttl">
           {paused && <PausedTag />}
@@ -205,11 +233,18 @@ function DayColumn({ day, column, events, mode, nowHourPos, actionDeps, social, 
     <div
       {...social?.dropProps(day.date, START_HR, HOUR_PX)}
       className={`cc-cal-daycol${day.today ? ' today' : ''}`}
-      style={{ gridColumn: column + 2, gridRow: `1 / span ${HOURS.length}`, height: HOURS.length * HOUR_PX }}
+      style={{ gridColumn: column + 2, gridRow: `1 / span ${HOURS.length}`, height: COLUMN_PX }}
     >
-      {placed.map((p) =>
+      {placed.map((p, i) =>
         p.kind === 'group' ? (
-          <GroupCard key={`group-${p.start}`} members={p.members} start={p.start} end={p.end} actionDeps={actionDeps} />
+          <GroupCard
+            key={`group-${p.start}`}
+            members={p.members}
+            start={p.start}
+            end={p.end}
+            next={i + 1 < placed.length ? startOf(placed[i + 1]) : null}
+            actionDeps={actionDeps}
+          />
         ) : renderEvent ? (
           <Fragment key={p.evt.id}>{renderEvent(p.evt, p.lane, p.lanes)}</Fragment>
         ) : (

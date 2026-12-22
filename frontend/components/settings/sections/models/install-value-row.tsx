@@ -6,7 +6,8 @@
  * control (a list when the register gives choices, a number, or text). Its edit waits for the section's Save.
  *
  * A row the environment holds is a locked row with that reason; it offers no Reset. So is a row the install's model
- * lock holds (`lock`), drawn with the value the lock holds.
+ * lock holds (`lock`), drawn with the value the lock holds. The row carries its setting's anchor, so a settings
+ * search result, or a link that names the setting, lands on it.
  */
 import type { ReactNode } from 'react'
 
@@ -17,6 +18,7 @@ import { SettingRow } from '@/components/settings/parts/setting-row'
 import type { RowIds } from '@/components/settings/parts/setting-row'
 import { SourceChip } from '@/components/settings/parts/source-chip'
 import { useInstantSave } from '@/components/settings/parts/use-instant-save'
+import { settingAnchor } from '@/components/settings/shell/settings-register'
 import type { SystemSetting } from '@/lib/api/system-settings'
 import { cn } from '@/lib/utils'
 import type { RowLock } from './policy-locks'
@@ -74,7 +76,7 @@ export function InstallValueRow({ row, value, onChange, onReset, lock }: Install
   const label = rowLabel(row)
   return (
     <SettingRow
-      label={label} help={rowHelp(row)} keyName={row.key} readOnly={locked} value={choiceLabel(lock?.value ?? storedValue(row))}
+      id={settingAnchor(row.category, row.key)} label={label} help={rowHelp(row)} keyName={row.key} readOnly={locked} value={choiceLabel(lock?.value ?? storedValue(row))}
       lockedReason={reason} testId={`install-row-${row.category}-${row.key}`}
       marks={<SourceChip source={valueSourceOf(row)} label={label} onReset={locked ? undefined : () => { void reset.run(onReset) }} />}
       control={(ids) => <ValueField row={row} value={value} onChange={onChange} ids={ids} />}

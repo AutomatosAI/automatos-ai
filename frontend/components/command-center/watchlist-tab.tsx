@@ -5,7 +5,7 @@
  *
  * The minimal watchlist surface: every launched unit of work Auto is
  * supervising to a verdict, one row each. Title links to the watched
- * mission / playbook execution; status and score come straight off the
+ * work (`targetHref`); status and score come straight off the
  * watch registry (scores are 0-1 internally, displayed x10 by the
  * backend's `final_score_display`); a live watch can be cancelled via the
  * house confirm primitive (PRD-169 -- no window.confirm). A row expands to
@@ -29,7 +29,8 @@ import {
   useWatches,
 } from '@/hooks/use-watches-api'
 import type { WatchRow } from '@/lib/api-client'
-import { BOARD_HREF, ticketHref } from '@/lib/ticket-links'
+import { BOARD_HREF, missionHref, playbookRunHref, ticketHref } from '@/lib/ticket-links'
+import { playbookHref } from './calendar-actions'
 import { useCanAct } from './use-can-act'
 
 const LIVE_STATUSES = new Set([
@@ -63,15 +64,20 @@ export function statusToneClass(status: string): string {
   }
 }
 
-/** Where a watch row links: the board card / execution it supervises. */
+const PLAYBOOKS_HREF = '/assignments?tab=playbooks'
+
+/**
+ * Where a watch row links: the work it supervises (PRD-315 2.25). A Playbook run's page also needs the Playbook the
+ * run is of; when that is not known (the run is gone), the row opens the Playbooks list.
+ */
 export function targetHref(watch: WatchRow): string | null {
   switch (watch.target_type) {
     case 'mission':
-      return `/assignments?tab=missions&mission=${watch.target_id}`
+      return watch.target_id ? missionHref(watch.target_id) : null
     case 'playbook_execution':
-      return `/assignments?tab=playbooks&execution=${watch.target_id}`
+      return watch.target_id && watch.playbook_id ? playbookRunHref(watch.target_id, watch.playbook_id) : PLAYBOOKS_HREF
     case 'scheduled_playbook':
-      return '/assignments?tab=playbooks'
+      return watch.target_id ? playbookHref(Number(watch.target_id)) : PLAYBOOKS_HREF
     case 'board_task':
       return watch.target_id ? ticketHref(watch.target_id) : BOARD_HREF
     default:

@@ -309,6 +309,7 @@ function mapTaskToBoardTask(item: any): BoardTask {
     mission_id: item.orchestration_run_id ? String(item.orchestration_run_id) : undefined,
     assignee: assigneeOf(item.agent),
     review_mode: item.review_mode ?? 'auto',
+    created_at: item.created_at ?? undefined,
     started_at: item.started_at ?? undefined,
     completed_at: item.completed_at ?? undefined,
     error_message: item.error_message ?? undefined,

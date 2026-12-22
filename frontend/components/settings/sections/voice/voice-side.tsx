@@ -10,6 +10,7 @@
 import type { ConfirmWords } from '@/components/settings/parts/confirm-with-tick'
 import { DangerAction } from '@/components/settings/parts/danger-action'
 import { SideCard } from '@/components/settings/parts/section-frame'
+import { WORKSPACE_CATEGORY, settingAnchor } from '@/components/settings/shell/settings-register'
 import type { VoiceSettingsRead } from '@/lib/voice/live/settings-read'
 import {
   MONTH_TITLE, RESET_ACTION, RESET_CONFIRM, RESET_CONFIRM_TITLE, RESET_NOTE, RESET_TICK, RESET_TITLE,
@@ -20,6 +21,8 @@ import { installRowLabel, rowsReset } from './install-rows'
 import type { InstallVoice } from './use-install-voice'
 
 const LINE_CLASS = 'm-0 text-[13px] leading-normal text-muted-foreground'
+const MINUTES_ANCHOR = settingAnchor(WORKSPACE_CATEGORY, 'voice_live.monthly_cap_minutes')
+const VOICE_ANCHOR = settingAnchor(WORKSPACE_CATEGORY, 'voice_live.retell_voice_id')
 
 function resetWords(changes: readonly string[]): ConfirmWords {
   return {
@@ -48,12 +51,14 @@ function InstallReset({ install }: { readonly install: InstallVoice }) {
   )
 }
 
+/** A search result for the minutes, or for the voice, lands on its line; on the call's line while no voice is chosen. */
 function MonthFacts({ voice }: { readonly voice: VoiceSettingsRead }) {
+  const chosen = voice.retell_voice_id
   return (
     <SideCard title={MONTH_TITLE} testId="voice-month">
-      <p className="m-0 text-[13.5px] font-medium text-foreground">{minutesLine(voice.used_minutes, voice.cap_minutes)}</p>
-      <p className={LINE_CLASS}>{longestCallLine(voice.max_call_minutes)}</p>
-      {voice.retell_voice_id && <p className={LINE_CLASS}>{voiceLine(voice.retell_voice_id)}</p>}
+      <p id={MINUTES_ANCHOR} className="m-0 text-[13.5px] font-medium text-foreground">{minutesLine(voice.used_minutes, voice.cap_minutes)}</p>
+      <p id={chosen ? undefined : VOICE_ANCHOR} className={LINE_CLASS}>{longestCallLine(voice.max_call_minutes)}</p>
+      {chosen && <p id={VOICE_ANCHOR} className={LINE_CLASS}>{voiceLine(chosen)}</p>}
     </SideCard>
   )
 }

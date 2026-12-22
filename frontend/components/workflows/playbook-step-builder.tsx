@@ -17,6 +17,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Textarea } from '@/components/ui/textarea'
+import { agentModelName } from '@/components/agents/model-name'
 import { useAgents } from '@/hooks/use-agent-api'
 import type { PlaybookFormValues } from './create-playbook-modal'
 import { ErrorHandlingField, ReviewGateControl, keepGatesValid } from './review-gate/review-gate-control'
@@ -31,20 +32,6 @@ interface Agent {
   model_config?: any
   skills?: Array<{ id: string; name: string }>
   status: string
-}
-
-const getModelDisplayName = (modelId?: string): string => {
-  if (!modelId) return 'Unknown'
-  const modelNames: Record<string, string> = {
-    'gpt-4': 'GPT-4',
-    'gpt-4-turbo': 'GPT-4 Turbo',
-    'gpt-4-turbo-preview': 'GPT-4 Turbo',
-    'gpt-3.5-turbo': 'GPT-3.5',
-    'claude-3-opus-20240229': 'Claude 3 Opus',
-    'claude-3-sonnet-20240229': 'Claude 3 Sonnet',
-    'claude-3-haiku-20240307': 'Claude 3 Haiku',
-  }
-  return modelNames[modelId] || modelId.split('-')[0].toUpperCase()
 }
 
 function VariableHighlightTextarea({
@@ -292,7 +279,7 @@ export function PlaybookStepBuilder() {
                 <option value="">Select an agent...</option>
                 {agentsLoading && <option disabled>Loading agents...</option>}
                 {agents.map((agent) => {
-                  const model = getModelDisplayName(
+                  const model = agentModelName(
                     agent.agent_model_config?.model_id || agent.model_config?.model_id
                   )
                   const toolCount = agent.skills?.length || 0
@@ -307,7 +294,7 @@ export function PlaybookStepBuilder() {
               {step.agent_id && (() => {
                 const selected = agents.find((a) => String(a.id) === String(step.agent_id))
                 if (!selected) return null
-                const model = getModelDisplayName(
+                const model = agentModelName(
                   selected.agent_model_config?.model_id || selected.model_config?.model_id
                 )
                 const toolCount = selected.skills?.length || 0

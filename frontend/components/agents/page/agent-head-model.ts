@@ -6,6 +6,7 @@
 import { runtimeBadge } from '@/components/agents/runtime-section'
 import { routeText } from '@/components/models/model-copy'
 import { getAgentCategoryDisplay } from '@/lib/agent-constants'
+import { DEFAULT_MODEL_NAME } from '../model-name'
 import { SESSION_MODEL_PREFIX } from './agent-page-copy'
 import type { PageAgent } from './agent-page-types'
 
@@ -19,11 +20,11 @@ export function roleLineOf(agent: PageAgent): string {
   return agent.job_title.trim() ? `${agent.job_title.trim()} · ${category}` : category
 }
 
-/** The model line, or '' when the agent names no model yet. */
+/** The model line: the stored model and its provider, or "Default model" when the agent names none. */
 export function modelLineOf(agent: PageAgent): string {
   const session = runtimeBadge(agent.configuration)
   if (session) return `${SESSION_MODEL_PREFIX} · ${session.text}`
   const modelId = str(agent.agent_model_config?.model_id)
-  if (!modelId) return ''
+  if (!modelId) return DEFAULT_MODEL_NAME
   return routeText(modelId, str(agent.agent_model_config?.provider))
 }

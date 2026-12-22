@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 
 import { PremiumIcon } from '@/components/shared'
+import { agentModelName } from '../model-name'
 import type { PageAgent } from '../page/agent-page-types'
 
 const CATEGORY_ICONS: Readonly<Record<string, LucideIcon>> = {
@@ -67,17 +68,6 @@ const TYPE_COLOURS: Readonly<Record<string, string>> = {
 
 const DEFAULT_COLOUR = 'text-primary'
 
-const MODEL_NAMES: Readonly<Record<string, string>> = {
-  'gpt-4': 'GPT-4',
-  'gpt-4-turbo': 'GPT-4 Turbo',
-  'gpt-4-turbo-preview': 'GPT-4 Turbo',
-  'gpt-3.5-turbo': 'GPT-3.5',
-  'claude-3-opus-20240229': 'Claude 3 Opus',
-  'claude-3-sonnet-20240229': 'Claude 3 Sonnet',
-  'claude-3-haiku-20240307': 'Claude 3 Haiku',
-}
-const MODEL_FALLBACK = 'GPT-4'
-
 export type ProviderTone = 'purple' | 'success' | 'info' | 'warning' | 'primary'
 
 const PROVIDER_TONES: Readonly<Record<string, ProviderTone>> = {
@@ -117,11 +107,9 @@ function plainIconOf(agent: PageAgent): LucideIcon {
   return CATEGORY_ICONS[category] ?? TYPE_ICONS[agent.agent_type] ?? Bot
 }
 
-/** The stored model's short name ("Claude 3 Opus"), as the Roster has always shown it. */
+/** The stored model's name, or "Default model" when the agent stores none (PRD-315 2.20). */
 export function modelNameOf(agent: PageAgent): string {
-  const modelId = text(agent.agent_model_config?.model_id)
-  if (!modelId) return MODEL_FALLBACK
-  return MODEL_NAMES[modelId] ?? modelId.split('-')[0].toUpperCase()
+  return agentModelName(agent.agent_model_config?.model_id)
 }
 
 export function providerToneOf(agent: PageAgent): ProviderTone {

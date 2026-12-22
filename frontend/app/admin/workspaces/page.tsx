@@ -301,7 +301,7 @@ function AdminWorkspacesConsole() {
         <Card>
           <CardContent className="p-4 flex flex-wrap items-center gap-3">
             <div className="relative flex-1 min-w-[200px]">
-              <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+              <Search className="pointer-events-none z-10 h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
               <Input
                 placeholder="Search name or slug…"
                 value={search}

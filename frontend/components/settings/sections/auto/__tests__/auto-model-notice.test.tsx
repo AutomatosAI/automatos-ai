@@ -25,7 +25,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 vi.mock('@/components/workspace-provider', () => ({ useWorkspaceOptional: () => ({ workspace: { id: 'ws-1' } }) }))
 vi.mock('@/hooks/use-model-policy', () => ({ useModelPolicy: () => policy.current }))
-vi.mock('@/components/settings/what-auto-depends-on', () => ({ WhatAutoDependsOn: () => null }))
+vi.mock('@/components/settings/what-auto-depends-on', () => import('./depends-on-double'))
 vi.mock('@/components/models/model-field', () => ({
   ModelField: (props: { purpose: string; value: { model_id?: string; provider?: string } }) => (
     <span data-testid="model-field" data-purpose={props.purpose}>
@@ -52,6 +52,7 @@ function autoModelRow(card: ReturnType<typeof within>) {
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
   policy.current = OWN_SERVER_POLICY
   Object.values(api).forEach((mock) => mock.mockReset())
   vi.spyOn(console, 'error').mockImplementation(() => undefined)

@@ -18,6 +18,8 @@ import { isChoosable } from './model-types'
 import type { CatalogModel } from './model-types'
 import { canTick, isPicked } from './pick-mode'
 import type { PickMode } from './pick-mode'
+import { reasonWords } from './reason-words'
+import type { KeyPermission } from './use-key-permission'
 
 function Fact({ term, children }: { term: string; children: string }) {
   return (
@@ -31,10 +33,11 @@ function Fact({ term, children }: { term: string; children: string }) {
 export interface ModelDetailsProps {
   model: CatalogModel
   mode: PickMode
+  permission: KeyPermission
   onBack: () => void
 }
 
-export function ModelDetails({ model, mode, onBack }: ModelDetailsProps) {
+export function ModelDetails({ model, mode, permission, onBack }: ModelDetailsProps) {
   const abilities = abilityFacts(model).map(([label, value]) => `${label}: ${value}`).join(', ')
   const choosable = isChoosable(model)
   return (
@@ -57,7 +60,9 @@ export function ModelDetails({ model, mode, onBack }: ModelDetailsProps) {
         <Fact term={FACT_PRICE}>{priceText(model)}</Fact>
       </dl>
       {model.note && <p className="text-xs text-muted-foreground">{model.note.message}</p>}
-      {model.not_choosable_reason && <p className="text-sm text-warning">{model.not_choosable_reason.message}</p>}
+      {model.not_choosable_reason && (
+        <p className="text-sm text-warning">{reasonWords(model.not_choosable_reason, mode, permission)}</p>
+      )}
       {mode.kind === 'one' && choosable && (
         <Button type="button" onClick={() => mode.onPick(model)}>{CHOOSE_THIS_MODEL}</Button>
       )}

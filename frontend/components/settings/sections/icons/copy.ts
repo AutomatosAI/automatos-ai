@@ -15,8 +15,6 @@ export interface IconGroup {
   readonly id: string
   readonly title: string
   readonly description: string
-  /** Open when the section opens. */
-  readonly startsOpen: boolean
   readonly places: readonly IconPlace[]
 }
 
@@ -47,7 +45,7 @@ export const ICON_STYLES: readonly IconStyle[] = [
 
 export const ICON_GROUPS: readonly IconGroup[] = [
   {
-    id: 'sidebar', title: 'Sidebar', description: 'The icons of the main menu.', startsOpen: true,
+    id: 'sidebar', title: 'Sidebar', description: 'The icons of the main menu.',
     places: [
       { id: 'nav_chat', label: 'Chat' }, { id: 'nav_activity', label: 'Command Center' },
       { id: 'nav_dashboards', label: 'Dashboards' },
@@ -59,7 +57,7 @@ export const ICON_GROUPS: readonly IconGroup[] = [
     ],
   },
   {
-    id: 'entities', title: 'Platform things', startsOpen: true,
+    id: 'entities', title: 'Platform things',
     description: 'The icon of each kind of thing, on its numbers, its cards and its empty lists.',
     places: [
       { id: 'global_agent', label: 'Agents' }, { id: 'global_document', label: 'Documents' },
@@ -73,7 +71,7 @@ export const ICON_GROUPS: readonly IconGroup[] = [
     ],
   },
   {
-    id: 'categories', title: 'Agent categories', description: 'The picture of an agent in each category.', startsOpen: false,
+    id: 'categories', title: 'Agent categories', description: 'The picture of an agent in each category.',
     places: [
       { id: 'analytics', label: 'Analytics' }, { id: 'business', label: 'Business' },
       { id: 'communication', label: 'Communication' }, { id: 'design', label: 'Design' },
@@ -85,7 +83,7 @@ export const ICON_GROUPS: readonly IconGroup[] = [
     ],
   },
   {
-    id: 'skills', title: 'Skill domains', description: 'The icon on the badge of a skill in each domain.', startsOpen: false,
+    id: 'skills', title: 'Skill domains', description: 'The icon on the badge of a skill in each domain.',
     places: [
       { id: 'cognitive', label: 'Cognitive' }, { id: 'technical', label: 'Technical' },
       { id: 'communication_skill', label: 'Communication' }, { id: 'analytical', label: 'Analytical' },

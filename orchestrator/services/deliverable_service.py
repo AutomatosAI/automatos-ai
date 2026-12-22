@@ -48,6 +48,7 @@ from core.workspaces.audit_capture import changes_to
 from modules.documents.thumbnails.eligibility import thumbnail_url_for
 from services.deliverable_filters import list_filter
 from services.deliverable_tags import card_tags_on_register, tags_in
+from services.tool_call_markup import as_written
 from modules.documents.thumbnails.schedule import thumbnail_after_register
 
 logger = logging.getLogger(__name__)
@@ -967,8 +968,7 @@ class DeliverableService:
             "agent_id": row.agent_id,
             "agent_name": row.agent_name,
             "artifact_type": row.artifact_type,
-            "title": row.title,
-            "summary": row.summary,
+            "title": row.title, "summary": as_written(row.summary),  # PRD-315 2.3
             "storage_type": row.storage_type,
             "file_path": row.file_path,
             "file_name": row.file_name,

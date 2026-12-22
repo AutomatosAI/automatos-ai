@@ -3,6 +3,7 @@
 import { useState } from 'react'
 import { Target, Search, Plus, RefreshCw } from 'lucide-react'
 import { motion, useReducedMotion } from 'framer-motion'
+import { ErrorState } from '@/components/shared/error-state'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -16,11 +17,12 @@ import { needsYouFirst } from '@/lib/proactive/row-status'
 
 // ── Filter config ─────────────────────────────────────────────
 
-type FilterKey = 'all' | 'active' | 'needs_review' | 'completed'
+type FilterKey = 'all' | 'active' | 'paused' | 'needs_review' | 'completed'
 
 const FILTERS: { value: FilterKey; label: string; states?: RunState[] }[] = [
   { value: 'all', label: 'All' },
-  { value: 'active', label: 'Active', states: ['running', 'planning', 'verifying'] },
+  { value: 'active', label: 'Active', states: ['running', 'planning', 'replanning', 'verifying'] },
+  { value: 'paused', label: 'Paused', states: ['paused'] },
   { value: 'needs_review', label: 'Needs Review', states: ['awaiting_approval', 'awaiting_human'] },
   { value: 'completed', label: 'Completed', states: ['completed', 'failed', 'cancelled'] },
 ]
@@ -47,7 +49,8 @@ export function MissionList({ emptyAction }: MissionListProps = {}) {
     filters.state = selectedFilter.states[0]
   }
 
-  const { data, isLoading, refetch } = useMissions(filters)
+  const { data, isLoading, isError, refetch } = useMissions(filters)
+  const failed = isError && !data
   const missions = data?.missions ?? []
 
   // Client-side filtering for multi-state groups and search
@@ -86,7 +89,7 @@ export function MissionList({ emptyAction }: MissionListProps = {}) {
         </div>
 
         <div className="relative flex-1 w-full sm:max-w-xs">
-          <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 z-10 -translate-y-1/2 w-3.5 h-3.5 text-muted-foreground" />
           <Input
             placeholder="Search missions..."
             value={search}
@@ -136,8 +139,16 @@ export function MissionList({ emptyAction }: MissionListProps = {}) {
         </div>
       )}
 
+      {failed && (
+        <ErrorState
+          title="Missions did not load"
+          description="Nothing was changed. Check your connection, then try again."
+          onRetry={() => void refetch()}
+        />
+      )}
+
       {/* Empty state */}
-      {!isLoading && filtered.length === 0 && (
+      {!isLoading && !failed && filtered.length === 0 && (
         <motion.div
           initial={prefersReducedMotion ? false : { opacity: 0, y: 20 }}
           animate={{ opacity: 1, y: 0 }}

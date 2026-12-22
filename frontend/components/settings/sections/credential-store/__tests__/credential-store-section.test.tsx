@@ -38,6 +38,7 @@ vi.mock('next/link', () => ({
 }))
 
 import { SECTION_LEAVE_DIALOG_TEST_ID, SECTION_SAVE_BAR_TEST_ID } from '@/components/settings/parts/section-frame'
+import { LIST_PAGE_SIZE } from '@/components/settings/parts/show-more'
 import type { Credential, CredentialType } from '@/lib/api/credentials'
 import { saveSecret } from '../credential-commands'
 import { CredentialStoreHeadAction } from '../credential-store-head-action'
@@ -140,6 +141,25 @@ describe('the list', () => {
     fireEvent.change(screen.getByLabelText('Search credentials'), { target: { value: 'stag' } })
     expect(screen.queryByTestId('credential-1')).not.toBeInTheDocument()
     expect(screen.getByTestId('credential-2')).toBeInTheDocument()
+  })
+
+  it('a long list shows its first rows, then Show more; the search goes through every credential (PRD-315 1.16)', async () => {
+    const total = LIST_PAGE_SIZE + 3
+    serve(Array.from({ length: total }, (_, index) => row({ id: index + 1, name: `DB ${index + 1} end` })))
+    renderSection()
+    await screen.findByTestId('credential-1')
+    expect(screen.queryByTestId(`credential-${total}`)).not.toBeInTheDocument()
+    expect(screen.getByTestId('credentials-more')).toHaveTextContent(`${LIST_PAGE_SIZE} of ${total} shown`)
+    expect(screen.getByTestId('credentials-facts')).toHaveTextContent(`${total} credentials stored`)
+
+    fireEvent.change(screen.getByLabelText('Search credentials'), { target: { value: `DB ${total} end` } })
+    expect(screen.getByTestId(`credential-${total}`)).toBeInTheDocument()
+    expect(screen.queryByTestId('credentials-more')).not.toBeInTheDocument()
+
+    fireEvent.change(screen.getByLabelText('Search credentials'), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }))
+    expect(screen.getByTestId(`credential-${total}`)).toBeInTheDocument()
+    expect(screen.queryByTestId('credentials-more')).not.toBeInTheDocument()
   })
 
   it('has the audit log link in the side column', async () => {

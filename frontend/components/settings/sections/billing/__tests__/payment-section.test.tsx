@@ -28,6 +28,7 @@ import {
   SUMMARY,
   answerBillingReads,
   answerBillingWrites,
+  leaveCardsOpen,
   ledgerPage,
   renderWithClient,
 } from './billing-fixtures'
@@ -72,6 +73,8 @@ function serve(plans: BillingPlans, writes: Record<string, unknown> = {}) {
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
+  leaveCardsOpen()
   requestMock.mockReset()
   postMock.mockReset()
   blobMock.mockReset()

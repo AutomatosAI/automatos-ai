@@ -7,6 +7,9 @@
  *
  * The install's model policy may restrict the models on offer (US-216): the field offers only the models allowed,
  * and the row says why under it.
+ *
+ * It is the one place on the page to change the model Auto runs on here (PRD-315 1.5): it is always open, and the
+ * lines elsewhere that name that model link to it (`#model-default`).
  */
 import { ModelField } from '@/components/models/model-field'
 import { ChangedMark } from '@/components/settings/parts/chips'
@@ -16,6 +19,7 @@ import { SettingsCard } from '@/components/settings/parts/settings-card'
 import { useInstantSave } from '@/components/settings/parts/use-instant-save'
 import { LoadFailed } from '@/components/shared/page/page-parts'
 import type { ModelPolicy } from '@/lib/api/model-policy'
+import { MODELS_DEFAULT_ANCHOR } from '@/lib/settings/models-links'
 import {
   DEFAULT_DESCRIPTION, DEFAULT_FAILED, DEFAULT_LABEL, DEFAULT_TITLE, FOLLOWS_DEFAULT, LOADING_DEFAULT, MANAGERS_ONLY,
 } from './copy'
@@ -68,7 +72,7 @@ function DefaultModelBody({ readOnly, policy }: Omit<RowProps, 'model'>) {
 
 export function DefaultModelCard({ readOnly, policy }: Omit<RowProps, 'model'>) {
   return (
-    <SettingsCard alwaysOpen title={DEFAULT_TITLE} description={DEFAULT_DESCRIPTION} testId="default-model">
+    <SettingsCard alwaysOpen id={MODELS_DEFAULT_ANCHOR} title={DEFAULT_TITLE} description={DEFAULT_DESCRIPTION} testId="default-model">
       <DefaultModelBody readOnly={readOnly} policy={policy} />
     </SettingsCard>
   )

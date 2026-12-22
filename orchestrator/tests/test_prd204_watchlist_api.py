@@ -178,6 +178,46 @@ def test_list_live_only_unless_widened(new_session, workspace):
         session.close()
 
 
+def _seed_run(session, ws_id: str) -> tuple[int, str]:
+    """A Playbook in the workspace and one run of it: ``(playbook id, execution id)``."""
+    tag = uuid.uuid4().hex[:8]
+    playbook_id = session.execute(text(
+        "INSERT INTO workflow_recipes (template_id, name, description, owner_type, template_definition, "
+        "created_at, updated_at, created_by, workspace_id) VALUES (:t, 'Digest', '', 'workspace', '{}', now(), "
+        "now(), 'prd315', CAST(:w AS uuid)) RETURNING id"), {"t": f"prd315-{tag}", "w": ws_id}).scalar()
+    session.execute(text(
+        "INSERT INTO recipe_executions (execution_id, recipe_id, workspace_id, status, started_at, triggered_by) "
+        "VALUES (:e, :r, CAST(:w AS uuid), 'running', now(), 'prd315')"),
+        {"e": f"exec-{tag}", "r": playbook_id, "w": ws_id})
+    session.commit()
+    return playbook_id, f"exec-{tag}"
+
+
+def test_a_watched_run_names_its_playbook(new_session, workspace, other_workspace):
+    """PRD-315 2.25: the run's page is read under its Playbook, so the Watchlist needs both to open it."""
+    from services.watch_service import WatchService
+
+    client, session = _make_client(new_session, workspace)
+    try:
+        playbook_id, run = _seed_run(session, workspace)
+        _, not_ours = _seed_run(session, other_workspace)
+        for target in (run, not_ours):
+            WatchService.create_watch(session, workspace_id=workspace, watch_type="playbook_execution",
+                                      target_type="playbook_execution", target_id=target, title=target)
+        _create_watch(session, workspace, title="A mission")
+        session.commit()
+
+        rows = {w["title"]: w for w in client.get("/api/v1/watches").json()["watches"]}
+        assert rows[run]["playbook_id"] == playbook_id
+        assert rows[not_ours]["playbook_id"] is None
+        assert "playbook_id" not in rows["A mission"]
+    finally:
+        for ws_id in (workspace, other_workspace):
+            session.execute(text("DELETE FROM workflow_recipes WHERE workspace_id = CAST(:w AS uuid)"), {"w": ws_id})
+        session.commit()
+        session.close()
+
+
 # ---------------------------------------------------------------------------
 # Detail
 # ---------------------------------------------------------------------------

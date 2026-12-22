@@ -8,10 +8,12 @@
  * it finds nothing. Once the section has mounted, and again for each new reading of the hash (a search result
  * opened on the section already open, Back and Forward: ./use-address-hash.ts), this scrolls to the target once:
  * at once when it is drawn, or as soon as it appears (a section draws most parts after its reads land, a folded
- * card after it opens), for at most `HASH_WAIT_MS`.
+ * card after it opens), for at most `HASH_WAIT_MS`. A target inside a closed card opens the card first
+ * (../parts/open-folds.ts), and is scrolled to once it shows.
  */
 import { useEffect } from 'react'
 
+import { isFoldedAway, openFoldsFor } from '@/components/settings/parts/open-folds'
 import { useAddressHash } from './use-address-hash'
 
 /** How long a section's parts may take to appear before the hash is given up on. */
@@ -28,10 +30,10 @@ function hashTargetId(hash: string): string | null {
   }
 }
 
-/** Scrolls to the element when it is in the page; says whether it was. */
+/** Scrolls to the element when it is in the page and no closed card hides it; opens the ones that do. Says whether it scrolled. */
 function scrollToElement(id: string): boolean {
   const target = document.getElementById(id)
-  if (!target) return false
+  if (!target || openFoldsFor(target)) return false
   target.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
   return true
 }
@@ -47,7 +49,7 @@ function scrollWhenDrawn(id: string): () => void {
     observer.disconnect()
     window.clearTimeout(timer)
   }
-  observer.observe(document.body, { childList: true, subtree: true })
+  observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] })
   return stop
 }
 
@@ -58,4 +60,16 @@ export function useScrollToHash(): void {
     const id = address ? hashTargetId(address.hash) : null
     return id ? scrollWhenDrawn(id) : undefined
   }, [address])
+}
+
+/**
+ * For a section that moves a part once a read has landed (`settled`): a provider a link names can turn out to be one
+ * to add, and then sits in a closed card after the page went to it. It is followed there, once.
+ */
+export function useFollowHashOnce(settled: boolean): void {
+  useEffect(() => {
+    const id = settled ? hashTargetId(window.location.hash) : null
+    const target = id ? document.getElementById(id) : null
+    return id && target && isFoldedAway(target) ? scrollWhenDrawn(id) : undefined
+  }, [settled])
 }

@@ -77,3 +77,31 @@ describe('RoomListItem unread badge (Issue #1806)', () => {
     expect(screen.getByRole('img', { name: 'Unread' })).toBeTruthy()
   })
 })
+
+describe('RoomListItem on the accent (PRD-315 2.15)', () => {
+  const said = summary({
+    myMuted: true,
+    lastMessage: { id: 'm1', author: { type: 'user', id: 7, name: 'Sam' }, text: 'Two orders bounced', createdAt: '2026-10-01T09:00:00Z' },
+  })
+
+  /** The room's small print: the hash mark, the muted mark, the time and the preview. */
+  function smallPrint(active: boolean): Element[] {
+    const { container } = render(<RoomListItem room={said} active={active} unread={false} onOpen={vi.fn()} />)
+    const row = container.querySelector('button')
+    const marks = Array.from(row?.querySelectorAll('svg') ?? [])
+    const words = Array.from(row?.querySelectorAll('span.text-xs') ?? [])
+    expect([marks.length, words.length]).toEqual([2, 2])
+    return [...marks, ...words]
+  }
+
+  it("writes the open room's small print in the accent's own text colour, never in the muted one", () => {
+    for (const part of smallPrint(true)) {
+      expect(part).toHaveClass('text-accent-foreground')
+      expect(part).not.toHaveClass('text-muted-foreground')
+    }
+  })
+
+  it('keeps the other rooms muted', () => {
+    for (const part of smallPrint(false)) expect(part).toHaveClass('text-muted-foreground')
+  })
+})

@@ -177,7 +177,7 @@ export function WorkspaceSkillsTab({ viewMode = 'grid' }: Props) {
       {/* Search + new */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
         <div className="relative flex-1 min-w-[220px] max-w-md">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <Search className="pointer-events-none z-10 absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
@@ -202,7 +202,7 @@ export function WorkspaceSkillsTab({ viewMode = 'grid' }: Props) {
           size="sm"
           onClick={() => setOriginFilter('all')}
         >
-          All <span className="ml-1.5 text-xs text-muted-foreground">{skills.length}</span>
+          All <FilterCount chosen={originFilter === 'all'} count={skills.length} />
         </Button>
         <Button
           variant={originFilter === 'workspace' ? 'default' : 'outline'}
@@ -211,7 +211,7 @@ export function WorkspaceSkillsTab({ viewMode = 'grid' }: Props) {
           title="Skills you created or forked into this workspace"
         >
           <GitBranch className="mr-1.5 h-3.5 w-3.5" />
-          Created here <span className="ml-1.5 text-xs text-muted-foreground">{ownedCount}</span>
+          Created here <FilterCount chosen={originFilter === 'workspace'} count={ownedCount} />
         </Button>
         <Button
           variant={originFilter === 'marketplace' ? 'default' : 'outline'}
@@ -224,7 +224,7 @@ export function WorkspaceSkillsTab({ viewMode = 'grid' }: Props) {
           }
         >
           <ShoppingBag className="mr-1.5 h-3.5 w-3.5" />
-          Installed <span className="ml-1.5 text-xs text-muted-foreground">{marketplaceCount}</span>
+          Installed <FilterCount chosen={originFilter === 'marketplace'} count={marketplaceCount} />
         </Button>
 
         <span className="ml-3 text-xs uppercase tracking-wide text-muted-foreground mr-1">Agent assignment</span>
@@ -242,7 +242,7 @@ export function WorkspaceSkillsTab({ viewMode = 'grid' }: Props) {
           onClick={() => setAssignmentFilter('assigned')}
           title="Skills assigned to one or more agents in this workspace"
         >
-          Assigned to agent <span className="ml-1.5 text-xs text-muted-foreground">{assignedCount}</span>
+          Assigned to agent <FilterCount chosen={assignmentFilter === 'assigned'} count={assignedCount} />
         </Button>
         <Button
           variant={assignmentFilter === 'unassigned' ? 'default' : 'outline'}
@@ -250,7 +250,7 @@ export function WorkspaceSkillsTab({ viewMode = 'grid' }: Props) {
           onClick={() => setAssignmentFilter('unassigned')}
           title="Skills installed in your workspace but not assigned to any agent"
         >
-          Not assigned <span className="ml-1.5 text-xs text-muted-foreground">{unassignedCount}</span>
+          Not assigned <FilterCount chosen={assignmentFilter === 'unassigned'} count={unassignedCount} />
         </Button>
       </div>
 
@@ -329,6 +329,13 @@ export function WorkspaceSkillsTab({ viewMode = 'grid' }: Props) {
         </AlertDialogContent>
       </AlertDialog>
     </div>
+  )
+}
+
+/** A filter's count: in the chosen button's own text colour, so it reads on the fill (PRD-315 2.9). */
+function FilterCount({ chosen, count }: { chosen: boolean; count: number }) {
+  return (
+    <span className={`ml-1.5 text-xs ${chosen ? 'text-primary-foreground' : 'text-muted-foreground'}`}>{count}</span>
   )
 }
 

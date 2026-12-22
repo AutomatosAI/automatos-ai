@@ -4,12 +4,14 @@
  * PRD-293 US-410 — the icon list, one card per group of places, each place a row with its icon and the icon
  * picker. The four cards are one part of the section's draft: a change marks its card "Unsaved" and names it on
  * the Save bar, Save sends the list as read with only the changed places set, a refused save keeps the changes,
- * and Discard puts every place back. Read-only, each row says the icon's name.
+ * and Discard puts every place back. Read-only, each row says the icon's name. Every card starts closed, saying how
+ * many of its places have an icon (PRD-315 1.13).
  */
 import { useState } from 'react'
 
 import { OpenCloseAll, SettingsCard } from '@/components/settings/parts/settings-card'
 import { SettingRow } from '@/components/settings/parts/setting-row'
+import { useCardState } from '@/components/settings/parts/use-card-state'
 import type { CardOpening } from '@/components/settings/parts/use-card-state'
 import { IconSelector } from '@/components/shared/icon-selector'
 import { PremiumIcon } from '@/components/shared/premium-icon'
@@ -19,9 +21,11 @@ import { ICON_GROUPS, MAPPINGS_PART_LABEL, groupSummary } from './copy'
 import type { IconGroup, IconPlace } from './copy'
 import { assignedIn, changedGroups, choiceAt, mappingsToSave, withChoice } from './icon-mappings'
 import type { IconChoice, IconMappings } from './icon-mappings'
-import { useIconCards } from './use-icon-cards'
 
 const MAPPINGS_PART_ID = 'icon-list'
+const GROUP_IDS: readonly string[] = ICON_GROUPS.map((group) => group.id)
+/** Where the open cards are kept in this browser. */
+const KEPT_AS = 'settings.icons'
 const ROW_ICON_SIZE = 18
 const PICKER_CLASS = 'h-9 w-[140px] text-xs'
 const NO_EDITS: IconMappings = {}
@@ -85,7 +89,7 @@ export interface IconMappingCardsProps {
 
 export function IconMappingCards({ saved, readOnly, onSave }: IconMappingCardsProps) {
   const [edits, setEdits] = useState<IconMappings>(NO_EDITS)
-  const cards = useIconCards()
+  const cards = useCardState(GROUP_IDS, 'closed', KEPT_AS)
   const changed = changedGroups(ICON_GROUPS, edits)
   useDraftPart({
     id: MAPPINGS_PART_ID,

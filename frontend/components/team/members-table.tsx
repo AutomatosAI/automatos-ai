@@ -3,12 +3,16 @@
 import type { ReactNode } from 'react'
 import { motion } from 'framer-motion'
 import { RefreshCw } from 'lucide-react'
+import { ErrorState } from '@/components/shared/error-state'
 import { MemberRow } from './member-row'
 import type { TeamMember } from './team-types'
 
 interface MembersTableProps {
     members: TeamMember[]
     loading: boolean
+    /** Set when the members did not load: said in place of the rows, with a way to ask again. */
+    error?: string | null
+    onRetry?: () => void
     onRoleChange: (memberId: number, newRole: string) => void
     onRemove: (memberId: number) => void
     /** PRD-277 US-504: more buttons for a row (enterprise install admins); none otherwise. */
@@ -16,10 +20,10 @@ interface MembersTableProps {
 }
 
 /**
- * The members card: the column headings, then a loading line, the "no members found" line,
- * or one row per member (`members` is already filtered by the search box).
+ * The members card: the column headings, then a loading line, that they did not load, the
+ * "no members found" line, or one row per member (`members` is already filtered by the search box).
  */
-export function MembersTable({ members, loading, onRoleChange, onRemove, renderActions }: MembersTableProps) {
+export function MembersTable({ members, loading, error, onRetry, onRoleChange, onRemove, renderActions }: MembersTableProps) {
     return (
         <motion.div
             initial={{ opacity: 0, y: 20 }}
@@ -40,6 +44,8 @@ export function MembersTable({ members, loading, onRoleChange, onRemove, renderA
                     <RefreshCw className="w-6 h-6 animate-spin opacity-50" />
                     Loading members...
                 </div>
+            ) : error ? (
+                <ErrorState title="The members did not load" description={error} onRetry={onRetry} className="py-12" />
             ) : members.length === 0 ? (
                 <div className="p-12 text-center text-muted-foreground">No members found using that search.</div>
             ) : (

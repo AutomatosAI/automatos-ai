@@ -12,9 +12,9 @@
  * leaving.
  *
  * Main column: the current plan (./current-plan-card.tsx), the payment form while a plan or a top-up is being
- * bought (./checkout-panel.tsx), the plans (./plan-picker.tsx), the card and the invoices once the workspace
- * has a billing account (./payment-section.tsx) and the credit ledger (./ledger-section.tsx), both for an owner
- * or admin. Side column: the credits by bucket (./credits-card.tsx) and the top-up, once billing is open or for
+ * bought (./checkout-panel.tsx), then the cards that open and close (./use-billing-cards.ts): the plans
+ * (./plan-picker.tsx), the card and the invoices once the workspace has a billing account (./payment-section.tsx)
+ * and the credit ledger (./ledger-section.tsx), both for an owner or admin. Side column: the credits by bucket (./credits-card.tsx) and the top-up, once billing is open or for
  * a platform admin testing before then (./top-up-card.tsx).
  *
  * Every payment happens in this page through Stripe's fields; no Stripe page is opened. After a payment the
@@ -27,6 +27,7 @@ import { useSearchParams } from 'next/navigation'
 import { SectionFrame } from '@/components/settings/parts/section-frame'
 import type { LoadingCards } from '@/components/settings/parts/section-frame'
 import { sectionReadOf } from '@/components/settings/parts/section-read'
+import { OpenCloseAll } from '@/components/settings/parts/settings-card'
 import type { SectionBodyProps } from '@/components/settings/shell/section-bodies'
 import type { CheckoutRequest } from '@/hooks/use-billing-actions'
 import { useBillingPlans, type BillingPlans } from '@/hooks/use-billing-plans'
@@ -40,6 +41,7 @@ import { LedgerSection } from './ledger-section'
 import { PaymentSection } from './payment-section'
 import { PlanPicker } from './plan-picker'
 import { TopUpCard } from './top-up-card'
+import { useBillingCards } from './use-billing-cards'
 import { useCheckoutReturn } from './use-checkout-return'
 
 const LOADING_CARDS: LoadingCards = { main: 3, side: 2 }
@@ -63,6 +65,7 @@ interface MainProps {
 
 function BillingMain({ plans, summary, checkout, onCheckout, onPaid }: MainProps) {
   const highlight = useSearchParams()?.get(PLAN_PARAM) ?? null
+  const cards = useBillingCards(plans, highlight)
   return (
     <>
       <CurrentPlanCard plans={plans} summary={summary} />
@@ -71,12 +74,13 @@ function BillingMain({ plans, summary, checkout, onCheckout, onPaid }: MainProps
           key={checkoutKey(checkout)} request={checkout} plans={plans} onPaid={onPaid} onClose={() => onCheckout(null)}
         />
       )}
+      {cards.many && <OpenCloseAll cards={cards.all} />}
       <PlanPicker
-        plans={plans} highlight={highlight} trialCredits={summary?.trial_credits}
+        plans={plans} highlight={highlight} trialCredits={summary?.trial_credits} opening={cards.plans}
         onChoose={(plan) => onCheckout({ kind: 'plan', plan: plan.key })} onPaid={onPaid}
       />
-      {plans.can_manage && plans.subscription.has_billing_account && <PaymentSection />}
-      {plans.can_manage && <LedgerSection />}
+      {cards.payment && <PaymentSection opening={cards.payment} />}
+      {cards.ledger && <LedgerSection opening={cards.ledger} />}
     </>
   )
 }

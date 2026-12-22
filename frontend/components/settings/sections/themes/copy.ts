@@ -4,7 +4,7 @@
  * in `components/settings/themes/theme-labels.ts`, which the Marketplace shares.
  */
 import { WHO_INSTALLS } from '@/components/settings/themes/install-theme'
-import type { ThemeSettings } from '@/lib/api-client'
+import type { InstalledTheme, ThemeSettings } from '@/lib/api-client'
 
 export const INSTALLED_TITLE = 'Installed themes'
 export const INSTALLED_LINE = 'Every theme installed in this workspace. Members choose among them under Theme.'
@@ -58,6 +58,30 @@ export function pinnedTo(version: string): string {
 /** Why this person sees no Review update, Roll back or pin: the workspace's "who may install". */
 export function installLockedLine(installRole: string): string {
   return `In this workspace only ${WHO_INSTALLS[installRole] ?? WHO_INSTALLS.owner} installs, updates, rolls back and pins themes.`
+}
+
+/** The closed Installed card's line (PRD-315 1.15): "3 themes, 1 update"; a revoked theme is said too. */
+export function installedSummary(installs: readonly InstalledTheme[]): string {
+  if (installs.length === 0) return 'No themes installed'
+  const updates = installs.filter((install) => install.pendingPackageId !== null).length
+  const revoked = installs.filter((install) => install.revoked !== null).length
+  return [
+    installs.length === 1 ? '1 theme' : `${installs.length} themes`,
+    ...(updates > 0 ? [updates === 1 ? '1 update' : `${updates} updates`] : []),
+    ...(revoked > 0 ? [`${revoked} with a warning`] : []),
+  ].join(', ')
+}
+
+/** The closed Theme settings card's line: "Members may choose, admins install". */
+export function settingsSummary(settings: ThemeSettings): string {
+  const choosing = settings.membersMayChoose ? 'Members may choose' : 'Members see the workspace default'
+  return `${choosing}, ${settings.installRole === 'admins' ? 'admins install' : 'only the owner installs'}`
+}
+
+/** The closed Pinned versions card's line: "1 pinned". */
+export function pinsSummary(settings: ThemeSettings): string {
+  const pinned = settings.pins.filter((pin) => pin.pinnedVersion !== null).length
+  return pinned === 0 ? 'None pinned' : `${pinned} pinned`
 }
 
 /** The help of "Private theme uploads": what it does, what applies now and where that comes from. */

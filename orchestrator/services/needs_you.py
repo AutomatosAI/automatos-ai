@@ -55,7 +55,7 @@ serves the count and the rows; ATTENTION and every badge read the same count.
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Dict, List, NamedTuple, Optional, Tuple
+from typing import Any, Dict, List, NamedTuple, Optional, Set, Tuple
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
@@ -126,11 +126,13 @@ _COUNTS = text("""
 # #0144, #0166): the ticket a grant belongs to is the one grant_owners names.
 # ``:plain_only`` keeps only the questions a member answers, as
 # ``approval_grants.answered_as_a_question`` reads a row: on a ticket or a step,
-# with none of the approving markers in ``details`` (PRD-292).
+# with none of the approving markers in ``details`` (PRD-292). ``:ids``, when
+# given, keeps only those grants (PRD-315 2.1: ``waiting_approvals``).
 _ASKS = text("""
     SELECT g.id, COUNT(*) OVER () AS of_all
       FROM approval_grants g
      WHERE g.workspace_id = CAST(:ws AS uuid) AND g.status = 'pending'
+       AND (CAST(:ids AS integer[]) IS NULL OR g.id = ANY(CAST(:ids AS integer[])))
        AND (COALESCE(g.kind, 'approval') = 'question') = CAST(:questions AS boolean)
        AND (NOT CAST(:plain_only AS boolean)
             OR (g.subject_type = ANY(CAST(:question_subjects AS text[]))
@@ -279,17 +281,24 @@ def _count(row: Any, name: str) -> int:
 
 
 def _asks(db: Session, workspace_id: Any, *, questions: bool, limit: int,
-          plain_only: bool = False) -> Tuple[int, List[int]]:
+          plain_only: bool = False, ids: Optional[List[int]] = None) -> Tuple[int, List[int]]:
     """How many open questions (``questions``) or approvals that can still be
     given there are, and the ids of the newest ``limit``. ``plain_only``: only the
-    questions answered by the question rule (``answered_as_a_question``)."""
+    questions answered by the question rule (``answered_as_a_question``). ``ids``:
+    only among those grants."""
     from core.models.approval_grants import APPROVING_MARKERS, QUESTION_SUBJECTS
 
     found = db.execute(_ASKS, {"ws": str(workspace_id), "questions": questions,
                                "now": datetime.now(timezone.utc), "limit": limit, "plain_only": plain_only,
-                               "question_subjects": list(QUESTION_SUBJECTS),
+                               "ids": ids, "question_subjects": list(QUESTION_SUBJECTS),
                                "approving_markers": list(APPROVING_MARKERS)}).all()
     return (int(found[0].of_all) if found else 0), [r.id for r in found]
+
+
+def waiting_approvals(db: Session, workspace_id: Any, grant_ids: List[int]) -> Set[int]:
+    """Which of ``grant_ids`` are approvals still waiting for a person: what the number counts, so the
+    approvals list says the same of each (PRD-315 2.1, ``services.approvals_waiting``)."""
+    return set(_asks(db, workspace_id, questions=False, limit=len(grant_ids), ids=list(grant_ids))[1])
 
 
 def stuck_tickets(db: Session, workspace_id: Any, *, limit: int) -> Tuple[int, List[Any]]:

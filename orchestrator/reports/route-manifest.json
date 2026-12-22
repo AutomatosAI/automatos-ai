@@ -1983,6 +1983,10 @@
     },
     {
       "method": "GET",
+      "path": "/api/marketplace/items/count"
+    },
+    {
+      "method": "GET",
       "path": "/api/marketplace/items/pending"
     },
     {
