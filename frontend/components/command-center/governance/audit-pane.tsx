@@ -9,6 +9,7 @@
 import { useEffect, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 
+import { Button } from '@/components/ui/button'
 import { useGovernanceAuditLog } from '@/hooks/use-governance'
 import { adminOnlyLine } from './admin-only'
 import { AuditExport } from './audit-export'
@@ -39,15 +40,15 @@ function Pages({ offset, shown, total, onOffset }: PagesProps) {
   if (total <= PAGE) return null
   return (
     <div className="flex items-center gap-2 text-xs">
-      <button type="button" className="cc-btn" disabled={offset === 0} onClick={() => onOffset(Math.max(0, offset - PAGE))}>
+      <Button type="button" size="sm" variant="outline" disabled={offset === 0} onClick={() => onOffset(Math.max(0, offset - PAGE))}>
         Prev
-      </button>
+      </Button>
       <span className="text-muted-foreground">
         {shown ? offset + 1 : 0}–{shown ? offset + shown : 0} of {totalWords(total)}
       </span>
-      <button type="button" className="cc-btn" disabled={!hasMore(offset, shown, PAGE, total)} onClick={() => onOffset(offset + PAGE)}>
+      <Button type="button" size="sm" variant="outline" disabled={!hasMore(offset, shown, PAGE, total)} onClick={() => onOffset(offset + PAGE)}>
         Next
-      </button>
+      </Button>
     </div>
   )
 }
