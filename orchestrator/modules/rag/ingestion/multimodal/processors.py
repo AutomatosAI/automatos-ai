@@ -451,28 +451,34 @@ class ImageProcessor:
             image.save(buffer, format='PNG')
             img_base64 = base64.b64encode(buffer.getvalue()).decode()
             
+            from core.observability.genai import traced_direct_llm_call
+
             # Call vision-capable model
-            response = self.openai_client.chat.completions.create(
-                model=config.LLM_MODEL,
-                messages=[
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": "Describe this image in 2-3 sentences. Focus on what's important for understanding the document context."
-                            },
-                            {
-                                "type": "image_url",
-                                "image_url": {
-                                    "url": f"data:image/png;base64,{img_base64}"
+            with traced_direct_llm_call(
+                "openai", config.LLM_MODEL, request_type="image_description",
+            ) as outcome:
+                response = self.openai_client.chat.completions.create(
+                    model=config.LLM_MODEL,
+                    messages=[
+                        {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": "Describe this image in 2-3 sentences. Focus on what's important for understanding the document context."
+                                },
+                                {
+                                    "type": "image_url",
+                                    "image_url": {
+                                        "url": f"data:image/png;base64,{img_base64}"
+                                    }
                                 }
-                            }
-                        ]
-                    }
-                ],
-                max_tokens=200
-            )
+                            ]
+                        }
+                    ],
+                    max_tokens=200
+                )
+                outcome["response"] = response
             
             return response.choices[0].message.content
             

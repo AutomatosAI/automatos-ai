@@ -266,13 +266,18 @@ install once it has an https address and every device proves who it is. With
 and each browser pairs once, with a one-time code. Turn that on before the
 install is reachable, then put TLS in front.
 
-1. **Turn on paired mode and give the stack its public addresses**: two https
-   addresses, one for the web app and one for the API (below, Caddy's
-   `studio.example.com` and `api.example.com`). In `.env`:
+1. **Turn on paired mode and give the stack its public addresses**: three https
+   addresses — for the web app, the API, and object storage/MinIO (below,
+   Caddy's `studio.example.com`, `api.example.com`, and `files.example.com`).
+   Change the default MinIO credentials first: phone pairing does **not**
+   protect the MinIO port. In `.env`:
    ```bash
    LOCAL_REMOTE_ACCESS=paired
    NEXT_PUBLIC_API_URL=https://api.example.com
    NEXT_PUBLIC_WS_URL=wss://api.example.com/ws
+   NEXT_PUBLIC_MEDIA_ORIGINS=https://files.example.com
+   MINIO_ROOT_USER=<new-user-at-least-3-chars>
+   MINIO_ROOT_PASSWORD=<strong-random-password-at-least-8-chars>
    ```
    and in `envs/api.local` (`.env` reaches only the variables compose names; this
    file reaches every backend setting):
@@ -280,16 +285,26 @@ install is reachable, then put TLS in front.
    PUBLIC_API_HOST=api.example.com
    FRONTEND_URL=https://studio.example.com
    CORS_ALLOW_ORIGINS=https://studio.example.com,http://localhost:3000
+   S3_PUBLIC_ENDPOINT_URL=https://files.example.com
    ```
-   A phone is handed the API as `https://<PUBLIC_API_HOST>`. When the proxy will
-   run on another machine, also publish the API and the web app, and only those:
+   A phone is handed the API as `https://<PUBLIC_API_HOST>`, and presigned
+   Deliverable/media links use `S3_PUBLIC_ENDPOINT_URL` instead of
+   `http://localhost:9000` (which would point at the phone itself).
+   `NEXT_PUBLIC_MEDIA_ORIGINS` is baked into the web app at build time so its
+   Content Security Policy allows those media links. When the proxy will run on
+   another machine, also publish the API and the web app, and only those:
    `API_PUBLISH_ADDRESS=0.0.0.0` and `WEB_PUBLISH_ADDRESS=0.0.0.0` in `.env`.
    Leave `BIND_ADDRESS` unset, so Postgres, Redis, MinIO and the other datastores
-   stay on `127.0.0.1`. Then `make up`: it builds the web app here, because its
-   API address changed.
+   stay on `127.0.0.1`. Then `make up`: it builds the web app here (under a
+   `local-<sha7>` tag), because its `NEXT_PUBLIC_*` values changed, and recreates
+   MinIO and the backend with the new credentials. (If the stack was already
+   running with `minioadmin` / `minioadmin`, changing `MINIO_ROOT_USER` /
+   `MINIO_ROOT_PASSWORD` in `.env` and recreating `minio` and `backend` rotates
+   them without wiping data; details in
+   [self-hosting guide §6](docs/getting-started/self-hosting.md#6-object-storage--minio-and-the-real-s3-option).)
 2. **Put TLS in front:**
-   - **Caddy** on this machine, with both DNS names pointing at it (it fetches
-     the certificates itself):
+   - **Caddy** on this machine, with all three DNS names pointing at it (it
+     fetches the certificates itself):
      ```
      studio.example.com {
          reverse_proxy 127.0.0.1:3000
@@ -297,15 +312,23 @@ install is reachable, then put TLS in front.
      api.example.com {
          reverse_proxy 127.0.0.1:8000
      }
+     files.example.com {
+         reverse_proxy 127.0.0.1:9000
+     }
      ```
-   - **Tailscale**, for devices on your tailnet only: `tailscale serve --bg 3000`
-     serves the web app at `https://<machine>.<tailnet>.ts.net`, and
-     `tailscale serve --bg --https=8443 8000` the API on port 8443. In step 1
-     the web address is then `https://<machine>.<tailnet>.ts.net` and
-     `PUBLIC_API_HOST` is `<machine>.<tailnet>.ts.net:8443`.
+   - **Tailscale**, for devices on your tailnet only:
+     ```bash
+     tailscale serve --bg 3000                                   # web app
+     tailscale serve --bg --https=8443 8000                      # API
+     tailscale serve --bg --https=10000 http://127.0.0.1:9000    # MinIO
+     ```
+     In step 1 the web address is then `https://<machine>.<tailnet>.ts.net`,
+     `PUBLIC_API_HOST` is `<machine>.<tailnet>.ts.net:8443`, and both
+     `S3_PUBLIC_ENDPOINT_URL` and `NEXT_PUBLIC_MEDIA_ORIGINS` are
+     `https://<machine>.<tailnet>.ts.net:10000`.
 
    A proxy on this machine reaches the ports on `127.0.0.1`, so nothing more is
-   published.
+   published (keep the MinIO console on `9001` unexposed).
 3. **Mint the first code on the server** and type it into *Pair this browser*,
    which every unpaired browser now shows in place of the app:
    ```bash

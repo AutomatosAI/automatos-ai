@@ -198,6 +198,7 @@
     {"match": "POST /api/chat", "reason": "streams"},
     {"match": "GET /api/chat/agents", "action": "platform_list_agents"},
     {"match": "GET /api/chat/history", "reason": "a-person-only"},
+    {"match": "PATCH /api/chat/messages/{message_id}/interviews/{card_id}", "reason": "a-person-only"},
     {"match": "GET /api/chat/search", "reason": "a-person-only"},
     {"match": "GET /api/chat/session", "reason": "a-person-only"},
     {"match": "PUT /api/chat/session", "reason": "a-person-only"},

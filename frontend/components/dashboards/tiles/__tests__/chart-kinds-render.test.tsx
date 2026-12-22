@@ -34,7 +34,8 @@ const size = vi.hoisted(() => ({ width: 600 as number | null }))
 vi.mock('recharts', async () => (await import('./recharts-stub')).RECHARTS_STUB)
 vi.mock('../use-element-width', () => ({ useElementWidth: () => size.width }))
 
-import { CHART_HEIGHT } from '../chart-marks'
+import { endLabel } from '../chart-cartesian'
+import { CHART_HEIGHT, COMPACT_MARGIN_RIGHT, END_LABEL_MAX_RIGHT, MARGIN } from '../chart-marks'
 import { ChartView } from '../chart-view'
 import { FiguresProvider } from '../tile-figures'
 
@@ -138,6 +139,58 @@ describe('the kinds on two axes', () => {
     cleanup()
     drawn('area')
     expect(screen.getByTestId('Area').getAttribute('data-fillopacity')).toBe('0.16')
+  })
+
+  it.each(['bar', 'bar-stacked', 'bar-horizontal'] as const)('%s uses compact right margin without end labels', (kind) => {
+    drawn(kind)
+    expect(screen.getByTestId('ComposedChart').getAttribute('data-margin-right')).toBe(String(COMPACT_MARGIN_RIGHT))
+  })
+
+  it('expands line chart right margin for longer series names and caps at END_LABEL_MAX_RIGHT', () => {
+    drawn('line', [week('Production API')])
+    expect(screen.getByTestId('ComposedChart').getAttribute('data-margin-right')).toBe('106')
+    cleanup()
+    drawn('line', [week('Very Long Background Workers Queue')])
+    expect(screen.getByTestId('ComposedChart').getAttribute('data-margin-right')).toBe(String(END_LABEL_MAX_RIGHT))
+  })
+
+  it('sizes bar-line right margin from the end-labeled line series rather than bar series', () => {
+    drawn('bar-line', [week('Very Long Bar Series Name'), week('Target', 3)])
+    expect(screen.getByTestId('ComposedChart').getAttribute('data-margin-right')).toBe(String(MARGIN.right))
+  })
+
+  it('caps right margin to tile share on narrow tiles and never shrinks below compact margin', () => {
+    size.width = 240
+    drawn('line', [week('Very Long Background Workers Queue')])
+    expect(screen.getByTestId('ComposedChart').getAttribute('data-margin-right')).toBe('67')
+    cleanup()
+    size.width = 30
+    drawn('line', [week('A')])
+    expect(screen.getByTestId('ComposedChart').getAttribute('data-margin-right')).toBe(String(COMPACT_MARGIN_RIGHT))
+  })
+
+  it('keeps at least default right margin for empty or single-character line series on standard tiles', () => {
+    drawn('line', [week('')])
+    expect(screen.getByTestId('ComposedChart').getAttribute('data-margin-right')).toBe(String(MARGIN.right))
+    cleanup()
+    drawn('line', [week('X')])
+    expect(screen.getByTestId('ComposedChart').getAttribute('data-margin-right')).toBe(String(MARGIN.right))
+  })
+
+  it('truncates overflowing end labels with an ellipsis and preserves full name in SVG title', () => {
+    const RenderLabel = endLabel('Background Jobs', 3, 77)
+    const { container } = render(<svg>{RenderLabel({ x: 100, y: 40, index: 3 })}</svg>)
+    const text = container.querySelector('text') as SVGTextElement
+    expect(text.querySelector('title')?.textContent).toBe('Background Jobs')
+    expect(text.childNodes[1]?.textContent).toBe('Background…')
+  })
+
+  it('keeps at least one character before ellipsis on very narrow label budgets', () => {
+    const RenderLabel = endLabel('Latency', 0, 4)
+    const { container } = render(<svg>{RenderLabel({ x: 50, y: 20, index: 0 })}</svg>)
+    const text = container.querySelector('text') as SVGTextElement
+    expect(text.querySelector('title')?.textContent).toBe('Latency')
+    expect(text.childNodes[1]?.textContent).toBe('L…')
   })
 })
 

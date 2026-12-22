@@ -24,7 +24,8 @@ from __future__ import annotations
 import pytest
 
 from services.dashboards.feeds.read_rule import (
-    ACT_WORDS, CHANGE_VERBS, MARK_READ_WORDS, READ_FORMS, READ_MARK, READ_WORDS, REPORT_ACT_WORDS, REPORT_WORDS,
+    ACT_WORDS, CHANGE_VERBS, MARK_READ_WORDS, NAMED_READS, READ_FORMS, READ_MARK, READ_WORDS, REPORT_ACT_WORDS,
+    REPORT_WORDS,
     act_word, change_mark, change_verb, own_words, read_mark, read_only_problem,
 )
 
@@ -320,6 +321,27 @@ def test_a_lower_case_name_is_judged_and_named_in_upper_case():
         action="SHOPIFY_DELETE_ORDER", word="delete")
 
 
+# --------------------------------------------------------------------------- named reads (22 Dec 2026)
+
+
+@pytest.mark.parametrize("tags", [None, [], ["readOnlyHint"]])
+def test_the_x_profile_lookup_reads_by_its_name_with_or_without_the_read_mark(tags):
+    assert read_only_problem("TWITTER_USER_LOOKUP_ME", "TWITTER", tags) is None
+    assert read_only_problem("twitter_user_lookup_me", "TWITTER", tags) is None
+
+
+def test_a_named_read_is_still_refused_by_a_change_mark():
+    assert read_only_problem("TWITTER_USER_LOOKUP_ME", "TWITTER", ["createHint"]) == MARKED.format(
+        action="TWITTER_USER_LOOKUP_ME", does="creates")
+
+
+def test_a_name_beside_a_named_read_is_judged_as_before():
+    assert read_only_problem("TWITTER_USER_LOOKUP_ME_AND_FOLLOW", "TWITTER", ["readOnlyHint"]) == ACTS.format(
+        action="TWITTER_USER_LOOKUP_ME_AND_FOLLOW", word="follow")
+    assert read_only_problem("TWITTER_USER_LOOKUP_YOU", "TWITTER", None) == NO_READ_WORD.format(
+        action="TWITTER_USER_LOOKUP_YOU")
+
+
 # --------------------------------------------------------------------------- the lists
 
 
@@ -335,3 +357,4 @@ def test_the_lists_are_pinned():
     assert ACT_WORDS.isdisjoint(CHANGE_VERBS) and ACT_WORDS.isdisjoint(READ_WORDS | READ_FORMS)
     assert MARK_READ_WORDS == {"query", "report", "reports"}
     assert REPORT_WORDS == {"report", "reports"} and REPORT_ACT_WORDS == {"run"}
+    assert NAMED_READS == {"TWITTER_USER_LOOKUP_ME"}

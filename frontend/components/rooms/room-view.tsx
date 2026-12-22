@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Hash } from 'lucide-react'
 import { EmptyState, ErrorState, LoadingState } from '@/components/shared'
 import { Button } from '@/components/ui/button'
+import { useRoomInterviews } from '@/hooks/use-room-interviews'
 import { useOpenRoom } from '@/hooks/use-open-room'
 import { useProfile } from '@/hooks/use-profile'
 import { roomApprovalScope, useRoomApprovals } from '@/hooks/use-room-approvals'
@@ -97,6 +98,8 @@ export function RoomView({ roomId, workspaceId, workspaceRole, onBack, onGone }:
     composerRef.current?.focus()
   }, [canMentionAgents, members])
 
+  const interviews = useRoomInterviews({ room, me, members, send, canPost: Boolean(abilities?.canPost), canMentionAgents, reloadLatest })
+
   if (detail.isInitialLoading) return <LoadingState variant="page" label="Opening the room" />
   if (detail.error || !room || !abilities) {
     if (isGone(detail.error)) {
@@ -126,6 +129,7 @@ export function RoomView({ roomId, workspaceId, workspaceRole, onBack, onGone }:
           onApprovalDecided={handleApprovalDecided}
           onApprovalClosed={handleApprovalClosed}
           canPost={abilities.canPost}
+          interviews={interviews}
           onReply={handleReply}
         />
       )}

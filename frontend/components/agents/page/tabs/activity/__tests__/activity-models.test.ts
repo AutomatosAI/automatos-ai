@@ -54,6 +54,19 @@ describe('readPerformance', () => {
     const numbers = readPerformance({ ...ANSWER, total_tasks: 0, success_rate: 0, average_response_time: 0 })
     expect(numbers.successRate).toBeNull()
     expect(numbers.averageResponseSeconds).toBeNull()
+    expect(numbers.averageTokensPerTask).toBeNull()
+  })
+
+  it('treats unmeasured zero or negative averages as null so they render as a dash', () => {
+    const numbers = readPerformance({ ...ANSWER, total_tasks: 12, average_response_time: 0, average_tokens_per_task: 0 })
+    expect(numbers.averageResponseSeconds).toBeNull()
+    expect(numbers.averageTokensPerTask).toBeNull()
+    expect(formatSeconds(numbers.averageResponseSeconds)).toBe('—')
+    expect(formatCount(numbers.averageTokensPerTask)).toBe('—')
+
+    const negative = readPerformance({ ...ANSWER, total_tasks: 12, average_response_time: -1, average_tokens_per_task: -5 })
+    expect(negative.averageResponseSeconds).toBeNull()
+    expect(negative.averageTokensPerTask).toBeNull()
   })
 
   it('reads a missing or non-numeric field, or a body that is no object, as null', () => {

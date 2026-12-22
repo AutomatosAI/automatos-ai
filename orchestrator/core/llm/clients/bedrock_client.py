@@ -11,9 +11,9 @@ provider and never process-wide:
 
 - a Bedrock API key (``ABSK…`` long-term, ``bedrock-api-key-…`` short-term): sent as
   a bearer token, the way AWS documents it, through this client's own token provider,
-  whatever secret came with it (the agent factory adds the server's AWS secret to every
-  Bedrock config);
+  whatever secret came with it;
 - an access key ID with its secret (``config.secret_key``): IAM, signed with SigV4;
+  an access key ID without its secret is always refused;
 - otherwise the default AWS credential chain (environment, profile, instance role).
 
 PRD-278 US-103: with ``AWS_USE_WORKLOAD_IDENTITY`` on, the default chain is the install's
@@ -117,15 +117,17 @@ def runtime_client(api_key: Optional[str], secret_key: Optional[str], region: Op
         session.register_component("token_provider", _StaticToken(api_key))
         return boto3.Session(botocore_session=session).client(
             "bedrock-runtime", config=config.merge(Config(signature_version="bearer")))
-    if api_key and secret_key:
+    if api_key:
+        if not secret_key:
+            raise ValueError(_KEY_WITHOUT_SECRET)
         return boto3.client("bedrock-runtime", aws_access_key_id=api_key, aws_secret_access_key=secret_key,
                             config=config)
-    on_role = use_role and not api_key
+    on_role = use_role
     if not app_config.AWS_USE_WORKLOAD_IDENTITY or on_role:
         if chat and not on_role:
             _refuse_environment_chain_for_chat()
         return boto3.client("bedrock-runtime", config=config)
-    raise ValueError(_KEY_WITHOUT_SECRET if api_key else _NOT_CONFIGURED)
+    raise ValueError(_NOT_CONFIGURED)
 
 
 def _refuse_environment_chain_for_chat() -> None:

@@ -80,9 +80,11 @@ describe('who has which section (§4.1, D20, D29)', () => {
     expect(groupsOf(person(role))).toEqual(['You', 'Workspace', 'Connections', 'Developer'])
   })
 
-  it('the operator of a local install has every group but Developer, no Billing, and Session mode', () => {
-    expect(groupsOf(LOCAL_OPERATOR)).toEqual(['You', 'Workspace', 'Connections', 'Platform'])
+  it('a local install’s operator has every group, Developer with API keys alone, no Billing, and Session mode', () => {
+    expect(groupsOf(LOCAL_OPERATOR)).toEqual(['You', 'Workspace', 'Connections', 'Developer', 'Platform'])
     expect(idsOf(LOCAL_OPERATOR)).not.toContain('billing')
+    const developer = settingsSectionsFor(LOCAL_OPERATOR).filter(({ section }) => section.group === 'developer')
+    expect(developer.map(({ section }) => section.id)).toEqual(['api-keys'])
     const platform = settingsSectionsFor(LOCAL_OPERATOR).filter(({ section }) => section.group === 'platform')
     expect(platform.map(({ section }) => section.id)).toEqual([...PLATFORM, 'session-mode', 'about'])
     expect(accessList(LOCAL_OPERATOR).every((entry) => entry.endsWith(':edit'))).toBe(true)
@@ -115,11 +117,12 @@ describe('who has which section (§4.1, D20, D29)', () => {
       ...LOCAL_OPERATOR, hosted: { cloudSyncOn: true },
       edition: { billing: false, sessionMode: false, cloudSync: false, developer: false, multiPerson: false, profileEditable: false, ...fact },
     })
-    const gated = ['billing', 'api-keys', 'webhooks', 'widget', 'session-mode', 'cloud-sync']
+    const gated = ['billing', 'webhooks', 'widget', 'session-mode', 'cloud-sync']
     const gatedIn = (who: SettingsPerson) => idsOf(who).filter((id) => gated.includes(id))
     expect(gatedIn(only({}))).toEqual([])
     expect(gatedIn(only({ billing: true }))).toEqual(['billing'])
-    expect(gatedIn(only({ developer: true }))).toEqual(['api-keys', 'webhooks', 'widget'])
+    expect(gatedIn(only({ developer: true }))).toEqual(['webhooks', 'widget'])
+    expect(idsOf(only({}))).toContain('api-keys')
     expect(gatedIn(only({ sessionMode: true }))).toEqual(['session-mode'])
     expect(gatedIn(only({ cloudSync: true }))).toEqual(['cloud-sync'])
   })
