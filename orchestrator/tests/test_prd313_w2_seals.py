@@ -500,7 +500,9 @@ def test_a_signed_chain_is_not_sealed_without_a_key(db, world, monkeypatch):
 
 
 def test_the_seals_of_one_chain_are_found_by_their_index(db, world):
-    db.execute(text("SET LOCAL enable_seqscan = off"))
+    """That they can be: in a table this small, the database may read or sort all of it instead."""
+    for another_way in ("enable_seqscan", "enable_bitmapscan", "enable_sort"):
+        db.execute(text(f"SET LOCAL {another_way} = off"))
     for statement in (audit_sealing._LAST_SEAL, audit_sealing._FIRST_TO_KEEP):
         for workspace in (world.workspace, None):
             values = {**audit_sealing._chain(workspace), "cutoff": datetime.now(timezone.utc)}

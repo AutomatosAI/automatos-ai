@@ -23,7 +23,7 @@ def no_legal_holds(monkeypatch: pytest.MonkeyPatch) -> None:
     from services import audit_retention, audit_sealing, legal_holds
 
     for module in (legal_holds, audit_retention, audit_sealing):
-        monkeypatch.setattr(module, "in_force", lambda *_: legal_holds.InForce())
+        monkeypatch.setattr(module, "in_force", lambda *_, **_named: legal_holds.InForce())
         monkeypatch.setattr(module, "no_new_holds", lambda _db: None)
 
 

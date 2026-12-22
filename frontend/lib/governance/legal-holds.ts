@@ -6,6 +6,8 @@ export interface LegalHold {
   readonly covers: 'workspace' | 'person'
   readonly person: string | null
   readonly reason: string
+  /** The install's operator placed it: the workspace cannot lift it, nor see on whom or why. */
+  readonly by_operator?: boolean
   readonly placed_at: string
   readonly lifted_at: string | null
 }

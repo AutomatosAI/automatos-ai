@@ -27,6 +27,7 @@ def upgrade() -> None:
         sa.Column("account_id", sa.Integer(), nullable=True),
         sa.Column("reason", sa.Text(), nullable=False),
         sa.Column("placed_by", sa.Integer(), nullable=True),
+        sa.Column("by_operator", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.Column("placed_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()),
         sa.Column("lifted_by", sa.Integer(), nullable=True),
         sa.Column("lifted_at", sa.DateTime(timezone=True), nullable=True),
@@ -47,7 +48,8 @@ def upgrade() -> None:
         sa.Column("tried_at", sa.DateTime(timezone=True), nullable=True),
     )
     op.execute("CREATE UNIQUE INDEX ux_waiting_erasures_what ON waiting_erasures "
-               "(kind, coalesce(workspace_id, '00000000-0000-0000-0000-000000000000'::uuid), md5(subjects::text))")
+               "(kind, coalesce(workspace_id, '00000000-0000-0000-0000-000000000000'::uuid), md5(subjects::text), "
+               "(CASE WHEN kind = 'audit_rows' THEN reference ELSE '' END))")
     op.create_table(
         "audit_windows",
         sa.Column("workspace_id", uuid, primary_key=True),

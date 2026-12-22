@@ -113,14 +113,14 @@ def _expired(db: Any, windows: Windows, size: int) -> Iterator[List[int]]:
     """The expired rows, up to ``size`` at a time, and in one transaction with their deletion. Not one that a legal hold
     keeps, nor one that is no longer what its seal lists: its date may be what was changed, and a receipt would then
     hide that. It stays, and the check reports it (PRD-313 §4.6)."""
-    after, vouching = 0, Vouching(db)
+    after, vouching, known = 0, Vouching(db), {}
     while True:
         no_new_holds(db)
         found = db.execute(_EXPIRED, {"cutoff": windows.cutoff(None), "now": windows.now, "size": size,
                                       "after": after}).mappings().all()
         if not found:
             return
-        after, force = found[-1]["id"], in_force(db)
+        after, force = found[-1]["id"], in_force(db, known=known)
         as_written = vouching.rows([row for row in found if not force.covers(row)])
         if changed := [row_id for row_id, good in as_written.items() if not good]:
             logger.error("[audit_retention] %d expired row(s) are not what their seal lists, so they stay; check the "

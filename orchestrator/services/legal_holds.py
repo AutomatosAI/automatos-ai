@@ -15,6 +15,7 @@ from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Sequ
 
 from sqlalchemy import text
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from core.workspaces.audit import AuditService
@@ -27,6 +28,7 @@ logger = logging.getLogger(__name__)
 UNDER_LEGAL_HOLD = "under_legal_hold"  # services/workspace_purge: PurgeResult.skipped_reason
 HOLD_PLACED, HOLD_LIFTED = "audit:hold_placed", "audit:hold_lifted"
 _LOCK_NAMESPACE = 313303
+_WAIT_SECONDS, _LOCK_NOT_AVAILABLE = 5, "55P03"
 _FORGET_THEM = text("""
     UPDATE legal_holds SET person = NULL, account_id = NULL, reason = '' WHERE lifted_at IS NOT NULL
       AND (CAST(:ws AS uuid) IS NULL OR workspace_id = CAST(:ws AS uuid))
@@ -38,6 +40,10 @@ _FORGET_WHO_DID = (
          "WHERE :account IN (placed_by, lifted_by)"),
     text("UPDATE audit_windows SET set_by = NULL WHERE set_by = :account"),
 )
+
+
+class TryAgainLater(RuntimeError):
+    """A deletion that is under way takes longer than a hold can wait for."""
 
 
 class UnderLegalHold(RuntimeError):
@@ -69,7 +75,9 @@ def no_new_holds(db: Session) -> None:
     db.execute(text("SELECT pg_advisory_xact_lock_shared(:space, 0)"), {"space": _LOCK_NAMESPACE})
 
 
-def in_force(db: Session, workspace_id: Optional[Any] = None) -> InForce:
+def in_force(db: Session, workspace_id: Optional[Any] = None, known: Optional[Dict[Any, Named]] = None) -> InForce:
+    """``known`` is for asking again and again: it keeps who each hold is about, which is slow to find in a long log."""
+    known = known if known is not None else {}
     found = db.query(LegalHold).filter(LegalHold.lifted_at.is_(None))
     if workspace_id is not None:
         found = found.filter(LegalHold.workspace_id == workspace_id)
@@ -78,7 +86,9 @@ def in_force(db: Session, workspace_id: Optional[Any] = None) -> InForce:
         if hold.covers == WORKSPACE:
             whole.add(str(hold.workspace_id))
         else:
-            people.setdefault(str(hold.workspace_id), []).append(_named(db, hold))
+            if hold.id not in known:
+                known[hold.id] = _named(db, hold)
+            people.setdefault(str(hold.workspace_id), []).append(known[hold.id])
     return InForce(frozenset(whole), people)
 
 
@@ -110,20 +120,23 @@ def keeps_subject(db: Session, workspace_id: Any, *subject_ids: str) -> bool:
 
 
 def keeps_account(db: Session, user_id: int) -> bool:
-    """Whether a hold is on the person anywhere, or on a workspace they were part of."""
+    """Whether a hold is on the person, or on the whole workspace, in one that they were part of. Another workspace's
+    hold on them keeps its own rows, and has no say over their account."""
     no_new_holds(db)
     force = in_force(db)
-    return bool(force) and (any(who.account == user_id for some in force.people.values() for who in some)
-                            or not force.whole.isdisjoint(workspaces_of(db, user_id)))
+    return bool(force) and any(
+        workspace in force.whole or any(who.account == user_id for who in force.people.get(workspace, ()))
+        for workspace in workspaces_of(db, user_id))
 
 
-def place(db: Session, workspace_id: Any, *, reason: str, whom: Optional[str], placed_by: Optional[int]) -> LegalHold:
-    """Place it and commit. It waits for deletions that are under way. The audit row says neither who nor why: it would
-    outlive the hold."""
-    db.execute(text("SELECT pg_advisory_xact_lock(:space, 0)"), {"space": _LOCK_NAMESPACE})
+def place(db: Session, workspace_id: Any, *, reason: str, whom: Optional[str], placed_by: Optional[int],
+          by_operator: bool = False) -> LegalHold:
+    """Place it and commit. It waits for deletions that are under way, and not for long, because new ones wait behind it:
+    then it raises ``TryAgainLater``. The audit row says neither who nor why: it would outlive the hold."""
+    _wait_for_deletions(db)
     account = accounts_of(db, {whom.lower()}).get(whom.lower()) if whom and "@" in whom else None
     hold = LegalHold(workspace_id=workspace_id, covers=PERSON if whom else WORKSPACE, person=whom, account_id=account,
-                     reason=reason, placed_by=placed_by)
+                     reason=reason, placed_by=placed_by, by_operator=by_operator)
     db.add(hold)
     db.flush()
     _record(db, HOLD_PLACED, hold)
@@ -131,10 +144,22 @@ def place(db: Session, workspace_id: Any, *, reason: str, whom: Optional[str], p
     return hold
 
 
-def lift(db: Session, workspace_id: Any, hold_id: Any, *, lifted_by: Optional[int]) -> Optional[LegalHold]:
-    """Lift it and commit. None when the workspace has no such hold in force."""
-    hold = db.query(LegalHold).filter(LegalHold.id == hold_id, LegalHold.workspace_id == workspace_id,
-                                      LegalHold.lifted_at.is_(None)).with_for_update().first()
+def _wait_for_deletions(db: Session) -> None:
+    db.execute(text(f"SET LOCAL lock_timeout = '{_WAIT_SECONDS}s'"))
+    try:
+        db.execute(text("SELECT pg_advisory_xact_lock(:space, 0)"), {"space": _LOCK_NAMESPACE})
+    except OperationalError as error:
+        db.rollback()
+        if getattr(error.orig, "pgcode", None) != _LOCK_NOT_AVAILABLE:
+            raise
+        raise TryAgainLater("Data is being deleted right now, so the hold is not placed yet; try again in a minute") from error
+
+
+def lift(db: Session, workspace_id: Any, hold_id: Any, *, lifted_by: Optional[int], by_operator: bool = False) -> Optional[LegalHold]:
+    """Lift it and commit. None when the workspace has no such hold in force, or only the operator can lift it."""
+    held = db.query(LegalHold).filter(LegalHold.id == hold_id, LegalHold.workspace_id == workspace_id,
+                                      LegalHold.lifted_at.is_(None))
+    hold = (held if by_operator else held.filter(LegalHold.by_operator.is_(False))).with_for_update().first()
     if hold is None:
         return None
     hold.lifted_at, hold.lifted_by = datetime.now(timezone.utc), lifted_by
@@ -145,9 +170,12 @@ def lift(db: Session, workspace_id: Any, hold_id: Any, *, lifted_by: Optional[in
 
 
 def _record(db: Session, action: str, hold: LegalHold) -> None:
-    """With the change, so that there is none without the other. A workspace that is gone has no log to write to."""
-    here = db.execute(text("SELECT 1 FROM workspaces WHERE id = :ws"), {"ws": hold.workspace_id}).first()
-    AuditService(db).add(hold.workspace_id if here else None, None, action, resource_type="legal_hold",
+    """With the change, so that there is none without the other. No row can name a workspace that is
+    gone: the server's log says it then, and the hold itself."""
+    if db.execute(text("SELECT 1 FROM workspaces WHERE id = :ws"), {"ws": hold.workspace_id}).first() is None:
+        logger.warning("%s: %s of workspace %s, which is gone", action, hold.id, hold.workspace_id)
+        return
+    AuditService(db).add(hold.workspace_id, None, action, resource_type="legal_hold",
                          resource_id=str(hold.id), details={"covers": hold.covers})
 
 
@@ -165,9 +193,12 @@ def ask_again_later(db: Session, kind: str, workspace_id: Optional[Any], subject
                     reference: Optional[str] = None) -> str:
     """Keep the request until the hold is lifted, in ``db``'s transaction. The reference of it: the first one's, when it
     was asked for before."""
+    reference = reference or uuid.uuid4().hex
     db.execute(insert(WaitingErasure).values(
-        kind=kind, workspace_id=workspace_id, subjects=subjects, reference=reference or uuid.uuid4().hex,
+        kind=kind, workspace_id=workspace_id, subjects=subjects, reference=reference,
         requested_by=requested_by[:255]).on_conflict_do_nothing())
+    if kind == AUDIT_ROWS:
+        return reference
     waits = db.query(WaitingErasure.reference).filter_by(kind=kind, workspace_id=workspace_id)
     return waits.filter(WaitingErasure.subjects == subjects).scalar()
 
@@ -221,6 +252,6 @@ def of_workspace(db: Session, workspace_id: Any) -> Dict[str, List[Any]]:
     return {"holds": holds.all(), "waiting": waiting.all()}
 
 
-__all__ = ["HOLD_LIFTED", "HOLD_PLACED", "UNDER_LEGAL_HOLD", "InForce", "UnderLegalHold", "ask_again_later", "forget",
+__all__ = ["HOLD_LIFTED", "HOLD_PLACED", "UNDER_LEGAL_HOLD", "InForce", "TryAgainLater", "UnderLegalHold", "ask_again_later", "forget",
            "in_force", "keeps_account", "keeps_subject", "keeps_workspace", "lift", "never_mind", "no_new_holds", "of_workspace", "place",
            "purge_waits", "still_keeps", "waits_while_held"]
