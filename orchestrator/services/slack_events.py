@@ -14,8 +14,7 @@ in the thread, to send it again. The message's text is removed from the job's ro
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Mapping, Optional
-from uuid import UUID
+from typing import Any, Dict, Mapping
 
 from sqlalchemy.orm import Session
 
@@ -25,9 +24,9 @@ from channels.slack_app.connections import (
     INSTALLED_AT_KEY,
     SLACK,
     connection_for_team,
-    connection_in_workspace,
     lock_for_removal,
     release,
+    working_connection,
 )
 from channels.slack_app.events import SlackEvent, is_from_a_person, job_body, read_event, removes_the_app
 from core.jobs.queue import Job, enqueue
@@ -65,7 +64,7 @@ def accept_event(db: Session, body: Mapping[str, Any]) -> str:
     if message is None:
         logger.info("[slack-app] an event was ignored: it has no words and no file")
         return IGNORED
-    queued = enqueue(db, SLACK_EVENT_JOB, {"channel_id": str(row.id), "body": message},
+    queued = enqueue(db, SLACK_EVENT_JOB, {"channel_id": str(row.id), "team_id": event.team_id, "body": message},
                      workspace_id=row.workspace_id, key=event.event_id)
     db.commit()
     return QUEUED if queued is not None else DUPLICATE
@@ -105,10 +104,12 @@ async def run_slack_event(job: Job) -> None:
         db.close()
 
 
-def _live_connection(db: Session, workspace_id: Optional[UUID], channel_id: Any) -> Optional[ChannelConnection]:
-    """The connection, when it is still there and working."""
-    row = connection_in_workspace(db, workspace_id, channel_id)
-    return row if row is not None and row.status != INACTIVE else None
+def _team_of_job(job: Job) -> str:
+    """The Slack team the message was queued for. A job queued before the team was kept with it has only the
+    body's ``team_id``: in a channel shared between companies that can be the other company's, and then the
+    job is discarded rather than answered through a team it may not be for."""
+    body = job.payload.get("body") or {}
+    return str(job.payload.get("team_id") or body.get("team_id") or "")
 
 
 async def _work_on(db: Session, job: Job) -> None:
@@ -116,7 +117,8 @@ async def _work_on(db: Session, job: Job) -> None:
     from api import webhooks
 
     body: Dict[str, Any] = job.payload.get("body") or {}
-    row = _live_connection(db, job.workspace_id, job.payload.get("channel_id"))
+    team_id = _team_of_job(job)
+    row = working_connection(db, job.workspace_id, job.payload.get("channel_id"), team_id)
     workspace = db.query(Workspace).filter(
         Workspace.id == job.workspace_id, Workspace.is_active.is_(True)).first()
     if row is None or workspace is None or not body:

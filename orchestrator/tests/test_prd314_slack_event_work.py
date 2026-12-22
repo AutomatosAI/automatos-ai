@@ -15,6 +15,7 @@ import pytest
 from sqlalchemy import text
 
 from api import webhooks
+from channels.slack_app.connections import release
 from channels.slack_app.content import UNNAMED_FILE, message_words
 from channels.slack_app.events import job_body, read_event
 from core.jobs.queue import Job
@@ -23,6 +24,8 @@ from services import slack_events
 from tests.helpers_prd314_slack import (  # noqa: F401  (fixtures)
     BOT_USER,
     DM,
+    OTHER_TEAM,
+    TEAM,
     connect,
     direct_message,
     new_workspace,
@@ -66,7 +69,7 @@ class _Kept:
         return None
 
 
-def run_message(db, channel_id, body, monkeypatch, *, attempts=1) -> SimpleNamespace:
+def run_message(db, channel_id, body, monkeypatch, *, attempts=1, queued_for=TEAM) -> SimpleNamespace:
     """Runs the queued message with the routing and the reply recorded: ``routed`` and ``replies``."""
     seen = SimpleNamespace(routed=[], replies=[])
 
@@ -89,7 +92,8 @@ def run_message(db, channel_id, body, monkeypatch, *, attempts=1) -> SimpleNames
     row = row_of(db, channel_id)
     message = job_body(read_event(body), BOT_USER)
     job = Job(id=uuid.uuid4(), kind=slack_events.SLACK_EVENT_JOB, workspace_id=row.workspace_id,
-              payload={"channel_id": str(channel_id), "body": message}, attempts=attempts, max_attempts=2,
+              payload={"channel_id": str(channel_id), "body": message,
+                       **({"team_id": queued_for} if queued_for else {})}, attempts=attempts, max_attempts=2,
               claim_id=uuid.uuid4())
     asyncio.run(slack_events.run_slack_event(job))
     return seen
@@ -288,3 +292,42 @@ def test_nothing_runs_once_the_connection_or_its_workspace_is_gone(
     slack_db.commit()
     seen = run_message(slack_db, channel_id, direct_message("hello"), monkeypatch)
     assert (seen.routed, seen.replies) == ([], [])
+
+
+def _moved_to_another_team(db, channel_id) -> None:
+    """The row is released and used for a second Slack team while the message waits."""
+    row = row_of(db, channel_id)
+    release(row)
+    db.commit()
+    moved = connect(db, row.workspace_id, team_id=OTHER_TEAM)
+    assert moved.channel_id == str(channel_id)
+    set_config(db, channel_id, trigger_mode="allow_all")
+
+
+@pytest.mark.parametrize("queued_for", [TEAM, None], ids=["queued with its team", "queued before that"])
+def test_a_message_queued_for_one_team_never_runs_for_another(
+        slack_db, channel, monkeypatch, queued_for):  # noqa: F811
+    channel_id = channel("allow_all")
+    body = direct_message("Pay the bill")
+    _moved_to_another_team(slack_db, channel_id)
+    seen = run_message(slack_db, channel_id, body, monkeypatch, queued_for=queued_for)
+    assert (seen.routed, seen.replies) == ([], [])
+
+
+@pytest.mark.parametrize("queued_for", [TEAM, None], ids=["queued with its team", "queued before that"])
+def test_a_message_still_runs_after_the_same_team_reconnects(
+        slack_db, channel, monkeypatch, queued_for):  # noqa: F811
+    channel_id = channel("allow_all")
+    row = row_of(slack_db, channel_id)
+    release(row)
+    slack_db.commit()
+    connect(slack_db, row.workspace_id)
+    seen = run_message(slack_db, channel_id, direct_message("hello"), monkeypatch, queued_for=queued_for)
+    assert seen.routed == ["hello"]
+
+
+def test_the_queued_job_names_the_team_it_is_for(slack_db, channel):  # noqa: F811
+    channel()
+    assert slack_events.accept_event(slack_db, direct_message()) == slack_events.QUEUED
+    assert slack_db.execute(text(
+        "SELECT payload->>'team_id' FROM jobs.jobs WHERE kind = 'slack.event'")).scalar() == TEAM

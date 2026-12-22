@@ -160,6 +160,15 @@ def connection_in_workspace(db: Session, workspace_id: Any, channel_id: Any) -> 
     return row if row is not None and is_shared_app(row.config) else None
 
 
+def working_connection(db: Session, workspace_id: Any, channel_id: Any, team_id: str) -> Optional[ChannelConnection]:
+    """The connection work queued for ``team_id`` goes through: still there, not switched off, and still that
+    team's. A row can be used for another Slack team while the work waits."""
+    row = connection_in_workspace(db, workspace_id, channel_id)
+    if row is None or row.status == INACTIVE or not team_id or row.slack_team_id != team_id:
+        return None
+    return row
+
+
 def release(row: ChannelConnection) -> None:
     """Slack says the app is gone: the row gives up its token and its team and shows as disconnected. Its
     settings stay for a reconnect. Does not commit."""
@@ -172,4 +181,5 @@ def release(row: ChannelConnection) -> None:
 __all__ = [
     "SLACK", "INACTIVE", "INSTALLED_AT_KEY", "SavedConnection", "SlackTeamTaken", "TEAM_TAKEN", "connection_for_team",
     "connection_in_workspace", "lock_for_removal", "release", "save_connection",
+    "working_connection",
 ]
