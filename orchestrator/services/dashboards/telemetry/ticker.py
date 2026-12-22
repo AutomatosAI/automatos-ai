@@ -8,7 +8,8 @@ Claims ONLY ``dashboard_feed_values`` rows where:
 
 Each claimed feed executes with bounded concurrency and error isolation, snapshots the datasource
 revision before outbound HTTP so deleted/disabled/modified datasources never have stale outcomes
-written back, settles into ``dashboard_feed_values``, and broadcasts per-feed A2UI 1.0
+written back, settles into ``dashboard_feed_values`` (an outcome the database refuses is stored as ``failed``
+instead, through ``feed_scheduler.settle_failed``, and its tile is told), and broadcasts per-feed A2UI 1.0
 ``updateDataModel`` patches to ``DashboardStreamHub`` for 1-to-N tab fan-out.
 """
 from __future__ import annotations
@@ -27,9 +28,10 @@ from core.models.dashboards import DashboardFeedValue, TelemetryDatasource
 from core.models.workspaces import Workspace
 from services.a2ui_pages.catalogue import FEEDS_ROOT
 from services.a2ui_pages.document import dashboard_surface_id, data_model_update
-from services.dashboards.feed_claims import Claimed, by_workspace
+from services.dashboards.feed_claims import Claimed, by_workspace, store_outcome
 from services.dashboards.feed_rows import follow_shown, utc_now
 from services.dashboards.feed_run import DbWork, FeedOutcome
+from services.dashboards.feed_scheduler import settle_failed
 from services.dashboards.feed_states import datasource_sources, tool_state
 from services.dashboards.feeds.definition import EVERY_DEFAULT_SECONDS, KIND_DATASOURCE, Feed
 from services.dashboards.feeds.problem import STATUS_FAILED
@@ -155,8 +157,6 @@ def _settle_if_current(
     expected_rev: Optional[Tuple[bool, Any]],
 ) -> Tuple[bool, Optional[Any]]:
     """Atomically verify datasource revision + feed digest, settle outcome, and evaluate threshold in one txn."""
-    from core.models.dashboards import FEED_ERROR_MAX
-    from services.dashboards.feed_claims import GOOD_STATUSES
     from services.dashboards.telemetry.threshold_alerts import evaluate_threshold_tick
 
     row = (
@@ -180,18 +180,21 @@ def _settle_if_current(
             db.rollback()
             return False, None
 
-    if outcome.status in GOOD_STATUSES:
-        row.data, row.fetched_at, row.error, row.failures = outcome.data, now, None, 0
-    else:
-        row.error = (outcome.error or "")[:FEED_ERROR_MAX] or None
-        row.failures = int(row.failures or 0) + 1
-    row.status, row.duration_ms, row.tried_at = outcome.status, outcome.took_ms, now
+    store_outcome(row, outcome, now)
 
     transition = None
     if item.feed.alert and row.has_alert_rule:
         transition = evaluate_threshold_tick(db, row=row, feed=item.feed, outcome=outcome, now=now)
     db.commit()
     return True, transition
+
+
+def _current_settler(expected_rev: Optional[Tuple[bool, Any]]) -> Callable[..., Any]:
+    """``_settle_if_current`` for ``feed_scheduler.settle_failed``: the same revision guard, the four arguments a
+    timer's ``settle`` takes."""
+    def settle(db: Session, item: Claimed, outcome: FeedOutcome, now: datetime) -> Tuple[bool, Optional[Any]]:
+        return _settle_if_current(db, item, outcome, now, expected_rev)
+    return settle
 
 
 def _build_feed_updates(
@@ -305,7 +308,8 @@ async def _execute_one_claimed(
             settled, transition = await work(_settle_if_current, item, outcome, moment, expected_rev)
         except Exception:  # noqa: BLE001
             logger.exception("Telemetry feed settle failed for feed %s", item.feed.key)
-            return None
+            await settle_failed(item, outcome, moment, work, _current_settler(expected_rev))
+            return item
         if settled and transition is not None:
             await _dispatch_transition_safe(work, item, transition, notifier=notifier)
         return item if settled else None

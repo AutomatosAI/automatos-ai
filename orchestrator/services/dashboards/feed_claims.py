@@ -18,7 +18,8 @@ commits what it did: they are the job's own steps.
 * ``background_ok``: whether the workspace may spend in the background (``credits.routing.background_allowed``).
 * ``pause``: a workspace where it may not: its claimed feeds are ``unavailable`` with a sentence, their data kept.
 * ``settle``: the outcome of a run stored on its row: ``ok`` or ``partial`` store the data, the time, the duration,
-  failures 0; anything else keeps the last data, stores the state and the sentence, and adds one to failures.
+  failures 0, and the outcome's sentence (a ``partial`` run's says why its figures may not be the whole, and its
+  tile shows it); anything else keeps the last data, stores the state and the sentence, and adds one to failures.
   Either way the run's time goes in ``tried_at`` (PRD-300 W2, US-201). A row whose definition changed while it ran
   is left alone.
 """
@@ -26,7 +27,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from sqlalchemy import and_, func
 from sqlalchemy.orm import Session
@@ -148,21 +149,32 @@ def pause(db: Session, items: Sequence[Claimed]) -> int:
     return marked
 
 
+def stored_error(outcome: FeedOutcome) -> Optional[str]:
+    """The outcome's sentence as a row stores it: cut at ``FEED_ERROR_MAX``, None when there is none."""
+    return (outcome.error or "")[:FEED_ERROR_MAX] or None
+
+
+def store_outcome(row: DashboardFeedValue, outcome: FeedOutcome, now: datetime) -> None:
+    """Write a run's outcome onto its row (``settle`` in the module docstring), for this timer and the telemetry
+    ticker alike."""
+    if outcome.status in GOOD_STATUSES:
+        row.data, row.fetched_at, row.failures = outcome.data, now, 0
+    else:
+        row.failures = int(row.failures or 0) + 1
+    row.error = stored_error(outcome)
+    row.status, row.duration_ms, row.tried_at = outcome.status, outcome.took_ms, now
+
+
 def settle(db: Session, item: Claimed, outcome: FeedOutcome, now: datetime) -> bool:
     """Store a run's outcome on its row (module docstring) and commit; False when the row was left alone."""
     row = _row_of(db, item)
     if row is None:
         db.commit()
         return False
-    if outcome.status in GOOD_STATUSES:
-        row.data, row.fetched_at, row.error, row.failures = outcome.data, now, None, 0
-    else:
-        row.error = (outcome.error or "")[:FEED_ERROR_MAX] or None
-        row.failures = int(row.failures or 0) + 1
-    row.status, row.duration_ms, row.tried_at = outcome.status, outcome.took_ms, now
+    store_outcome(row, outcome, now)
     db.commit()
     return True
 
 
 __all__ = ["FEEDS_PER_TICK", "FEEDS_PER_WORKSPACE_PER_TICK", "PAUSED", "Claimed", "background_ok", "by_workspace",
-           "claim_due", "pause", "settle"]
+           "claim_due", "pause", "settle", "store_outcome", "stored_error"]

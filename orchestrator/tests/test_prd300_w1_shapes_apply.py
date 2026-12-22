@@ -2,9 +2,11 @@
 
 Every expected value is worked out by hand from ``ORDERS`` below and written as a literal. Pinned, for each shape:
 its ordinary case, an empty answer, a missing field, text that holds a number; ``where`` (is, after, before);
-``compare`` for each bucket size, across a year's end; a series bucketed by hour, day, week and month, with a week
-that crosses a month and one that crosses a year, filled gaps and the 366-point cap; ``top`` and ``table`` with
-their order and their limit; the 64 KiB cap at its exact edge; ``rows_of``; and that nothing given is changed.
+``compare`` for each bucket size, across a year's end, each period up to the same time into it; a series bucketed
+by hour, day, week and month, with a week that crosses a month and one that crosses a year, filled gaps up to now's
+bucket and the 366-point cap; ``top`` and ``table`` with their order and their limit; the 64 KiB cap at its exact
+edge; ``rows_of``; and that nothing given is changed. A series whose rows reach past ``NOW`` is given its own now,
+so its rows are not dated in the future (``test_prd300_numbers_said`` pins those).
 
 The clock is Thursday 2026-12-10 15:30 UTC: its week started on Monday 2026-12-07, the week before on Monday
 2026-11-30.
@@ -115,7 +117,8 @@ def test_a_missing_field_is_skipped_in_every_row(kind, value):
 
 
 def test_text_that_holds_a_number_counts_and_nothing_else_does():
-    rows = {"rows": [{"v": " 1e3 "}, {"v": "1,000"}, {"v": True}, {"v": "nan"}, {"v": float("nan")},
+    # "1,00" groups no three digits, so it is not a number (test_prd300_numbers_said pins the formats that are).
+    rows = {"rows": [{"v": " 1e3 "}, {"v": "1,00"}, {"v": True}, {"v": "nan"}, {"v": float("nan")},
                      {"v": float("inf")}, {"v": "-2.5"}, {"v": None}, {"v": [1]}]}
     # 1000.0 and -2.5 are the only numbers.
     assert _apply({"kind": "sum", "rows": "/rows", "field": "/v"}, rows) == {"value": 997.5}
@@ -168,14 +171,15 @@ def test_where_then_sum():
 
 
 @pytest.mark.parametrize("kind, data", [
-    ("count", {"value": 3, "previous": 2, "change": 1}),
+    ("count", {"value": 3, "previous": 1, "change": 2}),
     ("sum", {"value": 49.75, "previous": 20, "change": 29.75}),
     ("avg", {"value": 16.583333, "previous": 20.0, "change": -3.416667}),
     ("min", {"value": 7.25, "previous": 20, "change": -12.75}),
     ("max", {"value": 30, "previous": 20, "change": 10}),
 ])
 def test_compare_by_week_splits_this_week_from_the_one_before(kind, data):
-    # This week: a, b, c (12.5, 30, 7.25). The week before: d ("n/a", skipped) and e (20). f has no date.
+    # This week to Thursday 15:30: a, b, c (12.5, 30, 7.25). The week before to Thursday 15:30: e (20); d, on
+    # Thursday at 23:59:59, is past that stretch (and its "n/a" is not counted anyway). f has no date.
     shape = {"kind": kind, "rows": "/orders", "compare": {"field": "/created_at", "bucket": "week"}}
     if kind != "count":
         shape["field"] = "/total"
@@ -196,13 +200,15 @@ def test_compare_by_month_and_by_hour():
         "value": 5, "previous": 0, "change": 5}
     hours = _dated("2026-12-10T15:05:00Z", "2026-12-10T15:59:59Z", "2026-12-10T14:00:00Z", "2026-12-10T16:00:00Z",
                    "2026-12-10T13:59:59Z")
+    # 15:00 to 15:30: 15:05 (15:59:59 and 16:00 are after now); 14:00 to 14:30: 14:00.
     assert _apply({"kind": "count", "rows": "/rows", "compare": {"field": "/at", "bucket": "hour"}}, hours) == {
-        "value": 2, "previous": 1, "change": 1}
+        "value": 1, "previous": 1, "change": 0}
 
 
 def test_compare_by_month_in_january_reaches_back_to_december():
     january = datetime(2027, 1, 5, 12, 0, tzinfo=timezone.utc)
-    rows = _dated("2026-12-15", "2027-01-02", "2027-01-03T08:00:00Z", "2026-11-30")
+    # January to the 5th at 12:00 against December to the 5th at 12:00: the 3rd is in it, the 15th would not be.
+    rows = _dated("2026-12-03", "2027-01-02", "2027-01-03T08:00:00Z", "2026-11-30", "2026-12-15")
     assert _apply({"kind": "count", "rows": "/rows", "compare": {"field": "/at", "bucket": "month"}}, rows,
                   january) == {"value": 2, "previous": 1, "change": 1}
 
@@ -210,7 +216,7 @@ def test_compare_by_month_in_january_reaches_back_to_december():
 def test_compare_after_where_and_on_an_empty_answer():
     compare = {"field": "/created_at", "bucket": "week"}
     assert _apply({"kind": "count", "rows": "/orders", "where": [{"field": "/status", "is": "paid"}],
-                   "compare": compare}) == {"value": 2, "previous": 2, "change": 0}
+                   "compare": compare}) == {"value": 2, "previous": 1, "change": 1}
     assert _apply({"kind": "count", "rows": "/orders", "compare": compare}, EMPTY) == {
         "value": 0, "previous": 0, "change": 0}
 
@@ -238,14 +244,17 @@ def test_series_by_week_with_a_week_that_crosses_a_month():
 def test_series_by_week_with_a_week_that_crosses_a_year():
     rows = _dated("2026-12-28", "2026-12-31T12:00:00Z", "2027-01-02", "2027-01-04T00:00:00Z")
     shape = {"kind": "series", "rows": "/rows", "x": {"field": "/at", "bucket": "week"}, "y": {"agg": "count"}}
-    assert _apply(shape, rows) == {"points": [{"x": "2026-12-28", "y": 3}, {"x": "2027-01-04", "y": 1}]}
+    assert _apply(shape, rows, datetime(2027, 1, 4, 12, tzinfo=timezone.utc)) == {
+        "points": [{"x": "2026-12-28", "y": 3}, {"x": "2027-01-04", "y": 1}]}
 
 
 def test_series_by_month_fills_an_empty_month_and_crosses_a_year():
     shape = {"kind": "series", "rows": "/rows", "x": {"field": "/at", "bucket": "month"}, "y": {"agg": "count"}}
-    assert _apply(shape, _dated("2026-10-15", "2026-12-01T00:00:00Z", "2026-12-31T23:59:59Z")) == {"points": [
+    year_end = datetime(2026, 12, 31, 23, 59, 59, tzinfo=timezone.utc)
+    assert _apply(shape, _dated("2026-10-15", "2026-12-01T00:00:00Z", "2026-12-31T23:59:59Z"), year_end) == {"points": [
         {"x": "2026-10-01", "y": 1}, {"x": "2026-11-01", "y": 0}, {"x": "2026-12-01", "y": 2}]}
-    assert _apply(shape, _dated("2026-12-15", "2027-02-01")) == {"points": [
+    february = datetime(2027, 2, 1, 9, tzinfo=timezone.utc)
+    assert _apply(shape, _dated("2026-12-15", "2027-02-01"), february) == {"points": [
         {"x": "2026-12-01", "y": 1}, {"x": "2027-01-01", "y": 0}, {"x": "2027-02-01", "y": 1}]}
 
 
@@ -255,7 +264,8 @@ def test_series_by_hour_in_utc_and_across_midnight():
     assert _apply(shape, _dated("2026-12-10T13:10:00Z", "2026-12-10T15:45:00+02:00", "2026-12-10T15:00:00Z")) == {
         "points": [{"x": "2026-12-10T13:00:00Z", "y": 2}, {"x": "2026-12-10T14:00:00Z", "y": 0},
                    {"x": "2026-12-10T15:00:00Z", "y": 1}]}
-    assert _apply(shape, _dated("2026-12-10T23:30:00Z", "2026-12-11T00:10:00Z")) == {
+    after_midnight = datetime(2026, 12, 11, 0, 30, tzinfo=timezone.utc)
+    assert _apply(shape, _dated("2026-12-10T23:30:00Z", "2026-12-11T00:10:00Z"), after_midnight) == {
         "points": [{"x": "2026-12-10T23:00:00Z", "y": 1}, {"x": "2026-12-11T00:00:00Z", "y": 1}]}
 
 

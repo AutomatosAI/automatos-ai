@@ -12,8 +12,10 @@ missed ticks runs once (catch-up ``latest``), not once for each. A worker runs i
    (``settle``).
 
 Database work is synchronous and runs off the event loop, each step on a session of its own
-(``own_session_work``). Each feed is guarded on its own: one that fails is logged and the rest still run. A
-failure to claim is raised, so the queue retries the tick.
+(``own_session_work``). Each feed is guarded on its own: one that fails is logged and the rest still run. A run
+whose outcome cannot be stored (its data refused by the database) is logged and stored as ``failed`` with
+``NOT_STORED_SENTENCE`` and no data (``settle_failed``), so its tile says so rather than waiting for ever; its last
+good data is kept. A failure to claim is raised, so the queue retries the tick.
 
 Its service is in ``services/scheduler_boot.py``'s list, switched by ``DASHBOARDS_ENABLED``, and its module in
 ``core/jobs/worker.py``'s ``HANDLER_MODULES``, so every worker can run the kind.
@@ -29,10 +31,13 @@ from config import config
 from core.jobs.registry import CATCH_UP_LATEST, job_handler
 from services.dashboards.feed_claims import Claimed, background_ok, claim_due, pause, settle
 from services.dashboards.feed_rows import utc_now
-from services.dashboards.feed_run import DbWork, run_tool_feed
+from services.dashboards.feed_run import DbWork, FeedOutcome, run_tool_feed
+from services.dashboards.feeds.problem import STATUS_FAILED
 
 DASHBOARD_FEEDS_KIND = "dashboards.feeds"
 RAN, PAUSED_FEEDS, NOT_STORED = "ran", "paused", "not_stored"
+NOT_STORED_SENTENCE = ("The figures of this run could not be stored. The feed tries again at its next interval; "
+                       "if this goes on, change what it reads.")
 
 logger = logging.getLogger(__name__)
 
@@ -45,14 +50,28 @@ async def own_session_work(work: Any, *args: Any) -> Any:
 
 
 async def _run_one(item: Claimed, now: datetime, db_work: DbWork, executor: Optional[Any]) -> bool:
-    """Run one claimed feed and store its outcome; False (logged) when its outcome could not be stored."""
+    """Run one claimed feed and store its outcome; False (logged, and stored as failed) when its outcome could not
+    be stored."""
     outcome = await run_tool_feed(item.feed, item.workspace_id, db_work=db_work, executor=executor, now=now)
     try:
         return bool(await db_work(settle, item, outcome, now))
     except Exception:  # one feed's failure is logged, and the rest still run
         logger.exception("[dashboards] the outcome of the feed %s of dashboard %s could not be stored",
                          item.feed.key, item.dashboard_id)
+        await settle_failed(item, outcome, now, db_work, settle)
         return False
+
+
+async def settle_failed(item: Claimed, outcome: FeedOutcome, now: datetime, db_work: DbWork, store: Any) -> None:
+    """Store a run whose outcome could not be stored as ``failed`` with ``NOT_STORED_SENTENCE`` and no data, on a
+    step of its own, through ``store`` (this timer's ``settle`` or the telemetry ticker's); logged when even that
+    cannot be stored."""
+    failed = FeedOutcome(STATUS_FAILED, None, NOT_STORED_SENTENCE, outcome.took_ms)
+    try:
+        await db_work(store, item, failed, now)
+    except Exception:  # logged: the tick goes on with the next feed
+        logger.exception("[dashboards] the feed %s of dashboard %s could not be marked failed either",
+                         item.feed.key, item.dashboard_id)
 
 
 async def _run_workspace(workspace_id: Any, items: list, now: datetime, db_work: DbWork,
@@ -121,6 +140,6 @@ async def run_dashboard_feeds(job: Any) -> None:
 
 
 __all__ = [
-    "DASHBOARD_FEEDS_KIND", "DashboardFeedsScheduler", "get_dashboard_feeds_scheduler", "own_session_work",
-    "run_dashboard_feeds", "run_tick",
+    "DASHBOARD_FEEDS_KIND", "DashboardFeedsScheduler", "NOT_STORED_SENTENCE", "get_dashboard_feeds_scheduler",
+    "own_session_work", "run_dashboard_feeds", "run_tick", "settle_failed",
 ]

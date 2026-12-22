@@ -9,7 +9,9 @@
    the parameters' time words resolved now (``shapes.times.resolved_params``), inside
    ``asyncio.wait_for(..., config.DASHBOARD_FEED_TIMEOUT_SECONDS)``;
 3. the answer taken out of the executor's result (``output_of``, as ``services/socials_results.py`` reads it);
-4. ``rows_of``, ``looks_cut_off`` and ``apply_shape``: ``partial`` when the answer looks cut off, else ``ok``;
+4. ``rows_of`` and ``shaped_answer``, then ``partial_said.run_partial``: ``partial`` when the answer looks cut off,
+   when a figure may cover only the first page, or when the shape left rows out (rows not counted, rows dated in
+   the future), with a sentence for each reason but the first, which the tile says itself; else ``ok``;
 5. ``feeds.unread_said.fields_said``: a field the shape names that no row has and the action's schema does not name
    is a failed run with the closest names; any other field nothing was read from is the outcome's ``note``.
 
@@ -48,9 +50,9 @@ from services.dashboards.feeds.connected import app_labels, cached_action, label
 from services.dashboards.feeds.definition import Feed
 from services.dashboards.feeds.problem import STATUS_FAILED, FeedProblem
 from services.dashboards.feeds.unread_said import declared_note, fields_said, lists_said
-from services.dashboards.shapes.apply import apply_shape, rows_of
+from services.dashboards.partial_said import run_partial
+from services.dashboards.shapes.apply import rows_of, shaped_answer
 from services.dashboards.shapes.check import ROWS
-from services.dashboards.shapes.cutoff import looks_cut_off
 from services.dashboards.shapes.errors import ShapeRefused
 from services.dashboards.shapes.outline import outline_of, schema_names
 from services.dashboards.shapes.times import resolved_params
@@ -73,8 +75,8 @@ DbWork = Callable[..., Awaitable[Any]]
 
 @dataclass(frozen=True)
 class FeedOutcome:
-    """What one run of a feed gave: its state, the shaped data or nothing, a sentence for a person or nothing,
-    how long it took, and (on request) the outline of the raw answer. ``note`` is for a person who tries the feed: a
+    """What one run of a feed gave: its state, the shaped data or nothing, a sentence for a person or nothing (for
+    ``partial``, why the figures may not be the whole; ``partial_said``), how long it took, and (on request) the outline of the raw answer. ``note`` is for a person who tries the feed: a
     field the shape names that nothing was read from. ``declared_note`` is the one for a server key or an agent: what
     the source's own description says of those fields, whatever came back (``feeds.unread_said``)."""
 
@@ -174,7 +176,7 @@ def refusal_of(result: Any) -> Optional[str]:
 
 def shaped_outcome(feed: Feed, answer: Any, params: Mapping[str, Any], now: datetime, started: float,
                    known: Optional[FrozenSet[str]], output_schema: Any = None) -> FeedOutcome:
-    """The shape applied to the answer: ``partial`` when it looks cut off, ``ok`` otherwise, ``failed`` with a
+    """The shape applied to the answer: ``partial`` (with its sentence, step 4) or ``ok``, ``failed`` with a
     sentence when the answer does not fit or a field of the shape does not exist (step 5). With ``known`` (None: no
     outline is asked for), the outline of the answer showing only those keys."""
     outline = outline_of(answer, known) if known is not None else None
@@ -188,15 +190,15 @@ def shaped_outcome(feed: Feed, answer: Any, params: Mapping[str, Any], now: date
     except ShapeRefused as refused:
         return failed(refused.message + lists_said(output_schema, feed.shape.get(ROWS)))
     try:
-        data = apply_shape(feed.shape, answer, now=now)
+        shaped = shaped_answer(feed.shape, answer, now=now)
     except ShapeRefused as refused:
         return failed(refused.message)
     said = fields_said(feed.shape, answer, output_schema)
     if said.refused is not None:
         return failed(said.refused)
-    status = STATUS_PARTIAL if looks_cut_off(answer, rows, params) else STATUS_OK
-    return FeedOutcome(status, data, None, took_since(started), outline, hidden, said.note,
-                       declared_note(feed.shape, output_schema))
+    partial, sentence = run_partial(feed.shape, answer, rows, params, shaped)
+    return FeedOutcome(STATUS_PARTIAL if partial else STATUS_OK, shaped.data, sentence, took_since(started), outline,
+                       hidden, said.note, declared_note(feed.shape, output_schema))
 
 
 async def _called(feed: Feed, workspace_id: Any, call: ToolCall, executor: Any, now: datetime, started: float,

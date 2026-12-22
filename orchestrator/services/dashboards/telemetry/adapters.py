@@ -37,6 +37,7 @@ MAX_LOG_LIMIT = 200
 DEFAULT_LOG_LIMIT = 50
 MAX_METRICS_RETURNED = 200
 MAX_LABELS_RETURNED = 100
+VALUES_KEY = "values"  # a value shape's every series' value, beside the first's, when its query answers several
 LOKI_METADATA_LOOKBACK_HOURS = 24
 _PRIORITY_PROMETHEUS_METRICS = (
     "up",
@@ -173,6 +174,12 @@ def _pair_value(pair: Any) -> Optional[float]:
     return _safe_float(pair[1])
 
 
+def _last_pair_value(item: Mapping[str, Any]) -> Optional[float]:
+    """A matrix series' newest value, or None when it has none."""
+    vals = item.get("values") or []
+    return _pair_value(vals[-1]) if vals else None
+
+
 def _shape_prometheus_instant(payload: Mapping[str, Any], shape_kind: str, tenant_label: str) -> Dict[str, Any]:
     data = payload.get("data") or {}
     results = data.get("result") or []
@@ -188,7 +195,17 @@ def _shape_prometheus_instant(payload: Mapping[str, Any], shape_kind: str, tenan
         return {"rows": rows, "total": len(rows)}
     if not results:
         return {"value": None}
-    return {"value": _pair_value(results[0].get("value"))}
+    return _value_of_series([_pair_value(item.get("value")) for item in results[:MAX_LOG_LIMIT]])
+
+
+def _value_of_series(values: Sequence[Optional[float]]) -> Dict[str, Any]:
+    """A ``value`` shape's data: the first series' value, as a tile shows it, and with more than one series every
+    series' finite value under ``values`` too, so an alert rule watches the worst of them
+    (``threshold_alerts.extract_observed_value``), not the first alone."""
+    first = values[0] if values else None
+    if len(values) <= 1:
+        return {"value": first}
+    return {"value": first, VALUES_KEY: [value for value in values if value is not None]}
 
 
 def _shape_prometheus_range(payload: Mapping[str, Any], tenant_label: str) -> Dict[str, Any]:
@@ -211,8 +228,7 @@ def _shape_prometheus_range(payload: Mapping[str, Any], tenant_label: str) -> Di
 def _shape_loki_matrix(payload: Mapping[str, Any], shape_kind: str, tenant_label: str) -> Dict[str, Any]:
     results = (payload.get("data") or {}).get("result") or []
     if shape_kind == "value":
-        vals = results[0].get("values") if results else None
-        return {"value": _pair_value(vals[-1]) if vals else None}
+        return _value_of_series([_last_pair_value(item) for item in results[:MAX_LOG_LIMIT]])
     if shape_kind == "table":
         rows: List[Dict[str, Any]] = []
         for item in results[:MAX_LOG_LIMIT]:
@@ -432,7 +448,7 @@ def describe_datasource_metadata_sync(
 __all__ = [
     "DATASOURCE_SHAPES", "DEFAULT_LOG_LIMIT", "DEFAULT_RANGE_SECONDS", "ENGINES",
     "ENGINE_LOKI", "ENGINE_PROMETHEUS", "MAX_CHART_POINTS", "MAX_LOG_LIMIT",
-    "MAX_RANGE_SECONDS", "MIN_STEP_SECONDS", "DatasourceTarget", "clamp_query_bounds",
+    "MAX_RANGE_SECONDS", "MIN_STEP_SECONDS", "VALUES_KEY", "DatasourceTarget", "clamp_query_bounds",
     "datasource_shape_outline", "describe_datasource_metadata_async",
     "describe_datasource_metadata_sync", "query_datasource_async",
 ]

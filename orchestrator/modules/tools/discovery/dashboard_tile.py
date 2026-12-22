@@ -68,6 +68,7 @@ TOO_LARGE_FOR_THE_CHAT = ("The tile is too large to show in the chat, so nothing
                           "(fewer parameters, where tests or columns) and call platform_show_dashboard_tile again, or "
                           "draft a dashboard with platform_draft_dashboard instead.")
 CUT_OFF = (" The app's answer looked cut off, so the figure may be short of the whole: say so in your reply.")
+PARTIAL_SAID = " The figure may not be the whole: {said} Say so in your reply."
 NO_SERIES = ("The tile is under your reply, but the query answered no series, so the tile is empty: tell the person "
              "so, and that if they expected figures, to check the metric name and the labels in the query. Do not "
              "state a figure; the person can still add it to a dashboard from the card.")
@@ -208,6 +209,13 @@ def _series_count(built: BuiltTile, data: Any) -> Optional[int]:
     return len(series) if isinstance(series, list) else 0
 
 
+def _partial_said(trial: Mapping[str, Any]) -> str:
+    """What the model is told of a partial trial: the feed's own sentence when it gave one (rows not counted, rows
+    dated in the future, a first page, a capped count), else that the answer looked cut off."""
+    said = trial.get("error")
+    return PARTIAL_SAID.format(said=said) if isinstance(said, str) and said else CUT_OFF
+
+
 def handed_over(built: BuiltTile, trial: Mapping[str, Any]) -> Dict[str, Any]:
     """The tool's answer after the trial (module docstring): refused when the feed did not read; else the card on
     the frontend data, with what the model may read beside it (the outline of the shaped data, never a value)."""
@@ -217,7 +225,7 @@ def handed_over(built: BuiltTile, trial: Mapping[str, Any]) -> Dict[str, Any]:
     data = trial.get("data")
     count = _series_count(built, data)
     outline = outline_of(data, feed_data_keys(built.source_kind, built.shape)) if data is not None else None
-    message = (NO_SERIES if count == 0 else DRAWN) + (CUT_OFF if status == STATUS_PARTIAL else "")
+    message = (NO_SERIES if count == 0 else DRAWN) + (_partial_said(trial) if status == STATUS_PARTIAL else "")
     if count is not None and count > SERIES_MAX:
         message += TOP_SERIES_NOTE.format(shown=SERIES_MAX, total=count)
     card = {"title": built.label, "described_as": built.described_as, "document": built.document}
@@ -226,6 +234,6 @@ def handed_over(built: BuiltTile, trial: Mapping[str, Any]) -> Dict[str, Any]:
 
 
 __all__ = [
-    "BuiltTile", "CUT_OFF", "DRAWN", "FEED_DID_NOT_READ", "MORE_THAN_ONE_SERIES", "NO_SERIES", "TOO_LARGE_FOR_THE_CHAT",
+    "BuiltTile", "CUT_OFF", "PARTIAL_SAID", "DRAWN", "FEED_DID_NOT_READ", "MORE_THAN_ONE_SERIES", "NO_SERIES", "TOO_LARGE_FOR_THE_CHAT",
     "TOP_SERIES_NOTE", "built_tile", "handed_over", "rebuild_multi_series_tile", "telemetry_series_labels",
 ]

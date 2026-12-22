@@ -1,7 +1,8 @@
 """PRD-300 §5.6: applying a shape to an answer, to give the small data a tile binds to.
 
 ``apply_shape`` checks the shape again (so it holds for any caller), finds the rows (``rows_of``), keeps those that
-pass ``where`` (``filters.py``) and gives the kind's data:
+pass ``where`` (``filters.py``), leaves out those dated after ``now`` where the shape buckets by time
+(``future.py``) and gives the kind's data:
 
 ==================================  ======================================================================
 kind                                shaped data
@@ -19,10 +20,15 @@ grid                                ``{"points": [{"x", "group", "y"}], "total"}
 
 The shaped data, as canonical JSON (sorted keys, no spaces, UTF-8), is at most ``SHAPED_MAX_BYTES``. Nothing here
 raises anything but ``ShapeRefused``, and nothing it is given is changed. ``now`` is the caller's: nothing here
-reads a clock.
+reads a clock. A value's text loses its NUL characters, as a key and a cell do (Postgres JSONB cannot store one).
+
+``shaped_answer`` gives the same data with what the data leaves out (``Shaped``): how many rows were not counted
+because the field an aggregate reads is there but is not a number (``aggregate.uncounted``), and how many rows were
+left out because they are dated after ``now``. A feed run says both on its tile (``partial_said``).
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional
 
@@ -30,13 +36,14 @@ from services.a2ui_pages.chart_kinds import POINT_GROUP, POINT_LABEL
 from services.dashboards.shapes import aggregate as aggregate_keys
 from services.dashboards.shapes import groups as group_keys
 from services.dashboards.shapes import table as table_keys
-from services.dashboards.shapes.aggregate import aggregate, compared
+from services.dashboards.shapes.aggregate import aggregate, compared, uncounted
 from services.dashboards.shapes.check import (
     BY, COLUMNS, COMPARE, FIELD, GRID, GROUP, KIND, LABEL, LIMIT, NUMBER_KINDS, PAIRS, ROWS, SERIES, SORT, TABLE,
     TOP, TREND, VALUE, WHERE, X, Y, checked_shape,
 )
 from services.dashboards.shapes.errors import ShapeRefused, shown
 from services.dashboards.shapes.filters import passing_rows
+from services.dashboards.shapes.future import present_rows
 from services.dashboards.shapes.grid import grid_points
 from services.dashboards.shapes.groups import series_points, top_rows
 from services.dashboards.shapes.pairs import pairs_points
@@ -44,10 +51,23 @@ from services.dashboards.shapes.pointers import MISSING, read_pointer
 from services.dashboards.shapes.size import SHAPED_MAX_BYTES, shaped_size
 from services.dashboards.shapes.table import table_data
 from services.dashboards.shapes.trend import trend_points
-from services.dashboards.shapes.values import NOTHING, OBJECT, OTHER, TEXT, as_utc, cell_of, type_name
+from services.dashboards.shapes.values import NUL, NOTHING, OBJECT, OTHER, TEXT, as_utc, cell_of, type_name
 
 SHAPE_WHERE = "the shape"
 COUNT = "count"
+AGG = "agg"
+# The kinds whose ``y`` is an aggregate of the rows, read at ``y.field``.
+Y_AGGREGATE_KINDS = (SERIES, TOP, GRID)
+
+
+@dataclass(frozen=True)
+class Shaped:
+    """A shape applied to an answer: the shaped data, how many rows an aggregate did not count because their field
+    is there but is not a number, and how many rows were left out because they are dated after ``now``."""
+
+    data: Dict[str, Any]
+    not_counted: int = 0
+    future: int = 0
 
 NO_LIST = ("The answer has {found} at {pointer}, where the shape's \"rows\" looks for the list of rows: point "
            "\"rows\" at a list in the answer.")
@@ -75,10 +95,25 @@ def apply_shape(shape: Mapping[str, Any], answer: Any, *, now: datetime) -> Dict
     """The shaped data of PRD §5.6 for a checked shape: {"value"}, {"value", "previous", "change"}, {"points"},
     {"rows"} or {"rows", "total"}. ``ShapeRefused`` when the answer does not fit, or the data is over
     ``SHAPED_MAX_BYTES``."""
+    return shaped_answer(shape, answer, now=now).data
+
+
+def shaped_answer(shape: Mapping[str, Any], answer: Any, *, now: datetime) -> Shaped:
+    """``apply_shape``'s data with what it leaves out (``Shaped``). ``ShapeRefused`` as ``apply_shape``."""
     checked = checked_shape(shape, where=SHAPE_WHERE)
-    data = _shaped(checked, answer, as_utc(now))
-    _check_size(data)
-    return data
+    shaped = _shaped(checked, answer, as_utc(now))
+    _check_size(shaped.data)
+    return shaped
+
+
+def counted_field(shape: Mapping[str, Any]) -> Optional[str]:
+    """The field a checked shape's aggregate reads numbers at, or None when it reads none (a count, a table)."""
+    kind = shape[KIND]
+    if kind in NUMBER_KINDS:
+        return None if kind == COUNT else shape[FIELD]
+    if kind in Y_AGGREGATE_KINDS and shape[Y][AGG] != COUNT:
+        return shape[Y][FIELD]
+    return None
 
 
 def _number_data(shape: Mapping[str, Any], rows: List[Any], now: datetime) -> Dict[str, Any]:
@@ -99,7 +134,7 @@ RowsData = Callable[[Mapping[str, Any], List[Any], datetime], Dict[str, Any]]
 # The data of each kind that reads rows, from the rows that passed ``where``.
 _FROM_ROWS: Mapping[str, RowsData] = {
     **{kind: _number_data for kind in NUMBER_KINDS},
-    SERIES: lambda shape, rows, now: series_points(rows, shape[X], shape[Y]),
+    SERIES: lambda shape, rows, now: series_points(rows, shape[X], shape[Y], now),
     TOP: lambda shape, rows, now: top_rows(rows, shape[BY], shape[Y], shape[LIMIT]),
     TABLE: lambda shape, rows, now: table_data(rows, shape[COLUMNS], shape.get(SORT), shape[LIMIT]),
     PAIRS: lambda shape, rows, now: pairs_points(rows, shape[X], shape[Y], shape.get(LABEL)),
@@ -107,12 +142,14 @@ _FROM_ROWS: Mapping[str, RowsData] = {
 }
 
 
-def _shaped(shape: Mapping[str, Any], answer: Any, now: datetime) -> Dict[str, Any]:
-    """The kind's data, before the size check."""
+def _shaped(shape: Mapping[str, Any], answer: Any, now: datetime) -> Shaped:
+    """The kind's data, before the size check, with what it leaves out."""
     if shape[KIND] == VALUE:
-        return _value_data(answer, shape[FIELD])
-    rows = passing_rows(rows_of(shape, answer) or [], shape.get(WHERE, ()), now)
-    return _FROM_ROWS[shape[KIND]](shape, rows, now)
+        return Shaped(_value_data(answer, shape[FIELD]))
+    passing = passing_rows(rows_of(shape, answer) or [], shape.get(WHERE, ()), now)
+    rows = present_rows(passing, shape, now)
+    return Shaped(_FROM_ROWS[shape[KIND]](shape, rows, now), not_counted=uncounted(rows, counted_field(shape)),
+                  future=len(passing) - len(rows))
 
 
 def _value_data(answer: Any, field: str) -> Dict[str, Any]:
@@ -123,7 +160,7 @@ def _value_data(answer: Any, field: str) -> Dict[str, Any]:
     if found is MISSING:
         return {VALUE: None}
     if isinstance(found, str):
-        return {VALUE: found}
+        return {VALUE: found.replace(NUL, "")}
     return {VALUE: cell_of(found)}
 
 
@@ -194,4 +231,7 @@ def written_keys(shape: Any) -> FrozenSet[str]:
     return _KIND_KEYS[kind] | _added_keys(shape)
 
 
-__all__ = ["SHAPED_DATA_KEYS", "SHAPED_MAX_BYTES", "apply_shape", "rows_of", "shaped_keys", "written_keys"]
+__all__ = [
+    "SHAPED_DATA_KEYS", "SHAPED_MAX_BYTES", "Shaped", "apply_shape", "counted_field", "rows_of", "shaped_answer",
+    "shaped_keys", "written_keys",
+]

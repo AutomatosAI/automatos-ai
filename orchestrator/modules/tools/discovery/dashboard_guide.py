@@ -189,7 +189,8 @@ def _shape_rules() -> List[str]:
         "app's action, copy them from its output in the sources list.",
         "value {field} gives {value}. count {rows, where?, compare?} gives {value}. sum, avg, min and max {rows, "
         "field, where?, compare?} give {value}. With compare {field, bucket}, they give {value, previous, change}: "
-        "this bucket against the one before.",
+        "this bucket up to now against the same length of time from the start of the one before (on Monday at 09:00, "
+        "this week to 09:00 against last week to Monday 09:00).",
         f"series {{rows, x: {{field, bucket?}}, y: {{agg, field?}}, where?}} gives {{points: [{{x, y}}]}}. top "
         f"{{rows, by, y: {{agg, field?}}, limit, where?}} gives {{rows: [{{key, value}}]}}, largest first. table "
         f"{{rows, columns: [{{key, field}}], sort?: {{by: a column's key, order: asc or desc}}, limit, where?}} "

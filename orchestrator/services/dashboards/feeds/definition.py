@@ -147,6 +147,11 @@ BAD_EVERY = "The every of the feed '{key}' is not a whole number of seconds from
 BAD_THRESHOLDS = "The thresholds of the feed '{key}' must be an object with numeric warn and/or critical values."
 BAD_ALERT = "The alert rule of the feed '{key}' is invalid: {reason}"
 ALERT_DATASOURCE_ONLY = "The feed '{key}' has {field}, which is only supported on telemetry datasource feeds."
+ALERT_ON_A_TABLE = ("The feed '{key}' has an alert rule on a table shape, and a table gives rows, never one number "
+                    "to watch: give the feed a value or series shape, or remove the alert rule.")
+ALERT_ON_A_LOG_COUNT = ("The feed '{key}' has an alert rule on a LogQL log query's count of lines, and that count "
+                        "stops at the feed's limit, so it cannot say how many lines there were past it: make it a "
+                        "metric query such as sum(count_over_time(...)) for the alert, or remove the alert rule.")
 NOT_JSON = "The feed '{key}' holds a value that cannot be written as JSON."
 
 
@@ -453,6 +458,17 @@ def _checked_alert(key: str, kind: str, definition: Mapping[str, Any]) -> Option
     return cleaned
 
 
+def _check_alert_has_a_number(key: str, source: Mapping[str, Any], shape: Mapping[str, Any]) -> None:
+    """An alert rule watches one exact number: never a table, which gives rows, nor a log query's count of lines,
+    which stops at the feed's limit."""
+    from services.dashboards.telemetry.shaped import is_log_query  # it reads this module's KIND_DATASOURCE
+
+    if shape.get("kind") == "table":
+        raise _refused(ALERT_ON_A_TABLE, key)
+    if shape.get("kind") == "value" and is_log_query(source):
+        raise _refused(ALERT_ON_A_LOG_COUNT, key)
+
+
 def _digest(key: str, definition: Mapping[str, Any]) -> str:
     try:
         return revision_of(definition)
@@ -479,8 +495,8 @@ def checked_feed(key: str, definition: Any) -> Feed:
     every = _checked_every(key, source["kind"], definition)
     thresholds = _checked_thresholds(key, source["kind"], definition)
     alert = _checked_alert(key, source["kind"], definition)
-    if alert is not None and shape.get("kind") == "table":
-        raise _refused(BAD_ALERT, key, reason="alert rules require a numeric value or series shape, not table.")
+    if alert is not None:
+        _check_alert_has_a_number(key, source, shape)
     plain: Dict[str, Any] = {"source": source, "shape": shape}
     if every is not None:
         plain["every"] = every

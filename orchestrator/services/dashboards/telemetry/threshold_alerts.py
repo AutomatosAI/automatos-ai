@@ -21,7 +21,7 @@ import hashlib
 import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, Mapping, Optional, Sequence
 from uuid import UUID
 
 from sqlalchemy import text
@@ -36,12 +36,14 @@ from services.dashboards.feeds.definition import (
     ALERT_DEFAULT_TOKEN_BUDGET_CAP,
     Feed,
 )
+from services.dashboards.telemetry.adapters import VALUES_KEY
 
 ALERT_STATUS_OK = "ok"
 ALERT_STATUS_PENDING = "pending"
 ALERT_STATUS_FIRING = "firing"
 ALERT_STATUS_RESOLVED = "resolved"
 HEALTHY_OUTCOME_STATUSES = frozenset({STATUS_OK, STATUS_PARTIAL})
+LOWER_OPS = ("lt", "lte")
 
 
 @dataclass(frozen=True)
@@ -132,10 +134,28 @@ def _latest_point_y(points: Any) -> Optional[float]:
     return None
 
 
+def _worst(vals: Sequence[float], op: Optional[str]) -> Optional[float]:
+    """The value furthest past a threshold in ``op``'s direction: the least for ``lt``/``lte``, else the most."""
+    if not vals:
+        return None
+    return min(vals) if op in LOWER_OPS else max(vals)
+
+
+def _worst_of_values(values: Any, op: Optional[str]) -> Optional[float]:
+    """The worst finite value of a ``value`` shape's every series (``adapters.VALUES_KEY``), or None."""
+    if not isinstance(values, list):
+        return None
+    return _worst([v for v in (_finite_float(item) for item in values) if v is not None], op)
+
+
 def extract_observed_value(data: Optional[Mapping[str, Any]], *, op: Optional[str] = None) -> Optional[float]:
-    """Extract scalar numeric observation; aggregates multi-series by worst-case direction for ``op``."""
+    """Extract scalar numeric observation; aggregates multi-series by worst-case direction for ``op``: a ``value``
+    whose query answered several series (``adapters.VALUES_KEY``) and a ``series`` shape alike."""
     if not isinstance(data, Mapping):
         return None
+    worst = _worst_of_values(data.get(VALUES_KEY), op)
+    if worst is not None:
+        return worst
     direct = _finite_float(data.get("value"))
     if direct is not None:
         return direct
@@ -148,8 +168,7 @@ def extract_observed_value(data: Optional[Mapping[str, Any]], *, op: Optional[st
             v for entry in series
             if isinstance(entry, Mapping) and (v := _latest_point_y(entry.get("points"))) is not None
         ]
-        if vals:
-            return min(vals) if op in ("lt", "lte") else max(vals)
+        return _worst(vals, op)
     return None
 
 
