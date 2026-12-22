@@ -85,8 +85,10 @@ class FeedOutcome:
     ``partial``, why the figures may not be the whole; ``partial_said``), how long it took, and (on request) the outline of the raw answer. ``note`` is for a person who tries the feed: a
     field the shape names that nothing was read from. ``declared_note`` is the one for a server key or an agent: what
     the source's own description says of those fields, whatever came back (``feeds.unread_said``). ``retry_after``
-    is how many seconds the provider asked to be left alone (its ``Retry-After``), when the run saw one: the next
-    run waits at least that long (``feed_claims.next_after``)."""
+    is how many seconds a live (datasource) feed's source asked to be left alone (its 429 ``Retry-After``, set by
+    the telemetry runner): the next run waits at least that long (``feed_claims.next_after``). A tool feed's run
+    leaves it None: the executor does not pass the provider's headers on, so a rate-limited tool feed backs off by
+    its interval like any failure."""
 
     status: str
     data: Optional[Dict[str, Any]]

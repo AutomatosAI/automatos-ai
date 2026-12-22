@@ -32,8 +32,10 @@ commits what it did: they are the job's own steps.
   tile shows it); anything else keeps the last data, stores the state and the sentence, and adds one to failures.
   Either way the run's time goes in ``tried_at`` (PRD-300 W2, US-201). The next run is the claim's time plus the
   feed's interval after a good run, and after a failed one the interval times 2^(failures - 1), at most
-  ``BACKOFF_MAX_FACTOR`` intervals and ``EVERY_MAX_SECONDS`` (``backoff_seconds``), and never sooner than the
-  provider's ``Retry-After`` when the run saw one (``FeedOutcome.retry_after``). A tool feed that has failed
+  ``BACKOFF_MAX_FACTOR`` intervals and ``EVERY_MAX_SECONDS`` (``backoff_seconds``). A live (datasource) feed's run
+  also waits at least what its source's 429 ``Retry-After`` asked (``FeedOutcome.retry_after``, set by the
+  telemetry runner); a tool feed's run never carries one, since the executor does not pass the provider's headers
+  on, so a rate-limited tool feed backs off by its interval like any failure. A tool feed that has failed
   ``config.DASHBOARD_FEED_STOP_AFTER_FAILURES`` times in a row is stopped (``stop``): ``unavailable`` with
   ``STOPPED``, its data kept, and no next run, so the timer no longer calls it; the timer tells the dashboard's
   managers once (``feed_stopped``), on ``settle_run``'s word that this run stopped a feed that did not show a
@@ -169,8 +171,8 @@ def longest_wait_seconds(row: DashboardFeedValue, every: int) -> int:
 
 
 def next_after(item: Claimed, row: DashboardFeedValue, outcome: FeedOutcome, now: datetime) -> datetime:
-    """When a claimed feed runs next after this run (module docstring, ``settle``): the backoff, or the provider's
-    Retry-After when longer, both at most ``longest_wait_seconds``."""
+    """When a claimed feed runs next after this run (module docstring, ``settle``): the backoff, or a live feed's
+    Retry-After when longer (a tool feed's run carries none), both at most ``longest_wait_seconds``."""
     if outcome.status in GOOD_STATUSES:
         return next_due(item, now)
     every = int(item.feed.every)
