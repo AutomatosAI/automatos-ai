@@ -299,8 +299,9 @@ ALLOWED_TASK_TRANSITIONS: dict[TaskState, frozenset[TaskState]] = {
     # F286 (night 8): a step built from one the owner sent back waits for that redo, then runs
     # again (modules/coordination/redo_dependents), from QUEUED, COMPLETED, VERIFYING, VERIFIED or RETRYING
     TaskState.COMPLETED: frozenset({TaskState.VERIFYING, TaskState.SKIPPED, TaskState.PENDING}),
+    # PRD-307: a check the spending limit refused gave no verdict; the step waits to be checked again
     TaskState.VERIFYING: frozenset({TaskState.VERIFIED, TaskState.RETRYING, TaskState.FAILED, TaskState.SKIPPED,
-                                    TaskState.PENDING}),
+                                    TaskState.PENDING, TaskState.COMPLETED}),
     TaskState.VERIFIED: frozenset({TaskState.RETRYING, TaskState.PENDING}),  # human rejection re-queues for retry
     # skip during replan; F247: a retried mission's failed step waits to run again
     TaskState.FAILED: frozenset({TaskState.SKIPPED, TaskState.PENDING}),

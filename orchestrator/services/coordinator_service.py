@@ -56,7 +56,8 @@ from modules.coordination import progress_ledger
 from modules.coordination.agent_matcher import AgentMatcher, build_match_annotation, resolve_named_agent
 from modules.coordination.dispatcher import MissionDispatcher
 from modules.coordination.limit_pause import (  # PRD-307: at the workspace's spending limit
-    pauses_at_the_spending_limit, plan_or_wait, replan_stopped, resume_after_limit, waits_to_be_planned)
+    completion_waits_for_the_limit, pauses_at_the_spending_limit, plan_or_wait, replan_stopped, resume_after_limit,
+    waits_to_be_planned)
 from modules.coordination.mission_ends import says_what_it_completed
 from modules.coordination.mission_retry import replaces_what_the_failure_skipped, retries_a_failed_mission
 from modules.coordination.step_inputs import (  # F286 (night 8): a summary's inputs
@@ -4786,6 +4787,8 @@ class CoordinatorService:
             # PRD-131d Phase 1: persist mission summary to memory (success)
             await _store_mission_memory_safe(db, run.id, outcome="completed")
 
+        except SpendingStop as stop:
+            await asyncio.to_thread(completion_waits_for_the_limit, db, run, stop)
         except Exception:
             logger.error(
                 "Failed to build output summary for run %s",
@@ -4875,6 +4878,8 @@ class CoordinatorService:
 
             return result
 
+        except SpendingStop:
+            raise  # PRD-307: the mission waits for its check (_complete_verified_run)
         except Exception:
             logger.error(
                 "Consistency check failed for run %s — proceeding without",

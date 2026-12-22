@@ -29,6 +29,7 @@ from core.services.prompt_registry import live_prompt
 from core.utils.exception_telemetry import record_error
 from modules.coordination.deterministic_checks import DeterministicChecker, DeterministicResult
 from modules.coordination.what_was_asked import checked_against_its_brief
+from services.budgets.errors import SpendingStop
 
 logger = logging.getLogger(__name__)
 
@@ -573,6 +574,8 @@ class VerificationService:
                     tokens_used=tokens_used,
                 )
 
+            except SpendingStop:
+                raise  # PRD-307: the workspace's limit refused the check; that is no verdict on the step
             except Exception as exc:
                 last_exc = exc
                 last_error = f"LLM judge call failed on attempt {attempt}"
@@ -742,6 +745,8 @@ class VerificationService:
                     tokens_used=tokens_used,
                 )
 
+            except SpendingStop:
+                raise  # PRD-307: a refused check has not passed
             except Exception as exc:
                 last_exc = exc
                 last_error = f"Consistency LLM call failed on attempt {attempt}"
