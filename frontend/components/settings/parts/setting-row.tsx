@@ -46,6 +46,8 @@ export interface SettingRowProps {
   /** Under the row: a secret's field, a bar, a refusal. */
   readonly children?: ReactNode
   readonly testId?: string
+  /** The row's anchor (`settingAnchor`): an address whose hash is this id opens the row's card and scrolls here. */
+  readonly id?: string
 }
 
 function ReadOnlyText({ value }: { readonly value: ReactNode }) {
@@ -104,6 +106,7 @@ export function SettingRow(props: SettingRowProps) {
   const drawn = readOnly ? null : typeof control === 'function' ? control(ids) : control
   return (
     <div
+      id={props.id}
       data-testid={testId}
       data-locked={locked || undefined}
       className={cn('flex flex-col gap-3 py-4', locked && '-mx-3 rounded-lg bg-secondary/55 px-3')}

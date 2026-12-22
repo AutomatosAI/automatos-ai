@@ -1,6 +1,7 @@
 'use client'
 
 import { useSelectRootFolder, useTriggerSync } from '@/hooks/use-cloud-storage'
+import { useDocumentPages, useDocumentTotals } from '@/hooks/use-document-lists'
 
 import { LocalStorageBrowser } from '../local-storage-browser'
 import { ProviderBrowser } from '../provider-browser'
@@ -19,13 +20,42 @@ export interface OpenedProvider {
 
 const LOCAL_TYPES = new Set(['manual', 'manual-old'])
 
-interface DocumentProviderViewProps {
-  readonly provider: OpenedProvider
+/** The page `useDocuments` loads, the server's own size: the browser goes on from there. */
+const LIST_PAGE = 100
+
+interface LocalStorageProps {
+  /** The documents the page has loaded: the first page of the list. */
   readonly documents: BackendDocument[]
+  /** The page's team filter, or null for all teams. */
+  readonly team: string | null
   readonly actions: DocumentActions
   readonly onBack: () => void
-  readonly onProviderChange: (provider: OpenedProvider) => void
   readonly onOpenUpload: () => void
+}
+
+interface DocumentProviderViewProps extends LocalStorageProps {
+  readonly provider: OpenedProvider
+  readonly onProviderChange: (provider: OpenedProvider) => void
+}
+
+/** Automatos storage: the loaded documents, with the rest a page at a time (PRD-315 3.3). */
+function LocalStorage({ documents, team, actions, onBack, onOpenUpload }: LocalStorageProps) {
+  const { data: totals } = useDocumentTotals(team)
+  const pages = useDocumentPages({ team, pageSize: LIST_PAGE, total: totals?.total, firstPage: documents })
+  return (
+    <LocalStorageBrowser
+      documents={pages.documents}
+      total={totals?.total}
+      hasMore={pages.hasMore}
+      loadingMore={pages.loadingMore}
+      onShowMore={() => void pages.showMore()}
+      onBack={onBack}
+      onUpload={onOpenUpload}
+      onViewDetails={actions.showDetails}
+      onDownload={downloadDocument}
+      onDelete={actions.askDelete}
+    />
+  )
 }
 
 /**
@@ -34,27 +64,13 @@ interface DocumentProviderViewProps {
  */
 export function DocumentProviderView({
   provider,
-  documents,
-  actions,
-  onBack,
   onProviderChange,
-  onOpenUpload,
+  ...local
 }: DocumentProviderViewProps) {
   const triggerSyncMutation = useTriggerSync()
   const selectRootFolderMutation = useSelectRootFolder()
 
-  if (LOCAL_TYPES.has(provider.type)) {
-    return (
-      <LocalStorageBrowser
-        documents={documents}
-        onBack={onBack}
-        onUpload={onOpenUpload}
-        onViewDetails={actions.openListedDetails}
-        onDownload={downloadDocument}
-        onDelete={actions.askDelete}
-      />
-    )
-  }
+  if (LOCAL_TYPES.has(provider.type)) return <LocalStorage {...local} />
 
   // A cloud provider's card always carries its connection.
   const connectionId = provider.connectionId as number
@@ -64,7 +80,7 @@ export function DocumentProviderView({
       providerType={provider.type}
       connectionId={connectionId}
       rootFolder={provider.rootFolder}
-      onBack={onBack}
+      onBack={local.onBack}
       onSync={async () => {
         await triggerSyncMutation.mutateAsync(connectionId)
       }}

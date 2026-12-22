@@ -4,14 +4,11 @@ import { useState, useMemo, Fragment } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   GitBranch,
-  CheckCircle,
   Clock,
   Activity,
   ArrowUpDown,
   ChevronDown,
   ChevronUp,
-  XCircle,
-  Zap,
   ChefHat,
   Star,
   Shield,
@@ -22,9 +19,11 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Progress } from '@/components/ui/progress'
-import { StatsBar } from '@/components/shared/stats-bar'
 import { ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Legend } from 'recharts'
 import { useWorkflowAnalytics } from '@/hooks/use-unified-analytics'
+import { formatMoney } from '@/lib/analytics-figures'
+import { MissionStats, PlaybookStats } from './mission-stats'
+import { FiguresFailed, SomeFiguresFailed } from './read-failed'
 
 interface Props {
   days: number
@@ -34,7 +33,8 @@ type SortField = 'name' | 'totalRuns' | 'successRate' | 'avgDuration' | 'cost'
 type RecipeSortField = 'name' | 'useCount' | 'successRate' | 'qualityScore'
 
 export function AnalyticsWorkflows({ days }: Props) {
-  const { data, isLoading } = useWorkflowAnalytics(days)
+  const { data, isLoading, refetch } = useWorkflowAnalytics(days)
+  const retry = () => { void refetch() }
   const [sortField, setSortField] = useState<SortField>('totalRuns')
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc')
   const [expandedWf, setExpandedWf] = useState<string | null>(null)
@@ -139,18 +139,17 @@ export function AnalyticsWorkflows({ days }: Props) {
     )
   }
 
+  if (!data) return <FiguresFailed what="Mission figures" onRetry={retry} />
+
   return (
     <div className="space-y-6">
+      <SomeFiguresFailed show={data.someFailed} onRetry={retry} />
+
       {/* ===== WORKFLOWS SECTION ===== */}
-      <StatsBar stats={[
-        { label: 'Total Missions', value: data?.summary?.totalWorkflows || 0, icon: GitBranch, iconColor: 'text-primary', globalIconKey: 'global_workflow' },
-        { label: 'Executions', value: data?.summary?.totalExecutions || 0, icon: Activity, iconColor: 'text-[hsl(var(--info))]', globalIconKey: 'global_activity' },
-        { label: 'Success Rate', value: `${(data?.summary?.successRate || 0).toFixed(0)}%`, icon: CheckCircle, iconColor: 'text-[hsl(var(--success))]', globalIconKey: 'global_performance' },
-        { label: 'Avg Duration', value: data?.summary?.avgDuration || '0s', icon: Clock, iconColor: 'text-[hsl(var(--agent))]' },
-      ]} loading={isLoading} />
+      <MissionStats data={data} days={days} />
 
       {/* Execution Trend Chart */}
-      {data?.stats && (data.stats as any)?.recent_executions?.length > 0 && (
+      {(data.stats as any)?.recent_executions?.length > 0 && (
         <Card className="glass-card">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
@@ -183,6 +182,11 @@ export function AnalyticsWorkflows({ days }: Props) {
       )}
 
       {/* Missions & Workflows Table */}
+      {data.listed.shown > 0 && (
+        <p className="text-sm text-muted-foreground">
+          The latest {data.listed.shown} of {data.listed.total} missions, all time
+        </p>
+      )}
       <Card className="glass-card overflow-hidden">
         <div className="overflow-x-auto max-h-[500px] overflow-y-auto">
           <table className="w-full table-fixed">
@@ -202,7 +206,7 @@ export function AnalyticsWorkflows({ days }: Props) {
                 <tr>
                   <td colSpan={7} className="p-12 text-center text-muted-foreground">
                     <Rocket className="w-10 h-10 mx-auto mb-3 opacity-50" />
-                    <p>No missions found</p>
+                    <p>{data.failed.missions ? 'Missions did not load' : 'No missions yet'}</p>
                   </td>
                 </tr>
               ) : (
@@ -297,7 +301,7 @@ export function AnalyticsWorkflows({ days }: Props) {
                                   )}
                                   {wf.cost > 0 && (
                                     <div className="flex items-center gap-1 text-muted-foreground">
-                                      <span>${wf.cost.toFixed(4)}</span>
+                                      <span>{formatMoney(wf.cost)}</span>
                                     </div>
                                   )}
                                 </div>
@@ -322,12 +326,7 @@ export function AnalyticsWorkflows({ days }: Props) {
           Playbooks
         </h3>
 
-        <StatsBar stats={[
-          { label: 'Total Playbooks', value: data?.recipeSummary?.totalRecipes || 0, icon: ChefHat, iconColor: 'text-primary', globalIconKey: 'global_recipe' },
-          { label: 'Executions', value: data?.recipeSummary?.totalExecutions || 0, icon: Activity, iconColor: 'text-[hsl(var(--info))]', globalIconKey: 'global_activity' },
-          { label: 'Avg Quality', value: `${((data?.recipeSummary?.avgQualityScore || 0) * 100).toFixed(0)}%`, icon: CheckCircle, iconColor: 'text-[hsl(var(--success))]', globalIconKey: 'global_performance' },
-          { label: 'Avg Success Rate', value: `${(data?.recipeSummary?.avgSuccessRate || 0).toFixed(0)}%`, icon: Zap, iconColor: 'text-[hsl(var(--agent))]', globalIconKey: 'global_performance' },
-        ]} loading={isLoading} />
+        <PlaybookStats data={data} />
       </div>
 
       {/* Playbooks Table */}
@@ -350,7 +349,7 @@ export function AnalyticsWorkflows({ days }: Props) {
                 <tr>
                   <td colSpan={7} className="p-12 text-center text-muted-foreground">
                     <ChefHat className="w-10 h-10 mx-auto mb-3 opacity-50" />
-                    <p>No playbooks found</p>
+                    <p>{data.failed.playbooks ? 'Playbooks did not load' : 'No playbooks yet'}</p>
                   </td>
                 </tr>
               ) : (

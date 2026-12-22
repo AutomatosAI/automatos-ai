@@ -174,3 +174,11 @@ graph TD
 Sources: [frontend/components/ui/theme-toggle.tsx:99-119](), [frontend/lib/theme-host/choice-sync.ts:5-12](), [frontend/app/layout.tsx:45-65](), [frontend/components/providers.tsx:131-138]()
 
 ---
+
+## 19.8. Page Rules
+
+Every page folds when it is long, puts the main job first, has at most one row of tabs, one name and one number (PRD-315). A test in a real browser holds each page to a length. For what each rule means, the shared part that does it, and an example of a folding card, see [Page Rules](page-rules.md).
+
+Sources: [frontend/components/settings/parts/settings-card.tsx](), [frontend/components/settings/parts/use-card-state.ts](), [e2e/browser/specs/page-lengths.spec.ts]()
+
+---

@@ -14,6 +14,7 @@ import {
   Loader2,
 } from 'lucide-react'
 import { PremiumIcon } from '@/components/shared'
+import { TileGrid } from '@/components/shared/page/columns'
 import { Button } from '@/components/ui/button'
 import {
   Popover,
@@ -95,7 +96,7 @@ function ReportCard({ report, premiumIconName }: { report: AgentReport; premiumI
   }
 
   return (
-    <div className="flex flex-col p-3 rounded-lg bg-secondary/30 border border-border/30 hover:border-border/60 transition-colors min-w-[200px]">
+    <div className="flex flex-col p-3 rounded-lg bg-secondary/30 border border-border/30 hover:border-border/60 transition-colors min-w-0">
       <div className="flex items-center gap-2 mb-2">
         <div className="w-8 h-8 flex items-center justify-center shrink-0">
           {premiumIconName ? (
@@ -327,14 +328,16 @@ export function AgentReportsWidget({ className }: AgentReportsWidgetProps) {
             )}
           </div>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+          /* PRD-315 2.2: as many columns as this box has room for. Counted from the window, four of them were
+             drawn over each other in a half-width box. */
+          <TileGrid tile="small" testId="agent-reports-grid">
             {reports.map((report) => {
               const agent = allAgents?.find(a => a.id === report.agent_id)
               return (
                 <ReportCard key={report.agent_id} report={report} premiumIconName={agent?.premium_icon} />
               )
             })}
-          </div>
+          </TileGrid>
         )}
       </div>
     </div>

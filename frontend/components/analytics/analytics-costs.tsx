@@ -17,7 +17,7 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
-import { StatsBar, type StatItem } from '@/components/shared/stats-bar'
+import { StatsBar } from '@/components/shared/stats-bar'
 import { Progress } from '@/components/ui/progress'
 import {
   ResponsiveContainer,
@@ -38,7 +38,10 @@ import {
 import { WorkCost } from './work-cost/work-cost'
 import { ModelComparisonPicker, useComparedRoutes } from './model-comparison-picker'
 import { billingBadge, laneLabel, shortenModelName } from '@/lib/analytics-usage'
+import { formatCount, formatMoney, formatUnitPrice } from '@/lib/analytics-figures'
 import { AnalyticsOpenRouterCredits } from './analytics-openrouter-credits'
+import { CostStats } from './cost-stats'
+import { FiguresFailed, SomeFiguresFailed } from './read-failed'
 
 interface Props {
   days: number
@@ -60,19 +63,6 @@ const MODEL_COLORS = [
 
 const COMPARISON_COLORS = ['#60B5FF', '#72BF78', '#ff6b35', '#a78bfa']
 
-function formatNumber(n: number): string {
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
-  if (n >= 1_000) return `${(n / 1_000).toFixed(1)}K`
-  return n.toFixed(0)
-}
-
-function formatCost(n: number): string {
-  if (n >= 100) return `$${n.toFixed(0)}`
-  if (n >= 1) return `$${n.toFixed(2)}`
-  if (n >= 0.01) return `$${n.toFixed(3)}`
-  return `$${n.toFixed(4)}`
-}
-
 const BILLING_TONE: Record<string, string> = {
   paid: 'border-[hsl(var(--warning))]/40 text-[hsl(var(--warning))]',
   free: 'border-[hsl(var(--success))]/40 text-[hsl(var(--success))]',
@@ -91,10 +81,10 @@ function BillingBadge({ billing }: { billing?: string | null }) {
 
 /** Cost cell: dollars when metered, the honest word when the plan or a free tier paid. */
 function costText(cost: number, tokens: number, billing?: string | null): string {
-  if (cost > 0) return formatCost(cost)
+  if (cost > 0) return formatMoney(cost)
   if (tokens > 0 && billing === 'subscription') return 'plan'
   if (tokens > 0 && billing === 'free') return 'free'
-  return formatCost(0)
+  return formatMoney(0)
 }
 
 // Period selector component
@@ -140,7 +130,7 @@ function ModelCostTooltip({ active, payload, label, labels }: any) {
                 <span className="w-2.5 h-2.5 rounded-full" style={{ background: p.color }} />
                 <span className="text-xs text-foreground">{labels?.[p.dataKey] || shortenModelName(p.dataKey)}</span>
               </div>
-              <span className="text-xs font-mono font-medium">{formatCost(p.value)}</span>
+              <span className="text-xs font-mono font-medium">{formatMoney(p.value)}</span>
             </div>
           ))}
       </div>
@@ -149,15 +139,19 @@ function ModelCostTooltip({ active, payload, label, labels }: any) {
 }
 
 export function AnalyticsCosts({ days }: Props) {
-  const { data, isLoading } = useCostAnalyticsUnified(days)
+  const { data, isLoading, refetch } = useCostAnalyticsUnified(days)
+  const retry = () => { void refetch() }
   const [chartPeriod, setChartPeriod] = useState('30d')
-  const { data: dailyByModel, isLoading: dailyLoading } = useDailyCostByModel(chartPeriod)
+  const daily = useDailyCostByModel(chartPeriod)
+  const { data: dailyByModel, isLoading: dailyLoading } = daily
   // PRD-287 US-303: the routes to compare come from the several-at-once form, keyed model@provider
   const { routes: comparedRoutes, setRoutes: setComparedRoutes, modelIds: selectedModelIds } = useComparedRoutes()
   const [comparisonPeriod, setComparisonPeriod] = useState('30d')
   const [projectionPeriod, setProjectionPeriod] = useState('30d')
-  const { data: comparisonData, isLoading: comparisonLoading } = useModelComparison(selectedModelIds, comparisonPeriod)
-  const { data: projections, isLoading: projectionsLoading } = useCostProjections(projectionPeriod)
+  const comparison = useModelComparison(selectedModelIds, comparisonPeriod)
+  const { data: comparisonData, isLoading: comparisonLoading } = comparison
+  const projected = useCostProjections(projectionPeriod)
+  const { data: projections, isLoading: projectionsLoading } = projected
 
   // Route key → legend label (short model · provider) for the chart
   const routeLabels = useMemo(() => {
@@ -225,58 +219,14 @@ export function AnalyticsCosts({ days }: Props) {
     )
   }
 
+  if (!data) return <FiguresFailed what="Spend figures" onRetry={retry} />
+
   return (
     <div className="space-y-6">
+      <SomeFiguresFailed show={data.someFailed} onRetry={retry} />
+
       {/* ─── Hero Stats ─── */}
-      <StatsBar stats={[
-        {
-          label: 'Total Cost',
-          value: formatCost(data?.summary?.totalCost || 0),
-          change: `${data?.byProvider?.length || 0} provider${(data?.byProvider?.length || 0) === 1 ? '' : 's'} · ${days}d`,
-          icon: DollarSign,
-          iconColor: 'text-[hsl(var(--success))]',
-          globalIconKey: 'global_cost',
-        },
-        {
-          label: 'Total Tokens',
-          value: formatNumber(data?.summary?.totalTokens || 0),
-          change: (data?.summary?.cacheShare || 0) > 0
-            ? `${((data?.summary?.cacheShare || 0) * 100).toFixed(0)}% from cache`
-            : 'API + sessions',
-          icon: Zap,
-          iconColor: 'text-[hsl(var(--info))]',
-        },
-        {
-          label: 'Cost per Request',
-          // a fraction of a cent reads as cents — "$0.0046" was ellipsised in the tile
-          value: (data?.summary?.costPerTask || 0) < 0.01 && (data?.summary?.costPerTask || 0) > 0
-            ? `${((data?.summary?.costPerTask || 0) * 100).toFixed(2)}¢`
-            : formatCost(data?.summary?.costPerTask || 0),
-          change: `${formatNumber(data?.summary?.totalRequests || 0)} requests`,
-          icon: Activity,
-          iconColor: 'text-[hsl(var(--agent))]',
-        },
-        {
-          // Lead with the dollar amount — agent name as suffix in the
-          // label so a long agent name (e.g. "GA ANALYST") never truncates
-          // the headline number. A session agent has tokens but no dollars.
-          label: data?.summary?.mostExpensiveAgent
-            ? `Top Spender · ${data.summary.mostExpensiveAgent.name}`
-            : 'Top Spender',
-          value: data?.summary?.mostExpensiveAgent
-            ? (data.summary.mostExpensiveAgent.cost > 0
-                ? formatCost(data.summary.mostExpensiveAgent.cost)
-                : formatNumber(data.summary.mostExpensiveAgent.tokens))
-            : '—',
-          change: data?.summary?.mostExpensiveAgent
-            ? (data.summary.mostExpensiveAgent.model && data.summary.mostExpensiveAgent.model !== 'unknown'
-                ? shortenModelName(data.summary.mostExpensiveAgent.model.split(' · ')[0])
-                : `${formatNumber(data.summary.mostExpensiveAgent.tokens)} tokens`)
-            : 'No data',
-          icon: AlertTriangle,
-          iconColor: 'text-primary',
-        },
-      ] satisfies StatItem[]} />
+      <CostStats data={data} days={days} />
 
       <WorkCost days={days} />
 
@@ -297,7 +247,7 @@ export function AnalyticsCosts({ days }: Props) {
           </CardHeader>
           <div className="overflow-x-auto">
             {!data?.byProvider?.length ? (
-              <p className="p-8 text-center text-sm text-muted-foreground">No calls recorded in this period</p>
+              <p className="p-8 text-center text-sm text-muted-foreground">{data.failed.providers ? 'The spend by provider did not load' : 'No calls recorded in this period'}</p>
             ) : (
               <table className="w-full">
                 <thead>
@@ -320,12 +270,12 @@ export function AnalyticsCosts({ days }: Props) {
                         </div>
                       </td>
                       <td className="p-4 text-sm text-right tabular-nums">
-                        {formatNumber(prov.requests)}
+                        {formatCount(prov.requests)}
                         {prov.errors > 0 && <span className="ml-1 text-[10px] text-[hsl(var(--destructive))]">({prov.errors} failed)</span>}
                       </td>
                       <td className="p-4 text-sm text-right tabular-nums hidden md:table-cell text-muted-foreground">
-                        {formatNumber(prov.tokens)}
-                        {prov.cacheReadTokens > 0 && <span className="block text-[10px]">{formatNumber(prov.cacheReadTokens)} cached</span>}
+                        {formatCount(prov.tokens)}
+                        {prov.cacheReadTokens > 0 && <span className="block text-[10px]">{formatCount(prov.cacheReadTokens)} cached</span>}
                       </td>
                       <td className="p-4 text-sm text-right tabular-nums font-medium">
                         {costText(prov.cost, prov.tokens, prov.billing)}
@@ -352,7 +302,7 @@ export function AnalyticsCosts({ days }: Props) {
           </CardHeader>
           <div className="overflow-x-auto max-h-[420px] overflow-y-auto">
             {!data?.byLane?.length ? (
-              <p className="p-8 text-center text-sm text-muted-foreground">No calls recorded in this period</p>
+              <p className="p-8 text-center text-sm text-muted-foreground">{data.failed.lanes ? 'The spend by lane did not load' : 'No calls recorded in this period'}</p>
             ) : (
               <table className="w-full">
                 <thead className="sticky top-0 bg-card z-10">
@@ -370,9 +320,9 @@ export function AnalyticsCosts({ days }: Props) {
                         {laneLabel(lane.lane)}
                         {lane.errors > 0 && <span className="ml-2 text-[10px] text-[hsl(var(--destructive))]">{lane.errors} failed</span>}
                       </td>
-                      <td className="p-4 text-sm text-right tabular-nums">{formatNumber(lane.requests)}</td>
-                      <td className="p-4 text-sm text-right tabular-nums hidden md:table-cell text-muted-foreground">{formatNumber(lane.tokens)}</td>
-                      <td className="p-4 text-sm text-right tabular-nums font-medium">{formatCost(lane.cost)}</td>
+                      <td className="p-4 text-sm text-right tabular-nums">{formatCount(lane.requests)}</td>
+                      <td className="p-4 text-sm text-right tabular-nums hidden md:table-cell text-muted-foreground">{formatCount(lane.tokens)}</td>
+                      <td className="p-4 text-sm text-right tabular-nums font-medium">{formatMoney(lane.cost)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -401,6 +351,8 @@ export function AnalyticsCosts({ days }: Props) {
           <CardContent>
             {dailyLoading ? (
               <Skeleton className="h-80 w-full rounded-xl" />
+            ) : daily.isError && !dailyByModel ? (
+              <FiguresFailed what="The cost by model" onRetry={() => { void daily.refetch() }} />
             ) : dailyByModel && dailyByModel.series?.length > 0 ? (
               <>
                 <div className="h-80">
@@ -434,7 +386,7 @@ export function AnalyticsCosts({ days }: Props) {
                         axisLine={false}
                         tickLine={false}
                         tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }}
-                        tickFormatter={(v: number) => formatCost(v)}
+                        tickFormatter={(v: number) => formatMoney(v)}
                         domain={[0, yAxisMax || 'auto']}
                         tickCount={5}
                         width={60}
@@ -510,7 +462,7 @@ export function AnalyticsCosts({ days }: Props) {
                         axisLine={false}
                         tickLine={false}
                         tick={{ fontSize: 11, fill: 'hsl(var(--muted-foreground))' }}
-                        tickFormatter={(v: number) => formatCost(v)}
+                        tickFormatter={(v: number) => formatMoney(v)}
                         domain={[0, yAxisMax || 'auto']}
                         tickCount={5}
                         width={60}
@@ -522,7 +474,7 @@ export function AnalyticsCosts({ days }: Props) {
                           borderRadius: '12px',
                           fontSize: '12px',
                         }}
-                        formatter={(value: number) => [formatCost(value), 'Daily Cost']}
+                        formatter={(value: number) => [formatMoney(value), 'Daily Cost']}
                       />
                       <Area
                         type="monotone"
@@ -580,15 +532,15 @@ export function AnalyticsCosts({ days }: Props) {
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                   <div className="rounded-xl bg-secondary/20 border border-border/20 p-4 space-y-1">
                     <p className="text-[11px] text-muted-foreground uppercase tracking-wider">Current Period</p>
-                    <p className="text-xl font-bold">{formatCost(projections.current_period_cost)}</p>
+                    <p className="text-xl font-bold">{formatMoney(projections.current_period_cost)}</p>
                   </div>
                   <div className="rounded-xl bg-secondary/20 border border-border/20 p-4 space-y-1">
                     <p className="text-[11px] text-muted-foreground uppercase tracking-wider">Daily Average</p>
-                    <p className="text-xl font-bold">{formatCost(projections.daily_average)}</p>
+                    <p className="text-xl font-bold">{formatMoney(projections.daily_average)}</p>
                   </div>
                   <div className="rounded-xl bg-primary/5 border border-primary/20 p-4 space-y-1">
                     <p className="text-[11px] text-muted-foreground uppercase tracking-wider">Projected Monthly</p>
-                    <p className="text-2xl font-bold text-primary">{formatCost(projections.projected_monthly)}</p>
+                    <p className="text-2xl font-bold text-primary">{formatMoney(projections.projected_monthly)}</p>
                   </div>
                   <div className="rounded-xl bg-secondary/20 border border-border/20 p-4 space-y-1">
                     <p className="text-[11px] text-muted-foreground uppercase tracking-wider">vs Previous</p>
@@ -635,8 +587,8 @@ export function AnalyticsCosts({ days }: Props) {
                                 </span>
                                 <span className="text-xs font-mono font-medium">
                                   {item.projected_monthly_cost > 0
-                                    ? `${formatCost(item.projected_monthly_cost)}/mo`
-                                    : `${formatNumber(item.current_period_tokens || 0)} tokens · ${billingBadge(item.billing).label.toLowerCase()}`}
+                                    ? `${formatMoney(item.projected_monthly_cost)}/mo`
+                                    : `${formatCount(item.current_period_tokens || 0)} tokens · ${billingBadge(item.billing).label.toLowerCase()}`}
                                 </span>
                               </div>
                               <div className="h-2 w-full rounded-full bg-secondary/30 overflow-hidden">
@@ -655,6 +607,8 @@ export function AnalyticsCosts({ days }: Props) {
                   </div>
                 )}
               </div>
+            ) : projected.isError ? (
+              <FiguresFailed what="The cost projections" onRetry={() => { void projected.refetch() }} />
             ) : (
               <div className="text-center py-12">
                 <TrendingUp className="w-10 h-10 mx-auto mb-3 text-muted-foreground/30" />
@@ -697,7 +651,7 @@ export function AnalyticsCosts({ days }: Props) {
                   <tr>
                     <td colSpan={8} className="p-12 text-center text-muted-foreground">
                       <Zap className="w-10 h-10 mx-auto mb-3 opacity-30" />
-                      <p className="text-sm">No token usage data yet</p>
+                      <p className="text-sm">{data.failed.routes ? 'Token usage did not load' : 'No token usage data yet'}</p>
                     </td>
                   </tr>
                 ) : (
@@ -721,14 +675,14 @@ export function AnalyticsCosts({ days }: Props) {
                           <BillingBadge billing={model.billing} />
                         </div>
                       </td>
-                      <td className="p-4 text-sm text-right tabular-nums">{formatNumber(model.requests)}</td>
+                      <td className="p-4 text-sm text-right tabular-nums">{formatCount(model.requests)}</td>
                       <td className="p-4 text-sm text-right tabular-nums hidden md:table-cell text-muted-foreground">
-                        {formatNumber(model.inputTokens)}
+                        {formatCount(model.inputTokens)}
                         {model.cacheReadTokens > 0 && (
-                          <span className="block text-[10px]" title="prompt tokens served from the provider's cache">{formatNumber(model.cacheReadTokens)} cached</span>
+                          <span className="block text-[10px]" title="prompt tokens served from the provider's cache">{formatCount(model.cacheReadTokens)} cached</span>
                         )}
                       </td>
-                      <td className="p-4 text-sm text-right tabular-nums hidden md:table-cell text-muted-foreground">{formatNumber(model.outputTokens)}</td>
+                      <td className="p-4 text-sm text-right tabular-nums hidden md:table-cell text-muted-foreground">{formatCount(model.outputTokens)}</td>
                       <td className="p-4 text-sm text-right tabular-nums font-medium">{costText(model.totalCost, model.inputTokens + model.outputTokens, model.billing)}</td>
                       <td className="p-4 hidden lg:table-cell">
                         <div className="flex items-center gap-2">
@@ -747,7 +701,7 @@ export function AnalyticsCosts({ days }: Props) {
                         </div>
                       </td>
                       <td className="p-4 text-sm text-right tabular-nums hidden lg:table-cell text-muted-foreground font-mono">
-                        {formatCost(model.avgCostPerRequest)}
+                        {formatUnitPrice(model.avgCostPerRequest)}
                       </td>
                     </tr>
                   ))
@@ -812,9 +766,9 @@ export function AnalyticsCosts({ days }: Props) {
                               </div>
                             </td>
                             <td className="p-4 text-sm text-right tabular-nums">
-                              {formatNumber(agent.tokens)}
+                              {formatCount(agent.tokens)}
                               {agent.cacheReadTokens > 0 && (
-                                <span className="block text-[10px] text-muted-foreground">{formatNumber(agent.cacheReadTokens)} cached</span>
+                                <span className="block text-[10px] text-muted-foreground">{formatCount(agent.cacheReadTokens)} cached</span>
                               )}
                             </td>
                             <td className="p-4 text-right">
@@ -893,11 +847,11 @@ export function AnalyticsCosts({ days }: Props) {
                     <tbody>
                       {[
                         { label: 'Provider', render: (m: any) => m.provider_label ? `${m.provider_label} · ${billingBadge(m.billing).label}` : (m.provider || '--') },
-                        { label: 'Input Cost/1K', render: (m: any) => m.input_cost_per_1k != null ? `$${m.input_cost_per_1k.toFixed(4)}` : '--' },
-                        { label: 'Output Cost/1K', render: (m: any) => m.output_cost_per_1k != null ? `$${m.output_cost_per_1k.toFixed(4)}` : '--' },
-                        { label: 'Total Requests', render: (m: any) => formatNumber(m.total_requests) },
-                        { label: 'Total Tokens', render: (m: any) => formatNumber(m.total_tokens) },
-                        { label: 'Total Cost', render: (m: any) => formatCost(m.total_cost), bold: true },
+                        { label: 'Input Cost/1K', render: (m: any) => formatUnitPrice(m.input_cost_per_1k) },
+                        { label: 'Output Cost/1K', render: (m: any) => formatUnitPrice(m.output_cost_per_1k) },
+                        { label: 'Total Requests', render: (m: any) => formatCount(m.total_requests) },
+                        { label: 'Total Tokens', render: (m: any) => formatCount(m.total_tokens) },
+                        { label: 'Total Cost', render: (m: any) => formatMoney(m.total_cost), bold: true },
                         { label: 'Avg Latency', render: (m: any) => m.avg_latency_ms != null ? `${m.avg_latency_ms.toFixed(0)}ms` : '--' },
                         {
                           label: 'Error Rate',
@@ -922,6 +876,8 @@ export function AnalyticsCosts({ days }: Props) {
                   </table>
                 </div>
               </>
+            ) : comparison.isError ? (
+              <FiguresFailed what="The comparison" onRetry={() => { void comparison.refetch() }} />
             ) : (
               <div className="text-center py-8">
                 <p className="text-sm text-muted-foreground">No comparison data available for selected models</p>

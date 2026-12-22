@@ -17,7 +17,11 @@ import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Progress } from '@/components/ui/progress'
 import { StatsBar } from '@/components/shared/stats-bar'
+import { DOCUMENTS_LABEL } from '@/hooks/unified-analytics/documents'
 import { useDocumentAnalyticsUnified } from '@/hooks/use-unified-analytics'
+import { unlessUnread } from '@/lib/analytics-figures'
+import { DocumentsNote } from './documents-note'
+import { FiguresFailed, SomeFiguresFailed } from './read-failed'
 
 interface Props {
   days: number
@@ -34,7 +38,8 @@ function formatFileSize(bytes: number): string {
 }
 
 export function AnalyticsDocuments({ days }: Props) {
-  const { data, isLoading } = useDocumentAnalyticsUnified(days)
+  const { data, isLoading, refetch } = useDocumentAnalyticsUnified(days)
+  const retry = () => { void refetch() }
   const [sortField, setSortField] = useState<SortField>('lastAccessed')
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc')
 
@@ -81,14 +86,21 @@ export function AnalyticsDocuments({ days }: Props) {
     )
   }
 
+  if (!data) return <FiguresFailed what="Document figures" onRetry={retry} />
+  const { figures, failed } = data
+  // The table holds the latest documents only, so what is counted from it says so when there are more.
+  const listed = data.documents.length < figures.total ? `Of the latest ${data.documents.length.toLocaleString()}` : null
+
   return (
     <div className="space-y-6">
+      <SomeFiguresFailed show={data.someFailed} onRetry={retry} />
       <StatsBar stats={[
-        { label: 'Total Documents', value: data?.summary?.totalDocuments || 0, change: 'Uploaded for RAG', icon: FileText, iconColor: 'text-primary', globalIconKey: 'global_document' },
-        { label: 'Storage Used', value: `${(data?.summary?.totalStorageMb || 0).toFixed(1)} MB`, icon: HardDrive, iconColor: 'text-[hsl(var(--success))]', globalIconKey: 'global_storage' },
-        { label: 'RAG Queries', value: data?.summary?.totalRagQueries || 0, change: 'This period', icon: Search, iconColor: 'text-[hsl(var(--info))]' },
-        { label: 'Never Accessed', value: data?.neverAccessed || 0, change: 'Unused by RAG', icon: AlertTriangle, iconColor: data?.neverAccessed ? 'text-yellow-400' : 'text-[hsl(var(--success))]' },
+        { label: DOCUMENTS_LABEL, value: unlessUnread(failed.totals, figures.total), icon: FileText, iconColor: 'text-primary', globalIconKey: 'global_document' },
+        { label: 'Storage Used', value: unlessUnread(failed.totals, `${figures.storageMb.toFixed(1)} MB`), icon: HardDrive, iconColor: 'text-[hsl(var(--success))]', globalIconKey: 'global_storage' },
+        { label: 'RAG Queries', value: unlessUnread(failed.usage, data.ragQueries), change: 'This period', icon: Search, iconColor: 'text-[hsl(var(--info))]' },
+        { label: 'Never Accessed', value: unlessUnread(failed.documents, data.neverAccessed), change: (!failed.documents && listed) || 'Unused by RAG', icon: AlertTriangle, iconColor: data.neverAccessed ? 'text-yellow-400' : 'text-[hsl(var(--success))]' },
       ]} loading={isLoading} />
+      <DocumentsNote agentOutputs={figures.agentOutputs} />
 
       {/* Unused Documents Alert */}
       {(data?.neverAccessed || 0) > 0 && (
@@ -136,11 +148,11 @@ export function AnalyticsDocuments({ days }: Props) {
             </div>
 
             {/* Popular Search Terms */}
-            {data.usage.popular_search_terms?.length > 0 && (
+            {(data.usage.popular_search_terms?.length ?? 0) > 0 && (
               <div className="mt-4">
                 <p className="text-sm font-medium mb-2">Top Search Terms</p>
                 <div className="flex flex-wrap gap-2">
-                  {data.usage.popular_search_terms.slice(0, 8).map((term: any, i: number) => (
+                  {data.usage.popular_search_terms?.slice(0, 8).map((term, i) => (
                     <Badge key={i} variant="secondary" className="text-xs">
                       {term.query || term.term} ({term.count || term.frequency})
                     </Badge>
@@ -172,7 +184,7 @@ export function AnalyticsDocuments({ days }: Props) {
                   <td colSpan={6}>
                     <div className="flex flex-col items-center justify-center py-12 gap-2 text-muted-foreground">
                       <FileText className="w-8 h-8 opacity-50" />
-                      <p className="text-sm">No documents found</p>
+                      <p className="text-sm">{failed.documents ? 'The documents did not load' : 'No documents found'}</p>
                     </div>
                   </td>
                 </tr>

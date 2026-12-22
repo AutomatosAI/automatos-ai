@@ -11,6 +11,7 @@ import {
   DropdownMenuLabel,
 } from '@/components/ui/dropdown-menu'
 import { useEffect, useState } from 'react'
+import { agentModelName } from '@/components/agents/model-name'
 import { apiClient } from '@/lib/api-client'
 
 import { useWorkspace } from '@/components/workspace-provider'
@@ -50,29 +51,6 @@ export interface AgentSelectorProps {
   selectedAgentId?: number | null
   onAgentChange: (agentId: number | null) => void
   onAgentData?: (agent: Agent | null) => void
-}
-
-// Helper for model display name
-const getModelDisplayName = (modelId?: string): string => {
-  if (!modelId) return 'GPT-4'
-
-  const modelNames: Record<string, string> = {
-    'gpt-4': 'GPT-4',
-    'gpt-4-turbo': 'GPT-4 Turbo',
-    'gpt-4-turbo-preview': 'GPT-4 Turbo',
-    'gpt-3.5-turbo': 'GPT-3.5',
-    'claude-3-opus-20240229': 'Claude 3 Opus',
-    'claude-3-sonnet-20240229': 'Claude 3 Sonnet',
-    'claude-3-haiku-20240307': 'Claude 3 Haiku',
-  }
-
-  // Clean up provider/model format like "deepseek/deepseek" → "DeepSeek"
-  if (modelId.includes('/')) {
-    const parts = modelId.split('/')
-    const provider = parts[0].charAt(0).toUpperCase() + parts[0].slice(1)
-    return provider
-  }
-  return modelNames[modelId] || modelId.split('-')[0].toUpperCase()
 }
 
 export function AgentSelector({ selectedAgentId, onAgentChange, onAgentData }: AgentSelectorProps) {
@@ -242,7 +220,7 @@ export function AgentSelector({ selectedAgentId, onAgentChange, onAgentData }: A
                       </span>
                     ) : (
                       <span className="text-[10px] text-muted-foreground/70 bg-secondary/30 px-1.5 py-0.5 rounded border border-border/30">
-                        {getModelDisplayName(agent.agent_model_config?.model_id || agent.model_config?.model_id)}
+                        {agentModelName(agent.agent_model_config?.model_id || agent.model_config?.model_id)}
                       </span>
                     )}
                   </div>

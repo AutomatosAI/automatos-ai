@@ -6,11 +6,14 @@ import { RowStatusLabel } from '@/components/proactive/row-status'
 import { missionRetryTarget } from '@/components/proactive/use-row-retry'
 import type { MissionResponse, RunState } from '@/types/missions'
 
+import { MissionOwner } from './mission-owner'
+
 type Tone = 'ok' | 'err' | 'warn' | 'info' | 'run' | 'muted'
 
 const STATE_TO_TONE: Record<RunState, Tone> = {
   pending: 'muted',
   planning: 'info',
+  replanning: 'info',
   awaiting_approval: 'warn',
   running: 'run',
   paused: 'info',
@@ -88,9 +91,7 @@ export function MissionRow({ mission, onOpen }: MissionRowProps) {
         </div>
         <RowStatusLabel row={mission} target={missionRetryTarget(mission)} title={mission.goal} className="mt-1" />
       </div>
-      <span style={{ fontFamily: 'var(--serif)', fontSize: 13 }}>
-        {mission.created_by || '—'}
-      </span>
+      <MissionOwner mission={mission} style={{ fontFamily: 'var(--serif)', fontSize: 13 }} />
       <span className="num">{mission.parallel_groups.length || 1}</span>
       <span className="num">{fmtTokens(mission.tokens_used)}</span>
       <span className="age">{age(mission.updated_at || mission.created_at)}</span>

@@ -11,10 +11,10 @@
     "app/page.tsx": "da72491fc863f00521ac024f4c43c7e9810ac206cb7f61dcb619453adcbfe533",
     "app/playbooks/page.tsx": "6bd7522e1268fd3cec737df995e1ea8e82debca5d6ed1221e2de653981697b27",
     "components/agents/studio/agent-management-studio.tsx": "2f29be11c95641cebd7aac79c241606bcaa65a1dbc112a700f5fc3c272f6cc77",
-    "components/chatbot/studio-chat-shell.tsx": "3bfca7ea70013be5b53e89ac689fd18c6b479161e3ad73127bc7454b2cf9ec0e",
+    "components/chatbot/studio-chat-shell.tsx": "c3ffeaba435db682949c2244eb7ab50794ae8bb14cd25b5e680383ae70ffc23b",
     "components/command-center/command-center-shell.tsx": "86d2b0188ec029dd759cd0ee444c1ed2e2111389ceb819e601467139c2530457",
     "components/deliverables/studio/deliverables-studio.tsx": "2e01340bc230e3563970e429d470608a181c11d93c488fbc796e769c5c8b5e87",
-    "components/documents/document-management.tsx": "3143bcef7409f1671e0648e0915614427fea1daf8c72de559532662c5970b8e9",
+    "components/documents/document-management.tsx": "8b66fdfdac2c587125ea2a3bfcf69ea3d4a93108f59b990f9871f58ddba5ef9b",
     "components/playbooks/PlaybooksPanel.tsx": "03c38dc555749dec83f7b149fd61f72321c3b1e593875ea3429e3118783bb050"
   }
 }

@@ -17,6 +17,9 @@ Each caller is read through its own resolver, never a second copy of its rule:
 - the spoken model (``spoken_model.spoken_model``), the cover image (``caller_routes``), embeddings
   (``embedding_manager.read_embedding_choice``) and rerank (``RerankManager``).
 
+Each entry also names the setting that moves its caller (``setting``, PRD-315 1.4), so the page can
+link to the card that changes it; None when only the server's configuration does.
+
 It names providers and models only: never a key, never an address's path, nothing from a
 workspace's own keys. The install's own server is named by scheme, host and port
 (``endpoint_check.address_label``). It reads settings and the database: call it off the event loop.
@@ -25,7 +28,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from config import config
 from core.llm.endpoint_check import address_label
@@ -61,12 +64,16 @@ class Route:
 
 @dataclasses.dataclass(frozen=True)
 class Caller:
-    """One caller: its key, the words a person reads, the settings that move it, and its reader."""
+    """One caller: its key, the words a person reads, the settings that move it, and its reader.
+
+    ``setting`` is the one setting a person changes to move it, as ``(category, key)`` in the settings
+    register; None when no screen changes it, only the server's configuration."""
 
     key: str
     label: str
     set_by: str
     read: Callable[[], Route]
+    setting: Optional[Tuple[str, str]] = None
 
 
 def _lock_refuses(provider: Optional[str], model: Optional[str]) -> bool:
@@ -177,21 +184,25 @@ def _rerank() -> Route:
 
 
 CALLERS: tuple = (
-    Caller("orchestrator", "Auto and the heartbeat", "the orchestrator_llm system settings", _orchestrator),
-    Caller("system", "Background work: planning, documents, verification and the rest of the System LLM's calls",
-           "the system_llm system settings", _system),
+    Caller("orchestrator", "Auto's default and the heartbeat", "the orchestrator_llm system settings", _orchestrator,
+           ("orchestrator_llm", "model")),
+    Caller("system", "Background work: planning, documents and checks",
+           "the system_llm system settings", _system, ("system_llm", "model")),
     Caller("memory_distilling", "Memory distilling",
            "memory.distill_provider and memory.distill_model (MEMORY_DISTILL_PROVIDER, MEMORY_DISTILL_MODEL)",
-           _memory_distilling),
-    Caller("decision_engine", "The decision engine", "the decision_engine system settings", _decision_engine),
+           _memory_distilling, ("memory", "distill_model")),
+    Caller("decision_engine", "The decision engine", "the decision_engine system settings", _decision_engine,
+           ("decision_engine", "provider")),
     Caller("spoken_model", "Spoken turns", "SPOKEN_MODE_PROVIDER and SPOKEN_MODE_MODEL", _spoken_model),
     Caller("blog_cover_image", "Blog cover images",
            "content_creation.blog_cover_provider and content_creation.blog_cover_model "
-           "(BLOG_COVER_PROVIDER, BLOG_COVER_MODEL)", _blog_cover),
+           "(BLOG_COVER_PROVIDER, BLOG_COVER_MODEL)", _blog_cover, ("content_creation", "blog_cover_model")),
     Caller("embeddings", "Embeddings, for document search",
-           "the embeddings system settings (EMBEDDING_PROVIDER, EMBEDDING_MODEL)", _embeddings),
+           "the embeddings system settings (EMBEDDING_PROVIDER, EMBEDDING_MODEL)", _embeddings,
+           ("embeddings", "model")),
     Caller("rerank", "Rerank, for search results",
-           "the install's Cohere key (else COHERE_API_KEY) and embeddings.rerank_model", _rerank),
+           "the install's Cohere key (else COHERE_API_KEY) and embeddings.rerank_model", _rerank,
+           ("embeddings", "rerank_model")),
 )
 
 
@@ -213,8 +224,16 @@ def read_route(caller: Caller) -> Route:
         return Route(None, None, STATE_UNREADABLE)
 
 
+def setting_of(caller: Caller) -> Optional[Dict[str, str]]:
+    """The setting that moves ``caller``, as the page links to it; None when no screen changes it."""
+    if caller.setting is None:
+        return None
+    category, key = caller.setting
+    return {"category": category, "key": key}
+
+
 def caller_entry(caller: Caller) -> Dict[str, Any]:
-    """One caller's line: where it goes now and whether that is this install's own server."""
+    """One caller's line: where it goes now, whether that is this install's own server, and what moves it."""
     route = read_route(caller)
     provider = normalize_slug(route.provider) or route.provider
     return {
@@ -225,6 +244,7 @@ def caller_entry(caller: Caller) -> Dict[str, Any]:
         "model": route.model,
         "on_own_server": provider == OWN_SERVER,
         "set_by": caller.set_by,
+        "setting": setting_of(caller),
         "state": route.state,
     }
 

@@ -42,6 +42,7 @@ from sqlalchemy.orm import Session
 
 from api.mission_retry import resume_retries_a_failed_mission
 from api.mission_approve_note import keeps_the_owners_note
+from api.mission_stats_models import MissionStatsResponse
 from modules.coordination.owner_note import OWNER_NOTE_CHARS
 from config import config
 from core.auth.dependencies import RequestContext
@@ -67,6 +68,7 @@ from services.coordinator_service import StaffingError, get_coordinator_service
 # A Mission's row (services/mission_view.py); the routes, and the tests that patch it,
 # still call it _run_to_response.
 from services.mission_cost import mission_tokens_from_ledger
+from services.mission_owner_names import with_owner_names
 from services.mission_view import mission_dict as _run_to_response
 # An event as the Missions API serves it (services/mission_events.py); the routes, and the tests that read it,
 # still call it _event_to_response.
@@ -300,24 +302,6 @@ class MissionCostResponse(BaseModel):
     estimated_cost: float
     cost_per_1k_tokens: float
     tasks: List[TaskCostBreakdown]
-
-
-class TopAgentStats(BaseModel):
-    agent_id: int
-    agent_name: str
-    tasks_completed: int
-    avg_tokens_per_task: float
-
-
-class MissionStatsResponse(BaseModel):
-    total_missions: int
-    success_rate: float
-    avg_duration_minutes: Optional[float] = None
-    avg_tokens_used: float
-    avg_tasks_per_mission: float
-    top_agents: List[TopAgentStats]
-    common_failure_reasons: Dict[str, int]
-    period: str
 
 
 class AgentMissionHistoryResponse(BaseModel):
@@ -600,7 +584,7 @@ def list_missions(
         )
 
         return {
-            "missions": [_run_to_response(r) for r in runs],
+            "missions": with_owner_names(db, ctx.workspace_id, [_run_to_response(r) for r in runs]),
             "total": total,
             "limit": limit,
             "offset": offset,

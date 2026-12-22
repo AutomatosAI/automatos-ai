@@ -141,7 +141,7 @@ function answer(path: string, options?: { method?: string }): Promise<unknown> {
 
 function renderSection(readOnly = false, extra: ReactNode = null) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
-  render(
+  return render(
     <QueryClientProvider client={client}>
       <NotificationsSection isOperator={false} readOnly={readOnly} />
       {extra}
@@ -167,6 +167,7 @@ async function pressSave() {
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
   requestMock.mockReset()
   requestMock.mockImplementation(answer)
   world.canChangeWorkspace = true
@@ -190,6 +191,16 @@ describe('Settings → Notifications, read', () => {
       .toHaveTextContent('1 event, 1 not delivering')
     expect(screen.getAllByTestId(/^notification-pref-/)).toHaveLength(3)
     expect(saveBar()).toBeNull()
+  })
+
+  it('comes back with its groups as they were left (PRD-315 1.10)', async () => {
+    const opened = async (group: string) => within(await screen.findByTestId(`notification-group-${group}`)).getAllByRole('button')[0]
+    const { unmount } = renderSection()
+    fireEvent.click(await opened('tasks'))
+    unmount()
+    renderSection()
+    expect(await opened('tasks')).toHaveAttribute('aria-expanded', 'true')
+    expect(await opened('auto')).toHaveAttribute('aria-expanded', 'false')
   })
 
   it('an event with no row says it goes to the bell; a push row alone does not count as one', async () => {

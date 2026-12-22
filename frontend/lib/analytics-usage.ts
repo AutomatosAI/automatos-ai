@@ -11,6 +11,9 @@
 
 import { sessionCli } from './session-clis'
 
+/** What an agent with figures and no name left is called: never its number (PRD-315 2.7). */
+export const DELETED_AGENT_NAME = 'Deleted agent'
+
 export type Billing = 'metered' | 'free' | 'subscription' | 'unknown'
 
 export interface UsageGroup {
@@ -175,7 +178,7 @@ export interface AgentUsageRow {
 /**
  * Join the period's per-agent usage (``/usage?group_by=agent``) onto the agent
  * list. Every agent with usage appears, including one deleted since (as
- * ``Agent #<id>``); sorted by cost, then tokens, so a subscription agent with
+ * "Deleted agent"); sorted by cost, then tokens, so a subscription agent with
  * no dollars still ranks by the work it did.
  */
 export function mergeAgentUsage(agents: any[], usageByAgent: UsageGroup[]): AgentUsageRow[] {
@@ -194,7 +197,7 @@ export function mergeAgentUsage(agents: any[], usageByAgent: UsageGroup[]): Agen
       : null
     rows.push({
       id: Number(group.key),
-      name: agent?.name || group.label || `Agent #${group.key}`,
+      name: agent?.name || group.label || DELETED_AGENT_NAME,
       status: agent?.status || (group.label ? 'system' : 'deleted'),
       runtime: facts.runtime,
       model: usedRoute?.model || facts.model || 'unknown',

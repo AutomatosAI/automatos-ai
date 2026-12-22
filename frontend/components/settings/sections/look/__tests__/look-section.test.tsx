@@ -36,7 +36,7 @@ vi.mock('@/components/ui/slider', () => ({ Slider: () => null }))
 import { PLAIN_LOOK, lookState } from '@/lib/studio-look/__tests__/look-fixture'
 import type { StudioColours, StudioLookError } from '@/lib/studio-look/contract'
 import { LookSection } from '../look-section'
-import { group, lookRefusal, pickPreset, pressSave, renderSection, saveBar, serveLook } from './look-world'
+import { group, lookRefusal, openAllCards, pickPreset, pressSave, renderSection, saveBar, serveLook } from './look-world'
 
 const FAILING_TEXT = '#999999'
 
@@ -49,6 +49,7 @@ function textFails(colours: StudioColours): StudioLookError[] {
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
   Object.values(api).forEach((mock) => mock.mockReset())
   checks.answer = () => []
   world.style = 'studio'
@@ -60,7 +61,9 @@ afterEach(() => {
 })
 
 async function ready() {
-  return screen.findByTestId('look-editor-mine')
+  const editor = await screen.findByTestId('look-editor-mine')
+  openAllCards()
+  return editor
 }
 
 function typeHex(label: string, value: string) {

@@ -26,7 +26,7 @@ vi.mock('@/hooks/use-model-policy', () => ({ useModelPolicy: () => policy }))
 vi.mock('@/components/settings/ModelPolicyNotice', () => ({
   ModelPolicyNotice: ({ locked }: { locked: boolean }) => (locked ? <p data-testid="policy-notice" /> : null),
 }))
-vi.mock('@/components/settings/what-auto-depends-on', () => ({ WhatAutoDependsOn: () => null }))
+vi.mock('@/components/settings/what-auto-depends-on', () => import('./depends-on-double'))
 vi.mock('@/components/models/model-field', () => ({
   ModelField: (props: {
     purpose: string
@@ -68,6 +68,7 @@ function autoModelRow(card: ReturnType<typeof within>) {
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
   Object.values(api).forEach((mock) => mock.mockReset())
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
 })

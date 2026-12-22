@@ -29,7 +29,7 @@ import type { LookEditor } from './look-editor'
 
 const PART_ID = 'studio-look'
 /** A Workspace look whose values stayed the same while the preset it is based on changed. */
-const PRESETS_AREA = 'presets'
+export const PRESETS_AREA = 'presets'
 
 /** The section's areas: the presets row, then one per group card. */
 export const LOOK_AREAS: readonly DraftArea[] = [

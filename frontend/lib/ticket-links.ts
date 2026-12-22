@@ -49,6 +49,11 @@ export function missionHref(missionId: string | number): string {
   return `/missions/${encodeURIComponent(String(missionId))}`
 }
 
+/** A Playbook run's page. It is read under its Playbook, so the address names both. */
+export function playbookRunHref(executionId: string, playbook: string | number): string {
+  return `/activity/execution?id=${encodeURIComponent(executionId)}&recipeId=${encodeURIComponent(String(playbook))}`
+}
+
 /** The Command Center's summary, where Auto's Read and the Suggested list are (PRD-268 US-W01a). */
 export const SUGGESTED_HREF = commandCenterHref('summary')
 /** The query parameter that scrolls the Suggested list to one card and outlines it. */
@@ -97,9 +102,7 @@ export function feedItemHref(item: ActivityFeedItem): string | null {
       return id && item.source_url ? chatHref(id) : null
     case 'recipe':
       // The feed id is "recipe-<execId>"; source_id is the recipe id.
-      return id
-        ? `/activity/execution?id=${encodeURIComponent(item.id.replace(/^recipe-/, ''))}&recipeId=${encodeURIComponent(id)}`
-        : null
+      return id ? playbookRunHref(item.id.replace(/^recipe-/, ''), id) : null
     case 'task':
       return id ? ticketHref(id) : null
     case 'routine':

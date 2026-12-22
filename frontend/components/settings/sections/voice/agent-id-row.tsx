@@ -10,9 +10,11 @@ import { useState } from 'react'
 
 import { FOCUS_RING, TOUCH_TARGET } from '@/components/settings/parts/chips'
 import { SettingRow } from '@/components/settings/parts/setting-row'
+import { settingAnchor } from '@/components/settings/shell/settings-register'
 import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
 import { cn } from '@/lib/utils'
 import { AGENT_ID_HELP, AGENT_ID_LABEL, INSTALL_AREA_ID, lastSetLine } from './copy'
+import { AGENT_ID_KEY, VOICE_CATEGORY } from './install-rows'
 
 const AGENT_ID_PART_ID = 'voice-agent-id'
 const INPUT_CLASS =
@@ -52,6 +54,7 @@ export function AgentIdRow({ saved, setHere, setAt, setBy, onSave }: AgentIdRowP
       label={AGENT_ID_LABEL}
       help={when ? <>{AGENT_ID_HELP} <span className="block">{when}</span></> : AGENT_ID_HELP}
       testId="voice-agent-id"
+      id={settingAnchor(VOICE_CATEGORY, AGENT_ID_KEY)}
       control={(ids) => (
         <input
           id={ids.controlId}

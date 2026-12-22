@@ -24,7 +24,10 @@ export interface MarketplaceItemFilters {
   readonly offset?: number
 }
 
-/** The page header's counts: "100 items · 113 installs". */
+/** What narrows a count: a list's filters without its page. */
+export type MarketplaceCountFilters = Pick<MarketplaceItemFilters, 'type' | 'category' | 'search'>
+
+/** How many items there are in all, whatever part of them is loaded: the page header's "100 items · 113 installs". */
 export interface MarketplaceCounts {
   readonly totalItems: number
   readonly totalInstalls: number
@@ -38,7 +41,8 @@ export interface MarketplaceSource {
   readonly item: (id: number, type: string) => Promise<MarketplaceItem>
   /** The Featured hero and rail. */
   readonly featured: (limit: number) => Promise<MarketplaceItem[]>
-  readonly counts: () => Promise<MarketplaceCounts>
+  /** Every item, or those a list with the same filters holds in all (PRD-315 3.8). */
+  readonly counts: (filters?: MarketplaceCountFilters) => Promise<MarketplaceCounts>
   /** "Recommended for You" signed in; Popular signed out (the most installed besides `featured`). */
   readonly popular: (featured: readonly MarketplaceItem[]) => Promise<MarketplaceItem[]>
   readonly packages: () => Promise<MarketplacePackage[]>

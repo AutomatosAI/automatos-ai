@@ -34,6 +34,8 @@ import {
   useComposioRecentExecs,
   useComposioErrors,
 } from '@/hooks/use-unified-analytics'
+import { unlessUnread } from '@/lib/analytics-figures'
+import { askAgain, failedOnes, FiguresFailed, SomeFiguresFailed, type FigureRead } from './read-failed'
 
 interface Props {
   days: number
@@ -90,14 +92,26 @@ type SortKey = 'total_usage_count' | 'agent_count' | 'action_name' | 'app_name'
 type SortDir = 'asc' | 'desc'
 
 export function AnalyticsComposio({ days }: Props) {
-  const { data: apps, isLoading: appsLoading } = useComposioApps(days)
-  const { data: actions, isLoading: actionsLoading } = useComposioActions(days)
-  const { data: agentTools, isLoading: agentToolsLoading } = useComposioAgentTools(days)
-  const { data: execStats, isLoading: execStatsLoading } = useComposioExecStats(days)
-  const { data: perfByAction, isLoading: perfLoading } = useComposioPerformance(days)
-  const { data: dailyVolume } = useComposioDailyVolume(days)
-  const { data: recentExecs } = useComposioRecentExecs()
-  const { data: errors } = useComposioErrors(days)
+  const appsRead = useComposioApps(days)
+  const actionsRead = useComposioActions(days)
+  const agentToolsRead = useComposioAgentTools(days)
+  const execStatsRead = useComposioExecStats(days)
+  const performanceRead = useComposioPerformance(days)
+  const dailyVolumeRead = useComposioDailyVolume(days)
+  const recentExecsRead = useComposioRecentExecs()
+  const errorsRead = useComposioErrors(days)
+  const { data: apps, isLoading: appsLoading } = appsRead
+  const { data: actions, isLoading: actionsLoading } = actionsRead
+  const { data: agentTools, isLoading: agentToolsLoading } = agentToolsRead
+  const { data: execStats, isLoading: execStatsLoading } = execStatsRead
+  const perfByAction = performanceRead.data
+  const dailyVolume = dailyVolumeRead.data
+  const recentExecs = recentExecsRead.data
+  const errors = errorsRead.data
+  const reads: FigureRead[] = [appsRead, actionsRead, agentToolsRead, execStatsRead, performanceRead, dailyVolumeRead, recentExecsRead, errorsRead]
+  const failedReads = failedOnes(reads)
+  const retry = () => askAgain(failedReads)
+  const appsUnread = failedReads.includes(appsRead)
   const [expandedAgents, setExpandedAgents] = useState<Set<number>>(new Set())
   const [sortKey, setSortKey] = useState<SortKey>('total_usage_count')
   const [sortDir, setSortDir] = useState<SortDir>('desc')
@@ -157,13 +171,17 @@ export function AnalyticsComposio({ days }: Props) {
     )
   }
 
+  if (failedReads.length === reads.length) return <FiguresFailed what="Tool figures" onRetry={retry} />
+
   return (
     <div className="space-y-6">
+      <SomeFiguresFailed show={failedReads.length > 0} onRetry={retry} />
+
       <StatsBar stats={[
-        { label: 'Connected Apps', value: connectedAppsCount, change: 'Composio integrations', icon: AppWindow, iconColor: 'text-primary', globalIconKey: 'global_channel' },
-        { label: 'Total Actions Used', value: totalActionsUsed, change: `Last ${days} days`, icon: Zap, iconColor: 'text-[hsl(var(--success))]' },
-        { label: 'Most Used App', value: mostUsedApp?.total_actions_used ?? 0, change: mostUsedApp ? formatAppName(mostUsedApp.app_name) : 'No data', icon: Wrench, iconColor: 'text-[hsl(var(--info))]', globalIconKey: 'global_tool' },
-        { label: 'Active Integrations', value: activeIntegrations, change: `of ${connectedAppsCount} total`, icon: Link2, iconColor: 'text-[hsl(var(--agent))]', globalIconKey: 'global_channel' },
+        { label: 'Connected Apps', value: unlessUnread(appsUnread, connectedAppsCount), change: 'Composio integrations', icon: AppWindow, iconColor: 'text-primary', globalIconKey: 'global_channel' },
+        { label: 'Total Actions Used', value: unlessUnread(appsUnread, totalActionsUsed), change: `Last ${days} days`, icon: Zap, iconColor: 'text-[hsl(var(--success))]' },
+        { label: 'Most Used App', value: unlessUnread(appsUnread, mostUsedApp?.total_actions_used ?? 0), change: mostUsedApp ? formatAppName(mostUsedApp.app_name) : appsUnread ? undefined : 'No data', icon: Wrench, iconColor: 'text-[hsl(var(--info))]', globalIconKey: 'global_tool' },
+        { label: 'Active Integrations', value: unlessUnread(appsUnread, activeIntegrations), change: appsUnread ? undefined : `of ${connectedAppsCount} total`, icon: Link2, iconColor: 'text-[hsl(var(--agent))]', globalIconKey: 'global_channel' },
       ]} loading={isLoading} />
 
       {/* API Monitoring Overview */}
@@ -179,6 +197,8 @@ export function AnalyticsComposio({ days }: Props) {
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
               {Array.from({ length: 8 }).map((_, i) => <Skeleton key={i} className="h-16" />)}
             </div>
+          ) : failedReads.includes(execStatsRead) ? (
+            <FiguresFailed what="The tool runs" onRetry={retry} />
           ) : !execStats || execStats.total_executions === 0 ? (
             <div className="text-center py-8">
               <Activity className="w-10 h-10 mx-auto mb-3 opacity-50 text-muted-foreground" />
@@ -411,7 +431,9 @@ export function AnalyticsComposio({ days }: Props) {
           </CardTitle>
         </CardHeader>
         <CardContent>
-          {!apps || apps.length === 0 ? (
+          {appsUnread ? (
+            <FiguresFailed what="The connected apps" onRetry={retry} />
+          ) : !apps || apps.length === 0 ? (
             <div className="text-center py-8">
               <AppWindow className="w-10 h-10 mx-auto mb-3 opacity-50 text-muted-foreground" />
               <p className="text-sm text-muted-foreground">No Composio apps connected yet</p>
@@ -510,7 +532,7 @@ export function AnalyticsComposio({ days }: Props) {
                 <tr>
                   <td colSpan={5} className="p-12 text-center text-muted-foreground">
                     <Zap className="w-10 h-10 mx-auto mb-3 opacity-50" />
-                    <p>No action usage data yet</p>
+                    <p>{failedReads.includes(actionsRead) ? 'The actions did not load' : 'No action usage data yet'}</p>
                   </td>
                 </tr>
               ) : (
@@ -540,7 +562,9 @@ export function AnalyticsComposio({ days }: Props) {
           </CardTitle>
         </CardHeader>
         <div className="overflow-x-auto max-h-[500px] overflow-y-auto">
-          {!agentTools || agentTools.length === 0 ? (
+          {failedReads.includes(agentToolsRead) ? (
+            <FiguresFailed what="The tools by agent" onRetry={retry} />
+          ) : !agentTools || agentTools.length === 0 ? (
             <div className="text-center py-12">
               <Bot className="w-10 h-10 mx-auto mb-3 opacity-50 text-muted-foreground" />
               <p className="text-sm text-muted-foreground">No agent tool mappings found</p>

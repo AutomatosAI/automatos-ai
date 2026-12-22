@@ -17,6 +17,9 @@ export function settingsModelPath(model: string): string {
   return settingsSectionHref('models', { params: { [MODELS_MODEL_PARAM]: model } })
 }
 
+/** PRD-315 1.5: the Default model card, an anchor on the page. The other lines that name Auto's model link to it. */
+export const MODELS_DEFAULT_ANCHOR = 'model-default'
+
 /** PRD-287 §4.5 item 5: the limit's section on Models, an anchor on the page. */
 export const MODELS_LIMIT_ANCHOR = 'model-limit'
 

@@ -5,3 +5,5 @@ playwright-report/
 records/
 # PRD-261 C-06q1: Play's preview shots, uploaded as the play-previews artifact; an owner commits the picked ones to the kit.
 previews/
+# PRD-315: a picture of every page the length spec opens, and each page's length; uploaded as the page-pictures artifact.
+page-pictures/

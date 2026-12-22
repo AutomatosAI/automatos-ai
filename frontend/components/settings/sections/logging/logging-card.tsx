@@ -10,6 +10,7 @@ import { SettingRow } from '@/components/settings/parts/setting-row'
 import type { RowIds } from '@/components/settings/parts/setting-row'
 import { SettingsCard } from '@/components/settings/parts/settings-card'
 import { SourceChip } from '@/components/settings/parts/source-chip'
+import { settingAnchor } from '@/components/settings/shell/settings-register'
 import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import type { BulkUpdateRequest, SystemSetting } from '@/lib/api/system-settings'
@@ -60,13 +61,13 @@ export function LoggingCard({ level, format, readOnly, onSave, onReset }: Loggin
     <SettingsCard alwaysOpen title={LOGGING_CARD_TITLE} description={LOGGING_CARD_LINE} unsaved={edits.dirty} testId="logging-card">
       <SettingRow
         label={LEVEL_LABEL} help={`${LEVEL_HELP} ${LEVEL_APPLIES}`} keyName={`${LOGGING_CATEGORY}.${LEVEL_KEY}`}
-        testId="log-level-row" readOnly={readOnly} value={levelText} control={picker}
+        testId="log-level-row" id={settingAnchor(LOGGING_CATEGORY, LEVEL_KEY)} readOnly={readOnly} value={levelText} control={picker}
         lockedReason={isLocked(level) ? LOCKED_BY_ENVIRONMENT : undefined}
         marks={<SourceChip source={sourceOf(level)} label={LEVEL_LABEL} onReset={!readOnly && isResettable(level) ? () => reset.ask(level) : undefined} />}
       />
       <SettingRow
         label={FORMAT_LABEL} help={FORMAT_HELP} keyName={`${LOGGING_CATEGORY}.${FORMAT_KEY}`} testId="log-format-row"
-        readOnly value={formatLabel(format.value || DEFAULT_LOG_FORMAT)} lockedReason={FORMAT_REASON}
+        id={settingAnchor(LOGGING_CATEGORY, FORMAT_KEY)} readOnly value={formatLabel(format.value || DEFAULT_LOG_FORMAT)} lockedReason={FORMAT_REASON}
         marks={<SourceChip source={sourceOf(format)} label={FORMAT_LABEL} />}
       />
       <RowResetDialog reset={reset} labelOf={loggingLabel} />

@@ -13,6 +13,7 @@ import { RefusedLine } from '@/components/settings/parts/save-status'
 import { SettingRow } from '@/components/settings/parts/setting-row'
 import type { RowIds } from '@/components/settings/parts/setting-row'
 import { useInstantSave } from '@/components/settings/parts/use-instant-save'
+import { WORKSPACE_CATEGORY, settingAnchor } from '@/components/settings/shell/settings-register'
 import type { AutoSettingPath } from '@/lib/settings/auto-settings'
 import { canReset, isChanged, shownValue } from './auto-values'
 import type { AutoEdits, AutoRead, AutoValue } from './auto-values'
@@ -34,6 +35,11 @@ export interface AutoForm {
 const AutoFormContext = createContext<AutoForm | null>(null)
 
 export const AutoFormProvider = AutoFormContext.Provider
+
+/** The anchor of one of Auto's settings: what "Search settings" links to. */
+export function autoAnchor(path: AutoSettingPath): string {
+  return settingAnchor(WORKSPACE_CATEGORY, `orchestrator.${path}`)
+}
 
 export function useAutoForm(): AutoForm {
   const form = useContext(AutoFormContext)
@@ -70,7 +76,7 @@ export function AutoRow({ path, help, control, value, lockedReason, children }: 
   return (
     <SettingRow
       label={label} help={help} marks={marks} control={control} value={value} readOnly={form.readOnly}
-      lockedReason={form.readOnly ? WHO_CAN_CHANGE : lockedReason} testId={`auto-row-${path}`}
+      lockedReason={form.readOnly ? WHO_CAN_CHANGE : lockedReason} testId={`auto-row-${path}`} id={autoAnchor(path)}
     >
       {children}
       <RefusedLine save={reset} />

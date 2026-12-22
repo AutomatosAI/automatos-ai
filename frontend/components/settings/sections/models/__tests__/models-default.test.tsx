@@ -104,6 +104,7 @@ async function defaultRow() {
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
   Object.values(api).forEach((fn) => fn.mockReset())
   Object.values(settingsApi).forEach((fn) => fn.mockReset())
   policyApi.fetchModelPolicyResult.mockReset()
@@ -204,7 +205,7 @@ describe('Settings → Models, agents that cannot run', () => {
     const href = within(section).getByTestId('cannot-run-provider-link').getAttribute('href') ?? ''
     const cards = await screen.findAllByTestId('provider-block')
     const openai = cards.find((element) => element.dataset.provider === 'openai') as HTMLElement
-    expect(openai.id).toBe(href.slice(1))
+    expect(openai).toContainElement(document.getElementById(href.slice(1)))
   })
 
   it('are not drawn when no agent is stopped', async () => {

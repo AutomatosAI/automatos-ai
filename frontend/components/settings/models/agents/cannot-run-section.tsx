@@ -9,10 +9,12 @@
  * Who may press a fix is the Models section's to say: `canMove` for an agent and `canManage` for Auto, both
  * given to a person who may change the section (D29: owners and admins). Anyone else reads the rows with no
  * buttons. A failed read is one plain line, never an empty section.
+ *
+ * It is the section's settings card, always open: it is an alarm, so it is never folded away (PRD-315 1.1, 1.8).
  */
 import { AlertTriangle } from 'lucide-react'
 
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { SettingsCard } from '@/components/settings/parts/settings-card'
 import { AGENTS_ONLY_EDITORS, CANNOT_RUN_DESCRIPTION, CANNOT_RUN_FAILED, CANNOT_RUN_TITLE, cannotRunCount, moreCannotRun } from './agent-move-copy'
 import type { AgentCannotRun } from './agent-move-types'
 import { CannotRunRow, FallbackList } from './cannot-run-rows'
@@ -41,17 +43,16 @@ export function CannotRunSection(props: CannotRunSectionProps) {
   if (!answer || answer.agents.length === 0) return null
   const fixesHidden = !props.canMove && answer.agents.some((agent) => agent.fix)
   return (
-    <Card className="glass-card border-border/40" data-testid="cannot-run">
-      <CardHeader className="pb-3">
-        <CardTitle className="flex items-center gap-2 text-base">
-          <AlertTriangle className="h-4 w-4 text-warning" aria-hidden="true" />
-          {CANNOT_RUN_TITLE}
-        </CardTitle>
-        <CardDescription className="text-xs" data-testid="cannot-run-count">
-          {cannotRunCount(answer.total)}. {CANNOT_RUN_DESCRIPTION}
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-3 pt-0">
+    <SettingsCard
+      alwaysOpen title={CANNOT_RUN_TITLE} testId="cannot-run"
+      description={(
+        <span className="flex items-start gap-1.5">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0 text-warning" aria-hidden="true" />
+          <span data-testid="cannot-run-count">{cannotRunCount(answer.total)}. {CANNOT_RUN_DESCRIPTION}</span>
+        </span>
+      )}
+    >
+      <div className="space-y-3 pb-3 pt-2">
         <ul className="space-y-2">
           {answer.agents.map((agent) => (
             <CannotRunRow key={agent.agent_id} agent={agent} mayFix={mayFix(agent, props)}
@@ -62,7 +63,7 @@ export function CannotRunSection(props: CannotRunSectionProps) {
         {answer.more > 0 && <p className="text-xs text-muted-foreground" data-testid="cannot-run-more">{moreCannotRun(answer.more)}</p>}
         {fixesHidden && <p className="text-xs text-muted-foreground" data-testid="cannot-run-editors-only">{AGENTS_ONLY_EDITORS}</p>}
         {answer.running_by_fallback.length > 0 && <FallbackList agents={answer.running_by_fallback} />}
-      </CardContent>
-    </Card>
+      </div>
+    </SettingsCard>
   )
 }

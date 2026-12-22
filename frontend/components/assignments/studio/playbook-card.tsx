@@ -3,6 +3,7 @@
 import { Clock, Hand, Zap as TriggerZap, BookMarked } from 'lucide-react'
 
 import { PlaybookActions, runCountOf, type PlaybookActionHandlers } from './playbook-actions'
+import { describeTrigger } from './playbook-trigger'
 
 export interface PlaybookLike {
   id?: string | number
@@ -20,11 +21,13 @@ export interface PlaybookLike {
    * Backend shape (orchestrator core.models.WorkflowTemplate):
    *   { type: 'manual' | 'cron' | 'trigger',
    *     cron_expression?: string,
+   *     timezone?: string,  // the zone it runs in; none is UTC
    *     trigger_config?: { event?: string; webhook_id?: string } }
    */
   schedule_config?: {
     type?: string
     cron_expression?: string
+    timezone?: string | null
     trigger_config?: { event?: string; webhook_id?: string } | null
   } | null
   trigger_type?: string | null
@@ -37,38 +40,6 @@ interface PlaybookCardProps {
   onRun: (p: PlaybookLike) => void
   /** The footer's buttons: Details, the latest run, Edit, Delete and Run. */
   actions: PlaybookActionHandlers
-}
-
-type TriggerKind = 'cron' | 'trigger' | 'manual'
-
-/** Humanize common cron patterns; fall back to the raw expression. */
-function humanizeCron(cron: string): string {
-  const c = cron.trim()
-  if (c === '@daily' || c === '0 0 * * *') return 'daily · midnight'
-  if (c === '@hourly' || c === '0 * * * *') return 'hourly'
-  if (c === '@weekly' || c === '0 0 * * 0') return 'weekly'
-  if (c === '@monthly' || c === '0 0 1 * *') return 'monthly'
-  const m = c.match(/^0\s+(\d{1,2})\s+\*\s+\*\s+\*$/)
-  if (m) {
-    const h = Number(m[1])
-    const tag = h === 0 ? 'midnight' : h === 12 ? 'noon' : `${h.toString().padStart(2, '0')}:00`
-    return `daily · ${tag}`
-  }
-  return c
-}
-
-function describeTrigger(p: PlaybookLike): { label: string; kind: TriggerKind } {
-  const sched = p.schedule_config ?? null
-  const type = (sched?.type || p.trigger_type || 'manual').toLowerCase()
-  if (type === 'cron' && sched?.cron_expression) {
-    return { label: humanizeCron(sched.cron_expression), kind: 'cron' }
-  }
-  if (type === 'cron') return { label: 'scheduled', kind: 'cron' }
-  if (type === 'trigger' || type === 'webhook' || type === 'event') {
-    const evt = sched?.trigger_config?.event
-    return { label: evt || 'triggered', kind: 'trigger' }
-  }
-  return { label: 'manual', kind: 'manual' }
 }
 
 /**

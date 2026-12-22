@@ -6,16 +6,17 @@ import { Brain, Database, FileText, Image, Search, Upload } from 'lucide-react'
 import { RAGContextBuilder } from '@/components/context/rag-context-builder'
 import { MultimodalKnowledgePanel } from '@/components/knowledge/MultimodalKnowledgePanel'
 import { FilterTabs, TabsContent, type FilterTab } from '@/components/shared/filter-tabs'
+import { useDocumentTotals } from '@/hooks/use-document-lists'
 import type { SearchResult } from '@/hooks/use-semantic-search-api'
 
 import { DocumentProcessing } from '../document-processing'
+import { failedLabel } from '../processing/processing-copy'
 
 import type { OpenedProvider } from './document-provider-view'
-import { unfinishedCount } from './document-status'
+import { documentCounts, type DocumentCounts } from './document-status'
 import { DocumentsLibraryTab } from './documents-library-tab'
 import { DocumentsSearchTab } from './documents-search-tab'
 import { DocumentsUploadTab } from './documents-upload-tab'
-import type { BackendDocument } from './types'
 import type { DocumentActions } from './use-document-actions'
 
 /** The tab whose label carries the count of unfinished documents (PRD-291 §4.11). */
@@ -37,17 +38,21 @@ export const DEFAULT_DOCUMENT_TAB = 'library'
 export const DOCUMENT_TAB_IDS: readonly string[] = DOCUMENT_TABS.map((tab) => tab.value)
 
 /**
- * The six tabs with the Processing tab's count: the documents that are not finished, being processed or failed
- * (document-status.ts). The count is one number, drawn as the tab strip draws any count in each style.
+ * PRD-315 2.16 — the Processing tab's label, which says what the tab opens on. With failures: "Processing: 12 failed".
+ * Without: the number still on their way in, drawn as the tab strip draws any count in each style; and none until the
+ * server has counted. The failed label has no icon, because Classic hides a label behind its icon on a phone.
  */
-function documentTabsWithCount(unfinished: number): FilterTab[] {
-  return DOCUMENT_TABS.map((tab) => (tab.value === PROCESSING_TAB ? { ...tab, count: unfinished } : tab))
+function processingTab(tab: FilterTab, counts: DocumentCounts | null): FilterTab {
+  if (counts === null) return tab
+  if (counts.failed.count > 0) return { value: tab.value, label: `${tab.label}: ${failedLabel(counts.failed.count)}` }
+  return { ...tab, count: counts.waiting.count + counts.processing.count }
 }
 
 interface DocumentTabsProps {
   readonly tab: string
   readonly onTabChange: (tab: string) => void
-  readonly documents: BackendDocument[]
+  /** The page's team filter, or null for all teams. */
+  readonly team: string | null
   readonly actions: DocumentActions
   readonly searchResult: SearchResult | null
   readonly onSearchResult: (result: SearchResult) => void
@@ -61,22 +66,25 @@ interface DocumentTabsProps {
 
 /** Library, Processing (with its count), Multimodal, Search, RAG Test and Upload, held in the section's state as before. */
 export function DocumentTabs(props: DocumentTabsProps) {
-  const { documents, actions } = props
-  const tabs = useMemo(() => documentTabsWithCount(unfinishedCount(documents)), [documents])
+  const { team, actions } = props
+  const { data: totals } = useDocumentTotals(team)
+  const tabs = useMemo(() => {
+    const counts = totals === undefined ? null : documentCounts(totals.statuses)
+    return DOCUMENT_TABS.map((tab) => (tab.value === PROCESSING_TAB ? processingTab(tab, counts) : tab))
+  }, [totals])
   return (
     <FilterTabs tabs={tabs} value={props.tab} onValueChange={props.onTabChange}>
       <TabsContent value="library" className="space-y-6">
-        <DocumentsLibraryTab documents={documents} onOpenProvider={props.onOpenProvider} />
+        <DocumentsLibraryTab team={team} onOpenProvider={props.onOpenProvider} />
       </TabsContent>
 
       <TabsContent value="processing" className="space-y-6">
         <DocumentProcessing
-          documents={documents}
+          team={team}
           onRefreshDocuments={props.onRefreshDocuments}
-          onDocumentSelect={(docId) => {
-            const doc = documents.find((d) => d.id === parseInt(docId))
-            if (doc) actions.showDetails(doc.id)
-          }}
+          onDocumentSelect={actions.showDetails}
+          onOpenUpload={props.onOpenUpload}
+          canEdit={props.canEdit}
         />
       </TabsContent>
 

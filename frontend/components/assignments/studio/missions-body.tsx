@@ -10,35 +10,31 @@
 import { useMemo, useState } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useUser } from '@/lib/auth-hooks'
-import { LayoutGrid, LayoutList, Table2, Search } from 'lucide-react'
+import { LayoutGrid, LayoutList, Table2, Search, Target } from 'lucide-react'
 
 import { useIsMobile } from '@/hooks/use-mobile'
 import { useMissions } from '@/hooks/use-missions-api'
 import { RowStatusLabel } from '@/components/proactive/row-status'
 import { missionRetryTarget } from '@/components/proactive/use-row-retry'
+import { ErrorState } from '@/components/shared/error-state'
 import { displayStateLabel } from '@/lib/proactive/display-state'
 import { needsYouFirst } from '@/lib/proactive/row-status'
 import type { MissionResponse, RunState } from '@/types/missions'
 
 import { StatusHead } from './status-head'
 import { MissionCard } from './mission-card'
+import { MISSION_GROUPS } from './mission-groups'
+import { MissionOwner, missionOwner } from './mission-owner'
 import { MissionRow } from './mission-row'
+import { LIST_DID_NOT_LOAD, ListEmpty } from './list-empty'
 
 type View = 'grouped' | 'cards' | 'table'
 type ChipKey = 'all' | 'mine' | 'auto' | 'failed'
 
-const STATUS_GROUPS: { label: string; states: RunState[]; pip: string }[] = [
-  { label: 'Needs your call', states: ['awaiting_approval', 'awaiting_human'], pip: 'hsl(38 78% 50%)' },
-  { label: 'Running',         states: ['running', 'planning', 'verifying', 'paused'], pip: 'hsl(var(--foreground))' },
-  { label: 'Drafts',          states: ['pending'], pip: 'hsl(var(--muted-foreground))' },
-  { label: 'Failed',          states: ['failed'], pip: 'hsl(var(--accent))' },
-  { label: 'Completed',       states: ['completed'], pip: 'hsl(82 50% 22%)' },
-  { label: 'Cancelled',       states: ['cancelled'], pip: 'hsl(40 30% 70%)' },
-]
-
 const STATE_TONE: Record<RunState, 'ok' | 'err' | 'warn' | 'info' | 'run' | 'muted'> = {
   pending: 'muted',
   planning: 'info',
+  replanning: 'info',
   awaiting_approval: 'warn',
   running: 'run',
   paused: 'info',
@@ -52,6 +48,7 @@ const STATE_TONE: Record<RunState, 'ok' | 'err' | 'warn' | 'info' | 'run' | 'mut
 const STATE_LABEL: Record<RunState, string> = {
   pending: 'PENDING',
   planning: 'PLANNING',
+  replanning: 'REPLANNING',
   awaiting_approval: 'NEEDS APPROVAL',
   running: 'RUNNING',
   paused: 'PAUSED',
@@ -61,6 +58,9 @@ const STATE_LABEL: Record<RunState, string> = {
   failed: 'FAILED',
   cancelled: 'CANCELLED',
 }
+
+/** The table's owner column; a longer name is cut inside it. */
+const OWNER_COLUMN_PX = 140
 
 function shortId(id: string) {
   const t = id.replace(/-/g, '').toUpperCase()
@@ -79,9 +79,11 @@ interface MissionsBodyProps {
   limit?: number
   /** Hide the status groups that have zero items (default true). */
   hideEmptyGroups?: boolean
+  /** Opens the new Mission form: the button on the card a workspace with no Missions sees. */
+  onCreate?: () => void
 }
 
-export function MissionsBody({ limit = 100, hideEmptyGroups = true }: MissionsBodyProps) {
+export function MissionsBody({ limit = 100, hideEmptyGroups = true, onCreate }: MissionsBodyProps) {
   const router = useRouter()
   const searchParams = useSearchParams()
   const { user } = useUser()
@@ -98,7 +100,7 @@ export function MissionsBody({ limit = 100, hideEmptyGroups = true }: MissionsBo
   const [chip, setChip] = useState<ChipKey>(stateParam === 'failed' ? 'failed' : 'all')
   const [search, setSearch] = useState('')
 
-  const { data: missionData, isLoading } = useMissions({ limit })
+  const { data: missionData, isLoading, isError, refetch } = useMissions({ limit })
 
   const allMissions = missionData?.missions ?? []
   const userKey = user?.id || user?.primaryEmailAddress?.emailAddress || ''
@@ -126,7 +128,8 @@ export function MissionsBody({ limit = 100, hideEmptyGroups = true }: MissionsBo
         (m) =>
           m.goal.toLowerCase().includes(q) ||
           m.id.toLowerCase().includes(q) ||
-          (m.created_by || '').toLowerCase().includes(q),
+          (m.created_by || '').toLowerCase().includes(q) ||
+          missionOwner(m).toLowerCase().includes(q),
       )
     }
     return list
@@ -253,6 +256,16 @@ export function MissionsBody({ limit = 100, hideEmptyGroups = true }: MissionsBo
           >
             Loading missions…
           </div>
+        ) : isError && !missionData ? (
+          <ErrorState title="Missions did not load" description={LIST_DID_NOT_LOAD} onRetry={() => void refetch()} />
+        ) : allMissions.length === 0 ? (
+          <ListEmpty
+            icon={Target}
+            title="No missions yet"
+            description="Give Auto a goal. It plans the steps, picks the agents and brings back the result."
+            actionLabel="New mission"
+            onAction={onCreate}
+          />
         ) : filtered.length === 0 ? (
           <div
             className="pg-panel"
@@ -299,7 +312,7 @@ function GroupedView({
 }) {
   return (
     <>
-      {STATUS_GROUPS.map((g) => {
+      {MISSION_GROUPS.map((g) => {
         // PRD-268 US-W04: in each group, the Missions that need the person come first.
         const items = needsYouFirst(missions.filter((m) => g.states.includes(m.state)))
         if (items.length === 0 && hideEmptyGroups) return null
@@ -349,7 +362,7 @@ function TableView({
             <th>Mission</th>
             {/* PRD-268 US-W04: the status, its next step and Try again */}
             <th style={{ width: 240 }}>Status</th>
-            <th style={{ width: 140 }}>Created by</th>
+            <th style={{ width: OWNER_COLUMN_PX }}>Created by</th>
             <th style={{ width: 110, textAlign: 'right' }}>Tokens</th>
             <th style={{ width: 110 }}>Updated</th>
           </tr>
@@ -407,7 +420,7 @@ function MissionTableRow({
         <MissionStatusCell mission={m} />
       </td>
       <td>
-        <span className="ag">{m.created_by || '—'}</span>
+        <MissionOwner mission={m} className="ag" style={{ display: 'block', maxWidth: OWNER_COLUMN_PX }} />
       </td>
       <td className="mono" style={{ textAlign: 'right' }}>
         {fmtTokens(m.tokens_used)}

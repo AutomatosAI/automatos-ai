@@ -73,15 +73,36 @@ export function useActivationMetrics() {
   })
 }
 
+/**
+ * Every Mission of the workspace so far, and how many of the finished ones completed
+ * (`services/mission_stats.py mission_counts`, the numbers Analytics reads too: PRD-315 3.2).
+ */
+export interface MissionNumbers extends MissionSuccessRateMetric {
+  /** Completed, failed and cancelled: what the rate is of. */
+  finished_executions?: number
+  /** Set when the server could not read them; the zeros beside it are not figures. */
+  error?: string
+}
+
+/** The errors of a window, with the failed runs and tasks Activity lists for it (PRD-315 3.1). */
+export interface ErrorsMetric extends ErrorsBySubsystemMetric {
+  failures?: { total: number; by_type: Partial<Record<FailureKind, number>> }
+}
+export type FailureKind = 'routine' | 'recipe' | 'task'
+
 export function useMissionSuccessRate() {
-  return useQuery<MissionSuccessRateMetric>({
+  return useQuery<MissionNumbers>({
     queryKey: ['analytics', 'mission-success-rate'],
-    queryFn: () => apiClient.getMissionSuccessRate()
+    queryFn: async () => {
+      const numbers: MissionNumbers = await apiClient.getMissionSuccessRate()
+      if (numbers?.error) throw new Error('The mission numbers could not be read.')
+      return numbers
+    }
   })
 }
 
 export function useErrorsBySubsystem(window: string = '24h') {
-  return useQuery<ErrorsBySubsystemMetric>({
+  return useQuery<ErrorsMetric>({
     queryKey: ['analytics', 'errors-by-subsystem', window],
     queryFn: () => apiClient.getErrorsBySubsystem(window)
   })

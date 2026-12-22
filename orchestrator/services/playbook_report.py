@@ -111,12 +111,15 @@ async def auto_create_playbook_report(
     total_tokens: int,
     final_output: Any,
     success: bool,
+    told: Optional[frozenset] = None,
 ) -> None:
     """File an agent_reports row summarising a Playbook run; never raises.
 
     ``total_tokens`` (the executor's sum of each step's last call) is not used:
-    F321 — it is what made report f6d590ab contradict itself.
+    F321 — it is what made report f6d590ab contradict itself. ``told``: where the notice of the run's
+    ending was just delivered (PRD-315 3.4); its report is not announced there again.
     """
+    from core.services.notification_once import one_notice_each
     from services.report_metrics import step_tokens
     from services.report_service import ReportService
 
@@ -125,13 +128,14 @@ async def auto_create_playbook_report(
         metrics = await _run_metrics(db, workspace_id, recipe, name, recipe_execution_id, execution,
                                      len(step_results), total_duration_ms)
         per_step = step_tokens(db, workspace_id, recipe_execution_id, step_results) if metrics.get("llm_calls") else {}
-        filed = await ReportService(db, workspace_id).create_report(
-            agent_id=None, agent_name=f"playbook-{name}", title=f"Playbook: {name}",
-            content=playbook_report_content(name, recipe_execution_id, success, metrics, step_results,
-                                            per_step, final_output),
-            report_type="summary", status=_report_status(success, step_results),
-            summary=_summary(metrics, step_results), metrics=metrics,
-        )
+        with one_notice_each(told or frozenset()):
+            filed = await ReportService(db, workspace_id).create_report(
+                agent_id=None, agent_name=f"playbook-{name}", title=f"Playbook: {name}",
+                content=playbook_report_content(name, recipe_execution_id, success, metrics, step_results,
+                                                per_step, final_output),
+                report_type="summary", status=_report_status(success, step_results),
+                summary=_summary(metrics, step_results), metrics=metrics,
+            )
         if not filed.get("success"):
             logger.warning("[recipe_direct] Playbook auto-report DB insert failed for %s: %s",
                            recipe_execution_id, filed.get("error"))

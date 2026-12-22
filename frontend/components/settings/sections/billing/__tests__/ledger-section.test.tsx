@@ -17,6 +17,7 @@ vi.mock('@/lib/auth-edition', () => ({ isSaaS: true, isLocal: false }))
 import { LedgerSection, LEDGER_FAILED } from '../ledger-section'
 
 const LEDGER_TOTAL = 60
+const OPEN = { open: true, onOpenChange: () => {} }
 
 function pageOf(path: string): number {
   return Number(new URLSearchParams(path.split('?')[1] ?? '').get('page'))
@@ -31,7 +32,7 @@ afterEach(() => cleanup())
 describe('Billing section: the credit ledger (PRD-265 US-011)', () => {
   it('is hidden for a caller the API refuses (403), and is not asked twice', async () => {
     requestMock.mockRejectedValue(httpError(403, 'Workspace owner or admin required'))
-    renderWithClient(<LedgerSection />)
+    renderWithClient(<LedgerSection opening={OPEN} />)
 
     expect(screen.getByTestId('billing-ledger')).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByTestId('billing-ledger')).toBeNull())
@@ -41,7 +42,7 @@ describe('Billing section: the credit ledger (PRD-265 US-011)', () => {
 
   it('shows each movement: date, what, model, signed credits and bucket; and the last 30 days by model', async () => {
     requestMock.mockImplementation(async (path: string) => ledgerPage(pageOf(path)))
-    renderWithClient(<LedgerSection />)
+    renderWithClient(<LedgerSection opening={OPEN} />)
 
     const table = await screen.findByTestId('billing-ledger-table')
     expect(requestMock).toHaveBeenCalledWith('/api/v1/billing/ledger?page=1&page_size=25')
@@ -60,7 +61,7 @@ describe('Billing section: the credit ledger (PRD-265 US-011)', () => {
 
   it('pages through the ledger', async () => {
     requestMock.mockImplementation(async (path: string) => ledgerPage(pageOf(path), LEDGER_TOTAL))
-    renderWithClient(<LedgerSection />)
+    renderWithClient(<LedgerSection opening={OPEN} />)
 
     expect(await screen.findByText('Page 1 of 3')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Previous/ })).toBeDisabled()
@@ -78,7 +79,7 @@ describe('Billing section: the credit ledger (PRD-265 US-011)', () => {
 
   it('says so in one line when the ledger fails to load for another reason', async () => {
     requestMock.mockRejectedValue(httpError(500, 'Internal Server Error'))
-    renderWithClient(<LedgerSection />)
+    renderWithClient(<LedgerSection opening={OPEN} />)
 
     expect(await screen.findByRole('alert')).toHaveTextContent(LEDGER_FAILED)
   })

@@ -3,12 +3,9 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
-  ArrowLeft,
   Play,
   Pause,
   Square,
-  Maximize2,
-  Minimize2,
   Bot,
   Brain,
   Zap,
@@ -42,6 +39,10 @@ import {
 } from './theater/theater-self-learning-panel'
 import { PlaybookSuggestionsPanel, type SuggestionsData } from './playbook-suggestions-panel'
 import { PlaybookStepProgress, type PlaybookStepResult } from './playbook-step-progress'
+import { ExecutionHeader, PLAYBOOK_RUN_LEDE, PlaybookRunState } from '@/components/workflows/execution-header'
+
+/** The room left under the app's own header: the viewer never takes more than one screen (PRD-315 2.32). */
+const FRAME_HEIGHT = 'h-[calc(100dvh-6rem)] md:h-[calc(100dvh-8.5rem)]'
 
 interface ExecutionKitchenProps {
   workflowId: number
@@ -51,6 +52,8 @@ interface ExecutionKitchenProps {
   recipeExecutionId?: string
   recipeId?: string
   recipeSteps?: Array<{ step_id: string; order: number; prompt_template: string; agent_id: number }>
+  /** The small line above the name, where the page that opens the viewer wants one. */
+  eyebrow?: string
 }
 
 interface LogEntry {
@@ -476,6 +479,7 @@ export function ExecutionKitchen({
   recipeExecutionId: initialRecipeExecutionId,
   recipeId,
   recipeSteps,
+  eyebrow,
 }: ExecutionKitchenProps) {
   const isRecipeMode = executionType === 'recipe'
 
@@ -517,7 +521,7 @@ export function ExecutionKitchen({
 
     // Set initial executing state
     setIsExecuting(true)
-    setExecutionData({ name: 'Recipe Execution', description: 'Direct recipe execution' })
+    setExecutionData({ name: 'Playbook run' })
 
     let stopped = false
 
@@ -531,7 +535,6 @@ export function ExecutionKitchen({
         setExecutionData((prev: any) => ({
           ...prev,
           name: data.recipe_name || prev?.name || 'Playbook',
-          description: `Execution ${data.execution_id}`,
           execution: data,
         }))
 
@@ -1046,6 +1049,18 @@ export function ExecutionKitchen({
     }
   }
 
+  const handleCancelPlaybookRun = async () => {
+    if (!recipeId || !recipeExecId) return
+    try {
+      await apiClient.cancelRecipeExecution(recipeId, recipeExecId)
+      setIsExecuting(false)
+      setRecipeExecData((prev: any) => prev ? { ...prev, status: 'cancelled' } : prev)
+    } catch (err) {
+      console.error('Failed to cancel:', err)
+      toast.error('The run could not be cancelled. Try again.')
+    }
+  }
+
   const handleStageClick = (stage: number) => {
     if (completedStages.includes(stage) || stage === currentStage) {
       setSelectedStageFilter(selectedStageFilter === stage ? null : stage)
@@ -1054,10 +1069,10 @@ export function ExecutionKitchen({
 
   if (!executionData) {
     return (
-      <div className="h-screen theater-bg flex items-center justify-center">
+      <div className={cn("theater-bg flex items-center justify-center", FRAME_HEIGHT)}>
         <div className="text-center">
           <Activity className="w-12 h-12 animate-spin text-primary mx-auto mb-4" />
-          <p className="text-muted-foreground">Loading workflow...</p>
+          <p className="text-muted-foreground">{isRecipeMode ? 'Loading the Playbook run...' : 'Loading workflow...'}</p>
         </div>
       </div>
     )
@@ -1066,72 +1081,38 @@ export function ExecutionKitchen({
   const showSelfLearning = currentStage >= 6 || completedStages.includes(6)
 
   return (
-    <div className={cn("h-screen flex flex-col theater-bg", isFullscreen && "fixed inset-0 z-50")}>
-      {/* Header */}
-      <div className="glass-panel-light border-b border-border/30">
-        <div className="flex items-center justify-between px-6 py-3">
-          <div className="flex items-center gap-4">
-            <Button variant="ghost" size="sm" onClick={onBack} className="gap-2"><ArrowLeft className="w-4 h-4" />Back</Button>
-            <div>
-              <h1 className="text-lg font-semibold"><span className="gradient-text">{executionData.name}</span></h1>
-              <p className="text-xs text-muted-foreground line-clamp-1">{executionData.description}</p>
-            </div>
+    <div data-testid="execution-frame" className={cn("flex flex-col theater-bg", isFullscreen ? "fixed inset-0 z-50 h-[100dvh] bg-background" : FRAME_HEIGHT)}>
+      <ExecutionHeader
+        title={executionData.name}
+        lede={isRecipeMode ? PLAYBOOK_RUN_LEDE : executionData.description}
+        eyebrow={eyebrow}
+        onBack={onBack}
+        isFullscreen={isFullscreen}
+        onToggleFullscreen={() => setIsFullscreen(!isFullscreen)}
+      >
+        {isRecipeMode ? (
+          <PlaybookRunState status={recipeExecData?.status} isRunning={isExecuting} onCancel={handleCancelPlaybookRun} />
+        ) : (
+          <>
             <Badge variant="outline" className={cn("text-xs", aisdkConnected ? "bg-success/10 text-success border-success/30" : "bg-secondary/50 text-muted-foreground border-border/30")}>
               <div className={cn("w-2 h-2 rounded-full mr-2", aisdkConnected ? "bg-success animate-pulse" : "bg-gray-400")} />
               {aisdkConnected ? 'Live' : 'Offline'}
             </Badge>
-          </div>
-          <div className="flex items-center gap-2">
-            {isRecipeMode ? (
-              // Recipe mode: execution already started, show status + cancel
-              isExecuting && (
-                <div className="flex items-center gap-2">
-                  <Badge variant="outline" className="bg-primary/10 text-primary border-primary/30">
-                    <Loader2 className="w-3 h-3 mr-2 animate-spin text-[hsl(var(--info))]" />
-                    Cooking...
-                  </Badge>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="text-destructive hover:text-destructive/80"
-                    onClick={async () => {
-                      if (recipeId && recipeExecId) {
-                        try {
-                          await apiClient.cancelRecipeExecution(recipeId, recipeExecId)
-                          setIsExecuting(false)
-                          setRecipeExecData((prev: any) => prev ? { ...prev, status: 'cancelled' } : prev)
-                        } catch (err) {
-                          console.error('Failed to cancel:', err)
-                        }
-                      }
-                    }}
-                  >
-                    <Square className="w-4 h-4 mr-2" />
-                    Cancel
-                  </Button>
-                </div>
-              )
+            {!isExecuting ? (
+              <Button onClick={handleStartExecution} className="gap-2"><Play className="w-4 h-4" />Execute</Button>
             ) : (
-              // Workflow mode: full execution controls
-              !isExecuting ? (
-                <Button onClick={handleStartExecution} className="gap-2"><Play className="w-4 h-4" />Execute</Button>
-              ) : (
-                <>
-                  <Button variant="outline" size="sm" onClick={handlePauseExecution}><Pause className="w-4 h-4 mr-2" />Pause</Button>
-                  <Button variant="outline" size="sm" className="text-destructive hover:text-destructive/80" onClick={handleStopExecution}><Square className="w-4 h-4 mr-2" />Stop</Button>
-                </>
-              )
+              <>
+                <Button variant="outline" size="sm" onClick={handlePauseExecution}><Pause className="w-4 h-4 mr-2" />Pause</Button>
+                <Button variant="outline" size="sm" className="text-destructive hover:text-destructive/80" onClick={handleStopExecution}><Square className="w-4 h-4 mr-2" />Stop</Button>
+              </>
             )}
-            <Button aria-label={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'} variant="ghost" size="icon" onClick={() => setIsFullscreen(!isFullscreen)}>
-              {isFullscreen ? <Minimize2 className="w-4 h-4" aria-hidden="true" /> : <Maximize2 className="w-4 h-4" aria-hidden="true" />}
-            </Button>
-          </div>
-        </div>
-      </div>
+          </>
+        )}
+      </ExecutionHeader>
 
       {/* Recipe Mode: Step Progress | Workflow Mode: 9-Stage Pipeline */}
       {isRecipeMode ? (
-        <div className="px-6 py-4">
+        <div className="shrink-0 max-h-[50%] overflow-y-auto px-6 py-4">
           <PlaybookStepProgress
             currentStep={recipeExecData?.current_step || 0}
             totalSteps={recipeExecData?.total_steps || recipeSteps?.length || 0}
@@ -1216,7 +1197,7 @@ export function ExecutionKitchen({
                 playbookName={executionData?.name}
                 onApplyPromptRewrite={(suggestion) => {
                   toast('Prompt Rewrite', {
-                    description: `Edit recipe step ${suggestion.target_step !== undefined ? suggestion.target_step + 1 : ''} with suggested prompt improvement`,
+                    description: `Edit Playbook step ${suggestion.target_step !== undefined ? suggestion.target_step + 1 : ''} with suggested prompt improvement`,
                   })
                 }}
                 onApplyModelUpgrade={(suggestion) => {
@@ -1269,7 +1250,7 @@ export function ExecutionKitchen({
               ) : (
                 <div className="flex flex-col items-center justify-center h-full text-center">
                   <Loader2 className="w-8 h-8 animate-spin text-[hsl(var(--info))] mb-3" />
-                  <p className="text-sm text-muted-foreground">Executing recipe steps...</p>
+                  <p className="text-sm text-muted-foreground">Running the steps...</p>
                   <p className="text-xs text-muted-foreground/60 mt-1">
                     Step {recipeExecData?.current_step || 0} of {recipeExecData?.total_steps || '?'}
                   </p>

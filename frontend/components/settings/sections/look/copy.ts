@@ -187,6 +187,11 @@ export function savedFull(max: number): string {
 }
 export const SAVED_TITLE = 'Your saved looks'
 export const SAVED_LINE = 'Apply one to make it your look, then Save. Renaming and deleting take effect at once.'
+/** The closed card's line. */
+export function savedCount(count: number): string {
+  if (count === 0) return 'None saved yet'
+  return count === 1 ? '1 saved look' : `${count} saved looks`
+}
 export const SAVED_EMPTY = 'No saved looks yet. Use Save as… to keep the look you see under a name.'
 export const APPLY = 'Apply'
 export const RENAME = 'Rename'

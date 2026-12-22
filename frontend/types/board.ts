@@ -38,6 +38,7 @@ export interface BoardTask extends RowStatus {
   }
   creator?: string
   due_date?: string
+  created_at?: string
   review_mode: ReviewMode
   started_at?: string
   completed_at?: string

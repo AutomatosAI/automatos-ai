@@ -15,8 +15,10 @@ import { useDocumentActions } from './use-document-actions'
 import { keptOneOf, useKeptChoice } from './use-kept-choice'
 
 interface DocumentsSectionProps {
-  /** The documents under the page's team filter. */
+  /** The first page of the documents under the page's team filter. */
   readonly documents: BackendDocument[]
+  /** The page's team filter, or null for all teams. */
+  readonly team: string | null
   readonly isLoading?: boolean
   readonly isError?: boolean
   readonly error?: unknown
@@ -38,6 +40,7 @@ interface DocumentsSectionProps {
  */
 export function DocumentsSection({
   documents,
+  team,
   isLoading,
   isError,
   error,
@@ -51,7 +54,7 @@ export function DocumentsSection({
   const tab = keptOneOf(keptTab, DOCUMENT_TAB_IDS, DEFAULT_DOCUMENT_TAB)
   const [provider, setProvider] = useState<OpenedProvider | null>(null)
   const [searchResult, setSearchResult] = useState<SearchResult | null>(null)
-  const actions = useDocumentActions(documents)
+  const actions = useDocumentActions()
 
   const handleRetry = onRefreshDocuments ? () => void onRefreshDocuments() : undefined
 
@@ -71,6 +74,7 @@ export function DocumentsSection({
         <DocumentProviderView
           provider={provider}
           documents={documents}
+          team={team}
           actions={actions}
           onBack={() => setProvider(null)}
           onProviderChange={setProvider}
@@ -80,7 +84,7 @@ export function DocumentsSection({
         <DocumentTabs
           tab={tab}
           onTabChange={setTab}
-          documents={documents}
+          team={team}
           actions={actions}
           searchResult={searchResult}
           onSearchResult={setSearchResult}
@@ -92,7 +96,7 @@ export function DocumentsSection({
           onRefreshDocuments={onRefreshDocuments}
         />
       )}
-      <DocumentDialogs documents={documents} actions={actions} />
+      <DocumentDialogs actions={actions} />
     </div>
   )
 }

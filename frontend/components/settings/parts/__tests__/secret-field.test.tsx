@@ -32,6 +32,13 @@ afterEach(() => {
   cleanup()
 })
 
+describe('a secret a link names', () => {
+  it('carries the anchor of its setting (PRD-315 1.11)', () => {
+    renderSecret({ id: 'setting-voice.api_key' })
+    expect(document.getElementById('setting-voice.api_key')).toContainElement(screen.getByTestId('secret-state'))
+  })
+})
+
 describe('a secret that is set', () => {
   it('shows "Set", when and by whom, Replace and Remove, and no field', () => {
     const { container } = renderSecret()

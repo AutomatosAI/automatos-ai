@@ -41,13 +41,15 @@ Components in `frontend/components/settings/` unless a path is given; `sections/
 
 - "Agents that cannot run", only when there are some (`/api/models/agents/cannot-run`, `/api/models/agents/move`);
 - the default model, the model Auto runs on (`GET` and `PUT /api/workspaces/current/orchestrator`, `GET /api/models/platform-default`);
-- one card per provider: the workspace's key, saved on its own (`GET`, `POST` and `DELETE /api/keys`, `POST /api/keys/{id}/test`), "Use my key" (`GET` and `PUT /api/workspaces/current/byok-preferences`), your own model server's models (`/api/marketplace/llm/own-server/...`) and Azure's deployments (`/api/models/azure/deployments`);
+- the providers, one card each: the workspace's own under "Your providers", and the ones it does not use yet inside one card, "Add a provider". A provider's card holds the workspace's key, saved on its own (`GET`, `POST` and `DELETE /api/keys`, `POST /api/keys/{id}/test`), "Use my key" (`GET` and `PUT /api/workspaces/current/byok-preferences`), your own model server's models (`/api/marketplace/llm/own-server/...`) and Azure's deployments (`/api/models/azure/deployments`);
 - the limit to chosen models (`/api/models/limit/models`, `/api/models/limit/models/remove`, `/api/models/limit/switch`);
-- every model the popup lists, to read and search (`GET /api/marketplace/llm/catalog`).
+- every model the popup lists, to read and search (`GET /api/marketplace/llm/catalog`, read the first time the card is opened).
+
+The first two stay open. Every other card starts closed, with its state in one line, and the browser remembers which ones a person opened (PRD-315; see [Page Rules](page-rules.md)).
 
 The section's first read is the keys, the "use my key" switches and the model policy (`GET /api/models/policy`). The side column has the models summary (`GET /api/marketplace/llm/catalog`) and "Where model calls go". Owners and admins change the workspace's part; editors and viewers read every row with who can change it.
 
-For the operator, the section adds the cards "For the whole install". They are the install's, so an operator who only reads this workspace still uses them:
+For the operator, the section adds one closed card, "For the whole install", with a card inside it for each part below. They are the install's, so an operator who only reads this workspace still uses them:
 
 - the three tiers, `orchestrator_llm`, `system_llm` and `embeddings` (`GET /api/system-settings/by-category`; Save sends the edited rows only, each marked `set_here`, through `POST /api/system-settings/bulk-update`; a row's Reset is `POST /api/system-settings/reset-to-defaults?category&key`);
 - reranking: the switch `embeddings.rerank_enabled`, saved at once, and the Cohere key (`PUT /api/keys/platform` with `provider: "cohere"`);
@@ -56,7 +58,7 @@ For the operator, the section adds the cards "For the whole install". They are t
 
 The side column's "Reset the install’s model settings" resets the three categories (`POST /api/system-settings/reset-to-defaults?category=…`).
 
-`/settings/models?model=<key>` opens the section with that model's details in view, except for a person who reads the section only. `/settings/models#model-limit` scrolls to the limit and `#model-provider-<name>` to that provider's card, once they are drawn.
+`/settings/models?model=<key>` opens the section with that model's details in view, except for a person who reads the section only. `/settings/models#model-default` scrolls to the default model, `#model-limit` to the limit and `#model-provider-<name>` to that provider's card, once they are drawn. A closed card the link names, or one around it, opens first.
 
 ## Install-wide settings
 

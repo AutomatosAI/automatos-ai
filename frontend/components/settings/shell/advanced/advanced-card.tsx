@@ -8,8 +8,8 @@
  *   operator gets the card; anyone else, and a person the read is refused to, gets none. Changing a row also needs
  *   the open workspace's manage permission (the bulk update's and the reset's gate): an operator who only reads the
  *   workspace sees the rows read-only, with who can change them.
- * - **When:** a section the register gives no Advanced row draws no card. The card reads nothing until it is first
- *   opened; it opens itself whenever the address's hash names one of its rows (a search result, also one opened
+ * - **When:** a section the register gives no Advanced row draws no card. The card comes back as it was left in this
+ *   browser (PRD-315 1.10) and reads nothing until it is first opened; it opens itself whenever the address's hash names one of its rows (a search result, also one opened
  *   while the person is already on the section: ../use-address-hash.ts), and the section scrolls the row into view
  *   once it is drawn (../use-scroll-to-hash.ts). A failed read shows the failed card with Retry, inside the card only.
  * - **Saving:** its own draft and Save bar (the section's body has its own): Save sends the edited rows only
@@ -22,6 +22,7 @@ import type { ReactNode } from 'react'
 
 import { sameSettingsSection } from '@/components/settings/parts/section-frame'
 import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { useCardState } from '@/components/settings/parts/use-card-state'
 import { DraftProvider, useDraft } from '@/components/shared/page/draft/draft-registry'
 import { LeaveGuard } from '@/components/shared/page/draft/leave-guard'
 import { SaveBar } from '@/components/shared/page/draft/save-bar'
@@ -43,6 +44,8 @@ export const ADVANCED_SAVE_BAR_TEST_ID = 'advanced-save-bar'
 export const ADVANCED_LEAVE_DIALOG_TEST_ID = 'advanced-leave-dialog'
 
 const AREAS = [ADVANCED_AREA]
+const CARD_ID = 'advanced'
+const CARD_IDS = [CARD_ID] as const
 
 interface RowsProps {
   readonly rows: readonly SystemSetting[]
@@ -82,9 +85,10 @@ function useOpensOnHash(section: SettingsSectionId, open: () => void): void {
 }
 
 function AdvancedCardBody({ section, count, canChange }: CardProps) {
-  const [open, setOpen] = useState(false)
-  const [asked, setAsked] = useState(false)
-  useOpensOnHash(section, () => { setOpen(true); setAsked(true) })
+  const { open, onOpenChange } = useCardState(CARD_IDS, 'closed', `settings.${section}.advanced`).bind(CARD_ID)
+  const [asked, setAsked] = useState(open)
+  if (open && !asked) setAsked(true)
+  useOpensOnHash(section, () => onOpenChange(true))
   const read = useAdvancedRead(asked)
   const draft = useDraft()
   const rows = read.data ? advancedRowsOf(read.data, section) : null
@@ -97,7 +101,7 @@ function AdvancedCardBody({ section, count, canChange }: CardProps) {
   return (
     <SettingsCard
       title={ADVANCED_TITLE} description={ADVANCED_LINE} summary={advancedSummary(count, changed)}
-      open={open} onOpenChange={(next) => { setOpen(next); if (next) setAsked(true) }}
+      open={open} onOpenChange={onOpenChange}
       changed={Boolean(changed)} unsaved={draft.dirty} testId={ADVANCED_CARD_TEST_ID}
     >
       {asked ? body : null}

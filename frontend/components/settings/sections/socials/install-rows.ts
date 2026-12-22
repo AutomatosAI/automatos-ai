@@ -10,7 +10,7 @@ import type { SystemSetting } from '@/lib/api/system-settings'
 import { INSTALL_ROW_LABELS } from './copy'
 
 export const SOCIALS_CATEGORY = 'socials'
-const SOCIALS_ENABLED_KEY = 'enabled'
+export const SOCIALS_ENABLED_KEY = 'enabled'
 
 const ON_TEXT = 'true'
 const OFF_TEXT = 'false'

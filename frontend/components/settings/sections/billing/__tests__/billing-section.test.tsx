@@ -36,7 +36,9 @@ import {
   PAUSED_SUMMARY,
   PERIOD_END,
   SUMMARY,
+  actionButtons,
   answerBillingReads,
+  leaveCardsOpen,
   ledgerPage,
   renderWithClient,
 } from './billing-fixtures'
@@ -92,6 +94,8 @@ const planCard = (key: string) => screen.getByTestId(`billing-plan-${key}`)
 const ledgerWasAsked = () => requestMock.mock.calls.some(([path]) => String(path).startsWith('/api/v1/billing/ledger'))
 
 beforeEach(() => {
+  window.localStorage.clear()
+  leaveCardsOpen()
   nav.search = 'tab=billing'
   nav.replace.mockReset()
   requestMock.mockReset()
@@ -106,7 +110,7 @@ describe('the Billing section (PRD-265 US-011)', () => {
     renderBilling()
 
     expect(await screen.findByTestId('billing-plan-pro')).toBeInTheDocument()
-    expect(screen.queryAllByRole('button')).toHaveLength(0)
+    expect(actionButtons()).toHaveLength(0)
     expect(screen.getByText(/Beta pricing: not charged until billing opens\. During the beta every plan runs on the trial/)).toBeInTheDocument()
     expect(within(planCard('business')).getByText(/By invite during the beta: contact Automatos\./)).toBeInTheDocument()
     expect(screen.queryByText(/credits a month included/)).toBeNull()
@@ -196,7 +200,7 @@ describe('the Billing section (PRD-265 US-011)', () => {
     renderBilling()
 
     expect(await screen.findAllByText('Only a workspace owner or admin can change the plan or buy credits.')).not.toHaveLength(0)
-    expect(screen.queryAllByRole('button')).toHaveLength(0)
+    expect(actionButtons()).toHaveLength(0)
     expect(ledgerWasAsked()).toBe(false)
   })
 
@@ -326,7 +330,7 @@ describe('Settings → Billing on the section frame (PRD-293 US-406)', () => {
 
     expect(await screen.findByTestId('billing-subscription-notice')).toHaveTextContent(`Active · renews on ${formatAbsoluteDate(PERIOD_END)}.`)
     expect(within(planCard('pro')).getByText('$29 a month')).toBeInTheDocument()
-    expect(screen.queryAllByRole('button')).toHaveLength(0)
+    expect(actionButtons()).toHaveLength(0)
     expect(screen.queryByTestId('billing-payment')).toBeNull()
     expect(screen.queryByTestId('billing-ledger')).toBeNull()
     expect(screen.queryByTestId(SECTION_SAVE_BAR_TEST_ID)).toBeNull()

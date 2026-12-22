@@ -14,7 +14,6 @@ import { AnimatePresence } from 'framer-motion'
 
 import { StatusBadge } from '@/components/shared'
 import { ViewToggle } from '@/components/shared/view-toggle'
-import { Input } from '@/components/ui/input'
 import { useViewMode } from '@/hooks/use-view-mode'
 
 import { useMarketplaceAccess } from '../access/marketplace-access'
@@ -57,9 +56,8 @@ export function PublicSkillsTab({ searchQuery }: { searchQuery: string }) {
   const { requireSignIn } = useMarketplaceAccess()
   const { read, entries } = usePublicEntries('skills')
   const skills = useMemo(() => entries.map((entry, index) => ({ key: entry.item.key, skill: skillOf(entry, index) })), [entries])
-  const [localSearch, setLocalSearch] = useState('')
   const [openKey, setOpenKey] = useState<string | null>(null)
-  const query = (searchQuery || localSearch).trim().toLowerCase()
+  const query = searchQuery.trim().toLowerCase()
   const shown = useMemo(() => skills.filter((keyed) => matches(keyed, query)), [skills, query])
 
   if (read.isLoading || read.isError) return <PublicReadState read={read} subject="skills" />
@@ -67,13 +65,8 @@ export function PublicSkillsTab({ searchQuery }: { searchQuery: string }) {
   return (
     <div className="space-y-6" data-testid="public-skills-tab">
       <SkillsHeader available={skills.length} />
-      <div className="flex items-center justify-between gap-4">
-        <Input
-          placeholder="Search skills..."
-          value={localSearch}
-          onChange={(e) => setLocalSearch(e.target.value)}
-          className="bg-secondary/50 border-secondary"
-        />
+      {/* The page's search box covers this tab (PRD-315 2.35) */}
+      <div className="flex items-center justify-end">
         <ViewToggle value={viewMode} onChange={setViewMode} />
       </div>
       {shown.length === 0 && <p className="text-sm text-muted-foreground">{skills.length ? NO_ITEM_MATCHES : NO_ITEMS}</p>}
