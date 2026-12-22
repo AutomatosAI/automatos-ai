@@ -116,6 +116,8 @@ This is new work. Today's verdict row is written before the tool runs, and nothi
 
 At `off`, the executor works out the tool's risk class, which it can do without evaluating the gate, and blocks nothing. If a row cannot be written the call still goes ahead, and the failure is counted (D7).
 
+The scheduled checks (the workspace heartbeat and the check-ins) call platform actions without the executor. They leave the same two rows. Features of our own that use a connected app, such as a social post, a pull request merge or a file sync, are not an agent's tool call: each is recorded as its own event, or has its reason in the coverage list (§4.3).
+
 ### 4.5 Append-only in the database (Wave 2)
 
 A PostgreSQL trigger on `audit_logs` refuses UPDATE, DELETE and TRUNCATE. Two jobs may switch it off, each for its own transaction and its own operation: **erasure** may update a row, or delete the rows of one workspace, and **retention** may delete.

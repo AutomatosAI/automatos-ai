@@ -11,6 +11,7 @@ An agent's tool call holds its agent the same way (:func:`acting_for`), and drop
 """
 from __future__ import annotations
 
+import re
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
@@ -25,6 +26,7 @@ ACTOR_SYSTEM = "system"
 ASKED_BY = "asked_by"
 AGENT_ID = "agent_id"
 TRACE_ID = "trace_id"
+_TRACE = re.compile(r"[A-Za-z0-9_.:/-]{1,200}")
 
 _PRINCIPAL = "automatos.audit_principal"
 _USER_AGENT_HEADER = "user-agent"
@@ -78,11 +80,19 @@ def request_workspace() -> Any:
     return getattr(held["ctx"], "workspace_id", None) if held is not None else None
 
 
+def trace_name(value: Any) -> Optional[str]:
+    """A trace or approval id as a row may hold it. One that holds anything but an id's characters is left
+    out: a part of it can come from the outside."""
+    said = str(value) if value is not None else ""
+    return said if _TRACE.fullmatch(said) else None
+
+
 @contextmanager
 def acting_for(agent_id: int, user_id: Optional[int], trace_id: Optional[str]) -> Iterator[None]:
     """For the length of an agent's tool call: what it changes is the agent's doing, for the person whose
     turn it is (``user_id``, None when it is nobody's)."""
-    details = {AGENT_ID: agent_id, **({TRACE_ID: trace_id} if trace_id else {})}
+    trace = trace_name(trace_id)
+    details = {AGENT_ID: agent_id, **({TRACE_ID: trace} if trace else {})}
     held = [Actor(ACTOR_AGENT, user_id, details=details)]
     token = _AGENT.set(held)
     try:

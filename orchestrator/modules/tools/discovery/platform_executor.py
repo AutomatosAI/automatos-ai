@@ -337,6 +337,7 @@ logger = logging.getLogger(__name__)
 # ---------------------------------------------------------------------------
 
 from core.security.bypass_audit import record_bypass  # noqa: E402
+from modules.tools.execution.action_rows import records_a_direct_call  # noqa: E402
 from core.security.hierarchy_permissions import (  # noqa: E402
     can_actor_modify,
     TARGET_AGENT,
@@ -792,6 +793,7 @@ class PlatformActionExecutor:
 
         return Cleared(action_def, full_autonomy, approved_via_grant_id, human_directed)
 
+    @records_a_direct_call  # PRD-313 US-105: a scheduled check's call, which no execute_tool records
     @kept_to_the_room  # PRD-289 §5.6: in a room's turn, memory writes and one person's own things are refused
     @answers_the_question_first  # F381 (night 11): a how-to question changes no agent, tool, task or setting
     @follows_the_owner  # F241/F280/F281/F289 (night 8): a call in the owner's chat follows their words

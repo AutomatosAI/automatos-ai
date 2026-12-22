@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import uuid
 
 import pytest
@@ -17,11 +18,13 @@ from core.workspaces.audit import AuditService
 from modules.policy import bus as policy_bus
 from modules.policy.audit_handler import make_audit_handler
 from modules.policy.types import Event
+from modules.tools.discovery.platform_executor import Cleared, PlatformActionExecutor
 from modules.tools.execution import action_rows
+from modules.tools.execution.action_rows import FINISHED, STARTED
 from modules.tools.execution.unified_executor import UnifiedToolExecutor
 from tests.helpers_prd313 import KEY_ID, as_key, committed_world, signed_in_api
 
-SECRET = "sk-prd313-never-in-a-row"
+PLANTED = "sk-prd313-never-in-a-row"
 STAGES = ("off", "shadow", "destructive", "on")
 
 
@@ -73,7 +76,7 @@ def _about(world):
 @pytest.mark.parametrize("stage", STAGES)
 async def test_a_write_leaves_one_row_that_it_started_and_one_that_it_finished(world, db, ada, dial, stage):
     dial(stage)
-    await _call(db, world, ada, "write_file", {"path": "notes.txt", "content": SECRET})
+    await _call(db, world, ada, "write_file", {"path": "notes.txt", "content": PLANTED})
     db.commit()
     started, finished = _about(world)
     assert started.action == "tool:started" if stage == "off" else started.action.startswith("policy:")
@@ -83,7 +86,7 @@ async def test_a_write_leaves_one_row_that_it_started_and_one_that_it_finished(w
         assert (row.actor_type, row.user_id, row.resource_name) == ("agent", world.person, "write_file")
         assert row.details["agent_id"] == ada.id
         assert row.details["trace_id"] == "turn-1"
-        assert SECRET not in json.dumps(row.details) and "notes.txt" not in json.dumps(row.details)
+        assert PLANTED not in json.dumps(row.details) and "notes.txt" not in json.dumps(row.details)
     assert finished.details["outcome"] in ("succeeded", "failed", "refused", "waits_for_a_person")
     assert finished.details["duration_ms"] >= 0
 
@@ -99,7 +102,7 @@ async def test_off_blocks_nothing_and_a_read_leaves_no_row(world, db, ada, dial,
 
     monkeypatch.setattr(UnifiedToolExecutor, "_execute_shell", runs)
     monkeypatch.setattr(UnifiedToolExecutor, "_execute_file_op", runs)
-    assert (await _call(db, world, ada, "execute_command", {"command": f"rm -rf {SECRET}"}))["success"]
+    assert (await _call(db, world, ada, "execute_command", {"command": f"rm -rf {PLANTED}"}))["success"]
     assert (await _call(db, world, ada, "read_file", {"path": "x"}))["success"]
     await _call(db, world, ada, "platform_execute", {"action": "platform_list_agents", "params": {}})
     assert ran == ["execute_command", "read_file"]
@@ -117,14 +120,18 @@ async def test_a_connected_app_is_recorded_by_the_action_it_runs(world, db, ada,
 
     monkeypatch.setattr(UnifiedToolExecutor, "_execute_composio_execute", sends)
     monkeypatch.setattr("core.composio.client.composio_available", lambda: True)
-    await _call(db, world, ada, "composio_execute", {"action": "gmail_fetch_emails", "params": {"query": SECRET}})
+    await _call(db, world, ada, "composio_execute", {"action": "gmail_fetch_emails", "params": {"query": PLANTED}})
     assert {r.resource_name for r in _about(world)} == {"GMAIL_FETCH_EMAILS"} and len(_about(world)) == 2
 
 
 @pytest.mark.asyncio
 async def test_a_call_that_dies_leaves_only_its_first_row(world, db, ada, dial, monkeypatch):
     dial("off")
-    monkeypatch.setattr(action_rows, "_finish", lambda *_: None)  # the process is gone
+
+    async def _gone(_db, call, _outcome):
+        await call.writing
+
+    monkeypatch.setattr(action_rows, "_finish", _gone)  # the process is gone
     await _call(db, world, ada, "execute_command", {"command": "true"})
     assert [r.action for r in _about(world)] == ["tool:started"]
 
@@ -178,9 +185,9 @@ async def test_the_approval_used_is_named_and_a_made_up_tool_is_not(world, db, a
     dial("off")
     await _call(db, world, ada, "execute_command", {"command": "true"}, _resumed_from_grant=41)
     assert _about(world)[0].details["approval_id"] == 41
-    await _call(db, world, ada, f"please run {SECRET}", {})
+    await _call(db, world, ada, f"please run {PLANTED}", {})
     assert _about(world)[-1].resource_name == "<unknown>"
-    assert SECRET not in json.dumps([[r.resource_name, r.details] for r in _about(world)])
+    assert PLANTED not in json.dumps([[r.resource_name, r.details] for r in _about(world)])
 
 
 @pytest.mark.parametrize("answer, said", [
@@ -193,8 +200,9 @@ def test_how_a_call_ended(answer, said):
     assert action_rows.outcome_of(answer) == said
 
 
-def test_an_agent_asked_by_an_api_key_names_the_key_too(world, db, ada, dial, monkeypatch):
-    dial("off")
+@pytest.mark.parametrize("stage", STAGES)
+def test_an_agent_asked_by_an_api_key_names_the_key_too(world, db, ada, dial, monkeypatch, stage):
+    dial(stage)
 
     async def runs(self, *_, **__):
         return {"success": True}
@@ -211,3 +219,66 @@ def test_an_agent_asked_by_an_api_key_names_the_key_too(world, db, ada, dial, mo
     for row in _about(world):
         assert (row.actor_type, row.user_id, row.details["agent_id"]) == ("agent", None, ada.id)
         assert row.details["asked_by"] == f"sdk:{KEY_ID}"
+
+
+@pytest.mark.asyncio
+async def test_a_scheduled_checks_own_call_leaves_its_two_rows_and_a_read_none(world, db, ada, monkeypatch):
+    executor = PlatformActionExecutor(db, uuid.UUID(world.workspace))
+
+    async def _done(*_, **__):
+        return {"success": True}
+
+    monkeypatch.setattr(executor, "_run_cleared", _done)
+    monkeypatch.setattr(executor, "clear", lambda *_: Cleared(None, False, None, False))
+    await executor.execute("platform_list_agents", {})
+    assert not _about(world)
+    await executor.execute("platform_update_agent", {"agent_id": ada.id}, {"agent_id": ada.id})
+    started, finished = _about(world)
+    assert (started.action, finished.action) == (STARTED, FINISHED)
+    assert {started.details["call_id"]} == {finished.details["call_id"]}
+    assert finished.details["outcome"] == "succeeded"
+    assert (started.actor_type, started.details["agent_id"]) == ("agent", ada.id)
+
+
+@pytest.mark.asyncio
+async def test_a_dial_that_cannot_be_read_is_recorded_as_off(world, db, ada, monkeypatch):
+    def _broken():
+        raise RuntimeError("no config")
+
+    async def runs(self, *_, **__):
+        return {"success": True}
+
+    monkeypatch.setattr("modules.policy.policy_plane_mode", _broken)
+    monkeypatch.setattr(UnifiedToolExecutor, "_execute_shell", runs)
+    assert (await _call(db, world, ada, "execute_command", {"command": "true"}))["success"]
+    assert [row.action for row in _about(world)] == [STARTED, FINISHED]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("trace, kept", [("turn-1", "turn-1"), ("Ada Lovelace asked\nfor her salary", None)])
+async def test_words_in_a_trace_id_are_left_out(world, db, ada, dial, monkeypatch, trace, kept):
+    dial("shadow")
+
+    async def runs(self, *_, **__):
+        return {"success": True}
+
+    monkeypatch.setattr(UnifiedToolExecutor, "_execute_shell", runs)
+    await UnifiedToolExecutor(db).execute_tool(
+        "execute_command", {"command": "true"}, agent_id=ada.id, workspace_id=uuid.UUID(world.workspace), trace_id=trace)
+    rows = _about(world)
+    assert len(rows) == 2 and {row.details.get("trace_id") for row in rows} == {kept}
+
+
+@pytest.mark.asyncio
+async def test_a_slow_database_does_not_hold_the_loop(world, db, ada, dial, monkeypatch):
+    dial("off")
+    threads = []
+    real = action_rows._write
+    monkeypatch.setattr(action_rows, "_write", lambda *a: (threads.append(threading.current_thread()), real(*a)))
+
+    async def runs(self, *_, **__):
+        return {"success": True}
+
+    monkeypatch.setattr(UnifiedToolExecutor, "_execute_shell", runs)
+    await _call(db, world, ada, "execute_command", {"command": "true"})
+    assert len(threads) == 2 and threading.main_thread() not in threads
