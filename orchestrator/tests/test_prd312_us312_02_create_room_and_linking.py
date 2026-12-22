@@ -523,3 +523,14 @@ class TestClaimsBackedRoomAndLink:
         )
         assert "linked" not in r_existing["effect"].lower()
         assert unbacked_where("I've linked ticket #0042 to the room.", [r_existing]) != []
+
+        # widget_open_callback_form still backs "I've opened ...".
+        r_widget = receipt("widget_open_callback_form", {}, {"success": True})
+        assert unbacked_where("I've opened the callback form for you.", [r_widget]) == []
+
+    def test_question_turns_allows_explicit_open_or_spin_up_instruction_beside_how_to(self):
+        from modules.tools.discovery.question_turns import asks_how
+
+        assert asks_how("How do I create a room?") is True
+        assert asks_how("How do I create a room? Open a room called Payments.") is False
+        assert asks_how("How do I create a room? Spin up an incident room for checkout.") is False

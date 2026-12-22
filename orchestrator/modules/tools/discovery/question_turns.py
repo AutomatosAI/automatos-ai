@@ -68,7 +68,7 @@ _REQUEST = re.compile(r"\b(?:can|could|would|will)\s+you\b|(?<!how )\b(?:can|cou
                       r"|\bplease\b|\bgo ahead\b|\bdo it\b|\bfor (?:me|us)\b"
                       r"|\bi(?:['’]d| would) like you to\b|\bi want you to\b|\bset (?:it|that|this) up\b", re.I)
 _INSTRUCTION = re.compile(r"^\s*(?:give|add|connect|assign|make|create|set|update|change|install|remove|delete|put|"
-                          r"use|send|upload|attach|switch|turn|move|start|run|file|draft|write|build|let['’]?s)\b",
+                          r"use|send|upload|attach|switch|turn|move|start|open|spin\s+up|run|file|draft|write|build|let['’]?s)\b",
                           re.I)
 _SENTENCES = re.compile(r"(?<=[.!?])\s+|\n+")
 
