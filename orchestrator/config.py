@@ -912,6 +912,12 @@ class Config:
     GITHUB_APP_PRIVATE_KEY: str = os.getenv("GITHUB_APP_PRIVATE_KEY", "")
     GITHUB_APP_INSTALLATION_ID: str = os.getenv("GITHUB_APP_INSTALLATION_ID", "")
 
+    # PRD-314: the shared Slack app behind "Add to Slack" (docs/runbooks/slack-app.md). The button shows only
+    # when all three are set. The secret and the signing secret are credentials, never logged.
+    SLACK_CLIENT_ID: str = os.getenv("SLACK_CLIENT_ID", "").strip()
+    SLACK_CLIENT_SECRET: str = os.getenv("SLACK_CLIENT_SECRET", "").strip()
+    SLACK_SIGNING_SECRET: str = os.getenv("SLACK_SIGNING_SECRET", "").strip()
+
     # Webhooks / Widgets
     WEBHOOK_SECRET: str = os.getenv("WEBHOOK_SECRET")
     # PRD-266 US-016b: the Automatos moderation inbox for content reports. SaaS only

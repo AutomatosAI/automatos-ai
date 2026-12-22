@@ -69,6 +69,8 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     RouterSpec("api.activity"),
     RouterSpec("api.heartbeat"),
     RouterSpec("api.channels"),
+    RouterSpec("api.slack_connect"),  # PRD-314 — Add to Slack: start and callback
+    RouterSpec("api.slack_events"),  # PRD-314 — the shared Slack app's events (signature-checked, no auth)
     RouterSpec("api.voice_retell"),  # PRD-203 V·S4 — Retell streaming custom-LLM webhook
     RouterSpec("api.voice_speech"),  # Auto's server voice: speech as MP3 from voice-tts, and its voices
     RouterSpec("api.reports"),

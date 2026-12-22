@@ -147,7 +147,7 @@ def test_the_count_runs_off_the_event_loop_on_a_session_of_its_own(monkeypatch):
     assert len(opened) == 1 and opened[0] != loop_thread[0]
     assert db.closed
     assert list(inspect.signature(inbound_activity.record_inbound_activity).parameters) == [
-        "workspace_id", "platform", "body"], "the request's session is never handed to the count"
+        "workspace_id", "platform", "body", "channel_id"], "the request's session is never handed to the count"
 
 
 def test_a_status_callback_with_no_text_counts_nothing(monkeypatch):

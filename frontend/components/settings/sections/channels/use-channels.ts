@@ -21,6 +21,7 @@ import {
   type ConnectChannelAnswer,
   type ConnectChannelRequest,
   type ConnectedChannel,
+  type RemovedChannel,
 } from '@/components/settings/channels/channel-types'
 
 const CHANNEL_PLATFORMS_KEY = ['channel-platforms'] as const
@@ -63,8 +64,8 @@ export function useChannelActions() {
     mutationFn: (request) => apiClient.post<ConnectChannelAnswer>(CHANNELS_PATH, request),
     onSuccess: refresh,
   })
-  const remove = useMutation<unknown, ApiHttpError, string>({
-    mutationFn: (channelId) => apiClient.delete(channelPath(channelId)),
+  const remove = useMutation<RemovedChannel | undefined, ApiHttpError, string>({
+    mutationFn: (channelId) => apiClient.delete<RemovedChannel | undefined>(channelPath(channelId)),
     onSettled: refresh,
   })
   const test = useMutation<ChannelVerify, ApiHttpError, string>({

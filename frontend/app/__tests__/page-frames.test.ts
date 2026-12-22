@@ -37,6 +37,7 @@ const NO_HEADER: Record<string, string> = {
   '/reset-password': 'auth flow',
   '/sso-callback': 'auth flow',
   '/tools/callback': 'OAuth return, redirects',
+  '/tools/slack/callback': 'OAuth return (PRD-314), redirects to Settings, Channels',
   '/dev/reset-onboarding': 'developer utility',
   '/auth/signin/[[...rest]]': 'Clerk flow',
   '/auth/signup/[[...rest]]': 'Clerk flow',

@@ -15,15 +15,17 @@ import { RefusedLine } from '@/components/settings/parts/save-status'
 import { SettingsCard } from '@/components/settings/parts/settings-card'
 import type { ChannelConfigField, ChannelPlatform } from '@/components/settings/channels/channel-types'
 
+import { AddToSlackCard } from './add-to-slack'
 import { needsPublicUrlLocally, platformHelpLink } from './channel-platforms'
 import { ChannelStateWord } from './channel-state-word'
 import { FieldRow, ModeRow } from './connect-fields'
 import {
-  CONNECT, CONNECTING, CONNECTION_TITLE, CONNECT_LINE, SETUP_GUIDE_LINK, SETUP_GUIDE_TITLE, connectionLine,
+  CONNECT, CONNECTING, CONNECTION_TITLE, CONNECT_LINE, NOT_CONNECTED_LINE, SETUP_GUIDE_LINK, SETUP_GUIDE_TITLE, connectionLine,
   publicUrlNote, setupGuideLine,
 } from './copy'
 import { OpenHead } from './open-head'
 import { SIDE_LINE_CLASS } from './side-parts'
+import { OWN_APP_LINE } from './slack-connect'
 import { useConnectForm, type ConnectForm } from './use-connect-form'
 
 export interface ConnectOpenProps {
@@ -71,9 +73,12 @@ function ConnectCard({ platform, readOnly }: ConnectOpenProps) {
 }
 
 export function ConnectOpen({ platform, readOnly }: ConnectOpenProps) {
+  const oneClick = Boolean(platform.one_click) && !readOnly
   return (
     <div className="flex flex-col gap-4" data-testid={`connect-open-${platform.platform}`}>
-      <OpenHead name={platform.display_name} line={CONNECT_LINE} state={<ChannelStateWord state="not_connected" />} />
+      <OpenHead name={platform.display_name} line={oneClick ? NOT_CONNECTED_LINE : CONNECT_LINE} state={<ChannelStateWord state="not_connected" />} />
+      {oneClick && <AddToSlackCard />}
+      {oneClick && <p className={SIDE_LINE_CLASS}>{OWN_APP_LINE}</p>}
       <ConnectCard platform={platform} readOnly={readOnly} />
     </div>
   )
