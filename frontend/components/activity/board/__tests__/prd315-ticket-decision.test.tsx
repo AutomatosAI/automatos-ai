@@ -166,6 +166,16 @@ describe('a ticket blocked for an approval (PRD-315 7.3)', () => {
     expect(toasts.success).toHaveBeenCalledWith(expect.stringMatching(/^Approved\./))
   })
 
+  it('says a decision already made in the words of the buttons, never the store\'s', () => {
+    open(blocked())
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    const { onError } = calls.grant.mock.calls[0][1] as { onError: (error: unknown) => void }
+    onError(Object.assign(new Error('Grant is not pending (status: denied)'), { status: 422 }))
+    expect(toasts.error).toHaveBeenLastCalledWith('This was already rejected. Nothing changed.')
+    onError(new Error('HTTP 500: Internal Server Error'))
+    expect(toasts.error).toHaveBeenLastCalledWith('Could not approve the ticket')
+  })
+
   it('Move to In Progress, in the menu, still moves the card', async () => {
     open(blocked())
     otherWays()

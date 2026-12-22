@@ -16,6 +16,7 @@ import { Button } from '@/components/ui/button'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useSystemRole } from '@/contexts/role-context'
 import { useQueryClient } from '@tanstack/react-query'
+import { unifiedAnalyticsKeys } from '@/hooks/unified-analytics/shared'
 import { PageHeader } from '@/components/shared/page-header'
 import { FilterTabs, TabsContent } from '@/components/shared/filter-tabs'
 import { AnalyticsOverview } from './analytics-overview'
@@ -68,6 +69,8 @@ export function AnalyticsPage() {
   const days = Number(timeRange)
 
   const handleRefresh = () => {
+    // Documents read past the first batch are read only on a button, so a refetch skips them: they go back to unread.
+    queryClient.resetQueries({ queryKey: unifiedAnalyticsKeys.moreDocuments() })
     queryClient.invalidateQueries({ queryKey: ['unified-analytics'] })
     queryClient.refetchQueries({ queryKey: ['unified-analytics'] })
   }

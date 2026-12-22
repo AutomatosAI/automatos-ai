@@ -251,6 +251,17 @@ describe('groups that open and close (6.8)', () => {
     expect(heading(/^Completed/)).toHaveAttribute('aria-expanded', 'false')
   })
 
+  it('a group closed for one search opens again for the next one that finds something in it', () => {
+    answer(oneOfEach())
+    render(<MissionsBody />)
+    const search = screen.getByPlaceholderText(/owner/)
+    fireEvent.change(search, { target: { value: 'goal' } })
+    fireEvent.click(heading(/^Completed/))
+    expect(screen.queryByText('Goal completed')).toBeNull()
+    fireEvent.change(search, { target: { value: 'goal completed' } })
+    expect(screen.getByText('Goal completed')).toBeInTheDocument()
+  })
+
   it('a filter opens the groups it finds something in', () => {
     answer([mission(), mission({ id: 'bbbb', goal: 'Mine and done', state: 'completed', created_by: 'u-1' })])
     render(<MissionsBody />)

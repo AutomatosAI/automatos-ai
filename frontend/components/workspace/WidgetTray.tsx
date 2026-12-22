@@ -63,7 +63,7 @@ export function WidgetTray() {
       <DeleteConfirmation
         open={askingClear}
         onOpenChange={setAskingClear}
-        title={`Clear all ${widgetIds.length} widgets?`}
+        title={widgetIds.length === 1 ? 'Clear this widget?' : `Clear all ${widgetIds.length} widgets?`}
         description="Every widget here closes. This cannot be undone."
         confirmLabel="Clear"
         onConfirm={clearWidgets}

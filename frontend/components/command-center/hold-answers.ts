@@ -24,13 +24,16 @@ export function optionWord(asked: Asked, option: string): string {
   return (isHold(asked) && HOLD_WORDS.get(option.toLowerCase())) || option
 }
 
+/** The word on the button as a whole reply, and nothing with it. */
+const JUST_APPROVE = new RegExp(`^${APPROVE}[.!]?$`, 'i')
+
 /**
  * What a typed answer sends. On a held command the server reads anything that does not start with `allow` as a no, so
- * "Approve", the word on the button, is sent as `allow`.
+ * the button's own word, "Approve", is sent as `allow`. Only the word by itself: a reply that says more ("approve only
+ * the first one") is not a yes to the whole command, so it goes as typed.
  */
 export function typedAnswer(asked: Asked, typed: string): string {
-  const approves = isHold(asked) && typed.trim().toLowerCase().startsWith(APPROVE.toLowerCase())
-  return approves ? ALLOW : typed
+  return isHold(asked) && JUST_APPROVE.test(typed.trim()) ? ALLOW : typed
 }
 
 /** The question as its card shows it: a held command's, without the line about replying in text. */

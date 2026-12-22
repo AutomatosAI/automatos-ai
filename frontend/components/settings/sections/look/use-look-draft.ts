@@ -12,10 +12,11 @@
  * keeps the draft, and the server's errors show at their fields until the draft changes. A save that lands clears
  * the draft: the read, already refreshed, is where it starts again.
  *
- * The state lives above the section frame (`useLookEditorState`), so the main column and the side column's preview
- * read the same draft; the Save part registers inside the frame's draft (`useLookDraftPart`).
+ * What the person changed lives above the section frame (`useLookEdits`), so the main column and the side column's
+ * preview read the same draft (`useLookEditorState`); the Save part registers inside the frame's draft
+ * (`useLookDraftPart`).
  */
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type Dispatch, type SetStateAction } from 'react'
 
 import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
 import type { DraftArea } from '@/components/shared/page/draft/draft-registry'
@@ -78,6 +79,25 @@ export interface LookEditorState {
 
 type Edited = LookDraft | null
 
+/** What the person did to the look since it was read; nothing at first. */
+export interface LookEdits {
+  readonly edited: Edited
+  /** The draft the server refused last. */
+  readonly refusedFor: Edited
+  readonly weightNote: string | null
+  readonly setEdited: Dispatch<SetStateAction<Edited>>
+  readonly setRefusedFor: Dispatch<SetStateAction<Edited>>
+  readonly setWeightNote: Dispatch<SetStateAction<string | null>>
+}
+
+/** Held by the page, before the look is read too, so nothing on the page is drawn afresh when it arrives. */
+export function useLookEdits(): LookEdits {
+  const [edited, setEdited] = useState<Edited>(null)
+  const [refusedFor, setRefusedFor] = useState<Edited>(null)
+  const [weightNote, setWeightNote] = useState<string | null>(null)
+  return { edited, refusedFor, weightNote, setEdited, setRefusedFor, setWeightNote }
+}
+
 function controlOf(options: LookDraftOptions, draft: LookDraft, start: LookDraft, setters: {
   readonly setEdited: (change: (now: Edited) => Edited) => void
   readonly setRefusedFor: (draft: LookDraft) => void
@@ -104,12 +124,11 @@ function controlOf(options: LookDraftOptions, draft: LookDraft, start: LookDraft
   }
 }
 
-export function useLookEditorState(options: LookDraftOptions): LookEditorState {
+/** The editor over a look that was read: its draft is that look with `edits` on top. */
+export function useLookEditorState(options: LookDraftOptions, edits: LookEdits): LookEditorState {
   const { layer, state, base, readOnly, refusedErrors } = options
   const start = useMemo(() => startDraft(layer, state, base), [layer, state, base])
-  const [edited, setEdited] = useState<Edited>(null)
-  const [refusedFor, setRefusedFor] = useState<LookDraft | null>(null)
-  const [weightNote, setWeightNote] = useState<string | null>(null)
+  const { edited, refusedFor, weightNote, setEdited, setRefusedFor, setWeightNote } = edits
   const draft = edited ?? start
   const checked = useMemo(() => lookErrors(draft.look), [draft.look])
   const control = controlOf(options, draft, start, { setEdited, setRefusedFor, clearNote: () => setWeightNote(null) }, checked)
@@ -124,7 +143,7 @@ export function useLookEditorState(options: LookDraftOptions): LookEditorState {
       const name = state.fonts.find((font) => font.id === fontId)?.name ?? fontId
       setWeightNote(picked.movedTo === null ? null : weightMoved(name, picked.movedTo))
     },
-  }), [layer, state, base, draft, readOnly, weightNote, unsaved, refusedFor, checked, refusedErrors, start])
+  }), [layer, state, base, draft, readOnly, weightNote, unsaved, refusedFor, checked, refusedErrors, start, setEdited, setWeightNote])
   return { editor, control }
 }
 

@@ -19,6 +19,7 @@ import { useGrantApproval } from '@/hooks/use-approval-grants'
 import { useRunTask } from '@/hooks/use-board-tasks'
 import { sectionHref } from '@/lib/command-center/sections'
 import { APPROVE } from '@/lib/governance/approval-words'
+import { refusedClickLine } from '@/lib/grant-outcome'
 import type { BoardTask } from '@/types/board'
 import { blockedLine } from './blocked-reason'
 import { SectionLabel } from './ticket-parts'
@@ -80,7 +81,7 @@ function ApproveBlocked({ grantId }: { grantId: number }) {
       disabled={grantApproval.isLoading}
       onClick={() => grantApproval.mutate(grantId, {
         onSuccess: () => toast.success(APPROVED),
-        onError: (err) => toast.error(err instanceof Error ? err.message : 'Could not approve the ticket'),
+        onError: (err) => toast.error(refusedClickLine(err, 'Could not approve the ticket')),
       })}
     >
       {grantApproval.isLoading ? 'Approving…' : APPROVE}

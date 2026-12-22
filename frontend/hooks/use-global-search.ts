@@ -119,7 +119,7 @@ async function searchTasks(query: string): Promise<SearchResult[]> {
   // thing itself, as it does on the Activity tab.
   return items.map((t: any) => ({
     id: `task-${t.id}`,
-    label: t.name || t.title || 'Untitled Ticket',
+    label: t.name || t.title || 'Untitled',
     description: [t.status, t.agent_name].filter(Boolean).join(' · '),
     category: 'tasks' as const,
     path: feedItemHref(t) ?? ACTIVITY_HREF,

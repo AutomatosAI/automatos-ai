@@ -51,12 +51,18 @@ describe('a held command', () => {
     expect(screen.getByLabelText('Question')).not.toHaveTextContent('Answer allow or deny')
   })
 
-  it('takes "Approve" typed in its box as the yes it is', () => {
+  it.each([
+    ['approve', 'allow'],
+    [' Approve. ', 'allow'],
+    ['approve only the ls, not the rm', 'approve only the ls, not the rm'],
+    ['Approved by nobody yet', 'Approved by nobody yet'],
+    ['no', 'no'],
+  ])('sends "%s", typed in its box, as "%s"', (typed, sent) => {
     render(<QuestionCard q={HELD} />)
     fireEvent.click(screen.getByRole('button', { name: 'Answer in your own words instead' }))
-    fireEvent.change(screen.getByRole('textbox', { name: 'Answer' }), { target: { value: 'approve' } })
+    fireEvent.change(screen.getByRole('textbox', { name: 'Answer' }), { target: { value: typed } })
     fireEvent.click(screen.getByRole('button', { name: 'Answer' }))
-    expect(answer).toHaveBeenCalledWith({ grantId: 7, answer_text: 'allow' })
+    expect(answer).toHaveBeenCalledWith({ grantId: 7, answer_text: sent })
   })
 })
 

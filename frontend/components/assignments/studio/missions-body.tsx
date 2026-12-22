@@ -128,7 +128,8 @@ export function MissionsBody({ limit = 100, onCreate }: MissionsBodyProps) {
   }, [allMissions, chip, search, userKey])
 
   // The person asked for some Missions, so no group may hide one (PRD-315 6.8).
-  const narrowed = chip !== 'all' || search.trim() !== ''
+  const wanted = search.trim().toLowerCase()
+  const narrowedBy = chip === 'all' && wanted === '' ? null : `${chip} ${wanted}`
 
   const handleOpen = (id: string) => router.push(`/missions/${id}` as any)
 
@@ -179,7 +180,7 @@ export function MissionsBody({ limit = 100, onCreate }: MissionsBodyProps) {
             No missions match this filter.
           </div>
         ) : view === 'grouped' ? (
-          <MissionGroupsView missions={filtered} narrowed={narrowed} onOpen={handleOpen} />
+          <MissionGroupsView missions={filtered} narrowedBy={narrowedBy} onOpen={handleOpen} />
         ) : view === 'cards' ? (
           /* A class, not an inline grid: a media query cannot override an
              inline style, and this goes 1-up on a phone (PRD-246 US-004). */

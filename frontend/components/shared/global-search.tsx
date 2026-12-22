@@ -19,11 +19,13 @@ import { announceHash } from '@/components/settings/shell/use-address-hash'
 import { useSystemRoleOptional } from '@/contexts/role-context'
 import { useUiStyleOptional } from '@/contexts/ui-style-context'
 import { ThemeChoiceSync, styleChoices, useChooseStyle, useWantInstalledThemes } from '@/lib/theme-host/choice-sync'
+import { mayLeaveFor } from './page/draft/ask-to-leave'
 import { SettingsResults } from './settings-results'
 
 const CATEGORY_META = {
   pages: { heading: 'Pages', icon: LayoutDashboard },
-  tasks: { heading: 'Tickets', icon: ListTodo },
+  // The activity feed: tickets, runs, Missions and routines, so the group is named for the page they are on.
+  tasks: { heading: 'Activity', icon: ListTodo },
   agents: { heading: 'Agents', icon: Bot },
   memories: { heading: 'Memories', icon: Brain },
   socials: { heading: 'Socials', icon: Share2 },
@@ -138,11 +140,12 @@ export function GlobalSearch() {
   const handleSelect = (result: SearchResult) => {
     handleOpenChange(false)
     if (result.external) window.open(result.path, '_blank', 'noopener,noreferrer')
-    else router.push(result.path)
+    else if (mayLeaveFor(result.path)) router.push(result.path)
   }
 
   const handleSettingsSelect = (href: string) => {
     handleOpenChange(false)
+    if (!mayLeaveFor(href)) return
     // On the section already open the router draws nothing again: the hash is told to it, as Settings search does.
     announceHash(href)
     router.push(href)

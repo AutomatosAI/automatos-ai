@@ -43,6 +43,7 @@ vi.mock('@/components/analytics/analytics-admin', () => ({ AnalyticsAdmin: () =>
 
 import { AdminWorkspaceSwitcher } from '@/components/analytics/admin-workspace-switcher'
 import { AnalyticsPage, rangeForTab } from '@/components/analytics/analytics-page'
+import { unifiedAnalyticsKeys } from '@/hooks/unified-analytics/shared'
 
 function wrap(ui: React.ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -164,5 +165,16 @@ describe('the time range of a tab (PRD-315 6.6)', () => {
     expect(screen.getByText('30 day range')).toBeTruthy()
     expect(screen.getAllByRole('combobox')).toHaveLength(1)
     expect(screen.getByRole('combobox', { name: 'Time range' })).toBeTruthy()
+  })
+})
+
+describe('Refresh (PRD-315 3.3)', () => {
+  it('forgets the documents read past the first batch, which a refetch leaves as they were', () => {
+    roleRef.current = { systemRole: 'user', isAdmin: false, isSuperAdmin: false, isLoading: false }
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData(unifiedAnalyticsKeys.moreDocuments(), { pages: [[{ id: '501' }]], pageParams: [500] })
+    render(<QueryClientProvider client={client}><AnalyticsPage /></QueryClientProvider>)
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    expect(client.getQueryData(unifiedAnalyticsKeys.moreDocuments())).toBeUndefined()
   })
 })

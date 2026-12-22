@@ -10,11 +10,11 @@
  * look is out or failed), what the side column holds besides the live preview, and the open and closed state of
  * every card on the page, the look's included (`LOOK_CARDS`).
  *
- * The editor's state is held above the frame, so the main column and the preview in the side column read one
+ * What the person changed is held above the frame, so the main column and the preview in the side column read one
  * draft; its Save part registers inside the frame's draft. The workspace look is read-only for anyone the server says
  * may not manage it, as well as for a reader (D29).
  */
-import type { ReactNode } from 'react'
+import { useMemo, type ReactNode } from 'react'
 
 import { PartState } from '@/components/settings/parts/part-state'
 import { SectionFrame } from '@/components/settings/parts/section-frame'
@@ -38,8 +38,8 @@ import { LookPreview } from './look-preview'
 import { PresetsRow } from './presets-row'
 import { SAVED_LOOKS_CARD, SavedLooksRow } from './saved-looks-row'
 import { ShapeCard } from './shape-card'
-import { LOOK_AREAS, PRESETS_AREA, useLookDraftPart, useLookEditorState } from './use-look-draft'
-import type { LookEditorState } from './use-look-draft'
+import { LOOK_AREAS, PRESETS_AREA, useLookDraftPart, useLookEditorState, useLookEdits } from './use-look-draft'
+import type { LookDraftOptions, LookEditorState, LookEdits } from './use-look-draft'
 
 const LOADING_CARDS = 3
 /** The look's cards on each page, in order: the page lists them among its own. */
@@ -90,42 +90,58 @@ export interface LookEditorFrameProps {
   readonly sideEnd: ReactNode
 }
 
-interface ReadyProps extends LookEditorFrameProps {
-  readonly state: StudioLookState
-  readonly base: StudioLook
+interface LookPartProps {
+  readonly options: LookDraftOptions
+  readonly edits: LookEdits
 }
 
-function ReadyLookEditor({ section, layer, state, base, readOnly, write, cards, themes, sideEnd }: ReadyProps) {
-  const editorState = useLookEditorState({
-    layer, state, base, readOnly, refusedErrors: write.errors, onSave: (draft) => write.save(draft, state, base),
-  })
+/** The look's cards, in the main column. */
+function LookMain({ options, edits, cards }: LookPartProps & { readonly cards: CardState }) {
+  const editorState = useLookEditorState(options, edits)
   return (
     <LookEditorProvider value={editorState.editor}>
-      <EditingToneProvider>
-        <SectionFrame
-          section={section} areas={LOOK_AREAS} readOnly={readOnly} read={SECTION_READY}
-          main={<><OpenCloseAll cards={cards} />{themes}<LookCards editorState={editorState} cards={cards} /></>}
-          side={<><LookPreview />{sideEnd}</>}
-        />
-      </EditingToneProvider>
+      <LookCards editorState={editorState} cards={cards} />
     </LookEditorProvider>
   )
 }
 
-export function LookEditorFrame(props: LookEditorFrameProps) {
-  const { section, layer, readOnly, cards, themes, sideEnd } = props
-  const query = useStudioLook()
-  const state = query.data
+/** The live preview, in the side column: the same edits over the same look. */
+function LookSide({ options, edits }: LookPartProps) {
+  return (
+    <LookEditorProvider value={useLookEditorState(options, edits).editor}>
+      <LookPreview />
+    </LookEditorProvider>
+  )
+}
+
+/** The look and the one under it, once there is a look to edit. */
+function readLook(state: StudioLookState | undefined): Pick<LookDraftOptions, 'state' | 'base'> | null {
   const base = state === undefined ? null : workspaceBase(state)
-  if (state === undefined || base === null) {
-    const waiting = <PartState name={LOOK_TITLES[layer]} read={sectionReadOf([query], FAILED_DETAIL)} cards={LOADING_CARDS} />
-    return (
-      <SectionFrame
-        section={section} readOnly={readOnly} read={SECTION_READY}
-        main={<><OpenCloseAll cards={cards} />{themes}{waiting}</>} side={sideEnd}
-      />
-    )
+  return state === undefined || base === null ? null : { state, base }
+}
+
+/**
+ * The page is one tree whether the look has been read or not: only the look's own place changes when it arrives, so
+ * the theme part above it, and a question open in it, are never drawn afresh.
+ */
+export function LookEditorFrame({ section, layer, readOnly, write, cards, themes, sideEnd }: LookEditorFrameProps) {
+  const query = useStudioLook()
+  const edits = useLookEdits()
+  const read = useMemo(() => readLook(query.data), [query.data])
+  const locked = readOnly || (layer === 'workspace' && read !== null && !read.state.mayManage)
+  const options: LookDraftOptions | null = read && {
+    layer, ...read, readOnly: locked, refusedErrors: write.errors, onSave: (draft) => write.save(draft, read.state, read.base),
   }
-  const locked = readOnly || (layer === 'workspace' && !state.mayManage)
-  return <ReadyLookEditor {...props} readOnly={locked} state={state} base={base} />
+  const look = options
+    ? <LookMain options={options} edits={edits} cards={cards} />
+    : <PartState name={LOOK_TITLES[layer]} read={sectionReadOf([query], FAILED_DETAIL)} cards={LOADING_CARDS} />
+  return (
+    <EditingToneProvider>
+      <SectionFrame
+        section={section} areas={options ? LOOK_AREAS : undefined} readOnly={locked} read={SECTION_READY}
+        main={<><OpenCloseAll cards={cards} />{themes}{look}</>}
+        side={<>{options && <LookSide options={options} edits={edits} />}{sideEnd}</>}
+      />
+    </EditingToneProvider>
+  )
 }

@@ -110,6 +110,17 @@ describe('one page of closed cards', () => {
 })
 
 describe('each part reads for itself', () => {
+  it('the theme part is not drawn afresh when the look arrives', async () => {
+    let arrive: (look: unknown) => void = () => undefined
+    api.getStudioLook.mockReturnValue(new Promise((resolve) => { arrive = resolve }))
+    open(WorkspaceAppearanceSection)
+    const installed = await screen.findByTestId('themes-installed')
+    expect(screen.queryByTestId('look-editor-workspace')).toBeNull()
+    arrive(lookState({ mayManage: true }))
+    await screen.findByTestId('look-editor-workspace')
+    expect(screen.getByTestId('themes-installed')).toBe(installed)
+  })
+
   it('a failed look keeps the theme to choose, says so and has no Save', async () => {
     api.getStudioLook.mockRejectedValueOnce(new Error('offline'))
     open(AppearanceSection)

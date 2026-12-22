@@ -20,8 +20,3 @@ export function ticketLabel(owner?: GrantOwner | null): string | null {
   const name = `Ticket ${ticket.number ?? ticket.id}`
   return ticket.title ? `${name} · ${ticket.title}` : name
 }
-
-export function ownerLine(owner?: GrantOwner | null): string | null {
-  const parts = [owner?.agent ? agentLabel(owner) : null, ticketLabel(owner)].filter(Boolean)
-  return parts.length ? parts.join(' · ') : null
-}

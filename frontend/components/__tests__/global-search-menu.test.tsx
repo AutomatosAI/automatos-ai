@@ -38,10 +38,13 @@ import { GLOBAL_SEARCH_OPEN_EVENT } from '@/lib/global-search-event'
 import { CORE_MENU, menuWithout } from '@/lib/menu/__tests__/menu-fixture'
 import { resetMenu, showMenu } from '@/lib/menu/store'
 
+/** What Activity's feed answers: a ticket, and a routine that never was one. */
+const FEED = [{ id: 'task-1', name: 'Order the beans', status: 'done' }, { id: 'routine-4', name: 'Order the milk', status: 'done' }]
 const MEMORY = { id: 'm-1', memory: 'Invoices go out on the first Monday' }
 
-/** Agents and tasks answer nothing; Memory, searched by meaning, answers MEMORY. */
+/** Agents answer nothing; Activity answers FEED to "order"; Memory, searched by meaning, answers MEMORY. */
 function answer(url: string) {
+  if (url.startsWith('/api/activity/feed?search=order')) return Promise.resolve({ items: FEED })
   return Promise.resolve(url.startsWith('/api/v1/memory/browse') ? { memories: [MEMORY] } : [])
 }
 
@@ -151,6 +154,41 @@ describe('Settings', () => {
     const dialog = await searchFor('')
     await waitFor(() => expect(listed(dialog, 'Pages')).toContain('Tools & Integrations'))
     expect(listed(dialog, 'Settings')).toEqual([])
+  })
+})
+
+describe('what happened in the workspace', () => {
+  it('is under Activity: it holds runs and routines as well as tickets', async () => {
+    const dialog = await searchFor('order')
+    await within(dialog).findByText('Order the beans', undefined, { timeout: 3000 })
+    expect(listed(dialog, 'Activity')).toEqual([expect.stringContaining('Order the beans'), expect.stringContaining('Order the milk')])
+  })
+})
+
+describe('a page with unsaved changes', () => {
+  // As its guard does (shared/page/draft/leave-listeners.ts): stops the click on its way down, and asks.
+  const asked = vi.fn()
+  const guard = (event: Event) => {
+    const link = (event.target as Element).closest('a[href]')
+    if (!link) return
+    event.preventDefault()
+    event.stopPropagation()
+    asked(link.getAttribute('href'))
+  }
+  beforeEach(() => document.addEventListener('click', guard, true))
+  afterEach(() => {
+    document.removeEventListener('click', guard, true)
+    asked.mockClear()
+  })
+
+  it('is asked before a page or a setting is opened, and the search goes nowhere itself', async () => {
+    const dialog = await searchFor('tools')
+    fireEvent.click(await within(dialog).findByText('Tools & Integrations'))
+    expect(asked).toHaveBeenCalledWith('/tools')
+    cleanup()
+    fireEvent.click((await within(await searchFor('requests a minute')).findAllByText('Requests a minute'))[0])
+    expect(asked).toHaveBeenLastCalledWith('/settings/limits#setting-api_rate_limiting.requests_per_minute')
+    expect(nav.push).not.toHaveBeenCalled()
   })
 })
 

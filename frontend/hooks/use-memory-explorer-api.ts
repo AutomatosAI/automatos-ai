@@ -149,25 +149,59 @@ export function useMemoryExplorerStats() {
 
 // ============= MUTATION HOOKS =============
 
-/**
- * Delete a single memory by ID.
- */
-export function useDeleteMemory() {
-  const queryClient = useQueryClient()
+/** What deleting some memories came to: the ones that went, the ones still kept, and the first reason given. */
+export interface MemoriesDeleted {
+  readonly deleted: readonly string[]
+  readonly kept: readonly string[]
+  readonly reason: string | null
+}
 
-  return useMutation<
-    { success: boolean; message?: string },
-    Error,
-    { memoryId: string }
-  >({
-    mutationFn: ({ memoryId }) =>
-      apiClient.request(`/api/v1/memory/${memoryId}`, { method: 'DELETE' }),
-    onSuccess: () => {
+interface DeleteAnswer {
+  readonly success?: boolean
+  readonly error?: string
+}
+
+const NOT_DELETED = 'Memory could not delete it.'
+
+/** Null once the memory is gone, else why it is not: the route answers a refusal with 200 and `success: false`. */
+async function deleteOne(memoryId: string): Promise<string | null> {
+  try {
+    const answer = await apiClient.request<DeleteAnswer>(`/api/v1/memory/${memoryId}`, { method: 'DELETE' })
+    return answer?.success === false ? answer.error || NOT_DELETED : null
+  } catch (error) {
+    return error instanceof Error && error.message ? error.message : NOT_DELETED
+  }
+}
+
+async function deleteEach(memoryIds: readonly string[]): Promise<MemoriesDeleted> {
+  const refusals = await Promise.all(memoryIds.map(deleteOne))
+  return {
+    deleted: memoryIds.filter((_, at) => refusals[at] === null),
+    kept: memoryIds.filter((_, at) => refusals[at] !== null),
+    reason: refusals.find((refusal) => refusal !== null) ?? null,
+  }
+}
+
+function sayWhatWasDeleted({ deleted, kept, reason }: MemoriesDeleted): void {
+  const asked = deleted.length + kept.length
+  if (kept.length > 0) {
+    toast.error(asked === 1 ? `The memory was not deleted. ${reason}` : `${kept.length} of ${asked} memories were not deleted. ${reason}`)
+    return
+  }
+  toast.success(asked === 1 ? 'Memory deleted' : `${asked} memories deleted`)
+}
+
+/**
+ * Deletes memories, one or many, and says once how it went. One that is refused does not stop the others; the answer
+ * names the ones still kept.
+ */
+export function useDeleteMemories() {
+  const queryClient = useQueryClient()
+  return useMutation<MemoriesDeleted, Error, readonly string[]>({
+    mutationFn: deleteEach,
+    onSuccess: (outcome) => {
       queryClient.invalidateQueries({ queryKey: memoryQueryKeys.all })
-      toast.success('Memory deleted')
-    },
-    onError: (error) => {
-      toast.error(error.message || 'Failed to delete memory')
+      sayWhatWasDeleted(outcome)
     },
   })
 }

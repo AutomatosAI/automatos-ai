@@ -11,7 +11,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react'
 
 import { FOCUS_RING, TOUCH_TARGET } from '@/components/shared/fold/chips'
 import { ShowMore, useFirstRows } from '@/components/shared/fold/show-more'
-import { useCardState, type CardOpening, type CardsStart } from '@/components/shared/fold/use-card-state'
+import { useCardState, type CardOpening, type CardsStart, type CardState } from '@/components/shared/fold/use-card-state'
 import { needsYouFirst } from '@/lib/proactive/row-status'
 import { cn } from '@/lib/utils'
 import type { MissionResponse } from '@/types/missions'
@@ -67,25 +67,41 @@ function MissionGroupSection({ group, missions, open, onOpenChange, onOpen }: Mi
   )
 }
 
-export interface MissionGroupsViewProps {
+interface GroupsProps {
   readonly missions: readonly MissionResponse[]
-  /** A search or a filter chose these Missions, so every group that holds one opens. */
-  readonly narrowed: boolean
   readonly onOpen: (id: string) => void
 }
 
-export function MissionGroupsView({ missions, narrowed, onOpen }: MissionGroupsViewProps) {
-  const chosen = useCardState(GROUP_LABELS, startOf, GROUPS_KEPT_AS)
-  // Closing a group of matches lasts as long as the page is drawn; the person's own choice is left as it was.
-  const whileNarrowed = useCardState(GROUP_LABELS, 'open')
-  const groups = narrowed ? whileNarrowed : chosen
+function Groups({ missions, onOpen, opening }: GroupsProps & { readonly opening: CardState }) {
   return (
     <>
       {MISSION_GROUPS.map((group) => {
         const inGroup = missions.filter((mission) => group.states.includes(mission.state))
         if (inGroup.length === 0) return null
-        return <MissionGroupSection key={group.label} group={group} missions={inGroup} onOpen={onOpen} {...groups.bind(group.label)} />
+        return <MissionGroupSection key={group.label} group={group} missions={inGroup} onOpen={onOpen} {...opening.bind(group.label)} />
       })}
     </>
   )
+}
+
+/** The whole list: each group as this person left it. */
+function ChosenGroups(props: GroupsProps) {
+  return <Groups {...props} opening={useCardState(GROUP_LABELS, startOf, GROUPS_KEPT_AS)} />
+}
+
+/** What one search or filter found: every group open, and one closed stays closed only while that search stands. */
+function FoundGroups(props: GroupsProps) {
+  return <Groups {...props} opening={useCardState(GROUP_LABELS, 'open')} />
+}
+
+export interface MissionGroupsViewProps extends GroupsProps {
+  /**
+   * What chose these Missions, the filter and the search as one text; null for the whole list. Every group that
+   * holds a match opens, again for each new search, so a match is never behind a group closed for an earlier one.
+   */
+  readonly narrowedBy: string | null
+}
+
+export function MissionGroupsView({ narrowedBy, ...list }: MissionGroupsViewProps) {
+  return narrowedBy === null ? <ChosenGroups {...list} /> : <FoundGroups key={narrowedBy} {...list} />
 }
