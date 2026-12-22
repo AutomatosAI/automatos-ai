@@ -34,7 +34,7 @@ _LOCK_NAMESPACE = 313205
 # A row saved later than this after its number was given is found by the daily look at every row.
 _LATE = timedelta(days=1)
 # How long after an install's first signed seal a row without a signature may be from before signing.
-_SIGNING_IS_NEW = timedelta(days=1)
+SIGNING_IS_NEW = timedelta(days=1)
 
 _UNSEALED = text("""
     SELECT a.id, a.workspace_id FROM audit_logs a
@@ -129,7 +129,7 @@ def _seal(db: Session, workspace_id: Any, ids: Sequence[int], now: datetime) -> 
     before, key = last_seal(db, workspace_id), signing_key()
     seal: Dict[str, Any] = {
         "workspace_id": workspace_id, "number": before["number"] + 1 if before else 1, "created_at": now,
-        "rows": len(listed), "last_row_id": listed[-1][0], "before_signing": bool(key) and _signing_is_new(db, now),
+        "rows": len(listed), "last_row_id": listed[-1][0], "before_signing": bool(key) and signing_is_new(db, now),
         "rows_hash": rows_hash(listed), "previous_hash": before["hash"] if before else None,
     }
     seal["hash"] = seal_hash(seal)
@@ -172,9 +172,9 @@ def _drop_from_chain(db: Session, workspace_id: Any) -> int:
     return dropped
 
 
-def _signing_is_new(db: Session, now: datetime) -> bool:
+def signing_is_new(db: Session, now: datetime) -> bool:
     first = db.execute(text("SELECT min(created_at) FROM audit_seals WHERE signature IS NOT NULL")).scalar()
-    return first is None or now - first < _SIGNING_IS_NEW
+    return first is None or now - first < SIGNING_IS_NEW
 
 
 def _give_digests(db: Session, ids: Sequence[int]) -> None:
@@ -197,4 +197,4 @@ def _digests(row: Mapping[str, Any]) -> Dict[str, Any]:
     return {name: given[name] for name in ("id", *DIGESTS)}
 
 
-__all__ = ["BATCH", "drop_expired_seals", "last_seal", "lock_chain", "seal_new_rows"]
+__all__ = ["BATCH", "SIGNING_IS_NEW", "drop_expired_seals", "last_seal", "lock_chain", "seal_new_rows", "signing_is_new"]

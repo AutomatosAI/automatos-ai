@@ -1,0 +1,96 @@
+# The audit log: signing it, checking it, keeping an anchor
+
+The audit log (`audit_logs`) says who changed what in a workspace, what its agents did, and who decided. This page is
+for the person who runs an install or answers for one. The design is PRD-313.
+
+## What it can and cannot show
+
+| What somebody does | Is it shown? |
+| --- | --- |
+| A bug or a stray script changes or deletes a row | It is refused by the database |
+| Somebody with the database's password edits a row, or adds one | Yes, by the check |
+| They delete a row, or pretend that an erasure emptied it | Yes, by the check |
+| They cut off the newest part of the log, or put back an old copy of the database | Only with an anchor that was saved somewhere else |
+| They delete a row within about a minute of its being written | No |
+| They control the running application, or have the signing key | Not for new rows. For older ones, only with an anchor |
+
+Rows from before signing was set up are marked "not signed". The check shows a change made to them after their first
+seal, and nothing about their life before it.
+
+## Set the key
+
+1. Make a key: `openssl rand -hex 32`. It needs at least 32 characters, and they must be random.
+2. Set it as `AUDIT_SIGNING_KEY` for the API and for anything else that runs the backend, the same key everywhere. With
+   the Helm chart it goes in the Secret (`charts/automatos/README.md`).
+3. **Keep a copy where you keep your other keys, and not in the database or its backups.** Without the key, the rows it
+   signed cannot be checked.
+
+Without a key, rows are still kept and sealed. The seals then show a careless change, and not one by somebody who knows
+how they are made.
+
+To replace a key, set the new one as `AUDIT_SIGNING_KEY` and add the old one to `AUDIT_SIGNING_KEYS_PREVIOUS`
+(separated by commas). Old keys check and never sign. Keep each until the rows it signed have expired.
+
+An erasure in signed rows needs a key, because it leaves a signed mark. If none is set, the erasure is refused, and it
+can be run again once one is.
+
+## Check it
+
+An admin checks their own workspace:
+
+```
+POST /api/v1/governance/audit/verify
+```
+
+The install's operator checks every workspace, from the backend's own folder or container:
+
+```bash
+python -m scripts.check_audit_log
+```
+
+The answer is `intact`, or what does not agree:
+
+| Kind | What it means |
+| --- | --- |
+| `altered` | The row is not what was written |
+| `missing` | A seal lists the row, and it is gone. Retention did not remove it |
+| `not_signed` | The row was written without the key, after signing began. A pod without the key does this too |
+| `key_unknown`, `seal_key_unknown` | Signed with a key that is not set here. Add it to `AUDIT_SIGNING_KEYS_PREVIOUS` |
+| `seal_altered`, `seal_missing`, `seal_not_signed` | The same, for a seal |
+| `anchored_seal_gone` | The log no longer reaches as far as the anchor says it did, or is not the same log |
+| `anchor_altered` | The anchor itself was changed, so it proves nothing |
+
+It also counts the rows that an erasure emptied and those that expired. Those are not problems: each has a signed
+word of its own. A check repairs nothing. Each check by an admin leaves a row, `audit:checked`.
+
+## Keep an anchor
+
+An anchor is a small signed list: the newest seal of each workspace. It holds workspace ids, numbers and hashes, and
+nothing about people. Save one from time to time **somewhere the database's administrators cannot change**, such as
+storage with write-once retention.
+
+- For one workspace: `GET /api/v1/governance/audit/anchor`, and later `{"anchor": <the file>}` in the body of `verify`.
+- For the install:
+
+```bash
+python -m scripts.check_audit_log --save-anchor anchor-2027-01-04.json
+```
+
+```bash
+python -m scripts.check_audit_log --anchor anchor-2027-01-04.json
+```
+
+An anchor shows changes to what was there when it was saved. The older it is, the less it covers.
+
+## Erasure and retention
+
+- When a person is erased, the parts of rows that could point to them are emptied, with the salt that would let
+  somebody guess what was there. What happened, and when, stays.
+- The database frees that space later, and backups keep the old copy until they expire. Your own backup retention
+  decides for how long.
+- When a workspace is deleted, its rows and seals are deleted, and one signed receipt stays: how many rows there were,
+  from when to when, and the last seal.
+- Rows older than the retention window (`AUDIT_RETENTION_DAYS`, 365 by default and never less than 180) are deleted
+  each day, with a signed receipt.
+
+This describes what the product does. It is not legal advice.

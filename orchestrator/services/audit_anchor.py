@@ -1,0 +1,111 @@
+"""PRD-313 US-207: the anchor, a signed list of the newest seal of each chain, to keep somewhere else (§4.6).
+
+A copy of the database from last week has good signatures and unbroken chains, and so has a chain whose newest seals
+were cut off. Nothing in the database can show either. A list that was saved elsewhere can.
+"""
+from __future__ import annotations
+
+import hashlib
+import uuid
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Mapping, Optional
+
+from sqlalchemy import text
+from sqlalchemy.orm import Session
+
+from core.workspaces.audit_canonical import canonical
+from core.workspaces.audit_receipts import SEALS_EXPIRED, WORKSPACE_CLOSED, AuditReceipt, is_genuine
+from core.workspaces.audit_signing import (
+    ALTERED, INTACT, KEY_UNKNOWN, NOT_SIGNED, Key, is_signed_by, signature, signing_key,
+)
+
+ANCHOR_VERSION = "automatos-audit-anchor-1"
+# What has become of a seal that an anchor names.
+HERE, EXPIRED, CLOSED, GONE, REPLACED = "here", "expired", "workspace_closed", "gone", "replaced"
+_NEWEST = text("""
+    SELECT DISTINCT ON (workspace_id) workspace_id, number, hash, created_at FROM audit_seals
+    WHERE :every OR workspace_id = CAST(:ws AS uuid) ORDER BY workspace_id, number DESC
+""")
+_SEAL = text("SELECT hash FROM audit_seals WHERE workspace_id IS NOT DISTINCT FROM CAST(:ws AS uuid) AND number = :number")
+
+
+class NotAnAnchor(ValueError):
+    """What was given is not an anchor that this can read."""
+
+
+def make_anchor(db: Session, workspace_id: Optional[Any] = None, *, every: bool = False) -> Dict[str, Any]:
+    """The newest seal of the workspace's chain or, for the install's operator, of ``every`` chain."""
+    rows = db.execute(_NEWEST, {"ws": _said(workspace_id), "every": every}).mappings()
+    anchor: Dict[str, Any] = {
+        "version": ANCHOR_VERSION, "made_at": datetime.now(timezone.utc).isoformat(),
+        "chains": [{"workspace_id": _said(row["workspace_id"]), "number": row["number"], "hash": row["hash"],
+                    "sealed_at": row["created_at"].astimezone(timezone.utc).isoformat()} for row in rows],
+    }
+    key = signing_key()
+    return {**anchor, "key_id": key.name if key else None,
+            "signature": signature(key, _signed_text(anchor)) if key else None}
+
+
+def read_anchor(given: Any, keys: Mapping[str, Key]) -> str:
+    """What its signature says. Raises ``NotAnAnchor`` for anything else than an anchor."""
+    if not isinstance(given, Mapping) or given.get("version") != ANCHOR_VERSION:
+        raise NotAnAnchor(f"an anchor is a JSON object whose version is {ANCHOR_VERSION}")
+    chains = given.get("chains")
+    if not isinstance(chains, list) or not all(_is_chain(chain) for chain in chains):
+        raise NotAnAnchor("each of an anchor's chains has a workspace_id, a number and a hash")
+    if given.get("signature") is None:
+        return NOT_SIGNED
+    if given.get("key_id") not in keys:
+        return KEY_UNKNOWN
+    good = is_signed_by(keys, given["key_id"], _signed_text(given), str(given["signature"]))
+    return INTACT if good else ALTERED
+
+
+def against(db: Session, chain: Mapping[str, Any], keys: Mapping[str, Key]) -> str:
+    """What has become of the seal that an anchor names."""
+    workspace_id, number = chain["workspace_id"], chain["number"]
+    found = db.execute(_SEAL, {"ws": workspace_id, "number": number}).scalar()
+    if found is not None:
+        return HERE if found == chain["hash"] else REPLACED
+    for kind, answer in ((SEALS_EXPIRED, EXPIRED), (WORKSPACE_CLOSED, CLOSED)):
+        if any(_accounts_for(receipt, chain, keys) for receipt in _receipts(db, workspace_id, kind)):
+            return answer
+    return GONE
+
+
+def _accounts_for(receipt: AuditReceipt, chain: Mapping[str, Any], keys: Mapping[str, Key]) -> bool:
+    """A signed receipt says that the chain got as far as this seal before it, and those before it, went."""
+    last = receipt.body if receipt.kind == SEALS_EXPIRED else receipt.body.get("last_seal") or {}
+    number = last.get("through", last.get("number"))
+    if number is None or number < chain["number"] or not is_genuine(receipt, keys):
+        return False
+    return number > chain["number"] or last["hash"] == chain["hash"]
+
+
+def _receipts(db: Session, workspace_id: Optional[str], kind: str) -> List[AuditReceipt]:
+    theirs = AuditReceipt.workspace_id.is_(None) if workspace_id is None else AuditReceipt.workspace_id == workspace_id
+    return db.query(AuditReceipt).filter(theirs, AuditReceipt.kind == kind).all()
+
+
+def _signed_text(anchor: Mapping[str, Any]) -> str:
+    said = canonical([anchor["version"], anchor.get("made_at"), anchor["chains"]])
+    return hashlib.sha256(said.encode("utf-8")).hexdigest()
+
+
+def _is_chain(chain: Any) -> bool:
+    if not isinstance(chain, Mapping) or not isinstance(chain.get("hash"), str):
+        return False
+    if isinstance(chain.get("number"), bool) or not isinstance(chain.get("number"), int):
+        return False
+    try:
+        return chain["workspace_id"] is None or bool(uuid.UUID(chain["workspace_id"]))
+    except (KeyError, ValueError, TypeError, AttributeError):
+        return False
+
+
+def _said(workspace_id: Any) -> Optional[str]:
+    return str(workspace_id) if workspace_id is not None else None
+
+
+__all__ = ["ANCHOR_VERSION", "CLOSED", "EXPIRED", "GONE", "HERE", "REPLACED", "NotAnAnchor", "against", "make_anchor",
+           "read_anchor"]

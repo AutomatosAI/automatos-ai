@@ -1,5 +1,5 @@
 {
-  "route_count": 1189,
+  "route_count": 1191,
   "routes": [
     {
       "method": "GET",
@@ -3716,6 +3716,14 @@
     {
       "method": "GET",
       "path": "/api/v1/governance/audit-log"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/governance/audit/anchor"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/governance/audit/verify"
     },
     {
       "method": "GET",
