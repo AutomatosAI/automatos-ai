@@ -104,12 +104,15 @@ curl -H "Authorization: Bearer $AUDIT_FEED_KEY" "$AUTOMATOS_URL/api/v1/governanc
   you have saved the rows, and send it as `after` the next time. Leave `after` out to start from the oldest entry.
 - While `more` is true, ask again at once, also when `rows` is empty. After that, once a minute is enough: that is how
   often new entries are sealed. An entry that was saved late comes in a later seal, so none is missed.
-- `removed` says how many of the entries before `next` were too old to keep and went before you read them, with the
-  signed receipts. `missing` counts those that are gone with no receipt: check the log.
+- `removed` is there when entries before `next` were too old to keep and went before you read them, with the receipts.
+  `rows` says how many. It is empty when whole `seals` went, because then nobody can say any more. A receipt that is not
+  `verified` has no signature, or one with a key that this install does not have.
+- `missing` counts the entries and seals that are gone with no receipt: check the log.
 - Status 409 means that the cursor is from another log, for example because the database was put back from a backup.
   Start again without `after`, and leave out what you have by `event_id`.
 
-The line above the log names each key that reads the feed, and says when one is more than a day behind.
+The line above the log names each key that reads the feed, and says when one is more than a day behind, also
+when the key has expired. To take a reader off the line, revoke its key.
 
 What the reader has is a copy, and it holds personal data. **An erasure here does not reach it.** It leaves an entry,
 `audit:person_erased`, that comes through the feed and says how many entries were emptied, and never whose. When you

@@ -26,6 +26,7 @@ from services.audit_export import as_kept, receipt_as_kept
 from services.audit_sealing import last_seal
 
 MOST_ROWS = 1000
+_MOST_TEXT = 4_000_000  # of the rows of one page: their details can be long
 _MOST_NAMED = 100  # of the rows that are missing with no receipt
 _BIGGEST = 2 ** 31 - 1
 _END = "end"
@@ -37,6 +38,7 @@ _LISTED = text("""
       AND (s.number > :seal OR r.row_id > :row)
     ORDER BY s.number, r.row_id LIMIT :size
 """)
+_LONG = text("SELECT id, octet_length(CAST(details AS text)) FROM audit_logs WHERE id = ANY(CAST(:ids AS integer[]))")
 
 
 class NotACursor(ValueError):
@@ -85,7 +87,7 @@ class Page:
 def read_feed(db: Session, workspace_id: Optional[Any], after: Optional[Cursor], limit: int) -> Page:
     """What comes after the cursor, or the oldest there is without one. With None, the rows that have no workspace.
     ``db`` is a ``snapshot``, so that nothing is sealed or removed while this looks. A page is full once it has gone
-    over ``limit`` places, so it can have fewer rows, or none, and ``more`` still says to go on."""
+    over ``limit`` places or has much text, so it can have fewer rows, or none, and ``more`` still says to go on."""
     last = last_seal(db, workspace_id)
     if after is not None:
         _require_same_log(db, workspace_id, after, last)
@@ -94,9 +96,10 @@ def read_feed(db: Session, workspace_id: Optional[Any], after: Optional[Cursor],
     first = 1 if after is None else after.seal if after.row is not None else after.seal + 1
     found = db.execute(_LISTED, {"ws": str(workspace_id or NO_WORKSPACE), "none": NO_WORKSPACE, "size": limit + 1, "seal": first,
                                  "row": after.row if after and after.row is not None else 0}).all()
-    listed, more = found[:limit], len(found) > limit
+    taken = _that_fit(db, found[:limit])
+    listed, more = found[:taken], len(found) > taken
     if more:
-        end = Cursor(listed[-1].number, listed[-1].row_id if found[limit].number == listed[-1].number else None, listed[-1].hash)
+        end = Cursor(listed[-1].number, listed[-1].row_id if found[taken].number == listed[-1].number else None, listed[-1].hash)
     else:
         end = Cursor(last["number"], None, last["hash"])
     rows = _rows(db, workspace_id, listed)
@@ -104,6 +107,17 @@ def read_feed(db: Session, workspace_id: Optional[Any], after: Optional[Cursor],
     removed, missing = _Gone(db, workspace_id).say(first, end.seal, gone)
     return Page([{"cursor": str(Cursor(each.number, each.row_id, each.hash)), "seal": each.number, "row_hash": each.row_hash,
                   **as_kept(rows[each.row_id])} for each in listed if each.row_id in rows], end, more, removed, missing)
+
+
+def _that_fit(db: Session, listed: Sequence[Any]) -> int:
+    """How many of these fit in one page: one at least."""
+    long = dict(row._tuple() for row in db.execute(_LONG, {"ids": [each.row_id for each in listed]}))
+    total = 0
+    for at, each in enumerate(listed):
+        total += long.get(each.row_id, 0)
+        if at and total > _MOST_TEXT:
+            return at
+    return len(listed)
 
 
 def _rows(db: Session, workspace_id: Optional[Any], listed: Sequence[Any]) -> Dict[int, AuditLog]:
@@ -120,10 +134,11 @@ def _require_same_log(db: Session, workspace_id: Optional[Any], after: Cursor, l
 
 
 class _Gone:
-    """What is not there any more, and which of it retention removed, as the receipts say."""
+    """What is not there any more, and which of it retention removed, as the receipts say. Of whole seals that went
+    nobody can say any more how many rows they had."""
 
     def __init__(self, db: Session, workspace_id: Optional[Any]) -> None:
-        self.db, self.workspace_id = db, workspace_id
+        self.db, self.workspace_id, self.keys = db, workspace_id, known_keys()
         self._seals = db.query(AuditSeal).filter(in_chain(workspace_id))
 
     def say(self, first: int, last: int, rows: Sequence[int]) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
@@ -140,17 +155,20 @@ class _Gone:
         used = [each for each in told if each.kind == SEALS_EXPIRED and expired_seals]
         used += [receipt for receipt, each in of_rows if any(row in each for row in expired)]
         lost = [row for row in rows if row not in expired]
-        removed = {"rows": len(expired), "seals": {"first": first, "last": first + expired_seals - 1} if expired_seals else None,
-                   "receipts": [receipt_as_kept(each) for each in used]}
+        removed = {"rows": None if expired_seals else len(expired), "seals": {"first": first, "last": first + expired_seals - 1} if expired_seals else None,
+                   "receipts": [{**receipt_as_kept(each), "verified": self._is_genuine(each)} for each in used]}
         missing = {"rows": len(lost), "row_ids": lost[:_MOST_NAMED], "seals": seals - expired_seals}
         return (removed if expired or expired_seals else None), (missing if lost or seals > expired_seals else None)
 
     def _receipts(self, kinds: Sequence[str]) -> List[AuditReceipt]:
         """Those that are the app's own, as a check of the log takes them (``audit_check``)."""
-        keys, signed = known_keys(), self._seals.filter(AuditSeal.signature.isnot(None)).first() is not None
+        signed = self._seals.filter(AuditSeal.signature.isnot(None)).first() is not None
         mine = AuditReceipt.workspace_id.is_(None) if self.workspace_id is None else AuditReceipt.workspace_id == self.workspace_id
         found = self.db.query(AuditReceipt).filter(mine, AuditReceipt.kind.in_(kinds)).order_by(AuditReceipt.created_at, AuditReceipt.id)
-        return [each for each in found if (not signed if each.signature is None else each.key_id not in keys or is_genuine(each, keys))]
+        return [each for each in found if (not signed if each.signature is None else each.key_id not in self.keys or self._is_genuine(each))]
+
+    def _is_genuine(self, receipt: AuditReceipt) -> bool:
+        return is_genuine(receipt, self.keys)
 
 
 __all__ = ["MOST_ROWS", "AnotherLog", "Cursor", "NotACursor", "Page", "read_feed"]

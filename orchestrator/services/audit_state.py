@@ -54,15 +54,15 @@ def state(db: Session, workspace_id: Any) -> Dict[str, Any]:
         "holds": holds,
         "waiting": waiting,
         "retention_days": Windows(db, now).of(workspace_id),
-        "feeds": _feeds(db, workspace_id, now),
+        "feeds": _feeds(db, workspace_id),
     }
 
 
-def _feeds(db: Session, workspace_id: Any, now: datetime) -> List[Dict[str, Any]]:
-    """Each key that reads the feed, unless it was revoked: when it last did, and since when there is more for it."""
+def _feeds(db: Session, workspace_id: Any) -> List[Dict[str, Any]]:
+    """Each key that reads the feed, unless it was revoked: when it last did, and since when there is more for it. One
+    that expired stays, because a reader that stopped for that reason is what an admin has to hear of."""
     readers = (db.query(AuditFeedReader, SdkApiKey.name).join(SdkApiKey, SdkApiKey.id == AuditFeedReader.api_key_id)
-               .filter(AuditFeedReader.workspace_id == workspace_id, SdkApiKey.is_active.is_(True),
-                       or_(SdkApiKey.expires_at.is_(None), SdkApiKey.expires_at > now)).order_by(SdkApiKey.name))
+               .filter(AuditFeedReader.workspace_id == workspace_id, SdkApiKey.is_active.is_(True)).order_by(SdkApiKey.name))
     return [{"name": name, "read_at": _iso(reader.read_at), "more_since": _iso(_first_unread(db, workspace_id, reader))}
             for reader, name in readers]
 

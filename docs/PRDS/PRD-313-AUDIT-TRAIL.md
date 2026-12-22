@@ -1,6 +1,6 @@
 # PRD-313: An audit trail a data protection officer can sign off
 
-**Status:** Ready for review, 22 Dec 2026. Nothing is built. Decisions D2 to D5 in §9 are Dave's, given on 22 Dec 2026. No DPO is available, so Dave asked for the best position under European law; D1 and D10 record it, with the sources in §4.7. D6 to D9 are the author's. All stand unless a maintainer changes them.
+**Status:** Ready for review, 22 Dec 2026. All four waves are built, in pull requests stacked on this one (AutomatosAI/automatos-ai#2040 to #2069). None is merged. Decisions D2 to D5 in §9 are Dave's, given on 22 Dec 2026. No DPO is available, so Dave asked for the best position under European law; D1 and D10 record it, with the sources in §4.7. D6 to D9 are the author's. All stand unless a maintainer changes them.
 **Owner:** Dave Arthur · **Reviewer:** Gerard Kavanagh
 **Grounded on:** `automatos-ai` `main @ f77cc2ee7`, read on 22 Dec 2026.
 **Labels:** **[T]** read in code at `f77cc2ee7`; **[M]** measured by a script on that commit (method in §10); **[S]** tried on a throwaway PostgreSQL 16, or in a small model of the checks, on 22 Dec 2026 (§10); **[U]** unverified.
@@ -215,7 +215,7 @@ The Governance audit pane becomes the single view:
 
 ### 4.10 A feed for the customer's monitoring (Wave 4)
 
-`GET /api/v1/governance/audit/feed` returns sealed rows from a cursor, for a server key that a workspace admin makes with a new `audit:read` scope and nothing else. The cursor is the seal's number and the row's place in it, never the row's id or time, because a late row would be missed. If retention has removed rows the reader had not reached, the answer says so and gives the receipt. Rows with no workspace are for the install's operator only. Delivery to a security monitoring system or write-once storage reads this feed. How far behind it is shows on the status line.
+`GET /api/v1/governance/audit/feed` returns sealed rows from a cursor, for a server key that a workspace admin makes with a new `audit:read` scope and nothing else. The cursor is the seal's number and the row's place in it, never the row's id or time, because a late row would be missed. If retention has removed rows the reader had not reached, the answer says so and gives the receipt. Rows with no workspace are for the install's operator only. Delivery to a security monitoring system or write-once storage reads this feed. A copy elsewhere is out of reach of an erasure, so an erasure leaves a row, `audit:person_erased`, that says how many rows it emptied and not whose (GDPR Art. 19). How far behind it is shows on the status line.
 
 ## 5. By edition
 
@@ -263,7 +263,7 @@ Ship these in order. US-201 to US-203 go in one release, because the guard stops
 - **US-302 Evidence export.** *Done when:* CI runs the checking script on a good export and on tampered ones, and it gives the right answer for each.
 - **US-303 Legal hold and longer windows.** *Done when:* retention skips held rows and honours a workspace's longer window, and an erasure or purge under hold waits and is reported as held.
 - **US-304 Retention for the other logs.** *Done when:* every log in G10 has a window, and free text, errors and SQL are cleared on a shorter one.
-- **US-305 Status line and access log.** *Done when:* the line shows last sealed, last checked, failed writes, holds and window, and reading or exporting the log leaves a row.
+- **US-305 Status line and access log.** *Done when:* the line shows last sealed, last checked, failed writes, holds and window, and reading or exporting the log leaves a row. As built, a log that nobody checked for a week is checked by itself, so that "last checked" means something.
 
 ### Wave 4: it reaches the customer's systems
 

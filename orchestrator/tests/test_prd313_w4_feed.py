@@ -24,7 +24,7 @@ from core.services.api_key_service import ApiKeyService
 from core.workspaces.audit import AuditLog, AuditService
 from core.workspaces.audit_canonical import row_hash
 from core.workspaces.audit_maintenance import RETENTION, maintenance
-from services import audit_retention
+from services import audit_feed, audit_retention
 from services.audit_check import snapshot
 from services.audit_erasure import erase_person
 from services.audit_feed import AnotherLog, Cursor, read_feed
@@ -185,7 +185,7 @@ def test_the_reader_is_told_which_seals_expired_first(db, world):
     for start, seals in ((None, {"first": 1, "last": 2}), (after, {"first": 1, "last": 2}),
                          (Cursor(1, None, after.seal_hash), {"first": 2, "last": 2})):
         page = _read(world, start)
-        assert page.rows[0]["id"] == new[0] and page.removed["seals"] == seals and page.missing is None, start
+        assert page.rows[0]["id"] == new[0] and (page.removed["seals"], page.removed["rows"], page.missing) == (seals, None, None), start
         assert [each["kind"] for each in page.removed["receipts"]] == ["seals_expired"]
     assert len(first) == 3
 
@@ -222,6 +222,26 @@ def test_a_seal_that_somebody_removed_is_missing(db, world):
     db.commit()
     page = _read(world)
     assert len(page.rows) == 2 and page.removed is None and page.missing["seals"] == 1
+
+
+def test_a_receipt_that_cannot_be_checked_says_so(db, world, monkeypatch):
+    _write(db, world, 1, at=datetime.utcnow() - A_YEAR)
+    _write(db, world, 1)
+    seal_new_rows(db)
+    audit_retention.sweep_expired_audit_logs(db)
+    assert [each["verified"] for each in _read(world).removed["receipts"]] == [True]
+    monkeypatch.setattr(config, "AUDIT_SIGNING_KEY", "another-" + "k" * 32)
+    assert [each["verified"] for each in _read(world).removed["receipts"]] == [False]
+
+
+def test_a_page_ends_before_it_is_too_big(db, world, monkeypatch):
+    monkeypatch.setattr(audit_feed, "_MOST_TEXT", 250)
+    ids = _write(db, world, 5, details={"said": "x" * 100})
+    seal_new_rows(db)
+    page = _read(world)
+    assert len(page.rows) == 2 and page.more and _all(world, limit=1000)[0] == ids
+    monkeypatch.setattr(audit_feed, "_MOST_TEXT", 1)
+    assert _all(world, limit=1000)[0] == ids  # one at least
 
 
 def test_an_unsigned_receipt_explains_nothing_in_a_signed_log(db, world):
@@ -294,6 +314,37 @@ def test_a_modules_key_is_refused(db, world, client):
     assert _ask(client, made["key"]).status_code == 403
 
 
+def test_the_routes_that_ask_for_no_scope_refuse_the_key(db, world, monkeypatch):
+    """The widget plane takes any key of the workspace, and some of its routes ask for no scope."""
+    from api.widgets.blog import router as blog
+    from api.widgets.callback import router as callback
+    from api.widgets.config import router as widget_config
+    from api.widgets.session import router as session
+
+    monkeypatch.setattr("api.widgets.session.WIDGET_TOKEN_SECRET", "planted-" + "w" * 32)
+    app, routers = FastAPI(), (blog, callback, widget_config, session)
+    for each in routers:
+        app.include_router(each)
+    plain, key = TestClient(app), _mint(db, world, AUDIT_READ)["key"]
+    signed_in = {"Authorization": f"Bearer {key}"}
+    body = {"api_key": key, "phone": "+447700900123", "session_id": "s", "name": "x"}
+    asked = {f"{method} {route.path}": plain.request(method, route.path.replace("{slug}", "a"), headers=signed_in, json=body)
+             for each in routers for route in each.routes for method in route.methods - {"HEAD", "OPTIONS"}}
+    assert len(asked) >= 4
+    assert {route: answer.status_code for route, answer in asked.items() if answer.status_code not in (401, 403)} == {}
+
+
+def test_every_place_that_takes_a_key_is_known():
+    """A new one has to ask for a scope, or refuse this key as the widget plane does."""
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    takes = {path.relative_to(root).as_posix(): path.read_text() for folder in ("api", "core", "modules", "services", "consumers")
+             for path in (root / folder).rglob("*.py") if ".validate_api_key(" in path.read_text()}
+    assert sorted(takes) == ["api/widgets/auth.py", "api/widgets/blog.py", "api/widgets/session.py", "core/auth/hybrid.py"]
+    assert all(text.count(".validate_api_key(") == text.count("    refuse_on_widget_plane(") for path, text in takes.items() if "widgets" in path)
+
+
 def test_no_other_route_takes_the_scope():
     """What the key can reach is what asks for its scope, and that is the feed."""
     from pathlib import Path
@@ -301,8 +352,8 @@ def test_no_other_route_takes_the_scope():
     root = Path(__file__).resolve().parents[1]
     asks = [path.relative_to(root).as_posix() for folder in ("api", "core", "modules", "services", "consumers") for path in (root / folder).rglob("*.py")
             if re.search(r"\bAUDIT_READ\b|[\"']audit:read[\"']", path.read_text())]
-    assert sorted(asks) == ["api/admin_products.py", "api/api_keys.py", "api/audit_feed.py", "core/auth/scope_descriptions.py",
-                            "core/auth/scopes.py", "services/audit_state.py"]
+    assert sorted(asks) == ["api/admin_products.py", "api/api_keys.py", "api/audit_feed.py", "core/auth/module_key_gate.py", "core/auth/scope_descriptions.py",
+                            "core/auth/scopes.py", "services/audit_state.py", "services/module_host/manifest.py"]
 
 
 def test_the_scope_goes_on_a_key_alone():
@@ -365,6 +416,9 @@ def test_the_state_says_how_far_behind_a_reader_is(db, world, client):
     assert not second["more"] and state(db, world.workspace)["feeds"][0]["more_since"] is None
     seal_new_rows(db)  # the row that says it was read
     assert state(db, world.workspace)["feeds"][0]["more_since"]
+    db.execute(text("UPDATE sdk_api_keys SET expires_at = now() - interval '1 day' WHERE id = CAST(:id AS uuid)"), {"id": made["id"]})
+    db.commit()
+    assert state(db, world.workspace)["feeds"][0]["more_since"]  # it stopped, and that is what to know
     assert ApiKeyService.revoke_api_key(db, uuid.UUID(made["id"]), uuid.UUID(world.workspace))
     assert state(db, world.workspace)["feeds"] == []
 
