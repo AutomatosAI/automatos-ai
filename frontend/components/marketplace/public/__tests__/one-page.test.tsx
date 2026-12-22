@@ -2,7 +2,8 @@
  * One Marketplace page for everyone (PRD-270 §5.7) — /marketplace signed out on SaaS is the member
  * page, MarketplaceHomepage, under the visitor header, drawn from the public reads.
  *
- * - the header's counts, the Featured hero and rail, and Popular in place of "Recommended for You";
+ * - the header's counts, and behind one button the Featured hero and rail, and Popular in place of "Recommended for
+ *   You" (PRD-315 4.6);
  * - every tab renders its real member cards from the public reads, read-only;
  * - every add (an agent's, a Playbook's, a plugin's, a skill's, a featured item's,
  *   a package's and a theme's) goes to sign-in carrying the item's link, and
@@ -63,7 +64,7 @@ import { RETURN_PATH_STORAGE_KEY, STUDIO_SITE_URL, marketplaceItemPath, signInUr
 
 import { ADD_TO_WORKSPACE, INSTALLED_BADGE, INSTALLED_HEADING, UPDATE_BADGE } from '../../themes/listing-format'
 import { PUBLISH_THEME } from '../../themes/publish-theme'
-import { NO_ITEM_MATCHES, POPULAR_TITLE, VISITOR_LEDE } from '../copy'
+import { FEATURED_AND_POPULAR, NO_ITEM_MATCHES, POPULAR_TITLE, VISITOR_LEDE } from '../copy'
 import { MarketplacePage } from '../marketplace-page'
 import { PLUGIN_ID, PUBLIC_REQUEST, publicAnswerFor } from './one-page-fixtures'
 
@@ -86,6 +87,11 @@ function chooseTab(name: string) {
   const tab = screen.getByRole('tab', { name })
   fireEvent.mouseDown(tab) // Radix Tabs activates on mouse down
   fireEvent.click(tab)
+}
+
+/** Featured and Popular are closed at first (PRD-315 4.6). */
+async function openFeatured() {
+  fireEvent.click(await screen.findByRole('button', { name: FEATURED_AND_POPULAR }))
 }
 
 /** The innermost open tab panel (Capabilities holds its own Plugins / Skills panels). */
@@ -121,6 +127,7 @@ beforeEach(() => {
   clerkUseAuth.mockReturnValue({ isLoaded: true, isSignedIn: false })
   providerWorkspace.mockReset()
   window.sessionStorage.clear()
+  window.localStorage.clear()
 })
 
 afterEach(() => {
@@ -146,7 +153,9 @@ describe('the page signed out (one page for everyone)', () => {
 
     expect(await screen.findByText('100 items')).toBeInTheDocument()
     expect(screen.getByText(/113 installs/)).toBeInTheDocument()
-    expect(await screen.findByRole('heading', { name: 'Featured' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Featured' })).not.toBeInTheDocument()
+    await openFeatured()
+    expect(screen.getByRole('heading', { name: 'Featured' })).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Research Assistant' })).toBeInTheDocument()
     expect(screen.getByText('v1.0.0')).toBeInTheDocument()
     expect(screen.getByText('40 installs')).toBeInTheDocument()
@@ -184,7 +193,8 @@ describe('the page signed out (one page for everyone)', () => {
   it('a featured item opens the item dialog from the public reads; its Add goes to sign-in', async () => {
     renderPage()
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Install' }))
+    await openFeatured()
+    fireEvent.click(screen.getByRole('button', { name: 'Install' }))
     const dialog = await loadedDialog('by Automatos')
     expect(within(dialog).getByText('NOTION')).toBeInTheDocument() // its required app, as the member dialog lists tools
     expect(within(dialog).queryByText(/installs/)).not.toBeInTheDocument()

@@ -544,7 +544,8 @@ On the hosted edition, `/marketplace` is public: anyone can browse it signed out
 the same page under a slim header, reading only the public routes (`components/marketplace/access/`).
 
 - **What a visitor sees:** the same page, read-only. The item and install counts (`/counts`), the Featured hero and
-  rail and a **Popular** strip in place of the personal "Recommended for You" (`/featured`), the Themes storefront
+  rail and a **Popular** strip in place of the personal "Recommended for You" (`/featured`), both behind one button at
+  the end of the tabs, the Themes storefront
   from the catalogue, with its web and phone screenshots, and the other tabs (Packages, Agents,
   Playbooks, and Capabilities' plugins and skills) from `GET /api/public/marketplace/<type>`, which answers
   each type's approved Marketplace rows with display fields only. Nothing a workspace holds is shown: no installed

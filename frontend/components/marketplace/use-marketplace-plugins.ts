@@ -12,6 +12,8 @@ import type { PluginSummary } from './plugin-types'
 const PAGE_SIZE = 100
 const SHOWN_STEP = 20
 const PLUGINS_KEY = ['marketplace', 'plugins'] as const
+/** The order the tab opens in. */
+export const POPULAR_ORDER = 'popular'
 
 interface PluginPage {
   readonly items: PluginSummary[]
@@ -51,6 +53,15 @@ function withEnableCount(data: InfiniteData<PluginPage> | undefined, pluginId: s
   return { ...data, pages: data.pages.map((page) => ({ ...page, items: page.items.map(moved) })) }
 }
 
+/**
+ * PRD-315 4.7: the featured plugins lead a page of the opening view (every category, most popular first), because the
+ * tab has no row of its own for them. A chosen category or order is left as asked. Each page is put in order by itself,
+ * so a page read later never moves a card already on screen.
+ */
+function featuredFirst(items: readonly PluginSummary[]): PluginSummary[] {
+  return [...items.filter((plugin) => plugin.is_featured), ...items.filter((plugin) => !plugin.is_featured)]
+}
+
 /** The approved plugins, a server page at a time, once each: two pages may both hold one the order moved. */
 function useApprovedPlugins({ category, sort }: Pick<PluginsQuery, 'category' | 'sort'>) {
   const queryKey = [...PLUGINS_KEY, category, sort]
@@ -60,10 +71,11 @@ function useApprovedPlugins({ category, sort }: Pick<PluginsQuery, 'category' | 
       apiClient.listPlugins({ category: category ?? undefined, sort, page: Number(pageParam), limit: PAGE_SIZE }) as Promise<PluginPage>,
     getNextPageParam: (last, pages) => (pages.length * PAGE_SIZE < last.total ? pages.length + 1 : undefined),
   })
+  const openingView = category === null && sort === POPULAR_ORDER
   const plugins = useMemo(() => {
-    const items = query.data?.pages.flatMap((page) => page.items) ?? []
+    const items = query.data?.pages.flatMap((page) => (openingView ? featuredFirst(page.items) : page.items)) ?? []
     return [...new Map(items.map((plugin) => [plugin.id, plugin])).values()]
-  }, [query.data])
+  }, [query.data, openingView])
   return { query, queryKey, plugins, total: query.data?.pages[0]?.total ?? 0 }
 }
 
@@ -114,7 +126,6 @@ export function useMarketplacePlugins({ category, sort, search, isAdmin }: Plugi
   return {
     all,
     shown: searching ? all.filter((plugin) => matches(plugin, text)) : [...shownPlugins, ...pending],
-    featured: plugins.filter((plugin) => plugin.is_featured),
     /** How many there are to choose from in this category, loaded or not. */
     available: total + pending.length,
     isLoading: query.isLoading,

@@ -12,8 +12,6 @@ import {
   Zap,
   Cpu,
   ArrowUpDown,
-  MoreVertical,
-  Eye,
   Github,
   Upload,
 } from 'lucide-react'
@@ -21,12 +19,6 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { ErrorState, StatusBadge } from '@/components/shared'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
 import { Separator } from '@/components/ui/separator'
 import {
   Select,
@@ -48,7 +40,8 @@ import { CloudItemBadges } from './cloud/cloud-item-badges'
 import { ListEnd } from '@/components/shared/list-end'
 import type { PluginCategory, PluginSummary } from './plugin-types'
 import { useMarketplaceAccess } from './access/marketplace-access'
-import { useMarketplacePlugins } from './use-marketplace-plugins'
+import { FEATURED_TITLE } from './public/copy'
+import { POPULAR_ORDER, useMarketplacePlugins } from './use-marketplace-plugins'
 
 // ===================================================================
 // Types
@@ -79,7 +72,7 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
   const [categories, setCategories] = useState<PluginCategory[]>([])
   const [enabledPluginIds, setEnabledPluginIds] = useState<Set<string>>(new Set())
   const [selectedCategory, setSelectedCategory] = useState(ALL_CATEGORIES)
-  const [sortBy, setSortBy] = useState('popular')
+  const [sortBy, setSortBy] = useState<string>(POPULAR_ORDER)
   const [enablingId, setEnablingId] = useState<string | null>(null)
   const [selectedPluginId, setSelectedPluginId] = useState<string | null>(null)
   const [approvingId, setApprovingId] = useState<string | null>(null)
@@ -133,7 +126,7 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
     search: searchQuery,
     isAdmin,
   })
-  const { featured: featuredPlugins, shown: filteredPlugins, refresh: fetchAllPlugins } = catalogue
+  const { shown: filteredPlugins, refresh: fetchAllPlugins } = catalogue
 
   // Admin action handlers
   const handleApprove = async (pluginId: string) => {
@@ -276,15 +269,12 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
 
   return (
     <div className="space-y-6">
-      {/* Header Stats */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h3 className="text-xl font-semibold">Capabilities Marketplace</h3>
-          <p className="text-sm text-muted-foreground">
-            Teach your agents new skills with community-curated capabilities
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
+      {/* PRD-315 4.7: the page's title is the only one, so this row is what the tab is for, the counts and the import. */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-sm text-muted-foreground">
+          Teach your agents new skills with community-curated capabilities
+        </p>
+        <div className="flex flex-wrap items-center gap-3">
           {isAdmin && (
             <Button
               variant="outline"
@@ -305,29 +295,6 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
           </StatusBadge>
         </div>
       </div>
-
-      {/* Featured Plugins Section */}
-      {featuredPlugins.length > 0 && selectedCategory === ALL_CATEGORIES && !searchQuery && (
-        <div className="space-y-3">
-          <div className="flex items-center gap-2">
-            <Star className="w-4 h-4 text-primary" />
-            <h4 className="text-sm font-semibold text-primary uppercase tracking-wider">Featured Capabilities</h4>
-          </div>
-          <div className="flex gap-4 overflow-x-auto pb-2 scrollbar-thin scrollbar-thumb-secondary scrollbar-track-transparent">
-            {featuredPlugins.map((plugin) => (
-              <FeaturedPluginCard
-                key={plugin.id}
-                plugin={plugin}
-                isEnabled={enabledPluginIds.has(plugin.id)}
-                isEnabling={enablingId === plugin.id}
-                onEnable={() => handleEnable(plugin.id, plugin.name)}
-                onClick={() => setSelectedPluginId(plugin.id)}
-                globalIcon={globalPluginIcon}
-              />
-            ))}
-          </div>
-        </div>
-      )}
 
       {/* Category Filter Pills + Sort */}
       <div className="flex items-center justify-between gap-4">
@@ -369,7 +336,7 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="popular">Popular</SelectItem>
+              <SelectItem value={POPULAR_ORDER}>Popular</SelectItem>
               <SelectItem value="newest">Newest</SelectItem>
               <SelectItem value="name">Name</SelectItem>
             </SelectContent>
@@ -425,6 +392,7 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="font-semibold text-sm truncate">{plugin.name}</span>
+                        {plugin.is_featured && <FeaturedMark />}
                         {plugin.category_name && (
                           <Badge variant="outline" className="text-[10px] shrink-0">{plugin.category_name}</Badge>
                         )}
@@ -519,111 +487,9 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
   )
 }
 
-// ===================================================================
-// Featured Plugin Card (Horizontal scroll row)
-// ===================================================================
-
-interface FeaturedPluginCardProps {
-  plugin: PluginSummary
-  isEnabled: boolean
-  isEnabling: boolean
-  onEnable: () => void
-  onClick: () => void
-  globalIcon?: string | null
-}
-
-function FeaturedPluginCard({
-  plugin,
-  isEnabled,
-  isEnabling,
-  onEnable,
-  onClick,
-  globalIcon,
-}: FeaturedPluginCardProps) {
-  return (
-    <Card
-      className="min-w-[300px] max-w-[340px] flex-shrink-0 bg-gradient-to-br from-primary/10 to-secondary/30 border-primary/20 hover:border-primary/20 transition-all duration-300 cursor-pointer"
-      onClick={onClick}
-    >
-      <CardContent className="p-4 space-y-3">
-        <div className="flex items-start justify-between">
-          <div className="flex items-center gap-3 flex-1 min-w-0">
-            {globalIcon ? (
-              <PremiumIcon name={globalIcon} size={32} className="shrink-0" />
-            ) : (
-              <Sparkles className="w-8 h-8 text-primary shrink-0" />
-            )}
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2">
-                <h4 className="font-semibold text-foreground truncate">{plugin.name}</h4>
-                <StatusBadge size="sm" status="primary" className="flex-shrink-0">
-                  <Star className="w-2.5 h-2.5 mr-0.5" />
-                  Featured
-                </StatusBadge>
-              </div>
-              <p className="text-xs text-muted-foreground">v{plugin.version}</p>
-              <CloudItemBadges kind="plugin" id={plugin.id} className="mt-1" />
-            </div>
-          </div>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button aria-label="Plugin actions" variant="ghost" size="sm" className="h-8 w-8 p-0 flex-shrink-0" onClick={(e) => e.stopPropagation()}>
-                <MoreVertical className="h-4 w-4" aria-hidden="true" />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onClick() }}>
-                <Eye className="w-4 h-4 mr-2" />
-                View Details
-              </DropdownMenuItem>
-              {!isEnabled && (
-                <DropdownMenuItem onClick={(e) => { e.stopPropagation(); onEnable() }} disabled={isEnabling}>
-                  <Sparkles className="w-4 h-4 mr-2" />
-                  {isEnabling ? 'Enabling...' : 'Enable for Workspace'}
-                </DropdownMenuItem>
-              )}
-              {isEnabled && (
-                <DropdownMenuItem disabled>
-                  <CheckCircle className="w-4 h-4 mr-2" />
-                  Enabled
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-
-        <p className="text-sm text-muted-foreground line-clamp-2">
-          {plugin.description || 'No description available'}
-        </p>
-
-        <div className="flex items-center gap-3 text-xs text-muted-foreground">
-          {plugin.skills_count > 0 && (
-            <div className="flex items-center gap-1">
-              <Terminal className="w-3 h-3" />
-              <span>{plugin.skills_count} skills</span>
-            </div>
-          )}
-          {plugin.commands_count > 0 && (
-            <div className="flex items-center gap-1">
-              <Zap className="w-3 h-3" />
-              <span>{plugin.commands_count} cmds</span>
-            </div>
-          )}
-          {plugin.agents_count > 0 && (
-            <div className="flex items-center gap-1">
-              <Cpu className="w-3 h-3" />
-              <span>{plugin.agents_count} agents</span>
-            </div>
-          )}
-          <div className="flex items-center gap-1">
-            <Download className="w-3 h-3" />
-            <span>{plugin.enable_count}</span>
-          </div>
-        </div>
-
-      </CardContent>
-    </Card>
-  )
+/** The star on a featured plugin, in the grid and in the list. */
+function FeaturedMark() {
+  return <Star role="img" aria-label={FEATURED_TITLE} className="w-3.5 h-3.5 text-primary flex-shrink-0" />
 }
 
 // ===================================================================
@@ -689,9 +555,7 @@ export function PluginCard({
                   <h3 className="font-semibold text-foreground line-clamp-1">
                     {plugin.name}
                   </h3>
-                  {plugin.is_featured && (
-                    <Star className="w-3.5 h-3.5 text-primary flex-shrink-0" />
-                  )}
+                  {plugin.is_featured && <FeaturedMark />}
                 </div>
                 <p className="text-xs text-muted-foreground">
                   v{plugin.version}

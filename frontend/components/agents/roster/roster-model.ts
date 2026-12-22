@@ -97,28 +97,50 @@ export function cardLabel(entry: RosterEntry, pinnedWord: string): string {
   return [entry.agent.name, entry.status.word, reason, entry.pinned ? pinnedWord : null].filter(Boolean).join(', ')
 }
 
-interface PerformanceRead {
-  readonly success_rate?: number | null
-  readonly tasks_completed?: number | null
-}
+type StoredNumbers = Readonly<Record<string, unknown>>
 
-function performanceOf(agent: PageAgent): PerformanceRead {
-  const value = agent.raw.performance_metrics
-  return typeof value === 'object' && value !== null ? (value as PerformanceRead) : {}
+/** One of the record's stored sets of numbers, or an empty one. */
+function numbersOf(agent: PageAgent, field: 'performance_metrics' | 'model_usage_stats'): StoredNumbers {
+  const value = agent.raw[field]
+  return typeof value === 'object' && value !== null ? (value as StoredNumbers) : {}
 }
 
 /** The success rate as a fraction (0 to 1), or null when the agent has none. */
 export function successRateOf(agent: PageAgent): number | null {
-  const rate = performanceOf(agent).success_rate
+  const rate = numbersOf(agent, 'performance_metrics').success_rate
   return typeof rate === 'number' && Number.isFinite(rate) ? rate : null
 }
 
 export function tasksCompletedOf(agent: PageAgent): number {
-  const tasks = performanceOf(agent).tasks_completed
+  const tasks = numbersOf(agent, 'performance_metrics').tasks_completed
   return typeof tasks === 'number' && Number.isFinite(tasks) ? tasks : 0
 }
 
-/** Tools, skills and plugins together. */
-export function capabilityCountOf(agent: PageAgent): number {
-  return agent.tools.length + agent.skills.length + agent.plugins.length
+/** A time that ends in its offset ("Z" or "+01:00"). */
+const HAS_OFFSET = /(?:Z|[+-]\d{2}:?\d{2})$/i
+
+/** A stored time in milliseconds, or null. The model's own time is stored in UTC with no offset, so it is read as UTC. */
+function storedTime(value: unknown): number | null {
+  if (typeof value !== 'string' || !value) return null
+  const time = new Date(HAS_OFFSET.test(value) ? value : `${value}Z`).getTime()
+  return Number.isNaN(time) ? null : time
+}
+
+/** When the agent last ran: its last task or its last model call, the later of the two; null when it never did. */
+export function lastRunOf(agent: PageAgent): string | null {
+  const times = [
+    storedTime(numbersOf(agent, 'performance_metrics').last_task_at),
+    storedTime(numbersOf(agent, 'model_usage_stats').last_used_at),
+  ].filter((time): time is number => time !== null)
+  return times.length > 0 ? new Date(Math.max(...times)).toISOString() : null
+}
+
+/** The success rate of an agent that has run; null for a rate with no work behind it. */
+export function provenSuccessRateOf(agent: PageAgent): number | null {
+  return lastRunOf(agent) || tasksCompletedOf(agent) > 0 ? successRateOf(agent) : null
+}
+
+/** The agent's team, or an empty string. */
+export function teamOf(agent: PageAgent): string {
+  return typeof agent.raw.team === 'string' ? agent.raw.team.trim() : ''
 }

@@ -8,8 +8,8 @@ import type { AgentCannotRun, CannotRunRead } from '@/components/settings/models
 import { asPageAgent } from '../../page/agent-page-types'
 import type { PageAgent } from '../../page/agent-page-types'
 import {
-  cardLabel, effectiveFilter, filterOffered, reasonLine, roleLine, rosterCounts, rosterEntries, successRateOf,
-  tasksCompletedOf, visibleEntries,
+  cardLabel, effectiveFilter, filterOffered, lastRunOf, provenSuccessRateOf, reasonLine, roleLine, rosterCounts,
+  rosterEntries, successRateOf, tasksCompletedOf, teamOf, visibleEntries,
 } from '../roster-model'
 
 const CREDIT = "Can't run now: your AI credit ran out. Top up the AI provider account."
@@ -113,5 +113,27 @@ describe('the lines a card shows', () => {
     expect(tasksCompletedOf(measured)).toBe(12)
     expect(successRateOf(AGENTS[0])).toBeNull()
     expect(tasksCompletedOf(AGENTS[0])).toBe(0)
+  })
+
+  it('takes the last run from the last task or the last model call, the later of the two (PRD-315 4.14)', () => {
+    const ran = (task: unknown, call: unknown) => lastRunOf(
+      agent(9, 'Measured', { performance_metrics: { last_task_at: task }, model_usage_stats: { last_used_at: call } }),
+    )
+    expect(ran('2026-06-10T12:00:00+02:00', undefined)).toBe('2026-06-10T10:00:00.000Z')
+    // The model call's time is stored in UTC and says no offset.
+    expect(ran(undefined, '2026-06-10T11:30:00.123456')).toBe('2026-06-10T11:30:00.123Z')
+    expect(ran('2026-06-10T10:00:00Z', '2026-06-10T11:30:00')).toBe('2026-06-10T11:30:00.000Z')
+    expect(ran('2026-06-10T12:00:00Z', '2026-06-10T11:30:00')).toBe('2026-06-10T12:00:00.000Z')
+    expect(ran('soon', null)).toBeNull()
+    expect(lastRunOf(AGENTS[0])).toBeNull()
+  })
+
+  it('gives a success rate only to an agent that has run, and a team only when it has one (PRD-315 4.14)', () => {
+    const rated = (more: Record<string, unknown>) => agent(9, 'Measured', { performance_metrics: { success_rate: 0, ...more } })
+    expect(provenSuccessRateOf(rated({}))).toBeNull()
+    expect(provenSuccessRateOf(rated({ tasks_completed: 3 }))).toBe(0)
+    expect(provenSuccessRateOf(rated({ last_task_at: '2026-06-10T10:00:00Z' }))).toBe(0)
+    expect(teamOf(agent(9, 'Measured', { team: ' Finance ' }))).toBe('Finance')
+    expect(teamOf(agent(9, 'Measured', { team: null }))).toBe('')
   })
 })
