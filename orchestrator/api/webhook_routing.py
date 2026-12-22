@@ -118,13 +118,15 @@ async def _platform_tool(message: InboundMessage, actions: InboundActions) -> Op
     if not extract_inbound_text(message.body).strip():
         return None
     try:
-        return await _run_platform_tool(message, actions)
-    except Exception:  # noqa: BLE001 — logged; the message goes on to the router
+        matched = _match_platform_tool(message)
+    except Exception:  # noqa: BLE001 — logged; nothing has run yet, so the message goes on to the router
         logger.exception("[webhook/ws] Platform tool interception failed, continuing to router")
         return None
+    return None if matched is None else await _run_platform_tool(message, actions, *matched)
 
 
-async def _run_platform_tool(message: InboundMessage, actions: InboundActions) -> Optional[Answer]:
+def _match_platform_tool(message: InboundMessage) -> Optional[Tuple[str, int]]:
+    """The platform tool the message asks for and the agent that runs it; None for neither."""
     from consumers.chatbot.auto import AutoBrain
     from core.models.core import Agent as AgentModel
 
@@ -138,9 +140,18 @@ async def _run_platform_tool(message: InboundMessage, actions: InboundActions) -
         AgentModel.is_system_agent.is_(True),
         AgentModel.status == "active",
     ).first()
-    if not auto_agent:
-        return None
-    result, delivered = await _execute(message, actions, auto_agent.id)
+    return (platform_tool, auto_agent.id) if auto_agent else None
+
+
+async def _run_platform_tool(
+    message: InboundMessage, actions: InboundActions, platform_tool: str, agent_id: int,
+) -> Answer:
+    """Runs Auto on the message. A failure is answered here: once the agent has started, the message never
+    goes on to the router, which would run an agent on it a second time."""
+    try:
+        result, delivered = await _execute(message, actions, agent_id)
+    except Exception:  # noqa: BLE001 — logged; the sender and the caller are told it failed
+        return await _execution_failed(message, actions, "platform_tool", agent_id)
     return {
         "status": "completed",
         "routed": True,
@@ -149,6 +160,21 @@ async def _run_platform_tool(message: InboundMessage, actions: InboundActions) -
         "platform": message.platform,
         "reply_delivered": delivered,
         "result": result,
+    }
+
+
+async def _execution_failed(
+    message: InboundMessage, actions: InboundActions, route_type: str, agent_id: int,
+) -> Answer:
+    """Logs the failure being handled, tells the sender and answers it. Call from an ``except`` block."""
+    logger.exception("[webhook/ws] %s execution failed (agent=%s)", route_type, agent_id)
+    await _reply(message, actions, FAILED_REPLY)
+    return {
+        "status": "error",
+        "routed": True,
+        "route_type": route_type,
+        "agent_id": agent_id,
+        "error": f"{route_type.replace('_', ' ').capitalize()} execution failed",
     }
 
 
@@ -177,15 +203,7 @@ async def _run_agent(message: InboundMessage, actions: InboundActions, decision:
     try:
         result, delivered = await _execute(message, actions, agent_id)
     except Exception:  # noqa: BLE001 — logged; the sender and the caller are told it failed
-        logger.exception("[webhook/ws] %s execution failed (agent=%s)", decision.route_type, agent_id)
-        await _reply(message, actions, FAILED_REPLY)
-        return {
-            "status": "error",
-            "routed": True,
-            "route_type": decision.route_type,
-            "agent_id": agent_id,
-            "error": f"{decision.route_type.capitalize()} execution failed",
-        }
+        return await _execution_failed(message, actions, decision.route_type, agent_id)
     return {
         "status": "completed",
         "routed": True,

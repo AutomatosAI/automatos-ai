@@ -398,13 +398,9 @@ def _routed_answer(db, channel_id, monkeypatch, outcomes, *, platform_tool=False
     async def decide(message):
         return SimpleNamespace(route_type="agent", agent_id=7, confidence=1.0, reasoning="")
 
-    async def as_platform_tool(message, actions):
-        _, delivered = await webhook_routing._execute(message, actions, 7)
-        return {"status": "completed", "reply_delivered": delivered}
-
     monkeypatch.setattr(webhook_routing, "_decide", decide)
     if platform_tool:
-        monkeypatch.setattr(webhook_routing, "_run_platform_tool", as_platform_tool)
+        monkeypatch.setattr(webhook_routing, "_match_platform_tool", lambda message: ("tasks", 7))
     asked = _sender(monkeypatch, outcomes)
     monkeypatch.setattr("core.database.database.SessionLocal", lambda: _Kept(db))
     workspace_id = row_of(db, channel_id).workspace_id
@@ -498,3 +494,39 @@ def test_an_interrupted_notice_that_fails_is_saved_to_be_sent_again(slack_db, ch
     assert seen.routed == []
     [job] = _reply_jobs(slack_db)
     assert job.payload["reply"]["text"] == slack_events.INTERRUPTED_REPLY
+
+
+@pytest.mark.parametrize("started", [True, False], ids=["the agent had started", "matching failed"])
+def test_a_platform_tool_only_falls_back_to_the_router_before_its_agent_starts(monkeypatch, started):
+    ran, said = [], []
+
+    async def execute(**asked):
+        ran.append(asked["agent_id"])
+        if asked["agent_id"] == 7:
+            raise RuntimeError("after it started")
+        return {"response": "routed"}
+
+    async def decide(message):
+        return SimpleNamespace(route_type="agent", agent_id=8, confidence=1.0, reasoning="")
+
+    async def reply(words):
+        said.append(words)
+
+    def match(message):
+        if not started:
+            raise RuntimeError("no agent table")
+        return ("tasks", 7)
+
+    monkeypatch.setattr(webhook_routing, "_match_platform_tool", match)
+    monkeypatch.setattr(webhook_routing, "_decide", decide)
+    answer = asyncio.run(webhook_routing.route_inbound(
+        webhook_routing.InboundMessage(
+            db=None, workspace_id=uuid.uuid4(), platform="slack", body=direct_message("show my tasks"),
+            envelope=SimpleNamespace(content="show my tasks", metadata={}), can_reply=True),
+        webhook_routing.InboundActions(
+            execute_agent=execute, dispatch_workflow=None, response_text=lambda result: result["response"],
+            reply=reply)))
+    if started:
+        assert (ran, said, answer["status"]) == ([7], [webhook_routing.FAILED_REPLY], "error")
+    else:
+        assert (ran, said, answer["status"]) == ([8], ["routed"], "completed")
