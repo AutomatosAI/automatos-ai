@@ -12,8 +12,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const auth = vi.hoisted(() => {
   const signOut = vi.fn()
+  const resetNonQueryWorkspaceStores = vi.fn()
   return {
     signOut,
+    resetNonQueryWorkspaceStores,
     router: { push: vi.fn() },
     // One stable object each: a fresh one per render would loop effects.
     clerk: { signOut: (...args: unknown[]) => signOut(...args) },
@@ -26,6 +28,9 @@ const auth = vi.hoisted(() => {
 
 vi.mock('next/navigation', () => ({ useRouter: () => auth.router }))
 vi.mock('@/lib/auth-hooks', () => ({ useUser: () => auth.userState, useClerk: () => auth.clerk }))
+vi.mock('@/components/workspace-provider', () => ({
+  resetNonQueryWorkspaceStores: () => auth.resetNonQueryWorkspaceStores(),
+}))
 vi.mock('@radix-ui/react-dropdown-menu', () => {
   const Pass = ({ children }: { children?: ReactNode }) => <div>{children}</div>
   return {
@@ -55,6 +60,7 @@ afterEach(() => {
   window.sessionStorage.clear()
   setDraftOwner(null)
   auth.signOut.mockReset()
+  auth.resetNonQueryWorkspaceStores.mockReset()
   auth.router.push.mockReset()
   vi.restoreAllMocks()
 })
@@ -98,6 +104,10 @@ describe('Logout', () => {
     fireEvent.click(screen.getByRole('button', { name: /Logout/ }))
 
     await waitFor(() => expect(auth.signOut).toHaveBeenCalledTimes(1))
+    expect(auth.resetNonQueryWorkspaceStores).toHaveBeenCalledTimes(1)
+    expect(auth.resetNonQueryWorkspaceStores.mock.invocationCallOrder[0]).toBeLessThan(
+      auth.signOut.mock.invocationCallOrder[0],
+    )
     expect(window.localStorage.getItem(keptMenuKey('ws-1'))).toBeNull()
     expect(window.localStorage.getItem(keptMenuKey('ws-2'))).toBeNull()
     expect(getMenuState()).toEqual({ status: 'loading', menu: null })
@@ -129,6 +139,7 @@ describe('Logout', () => {
     fireEvent.click(screen.getByRole('button', { name: /Logout/ }))
 
     await waitFor(() => expect(auth.signOut).toHaveBeenCalledTimes(1))
+    expect(auth.resetNonQueryWorkspaceStores).toHaveBeenCalledTimes(1)
     expect(clearSpy).toHaveBeenCalledTimes(1)
     expect(client.getQueryData(['workspace', 'ws-1'])).toBeUndefined()
     expect(client.getQueryData(['agents'])).toBeUndefined()

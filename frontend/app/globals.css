@@ -30,7 +30,11 @@
     /* Light mode: stronger borders for clear surface separation */
     --border: 0 0% 75%;
     --input: 0 0% 75%;
-    --ring: 16 100% 55%;
+    --ring: 16 100% 42%;
+    --focus-ring-color: hsl(var(--ring));
+    --focus-ring-offset-color: hsl(var(--background));
+    --focus-ring-width: 2px;
+    --focus-ring-offset: 2px;
 
     /* App surfaces */
     --background-gradient-from: 0 0% 97%;
@@ -107,6 +111,10 @@
     --border: 0 0% 15%;
     --input: 0 0% 15%;
     --ring: 16 100% 60%;
+    --focus-ring-color: hsl(var(--ring));
+    --focus-ring-offset-color: hsl(var(--background));
+    --focus-ring-width: 2px;
+    --focus-ring-offset: 2px;
 
     --background-gradient-from: 0 0% 4%;
     --background-gradient-to: 0 0% 10%;
@@ -192,6 +200,10 @@
     --border: 40 30% 80%;            /* #dcd2bd */
     --input: 40 30% 80%;
     --ring: 82 30% 33%;              /* #5b6f3a olive @ focus, per microspec */
+    --focus-ring-color: hsl(var(--ring));
+    --focus-ring-offset-color: hsl(var(--background));
+    --focus-ring-width: 2px;
+    --focus-ring-offset: 2px;
 
     /* No background gradient wash — paper is flat */
     --background-gradient-from: 38 50% 92%;
@@ -307,6 +319,10 @@
     --border: 30 10% 22%;
     --input: 30 10% 22%;
     --ring: 82 35% 52%;              /* olive @ focus, lifted */
+    --focus-ring-color: hsl(var(--ring));
+    --focus-ring-offset-color: hsl(var(--background));
+    --focus-ring-width: 2px;
+    --focus-ring-offset: 2px;
     --background-gradient-from: 30 12% 9%;
     --background-gradient-to: 30 12% 9%;
     --glass-border: var(--border);
@@ -639,12 +655,13 @@
     box-shadow: 0 1px 0 hsla(30 50% 18% / 0.05);
   }
 
-  /* Studio: cards-as-buttons get olive @ 18% focus ring (microspec §A2) */
+  /* Studio: WCAG C40 two-color focus-visible ring (outline + inner separation halo) */
   .studio [role="button"]:focus-visible,
   .studio button.glass-card:focus-visible,
   .studio .glass-card[role="button"]:focus-visible {
-    outline: none;
-    box-shadow: 0 0 0 3px hsl(var(--success) / 0.18);
+    outline: var(--focus-ring-width) solid var(--focus-ring-color);
+    outline-offset: var(--focus-ring-offset);
+    box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-offset-color);
   }
 
   /* Gradient text — Studio kills the orange-text trick. Plain ink instead. */
@@ -1631,6 +1648,26 @@
     color: hsl(var(--foreground)); font-weight: 600;
     border-bottom-color: hsl(var(--accent));
   }
+
+  /* Centralized WCAG C40/C45 two-color :focus-visible ring for custom Studio shell & Command Centre controls */
+  .studio .sh-side .sh-toggle:focus-visible,
+  .studio .sh-side .sh-item:focus-visible,
+  .studio .sh-side .sh-chev:focus-visible,
+  .studio .sh-side .sh-sub:focus-visible,
+  .studio .sh-utils .sh-icon-btn:focus-visible,
+  .studio .sh-utils .sh-profile:focus-visible,
+  .studio .sh-cmdk:focus-visible,
+  :is(.studio, .sh-chat) .sh-chat-thread-close:focus-visible,
+  :is(.studio, .cc-page, .cc-cal-root) .cc-btn:focus-visible {
+    outline: var(--focus-ring-width) solid var(--focus-ring-color);
+    outline-offset: var(--focus-ring-offset);
+    box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-offset-color);
+  }
+  :is(.studio, .cc-page) .cc-tab:focus-visible {
+    outline: var(--focus-ring-width) solid var(--focus-ring-color);
+    outline-offset: calc(-1 * var(--focus-ring-offset));
+    box-shadow: inset 0 0 0 calc(var(--focus-ring-width) + var(--focus-ring-offset)) var(--focus-ring-offset-color);
+  }
   :is(.studio, .cc-page) .cc-tab-ct {
     display: inline-flex; align-items: center; justify-content: center;
     min-width: 18px; height: 18px; padding: 0 5px;
@@ -2614,8 +2651,9 @@
     box-shadow: 0 4px 14px rgba(60, 40, 10, 0.06);
   }
   :is(.studio, .cc-page) .entry-card:focus-visible {
-    outline: 2px solid hsl(var(--ring));
-    outline-offset: 2px;
+    outline: var(--focus-ring-width) solid var(--focus-ring-color);
+    outline-offset: var(--focus-ring-offset);
+    box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-offset-color);
   }
   :is(.studio, .cc-page) .entry-card .em {
     width: 36px; height: 36px; border-radius: 8px;
@@ -3221,9 +3259,21 @@
        a 240px box beside the utilities cluster; the headbar is nowrap with
        non-shrinking children, so it would push the profile off the edge. */
     .studio .sh-cmdk {
+      position: relative;
       min-width: 0; width: 30px; padding: 0; justify-content: center;
     }
-    .studio .sh-cmdk > span { display: none; }
+    .studio .sh-cmdk .sh-kbd { display: none; }
+    .studio .sh-cmdk > span:not(.sh-kbd) {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
 
     /* Phone: every Studio control that is tapped is a 44px target (M4).
        Each of these centres its content with flex, so the min-height is the

@@ -21,7 +21,9 @@ from modules.tools.discovery import handlers_dashboard_sources as sources
 from modules.tools.discovery import handlers_dashboards as handlers
 from modules.tools.discovery.dashboard_maker_tools import OUTLINES, tried
 from services.dashboards import feed_run
+from services.dashboards.audit import FEED_TRIED, acts_since
 from services.dashboards.draft import check_draft
+from services.dashboards.feeds import choices as choices_module
 from services.dashboards.feeds.action_fields import input_listing, output_listing
 from services.dashboards.figureless import trial_said
 from services.dashboards.makers import MAKER_KEY, Maker, maker_caller
@@ -200,3 +202,62 @@ def test_a_key_or_an_agent_is_told_the_keys_of_its_own_shape_and_no_length():
 
     assert told["data_outline"] == {"keys": ["value"]} and told["about_outlines"] == OUTLINES
     assert told["answer_outline"] == {"rows": {"list": "…", "first": {"value": "text"}}}
+
+
+# --------------------------------------------------------------------------- a parameter's choices (22 Dec 2026)
+
+SUMMARIES = {"accountSummaries": [{"account": "accounts/1", "propertySummaries": [
+    {"property": "sites/1", "displayName": "Shop web"}, {"property": "sites/2", "displayName": "Blog"}]}]}
+
+
+class _ByAction:
+    """An executor that answers each action its own answer and records the calls, in order."""
+
+    def __init__(self, answers):
+        self.answers, self.calls = answers, []
+
+    async def execute(self, action, params, agent_id, workspace_id, app_name=None, skip_validation=False):
+        self.calls.append(action)
+        return self.answers[action]
+
+
+@pytest.fixture
+def listing(db, ws, report, monkeypatch):
+    """The report's app with a listing action whose things are the report's ``property`` choices."""
+    app, _ = report
+    action = f"{app}_LIST_ACCOUNT_SUMMARIES"
+    f.cache_action(db, app, action)
+    db.commit()
+    source = choices_module.ChoiceSource(app=app, param="property", action=action, rows="/accountSummaries",
+                                         each="/propertySummaries", id="/property", name="/displayName",
+                                         id_form=r"sites/[0-9]+")
+    monkeypatch.setattr(choices_module, "CHOICE_SOURCES", (source,))
+    fake = _ByAction({action: r.result_of(SUMMARIES), report[1]: r.result_of(REPORT)})
+    monkeypatch.setattr(feed_run, "default_executor", lambda: fake)
+    return action, fake
+
+
+def test_the_listing_of_one_report_gives_its_property_choices_read_as_a_trial(db, ws, report, listing):
+    answer = _call(sources.list_dashboard_sources_tool, db, ws, app=report[0], search=report[1])
+
+    assert answer["app"]["choices"] == {"property": [{"id": "sites/1", "name": "Shop web"},
+                                                     {"id": "sites/2", "name": "Blog"}]}
+    assert listing[1].calls == [listing[0]]
+    assert acts_since(db, ws, FEED_TRIED, 60) == 1
+
+
+def test_a_listing_of_several_actions_asks_the_app_nothing(db, ws, report, listing):
+    answer = _call(sources.list_dashboard_sources_tool, db, ws, app=report[0])
+
+    assert "choices" not in answer["app"] and listing[1].calls == []
+
+
+def test_a_listing_action_the_workspace_may_not_run_leaves_the_choices_out_and_says_why(db, ws, report, listing,
+                                                                                       monkeypatch):
+    f.deny(monkeypatch, listing[0])
+
+    answer = _call(sources.list_dashboard_sources_tool, db, ws, app=report[0], search=report[1])
+
+    assert "choices" not in answer["app"] and listing[1].calls == []
+    (said,) = answer["app"]["cut"]
+    assert said.startswith("The choices for property could not be read: ") and listing[0] in said

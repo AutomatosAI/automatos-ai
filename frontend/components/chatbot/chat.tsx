@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button'
 import { useStudioChat as useChat } from '@/lib/chat/use-studio-chat' // PRD-256: + the turn's receipts; PRD-265: + the paused state on load
 import { usePageContext } from '@/lib/page-context'
 import { MessageWithReceipts as Message } from './message-with-receipts' // PRD-256: the receipts above the reply
+import { ChatStatusAnnouncer } from './chat-status-announcer'
 import { MultimodalInput } from '@/components/proactive/composer-with-suggestion' // PRD-264: its box and controls pause while the AI label is hidden; voice never does. PRD-268: + the suggestion pinned above it in the Auto thread
 import { ArtifactViewer } from './artifact-viewer'
 import { generateTitle, generateUUID } from '@/lib/utils'
@@ -1005,6 +1006,7 @@ export function Chat({
 
   return (
     <>
+      <ChatStatusAnnouncer isBusy={isTyping} />
       {/* PRD-222 US-014: deterministic exhausted banner (embeds the power-up
           card, no model call). Renders on the exhausted snapshot OR the typed
           trial_exhausted error from the last send. */}
@@ -1076,6 +1078,11 @@ export function Chat({
                   {/* Messages */}
                   <div
                     ref={messagesContainerRef}
+                    role="log"
+                    aria-live="polite"
+                    aria-relevant="additions"
+                    aria-busy={isTyping}
+                    aria-label="Chat messages"
                     className="flex-1 w-full overflow-y-scroll overflow-x-hidden overscroll-contain"
                     style={{ overflowAnchor: 'none' }}
                   >
@@ -1210,7 +1217,14 @@ export function Chat({
               <ResizablePanel defaultSize={35} minSize={20} maxSize={60}>
                 <div className="relative h-full bg-muted dark:bg-background overflow-hidden">
                   <div className="flex h-full flex-col min-w-0">
-                    <div className="flex-1 w-full overflow-y-scroll overflow-x-hidden">
+                    <div
+                      role="log"
+                      aria-live="polite"
+                      aria-relevant="additions"
+                      aria-busy={isTyping}
+                      aria-label="Chat messages"
+                      className="flex-1 w-full overflow-y-scroll overflow-x-hidden"
+                    >
                       <div className="flex flex-col gap-4 px-4 py-4 min-w-0 break-words">
                         {messages.map((message, index) => (
                           <Message
@@ -1444,6 +1458,11 @@ export function Chat({
           {!showWelcomeCard && (
             <div
               ref={messagesContainerRef}
+              role="log"
+              aria-live="polite"
+              aria-relevant="additions"
+              aria-busy={isTyping}
+              aria-label="Chat messages"
               className="relative z-10 flex-1 overflow-y-scroll overscroll-contain"
               style={{ overflowAnchor: 'none' }}
             >

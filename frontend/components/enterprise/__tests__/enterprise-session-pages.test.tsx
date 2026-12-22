@@ -112,32 +112,7 @@ describe('public pages stay public', () => {
     expect(screen.getByText('the shop window')).toBeTruthy()
   })
 
-  it('renders /safe-mode unblocked on 401 or network failure from /api/v1/auth/me', async () => {
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
-    try {
-      nav.pathname = '/safe-mode'
-      api.get.mockRejectedValueOnce(unauthorized())
-      const first = render(<EnterpriseSessionProvider><p>safe mode recovery</p></EnterpriseSessionProvider>)
-      expect(screen.getByText('safe mode recovery')).toBeTruthy()
-      await waitFor(() => expect(api.get).toHaveBeenCalledWith('/api/v1/auth/me'))
-      expect(screen.getByText('safe mode recovery')).toBeTruthy()
-      expect(screen.queryByText(UNREACHABLE_TITLE)).toBeNull()
-      expect(screen.queryByText(SESSION_ENDED_TITLE)).toBeNull()
-      first.unmount()
-
-      api.get.mockRejectedValueOnce(new Error('Network down'))
-      render(<EnterpriseSessionProvider><p>safe mode recovery</p></EnterpriseSessionProvider>)
-      expect(screen.getByText('safe mode recovery')).toBeTruthy()
-      await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2))
-      expect(screen.getByText('safe mode recovery')).toBeTruthy()
-      expect(screen.queryByText(UNREACHABLE_TITLE)).toBeNull()
-      expect(screen.queryByText(SESSION_ENDED_TITLE)).toBeNull()
-    } finally {
-      errorSpy.mockRestore()
-    }
-  })
-
-  it.each(['/go/pair', '/verify', '/verify/abc'])('skips GET /api/v1/auth/me and logs zero errors on stateless route %s', (path) => {
+  it.each(['/go/pair', '/verify', '/verify/abc', '/safe-mode'])('skips GET /api/v1/auth/me and logs zero errors on stateless route %s', (path) => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
       nav.pathname = path
@@ -146,17 +121,18 @@ describe('public pages stay public', () => {
       expect(screen.getByText('stateless page')).toBeTruthy()
       expect(api.get).not.toHaveBeenCalled()
       expect(errorSpy).not.toHaveBeenCalled()
+      expect(screen.queryByText(UNREACHABLE_TITLE)).toBeNull()
+      expect(screen.queryByText(SESSION_ENDED_TITLE)).toBeNull()
     } finally {
       errorSpy.mockRestore()
     }
   })
 
-  it('suppresses SessionEndedDialog on /safe-mode even when signed in and a 401 fires', async () => {
+  it('suppresses SessionEndedDialog on /safe-mode even when a 401 fires without probing /api/v1/auth/me', async () => {
     nav.pathname = '/safe-mode'
-    api.get.mockResolvedValue(who())
     render(<EnterpriseSessionProvider><p>safe mode recovery</p></EnterpriseSessionProvider>)
     expect(await screen.findByText('safe mode recovery')).toBeTruthy()
-    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/api/v1/auth/me'))
+    expect(api.get).not.toHaveBeenCalled()
 
     act(() => reportUnauthorized({ detail: { code: 'session_ended', reason: 'expired' } }))
     expect(screen.getByText('safe mode recovery')).toBeTruthy()
