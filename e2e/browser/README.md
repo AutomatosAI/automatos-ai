@@ -55,7 +55,7 @@ must start within two screens, and the page must not scroll sideways. Both specs
 `support/page-lengths/open-page.ts`.
 
 Only the reads that fill a page are answered by the specs (`page.route`); the session, the menu and
-the settings come from the real backend, and so do the agents. The sample data is in `support/page-lengths/`, one file per
+the settings come from the real backend. The sample data is in `support/page-lengths/`, one file per
 subject, with invented names only.
 
 **The pictures.** The run's page on GitHub lists `page-pictures` under Artifacts, also when every spec
