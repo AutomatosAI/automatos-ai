@@ -3259,9 +3259,21 @@
        a 240px box beside the utilities cluster; the headbar is nowrap with
        non-shrinking children, so it would push the profile off the edge. */
     .studio .sh-cmdk {
+      position: relative;
       min-width: 0; width: 30px; padding: 0; justify-content: center;
     }
-    .studio .sh-cmdk > span { display: none; }
+    .studio .sh-cmdk .sh-kbd { display: none; }
+    .studio .sh-cmdk > span:not(.sh-kbd) {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
 
     /* Phone: every Studio control that is tapped is a 44px target (M4).
        Each of these centres its content with flex, so the min-height is the
