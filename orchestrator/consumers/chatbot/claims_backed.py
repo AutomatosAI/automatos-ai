@@ -229,6 +229,12 @@ def _starts(*prefixes: str) -> Backs:
     return lambda r: any(stem.startswith(prefixes) for stem in _stems(r))
 
 
+def _exact(*names: str) -> Backs:
+    """An exact tool name after ``_stem`` strips ``platform_`` (Composio slugs never match)."""
+    wanted = frozenset(names)
+    return lambda r: not _composio(r) and _stem(r) in wanted
+
+
 def _has(*words: str) -> Backs:
     """A word in the call's name; in a Composio slug, a whole word ("email" is no "mail")."""
     return lambda r: any(f"{word}_" in _stems(r) if _composio(r) else word in _stem(r) for word in words)
@@ -293,13 +299,14 @@ def _connected(r: Receipt) -> bool:
 # ("I've added a Tasks by status bar chart", "I've changed it to a pie chart"), never "saved" (no tool saves one unasked).
 _DASHBOARD_CHANGED = _starts("draft_dashboard", "compose_dashboard", "change_dashboard")
 _DASHBOARD_MADE = _starts("draft_dashboard", "compose_dashboard", "show_dashboard_tile")
+_SANDBOX_EXEC = _exact("sandbox_exec")
 
 
 # The verb families: the claim's verb → what done write backs it. A verb in none is backed by its
 # stem (``_unfamiliar``, P256-FIX-RVW-36).
 FAMILIES: Tuple[Tuple[FrozenSet[str], Backs], ...] = (
     (frozenset({"created", "built", "generated"}),
-     _any(_starts("create_", "generate_", "make_", "build_", "sandbox_create"), _DASHBOARD_MADE)),
+     _any(_starts("create_", "generate_", "make_", "build_", "sandbox_create"), _SANDBOX_EXEC, _DASHBOARD_MADE)),
     (frozenset({"approved", "closed", "completed", "finished"}), _any(_starts("approve_"), _says("moved to done"))),
     (frozenset({"started", "launched", "kicked", "resumed", "initiated", "triggered"}),
      _any(_starts("start_", "launch_", "execute_", "run_", "resume_", "trigger_", "approve_mission",
@@ -313,13 +320,14 @@ FAMILIES: Tuple[Tuple[FrozenSet[str], Backs], ...] = (
     # F363 (night 10c, FX-007 keeps it): a decision written onto the card the turn made is noted.
     (frozenset({"noted", "remembered", "stored", "memorised", "memorized"}),
      _any(_MEMORY, _starts("create_task", "update_task"))),
-    (frozenset({"saved"}), _any(_MEMORY, _starts("create_", "generate_", "update_", "upload_", "submit_", "save_"))),
+    (frozenset({"saved"}),
+     _any(_MEMORY, _starts("create_", "generate_", "update_", "upload_", "submit_", "save_"), _SANDBOX_EXEC)),
     # P256-FIX-N17-5 (F441): a same-name upload replaces the document (F087), so it is an update; a rule stored
     # with ``replaces`` replaced the old one, so a memory backs "replaced" (never "changed": A697 holds).
     (frozenset({"updated", "changed", "renamed", "reverted", "switched", "edited", "amended", "modified",
                 "adjusted", "fixed", "configured"}),
-     _any(_starts("update_", "configure_", "set_", "edit_", "rename_", "patch_", "revert_", "upload_", "sandbox_exec"),
-          _DASHBOARD_CHANGED)),
+     _any(_starts("update_", "configure_", "set_", "edit_", "rename_", "patch_", "revert_", "upload_"),
+          _SANDBOX_EXEC, _DASHBOARD_CHANGED)),
     (frozenset({"replaced"}),
      _any(_MEMORY, _starts("update_", "configure_", "set_", "edit_", "rename_", "patch_", "revert_", "upload_"),
           _DASHBOARD_CHANGED)),
@@ -327,8 +335,8 @@ FAMILIES: Tuple[Tuple[FrozenSet[str], Backs], ...] = (
      _any(_starts("delete_", "unassign_", "remove_", "cancel_", "archive_", "sandbox_destroy"), _says("moved to cancelled"))),
     # F379 (FX-007 keeps it): "I've removed the tasting notes from the carousel" is an edit of the post.
     (frozenset({"removed"}),
-     _any(_starts("delete_", "unassign_", "remove_", "update_", "edit_", "disconnect_", "sandbox_exec", "sandbox_destroy"),
-          _DASHBOARD_CHANGED)),
+     _any(_starts("delete_", "unassign_", "remove_", "update_", "edit_", "disconnect_", "sandbox_destroy"),
+          _SANDBOX_EXEC, _DASHBOARD_CHANGED)),
     (frozenset({"scheduled"}),
      _any(_starts("schedule_", "create_playbook", "create_schedule", "update_schedule"), _CALENDAR)),
     (frozenset({"assigned"}), _any(_starts("assign_"), _says("agent set", "sent back to its agent"))),
@@ -336,7 +344,8 @@ FAMILIES: Tuple[Tuple[FrozenSet[str], Backs], ...] = (
     (frozenset({"installed"}), _starts("install_")),
     (frozenset({"moved"}), _any(_moved, _DASHBOARD_CHANGED)),
     # P256-FIX-RVW-6: the verbs that said only "work happened" (A697's shape) now need their own kind.
-    (frozenset({"added"}), _any(_starts("add_", "assign_", "create_", "install_"), _DASHBOARD_CHANGED)),
+    (frozenset({"added"}), _any(_starts("add_", "assign_", "create_", "install_"), _SANDBOX_EXEC, _DASHBOARD_CHANGED)),
+    (frozenset({"committed", "pushed", "staged", "branched"}), _SANDBOX_EXEC),
     (frozenset({"paused", "disabled", "enabled", "activated", "deactivated", "turned off", "turned on"}),
      _starts(*_SETTING)),
     # F337 (FX-007 keeps it): "I've set up an invoice template" over a generate_document.

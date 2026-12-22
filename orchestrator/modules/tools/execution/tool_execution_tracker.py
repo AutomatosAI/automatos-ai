@@ -263,7 +263,9 @@ class ToolExecutionTracker:
         F351 (night 10b): a refused document call leaves only ``MAKE_REFUSED``.
         P256-FIX-RVW-4: an ask for the owner's click (the executor's own, or inside the chat's
         envelope) is waiting: neither failed, refused nor succeeded."""
-        from .call_effects import call_params, done_effects, refused_effects, what_it_said
+        from .call_effects import (
+            answers_in, call_params, command_exit_reason, command_failed, done_effects, refused_effects, what_it_said,
+        )
         from .card_raised import for_the_model
 
         action = self._recorded_as(tool_name, tool_args)
@@ -272,9 +274,10 @@ class ToolExecutionTracker:
         if card:
             self.waiting[(tool_name, self._hash_args(tool_args))] = card
             return
-        if isinstance(result, dict) and (result.get("success") is False or result.get("successful") is False):
+        if (isinstance(result, dict) and (result.get("success") is False or result.get("successful") is False)) \
+                or command_failed(action, result):
             self.failed.add(action)
-            said = what_it_said(result) or "it reported a failure"
+            said = what_it_said(result) or command_exit_reason(action, answers_in(result)) or "it reported a failure"
             self.refused[(tool_name, self._hash_args(tool_args))] = said[:REFUSAL_CHARS]
             self.succeeded.update(refused_effects(action))
             return
