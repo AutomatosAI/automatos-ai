@@ -53,6 +53,23 @@ export function mergeStreamFeeds(base: FeedStates, message: DataMessage): FeedSt
   return base
 }
 
+const SCHEDULED_KINDS: ReadonlySet<string> = new Set(['tool', 'datasource'])
+
+/**
+ * When the figures were last refreshed: the latest `fetched_at` of the tool and datasource feeds, as the server
+ * works out `refreshed_at` (`feed_states.refreshed_at`), so a stream's snapshot of stored figures never marks them
+ * as refreshed now. `null` when none has been fetched.
+ */
+export function refreshedAtOf(feeds: FeedStates): string | null {
+  let latest: string | null = null
+  for (const state of Object.values(feeds)) {
+    const at = state.fetched_at
+    if (at === null || !SCHEDULED_KINDS.has(state.source.kind) || Number.isNaN(Date.parse(at))) continue
+    if (latest === null || Date.parse(at) > Date.parse(latest)) latest = at
+  }
+  return latest
+}
+
 /** Build a merged `/feeds` `DataMessage` so batched React updates never drop sibling tiles in a burst. */
 export function mergedDataMessage(surfaceId: string, feeds: FeedStates): DataMessage {
   return Object.freeze({
@@ -95,7 +112,7 @@ export function useDashboardData(id: string) {
         const surfaceId = shown?.createSurface.surfaceId ?? message.updateDataModel.surfaceId
         return {
           messages: [mergedDataMessage(surfaceId, nextFeeds)],
-          refreshed_at: new Date().toISOString(),
+          refreshed_at: refreshedAtOf(nextFeeds),
           feeds: nextFeeds,
         }
       })
