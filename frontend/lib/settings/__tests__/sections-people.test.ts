@@ -72,9 +72,11 @@ describe('editors and viewers on each edition', () => {
   it('a local owner who is not the operator changes the workspace, without Platform or Session mode', () => {
     const ids = settingsSectionsFor(person('owner', LOCAL, false)).map(({ section }) => section.id)
     expect(ids).toContain('credentials')
+    expect(ids).toContain('api-keys')
     expect(ids).not.toContain('prompts')
     expect(ids).not.toContain('session-mode')
     expect(ids).not.toContain('billing')
+    expect(ids).not.toContain('webhooks')
   })
 
   it('an enterprise owner who is not the operator has Developer, without Platform or Billing', () => {
