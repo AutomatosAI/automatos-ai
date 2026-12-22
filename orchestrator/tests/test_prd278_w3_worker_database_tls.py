@@ -16,6 +16,7 @@ made at run time (``tests/helpers_prd278_w3_ca.py``).
 from __future__ import annotations
 
 import importlib.util
+import sys
 
 import pytest
 
@@ -31,7 +32,15 @@ CA_IN_POD = "/etc/automatos/database-ca/ca.crt"
 def _load(name: str):
     spec = importlib.util.spec_from_file_location(f"workspace_worker_{name}_prd278", WORKER_DIR / f"{name}.py")
     module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
+    worker_path = str(WORKER_DIR)
+    added = worker_path not in sys.path
+    if added:
+        sys.path.insert(0, worker_path)
+    try:
+        spec.loader.exec_module(module)
+    finally:
+        if added and worker_path in sys.path:
+            sys.path.remove(worker_path)
     return module
 
 
