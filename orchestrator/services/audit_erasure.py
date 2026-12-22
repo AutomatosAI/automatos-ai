@@ -144,7 +144,10 @@ def tidy(db: Session, *, now: Optional[datetime] = None) -> Dict[str, int]:
     workspaces = [workspace_id for workspace_id in workspaces if not force.any_in(workspace_id)]
     removed = 0
     for workspace_id in workspaces:
-        removed += close_workspace(db, workspace_id)
+        try:
+            removed += close_workspace(db, workspace_id)
+        except legal_holds.UnderLegalHold:  # since a moment ago
+            db.rollback()
         db.commit()
     people = db.execute(text(
         "SELECT DISTINCT user_id FROM audit_logs a WHERE user_id IS NOT NULL AND created_at < :before "

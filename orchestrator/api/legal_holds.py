@@ -62,7 +62,8 @@ class Window(BaseModel):
 @router.get("/legal-holds")
 def list_holds(ctx: RequestContext = Depends(require_workspace_admin), db: Session = Depends(get_db)) -> Dict[str, Any]:
     """The workspace's holds, the erasures that wait for them, and how long its log is kept."""
-    return _of(db, ctx.workspace_id)
+    said = _of(db, ctx.workspace_id)
+    return {**said, "holds": [_without_why(each) if each["by_operator"] else each for each in said["holds"]]}
 
 
 @router.post("/legal-holds", status_code=201, dependencies=[Depends(STEP_UP)])
@@ -102,14 +103,14 @@ def place_hold_on(workspace_id: UUID, hold: NewHold, ctx: RequestContext = Depen
     if db.execute(text("SELECT 1 FROM workspaces WHERE id = :ws UNION ALL SELECT 1 FROM audit_logs WHERE workspace_id = :ws "
                        "LIMIT 1"), {"ws": workspace_id}).first() is None:
         raise HTTPException(status_code=404, detail="Workspace not found")
-    return _place(db, workspace_id, hold, ctx)
+    return _place(db, workspace_id, hold, ctx, by_operator=True)
 
 
 @operator_router.post("/legal-holds/{hold_id}/lift", dependencies=[Depends(STEP_UP)])
 def lift_hold_on(workspace_id: UUID, hold_id: UUID, background: BackgroundTasks,
                  ctx: RequestContext = Depends(require_system_admin), db: Session = Depends(get_db)) -> Dict[str, Any]:
     _require_admin(ctx)
-    return _lift(db, workspace_id, hold_id, ctx, background)
+    return _lift(db, workspace_id, hold_id, ctx, background, by_operator=True)
 
 
 def _require_admin(ctx: RequestContext) -> None:
@@ -118,12 +119,18 @@ def _require_admin(ctx: RequestContext) -> None:
         raise HTTPException(status_code=403, detail=SYSTEM_ADMIN_ONLY)
 
 
-def _place(db: Session, workspace_id: Any, hold: NewHold, ctx: RequestContext) -> Dict[str, Any]:
-    return _hold(legal_holds.place(db, workspace_id, reason=hold.reason, whom=hold.person, placed_by=resolve_user_pk(db, ctx)))
+def _place(db: Session, workspace_id: Any, hold: NewHold, ctx: RequestContext, *, by_operator: bool = False) -> Dict[str, Any]:
+    try:
+        placed = legal_holds.place(db, workspace_id, reason=hold.reason, whom=hold.person, placed_by=resolve_user_pk(db, ctx),
+                                   by_operator=by_operator)
+    except legal_holds.TryAgainLater as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    return _hold(placed)
 
 
-def _lift(db: Session, workspace_id: Any, hold_id: UUID, ctx: RequestContext, background: BackgroundTasks) -> Dict[str, Any]:
-    lifted = legal_holds.lift(db, workspace_id, hold_id, lifted_by=resolve_user_pk(db, ctx))
+def _lift(db: Session, workspace_id: Any, hold_id: UUID, ctx: RequestContext, background: BackgroundTasks, *,
+          by_operator: bool = False) -> Dict[str, Any]:
+    lifted = legal_holds.lift(db, workspace_id, hold_id, lifted_by=resolve_user_pk(db, ctx), by_operator=by_operator)
     if lifted is None:
         raise HTTPException(status_code=404, detail=NO_SUCH_HOLD)
     background.add_task(run_waiting)
@@ -140,8 +147,13 @@ def _of(db: Session, workspace_id: Any) -> Dict[str, Any]:
     }
 
 
+def _without_why(hold: Dict[str, Any]) -> Dict[str, Any]:
+    """The operator's hold as the workspace sees it: that it is there, and not on whom, why or by whom."""
+    return {**hold, "person": None, "reason": "", "placed_by": None, "lifted_by": None}
+
+
 def _hold(hold: Any) -> Dict[str, Any]:
-    return {"id": str(hold.id), "covers": hold.covers, "person": hold.person, "reason": hold.reason,
+    return {"id": str(hold.id), "by_operator": hold.by_operator, "covers": hold.covers, "person": hold.person, "reason": hold.reason,
             "placed_by": hold.placed_by, "placed_at": hold.placed_at.isoformat(), "lifted_by": hold.lifted_by,
             "lifted_at": hold.lifted_at.isoformat() if hold.lifted_at else None}
 

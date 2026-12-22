@@ -108,7 +108,8 @@ function Hold({ hold }: { readonly hold: LegalHold }) {
   const [asked, setAsked] = useState(false)
   const lift = useStepUp(liftLegalHold)
   const { working, run } = useChange()
-  const whom = hold.covers === 'workspace' ? 'The whole log' : hold.person ?? 'Somebody who was erased since'
+  const somebody = hold.by_operator ? 'Somebody' : 'Somebody who was erased since'
+  const whom = hold.covers === 'workspace' ? 'The whole log' : hold.person ?? somebody
 
   return (
     <div className="flex items-center justify-between gap-2 rounded border border-border px-2 py-1.5 text-xs">
@@ -116,10 +117,10 @@ function Hold({ hold }: { readonly hold: LegalHold }) {
         <strong>{whom}</strong>
         {hold.reason && <>: {hold.reason}</>}
         <span className="text-muted-foreground">
-          {' '}· since {day(hold.placed_at)}{hold.lifted_at && `, lifted ${day(hold.lifted_at)}`}
+          {' '}· {hold.by_operator && 'placed by the operator of this install '}since {day(hold.placed_at)}{hold.lifted_at && `, lifted ${day(hold.lifted_at)}`}
         </span>
       </p>
-      {!hold.lifted_at && (asked ? (
+      {!hold.lifted_at && !hold.by_operator && (asked ? (
         <span className="flex shrink-0 gap-1">
           <Button size="sm" variant="destructive" disabled={working} onClick={() => run(() => lift(hold.id), 'The hold is lifted')}>
             Lift and erase what waits

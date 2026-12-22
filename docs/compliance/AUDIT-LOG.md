@@ -144,17 +144,19 @@ Placing and lifting one asks a hosted person to confirm that it's them. While it
 - Erasing a person it covers waits, in every store and not only in the log. The answer says so (`held`, HTTP 202) and
   gives a reference. So does deleting the workspace: it is closed, and its data is deleted later.
 - When somebody else is erased, the rows that also concern a held person keep what they say until the hold is lifted.
-- An account that a hold covers stays, with its sign-in, also when its last workspace is deleted.
+- An account that a hold covers, in a workspace the person was part of, stays, with its sign-in, also when its last workspace is deleted.
 
 When the hold is lifted, what waited is done right away, and the daily job tries again what failed. The person who asked
 for their erasure must still hear from you within a month, with the reason why it waits (GDPR Art. 12(3) and (4)).
 
 The operator of the install does the same for any workspace, also one that is closed, with
 `GET` and `POST /api/admin/workspaces/{id}/legal-holds` and `POST /api/admin/workspaces/{id}/legal-holds/{hold}/lift`.
+The workspace's admins see that such a hold is there, not on whom or why, and cannot lift it.
 
 Name a person the way an erasure would: by the email address of their account, or by your own id for a customer. A hold
 on an address does not cover rows that know the person only by an id, and the other way round. A hold covers the
-workspace's own log, not the operator's log of the install. It stops retention of the audit log and these erasures;
+workspace's own log, not the operator's log of the install. A hold that is placed while the workspace is being deleted
+keeps its log, and may be too late for its files and memories. It stops retention of the audit log and these erasures;
 other data that people delete in the app, such as a document, is still deleted.
 
 The log says that a hold was placed or lifted, by whom and when, and not on whom or why: that is in the hold, which goes

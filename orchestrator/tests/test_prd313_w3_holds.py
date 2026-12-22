@@ -245,11 +245,33 @@ def test_one_of_two_holds_that_is_lifted_frees_only_its_own_rows(db, world):
     assert _lift(db, world, hold) == {"done": 0, "waiting": 1, "failed": 0}
     db.expire_all()
     assert db.get(AuditLog, first).details == {} and db.get(AuditLog, second).details
-    with engine.begin() as conn:
-        conn.execute(text("UPDATE waiting_erasures SET tried_at = now() - interval '2 hours'"))
     assert _lift(db, world, still)["done"] == 1
     db.expire_all()
     assert db.get(AuditLog, second).details == {}
+
+
+def test_two_erasures_that_wait_for_the_same_row_do_not_stop_each_other(db, world):
+    _row(db, world, details={"customers": ["customer-1", "customer-3"]})
+    _row(db, world, details={"customers": ["customer-2", "customer-3", "customer-4"]})
+    last = _row(db, world, details={"customers": ["customer-1", "customer-4"]})
+    hold, still = _hold(db, world, "customer-1"), _hold(db, world, "customer-2")
+    references = {_erase(db, world, each)["reference"] for each in ("customer-3", "customer-4")}
+    assert _lift(db, world, hold) == {"done": 0, "waiting": 2, "failed": 0}
+    db.expire_all()
+    assert db.get(AuditLog, last).details == {}
+    assert _lift(db, world, still)["done"] == 2 and _waiting(db) == []
+    db.expire_all()
+    receipts = db.query(AuditReceipt).filter_by(workspace_id=world.workspace, kind="person_erased")
+    assert references <= {receipt.body["reference"] for receipt in receipts}
+
+
+def test_a_hold_does_not_wait_long_for_a_deletion(db, world, monkeypatch):
+    monkeypatch.setattr(legal_holds, "_WAIT_SECONDS", 1)
+    with Session(bind=engine) as deleting:
+        legal_holds.no_new_holds(deleting)
+        with pytest.raises(legal_holds.TryAgainLater):
+            _hold(db, world)
+    assert _hold(db, world)
 
 
 def test_a_person_with_an_account_is_held_by_their_address(db, world, other):
@@ -417,9 +439,19 @@ def test_an_account_stays_while_another_workspace_holds_them(db, world, other, m
     assert _account(world) is None and deleted == ["user_1"] and db.get(AuditLog, row).user_id is None
 
 
+def test_a_workspace_they_were_never_in_cannot_keep_their_account(db, world, other, monkeypatch):
+    deleted = []
+    _leaves(monkeypatch, world, deleted)
+    _hold(db, other, world.email)
+    _close(world)
+    workspace_purge.purge_workspace_sync(uuid.UUID(world.workspace))
+    assert _account(world) is None and deleted == ["user_1"] and _waiting(db) == []
+
+
 def test_an_account_that_joined_again_is_not_deleted(db, world, other, monkeypatch):
     deleted = []
     _leaves(monkeypatch, world, deleted)
+    _row(db, other, by=world.person)
     hold = _hold(db, other, world.email)
     _close(world)
     workspace_purge.purge_workspace_sync(uuid.UUID(world.workspace))
@@ -522,6 +554,26 @@ def test_the_operator_lifts_the_hold_of_a_closed_workspace(db, world, signed_in_
         assert api.post(f"{base}/{hold}/lift").status_code == 200  # the test client waits for the background work
         assert not _exists(world)
         assert api.post(f"/api/admin/workspaces/{uuid.uuid4()}/legal-holds", json={"reason": WHY}).status_code == 404
+
+
+def test_the_operators_hold_is_theirs_to_lift(db, world, api, signed_in_lately):
+    hold = legal_holds.place(db, world.workspace, reason=WHY, whom=world.email, placed_by=None, by_operator=True).id
+    (shown,) = api.get(HOLDS).json()["holds"]
+    assert shown["by_operator"] and world.email not in str(shown) and WHY not in str(shown)
+    assert api.post(f"{HOLDS}/{hold}/lift").status_code == 404
+    assert legal_holds.lift(db, world.workspace, hold, lifted_by=None, by_operator=True)
+
+
+def test_a_hold_on_a_workspace_that_was_deleted_some_other_way_can_be_lifted(db, world):
+    row, hold = _row(db, world, days=3), _hold(db, world)
+    with engine.begin() as conn:
+        conn.execute(text("DELETE FROM workspace_members WHERE workspace_id = :w"), {"w": world.workspace})
+        conn.execute(text("DELETE FROM workspaces WHERE id = :w"), {"w": world.workspace})
+    tidy(db)
+    assert _left(db, [row]) == [row]
+    _lift(db, world, hold)
+    tidy(db)
+    assert _left(db, [row]) == [] and world.rows() == []
 
 
 def test_the_holds_go_with_the_workspace(db, world):
