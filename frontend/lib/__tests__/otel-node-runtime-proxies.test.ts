@@ -16,7 +16,6 @@ import { startTracing, stopTracing } from '@/lib/otel/node'
 const STREAM_HEADERS = {
   'content-type': 'text/plain; charset=utf-8',
   'cache-control': 'no-cache, no-store, must-revalidate',
-  connection: 'keep-alive',
   'x-accel-buffering': 'no',
   'x-vercel-ai-data-stream': 'v1',
 }
@@ -124,6 +123,8 @@ describe('proxy route runtime config and forwarding (#1094)', () => {
     for (const [name, value] of Object.entries(STREAM_HEADERS)) {
       expect(response.headers.get(name)).toBe(value)
     }
+    // chat/route.ts leaves out the hop-by-hop Connection header: on a streamed answer it ended in ECONNRESET (#2038).
+    expect(response.headers.get('connection')).toBeNull()
     expect(response.headers.get('x-routing-agent-id')).toBe('agent-1')
     expect(response.headers.get('x-routing-confidence')).toBe('0.92')
     expect(response.headers.get('x-routing-type')).toBe('direct')
@@ -221,6 +222,7 @@ describe('proxy route runtime config and forwarding (#1094)', () => {
       for (const [name, value] of Object.entries(STREAM_HEADERS)) {
         expect(response.headers.get(name)).toBe(value)
       }
+      expect(response.headers.get('connection')).toBe('keep-alive')
       expect(await readChunks(response.body)).toEqual(chunks)
     },
   )
