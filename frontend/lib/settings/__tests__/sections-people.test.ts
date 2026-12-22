@@ -19,9 +19,9 @@ const LOCAL: SettingsEdition = { billing: false, sessionMode: true, cloudSync: t
 const ENTERPRISE: SettingsEdition = { billing: false, sessionMode: false, cloudSync: false, developer: true, multiPerson: true, profileEditable: false }
 
 const YOU = ['profile:edit', 'notifications:edit', 'phones-devices:edit', 'theme:edit', 'look:edit']
-const WORKSPACE_READ = ['auto:read', 'models:read', 'modules:read', 'themes:read', 'workspace-look:read']
+const WORKSPACE_READ = ['auto:read', 'models:read', 'modules:read', 'themes:read', 'workspace-look:read', 'limits:read']
 const CONNECTIONS_READ = ['channels:read', 'voice:read', 'socials:read']
-const PLATFORM_EDIT = ['prompts:edit', 'limits:edit', 'logging:edit', 'blocked-actions:edit', 'icons:edit']
+const PLATFORM_EDIT = ['prompts:edit', 'logging:edit', 'blocked-actions:edit', 'icons:edit']
 
 function person(role: WorkspaceRole, edition: SettingsEdition, isOperator: boolean, cloudSyncOn = false): SettingsPerson {
   return { role, isOperator, edition, hosted: { cloudSyncOn } }

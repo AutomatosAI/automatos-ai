@@ -54,6 +54,7 @@ from modules.coordination.verification import (
     _extract_judge_json,
     _select_verifier_model,
 )
+from services.budgets.errors import SpendingStop
 
 logger = logging.getLogger(__name__)
 
@@ -648,6 +649,10 @@ class RunVerdictService:
                     tokens_used=tokens_used,
                     output_hash=output_hash,
                 )
+            except SpendingStop as stop:  # PRD-307: refused before it was asked, and again if asked again
+                last_error = str(stop)
+                logger.warning("[RunVerdict] watch %s is not scored: %s", watch.id, stop)
+                break
             except Exception as exc:  # noqa: BLE001 -- judged fail-soft below
                 last_error = f"judge call failed on attempt {attempt}: {exc}"
                 logger.error(

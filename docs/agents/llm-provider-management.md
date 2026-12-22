@@ -265,7 +265,8 @@ The install's database-backed settings (in place of `.env` values) are read and 
 - **Models** draws the operator's cards after the workspace's: the three tiers (the platform default for Auto `orchestrator_llm`, the system model `system_llm`, and `embeddings`), reranking (one switch and the Cohere key), the install's provider keys, the model lists and the install's Azure deployments (`frontend/components/settings/sections/models/install-cards.tsx`).
 - **Voice** has the operator's card with the install's voice settings (`frontend/components/settings/sections/voice/`).
 - **Socials** has the operator's card with the install's Socials switch and the category's reset (`frontend/components/settings/sections/socials/`).
-- The Platform sections: **Limits** (`sections/limits/`), **Logging** (`sections/logging/`), **Prompts** (`sections/prompts/`), **Blocked actions** (the Composio deny list, `sections/blocked-actions/`) and **Icons** (`sections/icons/`), all under `frontend/components/settings/`.
+- **Limits** has the workspace's own spending limit, which owners and admins set (`frontend/components/settings/sections/limits/budget/`), and the operator's card with the install's daily spend limit and request limits (`frontend/components/settings/sections/limits/`).
+- The Platform sections: **Logging** (`sections/logging/`), **Prompts** (`sections/prompts/`), **Blocked actions** (the Composio deny list, `sections/blocked-actions/`) and **Icons** (`sections/icons/`), all under `frontend/components/settings/`.
 - A section's live keys that a person rarely changes (for example Socials' post action list) are in the folded **Advanced** card the page draws under that section (`frontend/components/settings/shell/advanced/`).
 
 Which section holds what, and the routes each calls, are in [Settings panels](../frontend-architecture/settings-panels.md).

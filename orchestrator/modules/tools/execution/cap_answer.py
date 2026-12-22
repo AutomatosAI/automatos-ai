@@ -26,6 +26,8 @@ import functools
 import logging
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 
+from services.budgets.errors import SpendingStop
+
 from .nudges import announced_step, blank, nudge, without_the_apology
 
 logger = logging.getLogger(__name__)
@@ -90,6 +92,8 @@ def answers_at_the_cap(run: Run) -> Run:
                        "asking once for its answer, tools off", self.max_iterations)
         try:
             answer = await answer_at_the_cap(self._llm, result.response, kwargs["messages"])
+        except SpendingStop:  # PRD-307: the workspace's limit stopped the run, so it did not end at its cap
+            raise
         except Exception:
             logger.exception("[F328] the call for the answer at the cap failed — the run ends where it stopped")
             return result

@@ -24,6 +24,8 @@ from typing import Any, Dict, Optional
 
 REVIEW_REASON_KEY = "review_reason"
 SPEND_HOLD_KEY = "spend_hold"
+# PRD-307: a Playbook run's card its spending limit holds (services/budgets/playbook_holds.py runs it again).
+PLAYBOOK_SPEND_HOLD_KEY = "playbook_spend_hold"
 
 # What the run's checks append to a result that goes to review instead of done
 # (services/result_files.py, services/result_substance.py and services/said_not_done.py
@@ -97,7 +99,7 @@ def blocked_code(task: Any) -> Optional[str]:
     stop = ref.get("operator_stop")
     if isinstance(stop, dict) and stop.get("status") == "blocked":
         return STOPPED_BY_YOU
-    if SPEND_HOLD_KEY in ref:
+    if SPEND_HOLD_KEY in ref or PLAYBOOK_SPEND_HOLD_KEY in ref:
         return SPEND_CEILING
     if "(ask #" in reason:
         return QUESTION

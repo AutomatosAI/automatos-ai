@@ -24,10 +24,11 @@ SECTION_CHANNELS = "channels"
 # (the settings register names its sections from it, ``core/settings_register/sections.py``).
 SETTINGS_SECTION_IDS: Tuple[str, ...] = (
     "profile", "notifications", SECTION_PHONES_DEVICES, "theme", "look",
-    SECTION_AUTO, SECTION_MODELS, "modules", "themes", "workspace-look", SECTION_BILLING, "move-workspace",
+    SECTION_AUTO, SECTION_MODELS, "modules", "themes", "workspace-look", "limits", SECTION_BILLING,
+    "move-workspace",
     SECTION_CHANNELS, "credentials", "voice", "socials",
     "api-keys", "webhooks", "widget",
-    "prompts", "limits", "logging", "blocked-actions", "icons", "session-mode", "cloud-sync", "about",
+    "prompts", "logging", "blocked-actions", "icons", "session-mode", "cloud-sync", "about",
 )
 SETTINGS_SECTIONS: FrozenSet[str] = frozenset(SETTINGS_SECTION_IDS)
 

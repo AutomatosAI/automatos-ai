@@ -60,10 +60,15 @@ export function sectionSearchEntries(groups: readonly SettingsGroupView[]): Sett
 
 /**
  * One entry per setting of the register with a label, in a section the person has: in the list's order of
- * sections, then the register's. Where it lives is its section and that section's group ("Limits · Platform").
+ * sections, then the register's. Where it lives is its section and that section's group ("Limits · Workspace").
+ * A section everyone has may hold the install's settings (`installSettings`): only the operator, who alone has the
+ * Platform group, has rows for those.
  */
 export function settingSearchEntries(groups: readonly SettingsGroupView[]): SettingsSearchEntry[] {
-  return groups.flatMap((group) => group.sections.flatMap(({ section }) => settingsOfSection(section, group.label)))
+  const isOperator = groups.some((group) => group.id === 'platform')
+  return groups.flatMap((group) => group.sections
+    .filter(({ section }) => isOperator || !section.installSettings)
+    .flatMap(({ section }) => settingsOfSection(section, group.label)))
 }
 
 function settingsOfSection(section: SettingsSection, groupLabel: string): SettingsSearchEntry[] {

@@ -61,6 +61,7 @@ from core.models.orchestration_enums import (
 )
 from modules.coordination.planner import PlanValidationError
 
+from services.budgets.errors import SpendingStop
 from services.chat_messenger import strip_caller_narration_origin
 from services.coordinator_service import StaffingError, get_coordinator_service
 # A Mission's row (services/mission_view.py); the routes, and the tests that patch it,
@@ -1223,6 +1224,9 @@ async def replan_mission(
             status_code=422,
             detail=f"Replan validation failed: {exc}",
         )
+    except SpendingStop:  # PRD-307: answered 402 or 503 by its own handler
+        db.rollback()
+        raise
     except ValueError as exc:
         db.rollback()
         raise HTTPException(status_code=400, detail=str(exc))

@@ -25,6 +25,7 @@ from uuid import UUID, uuid4
 
 from config import COMPLEXITY_TOKEN_BUDGET, Config
 from core.llm import create_llm_manager, output_budget
+from core.llm.usage_context import usage_scope
 from core.models.core import Agent
 from core.utils.exception_telemetry import record_error
 from core.models.orchestration_enums import ComplexityTier, TaskType
@@ -33,6 +34,7 @@ from core.services.prompt_registry import live_prompt
 from modules.coordination.agent_matcher import CANONICAL_ROLES, _compute_skill_match
 from modules.coordination.dispatch_contract import DISPATCH_CONTRACT_FRAGMENT
 from modules.coordination.templates import match_template, render_template
+from services.budgets.errors import SpendingStop
 from services.orchestration_deps import (
     CyclicDependencyError,
     DependencyResolver,
@@ -412,7 +414,8 @@ class MissionPlanner:
         check = functools.partial(_replan_errors, agents=agents, staffing=staffing)
         call = _PlanCall("replan", goal, await _system_prompt("mission-replanner"), build_prompt, check, staffing)
         try:
-            tasks, deps = await _plan_with_llm(llm, call)
+            with usage_scope(workspace_id=workspace_id):  # PRD-307: on the coordinator's tick nothing else names it
+                tasks, deps = await _plan_with_llm(llm, call)
         except PlanValidationError as err:
             record_error(subsystem="planner", operation="replan", error=err, workspace_id=workspace_id,
                          extra={"goal": goal[:200], "failed_task_title": failed_task_title})
@@ -466,7 +469,8 @@ class MissionPlanner:
         llm = create_llm_manager(service_name="planner", model=Config().PLANNER_MODEL)
         call = await _decomposition_call(goal, workspace_id, agents, config, db, owner_feedback, staffing, bounds)
         try:
-            tasks, deps = await _plan_with_llm(llm, call)
+            with usage_scope(workspace_id=workspace_id):  # PRD-307: on the coordinator's tick nothing else names it
+                tasks, deps = await _plan_with_llm(llm, call)
         except PlanValidationError as err:
             # All retries exhausted — the ERRORS-by-subsystem tile shows it.
             record_error(subsystem="planner", operation="decompose", error=err, workspace_id=workspace_id,
@@ -625,6 +629,8 @@ async def _plan_attempt(llm: Any, messages: List[Dict[str, str]], call: _PlanCal
     """One answer, read and checked: (tasks, deps, []) or ([], [], what was wrong)."""
     try:
         response = await llm.generate_response(messages)
+    except SpendingStop:  # PRD-307: the workspace's limit; asking again spends nothing and answers nothing
+        raise
     except Exception:  # noqa: BLE001 — logged; the next attempt asks again
         logger.exception("MissionPlanner.%s: LLM call failed on attempt %d", call.operation, attempt)
         return [], [], [LLM_CALL_FAILED_ERROR]

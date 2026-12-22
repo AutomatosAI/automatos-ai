@@ -1,5 +1,5 @@
 {
-  "route_count": 1193,
+  "route_count": 1195,
   "routes": [
     {
       "method": "GET",
@@ -4508,6 +4508,14 @@
     {
       "method": "GET",
       "path": "/api/workspaces/current/alerts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/current/budget"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/workspaces/current/budget"
     },
     {
       "method": "GET",
