@@ -5,14 +5,15 @@
  * "Scout asked Ada · waiting", "Ada answered Scout". The line is a disclosure (the design system's Collapsible): it is
  * closed at first, and opens to the ask's or the answer's text, drawn as a room message's text is. A waiting ask shows
  * the page's spinner; a refused or timed-out ask shows its reason when one is known. The words are the view model's
- * (lib/rooms/message-view.ts); this file only draws them.
+ * (lib/rooms/message-view.ts); this file only draws them. An interview on the message (PRD-306) waits for a person, so
+ * it shows while the line is closed.
  */
 import { useState } from 'react'
 import { ArrowRightLeft, ChevronRight, CornerDownRight, Loader2 } from 'lucide-react'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
 import type { AskLineView, RoomMessageView } from '@/lib/rooms/message-view'
 import { cn } from '@/lib/utils'
-import { MessageBody, MessageTime } from './room-message'
+import { MessageBody, MessageTime, RoomInterviewCard, type RoomInterviews } from './room-message'
 
 /** The colour of each state, by meaning; an unknown state is muted. */
 const STATE_TONES: Readonly<Record<string, string>> = Object.freeze({
@@ -34,7 +35,7 @@ function AskStateMark({ line }: { line: AskLineView }) {
   )
 }
 
-export function RoomAskLine({ view }: { view: RoomMessageView }) {
+export function RoomAskLine({ view, interviews }: { view: RoomMessageView; interviews?: RoomInterviews }) {
   const [open, setOpen] = useState(false)
   const line = view.line
   if (!line) return null
@@ -55,6 +56,7 @@ export function RoomAskLine({ view }: { view: RoomMessageView }) {
         <CollapsibleContent className="ml-1.5 mt-1 border-l-2 border-border pl-3 text-foreground">
           <MessageBody view={view} />
         </CollapsibleContent>
+        <RoomInterviewCard view={view} interviews={interviews} />
       </Collapsible>
     </li>
   )

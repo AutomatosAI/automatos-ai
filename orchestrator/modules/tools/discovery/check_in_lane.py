@@ -88,6 +88,7 @@ CHECK_IN_PARAM = "_check_in"
 # PRD-268 US-C11c (K10): a person's own chat only, never a check-in (or a follow-up's turn).
 CHAT_ONLY_ACTIONS = frozenset({
     "platform_schedule_follow_up", "platform_list_follow_ups", "platform_cancel_follow_up", "platform_offer_replies",
+    "platform_ask_interview",   # PRD-306
 })
 
 ExecuteTool = Callable[..., Awaitable[Dict[str, Any]]]

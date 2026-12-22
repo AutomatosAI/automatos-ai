@@ -37,6 +37,8 @@ never commits. In this order:
    and context traces are cleared. The row, its place and its replies stay.
 7. **Mentions of them** in other people's messages: their ``{"type": "user", "id"}`` entries go; a list
    left empty is NULL, as a message with no mentions is.
+8. **Interview cards they answered** (PRD-306), on an agent's message: their own words
+   (``other_text``) and their name (``answered_by``) go. The card stays locked, with the options chosen.
 
 Erasure never deletes a ``users`` row on the local edition (``workspace_purge``), so the workspace check
 is never the one-person edition's "everyone is active".
@@ -133,6 +135,20 @@ _REMOVE_MENTIONS_OF_THEM = text("""
     )
     WHERE mentions IS NOT NULL AND mentions @> CAST(:mentioned AS jsonb)
 """)
+_REMOVE_THEIR_ANSWERS = text("""
+    UPDATE messages AS m
+    SET parts = (
+        SELECT jsonb_agg(
+            CASE WHEN part @> CAST(:card AS jsonb) THEN part || jsonb_build_object(
+                'answered_by', NULL,
+                'answers', (SELECT jsonb_agg(answer || jsonb_build_object('other_text', NULL) ORDER BY at)
+                            FROM jsonb_array_elements(part -> 'answers') WITH ORDINALITY AS given(answer, at)))
+            ELSE part END ORDER BY place)
+        FROM jsonb_array_elements(m.parts) WITH ORDINALITY AS listed(part, place)
+    )
+    FROM chats AS c
+    WHERE c.id = m.chat_id AND c.kind = :room AND m.parts @> CAST(:holds AS jsonb)
+""")
 _DELETE_MEMBERSHIPS = text("DELETE FROM chat_members WHERE user_id = :user RETURNING chat_id, left_at")
 
 
@@ -147,6 +163,7 @@ class RoomErasure:
     messages_removed: int = 0
     mentions_removed: int = 0
     memberships_deleted: int = 0
+    answers_removed: int = 0
 
     def counts(self) -> Dict[str, int]:
         """The non-zero counts, by name."""
@@ -231,6 +248,16 @@ def _remove_their_words(db: Any, user_id: int) -> Tuple[int, int, int]:
     return cleared, removed, unmentioned
 
 
+def _remove_their_answers(db: Any, user_id: int) -> int:
+    """How many messages' interview cards lost their name and their own words."""
+    from modules.tools.execution.grill_me_card import GRILL_ME_CARD_PART   # here: its package imports the executors
+    from services.board_consent import actor_from_user_id
+
+    card = {"type": GRILL_ME_CARD_PART, "locked": True, "answered_by": actor_from_user_id(int(user_id))}
+    return db.execute(_REMOVE_THEIR_ANSWERS, {"card": json.dumps(card), "holds": json.dumps([card]),
+                                              "room": CHAT_KIND_ROOM}).rowcount or 0
+
+
 def erase_person_from_rooms(db: Any, user_id: int) -> RoomErasure:
     """Erase ``user_id`` from every room, before their ``users`` row is deleted, in the caller's
     transaction (flushed by the statements, never committed). See the module docstring."""
@@ -240,9 +267,10 @@ def erase_person_from_rooms(db: Any, user_id: int) -> RoomErasure:
     promoted = _promote_where_no_owner_remains(db, were_in + kept)
     handed_over, no_heir = _hand_over(db, kept, user_id)
     cleared, removed, unmentioned = _remove_their_words(db, user_id)
+    answers = _remove_their_answers(db, user_id)
     erased = RoomErasure(rooms_handed_over=handed_over, rooms_deleted=only_theirs + no_heir,
                          owners_promoted=promoted, reply_traces_cleared=cleared, messages_removed=removed,
-                         mentions_removed=unmentioned, memberships_deleted=left)
+                         mentions_removed=unmentioned, memberships_deleted=left, answers_removed=answers)
     if erased.counts():
         logger.info("[rooms] erased person %s from rooms: %s", user_id, erased.counts())
     return erased
