@@ -12,6 +12,7 @@ import logging
 import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
+from decimal import Decimal
 from typing import Any, Callable, Iterator, Optional, Sequence
 from uuid import UUID
 
@@ -29,11 +30,13 @@ _current: ContextVar[Optional["CallHold"]] = ContextVar("budget_call_hold", defa
 
 
 class CallHold:
-    """What one call sends, and the reservation made for it, if any."""
+    """What one call sends, or what it may cost when its caller knows (``usd``), and its reservation, if any."""
 
-    def __init__(self, messages: Optional[Sequence[Any]], tools: Optional[Sequence[Any]]) -> None:
+    def __init__(self, messages: Optional[Sequence[Any]], tools: Optional[Sequence[Any]],
+                 usd: Optional[Decimal] = None) -> None:
         self.messages = messages
         self.tools = tools
+        self.usd = usd
         self._lock = threading.Lock()
         self._workspace_id: Optional[UUID] = None
         self._reservation_id: Optional[str] = None
@@ -97,9 +100,10 @@ def handed_over() -> Optional[str]:
 
 
 @contextmanager
-def holding(messages: Optional[Sequence[Any]], tools: Optional[Sequence[Any]]) -> Iterator[CallHold]:
+def holding(messages: Optional[Sequence[Any]], tools: Optional[Sequence[Any]],
+            usd: Optional[Decimal] = None) -> Iterator[CallHold]:
     """One model call: the gate reserves on the hold, and the end of the block closes it."""
-    hold = CallHold(messages, tools)
+    hold = CallHold(messages, tools, usd)
     token = _current.set(hold)
     try:
         yield hold

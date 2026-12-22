@@ -14,10 +14,12 @@ other. What it does:
 
 A call goes ahead while the spend is under the limit, whatever its own cost, so a limit is passed by at most one
 call. ``within_spending_limit`` wraps the manager's two call methods and gives the reservation back however the call
-ends (``services.budgets.reservation``).
+ends (``services.budgets.reservation``). ``allows_the_call`` is the same gate for a paid call made without the
+manager, which its caller can do without (``core.llm.decisions.typesafe_client``).
 """
 from __future__ import annotations
 
+import asyncio
 import functools
 import logging
 from typing import Any, Awaitable, Callable, Optional
@@ -28,7 +30,7 @@ from sqlalchemy.orm import Session
 
 from config import config
 from services.budgets import estimate, known, store, words
-from services.budgets.errors import BudgetCheckUnavailableError, BudgetExceededError
+from services.budgets.errors import BudgetCheckUnavailableError, BudgetExceededError, SpendingStop
 from services.budgets.notices import tell
 from services.budgets.reservation import RESERVATION_TTL_SECONDS, current_hold, holding
 from services.budgets.waiting import CallsUnderWay
@@ -90,6 +92,17 @@ def before_budgeted_call(manager: Any, workspace_id: Any) -> None:
     raise BudgetExceededError(words.stop_sentence(refused))
 
 
+async def allows_the_call(workspace_id: Any) -> bool:
+    """The gate for a call whose caller carries on without it, inside ``holding(..., usd)``: False, logged, where a
+    model call would be refused. It never waits for the calls under way."""
+    try:
+        await asyncio.to_thread(before_budgeted_call, None, workspace_id)
+    except SpendingStop as stop:
+        logger.info("[budget] workspace %s: a call its caller can do without was not made: %s", workspace_id, stop)
+        return False
+    return True
+
+
 def _admit(manager: Any, workspace: UUID) -> Optional[store.Standing]:
     """Where the workspace stands when its limit refuses the call; None when the call goes ahead."""
     from core.database.database import SessionLocal
@@ -110,7 +123,8 @@ def _reserve(db: Session, manager: Any, workspace: UUID) -> Optional[store.Stand
     hold = current_hold()
     usd = store.ZERO
     if hold is not None:
-        usd = estimate.call_cost_usd(db, workspace, manager, hold.messages, hold.tools)
+        usd = hold.usd if hold.usd is not None else estimate.call_cost_usd(
+            db, workspace, manager, hold.messages, hold.tools)
     db.execute(_LOCK_WAIT)
     budget = store.read_budget(db, workspace, lock=True)
     if budget is None:
