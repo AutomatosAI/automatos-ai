@@ -84,7 +84,7 @@ export function MessageActions({
 
       {role === 'assistant' && !isReadonly && (
         <>
-          <Button
+          <Button aria-label="Upvote response"
             variant="ghost"
             size="sm"
             onClick={() => handleVote(true)}
@@ -92,9 +92,9 @@ export function MessageActions({
               isUpvoted === true ? 'text-success' : 'text-muted-foreground hover:text-success'
             }`}
           >
-            <ThumbsUp className="w-3 h-3" />
+            <ThumbsUp className="w-3 h-3" aria-hidden="true" />
           </Button>
-          <Button
+          <Button aria-label="Downvote response"
             variant="ghost"
             size="sm"
             onClick={() => handleVote(false)}
@@ -102,15 +102,15 @@ export function MessageActions({
               isUpvoted === false ? 'text-destructive' : 'text-muted-foreground hover:text-destructive'
             }`}
           >
-            <ThumbsDown className="w-3 h-3" />
+            <ThumbsDown className="w-3 h-3" aria-hidden="true" />
           </Button>
-          <Button
+          <Button aria-label="Regenerate response"
             variant="ghost"
             size="sm"
             onClick={regenerate}
             className="text-muted-foreground hover:text-foreground/90 p-1 h-auto"
           >
-            <RotateCw className="w-3 h-3" />
+            <RotateCw className="w-3 h-3" aria-hidden="true" />
           </Button>
           {isPlanMode && onLaunchAsMission && (
             <Button

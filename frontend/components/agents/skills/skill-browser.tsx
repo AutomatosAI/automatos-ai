@@ -142,8 +142,8 @@ export function SkillBrowser({
 
         {/* Category Filter */}
         <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-          <SelectTrigger className="w-[180px]">
-            <Filter className="mr-2 h-4 w-4" />
+          <SelectTrigger aria-label="Filter skills by category" className="w-[180px]">
+            <Filter className="mr-2 h-4 w-4" aria-hidden="true" />
             <SelectValue placeholder="Category" />
           </SelectTrigger>
           <SelectContent>
@@ -158,8 +158,8 @@ export function SkillBrowser({
 
         {/* Source Filter */}
         <Select value={sourceFilter} onValueChange={setSourceFilter}>
-          <SelectTrigger className="w-[180px]">
-            <Package className="mr-2 h-4 w-4" />
+          <SelectTrigger aria-label="Filter skills by source" className="w-[180px]">
+            <Package className="mr-2 h-4 w-4" aria-hidden="true" />
             <SelectValue placeholder="Source" />
           </SelectTrigger>
           <SelectContent>
@@ -174,19 +174,19 @@ export function SkillBrowser({
 
         {/* View Toggle */}
         <div className="flex gap-2">
-          <Button
+          <Button aria-label="Grid view"
             variant={viewMode === 'grid' ? 'default' : 'outline'}
             size="icon"
             onClick={() => setViewMode('grid')}
           >
-            <Grid className="h-4 w-4" />
+            <Grid className="h-4 w-4" aria-hidden="true" />
           </Button>
-          <Button
+          <Button aria-label="List view"
             variant={viewMode === 'list' ? 'default' : 'outline'}
             size="icon"
             onClick={() => setViewMode('list')}
           >
-            <List className="h-4 w-4" />
+            <List className="h-4 w-4" aria-hidden="true" />
           </Button>
         </div>
       </div>

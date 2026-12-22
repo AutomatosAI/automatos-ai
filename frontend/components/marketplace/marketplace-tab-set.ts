@@ -2,7 +2,7 @@
  * One Marketplace page for everyone (PRD-270 §5.7) — which component draws a tab, by who is looking.
  *
  * Agents, Playbooks and Packages are one component for everyone: they read through the Marketplace
- * seam (access/source.ts). Themes, LLMs, Plugins and Skills read workspace state and
+ * seam (access/source.ts). Themes, Plugins and Skills read workspace state and
  * member routes all through their member components, so a signed-out visitor gets the same tab drawn
  * from the public reads with the member tab's own cards (public/), in the same place with the same
  * props. The member page's deep link reads member routes too; the visitor's opens the public detail.
@@ -12,11 +12,9 @@ import type { ComponentType } from 'react'
 import { useMarketplaceAccess } from './access/marketplace-access'
 import type { MarketplaceLink } from './deep-link/deep-link-params'
 import { MarketplaceDeepLink } from './deep-link/marketplace-deep-link'
-import { MarketplaceLlmsTab } from './marketplace-llms-tab'
 import { MarketplacePluginsTab } from './marketplace-plugins-tab'
 import { MarketplaceSkillsTab } from './marketplace-skills-tab'
 import { PublicDeepLink } from './public/public-deep-link'
-import { PublicLlmsTab } from './public/public-llms-tab'
 import { PublicPluginsTab } from './public/public-plugins-tab'
 import { PublicSkillsTab } from './public/public-skills-tab'
 import { VisitorThemesTab } from './public/visitor-themes'
@@ -32,7 +30,6 @@ interface WorkspaceTabProps extends SearchProps {
 
 export interface MarketplaceTabSet {
   readonly Themes: ComponentType<{ searchQuery?: string; link?: MarketplaceLink | null }>
-  readonly Llms: ComponentType<SearchProps>
   readonly Plugins: ComponentType<WorkspaceTabProps>
   readonly Skills: ComponentType<WorkspaceTabProps>
   readonly DeepLink: ComponentType<{ workspaceId: string; onSearch: (query: string) => void }>
@@ -40,7 +37,6 @@ export interface MarketplaceTabSet {
 
 const MEMBER_TABS: MarketplaceTabSet = {
   Themes: MarketplaceThemesTab,
-  Llms: MarketplaceLlmsTab,
   Plugins: MarketplacePluginsTab,
   Skills: MarketplaceSkillsTab,
   DeepLink: MarketplaceDeepLink,
@@ -48,7 +44,6 @@ const MEMBER_TABS: MarketplaceTabSet = {
 
 const VISITOR_TABS: MarketplaceTabSet = {
   Themes: VisitorThemesTab,
-  Llms: PublicLlmsTab,
   Plugins: PublicPluginsTab,
   Skills: PublicSkillsTab,
   DeepLink: PublicDeepLink,

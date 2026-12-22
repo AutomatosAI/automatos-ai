@@ -139,6 +139,7 @@ def team(engine, new_session, monkeypatch):
     s.commit()
     monkeypatch.setattr(manager, "read_system_setting",
                         lambda category, key: team.mode["value"] if (category, key) == ("proactive", "mode") else None)
+    monkeypatch.setattr("services.proactive.switches._mode_setting", lambda: team.mode["value"])
     monkeypatch.setattr(ScheduledTaskService, "_register_with_scheduler",
                         lambda self, *args: team.registered.append(args))
     monkeypatch.setattr(ScheduledTaskService, "_reschedule", lambda self, *args: team.unscheduled.append(args))
@@ -627,7 +628,7 @@ def test_the_check_in_surface_offers_none_of_the_chat_only_tools_and_the_lane_re
     )
     from modules.tools.discovery.platform_executor import PlatformActionExecutor
 
-    assert CHAT_ONLY_ACTIONS == {SCHEDULE, LIST, CANCEL, "platform_offer_replies"}
+    assert CHAT_ONLY_ACTIONS == {SCHEDULE, LIST, CANCEL, "platform_offer_replies", "platform_ask_interview"}
     registry = get_action_registry()
     for name in CHAT_ONLY_ACTIONS:
         action = registry.get(name)

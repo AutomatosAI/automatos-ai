@@ -8,9 +8,14 @@ plus safe documented defaults for future unlisted Bedrock model IDs.
 
 When the enterprise install lock is active, :func:`sync_locked_bedrock_catalog`
 upserts every allowed model into ``llm_models`` (``serving_provider="bedrock"``,
-``status="active"``), installs them into ``workspace_models`` for the default
-workspace when present, and deactivates all non-allowed rows so Settings pickers,
-agent saves, and ``turn_cost_ceiling_usd`` work out of the box.
+``status="active"``) and deactivates all non-allowed rows (and every workspace's
+row of one) so Settings pickers, agent saves, and ``turn_cost_ceiling_usd`` work
+out of the box. No workspace is given a ``workspace_models`` row: an allowed model
+is usable with none (PRD-287 US-404, D10).
+
+On an install with no lock, the catalogue refresh reads Bedrock's own model list (PRD-287 US-203,
+``core.services.bedrock_list_sync``) and takes from this table only the facts of an id it matches
+(:func:`table_metadata`): never the defaults for an unlisted id.
 
 Stays free of heavy LLM-stack imports at module load time so seeders and
 ``fingerprint.py`` stay fast.
@@ -18,10 +23,10 @@ Stays free of heavy LLM-stack imports at module load time so seeders and
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
-from uuid import UUID
 
 from core.llm.model_policy_install import (
     BEDROCK_PROFILE_PREFIXES,
@@ -424,23 +429,57 @@ def _fallback_metadata(base_id: str) -> BedrockModelMetadata:
     )
 
 
+def _table_entry(base_id: str) -> Optional[BedrockModelMetadata]:
+    """The table's entry for a base id (no profile prefix): exact, else the longest key it starts with."""
+    base_lower = base_id.lower()
+    matched = BEDROCK_CATALOG.get(base_lower)
+    if matched is not None:
+        return matched
+    for prefix, meta in BEDROCK_CATALOG.items():
+        if base_lower.startswith(prefix):
+            return meta
+    return None
+
+
+def _named_for_geography(meta: BedrockModelMetadata, geo: Optional[str]) -> BedrockModelMetadata:
+    """``meta`` with its name carrying a profile's geography (``(Bedrock EU)``); unchanged with none."""
+    if not geo:
+        return meta
+    region_tag = _REGION_LABELS.get(geo, geo.upper())
+    return replace(meta, display_name=meta.display_name.replace("(Bedrock)", f"(Bedrock {region_tag})"))
+
+
+# What may follow a table key in an id Bedrock lists for that same model: a date, a version, a revision,
+# each optional, in this order (``-20250929``, ``-v1``, ``:0``).
+_LISTED_SUFFIX = re.compile(r"(?:-\d{8})?(?:-v\d+)?(?::\d+)?")
+
+
+def _listed_table_entry(base_id: str) -> Optional[BedrockModelMetadata]:
+    """The table's entry for a listed base id: the longest key the id equals, or equals followed by only a
+    date, a version or a revision suffix (``_LISTED_SUFFIX``)."""
+    base_lower = base_id.lower()
+    for key, meta in BEDROCK_CATALOG.items():
+        if base_lower.startswith(key) and _LISTED_SUFFIX.fullmatch(base_lower[len(key):]):
+            return meta
+    return None
+
+
+def table_metadata(model_id: str) -> Optional[BedrockModelMetadata]:
+    """The table's facts for a listed ``model_id``, named for its profile's geography; None when the table
+    does not match it. After ``strip_profile_prefix``, an id matches a key when it equals the key, or equals
+    the key followed by only a date, a version or a revision suffix (``anthropic.claude-sonnet-4-5`` matches
+    ``anthropic.claude-sonnet-4-5-20250929-v1:0``; ``anthropic.claude-opus-4`` does not match
+    ``anthropic.claude-opus-4-7-20991231-v1:0``). Never the defaults of an unlisted id (PRD-287 US-203: the
+    refresh of Bedrock's own list stores no guessed fact)."""
+    geo, base_id = strip_profile_prefix(model_id)
+    matched = _listed_table_entry(base_id)
+    return None if matched is None else _named_for_geography(matched, geo)
+
+
 def resolve_bedrock_model_metadata(model_id: str) -> BedrockModelMetadata:
     """Resolve metadata and pricing for a direct Bedrock ID or inference profile."""
     geo, base_id = strip_profile_prefix(model_id)
-    base_lower = base_id.lower()
-    matched = BEDROCK_CATALOG.get(base_lower)
-    if matched is None:
-        for prefix, meta in BEDROCK_CATALOG.items():
-            if base_lower.startswith(prefix):
-                matched = meta
-                break
-    if matched is None:
-        matched = _fallback_metadata(base_id)
-    if geo:
-        region_tag = _REGION_LABELS.get(geo, geo.upper())
-        name = matched.display_name.replace("(Bedrock)", f"(Bedrock {region_tag})")
-        return replace(matched, display_name=name)
-    return matched
+    return _named_for_geography(_table_entry(base_id) or _fallback_metadata(base_id), geo)
 
 
 def bedrock_model_rates(model_id: Optional[str]) -> Optional[Tuple[float, float]]:
@@ -448,13 +487,7 @@ def bedrock_model_rates(model_id: Optional[str]) -> Optional[Tuple[float, float]
     if not model_id:
         return None
     _geo, base_id = strip_profile_prefix(model_id)
-    base_lower = base_id.lower()
-    matched = BEDROCK_CATALOG.get(base_lower)
-    if matched is None:
-        for prefix, meta in BEDROCK_CATALOG.items():
-            if base_lower.startswith(prefix):
-                matched = meta
-                break
+    matched = _table_entry(base_id)
     if matched is None:
         return None
     return matched.input_cost_per_1k_tokens, matched.output_cost_per_1k_tokens
@@ -503,75 +536,37 @@ def _upsert_llm_model(db: Any, model_id: str, is_default: bool, now: datetime) -
         for attr, val in fields.items():
             setattr(row, attr, val)
         db.flush()
+    from core.llm.suggested_models import keep_in_step_with_lock
+
+    keep_in_step_with_lock(db, row, is_default)  # PRD-287 R12: the lock's default is Bedrock's suggested model
     return row
 
 
-def _active_workspace_ids(db: Any, default_workspace_id: Optional[str]) -> List[UUID]:
-    from core.models.workspaces import Workspace
-
-    seen: Dict[UUID, None] = {}
-    for row in db.query(Workspace.id).filter(Workspace.is_active.is_(True)).all():
-        seen.setdefault(row[0], None)
-    if default_workspace_id:
-        try:
-            ws_uuid = UUID(str(default_workspace_id).strip())
-        except ValueError:
-            ws_uuid = None
-        if ws_uuid is not None and ws_uuid not in seen:
-            if db.query(Workspace.id).filter(Workspace.id == ws_uuid).first() is not None:
-                seen.setdefault(ws_uuid, None)
-    return list(seen.keys())
-
-
-def _sync_default_workspace_models(
-    db: Any,
-    workspace_id_raw: Optional[str],
-    allowed_rows: List[Any],
-) -> Tuple[int, int]:
+def deactivate_disallowed_workspace_rows(db: Any, allowed_ids: set) -> int:
+    """Set inactive every workspace's active ``workspace_models`` row of a model the lock does not allow, so
+    the owner's list of chosen models (PRD-287 US-401) never names one. Adds no row: a model the lock
+    allows is usable with none (PRD-287 US-404: no installer adds a row, D10)."""
     from core.models.core import WorkspaceModel
 
-    allowed_ids = {row.id for row in allowed_rows}
-    deactivated_ws = 0
+    deactivated = 0
     for ws_row in db.query(WorkspaceModel).filter(WorkspaceModel.is_active.is_(True)).all():
         if ws_row.model_id not in allowed_ids:
             ws_row.is_active = False
-            deactivated_ws += 1
-
-    installed = 0
-    for ws_uuid in _active_workspace_ids(db, workspace_id_raw):
-        for llm_row in allowed_rows:
-            existing = (
-                db.query(WorkspaceModel)
-                .filter(WorkspaceModel.workspace_id == ws_uuid, WorkspaceModel.model_id == llm_row.id)
-                .first()
-            )
-            if existing is None:
-                db.add(WorkspaceModel(
-                    workspace_id=ws_uuid,
-                    model_id=llm_row.id,
-                    is_active=True,
-                    source="admin",
-                    approval_status="approved",
-                ))
-                installed += 1
-            elif not existing.is_active:
-                existing.is_active = True
-                installed += 1
-    return installed, deactivated_ws
+            deactivated += 1
+    return deactivated
 
 
 def sync_locked_bedrock_catalog(
     db: Any,
     policy: Optional[InstallModelPolicy],
-    *,
-    default_workspace_id: Optional[str] = None,
 ) -> Dict[str, int]:
-    """Upsert allowed Bedrock models into ``llm_models`` and deactivate disallowed rows.
+    """Upsert allowed Bedrock models into ``llm_models`` and deactivate disallowed rows (and every
+    workspace's row of one); no workspace is given a row (PRD-287 US-404).
 
     No-op when ``policy`` is None or not locked to Bedrock.
     """
     if policy is None or policy.provider != SERVING_PROVIDER:
-        return {"upserted": 0, "deactivated_models": 0, "workspace_installed": 0, "workspace_deactivated": 0}
+        return {"upserted": 0, "deactivated_models": 0, "workspace_deactivated": 0}
 
     from core.models.core import LLMModel
 
@@ -587,19 +582,18 @@ def sync_locked_bedrock_catalog(
         if model_row.id not in allowed_db_ids:
             model_row.status = INACTIVE_STATUS
             model_row.is_default = False
+            model_row.is_suggested = False  # PRD-287 R12: an inactive row is no provider's suggested model
             deactivated_models += 1
 
-    ws_installed, ws_deactivated = _sync_default_workspace_models(db, default_workspace_id, allowed_rows)
+    ws_deactivated = deactivate_disallowed_workspace_rows(db, allowed_db_ids)
     db.commit()
     logger.info(
-        "Bedrock catalog synced under install lock: %d upserted, %d deactivated, "
-        "%d workspace installs, %d workspace rows deactivated",
-        len(allowed_rows), deactivated_models, ws_installed, ws_deactivated,
+        "Bedrock catalog synced under install lock: %d upserted, %d deactivated, %d workspace rows deactivated",
+        len(allowed_rows), deactivated_models, ws_deactivated,
     )
     return {
         "upserted": len(allowed_rows),
         "deactivated_models": deactivated_models,
-        "workspace_installed": ws_installed,
         "workspace_deactivated": ws_deactivated,
     }
 
@@ -616,7 +610,9 @@ __all__ = [
     "SERVING_PROVIDER",
     "VENDOR_PROVIDER_LABEL",
     "bedrock_model_rates",
+    "deactivate_disallowed_workspace_rows",
     "resolve_bedrock_model_metadata",
     "strip_profile_prefix",
+    "table_metadata",
     "sync_locked_bedrock_catalog",
 ]

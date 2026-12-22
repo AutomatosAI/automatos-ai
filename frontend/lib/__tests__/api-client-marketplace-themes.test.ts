@@ -94,7 +94,7 @@ describe('apiClient Marketplace theme methods (C-04a, C-01a)', () => {
   })
 
   it('carries the install refusal (409) to the caller with its message and status', async () => {
-    const detail = 'This workspace has acme/hello 1.0.0 installed. Update it from Settings, Appearance, Themes.'
+    const detail = 'This workspace has acme/hello 1.0.0 installed. Update it from Settings → Themes.'
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({ detail }), { status: 409 })))
 
     const error = await apiClient.installThemeListing(LISTING_ID).then(

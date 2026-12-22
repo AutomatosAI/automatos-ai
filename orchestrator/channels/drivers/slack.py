@@ -8,6 +8,11 @@ Slack doesn't have a setWebhook equivalent — the events URL is
 configured app-side in the Slack admin. ``install_webhook`` therefore
 just returns the URL the merchant must paste; the driver doesn't push
 it to Slack.
+
+A channel connected with "Add to Slack" (PRD-314) uses the shared app:
+its token is stored encrypted and read through
+``channels.slack_app.tokens``, its events arrive at the shared app's one
+address, and disconnecting it revokes the token at Slack.
 """
 
 from __future__ import annotations
@@ -17,6 +22,9 @@ import time
 from typing import Any, Mapping, Optional
 
 import httpx
+
+from channels.slack_app.oauth import revoke
+from channels.slack_app.tokens import is_shared_app, missing_token_error, slack_bot_token
 
 from . import register_driver
 from .base import (
@@ -43,11 +51,16 @@ class SlackDriver(ChannelDriver):
     optional_config = (
         ("default_channel", "Default Channel", "#sales-leads or C0123ABCDEF"),
     )
+    ACCEPTS_THREAD = True
+    account_keys = ("team", "user")  # auth.test's workspace name, else the bot user
+    # Slack posts events to the address pasted in the Slack app's settings; no API changes it.
+    receives_at_workspace_address = True
+    address_change_step = "Copy its new address from Channels into your Slack app's Event Subscriptions."
 
     async def verify(self, *, workspace_id: str, config: Mapping[str, Any]) -> VerifyResult:
-        token = str(config.get("bot_token") or "").strip()
+        token = slack_bot_token(config)
         if not token:
-            return VerifyResult(ok=False, error="bot_token is required")
+            return VerifyResult(ok=False, error=missing_token_error(config))
 
         try:
             async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
@@ -83,8 +96,12 @@ class SlackDriver(ChannelDriver):
         config: Mapping[str, Any],
         target: Optional[str],
         text: str,
+        thread_ts: Optional[str] = None,
     ) -> SendResult:
-        token = str(config.get("bot_token") or "").strip()
+        """Post ``text`` to ``target``, in the thread ``thread_ts`` names when the sender gives one."""
+        token = slack_bot_token(config)
+        if not token and is_shared_app(config):
+            return SendResult(ok=False, latency_ms=0, error=missing_token_error(config), retryable=False)
         if not token:
             raise DriverNotConfigured("Slack driver requires bot_token in config")
 
@@ -96,13 +113,14 @@ class SlackDriver(ChannelDriver):
                 retryable=False,
             )
 
+        message = {"channel": channel, "text": text, **({"thread_ts": thread_ts} if thread_ts else {})}
         started = time.monotonic()
         try:
             async with httpx.AsyncClient(timeout=_HTTP_TIMEOUT) as client:
                 resp = await client.post(
                     f"{_API_BASE}/chat.postMessage",
                     headers={"Authorization": f"Bearer {token}"},
-                    json={"channel": channel, "text": text},
+                    json=message,
                 )
         except Exception as exc:  # noqa: BLE001
             return SendResult(
@@ -140,7 +158,11 @@ class SlackDriver(ChannelDriver):
         workspace_id: str,
         config: Mapping[str, Any],
     ) -> bool:
-        return True  # No-op for Slack — events URL is app-side.
+        """A pasted channel: nothing to undo, its events URL is set in its own Slack app. A shared-app
+        channel (PRD-314 §4.5): revoke its token; False when Slack did not confirm it."""
+        if not is_shared_app(config):
+            return True
+        return await revoke(slack_bot_token(config))
 
 
 register_driver("slack", SlackDriver)

@@ -90,14 +90,62 @@ def tool_call_subject_id(workspace_id: UUID | str, action: str, params: Any) -> 
     """Deterministic ``subject_id`` for a tool call: workspace + action + params.
 
     Human-readable prefix (the action) + digest — fits the 255-char column and
-    keeps the P2-15 approvals queue debuggable.
+    keeps the P2-15 approvals queue debuggable. PRD-289 §5.6: a call made in a
+    room's turn is keyed by the room and its asker too (``asked_in_a_room``).
+    PRD-299 US-202: a call made on a server key's turn is keyed by its key too
+    (``asked_by_a_key``).
     """
     digest = hashlib.sha256(
-        "|".join([str(workspace_id), str(action or ""), params_hash(params)]).encode(
-            "utf-8", "ignore"
-        )
+        "|".join([str(workspace_id), str(action or ""), params_hash(params), *asked_in_a_room(),
+                  *asked_by_a_key()]).encode("utf-8", "ignore")
     ).hexdigest()
     return f"{action}:{digest[:32]}"
+
+
+def asked_in_a_room() -> list:
+    """PRD-289 §5.6: in a room's turn, the room and the asker, so the same call another member's mention
+    makes there raises its own card and is never answered by, or run on, theirs; [] in any other turn,
+    whose key is unchanged. The resume of a room's card runs under the same mark
+    (``services.rooms.approvals.runs_in_its_room``), so its retry lands on its own card. A room's later run is
+    keyed apart again (``later``): a yes given in the live turn is never consumed by work that runs later, which
+    raises no card of its own (``no_one_to_ask``)."""
+    from core.security.room_turn import current_room_turn
+
+    turn = current_room_turn()
+    if turn is None:
+        return []
+    asker = f"asker:eu:{turn.end_user_record_id}" if turn.end_user_record_id is not None else f"asker:{turn.asker_id}"
+    return [f"room:{turn.room_id}", asker, *(["later"] if turn.later else [])]
+
+
+def asked_by_a_key() -> list:
+    """PRD-299 US-202: on a server key's turn, the key (its principal, server-set), so its ask is its own card:
+    a person's yes to the same call in their chat never opens it, nor does another key's; [] in any other turn,
+    whose key is unchanged. The resume of a key's card runs on the same key's turn
+    (``services.mcp_server.runner.resume_for_key``), so it lands on that card."""
+    from modules.tools.execution.key_asks import asking_key
+
+    principal = asking_key()
+    return [f"key:{principal}"] if principal else []
+
+
+def no_one_to_ask() -> bool:
+    """PRD-289 §5.11: whether this is a room's later run (``core.security.room_turn``'s ``later``), or (PRD-303) a
+    room turn a product's end user asked for. Nobody of the workspace is there to answer a card or a question, so
+    no call is parked on one: every card for a tool call is raised through ``attach_ask_grant`` or
+    ``issue_tool_grant``, and both refuse here."""
+    from core.security.room_turn import nobodys_authority
+
+    return nobodys_authority()
+
+
+def refused_with_no_one_to_ask(action: str) -> Dict[str, Any]:
+    """The answer of a call that would wait for a person's yes in a room's later run: refused, nothing parked."""
+    from core.security.room_turn import NO_ONE_TO_ASK, NO_ONE_TO_ASK_REASON
+    from modules.tools.execution.owner_reasons import refused
+
+    logger.info("[tool_grants] %s refused in a room's later run: no one is there to say yes", action)
+    return {**refused(NO_ONE_TO_ASK, NO_ONE_TO_ASK_REASON), "action": action}
 
 
 def _risk_class_for(action: str, permission_level: Optional[str]) -> str:
@@ -118,6 +166,10 @@ def _lane_for(caller_context: Optional[Dict[str, Any]]) -> str:
     board runs thread ``board_task_id``; everything else is the agent lane
     (heartbeat / scheduled / mission).
     """
+    from modules.tools.execution.key_asks import KEY_LANE, asking_key
+
+    if asking_key() is not None:  # PRD-299 US-202: a server key's ask, announced to the workspace's people
+        return KEY_LANE
     ctx = caller_context or {}
     if ctx.get("conversation_id"):
         return "chat"
@@ -149,8 +201,11 @@ def issue_tool_grant(
 
     Returns the grant, or ``None`` on any failure — the caller returns the ask
     either way (the ask is the floor). Never raises. Caller owns the txn
-    (mirrors the PRD-181 service: stage + flush, never commit).
+    (mirrors the PRD-181 service: stage + flush, never commit). PRD-289: never in a
+    room's later run, which nobody is there to answer (``no_one_to_ask``).
     """
+    if no_one_to_ask():
+        return None
     try:
         from core.models.approval_grants import SUBJECT_TOOL_CALL
         from core.services.approval_grants import create_grant
@@ -165,6 +220,7 @@ def issue_tool_grant(
 
         risk_class = _risk_class_for(action, permission_level)
         lane = _lane_for(caller_context)
+        said, asked = _the_keys_words(db, workspace_id)  # PRD-299 US-202: a server key's ask names the key
 
         grant = create_grant(
             db,
@@ -175,12 +231,13 @@ def issue_tool_grant(
             risk_tier=risk_class,
             agent_id=_agent_id_of(params),
             reason=(
-                f"Confirmation required before running {action}{subject}: "
+                f"{said}Confirmation required before running {action}{subject}: "
                 f"{(description or 'gated platform action')[:200]}"
             ),
             question_md=question_md,
             # Flushed with the row (N17-3): a card read before the turn commits keeps its chat and lane.
-            details=_grant_details(action, params, description, caller_context or {}, lane),
+            details={**_grant_details(action, params, description, caller_context or {}, lane),
+                     **asked},
         )
 
         # PRD-193 S5: an ask that fires with nobody watching must not be
@@ -198,22 +255,48 @@ def issue_tool_grant(
         return None
 
 
+def _the_keys_words(db: Any, workspace_id: Any) -> tuple:
+    """PRD-299 US-202: on a server key's turn, the words its card's reason opens with (the key's name) and what
+    the grant's details record of the asking key; ("", {}) on any other turn."""
+    from modules.tools.execution import key_asks
+
+    asker = key_asks.the_asking_key(db, workspace_id)
+    return key_asks.said_by(asker), key_asks.asked_by(asker)
+
+
 def _agent_id_of(params: Any) -> Optional[int]:
-    """The asking agent, from the server-injected ``_agent_id``; None when there is none."""
+    """The asking agent, from the server-injected ``_agent_id`` (or active room turn); None when there is none."""
     raw_agent = params.get("_agent_id") if isinstance(params, dict) else None
+    if raw_agent is None:
+        from core.security.room_turn import current_room_turn
+
+        turn = current_room_turn()
+        raw_agent = turn.agent_id if turn is not None else None
     try:
         return int(raw_agent) if raw_agent is not None else None
     except (TypeError, ValueError):
         return None
 
 
+def _run_of_a_dashboard_call(action: str, ctx: Dict[str, Any]) -> Dict[str, str]:
+    """PRD-300: the kind of the workspace's own work an agent asked to delete a dashboard on, so the call a person
+    approves runs as that agent; empty for a person's call, a key's and every other action's."""
+    from modules.tools.discovery.dashboard_standing import MAKER_ACTIONS, RUN_KEY, unattended_run
+
+    run = unattended_run(ctx) if action in MAKER_ACTIONS else None
+    return {RUN_KEY: run} if run is not None else {}
+
+
 def _grant_details(action: str, params: Any, description: Optional[str], ctx: Dict[str, Any],
                    lane: str) -> Dict[str, Any]:
     """The grant's ``details``: the exact call, its hash, the lane and the caller
     snapshot the S4 resume re-dispatches with."""
+    from core.security.room_turn import current_room_turn
+
     caller_snapshot = {
         k: ctx.get(k) for k in _CALLER_SNAPSHOT_KEYS if ctx.get(k) is not None
     }
+    caller_snapshot = {**caller_snapshot, **_run_of_a_dashboard_call(action, ctx)}
     details: Dict[str, Any] = {
         "action": action,
         "params": canonical_params(params),
@@ -228,6 +311,11 @@ def _grant_details(action: str, params: Any, description: Optional[str], ctx: Di
             details[key] = ctx.get(key)
     if ctx.get("board_task_id") is not None:
         details["board_task_id"] = ctx.get("board_task_id")
+    turn = current_room_turn()
+    if turn is not None:
+        details["room_id"] = str(turn.room_id)
+        if turn.followup_depth:
+            details["approval_followup_depth"] = int(turn.followup_depth)
     return details
 
 
@@ -287,7 +375,16 @@ def attach_ask_grant(
     question_md: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Issue the grant and return the enriched ask; on ANY failure return the
-    ask unchanged. The single fail-safe entry the confirmation gate calls."""
+    ask unchanged. The single fail-safe entry the confirmation gate calls. PRD-289:
+    in a room's later run the call is refused instead, and no grant is made
+    (``no_one_to_ask``)."""
+    if no_one_to_ask():
+        return refused_with_no_one_to_ask(action)
+    from modules.tools.execution.key_asks import refused_over_the_cap
+
+    over = refused_over_the_cap(db, workspace_id, action, params)  # PRD-299 US-202: a key's pending asks are capped
+    if over is not None:
+        return over
     try:
         grant = issue_tool_grant(
             db,
@@ -306,9 +403,13 @@ def attach_ask_grant(
         if grant is None or not isinstance(getattr(grant, "id", None), int):
             return ask
         from modules.tools.execution.stale_cards import with_already_waiting
+        from services.rooms.ticket_handoff import notify_room_of_tool_approval
 
         enriched = enrich_ask_with_grant(ask, grant, risk_class=_risk_class_for(action, permission_level))
-        return with_already_waiting(enriched, grant, caller_context)  # N17-3: a card an earlier turn raised
+        result = with_already_waiting(enriched, grant, caller_context)  # N17-3: a card an earlier turn raised
+        if not result.get("already_waiting"):
+            notify_room_of_tool_approval(db, caller_context, action)
+        return result
     except Exception:  # pragma: no cover - issue/enrich already guard; belt & braces
         logger.warning("[tool_grants] ask enrichment failed for %s", action, exc_info=True)
         return ask
@@ -508,11 +609,15 @@ async def _dispatch_approval_pending(
 
 __all__ = [
     "GRANT_CONSUMED_BY",
+    "asked_by_a_key",
+    "asked_in_a_room",
     "attach_ask_grant",
     "canonical_params",
     "consume_tool_grant",
     "enrich_ask_with_grant",
     "issue_tool_grant",
+    "no_one_to_ask",
     "params_hash",
+    "refused_with_no_one_to_ask",
     "tool_call_subject_id",
 ]

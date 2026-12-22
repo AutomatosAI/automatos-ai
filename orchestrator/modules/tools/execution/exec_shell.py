@@ -8,6 +8,7 @@ from typing import Any, Dict, Optional, Tuple
 from uuid import UUID
 
 from core.security.ssh_host_keys import apply_trust_on_first_use_policy
+from modules.tools.discovery.room_reads import runs_off_the_room
 from modules.tools.execution.agent_request import marks_an_agent_request
 from modules.tools.execution.http_hosts import (
     HostNotAllowed,
@@ -19,6 +20,7 @@ from modules.tools.execution.http_hosts import (
 logger = logging.getLogger(__name__)
 
 
+@runs_off_the_room  # PRD-289 §5.6: in a room's turn no command runs
 async def execute_shell(
     executor,
     tool_name: str,
@@ -54,6 +56,7 @@ def _response_body(resp: Any) -> Any:
 
 
 @marks_an_agent_request  # PRD-264 EUAI-07: the platform's email routes know an agent asked
+@runs_off_the_room  # PRD-289 §5.6: in a room's turn no request is sent (inside the marker, which only sets a header)
 async def execute_http_request(
     executor,
     tool_name: str,
@@ -290,8 +293,11 @@ def _run_ssh_command(
     }
 
     logger.info(
-        f"[ssh_execute] {username}@{host} exit_code={exit_code} "
-        f"in {duration_ms}ms stdout_len={len(stdout_text)} stderr_len={len(stderr_text)}"
+        "[ssh_execute] exit_code=%s in %sms stdout_len=%s stderr_len=%s",
+        exit_code,
+        duration_ms,
+        len(stdout_text),
+        len(stderr_text),
     )
     return result
 
@@ -342,6 +348,7 @@ def _ssh_error_response(exc: Exception, tool_name: str, host: str, t0: float, ti
     }
 
 
+@runs_off_the_room  # PRD-289 §5.6: in a room's turn no remote command runs
 async def execute_ssh(
     executor,
     tool_name: str,
@@ -391,8 +398,10 @@ async def execute_ssh(
         }
 
     logger.info(
-        f"[ssh_execute] {username}@{host}:{port} command='{command[:80]}...' "
-        f"agent={agent_id} timeout={timeout}s"
+        "[ssh_execute] agent=%s timeout=%ss credential_id=%s",
+        agent_id,
+        timeout,
+        credential_id,
     )
 
     t0 = time.time()

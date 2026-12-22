@@ -384,11 +384,37 @@ def _dedupe_unique_indexes(engine) -> list[str]:
 INCOMPLETE_MARKER = "automatos_fresh_init_incomplete"
 
 
+def _ensure_extension(conn, ext_name: str, sql_name: str) -> None:
+    """Create a PostgreSQL extension only if it is not already installed.
+
+    Managed PostgreSQL services such as Azure Database for PostgreSQL Flexible
+    Server evaluate privilege checks for untrusted extensions (e.g. ``vector``)
+    before ``IF NOT EXISTS``, causing a least-privilege application role to
+    fail with ``InsufficientPrivilege`` even when the admin pre-installed it.
+    """
+    exists = conn.execute(
+        text("SELECT 1 FROM pg_extension WHERE extname = :name").bindparams(name=ext_name)
+    ).scalar()
+    if not exists:
+        try:
+            conn.execute(text(f"CREATE EXTENSION IF NOT EXISTS {sql_name}"))
+        except Exception as exc:
+            orig = getattr(exc, "orig", None)
+            pgcode = getattr(orig, "pgcode", None) or getattr(orig, "sqlstate", None)
+            if pgcode == "42501" or "InsufficientPrivilege" in type(orig).__name__:
+                raise RuntimeError(
+                    f"PostgreSQL extension '{ext_name}' is not installed in this database "
+                    f"and the current database role lacks privilege to create it; the "
+                    f"database administrator must run `CREATE EXTENSION IF NOT EXISTS {sql_name};` first."
+                ) from exc
+            raise
+
+
 def _begin_build(engine) -> None:
     """Extensions, the incomplete-build marker and a wide alembic_version, atomically."""
     with engine.begin() as conn:
-        conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
-        conn.execute(text('CREATE EXTENSION IF NOT EXISTS "uuid-ossp"'))  # prd008a_sites uses uuid_generate_v4()
+        _ensure_extension(conn, "vector", "vector")
+        _ensure_extension(conn, "uuid-ossp", '"uuid-ossp"')  # prd008a_sites uses uuid_generate_v4()
         conn.execute(text(f"CREATE TABLE IF NOT EXISTS {INCOMPLETE_MARKER} (started_at TIMESTAMPTZ DEFAULT now())"))
         # Alembic's default version table is VARCHAR(32); this repo has revision ids
         # up to 35 chars (dedupe_skills_unique_workspace_name). Prod's table is wider;

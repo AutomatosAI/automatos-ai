@@ -39,7 +39,7 @@ import logging
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, BinaryIO, Dict, Optional, Tuple
+from typing import Any, BinaryIO, Dict, NoReturn, Optional, Tuple
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
@@ -51,10 +51,10 @@ from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
-from core.models.core import DocumentTemplate
 from core.models.socials import SocialPost
-from modules.socials import media_store, media_urls, service, slot_photos
-from modules.socials.recipes.footage import locked_post
+from modules.socials import media_store, service, slot_photos
+from services import socials_library_photo as library_photo
+from services.socials_library_photo import NOT_IN_LIBRARY, STORAGE_UNAVAILABLE
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -70,8 +70,6 @@ HTTP_TOO_LARGE = 413
 HTTP_UNSUPPORTED = 415
 NOT_SUPPORTED = "Upload a PNG, JPEG or WebP image, or an MP4 video."
 NO_FILE = "Attach the file to upload as `file`."
-STORAGE_UNAVAILABLE = "Object storage is not configured, so a file cannot be uploaded."
-NOT_IN_LIBRARY = "That file is not in this workspace's Deliverables."
 # ftyp brands of an MP4. A QuickTime movie (qt), an HEIC or AVIF still and the rest are not MP4.
 MP4_BRANDS = frozenset({b"isom", b"iso2", b"iso4", b"iso5", b"iso6", b"mp41", b"mp42", b"avc1", b"M4V ", b"dash"})
 
@@ -179,33 +177,30 @@ def _store(upload: UploadFile, post: SocialPost, *, picture_only: bool = False) 
     return kind, key, file_name, size, digest
 
 
+def _raise_for(exc: Exception) -> NoReturn:
+    """A photo spot's refusal (``services/socials_library_photo.py``) as its status code; any other
+    Socials error as the posts' own (``api/socials.py``)."""
+    if isinstance(exc, library_photo.NotInLibrary):
+        raise HTTPException(status_code=404, detail=NOT_IN_LIBRARY)
+    if isinstance(exc, library_photo.StorageUnavailable):
+        raise HTTPException(status_code=503, detail=STORAGE_UNAVAILABLE)
+    _posts_api()._raise_for(exc)
+
+
 def _photo_spot(db: Session, post: SocialPost, slot: str) -> Dict[str, Any]:
-    """The post's template's photo spot ``slot`` (the workspace's own template); 422 otherwise."""
-    row = None
-    if post.template_id is not None:
-        row = (
-            db.query(DocumentTemplate.blocks)
-            .filter(DocumentTemplate.id == post.template_id, DocumentTemplate.workspace_id == post.workspace_id)
-            .first()
-        )
+    """The post's template's photo spot ``slot``; 422 otherwise."""
     try:
-        return dict(slot_photos.photo_spot(row.blocks if row is not None else None, slot))
-    except service.InvalidPost as exc:
-        _posts_api()._raise_for(exc)
+        return library_photo.photo_spot(db, post, slot)
+    except service.SocialsError as exc:
+        _raise_for(exc)
 
 
 def _into_slot(db: Session, post: SocialPost, slot: str, record: Dict[str, Any]) -> Dict[str, Any]:
-    """The photo spot holds ``record`` now: the post read locked (footage is written whole, and
-    a slot's AI options may be settling in the background), then the compare-and-set commit."""
-    posts_api = _posts_api()
-    locked = locked_post(db, post.workspace_id, post.id)
-    if locked is None:
-        raise HTTPException(status_code=404, detail=posts_api.POST_NOT_FOUND)
-    if locked.status not in service.EDITABLE_STATUSES:
-        posts_api._raise_for(service.IllegalTransition(locked.status, service.ACTION_EDIT))
-    status, content_hash = locked.status, locked.content_hash
-    slot_photos.with_own_file(locked, slot, record)
-    return posts_api._commit_unchanged(db, locked, status=status, content_hash=content_hash)
+    """The photo spot holds ``record`` now (``library_photo.into_slot``): 404, 409 when it cannot."""
+    try:
+        return library_photo.into_slot(db, post, slot, record)
+    except service.SocialsError as exc:
+        _raise_for(exc)
 
 
 @router.post("/posts/{post_id}/media", dependencies=[CAN_UPDATE])
@@ -256,19 +251,6 @@ class PhotoRequest(BaseModel):
     deliverable_id: str = Field(..., min_length=1, max_length=64)
 
 
-def _library_picture(db: Session, post: SocialPost, deliverable_id: str) -> media_urls.MediaFile:
-    """The workspace's Deliverable as a stored picture; 404 when it is not the workspace's, 422 when
-    it is not a picture in object storage."""
-    found = media_urls.deliverable_file(db, post.workspace_id, deliverable_id)
-    if found is None:
-        raise HTTPException(status_code=404, detail=NOT_IN_LIBRARY)
-    if found.key is None:
-        raise HTTPException(status_code=422, detail=found.error or media_urls.NOT_IN_STORAGE)
-    if not (found.content_type or "").startswith("image/"):
-        raise HTTPException(status_code=422, detail=slot_photos.NOT_A_PICTURE)
-    return found
-
-
 @router.put("/posts/{post_id}/photos/{slot}", dependencies=[CAN_UPDATE])
 def put_social_post_photo(
     post_id: UUID,
@@ -278,20 +260,10 @@ def put_social_post_photo(
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ) -> Dict[str, Any]:
     """A Library picture fills the post's template's photo spot ``slot`` (the module docstring):
-    copied under the post's prefix and recorded as the slot's file. A plain ``def`` (F105)."""
-    posts_api = _posts_api()
-    post = posts_api._load(db, ctx, post_id)
-    if post.status not in service.EDITABLE_STATUSES:
-        posts_api._raise_for(service.IllegalTransition(post.status, service.ACTION_EDIT))
-    spec = _photo_spot(db, post, slot)
-    picture = _library_picture(db, post, body.deliverable_id)
-    store = media_store.MediaStore()
-    if not store.configured():
-        raise HTTPException(status_code=503, detail=STORAGE_UNAVAILABLE)
-    name = slot_photos.library_name(picture.deliverable_id, picture.name)
-    store.copy(picture.key, media_store.media_key(post.workspace_id, post.id, name))
-    record = slot_photos.own_file_record(
-        spec, slot, source=service.OWN_FILE_LIBRARY, deliverable_id=picture.deliverable_id, name=name,
-        content_type=picture.content_type or "image/png", size=picture.bytes,
-    )
-    return _into_slot(db, post, slot, record)
+    copied under the post's prefix and recorded as the slot's file (``library_photo.put_library_photo``).
+    A plain ``def`` (F105)."""
+    post = _posts_api()._load(db, ctx, post_id)
+    try:
+        return library_photo.put_library_photo(db, post, slot, body.deliverable_id)
+    except service.SocialsError as exc:
+        _raise_for(exc)

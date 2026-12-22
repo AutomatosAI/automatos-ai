@@ -82,10 +82,13 @@ async function answerTheScreen(page: Page): Promise<void> {
   await page.route(onPath(MESSAGES_PATH), (route) => fulfillBackendJson(route, OK, BRIEF_MESSAGES))
 }
 
-/** The one Needs-you number on this screen: Studio's Board tab badge, Classic's Needs you widget. */
+/**
+ * The one Needs-you number on this screen: under Studio, the count beside Summary in the menu (PRD-292 §4.4, D3:
+ * the page's own row of sections is not drawn where the menu draws them); Classic's Needs you widget.
+ */
 function needsYouBadge(page: Page, core: CoreStyle): Locator {
   if (core.studio) {
-    return page.getByRole('navigation', { name: 'Command Center sections' }).getByRole('button', { name: /^Board/ }).locator('.cc-tab-ct')
+    return page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: /^Summary, / }).locator('[data-sub-entry-count]')
   }
   return page.getByText(/^\d+ waiting$/)
 }

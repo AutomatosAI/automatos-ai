@@ -116,9 +116,9 @@ describe("the floating Auto widget on a theme's pages (PRD-260 M70)", () => {
   })
 })
 
-describe('the floating Auto widget is hidden on /chat (PRD-261 W-A8)', () => {
+describe('the floating Auto widget is hidden on /chat and /rooms (PRD-261 W-A8, #1832)', () => {
   // The frame draws the page and the widget together, so once the page is there a widget would be too.
-  it.each(['/chat', '/chat/c-42'])('draws no widget on %s, the page still drawn', async (pathname) => {
+  it.each(['/chat', '/chat/c-42', '/rooms', '/rooms/r-42'])('draws no widget on %s, the page still drawn', async (pathname) => {
     renderLayoutOn(pathname)
     expect(await screen.findByTestId('page')).toBeInTheDocument()
     expect(screen.queryByTitle(WIDGET_BUTTON)).toBeNull()

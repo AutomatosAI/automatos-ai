@@ -148,7 +148,7 @@ export function SkillConfigurationModal({ open, onClose, onSuccess, skill }: Ski
               <div>
                 <Label htmlFor="category" className="text-muted-foreground">Category</Label>
                 <Select value={formData.category} onValueChange={(value) => handleInputChange('category', value)}>
-                  <SelectTrigger className="bg-secondary/50 border-border">
+                  <SelectTrigger id="category" className="bg-secondary/50 border-border">
                     <SelectValue placeholder="Select category" />
                   </SelectTrigger>
                   <SelectContent className="bg-secondary/50 border-border">
@@ -181,7 +181,7 @@ export function SkillConfigurationModal({ open, onClose, onSuccess, skill }: Ski
               <div>
                 <Label htmlFor="difficulty" className="text-muted-foreground">Difficulty Level</Label>
                 <Select value={formData.difficulty} onValueChange={(value) => handleInputChange('difficulty', value)}>
-                  <SelectTrigger className="bg-secondary/50 border-border">
+                  <SelectTrigger id="difficulty" className="bg-secondary/50 border-border">
                     <SelectValue placeholder="Select difficulty" />
                   </SelectTrigger>
                   <SelectContent className="bg-secondary/50 border-border">

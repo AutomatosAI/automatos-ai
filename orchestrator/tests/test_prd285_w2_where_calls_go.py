@@ -9,8 +9,8 @@ setting a person changes, and whether it runs. Pinned here:
 - each caller's provider follows its own setting, and ``on_own_server`` is true only for
   ``own_server``;
 - no key, no address path and no workspace key in the answer;
-- the route is in the route manifest, has the same permission as ``/api/models/policy``, and is
-  declared before ``/api/models/{model_id}``.
+- the route is in the route manifest, has the same permission as ``/api/models/policy``, and no
+  ``/api/models/{model_id}`` route is left to take its path.
 
 The settings and keys are faked (``helpers_prd285_w2_call_map``); the route runs through a test
 client under ``permitted_context``.
@@ -126,9 +126,9 @@ def test_the_route_has_the_same_gate_as_the_policy_route():
     assert gates(PATH) == gates("/api/models/policy") == ["agents:read"]
 
 
-def test_the_route_is_declared_before_the_model_id_route():
+def test_no_model_id_route_takes_the_path():
     paths = [route.path for route in models_endpoints.router.routes]
-    assert paths.index(PATH) < paths.index("/api/models/{model_id}")
+    assert PATH in paths and "/api/models/{model_id}" not in paths  # PRD-287 US-306 deleted it
 
 
 def test_the_route_is_in_the_route_manifest():

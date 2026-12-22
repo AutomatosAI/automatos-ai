@@ -1,276 +1,97 @@
 # Settings Panels
 
-<details>
-<summary>Relevant source files</summary>
+This page lists what each Settings section draws and which API routes it reads and writes. The shell, the groups, the addresses and who sees what are in [Settings UI](settings-ui.md).
 
-The following files were used as context for generating this wiki page:
+`frontend/components/settings/shell/section-bodies.tsx` maps each section to its component. A section rebuilt on the Settings parts lives in its own folder, `frontend/components/settings/sections/<section>/`, and exports one `<Name>Section`. Each section draws its own cards "For the whole install" for the operator. All calls go through `apiClient` or a hook that uses it.
 
-- [.gitignore](.gitignore)
-- [docs/PRDS/126-BUSINESS-KNOWLEDGE-GRAPH.md](docs/PRDS/126-BUSINESS-KNOWLEDGE-GRAPH.md)
-- [docs/testing/CUSTOMER-NIGHTS-PLAN.md](docs/testing/CUSTOMER-NIGHTS-PLAN.md)
-- [frontend/components/__tests__/prd264-voice-ai-label.test.tsx](frontend/components/__tests__/prd264-voice-ai-label.test.tsx)
-- [frontend/components/settings/DynamicCredentialForm.tsx](frontend/components/settings/DynamicCredentialForm.tsx)
-- [frontend/components/settings/SettingsPanel.tsx](frontend/components/settings/SettingsPanel.tsx)
-- [frontend/components/settings/SystemLLMSettingsTab.tsx](frontend/components/settings/SystemLLMSettingsTab.tsx)
-- [frontend/components/settings/SystemSettingsTab.tsx](frontend/components/settings/SystemSettingsTab.tsx)
-- [frontend/components/settings/WorkspaceVoiceLiveCard.tsx](frontend/components/settings/WorkspaceVoiceLiveCard.tsx)
-- [frontend/components/settings/__tests__/settings-panel-edition.test.tsx](frontend/components/settings/__tests__/settings-panel-edition.test.tsx)
-- [frontend/components/settings/__tests__/settings-panel-tab-param.test.tsx](frontend/components/settings/__tests__/settings-panel-tab-param.test.tsx)
-- [frontend/components/settings/__tests__/workspace-voice-live-card.test.tsx](frontend/components/settings/__tests__/workspace-voice-live-card.test.tsx)
-- [frontend/components/workspace-provider.tsx](frontend/components/workspace-provider.tsx)
-- [frontend/hooks/use-voice-live-settings.ts](frontend/hooks/use-voice-live-settings.ts)
-- [frontend/lib/api/credentials.ts](frontend/lib/api/credentials.ts)
-- [frontend/lib/voice/live/refusal.ts](frontend/lib/voice/live/refusal.ts)
-- [graphify-out/snapshots/bucket-1-pre-drop.sql](graphify-out/snapshots/bucket-1-pre-drop.sql)
-- [orchestrator/.env.example](orchestrator/.env.example)
-- [orchestrator/alembic/versions/prd135_drop_bucket_1.py](orchestrator/alembic/versions/prd135_drop_bucket_1.py)
-- [orchestrator/api/credentials.py](orchestrator/api/credentials.py)
-- [orchestrator/api/system_settings.py](orchestrator/api/system_settings.py)
-- [orchestrator/api/workspaces.py](orchestrator/api/workspaces.py)
-- [orchestrator/core/auth/hybrid.py](orchestrator/core/auth/hybrid.py)
-- [orchestrator/core/composio/models.py](orchestrator/core/composio/models.py)
-- [orchestrator/core/credentials/integration_bridges/__init__.py](orchestrator/core/credentials/integration_bridges/__init__.py)
-- [orchestrator/core/credentials/integration_bridges/base.py](orchestrator/core/credentials/integration_bridges/base.py)
-- [orchestrator/core/credentials/integration_bridges/shopify.py](orchestrator/core/credentials/integration_bridges/shopify.py)
-- [orchestrator/core/credentials/service.py](orchestrator/core/credentials/service.py)
-- [orchestrator/core/llm/manager.py](orchestrator/core/llm/manager.py)
-- [orchestrator/core/models/credentials.py](orchestrator/core/models/credentials.py)
-- [orchestrator/core/models/system_settings.py](orchestrator/core/models/system_settings.py)
-- [orchestrator/core/monitoring/automatos_alerts.py](orchestrator/core/monitoring/automatos_alerts.py)
-- [orchestrator/core/monitoring/automatos_logs_api.py](orchestrator/core/monitoring/automatos_logs_api.py)
-- [orchestrator/core/seeds/seed_system_settings.py](orchestrator/core/seeds/seed_system_settings.py)
-- [orchestrator/core/services/audit_service.py](orchestrator/core/services/audit_service.py)
-- [orchestrator/core/services/plugin_cache.py](orchestrator/core/services/plugin_cache.py)
-- [orchestrator/modules/context/sections/product_facts.py](orchestrator/modules/context/sections/product_facts.py)
-- [orchestrator/modules/voice/mint.py](orchestrator/modules/voice/mint.py)
-- [orchestrator/tests/test_1057_credential_stats_and_health_reach_their_handlers.py](orchestrator/tests/test_1057_credential_stats_and_health_reach_their_handlers.py)
-- [orchestrator/tests/test_f232_auto_knows_what_automatos_is.py](orchestrator/tests/test_f232_auto_knows_what_automatos_is.py)
-- [orchestrator/tests/test_invitation_routing.py](orchestrator/tests/test_invitation_routing.py)
-- [orchestrator/tests/test_p2w2_credentials_null_workspace.py](orchestrator/tests/test_p2w2_credentials_null_workspace.py)
-- [orchestrator/tests/test_prd266_ai_providers_route.py](orchestrator/tests/test_prd266_ai_providers_route.py)
+## Sections
 
-</details>
-
-
-
-## 1. Overview and Scope
-
-This page documents the settings entry point, `SettingsPanel`, and the implementation details visible in the supplied code for system settings, LLM configuration, credentials, workspace settings, and the Composio deny-list tab. The panel imports components for API keys, webhooks, channels, notifications, the widget SDK, and session mode; detailed behavior for those individual components is not shown in the supplied file contents, so this page limits those descriptions to their registration and visible gating [frontend/components/settings/SettingsPanel.tsx:1-26]().
-
-The main configuration surfaces have distinct data paths: system settings are loaded and saved by category through frontend API functions, while orchestrator configuration combines legacy system-settings form data with workspace/Auto configuration [frontend/components/settings/SystemSettingsTab.tsx:44-50](), [frontend/components/settings/SystemSettingsTab.tsx:52-131](), [frontend/components/settings/SystemLLMSettingsTab.tsx:40-61]().
-
-### Diagram: Settings names mapped to frontend entities
-
-```mermaid
-flowchart TD
-  User["Settings user"] --> Panel["SettingsPanel"]
-  Panel --> Tabs["allTabs"]
-  Tabs --> System["system-settings"]
-  Tabs --> Orchestrator["orchestrator"]
-  Tabs --> ApiKeys["api-keys"]
-  Tabs --> ModelKeys["model-keys"]
-  Tabs --> Webhooks["webhooks"]
-  Tabs --> Channels["channels"]
-  Tabs --> Notifications["notifications"]
-  Tabs --> Widget["widget-sdk"]
-  Tabs --> Session["session-mode"]
-  System --> SystemComponent["SystemSettingsTab"]
-  Orchestrator --> LLMComponent["SystemLLMSettingsTab"]
-  ApiKeys --> ApiComponent["ApiKeyManager"]
-  ModelKeys --> ModelComponent["ApiKeysSettingsTab"]
-  Webhooks --> WebhookComponent["WebhooksSettingsTab"]
-  Channels --> ChannelComponent["ChannelsSettingsTab"]
-  Notifications --> NotificationComponent["NotificationsSettingsTab"]
-  Widget --> WidgetComponent["WidgetSdkTab"]
-  Session --> SessionComponent["SessionModeTab"]
-  SystemComponent --> DenyList["ComposioDenyListTab"]
-```
-
-Sources: [frontend/components/settings/SettingsPanel.tsx:1-26](), [frontend/components/settings/SystemSettingsTab.tsx:27-38]()
-
-### Edition and Role Gating
-
-`SettingsPanel` reads `isAdmin` from `useSystemRole()` and includes `system-settings` in `allTabs` only for administrators. In local edition, `LOCAL_EDITION_SETTINGS_TABS` is the allowlist used to filter the available tabs. The visible allowlist includes profile, system settings, orchestrator, API keys, credentials, channels, notifications, voice, socials, session mode, appearance, phones/devices, and Automatos Cloud [frontend/components/settings/SettingsPanel.tsx:28-73](), [frontend/components/settings/SettingsPanel.tsx:75-99]().
-
-The component’s comments identify webhooks and Widget SDK as hosted-edition surfaces and explain that local edition filters tabs through the explicit allowlist rather than role [frontend/components/settings/SettingsPanel.tsx:28-39](). The supplied lines show `webhooks` and `widget-sdk` in `allTabs`, but not in the local allowlist [frontend/components/settings/SettingsPanel.tsx:59-73](), [frontend/components/settings/SettingsPanel.tsx:79-97]().
-
-Sources: [frontend/components/settings/SettingsPanel.tsx:28-39](), [frontend/components/settings/SettingsPanel.tsx:59-99]()
-
----
-
-## 2. SettingsPanel Composition and Tab Routing
-
-`SettingsPanel` is a client component. It imports the tab components and shared `FilterTabs`/`TabsContent` UI, obtains system-role state using `useSystemRole()`, and obtains local-edition state through `isLocal` [frontend/components/settings/SettingsPanel.tsx:1-26](). It constructs `allTabs`, applies local-edition filtering and the Automatos Cloud availability filter, and initializes the active tab with `useSettingsTab` [frontend/components/settings/SettingsPanel.tsx:75-100]().
-
-The supplied excerpt shows the `FilterTabs` control wired to `activeTab` and `setActiveTab`; it also shows a local-edition profile `TabsContent` linking to `/settings/profile` [frontend/components/settings/SettingsPanel.tsx:101-136](). The remaining tab-content rendering is outside the supplied excerpt.
-
-### Diagram: Tab selection flow
-
-```mermaid
-flowchart TD
-  Role["useSystemRole()"] --> Admin["isAdmin"]
-  Edition["isLocal"] --> LocalFilter["LOCAL_EDITION_SETTINGS_TABS"]
-  Definitions["allTabs"] --> LocalFilter
-  Admin --> AdminTab["system-settings inclusion"]
-  LocalFilter --> VisibleTabs["tabs"]
-  AdminTab --> VisibleTabs
-  CloudHook["useHasAutomatosCloudTab()"] --> CloudFilter["automatos-cloud availability filter"]
-  VisibleTabs --> CloudFilter
-  CloudFilter --> Hook["useSettingsTab(tabs, defaultTab)"]
-  Hook --> Active["activeTab and setActiveTab"]
-  Active --> FilterTabs["FilterTabs"]
-  FilterTabs --> Contents["TabsContent surfaces"]
-```
-
-Sources: [frontend/components/settings/SettingsPanel.tsx:59-100](), [frontend/components/settings/SettingsPanel.tsx:101-136]()
-
-### Settings Tab Inventory
-
-| Tab identifier | Imported component | What the supplied code establishes |
+| Section | Component | API |
 |---|---|---|
-| `system-settings` | `SystemSettingsTab` | Admin-gated tab for database-backed system configuration [frontend/components/settings/SettingsPanel.tsx:6-8](), [frontend/components/settings/SettingsPanel.tsx:79-83](), [frontend/components/settings/SystemSettingsTab.tsx:1-7]() |
-| `orchestrator` | `SystemLLMSettingsTab` | Orchestrator configuration component; supplied code shows LLM, soul/personality, heartbeat, and HARNESS sections [frontend/components/settings/SettingsPanel.tsx:7](), [frontend/components/settings/SystemLLMSettingsTab.tsx:5-13](), [frontend/components/settings/SystemLLMSettingsTab.tsx:72-114]() |
-| `api-keys` | `ApiKeysSettingsTab` | API keys tab is imported and registered [frontend/components/settings/SettingsPanel.tsx:9](), [frontend/components/settings/SettingsPanel.tsx:84-87]() |
-| `webhooks` | `WebhooksSettingsTab` | Webhooks tab is imported and registered; panel comments identify it as hosted-only [frontend/components/settings/SettingsPanel.tsx:8](), [frontend/components/settings/SettingsPanel.tsx:28-39](), [frontend/components/settings/SettingsPanel.tsx:83-86]() |
-| `channels` | `ChannelsSettingsTab` | Channels tab is imported and registered; panel comments state that channels are available in local edition [frontend/components/settings/SettingsPanel.tsx:10](), [frontend/components/settings/SettingsPanel.tsx:35-39](), [frontend/components/settings/SettingsPanel.tsx:87-90]() |
-| `notifications` | `NotificationsSettingsTab` | Notifications tab is imported and registered [frontend/components/settings/SettingsPanel.tsx:13](), [frontend/components/settings/SettingsPanel.tsx:87-90]() |
-| `widget-sdk` | `WidgetSdkTab` | Widget SDK tab is imported and registered; panel comments identify it as hosted-only [frontend/components/settings/SettingsPanel.tsx:12](), [frontend/components/settings/SettingsPanel.tsx:28-33](), [frontend/components/settings/SettingsPanel.tsx:94-96]() |
-| `session-mode` | `SessionModeTab` | Session mode tab is imported and included in the local-edition allowlist [frontend/components/settings/SettingsPanel.tsx:14](), [frontend/components/settings/SettingsPanel.tsx:59-73]() |
-| `credentials` | `CredentialsTab` | Credentials tab is imported and included in the local-edition allowlist [frontend/components/settings/SettingsPanel.tsx:5](), [frontend/components/settings/SettingsPanel.tsx:59-73]() |
-| System settings nested tab | `ComposioDenyListTab` | Imported into `SystemSettingsTab`; its backend category is `composio` [frontend/components/settings/SystemSettingsTab.tsx:27-38](), [orchestrator/core/models/system_settings.py:61-66]() |
+| Profile | `ProfileSection` (`sections/profile/`) | Local edition: `GET` and `PUT /api/profile` (only the fields that changed). Hosted edition: the sign-in provider's account panel, on hash routing, with no API call of ours. Enterprise: the session's who-am-I, read-only. Every edition: `GET /api/system/health` for the version, and the workspace from the app's workspace read. |
+| Notifications | `NotificationsSection` (`sections/notifications/`) | `GET /api/notification-preferences`; `GET /api/notification-preferences/events`; `PUT /api/notification-preferences` (Save: one request for every changed event); `GET` and `PUT /api/proactive/me` (Pause suggestions, saved at once). |
+| Phones & devices | `PhonesDevicesSection` (`sections/phones-devices/`) | `GET /api/v1/mobile/devices`; `DELETE` and `PATCH /api/v1/mobile/devices/{id}`; `POST /api/v1/mobile/pairing-codes`; `GET /.well-known/automatos.json` (local, enterprise); `GET` and `PUT /api/v1/mobile/push-consent` (local, enterprise). |
+| Theme | `ThemeSection` (`sections/theme/`) | `GET /api/themes/installed`, `GET /api/themes/active`, `GET /api/themes/settings`; `PUT /api/themes/choice`; `POST /api/themes/installs/{id}/opt-in`. |
+| Auto | `AutoSection` (`sections/auto/`) | `GET` and `PUT /api/workspaces/current/orchestrator` (Save sends only the changed fields); `POST /api/workspaces/current/orchestrator/reset` (`{path}`, one field at a time); `GET /api/marketplace/llm/catalog` (whether Auto's model takes a thinking level); `GET /api/workspaces/current/integrations` and `GET /api/channels` (the approvals list, managers); `GET` and `PUT /api/proactive/settings` (acting on its own and its limits); `GET /api/heartbeat/orchestrator/history?limit=1` and `POST /api/heartbeat/orchestrator/run` (owners and admins); `GET /api/readiness` and `POST /api/readiness/check` (What Auto depends on). |
+| Models | `ModelsSection` (`sections/models/`) | See "Models" below. |
+| Modules | `ModulesSection` (`sections/modules/`) | `GET /api/modules`; `POST /api/modules/{id}/on`, `/off`, `/install-request`, `/defaults/{kind}/{key}/replace`; `PUT /api/modules/{id}/package` (operator); `GET /api/modules/{id}/records`; `POST /api/modules/{id}/records-export`; `DELETE /api/modules/{id}/records` (owner). |
+| Themes | `ThemesSection` (`sections/themes/`) | `GET /api/themes/installed`, `GET /api/themes/settings`, `PUT /api/themes/settings`, `POST /api/themes/import`, `PUT /api/themes/default`, `GET /api/themes/installs/{id}/compare/{packageId}`, `POST /api/themes/installs/{id}/update`, `POST /api/themes/installs/{id}/rollback`, `DELETE /api/themes/installs/{id}`. |
+| Billing | `BillingSection` (`sections/billing/`) | `GET /api/v1/billing/plans`, `/summary`, `/ledger?page=&page_size=`, `/payment-method`, `/invoices`, `/invoices/{id}/pdf`; `POST /api/v1/billing/checkout`, `/plan-change/preview`, `/plan-change`, `/plan-change/cancel`, `/subscription/cancel`, `/subscription/resume`, `/payment-method/setup`, `/payment-method`. `/settings/billing#plans` opens at the plans. |
+| Channels | `ChannelsSection` (`sections/channels/`), with `ChannelsHeadAction` in the head | `GET /api/channels/platforms`, `GET /api/channels`; `POST /api/channels`, `POST /api/channels/{id}/test`, `DELETE /api/channels/{id}`. |
+| Credentials | `CredentialStoreSection` (`sections/credential-store/`), with `CredentialStoreHeadAction` ("Add a credential") in the head | `GET /api/credentials/` (read 100 at a time until the total), `GET /api/credentials/types`, `GET /api/credentials/types/{id}`, `GET /api/credentials/{id}` (when one is opened; its secrets are never drawn, and their values are dropped from the answer before anything keeps it: a secret is a field the type list marks as a password by its `type`, its `format` or `typeOptions.password`); `POST /api/credentials/`, `PUT /api/credentials/{id}`, `DELETE /api/credentials/{id}`, `POST /api/credentials/{id}/test`. `?open=new` opens the add form, `?open=<id>` opens one credential. The side column links to the workspace's audit log in Command Center › Governance (`shell/audit-log-link.tsx`). |
+| Voice | `VoiceSection` (`sections/voice/`) | `GET /api/voice/live-status`; `PUT /api/workspaces/current/voice-live`. Operator: `GET /api/system-settings/by-category`, `POST /api/system-settings/bulk-update` (the switch, the agent id, a secret saved or removed on its own), `POST /api/system-settings/reset-to-defaults?category=voice`. |
+| Socials | `SocialsSection` (`sections/socials/`) | `GET /api/workspaces/current`; `PUT /api/workspaces/current/socials`. Operator: `GET /api/system-settings/by-category`, `POST /api/system-settings/bulk-update` (one row), `POST /api/system-settings/reset-to-defaults?category=socials`. |
+| API keys | `ApiKeysSection` (`sections/api-keys/`), with `ApiKeysHeadAction` in the head | `GET /api/api-keys`; `POST /api/api-keys` (step-up); `PATCH /api/api-keys/{id}` (allowed models, step-up); `DELETE /api/api-keys/{id}`. |
+| Webhooks | `WebhooksSection` (`sections/webhooks/`) | Reads `webhook_url` from `GET /api/workspaces/current` through the workspace provider (sent to managers only). Replace address (owners and admins): `GET /api/workspaces/current/webhook-address/replace-preview` when the confirm opens, then `POST /api/workspaces/current/webhook-address/replace` (step-up; 429 with Retry-After after 5 an hour), through `frontend/lib/settings/webhook-address.ts`. |
+| Widget | `WidgetSection` (`sections/widget/`) | `GET /api/sites`; `PATCH /api/sites/{id}/settings`; `POST /api/sites/{id}/callback/test`; `GET /api/channels`; `GET /api/shopify/sync/status`; `POST /api/shopify/sync/products/start`; `GET /api/shopify/sync/orders/status`; `POST /api/shopify/sync/orders/start`. A workspace with one site opens it at once; `?sites=all` shows the list. |
+| Prompts | `PromptsSection` (`sections/prompts/`), operators only | Through `frontend/lib/api/system-prompts.ts`: `GET /api/admin/prompts` (the list), `GET /api/admin/prompts/categories`; for an opened prompt `GET /api/admin/prompts/{id}/versions`, `/changes`, `/compare`, `/cases`, `/runs`, `/runs/{runId}`, `/runs/estimate`; `POST /api/admin/prompts/{id}/versions` (Save: a new draft, never live), `POST .../versions/{versionId}/activate`, `POST .../rollback` and `POST .../reset` (each with a reason), `DELETE .../versions/{versionId}` (a draft); `POST .../runs` (a test run); `POST`, `PUT` and `DELETE .../cases[/{caseId}]`. `?prompt=<slug>` opens a prompt and `&run=<id>` one of its test runs. |
+| Limits | `LimitsSection` (`sections/limits/`) | Everyone: `GET /api/workspaces/current/budget` (the workspace's limits and what is spent); owners and admins: `PUT /api/workspaces/current/budget` (Save, with a fresh sign-in; both limits null removes the limit). The operator also has: `GET /api/system-settings/by-category` (`llm_cost_audit.spend_ceiling_usd`, `api_rate_limiting.requests_per_minute`, `api_rate_limiting.server_key_requests_per_minute`); `GET /api/kpi/daily-spend` (the spend bar); `POST /api/system-settings/bulk-update` (Save: the changed rows only, each marked `set_here`); `POST /api/system-settings/reset-to-defaults?category&key` (one row; Reset this section resets the rows set here one at a time). |
+| Logging | `LoggingSection` (`sections/logging/`) | `GET /api/system-settings/by-category` (`system_logging.log_level`, `system_logging.log_format`); `POST /api/system-settings/bulk-update` (the level, when changed, marked `set_here`); `POST /api/system-settings/reset-to-defaults?category&key` (the level). The format is read-only: only the environment sets it. |
+| Blocked actions | `BlockedActionsSection` (`sections/blocked-actions/`) | `GET /api/system-settings/by-category`; `POST /api/system-settings/bulk-update` (one row); `POST /api/system-settings/reset-to-defaults?category=composio`. The side column says who last saved the list and when (`set_at`, `set_by_name`). |
+| Icons | `IconsSection` (`sections/icons/`) | `GET` and `PUT /api/system/config/{key}` (`active_icon_style`, `system_icon_mappings`). |
+| Session mode | `SessionModeSection` (`sections/session-mode/`) | `GET /health`; `GET /api/v1/cli-hosts`; `GET` and `PUT /api/v1/cli-hosts/settings`; `POST /api/v1/cli-hosts/pairing-codes`. |
+| Cloud sync | `CloudSyncSection` (`sections/cloud-sync/`) | `GET /api/marketplace/cloud-sync/status`; `POST /api/marketplace/cloud-sync`. |
+| About | `AboutSection` (`sections/about/`) | `GET /api/system/health`; the page shows its `version`. |
 
-Sources: [frontend/components/settings/SettingsPanel.tsx:1-26](), [frontend/components/settings/SettingsPanel.tsx:28-99](), [frontend/components/settings/SystemSettingsTab.tsx:27-38](), [orchestrator/core/models/system_settings.py:61-66]()
+Components in `frontend/components/settings/` unless a path is given; `sections/` is `frontend/components/settings/sections/`.
 
----
+## Models
 
-## 3. System Settings: Loading, Editing, Saving, and Resetting
+`ModelsSection` draws, top to bottom:
 
-`SystemSettingsTab` owns category-grouped settings, settings statistics, loading/saving flags, an error value, and the selected nested tab [frontend/components/settings/SystemSettingsTab.tsx:40-50](). Its `loadSettings()` function calls `getSettingsByCategory()` and `getSettingsStats()` concurrently, stores the results, reports load errors, and clears the loading flag in `finally` [frontend/components/settings/SystemSettingsTab.tsx:52-72]().
+- "Agents that cannot run", only when there are some (`/api/models/agents/cannot-run`, `/api/models/agents/move`);
+- the default model, the model Auto runs on (`GET` and `PUT /api/workspaces/current/orchestrator`, `GET /api/models/platform-default`);
+- one card per provider: the workspace's key, saved on its own (`GET`, `POST` and `DELETE /api/keys`, `POST /api/keys/{id}/test`), "Use my key" (`GET` and `PUT /api/workspaces/current/byok-preferences`), your own model server's models (`/api/marketplace/llm/own-server/...`) and Azure's deployments (`/api/models/azure/deployments`);
+- the limit to chosen models (`/api/models/limit/models`, `/api/models/limit/models/remove`, `/api/models/limit/switch`);
+- every model the popup lists, to read and search (`GET /api/marketplace/llm/catalog`).
 
-`saveCategorySettings(category, updates)` finds the selected category and constructs a bulk update for every setting in that category. For each row it uses the supplied update when present; otherwise it preserves the current value or falls back to the setting’s default value. It calls `bulkUpdateSettings()` and reloads settings after a successful save [frontend/components/settings/SystemSettingsTab.tsx:74-109]().
+The section's first read is the keys, the "use my key" switches and the model policy (`GET /api/models/policy`). The side column has the models summary (`GET /api/marketplace/llm/catalog`) and "Where model calls go". Owners and admins change the workspace's part; editors and viewers read every row with who can change it.
 
-`resetToDefaults(category?)` calls `resetSettingsToDefaults(category)`, reports success or failure, and reloads the settings afterward. The initial load is triggered by `useEffect` when the component mounts [frontend/components/settings/SystemSettingsTab.tsx:111-131]().
+For the operator, the section adds the cards "For the whole install". They are the install's, so an operator who only reads this workspace still uses them:
 
-### Diagram: System settings read and write flow
+- the three tiers, `orchestrator_llm`, `system_llm` and `embeddings` (`GET /api/system-settings/by-category`; Save sends the edited rows only, each marked `set_here`, through `POST /api/system-settings/bulk-update`; a row's Reset is `POST /api/system-settings/reset-to-defaults?category&key`);
+- reranking: the switch `embeddings.rerank_enabled`, saved at once, and the Cohere key (`PUT /api/keys/platform` with `provider: "cohere"`);
+- the install's provider keys (`GET /api/keys/platform-status`, `PUT /api/keys/platform`, `DELETE /api/keys/platform/{provider}`);
+- the model lists (`POST /api/marketplace/llm/sync/{provider}`) and the install's Azure deployments.
 
-```mermaid
-flowchart LR
-  Component["SystemSettingsTab"] --> Load["loadSettings()"]
-  Load --> ByCategory["getSettingsByCategory()"]
-  Load --> StatsRequest["getSettingsStats()"]
-  ByCategory --> CategoryState["settingsByCategory"]
-  StatsRequest --> StatsState["stats"]
-  User["Settings operator"] --> Save["saveCategorySettings(category, updates)"]
-  Save --> BulkBuild["build bulkUpdates for category"]
-  BulkBuild --> BulkAPI["bulkUpdateSettings(bulkUpdates)"]
-  BulkAPI --> Reload["loadSettings()"]
-  User --> Reset["resetToDefaults(category?)"]
-  Reset --> ResetAPI["resetSettingsToDefaults(category?)"]
-  ResetAPI --> Reload
-  Seed["seed_system_settings(db)"] --> Defaults["SystemSetting values and metadata"]
-  Defaults --> ByCategory
-```
+The side column's "Reset the install’s model settings" resets the three categories (`POST /api/system-settings/reset-to-defaults?category=…`).
 
-Sources: [frontend/components/settings/SystemSettingsTab.tsx:18-25](), [frontend/components/settings/SystemSettingsTab.tsx:52-131](), [orchestrator/core/seeds/seed_system_settings.py:5-16](), [orchestrator/core/seeds/seed_system_settings.py:58-72]()
+`/settings/models?model=<key>` opens the section with that model's details in view, except for a person who reads the section only. `/settings/models#model-limit` scrolls to the limit and `#model-provider-<name>` to that provider's card, once they are drawn.
 
-The `SystemSetting` database model stores `category`, `key`, `value`, `value_type`, `description`, sensitivity and required flags, default values, validation rules, and timestamps. Its Pydantic response model exposes those fields, while the by-category response groups settings and includes a count [orchestrator/core/models/system_settings.py:68-91](), [orchestrator/core/models/system_settings.py:94-159]().
+## Install-wide settings
 
-`seed_system_settings(db)` seeds defaults and metadata. The seed contract explicitly preserves an existing user-selected `value`; for existing rows, it updates defaults and metadata rather than overwriting the saved value [orchestrator/core/seeds/seed_system_settings.py:5-16](). The settings categories include general configuration, LLM tiers, operational categories, voice, model policy, decision engine, socials, and Composio [orchestrator/core/models/system_settings.py:19-66]().
+The client for `/api/system-settings` is `frontend/lib/api/system-settings.ts`. Each section that draws install rows reads them and writes only the rows a person changed, each marked `set_here` so that a value typed on a row not yet set here (even the value it shows) becomes "Set here". A secret row is saved on its own, never by a section's Save. An item sent with `set_here: true` says the person chose that value on the screen: a row not yet set here, and not locked, is then saved and marked set here even when the value equals the one it shows, so it answers `here` and wins over the environment. An item without the flag changes a row only when its value differs from the one shown.
 
-Sources: [orchestrator/core/models/system_settings.py:68-159](), [orchestrator/core/seeds/seed_system_settings.py:5-16](), [orchestrator/core/seeds/seed_system_settings.py:58-72](), [orchestrator/core/models/system_settings.py:19-66]()
+**Where a value comes from (PRD-293 §4.6, D24).** One order for every install-wide setting: a value set here (on a screen or through Auto's settings tool, so `set_at` is not null) wins; then the environment, where the setting's register entry names an environment variable and it holds a value; then the default. A seeded row carries its default as its value, so a stored value with no `set_at` never wins over the environment. Every row answered carries `source` (`here`, `environment` or `default`) and `locked`; a row whose source is the environment shows the environment's value, never a secret's. The server reads through `setting_value` in `orchestrator/core/settings_register/resolver.py`, cached for about 30 seconds: a save or a reset applies in the process that made it at once and everywhere within the cache time, without a restart. A read that fails is logged once and remembered for 5 seconds: meanwhile the setting takes the environment's value or the default without the database being asked again. The two request limits are read from memory on every request; each API process reads their rows every 10 seconds, so a save applies to them within about 10 seconds. A setting whose entry names no environment variable keeps its read: the stored row, then the reader's own environment fallback, then the default.
 
----
+**The install's lock.** With `SETTINGS_ENVIRONMENT_LOCK` on, every setting the environment sets is read-only: the environment's value applies, and a write from these routes or from Auto's settings tool, or a reset of the row, is refused with 409 and "Set by the environment. Locked for this install." A setting only the environment sets (register `changed_by` `environment`) is always locked and refused with "Set by the environment." A save that sends back the value a locked row shows changes nothing and is not refused, so a screen that sends its whole snapshot still saves its other rows. `resetSetting(category, key)` resets one row [orchestrator/api/system_settings.py](), [frontend/lib/api/system-settings.ts]().
 
-## 4. LLM Models and Provider Configuration
+**Reset (PRD-293 US-108, US-201).** `POST /api/system-settings/reset-to-defaults?category=` returns to its default every row of the category that has a default and is set here or off it, never a secret and never a row the environment holds (skipped). With `&key=`, it resets that one row of the category (the Reset beside "Set here"): the setting then takes the environment's value or the default; a `key` without a `category` is refused with 422, and a reset of a locked row with 409. Each row it changes loses `set_at` and `set_by` and gets one record in `audit_logs` (action `system_setting.reset`, the key, its value before and after; read in Command Center → Governance). It answers the rows it changed. `GET /api/system-settings/reset-preview?category=` (and `&key=`) lists the same rows, each with its value and its default, and changes nothing; who may reset may ask [orchestrator/api/system_settings.py]().
 
-The code defines three canonical LLM configuration tiers: `orchestrator_llm`, `system_llm`, and `embeddings`. The system settings seed describes these as Auto, System, and Embeddings tiers, respectively [orchestrator/core/models/system_settings.py:19-34](), [orchestrator/core/seeds/seed_system_settings.py:35-55](), [orchestrator/core/seeds/seed_system_settings.py:58-70]().
+**Limits and Logging (PRD-293 US-202, US-203).** Limits holds the two request limits, each in requests a minute: `api_rate_limiting.requests_per_minute` (from one address) and `server_key_requests_per_minute` (for one server key). Each is a whole number, 30 or more; the server refuses less with 422, and the section shows its sentence. Logging holds the level, which reaches every API process within about a minute, and the format, `text` (the default) or `json`, which only the environment sets (`LOG_FORMAT`) and which the section shows read-only with the server's reason. A row the install's lock holds is read-only in both sections [frontend/components/settings/sections/limits/](), [frontend/components/settings/sections/logging/](). Limits' Advanced card also holds `agent_runs.input_max_chars` (PRD-274 §8-8): the longest input, in characters, `POST /api/agents/{id}/execute` takes for one run, 20,000 unless set here or by `AGENT_RUN_INPUT_MAX_CHARS`; a whole number from 1,000 to 100,000 (the server refuses others with 422, and holds an environment value to that range). A longer input is refused, never cut, with a 422 whose error has the type, message, location and context FastAPI gives a body field over its `max_length`; the published API schema shows the ceiling, 100,000, as the field's `maxLength`, not the install's cap (`orchestrator/core/agent_run_input.py`, `orchestrator/api/agent_execute.py`).
 
-`SERVICE_CATEGORY_MAP` maps service names to tiers. For example, `orchestrator` and `heartbeat` map to `orchestrator_llm`, while `chatbot`, `codegraph`, `rag`, and other internal services map to `system_llm`; `embeddings` maps to the embeddings tier [orchestrator/core/llm/manager.py:40-67]().
+- Limits and Logging read their rows through `sections/limits/install-rows.ts` (one query per section). A row's Reset is the one-row reset route; Reset this section resets the rows set here one at a time.
+- Models' operator cards, Voice's and Socials' operator cards and Blocked actions read the rows through `shell/use-system-settings.ts`, which only reads (`GET /api/system-settings/by-category`) and offers the rows by category. Each writes for itself.
+- Prompts and Icons read for themselves.
 
-### Diagram: LLM service names mapped to settings and runtime lookup
+What each Limits row means while nobody has set it here follows the server: the daily spend limit is no limit; the per-address limit applies only while the policy plane is on (the row says so, in the server's sentence where the row carries one); a server key's ceiling always applies, so the row shows the value in force.
 
-```mermaid
-flowchart TD
-  Orchestrator["orchestrator"] --> ServiceMap["SERVICE_CATEGORY_MAP"]
-  Heartbeat["heartbeat"] --> ServiceMap
-  Chatbot["chatbot"] --> ServiceMap
-  Codegraph["codegraph"] --> ServiceMap
-  Rag["rag"] --> ServiceMap
-  Embeddings["embeddings"] --> ServiceMap
-  ServiceMap --> AutoTier["orchestrator_llm"]
-  ServiceMap --> SystemTier["system_llm"]
-  ServiceMap --> EmbeddingsTier["embeddings"]
-  AutoTier --> Lookup["get_provider_and_model_from_settings(service_name)"]
-  SystemTier --> Lookup
-  EmbeddingsTier --> Lookup
-  Lookup --> SettingRead["get_system_setting(category, key)"]
-  SettingRead --> Database["SystemSetting"]
-```
+## Notes
 
-Sources: [orchestrator/core/llm/manager.py:40-67](), [orchestrator/core/llm/manager.py:123-153](), [orchestrator/core/models/system_settings.py:19-34]()
+- Who may change a section is set in `frontend/lib/settings/sections.ts`. A body receives `isOperator` and `readOnly`, and draws its own read-only rows for a person who may only read: the shell disables nothing for it.
+- A save made at once (a switch, a secret, a revoke) uses the parts' `useInstantSave`: it says the server's sentence for a 4xx or for a coded refusal (`{code, detail}`, at any status), the section's own words when it gave some, and a line of its own otherwise.
+- Webhooks, API keys and Widget are in the Developer group, which the edition read's `developer` fact gives (hosted and Enterprise today).
+- The folded Advanced card under a section is the shell's, not the section's (`shell/advanced/`): `GET /api/system-settings/by-category` when first opened, `POST /api/system-settings/bulk-update` (the edited rows, each marked `set_here`), `POST /api/system-settings/reset-to-defaults?category&key` (one row).
+- The shell reads `GET /api/settings/edition` (which sections the edition has) and `GET /api/settings/attention` (the marks in the list), through `frontend/lib/settings/overview.ts`.
 
-`get_provider_and_model_from_settings(service_name)` selects a category using `SERVICE_CATEGORY_MAP`, then reads `provider` (or `llm_provider`) and `model` (or `llm_model`) from system settings. It raises `ValueError` if either provider or model is not configured, rather than applying a hardcoded fallback [orchestrator/core/llm/manager.py:123-153]().
+## Files
 
-The manager distinguishes strict and lenient setting reads. `read_system_setting()` returns the stored value or `None` and allows read failures to propagate; `get_system_setting()` catches read failures and returns the supplied default [orchestrator/core/llm/manager.py:70-120](). Provider credentials are resolved through `get_credential_data()`, which is cached with a five-minute TTL; its documented resolution strategy checks settings mappings, naming patterns, credential types, and environment variables [orchestrator/core/llm/manager.py:156-179]().
-
-The `SystemLLMSettingsTab` frontend component composes `OrchestratorLLMSection`, `OrchestratorSoulSection`, `OrchestratorHeartbeatSection`, and `HarnessSettingsSection`. It loads standalone LLM form data and orchestrator configuration through hooks, obtains model options for the configured provider, and exposes separate save handling for LLM and orchestrator settings [frontend/components/settings/SystemLLMSettingsTab.tsx:1-31](), [frontend/components/settings/SystemLLMSettingsTab.tsx:40-61](), [frontend/components/settings/SystemLLMSettingsTab.tsx:72-114]().
-
-Sources: [orchestrator/core/llm/manager.py:70-179](), [frontend/components/settings/SystemLLMSettingsTab.tsx:1-31](), [frontend/components/settings/SystemLLMSettingsTab.tsx:40-61](), [frontend/components/settings/SystemLLMSettingsTab.tsx:72-114]()
-
----
-
-## 5. API keys, Model keys, Credentials, Webhooks, Channels, Notifications, and Widget SDK
-
-**API keys** (`api-keys`, hosted only) holds the workspace's own keys through `ApiKeyManager`: public keys for the widget in a web page, and server keys for a product's backend. **Model keys** (`model-keys`, both editions) holds the person's own model-provider keys (BYOK) through `ApiKeysSettingsTab`.
-
-The panel registers separate tabs for API keys, model keys, credentials, webhooks, channels, notifications, and Widget SDK. The supplied code establishes their component names and edition visibility, but does not include the implementations of the corresponding API-key, webhook, channel, notification, or widget components [frontend/components/settings/SettingsPanel.tsx:3-15](), [frontend/components/settings/SettingsPanel.tsx:59-97]().
-
-The credentials API uses `CredentialStore` through a dependency provider and exposes credential-type listing. The API code describes credential types as schemas used for dynamic form generation. Credential access is workspace-scoped: `_check_credential_workspace()` rejects a credential with a mismatched workspace, and denies a null-workspace credential to non-admin callers except for the specified API-key lane [orchestrator/api/credentials.py:33-37](), [orchestrator/api/credentials.py:53-56](), [orchestrator/api/credentials.py:66-84](), [orchestrator/api/credentials.py:90-109]().
-
-The visible Shopify bridge is an example of credential integration. It accepts decrypted credential data, resolves or creates a Composio entity for the workspace, and mirrors connection results into Composio connection metadata. Its registered `shopify_access_token` bridge supports an Admin API token path and a Partner App OAuth path [orchestrator/core/credentials/integration_bridges/shopify.py:24-32](), [orchestrator/core/credentials/integration_bridges/shopify.py:74-112](), [orchestrator/core/credentials/integration_bridges/shopify.py:119-162]().
-
-The workspace endpoint returns a computed `webhook_url` based on the workspace webhook key and masks sensitive integration tokens in the settings included in its response. Its allowed integration keys include Telegram and Slack tokens/default destinations and trigger modes, plus WhatsApp identifiers and tokens [orchestrator/api/workspaces.py:50-67](), [orchestrator/api/workspaces.py:89-99](), [orchestrator/api/workspaces.py:118-154]().
-
-### Diagram: Integration settings code entities
-
-```mermaid
-flowchart LR
-  SettingsPanel["SettingsPanel"] --> ApiKeysTab["ApiKeysSettingsTab"]
-  SettingsPanel --> CredentialsTab["CredentialsTab"]
-  SettingsPanel --> WebhooksTab["WebhooksSettingsTab"]
-  SettingsPanel --> ChannelsTab["ChannelsSettingsTab"]
-  SettingsPanel --> NotificationsTab["NotificationsSettingsTab"]
-  SettingsPanel --> WidgetTab["WidgetSdkTab"]
-  CredentialsTab --> CredentialsAPI["orchestrator/api/credentials.py"]
-  CredentialsAPI --> Store["CredentialStore"]
-  CredentialsAPI --> WorkspaceCheck["_check_credential_workspace"]
-  CredentialsAPI --> Types["list_credential_types"]
-  WorkspaceEndpoint["GET /api/workspaces/current"] --> Masking["masked_settings(workspace.settings)"]
-  WorkspaceEndpoint --> WebhookURL["webhook_url from webhook_key"]
-  ShopifyBridge["shopify_access_token"] --> EntityManager["EntityManager"]
-  ShopifyBridge --> Composio["get_composio_client()"]
-```
-
-Sources: [frontend/components/settings/SettingsPanel.tsx:3-15](), [orchestrator/api/credentials.py:33-37](), [orchestrator/api/credentials.py:53-84](), [orchestrator/api/credentials.py:90-109](), [orchestrator/api/workspaces.py:50-67](), [orchestrator/api/workspaces.py:89-99](), [orchestrator/api/workspaces.py:118-154](), [orchestrator/core/credentials/integration_bridges/shopify.py:24-32](), [orchestrator/core/credentials/integration_bridges/shopify.py:74-112]()
-
-Sources: [frontend/components/settings/SettingsPanel.tsx:3-15](), [orchestrator/api/credentials.py:33-37](), [orchestrator/api/credentials.py:53-109](), [orchestrator/api/workspaces.py:50-67](), [orchestrator/api/workspaces.py:89-99](), [orchestrator/core/credentials/integration_bridges/shopify.py:24-32](), [orchestrator/core/credentials/integration_bridges/shopify.py:74-112]()
-
----
-
-## 6. Notifications and Session Mode
-
-`NotificationsSettingsTab` and `SessionModeTab` are imported and registered by `SettingsPanel`. The local-edition allowlist includes `session-mode`, while the panel comments identify the CLI host lane as local-only [frontend/components/settings/SettingsPanel.tsx:13-14](), [frontend/components/settings/SettingsPanel.tsx:59-73](). The supplied file contents do not include either tab’s internal data flow or API calls.
-
-Sources: [frontend/components/settings/SettingsPanel.tsx:13-14](), [frontend/components/settings/SettingsPanel.tsx:59-73]()
-
----
-
-## 7. Composio Deny List
-
-`SystemSettingsTab` imports `ComposioDenyListTab` as one of its nested settings components [frontend/components/settings/SystemSettingsTab.tsx:27-38](). The system-settings model defines `SettingCategory.COMPOSIO` with the value `composio`, describing it as the platform-wide Composio deny list [orchestrator/core/models/system_settings.py:61-66]().
-
-The Shopify credential bridge imports `composio_action_denial` from `core.composio.deny_list` and identifies `SHOPIFY_GET_SHOP_DETAILS` as the action used for its post-create probe [orchestrator/core/credentials/integration_bridges/shopify.py:24-40](). The supplied excerpt does not show the deny-list tab’s UI implementation or the bridge’s subsequent denial-check call, so those details cannot be established from the provided code.
-
-Sources: [frontend/components/settings/SystemSettingsTab.tsx:27-38](), [orchestrator/core/models/system_settings.py:61-66](), [orchestrator/core/credentials/integration_bridges/shopify.py:24-40]()
-
----
+- `frontend/components/settings/shell/section-bodies.tsx`
+- `frontend/components/settings/shell/use-system-settings.ts`
+- `frontend/lib/api/system-settings.ts`
+- `frontend/lib/settings/sections.ts`
+- `frontend/components/settings/parts/use-instant-save.ts`
+- `frontend/components/settings/sections/` (one folder per rebuilt section)
+- `frontend/lib/settings/install-version.ts`
+- `frontend/lib/settings/overview.ts`
+- `frontend/components/settings/shell/advanced/`

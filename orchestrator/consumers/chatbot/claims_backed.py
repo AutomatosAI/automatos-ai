@@ -85,7 +85,7 @@ from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Tup
 from consumers.chatbot import claims_by_kind as kinds
 from consumers.chatbot.claim_check import NOT_DONE
 from consumers.chatbot.claims_not_reports import looked_something_up, not_a_report, recalled
-from modules.tools.execution.call_effects import SIGN_IN_LINK_ONLY
+from modules.tools.execution.call_effects import ROOM_LINKED_SAID, ROOM_THERE_SAID, SIGN_IN_LINK_ONLY
 from modules.tools.execution.composio_action import is_slug, slug_stems
 
 Receipt = Dict[str, Any]
@@ -229,6 +229,12 @@ def _starts(*prefixes: str) -> Backs:
     return lambda r: any(stem.startswith(prefixes) for stem in _stems(r))
 
 
+def _exact(*names: str) -> Backs:
+    """An exact tool name after ``_stem`` strips ``platform_`` (Composio slugs never match)."""
+    wanted = frozenset(names)
+    return lambda r: not _composio(r) and _stem(r) in wanted
+
+
 def _has(*words: str) -> Backs:
     """A word in the call's name; in a Composio slug, a whole word ("email" is no "mail")."""
     return lambda r: any(f"{word}_" in _stems(r) if _composio(r) else word in _stem(r) for word in words)
@@ -289,10 +295,33 @@ def _connected(r: Receipt) -> bool:
     return _starts("connect_")(r) and not _says(SIGN_IN_LINK_ONLY)(r)
 
 
+def _room_opened(r: Receipt) -> bool:
+    """A room made this turn (PRD-312), not one its ticket already had."""
+    return _starts("create_room")(r) and not _says(ROOM_THERE_SAID)(r)
+
+
+def _newly_made(r: Receipt) -> bool:
+    """A call that makes a thing, less a room its ticket already had (PRD-312)."""
+    return _starts("create_", "generate_", "make_", "build_", "sandbox_create")(r) and not _says(ROOM_THERE_SAID)(r)
+
+
+def _opens(r: Receipt) -> bool:
+    """A call one of whose words is "open": e.g. ``m_<module>__open_incident`` or ``widget_open_*``, never an app's."""
+    return not _composio(r) and any("open" in stem.split("_") for stem in _stems(r))
+
+
+# PRD-300 (15 Dec 2026): a dashboard drafted or changed is on the person's screen, unsaved: it backs what was made of it
+# ("I've added a Tasks by status bar chart", "I've changed it to a pie chart"), never "saved" (no tool saves one unasked).
+_DASHBOARD_CHANGED = _starts("draft_dashboard", "compose_dashboard", "change_dashboard")
+_DASHBOARD_MADE = _starts("draft_dashboard", "compose_dashboard", "show_dashboard_tile")
+_SANDBOX_EXEC = _exact("sandbox_exec")
+
+
 # The verb families: the claim's verb → what done write backs it. A verb in none is backed by its
 # stem (``_unfamiliar``, P256-FIX-RVW-36).
 FAMILIES: Tuple[Tuple[FrozenSet[str], Backs], ...] = (
-    (frozenset({"created", "built", "generated"}), _starts("create_", "generate_", "make_", "build_")),
+    (frozenset({"created", "built", "generated"}),
+     _any(_newly_made, _SANDBOX_EXEC, _DASHBOARD_MADE)),
     (frozenset({"approved", "closed", "completed", "finished"}), _any(_starts("approve_"), _says("moved to done"))),
     (frozenset({"started", "launched", "kicked", "resumed", "initiated", "triggered"}),
      _any(_starts("start_", "launch_", "execute_", "run_", "resume_", "trigger_", "approve_mission",
@@ -306,26 +335,32 @@ FAMILIES: Tuple[Tuple[FrozenSet[str], Backs], ...] = (
     # F363 (night 10c, FX-007 keeps it): a decision written onto the card the turn made is noted.
     (frozenset({"noted", "remembered", "stored", "memorised", "memorized"}),
      _any(_MEMORY, _starts("create_task", "update_task"))),
-    (frozenset({"saved"}), _any(_MEMORY, _starts("create_", "generate_", "update_", "upload_", "submit_", "save_"))),
+    (frozenset({"saved"}),
+     _any(_MEMORY, _starts("create_", "generate_", "update_", "upload_", "submit_", "save_"), _SANDBOX_EXEC)),
     # P256-FIX-N17-5 (F441): a same-name upload replaces the document (F087), so it is an update; a rule stored
     # with ``replaces`` replaced the old one, so a memory backs "replaced" (never "changed": A697 holds).
     (frozenset({"updated", "changed", "renamed", "reverted", "switched", "edited", "amended", "modified",
                 "adjusted", "fixed", "configured"}),
-     _starts("update_", "configure_", "set_", "edit_", "rename_", "patch_", "revert_", "upload_")),
+     _any(_starts("update_", "configure_", "set_", "edit_", "rename_", "patch_", "revert_", "upload_"),
+          _SANDBOX_EXEC, _DASHBOARD_CHANGED)),
     (frozenset({"replaced"}),
-     _any(_MEMORY, _starts("update_", "configure_", "set_", "edit_", "rename_", "patch_", "revert_", "upload_"))),
+     _any(_MEMORY, _starts("update_", "configure_", "set_", "edit_", "rename_", "patch_", "revert_", "upload_"),
+          _DASHBOARD_CHANGED)),
     (frozenset({"deleted", "cancelled", "canceled", "archived", "unassigned"}),
-     _any(_starts("delete_", "unassign_", "remove_", "cancel_", "archive_"), _says("moved to cancelled"))),
+     _any(_starts("delete_", "unassign_", "remove_", "cancel_", "archive_", "sandbox_destroy"), _says("moved to cancelled"))),
     # F379 (FX-007 keeps it): "I've removed the tasting notes from the carousel" is an edit of the post.
-    (frozenset({"removed"}), _starts("delete_", "unassign_", "remove_", "update_", "edit_", "disconnect_")),
+    (frozenset({"removed"}),
+     _any(_starts("delete_", "unassign_", "remove_", "update_", "edit_", "disconnect_", "sandbox_destroy"),
+          _SANDBOX_EXEC, _DASHBOARD_CHANGED)),
     (frozenset({"scheduled"}),
      _any(_starts("schedule_", "create_playbook", "create_schedule", "update_schedule"), _CALENDAR)),
     (frozenset({"assigned"}), _any(_starts("assign_"), _says("agent set", "sent back to its agent"))),
     # F222 (FX-007 keeps it): an empty copy of a marketplace playbook is a create, never an install.
     (frozenset({"installed"}), _starts("install_")),
-    (frozenset({"moved"}), _moved),
+    (frozenset({"moved"}), _any(_moved, _DASHBOARD_CHANGED)),
     # P256-FIX-RVW-6: the verbs that said only "work happened" (A697's shape) now need their own kind.
-    (frozenset({"added"}), _starts("add_", "assign_", "create_", "install_")),
+    (frozenset({"added"}), _any(_starts("add_", "assign_", "create_", "install_"), _SANDBOX_EXEC, _DASHBOARD_CHANGED)),
+    (frozenset({"committed", "pushed", "staged", "branched"}), _SANDBOX_EXEC),
     (frozenset({"paused", "disabled", "enabled", "activated", "deactivated", "turned off", "turned on"}),
      _starts(*_SETTING)),
     # F337 (FX-007 keeps it): "I've set up an invoice template" over a generate_document.
@@ -334,7 +369,9 @@ FAMILIES: Tuple[Tuple[FrozenSet[str], Backs], ...] = (
     (frozenset({"booked"}), _any(_placed("book", "booking", "bookings"), _CALENDAR)),
     (frozenset({"ordered", "purchased"}), _placed("order", "orders", "purchase", "purchases")),
     (frozenset({"paid"}), _placed("pay", "payment", "payments", "charge", "charges")),
-    (frozenset({"connected", "linked"}), _any(_connected, _starts("link_", "install_", "update_"))),
+    (frozenset({"connected"}), _any(_connected, _starts("link_", "install_", "update_"))),
+    # PRD-312 US-312-02: "linked" is backed by task-linked room creation without widening "connected".
+    (frozenset({"linked"}), _any(_connected, _starts("link_", "install_", "update_"), _says(ROOM_LINKED_SAID))),
     # PRD-286 Wave 4: an app disconnected is said only by a disconnect (platform_disconnect_app).
     (frozenset({"disconnected"}), _starts("disconnect_")),
 )
@@ -342,6 +379,14 @@ FAMILIES: Tuple[Tuple[FrozenSet[str], Backs], ...] = (
 _PHRASAL = frozenset(verb for verbs, _ in FAMILIES for verb in verbs if " " in verb)
 # P256-FIX-RVW-34: "made" says what it made by what follows it; the family it takes ("made the changes": none).
 _MADE = "made"
+# PRD-312: "opened" is a write's claim when a room is what was opened; "I've opened a ticket" after
+# platform_create_task or "I've opened the report" is not restricted to this family.
+_OPENED = "opened"
+_ROOM_OPENED = re.compile(
+    r"\bopened\s+(?:(?!(?:in|on|for|at|to|from|with|and|by|of|about)\b)[\w'’-]+\s+){0,4}room\b"
+    r"(?!\s+(?:link|page|list)\b)",
+    re.I,
+)
 _MADE_AS = (
     (re.compile(r"\bmade\s+a\s+note\b", re.I), "noted"),
     (re.compile(r"\bmade\s+(?:[\w'’-]+\s+){1,3}(?:the\s+)?(?:owner|assignee)\b", re.I), "assigned"),
@@ -360,8 +405,10 @@ def _said_as(verb: str) -> str:
 # P256-FIX-RVW-25: the families' verbs, for the shapes that read no other ("I sent the email."); a
 # "<Noun> <participle>." has no auxiliary ("Rosa has ordered." is hers, "is paused" a state).
 _AUXILIARY = r"(?:is|are|was|were|be|been|being|has|have|had)\b"
-_DID = "(?:" + "|".join(sorted({_said_as(verb) for verbs, _ in FAMILIES for verb in verbs} | {_said_as(_MADE)},
-                               reverse=True)) + ")"
+_DID = "(?:" + "|".join(sorted(
+    {_said_as(verb) for verbs, _ in FAMILIES for verb in verbs} | {_said_as(_MADE), _said_as(_OPENED)},
+    reverse=True,
+)) + ")"
 # P256-FIX-RVW-35: a looking verb before the done verb ("I've reviewed and approved the card.", "I've checked
 # the board and approved #0931."): the done verb, a family's, is the claim.
 _LOOKED_AND = rf"(?:{_LOOKING})\b[^:;—–]*?\b(?:and|then)\s+(?:(?:then|also|just|now)\s+)?"
@@ -424,6 +471,8 @@ def _family(verb: str, sentence: str) -> Optional[Backs]:
     if verb == _MADE:
         said = next((family for pattern, family in _MADE_AS if pattern.search(sentence)), None)
         return _of(said) if said else None
+    if verb == _OPENED:
+        return _any(_room_opened, _opens) if _ROOM_OPENED.search(sentence) else None
     return kinds.document_backs(verb, sentence) or _of(verb)       # RVW-37 (F351): a document needs one made
 
 

@@ -5,7 +5,7 @@
 
 The following files were used as context for generating this wiki page:
 
-- [frontend/components/activity/command-center-history.tsx](frontend/components/activity/command-center-history.tsx)
+- [frontend/components/activity/activity-feed.tsx](frontend/components/activity/activity-feed.tsx)
 - [frontend/components/activity/widgets/__tests__/needs-you-widget.test.tsx](frontend/components/activity/widgets/__tests__/needs-you-widget.test.tsx)
 - [frontend/components/activity/widgets/activity-widget.tsx](frontend/components/activity/widgets/activity-widget.tsx)
 - [frontend/components/activity/widgets/needs-you-widget.tsx](frontend/components/activity/widgets/needs-you-widget.tsx)
@@ -35,7 +35,7 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose and Scope
 
-This page describes the notification-related API and settings surfaces evidenced by the supplied code: workspace-level auto-reporting preferences, notification dispatch through an agent tool handler, the activity “Needs you” endpoint and its frontend consumer, and Command Centre KPI endpoints. The supplied files do **not** include the implementations of `/api/notifications` or `/api/notification-preferences`, nor the `NotificationDispatcher` definition or its event-type catalog. Those endpoint details and the complete event taxonomy therefore cannot be verified here.
+This page describes the notification-related API and settings surfaces evidenced by the supplied code: workspace-level auto-reporting preferences, notification dispatch through an agent tool handler, the activity “Needs you” endpoint and its frontend consumer, and Command Center KPI endpoints. The supplied files do **not** include the implementations of `/api/notifications` or `/api/notification-preferences`, nor the `NotificationDispatcher` definition or its event-type catalog. Those endpoint details and the complete event taxonomy therefore cannot be verified here.
 
 Sources: [orchestrator/core/services/auto_reporting.py:1-27](), [orchestrator/modules/tools/discovery/handlers_auto_reporting.py:14-108](), [orchestrator/services/needs_you.py:1-16](), [orchestrator/api/kpi_api.py:1-7]()
 
@@ -158,7 +158,7 @@ The available code exposes auto-reporting reads and updates through tool handler
 
 Auto-reporting settings are loaded and updated by `workspace_id`: the service queries `Workspace.id` and reads or writes the `settings.auto_reporting` value. The supplied implementation therefore establishes workspace-level settings storage. [orchestrator/core/services/auto_reporting.py:58-70](), [orchestrator/core/services/auto_reporting.py:73-96]()
 
-The supplied files do not establish user-specific notification preference behavior or the workspace/user scoping rules of `/api/notifications` and `/api/notification-preferences`. Do not infer those rules from the workspace-scoped auto-reporting settings or from the separate activity Needs-you endpoint.
+The supplied files do not establish user-specific notification preference behavior or the workspace/user scoping rules of `/api/notifications` and `/api/notification-preferences`. Do not infer those rules from the workspace-scoped auto-reporting settings or from the separate activity Needs-you endpoint. The scoping rule itself (which events a person sets for themselves, and which an owner or admin sets for the whole workspace) is described in [NotificationDispatcher](notificationdispatcher.md).
 
 ### Auto-reporting API/tool flow: natural-language concepts to code entities
 
@@ -187,11 +187,12 @@ Sources: [orchestrator/core/services/auto_reporting.py:58-96](), [orchestrator/m
 
 ## 4. KPI Digests & Dashboard Widgets
 
-The supplied KPI router provides pre-aggregated Command Centre metrics. It is mounted at `/api/kpi`, applies `require_super_admin` as a router-wide dependency, and each shown handler also obtains a hybrid `RequestContext` and filters queried records by `ctx.workspace_id`. The supplied excerpt shows cost-tracker and agent-performance implementations; it does not include the full playbook-metrics handler. [orchestrator/api/kpi_api.py:1-7](), [orchestrator/api/kpi_api.py:17-35](), [orchestrator/api/kpi_api.py:45-50](), [orchestrator/api/kpi_api.py:147-152]()
+The supplied KPI router provides pre-aggregated Command Center metrics. It is mounted at `/api/kpi`, applies `require_super_admin` as a router-wide dependency, and each shown handler also obtains a hybrid `RequestContext` and filters queried records by `ctx.workspace_id`. The supplied excerpt shows cost-tracker and agent-performance implementations; it does not include the full playbook-metrics handler. [orchestrator/api/kpi_api.py:1-7](), [orchestrator/api/kpi_api.py:17-35](), [orchestrator/api/kpi_api.py:45-50](), [orchestrator/api/kpi_api.py:147-152]()
 
 | Endpoint | Data returned / calculation |
 |---|---|
 | `GET /api/kpi/cost-tracker` | Period spend, daily spend trend, top three agents by cost, and percentage change versus the preceding period. Supported periods are `1d`, `7d`, `30d`, and `90d`; default is `30d`. [orchestrator/api/kpi_api.py:35-40](), [orchestrator/api/kpi_api.py:45-137]() |
+| `GET /api/kpi/daily-spend` | System admins only. The daily spend limit in force (`limit_usd`, null when none is set), where it comes from (`limit_source`: `setting` for `llm_cost_audit.spend_ceiling_usd`, `environment` for `SPEND_CEILING_USD`, or null), the workspace's spend so far in the spend day (`spent_today_usd`), and the day's start and end in UTC (`spend_day_started_at`, `spend_day_ends_at`). [orchestrator/services/daily_spend_guard.py]() |
 | `GET /api/kpi/agent-performance` | Per-agent task totals, completed-task success rate, and average completion time for done tasks. Results are filtered by workspace and selected period. [orchestrator/api/kpi_api.py:147-197]() |
 | `GET /api/kpi/playbook-metrics` | A frontend hook requests this endpoint and expects playbook run counts, success percentages, and average durations. The backend implementation is not present in the supplied excerpt. [frontend/hooks/use-kpi-api.ts:32-42](), [frontend/hooks/use-kpi-api.ts:73-80]() |
 
@@ -202,7 +203,7 @@ The frontend’s `useCostTracker`, `useAgentPerformance`, and `usePlaybookMetric
 ```mermaid
 graph LR
     subgraph "NaturalLanguageSpace"
-        A["Command Centre KPI widgets"]
+        A["Command Center KPI widgets"]
         B["Spend and agent performance"]
         C["Playbook metrics"]
     end

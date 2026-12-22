@@ -5,7 +5,7 @@
  *
  * The tab strip and the tab body sit in `.cc-work`, at least the page's visible
  * height, so the head and the stats scroll away and the strip sticks; Board and
- * Calendar fill it exactly. Below 1024 the frame is as it was. F219: the clock in
+ * Calendar fill it exactly. Below 1024 the page scrolls as one too (#2084). F219: the clock in
  * the eyebrow is written after mount, never on the server.
  */
 import { describe, it, expect, vi } from 'vitest'
@@ -15,12 +15,15 @@ import { readFileSync } from 'fs'
 import path from 'path'
 
 const activeTab = vi.hoisted(() => ({ current: 'board' }))
+const chrome = vi.hoisted(() => ({ subEntriesDrawn: false }))
 
+// PRD-292 §4.1: the section is the address (/command-center is Summary).
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
-  usePathname: () => '/command-center',
-  useSearchParams: () => new URLSearchParams(`tab=${activeTab.current}`),
+  usePathname: () => (activeTab.current === 'summary' ? '/command-center' : `/command-center/${activeTab.current}`),
+  useSearchParams: () => new URLSearchParams(),
 }))
+vi.mock('@/components/theme-host/use-sub-entries-drawn', () => ({ useSubEntriesDrawn: () => chrome.subEntriesDrawn }))
 vi.mock('@/hooks/use-activity-api', () => ({
   useActivityStats: () => ({ data: { working_now: 0, needs_attention: 0 } }),
   useActivityFeed: () => ({ data: { total: 0, items: [] } }),
@@ -30,8 +33,11 @@ vi.mock('@/hooks/use-board-event-stream', () => ({ useBoardEventStream: () => un
 vi.mock('@/hooks/use-needs-you', () => ({ useNeedsYou: () => ({ data: { total: 0 } }) }))
 vi.mock('@/hooks/use-watches-api', () => ({ useWatches: () => ({ data: { total: 0 } }) }))
 vi.mock('@/hooks/use-approval-grants', () => ({ useQuestions: () => ({ data: { grants: [] } }) }))
-vi.mock('../stats-strip', () => ({ StatsStrip: () => <div /> }))
-vi.mock('../is-it-working-strip', () => ({ IsItWorkingStrip: () => <div /> }))
+// PRD-292 Wave 2: the head's number strips, period, Refresh and read-only line (prd292-shell-head.test.tsx).
+vi.mock('../numbers-fold', () => ({ CommandCenterNumbers: () => <div /> }))
+vi.mock('../use-command-center-period', () => ({ useCommandCenterPeriod: () => ({ period: '1d', setPeriod: vi.fn() }) }))
+vi.mock('../use-page-refresh', () => ({ usePageRefresh: () => ({ refresh: vi.fn(), refreshing: false, updated: null }) }))
+vi.mock('../viewer-notice', () => ({ ViewerNotice: () => null }))
 vi.mock('../summary-tab', () => ({ SummaryTab: () => <div>summary</div> }))
 vi.mock('../board-tab', () => ({ BoardTab: () => <div>board</div> }))
 vi.mock('../calendar-tab', () => ({ CalendarTab: () => <div>calendar</div> }))
@@ -65,6 +71,19 @@ describe('PRD-252 R8 — the Command Centre frame', () => {
     expect(work.previousElementSibling).not.toBeNull() // the head and the stats scroll away above it
   })
 
+  it('PRD-292 US-105: draws no strip where the menu draws the sections, and the body still fills', () => {
+    chrome.subEntriesDrawn = true
+    try {
+      const work = frame('board')
+      expect(work.className).toBe('cc-work fill')
+      expect(work.querySelector('nav.cc-tabs')).toBeNull()
+      expect(work.children).toHaveLength(1)
+      expect(work.children[0].matches('.cc-body')).toBe(true)
+    } finally {
+      chrome.subEntriesDrawn = false
+    }
+  })
+
   it('makes the work area the visible height and sticks the strip', () => {
     // 100% of the page is its content box; the page's top padding sits above it.
     expect(css).toMatch(/\.cc-page \{\s*--cc-page-pad-top: 24px;/)
@@ -77,10 +96,12 @@ describe('PRD-252 R8 — the Command Centre frame', () => {
     expect(css).toMatch(/\.cc-work > \.cc-body \{ flex: 1 0 auto; min-height: 0; overflow: visible; \}/)
   })
 
-  it('leaves the phone layout as it was', () => {
+  it('#2084: on a phone the page scrolls, and no section shrinks to what the number cards leave', () => {
     expect(compact).toContain(':is(.studio, .cc-page) .cc-work { display: contents; }')
     expect(compact).toContain(':is(.studio, .cc-page) .cc-tabs { top: 0; }')
-    expect(compact).toMatch(/:is\(\.cc-work, \.cc-work\.fill\) > \.cc-body \{\s*flex: 1; min-height: 0; overflow-y: auto;/)
+    expect(compact).toMatch(/\.cc-work > \.cc-body \{\s*flex: 1 0 auto; min-height: 0; overflow: visible;/)
+    // Board and Calendar keep an inner scroll, with a floor under them.
+    expect(compact).toMatch(/\.cc-work\.fill > \.cc-body \{\s*flex: 1 0 var\(--cc-panel-floor-min, [^;]*\); overflow-y: auto;/)
   })
 })
 

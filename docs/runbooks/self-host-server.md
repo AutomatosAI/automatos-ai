@@ -245,7 +245,7 @@ Copy the five off the server: a backup on the same disk is lost with it. A full 
 ## 7. Themes from Automatos Cloud
 
 A local install pulls the official themes with **Sync with Automatos Cloud** (Marketplace header, or Settings ›
-Automatos Cloud): one anonymous read of Automatos Cloud's public catalogue, from the server, so the server needs
+Cloud sync): one anonymous read of Automatos Cloud's public catalogue, from the server, so the server needs
 outbound HTTPS and nothing inbound. What it sends, checks and stores is in
 [Sync with Automatos Cloud](../community-marketplace/sync-with-automatos-cloud.md). What it did on the server above:
 
@@ -277,3 +277,4 @@ sudo docker compose exec -T minio sh -c 'mc alias set b http://localhost:9000 "$
 | The tunnel: "bind [127.0.0.1]:9000: Address already in use … Could not request local forwarding" | Something on your computer already uses the port, often a local stack. | Stop it. The web app needs 8000 and 9000 to be the tunnel's. |
 | `make up` builds the app images; the updater says "CI has not published the sha-… images yet" | CI is still building that commit's images, or its merge carried `[skip ci]` (section 5). | Wait, or stay on the last published commit. |
 | Session mode: `claude_sandbox_unavailable` | Ubuntu 24.04's AppArmor blocks bubblewrap's user namespaces. | [SETUP.md](../../SETUP.md) → session mode, step 2. |
+| k3s on Ubuntu 26.04: PostgreSQL pod fails with `Permission denied` in `gosu`/`pg_ctl` (Redis and MinIO healthy) | Ubuntu 26.04's `kernel.apparmor_restrict_unprivileged_unconfined=1` stacks `cri-containerd.apparmor.d//&unconfined`, blocking in-container signalling (observed on k3s/containerd on Ubuntu 26.04.1; not confirmed for Docker Compose). | Check `kubectl exec <pod> -- cat /proc/1/attr/current` and `kubectl exec <pod> -- sh -c 'sleep 100 & kill $!'`. Workaround (relaxes a host-wide hardening setting): write `kernel.apparmor_restrict_unprivileged_unconfined = 0` to `/etc/sysctl.d/90-k3s-apparmor.conf`, run `sudo sysctl -p /etc/sysctl.d/90-k3s-apparmor.conf`, and recreate the affected pods. Container-scoped alternative: `securityContext.appArmorProfile: {type: Unconfined}` (not currently exposed by the chart). See [`charts/automatos/README.md`](../../charts/automatos/README.md#troubleshooting). |

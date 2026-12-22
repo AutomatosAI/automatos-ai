@@ -32,7 +32,7 @@ The following files were used as context for generating this wiki page:
 
 
 
-The **Section Priority System** is the `ContextService` mechanism designed to protect critical agent context (such as identity, active tasks, and foundational instructions) from being dropped when system prompts encounter tight token budget constraints. By assigning a strict priority rank (1 through 10) to each context section, the system delegates budget management to `TokenBudgetManager` [orchestrator/modules/context/budget.py:64-147](), which selectively trims lower-priority sections while guaranteeing that high-priority components always render in full.
+The **Section Priority System** is the `ContextService` mechanism designed to protect critical agent context (such as identity, active tasks, and foundational instructions) from being dropped when system prompts encounter tight token budget constraints. By assigning a priority number to each context section (1 is the most important; the sections in `SECTION_REGISTRY` use 1 to 7 and 45), the system delegates budget management to `TokenBudgetManager` [orchestrator/modules/context/budget.py:64-147](), which selectively trims lower-priority sections while guaranteeing that high-priority components always render in full.
 
 Sources: [orchestrator/modules/context/service.py:29-34](), [orchestrator/modules/context/budget.py:64-147]()
 
@@ -76,9 +76,9 @@ Sources: [orchestrator/modules/context/budget.py:1-64](), [orchestrator/modules/
 
 The system organizes context into three functional tiers according to operational necessity:
 
-1.  **Critical Tier (Priorities 1–2):** Fundamental context like agent identity (`IdentitySection`) [orchestrator/modules/context/sections/identity.py:76-78]() and task/recipe instructions (`TaskContextSection` [orchestrator/modules/context/sections/task_context.py:27-28](), `PlaybookContextSection`) that are **never dropped** under budget pressure.
-2.  **Important Tier (Priorities 3–5):** Capabilities, tools (`ToolsSection`), core skills (`SkillsSection`) [orchestrator/modules/context/sections/skills.py:62-62](), and platform actions (`PlatformActionsSection`). Retained whenever possible but subject to progressive disclosure or token trimming.
-3.  **Trimmable Tier (Priorities 6–10):** Supplementary context like memories (`MemorySection`), temporal info (`DatetimeContextSection`), conversation history (`ConversationSection`), and custom metadata (`CustomSection`) that are safely pruned when budgets are exceeded.
+1.  **Critical Tier (Priorities 1–2):** Fundamental context like agent identity (`IdentitySection`) [orchestrator/modules/context/sections/identity.py:76-78](), task, Playbook and Mission instructions (`TaskContextSection` [orchestrator/modules/context/sections/task_context.py:27-28](), `PlaybookContextSection`, `MissionContextSection`), the standing rules, product facts and the current date and time. These are **never dropped** under budget pressure; each is still cut to its own `max_tokens` cap where it has one.
+2.  **Important Tier (Priorities 3–5):** Capabilities and the conversation: tools (`ToolsSection`), the agent roster, conversation formatting (`ConversationSection`), core skills (`SkillsSection`) [orchestrator/modules/context/sections/skills.py:62-62](), the documents inventory, and platform actions, plugins and Composio apps. Retained whenever possible but subject to progressive disclosure or token trimming.
+3.  **Trimmable Tier (Priority 6 and above):** Supplementary context such as memories (`MemorySection`, 6), field memory (`FieldMemorySection`, 7) and the Knowledge Graph section (`GraphSection`, 45), which are pruned first when budgets are exceeded.
 
 ### Diagram: Priority Tier Fallback Hierarchy
 
@@ -87,6 +87,7 @@ graph TB
     subgraph "Critical Tier - Never Dropped"
         P1["IdentitySection (P1)"]
         P2["TaskContextSection (P2)"]
+        P2b["DatetimeContextSection (P2)"]
     end
     
     subgraph "Important Tier - High Priority"
@@ -97,25 +98,24 @@ graph TB
     
     subgraph "Trimmable Tier - Dropped if Over Budget"
         P6["MemorySection (P6)"]
-        P8["DatetimeContextSection (P8)"]
-        P9["ConversationSection (P9)"]
-        P10["CustomSection (P10)"]
+        P7["FieldMemorySection (P7)"]
+        P45["GraphSection (P45)"]
     end
     
     Budget["TokenBudgetManager.allocate()"]
     
     P1 --> Budget
     P2 --> Budget
+    P2b --> Budget
     P3 --> Budget
     P4 --> Budget
     P5 --> Budget
     P6 --> Budget
-    P8 --> Budget
-    P9 --> Budget
-    P10 --> Budget
+    P7 --> Budget
+    P45 --> Budget
     
     Budget -->|Fits| FullPrompt["ContextResult Full"]
-    Budget -->|Exceeds| Trim["Drop P10->P6"]
+    Budget -->|Exceeds| Trim["Drop highest number first, never P1-P2"]
     
     Trim --> TrimmedPrompt["ContextResult Guaranteed"]
 ```
@@ -130,18 +130,26 @@ The registry maps section identifiers to their concrete implementations and defa
 | Priority | Section Name | Class | Max Tokens (Default) | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
 | **1** | `identity` | `IdentitySection` | None | Agent name, role, persona, and response formatting |
+| **2** | `product_facts` | `ProductFactsSection` | 480 | Facts about the product |
+| **2** | `standing_rules` | `StandingRulesSection` | `STANDING_RULES_MAX_TOKENS` | The owner's standing rules |
 | **2** | `task_context` | `TaskContextSection` | 1500 | Current task description and board metadata |
 | **2** | `playbook_context` | `PlaybookContextSection` | - | Current recipe step and execution context |
-| **2** | `mission_context` | `MissionContextSection` | - | Goal decomposition and DAG task graph context |
-| **2** | `onboarding` | `OnboardingSection` | - | Mission Zero onboarding flow for new workspaces |
-| **2** | `planning_history` | `PlanningHistorySection` | - | Seeded failures for compounding learning |
+| **2** | `mission_context` | `MissionContextSection` | 8000 | Goal decomposition and DAG task graph context |
+| **2** | `onboarding` | `OnboardingSection` | 800 | Mission Zero onboarding flow for new workspaces |
+| **2** | `planning_history` | `PlanningHistorySection` | Capped | Seeded failures for compounding learning |
+| **2** | `datetime_context`| `DatetimeContextSection` | 80 | Current system date and time |
 | **3** | `tools` | `ToolsSection` | None | Manages tool schemas and tool loading |
+| **3** | `agent_roster` | `AgentRosterSection` | 6000 | Available agents, for the coordinator |
+| **3** | `planning_knowledge` | `PlanningKnowledgeSection` | Capped | Knowledge for planning |
+| **3** | `conversation` | `ConversationSection` | None | Formatting hints for message history |
 | **4** | `skills` | `SkillsSection` | None | Trigger-based skill activation: L1 metadata always, L2 on demand |
-| **5** | `platform_actions` | `PlatformActionsSection` | Configurable | Descriptions of internal platform execution capabilities |
-| **6** | `memory` | `MemorySection` | Configurable | User memories, session context, and daily logs |
-| **8** | `datetime_context`| `DatetimeContextSection` | - | Current system date and time |
-| **9** | `conversation` | `ConversationSection` | - | Formatting hints for message history |
-| **10** | `custom` | `CustomSection` | - | Arbitrary key-value metadata |
+| **4** | `documents_inventory` | `DocumentsInventorySection` | 440 | The documents available to the agent |
+| **5** | `platform_actions` | `PlatformActionsSection` | `PLATFORM_ACTIONS_MAX_TOKENS` | Descriptions of internal platform execution capabilities |
+| **5** | `plugins` | `PluginsSection` | 2000 | Plugin capabilities that are not materialized |
+| **5** | `composio` | `ComposioSection` | `COMPOSIO_SECTION_MAX_TOKENS` | External app descriptions |
+| **6** | `memory` | `MemorySection` | `MEMORY_SECTION_MAX_TOKENS` | User memories, session context, and daily logs |
+| **7** | `field_memory` | `FieldMemorySection` | `FIELD_QUERY_TOKEN_BUDGET` | Workspace field memory |
+| **45** | `business_graph` | `GraphSection` | - | Knowledge Graph context |
 
 Sources: [orchestrator/modules/context/sections/__init__.py:33-55](), [orchestrator/modules/context/budget.py:1-64](), [orchestrator/modules/context/sections/tools.py:41-52](), [orchestrator/modules/context/sections/platform_actions.py:60-72]()
 

@@ -134,8 +134,9 @@ export function ComposerActions({
           className="h-8 w-8 p-0 text-muted-foreground hover:text-foreground"
           disabled={isStreaming || uploading}
           onClick={onAttach}
+          aria-label="Attach file"
         >
-          <Paperclip className="w-4 h-4" />
+          <Paperclip className="w-4 h-4" aria-hidden="true" />
         </Button>
 
         {/* PRD: Unified Agent-Chat System — the Agent Selector is the real

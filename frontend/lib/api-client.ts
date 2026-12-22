@@ -35,11 +35,80 @@ import type {
   SocialPostedResponse,
   SocialVoiceExample,
 } from './socials-results-types'
+import type {
+  ModuleInstallRequestResult,
+  ModulePackageBody,
+  ModulePackageResult,
+  ModuleReplaceDefaultResult,
+  ModuleRevokePreviousKeyResult,
+  ModuleRotateKeyResult,
+  ModuleRow,
+  ModuleSwitchOffResult,
+  ModuleSwitchOnResult,
+} from './modules/types'
+import { moduleOf, modulesCatalogOf, modulesOf, type ModulesCatalog } from './modules/rows'
+import type {
+  FieldValue,
+  ModulePageAnswer,
+  ModuleRecord as ModuleRecordData,
+  PageComparison,
+  RecordsAnswer,
+  RecordsExportPage,
+  RecordsPage,
+  RecordsQuery,
+  Where,
+} from './described-pages/types'
+import {
+  parseComparison,
+  parseCount,
+  parseDeleted,
+  parseExportPage,
+  parsePageAnswer,
+  parseRecord,
+  parseRecordsAnswer,
+  parseRecordsPage,
+} from './described-pages/parse'
+import {
+  DOCUMENT_REFUSED,
+  UNREADABLE_COMPARISON,
+  UNREADABLE_COUNT,
+  UNREADABLE_DELETED,
+  UNREADABLE_EXPORT,
+  UNREADABLE_RECORD,
+  UNREADABLE_RECORD_PAGE,
+  UNREADABLE_RECORDS,
+} from './described-pages/labels'
+import { withoutLock } from './described-pages/record-parts'
+import { pathSegment, readAnswer, recordsSearch, whereSearch } from './described-pages/requests'
+import * as dashboardAnswers from './dashboards/parse'
+import * as dashboardWords from './dashboards/labels'
+import type {
+  CatalogueAnswer,
+  DashboardAnswer,
+  DashboardChange,
+  DashboardComparison,
+  DashboardData,
+  DashboardListItem,
+  DashboardSettings,
+  DeletedAnswer,
+  DraftAnswer,
+  FeedTrial,
+  NewDashboard,
+  PageMessage,
+  RefreshAnswer,
+  SourcesAnswer,
+  Starter,
+  VersionDetail,
+  VersionRow,
+  WorkspaceAlertsAnswer,
+} from './dashboards/types'
 import { apiBaseUrl } from './api-base-url'
 import { reportUnauthorized } from './api-unauthorized'
-import { cloudInstallGate } from './marketplace/cloud-install-gate'
+import { CLOUD_REVIEW_TOKEN_HEADER, cloudInstallGate } from './marketplace/cloud-install-gate'
 // PRD-277 US-302: the enterprise session's cookie and cross-site header, added here and nowhere else.
 import { sessionHeadersForAnyMethod, withSession } from './enterprise/session-transport'
+import type { AuthEdition } from './edition-name'
+import type { PutMyStudioLook, PutWorkspaceStudioLook, ResolvedStudioLook, StudioLookState } from './studio-look/contract'
 
 interface ApiResponse<T = any> {
   data: T
@@ -241,6 +310,8 @@ export interface ApprovalGrant {
   channel_refs?: Record<string, unknown>
   /** Downstream tasks blocked behind a question (question rows only). */
   cascade?: QuestionCascade
+  /** PRD-292: a question card answered as an approval: owner, admin or editor only (question rows only). */
+  answered_by_approvers?: boolean
 }
 
 export interface ApprovalGrantsResponse {
@@ -434,9 +505,8 @@ export interface WatchDetailResponse {
 
 // ===== PRD-233 S6 Local profile: who Auto is talking to =====
 export interface ProfileResponse {
-  edition: 'local' | 'saas'
-  // true only in the local edition — saas profiles are managed by Clerk
-  editable: boolean
+  edition: AuthEdition
+  editable: boolean // true only in the local edition: elsewhere the sign-in provider manages the profile
   id: number | null
   email: string | null
   name: string | null
@@ -1398,21 +1468,28 @@ function themeIdPath(themeId: string): string {
 
 /** The error `request` throws for a non-2xx response. */
 export interface ApiHttpError extends Error {
-  /** The HTTP status (absent on a 401, whose message names the sign-in instead). */
+  /** The HTTP status code returned by the API. */
   status?: number
   /** PRD-261 §2.2: the parsed JSON body, when the response had one (step-up's top-level `clerk_error`). */
   body?: unknown
+  /** The response's headers, such as a 429's `Retry-After`. */
+  headers?: Headers
+  /** True when the failure is a transient client-side auth error that may be retried. */
+  retryable?: boolean
+  /** Machine-readable error code for client-side auth errors. */
+  code?: string
 }
 
+export const SESSION_EXPIRED_MESSAGE = 'Your session has expired. Sign in again to continue.'
+export const CLERK_TOKEN_TIMEOUT_MS = 8_000
+const TOKEN_TIMEOUT = Symbol('clerk-token-timeout')
+
 /**
- * The error for a non-2xx response: the message is the body's `detail` (a string, or the
- * JSON of a structured one), else the status text; the status rides it (so a caller can
- * tell a conflict, 409, from a failure) and, since PRD-261, the parsed body rides it as
- * `body`, so a caller can read a structured refusal such as step-up's (A-07d's lib/theme-host/api.ts).
+ * The error for a non-2xx response: the message is the body's `detail` (a string, or the JSON of a structured
+ * one), else the status text. The status (a conflict, 409, told from a failure), the parsed body as `body` (PRD-261:
+ * a structured refusal such as step-up's, lib/theme-host/api.ts) and the response's `headers` ride it.
  */
 async function httpErrorOf(response: Response): Promise<ApiHttpError> {
-  console.error('❌ API Error:', response.status, response.statusText)
-  // Try to extract detail message from response body
   let detail = response.statusText
   let errorBody: unknown
   try {
@@ -1424,15 +1501,17 @@ async function httpErrorOf(response: Response): Promise<ApiHttpError> {
   } catch {
     // Response body not JSON, use statusText
   }
-  const withBody = errorBody === undefined ? {} : { body: errorBody }
+  const errorCode = (errorBody as { code?: unknown } | null)?.code
+  const expectedQuiet404 = response.status === 404 && errorCode === 'brief_off'
+  if (!expectedQuiet404) {
+    console.error('❌ API Error:', response.status, response.statusText)
+  }
+  const attached = { headers: response.headers, ...(errorBody === undefined ? {} : { body: errorBody }) }
   if (response.status === 401) {
     reportUnauthorized(errorBody)
-    return Object.assign(new Error(
-      'HTTP 401: Unauthorized (missing/invalid Clerk token). ' +
-      'Make sure you are signed in and the API client is configured with Clerk.'
-    ), withBody)
+    return Object.assign(new Error(SESSION_EXPIRED_MESSAGE), { status: 401, ...attached })
   }
-  return Object.assign(new Error(detail || `HTTP ${response.status}`), { status: response.status, ...withBody })
+  return Object.assign(new Error(detail || `HTTP ${response.status}`), { status: response.status, ...attached })
 }
 
 class ApiClient {
@@ -1459,8 +1538,11 @@ class ApiClient {
    * Call this from a React component that has access to useAuth()
    */
   public setClerkTokenGetter(getter: () => Promise<string | null>) {
+    const firstInstall = !this.getClerkToken
     this.getClerkToken = getter
-    if (process.env.NODE_ENV !== 'production') console.log('✅ Clerk token getter configured')
+    if (firstInstall && process.env.NODE_ENV !== 'production') {
+      console.log('✅ Clerk token getter configured')
+    }
   }
 
   // PRD-168 S3: the mock config/control system is removed — dev uses the real
@@ -1491,21 +1573,34 @@ class ApiClient {
     return headers
   }
 
-  /** The Clerk token, or null when there is no getter, it fails, or it takes over 2 s. */
+  /**
+   * The Clerk token, or null when there is no getter or it returns null (e.g. local/enterprise or
+   * signed-out public routes). If the getter exceeds `CLERK_TOKEN_TIMEOUT_MS`, abort with a
+   * retryable auth error rather than sending an unauthenticated request.
+   */
   private async clerkTokenOrNull(): Promise<string | null> {
     if (!this.getClerkToken) return null
+    let timerId: ReturnType<typeof setTimeout> | undefined
     try {
-      // Add 2 second timeout to prevent hanging indefinitely
       const tokenPromise = this.getClerkToken()
-      const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000))
-      const token = await Promise.race([tokenPromise, timeoutPromise])
-      if (!token) {
-        console.warn('⚠️ Clerk token fetch timed out after 2s - proceeding without auth')
+      const timeoutPromise = new Promise<typeof TOKEN_TIMEOUT>((resolve) => {
+        timerId = setTimeout(() => resolve(TOKEN_TIMEOUT), CLERK_TOKEN_TIMEOUT_MS)
+      })
+      const result = await Promise.race([tokenPromise, timeoutPromise])
+      if (result === TOKEN_TIMEOUT) {
+        console.warn(`⚠️ Clerk token fetch timed out after ${CLERK_TOKEN_TIMEOUT_MS}ms — aborting request`)
+        throw Object.assign(new Error('Authentication timed out. Please try again.'), {
+          retryable: true,
+          code: 'auth_token_timeout',
+        })
       }
-      return token
+      return result
     } catch (error) {
+      if ((error as ApiHttpError | null)?.code === 'auth_token_timeout') throw error
       console.warn('⚠️ Failed to get Clerk token:', error)
       return null
+    } finally {
+      if (timerId !== undefined) clearTimeout(timerId)
     }
   }
 
@@ -1544,7 +1639,7 @@ class ApiClient {
   ): Promise<T> {
     const url = `${this.baseUrl}${endpoint}`
 
-    await cloudInstallGate(endpoint, options, this)
+    const reviewToken = await cloudInstallGate(endpoint, options, this)
     const token = await this.clerkTokenOrNull()
 
     let body = options.body
@@ -1552,10 +1647,15 @@ class ApiClient {
       body = JSON.stringify(body)
     }
 
+    const headers = this.requestHeaders(options, body, token)
+    if (reviewToken) {
+      headers[CLOUD_REVIEW_TOKEN_HEADER] = reviewToken
+    }
+
     const config: RequestInit = {
       ...options,
       body,
-      headers: this.requestHeaders(options, body, token),
+      headers,
     }
 
     try {
@@ -1699,10 +1799,6 @@ class ApiClient {
 
   async getSystemAgentStatistics() {
     return this.request('/api/system/agent-statistics')
-  }
-
-  async getSystemAgentStatus(agentId: string) {
-    return this.request(`/api/system/agent/${agentId}/status`)
   }
 
   async getSystemPerformanceBaseline() {
@@ -2705,11 +2801,9 @@ class ApiClient {
       last_sync: string | null
       sync_status: 'running' | 'completed' | 'failed' | string | null
       sync_error: string | null
+      edition_disabled?: boolean
+      partner_tools_enabled?: boolean
     }>('/api/tools/integrations/status')
-  }
-
-  async syncOpenRouterCache() {
-    return this.request('/api/openrouter/sync', { method: 'POST' })
   }
 
   // ===== LEGACY METHODS (for backward compatibility) =====
@@ -2717,11 +2811,6 @@ class ApiClient {
   async getSystemActivities(limit = 10) {
     // Will use mock fallback automatically if endpoint fails
     return this.request(`/api/system/activities?limit=${limit}`)
-  }
-
-  async getAgentLogs(id: string) {
-    // Will use mock fallback automatically if endpoint fails
-    return this.request(`/api/agents/${id}/logs`)
   }
 
   async getAgentStats(id: string) {
@@ -2867,7 +2956,7 @@ class ApiClient {
 
   async reprocessAllDocuments() {
     try {
-      return await this.request('/api/documents/processing/reprocess-all', {
+      return await this.request('/api/documents/reprocess-all', {
         method: 'POST'
       })
     } catch {
@@ -3200,11 +3289,13 @@ class ApiClient {
   }
 
   // ===== PRD-196 S1/S2 governance: approval grants (ws-admin gated) =====
-  async listApprovalGrants(status?: string, kind?: string): Promise<ApprovalGrantsResponse> {
+  async listApprovalGrants(status?: string, kind?: string, roomId?: string): Promise<ApprovalGrantsResponse> {
     // PRD-225: the Questions tab reuses this route with kind=question.
+    // Issue #1805: Rooms pass room_id to hydrate pending room approval cards across reloads.
     const params = new URLSearchParams()
     if (status) params.set('status', status)
     if (kind) params.set('kind', kind)
+    if (roomId) params.set('room_id', roomId)
     const qs = params.toString()
     return this.request<ApprovalGrantsResponse>(
       `/api/v1/approval-grants${qs ? `?${qs}` : ''}`,
@@ -3825,6 +3916,11 @@ class ApiClient {
     return this.request<{ installs: InstalledTheme[] }>('/api/themes/installed')
   }
 
+  /** GET /api/menu (PRD-288 §9.4): the menu for this caller, unchecked; hooks/use-menu.ts checks it. */
+  async getMenu(): Promise<unknown> {
+    return this.request<unknown>('/api/menu')
+  }
+
   /** PUT /api/themes/choice: the member's choice here; answers the active theme it gives (403 when members may not choose). */
   async putThemeChoice(choice: ThemeChoiceValue): Promise<unknown> {
     return this.request<unknown>('/api/themes/choice', { method: 'PUT', body: JSON.stringify({ choice }) })
@@ -3906,6 +4002,26 @@ class ApiClient {
       method: 'PUT',
       body: JSON.stringify({ looks: looks.looks, active: looks.active }),
     })
+  }
+
+  /** GET /api/themes/studio-look (PRD-301): the workspace look and locks, the caller's own, the presets, the fonts, the resolved look. */
+  async getStudioLook(): Promise<StudioLookState> {
+    return this.request<StudioLookState>('/api/themes/studio-look')
+  }
+
+  /** GET /api/themes/studio-look/resolved (PRD-301): the look the caller sees, with its tokens; the first paint and the phone read it. */
+  async getResolvedStudioLook(): Promise<ResolvedStudioLook> {
+    return this.request<ResolvedStudioLook>('/api/themes/studio-look/resolved')
+  }
+
+  /** PUT /api/themes/studio-look/mine (PRD-301): replace the caller's changes and saved looks; 422 names a failing field. */
+  async putMyStudioLook(body: PutMyStudioLook): Promise<StudioLookState> {
+    return this.request<StudioLookState>('/api/themes/studio-look/mine', { method: 'PUT', body: JSON.stringify(body) })
+  }
+
+  /** PUT /api/themes/studio-look/workspace (PRD-301, workspace:manage): replace the workspace look and its locks. */
+  async putWorkspaceStudioLook(body: PutWorkspaceStudioLook): Promise<StudioLookState> {
+    return this.request<StudioLookState>('/api/themes/studio-look/workspace', { method: 'PUT', body: JSON.stringify(body) })
   }
 
   /**
@@ -4033,6 +4149,389 @@ class ApiClient {
   /** POST /api/admin/themes/revocations/sync/pull: Check now; 502 with the pull's error, 409 with no feed URL. */
   async pullThemeRevocations(): Promise<ThemeRevocationSyncStatus> {
     return this.request<ThemeRevocationSyncStatus>('/api/admin/themes/revocations/sync/pull', { method: 'POST' })
+  }
+
+  // ===== PRD-288 Wave 1: the module host (§9.3; every route is scoped to the caller's workspace) =====
+  /** GET /api/modules: every module the install knows, with its states for this workspace (any member). */
+  async getModules(): Promise<ModuleRow[]> {
+    return modulesOf(await this.request<unknown>('/api/modules'))
+  }
+
+  /** GET /api/modules: modules plus the configured per-agent module limit (PRD-297 US-101). */
+  async getModulesCatalog(): Promise<ModulesCatalog> {
+    return modulesCatalogOf(await this.request<unknown>('/api/modules'))
+  }
+
+  /** GET /api/modules/{id}: one module (any member); 404 for one the install does not know. */
+  async getModule(moduleId: string): Promise<ModuleRow> {
+    return moduleOf(await this.request<unknown>(`/api/modules/${encodeURIComponent(moduleId)}`))
+  }
+
+  /**
+   * POST /api/modules/{id}/on: switch it on with the scopes the person was shown (manage + step-up). Other
+   * scopes than the manifest's change nothing and the answer says to look again. The key's secret comes once.
+   */
+  async switchModuleOn(moduleId: string, scopes: readonly string[]): Promise<ModuleSwitchOnResult> {
+    return this.request<ModuleSwitchOnResult>(`/api/modules/${encodeURIComponent(moduleId)}/on`, {
+      method: 'POST',
+      body: JSON.stringify({ scopes }),
+    })
+  }
+
+  /** POST /api/modules/{id}/off: switch it off and revoke its key; nothing else is deleted (manage). */
+  async switchModuleOff(moduleId: string): Promise<ModuleSwitchOffResult> {
+    return this.request<ModuleSwitchOffResult>(`/api/modules/${encodeURIComponent(moduleId)}/off`, { method: 'POST' })
+  }
+
+  /**
+   * POST /api/modules/{id}/key/rotate: mint a new service key without switching the module off, keeping the
+   * previous key active for overlap (manage + step-up). The new key's secret is returned once.
+   */
+  async rotateModuleKey(moduleId: string): Promise<ModuleRotateKeyResult> {
+    return this.request<ModuleRotateKeyResult>(`/api/modules/${encodeURIComponent(moduleId)}/key/rotate`, {
+      method: 'POST',
+    })
+  }
+
+  /**
+   * POST /api/modules/{id}/key/revoke-previous: revoke the previous overlap key(s), keeping the newest active (manage).
+   * Sends `previous_key_id` when supplied so a stale page refuses with 409 instead of revoking a different key.
+   */
+  async revokePreviousModuleKey(
+    moduleId: string,
+    previousKeyId?: string,
+  ): Promise<ModuleRevokePreviousKeyResult> {
+    return this.request<ModuleRevokePreviousKeyResult>(
+      `/api/modules/${encodeURIComponent(moduleId)}/key/revoke-previous`,
+      {
+        method: 'POST',
+        ...(previousKeyId ? { body: JSON.stringify({ previous_key_id: previousKeyId }) } : {}),
+      },
+    )
+  }
+
+  /** POST /api/modules/{id}/install-request: file one Task for the operator, or answer the one open (manage). */
+  async requestModuleInstall(moduleId: string): Promise<ModuleInstallRequestResult> {
+    return this.request<ModuleInstallRequestResult>(
+      `/api/modules/${encodeURIComponent(moduleId)}/install-request`,
+      { method: 'POST' },
+    )
+  }
+
+  /**
+   * POST /api/modules/{id}/defaults/{kind}/{key}/replace: replace this workspace's copy of the module's agent or
+   * Playbook with its newer default (manage, PRD-290 US-103). 409 when there is no newer default.
+   */
+  async replaceModuleDefault(
+    moduleId: string,
+    kind: 'agent' | 'playbook',
+    key: string,
+  ): Promise<ModuleReplaceDefaultResult> {
+    return this.request<ModuleReplaceDefaultResult>(
+      `/api/modules/${encodeURIComponent(moduleId)}/defaults/${encodeURIComponent(kind)}/${encodeURIComponent(key)}/replace`,
+      { method: 'POST' },
+    )
+  }
+
+  /**
+   * PUT /api/modules/{id}/package: add the module's package to the install, or replace the one there (a system
+   * admin + step-up, PRD-288 D24). 422 says what to change; 409 when another request added it at the same moment.
+   */
+  async putModulePackage(moduleId: string, body: ModulePackageBody): Promise<ModulePackageResult> {
+    return this.request<ModulePackageResult>(`/api/modules/${encodeURIComponent(moduleId)}/package`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    })
+  }
+
+  // ===== PRD-288 Wave 3: a module's records (§11.3) and its described pages (§11.6) =====
+  /** One path segment of a records or page route: never '', '.' or '..' (lib/described-pages/requests.ts). */
+  private segment(value: string): string {
+    return pathSegment(value)
+  }
+
+  /** GET /api/modules/{id}/records: the module's types and actions, as this caller may use them. */
+  async getModuleRecordTypes(moduleId: string): Promise<RecordsAnswer> {
+    const answer = await this.request<unknown>(`/api/modules/${this.segment(moduleId)}/records`)
+    return readAnswer(answer, parseRecordsAnswer, UNREADABLE_RECORDS)
+  }
+
+  /** GET /api/modules/{id}/records/{type}: a page of records (limit, cursor, sort, order, where.<field>). */
+  async listModuleRecords(moduleId: string, type: string, query?: RecordsQuery): Promise<RecordsPage> {
+    const answer = await this.request<unknown>(
+      `/api/modules/${this.segment(moduleId)}/records/${this.segment(type)}${recordsSearch(query)}`,
+    )
+    return readAnswer(answer, parseRecordsPage, UNREADABLE_RECORD_PAGE)
+  }
+
+  /** GET /api/modules/{id}/records/{type}/count: how many records match the filters. */
+  async countModuleRecords(moduleId: string, type: string, where?: Where): Promise<number> {
+    const answer = await this.request<unknown>(
+      `/api/modules/${this.segment(moduleId)}/records/${this.segment(type)}/count${whereSearch(where)}`,
+    )
+    return readAnswer(answer, parseCount, UNREADABLE_COUNT)
+  }
+
+  /** GET /api/modules/{id}/records/{type}/{record_id}: one record. */
+  async getModuleRecord(moduleId: string, type: string, recordId: string): Promise<ModuleRecordData> {
+    const answer = await this.request<unknown>(
+      `/api/modules/${this.segment(moduleId)}/records/${this.segment(type)}/${this.segment(recordId)}`,
+    )
+    return readAnswer(answer, parseRecord, UNREADABLE_RECORD)
+  }
+
+  /** POST /api/modules/{id}/records/{type}: makes a record (201); 422 names the field the data breaks. */
+  async createModuleRecord(moduleId: string, type: string, data: Record<string, FieldValue>): Promise<ModuleRecordData> {
+    const answer = await this.request<unknown>(
+      `/api/modules/${this.segment(moduleId)}/records/${this.segment(type)}`,
+      { method: 'POST', body: JSON.stringify({ data }) },
+    )
+    return readAnswer(answer, parseRecord, UNREADABLE_RECORD)
+  }
+
+  /** PATCH /api/modules/{id}/records/{type}/{record_id}: the fields to change; a null removes an optional one. */
+  async changeModuleRecord(moduleId: string, type: string, recordId: string, data: Record<string, FieldValue>): Promise<ModuleRecordData> {
+    const answer = await this.request<unknown>(
+      `/api/modules/${this.segment(moduleId)}/records/${this.segment(type)}/${this.segment(recordId)}`,
+      { method: 'PATCH', body: JSON.stringify({ data }) },
+    )
+    return readAnswer(answer, parseRecord, UNREADABLE_RECORD)
+  }
+
+  /** DELETE /api/modules/{id}/records/{type}/{record_id}: 204; refused while the type's keep_days holds it. */
+  async deleteModuleRecord(moduleId: string, type: string, recordId: string): Promise<void> {
+    await this.request<unknown>(
+      `/api/modules/${this.segment(moduleId)}/records/${this.segment(type)}/${this.segment(recordId)}`,
+      { method: 'DELETE' },
+    )
+  }
+
+  /** POST /api/modules/{id}/records/{type}/{record_id}/actions/{action}: the record after the action. */
+  async runModuleRecordAction(moduleId: string, type: string, recordId: string, action: string): Promise<ModuleRecordData> {
+    const answer = await this.request<unknown>(
+      `/api/modules/${this.segment(moduleId)}/records/${this.segment(type)}/${this.segment(recordId)}/actions/${this.segment(action)}`,
+      { method: 'POST' },
+    )
+    return readAnswer(answer, parseRecord, UNREADABLE_RECORD)
+  }
+
+  /** POST /api/modules/{id}/records-export: at most 500 records; the page with no next_cursor marks the export taken. */
+  async exportModuleRecords(moduleId: string, cursor?: string | null): Promise<RecordsExportPage> {
+    const answer = await this.request<unknown>(`/api/modules/${this.segment(moduleId)}/records-export`, {
+      method: 'POST',
+      body: JSON.stringify({ cursor: cursor ?? null }),
+    })
+    return readAnswer(answer, parseExportPage, UNREADABLE_EXPORT)
+  }
+
+  /** DELETE /api/modules/{id}/records: every record of the module here (owner, step-up, after an export). */
+  async deleteModuleRecords(moduleId: string): Promise<{ deleted: number; kept: number }> {
+    const answer = await this.request<unknown>(`/api/modules/${this.segment(moduleId)}/records`, { method: 'DELETE' })
+    return readAnswer(answer, parseDeleted, UNREADABLE_DELETED)
+  }
+
+  /** GET /api/modules/{id}/pages/{page_id}: the page as this caller sees it; refused whole when unreadable. */
+  async getModulePage(moduleId: string, pageId: string): Promise<ModulePageAnswer> {
+    const answer = await this.request<unknown>(
+      `/api/modules/${this.segment(moduleId)}/pages/${this.segment(pageId)}`,
+    )
+    return readAnswer(answer, parsePageAnswer, DOCUMENT_REFUSED)
+  }
+
+  /** PUT /api/modules/{id}/pages/{page_id}/version: saves the workspace's version (manager). */
+  async saveModulePageVersion(moduleId: string, pageId: string, document: PageMessage, note?: string): Promise<ModulePageAnswer> {
+    // a workspace's version never carries the lock (only a module's default does), so it is left out
+    const workspaceDocument = withoutLock(document)
+    const body = note === undefined ? { document: workspaceDocument } : { document: workspaceDocument, note }
+    const answer = await this.request<unknown>(
+      `/api/modules/${this.segment(moduleId)}/pages/${this.segment(pageId)}/version`,
+      { method: 'PUT', body: JSON.stringify(body) },
+    )
+    return readAnswer(answer, parsePageAnswer, DOCUMENT_REFUSED)
+  }
+
+  /** DELETE /api/modules/{id}/pages/{page_id}/version: back to the default; a waiting version goes too. */
+  async removeModulePageVersion(moduleId: string, pageId: string): Promise<ModulePageAnswer> {
+    const answer = await this.request<unknown>(
+      `/api/modules/${this.segment(moduleId)}/pages/${this.segment(pageId)}/version`,
+      { method: 'DELETE' },
+    )
+    return readAnswer(answer, parsePageAnswer, DOCUMENT_REFUSED)
+  }
+
+  /** GET /api/modules/{id}/pages/{page_id}/compare?against=default|waiting. */
+  async compareModulePage(moduleId: string, pageId: string, against: 'default' | 'waiting'): Promise<PageComparison> {
+    const answer = await this.request<unknown>(
+      `/api/modules/${this.segment(moduleId)}/pages/${this.segment(pageId)}/compare?against=${encodeURIComponent(against)}`,
+    )
+    return readAnswer(answer, parseComparison, UNREADABLE_COMPARISON)
+  }
+
+  /** POST …/versions/{version_id}/approve or /refuse: answers a version that waits (another manager). */
+  async decideModulePageVersion(
+    moduleId: string,
+    pageId: string,
+    versionId: string,
+    decision: 'approve' | 'refuse',
+  ): Promise<ModulePageAnswer> {
+    const [page, version] = [this.segment(pageId), this.segment(versionId)]
+    const answer = decision === 'approve'
+      ? await this.request<unknown>(`/api/modules/${this.segment(moduleId)}/pages/${page}/versions/${version}/approve`, { method: 'POST' })
+      : await this.request<unknown>(`/api/modules/${this.segment(moduleId)}/pages/${page}/versions/${version}/refuse`, { method: 'POST' })
+    return readAnswer(answer, parsePageAnswer, DOCUMENT_REFUSED)
+  }
+
+  // ===== PRD-300: dashboards (§5.10, §5.13); every answer read by lib/dashboards/parse.ts =====
+  /** GET /api/dashboards: the dashboards this caller may open. */
+  async listDashboards(): Promise<readonly DashboardListItem[]> {
+    const answer = await this.request<unknown>('/api/dashboards')
+    return readAnswer(answer, dashboardAnswers.parseDashboardList, dashboardWords.UNREADABLE_LIST)
+  }
+
+  /** GET /api/dashboards/{id}: the dashboard, its read's message and its feeds' states. */
+  async getDashboard(id: string): Promise<DashboardAnswer> {
+    const answer = await this.request<unknown>(`/api/dashboards/${this.segment(id)}`)
+    return readAnswer(answer, dashboardAnswers.parseDashboardAnswer, dashboardWords.UNREADABLE_DASHBOARD)
+  }
+
+  /** GET /api/dashboards/{id}/data: the latest figures, as one `updateDataModel` message. */
+  async getDashboardData(id: string): Promise<DashboardData> {
+    const answer = await this.request<unknown>(`/api/dashboards/${this.segment(id)}/data`)
+    return readAnswer(answer, dashboardAnswers.parseDashboardData, dashboardWords.UNREADABLE_FIGURES)
+  }
+
+  /** POST /api/dashboards: makes a dashboard and its first version (manager). */
+  async makeDashboard(body: NewDashboard): Promise<DashboardChange> {
+    const answer = await this.request<unknown>('/api/dashboards', { method: 'POST', body: JSON.stringify(body) })
+    return readAnswer(answer, dashboardAnswers.parseDashboardChange, dashboardWords.UNREADABLE_DASHBOARD)
+  }
+
+  /** PATCH /api/dashboards/{id}: its title or who can see it (manager). */
+  async changeDashboard(id: string, body: DashboardSettings): Promise<DashboardChange> {
+    const answer = await this.request<unknown>(`/api/dashboards/${this.segment(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(body),
+    })
+    return readAnswer(answer, dashboardAnswers.parseDashboardChange, dashboardWords.UNREADABLE_DASHBOARD)
+  }
+
+  /** DELETE /api/dashboards/{id}: the dashboard, its versions and its stored figures (manager). */
+  async deleteDashboard(id: string): Promise<DeletedAnswer> {
+    const answer = await this.request<unknown>(`/api/dashboards/${this.segment(id)}`, { method: 'DELETE' })
+    return readAnswer(answer, dashboardAnswers.parseDeleted, dashboardWords.UNREADABLE_DELETED)
+  }
+
+  /** PUT /api/dashboards/{id}/version: saves a version made from `baseVersion`; 409 when someone saved since. */
+  async saveDashboardVersion(id: string, document: PageMessage, note?: string, baseVersion?: string | null): Promise<DashboardChange> {
+    const body = { document, ...(note === undefined ? {} : { note }), ...(baseVersion ? { base_version: baseVersion } : {}) }
+    const answer = await this.request<unknown>(`/api/dashboards/${this.segment(id)}/version`, {
+      method: 'PUT',
+      body: JSON.stringify(body),
+    })
+    return readAnswer(answer, dashboardAnswers.parseDashboardChange, dashboardWords.UNREADABLE_DASHBOARD)
+  }
+
+  /** GET /api/dashboards/{id}/versions: every version, newest first (manager). */
+  async listDashboardVersions(id: string): Promise<readonly VersionRow[]> {
+    const answer = await this.request<unknown>(`/api/dashboards/${this.segment(id)}/versions`)
+    return readAnswer(answer, dashboardAnswers.parseVersions, dashboardWords.UNREADABLE_HISTORY)
+  }
+
+  /** GET /api/dashboards/{id}/versions/{version_id}: one version and its document (manager). */
+  async getDashboardVersion(id: string, versionId: string): Promise<VersionDetail> {
+    const answer = await this.request<unknown>(`/api/dashboards/${this.segment(id)}/versions/${this.segment(versionId)}`)
+    return readAnswer(answer, dashboardAnswers.parseVersionDetail, dashboardWords.UNREADABLE_VERSION)
+  }
+
+  /** POST /api/dashboards/{id}/versions/{version_id}/restore: shows a version shown before again, as a new version. */
+  async restoreDashboardVersion(id: string, versionId: string, note?: string, baseVersion?: string | null): Promise<DashboardChange> {
+    const answer = await this.request<unknown>(
+      `/api/dashboards/${this.segment(id)}/versions/${this.segment(versionId)}/restore`,
+      { method: 'POST', body: JSON.stringify({ ...(note === undefined ? {} : { note }), ...(baseVersion ? { base_version: baseVersion } : {}) }) },
+    )
+    return readAnswer(answer, dashboardAnswers.parseDashboardChange, dashboardWords.UNREADABLE_DASHBOARD)
+  }
+
+  /** GET /api/dashboards/{id}/compare?against=previous|waiting: two versions side by side. */
+  async compareDashboard(id: string, against: 'previous' | 'waiting'): Promise<DashboardComparison> {
+    const answer = await this.request<unknown>(
+      `/api/dashboards/${this.segment(id)}/compare?against=${encodeURIComponent(against)}`,
+    )
+    return readAnswer(answer, dashboardAnswers.parseComparison, dashboardWords.UNREADABLE_COMPARISON)
+  }
+
+  /** POST …/versions/{version_id}/approve or /refuse: answers a version that waits (another manager). */
+  async decideDashboardVersion(id: string, versionId: string, decision: 'approve' | 'refuse'): Promise<DashboardChange> {
+    const [dashboard, version] = [this.segment(id), this.segment(versionId)]
+    const answer = decision === 'approve'
+      ? await this.request<unknown>(`/api/dashboards/${dashboard}/versions/${version}/approve`, { method: 'POST' })
+      : await this.request<unknown>(`/api/dashboards/${dashboard}/versions/${version}/refuse`, { method: 'POST' })
+    return readAnswer(answer, dashboardAnswers.parseDashboardChange, dashboardWords.UNREADABLE_DASHBOARD)
+  }
+
+  /** POST /api/dashboards/{id}/refresh: asks for new figures now; 429 with Retry-After inside a minute. */
+  async refreshDashboard(id: string): Promise<RefreshAnswer> {
+    const answer = await this.request<unknown>(`/api/dashboards/${this.segment(id)}/refresh`, { method: 'POST' })
+    return readAnswer(answer, dashboardAnswers.parseRefresh, dashboardWords.UNREADABLE_REFRESH)
+  }
+
+  /** GET /api/dashboards/catalogue: core's catalog document, and the catalogue in words. */
+  async getDashboardCatalogue(): Promise<CatalogueAnswer> {
+    const answer = await this.request<unknown>('/api/dashboards/catalogue')
+    return readAnswer(answer, dashboardAnswers.parseCatalogue, dashboardWords.UNREADABLE_CATALOGUE)
+  }
+
+  /** GET /api/dashboards/sources[?app=&datasource=]: what a feed can read, including telemetry datasources (manager). */
+  async getDashboardSources(
+    appOrParams?: string | { readonly app?: string; readonly datasource?: string },
+  ): Promise<SourcesAnswer> {
+    const query = new URLSearchParams()
+    if (typeof appOrParams === 'string') {
+      query.set('app', appOrParams)
+    } else if (appOrParams) {
+      if (appOrParams.app) query.set('app', appOrParams.app)
+      if (appOrParams.datasource) query.set('datasource', appOrParams.datasource)
+    }
+    const qs = query.toString()
+    const answer = await this.request<unknown>(`/api/dashboards/sources${qs ? `?${qs}` : ''}`)
+    return readAnswer(answer, dashboardAnswers.parseSources, dashboardWords.UNREADABLE_SOURCES)
+  }
+
+  /** GET /api/workspaces/current/alerts: workspace-scoped threshold & infrastructure alert history (manager). */
+  async listWorkspaceAlerts(params?: {
+    readonly status?: 'firing' | 'resolved'
+    readonly severity?: string
+    readonly limit?: number
+  }): Promise<WorkspaceAlertsAnswer> {
+    const query = new URLSearchParams()
+    if (params?.status) query.set('status', params.status)
+    if (params?.severity) query.set('severity', params.severity)
+    if (params?.limit !== undefined) query.set('limit', String(params.limit))
+    const qs = query.toString()
+    const answer = await this.request<unknown>(`/api/workspaces/current/alerts${qs ? `?${qs}` : ''}`)
+    return readAnswer(answer, dashboardAnswers.parseWorkspaceAlerts, dashboardWords.UNREADABLE_ALERTS)
+  }
+
+  /** POST /api/dashboards/feeds/try: runs one feed definition once and stores nothing (manager). */
+  async tryDashboardFeed(feed: Readonly<Record<string, unknown>>): Promise<FeedTrial> {
+    const answer = await this.request<unknown>('/api/dashboards/feeds/try', {
+      method: 'POST',
+      body: JSON.stringify({ feed }),
+    })
+    return readAnswer(answer, dashboardAnswers.parseTrial, dashboardWords.UNREADABLE_TRIAL)
+  }
+
+  /** POST /api/dashboards/draft: the figures of a document that is not saved; nothing is stored. */
+  async draftDashboard(document: PageMessage, dashboardId?: string): Promise<DraftAnswer> {
+    const body = dashboardId === undefined ? { document } : { document, dashboard_id: dashboardId }
+    const answer = await this.request<unknown>('/api/dashboards/draft', { method: 'POST', body: JSON.stringify(body) })
+    return readAnswer(answer, dashboardAnswers.parseDraftAnswer, dashboardWords.UNREADABLE_DRAFT)
+  }
+
+  /** GET /api/dashboards/starters: the starting points, and whether each one's apps are connected. */
+  async getDashboardStarters(): Promise<readonly Starter[]> {
+    const answer = await this.request<unknown>('/api/dashboards/starters')
+    return readAnswer(answer, dashboardAnswers.parseStarters, dashboardWords.UNREADABLE_STARTERS)
   }
 }
 

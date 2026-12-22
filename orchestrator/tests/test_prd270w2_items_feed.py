@@ -214,7 +214,7 @@ def test_a_second_entry_of_one_type_and_external_id_is_refused(cloud):
 
 def test_the_entry_keys_are_k11_s_less_its_bundle_path():
     assert set(items_feed.ENTRY_KEYS) == set(_entry(_bundle("agent"))) - {"bundle"}
-    assert items_feed.ENTRY_TRUST == "reviewed" and items_feed.BUNDLE_TYPES == TYPE_ORDER
+    assert items_feed.ENTRY_TRUST == "reviewed" and items_feed.FEED_TYPES == TYPE_ORDER
 
 
 # --------------------------------------------------------------------------- fetching a bundle

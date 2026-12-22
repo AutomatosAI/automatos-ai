@@ -482,19 +482,19 @@ def delete_database_source(
         raise HTTPException(status_code=500, detail="Internal server error")
 
 
-@router.get("/templates/list")
+@router.get("/templates/list", dependencies=[Depends(require_workspace_permission("knowledge:read"))])
 def list_query_templates(
     dialect: Optional[str] = None,
     category: Optional[str] = None,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db)
 ):
-    """
-    List available query templates.
-    """
+    """Featured query templates: those of no source, shared by every workspace, and those of a source of the caller's workspace."""
     from core.models.database_knowledge import DatabaseQueryTemplate
-    
-    query = db.query(DatabaseQueryTemplate)
+    from sqlalchemy import or_, select
+    own_sources = select(DatabaseKnowledgeSource.id).where(DatabaseKnowledgeSource.workspace_id == ctx.workspace_id)
+    query = db.query(DatabaseQueryTemplate).filter(
+        or_(DatabaseQueryTemplate.source_id.is_(None), DatabaseQueryTemplate.source_id.in_(own_sources)))
     
     if dialect:
         query = query.filter(DatabaseQueryTemplate.dialect == dialect)
@@ -590,7 +590,11 @@ def _execute_validated_sql_validate(
 ):
     """Validate and rewrite the SQL; audit and raise 400 on validation failure."""
     from modules.nl2sql import SQLValidator, SQLValidationError
-    validator = SQLValidator(max_limit=min(int(payload.get("max_rows", 1000)), source.max_rows_limit or 1000))
+    from modules.nl2sql.query.validator import parser_dialect
+    validator = SQLValidator(
+        max_limit=min(int(payload.get("max_rows", 1000)), source.max_rows_limit or 1000),
+        dialect=parser_dialect(source.dialect),
+    )
     try:
         validated_sql, reasons = validator.validate_and_rewrite(sql, schema_metadata=source.schema_metadata)
     except SQLValidationError as e:
@@ -629,27 +633,12 @@ def _execute_validated_sql_credentials(
 
 
 def _execute_validated_sql_url(source: DatabaseKnowledgeSource, creds: Dict[str, Any], dialect: str):
-    """Build the SQLAlchemy URL (escapes credential values) or raise 400 for an unsupported dialect."""
-    from sqlalchemy.engine import URL as SAURL
-    if dialect.startswith("postgres"):
-        return SAURL.create(
-            drivername="postgresql+psycopg2",
-            username=creds.get('user'),
-            password=creds.get('password'),
-            host=creds.get('host'),
-            port=int(creds.get('port', 5432)),
-            database=creds.get('database'),
-        )
-    if dialect.startswith("mysql"):
-        return SAURL.create(
-            drivername="mysql+pymysql",
-            username=creds.get('user'),
-            password=creds.get('password'),
-            host=creds.get('host'),
-            port=int(creds.get('port', 3306)),
-            database=creds.get('database'),
-        )
-    raise HTTPException(status_code=400, detail=f"Unsupported dialect: {source.dialect}")
+    """Validate host and build guarded SQLAlchemy URL/connect_args, or raise 400."""
+    from modules.nl2sql.connection import build_guarded_db_connection
+    try:
+        return build_guarded_db_connection(creds, dialect)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
 
 
 def _execute_validated_sql_run(
@@ -658,7 +647,7 @@ def _execute_validated_sql_run(
     source_id: int,
     sql: str,
     validated_sql: str,
-    url,
+    conn_spec,
     dialect: str,
 ):
     """Run the validated SQL against the external engine; audit success or failure.
@@ -666,7 +655,13 @@ def _execute_validated_sql_run(
     Returns (columns, rows, duration_ms).
     """
     from sqlalchemy import create_engine, text
-    engine = create_engine(url, pool_pre_ping=True, pool_size=5, max_overflow=5)
+    engine = create_engine(
+        conn_spec.url,
+        connect_args=conn_spec.connect_args,
+        pool_pre_ping=True,
+        pool_size=5,
+        max_overflow=5,
+    )
 
     # Execute with timeout if supported (Postgres SET LOCAL statement_timeout)
     rows: List[Dict[str, Any]] = []
@@ -678,6 +673,8 @@ def _execute_validated_sql_run(
             if dialect.startswith("postgres") and (source.query_timeout_seconds or 0) > 0:
                 timeout_ms = int((source.query_timeout_seconds or 30) * 1000)
                 conn.execute(text("SET LOCAL statement_timeout = :timeout_ms"), {"timeout_ms": timeout_ms})
+            if dialect.startswith("mysql"):
+                conn.execute(text(DatabaseKnowledgeService._statement_timeout_sql(dialect, source.query_timeout_seconds or 30)))
             import time
             start = time.time()
             result = conn.execute(text(validated_sql))
@@ -699,6 +696,8 @@ def _execute_validated_sql_run(
         )
         logging.getLogger(__name__).error(f"SQL query execution failed for source {source_id}: {e}", exc_info=True)
         raise HTTPException(status_code=400, detail="Query execution failed")
+    finally:
+        engine.dispose()
     return columns, rows, duration_ms
 
 
@@ -727,9 +726,9 @@ def execute_validated_sql(
     validated_sql, reasons = _execute_validated_sql_validate(db, source, source_id, sql, payload)
     creds = _execute_validated_sql_credentials(db, source, source_id, sql, validated_sql)
     dialect = source.dialect.lower()
-    url = _execute_validated_sql_url(source, creds, dialect)
+    conn_spec = _execute_validated_sql_url(source, creds, dialect)
     columns, rows, duration_ms = _execute_validated_sql_run(
-        db, source, source_id, sql, validated_sql, url, dialect
+        db, source, source_id, sql, validated_sql, conn_spec, dialect
     )
 
     return {
@@ -744,14 +743,13 @@ def execute_validated_sql(
 @router.get("/cache/stats")
 async def get_cache_statistics(
     ctx: RequestContext = Depends(get_request_context_hybrid),
-    tenant_id: int = 1
 ):
     """
-    Get cache statistics for monitoring.
+    The caller's workspace's cache statistics, under the key the schema cache counts them by.
     """
     _, cache, _ = get_services()
 
-    stats = cache.get_cache_stats(tenant_id)
+    stats = cache.get_cache_stats(str(ctx.workspace_id))
 
     return stats
 

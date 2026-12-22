@@ -18,10 +18,11 @@ ticket, a Mission, a check-in, a widget visitor) is refused: a brief is a person
 made for someone who does not belong to the workspace (``services.mobile.digest.belongs``),
 unless they are the super admin.
 
-``may_answer`` (PRD-266 D16) is the badge's rule, read by ``users.id``: the person's role lets
-them answer the workspace's questions (owner, admin or editor; the local operator owns every
-workspace: ``services.push.recipients``), or they are the super admin. A viewer's brief has no
-question or approval rows.
+Which asks the brief lists is the badge's rule, read by ``users.id`` (``answers_of_person`` in
+``services.brief.needs``; the local operator owns every workspace: ``services.push.recipients``), or
+every ask for the super admin: questions for an owner, admin, editor or member (PRD-292),
+approvals for an owner, admin or editor (PRD-266 D16). A viewer's brief has no question or
+approval rows; a member's has questions and no approval rows.
 
 It only reads: it claims no day, posts no message and writes no row. Building the brief makes
 Auto's Read (``generate_digest``, which may ask the model and cache its answer, as the Command
@@ -45,6 +46,7 @@ from core.security.driving_user import SUPER_ADMIN, driving_user_id
 from modules.tools.execution.owner_reasons import SENT_WRONG, refused
 from modules.tools.execution.params_text import params_object
 from services.brief.model import SECTIONS
+from services.needs_you import EVERY_ASK, Answers
 
 logger = logging.getLogger(__name__)
 
@@ -116,12 +118,12 @@ def carries_the_brief_caller(execute: Execute) -> Execute:
     return wrapped
 
 
-def _may_answer(db: Session, workspace_id: UUID, user_id: int, caller: Mapping[str, Any]) -> bool:
-    """PRD-266 D16: the super admin, or a person whose role in the workspace answers questions."""
-    from services.push.payload import NEEDS_ANSWER
-    from services.push.recipients import recipients
+def _answers(db: Session, workspace_id: UUID, user_id: int, caller: Mapping[str, Any]) -> Answers:
+    """Which asks the caller may answer: every one for the super admin, else by their role in the
+    workspace (``services.brief.needs.answers_of_person``: PRD-266 D16, PRD-292)."""
+    from services.brief.needs import answers_of_person
 
-    return bool(caller.get("super_admin")) or user_id in recipients(db, workspace_id, NEEDS_ANSWER, user_id)
+    return EVERY_ASK if caller.get("super_admin") else answers_of_person(db, workspace_id, user_id)
 
 
 def _build(db: Session, workspace_id: UUID, caller: Mapping[str, Any], now: datetime) -> Optional[Dict[str, Any]]:
@@ -135,7 +137,7 @@ def _build(db: Session, workspace_id: UUID, caller: Mapping[str, Any], now: date
         return None
     zone = schedule_zone(db, workspace_id, user_id)
     return build_brief(db, workspace_id, user_id, date_in_zone(zone, now), caller.get("locale"),
-                       may_answer=_may_answer(db, workspace_id, user_id, caller), zone=zone)
+                       answers=_answers(db, workspace_id, user_id, caller), zone=zone)
 
 
 def brief_for(workspace_id: UUID, caller: Mapping[str, Any], now: datetime) -> Optional[Dict[str, Any]]:

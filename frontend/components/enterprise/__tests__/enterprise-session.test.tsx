@@ -25,6 +25,9 @@ import type { WhoAmI } from '@/lib/enterprise/auth-api'
 import { useEnterpriseAuth, useEnterpriseUser } from '@/lib/enterprise/auth-hooks'
 import { SESSION_ENDED_TITLE, WAITING_BODY } from '@/lib/enterprise/messages'
 import { signOutOfEnterprise } from '@/lib/enterprise/session-context'
+import { keepMenu, keptMenuKey } from '@/lib/menu/keep'
+import { getMenuState, resetMenu, showMenu } from '@/lib/menu/store'
+import { CORE_MENU } from '@/lib/menu/__tests__/menu-fixture'
 import { chooseWorkspace, signInPageFor, useSessionState } from '@/lib/enterprise/use-session-state'
 
 const WS_A = '00000000-0000-0000-0000-00000000000a'
@@ -141,6 +144,20 @@ describe('signing out', () => {
     await waitFor(() => expect(navigate).toHaveBeenCalledWith('https://idp.example.test/logout?state=x'))
     expect(api.post).toHaveBeenCalledWith('/api/v1/auth/sign-out')
     expect(window.localStorage.getItem('last_active_workspace')).toBeNull()
+  })
+
+  it('forgets every kept menu and empties the menu store', async () => {
+    keepMenu(WS_A, CORE_MENU)
+    keepMenu(WS_B, CORE_MENU)
+    showMenu(CORE_MENU)
+    api.post.mockResolvedValue({ redirect_to: null })
+    const navigate = vi.fn()
+    void signOutOfEnterprise(navigate)
+    await waitFor(() => expect(navigate).toHaveBeenCalledWith('/sign-in'))
+    expect(window.localStorage.getItem(keptMenuKey(WS_A))).toBeNull()
+    expect(window.localStorage.getItem(keptMenuKey(WS_B))).toBeNull()
+    expect(getMenuState()).toEqual({ status: 'loading', menu: null })
+    resetMenu()
   })
 
   it('goes to the sign-in page when the API gives no address, or the session had already ended', async () => {

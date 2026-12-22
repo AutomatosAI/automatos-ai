@@ -141,13 +141,20 @@ def test_every_promoted_tools_object_and_array_parameters_are_read():
     assert checked >= 5
 
 
-def test_an_action_that_is_not_promoted_keeps_its_own_reading():
+def test_an_action_that_is_not_promoted_reads_only_its_object_parameters():
+    """PRD-300 (12 Dec 2026): every action's object parameter sent as JSON text of an object is read as the object
+    (``platform_try_dashboard_feed``'s ``feed`` was refused as text). An array parameter stays a promoted action's
+    alone, and text that holds no object stays text for the handler's own refusal."""
     from types import SimpleNamespace as NS
 
     from modules.tools.execution.schema_reads import containers_decoded
 
-    action = NS(name="platform_x", promoted=False, parameters={"properties": {"data": {"type": "object"}}})
-    assert containers_decoded(action, {"data": '{"a": 1}'}) == {"data": '{"a": 1}'}
+    action = NS(name="platform_x", promoted=False, parameters={"properties": {"data": {"type": "object"},
+                                                                              "ids": {"type": "array"}}})
+    assert containers_decoded(action, {"data": '{"a": 1}'}) == {"data": {"a": 1}}
+    assert containers_decoded(action, {"ids": "[1, 2]"}) == {"ids": "[1, 2]"}
+    assert containers_decoded(action, {"data": "[1, 2]"}) == {"data": "[1, 2]"}
+    assert containers_decoded(action, {"data": "not json"}) == {"data": "not json"}
     either = NS(name="platform_y", promoted=True, parameters={"properties": {"kit": {"type": ["object", "string"]}}})
     assert containers_decoded(either, {"kit": '{"a": 1}'}) == {"kit": '{"a": 1}'}   # text is one of its types
 

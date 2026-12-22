@@ -153,6 +153,7 @@ def test_boot_gate_default_is_off_and_saas_is_unchanged(monkeypatch):
 
     assert cfg.CLI_RUNTIME_ENABLED is False or os.getenv("CLI_RUNTIME_ENABLED")
     monkeypatch.setattr(cfg, "AUTH_EDITION", "saas")
+    monkeypatch.setattr(cfg, "REQUIRE_AUTH", True)  # what a saas process reads from its environment
     monkeypatch.setattr(cfg, "CLI_RUNTIME_ENABLED", False)
     monkeypatch.setattr(cfg, "CLERK_JWKS_URL", "https://x/.well-known/jwks.json", raising=False)
     monkeypatch.setattr(cfg, "CLERK_SECRET_KEY", "sk_test", raising=False)

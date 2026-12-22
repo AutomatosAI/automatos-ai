@@ -7,8 +7,6 @@ REST API for code indexing and intelligent search.
 
 import logging
 import asyncio
-import hashlib
-import hmac
 import json
 from typing import Optional, List
 from fastapi import APIRouter, Depends, HTTPException, Query, Body, Request, Header
@@ -16,8 +14,10 @@ from sqlalchemy.orm import Session
 from sqlalchemy import text
 from pydantic import BaseModel, Field
 
+from api.github_webhooks import require_github_signature
 from core.database.database import get_db
 from modules.codegraph import CodeGraphService
+from modules.codegraph.project_checks import repository_refusal
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
@@ -25,6 +25,9 @@ from core.security.rate_limiter import check_rate_limit
 from config import config
 
 logger = logging.getLogger(__name__)
+
+# The provider whose key CodeGraph's embeddings call (OpenAI's embeddings API).
+OPENAI_PROVIDER = "openai"
 router = APIRouter(prefix="/api/code-graph", tags=["code-graph"])
 
 # Request/Response Models
@@ -84,20 +87,20 @@ def get_openai_key() -> str:
     Future: Will support multiple embedding providers via LLM service settings.
     """
     try:
-        from core.credentials.resolver import get_credential_resolver
-        resolver = get_credential_resolver()
+        from core.llm import install_credentials
         # Try to get from LLM service settings first
         from core.llm.manager import get_provider_and_model_from_settings, get_credential_data
-        
+
         provider, _ = get_provider_and_model_from_settings("codegraph")
         cred_data = get_credential_data(provider, service_name="codegraph")
         api_key = cred_data.get("api_key")
-        
+
         if api_key:
             return api_key
-        
-        # Fallback to direct credential lookup
-        return resolver.get_credential_field("development_openai", "api_key")
+
+        # Then the install's own stored OpenAI key (install_credentials), then the env key
+        stored = install_credentials.install_key(OPENAI_PROVIDER)
+        return stored[1] if stored else (config.OPENAI_API_KEY or "")
     except Exception:
         return config.OPENAI_API_KEY or ""
 
@@ -139,6 +142,10 @@ async def index_github_repository(
     - Generates semantic embeddings
     - Stores in database for search
     """
+    refusal = repository_refusal(request.github_url, request.branch)
+    if refusal:  # checked before the project row is stored
+        raise HTTPException(status_code=400, detail=refusal)
+
     # PRD-70 FIX-07: Rate limit git clone operations per workspace
     ws_id = str(getattr(ctx, "workspace_id", "global"))
     await check_rate_limit(ws_id, "git_clone")
@@ -673,16 +680,13 @@ async def github_push_webhook(
 ):
     """GitHub push webhook → reindex matching projects that have auto_reindex on.
 
-    Signature-verified with GITHUB_WEBHOOK_SECRET. Returns immediately; each
-    reindex runs in the background (PRD-165 S4 / Q33).
+    Signature-verified with GITHUB_WEBHOOK_SECRET as ``POST /api/github/webhook`` is
+    (``require_github_signature``): with no secret configured every delivery is refused.
+    Returns immediately; each reindex runs in the background (PRD-165 S4 / Q33).
     """
     body = await request.body()
 
-    secret = config.GITHUB_WEBHOOK_SECRET
-    if secret:
-        expected = "sha256=" + hmac.new(secret.encode(), body, hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(expected, x_hub_signature_256 or ""):
-            raise HTTPException(status_code=401, detail="Invalid webhook signature")
+    require_github_signature(body, x_hub_signature_256)
 
     if x_github_event and x_github_event != "push":
         return {"success": True, "ignored_event": x_github_event}

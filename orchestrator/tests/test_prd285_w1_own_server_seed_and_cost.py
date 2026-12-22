@@ -1,6 +1,6 @@
 """PRD-285 US-103: the install's list of models (``OWN_MODEL_MODELS``), zero cost, and two small fixes.
 
-- The setting seeds rows with no workspace and zero prices, installed for the active workspaces; a row
+- The setting seeds rows with no workspace and zero prices, installed for no workspace (PRD-287 US-404); a row
   it no longer names is set inactive, never deleted; a malformed setting or a bad entry is logged and
   skipped without stopping start-up; a name a workspace already holds gets the install's row beside
   the workspace's (Wave 4, §5.12); the seed fingerprint changes with the setting.
@@ -57,7 +57,7 @@ def _install_rows(db):
 # ── seeding OWN_MODEL_MODELS ───────────────────────────────────────────────
 
 
-def test_the_setting_seeds_free_rows_with_no_workspace_installed_for_each_workspace(db):
+def test_the_setting_seeds_free_rows_with_no_workspace_and_installs_them_for_none(db):
     first, second = add_workspace(db), add_workspace(db, name="Second")
     raw = json.dumps([{"model_id": MODEL, "context_window": 131_072},
                       {"model_id": "qwen3-8b", "context_window": 32_768, "max_output_tokens": 1_000,
@@ -73,8 +73,8 @@ def test_the_setting_seeds_free_rows_with_no_workspace_installed_for_each_worksp
     assert (rows[MODEL].max_output_tokens, rows[MODEL].supports_functions) == (4_096, True)
     assert (rows["qwen3-8b"].max_output_tokens, rows["qwen3-8b"].supports_functions) == (1_000, False)
     for workspace in (first, second):
-        assert db.query(WorkspaceModel).filter_by(workspace_id=workspace).count() == 2
-    assert counts == {"upserted": 2, "deactivated_models": 0, "workspace_installed": 4, "skipped": 0}
+        assert db.query(WorkspaceModel).filter_by(workspace_id=workspace).count() == 0
+    assert counts == {"upserted": 2, "deactivated_models": 0, "skipped": 0}
 
 
 def test_a_row_the_setting_no_longer_names_is_set_inactive_not_deleted(db):
@@ -155,7 +155,7 @@ def test_the_leader_stage_seeds_the_setting(monkeypatch):
 
     monkeypatch.setattr("core.database.database.get_db_session", lambda: _Session())
     leader_stage._seed_own_server_models()
-    assert seen == [(config.OWN_MODEL_MODELS, {"default_workspace_id": config.DEFAULT_WORKSPACE_ID})]
+    assert seen == [(config.OWN_MODEL_MODELS, {})]
 
 
 # ── zero cost ──────────────────────────────────────────────────────────────
@@ -317,8 +317,7 @@ def operator_workspace_has_keys(monkeypatch):
     monkeypatch.setattr("core.database.database.SessionLocal", lambda: session)
     monkeypatch.setattr("core.credentials.encryption.get_encryption_service",
                         lambda: SimpleNamespace(decrypt=lambda _blob: "operator-example"))
-    monkeypatch.setitem(sys.modules, "core.credentials.resolver", types.SimpleNamespace(
-        get_credential_resolver=lambda: SimpleNamespace(get_credential_field=lambda *a, **k: None)))
+    monkeypatch.setattr("core.llm.install_credentials.install_credential_data", lambda _name: {})
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
     monkeypatch.setattr(config, "OWN_MODEL_BASE_URL", INSTALL_ADDRESS)
     monkeypatch.setattr(config, "OWN_MODEL_API_KEY", None)
@@ -338,6 +337,7 @@ def test_the_operator_workspaces_key_is_never_sent_to_the_installs_own_server(op
 def test_a_key_for_your_own_server_saved_without_a_name_is_named_after_the_provider(monkeypatch):
     import api.user_api_keys as uak
     from api.user_api_keys import ApiKeyCreate, ApiKeyValidation
+    from core.llm.key_check import KEY_VALID
 
     assert uak._default_key_name(OWN, OWN) == "Your own model server"
     assert uak._default_key_name(PAID, PAID) == "My Openrouter Key"
@@ -346,9 +346,9 @@ def test_a_key_for_your_own_server_saved_without_a_name_is_named_after_the_provi
     monkeypatch.setattr(config, "OWN_MODEL_BASE_URL", "")
 
     async def _valid(provider, key, base_url=None, workspace_id=None):
-        return ApiKeyValidation(valid=True, message=uak.KEY_VALID, tested_at=datetime.utcnow())
+        return ApiKeyValidation(valid=True, message=KEY_VALID, tested_at=datetime.utcnow())
 
-    monkeypatch.setattr(uak, "_validate_provider_key", _valid)
+    monkeypatch.setattr(uak, "validate_provider_key", _valid)
     monkeypatch.setattr(config, "ENTERPRISE_LLM_PROVIDER", "")
     monkeypatch.setattr(uak, "get_encryption_service", lambda: SimpleNamespace(
         encrypt=lambda s: f"enc::{s}", decrypt=lambda s: s[5:]))

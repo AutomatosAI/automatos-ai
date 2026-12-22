@@ -60,6 +60,27 @@ SUBJECT_TOOL_CALL = "tool_call"
 KIND_APPROVAL = "approval"
 KIND_QUESTION = "question"
 
+# PRD-292: a question card whose answer lets work run or changes the workspace is decided as an
+# approval (owner, admin or editor), though its kind is ``question``. Each is known by the marker
+# its filer keeps in ``details``; the filers read these names from here.
+CLI_PERMISSION_MARKER = "cli_permission"        # allow or deny a held command in a running session
+CLI_PLAN_MARKER = "cli_plan"                    # approving a session's plan lets it carry it out
+BRAND_KIT_PROPOSAL_MARKER = "brand_kit_proposal"  # Approve saves the brand kit
+APPROVING_MARKERS = (CLI_PERMISSION_MARKER, CLI_PLAN_MARKER, BRAND_KIT_PROPOSAL_MARKER)
+# The subjects a plain question is asked about: a ticket, or a Mission step's clarification. A
+# question on any other subject (a channel's held message, say) is decided as an approval.
+QUESTION_SUBJECTS = (SUBJECT_BOARD_TASK, SUBJECT_TOOL_CALL)
+
+
+def answered_as_a_question(grant: object) -> bool:
+    """Whether ``grant`` is answered by the question rule (owner, admin, editor or member): a
+    ``question`` on a ticket or a step, carrying no approving marker. Every other grant, an
+    approval-like question included, is answered by the approvals rule (owner, admin or editor)."""
+    if getattr(grant, "kind", None) != KIND_QUESTION or getattr(grant, "subject_type", None) not in QUESTION_SUBJECTS:
+        return False
+    details = getattr(grant, "details", None)
+    return not (isinstance(details, dict) and any(marker in details for marker in APPROVING_MARKERS))
+
 
 class ApprovalGrant(Base):
     """A durable authorisation record for a scoped, side-effecting action."""

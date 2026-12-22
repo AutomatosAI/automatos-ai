@@ -2,14 +2,14 @@
 
 /**
  * PRD-285 §5.4 (US-106): "Models on your server", opened from the "Models" button on the row
- * of a saved "Your own model server" key in Settings → Model keys.
+ * of a saved "Your own model server" key in Settings → Models.
  *
  * It shows the host the list came from and the models the server lists, each marked added or
  * with "Add"; a form to add one (or one typed by name) with how much it reads; and the models
  * already added, each with edit and remove. Every refusal (409, 422, 502) is shown exactly as
  * the backend sent it.
  *
- * The panel that holds the data hooks mounts only while the dialog is open, so the Model keys
+ * The panel that holds the data hooks mounts only while the dialog is open, so the Models
  * page makes no request for it until someone opens it; closing it drops the panel's state.
  */
 import { useState } from 'react'
@@ -24,7 +24,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog'
-import type { ModelInfo } from '@/hooks/use-model-api'
+import type { CatalogModel } from '@/components/models/model-types'
 import type { ApiHttpError } from '@/lib/api-client'
 import { AddedModelList } from './added-model-list'
 import type { OwnServerModelCreate, ServerModel, ServerModelFormTarget } from './own-server-types'
@@ -89,7 +89,7 @@ function OwnServerModelsPanel() {
     add.mutate(body, { onSuccess: done(`${body.model_id} added`), onError: showRefusal })
   }
 
-  function handleRemove(model: ModelInfo) {
+  function handleRemove(model: CatalogModel) {
     setRefusal(null)
     remove.mutate(model.id, {
       onSuccess: () => toast.success(`${model.model_id} removed`),

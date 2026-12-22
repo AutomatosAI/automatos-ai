@@ -10,7 +10,7 @@ install address. What is pinned here:
   sent to the chat address, they carry it; ``OPENAI_API_KEY`` is never sent to your server;
 - with no address anywhere, no client is built and the error names your own model server and both
   settings (the SDK's own default address is never used);
-- a workspace's saved ``own_server`` address (Settings → Model keys) is never used for embeddings;
+- a workspace's saved ``own_server`` address (Settings → Models) is never used for embeddings;
 - the usage is booked as ``own_server`` (free), and a vector of another length than the declared
   size is refused.
 
@@ -223,7 +223,7 @@ def test_the_client_itself_refuses_to_build_without_an_address(monkeypatch):
 
 
 def test_a_workspaces_saved_own_server_address_is_never_used_for_embeddings(monkeypatch):
-    """A workspace has saved its own server (Settings → Model keys), and every key tier would answer with
+    """A workspace has saved its own server (Settings → Models), and every key tier would answer with
     a workspace key: embeddings still go to the install's address with the install's key."""
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
     keys_read_as_stored(monkeypatch)

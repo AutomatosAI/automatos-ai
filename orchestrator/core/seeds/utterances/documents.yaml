@@ -610,3 +610,159 @@ actions:
     source: authored
   - text: commit this text to the knowledge base
     source: authored
+  platform_add_deliverable_to_knowledge:
+  - text: add that invoice to knowledge
+    source: example
+  - text: put the signed letter in the knowledge base
+    source: example
+  - text: add this Deliverable to the knowledge base
+    source: authored
+  - text: put the contract in knowledge
+    source: authored
+  - text: add the report PDF to our knowledge
+    source: authored
+  - text: save that Deliverable as a knowledge document
+    source: authored
+  - text: can search find the quarterly report? add it to knowledge
+    source: authored
+  - text: add Deliverable 31 to the knowledge base
+    source: authored
+  - text: make the spreadsheet searchable by adding it to knowledge
+    source: authored
+  - text: include the signed agreement in the knowledge base
+    source: authored
+  - text: file the CSV deliverable in our knowledge
+    source: authored
+  - text: add the brand guide Deliverable to the knowledge base
+    source: authored
+  - text: I want the report to show up in searches, add it to knowledge
+    source: authored
+  - text: store the Word document in knowledge
+    source: authored
+  - text: add the latest Deliverable to knowledge
+    source: authored
+  - text: put the meeting notes Deliverable into the knowledge base
+    source: authored
+  - text: add that Markdown file to our knowledge docs
+    source: authored
+  - text: move the invoice document into knowledge so Auto can find it
+    source: authored
+  - text: add the proposal to knowledge please
+    source: authored
+  platform_generate_document:
+  - text: make the monthly report PDF from the report template
+    source: example
+  - text: generate an invoice as a docx
+    source: example
+  - text: make a PDF from the invoice template
+    source: authored
+  - text: generate a docx from the proposal template
+    source: authored
+  - text: create an Excel sheet from the budget template
+    source: authored
+  - text: make a report as a PDF
+    source: authored
+  - text: produce the monthly report from the template
+    source: authored
+  - text: generate a social image from the launch template
+    source: authored
+  - text: make a social video from the promo template
+    source: authored
+  - text: create a document titled Q3 Summary from a template
+    source: authored
+  - text: generate a PDF called Welcome Pack
+    source: authored
+  - text: turn this data into a PDF using the report template
+    source: authored
+  - text: I need a Word document built from a template
+    source: authored
+  - text: build an xlsx with the sales figures
+    source: authored
+  - text: make a PDF with these sections
+    source: authored
+  - text: generate the contract from the contract template
+    source: authored
+  - text: create a pdf from template 6
+    source: authored
+  - text: make me a docx called Meeting Minutes
+    source: authored
+  - text: generate the document and file it as a Deliverable
+    source: authored
+  platform_remove_deliverable_from_knowledge:
+  - text: take that invoice out of knowledge
+    source: example
+  - text: remove the letter from the knowledge base
+    source: example
+  - text: remove this Deliverable from the knowledge base
+    source: authored
+  - text: take the contract out of knowledge
+    source: authored
+  - text: stop the report PDF showing up in knowledge searches
+    source: authored
+  - text: remove Deliverable 31 from knowledge
+    source: authored
+  - text: delete the invoice from the knowledge base but keep the Deliverable
+    source: authored
+  - text: pull the spreadsheet out of knowledge
+    source: authored
+  - text: take the signed agreement out of our knowledge
+    source: authored
+  - text: un-add the proposal from the knowledge base
+    source: authored
+  - text: I don't want the meeting notes in knowledge anymore
+    source: authored
+  - text: remove the brand guide from knowledge, keep the file
+    source: authored
+  - text: take that Deliverable back out of the knowledge base
+    source: authored
+  - text: drop the Word document from knowledge
+    source: authored
+  - text: remove the old report from our knowledge docs
+    source: authored
+  - text: get that Deliverable out of knowledge searches
+    source: authored
+  - text: take it out of the knowledge base again
+    source: authored
+  - text: undo adding the CSV to knowledge
+    source: authored
+  - text: remove the Markdown file from knowledge
+    source: authored
+  platform_reprocess_all_documents:
+  - text: reprocess all documents
+    source: example
+  - text: re-embed the whole knowledge base
+    source: example
+  - text: reprocess every document
+    source: authored
+  - text: rebuild all the document embeddings
+    source: authored
+  - text: re-chunk all our documents
+    source: authored
+  - text: re-embed all documents in the knowledge base
+    source: authored
+  - text: we changed the embedding model, reprocess everything
+    source: authored
+  - text: redo the chunks for the whole knowledge base
+    source: authored
+  - text: rebuild the whole knowledge index from the stored sources
+    source: authored
+  - text: reprocess all knowledge documents
+    source: authored
+  - text: run the embeddings again for every document
+    source: authored
+  - text: refresh all document chunks
+    source: authored
+  - text: kick off a full knowledge base rebuild
+    source: authored
+  - text: I changed the chunking, rebuild all documents
+    source: authored
+  - text: reindex all documents
+    source: authored
+  - text: re-run processing on every file in knowledge
+    source: authored
+  - text: regenerate embeddings for all docs
+    source: authored
+  - text: reprocess the entire knowledge base in the background
+    source: authored
+  - text: rebuild every document, not just one
+    source: authored

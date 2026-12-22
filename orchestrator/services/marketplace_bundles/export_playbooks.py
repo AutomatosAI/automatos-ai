@@ -13,8 +13,8 @@ the submitter's own agent the lineage was cloned from), and otherwise ``{name}``
 name, shown to the user and never resolved. Only marketplace rows are read for this: an agent of any
 workspace, the submitter's or another tenant's, is never loaded, so nothing of it but what the step
 itself says can travel. A step keeps only the format's keys (schema.STEP_KEYS; its config only the
-document step's keys); inputs, outputs and execution keep theirs; the apps are the required tools,
-upper-cased.
+document step's keys; a review gate whole, PRD-298, and none when it has none); inputs, outputs and
+execution keep theirs; the apps are the required tools, upper-cased.
 """
 from __future__ import annotations
 

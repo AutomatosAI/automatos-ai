@@ -26,6 +26,7 @@ export const PHONE_ERROR_PARAM = 'error'
 export const APP_LINK_PREFIX = 'automatos://go/signed-in?'
 
 export const NOTHING_WAITING_CODE = 'nothing_waiting'
+export const PHONE_WAITING_TIMEOUT_MS = 10_000
 const NOT_FOUND = 404
 
 /** GET /api/v1/auth/oidc/phone/waiting. */
@@ -90,10 +91,32 @@ export function refusalCodeOf(error: unknown): string | null {
   return isRecord(detail) && typeof detail.code === 'string' ? detail.code : null
 }
 
+function abortError(): Error {
+  return typeof DOMException !== 'undefined'
+    ? new DOMException('The request timed out.', 'AbortError')
+    : Object.assign(new Error('The request timed out.'), { name: 'AbortError' })
+}
+
 /** What waits in this browser, or null when nothing does; any other failure is thrown. */
-export async function fetchPhoneWaiting(): Promise<PhoneWaiting | null> {
+export async function fetchPhoneWaiting(signal?: AbortSignal): Promise<PhoneWaiting | null> {
   try {
-    return await apiClient.get<PhoneWaiting>(PHONE_WAITING_PATH)
+    const request = apiClient.get<PhoneWaiting>(PHONE_WAITING_PATH, signal ? { signal } : undefined)
+    if (!signal) return await request
+    if (signal.aborted) throw abortError()
+    return await new Promise<PhoneWaiting>((resolve, reject) => {
+      const onAbort = () => reject(abortError())
+      signal.addEventListener('abort', onAbort, { once: true })
+      request.then(
+        (value) => {
+          signal.removeEventListener('abort', onAbort)
+          resolve(value)
+        },
+        (error) => {
+          signal.removeEventListener('abort', onAbort)
+          reject(error)
+        },
+      )
+    })
   } catch (error) {
     if (isRecord(error) && error.status === NOT_FOUND) return null
     throw error

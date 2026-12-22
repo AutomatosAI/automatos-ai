@@ -19,6 +19,7 @@ from config import config
 from modules.tools.discovery.action_registry import ActionRegistry
 from modules.tools.discovery.actions_intake import register_intake_actions
 from modules.tools.discovery.handlers_intake import (
+    SCAN_NOT_STARTED,
     _summarize_profile,
     get_intake_status,
     scan_business_site,
@@ -110,7 +111,8 @@ def test_scan_start_never_raises_through_the_tool(monkeypatch):
     monkeypatch.setattr(wiz, "start_business_scan", _boom)
     db = MagicMock()
     res = _run(scan_business_site(db, uuid4(), {"domain": "acme.com"}))
-    assert res["success"] is False and "exploded" in res["error"]
+    # The failure reads one plain sentence; the exception's own text stays in the server's log.
+    assert res == {"success": False, "error": SCAN_NOT_STARTED} and "exploded" not in res["error"]
 
 
 # --------------------------------------------------------------------------- #

@@ -29,7 +29,7 @@ import { describe, expect, it } from 'vitest'
 const FRONTEND = path.resolve(__dirname, '..', '..', '..')
 const SCOPES = ['components/activity', 'components/missions'] as const
 
-const ROLES = '(?:destructive|success|warning|warn-ink|info|running)'
+const ROLES = '(?:destructive|success|warning-ink|warning|warn-ink|info|running)'
 const STATUS_CLASS = new RegExp(`^(?:text|bg|border(?:-[lrtbxyse])?|ring|fill|stroke|outline)-(?:${ROLES}|\\[hsl\\(var\\(--${ROLES}\\)\\)\\])(?:/\\d+)?$`)
 /** The status fields and flags a condition that chooses a status colour reads. */
 const STATUS_NAMES: ReadonlySet<string> = new Set(['status', 'state', 'display_state', 'waiting', 'requires_attention', 'cantRun', 'needsAction', 'stopped'])

@@ -38,6 +38,7 @@ from consumers.chatbot import personality  # noqa: E402
 from core.auth.dependencies import RequestContext, UserContext  # noqa: E402
 from core.auth.hybrid import get_request_context_hybrid  # noqa: E402
 from core.database.database import get_db  # noqa: E402
+from core.services.prompt_contracts import get_contract  # noqa: E402
 from modules.context.sections.base import SectionContext  # noqa: E402
 from modules.context.sections.identity import IdentitySection  # noqa: E402
 from services.orchestrator_auto_agent import is_workspace_auto, mark_soul_custom  # noqa: E402
@@ -47,6 +48,9 @@ ROUTE = "/api/workspaces/current/orchestrator"
 ROW_SOUL = "I'm Auto, born in Galway. I answer straight, I keep my word, and I never waffle."
 STALE_SOUL = "I'm the settings copy nobody can see in Settings any more."
 PERSONA_HEADING = "## Persona & Communication Style"
+# The presets' text when no version is stored: their contracts' defaults (PRD-294 §4.2).
+FRIENDLY_PRESET = get_contract("chatbot-friendly").default
+TECHNICAL_PRESET = get_contract("chatbot-technical").default
 CUSTOM = {"personality_mode": "custom", "communication_style": "balanced"}
 
 
@@ -94,13 +98,13 @@ def test_a_preset_mode_speaks_with_the_rows_preset_and_doctrine_once():
                           {"personality_mode": "friendly", "communication_style": "balanced"})
 
     assert prompt.count(MANAGER_DOCTRINE_BLOCK) == 1
-    assert personality._FRIENDLY_PERSONALITY not in prompt  # the preset is not stacked on the soul
+    assert FRIENDLY_PRESET not in prompt  # the preset is not stacked on the soul
 
 
 def test_an_auto_row_with_no_soul_falls_back_to_its_mode_preset():
     prompt = _chat_prompt(_auto_row(soul=None, use_custom_persona=False), {"personality_mode": "technical"})
 
-    assert personality._TECHNICAL_PERSONALITY in prompt
+    assert TECHNICAL_PRESET in prompt
 
 
 def test_a_non_auto_agent_keeps_its_own_persona_section():
@@ -111,7 +115,7 @@ def test_a_non_auto_agent_keeps_its_own_persona_section():
     prompt = _chat_prompt(shop, {"personality_mode": "friendly"})
 
     assert f"{PERSONA_HEADING}\nTalk about beans." in prompt
-    assert personality._FRIENDLY_PERSONALITY in prompt
+    assert FRIENDLY_PRESET in prompt
 
 
 def test_a_non_auto_agent_in_a_custom_workspace_never_speaks_with_autos_soul():
@@ -123,7 +127,7 @@ def test_a_non_auto_agent_in_a_custom_workspace_never_speaks_with_autos_soul():
     prompt = _chat_prompt(shop, {**CUSTOM, "custom_soul": STALE_SOUL})
 
     assert STALE_SOUL not in prompt and ROW_SOUL not in prompt
-    assert personality._FRIENDLY_PERSONALITY in prompt and "Talk about beans." in prompt
+    assert FRIENDLY_PRESET in prompt and "Talk about beans." in prompt
 
 
 def test_no_settings_key_carries_a_soul_any_more():

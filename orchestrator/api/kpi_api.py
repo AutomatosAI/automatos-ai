@@ -2,7 +2,8 @@
 KPI API — Command Centre Dashboard Widgets
 ============================================
 
-5 endpoints returning pre-aggregated KPI data for frontend widgets.
+5 endpoints returning pre-aggregated KPI data for frontend widgets, and the
+operator's read of the daily spend limit (``/daily-spend``, system admin only).
 All workspace-scoped via hybrid auth and gated by require_workspace_admin.
 """
 
@@ -10,18 +11,20 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any, Dict
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, extract, cast, Date
 from sqlalchemy.orm import Session
 
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
+from core.auth.super_admin import require_system_admin
 from core.auth.workspace_admin import require_workspace_admin
 from core.database.database import get_db
 from core.models import Agent
-from core.models.core import LLMUsage, BoardTask, RecipeExecution, WorkflowTemplate
+from core.models.core import LLMUsage, BoardTask
 from core.models.orchestration import OrchestrationRun
 from core.models.orchestration_enums import StateType
+from services import daily_spend_guard
 
 logger = logging.getLogger(__name__)
 
@@ -159,6 +162,32 @@ def get_cost_tracker(
         return {"total_cost": 0, "change_pct": 0, "daily_trend": [], "top_agents": [], "period": period}
 
 
+# ── Daily spend limit (PRD-293 US-110) ───────────────────────
+
+
+@router.get("/daily-spend", dependencies=[Depends(require_system_admin)])
+def get_daily_spend(
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """The daily spend limit, for the operator (a system admin, on top of the router's gate).
+
+    ``limit_usd`` is the limit in force, or null when there is none; ``limit_source`` is where it
+    comes from (``setting``, ``environment``) or null. ``spent_today_usd`` is this workspace's
+    spend so far in the current spend day, which runs from ``spend_day_started_at`` to
+    ``spend_day_ends_at`` (UTC).
+    """
+    today = daily_spend_guard.spend_today(db, ctx.workspace_id)
+    has_limit = today.limit.usd > daily_spend_guard.NO_CEILING
+    return {
+        "limit_usd": round(today.limit.usd, 2) if has_limit else None,
+        "limit_source": today.limit.source,
+        "spent_today_usd": round(today.spent_usd, 4),
+        "spend_day_started_at": today.since.isoformat(),
+        "spend_day_ends_at": today.ends.isoformat(),
+    }
+
+
 # ── Agent Performance ────────────────────────────────────────
 
 
@@ -218,7 +247,8 @@ def get_agent_performance(
                 "agent_id": r.assigned_agent_id,
                 "name": r.name,
                 "success_rate": success_rate,
-                "tasks_completed": total,
+                "tasks_completed": done,
+                "tasks_total": total,
                 "avg_completion_seconds": round(float(r.avg_sec or 0), 1),
             })
 
@@ -233,32 +263,7 @@ def get_agent_performance(
 
 # ── Playbook Metrics ─────────────────────────────────────────
 
-
-def _get_playbook_metrics_rows(db, ctx, since):
-    """Per-recipe run, success and average-duration aggregates since `since`."""
-    rows = (
-        db.query(
-            RecipeExecution.recipe_id,
-            func.count(RecipeExecution.id).label("runs"),
-            func.count(RecipeExecution.id)
-            .filter(RecipeExecution.status == "completed")
-            .label("successes"),
-            func.avg(
-                extract("epoch", RecipeExecution.completed_at)
-                - extract("epoch", RecipeExecution.started_at)
-            ).filter(
-                RecipeExecution.status == "completed",
-                RecipeExecution.completed_at.isnot(None),
-            ).label("avg_duration"),
-        )
-        .filter(
-            RecipeExecution.workspace_id == ctx.workspace_id,
-            RecipeExecution.started_at >= since,
-        )
-        .group_by(RecipeExecution.recipe_id)
-        .all()
-    )
-    return rows
+PLAYBOOK_METRICS_NOT_LOADED = "The Playbook runs could not be loaded. Try again shortly."
 
 
 @router.get("/playbook-metrics")
@@ -276,37 +281,16 @@ def get_playbook_metrics(
         days = _parse_period(period)
         since = datetime.now() - timedelta(days=days)
 
-        rows = _get_playbook_metrics_rows(db, ctx, since)
+        from services.playbook_stats import runs_by_playbook
 
-        recipe_ids = [r.recipe_id for r in rows if r.recipe_id]
-        name_map = {}
-        if recipe_ids:
-            templates = (
-                db.query(WorkflowTemplate.id, WorkflowTemplate.name)
-                .filter(WorkflowTemplate.id.in_(recipe_ids))
-                .all()
-            )
-            name_map = {t.id: t.name for t in templates}
-
-        playbooks = []
-        for r in rows:
-            runs = r.runs or 0
-            successes = r.successes or 0
-            playbooks.append({
-                "recipe_id": r.recipe_id,
-                "name": name_map.get(r.recipe_id, f"Playbook {r.recipe_id}"),
-                "runs": runs,
-                "success_pct": round(successes / runs * 100, 1) if runs > 0 else 0,
-                "avg_duration_seconds": round(float(r.avg_duration or 0), 1),
-            })
-
-        playbooks.sort(key=lambda x: x["runs"], reverse=True)
+        playbooks = runs_by_playbook(db, ctx.workspace_id, since)
 
         return {"playbooks": playbooks, "total": len(playbooks), "period": period}
 
-    except Exception as e:
-        logger.error("KPI playbook-metrics failed: %s", e, exc_info=True)
-        return {"playbooks": [], "total": 0, "period": period}
+    except Exception as exc:
+        logger.exception("KPI playbook-metrics failed")
+        # A failure is never a silent "no runs": the widget and a dashboard feed show it as not loaded.
+        raise HTTPException(status_code=500, detail=PLAYBOOK_METRICS_NOT_LOADED) from exc
 
 
 # ── Approval Gates ───────────────────────────────────────────

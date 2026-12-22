@@ -38,7 +38,7 @@ from core.cli_runtime import (
 from core.llm.usage_context import LANE_BOARD_TASK, LANE_SESSION
 from core.local_projects_mount import PROJECTS_FOLDER, clean_relative
 from services.host_paths import as_host_path, is_absolute_host_path, relative_to_root
-from core.models.approval_grants import SUBJECT_BOARD_TASK
+from core.models.approval_grants import CLI_PERMISSION_MARKER, SUBJECT_BOARD_TASK
 from core.models.cli_hosts import CliHost, CliHostStatus
 from core.models.core import Agent, BoardTask
 from services.board_dispatcher import RUN_ID_KEY, claim_tasks, renew_lease
@@ -875,10 +875,12 @@ def _field_memory_block(db: Session, task: BoardTask) -> str:
         field_id = blob.get("field_id") if isinstance(blob, dict) else None
         if not field_id:
             return ""
+        ws_id = getattr(task, "workspace_id", None)
         points = _read_field_points(
             str(field_id),
             task.title or task.description or "",
             int(task.assigned_agent_id or 0),
+            workspace_id=str(ws_id) if ws_id is not None else None,
         )
     except Exception:  # noqa: BLE001
         logger.warning("[cli-host] field memory unavailable for ticket %s", task.id, exc_info=True)
@@ -899,7 +901,12 @@ def _field_memory_block(db: Session, task: BoardTask) -> str:
     return "\n".join(lines)
 
 
-def _read_field_points(field_id: str, query: str, agent_id: int) -> List[Dict[str, Any]]:
+def _read_field_points(
+    field_id: str,
+    query: str,
+    agent_id: int,
+    workspace_id: Optional[str] = None,
+) -> List[Dict[str, Any]]:
     """One field query, on its own loop, in its own thread, with a deadline."""
     import asyncio
     from concurrent.futures import ThreadPoolExecutor
@@ -910,9 +917,10 @@ def _read_field_points(field_id: str, query: str, agent_id: int) -> List[Dict[st
         field = get_shared_context()
         if not field:
             return []
+        query_kwargs = {"workspace_id": workspace_id} if workspace_id is not None else {}
         return await field.query(
             context_id=field_id, query=query, agent_id=agent_id,
-            top_k=FIELD_MEMORY_MAX_POINTS,
+            top_k=FIELD_MEMORY_MAX_POINTS, **query_kwargs,
         ) or []
 
     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -1356,7 +1364,7 @@ def _answer_flush(
 # cascade, the bell rings, the Telegram bridge delivers it and correlates the
 # reply — while the ticket keeps RUNNING (the host is waiting, not parked).
 
-SESSION_HOLD_MARKER = "cli_permission"       # ``ApprovalGrant.details[<marker>] = {request_id, task_id}``
+SESSION_HOLD_MARKER = CLI_PERMISSION_MARKER  # ``ApprovalGrant.details[<marker>] = {request_id, task_id}``
 # PRD-245 W2 — a question the SESSION asked through ``ask_human`` (not a held
 # command). The ticket keeps its asks so the turn's end knows to park instead of
 # finishing, and so the answer can be folded into the prompt of the session that

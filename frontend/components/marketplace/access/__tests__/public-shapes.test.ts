@@ -9,8 +9,7 @@ import type { PublicMarketplaceType } from '@/lib/marketplace/public-items'
 import type { PublicEntry } from '@/lib/marketplace/source/public-reads'
 import { publicEntry } from '@/lib/marketplace/__tests__/public-fixtures'
 
-import { routeKeyOf } from '../../llm-model-card'
-import { llmOf, pluginOf, skillOf } from '../public-capability-shapes'
+import { pluginOf, skillOf } from '../public-capability-shapes'
 import { featuredItemOf, marketplaceItemOf } from '../public-shapes'
 
 function entry(type: PublicMarketplaceType, overrides: Record<string, unknown>): PublicEntry {
@@ -41,7 +40,8 @@ describe('agents, Playbooks and Featured', () => {
 })
 
 // PRD-286 W2: applications left the Marketplace (and its public reads) for Tools & Integrations.
-describe('plugins, skills and LLM routes', () => {
+// PRD-287 D4: so did LLMs, for Settings → Models.
+describe('plugins and skills', () => {
   it('a plugin: its id, version, counts and publisher; no enables, security or approval state', () => {
     const plugin = pluginOf(entry('plugins', { key: 'p-1', version: '1.2.0', skillsCount: 3, publisher: 'Ada', category: 'Engineering' }))
     expect(plugin).toMatchObject({
@@ -54,23 +54,5 @@ describe('plugins, skills and LLM routes', () => {
     expect(skillOf(entry('skills', { key: 'pdf', name: 'PDF', version: '1.0.0' }), 4)).toMatchObject({
       id: 4, name: 'PDF', skill_version: '1.0.0', estimated_tokens: 0, skill_source: null, is_enabled: false,
     })
-  })
-
-  it('an LLM route: its key’s provider and model id, vendor, context window, tier and ratings', () => {
-    const model = llmOf(
-      entry('llms', {
-        key: 'openrouter:moonshotai/kimi-k3', name: 'Kimi K3', publisher: 'OpenRouter', provider: 'openrouter',
-        vendor: 'moonshotai', contextWindow: 256000, priceTier: 'free',
-        capabilities: [{ name: 'coding', rating: 'good' }, { name: 'bad' }],
-      }),
-      0,
-    )
-    expect(model).toMatchObject({
-      serving_provider: 'openrouter', serving_provider_label: 'OpenRouter', provider: 'moonshotai',
-      model_id: 'moonshotai/kimi-k3', context_window: 256000, is_free: true, price_tier: 'free',
-      capabilities: { coding: 'good' }, is_installed: false,
-    })
-    expect(model.key_available).toBeUndefined() // no "add a key" badge: a workspace's keys aren't public
-    expect(routeKeyOf(model)).toBe('openrouter:moonshotai/kimi-k3')
   })
 })

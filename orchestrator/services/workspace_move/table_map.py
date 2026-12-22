@@ -67,7 +67,6 @@ _MOVED = (
     moved("kb_images", KNOWLEDGE, "Images extracted into knowledge items.", derived_columns=("visual_embedding",)),
     moved("kb_tables", KNOWLEDGE, "Tables extracted into knowledge items."),
     moved("kb_entities", KNOWLEDGE, "Knowledge Graph entities (Automatos Cloud's schema)."),
-    moved("kb_types", KNOWLEDGE, "Knowledge item types (Automatos Cloud's schema)."),
     moved("entity_relationships", KNOWLEDGE, "Knowledge Graph relationships (Automatos Cloud's schema)."),
     moved("workspace_graphs", KNOWLEDGE, "The workspace's Knowledge Graph files."),
     # ── Memory ──────────────────────────────────────────────────────────────
@@ -83,6 +82,10 @@ _MOVED = (
     moved("chats", CHATS, "Chats; the Auto thread becomes the target's Auto thread."),
     moved("messages", CHATS, "The chats' messages."),
     moved("pinned_documents", CHATS, "Documents pinned to a chat."),
+    moved("chat_members", CHATS, "A room's members (PRD-289): its people and agents, their roles, who added "
+          "them and when they left."),
+    moved("agent_asks", CHATS, "A room's asks between agents (PRD-289 Wave 2): who asked whom, by which message, "
+          "its reply, the person's message that started it, and its state."),
     child("votes", "chats", "chat_id", CHATS, "Thumbs up and down on messages."),
     # ── Deliverables ────────────────────────────────────────────────────────
     moved("deliverables", DELIVERABLES, "Deliverables; each file goes in files/ by content hash."),
@@ -103,12 +106,17 @@ _MOVED = (
 _TELEMETRY = "Telemetry or history the new install rebuilds or does not need (§3)."
 _CONNECTION = "A connection or credential of this install; the owner reconnects on the new one (§3)."
 _BILLING = "Billing and credits stay with the install that holds the payment (§3)."
+_SPENDING = "Spending limits and the spend counted against them are this install's; an owner sets them on the new one (PRD-307)."
 _PEOPLE = "People and access of this install; the importing person owns what arrives."
 _THEMES = "Installed themes are signed packages of this install; the owner installs the theme on the new one."
 _REBUILT = "Rebuilt on the target when it re-indexes the documents from their files."
 
 _NOT_MOVED = (
     not_moved("credentials", _CONNECTION, secret_table=True, secret_columns=("encrypted_data",)),
+    not_moved("kb_types", "Seeded install-wide knowledge item types; referenced by type_name in refs/."),
+    not_moved("connector_webhook_events", _CONNECTION),
+    not_moved("sandbox_git_grants", _CONNECTION, secret_table=True, secret_columns=("token_hash",)),
+    not_moved("sandbox_sessions", _TELEMETRY, secret_columns=_CREDENTIAL_LINK),
     not_moved("sdk_api_keys", _CONNECTION, secret_table=True, secret_columns=("key_hash",)),
     not_moved("workspace_signing_secrets", "The secret this install signs callbacks with; the new install makes "
               "its own, and the receiver is given it.", secret_table=True, secret_columns=("secret_encrypted",)),
@@ -132,6 +140,22 @@ _NOT_MOVED = (
     not_moved("cloud_documents", "Sync state of a cloud-drive connection; the documents themselves move."),
     not_moved("cloud_sync_jobs", _TELEMETRY),
     not_moved("approval_grants", "Approvals are decisions made on this install (§5.3)."),
+    not_moved("workspace_modules", "Which modules the workspace switched on here (PRD-288). A module is this install's: "
+              "the new install may not have it, and switching it on there mints that install's own key."),
+    not_moved("workspace_room_kind_crews", "Which agents a workspace puts in a module's room kind (PRD-297). A crew "
+              "belongs to a module that is on in this install, and its agent_ids are this install's agent ids."),
+    not_moved("module_records", "Records a module keeps here (PRD-288 D45). A workspace move leaves them behind, as it "
+              "leaves which modules are on: the new install may not have the module. Export them from Settings first."),
+    not_moved("page_documents", "The workspace's own versions of a module's pages (PRD-288 D45). A workspace move "
+              "leaves them behind, as it leaves which modules are on: the new install may not have the module."),
+    not_moved("dashboards", "The workspace's dashboards (PRD-300 D15). A workspace move leaves them behind, with "
+              "their versions, as it leaves a module's pages: their tool feeds run on this install's connections."),
+    not_moved("dashboard_feed_values", "What a dashboard's tool feeds last read (PRD-300 D15). A workspace move leaves "
+              "them behind with their dashboards: each was read through a connection of this install."),
+    not_moved("telemetry_datasources", "Workspace-scoped TSDB and log datasources hold install-encrypted credentials "
+              "and private endpoints (PRD-308/PRD-309). Operators configure them per install.",
+              secret_columns=("credential_encrypted", "credential_id")),
+    not_moved("infrastructure_alerts", _TELEMETRY),
     # In its own schema since PRD-276 §10-7, so the public-schema probe no longer sees it; the rule
     # stays so that the table is still classified wherever it sits.
     not_moved("jobs", "Work queued on this install finishes here; the new install rebuilds its schedules "
@@ -143,6 +167,10 @@ _NOT_MOVED = (
     not_moved("product_workspace_spend", _BILLING),
     not_moved("billing_accounts", _BILLING),
     not_moved("billing_events", _BILLING),
+    not_moved("workspace_budgets", _SPENDING),
+    not_moved("workspace_budget_spend", _SPENDING),
+    not_moved("budget_reservations", _SPENDING),
+    not_moved("budget_alert_events", _SPENDING),
     not_moved("workspace_members", _PEOPLE),
     not_moved("workspace_invitations", _PEOPLE, secret_columns=("token",)),
     not_moved("workspace_shares", _PEOPLE),
@@ -193,11 +221,12 @@ _NOT_MOVED = (
     not_moved("theme_workspace_settings", _THEMES),
     not_moved("widget_installations", "Widgets installed for this install's people."),
     not_moved("workspace_move_jobs", "This install's own export and import jobs."),
+    not_moved("workspace_import_sources", "This install's own record of which imported rows came from which export."),
     not_moved("v_workspace_outputs", "A view over blog_posts, agent_reports and deliverables, which move themselves."),
     # Children of tables that stay behind, or history of ones that move.
     child("composio_connections", "composio_entities", "entity_id", None, _CONNECTION),
     child("trigger_subscriptions", "composio_entities", "entity_id", None, _CONNECTION),
-    child("credential_audit_logs", "credentials", "credential_id", None, _TELEMETRY, secret_columns=_CREDENTIAL_LINK),
+    not_moved("credential_audit_logs", _TELEMETRY, secret_columns=_CREDENTIAL_LINK),
     child("tenant_tool_config", "credentials", "credential_id", None, _CONNECTION, secret_columns=_CREDENTIAL_LINK),
     child("database_query_audit", "database_knowledge_sources", "source_id", None, _TELEMETRY),
     child("database_query_templates", "database_knowledge_sources", "source_id", None, _CONNECTION),

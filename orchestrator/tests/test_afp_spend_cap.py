@@ -256,3 +256,27 @@ def test_a_new_month_starts_with_nothing_spent_and_no_notice_sent(new_session, w
     s.commit()
     s.close()
     assert _left(new_session, world.customer) == 100  # last month's spend and notices don't count this month
+
+
+def test_a_reset_keeps_what_the_workspace_spent_this_month(new_session, world):
+    from services.workspace_purge import purge_built_artifacts
+
+    _spend(new_session, world.customer, 100)
+    s = new_session()
+    purge_built_artifacts(s, uuid.UUID(world.customer), wipe_s3=False)
+    s.commit()
+    s.close()
+    assert _left(new_session, world.customer) == 0  # still at its cap: a reset never allows the month's credits twice
+
+
+@pytest.mark.parametrize("funded_by", [routing.FUNDED_BY_LOCAL, routing.FUNDED_BY_ALLOWANCE])
+def test_work_not_paid_in_credits_never_reads_the_cap(monkeypatch, funded_by):
+    from modules.voice import live_billing
+
+    def funding(db, workspace_id, background=False):
+        return routing.Funding(funded_by)
+
+    monkeypatch.setattr(routing, "workspace_funding", funding)
+    monkeypatch.setattr(live_billing, "workspace_funding", funding)
+    monkeypatch.setattr(caps, "cap_left", lambda db, ws: pytest.fail("the cap was read"))
+    assert routing.background_allowed(None, "ws-1") and live_billing.has_credits(None, "ws-1")

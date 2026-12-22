@@ -41,7 +41,7 @@ logger = logging.getLogger(__name__)
 SOURCE_VOICE_LIVE = "voice_live_call"
 CREDITS_REFUSAL_MESSAGE = (
     "Auto Live is paid from your credits, and this workspace has none left. "
-    "Top up on the Billing tab, then call again."
+    "Top up on Settings → Billing, then call again."
 )
 _SECONDS_PER_MINUTE = 60
 _CENTS_PER_DOLLAR = 100.0
@@ -69,7 +69,8 @@ def has_credits(db: Session, workspace_id: Any) -> bool:
     left under its month's cap (``services.credits.caps``); any other pays nothing."""
     from services.credits.caps import under_cap
 
-    return can_pay(workspace_funding(db, workspace_id), 1) and under_cap(db, workspace_id)
+    funding = workspace_funding(db, workspace_id)
+    return can_pay(funding, 1) and under_cap(db, workspace_id, funding)
 
 
 def _cost_of(row: Any, call: Any) -> Optional[float]:

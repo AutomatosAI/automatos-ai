@@ -111,7 +111,7 @@ def test_push_is_a_valid_destination_but_never_a_channel_or_an_external_destinat
     assert "push" in notifications_api._VALID_DESTINATIONS
     assert "push" in auto_reporting._VALID_DESTINATIONS
     assert "push" not in auto_reporting._VALID_CHANNELS
-    assert "push" not in nd._EXTERNAL_DESTINATIONS
+    assert "push" not in nd.EXTERNAL_DESTINATIONS
 
 
 # ------------------------------------------------------------ the push leg

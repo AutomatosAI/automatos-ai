@@ -23,6 +23,7 @@ def test_key_file_path_is_taken_from_config(tmp_path, monkeypatch):
     from config import config as app_config
 
     target = tmp_path / "data" / ".credential_key"
+    monkeypatch.setattr(app_config, "AUTH_EDITION", "local", raising=False)
     monkeypatch.setattr(app_config, "CREDENTIAL_ENCRYPTION_KEY", None, raising=False)
     monkeypatch.setattr(app_config, "CREDENTIAL_KEY_FILE", str(target), raising=False)
     enc = _fresh_encryption_module()

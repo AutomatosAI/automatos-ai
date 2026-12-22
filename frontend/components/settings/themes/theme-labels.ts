@@ -1,10 +1,10 @@
 /**
- * PRD-261 A-07d — the words Settings › Appearance › Themes shows, and which role sees what.
+ * PRD-261 A-07d — the words an installed theme shows wherever it is listed (Settings → Theme and Themes, the
+ * Marketplace, the theme menu and ⌘K), and the package checks' words.
  *
  * The opt-in wording is NOT here: the dialog shows the server's own sentence
  * (`services/themes/optin.py` OPT_IN_WORDING, sent as `optIn.wording`), so there is one copy.
  */
-import type { Workspace } from '@/components/workspace-provider'
 import type { InstalledTheme, ThemeSignatureState, ThemeSignatureVerdict } from '@/lib/api-client'
 
 /** PRD §5: the label of a theme nobody at Automatos reviewed. */
@@ -26,7 +26,7 @@ export const UPDATE_AVAILABLE = 'Update available'
 export const UPDATES_ITSELF = 'Updates itself; pin to hold'
 export const UPDATES_ITSELF_HINT =
   'Each new Marketplace version of this theme replaces this one once it is approved. Pin a version under Pinned versions to keep it.'
-/** The note of the Pinned versions list (theme-pins.tsx). */
+/** The note of the Pinned versions card (Settings → Themes, sections/themes/settings-cards.tsx). */
 export const PINS_NOTE =
   'Marketplace themes update themselves to each new version. A pinned theme stays on that version until it is unpinned.'
 /** `InstalledTheme.ownerType` of a version installed from the Marketplace (services/themes/choices.py). */
@@ -128,13 +128,6 @@ export const PRIVATE_INSTALLS_ANYWAY =
 export function staleCloneWords(route: string | null, path: string | null, stillShipped: boolean): string {
   const page = `${route ?? 'A page'} copies ${path ?? 'a core file'}`
   return stillShipped ? `${page}, which this release has changed since.` : `${page}, which this release no longer ships.`
-}
-
-/** Who may install, update and remove themes: `workspace:manage`, the owner and admin roles. */
-const MANAGE_ROLES: ReadonlySet<Workspace['role']> = new Set<Workspace['role']>(['owner', 'admin'])
-
-export function canManageThemes(role: Workspace['role'] | undefined): boolean {
-  return !!role && MANAGE_ROLES.has(role)
 }
 
 /** True for the label PRD §5 puts on private code: not reviewed. */

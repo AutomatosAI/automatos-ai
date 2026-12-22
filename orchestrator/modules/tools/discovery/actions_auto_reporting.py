@@ -108,7 +108,7 @@ def _register_update_prefs(registry: ActionRegistry) -> None:
 
 
 # Every enum value here is one handlers_auto_reporting.send_notification accepts
-# (VALID_EVENT_TYPES, _VALID_SEVERITIES, _VALID_STATUSES).
+# (VALID_EVENT_TYPES less ROOM_MENTION_EVENT, _VALID_SEVERITIES, _VALID_STATUSES).
 _SEND_NOTIFICATION_PARAMETERS = {
     "type": "object",
     "properties": {

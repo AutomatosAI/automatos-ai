@@ -3,7 +3,7 @@
 - **Who may buy:** the workspace's owner or admins. While ``BILLING_OPEN`` is false
   (the beta) only platform admins can check out, so Stripe's test mode and the
   live card tests run before customers can pay.
-- **A plan** (Own keys or Pro) opens an in-page checkout session: the Billing tab
+- **A plan** (Own keys or Pro) opens an in-page checkout session: Settings → Billing
   mounts Stripe's card fields in our own form, so the customer never leaves Studio.
   A workspace that already subscribes changes plan instead (``manage.py``), so it
   never ends up with two subscriptions.
@@ -23,13 +23,19 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
+from core.settings_links import SECTION_BILLING, settings_section_href
 from services.billing.accounts import account_for_workspace, has_live_subscription, link_account
 from services.billing.catalog import price_for_plan, topup_price
 from services.billing.provider import KIND_PLAN, KIND_TOPUP, CheckoutRequest
 from services.billing.stripe_events import KIND_TOPUP as META_TOPUP
 from services.billing.stripe_events import META_KIND, META_QUANTITY, META_WORKSPACE
 
-BILLING_TAB_PATH = "/settings?tab=billing"
+# Where a redirect-based payment comes back to: Settings → Billing, marked as a return (PRD-293
+# §4.3). A return address already stored with Stripe in the old ``?tab=billing`` form is redirected
+# by the web app to the same section with its parameters.
+CHECKOUT_PARAM = "checkout"
+CHECKOUT_RETURN = "return"
+BILLING_RETURN_PATH = settings_section_href(SECTION_BILLING, {CHECKOUT_PARAM: CHECKOUT_RETURN})
 BUSINESS_PLAN = "business"
 TERMS_ACCEPTED_META = "terms_accepted_at"
 
@@ -67,7 +73,7 @@ def return_url() -> str:
     """Where a redirect-based payment method comes back to (cards never leave)."""
     from config import config
 
-    return config.FRONTEND_URL.rstrip("/") + BILLING_TAB_PATH + "&checkout=return"
+    return config.FRONTEND_URL.rstrip("/") + BILLING_RETURN_PATH
 
 
 def business_offered(account: Any, now: Optional[datetime] = None) -> bool:

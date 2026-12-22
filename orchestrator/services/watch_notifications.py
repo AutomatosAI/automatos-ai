@@ -24,6 +24,8 @@ from typing import Optional
 
 from sqlalchemy.orm import Session
 
+from services.rooms.watch_runs import told_in_its_room_only
+
 logger = logging.getLogger(__name__)
 
 
@@ -34,6 +36,7 @@ def format_score_display(score: Optional[float]) -> str:
     return f"{score * 10:.1f}/10"
 
 
+@told_in_its_room_only  # PRD-289 §5.11: a room's Watch is told in its room alone, never by the bell
 async def dispatch_watch_notification(
     db: Session,
     watch,
@@ -90,6 +93,7 @@ async def dispatch_watch_notification(
                 clerk_user_id=created_by,
                 link_type="watch",
                 link_id=str(getattr(watch, "id", "")) or None,
+                author_agent_id=getattr(watch, "owner_agent_id", None),  # PRD-289: a room's post is its agent's
             )
         return True
     except Exception:

@@ -173,7 +173,7 @@ def test_the_key_check_and_the_test_button_close_their_pinned_client(monkeypatch
                         lambda _address, _key, _timeout, http_client=None: handed.append(http_client)
                         or SimpleNamespace(data=[]))
 
-    assert asyncio.run(uak._validate_provider_key(OWN, WORKSPACE_KEY, ADDRESS)).valid is True
+    assert asyncio.run(uak.validate_provider_key(OWN, WORKSPACE_KEY, ADDRESS)).valid is True
 
     (client,) = handed
     assert isinstance(client._transport, PinnedTransport) and client.is_closed

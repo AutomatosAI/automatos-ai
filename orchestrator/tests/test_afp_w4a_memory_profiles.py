@@ -218,15 +218,16 @@ def test_general_leaves_the_distillation_prompt_as_it_is():
     from consumers.chatbot.smart_memory import SmartMemoryManager
 
     prompt = SmartMemoryManager._build_distill_prompt(SAID, REPLIED)
-    assert mp.with_profile(prompt, None) is prompt
+    assert SmartMemoryManager._build_distill_prompt(SAID, REPLIED, None) == prompt
+    assert mp.PROFILE_HEADING not in prompt
 
 
 def test_a_profile_goes_before_the_writing_rules():
     from consumers.chatbot.smart_memory import SmartMemoryManager
 
     prompt = SmartMemoryManager._build_distill_prompt(SAID, REPLIED)
-    shaped = mp.with_profile(prompt, _customer())
-    block_at, rules_at = shaped.index(mp.PROFILE_HEADING), shaped.index(mp.WRITING_RULES_ANCHOR)
+    shaped = SmartMemoryManager._build_distill_prompt(SAID, REPLIED, _customer())
+    block_at, rules_at = shaped.index(mp.PROFILE_HEADING), shaped.index("Write each `fact` as a standalone")
     assert block_at < rules_at < shaped.index("Return ONLY a JSON array")
     assert '"type": "open_loop"' in shaped and "Northwind" in shaped
     assert shaped.replace(mp.profile_block(_customer()) + "\n\n", "") == prompt  # nothing else changes

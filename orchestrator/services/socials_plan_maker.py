@@ -81,6 +81,9 @@ WAITS = "waits_for_input"  # P256-FIX-SOC-2: the render refused the post; it wai
 TOUCHES_A_BATCH = (MADE, SKIPPED, WAITS, FAILED)
 FILL_IN_NOTE = "Fill in {fields} before rendering."
 READY_NOTE = "Made from the plan's content bank: {topic}."
+# PRD-299: a topic a server key added (its created_by the key's sdk:<id>) is said in the post's first history line.
+KEY_PREFIX = "sdk:"
+KEYS_TOPIC_NOTE = "Its topic was added by a server key ({key}), not by a person."
 # A fact's source kind (B8) → the post source kind a claim binds to (D7). A note backs no claim.
 FACT_SOURCE_KINDS = {"knowledge": "document", "deliverable": "deliverable", "web": "url", "github": "url"}
 STILL_FORMATS = ("image", "carousel", "fact_card", "infographic")
@@ -220,12 +223,24 @@ def fact_candidates(topic: SocialTopic, now: datetime) -> List[Dict[str, Any]]:
     return found
 
 
+def keys_topic_log(log: Any, topic: SocialTopic) -> Any:
+    """The post's history with its first line saying, when a server key added the topic, which key did (a new
+    list); as it is for a topic a person or research added."""
+    maker = str(topic.created_by or "")
+    if not maker.startswith(KEY_PREFIX) or not log:
+        return log
+    first, *rest = log
+    said = " ".join(part for part in (first.get("comment"), KEYS_TOPIC_NOTE.format(key=maker)) if part)
+    return [{**first, "comment": said}, *rest]
+
+
 def claim(db: Any, plan: SocialCampaign, slot: plans.Slot, topic: SocialTopic, now: datetime) -> Optional[SocialPost]:
     """The slot's draft, committed with the topic marked used; ``None`` when another tick holds the slot."""
     post = service.create_draft(
         db, workspace_id=plan.workspace_id, created_by=plan.created_by, title=topic.title, brief=topic_brief(topic),
         format=slot.format, template_id=slot.template_id, length_seconds=slot.length_seconds, agent=PLAN_AGENT,
     )
+    post.review_log = keys_topic_log(post.review_log, topic)  # PRD-299: the owner reads a key's topic as one
     post.campaign_id, post.slot_key = plan.id, slot.key
     post.batch_key = batches.batch_key(plan, slot.local_date)  # PRD-251C: None for a daily plan
     service.set_planned_for(post, slot.at, plan.timezone)

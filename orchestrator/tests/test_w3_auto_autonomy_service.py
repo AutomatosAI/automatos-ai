@@ -136,6 +136,7 @@ def test_set_missing_workspace_raises_value_error():
 
 def test_set_autonomy_level_audits_previous_level(monkeypatch):
     import asyncio
+    from contextlib import nullcontext
 
     import core.services.auto_autonomy as aa
     from modules.tools.discovery.handlers_autonomy import set_autonomy_level
@@ -149,6 +150,10 @@ def test_set_autonomy_level_audits_previous_level(monkeypatch):
 
         def rollback(self):
             pass
+
+        def begin_nested(self):
+            """As a session has: the prior level is read in a savepoint."""
+            return nullcontext()
 
     out = asyncio.run(set_autonomy_level(_DB(), uuid.uuid4(), {"level": "full", "_agent_id": 7}))
     assert out["success"] is True

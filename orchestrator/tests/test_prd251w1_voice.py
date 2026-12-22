@@ -1198,8 +1198,8 @@ def _fetch_with(monkeypatch, handler, ok=True):
     target = OutboundTarget(True, "OK", "r2.example", "93.184.216.34", 443, "https") if ok else OutboundTarget(False, "resolves into a blocked range (private)", "minio")
     checked = []
 
-    async def resolve(url, *, enforce_switch=True):
-        assert enforce_switch is False
+    async def resolve(url, *, purpose="", enforce_switch=True):
+        assert enforce_switch is False and purpose == "fetch"
         checked.append(url)
         return target
 

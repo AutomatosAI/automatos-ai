@@ -1,5 +1,5 @@
 /**
- * PRD-265 W2 — changing the plan of a workspace that already subscribes, in the Billing tab.
+ * PRD-265 W2 — changing the plan of a workspace that already subscribes, in the Billing section.
  *
  * `POST /api/v1/billing/plan-change/preview {plan}` says what the change costs before it is
  * made: an upgrade is charged now, prorated for the rest of the period; a downgrade charges

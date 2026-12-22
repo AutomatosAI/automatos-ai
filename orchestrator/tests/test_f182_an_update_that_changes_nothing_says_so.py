@@ -54,9 +54,9 @@ AGENT = dict(id=325, name="Analyst", workspace_id="ws-c1", configuration={}, mod
     (handlers_playbooks.update_playbook, {"playbook_id": 102}, PLAYBOOK,
      "name, description, tags, execution_config, schedule_config, wait_for_me, inputs"),  # F242
     (handlers_playbooks.update_playbook_step, {"playbook_id": 102, "step_index": 0}, PLAYBOOK,
-     "prompt_template, find, replace, agent_id, order, error_handling, output_key"),
+     "prompt_template, find, replace, agent_id, order, error_handling, output_key, review_gate"),  # PRD-298: a step's gate is a change too
     (handlers_agents.update_agent, {"agent_id": 325}, AGENT,
-     "new_name, description, status, model_id, system_prompt, temperature, tags, team, job_title, reports_to_id, "
+     "new_name, description, status, model_id, system_prompt, temperature, tags, team, job_title, reports_to_id, thinking_level, "
      "runtime, provider, model"),  # PRD-256 FX-016: the runtime is a change too
     (handlers_assignments.configure_agent_heartbeat, {"agent_id": 325}, AGENT,
      "enabled, interval_minutes, prompt, auto_act, active_hours_start, active_hours_end, proactive_level, "

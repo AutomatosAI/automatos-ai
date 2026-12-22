@@ -1,38 +1,42 @@
 /**
- * Orchestrator settings (PRD-55): the shapes GET/PUT /api/workspaces/current/orchestrator
- * carry, the option lists Settings > Orchestrator offers, and the pure helpers its hooks
- * use. Moved out of SystemLLMSettingsTab.tsx unchanged (PRD-263 PR-1E-a) so each part of
- * the tab fits the component length rule.
+ * Auto's settings (PRD-55, PRD-293 US-404): the shapes GET/PUT /api/workspaces/current/orchestrator carry, the
+ * option lists Settings → Auto offers, the thinking dial's words and rules, the weekly review's modes, and the
+ * channels the approvals list offers. The Auto section (`sections/auto/`) draws them.
  */
 
-import { getDefaultModelConfig } from '@/lib/llm-defaults'
-
+/**
+ * Auto's LLM block. It has no top P or penalties (PRD-293 D18): Auto's requests use the provider's own
+ * defaults for them, and the save route drops them if sent.
+ */
 export interface LLMConfig {
   provider: string
   model_id: string
   temperature: number
   max_tokens: number
-  top_p: number
-  frequency_penalty: number
-  presence_penalty: number
-  stop: string[] | null
-  timeout: number | null
-  fallback_model_id: string | null
+  /** Read only: Auto's row follows the install's default model (PRD-287 US-303). A save ignores it. */
+  follows_install_default?: boolean
 }
 
-export interface HeartbeatConfig {
+/**
+ * PRD-300: the model for dashboards: what is asked on the Dashboards page runs on it. Null (and absent, from a server
+ * that predates it) is "Same as Auto".
+ */
+export interface DashboardsModel {
+  provider: string
+  model_id: string
+}
+
+interface HeartbeatConfig {
   enabled: boolean
   interval_minutes: number
   active_hours_start: string
   active_hours_end: string
   timezone: string
   checklist: string
-  notification_channel: string
-  channel_id?: string
 }
 
 /** HARNESS settings (PRD-263 US-017): the mode is the only control; the one schedule is weekly. */
-export interface HarnessConfig {
+interface HarnessConfig {
   schedule?: string
   mode: string
 }
@@ -45,6 +49,7 @@ export interface OrchestratorConfig {
   thinking_level: string
   preferred_channel: string
   llm?: LLMConfig
+  dashboards_model?: DashboardsModel | null
   heartbeat: HeartbeatConfig
   harness: HarnessConfig
 }
@@ -74,15 +79,50 @@ export const PROACTIVE_LEVELS: Record<string, { label: string; description: stri
   autonomous: { label: 'Fully Autonomous', description: 'Acts independently, reports summary' },
 }
 
+/**
+ * The thinking dial (PRD-293 US-205): the levels the save route takes, Off first and the default.
+ * A level reaches Auto's model only where the server sends one: the catalogue's answer says so for
+ * each model (`takes_thinking_level`).
+ */
 export const THINKING_LEVELS: Record<string, string> = {
   off: 'Off',
-  minimal: 'Minimal',
   low: 'Low',
   medium: 'Medium',
   high: 'High',
 }
+const DEFAULT_THINKING_LEVEL = 'off'
+export const THINKING_HELP = 'How long Auto reasons before it answers. A higher level costs more per answer.'
+export const THINKING_UNSUPPORTED = "This model's provider does not take a thinking level."
+export const THINKING_CHECKING = 'Checking whether this model takes a thinking level.'
+export const THINKING_READ_FAILED = 'Could not check whether this model takes a thinking level.'
+export const THINKING_NO_MODEL = 'Choose a model first. The thinking level depends on the model.'
 
-export const DEFAULT_HARNESS_MODE = 'report_only'
+/**
+ * Whether Auto's model takes a thinking level: `unknown` until the catalogue has answered, `failed`
+ * when it could not be read, `no-model` when no model is chosen. The dial is open only on `supported`.
+ */
+export type ThinkingSupport = 'supported' | 'unsupported' | 'unknown' | 'failed' | 'no-model'
+
+/**
+ * The level the dial shows: the stored one when the dial is open and offers it, else Off.
+ */
+export function shownThinkingLevel(stored: string | null | undefined, support: ThinkingSupport): string {
+  if (support !== 'supported' || !stored || !(stored in THINKING_LEVELS)) return DEFAULT_THINKING_LEVEL
+  return stored
+}
+
+/**
+ * The level a save sends, or undefined to send none (the stored level stays as it is). An open dial
+ * sends what it shows. Off only when the catalogue has answered that the model takes no level, so a
+ * stored level never switches itself on with a later model. While the answer is unknown (being read,
+ * its read failed, or no model is chosen) a save leaves the stored level alone.
+ */
+export function savedThinkingLevel(stored: string | null | undefined, support: ThinkingSupport): string | undefined {
+  if (support === 'supported') return shownThinkingLevel(stored, support)
+  return support === 'unsupported' ? DEFAULT_THINKING_LEVEL : undefined
+}
+
+const DEFAULT_HARNESS_MODE = 'report_only'
 
 /** The HARNESS modes (PRD-263 US-017, section 8 copy); US-054 added Propose. */
 export const HARNESS_MODE_OPTIONS = [
@@ -113,62 +153,7 @@ export function harnessModeOption(mode?: string) {
   return HARNESS_MODE_OPTIONS.find((option) => option.value === mode) ?? HARNESS_MODE_OPTIONS[0]
 }
 
-/** The LLM block an edit starts from when the config has none yet. */
-export const EMPTY_LLM_CONFIG: LLMConfig = {
-  provider: '', model_id: '', temperature: 0.7, max_tokens: 4000, top_p: 1.0, frequency_penalty: 0.0,
-  presence_penalty: 0.0, stop: null, timeout: null, fallback_model_id: null,
-}
-
-/** The config the tab shows when the orchestrator endpoint cannot be read. */
-export function fallbackOrchestratorConfig(): OrchestratorConfig {
-  return {
-    personality_mode: 'friendly',
-    custom_soul: '',
-    communication_style: 'balanced',
-    proactive_level: 'notify',
-    thinking_level: 'medium',
-    preferred_channel: 'in_app',
-    heartbeat: {
-      enabled: false,
-      interval_minutes: 30,
-      active_hours_start: '08:00',
-      active_hours_end: '20:00',
-      timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
-      checklist: '- Check agent health status\n- Review pending webhook failures\n- Summarize today\'s activity',
-      notification_channel: 'in_app',
-    },
-    llm: {
-      ...getDefaultModelConfig(),
-      max_tokens: 4000,
-      stop: null,
-      timeout: null,
-    },
-    harness: {
-      schedule: 'weekly',
-      mode: DEFAULT_HARNESS_MODE,
-    },
-  }
-}
-
-/** The heartbeat as saved: a channel key is parsed into platform + channel_id for delivery. */
-export function heartbeatPayload(heartbeat: HeartbeatConfig, channels: ConnectedChannel[]): HeartbeatConfig {
-  const hb = { ...heartbeat }
-  const channelKey = hb.notification_channel
-  if (channelKey?.startsWith('channel:')) {
-    const channelId = channelKey.replace('channel:', '')
-    const found = channels.find(ch => ch.key === channelKey)
-    hb.notification_channel = found?.platform || channelKey
-    hb.channel_id = channelId
-  } else if (channelKey === 'in_app' || channelKey === 'webhook') {
-    // Built-in channels, no channel_id needed
-  } else {
-    // Direct platform name (e.g. "telegram" from workspace integrations)
-    hb.notification_channel = channelKey
-  }
-  return hb
-}
-
-/** The connected channels the notification dropdowns offer, one per platform. */
+/** The connected channels the approvals list offers, one per platform. */
 export function connectedChannelsFrom(integrations: any, channels: any): ConnectedChannel[] {
   const found: ConnectedChannel[] = []
   const seen = new Set<string>()

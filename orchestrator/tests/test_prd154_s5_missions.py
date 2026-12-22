@@ -146,8 +146,10 @@ def test_get_mission_source_uses_real_columns():
 
 
 def test_auto_created_mission_carries_recent_chat_as_context_messages():
-    """create_mission must attach recent workspace conversation as
-    config.context_messages with source='chat' so the planner sees it."""
+    """create_mission must attach the recent turns of the chat the mission was asked
+    for in (the server-set origin chat) as config.context_messages with source='chat'
+    so the planner sees it. With no origin chat no chat is read:
+    test_a_mission_started_outside_a_chat_reads_no_chat.py."""
     ws = uuid.uuid4()
     # newest-first as the DESC query returns them
     db = _db_with_messages([
@@ -158,7 +160,9 @@ def test_auto_created_mission_carries_recent_chat_as_context_messages():
                           state="awaiting_approval", plan={"tasks": []})
     p, coordinator = _patch_coordinator(run)
     with p:
-        result = asyncio.run(create_mission(db, ws, {"goal": "Research pricing"}))
+        result = asyncio.run(create_mission(
+            db, ws, {"goal": "Research pricing", "_origin_chat_id": str(uuid.uuid4())},
+        ))
 
     assert result["success"] is True
     cfg = coordinator.create_mission.call_args.kwargs["config"]

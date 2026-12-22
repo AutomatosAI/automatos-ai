@@ -43,7 +43,7 @@ export function MarketplaceCard({ item, onClick, isAdmin, onToggleFeatured }: Ma
             )}
             <div className="flex-1 min-w-0">
               <h3 className="font-semibold text-lg text-foreground line-clamp-1">{item.name}</h3>
-              <p className="text-sm text-muted-foreground">{item.creator_name}</p>
+              <p className="text-sm text-muted-foreground">{item.creator_name || 'Unknown'}</p>
             </div>
           </div>
           <div className="flex items-center gap-1 shrink-0">
@@ -56,9 +56,9 @@ export function MarketplaceCard({ item, onClick, isAdmin, onToggleFeatured }: Ma
                   e.stopPropagation()
                   onToggleFeatured(item.id)
                 }}
-                title={item.is_featured ? 'Remove from featured' : 'Feature this item'}
+                title={item.is_featured ? 'Remove from featured' : 'Feature this item'} aria-label={item.is_featured ? 'Remove from featured' : 'Feature this item'}
               >
-                <Star className={`h-4 w-4 ${item.is_featured ? 'text-primary fill-primary' : 'text-muted-foreground'}`} />
+                <Star className={`h-4 w-4 ${item.is_featured ? 'text-primary fill-primary' : 'text-muted-foreground'}`} aria-hidden="true" />
               </Button>
             )}
             {item.is_featured && !isAdmin && (

@@ -1,7 +1,7 @@
 {
   "activity": {
     "page": {
-      "title": "Command Centre",
+      "title": "Command Center",
       "description": "Your AI workforce at a glance — schedules, live tasks, and agent reports."
     },
     "dashboard": {
@@ -57,87 +57,13 @@
       "description": "Create, configure, and monitor your AI workforce."
     },
     "roster": {
-      "stats": {
-        "total_agents": {
-          "text": "Total agents in your workspace. Each agent is a specialised AI worker with its own model, skills, and tools.",
-          "docLink": "/agents/roster"
-        },
-        "active_agents": {
-          "text": "Agents currently online and ready to process tasks. Idle agents are configured but not actively running.",
-          "docLink": "/agents/roster"
-        },
-        "categories": {
-          "text": "Distinct agent types in your workspace (code_architect, security_expert, custom, etc.).",
-          "docLink": "/agents/roster"
-        },
-        "avg_performance": {
-          "text": "Average success rate across all agents. Target: >90%. Based on task completion without errors.",
-          "docLink": "/agents/roster"
-        }
-      },
       "search": {
-        "text": "Filter agents by name, type, or capabilities. Results update in real-time as you type.",
-        "docLink": "/agents/roster"
-      },
-      "status_filter": {
-        "text": "Toggle between Active (online, processing) and Idle (configured but not running) agents.",
+        "text": "Filter agents by name, job title, category, or capabilities. Results update in real-time as you type.",
         "docLink": "/agents/roster"
       },
       "create_button": {
-        "text": "Create a new agent. Start from a persona preset or from scratch.",
+        "text": "Open the New agent form: category, name, description and tags. The agent starts on the workspace's default model; everything else is set on the agent's own page.",
         "docLink": "/agents/creating"
-      }
-    },
-    "create_modal": {
-      "step1": {
-        "template_selection": {
-          "text": "Templates come pre-configured with a system prompt, recommended model, and skills. You can customise everything after creation.",
-          "docLink": "/agents/creating"
-        }
-      },
-      "step2": {
-        "name": {
-          "text": "A descriptive name helps the router match messages to this agent. Be specific: 'JavaScript Code Reviewer' beats 'Reviewer'.",
-          "docLink": "/agents/creating"
-        },
-        "description": {
-          "text": "The Universal Router uses this description to decide when to send messages to this agent. Be clear about what it handles.",
-          "docLink": "/agents/creating"
-        }
-      },
-      "step3": {
-        "model_selection": {
-          "text": "The LLM that powers this agent. Different models have different strengths, speeds, and costs.",
-          "docLink": "/agents/creating"
-        },
-        "temperature": {
-          "text": "Controls creativity. 0 = deterministic and focused. 1 = creative and varied. Most agents work well at 0.7.",
-          "docLink": "/agents/creating"
-        },
-        "max_tokens": {
-          "text": "Maximum response length. Higher = longer responses but more expensive. 2000-3000 works for most tasks.",
-          "docLink": "/agents/creating"
-        }
-      },
-      "step4": {
-        "skills": {
-          "text": "Skills give agents domain expertise. They enhance the system prompt with specialised knowledge. 3-7 skills per agent is typical.",
-          "docLink": "/agents/creating"
-        },
-        "tools": {
-          "text": "External app integrations (GitHub, Slack, Jira). Only assigned tools can be used by this agent.",
-          "docLink": "/agents/creating"
-        }
-      }
-    },
-    "details": {
-      "success_rate": {
-        "text": "Percentage of tasks completed without errors over the last 30 days.",
-        "docLink": "/agents/details"
-      },
-      "tasks_completed": {
-        "text": "Total number of tasks this agent has handled since creation.",
-        "docLink": "/agents/details"
       }
     },
     "config": {
@@ -166,45 +92,35 @@
           "text": "Encourages the agent to talk about new topics rather than staying on the same subject. Unlike frequency penalty, this applies equally whether a token appeared once or many times. Higher values push for more diverse content.",
           "docLink": "/agents/configuration",
           "example": "0.0 = stay focused | 0.6 = balanced | 1.5 = explore many topics"
-        },
-        "fallback_model": {
-          "text": "A backup model that kicks in if the primary model is unavailable, rate-limited, or returns an error. Useful for reliability — pick a cheaper, faster model as fallback.",
-          "docLink": "/agents/configuration"
         }
       },
       "heartbeat": {
         "enable": {
           "text": "Heartbeats let your agent wake up on a schedule and autonomously check its environment — monitor inboxes, review dashboards, scan for changes. Think of it as a cron job for your AI agent.",
-          "docLink": "/agents/heartbeat"
+          "docLink": "/agents/configuration"
         },
         "interval": {
           "text": "How often the agent wakes up and runs its heartbeat task. Shorter intervals catch issues faster but use more tokens. Start with hourly and adjust based on need.",
-          "docLink": "/agents/heartbeat",
+          "docLink": "/agents/configuration",
           "example": "Monitoring bot → 15 min | Daily digest → 1440 min (daily)"
         },
         "active_hours": {
           "text": "Restrict heartbeats to specific hours. Useful to avoid unnecessary runs overnight. 'Inherit from orchestrator' uses your workspace's global active hours setting.",
-          "docLink": "/agents/heartbeat"
+          "docLink": "/agents/configuration"
         },
         "prompt": {
           "text": "Instructions the agent follows during each heartbeat. Be specific about what to check, what actions to take, and what to report back. This is the agent's autonomous task definition.",
-          "docLink": "/agents/heartbeat",
+          "docLink": "/agents/configuration",
           "example": "Check the GitHub repo for new PRs, summarise changes, and flag any security concerns."
         },
         "auto_act": {
           "text": "When enabled, the agent can take action based on what it finds (e.g., send a Slack message, create an issue). When disabled, it only observes and reports — safer for new setups.",
-          "docLink": "/agents/heartbeat"
+          "docLink": "/agents/configuration"
         },
         "report_to": {
-          "text": "Where heartbeat results are delivered. 'Orchestrator' stores in the database (visible in Activity → Reports). 'Direct' shows in chat. Channel options send to your connected integrations.",
-          "docLink": "/agents/heartbeat"
+          "text": "Where heartbeat results are delivered. 'Workspace notifications' sends them to the workspace's notification channels (set in Notification preferences). 'Auto' creates a board task assigned to Auto. 'Webhook URL' POSTs the results as JSON to your URL.",
+          "docLink": "/agents/configuration"
         }
-      }
-    },
-    "configuration": {
-      "edit_button": {
-        "text": "Modify this agent's model, prompt, persona, or tool assignments. Changes take effect immediately.",
-        "docLink": "/agents/configuration"
       }
     },
     "coordination": {
@@ -220,16 +136,6 @@
       "reasoning": {
         "text": "How the group reaches a final answer when multiple agents contribute. Majority Vote = most common answer wins. Weighted Consensus = agents with higher success rates have more influence. Expert Selection = picks the best single response.",
         "docLink": "/agents/coordination"
-      }
-    },
-    "recipes": {
-      "create": {
-        "text": "Create a multi-step workflow that chains multiple agents together. Define steps, inputs, and schedule.",
-        "docLink": "/agents/recipes"
-      },
-      "schedule": {
-        "text": "Set a cron schedule to run this recipe automatically. E.g., daily at 23:00 for nightly reviews.",
-        "docLink": "/agents/recipes"
       }
     }
   },
@@ -274,16 +180,6 @@
       "title": "Tools & Integrations",
       "description": "Connect external apps and assign them to agents."
     },
-    "stats": {
-      "connected": {
-        "text": "Apps currently authenticated and available for agent use.",
-        "docLink": "/tools"
-      },
-      "available": {
-        "text": "Total integrations available through Composio. 1,500+ tools across all categories.",
-        "docLink": "/tools"
-      }
-    },
     "categories": {
       "developer": {
         "text": "GitHub, GitLab, Bitbucket, Linear — code repos, issues, PRs, and project management.",
@@ -321,24 +217,6 @@
       "description": "Documents, databases, and code repositories your agents can search."
     },
     "library": {
-      "stats": {
-        "total_documents": {
-          "text": "Total files uploaded and processed in your knowledge base.",
-          "docLink": "/knowledge/documents"
-        },
-        "processed": {
-          "text": "Files fully chunked, embedded, and searchable. Processing includes text extraction, semantic chunking, and vector embedding.",
-          "docLink": "/knowledge/documents"
-        },
-        "storage_used": {
-          "text": "Total storage consumed in S3 for your workspace's documents.",
-          "docLink": "/knowledge/documents"
-        },
-        "vector_chunks": {
-          "text": "Number of searchable embedding chunks. Each document is split into multiple chunks for precise retrieval.",
-          "docLink": "/knowledge/documents"
-        }
-      },
       "search": {
         "text": "Search documents by filename, content, or tags. Filters the library in real-time.",
         "docLink": "/knowledge/documents"
@@ -428,7 +306,7 @@
   "marketplace": {
     "page": {
       "title": "Community Marketplace",
-      "description": "Discover and install agents, recipes, tools, LLMs, and capability packages."
+      "description": "Discover and install agents, recipes, tools and capability packages."
     },
     "stats": {
       "total_items": {
@@ -452,16 +330,6 @@
       "install": {
         "text": "Install this agent into your workspace. It comes pre-configured with a tuned prompt, model recommendation, and skill set.",
         "docLink": "/marketplace/agents"
-      }
-    },
-    "llms": {
-      "pricing": {
-        "text": "Cost per million tokens (input/output). Actual costs depend on usage — track them in Analytics → LLM & Costs.",
-        "docLink": "/analytics/llm-costs"
-      },
-      "context_window": {
-        "text": "Maximum token capacity for a single request. Larger windows handle more context but cost more.",
-        "docLink": "/marketplace/llms"
       }
     },
     "capabilities": {
@@ -611,18 +479,14 @@
       }
     },
     "llm": {
-      "provider": {
-        "text": "The AI company whose models power your orchestrator. OpenRouter recommended — gives access to 400+ models from all providers through a single API key.",
-        "docLink": "/settings/models"
-      },
       "model": {
         "text": "The specific AI model the orchestrator uses for routing, task decomposition, and chat. Larger models reason better but cost more and respond slower.",
         "docLink": "/settings/models"
       },
       "thinking_level": {
-        "text": "Controls how much 'thinking time' the model gets before responding. Higher levels produce better reasoning but use more tokens. Off = instant responses, High = deep analysis with chain-of-thought.",
+        "text": "How long Auto reasons before it answers. A higher level helps hard tasks and costs more per answer. Off by default; locked when Auto's model does not reason.",
         "docLink": "/settings/models",
-        "example": "Quick chat → Off or Minimal | Complex tasks → Medium or High"
+        "example": "Quick chat → Off | Complex tasks → Medium or High"
       },
       "temperature": {
         "text": "Controls randomness in the orchestrator's responses. 0 = always picks the most likely answer (best for routing). Higher values add variety. This is separate from individual agent temperatures.",
@@ -631,144 +495,94 @@
       "max_tokens": {
         "text": "Maximum length of the orchestrator's response. The orchestrator mainly routes and summarises, so 2000-4000 is usually enough. Higher values cost more per request.",
         "docLink": "/settings/models"
-      },
-      "timeout": {
-        "text": "How long to wait for the LLM to respond before giving up. Increase for complex queries or slow providers. Too low = frequent timeouts; too high = users wait unnecessarily.",
-        "docLink": "/settings/models",
-        "example": "Fast models (GPT-4o) → 30s | Slow models (Claude Opus) → 120s"
-      },
-      "retry_attempts": {
-        "text": "How many times to retry a failed LLM call before returning an error. Handles transient network issues and rate limits. 3 retries is a good default.",
-        "docLink": "/settings/models"
-      },
-      "concurrent_requests": {
-        "text": "Maximum parallel API calls to the LLM provider. Higher = faster multi-agent workflows but risks hitting rate limits. Start low and increase if you see bottlenecks.",
-        "docLink": "/settings/models",
-        "example": "1 = safest | 5 = balanced | 10 = max throughput"
-      },
-      "cache_ttl": {
-        "text": "How long (in seconds) to cache identical LLM responses. Saves money on repeated queries. 0 = no caching. 300 (5 min) is a good default. Set higher for stable content.",
-        "docLink": "/settings/models"
-      },
-      "top_p": {
-        "text": "Nucleus sampling for the orchestrator. Limits token selection to the top P% most likely tokens. Usually leave at 1.0 unless you need very constrained routing decisions.",
-        "docLink": "/settings/models"
-      },
-      "frequency_penalty": {
-        "text": "Reduces word-for-word repetition in orchestrator responses. 0 = no penalty. Higher values force more varied phrasing. Usually 0 is fine for the orchestrator.",
-        "docLink": "/settings/models"
-      },
-      "presence_penalty": {
-        "text": "Encourages the orchestrator to cover new topics. 0 = stay focused on the task. Higher values push for broader responses. Usually 0 for routing tasks.",
-        "docLink": "/settings/models"
-      },
-      "stop_sequences": {
-        "text": "Tokens that tell the model to stop generating. Comma-separated. Useful for structured output formats. Most users don't need to change this.",
-        "docLink": "/settings/models",
-        "example": "\\n\\n = stop at double newline | ### = stop at section break"
       }
     },
     "soul": {
       "personality_mode": {
         "text": "Pre-built personality templates that shape how the AI communicates. Friendly = casual and warm. Professional = formal and precise. Technical = detailed and code-focused. Custom = write your own.",
-        "docLink": "/settings/personality"
+        "docLink": "/settings"
       },
       "custom_soul": {
         "text": "Free-form instructions that define the AI's personality, tone, and behaviour. This is injected into every orchestrator call as a system prompt. Keep it concise — each token costs money on every request.",
-        "docLink": "/settings/personality"
+        "docLink": "/settings"
       },
       "communication_style": {
         "text": "Controls response length. Concise = short, direct answers. Balanced = moderate detail. Detailed = thorough explanations with examples. Affects all orchestrator responses.",
-        "docLink": "/settings/personality"
+        "docLink": "/settings"
       },
       "proactive_level": {
         "text": "What the AI does when its heartbeat discovers something. Silent = just logs it. Notify = alerts you. Act & Notify = takes action and tells you. Autonomous = acts without asking.",
-        "docLink": "/settings/personality",
+        "docLink": "/settings",
         "example": "New users → Notify | Trusted setup → Act & Notify | Full auto → Autonomous"
       }
     },
     "heartbeat": {
       "enable": {
         "text": "The orchestrator heartbeat is a global check-in that monitors your entire workspace — agent health, pending tasks, channel status. Individual agent heartbeats are separate.",
-        "docLink": "/settings/heartbeat"
+        "docLink": "/settings"
       },
       "interval": {
         "text": "How often the orchestrator runs its health check. Shorter = more responsive but uses more tokens. Daily is fine for most setups; hourly for production workloads.",
-        "docLink": "/settings/heartbeat"
+        "docLink": "/settings"
       },
       "active_hours": {
         "text": "Restrict heartbeats to business hours to save tokens. The orchestrator won't wake up outside these hours. Times are in your local timezone.",
-        "docLink": "/settings/heartbeat"
+        "docLink": "/settings"
       },
       "checklist": {
         "text": "A multi-line checklist of things the orchestrator should check during each heartbeat. One item per line. Be specific about what to monitor and what action to take.",
-        "docLink": "/settings/heartbeat",
+        "docLink": "/settings",
         "example": "Check all agent heartbeat statuses\\nReview failed tasks from last hour\\nVerify Slack connection is healthy"
-      },
-      "notification_channel": {
-        "text": "Where heartbeat results are sent. In-app = visible in Activity dashboard. Telegram/Slack = push to your connected channel. Useful for monitoring outside the platform.",
-        "docLink": "/settings/heartbeat"
       }
     },
     "embedding": {
       "provider": {
         "text": "Service that converts text into vector embeddings for semantic search. OpenRouter recommended — access to 20+ embedding models through one API key with parallel batch processing.",
-        "docLink": "/settings/embeddings",
+        "docLink": "/settings/models",
         "example": "OpenRouter (best value) | OpenAI (direct) | HuggingFace Local (free, slow)"
       },
       "model": {
         "text": "The specific model used to create embeddings. Higher dimensions = more nuanced understanding but more storage. Changing this requires re-processing ALL documents.",
-        "docLink": "/settings/embeddings",
+        "docLink": "/settings/models",
         "example": "Qwen3 8B (4096d, $0.01/M) — best value | Gemini (3072d) — top quality"
       },
       "vector_dimensions": {
         "text": "Number of dimensions in each embedding vector. Auto-set based on your model choice. Higher dimensions capture more meaning but use more storage and compute.",
-        "docLink": "/settings/embeddings"
+        "docLink": "/settings/models"
       },
       "vector_store_type": {
         "text": "Where vector embeddings are stored and searched. PgVector uses your existing PostgreSQL database. Other options require separate infrastructure.",
-        "docLink": "/settings/embeddings",
+        "docLink": "/settings/models",
         "example": "PgVector (recommended, no extra setup) | Pinecone (managed, scalable) | FAISS (in-memory, fast)"
       },
       "max_seq_length": {
         "text": "Maximum number of tokens the embedding model processes per chunk. Longer sequences capture more context per chunk but take longer to process. Must match your model's limit.",
-        "docLink": "/settings/embeddings"
+        "docLink": "/settings/models"
       },
       "chunk_size": {
         "text": "How many tokens each document chunk contains. Smaller chunks = more precise search results but more storage. Larger chunks = more context per result but less precision.",
-        "docLink": "/settings/embeddings",
+        "docLink": "/settings/models",
         "example": "256 = precise, many chunks | 512 = balanced | 1000+ = broad context"
       },
       "chunk_overlap": {
         "text": "How many tokens overlap between adjacent chunks. Prevents important information from being split across chunk boundaries. 10-20% of chunk size is typical.",
-        "docLink": "/settings/embeddings",
+        "docLink": "/settings/models",
         "example": "Chunk size 512 → overlap 50-100"
       },
       "max_context_length": {
         "text": "Maximum total tokens injected into the LLM prompt from retrieved documents. Higher = more context for the agent but costs more tokens per request.",
-        "docLink": "/settings/embeddings",
+        "docLink": "/settings/models",
         "example": "2000 = concise answers | 4000 = detailed context | 8000 = max depth"
       }
     },
     "reranking": {
       "enable": {
         "text": "Reranking uses a cross-encoder model to re-score search results after vector search. Improves retrieval precision by 15-30% at ~$0.002 per query. Requires a Cohere API key.",
-        "docLink": "/settings/embeddings"
+        "docLink": "/settings/models"
       },
       "model": {
         "text": "Which Cohere reranking model to use. rerank-v3.5 is the latest and highest quality. Multilingual version works across languages.",
-        "docLink": "/settings/embeddings"
-      }
-    },
-    "environment": {
-      "environment": {
-        "text": "Controls logging verbosity, error display, and debug features. Development = verbose logging + debug tools. Staging = moderate. Production = minimal logging, no debug.",
-        "docLink": "/settings/general"
-      },
-      "log_level": {
-        "text": "Minimum severity level for log output. DEBUG = everything (verbose). INFO = normal operations. WARNING = potential issues. ERROR = failures only. CRITICAL = system-breaking only.",
-        "docLink": "/settings/general",
-        "example": "Development → DEBUG | Production → WARNING"
+        "docLink": "/settings/models"
       }
     },
     "memory": {

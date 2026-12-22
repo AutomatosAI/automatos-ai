@@ -38,11 +38,14 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "music" / "manifest.json"
 # The four tracks the reference videos used (verified byte-identical 2026-09-23).
 REFERENCE_TRACKS = {
-    "where-the-night-begins": ("b171474b-0ac5-4daa-a012-28fea778fb86", "2feeff3d7bfffc24712bf0b9df1efc76a1777973fde3143b061579c4541d6c83"),
-    "da-da-da-da-da-de-de-de-de": ("ec7b18f5-b8d6-4438-9c8e-081f531564e0", "5e71ada9dc33cd4fc21e69a38008b4b263d45de8aca2b2b5ed466816f66e9792"),
-    "spring-of-2026": ("d130cacc-e8a6-457f-ac48-e21aa9bd67c5", "ab1805743e5c3a728013ad45e06a80fe6cd22384ea9f2602e4d9209cf585016d"),
-    "deep-house-003": ("e1168d5d-f775-4a55-856a-dbbf62d115a5", "ddb3174cb4f2337a04c918902e4a766a427e947c6b04ae8d406317db07b32109"),
+    "where-the-night-begins": "2feeff3d7bfffc24712bf0b9df1efc76a1777973fde3143b061579c4541d6c83",
+    "da-da-da-da-da-de-de-de-de": "5e71ada9dc33cd4fc21e69a38008b4b263d45de8aca2b2b5ed466816f66e9792",
+    "spring-of-2026": "ab1805743e5c3a728013ad45e06a80fe6cd22384ea9f2602e4d9209cf585016d",
+    "deep-house-003": "ddb3174cb4f2337a04c918902e4a766a427e947c6b04ae8d406317db07b32109",
 }
+# ende.app stopped serving them (403, 2026-12-18): the build fetches them from this
+# repository's release, the same bytes.
+MUSIC_RELEASE = "https://github.com/AutomatosAI/automatos-ai/releases/download/media-render-music-1/"
 MARKETS_BREAK = (34.0, 35.8)
 RATE = music_build.ANALYSIS_RATE
 TOLERANCE = 0.21
@@ -57,9 +60,9 @@ def _source() -> dict:
 # ── the committed manifest ──────────────────────────────────────────────────
 def test_every_committed_track_has_licence_attribution_url_and_sha256():
     tracks = music_build.load_source(SOURCE)
-    assert {t["id"]: (t["url"].rsplit("/", 1)[-1].split(".")[0], t["sha256"]) for t in tracks} == REFERENCE_TRACKS
+    assert {t["id"]: t["sha256"] for t in tracks} == REFERENCE_TRACKS
     for track in tracks:
-        assert track["url"].startswith("https://ende.app/storage/mp3low/") and track["url"].endswith(".mp3")
+        assert track["url"] == f"{MUSIC_RELEASE}{track['id']}.mp3"
         assert (track["artist"], track["licence"]) == ("Sascha Ende", "CC-BY-4.0")
         assert track["attribution"] == f'Music: "{track["title"]}" by Sascha Ende (ende.app), licensed CC BY 4.0.'
         assert music_build.track_file(track) == f"{track['id']}.mp3"

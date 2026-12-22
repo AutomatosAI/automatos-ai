@@ -6,8 +6,8 @@ SQLAlchemy models for credential types, stored credentials, and audit logs.
 Inspired by n8n's credential architecture.
 """
 
-from sqlalchemy import Column, Integer, String, Text, DateTime, Boolean, JSON, ForeignKey
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, JSON, String, Text
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from pydantic import BaseModel, Field, field_validator, ConfigDict
@@ -69,9 +69,14 @@ class Credential(Base):
     workspace_id = Column(UUID(as_uuid=True), ForeignKey('workspaces.id', ondelete='CASCADE'), nullable=False)
     credential_type_id = Column(Integer, ForeignKey('credential_types.id', ondelete='CASCADE'), nullable=False)
     
-    # Encrypted JSON blob of credential field values
+    # PRD-309: 'internal_encrypted' | 'aws_secrets_manager' | 'azure_key_vault'
+    source_kind = Column(String(32), nullable=False, default='internal_encrypted', server_default='internal_encrypted')
+    # Non-secret vault reference metadata when source_kind != 'internal_encrypted'
+    external_source_config = Column(JSONB().with_variant(JSON(), 'sqlite'), nullable=True)
+
+    # Encrypted JSON blob of credential field values (NULL for external secret sources)
     # e.g., {"host": "localhost", "user": "postgres", "password": "secret"}
-    encrypted_data = Column(Text, nullable=False)
+    encrypted_data = Column(Text, nullable=True)
     
     environment = Column(String(50), default='production', index=True)  # dev, staging, production
     description = Column(Text)
@@ -91,14 +96,18 @@ class Credential(Base):
     
     # Relationships
     credential_type = relationship("CredentialType", back_populates="credentials")
-    # Note: cascade removed - audit logs deleted via database CASCADE to avoid SQLAlchemy type mismatch
-    # Database has ondelete='CASCADE' so audit logs are deleted automatically
+    # PRD-309 D8: audit logs are retained on credential deletion (DB FK ondelete='SET NULL')
     audit_logs = relationship("CredentialAuditLog", back_populates="credential", lazy='noload', passive_deletes=True)
     # Note: tool_assignments relationship removed - AgentToolAssignment.credential_id is optional and may not always reference credentials
     
     # Unique constraint: one credential name per environment
     __table_args__ = (
-        {'extend_existing': True}
+        CheckConstraint(
+            "(source_kind = 'internal_encrypted' AND encrypted_data IS NOT NULL) "
+            "OR (source_kind <> 'internal_encrypted' AND encrypted_data IS NULL AND external_source_config IS NOT NULL)",
+            name='ck_credentials_source_kind_storage',
+        ),
+        {'extend_existing': True},
     )
 
 
@@ -106,14 +115,17 @@ class CredentialAuditLog(Base):
     """
     Audit log for credential operations.
     Tracks all access, modifications, and testing of credentials.
+    Retained (PII-scrubbed) across GDPR workspace erasure (PRD-309 D8).
     """
     __tablename__ = 'credential_audit_logs'
     
     id = Column(Integer, primary_key=True, index=True)
-    credential_id = Column(Integer, ForeignKey('credentials.id', ondelete='CASCADE'), index=True)
+    credential_id = Column(Integer, ForeignKey('credentials.id', ondelete='SET NULL'), nullable=True, index=True)
+    workspace_id = Column(UUID(as_uuid=True), nullable=True, index=True)
     
-    action = Column(String(50), nullable=False, index=True)  # created, updated, deleted, accessed, tested
+    action = Column(String(50), nullable=False, index=True)  # created, updated, deleted, accessed, tested, resolve_external
     user_id = Column(String(255))
+    actor_hash = Column(String(64), nullable=True)
     ip_address = Column(String(45))  # IPv4 or IPv6
     
     success = Column(Boolean)
@@ -126,7 +138,8 @@ class CredentialAuditLog(Base):
     credential = relationship("Credential", back_populates="audit_logs")
     
     __table_args__ = (
-        {'extend_existing': True}
+        Index('ix_credential_audit_logs_workspace_created', 'workspace_id', 'created_at'),
+        {'extend_existing': True},
     )
 
 
@@ -242,10 +255,21 @@ class CredentialTypeResponse(BaseModel):
 
 
 class CredentialCreate(BaseModel):
-    """Create a new credential"""
+    """Create a new credential (internal encrypted or external cloud secret source)."""
     name: str = Field(..., min_length=1, max_length=255, description="User-friendly name")
     credential_type_id: int = Field(..., description="ID of credential type")
-    credential_data: Dict[str, Any] = Field(..., description="Credential field values (will be encrypted)")
+    source_kind: str = Field(
+        default="internal_encrypted",
+        description="internal_encrypted | aws_secrets_manager | azure_key_vault",
+    )
+    credential_data: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Credential field values (required for internal_encrypted; forbidden for external sources)",
+    )
+    external_source_config: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Non-secret vault reference metadata (required for external sources)",
+    )
     environment: str = Field(default="production", description="Target environment")
     description: Optional[str] = Field(None, description="Description")
     tags: Optional[List[str]] = Field(default=[], description="Tags for organization")
@@ -253,22 +277,34 @@ class CredentialCreate(BaseModel):
 
 
 class CredentialUpdate(BaseModel):
-    """Update an existing credential"""
+    """Update an existing credential (server-side partial merge for internal_encrypted)."""
     name: Optional[str] = Field(None, description="New name")
-    credential_data: Optional[Dict[str, Any]] = Field(None, description="Updated credential values")
+    credential_data: Optional[Dict[str, Any]] = Field(None, description="Partial credential values to merge")
+    clear_secrets: Optional[List[str]] = Field(None, description="Secret field names to clear on internal_encrypted")
+    external_source_config: Optional[Dict[str, Any]] = Field(None, description="Updated non-secret vault reference config")
     description: Optional[str] = Field(None, description="Updated description")
     tags: Optional[List[str]] = Field(None, description="Updated tags")
     is_active: Optional[bool] = Field(None, description="Active status")
     expires_at: Optional[datetime] = Field(None, description="Expiration date")
 
 
+class CredentialUse(BaseModel):
+    """A workspace resource currently referencing a credential (PRD-309)."""
+    kind: str
+    id: str
+    name: str
+    href: Optional[str] = None
+
+
 class CredentialResponse(BaseModel):
-    """Credential response with decrypted values for editing"""
+    """Credential response (never returns decrypted secret values — PRD-309 D3)."""
     id: int
     name: str
     credential_type_id: int
     credential_type_name: str
     credential_type_display_name: str
+    source_kind: str = Field(default="internal_encrypted")
+    external_source_config: Optional[Dict[str, Any]] = Field(default=None)
     environment: str
     description: Optional[str]
     tags: List[str]
@@ -281,10 +317,16 @@ class CredentialResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     
-    # Metadata about credential
-    has_credentials: bool = Field(default=True, description="Indicates encrypted data exists")
+    # Metadata about credential (zero plaintext secret readback)
+    has_credentials: bool = Field(default=True, description="Indicates credential data or vault reference exists")
     field_names: List[str] = Field(default=[], description="List of field names")
-    credential_data: Optional[Dict[str, Any]] = Field(default=None, description="Decrypted credential values for editing")
+    plain_fields: Dict[str, Any] = Field(default_factory=dict, description="Non-secret field values only")
+    secrets_set: List[str] = Field(default_factory=list, description="Names of secret fields currently populated")
+    used_by: List[CredentialUse] = Field(default_factory=list, description="Resources referencing this credential")
+    credential_data: Optional[Dict[str, Any]] = Field(
+        default=None,
+        description="Deprecated: always None on PRD-309 responses; secrets are never returned over HTTP",
+    )
 
     # Integration-bridge result (populated when saving a credential type that
     # has a backend bridge — e.g. Shopify → Composio). Frontend uses this to
@@ -315,15 +357,17 @@ class CredentialTestResponse(BaseModel):
 class CredentialAuditLogResponse(BaseModel):
     """Audit log entry"""
     id: int
-    credential_id: str
-    tool_id: Optional[str]
+    credential_id: Optional[str] = None
+    workspace_id: Optional[str] = None
+    tool_id: Optional[str] = None
     action: str
-    user_id: Optional[str]
-    ip_address: Optional[str]
-    success: Optional[bool]
-    error_message: Optional[str]
-    details: Optional[Dict[str, Any]] = Field(None, alias='metadata')
-    created_at: datetime = Field(alias='timestamp')
+    user_id: Optional[str] = None
+    actor_hash: Optional[str] = None
+    ip_address: Optional[str] = None
+    success: Optional[bool] = None
+    error_message: Optional[str] = None
+    details: Optional[Dict[str, Any]] = Field(default=None, alias='metadata')
+    created_at: datetime
     
     model_config = ConfigDict(from_attributes=True, populate_by_name=True)
 

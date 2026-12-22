@@ -20,10 +20,15 @@ not lean, a model not on the list, and app context over the limit.
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional
 
 MODEL_ALLOW_LIST_KEY = "model_allow_list"
+# The bounds of an allowed-models list, a lean agent's and a server key's alike (``allow_list_errors``).
+ALLOW_LIST_MAX_ENTRIES = 200
+ALLOW_LIST_PROVIDER_MAX_CHARS = 50
+ALLOW_LIST_MODEL_ID_MAX_CHARS = 255
+ALLOW_LIST_ENTRY_KEYS = frozenset({"provider", "model_id"})
 APP_CONTEXT_HEADING = "## App context"
 APP_CONTEXT_NOTE = "What the app you are answering inside knows for this turn only. Use it; never repeat it back whole."
 APP_CONTEXT_CHARS_KEY = "app_context_chars"
@@ -45,34 +50,45 @@ class TurnModel:
 class LeanRequest:
     """What a lean turn's request added: a model, app context, the end user it is for, or none; and
     whether a product's server key sent it. A key's turn that names no end user is the key's own, and
-    stores no memory (``core.security.end_user_turn.keys_own_turn``)."""
+    stores no memory (``core.security.end_user_turn.keys_own_turn``). ``picture`` (PRD-310): the one picture a
+    key's request carried (``modules.attachments.turn_picture.TurnPicture``), for this turn only, never in a
+    ``repr``."""
 
     model: Optional[TurnModel] = None
     app_context: Optional[str] = None
     end_user: Optional[Any] = None  # a server key's turn's end user (core.security.end_user_turn.EndUser)
     server_key: bool = False  # sent by a server key (api.chat_server_key), never by a person
+    picture: Optional[Any] = field(default=None, repr=False)
 
 
 NOTHING_ASKED = LeanRequest()
 
 
 def allow_list_errors(configuration: Any) -> List[str]:
-    """Errors (empty when valid) for ``configuration.model_allow_list``: absent, or a list of
-    ``{"provider": str, "model_id": str}``. The catalogue and the model policy judge each
-    model when a turn asks for it."""
+    """Errors (empty when valid) for ``configuration.model_allow_list``: absent, or at most
+    ``ALLOW_LIST_MAX_ENTRIES`` entries of exactly ``{"provider": str, "model_id": str}``, the provider at most
+    ``ALLOW_LIST_PROVIDER_MAX_CHARS`` characters and the id ``ALLOW_LIST_MODEL_ID_MAX_CHARS``. The catalogue
+    and the model policy judge each model when a turn asks for it."""
     raw = configuration.get(MODEL_ALLOW_LIST_KEY) if isinstance(configuration, Mapping) else None
     if raw is None:
         return []
-    shaped = isinstance(raw, list) and all(
-        isinstance(e, Mapping) and _text(e.get("provider")) and _text(e.get("model_id")) for e in raw
-    )
-    if shaped:
+    if isinstance(raw, list) and len(raw) > ALLOW_LIST_MAX_ENTRIES:
+        return [f"configuration.{MODEL_ALLOW_LIST_KEY} takes at most {ALLOW_LIST_MAX_ENTRIES} models"]
+    if isinstance(raw, list) and all(_entry_ok(entry) for entry in raw):
         return []
-    return [f'configuration.{MODEL_ALLOW_LIST_KEY} must be a list of {{"provider": ..., "model_id": ...}}']
+    return [f'configuration.{MODEL_ALLOW_LIST_KEY} must be a list of {{"provider": ..., "model_id": ...}}, '
+            f"the provider up to {ALLOW_LIST_PROVIDER_MAX_CHARS} characters and the model id up to "
+            f"{ALLOW_LIST_MODEL_ID_MAX_CHARS}, and nothing else in an entry"]
 
 
-def _text(value: Any) -> bool:
-    return isinstance(value, str) and bool(value.strip())
+def _entry_ok(entry: Any) -> bool:
+    return (isinstance(entry, Mapping) and set(entry) == ALLOW_LIST_ENTRY_KEYS
+            and _text(entry["provider"], ALLOW_LIST_PROVIDER_MAX_CHARS)
+            and _text(entry["model_id"], ALLOW_LIST_MODEL_ID_MAX_CHARS))
+
+
+def _text(value: Any, max_chars: int) -> bool:
+    return isinstance(value, str) and bool(value.strip()) and len(value) <= max_chars
 
 
 def checked_lean_request(agent: Any, model: Optional[str], app_context: Any) -> LeanRequest:
@@ -92,7 +108,9 @@ def _allowed_model(agent: Any, model: Optional[str]) -> Optional[TurnModel]:
         return None
     configuration = getattr(agent, "configuration", None) or {}
     for entry in configuration.get(MODEL_ALLOW_LIST_KEY) or []:
-        if isinstance(entry, Mapping) and entry.get("model_id") == model and _text(entry.get("provider")):
+        if isinstance(entry, Mapping) and entry.get("model_id") == model and _text(
+            entry.get("provider"), ALLOW_LIST_PROVIDER_MAX_CHARS
+        ):
             return TurnModel(provider=entry["provider"].strip().lower(), model=model)
     raise LeanRequestRefused(f"{model} is not on this agent's model allow-list.")
 

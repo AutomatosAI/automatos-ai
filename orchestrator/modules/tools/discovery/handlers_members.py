@@ -23,6 +23,8 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from core.workspaces.owner import owner_member_user_id
+from modules.tools.discovery.team_key_view import lists_as_a_key_reads
+from modules.tools.discovery.team_key_writes import recorded_as_the_key, removes_as_the_key
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +54,7 @@ def _audit(db: Session, workspace_id: UUID, user_id: Optional[int], action: str,
         logger.error("[members] audit write failed for %s: %s", action, exc)
 
 
+@lists_as_a_key_reads  # PRD-299 US-301: a key reads no internal account id
 async def list_members(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """List active members of this workspace with their roles."""
     try:
@@ -85,14 +88,46 @@ async def list_members(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
         return {"success": False, "error": str(exc)}
 
 
+def _driving_actor_role(
+    db: Session,
+    workspace_id: UUID,
+    params: Dict[str, Any],
+    inviter_internal_id: int,
+) -> str:
+    """Resolve the role driving an invitation; fails closed (never returns None)."""
+    from modules.policy.roles import WorkspaceRole
+
+    if params.get("_driving_super_admin") is True:
+        return "super_admin"
+    if params.get("_driving_user_id") is None:
+        # Autonomous / non-human runs may invite editors/viewers, never escalate to admin.
+        return WorkspaceRole.ADMIN.value
+    from core.workspaces.models import WorkspaceMember
+
+    row = (
+        db.query(WorkspaceMember.role)
+        .filter(
+            WorkspaceMember.workspace_id == workspace_id,
+            WorkspaceMember.user_id == inviter_internal_id,
+            WorkspaceMember.is_active == True,  # noqa: E712
+        )
+        .first()
+    )
+    if row and row[0]:
+        return str(row[0])
+    if owner_member_user_id(db, workspace_id) == inviter_internal_id:
+        return WorkspaceRole.OWNER.value
+    return ""
+
+
 async def invite_member(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Invite a new member — delegates to the canonical router-extracted flow."""
+    from core.workspaces.invitations import DEFAULT_INVITE_ROLE, INVITATIONS_OFF, invitations_available
+
     email = (params.get("email") or "").strip()
-    role = params.get("role") or "viewer"
+    role = params.get("role") or DEFAULT_INVITE_ROLE
     if not email:
         return {"success": False, "error": "email is required"}
-
-    from core.workspaces.invitations import INVITATIONS_OFF, invitations_available
 
     if not invitations_available():  # PRD-277 §4: nothing is stored, nothing is sent to Clerk
         return {"success": False, "error": INVITATIONS_OFF}
@@ -100,7 +135,8 @@ async def invite_member(db: Session, workspace_id: UUID, params: Dict[str, Any])
     try:
         # F148: the person the call is made for sends the invitation (as REST
         # records its caller); the owner only when a lane names nobody.
-        inviter_internal_id = params.get("_driving_user_id") or owner_member_user_id(db, workspace_id)
+        driver = params.get("_driving_user_id")
+        inviter_internal_id = driver if driver is not None else owner_member_user_id(db, workspace_id)
         if inviter_internal_id is None:
             return {
                 "success": False,
@@ -115,6 +151,7 @@ async def invite_member(db: Session, workspace_id: UUID, params: Dict[str, Any])
             email=email,
             role=role,
             inviter_internal_id=inviter_internal_id,
+            actor_role=_driving_actor_role(db, workspace_id, params, inviter_internal_id),
         )
 
         # The token is the invite secret (embedded in the Clerk email link) —
@@ -199,8 +236,16 @@ async def set_member_role(db: Session, workspace_id: UUID, params: Dict[str, Any
         return {"success": False, "error": str(exc)}
 
 
+def _remover(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Optional[int]:
+    """Who a removal's audit row names on a person's or an agent's turn: the person the call is made for
+    (``_driving_user_id``, which the executor stamps and never takes from the caller), else the owner."""
+    return params.get("_driving_user_id") or owner_member_user_id(db, workspace_id)
+
+
+@removes_as_the_key  # PRD-299 US-302: a key's removal is put to its rule again, and answered as a key reads it
 async def remove_member(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Deactivate a member's workspace membership. The owner can never be removed."""
+    """Deactivate a member's workspace membership through the people service (``core.auth.people``, as the
+    Team page's removal does): never the owner's, never another workspace's."""
     member_id = params.get("member_id")
     if member_id is None:
         return {"success": False, "error": "member_id is required"}
@@ -209,34 +254,18 @@ async def remove_member(db: Session, workspace_id: UUID, params: Dict[str, Any])
     except (TypeError, ValueError):
         return {"success": False, "error": f"member_id must be an integer, got {member_id!r}"}
 
+    from core.auth import people
+
     try:
-        from core.workspaces.models import WorkspaceMember
-        from modules.policy.roles import WorkspaceRole
-
-        member = (
-            db.query(WorkspaceMember)
-            .filter(
-                WorkspaceMember.id == member_id,
-                WorkspaceMember.workspace_id == workspace_id,
-            )
-            .first()
-        )
-        if not member:
-            return {"success": False, "error": "Member not found in this workspace"}
-
-        if member.role == WorkspaceRole.OWNER.value:
-            return {"success": False, "error": "Cannot remove the workspace owner"}
-
-        member.is_active = False
-        db.commit()
-
-        _audit(
-            db, workspace_id, owner_member_user_id(db, workspace_id),
-            "member:removed", resource_id=member.id,
-            details={"removed_user_id": member.user_id},
-        )
-
+        member = people.end_membership(db, workspace_id, member_id)
+        if not recorded_as_the_key(db, workspace_id, member):  # PRD-299: a key's removal is the key's
+            _audit(db, workspace_id, _remover(db, workspace_id, params), "member:removed",
+                   resource_id=member.id, details={"removed_user_id": member.user_id})
         return {"success": True, "member_id": member.id, "removed_user_id": member.user_id}
+    except people.MemberNotFound:
+        return {"success": False, "error": "Member not found in this workspace"}
+    except people.MembershipRefused as refused:
+        return {"success": False, "error": str(refused)}
     except Exception as exc:
         db.rollback()
         logger.error("[members] remove_member failed: %s", exc, exc_info=True)

@@ -125,8 +125,8 @@ export function OrgChartTab() {
         <OrgChartCanvas
           agents={filteredNodes}
           edges={filteredEdges}
-          onAgentSelect={(id) => {
-            // Could open agent details modal
+          onAgentSelect={() => {
+            // Selecting a node opens nothing; the agent page is reached from the Roster
           }}
           className="w-full h-full"
         />

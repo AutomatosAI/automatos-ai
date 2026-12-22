@@ -45,6 +45,10 @@ class WhatsAppDriver(ChannelDriver):
     optional_config = (
         ("verify_token", "Verify Token", "Webhook GET handshake string"),
     )
+    account_keys = ("verified_name", "display_phone_number")  # the business name, else its number
+    # Meta posts messages to the callback address set in the Meta app's settings; no API call here changes it.
+    receives_at_workspace_address = True
+    address_change_step = "Copy its new address from Channels into your Meta app's WhatsApp webhook settings."
 
     async def verify(self, *, workspace_id: str, config: Mapping[str, Any]) -> VerifyResult:
         phone_id = str(config.get("phone_number_id") or "").strip()

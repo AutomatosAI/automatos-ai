@@ -31,6 +31,8 @@ import { PRIORITY_CONFIG, STATUS_CONFIG } from '@/types/board'
 import { useUpdateTaskStatus, useRunTask } from '@/hooks/use-board-tasks'
 import { useRouter } from 'next/navigation'
 import { cn } from '@/lib/utils'
+import { sectionHref } from '@/lib/command-center/sections'
+import { useCanAct } from '@/components/command-center/use-can-act'
 
 interface BoardTaskViewerProps {
   task: BoardTask | null
@@ -247,6 +249,7 @@ function MetaItem({ icon, label, children }: { icon: React.ReactNode; label: str
 
 function BlockedContent({ task, onStatusChange }: { task: BoardTask; onStatusChange: (status: string) => void }) {
   const grantApproval = useGrantApproval()
+  const canAct = useCanAct()  // PRD-292 §4.10: a viewer reads the panel; Approve and Move are not drawn
   const { grantId, line } = blockedLine(task.blocked_reason)  // PRD-268 US-C20b: the rule, in words
   const reason = stageReason(task)  // PRD-252 R3: what it waits for, in words
   return (
@@ -254,11 +257,11 @@ function BlockedContent({ task, onStatusChange }: { task: BoardTask; onStatusCha
       <div className="rounded-lg border border-[hsl(var(--warning))]/40 bg-[hsl(var(--warning))]/10 p-4 space-y-3" data-testid="blocked-banner">
         <p className="text-sm font-medium">
           <span className="mr-2 text-[10px] font-semibold uppercase tracking-wider">{reason?.chip}</span>
-          {grantId ? `Waiting for your approval (grant #${grantId})` : reason?.says}
+          {grantId ? (canAct ? 'Waiting for your approval' : 'Waiting for an approval') : reason?.says}
         </p>
         {line && <p className="text-xs text-muted-foreground" data-testid="blocked-line">{line}</p>}
         <div className="flex flex-wrap items-center gap-2">
-          {grantId && (
+          {canAct && grantId && (
             <Button
               size="sm"
               disabled={grantApproval.isLoading}
@@ -267,19 +270,23 @@ function BlockedContent({ task, onStatusChange }: { task: BoardTask; onStatusCha
                 onError: (err) => toast.error(err instanceof Error ? err.message : 'Could not grant the approval'),
               })}
             >
-              {grantApproval.isLoading ? 'Approving…' : `Approve #${grantId}`}
+              {grantApproval.isLoading ? 'Approving…' : 'Approve'}
             </Button>
           )}
-          <Button size="sm" variant="outline" onClick={() => onStatusChange('in_progress')}>
-            Move to In Progress
-          </Button>
-          <Link href="/command-center" className="text-xs text-muted-foreground hover:text-foreground">
+          {canAct && (
+            <Button size="sm" variant="outline" onClick={() => onStatusChange('in_progress')}>
+              Move to In Progress
+            </Button>
+          )}
+          <Link href={sectionHref('governance') as any} className="text-xs text-muted-foreground hover:text-foreground">
             Open Command Center → Governance
           </Link>
         </div>
-        <p className="text-xs text-muted-foreground">
-          Moving the ticket to In Progress or pressing Run Now counts as your approval too; the policy only holds tickets nobody clicked.
-        </p>
+        {canAct && (
+          <p className="text-xs text-muted-foreground">
+            Moving the ticket to In Progress or pressing Run Now counts as your approval too; the policy only holds tickets nobody clicked.
+          </p>
+        )}
       </div>
       {task.description && (
         <div>
@@ -399,6 +406,7 @@ function ReviewContent({ task, onDecided }: { task: BoardTask; onDecided: () => 
   // D6: a mission's card and its steps are decided on the mission, never by ticket verdict;
   // F242: except a step the owner asked to check, which waits for their Approve or Reject
   const missionDecides = isMissionTicket(task) && task.review_reason !== 'asked'
+  const canAct = useCanAct()  // PRD-292 §4.10: a viewer reads the result; the verdict buttons are not drawn
   return (
     <div className="space-y-6">
       {/* Review banner */}
@@ -467,13 +475,14 @@ function ReviewContent({ task, onDecided }: { task: BoardTask; onDecided: () => 
 
       {/* PRD-252 R2: Reject with the owner's words, or Approve, named for what it does.
           D6: a mission's plan is decided with the mission's own buttons; a step is its mission's to check. */}
-      {missionDecides ? <MissionVerdict task={task} onDecided={onDecided} /> : <ReviewVerdict task={task} onDecided={onDecided} />}
+      {canAct && (missionDecides ? <MissionVerdict task={task} onDecided={onDecided} /> : <ReviewVerdict task={task} onDecided={onDecided} />)}
     </div>
   )
 }
 
 function DoneContent({ task, onStatusChange }: { task: BoardTask; onStatusChange: (status: string) => void }) {
   const isFailed = task.error_message != null
+  const canAct = useCanAct()  // PRD-292 §4.10: no Re-run for a viewer
 
   return (
     <div className="space-y-6">
@@ -551,7 +560,7 @@ function DoneContent({ task, onStatusChange }: { task: BoardTask; onStatusChange
       </div>
 
       {/* Actions */}
-      {task.type !== 'playbook' && (
+      {canAct && task.type !== 'playbook' && (
         <div className="flex gap-3 pt-2 border-t border-border/30">
           <Button
             variant="outline"
@@ -638,12 +647,32 @@ function ExecutionKitchenLink({ task, onClose }: { task: BoardTask; onClose: () 
   )
 }
 
+/** PRD-161 S5: Run Now — dispatch a failed, idle or blocked task through the board loop. Not drawn for a viewer (PRD-292 §4.10). */
+function RunNow({ task }: { task: BoardTask }) {
+  const runTask = useRunTask()
+  const canAct = useCanAct()
+  const runnable = ['assigned', 'inbox', 'failed', 'blocked'].includes(task.status)
+  if (!canAct || !runnable) return null
+  return (
+    <div className="mt-4">
+      <Button onClick={() => runTask.mutate({ taskId: task.id })} disabled={runTask.isPending || !task.assignee} className="w-full">
+        <Play className="w-4 h-4 mr-2" />
+        {runTask.isPending ? 'Dispatching…' : 'Run Now'}
+      </Button>
+      {!task.assignee && (
+        <p className="text-xs text-muted-foreground mt-1.5 text-center">
+          Assign an agent to run this task.
+        </p>
+      )}
+    </div>
+  )
+}
+
 // ── Main Modal ──────────────────────────────────────────────────────
 
 export function BoardTaskViewer({ task: propTask, open, onOpenChange, focusQuestionId }: BoardTaskViewerProps) {
   const task = useLiveTask(propTask)
   const updateStatus = useUpdateTaskStatus()
-  const runTask = useRunTask()
 
   if (!task) return null
 
@@ -656,16 +685,6 @@ export function BoardTaskViewer({ task: propTask, open, onOpenChange, focusQuest
       onOpenChange(false)
     }
   }
-
-  // PRD-161 S5: re-dispatch a failed/idle/blocked task on demand.
-  const handleRunNow = () => {
-    runTask.mutate({ taskId: task.id })
-  }
-  const canRunNow =
-    task.status === 'assigned' ||
-    task.status === 'inbox' ||
-    task.status === 'failed' ||
-    task.status === 'blocked'
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -743,24 +762,7 @@ export function BoardTaskViewer({ task: propTask, open, onOpenChange, focusQuest
             </div>
           )}
 
-          {/* PRD-161 S5: Run Now — dispatch the task immediately through the board loop. */}
-          {canRunNow && (
-            <div className="mt-4">
-              <Button
-                onClick={handleRunNow}
-                disabled={runTask.isPending || !task.assignee}
-                className="w-full"
-              >
-                <Play className="w-4 h-4 mr-2" />
-                {runTask.isPending ? 'Dispatching…' : 'Run Now'}
-              </Button>
-              {!task.assignee && (
-                <p className="text-xs text-muted-foreground mt-1.5 text-center">
-                  Assign an agent to run this task.
-                </p>
-              )}
-            </div>
-          )}
+          <RunNow task={task} />
 
           {/* Deep link to Execution Kitchen for recipe tasks */}
           <div className="mt-4">

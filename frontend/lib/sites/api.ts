@@ -142,8 +142,8 @@ export async function startShopifyOrdersSync(
   opts: { days?: number; minSupport?: number } = {},
 ): Promise<ShopifyOrdersSyncStatus> {
   const params = new URLSearchParams({ workspace_id: workspaceId });
-  if (opts.days) params.set('days', String(opts.days));
-  if (opts.minSupport) params.set('min_support', String(opts.minSupport));
+  if (opts.days !== undefined) params.set('days', String(opts.days));
+  if (opts.minSupport !== undefined) params.set('min_support', String(opts.minSupport));
   return apiClient.post<ShopifyOrdersSyncStatus>(
     `/api/shopify/sync/orders/start?${params.toString()}`,
     {},

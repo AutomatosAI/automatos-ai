@@ -10,14 +10,15 @@
  * owner or admin. The answer is install-wide, and discovery's push.expo reads the same stored
  * setting (services/push/consent.py), so it says the same after a change.
  *
- * Settings → Phones & devices shows the answer as a switch (push-consent-switch.tsx), and "Pair a
+ * Settings → Phones & devices shows the answer as a switch on the operator's card "For the whole
+ * install" (components/settings/sections/phones-devices/push-consent-card.tsx), and "Pair a
  * phone" asks once, before its first code, while the answer was never given
  * (useAskOnceBeforePairing). Both read one cached answer: once the question is answered, the
  * switch shows it and the question is never asked again. A read that fails (403, 503) asks
  * nothing: the server never shows "could not read" as "not answered", and neither does Studio.
  *
  * PRD-277 US-601: an enterprise install reads and answers it too, and there it is an install
- * admin's decision: anyone else's read is 403, so the switch stays hidden and "Pair a phone" mints
+ * admin's decision: anyone else's read is 403, so the switch is locked and "Pair a phone" mints
  * without asking. The PUT needs a fresh sign-in there, so a step-up refusal sends the browser to
  * sign in again (lib/enterprise/step-up.ts); local answers at once, as before.
  */

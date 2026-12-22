@@ -96,6 +96,7 @@ def rig(monkeypatch, new_session):
     monkeypatch.setattr(config, "SUGGESTION_PUSH_ENABLED", True)
     monkeypatch.setattr(manager, "read_system_setting",
                         lambda category, key: "live" if (category, key) == ("proactive", "mode") else None)
+    monkeypatch.setattr("services.proactive.switches._mode_setting", lambda: "live")
     monkeypatch.setattr(auto_message, "send_soon", lambda coro, *, what: coro.close())
     monkeypatch.setattr(delivery, "_now", lambda: state.now)
     monkeypatch.setattr(fanout, "_deliver_off_loop",

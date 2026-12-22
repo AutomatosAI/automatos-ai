@@ -1,5 +1,5 @@
 /**
- * PRD-265 W2 — after a payment in the Billing tab, waiting for it to land.
+ * PRD-265 W2 — after a payment in the Billing section, waiting for it to land.
  *
  * Stripe confirms a payment in the page at once, but the plan and the credits change when
  * Stripe's webhook reaches the API, usually within seconds. So after a payment the tab asks

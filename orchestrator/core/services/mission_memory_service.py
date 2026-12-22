@@ -10,6 +10,10 @@ Writes two places via UnifiedMemoryService:
   extraction and semantic retrieval
 - L2 short-term (Postgres) with content_type="mission_summary", importance=0.7
   (completed) or 0.8 (failed) so failures promote to L3 faster
+
+PRD-299 Wave 2: what is kept of a Mission a server key started opens saying a server key
+asked for it and carries the key as ``written_by`` (``_by_a_key``), so it is recalled as
+stored through a key, never as the owner's words. Any other Mission is kept as before.
 """
 
 from __future__ import annotations
@@ -17,7 +21,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -29,6 +33,16 @@ from modules.memory.unified_memory_service import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _by_a_key(run: OrchestrationRun) -> Tuple[str, Dict[str, str]]:
+    """The opening words and the metadata that mark what is kept of a Mission a server key started
+    (``services.mission_key_record``); ("", {}) for any other Mission."""
+    from modules.memory.injection_filter import WRITTEN_BY_KEY
+    from services.mission_key_record import KEYS_MISSION_MEMORY, memory_written_by
+
+    key = memory_written_by(run.config)
+    return (KEYS_MISSION_MEMORY, {WRITTEN_BY_KEY: key}) if key else ("", {})
 
 
 class MissionMemoryService:
@@ -64,7 +78,8 @@ class MissionMemoryService:
             raise ValueError(f"Mission run not found: {run_id}")
 
         workspace_id = str(run.workspace_id)
-        narrative = self._build_narrative(run, outcome, failure_reason)
+        opening, mark = _by_a_key(run)
+        narrative = opening + self._build_narrative(run, outcome, failure_reason)
 
         errors: List[str] = []
         l3_ok = False
@@ -79,7 +94,7 @@ class MissionMemoryService:
                 messages=[
                     {
                         "role": "user",
-                        "content": f"Mission: {(run.goal or '')[:500]}",
+                        "content": f"{opening}Mission: {(run.goal or '')[:500]}",
                     },
                     {
                         "role": "assistant",
@@ -91,6 +106,7 @@ class MissionMemoryService:
                     "run_id": str(run.id),
                     "outcome": outcome,
                     "workspace_id": workspace_id,
+                    **mark,
                 },
             )
             l3_ok = not l3_result.get("error") if isinstance(l3_result, dict) else True
@@ -113,6 +129,7 @@ class MissionMemoryService:
                     "outcome": outcome,
                     "goal": (run.goal or "")[:500],
                     "failure_reason": (failure_reason or "")[:500] if failure_reason else None,
+                    **mark,
                 },
             )
         except Exception as e:
@@ -161,7 +178,8 @@ class MissionMemoryService:
             raise ValueError(f"OrchestrationRun not found for task.run_id={task.run_id}")
 
         workspace_id = str(run.workspace_id)
-        narrative = self._build_task_failure_narrative(run, task)
+        opening, mark = _by_a_key(run)
+        narrative = opening + self._build_task_failure_narrative(run, task)
 
         errors: List[str] = []
         l3_ok = False
@@ -176,7 +194,7 @@ class MissionMemoryService:
                 messages=[
                     {
                         "role": "user",
-                        "content": f"Task failed: {(task.title or '')[:300]}",
+                        "content": f"{opening}Task failed: {(task.title or '')[:300]}",
                     },
                     {
                         "role": "assistant",
@@ -190,6 +208,7 @@ class MissionMemoryService:
                     "workspace_id": workspace_id,
                     "failure_reason_code": task.failure_reason_code,
                     "attempts": task.attempt_number or 0,
+                    **mark,
                 },
             )
             l3_ok = not l3_result.get("error") if isinstance(l3_result, dict) else True
@@ -216,6 +235,7 @@ class MissionMemoryService:
                     "attempts": task.attempt_number or 0,
                     "max_retries": task.max_retries,
                     "agent_id": str(task.assigned_agent_id) if task.assigned_agent_id else None,
+                    **mark,
                 },
             )
         except Exception as e:
@@ -263,7 +283,8 @@ class MissionMemoryService:
             raise ValueError(f"OrchestrationRun not found for task.run_id={task.run_id}")
 
         workspace_id = str(run.workspace_id)
-        narrative = self._build_retry_recovery_narrative(run, task)
+        opening, mark = _by_a_key(run)
+        narrative = opening + self._build_retry_recovery_narrative(run, task)
 
         errors: List[str] = []
         l2_id: Optional[str] = None
@@ -280,6 +301,7 @@ class MissionMemoryService:
                     "task_title": (task.title or "")[:300],
                     "attempts_taken": attempts,
                     "agent_id": str(task.assigned_agent_id) if task.assigned_agent_id else None,
+                    **mark,
                 },
             )
         except Exception as e:

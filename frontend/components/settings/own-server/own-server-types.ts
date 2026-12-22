@@ -2,9 +2,9 @@
  * PRD-285 §5.4: the models on a workspace's own model server, as the routes under
  * `/api/marketplace/llm/own-server/` send and take them.
  *
- * The models already added are not a separate list: they are the rows of
- * `GET /api/marketplace/llm/installed` whose `serving_provider` is `own_server`
- * (`useWorkspaceModels`), so the agent model picker sees an add or a remove at once.
+ * The models already added are not a separate list: they are the catalogue's rows on `own_server`
+ * (`GET /api/marketplace/llm/catalog?provider=own_server`, `useAddedServerModels`), so the model popup
+ * sees an add or a remove at once.
  */
 
 /** The provider slug of "Your own model server". */
@@ -35,6 +35,8 @@ interface OwnServerModelFields {
   context_window?: number
   supports_functions?: boolean
   supports_vision?: boolean
+  /** It thinks before it answers: an agent's thinking level is sent to it. */
+  supports_reasoning?: boolean
   display_name?: string
 }
 
@@ -57,6 +59,7 @@ export interface ServerModelFormValues {
   max_output_tokens: string
   supports_functions: boolean
   supports_vision: boolean
+  supports_reasoning: boolean
 }
 
 /** The form open in the dialog: a model to add, or an added one (its row `id`) to change. */

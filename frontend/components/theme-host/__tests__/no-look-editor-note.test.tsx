@@ -18,6 +18,10 @@
  * how to get a theme (Marketplace › Themes) instead; with one to choose, and before the installs
  * are known, it keeps the page's line. Outside a workspace it asks for nothing.
  *
+ * PRD-301 (US-301): under Studio itself, /looks opens Settings › You › Look (router replace) instead of the
+ * note; under Classic and under an installed theme (failed, without the slot, or narrow) it is as before.
+ * /looks/style is unchanged.
+ *
  * Replaces components/looks/__tests__/play-only-route.test.tsx in the core test ledger. The real
  * pages render under the real style provider and slot hooks, with the theme host's value as its
  * provider gives it; MainLayout (the frame) is stood in for.
@@ -34,6 +38,8 @@ vi.mock('@/components/workspace-provider', () => ({
   useWorkspaceOptional: () => (ws.id === null ? null : { workspace: { id: ws.id } }),
   useWorkspace: () => ({ workspace: ws.id === null ? null : { id: ws.id } }),
 }))
+const router = vi.hoisted(() => ({ replace: vi.fn(), push: vi.fn() }))
+vi.mock('next/navigation', () => ({ useRouter: () => router }))
 vi.mock('@/components/layout/main-layout', () => ({
   MainLayout: ({ children, fullBleed }: { children: ReactNode; fullBleed?: boolean }) => (
     <div data-testid="main-layout" data-full-bleed={fullBleed ? 'true' : 'false'}>
@@ -78,23 +84,26 @@ interface PageCase {
   readonly noThemeNote: string
   /** The test id of the fixture theme's screen in the page's slot. */
   readonly screenTestId: string
+  /** The core styles the page shows its note under (PRD-301: /looks opens Settings › Look under Studio). */
+  readonly noteStyles: readonly UiStyle[]
 }
 
 const PAGES: ReadonlyArray<readonly [string, PageCase]> = [
   [
     '/looks (lookEditor@1)',
-    { Page: LooksPage, title: LOOKS_TITLE, note: LOOKS_NOTE, noThemeNote: LOOKS_NO_THEME_NOTE, screenTestId: FIXTURE_THEME_TEST_IDS.lookEditor },
+    {
+      Page: LooksPage, title: LOOKS_TITLE, note: LOOKS_NOTE, noThemeNote: LOOKS_NO_THEME_NOTE,
+      screenTestId: FIXTURE_THEME_TEST_IDS.lookEditor, noteStyles: ['classic'],
+    },
   ],
   [
     '/looks/style (styleSheet@1)',
     {
       Page: LookStylePage, title: STYLE_SHEET_TITLE, note: STYLE_SHEET_NOTE, noThemeNote: STYLE_SHEET_NO_THEME_NOTE,
-      screenTestId: FIXTURE_THEME_TEST_IDS.styleSheet,
+      screenTestId: FIXTURE_THEME_TEST_IDS.styleSheet, noteStyles: ['classic', 'studio'],
     },
   ],
 ]
-
-const CORE_STYLES: readonly UiStyle[] = ['classic', 'studio']
 
 /** A narrow window (a phone's, or one just under the theme's width), while a test sets one. */
 let phone: WindowWidth | null = null
@@ -112,6 +121,11 @@ function renderPage({ Page }: PageCase, style: UiStyle, host: ThemeHostContextVa
       </UiStyleProvider>
     </ThemeHostContext.Provider>,
   )
+}
+
+/** The last core style the page shows its note under: Studio for /looks/style, Classic for /looks. */
+function noteStyleOf(page: PageCase): UiStyle {
+  return page.noteStyles[page.noteStyles.length - 1]
 }
 
 function layout(): HTMLElement {
@@ -145,13 +159,15 @@ afterEach(() => {
   phone = null
   window.localStorage.clear()
   ws.id = null
+  router.replace.mockReset()
   vi.restoreAllMocks()
 })
 
 describe.each(PAGES)('%s', (_path, page) => {
-  it.each(CORE_STYLES)('under %s shows the note: the title, the line, no switch', (style) => {
+  it.each(page.noteStyles)('under %s shows the note: the title, the line, no switch', (style) => {
     renderPage(page, style, fixtureThemeHost('off'))
     expectNote(page, page.note)
+    expect(router.replace).not.toHaveBeenCalled()
   })
 
   it('under an installed theme that failed to load (Studio shows) shows the note', () => {
@@ -229,7 +245,7 @@ async function settle(): Promise<void> {
   })
 }
 
-/** The page in workspace ws-1, under Studio, with `installs` as the workspace's installs. */
+/** The page in workspace ws-1, under the last core style it shows its note under, with `installs` as the workspace's installs. */
 function renderInWorkspace(page: PageCase, installs: readonly InstalledTheme[]) {
   ws.id = 'ws-1'
   const listed = vi.spyOn(apiClient, 'getInstalledThemes').mockResolvedValue({ installs: [...installs] })
@@ -237,7 +253,7 @@ function renderInWorkspace(page: PageCase, installs: readonly InstalledTheme[]) 
   render(
     <QueryClientProvider client={client}>
       <ThemeHostContext.Provider value={fixtureThemeHost('off')}>
-        <UiStyleProvider initialStyle="studio">
+        <UiStyleProvider initialStyle={noteStyleOf(page)}>
           <page.Page />
         </UiStyleProvider>
       </ThemeHostContext.Provider>
@@ -272,8 +288,28 @@ describe.each(PAGES)('%s in a workspace (W-A8)', (_path, page) => {
 
   it('outside a workspace asks for no installs and keeps the line', () => {
     const listed = vi.spyOn(apiClient, 'getInstalledThemes')
-    renderPage(page, 'studio', fixtureThemeHost('off'))
+    renderPage(page, noteStyleOf(page), fixtureThemeHost('off'))
     expectNote(page, page.note)
     expect(listed).not.toHaveBeenCalled()
+  })
+})
+
+describe('/looks under Studio itself (PRD-301 US-301)', () => {
+  const looks = PAGES[0][1]
+
+  it('opens Settings › You › Look in place of the page, with no note', () => {
+    renderPage(looks, 'studio', fixtureThemeHost('off'))
+    expect(router.replace).toHaveBeenCalledWith('/settings/look')
+    expect(screen.queryByRole('region', { name: looks.title })).toBeNull()
+    expect(screen.queryByText(looks.note)).toBeNull()
+  })
+
+  it('stays where it is under Classic, under an installed theme, and under one that failed', () => {
+    renderPage(looks, 'classic', fixtureThemeHost('off'))
+    cleanup()
+    renderPage(looks, FIXTURE_THEME_STYLE, fixtureThemeHost())
+    cleanup()
+    renderPage(looks, FIXTURE_THEME_STYLE, fixtureThemeHost('failed'))
+    expect(router.replace).not.toHaveBeenCalled()
   })
 })

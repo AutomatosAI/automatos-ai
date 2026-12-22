@@ -14,9 +14,9 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/deliverables/studio/deliverables-studio.tsx](frontend/components/deliverables/studio/deliverables-studio.tsx)
 - [frontend/components/ui/__tests__/theme-toggle.test.tsx](frontend/components/ui/__tests__/theme-toggle.test.tsx)
 - [frontend/hooks/use-studio-theme.ts](frontend/hooks/use-studio-theme.ts)
-- [frontend/lib/__tests__/studio-menu-consistency.test.ts](frontend/lib/__tests__/studio-menu-consistency.test.ts)
 - [frontend/lib/deliverables/tabs.ts](frontend/lib/deliverables/tabs.ts)
-- [frontend/lib/studio-menu.ts](frontend/lib/studio-menu.ts)
+- [frontend/lib/menu/active.ts](frontend/lib/menu/active.ts)
+- [orchestrator/services/core_menu/entries.py](orchestrator/services/core_menu/entries.py)
 - [orchestrator/modules/tools/execution/subject_targets.py](orchestrator/modules/tools/execution/subject_targets.py)
 - [orchestrator/services/host_paths.py](orchestrator/services/host_paths.py)
 - [orchestrator/services/result_files.py](orchestrator/services/result_files.py)
@@ -175,9 +175,9 @@ Sources: [frontend/app/deliverables/page.tsx:38-45](), [frontend/app/deliverable
 
 ### Studio navigation integration
 
-The Studio menu declares Deliverables as the `deliv` primary item at `/deliverables`. `resolveActiveMenuId()` maps paths beginning with `/deliverables` to that menu item, including nested deliverables routes. [frontend/lib/studio-menu.ts:68-85](), [frontend/lib/studio-menu.ts:92-115]()
+Core serves the menu at `GET /api/menu`, and its entry for Deliverables is `deliv` at `/deliverables` with the `match` prefix `/deliverables`. `resolveActiveEntryId()` marks that entry active for any path equal to the prefix or under it, including nested deliverables routes. [orchestrator/services/core_menu/entries.py](), [frontend/lib/menu/active.ts:31-39]()
 
-Sources: [frontend/lib/studio-menu.ts:68-85](), [frontend/lib/studio-menu.ts:92-115]()
+Sources: [orchestrator/services/core_menu/entries.py](), [frontend/lib/menu/active.ts:31-39]()
 
 ---
 

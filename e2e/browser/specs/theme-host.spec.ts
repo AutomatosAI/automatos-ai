@@ -30,10 +30,10 @@ const ACTIVE_ROUTE = '**/api/themes/active'
 const CLASSIC_CHOICE = { choice: 'classic', theme: null }
 const WORKSPACE_PATH = '/api/workspaces/current'
 const PAGE_ERROR_TEST_ID = 'theme-page-error'
-// The /agents page renders the roster total as text, so an object there throws while the page
-// draws ("Objects are not valid as a React child"): a page failure, not the theme's.
-const AGENT_STATS_ROUTE = '**/api/system/agent-statistics'
-const MALFORMED_AGENT_STATS = { total_agents: { not: 'a number' } }
+// The /agents page reads which agents cannot run and walks that list while it draws, so an answer
+// whose list is not a list throws there ("map is not a function"): a page failure, not the theme's.
+const CANNOT_RUN_ROUTE = '**/api/models/agents/cannot-run'
+const MALFORMED_CANNOT_RUN = { agents: { not: 'a list' } }
 const OK = 200
 const IMPORT_MAP_OPEN = '<script type="importmap">'
 const SCRIPT_CLOSE = '</script>'
@@ -110,18 +110,18 @@ async function openWithHello(page: Page, variant: HelloThemeVariant): Promise<Se
 }
 
 /**
- * Answers the page's agent statistics with a value it cannot draw, once the theme is active, so
+ * Answers the page's cannot-run read with a value it cannot draw, once the theme is active, so
  * the page throws inside the theme's frame (never in the Studio chrome, should a load fall back).
  */
 async function breakTheAgentsPageOnceActive(page: Page): Promise<void> {
-  await page.route(AGENT_STATS_ROUTE, async (route) => {
+  await page.route(CANNOT_RUN_ROUTE, async (route) => {
     if (route.request().method() === 'GET') {
       const isActive = (attr: string) => document.documentElement.getAttribute(attr) === 'active'
       // A page closed first (the test already failed, or ended) leaves the request unanswered.
       const active = await page.waitForFunction(isActive, STATUS_ATTR).then(() => true, () => false)
       if (!active) return
     }
-    await fulfillBackendJson(route, OK, MALFORMED_AGENT_STATS)
+    await fulfillBackendJson(route, OK, MALFORMED_CANNOT_RUN)
   })
 }
 

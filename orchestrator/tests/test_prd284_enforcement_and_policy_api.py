@@ -32,7 +32,7 @@ from core.llm.model_policy import check_model_for_agent, check_orchestrator_mode
 from core.llm.model_policy_install import DisallowedModelError
 from core.llm.openrouter_analytics import OpenRouterAnalyticsService
 from core.llm.rerank_manager import RerankManager
-from core.models.core import UserApiKey
+from core.models.core import User, UserApiKey
 from core.models.system_settings import SystemSetting
 from core.services.anthropic_catalog_sync import run_anthropic_sync
 from core.services.openrouter_sync_service import OpenRouterSyncService
@@ -85,6 +85,7 @@ def sqlite_db():
 
     SystemSetting.__table__.create(bind=engine, checkfirst=True)
     UserApiKey.__table__.create(bind=engine, checkfirst=True)
+    User.__table__.create(bind=engine, checkfirst=True)  # a saved setting answers who set it (PRD-293 §4.7)
     Session = sessionmaker(bind=engine)
     db = Session()
     try:
@@ -192,25 +193,15 @@ class TestSystemSettingsWriteChokepoint:
             if method in {"POST", "PUT", "PATCH", "DELETE"}
         }
         assert write_routes == {
-            ("PUT", "/api/system-settings/{setting_id}"),
-            ("POST", "/api/system-settings/"),
-            ("DELETE", "/api/system-settings/{setting_id}"),
             ("POST", "/api/system-settings/bulk-update"),
             ("POST", "/api/system-settings/reset-to-defaults"),
         }
 
-        # 1) PUT /{setting_id} -> 422
-        r_put = client.put(f"/api/system-settings/{s_prov.id}", json={"value": "openai"})
-        assert r_put.status_code == 422
+        # 1) POST /bulk-update of one disallowed row -> 422
+        r_one = client.post("/api/system-settings/bulk-update", json=[{"id": s_prov.id, "value": "openai"}])
+        assert r_one.status_code == 422
 
-        # 2) POST / -> 422
-        r_post = client.post(
-            "/api/system-settings/",
-            json={"category": "system_llm", "key": "provider", "value": "anthropic"},
-        )
-        assert r_post.status_code == 422
-
-        # 3) POST /bulk-update -> 422 AND atomic (temperature not mutated)
+        # 2) POST /bulk-update -> 422 AND atomic (temperature not mutated)
         r_bulk = client.post(
             "/api/system-settings/bulk-update",
             json=[
@@ -222,16 +213,12 @@ class TestSystemSettingsWriteChokepoint:
         sqlite_db.refresh(s_temp)
         assert s_temp.value == "0.7"
 
-        # 4) POST /reset-to-defaults -> 422 when a default_value is disallowed
+        # 3) POST /reset-to-defaults -> 422 when a default_value is disallowed
         r_reset = client.post("/api/system-settings/reset-to-defaults?category=orchestrator_llm")
         assert r_reset.status_code == 422
 
-        # 5) DELETE /{setting_id} -> 422 for locked provider setting
-        r_del = client.delete(f"/api/system-settings/{s_prov.id}")
-        assert r_del.status_code == 422
-
         # Allowed write still succeeds (200)
-        r_ok = client.put(f"/api/system-settings/{s_temp.id}", json={"value": "0.5"})
+        r_ok = client.post("/api/system-settings/bulk-update", json=[{"id": s_temp.id, "value": "0.5"}])
         assert r_ok.status_code == 200
 
     @pytest.mark.asyncio
@@ -402,10 +389,9 @@ class TestRuntimeGatesAndCallerDisposition:
     @pytest.mark.asyncio
     async def test_rerank_manager_disabled_under_lock(self, lock_enabled):
         mgr = RerankManager()
-        mgr._api_key = "cohere-key"
-        mgr._loaded = True
-        assert mgr.is_available() is False
-        res = await mgr.rerank("query", ["doc a", "doc b"], top_n=2)
+        with patch("core.llm.rerank_manager.rerank_key", return_value="cohere-key"):
+            assert mgr.is_available() is False
+            res = await mgr.rerank("query", ["doc a", "doc b"], top_n=2)
         assert [(r.index, r.relevance_score) for r in res] == [(0, 0.0), (1, 0.0)]
 
     @pytest.mark.asyncio
@@ -473,9 +459,10 @@ class TestRuntimeGatesAndCallerDisposition:
         assert openrouter_key_available(None, None) is False
 
     @pytest.mark.asyncio
-    async def test_marketplace_install_and_switch_model_enforce_policy(self, lock_enabled):
-        from api.llm_marketplace import _get_or_create_from_cache, install_model as api_install_model
-        from modules.tools.discovery.handlers_marketplace import install_model as tool_install_model
+    async def test_the_catalogue_lookup_and_the_model_save_enforce_policy(self, lock_enabled):
+        """Auto's install-a-model action went with PRD-287 US-501 (a model is never installed), so the lock
+        is proved on the two paths that remain: the catalogue lookup and the model save."""
+        from api.llm_marketplace import _get_or_create_from_cache
 
         db = MagicMock()
         q = db.query.return_value
@@ -486,26 +473,27 @@ class TestRuntimeGatesAndCallerDisposition:
 
         from fastapi import HTTPException
 
-        with pytest.raises(HTTPException) as exc_info:
-            api_install_model("openai/gpt-4o", provider="openrouter", ctx=_admin_ctx(), db=db)
-        assert exc_info.value.status_code == 422
-
-        tool_res = await tool_install_model(db, uuid4(), {"model_id": "openai/gpt-4o", "provider": "openrouter"})
-        assert tool_res["success"] is False
-        assert tool_res["status_code"] == 422
-
-        from api.agent_endpoints import _enforce_switch_model_policy
+        from api.agent_model_config import _refuse_a_model_the_policy_bars  # the model-config save's check
 
         fake_agent = SimpleNamespace(is_system_agent=False, slug="analyst-1")
         fake_model = SimpleNamespace(provider="openai", serving_provider="openai")
-        with pytest.raises(HTTPException) as switch_exc:
-            _enforce_switch_model_policy(db, uuid4(), fake_agent, fake_model, "gpt-4o")
-        assert switch_exc.value.status_code == 422
+        with pytest.raises(HTTPException) as save_exc:
+            _refuse_a_model_the_policy_bars(db, uuid4(), fake_agent, fake_model, "gpt-4o")
+        assert save_exc.value.status_code == 422
 
 
 # ---------------------------------------------------------------------------
 # 4. GET /api/models/policy (US-302)
 # ---------------------------------------------------------------------------
+
+
+def _prd284_shape(body: dict) -> dict:
+    """The answer without the lock facts PRD-293 US-216 adds beside it (``model_policy_locks``, tested in
+    ``test_prd293_us216_lock_reasons.py``); they are always there."""
+    from core.llm.model_policy_locks import LOCK_FACT_KEYS
+
+    assert set(LOCK_FACT_KEYS) <= set(body)
+    return {key: value for key, value in body.items() if key not in LOCK_FACT_KEYS}
 
 
 class TestModelsPolicyEndpoint:
@@ -520,9 +508,9 @@ class TestModelsPolicyEndpoint:
                     app.dependency_overrides[dep.call] = lambda: None
         return TestClient(app)
 
-    def test_policy_route_is_declared_before_model_id_route(self):
+    def test_no_model_id_route_takes_the_policy_path(self):
         paths = [route.path for route in models_endpoints.router.routes]
-        assert paths.index("/api/models/policy") < paths.index("/api/models/{model_id}")
+        assert "/api/models/policy" in paths and "/api/models/{model_id}" not in paths  # PRD-287 US-306
 
     def test_policy_endpoint_unlocked(self, monkeypatch):
         from config import config
@@ -530,7 +518,7 @@ class TestModelsPolicyEndpoint:
         monkeypatch.setattr(config, "ENTERPRISE_LLM_PROVIDER", "")
         resp = self._client().get("/api/models/policy")
         assert resp.status_code == 200
-        assert resp.json() == {
+        assert _prd284_shape(resp.json()) == {
             "locked": False,
             "provider": None,
             "allowed_models": [],
@@ -542,7 +530,7 @@ class TestModelsPolicyEndpoint:
     def test_policy_endpoint_locked(self, lock_enabled):
         resp = self._client().get("/api/models/policy")
         assert resp.status_code == 200
-        assert resp.json() == {
+        assert _prd284_shape(resp.json()) == {
             "locked": True,
             "provider": "bedrock",
             "allowed_models": [

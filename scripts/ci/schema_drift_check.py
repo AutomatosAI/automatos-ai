@@ -67,6 +67,7 @@ RAW_DDL_EXTRAS: Set[str] = {
     "tool_usage_logs",
     "kb_types",
     "agent_tool_assignments",
+    "infrastructure_alerts",
 }
 
 # A schema is table name -> set of column names. Column sets may be empty when a

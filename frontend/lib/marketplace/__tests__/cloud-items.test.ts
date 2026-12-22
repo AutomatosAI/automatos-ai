@@ -15,7 +15,7 @@ vi.mock('@/lib/api-client', () => ({ apiClient: api }))
 
 import { CLOUD_ITEMS_ENDPOINT, CLOUD_ITEMS_UNREADABLE, cloudItemsOf, isCloudItem } from '../cloud-item-rows'
 import type { CloudItems } from '../cloud-item-rows'
-import { CLOUD_UPDATES_ENDPOINT, getCloudDisclosure, getCloudItems, getCloudUpdates } from '../cloud-items'
+import { CLOUD_UPDATES_ENDPOINT, cloudDisclosureOf, getCloudDisclosure, getCloudItems, getCloudUpdates } from '../cloud-items'
 import type { CloudUpdates } from '../cloud-items'
 
 const PLUGIN_ID = '3f2a8c1e-0b4d-4e6f-9a7b-1c2d3e4f5a6b'
@@ -56,6 +56,17 @@ describe('the three reads', () => {
 
     await expect(getCloudDisclosure(kind, key)).resolves.toBe(answer)
     expect(api.get).toHaveBeenCalledWith(path)
+  })
+
+  it('maps review_token to reviewToken on getCloudDisclosure and cloudDisclosureOf', async () => {
+    const raw = {
+      kind: 'playbook', name: 'Weekly Close', version: '1.0.0', syncedAt: null, trust: 'reviewed',
+      publisher: null, unresolved: [], steps: [], agents: [], apps: [], review_token: 'payload.sig',
+    }
+    api.get.mockResolvedValue(raw)
+
+    await expect(getCloudDisclosure('playbook', 12)).resolves.toMatchObject({ reviewToken: 'payload.sig' })
+    expect(cloudDisclosureOf(raw, 'playbook')).toMatchObject({ reviewToken: 'payload.sig' })
   })
 
   it('reads the update notices from GET /api/marketplace/cloud-sync/updates', async () => {

@@ -8,14 +8,15 @@ of everything registered plus the apps that still need connecting.
 
 REUSE, not reinvent (Hard NO: no parallel registration mechanism). Every
 registration rides an EXISTING pattern:
-  - agent   → ``clone_agent_to_workspace`` (owner_type='workspace' copy — D3) then
-              ``cascade_agent_dependencies`` (LLM → ``workspace_models``, skills →
-              ``workspace_enabled_skills``, plugins → ``workspace_enabled_plugins`` +
+  - agent   → ``clone_agent_to_workspace`` (owner_type='workspace' copy — D3, on the model
+              ``services.agent_install_model`` gives it) then ``cascade_agent_dependencies``
+              (that model reported, nothing installed for it; skills → ``workspace_enabled_skills``, plugins → ``workspace_enabled_plugins`` +
               ``agent_assigned_plugins``, tools → ``agent_app_assignments``).
   - playbook→ clone the ``workflow_recipes`` row (owner swap — D3) then
               ``cascade_recipe_dependencies`` (member agents + their closures).
-  - skill / plugin / llm → ``install_skill`` / ``install_plugin`` / ``install_model``
-              (idempotent enablement rows already carry the workspace id).
+  - skill / plugin → ``install_skill`` / ``install_plugin`` (idempotent enablement rows
+              already carry the workspace id).
+  - llm     → nothing installed; the answer says whether it needs a key (``model_member``).
   - tool    → recorded as a workspace-available registration; connect requirements
               come from agents' app assignments, surfaced as ``required_connects``.
 
@@ -31,7 +32,7 @@ import logging
 from copy import deepcopy
 from dataclasses import dataclass, field
 from itertools import chain, count
-from typing import Any, List, Optional
+from typing import Any, Callable, List, Optional
 from uuid import UUID
 
 logger = logging.getLogger(__name__)
@@ -52,8 +53,9 @@ class Registration:
     type: str            # agent | skill | plugin | llm | playbook | tool
     ref: str             # the workspace artifact ref (cloned id / enabled id / name)
     name: str
-    status: str          # installed | already_installed | reactivated | cloned | failed
+    status: str          # installed | already_installed | reactivated | cloned | failed, or a model's code
     workspace_owned: bool = True
+    message: Optional[str] = None   # the plain sentence a model's answer gives (PRD-287 US-404)
 
     @property
     def key(self) -> tuple[str, str]:
@@ -106,7 +108,7 @@ class InstallManifest:
         return {
             "registrations": [
                 {"type": r.type, "ref": r.ref, "name": r.name, "status": r.status,
-                 "workspace_owned": r.workspace_owned}
+                 "workspace_owned": r.workspace_owned, "message": r.message}
                 for r in self.registrations
             ],
             "required_connects": list(self.required_connects),
@@ -118,6 +120,13 @@ class InstallManifest:
 # --------------------------------------------------------------------------- #
 # Cascade → manifest
 # --------------------------------------------------------------------------- #
+
+
+def _dep_ref(dep: dict, name: str) -> str:
+    """A dependency's ref: its name, or for the model an agent copy was given, that agent's (each copy's
+    answer is its own, so two agents on one model are two rows)."""
+    agent_id = dep.get("agent_id") if dep.get("type") == "model" else None
+    return f"agent:{agent_id}" if agent_id is not None else name
 
 
 def _absorb_cascade(manifest: InstallManifest, cascade: Any) -> None:
@@ -134,7 +143,7 @@ def _absorb_cascade(manifest: InstallManifest, cascade: Any) -> None:
         status = dep.get("status", "installed")
         status = {"assigned": "installed"}.get(status, status)
         name = dep.get("name") or ""
-        manifest.add(Registration(dtype, name, name, status))
+        manifest.add(Registration(dtype, _dep_ref(dep, name), name, status, message=dep.get("message")))
         if dep.get("type") == "tool" and dep.get("oauth_required"):
             manifest.add_required_connect(name, needs_oauth=True)
     manifest.warnings.extend(getattr(cascade, "warnings", []) or [])
@@ -175,11 +184,11 @@ def _find_marketplace_agent(db: Any, ref: str) -> Any:
     cast; the UUID comparison blew up later, inside the driver.
 
     Each candidate column is now only compared when ``ref`` is the right shape
-    for it.
+    for it. Approved agents only, as the Marketplace's own install route finds them.
     """
     from core.models.core import Agent
 
-    q = db.query(Agent).filter(Agent.owner_type == "marketplace")
+    q = db.query(Agent).filter(Agent.owner_type == "marketplace", Agent.is_approved.is_(True))
 
     # Integer primary key.
     try:
@@ -208,14 +217,25 @@ async def install_marketplace_agent(
     Idempotent: an already-installed agent is reused (not re-cloned); its cascade
     is re-run (a no-op) so any missing dependency is back-filled.
     """
+    marketplace_agent = _find_marketplace_agent(db, agent_ref)
+    if marketplace_agent is None:
+        raise PackageInstallError(f"Marketplace agent not found: {agent_ref}")
+    return await install_agent_from(db, workspace_id, marketplace_agent, user_id)
+
+
+async def install_agent_from(db: Any, workspace_id: UUID, marketplace_agent: Any,
+                             user_id: Optional[int] = None) -> InstallManifest:
+    """Install the agent row ``marketplace_agent`` with its full closure, workspace-owned: a Marketplace row
+    (``install_marketplace_agent`` finds one by reference), or a module's own source row (PRD-290 §5.2,
+    ``services.module_host.bring_in``). One installer for both: the copy, its model, its skills, plugins and apps.
+
+    Idempotent: an already-installed agent is reused (not re-cloned); its cascade
+    is re-run (a no-op) so any missing dependency is back-filled.
+    """
     from modules.tools.discovery.cascade_installer import (
         cascade_agent_dependencies,
         clone_agent_to_workspace,
     )
-
-    marketplace_agent = _find_marketplace_agent(db, agent_ref)
-    if marketplace_agent is None:
-        raise PackageInstallError(f"Marketplace agent not found: {agent_ref}")
 
     manifest = InstallManifest()
     existing = _existing_workspace_clone(db, workspace_id, marketplace_agent)
@@ -257,7 +277,8 @@ def _clone_recipe_to_workspace(db: Any, workspace_id: UUID, marketplace_recipe: 
     owner swapped to the workspace (D3). Mirrors ``clone_agent_to_workspace`` and
     the recipe API's inline clone; column values are copied reflectively so new
     recipe columns are preserved without edits here, and deep-copied so the clone
-    never shares its steps with the marketplace row.
+    never shares its steps with the marketplace row. ``schedule_config`` is the
+    exception: the copy starts with none, as an install from a listing does.
     """
     from sqlalchemy import inspect as sa_inspect
 
@@ -294,6 +315,7 @@ def _clone_recipe_to_workspace(db: Any, workspace_id: UUID, marketplace_recipe: 
     cloned.owner_id = str(workspace_id)
     cloned.cloned_from_id = marketplace_recipe.id
     cloned.created_by_user_id = user_id
+    cloned.schedule_config = None  # the copy starts with no trigger or schedule; the person sets one
     cloned.install_count = 0
     cloned.use_count = 0
     db.add(cloned)
@@ -307,7 +329,6 @@ async def install_playbook(db: Any, workspace_id: UUID, ref: str,
     agents its steps run, workspace-owned. Idempotent: the workspace's existing copy is left
     as it is. Also used alone: a Socials plan's save installs the Content bank research
     playbook this way (PRD-251C US-C101, ``services/socials_research_setup.py``)."""
-    from modules.tools.discovery.cascade_installer import cascade_recipe_dependencies
     from core.models.core import WorkflowTemplate
 
     marketplace_recipe = (
@@ -322,6 +343,17 @@ async def install_playbook(db: Any, workspace_id: UUID, ref: str,
             marketplace_recipe = None
     if marketplace_recipe is None:
         raise PackageInstallError(f"Marketplace playbook not found: {ref}")
+    return await install_playbook_from(db, workspace_id, marketplace_recipe, user_id)
+
+
+async def install_playbook_from(db: Any, workspace_id: UUID, marketplace_recipe: Any, user_id: Optional[int] = None,
+                                helper_named: Optional[Callable[[Any, str], Any]] = None) -> InstallManifest:
+    """Install the Playbook row ``marketplace_recipe`` with the agents its steps run, workspace-owned: a
+    Marketplace row (``install_playbook``), or a module's own source row (PRD-290 §5.2), whose helpers
+    ``helper_named`` finds among the module's own agents (by default, the Marketplace's). Idempotent: the
+    workspace's existing copy is left as it is."""
+    from modules.tools.discovery.cascade_installer import cascade_recipe_dependencies
+    from core.models.core import WorkflowTemplate
 
     manifest = InstallManifest()
     existing = (
@@ -344,7 +376,7 @@ async def install_playbook(db: Any, workspace_id: UUID, ref: str,
     # own copy of the playbook (its steps' agents included) as the workspace has it.
     cascade = await cascade_recipe_dependencies(
         db=db, workspace_id=workspace_id, marketplace_recipe=marketplace_recipe,
-        cloned_recipe=cloned_recipe, user_id_int=user_id, remap_steps=status == "cloned",
+        cloned_recipe=cloned_recipe, user_id_int=user_id, remap_steps=status == "cloned", helper_named=helper_named,
     )
     _absorb_cascade(manifest, cascade)
     return manifest
@@ -368,18 +400,26 @@ def _reg_from_install_result(mtype: str, ref: str, result: dict) -> Registration
     return Registration(mtype, ref, name, status)
 
 
+def model_member(db: Any, workspace_id: UUID, ref: str) -> Registration:
+    """A package's model member: nothing is installed (no ``workspace_models`` row, PRD-287 US-404, D10);
+    its answer says where the model stands here (``services.package_model_member``)."""
+    from services.package_model_member import model_member_answer
+
+    name, status, message = model_member_answer(db, workspace_id, ref)
+    return Registration("llm", ref, name, status, message=message)
+
+
 async def _install_leaf(db: Any, workspace_id: UUID, mtype: str, ref: str) -> InstallManifest:
-    from modules.tools.discovery.handlers_marketplace import (
-        install_model, install_plugin, install_skill,
-    )
+    from modules.tools.discovery.handlers_marketplace import install_plugin, install_skill
 
     manifest = InstallManifest()
+    if mtype == "llm":
+        manifest.add(model_member(db, workspace_id, ref))
+        return manifest
     if mtype == "skill":
         result = await install_skill(db, workspace_id, {"skill_id": ref})
     elif mtype == "plugin":
         result = await install_plugin(db, workspace_id, {"plugin_id": ref})
-    elif mtype == "llm":
-        result = await install_model(db, workspace_id, {"model_id": ref})
     else:  # tool — globally available once present; connect needs ride agent apps
         manifest.add(Registration("tool", ref, ref, "installed"))
         return manifest

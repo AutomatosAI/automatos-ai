@@ -27,6 +27,9 @@ vi.mock('next/navigation', () => ({
   useRouter: () => ({ replace: nav.replace, push: nav.push }),
   useSearchParams: () => new URLSearchParams(nav.search),
 }))
+vi.mock('next/link', () => ({
+  default: ({ href, children, ...rest }: { href: string; children?: React.ReactNode }) => <a href={href} {...rest}>{children}</a>,
+}))
 vi.mock('@/hooks/use-agent-api', () => ({
   useAgents: () => ({ data: [], isLoading: false, refetch: vi.fn(), error: null }),
   useAgentStats: () => ({ data: undefined }),
@@ -36,18 +39,21 @@ vi.mock('@/components/workspace-provider', () => ({
 }))
 vi.mock('@/hooks/use-view-mode', () => ({ useViewMode: () => ['grid', vi.fn()] }))
 vi.mock('@/components/agents/agent-roster', () => ({ AgentRoster: () => <div /> }))
+vi.mock('@/components/agents/roster/use-roster-data', () => ({
+  useRosterData: () => ({ entries: [], loading: false, fetching: false, error: null, canEdit: true, refresh: vi.fn() }),
+}))
 vi.mock('@/components/agents/fleet-tab', () => ({ FleetTab: () => <div /> }))
 vi.mock('@/components/agents/org-chart-tab', () => ({ OrgChartTab: () => <div /> }))
-vi.mock('@/components/agents/agent-configuration', () => ({ AgentConfiguration: () => <div /> }))
 vi.mock('@/components/agents/skills/workspace-skills-tab', () => ({ WorkspaceSkillsTab: () => <div /> }))
-vi.mock('@/components/agents/create-agent-modal', () => ({ CreateAgentModal: () => null }))
-vi.mock('@/components/agents/agent-details-modal', () => ({ AgentDetailsModal: () => null }))
 vi.mock('@/components/deliverables/outputs-feed', () => ({ OutputsFeed: () => <div /> }))
 vi.mock('@/components/deliverables/deliverables-blogs', () => ({ DeliverablesBlog: () => <div /> }))
 vi.mock('@/components/documents/blocks/TemplateStudio', () => ({ TemplateStudio: () => <div /> }))
 vi.mock('@/components/workspace/gallery-view', () => ({ GalleryView: () => <div /> }))
+// PRD-291 §4.10 (O2): Agent Management's strip is drawn only under a theme whose frame does not draw the menu's
+// sub-entries; that is the chrome these cases stand in for, so the strip is on screen.
+vi.mock('@/components/theme-host/use-sub-entries-drawn', () => ({ useSubEntriesDrawn: () => false }))
 
-import { AgentManagementStudio } from '../agent-management-studio'
+import { AgentManagementStudio, AgentsStudioFrame } from '../agent-management-studio'
 import { DeliverablesStudio } from '@/components/deliverables/studio/deliverables-studio'
 
 const FRONTEND = path.resolve(__dirname, '..', '..', '..', '..')
@@ -65,8 +71,8 @@ afterEach(cleanup)
 describe('the tab strips keep their active tab visible', () => {
   it('Agents: on a compact viewport, from one shared hook', () => {
     width.compact = true
-    nav.search = 'tab=skills'
-    const { container } = render(<AgentManagementStudio />)
+    // PRD-291 §4.10: Skills is a page of its own (/agents/skills) under the shared head, no longer ?tab=skills.
+    const { container } = render(<AgentsStudioFrame section="skills"><div /></AgentsStudioFrame>)
     expect(container.querySelector('.cc-tab.active')).toHaveTextContent('Skills')
     expect(intoView).toHaveBeenCalledWith({ block: 'nearest', inline: 'center' })
   })

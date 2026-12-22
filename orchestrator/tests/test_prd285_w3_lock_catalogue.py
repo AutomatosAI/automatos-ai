@@ -6,9 +6,9 @@ At boot, after ``OWN_MODEL_MODELS`` is seeded (``own_server_catalog.sync_own_ser
 
 - only the install's rows the lock allows stay active, the default one marked; every other row, on
   any provider, is set inactive (never deleted);
-- every active workspace has the allowed models installed and approved (PRD-223's recorded approval,
-  the path PRD-284 uses for Bedrock), its other installs set inactive; a workspace's quarantine stays;
-- the orchestrator seat then takes an allowed model through ``check_model_for_agent``.
+- no workspace is given a ``workspace_models`` row of an allowed model (PRD-287 US-404, D10); a
+  workspace's rows of any other model are set inactive; a workspace's quarantine stays;
+- the orchestrator seat then takes an allowed model through ``check_model_for_agent``, with no row.
 
 ``seed_system_settings`` reconciles stored settings the lock refuses to the lock's route, with an
 audit row, as for Bedrock: the embedding size becomes the declared ``OWN_MODEL_EMBEDDING_DIMENSION``.
@@ -44,7 +44,7 @@ EMBEDDER = "nomic-embed-text"
 WINDOW = 32_768
 ADDRESS = "http://models.internal.example:8000/v1"
 LISTED = json.dumps([{"model_id": name, "context_window": WINDOW} for name in (CHAT, SECOND, EXTRA)])
-ZERO = {"allowed": 0, "deactivated_models": 0, "workspace_installed": 0, "workspace_deactivated": 0, "approved": 0}
+ZERO = {"allowed": 0, "deactivated_models": 0, "workspace_deactivated": 0}
 
 
 @pytest.fixture
@@ -121,26 +121,19 @@ def test_only_the_allowed_install_rows_stay_active(db, own_lock):
     assert active == {(OWN, CHAT, True), (OWN, SECOND, False)}
     assert db.get(LLMModel, outside.id).status == "inactive"
     assert _install_row(db, EXTRA).status == "inactive"
-    for workspace_id in (first, second):
-        installs = _installs(db, workspace_id)
-        assert installs[CHAT] == (True, "approved") and installs[SECOND] == (True, "approved")
-        assert installs.get(EXTRA, (False, None))[0] is False
-    assert _installs(db, first)["gpt-4o"][0] is False
-    assert counts["allowed"] == 2 and counts["deactivated_models"] == 2 and counts["approved"] == 4
+    assert _installs(db, first) == {"gpt-4o": (False, "unreviewed")}  # set inactive; no allowed model added
+    assert _installs(db, second) == {}
+    assert counts == {"allowed": 2, "deactivated_models": 2, "workspace_deactivated": 1}
 
 
 def test_a_workspaces_quarantine_is_kept(db, own_lock):
     workspace_id = add_workspace(db)
     sync_own_server_catalog(db, config.OWN_MODEL_MODELS)
-    db.query(WorkspaceModel).filter(WorkspaceModel.workspace_id == workspace_id,
-                                    WorkspaceModel.model_id == _install_row(db, SECOND).id) \
-        .update({"approval_status": "quarantined"})
-    db.commit()
+    _install(db, workspace_id, _install_row(db, SECOND), approval_status="quarantined")
 
     sync_locked_own_server_catalog(db, current_install_policy())
 
-    assert _installs(db, workspace_id)[SECOND] == (True, "quarantined")
-    assert _installs(db, workspace_id)[CHAT] == (True, "approved")
+    assert _installs(db, workspace_id) == {SECOND: (True, "quarantined")}
 
 
 def test_a_second_run_changes_nothing(db, own_lock):

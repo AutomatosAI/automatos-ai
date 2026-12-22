@@ -42,7 +42,7 @@ The Assignments interface provides a Playbooks view alongside a Missions view. `
 
 The featured Playbook card opens a playbook modal when clicked or activated with Enter or Space. The `AssignmentsPlaybooksGrid` component renders filter chips for `all`, `mine`, `workspace`, and `imported`, then delegates its playbook grid to `PlaybooksTab`. The supplied grid code stores the selected chip in `activeFilter`; it does not pass that value to `PlaybooksTab`. [frontend/components/assignments/assignments-page.tsx:44-85](), [frontend/components/assignments/assignments-playbooks-grid.tsx:11-24](), [frontend/components/assignments/assignments-playbooks-grid.tsx:49-81]()
 
-The `PlaybooksTab` component fetches playbooks with `useWorkflowPlaybooks`, using an optional search term and a limit of 100. It also initializes mutations for deletion, usage recording, execution, and marketplace submission. An externally controlled create request opens its create modal and clears any current edit data. [frontend/components/workflows/playbooks-tab.tsx:111-160]()
+The `PlaybooksTab` component fetches playbooks with `useWorkflowPlaybooks`, using an optional search term and a limit of 100. It also initializes mutations for usage recording and execution. The details, editor and delete-confirmation dialogs are `PlaybookDialogs`, driven by `usePlaybookDialogState`; deletion and marketplace submission live there. An externally controlled create request opens the editor empty. [frontend/components/workflows/playbooks-tab.tsx:107-148](), [frontend/components/workflows/playbook-dialogs.tsx](), [frontend/components/workflows/playbook-dialog-state.ts]()
 
 **Natural Language Space to Code Entity Space: Open Playbook Creation**
 
@@ -59,7 +59,9 @@ Sources: `frontend/components/assignments/assignments-page.tsx`, `frontend/compo
 
 ### Listing, viewing, and execution entry points
 
-`PlaybooksTab` maps fetched agents by numeric ID for use in playbook cards and loads playbook suggestions and recent executions when a playbook is selected for viewing. The list component’s `handleRunPlaybook` uses a ref to prevent overlapping runs and sets the selected playbook’s cooking state before its asynchronous work. [frontend/components/workflows/playbooks-tab.tsx:133-173](), [frontend/components/workflows/playbooks-tab.tsx:189-194]()
+`PlaybooksTab` maps fetched agents by numeric ID for use in playbook cards. `PlaybookDialogs` loads a Playbook's suggestions and its five most recent runs while its details are open. The list component’s `handleRunPlaybook` uses a ref to prevent overlapping runs and sets the selected playbook’s cooking state before its asynchronous work. [frontend/components/workflows/playbooks-tab.tsx:125-131](), [frontend/components/workflows/playbook-dialogs.tsx](), [frontend/components/workflows/playbooks-tab.tsx:152-157]()
+
+Under the Studio style, and under a theme, the library is `PlaybooksBody` in the Assignments hub. Each card and each list row carries the actions Classic's card has: Details, the latest run (shown once the Playbook has run), Edit and Delete (not on a system Playbook) and Run. Clicking a card's body opens the run dialog. The details, editor and delete dialogs are the same `PlaybookDialogs`, loaded when one first opens. The latest-run link asks for the run when it is clicked, not once per card as the page loads. [frontend/components/assignments/studio/playbooks-body.tsx](), [frontend/components/assignments/studio/playbook-actions.tsx](), [frontend/components/assignments/studio/playbook-card.tsx]()
 
 The view modal identifies marketplace recipes using `owner_type === 'marketplace'`. It considers a playbook incomplete when it has no steps, displays an incomplete-playbook warning, and disables the Run button in that state. Workspace recipes can show Edit and Run actions; marketplace recipes do not show those workspace actions. [frontend/components/workflows/view-playbook-modal.tsx:47-54](), [frontend/components/workflows/view-playbook-modal.tsx:81-119]()
 
@@ -75,7 +77,7 @@ graph TD
     IncompleteCheck --> RunButton["Run button enabled only when complete"]
 ```
 
-Sources: `frontend/components/workflows/playbooks-tab.tsx`, `frontend/components/workflows/view-playbook-modal.tsx`, `frontend/components/assignments/assignments-playbooks-grid.tsx`
+Sources: `frontend/components/workflows/playbooks-tab.tsx`, `frontend/components/workflows/playbook-dialogs.tsx`, `frontend/components/workflows/view-playbook-modal.tsx`, `frontend/components/assignments/assignments-playbooks-grid.tsx`, `frontend/components/assignments/studio/playbooks-body.tsx`
 
 ---
 
@@ -94,6 +96,45 @@ Adding a step appends a record with a generated `step_id`, a one-based `order`, 
 The step builder defines error-handling choices named `stop`, `skip`, `retry`, and `fallback`. The available lines also show the initial step’s `error_handling` default as `stop`. [frontend/components/workflows/playbook-step-builder.tsx:49-54](), [frontend/components/workflows/playbook-step-builder.tsx:120-130]()
 
 Sources: `frontend/components/workflows/playbook-step-builder.tsx`
+
+---
+
+## Review Steps: Sending the Work Back (PRD-298)
+
+A Playbook step can review earlier work and send it back. The step carries a `review_gate`:
+
+```json
+{"order": 3, "agent_id": 12, "prompt_template": "Review the draft against the brief.",
+ "error_handling": "stop", "review_gate": {"send_back_to": 1, "max_loops": 2}}
+```
+
+- `send_back_to` is the `order` of an earlier agent step: the one that redoes the work.
+- `max_loops` is how many times the review may send the work back in one run: 1 to 5, default 2.
+
+What a run does with it:
+
+1. The run adds an instruction to the end of the review step's prompt: end the answer with one JSON object, `{"verdict": "...", "feedback": "..."}`. The prompt you write needs no format instructions.
+2. `approve`: the run goes on to the next step.
+3. `request_changes`: the run goes back to the `send_back_to` step. That step's prompt ends with the review's feedback, the round (`round 1 of at most 2`) and the step's own previous answer (cut at 6,000 characters), so it revises its work instead of starting again blind. The run carries on from there, so the steps between run again and the review checks the new work. When the review runs again, its prompt says which review this is and repeats the changes it asked for last time, so it checks those were made before it reviews the work as it is now.
+4. `escalate`, a verdict that cannot be read, or `request_changes` after `max_loops` send-backs: the run stops and asks the owner, the same way a step that needs the owner does; the question says why and quotes the review's last feedback. A verdict that cannot be read is never taken as approve.
+
+The verdict only routes the run. It approves, merges or deploys nothing, and it changes no permission.
+
+Where to put a review. Every step between the `send_back_to` step and the review runs again on each send-back. Put the review before any step that sends, posts, files or publishes something, or that makes a deliverable: a step like that between the two would do it again each round.
+
+Rules, checked when the Playbook is saved (through the API or by Auto's step tools); a Playbook that breaks one is refused with the step named:
+
+- `send_back_to` names an earlier step, never the review step itself or a later one, and never a `generate_document` step.
+- A review step's `error_handling` is `stop`: a review cannot be skipped.
+- The gate takes only `send_back_to` and `max_loops`.
+
+Auto sets a gate with `platform_add_playbook_step` or `platform_update_playbook_step` (`review_gate: null` removes it); `platform_get_playbook` shows each step's `order` and gate. When Auto adds or deletes a step, each gate follows the step it named, and a step that a gate sends work back to is not deleted until that gate changes. On a Playbook whose steps carry an `order` and are in run order (one saved from Studio or the API), an add or delete by Auto rewrites every step's `order` as its place from 1, so the new step runs where it was put; a new gate's `send_back_to` is read against the orders `platform_get_playbook` showed before the add or the move, and one that names no step by those orders is refused, whatever the steps are numbered afterwards. A Playbook Auto built, with no `order` on its steps, keeps having none.
+
+Auto moves a step with `order` on `platform_update_playbook_step`: the step's new 0-based place in the order the steps run (0 puts it first; a place past the end puts it last). On a Playbook stored in run order that is how `platform_add_playbook_step` reads its own `order`; the add counts places in the stored list. It is not a step's order number (`send_back_to` names that). The steps are stored in the new run order, so a Playbook whose stored steps were out of run order (two steps sharing an `order`, say) comes out in run order. When any step carried an `order`, every step's `order` is rewritten as its place from 1; when none did, none is written; `step_number` follows the place either way. Each gate stays on its step and keeps naming the step it named, and a move that would put a gate before the step it sends work back to is refused with nothing changed. A `review_gate` set in the same call names its step by the orders shown before the move. The reply's `step_index` is the step's index after the move.
+
+The run record. Every run of a step adds one entry to `step_results`, so a step that was redone appears more than once. A review step's entry carries `review` (`verdict`, `feedback`, `round`, `max_loops`, `sent_back_to`, `outcome`); a step that runs again because of a send-back carries `review_round`. The dollar ceiling counts every run of every step, and a run that loops stops at the ceiling like any other. A Playbook with no gate runs exactly as before.
+
+Sources: `orchestrator/core/playbook_review_gate.py`, `orchestrator/api/recipe_executor.py`, `orchestrator/modules/tools/discovery/playbook_step_gates.py`
 
 ---
 

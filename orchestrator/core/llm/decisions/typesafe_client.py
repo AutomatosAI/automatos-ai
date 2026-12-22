@@ -10,13 +10,16 @@ Posture, the same as every other optional outbound seam here: one attempt, a
 hard timeout, never raises — a failed decision returns ``None`` and the caller
 carries on as if the engine were switched off. Every call books one
 ``llm_usage`` row (lane ``decision``) priced at the configured per-token rate,
-output tokens free.
+output tokens free. At its workspace's spending limit (PRD-307) no call is made,
+no row is booked and the answer is ``None`` too.
 """
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
+from decimal import Decimal
 from typing import Any, Callable, Dict, Mapping, Optional
 
 import httpx
@@ -39,6 +42,7 @@ DEFAULT_MODELS: Dict[str, str] = {
 }
 
 STATUS_TIMEOUT = "timeout"
+TOKENS_PER_MTOK = 1_000_000.0
 
 
 def resolve_api_key(provider: str) -> Optional[str]:
@@ -77,6 +81,18 @@ def endpoint_for(provider: str) -> str:
     if provider == PROVIDER_OPENROUTER:
         return config.OPENROUTER_DECISIONS_URL
     return config.TYPESAFE_API_URL
+
+
+def _input_usd(tokens: int) -> float:
+    """What ``tokens`` read cost at the configured rate; what the model writes is free."""
+    return tokens / TOKENS_PER_MTOK * float(config.DECISION_ENGINE_USD_PER_MTOK_IN)
+
+
+def _most_it_costs(body: Mapping[str, Any]) -> Decimal:
+    """What a request may cost, on the high side (PRD-307), for the workspace's spending limit to reserve."""
+    from services.budgets.estimate import CHARS_PER_TOKEN
+
+    return Decimal(str(round(_input_usd(len(json.dumps(body, default=str)) // CHARS_PER_TOKEN), 8)))
 
 
 class TypeSafeDecisionClient:
@@ -154,11 +170,24 @@ class TypeSafeDecisionClient:
             logger.info("[decision] no %s key — %s skipped", self.provider, purpose)
             return None
 
+        from core.llm.usage_tracker import calling_workspace
+        from services.budgets.gate import allows_the_call
+        from services.budgets.reservation import holding
+
         body = {"model": self.model, "state": state, "questions": to_wire(questions)}
+        # PRD-307: behind the workspace's spending limit, as every paid model call is.
+        with holding(None, None, usd=_most_it_costs(body)):
+            if not await allows_the_call(calling_workspace(workspace_id)):
+                return None
+            return await self._ask(body, workspace_id, agent_id, purpose)
+
+    async def _ask(
+        self, body: Dict[str, Any], workspace_id: Any, agent_id: Optional[int], purpose: str
+    ) -> Optional[DecisionResult]:
+        """The one request, its answer read and its usage booked."""
         started = time.monotonic()
         try:
-            client = self._get_client()
-            response = await client.post(
+            response = await self._get_client().post(
                 endpoint_for(self.provider),
                 headers=self._headers(),
                 json=body,
@@ -214,8 +243,9 @@ class TypeSafeDecisionClient:
         """One ``llm_usage`` row per call. Input tokens at the configured rate,
         output free — the seam's whole economic point, booked honestly."""
         try:
-            from core.llm.usage_context import LANE_DECISION, current_usage_scope
+            from core.llm.usage_context import LANE_DECISION, current_usage_scope, usage_scope
             from core.llm.usage_tracker import STATUS_ERROR, STATUS_SUCCESS, UsageTracker
+            from services.budgets.reservation import handed_over
 
             # The attribution in force for this task: a simulation campaign
             # (PRD-247 encodes ``sim:<campaign>:<scenario>:<run>`` in
@@ -224,21 +254,22 @@ class TypeSafeDecisionClient:
             scope = current_usage_scope()
             input_tokens = result.input_tokens if result else 0
             output_tokens = result.output_tokens if result else 0
-            usd_in = input_tokens / 1_000_000.0 * float(config.DECISION_ENGINE_USD_PER_MTOK_IN)
-            UsageTracker.track(
-                workspace_id=workspace_id if workspace_id is not None else scope.get("workspace_id"),
-                model_id=result.model if result else self.model,
-                provider=self.provider,
-                input_tokens=input_tokens,
-                output_tokens=output_tokens,
-                agent_id=agent_id if agent_id is not None else scope.get("agent_id"),
-                execution_id=scope.get("execution_id"),
-                request_type=LANE_DECISION,
-                latency_ms=latency_ms,
-                status=STATUS_ERROR if error else STATUS_SUCCESS,
-                error_message=error,
-                tier="direct",
-                cost_override=(usd_in, 0.0),
-            )
+            usd_in = _input_usd(input_tokens)
+            with usage_scope(budget_reservation=handed_over()):  # PRD-307: the write gives the reservation back
+                UsageTracker.track(
+                    workspace_id=workspace_id if workspace_id is not None else scope.get("workspace_id"),
+                    model_id=result.model if result else self.model,
+                    provider=self.provider,
+                    input_tokens=input_tokens,
+                    output_tokens=output_tokens,
+                    agent_id=agent_id if agent_id is not None else scope.get("agent_id"),
+                    execution_id=scope.get("execution_id"),
+                    request_type=LANE_DECISION,
+                    latency_ms=latency_ms,
+                    status=STATUS_ERROR if error else STATUS_SUCCESS,
+                    error_message=error,
+                    tier="direct",
+                    cost_override=(usd_in, 0.0),
+                )
         except Exception as exc:  # noqa: BLE001 — never fail a decision over its receipt
             logger.debug("[decision] usage not recorded: %s", exc)

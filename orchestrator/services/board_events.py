@@ -17,7 +17,10 @@ The dispatch channel (``board_task_available``) is deliberately separate — it 
 a claimant wakeup for the dispatch loop, not a UI refresh signal.
 
 The same channel carries ``chat_changed`` (PRD-205 S7) and ``suggestion_changed``
-(PRD-268 US-C08); the SSE forwards each under its own name.
+(PRD-268 US-C08); the SSE forwards each under its own name. It also carries ``room_changed``
+(PRD-289 Wave 1, US-107), which the SSE sends under its own name to a listener only when the server
+has just read that the listener is an active member of the room, still active in the workspace
+(``services.rooms.delivery``); to anyone else, or on any error, it is dropped.
 """
 from __future__ import annotations
 
@@ -26,10 +29,13 @@ import json
 import logging
 import select
 import threading
-from typing import AsyncIterator, Optional
+from typing import TYPE_CHECKING, AsyncIterator, Callable, Optional
 
 from sqlalchemy import text
 from sqlalchemy.orm import Session
+
+if TYPE_CHECKING:
+    from services.rooms.delivery import RoomListener
 
 logger = logging.getLogger(__name__)
 
@@ -38,8 +44,12 @@ logger = logging.getLogger(__name__)
 NOTIFY_CHANNEL = "board_events"
 # PRD-268 US-C08: a suggestion was made, started, hidden or expired.
 SUGGESTION_CHANGED = "suggestion_changed"
+# PRD-289 W1: a message in a room was saved (or a room changed). Forwarded to the room's members only.
+ROOM_CHANGED = "room_changed"
 # Events the SSE forwards under their own name; every other one is the board refresh.
-NAMED_EVENTS = frozenset({"chat_changed", SUGGESTION_CHANGED})
+NAMED_EVENTS = frozenset({"chat_changed", SUGGESTION_CHANGED, ROOM_CHANGED})
+# A room event's frame carries exactly these fields: ids only, never a person or a message's words.
+ROOM_FRAME_FIELDS = ("workspace_id", "chat_id", "message_id", "event")
 
 
 def notify_board_event(
@@ -144,6 +154,39 @@ def notify_suggestion_event(
         )
 
 
+def notify_room_event(
+    db: Session,
+    *,
+    workspace_id,
+    chat_id,
+    message_id=None,
+) -> None:
+    """PRD-289 Wave 1: fire ``pg_notify`` when a message lands in a room (``message_id``), or the room
+    changes (None), on the SAME channel, as ``room_changed``. The payload is ids only,
+    ``{workspace_id, chat_id, message_id, event}``, and carries NO ``user_id``: who may receive it is
+    the room's membership, read on the server for each listener (``services.rooms.delivery``), never a
+    client's filter. The NOTIFY runs in a savepoint, so one that fails leaves the
+    caller's transaction usable; it is sent when the caller commits. Best-effort like its siblings:
+    never raises into the caller.
+    """
+    try:
+        payload = json.dumps(
+            {
+                "workspace_id": str(workspace_id),
+                "chat_id": str(chat_id),
+                "message_id": None if message_id is None else str(message_id),
+                "event": ROOM_CHANGED,
+            }
+        )
+        with db.begin_nested():
+            db.execute(
+                text("SELECT pg_notify(:chan, :payload)"),
+                {"chan": NOTIFY_CHANNEL, "payload": payload},
+            )
+    except Exception:  # noqa: BLE001 - NOTIFY is an optimisation, not a guarantee
+        logger.exception("[board_events] pg_notify failed for room %s", chat_id)
+
+
 class _SSEListener(threading.Thread):
     """Holds one raw LISTEN connection and pushes notifications onto a queue.
 
@@ -207,10 +250,20 @@ class _SSEListener(threading.Thread):
         self._stop.set()
 
 
+# Whether this stream's listener receives the event of room ``chat_id``; the generator supplies it.
+RoomPredicate = Callable[[str], bool]
+
+
+def _no_room(_chat_id: str) -> bool:
+    """The default: no room's event is sent (fail closed)."""
+    return False
+
+
 async def board_event_stream(
     workspace_id: str,
     *,
     heartbeat_seconds: float,
+    listening_as: Optional["RoomListener"] = None,
 ) -> AsyncIterator[str]:
     """Yield SSE frames for one workspace, driven by real NOTIFY events.
 
@@ -223,6 +276,12 @@ async def board_event_stream(
 
     Workspace isolation is enforced here: notifications for other workspaces are
     dropped, so a tenant only ever sees its own board changes.
+
+    PRD-289 W1 (US-107): ``listening_as`` is who is listening, resolved once by the route
+    (``services.rooms.delivery.room_listener``): plain values, never the request's
+    session. A ``room_changed`` event is sent only when the membership read made for
+    it, now, off the event loop and on a session of its own, says this listener
+    receives it (``_room_predicate``); with no one, no room's event is sent.
     """
     loop = asyncio.get_running_loop()
     queue: "asyncio.Queue[str]" = asyncio.Queue()
@@ -244,9 +303,11 @@ async def board_event_stream(
                 yield ": hb\n\n"
                 continue
 
-            frame = frame_for_payload(payload, workspace_id)
+            may_receive_room = await _room_predicate(payload, workspace_id, listening_as)
+            frame = frame_for_payload(payload, workspace_id, may_receive_room)
             if frame is None:
-                # Malformed or another tenant's event — never leak cross-workspace.
+                # Malformed, another tenant's event, or a room's event this listener may
+                # not receive — never leak cross-workspace or across a room's membership.
                 continue
             yield frame
     except asyncio.CancelledError:
@@ -256,24 +317,68 @@ async def board_event_stream(
         listener.stop()
 
 
-def frame_for_payload(payload: str, workspace_id: str) -> Optional[str]:
+async def _room_predicate(
+    payload: str, workspace_id: str, listener: Optional["RoomListener"]
+) -> RoomPredicate:
+    """For a room's event in this workspace: whether this listener receives it, read
+    now on the server (``services.rooms.delivery``; any error there is False). For
+    any other payload no read is made, and no room's event is sent."""
+    chat_id = room_event_chat(payload, workspace_id)
+    if chat_id is None or listener is None:
+        return _no_room
+    # Imported here, as the listener imports its engine: the rooms and auth packages
+    # stay out of this module's import, which every notifier loads.
+    from services.rooms.delivery import may_receive_room_event
+
+    allowed = await may_receive_room_event(listener, chat_id)
+    return lambda wanted: allowed and wanted == chat_id
+
+
+def room_event_chat(payload: str, workspace_id: str) -> Optional[str]:
+    """The room a ``room_changed`` payload for ``workspace_id`` names; None for any
+    other payload, another workspace's, or one that names no room."""
+    data = _parse_payload(payload)
+    if data is None or data.get("workspace_id") != workspace_id or data.get("event") != ROOM_CHANGED:
+        return None
+    chat_id = data.get("chat_id")
+    return chat_id if isinstance(chat_id, str) and chat_id else None
+
+
+def frame_for_payload(
+    payload: str, workspace_id: str, may_receive_room: RoomPredicate = _no_room
+) -> Optional[str]:
     """Pure routing decision: SSE frame for a NOTIFY payload, or ``None`` to drop.
 
     Drops anything not destined for ``workspace_id`` (the tenant-isolation gate)
     and anything malformed. Kept pure (no I/O) so the isolation + framing logic is
     unit-testable without a Postgres connection — the PG NOTIFY channel is the
     only thing that needs mocking, and it is mocked by feeding payloads here.
+
+    PRD-289 W1: a ``room_changed`` event is framed only when ``may_receive_room``
+    says this stream's listener receives that room's event; the membership read
+    behind it is the generator's. The default sends none (fail closed).
     """
     data = _parse_payload(payload)
     if data is None or data.get("workspace_id") != workspace_id:
         return None
+    event = data.get("event")
+    if event == ROOM_CHANGED:
+        return _room_frame(data, may_receive_room)
     # PRD-205 S7: chat events keep their name so the client can route them
     # to the open conversation; PRD-268 US-C08: so do suggestion events, so a
     # card refetches its suggestions. Everything else stays the board refresh.
-    event = data.get("event")
     if isinstance(event, str) and event in NAMED_EVENTS:
         return _frame(event, data)
     return _frame("board_changed", data)
+
+
+def _room_frame(data: dict, may_receive_room: RoomPredicate) -> Optional[str]:
+    """A room's frame, ``{workspace_id, chat_id, message_id, event}`` and nothing
+    else, for a listener the predicate lets receive it; otherwise None."""
+    chat_id = data.get("chat_id")
+    if not isinstance(chat_id, str) or not chat_id or not may_receive_room(chat_id):
+        return None
+    return _frame(ROOM_CHANGED, {field: data.get(field) for field in ROOM_FRAME_FIELDS})
 
 
 def _frame(event: str, data: dict) -> str:

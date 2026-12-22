@@ -6,7 +6,7 @@ words that must appear together in one distilled fact, with alternatives) and wh
 out (``unwanted``: a ruled-out hypothesis, general background, a health reading or a medicine).
 Each exchange is distilled with the ``general`` prompt (today's) and with its domain profile,
 ``--runs`` times each, through the real prompt builder and parser (``SmartMemoryManager._build_distill_prompt`` /
-``_parse_distilled_facts``, ``modules.memory.memory_profiles.with_profile``).
+``_parse_distilled_facts``).
 
 Live only for the model: ``--live --model <OpenRouter model id>`` calls OpenRouter directly
 (``OPENROUTER_API_KEY``); no platform usage or cost row is written. Without ``--live`` it checks
@@ -27,6 +27,7 @@ import sys
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+DISTILL_SLUG = "memory-distill"  # the stored prompt the distillation prompt is built from (PRD-294 §4.2)
 Words = Tuple[str, ...]
 Need = Tuple[Words, ...]  # alternatives: any one set of words, all in one fact
 
@@ -151,10 +152,10 @@ def profile_named(slug: str) -> Any:
 def prompts(exchange: Exchange) -> Dict[str, str]:
     """The distillation prompt for ``exchange``, as ``general`` and with its domain profile."""
     from consumers.chatbot.smart_memory import SmartMemoryManager
-    from modules.memory.memory_profiles import with_profile
 
-    general = SmartMemoryManager._build_distill_prompt(exchange.user, exchange.assistant)
-    return {"general": general, exchange.profile: with_profile(general, profile_named(exchange.profile))}
+    build = SmartMemoryManager._build_distill_prompt
+    return {"general": build(exchange.user, exchange.assistant),
+            exchange.profile: build(exchange.user, exchange.assistant, profile_named(exchange.profile))}
 
 
 def check_fixtures() -> Dict[str, Any]:
@@ -177,6 +178,15 @@ async def _distil(client: Any, model: str, prompt: str) -> List[Dict[str, Any]]:
     return SmartMemoryManager._parse_distilled_facts(response.choices[0].message.content or "") or []
 
 
+async def live_prompts() -> Dict[str, Dict[str, str]]:
+    """Every exchange's two prompts, by profile, built with the stored prompt "memory-distill" read off the event
+    loop (PRD-294: the builder reads the store on a cache miss): one text for the whole run."""
+    from core.services.prompt_registry import prompts_read_off_loop
+
+    async with prompts_read_off_loop((DISTILL_SLUG,)):
+        return {exchange.profile: prompts(exchange) for exchange in EXCHANGES}
+
+
 async def measure_live(model: str, runs: int) -> Dict[str, Any]:
     """Each exchange distilled ``runs`` times per arm; the mean share of needed facts kept,
     how often an unwanted one was kept, and the facts per distillation."""
@@ -187,10 +197,11 @@ async def measure_live(model: str, runs: int) -> Dict[str, Any]:
     if not config.OPENROUTER_API_KEY:
         raise SystemExit("--live needs OPENROUTER_API_KEY")
     client = AsyncOpenAI(api_key=config.OPENROUTER_API_KEY, base_url=config.OPENROUTER_BASE_URL)
+    built = await live_prompts()
     results: Dict[str, Any] = {}
     for exchange in EXCHANGES:
         arms = {}
-        for arm, prompt in prompts(exchange).items():
+        for arm, prompt in built[exchange.profile].items():
             scored = [score(exchange, await _distil(client, model, prompt)) for _ in range(runs)]
             arms["profile" if arm != "general" else "general"] = _summary(exchange, scored)
         results[exchange.profile] = arms

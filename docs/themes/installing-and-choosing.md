@@ -5,7 +5,8 @@
 
 The following files were used as context for generating this page:
 
-- [frontend/components/settings/themes/appearance-tab.tsx](../../frontend/components/settings/themes/appearance-tab.tsx)
+- [frontend/components/settings/sections/theme/theme-section.tsx](../../frontend/components/settings/sections/theme/theme-section.tsx)
+- [frontend/components/settings/sections/themes/themes-section.tsx](../../frontend/components/settings/sections/themes/themes-section.tsx)
 - [frontend/components/settings/themes/install-theme.tsx](../../frontend/components/settings/themes/install-theme.tsx)
 - [frontend/components/settings/themes/scan-report.tsx](../../frontend/components/settings/themes/scan-report.tsx)
 - [frontend/components/settings/themes/installed-list.tsx](../../frontend/components/settings/themes/installed-list.tsx)
@@ -60,7 +61,7 @@ nothing adds them for you: a workspace has them only once someone installs them.
 1. Download the newest `automatos.<name>-<version>.autotheme` (`play`, `hud`, `arcade` or `candy`) from the Design
    Kit's [releases](https://github.com/AutomatosAI/automatos-design-kit/releases). A `.sha256` file next to it holds
    its checksum.
-2. Open **Settings › Appearance › Themes**. Click **Add its signature file** and pick the release's
+2. Open **Settings › Themes**. Click **Add its signature file** and pick the release's
    `<version>.sig.json`, which sits next to the `.autotheme` (see [The signature file](#the-signature-file)). Then
    click **Install theme** and pick the `.autotheme`.
 3. With its signature file, the theme's row shows **Signed by Automatos**: members don't opt in to it, and it can be
@@ -92,8 +93,8 @@ an upload without one is refused with "Only an Automatos admin can upload a them
 |---|---|
 | Private theme uploads are turned off on this platform. | The server's switch is off. No workspace can turn uploads on. |
 | On this platform only an Automatos admin can upload a private theme. | The server's switch leaves uploads to the platform's own administrators. The tab then notes "On this platform only its administrators upload private themes." |
-| Private theme uploads are off for this workspace. A workspace admin can turn them on in Settings, Appearance, Themes. | The workspace switched them off. |
-| Private theme uploads are off by default in a workspace with more than one member. A workspace admin can turn them on in Settings, Appearance, Themes. | The hosted edition's default. The local edition has them on. |
+| Private theme uploads are off for this workspace. A workspace admin can turn them on in Settings → Themes. | The workspace switched them off. |
+| Private theme uploads are off by default in a workspace with more than one member. A workspace admin can turn them on in Settings → Themes. | The hosted edition's default. The local edition has them on. |
 
 Adding a theme from the Marketplace needs no upload switch: see
 [Add a theme from the Marketplace](#add-a-theme-from-the-marketplace).
@@ -104,7 +105,7 @@ A theme comes as one `.autotheme` file. A signed release carries a small signatu
 `<version>.sig.json`. The Design Kit's releases of its official themes carry one: see
 [The signature file](#the-signature-file).
 
-1. Open **Settings › Appearance › Themes**.
+1. Open **Settings › Themes**. **Install a theme** is beside the list.
 2. If you have the theme's signature file, click **Add its signature file** first and pick the `.sig.json`. The page
    says: "Optional: the .sig.json released with the theme. Automatos checks it before anything is installed."
 3. Click **Install theme** and pick the `.autotheme` file. While the server checks the package and runs its automated
@@ -283,7 +284,7 @@ confirm it's you first. **Cancel** chooses nothing: you stay on the style you ha
 
 | Where | How |
 |---|---|
-| **Settings › Appearance › Themes** | **Use this theme** on its row. The theme you are on shows **In use**. |
+| **Settings › Theme** | **Use this theme** on its row. The theme you are on shows **In use**. When the workspace's **Members choose their own theme** is off, no theme offers **Use this theme**, and the page says: "An owner or admin of this workspace chose its theme for everyone: the workspace default applies." |
 | The **Appearance** menu (the sun, moon or screen button at the top of the app, next to the notifications bell) | Under **Style**: Classic, Studio, then the workspace's installed themes. |
 | ⌘K (Ctrl+K) | The **Themes** group. With nothing typed, or "theme", "style" or "appearance", it lists every style. |
 

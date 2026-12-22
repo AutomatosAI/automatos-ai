@@ -13,8 +13,9 @@ The Brand designer changes the kit only after the owner approves a proposal card
   There is no test mode: a ``why`` that says the card is not real ("VALIDATION PROBE
   ONLY", F365) files nothing.
 * **Save.** Only the newest proposal card on the caller's own ticket, only when its
-  answer is a plain Approve given on the Questions tab (its route requires a workspace
-  owner or admin, ``api/approval_grants.py``; a Telegram reply proves no role and never
+  answer is a plain Approve given on the Questions tab (its route decides a proposal card
+  by the approvals rule, an owner, admin or editor: ``require_grant_answerer``; the save
+  reads only that the answer came from there; a Telegram reply proves no role and never
   saves the kit), only once, and only while the stored kit is the one the
   proposal was drawn over. It is saved through ``platform_update_brand_kit``'s own
   handler (``update_brand_kit_tool``: the kit's validation and its one writer). The
@@ -144,12 +145,13 @@ def _draw_board(kit: Dict[str, Any]) -> bytes:
 async def _board_path(workspace_id: UUID, ticket: int, proposal: Dict[str, Any],
                       kit: Dict[str, Any]) -> Tuple[Optional[str], Optional[str]]:
     """The board drawn from the proposed kit, written into the ticket's folder: its path, or why not."""
+    from core.utils.optional_deps import OptionalCapabilityUnavailable
     from modules.documents.thumbnails.render import ThumbnailError
     from modules.tools.execution.session_document_folder import write_to_session
 
     try:
         data = await asyncio.to_thread(_draw_board, kit)
-    except ThumbnailError as exc:
+    except (ThumbnailError, OptionalCapabilityUnavailable) as exc:
         logger.warning("[brand-proposal] ticket %s: the board was not drawn: %s", ticket, exc)
         return None, DRAW_FAILED.format(reason=exc)
     path = await write_to_session(workspace_id, ticket, card.board_name(proposal), data)

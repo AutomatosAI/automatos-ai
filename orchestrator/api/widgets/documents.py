@@ -30,10 +30,19 @@ from sqlalchemy.orm import Session
 
 from api.widgets.auth import WidgetAuthContext, require_permission, widget_auth
 from core.database.database import get_db
+from core.team_access import TEAM_FILTER_CLAUSE, effective_team
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/widget/documents", tags=["Widget Documents"])
+
+# One document of the widget's workspace; with a team lock, one its team may read: a document no
+# team limits, or one whose ``team_access`` holds the team (``core.team_access``, as /api/widgets/docs).
+_DOCUMENT_SQL = (
+    "SELECT id, COALESCE(original_filename, filename) AS title, upload_date, doc_metadata "
+    "FROM documents WHERE id = :id AND workspace_id = CAST(:ws_id AS uuid)"
+)
+_TEAM_DOCUMENT_SQL = " ".join((_DOCUMENT_SQL, TEAM_FILTER_CLAUSE))
 
 # ---------------------------------------------------------------------------
 # Pydantic models  (ids are INTEGER — documents.id is a serial, not a UUID)
@@ -155,18 +164,18 @@ def get_document(
     _perm: WidgetAuthContext = Depends(require_permission("documents:read")),
     db: Session = Depends(get_db),
 ):
-    """Retrieve a single document by ID (workspace-scoped).
+    """Retrieve a single document by ID, in the widget's workspace and, when the key is
+    team-locked, its team (as the search is): a document outside them is 404, the same
+    answer as one that does not exist.
 
     Content is reassembled from ``document_chunks`` (in ``chunk_index`` order),
     since ``documents`` has no content column.
     """
-    doc = db.execute(
-        text(
-            "SELECT id, COALESCE(original_filename, filename) AS title, upload_date, doc_metadata "
-            "FROM documents WHERE id = :id AND workspace_id = CAST(:ws_id AS uuid)"
-        ),
-        {"id": document_id, "ws_id": str(auth.workspace_id)},
-    ).fetchone()
+    team = effective_team(auth.team)
+    params: Dict[str, Any] = {"id": document_id, "ws_id": str(auth.workspace_id)}
+    if team:
+        params["team"] = team
+    doc = db.execute(text(_TEAM_DOCUMENT_SQL if team else _DOCUMENT_SQL), params).fetchone()
 
     if doc is None:
         raise HTTPException(

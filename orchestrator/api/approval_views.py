@@ -9,7 +9,9 @@ D16): an owner, admin or editor of the workspace, or the super admin
 a viewer is 403. The view is read in the caller's workspace only, so another workspace's grant or
 Mission is 404, never 403, and so are a question (it is answered, never allowed) and an id that
 names nothing. The view's words are in the caller's language (``Accept-Language``, W1's K13
-chooser). A database that cannot be read is 503, logged with its stack.
+chooser). A database that cannot be read is 503, logged with its stack. PRD-289 §5.6: a card raised
+in a room is read by its asker alone (``services.rooms.approvals.kept_from_the_caller``); for anyone
+else it is 404, as a card that does not exist.
 
 A plain ``def`` on the sync session (a read; nothing is awaited), registered through
 ``RouterSpec("api.approval_views")`` in ``router_manifest.py``. The grant verbs stay in
@@ -29,6 +31,7 @@ from core.auth.workspace_admin import require_workspace_answerer
 from core.database.database import get_db
 from modules.proactive.locale import request_locale
 from services.approval_views import view_of
+from services.rooms.approvals import kept_from_the_caller
 
 logger = logging.getLogger(__name__)
 
@@ -46,9 +49,11 @@ def get_approval_view(
     ctx: RequestContext = Depends(require_workspace_answerer),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """The ApprovalView@1 of the grant, or the Mission plan, ``grant_id`` names, in the caller's language."""
+    """The ApprovalView@1 of the grant, or the Mission plan, ``grant_id`` names, in the caller's language. A room's
+    card is its asker's to read (PRD-289 §5.6): anyone else is answered as for a card that does not exist."""
     try:
-        view = view_of(db, ctx.workspace_id, grant_id, request_locale(accept_language))
+        hidden = kept_from_the_caller(db, ctx, grant_id)
+        view = None if hidden else view_of(db, ctx.workspace_id, grant_id, request_locale(accept_language))
     except SQLAlchemyError as failure:
         db.rollback()
         logger.error("approval view %r failed", grant_id, exc_info=failure)

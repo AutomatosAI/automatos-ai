@@ -2,11 +2,11 @@
 
 /**
  * PRD-274 — the saved agent (`GET /api/agents/{id}`), read once for the profile choices of its
- * configuration modal: the runtime profile reads `is_system_agent` and
+ * Model tab: the runtime profile reads `is_system_agent` and
  * `configuration.runtime_profile` from it, the memory profile `configuration.memory_profile`.
  *
- * Through the shared lazy `apiClient` import, as the Runtime group's other reads are
- * (`lazy-api-client.ts`), not react-query: the Runtime group's tests render it without a
+ * Through the shared lazy `apiClient` import, as the Model tab's session reads are
+ * (`lazy-api-client.ts`), not react-query: the profile fields' tests render them without a
  * QueryClientProvider. Never throws: a failed read is a state the fields show.
  */
 

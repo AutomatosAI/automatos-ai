@@ -1,5 +1,5 @@
 /**
- * PRD-265 W2 — after a payment in the Billing tab, waiting for Stripe's webhook to land.
+ * PRD-265 W2 — after a payment in the Billing section, waiting for Stripe's webhook to land.
  *
  * `start()` asks for the plans, the summary and the ledger again at once and every few
  * seconds; it stops as soon as what a payment changes (the plan, the subscription, the

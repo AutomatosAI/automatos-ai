@@ -2,9 +2,9 @@
 
 1. **Vision follows the row.** The attachment resolver decided by the model's name; for a call to your
    own server the row for that server's model now says whether it reads images, both ways.
-2. **Switching an agent's model with a provider** reads the route row the workspace may give an agent
-   (``route_for_workspace``): on your own server, the row for the server that serves the workspace.
-   A switch by name alone is left as it was.
+2. **Switching an agent's model with a provider** read the route row the workspace may give an agent
+   (``route_for_workspace``). The switch route is deleted (PRD-287 US-306); the model-config save reads
+   the same row, and its tests pin it.
 3. **The chat's recovery guard** (a tool-loop call failed; compact, retry once) passed the tools where
    the model's name goes and no session, so it sized every retry as an unknown 128K model. It is
    sized as the turn's first call now, and its fit is noted for the reply.
@@ -30,7 +30,6 @@ from uuid import uuid4
 import httpx
 import openai
 import pytest
-from fastapi import HTTPException
 
 import core.database.database as database
 from config import OWN_MODEL_MIN_INPUT_TOKENS_DEFAULT, config
@@ -51,7 +50,6 @@ from modules.attachments.store import MediaType
 from tests.helpers_prd285_w1_own_server import (
     INSTALL_ADDRESS,
     SAVED,
-    add_agent,
     add_install_model,
     add_priced_model,
     add_workspace,
@@ -159,60 +157,6 @@ def test_another_providers_vision_is_decided_by_name_as_before(db):
 def test_a_model_not_on_your_servers_list_is_sent_no_images(db):
     with pytest.raises(VisionNotSupportedError):
         _resolve(db, "llava-13b", _manager("llava-13b"))
-
-
-# ── 2. switching an agent's model, with a provider ─────────────────────────
-
-
-def _switch(db, workspace, agent, body):
-    from api.agent_endpoints import switch_agent_model
-
-    return switch_agent_model(agent.id, body, NS(workspace_id=workspace), db)
-
-
-def test_a_switch_with_your_own_server_reads_the_row_for_the_workspaces_server(db):
-    workspace = add_workspace(db, own_server=True)
-    add_workspace_model(db, workspace, MODEL, window=16_384)
-    agent = add_agent(db, workspace, "Analyst", "gpt-oss-20b")
-
-    answer = _switch(db, workspace, agent, {"model_id": MODEL, "provider": "own_server"})
-
-    assert (answer["model_config"]["provider"], answer["model_config"]["model_id"]) == ("own_server", MODEL)
-    assert answer["model_details"]["context_window"] == 16_384
-    db.expire_all()
-    assert db.get(type(agent), agent.id).model_config["provider"] == "own_server"
-
-
-def test_a_switch_to_a_model_another_workspaces_server_holds_is_refused(db):
-    owner = add_workspace(db, own_server=True)
-    add_workspace_model(db, owner, MODEL)
-    caller = add_workspace(db, name="Caller")  # served by the install's server, which has no such row
-    agent = add_agent(db, caller, "Analyst", "gpt-oss-20b")
-
-    with pytest.raises(HTTPException) as refused:
-        _switch(db, caller, agent, {"model_id": MODEL, "provider": "own_server"})
-
-    assert refused.value.status_code == 400
-    assert refused.value.detail == own.not_added_sentence(MODEL, False)
-
-
-def test_a_switch_with_another_provider_stores_its_route(db):
-    workspace = add_workspace(db)
-    add_priced_model(db, "google/gemini-2.5-flash", provider="openrouter")
-    agent = add_agent(db, workspace, "Analyst", "gpt-oss-20b", provider="openrouter")
-
-    answer = _switch(db, workspace, agent, {"model_id": "google/gemini-2.5-flash", "provider": "openrouter"})
-
-    assert answer["model_config"]["provider"] == "openrouter"
-    assert answer["model_details"]["model_id"] == "google/gemini-2.5-flash"
-
-
-def test_a_switch_by_name_alone_still_asks_the_registry(db):
-    workspace = add_workspace(db)
-    agent = add_agent(db, workspace, "Analyst", "gpt-oss-20b")
-    with pytest.raises(HTTPException) as refused:
-        _switch(db, workspace, agent, {"model_id": "no-such-model"})
-    assert refused.value.status_code == 400 and refused.value.detail == "Invalid model_id: no-such-model"
 
 
 # ── 3. the chat's recovery guard is sized as the turn's call ───────────────

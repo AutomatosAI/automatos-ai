@@ -7,7 +7,7 @@
 - **The customer never leaves Studio.**
   - The card form is part of Settings → Billing, drawn in our theme. The card-number fields inside it are Stripe's secure fields, so card numbers never touch our servers.
   - When a bank asks for 3-D Secure, its check appears over our page or in the customer's banking app.
-  - Changing card, downloading invoices, cancelling and changing plan are all buttons in the same tab. There is no Stripe page and no Stripe portal.
+  - Changing card, downloading invoices, cancelling and changing plan are all buttons on the same page. There is no Stripe page and no Stripe portal.
 - **Stripe takes the money:**
   - Stripe Tax works out VAT, and it takes a VAT number from business buyers.
   - Webhooks are how Stripe tells our API that money moved. The API then sets the plan and grants the credits.
@@ -48,7 +48,7 @@ Stripe's Dashboard moves its menus around. If a setting isn't where this page sa
    - **Leave `BILLING_OPEN=false`.** Until it is true (9 Nov), only platform admins can buy.
    - Railway redeploys.
 10. **Webhook check.** In Stripe, go to Developers → Webhooks and open the endpoint. It lists 11 events. After the tests below, every delivery should show `200`.
-11. **Try it** as a platform admin. In the app, go to Settings → Billing and choose Pro. The card form opens in the tab. Use any future expiry date, any CVC and any postcode.
+11. **Try it** as a platform admin. In the app, go to Settings → Billing and choose Pro. The card form opens in the page. Use any future expiry date, any CVC and any postcode.
 
 | Card | What happens | What to check |
 |---|---|---|
@@ -70,12 +70,12 @@ Stripe's Dashboard moves its menus around. If a setting isn't where this page sa
 If `…0341` is used straight in the card form, the first payment fails there and nothing changes in the app.
 
 **Also try, all in Settings → Billing:**
-- **Switch Own keys to Pro:** the tab shows the prorated price first. The upgrade is charged at once and the credits follow (prorated by the time left).
-- **Switch Pro to Own keys:** nothing is charged; the tab says the change happens at the period end, and **Keep my plan** undoes it.
+- **Switch Own keys to Pro:** Billing shows the prorated price first. The upgrade is charged at once and the credits follow (prorated by the time left).
+- **Switch Pro to Own keys:** nothing is charged; Billing says the change happens at the period end, and **Keep my plan** undoes it.
 - **Cancel plan:** the plan stays until the period end, and **Resume plan** undoes it.
-- **Invoices:** each one downloads as a PDF from the tab.
+- **Invoices:** each one downloads as a PDF from Billing's Payment card.
 - **A refund:** in Stripe, go to Payments, open the payment and refund it. The ledger shows "Refund", and the credits are taken back.
-- **Business:** in the operator console, choose **Offer Business** for a workspace. Its owner gets a notification and can buy Business on their Billing tab for 14 days.
+- **Business:** in the operator console, choose **Offer Business** for a workspace. Its owner gets a notification and can buy Business in Settings → Billing for 14 days.
 
 ## When the script stops or warns
 

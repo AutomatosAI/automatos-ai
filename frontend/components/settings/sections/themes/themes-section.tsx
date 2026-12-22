@@ -1,0 +1,78 @@
+'use client'
+
+/**
+ * PRD-293 US-406 (§4.2: Appearance → install, update, roll back, default, settings, pins) — Settings → Themes
+ * (Workspace). Main column: the installed themes with a manager's actions, the workspace's theme settings, the pinned
+ * versions. Side column: Install a theme (A-07d's upload with its signature file and package checks, reused as
+ * the Marketplace uses it) and how members choose, with the way to Theme.
+ *
+ * Every change saves at once (each needs step-up on the server), so nothing takes part in a section Save and the
+ * frame draws no Save bar. Two reads, `GET /api/themes/installed` and `GET /api/themes/settings`: until both answer
+ * the loading shape, and when one fails the failed card with Retry, never an empty list. An editor or viewer reads
+ * the list and every value as words, with no install, update, remove, default or settings control (D29).
+ */
+import { SectionFrame, SideCard } from '@/components/settings/parts/section-frame'
+import type { LoadingCards } from '@/components/settings/parts/section-frame'
+import { sectionReadOf } from '@/components/settings/parts/section-read'
+import type { SectionBodyProps } from '@/components/settings/shell/section-bodies'
+import { InstallTheme } from '@/components/settings/themes/install-theme'
+import { MEMBERS_SEE_ONLY } from '@/components/settings/themes/theme-labels'
+import { useWorkspace } from '@/components/workspace-provider'
+import { useInstalledThemes, useThemeSettings } from '@/hooks/use-installed-themes'
+import type { InstalledTheme, ThemeSettings } from '@/lib/api-client'
+import { CHOOSE_LINK, CHOOSING_LINE, CHOOSING_TITLE, FAILED_DETAIL, INSTALL_TITLE } from './copy'
+import { InstalledCard } from './installed-card'
+import { SIDE_TEXT, SectionLink } from './section-link'
+import { PinsCard, WorkspaceSettingsCard } from './settings-cards'
+import { useThemeSettingsSave } from './use-theme-settings-save'
+
+const LOADING_CARDS: LoadingCards = { main: 2, side: 2 }
+const OWNER_ROLE = 'owner'
+
+interface ThemesColumnProps {
+  readonly installs: readonly InstalledTheme[]
+  readonly settings: ThemeSettings
+  readonly readOnly: boolean
+}
+
+function ThemesMain({ installs, settings, readOnly }: ThemesColumnProps) {
+  const save = useThemeSettingsSave()
+  const isOwner = useWorkspace().workspace?.role === OWNER_ROLE
+  return (
+    <>
+      <InstalledCard installs={installs} settings={settings} readOnly={readOnly} />
+      <WorkspaceSettingsCard settings={settings} readOnly={readOnly} isOwner={isOwner} save={save} />
+      <PinsCard settings={settings} installs={installs} readOnly={readOnly} save={save} />
+    </>
+  )
+}
+
+function ThemesSide({ settings, readOnly }: Omit<ThemesColumnProps, 'installs'>) {
+  return (
+    <>
+      <SideCard title={INSTALL_TITLE} testId="themes-install">
+        {readOnly ? <p className={SIDE_TEXT}>{MEMBERS_SEE_ONLY}</p> : <InstallTheme settings={settings} />}
+      </SideCard>
+      <SideCard title={CHOOSING_TITLE} testId="themes-choosing">
+        <p className={SIDE_TEXT}>{CHOOSING_LINE}</p>
+        <SectionLink section="theme">{CHOOSE_LINK}</SectionLink>
+      </SideCard>
+    </>
+  )
+}
+
+export function ThemesSection({ readOnly }: SectionBodyProps) {
+  const installed = useInstalledThemes()
+  const settingsRead = useThemeSettings()
+  const installs = installed.data
+  const settings = settingsRead.data
+  const ready = installs !== undefined && settings !== undefined
+  return (
+    <SectionFrame
+      section="themes" readOnly={readOnly} read={sectionReadOf([installed, settingsRead], FAILED_DETAIL)}
+      loadingCards={LOADING_CARDS}
+      main={ready ? <ThemesMain installs={installs} settings={settings} readOnly={readOnly} /> : null}
+      side={ready ? <ThemesSide settings={settings} readOnly={readOnly} /> : null}
+    />
+  )
+}

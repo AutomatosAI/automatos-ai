@@ -27,6 +27,7 @@ import {
   LIVE_KEY,
   followUpsOfMessage,
   liveTurnPartsFromToolData,
+  onceEach,
   replyChipsOfMessage,
   turnPartsOf,
   withTurnPartsOnTheReply,
@@ -151,5 +152,36 @@ describe('malformed input', () => {
       expect(turnPartsOf(parts)).toEqual({})
     }
     expect(turnPartsOf([null, 'x', 3, [CHIPS_PART], { type: 'weather@1' }, CHIPS_PART]).replyChips).toEqual(['Window', 'Aisle', 'No preference'])
+  })
+})
+
+describe('onceEach deduplication', () => {
+  it('keeps the first occurrence of each key in order', () => {
+    const items = [
+      { id: 'b', label: 'first-b' },
+      { id: 'a', label: 'first-a' },
+      { id: 'b', label: 'second-b' },
+      { id: 'c', label: 'first-c' },
+      { id: 'a', label: 'second-a' },
+    ]
+    expect(onceEach(items, (item) => item.id)).toEqual([
+      { id: 'b', label: 'first-b' },
+      { id: 'a', label: 'first-a' },
+      { id: 'c', label: 'first-c' },
+    ])
+  })
+
+  it('deduplicates large inputs in linear time', () => {
+    const count = 25_000
+    const items = Array.from({ length: count * 2 }, (_, i) => ({ id: i % count, seq: i }))
+    const start = performance.now()
+    const unique = onceEach(items, (item) => item.id)
+    const elapsedMs = performance.now() - start
+
+    expect(unique).toHaveLength(count)
+    expect(unique[0]).toEqual({ id: 0, seq: 0 })
+    expect(unique[count - 1]).toEqual({ id: count - 1, seq: count - 1 })
+    // O(K) Set pass completes in a few ms; O(K^2) findIndex would take many seconds
+    expect(elapsedMs).toBeLessThan(500)
   })
 })

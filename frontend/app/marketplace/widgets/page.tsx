@@ -29,7 +29,7 @@ interface WidgetSummary {
   name: string
   display_name: string
   description: string
-  developer_name: string
+  developer_name: string | null  // a display name; null when the developer has none
   icon_url: string | null
   categories: string[]
   pricing_type: 'free' | 'one_time' | 'subscription'
@@ -203,21 +203,21 @@ export default function WidgetMarketplacePage() {
                 Featured Widgets
               </h2>
               <div className="flex gap-1">
-                <Button
+                <Button aria-label="Scroll featured widgets left"
                   variant="ghost"
                   size="sm"
                   className="h-8 w-8 p-0"
                   onClick={() => featuredScrollRef.current?.scrollBy({ left: -320, behavior: 'smooth' })}
                 >
-                  <ChevronLeft className="h-4 w-4" />
+                  <ChevronLeft className="h-4 w-4" aria-hidden="true" />
                 </Button>
-                <Button
+                <Button aria-label="Scroll featured widgets right"
                   variant="ghost"
                   size="sm"
                   className="h-8 w-8 p-0"
                   onClick={() => featuredScrollRef.current?.scrollBy({ left: 320, behavior: 'smooth' })}
                 >
-                  <ChevronRight className="h-4 w-4" />
+                  <ChevronRight className="h-4 w-4" aria-hidden="true" />
                 </Button>
               </div>
             </div>
@@ -255,7 +255,7 @@ export default function WidgetMarketplacePage() {
                       )}
                       <div className="min-w-0 flex-1">
                         <h3 className="font-semibold text-sm truncate">{widget.display_name}</h3>
-                        <p className="text-xs text-muted-foreground truncate">{widget.developer_name}</p>
+                        <p className="text-xs text-muted-foreground truncate">{widget.developer_name || 'Unknown'}</p>
                       </div>
                       <Badge className="bg-[hsl(var(--warning))]/20 text-[hsl(var(--warning))] border-[hsl(var(--warning))]/30 shrink-0">
                         <Star className="w-3 h-3 mr-1" />
@@ -351,7 +351,7 @@ export default function WidgetMarketplacePage() {
           </p>
 
           <Select value={sort} onValueChange={setSort}>
-            <SelectTrigger className="w-[180px]">
+            <SelectTrigger aria-label="Sort widgets" className="w-[180px]">
               <SelectValue placeholder="Sort by" />
             </SelectTrigger>
             <SelectContent>

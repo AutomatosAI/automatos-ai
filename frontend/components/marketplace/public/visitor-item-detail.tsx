@@ -3,10 +3,10 @@
 /**
  * PRD-270 US-270-08b (§5.7, K20) — a visitor's item detail: what the public read says of it (its
  * publisher, description, category, tags, the apps it needs, its own plain facts, a package's
- * members or an LLM's capabilities) and Add to my workspace, which goes to sign-in. Text only:
+ * members) and Add to my workspace, which goes to sign-in. Text only:
  * nothing here is the item's configuration, prompt or steps (the public read has none of them).
  *
- * The one Marketplace page opens it signed out for a package, an LLM, a plugin or a skill
+ * The one Marketplace page opens it signed out for a package, a plugin or a skill
  * (public-item-detail.tsx): their member dialogs read member routes or install from inside.
  * An icon is drawn only as an `https` logo (the app's img-src decides where from) or a short text
  * such as an emoji, else the tab's own icon.
@@ -19,7 +19,7 @@ import { ToolLogo } from '@/components/ui/tool-logo'
 import { HTTPS_PREFIX } from '@/lib/marketplace/public-items'
 import type { PublicItem } from '@/lib/marketplace/public-items'
 
-import { CAPABILITIES, IN_THIS_PACKAGE, REQUIRED_APPS, TAGS, byPublisher } from './copy'
+import { IN_THIS_PACKAGE, REQUIRED_APPS, TAGS, byPublisher } from './copy'
 import { VisitorAdd } from './visitor-add'
 
 const ICON_SIZE = 40
@@ -77,7 +77,6 @@ function Facts({ item }: { item: PublicItem }) {
 }
 
 function DetailBody({ item, tab, icon }: { item: PublicItem; tab: string; icon: LucideIcon }) {
-  const includesHeading = tab === 'llms' ? CAPABILITIES : IN_THIS_PACKAGE
   return (
     <div className="space-y-5">
       <DialogHeader>
@@ -93,7 +92,7 @@ function DetailBody({ item, tab, icon }: { item: PublicItem; tab: string; icon: 
       <VisitorAdd tab={tab} item={item.key} />
       <Facts item={item} />
       <Words heading={REQUIRED_APPS} words={item.requiredApps} outline />
-      <Words heading={includesHeading} words={item.includes} />
+      <Words heading={IN_THIS_PACKAGE} words={item.includes} />
       <Words heading={TAGS} words={item.tags} />
     </div>
   )

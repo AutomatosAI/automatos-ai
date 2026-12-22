@@ -15,6 +15,9 @@ OWN_WORDS: Dict[str, str] = {
                              "Ask an owner or admin to connect it on Tools & Integrations."),
     "platform_disconnect_app": ("Only a workspace owner or admin can disconnect an app, so nothing was changed. "
                                 "Ask an owner or admin to disconnect it on Tools & Integrations."),
+    # PRD-287 US-501: POST /api/keys needs workspace:manage, so the key card is an owner's or admin's.
+    "platform_show_key_card": ("Only a workspace owner or admin can add a model key, so no key card was shown. "
+                               "Ask an owner or admin to add it in Settings → Models."),
 }
 
 

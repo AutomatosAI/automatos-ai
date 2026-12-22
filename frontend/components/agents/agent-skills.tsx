@@ -339,7 +339,7 @@ export function AgentSkills({ agents, selectedAgentId, onAgentSelect }: AgentSki
         {/* Filters (search removed per request) */}
         <div className="flex flex-col sm:flex-row gap-4">
           <Select value={categoryFilter} onValueChange={setCategoryFilter}>
-            <SelectTrigger className="w-48">
+            <SelectTrigger aria-label="Filter by category" className="w-48">
               <SelectValue placeholder="All Categories" />
             </SelectTrigger>
             <SelectContent>
@@ -353,7 +353,7 @@ export function AgentSkills({ agents, selectedAgentId, onAgentSelect }: AgentSki
           </Select>
           
           <Select value={difficultyFilter} onValueChange={setDifficultyFilter}>
-            <SelectTrigger className="w-48">
+            <SelectTrigger aria-label="Filter by skill type" className="w-48">
               <SelectValue placeholder="All Types" />
             </SelectTrigger>
             <SelectContent>

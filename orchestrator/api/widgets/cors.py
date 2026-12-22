@@ -170,7 +170,7 @@ class WidgetCORSMiddleware:
 
             response_headers = [
                 (b"access-control-allow-origin", origin.encode("latin-1")),
-                # PRD-008-A.4: include PATCH — the dashboard CallbackPanel
+                # PRD-008-A.4: include PATCH — Settings → Widget's callback card
                 # uses PATCH /api/sites/{id}/settings to save destinations.
                 # Without it the browser silently drops the actual request
                 # after a successful preflight and surfaces "Failed to fetch".

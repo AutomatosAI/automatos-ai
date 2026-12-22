@@ -1,243 +1,157 @@
 'use client'
 
 /**
- * PRD-244 W5a (D8) — Agent Management in the Studio style: the editorial
- * head, in-page tabs (the hub's pattern — the header sub-nav no longer lists
- * this page), an honest stats strip and the Studio toolbar, composing the
- * same tab bodies the Classic page mounts. Classic is untouched.
+ * PRD-244 W5a (D8) — Agent Management in the Studio style: the editorial head, the Studio toolbar and the Roster.
+ *
+ * PRD-291 §4.8 — trimmed as Classic is: no number cards, no Configuration tab, no popups. A card opens the
+ * agent's page and New agent opens the New agent form; the toolbar gains Needs attention.
+ *
+ * PRD-291 §4.10 (US-204, US-206) — the Roster, Org Chart and Skills are three pages at their own addresses, each
+ * drawn under this one head and frame (`AgentsStudioFrame`). The menu's sub-entries lead to them; the frame's own
+ * row of links (Roster, Org Chart, Skills) is drawn only where the chrome on screen does not draw sub-entries (an
+ * installed theme built before SDK 1.8.0, O2), so every page stays reachable.
  */
-import { useCallback, useEffect, useMemo, useState } from 'react'
-import { useRouter, useSearchParams } from 'next/navigation'
-import { LayoutGrid, List, Plus, RefreshCw } from 'lucide-react'
+import type { ReactNode } from 'react'
+import Link from 'next/link'
+
 import { SearchInput } from '@/components/shared/search-input'
+import { useSubEntriesDrawn } from '@/components/theme-host/use-sub-entries-drawn'
 import { useTabStripScroll } from '@/hooks/use-tab-strip-scroll'
 import { useViewMode } from '@/hooks/use-view-mode'
-import { useWorkspace } from '@/components/workspace-provider'
-import { useAgents, useAgentStats } from '@/hooks/use-agent-api'
-import { AGENT_TAB_VALUES, type AgentTab } from '@/lib/agents/tabs'
-import { summariseAgents } from '@/lib/agents/stats'
-import { AgentRoster } from '../agent-roster'
-import { AgentConfiguration } from '../agent-configuration'
-import { WorkspaceSkillsTab } from '../skills/workspace-skills-tab'
-import { CreateAgentModal } from '../create-agent-modal'
-import { AgentDetailsModal } from '../agent-details-modal'
-import { OrgChartTab } from '../org-chart-tab'
+import { AGENT_SECTIONS, AGENT_SECTION_HREFS, AGENT_SECTION_LABELS } from '@/lib/agents/tabs'
+import type { AgentSection } from '@/lib/agents/tabs'
+import { AgentRoster } from '@/components/agents/agent-roster'
+import {
+  AGENTS_ROUTE_HINT, RETRY, ROSTER_EYEBROW, ROSTER_LEDE, ROSTER_TITLE, SEARCH_ROSTER, SECTIONS_LABEL, agentsCount,
+  agentsFailed,
+} from '@/components/agents/roster/roster-copy'
+import { StudioRosterFilters, StudioViewToggle } from '@/components/agents/roster/roster-filters'
+import { StudioRosterActions } from '@/components/agents/roster/roster-head-actions'
+import { useRosterData } from '@/components/agents/roster/use-roster-data'
+import { useRosterFilters } from '@/components/agents/roster/use-roster-filters'
 
-const TAB_LABELS: Record<AgentTab, string> = {
-  roster: 'Roster',
-  'org-chart': 'Org Chart',
-  configuration: 'Configuration',
-  skills: 'Skills',
+const FALLBACK_HTTP_STATUS = 500
+const EYEBROW_SEPARATOR = ' · '
+
+function httpStatusOf(error: unknown): number {
+  return (error as { status?: number } | null)?.status ?? FALLBACK_HTTP_STATUS
 }
 
-const STATUS_FILTERS = [
-  { key: 'all', label: 'All' },
-  { key: 'active', label: 'Active' },
-  { key: 'idle', label: 'Idle' },
-] as const
-
-type StatusFilter = (typeof STATUS_FILTERS)[number]['key']
-
-function isAgentTab(v: string | null): v is AgentTab {
-  return v !== null && (AGENT_TAB_VALUES as readonly string[]).includes(v)
+/** "Workforce · Roster · 6 agents" on the Roster; "Workforce · Org Chart" on a page that does not read the agents. */
+function eyebrowOf(section: AgentSection, count: number | undefined): string {
+  const words = [ROSTER_EYEBROW, AGENT_SECTION_LABELS[section]]
+  return (count === undefined ? words : [...words, agentsCount(count)]).join(EYEBROW_SEPARATOR)
 }
 
-export function AgentManagementStudio() {
-  const router = useRouter()
-  const searchParams = useSearchParams()
-  const { canEdit } = useWorkspace()
-  const { data: agents = [], isLoading: agentsLoading, refetch: refetchAgents, error: agentsError } = useAgents()
-  const { data: agentStats } = useAgentStats()
-  const [viewMode, setViewMode] = useViewMode('agents')
+interface SectionLinksProps {
+  readonly section: AgentSection
+  readonly count?: number
+}
 
-  const requested = searchParams?.get('tab') ?? null
-  // PRD-244 review: ?agent=<id>&panel=<tab> opens that agent's details (an
-  // activity routine row lands on its Reports panel).
-  const deepLinkAgent = searchParams?.get('agent') ?? null
-  const deepLinkPanel = searchParams?.get('panel') ?? undefined
-  const tab: AgentTab = isAgentTab(requested) ? requested : 'roster'
+/** The row of links to the three pages, the current one marked; none where the menu draws them as sub-entries. */
+function StudioSectionLinks({ section, count }: SectionLinksProps) {
+  const subEntriesDrawn = useSubEntriesDrawn()
   // The same strip behaviour as the Command Centre and the hub — one hook.
-  const tabStrip = useTabStripScroll(tab)
-  const selectTab = useCallback(
-    (next: AgentTab) => {
-      const params = new URLSearchParams(searchParams?.toString() ?? '')
-      params.set('tab', next)
-      router.replace(`/agents?${params.toString()}` as any)
-    },
-    [router, searchParams],
+  const tabStrip = useTabStripScroll(section)
+  if (subEntriesDrawn) return null
+
+  return (
+    <nav className="cc-tabs" aria-label={SECTIONS_LABEL} ref={tabStrip}>
+      {AGENT_SECTIONS.map((key) => (
+        <Link
+          key={key}
+          href={AGENT_SECTION_HREFS[key]}
+          className={`cc-tab${section === key ? ' active' : ''}`}
+          aria-current={section === key ? 'page' : undefined}
+        >
+          <span>{AGENT_SECTION_LABELS[key]}</span>
+          {key === 'roster' && count !== undefined && count > 0 && <span className="cc-tab-ct">{count}</span>}
+        </Link>
+      ))}
+    </nav>
   )
+}
 
-  const [searchTerm, setSearchTerm] = useState('')
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
-  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null)
-  const [viewDetailsAgentId, setViewDetailsAgentId] = useState<string | null>(null)
-  const [showCreate, setShowCreate] = useState(false)
+export interface AgentsStudioFrameProps {
+  readonly section: AgentSection
+  /** The Roster's agent count, on the eyebrow and the Roster link; the other pages do not read the agents. */
+  readonly count?: number
+  /** The head's controls (the Roster's Refresh and New agent). */
+  readonly actions?: ReactNode
+  /** A notice between the head and the row of links (the Roster's failed load). */
+  readonly notice?: ReactNode
+  readonly children: ReactNode
+}
 
-  useEffect(() => {
-    if (deepLinkAgent) setViewDetailsAgentId(deepLinkAgent)
-  }, [deepLinkAgent])
-
-  const roster = agents as Array<{ id: number | string; status?: string | null }>
-  const summary = useMemo(() => summariseAgents(roster, agentStats as any), [roster, agentStats])
-  const counts = useMemo(
-    () => ({
-      all: roster.length,
-      active: roster.filter((a) => a.status === 'active').length,
-      idle: roster.filter((a) => a.status !== 'active').length,
-    }),
-    [roster],
-  )
-
-  // Configuration needs a subject: default to the first agent, like Classic.
-  useEffect(() => {
-    if (tab === 'configuration' && !selectedAgentId && roster.length > 0) {
-      setSelectedAgentId(String(roster[0].id))
-    }
-  }, [tab, roster, selectedAgentId])
-
-  const refresh = () => void refetchAgents()
-  const viewDetails = (agentId: string | null) => {
-    if (agentId) setViewDetailsAgentId(agentId)
-  }
-
-  const cells = [
-    { label: 'TOTAL', value: String(summary.total), tone: 'info', delta: `${summary.total} agent${summary.total === 1 ? '' : 's'}` },
-    { label: 'ACTIVE', value: String(summary.active), tone: summary.active > 0 ? 'ok' : '', delta: summary.total > 0 ? `${Math.round((summary.active / summary.total) * 100)}% online` : '0% online' },
-    { label: 'ATTENTION', value: String(summary.attention), tone: summary.attention > 0 ? 'err' : '', delta: summary.failing > 0 ? `${summary.failing} failing` : 'All healthy' },
-    { label: 'SUCCESS', value: summary.avgSuccess === null ? '—' : `${summary.avgSuccess.toFixed(1)}%`, tone: summary.avgSuccess === null ? '' : summary.avgSuccess >= 90 ? 'ok' : 'warn', delta: summary.avgSuccess === null ? 'no data yet' : summary.avgSuccess >= 90 ? 'healthy' : 'needs work' },
-  ]
-
+/** Agent Management's head and frame in the Studio style, shared by its three pages. */
+export function AgentsStudioFrame({ section, count, actions, notice, children }: AgentsStudioFrameProps) {
   return (
     <div className="cc-page">
       <div className="cc-headrow">
         <div className="cc-head">
-          <p className="cc-eyebrow">
-            Workforce · {TAB_LABELS[tab]} · {summary.total} agent{summary.total === 1 ? '' : 's'}
-          </p>
-          <h1 className="cc-h1">Agent Management</h1>
-          <p className="cc-sub">
-            Your agents, what they&apos;re good at, and what they&apos;re doing. Configure
-            capabilities, swap models, install skills, retire the ones you no longer need.
-          </p>
+          <p className="cc-eyebrow">{eyebrowOf(section, count)}</p>
+          <h1 className="cc-h1">{ROSTER_TITLE}</h1>
+          <p className="cc-sub">{ROSTER_LEDE}</p>
         </div>
-        <div className="cc-actions">
-          <button type="button" className="cc-btn" onClick={refresh} disabled={agentsLoading && !agentsError}>
-            <RefreshCw style={{ width: 12, height: 12 }} className={agentsLoading ? 'animate-spin' : undefined} />
-            Refresh
-          </button>
-          <button
-            type="button"
-            className="cc-btn"
-            onClick={() => setShowCreate(true)}
-            disabled={!canEdit}
-            title={canEdit ? undefined : 'Viewers have read-only access'}
-          >
-            <Plus style={{ width: 12, height: 12 }} />
-            Create agent
-          </button>
-        </div>
+        {actions}
       </div>
-
-      {!!agentsError && (
-        <div className="cc-panel" role="alert" style={{ padding: 14 }}>
-          <p className="cc-sub" style={{ margin: 0 }}>
-            Agents failed to load (HTTP {(agentsError as { status?: number })?.status ?? 500}). Check the backend logs for <code>/api/agents</code>.
-          </p>
-          <button type="button" className="cc-btn" style={{ marginTop: 10 }} onClick={refresh}>
-            Retry
-          </button>
-        </div>
-      )}
-
-      <nav className="cc-tabs" aria-label="Agent Management sections" ref={tabStrip}>
-        {AGENT_TAB_VALUES.map((key) => (
-          <button
-            key={key}
-            type="button"
-            className={`cc-tab${tab === key ? ' active' : ''}`}
-            aria-current={tab === key ? 'page' : undefined}
-            onClick={() => selectTab(key)}
-          >
-            <span>{TAB_LABELS[key]}</span>
-            {key === 'roster' && summary.total > 0 && <span className="cc-tab-ct">{summary.total}</span>}
-          </button>
-        ))}
-      </nav>
-
-      {tab === 'roster' && (
-        <>
-          <div className="cc-stats" aria-label="Agent statistics">
-            {cells.map((c) => (
-              <div key={c.label} className="cell">
-                <div className="l">{c.label}</div>
-                <div className={`v ${c.tone}`}>{c.value}</div>
-                <span className="delta">{c.delta}</span>
-              </div>
-            ))}
-          </div>
-
-          <div className="cc-toolbar">
-            <SearchInput
-              value={searchTerm}
-              onChange={setSearchTerm}
-              placeholder="Search agents by name, type, or capabilities…"
-              className="flex-1 cc-search"
-            />
-            <div style={{ display: 'inline-flex', gap: 4, flexWrap: 'wrap' }} role="group" aria-label="Status">
-              {STATUS_FILTERS.map((f) => (
-                <button
-                  key={f.key}
-                  type="button"
-                  className={`cc-filter-pill${statusFilter === f.key ? ' on' : ''}`}
-                  onClick={() => setStatusFilter(f.key)}
-                >
-                  {f.label}
-                  <span className="ct">{counts[f.key]}</span>
-                </button>
-              ))}
-            </div>
-            <div className="cc-seg" role="group" aria-label="View">
-              <button type="button" className={viewMode === 'grid' ? 'on' : ''} onClick={() => setViewMode('grid')} aria-label="Grid view">
-                <LayoutGrid style={{ width: 11, height: 11 }} /> Grid
-              </button>
-              <button type="button" className={viewMode === 'list' ? 'on' : ''} onClick={() => setViewMode('list')} aria-label="List view">
-                <List style={{ width: 11, height: 11 }} /> List
-              </button>
-            </div>
-          </div>
-
-          <AgentRoster
-            agents={agents as any[]}
-            loading={agentsLoading && !agentsError}
-            searchTerm={searchTerm}
-            statusFilter={statusFilter}
-            onAgentSelect={setSelectedAgentId}
-            onViewDetails={viewDetails}
-            selectedAgentId={selectedAgentId}
-            onRefresh={refresh}
-            setSearchTerm={setSearchTerm}
-            viewMode={viewMode}
-          />
-        </>
-      )}
-
-      {tab === 'org-chart' && <OrgChartTab />}
-      {tab === 'configuration' && (
-        <AgentConfiguration agents={agents as any[]} selectedAgentId={selectedAgentId} onAgentSelect={setSelectedAgentId} />
-      )}
-      {tab === 'skills' && <WorkspaceSkillsTab viewMode={viewMode} />}
-
-      {viewDetailsAgentId && (
-        <AgentDetailsModal agentId={Number(viewDetailsAgentId)} open onClose={() => setViewDetailsAgentId(null)} initialTab={deepLinkPanel} />
-      )}
-      <CreateAgentModal
-        open={showCreate}
-        onClose={() => setShowCreate(false)}
-        onSuccess={() => {
-          setShowCreate(false)
-          refresh()
-        }}
-      />
+      {notice}
+      <StudioSectionLinks section={section} count={count} />
+      {children}
     </div>
+  )
+}
+
+function RosterFailed({ error, onRetry }: { readonly error: unknown; readonly onRetry: () => void }) {
+  return (
+    <div className="cc-panel" role="alert" style={{ padding: 14 }}>
+      <p className="cc-sub" style={{ margin: 0 }}>
+        {agentsFailed(httpStatusOf(error))} <code>{AGENTS_ROUTE_HINT}</code>.
+      </p>
+      <button type="button" className="cc-btn" style={{ marginTop: 10 }} onClick={onRetry}>
+        {RETRY}
+      </button>
+    </div>
+  )
+}
+
+/** The Roster (`/agents`) in the Studio style. */
+export function AgentManagementStudio() {
+  const roster = useRosterData()
+  const filters = useRosterFilters(roster.entries)
+  const [viewMode, setViewMode] = useViewMode('agents')
+
+  return (
+    <AgentsStudioFrame
+      section="roster"
+      count={roster.entries.length}
+      actions={
+        <StudioRosterActions
+          canEdit={roster.canEdit}
+          refreshing={roster.fetching}
+          refreshDisabled={roster.loading && !roster.error}
+          onRefresh={roster.refresh}
+        />
+      }
+      notice={!!roster.error && <RosterFailed error={roster.error} onRetry={roster.refresh} />}
+    >
+      <div className="cc-toolbar">
+        <SearchInput
+          value={filters.searchTerm}
+          onChange={filters.setSearchTerm}
+          placeholder={SEARCH_ROSTER}
+          className="flex-1 cc-search"
+        />
+        <StudioRosterFilters counts={filters.counts} value={filters.filter} onChange={filters.setFilter} />
+        <StudioViewToggle value={viewMode} onChange={setViewMode} />
+      </div>
+      <AgentRoster
+        entries={roster.entries}
+        loading={roster.loading}
+        searchTerm={filters.searchTerm}
+        statusFilter={filters.filter}
+        viewMode={viewMode}
+      />
+    </AgentsStudioFrame>
   )
 }

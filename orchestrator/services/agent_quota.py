@@ -74,6 +74,15 @@ def _count_is_ours(db: Any, workspace_id: Any) -> bool:
     return bool(held)
 
 
+def hold_agent_count(db: Any, workspace_id: Any) -> None:
+    """Wait for, then hold until this transaction ends, the workspace's agent-count lock: the one
+    ``_count_is_ours`` tries, so a create's check after it passes (the lock is re-entrant). It blocks: only for
+    a synchronous caller with no event loop in its thread (a plain ``def`` route), such as switching a module
+    on (PRD-290 §5.2), which counts the agents it adds under it."""
+    db.execute(text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+               {"key": _COUNT_LOCK_KEY.format(workspace_id=workspace_id)})
+
+
 def agent_limit_refusal(db: Any, workspace_id: Any, adding: int = 1) -> Optional[Dict[str, Any]]:
     """None when ``adding`` more agents fit the workspace's plan; otherwise what to
     tell the owner, before anything is created."""

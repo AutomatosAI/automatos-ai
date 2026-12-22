@@ -9,7 +9,7 @@ import logging
 from typing import Dict, Any, List, Optional
 
 from config import config
-from .base import BaseLLMProvider, LLMConfig, LLMResponse, request_max_tokens, run_blocking
+from .base import BaseLLMProvider, LLMResponse, request_max_tokens, run_blocking, without_reasoning_blocks
 from core.llm.no_key import no_key_sentence
 
 try:
@@ -58,7 +58,7 @@ class GrokProvider(BaseLLMProvider):
             def _call():
                 kwargs = {
                     "model": self.config.model,
-                    "messages": messages,
+                    "messages": without_reasoning_blocks(messages),
                     "temperature": self.config.temperature,
                     "max_tokens": request_max_tokens(self.config),
                 }
@@ -123,7 +123,7 @@ class GrokProvider(BaseLLMProvider):
         try:
             sync_kwargs = {
                 "model": self.config.model,
-                "messages": messages,
+                "messages": without_reasoning_blocks(messages),
                 "temperature": self.config.temperature,
                 "max_tokens": request_max_tokens(self.config),
             }

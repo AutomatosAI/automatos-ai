@@ -7,7 +7,9 @@ its handler resolves it:
   hands either to ``package_installer._find_marketplace_agent`` (an id, a public id, a slug or a name);
 * platform_install_package: ``slug``, as ``marketplace_packages.get_by_slug`` reads it;
 * platform_install_plugin: ``plugin_id`` (a uuid) when it is given, else ``plugin_slug``, as
-  ``handlers_marketplace.install_plugin`` reads them.
+  ``handlers_marketplace.install_plugin`` reads them;
+* platform_install_marketplace_playbook: ``playbook_id``, the approved Marketplace Playbook
+  ``services.playbook_marketplace.approved_listing`` reads (PRD-299 Wave 4).
 
 It answers a ``CloudTarget`` only when a ``marketplace_cloud_items`` mapping points at that row (a Sync with
 Automatos Cloud wrote it); a seeded or an operator-made row, or a call that names no row, gives None. The
@@ -36,13 +38,14 @@ from sqlalchemy.orm import Session
 
 from core.models.marketplace_cloud import CLOUD_ITEM_KEYS, MarketplaceCloudItem
 from core.models.marketplace_plugins import MarketplacePlugin
-from modules.tools.discovery.cloud_install_asks import AGENT_INSTALL, PACKAGE_INSTALL, PLUGIN_INSTALL
+from modules.tools.discovery.cloud_install_asks import AGENT_INSTALL, PACKAGE_INSTALL, PLAYBOOK_INSTALL, PLUGIN_INSTALL
 from services.marketplace_bundles.disclosure import (
     PACKAGE_ITEM, PERSONA_PROMPT, PLUGIN_ITEM, NotACloudItem, dicts, disclosure, strings,
 )
-from services.marketplace_bundles.resolve import AGENT_ITEM
+from services.marketplace_bundles.resolve import AGENT_ITEM, PLAYBOOK_ITEM
 
 AGENT_ID, AGENT_NAME, SLUG, PLUGIN_ID, PLUGIN_SLUG = "agent_id", "agent_name", "slug", "plugin_id", "plugin_slug"
+PLAYBOOK_ID = "playbook_id"
 PLUMBING = "_"  # a server-set key's prefix (``_agent_id``): never the model's, kept on the bound call
 
 PROMPT_SHOWN = 4000  # characters of a prompt, or of a report's summary, the card shows
@@ -60,7 +63,8 @@ UPDATES_IN_PLACE = "Updates apply to every workspace that enabled it."
 UNKNOWN = "unknown"
 NONE_LISTED = "none"
 CONTENT_PARTS = ("skills", "commands", "agents", "hooks")
-KIND_WORDS: Mapping[str, str] = {AGENT_ITEM: "agent", PACKAGE_ITEM: "package", PLUGIN_ITEM: "plugin"}
+KIND_WORDS: Mapping[str, str] = {AGENT_ITEM: "agent", PACKAGE_ITEM: "package", PLUGIN_ITEM: "plugin",
+                                  PLAYBOOK_ITEM: "Playbook"}
 BLOCK_BREAK = "\n\n"
 
 FENCE = "```"
@@ -133,6 +137,18 @@ def _plugin_target(db: Session, params: Mapping[str, Any]) -> Optional[CloudTarg
     return CloudTarget(PLUGIN_ITEM, str(plugin.id), label, _bound(params, PLUGIN_ID, str(plugin.id)))
 
 
+def _playbook_target(db: Session, params: Mapping[str, Any]) -> Optional[CloudTarget]:
+    """The Marketplace Playbook install_marketplace_playbook would install, when it is a Cloud Playbook."""
+    from modules.tools.discovery.playbook_run_key_rules import playbook_number
+    from services.playbook_marketplace import approved_listing
+
+    number = playbook_number(params.get(PLAYBOOK_ID))
+    listing = approved_listing(db, number) if number is not None else None
+    if listing is None or not _mapped(db, PLAYBOOK_ITEM, listing.id):
+        return None
+    return CloudTarget(PLAYBOOK_ITEM, str(listing.id), f"Playbook #{listing.id}", _bound(params, PLAYBOOK_ID, listing.id))
+
+
 def _plugin_named(db: Session, plugin_id: Any, plugin_slug: Any) -> Optional[MarketplacePlugin]:
     """The plugin install_plugin resolves: by ``plugin_id`` when it is given, else by ``plugin_slug``."""
     query = db.query(MarketplacePlugin)
@@ -161,6 +177,7 @@ def _mapped(db: Session, kind: str, local_id: Any) -> bool:
 
 _TARGETS: Mapping[str, Callable[[Session, Mapping[str, Any]], Optional[CloudTarget]]] = {
     AGENT_INSTALL: _agent_target, PACKAGE_INSTALL: _package_target, PLUGIN_INSTALL: _plugin_target,
+    PLAYBOOK_INSTALL: _playbook_target,
 }
 
 
@@ -169,7 +186,7 @@ _TARGETS: Mapping[str, Callable[[Session, Mapping[str, Any]], Optional[CloudTarg
 
 def disclosure_markdown(db: Session, kind: str, key: str) -> str:
     """The card's text for the Cloud item of ``kind`` with the local ``key``: its disclosure, every bundle text
-    inert. Raises NotACloudItem as ``disclosure`` does, and for a kind no chat install takes (a Playbook)."""
+    inert. Raises NotACloudItem as ``disclosure`` does, and for a kind no chat install takes."""
     render = _RENDERERS.get(kind)
     if render is None:
         raise NotACloudItem("no chat install takes that kind")
@@ -272,6 +289,24 @@ def _app_line(app: Mapping[str, Any]) -> str:
     return f"{inline(app.get('name'))}: {NEEDS_A_CONNECTION}" if app.get("needsConnection") else inline(app.get("name"))
 
 
+# --------------------------------------------------------------------------- a Playbook
+
+
+def _step_block(step: Mapping[str, Any]) -> str:
+    """One step: its order and helper (or the helper it still needs), then its prompt in a fence."""
+    helper = inline(step.get("helper") or NONE_LISTED)
+    needs = f" ({NOT_HERE})" if step.get("needsHelper") else ""
+    return _prompt_block(f"Step {inline(step.get('order'))}, run by {helper}{needs}", {"text": step.get("prompt")})
+
+
+def _playbook_blocks(shown: Mapping[str, Any]) -> List[str]:
+    return [
+        *(_step_block(step) for step in dicts(shown.get("steps"))),
+        _listed("Agents it installs", [inline(name) for name in strings(shown.get("agents"))]),
+        _listed("Apps it uses", [inline(name) for name in strings(shown.get("apps"))]),
+    ]
+
+
 # --------------------------------------------------------------------------- a package
 
 
@@ -336,6 +371,7 @@ def _local_check(check: Any) -> str:
 
 _RENDERERS: Mapping[str, Callable[[Mapping[str, Any]], List[str]]] = {
     AGENT_ITEM: _agent_blocks, PACKAGE_ITEM: _package_blocks, PLUGIN_ITEM: _plugin_blocks,
+    PLAYBOOK_ITEM: _playbook_blocks,
 }
 
 

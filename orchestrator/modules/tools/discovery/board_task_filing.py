@@ -11,17 +11,43 @@ where the tests that quiet them reach them; the auto-approval is handed the boar
 """
 from __future__ import annotations
 
+import functools
 import logging
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
+Handler = Callable[[Session, Any, Dict[str, Any]], Awaitable[Dict[str, Any]]]
+
 __all__ = [
-    "assign_lane_supervision", "auto_approve_on_create", "new_chat_ticket", "planning_data_of",
-    "review_mode_or_refusal", "tell_the_owner_if_it_waits",
+    "assign_lane_supervision", "auto_approve_on_create", "files_under_its_own_ticket", "new_chat_ticket",
+    "planning_data_of", "review_mode_or_refusal", "tell_the_owner_if_it_waits",
 ]
+
+
+def files_under_its_own_ticket(handler: Handler) -> Handler:
+    """``handler`` (platform_create_task) with its ``parent_task_id`` checked first, as the board's
+    create checks it (``api.board_task_create.parent_ticket_id``): a whole number naming a ticket of
+    this workspace, or none. Anything else is refused in plain words before anything is filed; a
+    ticket of another workspace is refused as one that does not exist. Runs after a ticket's number
+    is read as its id (``services.ticket_refs.by_ticket_number``)."""
+    @functools.wraps(handler)
+    async def wrapped(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+        raw = (params or {}).get("parent_task_id")
+        if raw is None or raw == "":  # none given ('' is none, as the ticket refs read it)
+            return await handler(db, workspace_id, params if raw is None else {**params, "parent_task_id": None})
+        from fastapi import HTTPException
+
+        from api.board_task_create import parent_ticket_id
+
+        try:
+            parent_id = parent_ticket_id(db, workspace_id, raw)
+        except HTTPException as refused:
+            return {"success": False, "error": refused.detail}
+        return await handler(db, workspace_id, {**params, "parent_task_id": parent_id})
+    return wrapped
 
 
 def review_mode_or_refusal(params: Dict[str, Any]) -> Tuple[Optional[str], Optional[Dict[str, Any]]]:
@@ -41,9 +67,10 @@ def review_mode_or_refusal(params: Dict[str, Any]) -> Tuple[Optional[str], Optio
 
 
 def planning_data_of(params: Dict[str, Any]) -> Any:
-    """The new card's planning data: the one given, or its approval action alone."""
-    # Build planning_data if approval_action or other planning fields provided
-    planning_data = params.get("planning_data")
+    """The new card's planning data: the one given (minus server-only keys), or its approval action alone."""
+    from services.rooms.ticket_handoff import strip_room_handoff
+
+    planning_data = strip_room_handoff(params.get("planning_data"))
     if not planning_data and params.get("approval_action"):
         planning_data = {"approval_action": params["approval_action"]}
     return planning_data
@@ -53,8 +80,11 @@ def new_chat_ticket(
     workspace_id: Any, params: Dict[str, Any], *, title: str, description: str, assigned_agent_id: Optional[int],
     initial_status: str, planning_data: Any, review_mode: str, sla_deadline: Any,
 ) -> Any:
-    """The card Auto files, built and not added."""
+    """The card Auto files, built and not added. Filed in a room's turn, its source is the room (``room_source``).
+    A tag only the module host gives (``module:<id>``, ``module-install``) that the call sent is dropped."""
     from core.models.core import BoardTask
+    from modules.tools.discovery.room_ticket_rule import room_source
+    from services.module_host.module_keys import without_host_tags
 
     return BoardTask(
         workspace_id=workspace_id,
@@ -66,25 +96,32 @@ def new_chat_ticket(
         created_by_type="agent",
         created_by_id=str(params.get("_agent_id", "")),
         parent_task_id=params.get("parent_task_id"),
-        tags=params.get("tags", []),
+        tags=without_host_tags(params.get("tags", [])),   # a tag only the module host gives is never Auto's
         planning_data=planning_data,
         # PRD-234 S3: Auto can set the review gate and a due date when filing.
         review_mode=review_mode,
         sla_deadline=sla_deadline,
+        **room_source(),
     )
 
 
 def auto_approve_on_create(
     db: Session, workspace_id: Any, task: Any, planning_data: Any, params: Dict[str, Any],
     notify_board: Callable[..., None],
-) -> Tuple[Optional[Dict[str, Any]], bool]:
-    """The answer when the card's approval action ran at once, and whether a widget call's auto_approve was held."""
+) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """The answer when the card's approval action ran at once, and the reason auto_approve was held (if any)."""
     # Auto-approve: execute the approval action immediately, skip human review.
-    # F155: a public widget visitor's call is never an approval; the task waits.
-    from core.security.surface import widget_turn
+    # F155: a public widget visitor's call is never an approval; PRD-289: neither is a call in a room.
+    from core.security.room_turn import in_a_room_turn
+    from core.security.surface import keyed_turn
 
-    auto_approve_held = bool(params.get("auto_approve")) and widget_turn()
-    auto_approve = params.get("auto_approve", False) and not auto_approve_held
+    held_reason: Optional[str] = None
+    if params.get("auto_approve"):
+        if keyed_turn():
+            held_reason = "not applied: a call from the public widget is no approval"
+        elif in_a_room_turn():
+            held_reason = "not applied: a call in a room is no approval"
+    auto_approve = bool(params.get("auto_approve", False)) and held_reason is None
     if auto_approve and planning_data and planning_data.get("approval_action"):
         approval_action = planning_data["approval_action"]
         action_type = approval_action.get("type")
@@ -107,11 +144,11 @@ def auto_approve_on_create(
                 "title": task.title,
                 "auto_approved": True,
                 "action_executed": action_type,
-            }, auto_approve_held
+            }, held_reason
         except Exception as approve_err:
             logger.error("[BoardTasks] Auto-approve failed: %s", approve_err, exc_info=True)
             # Fall through to normal review flow
-    return None, auto_approve_held
+    return None, held_reason
 
 
 async def tell_the_owner_if_it_waits(

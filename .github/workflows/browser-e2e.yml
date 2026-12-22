@@ -28,6 +28,14 @@ name: browser-e2e
 # kit's CLI reads (frontend/app/automatos-host.json). Theme voice added the host's voice and AI label code
 # (lib/voice, components/voice, lib/ai-label, components/ai-label): Play 1.2.0's message box holds core's voice
 # button, and the Play specs check it and the host's AI label (and its copy in the host's own layer).
+# PRD-288 Wave 2 added the module host and the menu core serves (the module page, lib/menu, lib/modules, the
+# modules components, the module and menu routes and services): the @smoke reload spec and the @modules spec read them.
+# PRD-288 Wave 3 added the records and described-page code (components and lib of described-pages, the records
+# and pages routes, services/described_pages; the hooks fall under hooks/use-*.ts, services/module_host is listed
+# already): specs/described-page.spec.ts (@modules) reads them.
+# PRD-300 Wave 2 added what a module's page is drawn and checked with since it became an A2UI 1.0 message (lib and
+# components of a2ui, the dashboards' tiles and lib that its layout shares, services/a2ui_pages and
+# services/page_documents; services/described_pages keeps one file): the same spec reads them.
 #
 # workflow_dispatch works only once this file is on main: GitHub dispatches only
 # workflows that exist on the default branch. Before that, the lane runs on a
@@ -84,6 +92,7 @@ on:
       - "frontend/app/api/themes/**"
       - "frontend/app/admin/themes/**"
       - "frontend/app/automatos-host.json/**"
+      - "frontend/app/m/**"
       - "frontend/components/providers.tsx"
       - "frontend/components/workspace-provider.tsx"
       - "frontend/components/layout/**"
@@ -91,10 +100,24 @@ on:
       - "frontend/components/settings/themes/**"
       - "frontend/components/marketplace/themes/**"
       - "frontend/components/admin/themes/**"
+      - "frontend/components/modules/**"
+      - "frontend/components/settings/modules/**"
+      - "frontend/components/settings/sections/theme/**"
+      - "frontend/components/settings/sections/themes/**"
+      - "frontend/components/settings/sections/modules/**"
+      - "frontend/components/settings/sections/cloud-sync/**"
       - "frontend/components/ui/theme-toggle.tsx"
       - "frontend/components/shared/**"
       - "frontend/lib/theme-host/**"
       - "frontend/lib/theme-sdk/**"
+      - "frontend/lib/menu/**"
+      - "frontend/lib/modules/**"
+      - "frontend/components/described-pages/**"
+      - "frontend/lib/described-pages/**"
+      - "frontend/lib/a2ui/**"
+      - "frontend/components/a2ui/**"
+      - "frontend/components/dashboards/tiles/**"
+      - "frontend/lib/dashboards/**"
       - "frontend/lib/voice/**"
       - "frontend/components/voice/**"
       - "frontend/lib/ai-label/**"
@@ -120,7 +143,17 @@ on:
       - "orchestrator/api/themes_*.py"
       - "orchestrator/api/marketplace_themes*.py"
       - "orchestrator/api/admin_themes.py"
+      - "orchestrator/api/modules.py"
+      - "orchestrator/api/module_packages.py"
+      - "orchestrator/api/module_records.py"
+      - "orchestrator/api/module_pages.py"
+      - "orchestrator/api/menu.py"
       - "orchestrator/services/themes/**"
+      - "orchestrator/services/module_host/**"
+      - "orchestrator/services/described_pages/**"
+      - "orchestrator/services/a2ui_pages/**"
+      - "orchestrator/services/page_documents/**"
+      - "orchestrator/services/core_menu/**"
       - "orchestrator/core/models/themes.py"
       - "orchestrator/core/auth/step_up.py"
       - "orchestrator/alembic/versions/prd261_*.py"
@@ -151,6 +184,7 @@ on:
       - "frontend/app/api/themes/**"
       - "frontend/app/admin/themes/**"
       - "frontend/app/automatos-host.json/**"
+      - "frontend/app/m/**"
       - "frontend/components/providers.tsx"
       - "frontend/components/workspace-provider.tsx"
       - "frontend/components/layout/**"
@@ -158,10 +192,24 @@ on:
       - "frontend/components/settings/themes/**"
       - "frontend/components/marketplace/themes/**"
       - "frontend/components/admin/themes/**"
+      - "frontend/components/modules/**"
+      - "frontend/components/settings/modules/**"
+      - "frontend/components/settings/sections/theme/**"
+      - "frontend/components/settings/sections/themes/**"
+      - "frontend/components/settings/sections/modules/**"
+      - "frontend/components/settings/sections/cloud-sync/**"
       - "frontend/components/ui/theme-toggle.tsx"
       - "frontend/components/shared/**"
       - "frontend/lib/theme-host/**"
       - "frontend/lib/theme-sdk/**"
+      - "frontend/lib/menu/**"
+      - "frontend/lib/modules/**"
+      - "frontend/components/described-pages/**"
+      - "frontend/lib/described-pages/**"
+      - "frontend/lib/a2ui/**"
+      - "frontend/components/a2ui/**"
+      - "frontend/components/dashboards/tiles/**"
+      - "frontend/lib/dashboards/**"
       - "frontend/lib/voice/**"
       - "frontend/components/voice/**"
       - "frontend/lib/ai-label/**"
@@ -187,7 +235,17 @@ on:
       - "orchestrator/api/themes_*.py"
       - "orchestrator/api/marketplace_themes*.py"
       - "orchestrator/api/admin_themes.py"
+      - "orchestrator/api/modules.py"
+      - "orchestrator/api/module_packages.py"
+      - "orchestrator/api/module_records.py"
+      - "orchestrator/api/module_pages.py"
+      - "orchestrator/api/menu.py"
       - "orchestrator/services/themes/**"
+      - "orchestrator/services/module_host/**"
+      - "orchestrator/services/described_pages/**"
+      - "orchestrator/services/a2ui_pages/**"
+      - "orchestrator/services/page_documents/**"
+      - "orchestrator/services/core_menu/**"
       - "orchestrator/core/models/themes.py"
       - "orchestrator/core/auth/step_up.py"
       - "orchestrator/alembic/versions/prd261_*.py"
@@ -216,17 +274,19 @@ permissions:
 # key in keys/theme-signing.json, the same bytes as orchestrator/services/themes/data/signing-keys.json); then
 # kit #40's merge (HUD 1.1.1 and Play 1.2.1 polish: Play's hello on an empty chat only, a made-up product in its look
 # preview, HUD's transcript fade); then kit #58's merge (Theme SDK 1.3.0's proactive area vendored by #52; Play 1.3.0
-# by #57 with the brief, the pinned suggestion line and approvals; HUD 1.2.0; the first-paint checks of #56).
-# Play's own files there are automatos/play 1.3.0 (released at the kit's tag play-v1.3.0 by theme-publish.yml;
+# by #57 with the brief, the pinned suggestion line and approvals; HUD 1.2.0; the first-paint checks of #56); then
+# kit #74's merge (Automatos's module-signing public key mirrored in keys/theme-signing.json after #70's `signs` field,
+# bringing Play 1.7.0 / SDK 1.8.0 from #60-#73).
+# Play's own files there are automatos/play 1.7.0 (released at the kit's tag play-v1.7.0 by theme-publish.yml;
 # 1.1.0 is play-v1.1.0). Move it with the kit, in the same pull request as the kit change it brings, and only
 # forward in kit history (PB-17; Play's own rules are in the kit's themes/play/README.md). npm is
 # pinned to the kit's own version (its kit.yml).
 env:
   KIT_REPOSITORY: AutomatosAI/automatos-design-kit
-  KIT_REF: 3d6268e26a137d2fe42a85103262794968c6b791
+  KIT_REF: 3500992cddc76a4c933b9bde595760b0b96db836
   KIT_NPM_VERSION: 11.21.1
   KIT_PLAY_WORKSPACE: themes/play
-  PLAY_PACKAGE: automatos.play-1.3.0.autotheme
+  PLAY_PACKAGE: automatos.play-1.7.0.autotheme
   KIT_PACKAGE_ARTIFACT: kit-theme-package
   # The package job's name (jobs.package.name, below), which the lane waits on, and how long it
   # waits: the package job's own 15-minute timeout and a few minutes to be picked up.
@@ -290,7 +350,7 @@ jobs:
           sys.exit(1 if problems else 0)
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: npm
@@ -392,7 +452,7 @@ jobs:
         run: bash e2e/browser/scripts/wait-for-url.sh http://localhost:8000/health/ready 300
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: npm
@@ -501,6 +561,18 @@ jobs:
           RECORD_DIR: records
         run: npx playwright test --grep "@smoke|@off|@host|@record" --project=chromium --project=webkit --project=firefox
 
+      # PRD-288 Wave 2: a module switched on in the lane's workspace has its section in the menu and its own
+      # page (specs/module-page.spec.ts). It adds a module's package to the lane's one backend and switches it
+      # on, which changes the menu every other spec's tab reads, so it runs after the specs above, one test at
+      # a time on one browser, with its own output folders. It runs when the specs above failed too.
+      - name: Run the module page spec
+        if: ${{ !cancelled() && steps.specs.outcome != 'skipped' }}
+        working-directory: e2e/browser
+        env:
+          E2E_APP_URL: http://localhost:3000
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report-modules
+        run: npx playwright test --grep "@modules" --project=chromium --workers=1 --output=test-results-modules
+
       # PRD-261 B-03h: the kit, for its CLI, at the ref the package job packs from, installed as the
       # package job installs it (npm at the kit's version, its lockfile, no install scripts); nothing
       # is built here. After the specs above, so a kit checkout or install that fails (a registry
@@ -605,6 +677,8 @@ jobs:
             e2e/browser/test-results-installed
             e2e/browser/playwright-report-package
             e2e/browser/test-results-package
+            e2e/browser/playwright-report-modules
+            e2e/browser/test-results-modules
           retention-days: 7
           if-no-files-found: ignore
 

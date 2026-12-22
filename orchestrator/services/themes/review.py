@@ -378,7 +378,7 @@ def deactivate(db: Session, package_id: UUID, reason: str, actor_pk: Optional[in
 def _signature_check(db: Session) -> signing.SignatureCheck:
     """``signature_verify.verify``, with a key the hosted feed revoked reading ``invalid`` (``feed_checked``)."""
     def check(payload: Mapping[str, Any], signature: str) -> signature_verify.Verdict:
-        return feed_checked(db, signature_verify.verify(payload, signature))
+        return feed_checked(db, signature_verify.verify(payload, signature, kind=signature_verify.SIGNS_THEMES))
     return check
 
 

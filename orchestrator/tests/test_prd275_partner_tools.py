@@ -24,7 +24,6 @@ for _name in [n for n, m in list(_sys_guard.modules.items())
 
 import asyncio  # noqa: E402
 import copy  # noqa: E402
-import gzip  # noqa: E402
 import json  # noqa: E402
 import logging  # noqa: E402
 from types import SimpleNamespace  # noqa: E402
@@ -438,7 +437,7 @@ def test_a_credential_that_cannot_carry_the_key_safely_sends_nothing(on, stored,
     (lambda: httpx.Response(500, text="stack trace"), runner.HTTP_ERROR),
     (lambda: httpx.Response(200, text="<html>login</html>"), shape.UNEXPECTED_ANSWER),
     (lambda: httpx.Response(200, json={"items": []}), shape.UNEXPECTED_ANSWER),     # no "data" to read
-    (lambda: httpx.Response(200, headers={"content-encoding": "gzip"}, content=gzip.compress(b'{"data": []}')),
+    (lambda: httpx.Response(200, headers={"content-encoding": "br"}, content=b"not-brotli"),
      client.UNREADABLE),
 ])
 def test_an_answer_that_is_not_the_records_is_a_refusal_the_model_can_read(on, stored, monkeypatch, respond, code):
@@ -793,8 +792,15 @@ def test_every_route_is_for_the_workspaces_managers():
     from core.auth.workspace_permission import PERMISSION_MARKER_ATTR
 
     served = {(method, route.path) for route in api.router.routes for method in route.methods - {"HEAD", "OPTIONS"}}
-    assert served == {("GET", "/api/partner-packs"), ("PUT", "/api/partner-packs/{name}"),
-                      ("DELETE", "/api/partner-packs/{name}")}
+    assert served == {
+        ("GET", "/api/partner-packs"),
+        ("GET", "/api/partner-packs/catalog"),
+        ("GET", "/api/partner-packs/connections"),
+        ("PUT", "/api/partner-packs/{name}"),
+        ("PATCH", "/api/partner-packs/{name}/credential"),
+        ("DELETE", "/api/partner-packs/{name}"),
+        ("POST", "/api/partner-packs/{name}/dry-run"),
+    }
     for route in api.router.routes:
         gates = [getattr(dependency.call, PERMISSION_MARKER_ATTR, None) for dependency in route.dependant.dependencies]
         assert "workspace:manage" in gates, route.path

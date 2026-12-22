@@ -129,8 +129,8 @@ function PlaybookAdminMenu({ recipe, onView }: { recipe: PlaybookCardRecipe; onV
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm" className="h-8 w-8 p-0" onClick={(e) => e.stopPropagation()}>
-          <MoreVertical className="h-4 w-4" />
+        <Button aria-label="Playbook actions" variant="ghost" size="sm" className="h-8 w-8 p-0" onClick={(e) => e.stopPropagation()}>
+          <MoreVertical className="h-4 w-4" aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">

@@ -63,8 +63,8 @@ def level_for(spendable: int, plan: Optional[str]) -> int:
 def _copy(level: int, spendable: int) -> tuple[str, str]:
     from config import config
 
-    way_out = ("Top up or upgrade on the Billing tab, or add your own AI key in Settings."
-               if config.BILLING_OPEN else "Add your own AI key in Settings to keep going.")
+    way_out = ("Top up or upgrade on Settings → Billing, or add your own AI key in Settings → Models."
+               if config.BILLING_OPEN else "Add your own AI key in Settings → Models to keep going.")
     if level == LEVEL_OUT:
         return ("Your AI credits have run out",
                 f"Work on Automatos's AI keys is paused; calls on your own keys keep working. {way_out}")

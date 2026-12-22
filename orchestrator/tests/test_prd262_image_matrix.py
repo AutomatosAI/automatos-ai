@@ -142,8 +142,7 @@ def test_no_published_image_downloads_another_images_digests():
             assert other == name or not other.startswith(f"{name}-"), (name, other)
 
 
-EVERY_IMAGE = ["api", "frontend", "enterprise-frontend", "workspace-worker", "agent-opt-worker",
-               "media-render", "voice-tts"]
+EVERY_IMAGE = ["api", "frontend", "enterprise-frontend", "workspace-worker", "media-render", "voice-tts"]
 
 
 @pytest.mark.parametrize("path,names", [
@@ -153,7 +152,6 @@ EVERY_IMAGE = ["api", "frontend", "enterprise-frontend", "workspace-worker", "ag
     ("orchestrator/scripts/split_lock.py", ["api"]),
     ("orchestrator/requirements-dev.txt", ["api"]),  # PRD-262 US-014
     ("services/workspace-worker/executor.py", ["workspace-worker"]),
-    ("services/agent-opt-worker/main.py", ["agent-opt-worker"]),
     ("services/media-render/Dockerfile", ["media-render"]),
     (".github/image-budgets.json", EVERY_IMAGE),
     ("scripts/ci/image_report.py", EVERY_IMAGE),
@@ -210,7 +208,7 @@ def test_pr_builds_push_to_the_jobs_own_registry():
     assert BUILD["services"]["registry"]["ports"] == ["5000:5000"]
     assert PICK["env"]["LOCAL_REGISTRY"].startswith("registry:2@sha256:")
     buildx = next(step for step in BUILD["steps"] if step.get("uses", "").startswith("docker/setup-buildx-action"))
-    assert buildx["with"]["driver-opts"] == "network=host"
+    assert "network=host" in buildx["with"]["driver-opts"].splitlines()
     outputs = BUILD_STEP["with"]["outputs"]
     assert "name=${{ matrix.image }}" in outputs and "push-by-digest=true" in outputs and "push=true" in outputs
 
@@ -253,7 +251,7 @@ def test_only_publishing_runs_write_the_cache_and_the_api_writes_min():
     modes = {image["name"]: image["cache_mode"] for image in IMAGES}
     assert modes["api"] == "min" and modes["frontend"] == "max"
     gha = {image["name"] for image in IMAGES if image.get("cache", "gha") == "gha"}
-    assert gha == {"api", "frontend", "enterprise-frontend", "workspace-worker", "agent-opt-worker", "voice-tts"}
+    assert gha == {"api", "frontend", "enterprise-frontend", "workspace-worker", "voice-tts"}
     for publish in (False, True):
         for entry in _pick([], publish=publish, every=True):
             if entry["name"] not in gha:

@@ -20,25 +20,41 @@ from fastapi import APIRouter, Body, Depends, HTTPException
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from config import config
 from core.database.database import get_db
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.dependencies import RequestContext
-from core.auth.workspace_permission import require_workspace_permission
+from core.auth.principal import resolve_user_pk
+from core.auth.workspace_permission import may_see_webhook_address, require_workspace_permission
+from core.models.secret_set import secret_set_values
 
+from channels.facts import (
+    clean_error,
+    connected_platforms,
+    credential_set_values,
+    list_channel_views,
+    status_reader,
+)
 from channels.polling import apply_polling_change
+from channels.slack_app.audit import disconnect_notice, record_disconnect
+from channels.slack_app.oauth import is_configured as slack_app_configured
+from channels.slack_app.tokens import (
+    NOT_CONNECTED,
+    edited_config,
+    is_shared_app,
+    refuse_managed_keys,
+    waits_for_add_to_slack,
+)
 from channels.drivers import (
     ConnectivityMode,
-    DriverNotConfigured,
     UnknownPlatform,
     VerifyResult,
     get_driver,
     list_platforms,
 )
+from services.workspace_webhook_address import channel_webhook_address
 from services.ingress_gate import (  # PRD-225 US-006: per-channel trust gate
     TRIGGER_MODES,
     normalize_trigger_mode,
-    trigger_mode_of,
     with_trigger_mode,
 )
 
@@ -46,27 +62,14 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/channels", tags=["channels"])
 
-# Public-API host used to build inbound webhook URLs. Override via env
-# PUBLIC_API_HOST (e.g. ``api.staging.automatos.app``) — default matches
-# production. (PRD-142 W3-S5 / G7 — env via config.)
-_PUBLIC_API_HOST = config.PUBLIC_API_HOST
-
-# Kept so callers passing a platform not in the driver registry still
-# get a clear "unsupported" error rather than a 500. The driver
-# registry is the source of truth for what's wireable end-to-end.
-_SUPPORTED_PLATFORMS = {
-    "telegram", "slack", "discord", "teams", "google_chat",
-    "signal", "imessage", "irc", "matrix", "line", "whatsapp",
-    "webhook",
-}
-
 
 # ---------------------------------------------------------------------------
 # Driver-mediated helpers
 # ---------------------------------------------------------------------------
 
 def _webhook_url_for(db: Session, workspace_id) -> Optional[str]:
-    """Build the inbound webhook URL the platform should POST to. Uses
+    """Build the inbound webhook URL the platform should POST to, on the
+    public API host (``PUBLIC_API_HOST``). Uses
     ``workspaces.webhook_key`` (URL-as-secret) so the URL itself
     authenticates the inbound request. None if no key is provisioned —
     caller decides whether to fail or skip install."""
@@ -76,12 +79,16 @@ def _webhook_url_for(db: Session, workspace_id) -> Optional[str]:
     ).fetchone()
     if not row or not row.webhook_key:
         return None
-    return f"https://{_PUBLIC_API_HOST}/api/webhooks/ws/{row.webhook_key}"
+    return channel_webhook_address(row.webhook_key)
 
 
-def _verify_result_dict(result: VerifyResult) -> Dict[str, Any]:
+UNKNOWN_ERROR = "Unknown error"
+
+
+def _verify_result_dict(result: VerifyResult, config: Dict[str, Any]) -> Dict[str, Any]:
     """Marshal a ``VerifyResult`` into the dict shape the dashboard
-    /test handler consumes."""
+    /test handler consumes. An error's text carries none of the channel's
+    credentials (``channels.facts.clean_error``)."""
     if result.ok:
         return {
             "status": "connected",
@@ -90,7 +97,22 @@ def _verify_result_dict(result: VerifyResult) -> Dict[str, Any]:
             "team": (result.metadata or {}).get("team"),
             "metadata": dict(result.metadata or {}),
         }
-    return {"status": "error", "detail": result.error or "Unknown error"}
+    return {"status": "error", "detail": clean_error(result.error, config) or UNKNOWN_ERROR}
+
+
+def _merged_metadata(
+    db: Session,
+    channel_id: str,
+    result: VerifyResult,
+    extra_metadata: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """The row's stored metadata with the driver's and ``extra_metadata`` laid over it, as a new dict."""
+    row = db.execute(
+        text("SELECT metadata FROM channel_connections WHERE id = :id"),
+        {"id": channel_id},
+    ).fetchone()
+    stored = row.metadata if row and isinstance(row.metadata, dict) else {}
+    return {**stored, **dict(result.metadata or {}), **(extra_metadata or {})}
 
 
 def _save_verify_outcome(
@@ -99,27 +121,17 @@ def _save_verify_outcome(
     result: VerifyResult,
     *,
     extra_metadata: Optional[Dict[str, Any]] = None,
+    tested: bool = False,
 ) -> None:
     """Persist the outcome of a verify on the row: status,
-    last_verified, last_error, and any metadata the driver returned.
+    last_verified, last_error, and any metadata the driver returned; for a
+    Test (``tested``), its outcome and time too (PRD-293 US-209).
     Best-effort — never raises."""
     try:
         now = datetime.now(timezone.utc)
         new_status = "active" if result.ok else "error"
         new_error = None if result.ok else (result.error or "verify failed")
-
-        # Merge new metadata into existing
-        meta_row = db.execute(
-            text("SELECT metadata FROM channel_connections WHERE id = :id"),
-            {"id": channel_id},
-        ).fetchone()
-        existing_meta: Dict[str, Any] = {}
-        if meta_row and meta_row.metadata:
-            existing_meta = meta_row.metadata if isinstance(meta_row.metadata, dict) else {}
-        if result.metadata:
-            existing_meta.update(dict(result.metadata))
-        if extra_metadata:
-            existing_meta.update(extra_metadata)
+        merged_meta = _merged_metadata(db, channel_id, result, extra_metadata)
 
         db.execute(
             text(
@@ -129,6 +141,8 @@ def _save_verify_outcome(
                     last_verified = CASE WHEN :ok THEN :now ELSE last_verified END,
                     last_error = :err,
                     metadata = CAST(:meta AS JSON),
+                    last_test_at = CASE WHEN :tested THEN :now ELSE last_test_at END,
+                    last_test_ok = CASE WHEN :tested THEN :ok ELSE last_test_ok END,
                     updated_at = NOW()
                 WHERE id = :id
                 """
@@ -138,7 +152,8 @@ def _save_verify_outcome(
                 "ok": result.ok,
                 "now": now,
                 "err": new_error,
-                "meta": _json.dumps(existing_meta),
+                "meta": _json.dumps(merged_meta),
+                "tested": tested,
                 "id": channel_id,
             },
         )
@@ -160,27 +175,16 @@ def _mark_active(db: Session, channel_id: str) -> None:
         logger.exception("Failed to mark channel %s active", channel_id)
         db.rollback()
 
-_REQUIRED_CONFIG = {
-    "telegram": ["bot_token"],
-    "slack": ["bot_token", "signing_secret"],
-    "discord": ["bot_token"],
-    "teams": ["app_id", "app_password"],
-    "google_chat": ["service_account_key"],
-    "signal": ["phone_number"],
-    "imessage": ["apple_id"],
-    "irc": ["server", "channel", "nickname"],
-    "matrix": ["homeserver_url", "access_token"],
-    "line": ["channel_access_token", "channel_secret"],
-    "whatsapp": ["phone_number_id", "access_token"],
-}
-
 
 @router.get("")
 def list_channels(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """List all channel connections for the current workspace.
+    """List all channel connections for the current workspace, each with its
+    facts (PRD-293 US-209: ``channels.facts``): the account it is connected as,
+    its state in words and its error's text with nothing secret in it, the last
+    Test, what uses it, and when and by whom its credentials were set (US-210).
 
     The ``status`` column is reconciled against ``ChannelManager`` at
     read time: a row whose polling adapter is still running is reported
@@ -188,52 +192,11 @@ def list_channels(
     the polling worker publishes). The DB is not written back: the polling
     worker converges the adapters to the rows, so writing a running
     adapter's state into its row would undo a stop saved on another worker
-    before the polling worker had applied it. A plain ``def``: it awaits
-    nothing, so FastAPI runs its database and Redis reads in the threadpool.
+    before the polling worker had applied it. No platform is called. A plain
+    ``def``: it awaits nothing, so FastAPI runs its database and Redis reads in
+    the threadpool.
     """
-    rows = db.execute(
-        text("""
-            SELECT id, platform, status, mode, webhook_url, last_verified, last_error,
-                   metadata, config, default_agent_id, message_count, last_activity_at, created_at
-            FROM channel_connections
-            WHERE workspace_id = :ws_id
-            ORDER BY created_at DESC
-        """),
-        {"ws_id": str(ctx.workspace_id)},
-    ).fetchall()
-
-    try:
-        from channels.manager import get_channel_manager
-        manager = get_channel_manager()
-    except Exception:
-        manager = None
-
-    out: List[Dict[str, Any]] = []
-    for r in rows:
-        effective_status = r.status
-        if manager is not None and manager.is_running(str(r.id)):
-            effective_status = "active"
-        out.append(
-            {
-                "id": str(r.id),
-                "platform": r.platform,
-                "status": effective_status,
-                "mode": r.mode or "webhook",
-                "webhook_url": r.webhook_url,
-                "last_verified": r.last_verified.isoformat() if r.last_verified else None,
-                "last_error": r.last_error,
-                "metadata": r.metadata or {},
-                # PRD-225 US-006: the ingress trust gate mode. Surface only this
-                # one config key — never the whole config (it holds credentials).
-                "trigger_mode": trigger_mode_of(r.config),
-                "default_agent_id": r.default_agent_id,
-                "message_count": r.message_count or 0,
-                "last_activity_at": r.last_activity_at.isoformat() if r.last_activity_at else None,
-                "created_at": r.created_at.isoformat() if r.created_at else None,
-            }
-        )
-
-    return out
+    return list_channel_views(db, ctx.workspace_id, may_see_webhook_address(db, ctx))
 
 
 @router.post("", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
@@ -242,7 +205,7 @@ async def create_channel(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Create a new channel connection."""
+    """Create a new channel connection, recording who set its credentials and when (PRD-293 US-210)."""
     try:
         return await connect_channel_for_workspace(
             db,
@@ -251,6 +214,7 @@ async def create_channel(
             config=payload.get("config", {}),
             default_agent_id=payload.get("default_agent_id"),
             mode=payload.get("mode"),
+            set_by=resolve_user_pk(db, ctx),
         )
     except ValueError as exc:
         raise HTTPException(400, str(exc))
@@ -263,14 +227,16 @@ def _validate_connect_request(
     config: Dict[str, Any],
     default_agent_id: Optional[str],
 ) -> None:
-    """Raise ``ValueError`` before anything is written: an unsupported platform,
-    missing required config fields, or another workspace's default agent."""
-    if platform not in _SUPPORTED_PLATFORMS:
-        raise ValueError(f"Platform must be one of {_SUPPORTED_PLATFORMS}")
+    """Raise ``ValueError`` before anything is written: a platform with no
+    driver, a field its driver requires left empty, or another workspace's
+    default agent. The driver registry is the one list of platforms."""
+    try:
+        driver_cls = get_driver(platform)
+    except UnknownPlatform:
+        raise ValueError(f"Platform must be one of {list_platforms()}") from None
 
-    # Validate required config fields
-    required = _REQUIRED_CONFIG.get(platform, [])
-    missing = [f for f in required if not config.get(f)]
+    refuse_managed_keys(config)  # PRD-314: only "Add to Slack" writes a shared-app channel
+    missing = [key for key, _label, _placeholder in driver_cls.required_config if not config.get(key)]
     if missing:
         raise ValueError(f"Missing required config fields for {platform}: {missing}")
     # F149: a channel's default agent is one of its own workspace's.
@@ -286,13 +252,16 @@ def _insert_inactive_connection(
     platform: str,
     config: Dict[str, Any],
     default_agent_id: Optional[str],
+    set_by: Optional[int],
 ) -> UUID:
-    """Save the new row as ``inactive``; the driver's verify decides what it becomes."""
+    """Save the new row as ``inactive``, with when and by whom its credentials were set (neither when no
+    person is behind the connect); the driver's verify decides what it becomes."""
     conn_id = uuid4()
     db.execute(
         text("""
-            INSERT INTO channel_connections (id, workspace_id, platform, config, status, default_agent_id, created_at, updated_at)
-            VALUES (:id, :ws_id, :platform, :config, 'inactive', :agent_id, NOW(), NOW())
+            INSERT INTO channel_connections
+                (id, workspace_id, platform, config, status, default_agent_id, set_at, set_by, created_at, updated_at)
+            VALUES (:id, :ws_id, :platform, :config, 'inactive', :agent_id, :set_at, :set_by, NOW(), NOW())
         """),
         {
             "id": str(conn_id),
@@ -300,6 +269,7 @@ def _insert_inactive_connection(
             "platform": platform,
             "config": _json.dumps(config),
             "agent_id": default_agent_id,
+            **secret_set_values(set_by),
         },
     )
     db.commit()
@@ -372,6 +342,7 @@ def _connected_reply(
     webhook_url: Optional[str],
     verify_result: VerifyResult,
     install_result: Optional[VerifyResult],
+    config: Dict[str, Any],
 ) -> Dict[str, Any]:
     """What the connect flow answers once verify passed."""
     return {
@@ -380,9 +351,9 @@ def _connected_reply(
         "status": "active",
         "mode": requested_mode,
         "webhook_url": webhook_url,
-        "test": _verify_result_dict(verify_result),
+        "test": _verify_result_dict(verify_result, config),
         "install": (
-            _verify_result_dict(install_result)
+            _verify_result_dict(install_result, config)
             if install_result is not None else None
         ),
     }
@@ -395,6 +366,7 @@ async def connect_channel_for_workspace(
     config: Dict[str, Any],
     default_agent_id: Optional[str] = None,
     mode: Optional[str] = None,
+    set_by: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Create, verify and activate a channel connection — the single connect flow.
 
@@ -402,31 +374,17 @@ async def connect_channel_for_workspace(
     (PRD-143 S10), so the driver-mediated verify + install_webhook behaviour
     cannot drift between the dashboard and Auto. A polling-mode bot is started
     by the worker that owns channel polling (``channels.polling``), never in
-    the request's own process. Raises ``ValueError`` on an unsupported platform
-    or missing required config fields — the router maps that to HTTP 400.
+    the request's own process. Raises ``ValueError`` on a platform with no
+    driver or a required field left empty, before any row is written — the
+    router maps that to HTTP 400. ``set_by`` is the person (``users.id``)
+    setting the credentials; None records neither who nor when (PRD-293 US-210).
     """
     platform = (platform or "").lower()
     _validate_connect_request(db, workspace_id, platform, config, default_agent_id)
-    conn_id = _insert_inactive_connection(db, workspace_id, platform, config, default_agent_id)
+    conn_id = _insert_inactive_connection(db, workspace_id, platform, config, default_agent_id, set_by)
 
-    # ------------------------------------------------------------------
     # PRD-008-A.4 — driver-mediated verify + (install_webhook | the polling worker)
-    # ------------------------------------------------------------------
-    try:
-        driver = get_driver(platform)()
-    except UnknownPlatform:
-        # Platform is in _SUPPORTED_PLATFORMS but has no driver yet —
-        # row is saved, but caller gets a clear note.
-        return {
-            "id": str(conn_id),
-            "platform": platform,
-            "status": "inactive",
-            "test": {
-                "status": "error",
-                "detail": f"No driver registered for {platform!r} yet — row saved",
-            },
-        }
-
+    driver = get_driver(platform)()
     requested_mode = _connect_mode(driver, mode)
 
     verify_result = await driver.verify(workspace_id=str(workspace_id), config=config)
@@ -447,7 +405,7 @@ async def connect_channel_for_workspace(
             "platform": platform,
             "status": "error",
             "mode": requested_mode,
-            "test": _verify_result_dict(verify_result),
+            "test": _verify_result_dict(verify_result, config),
         }
 
     webhook_url: Optional[str] = None
@@ -460,7 +418,7 @@ async def connect_channel_for_workspace(
     elif requested_mode == "polling":
         await apply_polling_change(str(conn_id))
 
-    return _connected_reply(conn_id, platform, requested_mode, webhook_url, verify_result, install_result)
+    return _connected_reply(conn_id, platform, requested_mode, webhook_url, verify_result, install_result, config)
 
 
 def _current_channel_config(db: Session, channel_id: str) -> Dict[str, Any]:
@@ -485,7 +443,11 @@ def _update_channel_config(db: Session, channel_id: str, payload: Dict[str, Any]
     # never clobbers credentials and a config update never drops the mode.
     new_config: Optional[Dict[str, Any]] = None
     if "config" in payload:
-        new_config = dict(payload["config"]) if isinstance(payload["config"], dict) else {}
+        written = payload["config"] if isinstance(payload["config"], dict) else {}
+        try:
+            new_config = edited_config(_current_channel_config(db, channel_id), written)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
     if "trigger_mode" in payload:
         mode = normalize_trigger_mode(payload["trigger_mode"])
         if mode is None:
@@ -515,7 +477,10 @@ def update_channel(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Update a channel connection's config."""
+    """Update a channel connection's config. A config that changes the channel's
+    credentials records when and by whom, neither when no person is behind the
+    request; one that changes no credential records nothing
+    (``channels.facts.credential_set_values``, PRD-293 US-210)."""
     row = db.execute(
         text("SELECT id FROM channel_connections WHERE id = :id AND workspace_id = :ws_id"),
         {"id": channel_id, "ws_id": str(ctx.workspace_id)},
@@ -531,6 +496,9 @@ def update_channel(
     if new_config is not None:
         updates.append("config = :config")
         params["config"] = _json.dumps(new_config)
+        stamp = credential_set_values(_current_channel_config(db, channel_id), new_config, resolve_user_pk(db, ctx))
+        updates.extend(f"{column} = :{column}" for column in stamp)
+        params.update(stamp)
     if "default_agent_id" in payload:
         from core.security.workspace_scope import agent_in_workspace
 
@@ -563,7 +531,9 @@ async def delete_channel(
     stops POSTing to us), then removes the row; the worker that owns
     channel polling stops a polling adapter once the row is gone. The
     driver call is best-effort — the row is always deleted even if it
-    fails.
+    fails. A channel of the shared Slack app (PRD-314 §4.5) has its token
+    revoked and the disconnect audited; when Slack did not confirm it, the
+    answer's ``notice`` says how to remove the app in Slack.
     """
     row = db.execute(
         text(
@@ -588,10 +558,11 @@ async def delete_channel(
     except UnknownPlatform:
         driver = None
 
+    uninstalled = False
     if driver is not None:
         if (row.mode or "webhook") == "webhook":
             try:
-                await driver.uninstall_webhook(
+                uninstalled = await driver.uninstall_webhook(
                     workspace_id=str(ctx.workspace_id), config=config,
                 )
             except Exception as exc:  # noqa: BLE001
@@ -605,7 +576,10 @@ async def delete_channel(
     await apply_polling_change(channel_id)
 
     logger.info("Deleted channel connection %s", channel_id)
-    return {"status": "deleted"}
+    if not is_shared_app(config):
+        return {"status": "deleted"}
+    record_disconnect(db, ctx.workspace_id, resolve_user_pk(db, ctx), channel_id, revoked=bool(uninstalled))
+    return {"status": "deleted", "notice": disconnect_notice(config, revoked=bool(uninstalled))}
 
 
 # ---------------------------------------------------------------------------
@@ -613,9 +587,17 @@ async def delete_channel(
 # ---------------------------------------------------------------------------
 
 @router.get("/platforms")
-async def list_supported_platforms() -> List[Dict[str, Any]]:
+def list_supported_platforms(
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> List[Dict[str, Any]]:
     """Return every registered driver with the config fields the connect
-    form needs to collect and the connectivity modes it supports."""
+    form needs to collect and the connectivity modes it supports, and
+    whether the caller's workspace has a connected channel on it
+    (``connected``, PRD-293 US-209). This is the one list of platforms a
+    channel can be connected to: connect validates against the same drivers.
+    A plain ``def``: it reads the database and awaits nothing."""
+    connected = connected_platforms(db, ctx.workspace_id, status_reader())
     out: List[Dict[str, Any]] = []
     for platform in list_platforms():
         try:
@@ -635,6 +617,9 @@ async def list_supported_platforms() -> List[Dict[str, Any]]:
                 {"key": k, "label": label, "placeholder": placeholder}
                 for k, label, placeholder in driver.optional_config
             ],
+            "connected": platform in connected,
+            # PRD-314: "Add to Slack" is offered when this install has the shared app's three settings.
+            "one_click": platform == "slack" and slack_app_configured(),
         })
     return out
 
@@ -675,8 +660,8 @@ async def test_channel(
         logger.exception("test_channel: driver.verify raised for %s", row.platform)
         verify_result = VerifyResult(ok=False, error=f"driver raised: {exc}")
 
-    _save_verify_outcome(db, channel_id, verify_result)
-    return _verify_result_dict(verify_result)
+    _save_verify_outcome(db, channel_id, verify_result, tested=True)
+    return _verify_result_dict(verify_result, config)
 
 
 @router.post("/{channel_id}/start", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
@@ -689,12 +674,14 @@ async def start_channel(
     polling starts a polling-mode adapter: at once when this request reached
     it, else within one reconcile interval (``channels.polling``)."""
     row = db.execute(
-        text("SELECT id FROM channel_connections WHERE id = :id AND workspace_id = :ws_id"),
+        text("SELECT id, config FROM channel_connections WHERE id = :id AND workspace_id = :ws_id"),
         {"id": channel_id, "ws_id": str(ctx.workspace_id)},
     ).fetchone()
 
     if not row:
         raise HTTPException(404, "Channel connection not found")
+    if waits_for_add_to_slack(getattr(row, "config", None)):  # PRD-314
+        raise HTTPException(409, NOT_CONNECTED)
 
     try:
         db.execute(
@@ -743,51 +730,21 @@ async def stop_channel(
 
 # ── Channel Analytics ──────────────────────────────────────────────
 
+CHANNEL_STATS_UNREAD = "The channel message counts could not be read just now. Try again later."
+
 @router.get("/analytics")
 def get_channel_analytics(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Return channel message stats for analytics dashboard (US-026)."""
-    from datetime import datetime, timedelta
-
-    ws_id = str(ctx.workspace_id)
-    today_start = datetime.utcnow().replace(hour=0, minute=0, second=0, microsecond=0)
+    """Return channel message stats for analytics dashboard (US-026): ``services.channel_stats``."""
+    from services.channel_stats import messages_by_platform, messages_today_by_source
 
     try:
-        # Messages by source from routing_decisions (normalize to lowercase)
-        by_source = db.execute(
-            text("""
-                SELECT LOWER(source) as source, COUNT(*) as count
-                FROM routing_decisions
-                WHERE workspace_id = :ws_id AND created_at >= :start
-                GROUP BY LOWER(source)
-            """),
-            {"ws_id": ws_id, "start": today_start},
-        ).fetchall()
-
-        # Total messages from channel connections (normalize platform to lowercase)
-        channel_stats = db.execute(
-            text("""
-                SELECT LOWER(platform) as platform, SUM(message_count) as total, MAX(last_activity_at) as last_activity
-                FROM channel_connections
-                WHERE workspace_id = :ws_id
-                GROUP BY LOWER(platform)
-            """),
-            {"ws_id": ws_id},
-        ).fetchall()
-
         return {
-            "today_by_source": {r.source: r.count for r in by_source} if by_source else {},
-            "channels": [
-                {
-                    "platform": r.platform,
-                    "total_messages": r.total or 0,
-                    "last_activity": r.last_activity.isoformat() if r.last_activity else None,
-                }
-                for r in channel_stats
-            ] if channel_stats else [],
+            "today_by_source": messages_today_by_source(db, ctx.workspace_id),
+            "channels": messages_by_platform(db, ctx.workspace_id),
         }
-    except Exception as e:
-        logger.error("Failed to get channel analytics: %s", e)
-        return {"today_by_source": {}, "channels": []}
+    except Exception as exc:  # noqa: BLE001 — logged; a failed count is an error, never zero messages
+        logger.exception("Failed to get channel analytics")
+        raise HTTPException(500, CHANNEL_STATS_UNREAD) from exc

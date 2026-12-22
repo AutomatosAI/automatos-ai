@@ -230,7 +230,7 @@ export function TrainingExamplesManager({ sourceId }: TrainingExamplesManagerPro
       {/* Controls */}
       <div className="flex items-center gap-3">
         <Select value={filter} onValueChange={setFilter}>
-          <SelectTrigger className="w-[160px]">
+          <SelectTrigger aria-label="Filter training examples" className="w-[160px]">
             <SelectValue placeholder="Filter" />
           </SelectTrigger>
           <SelectContent>
@@ -340,19 +340,19 @@ export function TrainingExamplesManager({ sourceId }: TrainingExamplesManagerPro
                           rows={3}
                         />
                         <div className="flex gap-1">
-                          <Button
+                          <Button aria-label="Save SQL edit"
                             size="sm"
                             variant="ghost"
                             onClick={() => handleSaveEdit(ex.id)}
                           >
-                            <Check className="h-3 w-3" />
+                            <Check className="h-3 w-3" aria-hidden="true" />
                           </Button>
-                          <Button
+                          <Button aria-label="Cancel SQL edit"
                             size="sm"
                             variant="ghost"
                             onClick={() => setEditingId(null)}
                           >
-                            <X className="h-3 w-3" />
+                            <X className="h-3 w-3" aria-hidden="true" />
                           </Button>
                         </div>
                       </div>
@@ -371,32 +371,32 @@ export function TrainingExamplesManager({ sourceId }: TrainingExamplesManagerPro
                         size="sm"
                         variant="ghost"
                         className="h-7 w-7 p-0"
-                        title="Verify (Golden SQL)"
+                        title="Verify (Golden SQL)" aria-label="Verify (Golden SQL)"
                         onClick={() => handleVerify(ex.id)}
                       >
-                        <Star className="h-3.5 w-3.5 text-warning" />
+                        <Star className="h-3.5 w-3.5 text-warning" aria-hidden="true" />
                       </Button>
                     )}
                     <Button
                       size="sm"
                       variant="ghost"
                       className="h-7 w-7 p-0"
-                      title="Edit SQL"
+                      title="Edit SQL" aria-label="Edit SQL"
                       onClick={() => {
                         setEditingId(ex.id)
                         setEditSql(ex.sql)
                       }}
                     >
-                      <Edit3 className="h-3.5 w-3.5" />
+                      <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
                     </Button>
                     <Button
                       size="sm"
                       variant="ghost"
                       className="h-7 w-7 p-0 text-destructive"
-                      title="Delete"
+                      title="Delete" aria-label="Delete"
                       onClick={() => setDeleteId(ex.id)}
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     </Button>
                   </div>
                 </div>

@@ -46,17 +46,21 @@ OWNER_ASKED = "the owner asked to see it first"
 def owner_words(db: Session, workspace_id: UUID, chat_id: Optional[UUID], *,
                 limit: int = OWNER_WORDS_LOOKBACK) -> List[str]:
     """The owner's latest ``limit`` messages in ``chat_id``, newest first. Read in a
-    savepoint: a refused read must not abort the transaction the ticket is filed in."""
+    savepoint: a refused read must not abort the transaction the ticket is filed in.
+    In a room (PRD-289), the asker's own messages, in that room's turn only
+    (``room_reads.the_askers_words``)."""
     if chat_id is None:
         return []
     from core.models.core import Message
     from modules.memory.thread_checkpoint import extract_message_text
+    from modules.tools.discovery.room_reads import the_askers_words
 
     try:
         with db.begin_nested():
             rows = (
                 db.query(Message.parts)
-                .filter(Message.chat_id == chat_id, Message.workspace_id == workspace_id, Message.role == OWNER_ROLE)
+                .filter(Message.chat_id == chat_id, Message.workspace_id == workspace_id, Message.role == OWNER_ROLE,
+                        *the_askers_words(chat_id))  # PRD-289 §5.6: in a room, the asker's words only
                 .order_by(Message.created_at.desc())
                 .limit(limit)
                 .all()
@@ -79,7 +83,14 @@ def _with_review_meaning(result: Dict[str, Any], kept_for_owner: bool) -> Dict[s
 
 
 async def create_board_task(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Create a board task (``platform_create_task``), keeping the owner's review."""
+    """Create a board task (``platform_create_task``), keeping the owner's review. On a server key's turn
+    it is the ticket ``POST /api/v1/tasks`` files for the key (PRD-299 wave 2, ``key_ticket_filing``)."""
+    from core.security.surface import server_key_turn
+
+    if server_key_turn():
+        from modules.tools.discovery.key_ticket_filing import file_as_the_key
+
+        return await file_as_the_key(db, workspace_id, params)
     asked = owner_asked_to_review(owner_words(db, workspace_id, _origin_chat_id(params)))
     kept_for_owner = asked and params.get("review_mode") != REVIEW_BY_OWNER
     if asked:

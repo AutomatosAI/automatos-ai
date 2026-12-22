@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy.orm import Session
@@ -10,13 +10,26 @@ from sqlalchemy.orm import Session
 from core.auth.clerk_person import clerk_person_row
 from core.composio.pending_connections import CONNECTED, EXPIRED
 from core.composio.workspace_apps import AgentsByApp, agents_by_app, needs_connecting
-from modules.tools.discovery.memory_off import NOT_SAVED, memory_is_off, memory_off_answer, off_when_nothing_is_found
-from modules.tools.discovery.memory_owner import owned_by_the_driver
+from modules.tools.discovery.memory_off import (
+    NOT_SAVED,
+    MemoryReadFailed,
+    as_read,
+    durable_memory_off_answer,
+    failed_read_answer,
+    memory_is_off,
+    memory_off_answer,
+    off_when_nothing_is_found,
+)
+from modules.tools.discovery.memory_key_writes import MEMORY_NOT_SAVED, stores_as_the_key
+from modules.tools.discovery.memory_owner import DRIVER, owned_by_the_driver
 from modules.tools.discovery.memory_source import defaults_the_source_type
 from modules.tools.discovery.memory_write import memory_metadata, memory_params_refusal, owner_turns, rule_answer
 from modules.tools.discovery.rule_replaces import retires_what_it_replaces
 
 logger = logging.getLogger(__name__)
+
+# What platform_get_memory_stats answers when the store fails: a fixed sentence; the store's error goes to the log.
+MEMORY_STATS_FAILED = "Memory service error: the stats could not be read."
 
 # platform_list_connected_apps: the apps it lists (the connected ones, as the Tools page lists them,
 # PRD-286 R7), and what the answer means. An agent's use of a connected app is gated by
@@ -59,6 +72,8 @@ def _resolve_owner_subject(db: Session, raw_user_id: Any) -> Optional[str]:
 
 
 async def get_workspace_info(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
+    """The workspace's name, plan and counts. On a server key's turn ``document_count`` counts only the
+    documents a key can read (``document_counts_key_view``)."""
     from core.models.workspaces import Workspace
 
     ws = db.query(Workspace).filter(Workspace.id == workspace_id).first()
@@ -67,8 +82,9 @@ async def get_workspace_info(db: Session, workspace_id: UUID, params: Dict[str, 
 
     # Count resources
     from core.models import Agent, Document
+    from modules.tools.discovery.document_counts_key_view import counted_for_the_turn  # a key counts what it reads
     agent_count = db.query(Agent).filter(Agent.workspace_id == workspace_id).count()
-    doc_count = db.query(Document).filter(Document.workspace_id == workspace_id).count()
+    doc_count = counted_for_the_turn(db.query(Document).filter(Document.workspace_id == workspace_id)).count()
 
     return {
         "success": True,
@@ -84,20 +100,67 @@ async def get_workspace_info(db: Session, workspace_id: UUID, params: Dict[str, 
     }
 
 
+async def _agent_stats(service: Any, ws_id: str, scanned_agents: List[Tuple[Any, str]],
+                       reader: Any) -> List[Dict[str, Any]]:
+    """Each scanned agent's count and first samples, of the memories ``reader`` may read."""
+    from services.memory_reader import readable_by_person
+
+    agent_tasks = [
+        service.get_all_memories(workspace_id=ws_id, agent_id=agent_id, limit=200)
+        for agent_id, _agent_name in scanned_agents
+    ]
+    agent_results = await asyncio.gather(*agent_tasks) if agent_tasks else []
+    agent_stats = []
+    for (agent_id, agent_name), agent_mems in zip(scanned_agents, agent_results):
+        readable = readable_by_person(as_read(agent_mems, f"agent {agent_id}'s memories"), reader)
+        if readable:
+            agent_stats.append({
+                "agent_id": agent_id,
+                "agent_name": agent_name,
+                "memory_count": len(readable),
+                "sample": [(m.get("memory") or m.get("content", ""))[:80] for m in readable[:3]],
+            })
+    return agent_stats
+
+
+def _stats_text(ws_id: str, global_memories: List[Dict[str, Any]], agent_stats: List[Dict[str, Any]]) -> str:
+    """The stats as the model reads them: the counts, with the first samples of each."""
+    lines = [f"Memory Stats for workspace {ws_id}:\n", f"Global memories: {len(global_memories)}"]
+    if global_memories:
+        lines.append("Sample global memories:")
+        for m in global_memories[:5]:
+            content = m.get("memory") or m.get("content", "")
+            lines.append(f"  - {content[:100]}")
+    total_agent = sum(a["memory_count"] for a in agent_stats)
+    lines.append(f"\nAgent-specific memories: {total_agent} across {len(agent_stats)} agent(s)")
+    for a in agent_stats:
+        lines.append(f"  {a['agent_name']}: {a['memory_count']} memories")
+        for s in a["sample"]:
+            lines.append(f"    - {s[:80]}")
+    return "\n".join(lines)
+
+
 @off_when_nothing_is_found("total_memories")  # no embedding provider: memory is off, not empty
 async def get_memory_stats(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Get memory stats from Mem0 -- global + per-agent memories."""
+    """Get memory stats from Mem0 -- global + per-agent memories. PRD-206 Q7: the counts and the
+    samples hold only what the turn's person may read (``services.memory_reader``, the rule
+    ``GET /api/memory`` reads by): a memory private to another person is neither counted nor
+    sampled, and on a turn nobody drives no private memory is."""
     from modules.memory.unified_memory_service import get_unified_memory_service
+    from services.memory_reader import readable_by_person
 
     try:
         service = get_unified_memory_service()
         if not service.is_durable_configured:
-            return {"success": False, "error": "Memory service not configured (QDRANT_URL empty)"}
+            return durable_memory_off_answer()
 
         ws_id = str(workspace_id)
+        reader = params.get(DRIVER)
 
         # Fetch global memories
-        global_memories = await service.get_all_memories(workspace_id=ws_id, limit=200)
+        global_memories = readable_by_person(
+            as_read(await service.get_all_memories(workspace_id=ws_id, limit=200), "the workspace's memories"), reader,
+        )
 
         # Also check per-agent memories for workspace agents
         from core.models.core import Agent
@@ -110,38 +173,10 @@ async def get_memory_stats(db: Session, workspace_id: UUID, params: Dict[str, An
         agent_scan_limit = 10
         scanned_agents = agents[:agent_scan_limit]
         partial = len(agents) > agent_scan_limit
-        agent_stats = []
-        agent_tasks = [
-            service.get_all_memories(workspace_id=ws_id, agent_id=agent_id, limit=200)
-            for agent_id, _agent_name in scanned_agents
-        ]
-        agent_results = await asyncio.gather(*agent_tasks) if agent_tasks else []
-        for (agent_id, agent_name), agent_mems in zip(scanned_agents, agent_results):
-            if agent_mems:
-                agent_stats.append({
-                    "agent_id": agent_id,
-                    "agent_name": agent_name,
-                    "memory_count": len(agent_mems),
-                    "sample": [(m.get("memory") or m.get("content", ""))[:80] for m in agent_mems[:3]],
-                })
+        agent_stats = await _agent_stats(service, ws_id, scanned_agents, reader)
 
         global_count = len(global_memories) if global_memories else 0
         total_agent = sum(a["memory_count"] for a in agent_stats)
-
-        # Format for LLM
-        lines = [f"Memory Stats for workspace {ws_id}:\n"]
-        lines.append(f"Global memories: {global_count}")
-        if global_memories:
-            lines.append("Sample global memories:")
-            for m in (global_memories or [])[:5]:
-                content = m.get("memory") or m.get("content", "")
-                lines.append(f"  - {content[:100]}")
-
-        lines.append(f"\nAgent-specific memories: {total_agent} across {len(agent_stats)} agent(s)")
-        for a in agent_stats:
-            lines.append(f"  {a['agent_name']}: {a['memory_count']} memories")
-            for s in a["sample"]:
-                lines.append(f"    - {s[:80]}")
 
         return {
             "success": True,
@@ -152,11 +187,14 @@ async def get_memory_stats(db: Session, workspace_id: UUID, params: Dict[str, An
             "partial": partial,
             "scanned_agents": len(scanned_agents),
             "total_agents": len(agents),
-            "formatted": "\n".join(lines),
+            "formatted": _stats_text(ws_id, global_memories, agent_stats),
         }
+    except MemoryReadFailed as failed:  # the service logged the store's error; this names the read
+        logger.warning("[PlatformExecutor] Memory stats: the store failed the read of %s", failed)
+        return await failed_read_answer(service, MEMORY_STATS_FAILED)
     except Exception as e:
         logger.warning(f"[PlatformExecutor] Memory stats failed: {e}", exc_info=True)
-        return {"success": False, "error": f"Memory service error: {e}"}
+        return {"success": False, "error": MEMORY_STATS_FAILED}
 
 
 def _roll_back(db: Session) -> None:
@@ -241,6 +279,7 @@ async def list_connected_apps(db: Session, workspace_id: UUID, params: Dict[str,
     return _connected_apps_answer([_listed_app(c, agents) for c in listed_rows], waiting)
 
 
+@stores_as_the_key  # PRD-299 US-201: a key's write is a bounded text, to the shared tier, as the key's
 @defaults_the_source_type  # PRD-256 FX-013: source_type is optional; the turn's driver sets its default
 @owned_by_the_driver  # PRD-256 FX-015: no Clerk id (the local edition), the driving person owns it
 @retires_what_it_replaces  # P256-FIX-N15-9 (F429): the owner's new rule retires the one it replaces
@@ -261,7 +300,7 @@ async def store_memory(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
 
         service = get_unified_memory_service()
         if not service.is_durable_configured:
-            return {"success": False, "error": "Memory service not configured (QDRANT_URL empty)"}
+            return durable_memory_off_answer(NOT_SAVED)
 
         ws_id = str(workspace_id)
         # F189: a model-chosen agent_id filed the memory in THAT agent's namespace,
@@ -298,7 +337,7 @@ async def store_memory(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
         }
     except Exception as e:
         logger.warning(f"[PlatformExecutor] Memory store failed: {e}", exc_info=True)
-        return {"success": False, "error": f"Memory NOT saved — memory service error: {e}. Tell the owner it was not stored."}
+        return {"success": False, "error": MEMORY_NOT_SAVED}
 
 
 @owned_by_the_driver  # PRD-256 FX-015: on the local edition the driving person is the viewer
@@ -382,6 +421,8 @@ OPERATOR_WORKSPACE_SETTINGS_KEYS = (
     "default_notification_channel",
     "voice_live",  # PRD-207 S4: {enabled, monthly_cap_minutes, retell_voice_id}
 )
+# What ``default_notification_channel`` may be: the names the tool's description offers.
+DEFAULT_NOTIFICATION_CHANNELS = frozenset({"in_app", "webhook", "telegram", "slack"})
 
 
 async def update_workspace_settings(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -438,13 +479,11 @@ async def update_workspace_settings(db: Session, workspace_id: UUID, params: Dic
             applied = merged
             ignored = []
         else:  # default_notification_channel
-            from api.workspaces import _VALID_NOTIFICATION_CHANNELS
-
             channel = str(value or "").strip().lower()
-            if channel not in _VALID_NOTIFICATION_CHANNELS:
+            if channel not in DEFAULT_NOTIFICATION_CHANNELS:
                 return {
                     "success": False,
-                    "error": f"default_notification_channel must be one of {sorted(_VALID_NOTIFICATION_CHANNELS)}, got {value!r}",
+                    "error": f"default_notification_channel must be one of {sorted(DEFAULT_NOTIFICATION_CHANNELS)}, got {value!r}",
                 }
             settings["default_notification_channel"] = channel
             applied = channel
@@ -460,18 +499,44 @@ async def update_workspace_settings(db: Session, workspace_id: UUID, params: Dic
     except Exception as exc:
         db.rollback()
         logger.error("[workspace] update_workspace_settings failed: %s", exc, exc_info=True)
-        return {"success": False, "error": str(exc)}
+        return {"success": False, "error": "The workspace setting could not be saved."}
+
+
+# platform_update_system_setting: a secret is never emptied through Auto (PRD-293 D32).
+SECRET_NOT_EMPTIED = (
+    "An empty value does not remove a secret. A system admin removes it in Settings → System Settings."
+)
+
+
+def _shown_value(s, source: str) -> Optional[str]:
+    """What the tool says a setting holds: never a secret; the environment's value where the value comes from
+    there (PRD-293 §4.6), else the stored one."""
+    from core.settings_register import resolver
+
+    if s.is_sensitive:
+        return "****"
+    if source == resolver.SOURCE_ENVIRONMENT:
+        shown = resolver.environment_value(s.category, s.key)
+        if shown is not None:
+            return shown
+    return s.value
 
 
 def _masked_setting(s) -> Dict[str, Any]:
+    from core.settings_register import resolver
+
+    source = resolver.source_of_row(s.category, s.key, getattr(s, "set_at", None))
     return {
         "id": s.id,
         "category": s.category,
         "key": s.key,
-        "value": "****" if s.is_sensitive else s.value,
+        "value": _shown_value(s, source),
+        "is_set": bool(s.value),
         "is_sensitive": bool(s.is_sensitive),
         "is_required": bool(s.is_required),
         "description": s.description,
+        "source": source,
+        "locked": resolver.is_locked(s.category, s.key),
     }
 
 
@@ -493,24 +558,36 @@ async def list_system_settings(db: Session, workspace_id: UUID, params: Dict[str
         return {"success": True, "settings": settings, "count": len(settings)}
     except Exception as exc:
         logger.error("[workspace] list_system_settings failed: %s", exc, exc_info=True)
-        return {"success": False, "error": str(exc)}
+        return {"success": False, "error": "The system settings could not be read."}
 
 
-def _restamp_auto_models(db: Session, setting, old_value: Optional[str]) -> Dict[str, Any]:
+def _restamp_auto_models(db: Session, setting, old_value: Optional[str], old_stamp: Tuple[Any, Any]) -> Dict[str, Any]:
     """A change of the platform default for Auto (orchestrator_llm provider/model)
     moves the Auto rows still on it, as the System Settings API does
     (core/llm/auto_model_sync): ``{"auto_models": counts}``, or nothing for any other
-    setting. A failed move puts the setting back and raises, so the tool reports it."""
+    setting. A failed move puts the setting back (its value, and its ``set_at`` and ``set_by``
+    from ``old_stamp``) and raises, so the tool reports it."""
     from core.llm import auto_model_sync
 
     if not auto_model_sync.changes_platform_default(setting.category, setting.key, old_value, setting.value):
         return {}
-    return {"auto_models": auto_model_sync.restamp_after_settings_change(db, [(setting, old_value)])}
+    return {"auto_models": auto_model_sync.restamp_after_settings_change(db, [(setting, old_value)], [old_stamp])}
+
+
+def _driver_pk(params: Dict[str, Any]) -> Optional[int]:
+    """The ``users.id`` the executor injected as ``_driving_user_id`` (never the model's), or None."""
+    value = params.get("_driving_user_id")
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
 async def update_system_setting(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Update one system setting by category + key (platform-wide — the
-    action carries requires_confirmation=True for exactly that reason)."""
+    action carries requires_confirmation=True for exactly that reason).
+
+    As a save from a screen does (PRD-293 §4.6), it records when and for whom (``set_at``,
+    ``set_by``: the driving person). A secret is never emptied here. A setting the environment holds (the
+    install's lock, or one only the environment sets) and a value its check refuses are refused, as the
+    routes refuse them."""
     category = params.get("category")
     key = params.get("key")
     value = params.get("value")
@@ -520,8 +597,10 @@ async def update_system_setting(db: Session, workspace_id: UUID, params: Dict[st
     try:
         from datetime import datetime
 
+        from core.llm.auto_model_sync import set_stamp
         from core.llm.model_policy_install import check_system_setting_write
-        from core.models.system_settings import SystemSetting
+        from core.models.system_settings import SystemSetting, record_set
+        from core.settings_register import resolver
         from services.mobile.edition_change import RESERVED_SETTING_CATEGORIES
 
         allowed, reason = check_system_setting_write(str(category), str(key), str(value))
@@ -535,11 +614,18 @@ async def update_system_setting(db: Session, workspace_id: UUID, params: Dict[st
         )
         if not setting:
             return {"success": False, "error": f"Setting not found: {category}.{key}"}
+        if setting.is_sensitive and not str(value).strip():
+            return {"success": False, "error": SECRET_NOT_EMPTIED}
+        refusal = resolver.write_refusal(str(category), str(key), str(value))
+        if refusal is not None:
+            return {"success": False, "error": refusal.message, "status_code": refusal.status_code}
 
-        old_value = setting.value
+        old_value, old_stamp = setting.value, set_stamp(setting)
         setting.value = str(value)
         setting.updated_at = datetime.utcnow()
+        record_set(setting, _driver_pk(params))
         db.commit()
+        resolver.forget(str(category), str(key))
 
         logger.info(
             "[workspace] system setting %s.%s updated via platform tool (workspace %s)",
@@ -547,9 +633,20 @@ async def update_system_setting(db: Session, workspace_id: UUID, params: Dict[st
         )
         # The restamp locks and writes every Auto row: off the event loop, as the
         # module's other blocking work runs (the session is not used meanwhile).
-        restamped = await asyncio.to_thread(_restamp_auto_models, db, setting, old_value)
+        restamped = await asyncio.to_thread(_restamp_auto_models, db, setting, old_value, old_stamp)
+        # A change of a prompt's model queues a check of the stored prompts (PRD-294 §4.6); never raises.
+        from services.prompt_route_jobs import queue_check_after_settings_write
+
+        await asyncio.to_thread(queue_check_after_settings_write, [(setting, old_value)])
         return {"success": True, "setting": _masked_setting(setting), **restamped}
     except Exception as exc:
         db.rollback()
+        _forget_settings()  # a failed restamp puts the setting back
         logger.error("[workspace] update_system_setting failed: %s", exc, exc_info=True)
         return {"success": False, "error": str(exc)}
+
+
+def _forget_settings() -> None:
+    from core.settings_register import resolver
+
+    resolver.forget()

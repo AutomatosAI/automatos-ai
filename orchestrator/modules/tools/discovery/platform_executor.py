@@ -106,16 +106,15 @@ from modules.tools.discovery.handlers_tools_llms import (
     list_llms,
     list_datasources,
 )
+from modules.tools.discovery.handlers_model_keys import show_key_card  # PRD-287 US-501: the key card
 from modules.tools.discovery.handlers_marketplace import (
     browse_marketplace_agents,
     browse_marketplace_plugins,
     browse_marketplace_skills,
     list_workspace_plugins,
     list_workspace_skills,
-    list_workspace_models,
     install_plugin,
     install_skill,
-    install_model,
     uninstall_plugin,  # PRD-143 S11
 )
 from modules.tools.discovery.handlers_packages import (  # PRD-230 US-006
@@ -141,6 +140,7 @@ from modules.tools.discovery.confirmation_gate import asks_at_the_confirmation_g
 from modules.tools.discovery.check_in_lane import carries_the_check_in, reads_only_in_a_check_in  # PRD-268 US-C02b/C03b
 from modules.tools.discovery.session_ticket import carries_the_session_ticket  # PRD-255 US-012
 from modules.tools.discovery.question_turns import answers_the_question_first  # F381 (night 11)
+from modules.tools.discovery.room_reads import (asker_is_an_admin, in_a_room_turn, kept_to_the_room, no_instruction_is_approval, read_as_the_room, room_permission_denial, the_dial_skips_no_card)  # PRD-289 §5.6
 from modules.tools.discovery.board_task_list import list_board_tasks  # F424: pages, one total
 from modules.tools.execution.owner_reasons import NO_SUCH_ACTION, SENT_WRONG, refused  # F449
 from modules.tools.discovery.handlers_board_tasks import (
@@ -191,11 +191,22 @@ from modules.tools.discovery.handlers_assignments import (
 )
 from modules.tools.discovery.handlers_connections import connect_app, disconnect_app  # PRD-286 Wave 4
 from modules.tools.discovery.admin_refusals import admin_refusal  # PRD-286 Wave 4
+from modules.tools.discovery.handlers_module_pages import change_module_page, read_module_page  # PRD-288 Wave 3
+from modules.tools.discovery.handlers_dashboards import (  # PRD-300 US-113
+    change_dashboard_tool, compose_dashboard_tool, draft_dashboard_tool, read_dashboard_tool, save_dashboard_tool,
+    show_dashboard_tile_tool, try_dashboard_feed_tool,
+)
+from modules.tools.discovery.handlers_dashboard_sources import list_dashboard_sources_tool  # PRD-300 US-113
+from modules.tools.discovery.dashboard_standing import maker_for_the_call  # PRD-300: the waiting change, the maker
+from modules.tools.discovery.handlers_module_records import (  # PRD-290 US-104
+    change_module_record, create_module_record, list_module_records,
+)
+from modules.tools.discovery.handlers_module_record_wait import get_module_record  # PRD-290 US-104
+from modules.tools.discovery.record_tool_agent import agent_of_the_call  # PRD-290 US-104
+from services.module_host.built_in.tools import built_in_tool_handler, is_built_in_tool  # PRD-297 US-201
 from modules.tools.discovery.handlers_activity import get_activity_feed
-from modules.tools.discovery.handlers_field import (
-    field_query,
-    field_inject,
-    field_stability,
+from modules.tools.discovery.handlers_room_field import (  # PRD-289 W3: in a room's turn, the room's own field
+    field_query, field_inject, field_stability, room_summary,
 )
 from modules.tools.discovery.handlers_blog import (
     publish_blog_post,
@@ -212,6 +223,8 @@ from modules.tools.discovery.handlers_watches import (  # PRD-204 S9
     cancel_watch,
 )
 from modules.tools.discovery.handlers_fleet import fleet_status  # PRD-228
+from modules.tools.discovery.handlers_room_asks import ask_agent, find_agent, reply_to_ask  # PRD-289 Wave 2
+from modules.tools.discovery.route_action_handlers import ROUTE_ACTION_HANDLERS  # PRD-299 Wave 4
 from modules.tools.discovery.handlers_proactive import suggest_next_step  # PRD-268 US-C03b
 from modules.tools.discovery.mission_person import person_for_mission as _person_for_mission  # F166, moved (K3)
 from modules.tools.discovery.ask_orchestrator_binding import (  # P229-RVW-2, moved (K3)
@@ -221,6 +234,7 @@ from modules.tools.discovery.handlers_brief import carries_the_brief_caller, get
 from modules.tools.discovery.handlers_follow_ups import cancel_follow_up, list_follow_ups, schedule_follow_up  # US-C11c
 from modules.tools.discovery.follow_up_context import carries_the_follow_up  # PRD-268 US-C11c
 from modules.tools.discovery.handlers_replies import offer_replies  # PRD-268 US-C12a
+from modules.tools.discovery.handlers_interview import ask_interview  # PRD-306
 from services.board_consent import OPERATOR_CONSENT_ACTIONS  # PRD-234 D16, moved (K3)
 from modules.tools.discovery.super_admin_caller import caller_is_super_admin as _caller_is_super_admin  # moved (K3)
 from modules.tools.discovery.handlers_missions import (
@@ -359,18 +373,18 @@ _HIERARCHY_TARGETS: Dict[str, tuple[str, Optional[str]]] = {
     "platform_assign_task":                (TARGET_TASK, "task_id"),
     "platform_update_task":                (TARGET_TASK, "task_id"),
     "platform_update_task_status":         (TARGET_TASK, "task_id"),
+    # PRD-299 Wave 4: an agent's persona, model and plugins, a heartbeat run now, and its Marketplace copy.
+    "platform_set_agent_persona":          (TARGET_AGENT, "agent_id"),
+    "platform_set_agent_model_config":     (TARGET_AGENT, "agent_id"),
+    "platform_set_agent_plugins":          (TARGET_TOOL_ASSIGNMENT, "agent_id"),
+    "platform_run_agent_heartbeat":        (TARGET_HEARTBEAT, "agent_id"),
+    "platform_submit_marketplace_agent":   (TARGET_AGENT, "agent_id"),
 }
 
 
 # F133 / F148: the actions whose handlers are told who the call is made for
 # (server-injected _driving_user_id / _driving_super_admin; see execute()).
-_DRIVER_AWARE_ACTIONS = (
-    "platform_create_playbook", "platform_resume_context",   # FX-015: on local the person is the viewer
-    "platform_invite_member",
-    "platform_set_member_role", "platform_store_memory",   # FX-013: a memory a person said is platform_verified
-    "platform_my_actions", "platform_browse_memories", "platform_delete_memory", "platform_search_chat_history",  # N14-3/4, N15-4: the asker's chats, clicks, rules
-    "platform_get_task",   # N17-6 (F445): the card's send-backs, on the owner's own turn only
-)
+from modules.tools.discovery.driver_aware_actions import DRIVER_AWARE_ACTIONS as _DRIVER_AWARE_ACTIONS  # noqa: E402
 
 
 def _workspace_role_for_clerk(db, workspace_id, clerk_user_id) -> Optional[str]:
@@ -426,9 +440,9 @@ def _human_directed_admin(db, workspace_id, caller_context) -> bool:
     A Clerk principal keeps the Clerk path, unchanged. On SaaS a turn with no Clerk
     id (a failed lookup, a row never linked to Clerk) keeps the ask, as before.
     """
-    from core.security.surface import widget_turn
+    from core.security.surface import keyed_turn
 
-    if widget_turn():  # F155: a widget visitor's instruction is no approval
+    if keyed_turn() or no_instruction_is_approval():  # F155, PRD-299: a key's turn, PRD-289: a room's, is none
         return False
     ctx = caller_context if isinstance(caller_context, dict) else {}
     if not ctx.get("conversation_id"):
@@ -452,12 +466,12 @@ def _human_directed_admin(db, workspace_id, caller_context) -> bool:
 # These actions ask on every lane nobody is instructing (a ticket, a mission, a playbook) even with the
 # dial on, because what they do cannot be taken back: a public link, once shared, stays shared. An
 # owner's or admin's own chat turn still runs them (PRD-256 US-004's owner-only list asks there too).
-ASKS_EVEN_UNDER_FULL_AUTONOMY = frozenset({"workspace_get_public_url"})
+ASKS_EVEN_UNDER_FULL_AUTONOMY = frozenset({"workspace_get_public_url", "platform_delete_dashboard"})  # PRD-300
 
 
 def _dial_skips_the_card(action_def: Any, full_autonomy: bool) -> bool:
     """Whether the full-autonomy dial skips this action's confirmation card."""
-    return bool(full_autonomy and action_def is not None
+    return bool(full_autonomy and action_def is not None and not the_dial_skips_no_card()  # PRD-289: not a room's
                 and action_def.name not in ASKS_EVEN_UNDER_FULL_AUTONOMY)
 
 
@@ -593,10 +607,15 @@ class PlatformActionExecutor:
         non-admin. Full autonomy is the owner's explicit grant. With no caller
         context, only the plane's opt-in inheritance applies.
         """
-        from core.security.surface import widget_turn
+        from core.security.surface import keyed_turn
+        from services.rooms.ticket_handoff import is_room_handoff_context
 
-        if widget_turn():  # F155: a public widget's visitor is never an admin
-            return False
+        if keyed_turn() or in_a_room_turn():  # F155, PRD-299: a key's turn never is; PRD-289: in a room, the asker
+            return not keyed_turn() and asker_is_an_admin(self.db, self.workspace_id, caller_context)
+        if is_room_handoff_context(caller_context):
+            from core.security.driving_user import driver_is_workspace_admin
+
+            return driver_is_workspace_admin(self.db, self.workspace_id, caller_context)
         if full_autonomy:
             return True
         if caller_context is None:
@@ -712,6 +731,12 @@ class PlatformActionExecutor:
                         "error": admin_refusal(action_name),  # PRD-286 W4: some say who to ask
                     }
 
+            # Room workspace-permission gate — in a room's live turn, board task writes
+            # require the asker's own workspace permission (missions:create / missions:update).
+            room_denied = room_permission_denial(self.db, self.workspace_id, action_name, caller_context)
+            if room_denied is not None:
+                return room_denied
+
             # 2026-08-06 (Gerard): a destructive/write action INSTRUCTED by a
             # workspace owner/admin in an interactive chat turn does not ask
             # again — the instruction is the approval. Agent-initiated lanes
@@ -767,6 +792,7 @@ class PlatformActionExecutor:
 
         return Cleared(action_def, full_autonomy, approved_via_grant_id, human_directed)
 
+    @kept_to_the_room  # PRD-289 §5.6: in a room's turn, memory writes and one person's own things are refused
     @answers_the_question_first  # F381 (night 11): a how-to question changes no agent, tool, task or setting
     @follows_the_owner  # F241/F280/F281/F289 (night 8): a call in the owner's chat follows their words
     @carries_the_session_ticket  # PRD-255 US-012: the session's ticket, server-side, to the tools that write there
@@ -801,9 +827,15 @@ class PlatformActionExecutor:
                 params = json.loads(params)
             except (json.JSONDecodeError, TypeError):
                 return refused("Invalid params format: expected dict, got string", SENT_WRONG)  # F449
-        handler = self._handlers.get(action_name)
+        handler = self._handlers.get(action_name) or built_in_tool_handler(action_name)
         if not handler:
             return refused(f"Unknown platform action: {action_name}", NO_SUCH_ACTION)  # F449
+        if action_name not in self._handlers:
+            from services.module_host.built_in.tools import precheck_built_in_tool
+
+            pre = await run_in_threadpool(precheck_built_in_tool, self.db, self.workspace_id, action_name, caller_context)
+            if pre is not None:
+                return pre
 
         # F179: the gates a call clears are one method, so the workspace tools
         # clear the same ones. F105: its reads and the grant it consults or issues are
@@ -845,7 +877,9 @@ class PlatformActionExecutor:
         # rate limiter so denied calls don't spend rate-limit budget.
         # Only mutating actions in _HIERARCHY_TARGETS are gated; everything
         # else (workspace-scoped, admin-only, read) falls through.
-        if action_def and action_def.permission_level in ("write", "destructive"):
+        from modules.tools.discovery.action_registry import is_mutating_permission
+
+        if action_def and is_mutating_permission(action_def.permission_level):
             target_spec = _HIERARCHY_TARGETS.get(action_name)
             if target_spec is not None:
                 denied = await run_in_threadpool(
@@ -863,6 +897,7 @@ class PlatformActionExecutor:
             return misconfigured
 
         params = await run_in_threadpool(self._server_params, action_name, params, caller_context, full_autonomy)
+        params = _with_room_handoff_grant(action_name, params, caller_context, cleared.approved_via_grant_id)
         return await self._run_handler(action_name, params, cleared, handler)
 
     def _hierarchy_denial(
@@ -933,7 +968,7 @@ class PlatformActionExecutor:
                 target_type=target_type,
                 workspace_id=self.workspace_id,
                 target_id=target_id,
-                change_type="update" if action_def.permission_level == "write" else "delete",
+                change_type="delete" if action_def.permission_level == "destructive" else "update",
                 source="platform_tool",
                 caller_context=caller_context,
             )
@@ -972,7 +1007,9 @@ class PlatformActionExecutor:
         """The answer to a write over its rate limit, else None. On the loop: the limiter is async."""
         # Rate limit write/destructive actions — scoped per (workspace, agent)
         # so a chatty Auto session doesn't starve mission tasks of headroom.
-        if action_def and action_def.permission_level in ("write", "destructive"):
+        from modules.tools.discovery.action_registry import is_mutating_permission
+
+        if action_def and is_mutating_permission(action_def.permission_level):
             try:
                 from core.security.rate_limiter import check_rate_limit, DEFAULT_LIMITS
                 _agent_id = params.get("_agent_id") if isinstance(params, dict) else None
@@ -1013,7 +1050,10 @@ class PlatformActionExecutor:
         params = self._attributed(action_name, params, caller_context)
         params = _carried_from_the_chat(action_name, params, caller_context)
         params = _kept_with_the_memory(action_name, params, caller_context)
-        return self._listed_for_the_caller(action_name, params, caller_context, full_autonomy)
+        params = self._listed_for_the_caller(action_name, params, caller_context, full_autonomy)
+        params = agent_of_the_call(action_name, params, caller_context)  # PRD-290: a record's agent, the server's
+        params = maker_for_the_call(action_name, params, caller_context)  # PRD-300: the waiting change, and the maker
+        return read_as_the_room(action_name, params)  # PRD-289 §5.6: a room's turn reads these as no one
 
     def _bound_to_the_run(
         self, action_name: str, params: Dict[str, Any], caller_context: Optional[Dict[str, Any]],
@@ -1095,6 +1135,7 @@ class PlatformActionExecutor:
             "platform_cancel_mission",
             "platform_replan_mission",
             "platform_update_mission_plan",
+            "platform_plan_intake_build",  # PRD-299 Wave 4: the onboarding build is a Mission
         )
         if action_name in _MISSION_ATTRIBUTED:
             # Hardened 2026-07-17 (Gerard's call, flagged in #563): STRIP any
@@ -1115,7 +1156,7 @@ class PlatformActionExecutor:
         # check it: a playbook's creator (created_by_user_id), an invitation's
         # sender, the owner a role change needs. From the server-built context
         # only: caller-supplied values are ALWAYS stripped first.
-        if action_name in _DRIVER_AWARE_ACTIONS and isinstance(params, dict):
+        if (action_name in _DRIVER_AWARE_ACTIONS or is_built_in_tool(action_name)) and isinstance(params, dict):
             from core.security.driving_user import driving_user_id
 
             params = {k: v for k, v in params.items() if k not in ("_driving_user_id", "_driving_super_admin")}
@@ -1214,6 +1255,24 @@ def _hierarchy_refusal(
     }
 
 
+def _with_room_handoff_grant(
+    action_name: str, params: Dict[str, Any], caller_context: Optional[Dict[str, Any]], grant_id: Optional[int],
+) -> Dict[str, Any]:
+    """Strip and inject server-only room-handoff grant markers on ``platform_create_task`` (PRD-297 US-401)."""
+    from services.rooms.ticket_handoff import CREATE_ACTION, GRANT_PARAM, SUPER_ADMIN_PARAM
+
+    if not isinstance(params, dict):
+        return params
+    cleaned = {k: v for k, v in params.items() if k not in (GRANT_PARAM, SUPER_ADMIN_PARAM)}
+    if action_name != CREATE_ACTION or not in_a_room_turn() or grant_id is None:
+        return cleaned
+    return {
+        **cleaned,
+        GRANT_PARAM: grant_id,
+        SUPER_ADMIN_PARAM: _caller_is_super_admin(caller_context),
+    }
+
+
 def _misconfigured_destructive(action_name: str, action_def: Any) -> Optional[Dict[str, Any]]:
     """US-003's backstop: a destructive action that does not ask first is refused, never run."""
     # US-003: Destructive safety check — destructive actions must require confirmation
@@ -1286,9 +1345,8 @@ def _kept_with_the_memory(
     # of the same names are ALWAYS stripped first (the #565 strip-then-
     # inject hardening) so neither is spoofable via tool args.
     _MEMORY_CONTEXT_ACTIONS = (
-        "platform_store_memory",
-        "platform_checkpoint_thread",
-        "platform_resume_context",
+        "platform_store_memory", "platform_checkpoint_thread", "platform_resume_context",
+        "platform_query_data",  # its query's audit row names the driving user, from the server only
     )
     if action_name in _MEMORY_CONTEXT_ACTIONS:
         params = {
@@ -1383,6 +1441,7 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     "platform_find_tools": find_tools,  # PR-B: search the action catalog itself
     "platform_list_tools": list_tools,
     "platform_list_llms": list_llms,
+    "platform_show_key_card": show_key_card,
     "platform_list_datasources": list_datasources,
     "platform_workspace_stats": workspace_stats,
     # Self-management
@@ -1399,10 +1458,8 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     "platform_browse_marketplace_skills": browse_marketplace_skills,
     "platform_list_workspace_plugins": list_workspace_plugins,
     "platform_list_workspace_skills": list_workspace_skills,
-    "platform_list_workspace_models": list_workspace_models,
     "platform_install_plugin": install_plugin,
     "platform_install_skill": install_skill,
-    "platform_install_model": install_model,
     # PRD-230 US-006: package search/install (full-closure, workspace-owned)
     "platform_search_packages": search_packages,
     "platform_install_package": install_package_tool,
@@ -1431,6 +1488,20 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     # Full-autonomy dial (per-workspace setting)
     "platform_get_autonomy_level": handle_get_autonomy_level,
     "platform_set_autonomy_level": handle_set_autonomy_level,
+    # PRD-288 Wave 3 (D43): Auto reads a module's page and saves a workspace's version of it
+    "platform_read_module_page": read_module_page,
+    "platform_change_module_page": change_module_page,
+    # PRD-300 US-113: Auto composes a dashboard (offered only while DASHBOARDS_ENABLED is on)
+    "platform_list_dashboard_sources": list_dashboard_sources_tool,
+    "platform_try_dashboard_feed": try_dashboard_feed_tool, "platform_show_dashboard_tile": show_dashboard_tile_tool,  # 13 Dec
+    "platform_read_dashboard": read_dashboard_tool, "platform_change_dashboard": change_dashboard_tool,  # 13 Dec
+    "platform_save_dashboard": save_dashboard_tool, "platform_draft_dashboard": draft_dashboard_tool,  # W2 US-206
+    "platform_compose_dashboard": compose_dashboard_tool,  # PRD-311 W4 D5
+    # PRD-290 US-104: an agent's record tools, as the person who asked
+    "platform_list_module_records": list_module_records,
+    "platform_get_module_record": get_module_record,
+    "platform_create_module_record": create_module_record,
+    "platform_change_module_record": change_module_record,
     # PRD-222 W1S3: Auto-led onboarding spine (the ONLY state writer)
     "platform_update_onboarding": update_onboarding,
     # PRD-222 W1S8: business-intake pipeline as Auto tools
@@ -1473,6 +1544,7 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     "platform_field_query": field_query,
     "platform_field_inject": field_inject,
     "platform_field_stability": field_stability,
+    "platform_room_summary": room_summary,  # PRD-289 W3 US-302: kept in the room's own field
     # Blog Widget
     "platform_publish_blog_post": publish_blog_post,
     "platform_list_blog_posts": list_blog_posts,
@@ -1497,6 +1569,7 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     "platform_list_follow_ups": list_follow_ups,  # PRD-268 US-C11c
     "platform_cancel_follow_up": cancel_follow_up,  # PRD-268 US-C11c
     "platform_offer_replies": offer_replies,  # PRD-268 US-C12a: reply chips, chat only
+    "platform_ask_interview": ask_interview,  # PRD-306: several decisions at once, as a card
     # PRD-163 S1: mission lifecycle control
     "platform_approve_mission": approve_mission,
     "platform_reject_mission": reject_mission,
@@ -1585,7 +1658,11 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     "platform_codegraph_index": codegraph_index,
     "platform_codegraph_reindex": codegraph_reindex,
     "platform_codegraph_set_auto_reindex": codegraph_set_auto_reindex,
-}
+    # PRD-289 Wave 2: agents ask agents, in a room's live turn only
+    "platform_find_agent": find_agent,
+    "platform_ask_agent": ask_agent,
+    "platform_reply_to_ask": reply_to_ask,
+} | ROUTE_ACTION_HANDLERS  # PRD-299 Wave 4: each part's own table (route_action_handlers.py)
 
 
 def _bound_name(handler: Callable) -> str:

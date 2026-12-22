@@ -4,10 +4,10 @@
  * platform's, the shortest gap between check-ins at least the platform's and no longer than the longest.
  */
 import { describe, expect, it } from 'vitest'
+import { isWorkspaceManager } from '@/components/shared/page/manager-rule'
 import {
   CAP_NAMES,
   DEFAULT_CAPS_CHANGE,
-  canManageProactive,
   capBounds,
   capFits,
   capValues,
@@ -77,10 +77,10 @@ describe('the answers', () => {
     expect(workspaceSwitchOf(undefined)).toBe(false)
   })
 
-  it('lets owners and admins change them, nobody else', () => {
-    expect(canManageProactive('owner')).toBe(true)
-    expect(canManageProactive('admin')).toBe(true)
-    expect(['editor', 'viewer', 'member', undefined].map((role) => canManageProactive(role as never))).toEqual([false, false, false, false])
+  it('lets owners and admins change them, nobody else (the one manager rule)', () => {
+    expect(isWorkspaceManager('owner')).toBe(true)
+    expect(isWorkspaceManager('admin')).toBe(true)
+    expect(['editor', 'viewer', 'member', undefined].map((role) => isWorkspaceManager(role as never))).toEqual([false, false, false, false])
   })
 })
 

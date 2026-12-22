@@ -10,7 +10,6 @@ from modules.context.sections.agent_roster import AgentRosterSection
 from modules.context.sections.base import BaseSection, SectionContext
 from modules.context.sections.composio import ComposioSection
 from modules.context.sections.conversation import ConversationSection
-from modules.context.sections.custom import CustomSection
 from modules.context.sections.datetime_context import DatetimeContextSection
 from modules.context.sections.documents_inventory import DocumentsInventorySection
 from modules.context.sections.field_memory import FieldMemorySection
@@ -52,7 +51,6 @@ SECTION_REGISTRY: dict[str, type[BaseSection]] = {
     "business_graph": GraphSection,
     "field_memory": FieldMemorySection,
     "conversation": ConversationSection,
-    "custom": CustomSection,
 }
 
 __all__ = [
@@ -61,7 +59,6 @@ __all__ = [
     "SectionContext",
     "ComposioSection",
     "ConversationSection",
-    "CustomSection",
     "DatetimeContextSection",
     "FieldMemorySection",
     "GraphSection",

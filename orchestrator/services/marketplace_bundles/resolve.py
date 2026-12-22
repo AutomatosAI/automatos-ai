@@ -44,6 +44,8 @@ from core.models.marketplace_plugins import MarketplacePlugin
 from core.models.personas import Persona
 
 MARKETPLACE_OWNER = "marketplace"
+# A module's own source agents and Playbooks (PRD-290 §5.2, module_items.py): never a Marketplace row.
+MODULE_OWNER = "module"
 PLUGIN_APPROVED = "approved"
 SHARED_PERSONA_SCOPE = "global"
 WORKSPACE_PERSONA_SCOPE = "workspace"
@@ -283,7 +285,8 @@ def cloud_agents(db: Session, external_ids: Iterable[str]) -> FrozenSet[str]:
 
 
 __all__ = [
-    "AGENT_ITEM", "HELPER", "MARKETPLACE_OWNER", "MODEL", "NOTHING_AWAITED", "PERSONA", "PLAYBOOK_ITEM", "PLUGIN",
+    "AGENT_ITEM", "HELPER", "MARKETPLACE_OWNER", "MODEL", "MODULE_OWNER", "NOTHING_AWAITED", "PERSONA", "PLAYBOOK_ITEM",
+    "PLUGIN",
     "SKILL", "SOURCE_KEYS", "UNRESOLVED_MAX", "Awaited", "LocalAgent", "SkillKey", "agent_for_ref", "at_revision",
     "awaited",
     "cloud_agents", "global_skills", "held_as_resolved", "held_now", "model_held", "playbook_for_ref",

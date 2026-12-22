@@ -71,7 +71,7 @@ Personas shape an agent through prompt text. In the chatbot personality module, 
 | Mode or persona source | Behavior | Scope and purpose |
 |---|---|---|
 | `friendly`, `professional`, `technical` | Selects a predefined personality block. An unknown mode falls back to the friendly block. [orchestrator/consumers/chatbot/personality.py:76-103](), [orchestrator/consumers/chatbot/personality.py:147-151]() | Workspace chatbot personality, when selected in orchestrator settings. [orchestrator/consumers/chatbot/personality.py:7-10]() |
-| `custom` | Auto's soul is its agent row's `custom_persona_prompt`, the text Settings → Orchestrator edits; the identity section passes it to `get_base_system_prompt` as `soul`, which makes it the personality block, once. With no soul on the row the mode's preset is used, with its friendly fallback. Since 7 Nov 2026 no soul is kept in workspace settings (`custom_soul` there drifted from the row). [orchestrator/consumers/chatbot/personality.py](), [orchestrator/modules/context/sections/identity.py]() | Workspace-configured custom chatbot personality. [orchestrator/consumers/chatbot/personality.py:7-10]() |
+| `custom` | Auto's soul is its agent row's `custom_persona_prompt`, the text Settings → Auto edits; the identity section passes it to `get_base_system_prompt` as `soul`, which makes it the personality block, once. With no soul on the row the mode's preset is used, with its friendly fallback. Since 7 Nov 2026 no soul is kept in workspace settings (`custom_soul` there drifted from the row). [orchestrator/consumers/chatbot/personality.py](), [orchestrator/modules/context/sections/identity.py]() | Workspace-configured custom chatbot personality. [orchestrator/consumers/chatbot/personality.py:7-10]() |
 | `communication_style` | Adds a concise or detailed instruction; `balanced` adds no suffix. [orchestrator/consumers/chatbot/personality.py:105-109]() | A response-length/style modifier independent of the personality block. [orchestrator/consumers/chatbot/personality.py:139-153]() |
 | Auto persona | Seeds a friendly base voice with the Manager’s Doctrine appended. [orchestrator/core/seeds/seed_auto_agent.py:75-85](), [orchestrator/core/seeds/seed_auto_agent.py:96-120]() | One default chat agent per workspace, hidden from the Roster UI and visible to workspace members. [orchestrator/core/seeds/seed_auto_agent.py:5-16]() |
 | CTO soul seed | Defines a CTO and Workspace Orchestrator identity, authority boundaries, personality, operating rhythm, and routing principles. [orchestrator/core/seeds/auto-cto-custom-soul.txt:1-27](), [orchestrator/core/seeds/auto-cto-custom-soul.txt:53-79]() | Global, admin-only CTO agent; it is not the per-workspace Auto persona. [orchestrator/core/seeds/seed_auto_agent.py:32-37]() |
@@ -134,13 +134,15 @@ Sources: [orchestrator/core/seeds/seed_auto_agent.py:5-16](), [orchestrator/core
 
 ### Personality Base Voices
 
-The chatbot personality module defines three predefined voices:
+Three predefined voices are stored prompts (PRD-294), edited and versioned on Settings → Prompts:
 
-- `friendly`: warm and approachable; favors action when asked to do something and direct answers when asked how, where, or whether. [orchestrator/consumers/chatbot/personality.py:76-82]()
-- `professional`: polished and enterprise-appropriate, with structured responses and proactive risk/dependency flags. [orchestrator/consumers/chatbot/personality.py:84-90]()
-- `technical`: precise and developer-focused, leading with implementation specifics and avoiding small talk. [orchestrator/consumers/chatbot/personality.py:92-97]()
+- `friendly` (`chatbot-friendly`): warm and approachable; favors action when asked to do something and direct answers when asked how, where, or whether.
+- `professional` (`chatbot-professional`): polished and enterprise-appropriate, with structured responses and proactive risk/dependency flags.
+- `technical` (`chatbot-technical`): precise and developer-focused, leading with implementation specifics and avoiding small talk.
 
-These are mapped by `_PERSONALITY_MAP`. The Auto seed has its own friendly base text in `_FRIENDLY_FALLBACK`; the supplied seed excerpt shows `compose_persona_with_doctrine` and `_default_persona`, but does not include the subsequent preset definitions, so this page does not assume that the Auto seed exposes the same full preset list. [orchestrator/consumers/chatbot/personality.py:99-103](), [orchestrator/core/seeds/seed_auto_agent.py:42-65](), [orchestrator/core/seeds/seed_auto_agent.py:113-120]()
+`_PERSONALITY_MAP` in the chatbot personality module maps each mode to its slug. The live version is read when the prompt is built; with no live version, or with the store unreadable, the text is the contract's default in `orchestrator/core/services/prompt_contracts/auto_chat.py`. The other sections of Auto's chat prompt (`auto-base`, `auto-tools`, `auto-platform-skill`, `auto-memory-rules`, `auto-what-i-avoid`, `auto-how-i-respond`) are read the same way. [orchestrator/consumers/chatbot/personality.py](), [orchestrator/core/services/prompt_contracts/auto_chat.py]()
+
+The Auto seed has its own friendly base text in `_FRIENDLY_FALLBACK`; the supplied seed excerpt shows `compose_persona_with_doctrine` and `_default_persona`, but does not include the subsequent preset definitions, so this page does not assume that the Auto seed exposes the same full preset list. [orchestrator/consumers/chatbot/personality.py:99-103](), [orchestrator/core/seeds/seed_auto_agent.py:42-65](), [orchestrator/core/seeds/seed_auto_agent.py:113-120]()
 
 Sources: [orchestrator/consumers/chatbot/personality.py:76-103](), [orchestrator/core/seeds/seed_auto_agent.py:42-65](), [orchestrator/core/seeds/seed_auto_agent.py:113-120]()
 

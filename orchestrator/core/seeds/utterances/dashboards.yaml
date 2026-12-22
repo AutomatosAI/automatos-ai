@@ -1,0 +1,474 @@
+# PRD-232 US-005 — synthetic utterance corpus (category: dashboards)
+# =============================================================================
+# Seed INPUT data for the Intent Graph (NOT eval gold; decision §6.3). Every
+# registered non-super_admin_only action in this category gets 15-25 diverse
+# utterances a user might type to invoke it. Consumed by US-006
+# (ActionSemanticIndex embedding text) and US-007 (seeded intent clusters).
+#
+# Schema:
+#   version:  1                     corpus schema version
+#   category: dashboards              registry category (== filename stem)
+#   actions:
+#     <action_name>:
+#       - text: "<what the user types>"
+#         source: authored | example | phrase_map
+#
+#   source provenance:
+#     example    — folded verbatim from ActionDefinition.examples
+#     phrase_map — folded verbatim from AutoBrain _PLATFORM_KEYWORDS (incl. the
+#                  legacy recipe->playbook remap)
+#     authored   — written for this corpus (colloquial / terse / verbose /
+#                  register variants: dashboard·board of figures·view,
+#                  figure·number·stat, feed·source, try·test·check,
+#                  draft·sketch·mock up·preview)
+#
+# Regenerate/lint:  cd orchestrator && python -m scripts.generate_utterance_corpus
+# super_admin_only actions are EXCLUDED (fail-closed, read from the registry flag).
+version: 1
+category: dashboards
+actions:
+  platform_list_dashboard_sources:
+  - text: what could a dashboard show from our connected apps?
+    source: example
+  - text: which actions of the shop app read?
+    source: example
+  - text: what can a dashboard read here
+    source: authored
+  - text: list the sources a dashboard can use
+    source: authored
+  - text: which of our apps can feed a dashboard
+    source: authored
+  - text: what numbers could we put on a dashboard
+    source: authored
+  - text: dashboard sources
+    source: phrase_map
+  - text: what metrics are available
+    source: phrase_map
+  - text: list telemetry metrics
+    source: phrase_map
+  - text: available prometheus metrics
+    source: phrase_map
+  - text: cluster metrics
+    source: phrase_map
+  - text: which read actions does the billing app offer for a dashboard
+    source: authored
+  - text: can a dashboard pull figures out of our crm
+    source: authored
+  - text: what could feed a tile, list the options
+    source: authored
+  - text: which module records can a dashboard count
+    source: authored
+  - text: which of core's own figures can a dashboard chart
+    source: authored
+  - text: what fields does the orders action give back
+    source: authored
+  - text: before we build a dashboard, tell me what we can read
+    source: authored
+  - text: what is there to show on a dashboard for the sales team
+    source: authored
+  - text: can you chart something from our inbox for me
+    source: authored
+  - text: what could you graph from the shop app
+    source: authored
+  - text: which of our apps could give me a chart of emails
+    source: authored
+  platform_read_dashboard:
+  - text: show me our dashboards
+    source: example
+  - text: what is on the sales dashboard?
+    source: example
+  - text: how is a dashboard built?
+    source: example
+  - text: list the dashboards in this workspace
+    source: authored
+  - text: which dashboards do we have
+    source: authored
+  - text: dashboards
+    source: authored
+  - text: open the ops dashboard and tell me its tiles
+    source: authored
+  - text: what does the weekly dashboard show
+    source: authored
+  - text: who can open the sales dashboard
+    source: authored
+  - text: does a version of the dashboard wait for approval
+    source: authored
+  - text: which components can a dashboard use
+    source: authored
+  - text: read the dashboard before we change anything
+    source: authored
+  - text: what feeds does the orders dashboard read
+    source: authored
+  - text: give me the rules for writing a dashboard
+    source: authored
+  - text: what tiles are on the support dashboard
+    source: authored
+  platform_try_dashboard_feed:
+  - text: check that the orders feed reads
+    source: example
+  - text: try a count of this week's orders
+    source: example
+  - text: test this feed before we save the dashboard
+    source: authored
+  - text: run the feed once and give me its outline
+    source: authored
+  - text: does the revenue feed work
+    source: authored
+  - text: try the feed and tell me which keys come back
+    source: authored
+  - text: will this shape give a number for the tile
+    source: authored
+  - text: dry run the orders feed
+    source: authored
+  - text: check the shape fits the answer
+    source: authored
+  - text: try a table of the last ten invoices
+    source: authored
+  - text: see whether the signups feed returns rows
+    source: authored
+  - text: test a sum of paid invoices this month
+    source: authored
+  - text: the feed failed, try a different shape
+    source: authored
+  - text: preview what this feed would give a chart
+    source: authored
+  - text: try the feed
+    source: authored
+  platform_save_dashboard:
+  - text: make me a dashboard of this week's orders
+    source: example
+  - text: add a chart of tasks by status to the dashboard
+    source: example
+  - text: build a dashboard for the sales team
+    source: authored
+  - text: create a dashboard with open tasks and spend
+    source: authored
+  - text: save the dashboard
+    source: authored
+  - text: put a table of the latest orders on the dashboard
+    source: authored
+  - text: i want a dashboard with our revenue this month
+    source: authored
+  - text: new dashboard, weekly numbers
+    source: authored
+  - text: remove the cost chart on the ops dashboard
+    source: authored
+  - text: swap the orders figure for a chart on the dashboard
+    source: authored
+  - text: set up a dashboard everyone in the workspace can open
+    source: authored
+  - text: make a dashboard counting new signups each day
+    source: authored
+  - text: update the dashboard so the chart covers thirty days
+    source: authored
+  - text: add a figure for open invoices to our dashboard
+    source: authored
+  - text: save the dashboard once i say yes
+    source: authored
+  platform_draft_dashboard:
+  - text: draft me a dashboard of this week's orders
+    source: example
+  - text: sketch a page of our open tickets for me to look at
+    source: example
+  - text: draft a dashboard for the ops review
+    source: authored
+  - text: show me a draft of the sales dashboard before we save
+    source: authored
+  - text: let me see the dashboard with real numbers first
+    source: authored
+  - text: put together a draft view of our weekly figures
+    source: authored
+  - text: mock up a dashboard of open invoices
+    source: authored
+  - text: draft dashboard, signups per day
+    source: authored
+  - text: show the new tiles on my screen so i can check them
+    source: authored
+  - text: compose a dashboard and let me look before saving
+    source: authored
+  - text: a quick draft of the support queue figures
+    source: authored
+  - text: lay out a page of this month's revenue for me
+    source: authored
+  - text: draft the changes to the ops dashboard
+    source: authored
+  - text: preview the whole dashboard with its numbers
+    source: authored
+  - text: give me a first cut of a team dashboard
+    source: authored
+  platform_compose_dashboard:
+  - text: build a cluster monitoring dashboard with CPU, memory and error rate tiles
+    source: example
+  - text: compose a multi-tile dashboard from our Prometheus metrics
+    source: example
+  - text: compose a dashboard
+    source: phrase_map
+  - text: build a monitoring dashboard
+    source: phrase_map
+  - text: create a cluster dashboard
+    source: phrase_map
+  - text: multi-tile dashboard
+    source: phrase_map
+  - text: observability dashboard
+    source: phrase_map
+  - text: assemble a dashboard with a stat tile, a line chart and an error table
+    source: authored
+  - text: put together a telemetry dashboard with sections and threshold alerts
+    source: authored
+  - text: lay out a Prometheus dashboard for our cluster health
+    source: authored
+  - text: generate a multi-panel dashboard showing request rates and latency
+    source: authored
+  - text: build an ops dashboard with half-width stats and a full-width chart
+    source: authored
+  - text: create a dashboard from our Loki logs and Prometheus series
+    source: authored
+  - text: compose a new dashboard draft for me to review and save
+    source: authored
+  - text: make a four-tile SRE overview dashboard with alert rules
+    source: authored
+  platform_change_dashboard:
+  - text: make the tasks chart a line chart
+    source: example
+  - text: make the orders figure half width
+    source: example
+  - text: remove the refunds tile from the dashboard
+    source: example
+  - text: change the chart to a line chart
+    source: authored
+  - text: turn that bar chart into a pie
+    source: authored
+  - text: make the chart full width
+    source: authored
+  - text: rename the revenue tile to sales this week
+    source: authored
+  - text: give each bar its own colour
+    source: authored
+  - text: put all the bars back to one colour
+    source: authored
+  - text: move the signups figure to the top
+    source: authored
+  - text: put the table second on the dashboard
+    source: authored
+  - text: drop the open tickets tile
+    source: authored
+  - text: make the latest deliverables table a third wide
+    source: authored
+  - text: switch the agents chart to an area chart
+    source: authored
+  - text: shrink the four figures to a quarter each
+    source: authored
+  - text: call that chart tasks per agent instead
+    source: authored
+  - text: tweak the dashboard so the chart is two-thirds wide
+    source: authored
+  platform_show_dashboard_tile:
+  - text: show me a chart of how many orders we got this week
+    source: example
+  - text: graph our tasks by status
+    source: example
+  - text: how many orders since Monday, as a figure
+    source: example
+  - text: show me a graph
+    source: phrase_map
+  - text: show me a chart
+    source: phrase_map
+  - text: plot a chart
+    source: phrase_map
+  - text: graph of
+    source: phrase_map
+  - text: chart of
+    source: phrase_map
+  - text: show me a chart of how many emails we got this week
+    source: authored
+  - text: chart the emails we received each day this week
+    source: authored
+  - text: how many emails came in today, just the number
+    source: authored
+  - text: give me a bar chart of new tickets per day
+    source: authored
+  - text: plot signups over the last month as a line
+    source: authored
+  - text: what are our top five customers by spend, in a table
+    source: authored
+  - text: show the latest orders in a table here
+    source: authored
+  - text: a quick figure of open tasks please
+    source: authored
+  - text: how close are we to 100 orders this week, show it against the target
+    source: authored
+  - text: total revenue since the start of the month in euros
+    source: authored
+  - text: draw me a pie of tasks by status
+    source: authored
+  - text: visualise orders per day
+    source: authored
+  - text: show me the numbers for emails this week in the chat
+    source: authored
+  - text: put a chart of deliverables by agent in your answer
+    source: authored
+  - text: list the overdue tasks with their status
+    source: authored
+  - text: can i see a graph of how busy the inbox was this week
+    source: authored
+  - text: show me a tile of orders today that i can add to a dashboard
+    source: authored
+  platform_update_dashboard:
+  - text: rename the orders dashboard to Sales
+    source: example
+  - text: let everyone in the workspace open the ops dashboard
+    source: example
+  - text: change the title of the support dashboard
+    source: authored
+  - text: call the weekly page Operations instead
+    source: authored
+  - text: only owners and admins should see the revenue dashboard
+    source: authored
+  - text: share the sales dashboard with the whole team
+    source: authored
+  - text: who can open this dashboard, change it to managers only
+    source: authored
+  - text: give the dashboard a better name
+    source: authored
+  - text: open the orders page up to the workspace
+    source: authored
+  - text: retitle the tickets dashboard
+    source: authored
+  - text: make the finance dashboard managers only
+    source: authored
+  - text: dashboard name is wrong, it should be Shop orders
+    source: authored
+  - text: stop the rest of the team opening the cost dashboard
+    source: authored
+  - text: set the audience of the ops dashboard to workspace
+    source: authored
+  - text: rename dashboard
+    source: authored
+  - text: 'the board of figures needs a new title: Monday numbers'
+    source: authored
+  platform_read_dashboard_history:
+  - text: who changed the sales dashboard last?
+    source: example
+  - text: what changed on the dashboard since the last version?
+    source: example
+  - text: show me the versions of the orders dashboard
+    source: authored
+  - text: dashboard history
+    source: authored
+  - text: list every save of the ops dashboard
+    source: authored
+  - text: when was the support dashboard last changed
+    source: authored
+  - text: what did the agent change on the dashboard
+    source: authored
+  - text: compare the dashboard with the version before it
+    source: authored
+  - text: what is in the version that waits for approval
+    source: authored
+  - text: which older versions of the sales page can we bring back
+    source: authored
+  - text: read version three of the dashboard
+    source: authored
+  - text: has anyone edited the revenue dashboard this month
+    source: authored
+  - text: show the notes on the dashboard's versions
+    source: authored
+  - text: what would the waiting version change
+    source: authored
+  - text: did someone remove a tile from the dashboard yesterday
+    source: authored
+  - text: see the past versions of this dashboard
+    source: authored
+  platform_restore_dashboard_version:
+  - text: put the dashboard back to how it was
+    source: example
+  - text: go back to last week's version of the sales dashboard
+    source: example
+  - text: restore the previous version of the orders dashboard
+    source: authored
+  - text: undo the last change to the ops dashboard
+    source: authored
+  - text: roll the dashboard back
+    source: authored
+  - text: bring back the version with the refunds chart
+    source: authored
+  - text: revert the support dashboard
+    source: authored
+  - text: the old dashboard was better, put it back
+    source: authored
+  - text: use yesterday's version of the dashboard again
+    source: authored
+  - text: the agent broke the dashboard, go back one version
+    source: authored
+  - text: reinstate the first version of the revenue page
+    source: authored
+  - text: restore dashboard version
+    source: authored
+  - text: take the dashboard back to before the new tiles
+    source: authored
+  - text: save the older version of the dashboard again
+    source: authored
+  - text: can we have the dashboard from Monday back
+    source: authored
+  platform_refresh_dashboard:
+  - text: refresh the orders dashboard
+    source: example
+  - text: pull the latest figures onto the dashboard
+    source: example
+  - text: update the numbers on the sales dashboard now
+    source: authored
+  - text: the dashboard looks old, refresh it
+    source: authored
+  - text: run the dashboard's feeds again
+    source: authored
+  - text: get fresh data for the ops dashboard
+    source: authored
+  - text: reload the figures on the support dashboard
+    source: authored
+  - text: refresh dashboard
+    source: authored
+  - text: make the dashboard fetch from the shop app again
+    source: authored
+  - text: the figures are from this morning, pull them again
+    source: authored
+  - text: rerun the feeds behind the revenue page
+    source: authored
+  - text: bring the dashboard up to date
+    source: authored
+  - text: fetch new numbers for the dashboard before the meeting
+    source: authored
+  - text: sync the dashboard with the crm now
+    source: authored
+  - text: refresh the stale tiles on the dashboard
+    source: authored
+  platform_delete_dashboard:
+  - text: delete the old orders dashboard
+    source: example
+  - text: remove the test dashboard
+    source: example
+  - text: get rid of the dashboard nobody opens
+    source: authored
+  - text: delete dashboard
+    source: authored
+  - text: throw away the draft sales page we saved
+    source: authored
+  - text: we no longer need the support dashboard, delete it
+    source: authored
+  - text: remove the ops dashboard and its history
+    source: authored
+  - text: bin the duplicate revenue dashboard
+    source: authored
+  - text: take the launch dashboard out of the workspace
+    source: authored
+  - text: erase the dashboard the agent made yesterday
+    source: authored
+  - text: delete both the dashboard and its versions
+    source: authored
+  - text: clear out the old weekly dashboard
+    source: authored
+  - text: the trial dashboard can go
+    source: authored
+  - text: permanently delete the finance dashboard
+    source: authored
+  - text: drop the dashboard called Test
+    source: authored

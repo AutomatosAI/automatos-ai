@@ -79,8 +79,8 @@ def with_attachments(history: List[Dict[str, Any]], current_msg: ChatMessageRequ
         if part.attachment_id and part.attachment_id not in ids:
             ids.append(part.attachment_id)
     logger.info(
-        "[PRD-127] chat request attachments: top_level_ids=%s parts=%s collected=%s",
-        current_msg.attachment_ids, [p.dict(exclude_none=True) for p in current_msg.parts or []], ids,
+        "[PRD-127] chat request attachments: top_level_ids=%s part_types=%s collected=%s",
+        current_msg.attachment_ids, [part.type for part in current_msg.parts or []], ids,
     )
     if not ids:
         return history

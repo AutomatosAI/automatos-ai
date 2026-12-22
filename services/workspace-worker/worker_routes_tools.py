@@ -30,7 +30,33 @@ async def exec_handler(request):
 
     executor = WorkspaceToolExecutor(ws_manager)
     result = await executor.execute_command(command, timeout=timeout, cwd=cwd)
+    if result.get("sandbox_unavailable"):
+        return json_response(result, status=503)
     return json_response(result)
+
+
+# With a sandbox runner these reach the network, so they run through the worker's
+# mirror (sandbox_git) rather than inside the workspace's container.
+_NETWORK_OPS = frozenset({"push", "pull", "fetch"})
+
+
+async def _sandbox_network_git(executor, operation: str, body: dict) -> dict:
+    from sandbox_git import GitTransferError, SandboxGit, parse_remote_args
+
+    from workspace_manager import SecurityError
+
+    git = SandboxGit(executor.ws, executor.sandbox_client)
+    args = body.get("args", "")
+    try:
+        cwd = executor.ws.relative_cwd(body.get("cwd"))
+        branch, _ = parse_remote_args(operation, args) if operation != "push" else (None, False)
+    except (GitTransferError, SecurityError) as exc:
+        return {"exit_code": 1, "stdout": "", "stderr": str(exc), "error": str(exc)}
+    if operation == "push":
+        return await git.push(cwd, args)
+    if operation == "pull":
+        return await git.pull(cwd, branch)
+    return await git.fetch(cwd)
 
 
 async def git_handler(request):
@@ -71,11 +97,15 @@ async def git_handler(request):
             branch=body.get("branch"),
             shallow=True,
         )
+    elif operation in _NETWORK_OPS and executor.uses_sandbox():
+        result = await _sandbox_network_git(executor, operation, body)
     else:
         cwd = body.get("cwd")
         args = body.get("args", "")
         command = f"git {operation} {args}".strip()
         result = await executor.execute_command(command, timeout=120, cwd=cwd)
+    if result.get("sandbox_unavailable"):
+        return json_response(result, status=503)
     return json_response(result)
 
 

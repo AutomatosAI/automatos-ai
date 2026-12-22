@@ -26,6 +26,7 @@ import threading
 from pathlib import Path
 from typing import Optional, Sequence
 
+from core.utils.optional_deps import OptionalCapabilityUnavailable
 from modules.documents.thumbnails.html_sources import BODY_BUILDERS, document_html
 
 THUMBNAIL_WIDTH_PX = 480
@@ -54,7 +55,9 @@ def _refuse_fetch(url: str, *args: object, **kwargs: object) -> dict:
 
 def html_to_pdf(page: str) -> bytes:
     """Print ``page`` to PDF with WeasyPrint, fetching no URL."""
-    from weasyprint import HTML
+    from core.utils.optional_deps import require_optional_module
+
+    HTML = require_optional_module("weasyprint", capability="HTML-to-PDF preview rendering", package="weasyprint").HTML
 
     return HTML(string=page, url_fetcher=_refuse_fetch).write_pdf()
 
@@ -81,7 +84,9 @@ def pdf_first_page_png(
 ) -> bytes:
     """Page ``page_number`` (page 1 by default) of a PDF as a PNG ``width_px`` wide, cut at
     ``max_height_px`` (``None``: the whole page)."""
-    import pypdfium2 as pdfium
+    from core.utils.optional_deps import require_optional_module
+
+    pdfium = require_optional_module("pypdfium2", capability="PDF thumbnail rendering", package="pypdfium2")
 
     with _pdfium_lock:
         try:
@@ -120,11 +125,43 @@ def _reason(stderr: bytes) -> str:
     return (lines[-1] if lines else "no error output")[:MAX_REASON_CHARS]
 
 
+OPTIONAL_CAPABILITY_EXIT_CODE = 51
+
+
+def _optional_unavailable_from_stderr(stderr: bytes) -> OptionalCapabilityUnavailable:
+    import json
+
+    payload: dict = {}
+    for line in reversed(stderr.decode("utf-8", errors="replace").splitlines()):
+        stripped = line.strip()
+        if not stripped:
+            continue
+        try:
+            parsed = json.loads(stripped)
+        except ValueError:
+            continue
+        if isinstance(parsed, dict):
+            payload = parsed
+            break
+    capability = str(payload.get("capability") or "Document preview rendering")
+    package = payload.get("package")
+    return OptionalCapabilityUnavailable(capability, package=str(package) if package else "")
+
+
+def write_optional_unavailable_stderr(err: Exception) -> int:
+    """Emit structured JSON to stderr and return ``OPTIONAL_CAPABILITY_EXIT_CODE`` for child renderers."""
+    import json
+
+    payload = {"capability": getattr(err, "capability", str(err)), "package": getattr(err, "package", None)}
+    sys.stderr.write(json.dumps(payload) + "\n")
+    return OPTIONAL_CAPABILITY_EXIT_CODE
+
+
 def run_isolated(module: str, args: Sequence[str], data: bytes, timeout_s: float = RENDER_TIMEOUT_S) -> bytes:
     """``python -m <module> <args>`` in a child process, ``data`` on its stdin; its stdout.
 
-    ThumbnailError (with the child's reason) when it fails, exits non-zero, writes
-    nothing or runs past ``timeout_s``.
+    Raises ``OptionalCapabilityUnavailable`` when the child exits with
+    ``OPTIONAL_CAPABILITY_EXIT_CODE`` (51), and ``ThumbnailError`` on other failures.
     """
     command = [sys.executable, "-m", module, *args]
     try:
@@ -133,6 +170,8 @@ def run_isolated(module: str, args: Sequence[str], data: bytes, timeout_s: float
         )
     except subprocess.TimeoutExpired as e:
         raise ThumbnailError(f"the render took longer than {timeout_s:g}s") from e
+    if done.returncode == OPTIONAL_CAPABILITY_EXIT_CODE:
+        raise _optional_unavailable_from_stderr(done.stderr)
     if done.returncode != 0 or not done.stdout:
         raise ThumbnailError(f"the render failed (exit {done.returncode}): {_reason(done.stderr)}")
     return done.stdout
@@ -156,9 +195,13 @@ def main(argv: list[str]) -> int:
     if not 1 <= len(argv) <= 3 or not all(arg.isdigit() for arg in argv[1:]):
         sys.stderr.write("usage: python -m modules.documents.thumbnails.render <ext> [page [width]]\n")
         return 2
+    from core.utils.optional_deps import OptionalCapabilityUnavailable
+
     numbers = [int(arg) for arg in argv[1:]]
     try:
         png = render_png(sys.stdin.buffer.read(), argv[0], *numbers)
+    except OptionalCapabilityUnavailable as e:
+        return write_optional_unavailable_stderr(e)
     except ThumbnailError as e:
         sys.stderr.write(f"{e}\n")
         return 1

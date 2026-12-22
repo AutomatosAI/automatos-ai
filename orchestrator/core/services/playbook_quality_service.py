@@ -15,8 +15,12 @@ from sqlalchemy.orm import Session
 
 from core.database.database import get_db
 from core.models.core import RecipeExecution, WorkflowTemplate
+from core.playbook_review_gate import latest_per_step, stored_answer
 
 logger = logging.getLogger(__name__)
+
+# The run's metadata key that records when its score was folded into its Playbook's.
+QUALITY_ASSESSED_AT = "quality_assessed_at"
 
 
 class PlaybookQualityService:
@@ -100,10 +104,25 @@ class PlaybookQualityService:
             "bottlenecks": bottlenecks,
         }
 
-        # Update playbook's quality_score with rolling average
-        self._update_quality_score(playbook, quality_score)
+        # Update playbook's quality_score with rolling average, once per run
+        self._fold_once(execution, playbook, quality_score, result["assessed_at"])
 
         return result
+
+    def _fold_once(
+        self, execution: RecipeExecution, playbook: WorkflowTemplate, quality_score: float, assessed_at: str
+    ) -> None:
+        """Fold a finished run's score into the Playbook's rolling score the first time it is assessed, and note
+        when on the run (``QUALITY_ASSESSED_AT``). A later assessment of the same run is answered and moves
+        nothing, so asking again cannot walk the stored score. A run that has not finished is answered and
+        moves nothing either, so a mid-run score is never kept."""
+        from services.run_cancel import FINISHED_RUN_STATUSES
+
+        metadata = execution.execution_metadata if isinstance(execution.execution_metadata, dict) else {}
+        if execution.status not in FINISHED_RUN_STATUSES or metadata.get(QUALITY_ASSESSED_AT):
+            return
+        execution.execution_metadata = {**metadata, QUALITY_ASSESSED_AT: assessed_at}
+        self._update_quality_score(playbook, quality_score)
 
     def _assess_completeness(
         self, execution: RecipeExecution, playbook: WorkflowTemplate
@@ -116,7 +135,7 @@ class PlaybookQualityService:
         - Whether expected outputs were produced
         - Whether all required steps ran
         """
-        step_results = execution.step_results or []
+        step_results = latest_per_step(execution.step_results or [])  # PRD-298: a looped step counts once
         playbook_steps = playbook.steps or []
         total_expected = len(playbook_steps) if playbook_steps else len(step_results)
 
@@ -133,7 +152,7 @@ class PlaybookQualityService:
         # Score: did steps produce output?
         steps_with_output = sum(
             1 for sr in step_results
-            if isinstance(sr, dict) and sr.get("output")
+            if isinstance(sr, dict) and stored_answer(sr)
         )
         output_score = steps_with_output / total_expected if total_expected > 0 else 0.0
 
@@ -336,7 +355,7 @@ class PlaybookQualityService:
         # Score: step utilization (did all steps contribute?)
         useful_steps = sum(
             1 for sr in step_results
-            if isinstance(sr, dict) and sr.get("status") == "completed" and sr.get("output")
+            if isinstance(sr, dict) and sr.get("status") == "completed" and stored_answer(sr)
         )
         utilization_score = useful_steps / total_steps if total_steps > 0 else 0.0
 

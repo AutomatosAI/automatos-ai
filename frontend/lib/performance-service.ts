@@ -46,6 +46,39 @@ export interface SystemAlert {
   component: string;
 }
 
+// GET /api/system/metrics answers the host's figures to a system admin only: any other caller gets the
+// same keys with every figure null. A reader with no figure shows what it shows when the call fails.
+const HOST_FIGURES: ReadonlyArray<readonly [string, string]> = [
+  ['cpu', 'average_usage'], ['cpu', 'usage_percent'],
+  ['memory', 'percent'], ['memory', 'usage_percent'],
+  ['disk', 'percent'], ['disk', 'usage_percent'],
+];
+
+/** True when the metrics answer carries at least one CPU, memory or disk figure. */
+export function hasHostFigures(metrics: unknown): boolean {
+  return HOST_FIGURES.some(([section, key]) => {
+    const value = (metrics as any)?.[section]?.[key];
+    return typeof value === 'number' && Number.isFinite(value);
+  });
+}
+
+const NO_PERFORMANCE_METRICS: PerformanceMetrics = {
+  systemUptime: 0,
+  totalCost: 0,
+  tokenUsage: 0,
+  avgResponse: 0
+};
+
+const METRICS_UNAVAILABLE_ALERT: SystemAlert = {
+  id: 'connection-error',
+  type: 'error',
+  title: 'Connection Error',
+  description: 'Unable to fetch system metrics',
+  severity: 'high',
+  timestamp: 'Just now',
+  component: 'System Monitor'
+};
+
 class PerformanceService {
   /**
    * Get performance metrics from real backend data
@@ -54,6 +87,7 @@ class PerformanceService {
     try {
       // Get real system metrics
       const systemMetrics = await apiClient.getSystemMetrics();
+      if (!hasHostFigures(systemMetrics)) return { ...NO_PERFORMANCE_METRICS };
 
       // Helpers to normalize metrics across different shapes
       const num = (...values: Array<number | undefined | null>) => {
@@ -104,12 +138,7 @@ class PerformanceService {
     } catch (error) {
       console.error('Error fetching performance metrics:', error);
       // Return zero metrics if backend is unavailable
-      return {
-        systemUptime: 0,
-        totalCost: 0,
-        tokenUsage: 0,
-        avgResponse: 0
-      };
+      return { ...NO_PERFORMANCE_METRICS };
     }
   }
 
@@ -119,6 +148,7 @@ class PerformanceService {
   async getSystemPerformanceData(): Promise<SystemPerformanceData[]> {
     try {
       const systemMetrics = await apiClient.getSystemMetrics();
+      if (!hasHostFigures(systemMetrics)) return [];
 
       const num = (...values: Array<number | undefined | null>) => {
         for (const v of values) {
@@ -160,6 +190,7 @@ class PerformanceService {
   async getCostAnalysisData(): Promise<CostAnalysisData[]> {
     try {
       const systemMetrics = await apiClient.getSystemMetrics();
+      if (!hasHostFigures(systemMetrics)) return [];
       const num = (...values: Array<number | undefined | null>) => {
         for (const v of values) {
           if (typeof v === 'number' && Number.isFinite(v)) return v;
@@ -217,6 +248,8 @@ class PerformanceService {
         ];
       }
       
+      if (!hasHostFigures(systemMetrics)) return [];
+
       // Generate utilization data for real agents
       const baseUtilization = ((systemMetrics as any)?.cpu?.average_usage ?? (systemMetrics as any)?.cpu?.usage_percent) || 20;
       
@@ -245,6 +278,7 @@ class PerformanceService {
   async getSystemAlerts(): Promise<SystemAlert[]> {
     try {
       const systemMetrics = await apiClient.getSystemMetrics();
+      if (!hasHostFigures(systemMetrics)) return []; // the answer arrived: no figures to raise an alert from
       const alerts: SystemAlert[] = [];
       
       // Generate alerts based on real system conditions
@@ -316,17 +350,7 @@ class PerformanceService {
       return alerts;
     } catch (error) {
       console.error('Error generating system alerts:', error);
-      return [
-        {
-          id: 'connection-error',
-          type: 'error',
-          title: 'Connection Error',
-          description: 'Unable to fetch system metrics',
-          severity: 'high',
-          timestamp: 'Just now',
-          component: 'System Monitor'
-        }
-      ];
+      return [{ ...METRICS_UNAVAILABLE_ALERT }];
     }
   }
 

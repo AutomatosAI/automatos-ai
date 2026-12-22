@@ -15,8 +15,8 @@ def register_workspace_actions_defs(registry: ActionRegistry) -> None:
     registry.register(ActionDefinition(
         name="platform_get_workspace_info",
         description=(
-            "Get workspace metadata — name, member count, creation date, config "
-            "summary. Use when the user asks about their workspace or account. "
+            "Get workspace metadata — name, plan, whether it is personal, agent and "
+            "document counts, creation date. Use when the user asks about their workspace or account. "
             "For agent details, use platform_list_agents instead."
         ),
         category="workspace",
@@ -219,10 +219,14 @@ def register_workspace_actions_defs(registry: ActionRegistry) -> None:
     registry.register(ActionDefinition(
         name="platform_list_system_settings",
         description=(
-            "List platform system settings (optionally filtered by category) — "
-            "the database-backed configuration that replaces .env. Sensitive "
-            "values are always masked. Use before updating a setting or when "
-            "the user asks how the platform is configured."
+            "List platform system settings (optionally filtered by category). "
+            "Only the platform super admin lists them: they are the install's "
+            "own configuration, not a workspace's. They are the database-backed "
+            "configuration that replaces .env. Sensitive values are always masked. Each setting says where its value comes "
+            "from (source: 'here' when set in Settings or by you, 'environment', "
+            "or 'default') and whether it is locked (only the environment can "
+            "change it). Use before updating a setting or when the user asks "
+            "how the platform is configured."
         ),
         category="settings",
         parameters={
@@ -236,6 +240,7 @@ def register_workspace_actions_defs(registry: ActionRegistry) -> None:
         },
         permission_level="read",
         requires_confirmation=False,
+        super_admin_only=True,  # the install's own settings: the same tier as platform_update_system_setting
         tags=["settings", "system", "configuration", "platform"],
         examples=[
             "list the system settings",
@@ -250,7 +255,10 @@ def register_workspace_actions_defs(registry: ActionRegistry) -> None:
             "Update one platform system setting by category + key. This is "
             "PLATFORM-WIDE — it changes behaviour for every workspace, which "
             "is why it always asks for confirmation first. Use "
-            "platform_list_system_settings to find the category and key."
+            "platform_list_system_settings to find the category and key. A "
+            "value saved here wins over the environment's. A locked setting "
+            "cannot be changed here: it is refused, and the person changes it "
+            "in the install's environment."
         ),
         category="settings",
         parameters={

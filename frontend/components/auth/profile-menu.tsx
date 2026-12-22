@@ -2,13 +2,19 @@
 
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
+import { useQueryClient } from '@tanstack/react-query'
 import { useUser, useClerk } from '@/lib/auth-hooks'
 import { User, Settings, LogOut, ChevronDown } from 'lucide-react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
+import { clearClientSessionState } from '@/lib/auth/clear-client-session'
+import { SETTINGS_HREF, settingsSectionHref } from '@/lib/settings/sections'
+
+/** PRD-293 §4.3: Profile is Settings → Profile; Settings opens the first section the person has. */
+const PROFILE_HREF = settingsSectionHref('profile')
 
 /**
  * Profile Menu Component
- * 
+ *
  * Dropdown menu triggered by profile icon with:
  * - User info display
  * - Profile navigation
@@ -20,11 +26,11 @@ export function ProfileMenu() {
     const router = useRouter()
     const { user, isLoaded } = useUser()
     const { signOut } = useClerk()
+    const queryClient = useQueryClient()
     const [open, setOpen] = useState(false)
 
     const handleSignOut = async () => {
-        localStorage.removeItem('last_active_workspace')
-        localStorage.removeItem('last_active_org')
+        clearClientSessionState(queryClient)
         await signOut()
         router.push('/')
     }
@@ -105,7 +111,7 @@ export function ProfileMenu() {
                     <DropdownMenu.Item
                         className="flex items-center space-x-3 px-3 py-2.5 rounded-lg text-sm text-foreground hover:text-foreground hover:bg-accent cursor-pointer outline-none transition-colors"
                         onSelect={() => {
-                            router.push('/settings/profile')
+                            router.push(PROFILE_HREF)
                             setOpen(false)
                         }}
                     >
@@ -116,7 +122,7 @@ export function ProfileMenu() {
                     <DropdownMenu.Item
                         className="flex items-center space-x-3 px-3 py-2.5 rounded-lg text-sm text-foreground hover:text-foreground hover:bg-accent cursor-pointer outline-none transition-colors"
                         onSelect={() => {
-                            router.push('/settings')
+                            router.push(SETTINGS_HREF)
                             setOpen(false)
                         }}
                     >

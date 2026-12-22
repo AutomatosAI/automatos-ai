@@ -41,7 +41,8 @@ export const THEME_PACKAGE_ACCEPT = '.autotheme'
 export const UPLOADS_OFF = 'Private theme uploads are off in this workspace.'
 export const UPLOADS_PLATFORM_ADMINS = 'On this platform only its administrators upload private themes.'
 
-const WHO_INSTALLS: Readonly<Record<string, string>> = {
+/** Who installs, as a sentence's subject, by the workspace's `installRole` (Settings → Themes says it too). */
+export const WHO_INSTALLS: Readonly<Record<string, string>> = {
   admins: 'a workspace owner or admin',
   owner: 'the workspace owner',
 }

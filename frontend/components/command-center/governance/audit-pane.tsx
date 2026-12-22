@@ -10,6 +10,7 @@
 import { useState } from 'react'
 import { useGovernanceAuditLog } from '@/hooks/use-governance'
 import type { AuditLogRow } from '@/lib/api-client'
+import { adminOnlyLine } from './admin-only'
 
 const PAGE = 25
 
@@ -38,6 +39,26 @@ function when(iso: string | null): string {
     : d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 }
 
+/** PRD-292 §4.7: who acted, in words ("User", not "user"). */
+function actorWord(actorType: string): string {
+  return ACTOR_TYPES.find((o) => o.value === actorType)?.label ?? actorType
+}
+
+/** PRD-292 §4.7: what was acted on, never "board_task:42": its name, else its kind in words and its id. */
+function resourceWords(row: AuditLogRow): string {
+  if (row.resource_name) return row.resource_name
+  const kind = (row.resource_type ?? '').replace(/_/g, ' ')
+  const word = kind ? kind.charAt(0).toUpperCase() + kind.slice(1) : ''
+  return [word, row.resource_id ?? ''].filter(Boolean).join(' ')
+}
+
+const FORBIDDEN = 403
+
+function loadErrorLine(error: unknown): string {
+  const status = (error as { status?: unknown } | null)?.status
+  return status === FORBIDDEN ? adminOnlyLine('The audit log') : 'Could not load the audit log.'
+}
+
 function detailSummary(row: AuditLogRow): string {
   const d = row.details || {}
   return String(d.reason ?? d.verdict ?? d.scope ?? d.status ?? '')
@@ -48,7 +69,7 @@ export function AuditPane() {
   const [actorType, setActorType] = useState('')
   const [offset, setOffset] = useState(0)
 
-  const { data, isLoading, isError } = useGovernanceAuditLog({
+  const { data, isLoading, isError, error } = useGovernanceAuditLog({
     action_prefix: actionPrefix || undefined,
     actor_type: actorType || undefined,
     limit: PAGE,
@@ -96,7 +117,7 @@ export function AuditPane() {
       {isLoading ? (
         <p className="text-sm text-muted-foreground">Loading audit log…</p>
       ) : isError ? (
-        <p className="text-sm text-muted-foreground">Could not load the audit log. Workspace admin only.</p>
+        <p className="text-sm text-muted-foreground">{loadErrorLine(error)}</p>
       ) : rows.length === 0 ? (
         <p className="text-sm text-muted-foreground">No audit entries match. As Auto acts, entries appear here.</p>
       ) : (
@@ -115,12 +136,9 @@ export function AuditPane() {
               {rows.map((r) => (
                 <tr key={r.id} className="border-t border-border/50 align-top">
                   <td className="py-1 pr-3 whitespace-nowrap text-muted-foreground">{when(r.created_at)}</td>
-                  <td className="py-1 pr-3 whitespace-nowrap">{r.actor_type}</td>
+                  <td className="py-1 pr-3 whitespace-nowrap">{actorWord(r.actor_type)}</td>
                   <td className="py-1 pr-3 font-mono">{r.action}</td>
-                  <td className="py-1 pr-3">
-                    {r.resource_type}
-                    {r.resource_id ? `:${r.resource_id}` : ''}
-                  </td>
+                  <td className="py-1 pr-3">{resourceWords(r)}</td>
                   <td className="py-1 text-muted-foreground" title={JSON.stringify(r.details)}>
                     {detailSummary(r)}
                   </td>

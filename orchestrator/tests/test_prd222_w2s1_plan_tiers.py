@@ -320,8 +320,8 @@ def test_is_self_serve_unknown_plan_is_false():
 
 
 def test_purchase_path_self_serve_plans_only():
-    assert pt.purchase_path("basic") == "/settings?tab=billing&plan=basic"
-    assert pt.purchase_path("pro") == "/settings?tab=billing&plan=pro"
+    assert pt.purchase_path("basic") == "/settings/billing?plan=basic"
+    assert pt.purchase_path("pro") == "/settings/billing?plan=pro"
     assert pt.purchase_path("business") is None  # by invite — no self-serve checkout
     assert pt.purchase_path("enterprise") is None
     assert pt.purchase_path("nope") is None

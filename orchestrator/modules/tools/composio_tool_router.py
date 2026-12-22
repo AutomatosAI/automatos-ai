@@ -47,6 +47,11 @@ class ComposioToolRouter:
 
     def _get_or_create_session(self):
         """Get or create Tool Router session scoped to assigned apps."""
+        from core.composio.gate import composio_allowed
+
+        if not composio_allowed():
+            logger.info("[ToolRouter] Refused: Composio is disabled for this edition")
+            return None
         if self.session:
             return self.session
 

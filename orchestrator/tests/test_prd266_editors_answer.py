@@ -15,6 +15,12 @@ owner's or admin's (``require_workspace_admin``): an editor's revoke is 403. Aga
   always does (the super-admin, as the local operator is), decided without a query;
 * Needs-you (``GET /api/activity/needs-you`` and ``GET /api/activity/stats``'s ``needs_attention``):
   an editor's counts include the open question and approval, a viewer's are 0 for both.
+
+PRD-292 (owner's decision, 4 Dec 2026): questions are read by every workspace role and answered by
+members too; approvals unchanged. So a viewer's list here (no kind: every kind) is still refused, and
+their answer to a question is refused by the question rule (``QUESTION_ANSWERER_ONLY``); the
+predicates pinned below are the approvals rule (``may_answer_workspace_approvals``). What a member
+and a viewer may do with questions is in tests/test_prd292_questions_for_members.py.
 """
 from __future__ import annotations
 
@@ -209,7 +215,9 @@ def test_a_viewer_is_refused_each_and_nothing_changes(ws, db_session, ran):
     refused = [client.get(GRANTS), client.post(f"{GRANTS}/{question}/answer", json={"option": OPTIONS[0]}),
                client.post(f"{GRANTS}/{approval}/grant"), client.post(f"{GRANTS}/{approval}/deny")]
 
-    assert [(r.status_code, r.json()["detail"]) for r in refused] == [(403, admin.ANSWERER_ONLY)] * 4
+    assert [(r.status_code, r.json()["detail"]) for r in refused] == [
+        (403, admin.ANSWERER_ONLY), (403, admin.QUESTION_ANSWERER_ONLY), (403, admin.ANSWERER_ONLY),
+        (403, admin.ANSWERER_ONLY)]
     assert _statuses(db_session, question, approval) == ["pending", "pending"]
     assert (ran.resumed, ran.failed) == ([], [])
 
@@ -253,7 +261,7 @@ def test_a_lapsed_editor_and_another_workspaces_editor_are_refused(ws, db_sessio
 
     for person in (lapsed, elsewhere):
         assert _client(db_session, _clerk_ctx(ws, person)).get(GRANTS).status_code == 403
-        assert admin.may_answer_workspace_questions(db_session, _clerk_ctx(ws, person)) is False
+        assert admin.may_answer_workspace_approvals(db_session, _clerk_ctx(ws, person)) is False
 
 
 def test_an_editor_never_reaches_another_workspaces_question(ws, db_session, seed_workspace, ran):
@@ -275,7 +283,7 @@ def test_a_clerk_token_carrying_a_devices_claims_names_nobody(ws, db_session):
     forged = UserContext(id=stranger.clerk_id, email=stranger.email, system_role="user",
                          clerk_user_id=stranger.clerk_id, raw_claims=_device_ctx(ws, editor).user.raw_claims)
 
-    assert admin.may_answer_workspace_questions(
+    assert admin.may_answer_workspace_approvals(
         db_session, RequestContext(workspace_id=ws, user=forged, auth_type="clerk")) is False
 
 
@@ -301,7 +309,7 @@ def test_a_device_bound_to_an_editor_answers_and_one_bound_to_a_viewer_is_refuse
 def test_a_device_whose_person_is_not_found_is_refused(ws, db_session):
     nobody = SimpleNamespace(pk=-1, email=f"prd266-editors-nobody-{uuid.uuid4().hex[:8]}@t.test")
 
-    assert admin.may_answer_workspace_questions(db_session, _device_ctx(ws, nobody)) is False
+    assert admin.may_answer_workspace_approvals(db_session, _device_ctx(ws, nobody)) is False
 
 
 # --------------------------------------------------------------------------- no workspace role
@@ -318,7 +326,10 @@ def _never_answer() -> list:
 
 @pytest.mark.parametrize("ctx", _never_answer(), ids=["api_key", "sdk_key", "saas_anonymous"])
 def test_api_keys_sdk_keys_and_the_saas_anonymous_never_answer(ctx):
+    assert admin.may_answer_workspace_approvals(_NoQueries(), ctx) is False
+    # PRD-292: the question rules refuse them too, without a query
     assert admin.may_answer_workspace_questions(_NoQueries(), ctx) is False
+    assert admin.may_read_workspace_questions(_NoQueries(), ctx) is False
     with pytest.raises(HTTPException) as refused:
         admin.require_workspace_answerer(ctx=ctx, db=_NoQueries())
     assert (refused.value.status_code, refused.value.detail) == (403, admin.ANSWERER_ONLY)

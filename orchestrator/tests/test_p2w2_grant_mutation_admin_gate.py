@@ -10,7 +10,12 @@ Pinned here:
   ``require_workspace_admin`` dependency (PRD-185 S12) — plain members 403,
   workspace owner/admin and the super-admin pass; list, grant, deny and answer
   ``require_workspace_answerer`` since PRD-266 D16 (an editor answers too; the
-  role tests are in tests/test_prd266_editors_answer.py);
+  role tests are in tests/test_prd266_editors_answer.py), and since PRD-292 (owner's
+  decision, 4 Dec 2026: questions are read by every workspace role and answered by
+  members too; approvals unchanged) the list ``require_workspace_question_reader``
+  (every other kind still the answerer rule, in the route) and grant, deny and answer
+  ``require_grant_answerer`` (the grant's kind picks the rule; the role tests are in
+  tests/test_prd292_questions_for_members.py);
 - creating a fresh pending grant dispatches exactly one ``approval_pending``
   notification (grant id / subject / risk in the payload), the reuse branch
   does not re-spam, and denial semantics are untouched;
@@ -43,7 +48,12 @@ import tests.conftest as _conftest  # noqa: E402
 _conftest._restore_real_app_modules()
 
 from api import approval_grants as grants_api  # noqa: E402
-from core.auth.workspace_admin import require_workspace_admin, require_workspace_answerer  # noqa: E402
+from core.auth.workspace_admin import (  # noqa: E402
+    require_grant_answerer,
+    require_workspace_admin,
+    require_workspace_answerer,
+    require_workspace_question_reader,
+)
 from services import board_approval  # noqa: E402
 
 
@@ -56,8 +66,9 @@ def _ctx(*, system_role="user", role="user", clerk_user_id=None, workspace_id=No
 
 
 # ---------------------------------------------------------------------------
-# The gate is wired: revoke depends on require_workspace_admin; list, grant, deny
-# and answer on require_workspace_answerer (PRD-266 D16), never on both
+# The gate is wired: revoke depends on require_workspace_admin; the list on
+# require_workspace_question_reader and grant, deny and answer on
+# require_grant_answerer (PRD-292), each on its one gate alone
 # ---------------------------------------------------------------------------
 
 def _dependant_calls(dependant) -> set:
@@ -69,13 +80,14 @@ def _dependant_calls(dependant) -> set:
 
 def test_every_grant_route_carries_its_gate():
     expected = {
-        ("/api/v1/approval-grants", "GET"): require_workspace_answerer,
-        ("/api/v1/approval-grants/{grant_id}/grant", "POST"): require_workspace_answerer,
-        ("/api/v1/approval-grants/{grant_id}/deny", "POST"): require_workspace_answerer,
-        ("/api/v1/approval-grants/{grant_id}/answer", "POST"): require_workspace_answerer,
+        ("/api/v1/approval-grants", "GET"): require_workspace_question_reader,
+        ("/api/v1/approval-grants/{grant_id}/grant", "POST"): require_grant_answerer,
+        ("/api/v1/approval-grants/{grant_id}/deny", "POST"): require_grant_answerer,
+        ("/api/v1/approval-grants/{grant_id}/answer", "POST"): require_grant_answerer,
         ("/api/v1/approval-grants/{grant_id}/revoke", "POST"): require_workspace_admin,
     }
-    gates = {require_workspace_admin, require_workspace_answerer}
+    gates = {require_workspace_admin, require_workspace_answerer, require_workspace_question_reader,
+             require_grant_answerer}
     seen = set()
     for route in grants_api.router.routes:
         for method in route.methods or ():

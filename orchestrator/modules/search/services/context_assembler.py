@@ -12,13 +12,22 @@ class ContextAssembler:
 
     # Persistence
     def get_policy(self, policy_id: str, tenant_id: Optional[str] = None) -> Optional[ContextPolicy]:
-        q = self.db.query(ContextPolicyModel).filter(ContextPolicyModel.policy_id == policy_id)
-        if tenant_id:
-            q = q.filter(ContextPolicyModel.tenant_id == tenant_id)
-        row = q.order_by(ContextPolicyModel.version.desc()).first()
+        """The newest version of ``policy_id`` stored for ``tenant_id``, else the newest one stored
+        without a tenant: a shared default every workspace reads. Another tenant's row is never read."""
+        row = self._newest_row(policy_id, tenant_id) if tenant_id else None
+        row = row or self._newest_row(policy_id, None)
         if not row:
             return None
         return ContextPolicy(policy_id=row.policy_id, slots=row.slots, max_total_chars=row.max_total_chars, version=row.version)
+
+    def _newest_row(self, policy_id: str, tenant_id: Optional[str]) -> Optional[ContextPolicyModel]:
+        """The newest row of ``policy_id`` stored for ``tenant_id``, or stored without a tenant when it is None."""
+        if tenant_id:
+            same_tenant = ContextPolicyModel.tenant_id == tenant_id
+        else:
+            same_tenant = ContextPolicyModel.tenant_id.is_(None)
+        q = self.db.query(ContextPolicyModel).filter(ContextPolicyModel.policy_id == policy_id, same_tenant)
+        return q.order_by(ContextPolicyModel.version.desc()).first()
 
     def upsert_policy(self, policy: ContextPolicy, tenant_id: Optional[str] = None, domain: Optional[str] = None, agent_id: Optional[str] = None) -> ContextPolicy:
         row = ContextPolicyModel(

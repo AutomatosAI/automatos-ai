@@ -14,7 +14,9 @@
 
 import type { ScheduleItem } from '@/hooks/use-activity-api'
 import type { ScheduledTaskStatus } from '@/hooks/use-scheduled-tasks-api'
+import { agentHref as agentPageHref } from '@/lib/agents/agent-address'
 import { missionHref, ticketHref } from '@/lib/ticket-links'
+import { sectionHref } from '@/lib/command-center/sections'
 import { WAITS_FOR_APPROVAL } from './calendar-social'
 
 export interface EventAction {
@@ -42,7 +44,7 @@ export function isPausedItem(item: Pick<ScheduleItem, 'type' | 'paused'>): boole
 }
 
 export function agentHref(agentId: number): string {
-  return `/agents?agent=${agentId}`
+  return agentPageHref(agentId)
 }
 
 export function playbookHref(playbookId: number): string {
@@ -55,7 +57,7 @@ export function socialPostHref(postId: string, status?: string): string {
   return `/deliverables?tab=socials${view}&post=${encodeURIComponent(postId)}`
 }
 
-const ACTIVITY_FALLBACK_HREF = '/command-center?tab=activity'
+const ACTIVITY_FALLBACK_HREF = sectionHref('activity')
 
 type KindActions = (item: ScheduleItem, deps: EventActionDeps, openAgent: EventAction | null) => EventAction[]
 

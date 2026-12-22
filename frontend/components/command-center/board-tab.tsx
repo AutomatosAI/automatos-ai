@@ -17,6 +17,9 @@
  * No speculative "New task" / "Filter" / "Export" buttons here — the
  * Command Centre is for monitoring + triage, not creation. Task creation
  * lives in /chat?mode=plan and routine creation in /agents.
+ *
+ * PRD-292 §4.10 (D11): a workspace viewer sees the board and opens any ticket, but its cards do not drag (the drag
+ * library's own `isDragDisabled`, not a hidden handle), and a card offers no actions menu or Try again.
  */
 
 import { useCallback, useMemo, useState } from 'react'
@@ -41,6 +44,7 @@ import { PR_CHIP, PR_CHIP_TITLE } from '@/lib/ticket-pull-request'
 import type { BoardTask, BoardStatus } from '@/types/board'
 import { toneFor } from './agent-tones'
 import { BoardToolbar, type BoardDensity as Density, type BoardMode as Mode } from './board-toolbar'
+import { NO_RETRY, useCanAct } from './use-can-act'
 
 const COLUMN_META: Record<BoardStatus, { label: string; color: string }> = {
   inbox:       { label: 'Inbox',       color: 'hsl(30 14% 12%)' },
@@ -79,6 +83,7 @@ export function BoardTab() {
   })
   const { data: agents } = useAssignableAgents()
   const updateStatus = useUpdateTaskStatus()
+  const canAct = useCanAct()
 
   const allTasks = useMemo(() => columns.flatMap((c) => c.tasks), [columns])
 
@@ -92,7 +97,7 @@ export function BoardTab() {
   const clearDeepLink = useTicketDeepLink(openTicket)
 
   const handleDragEnd = (result: DropResult) => {
-    if (!result.destination) return
+    if (!canAct || !result.destination) return
     const { source, destination, draggableId } = result
     if (source.droppableId === destination.droppableId) return
     // Lane mode droppableIds are `${agentName}::${status}`; column mode is
@@ -172,8 +177,9 @@ function KanbanCard({
   index: number
   onOpen: () => void
 }) {
+  const canAct = useCanAct()
   return (
-    <Draggable draggableId={task.id} index={index}>
+    <Draggable draggableId={task.id} index={index} isDragDisabled={!canAct}>
       {(provided, snapshot) => (
         <KanbanCardFace task={task} density={density} onOpen={onOpen} provided={provided} isDragging={snapshot.isDragging} />
       )}
@@ -198,6 +204,7 @@ export function KanbanCardFace({
   const tone = toneFor(task.assignee?.agent_name)
   const isCompact = density === 'compact'
   const reason = stageReason(task)
+  const canAct = useCanAct()
   return (
     <div
       ref={provided.innerRef}
@@ -219,7 +226,7 @@ export function KanbanCardFace({
       <div className="ttl">{task.name}</div>
       {/* PRD-252 R3: why it waits in Review or Blocked */}
       {reason && <div className="cc-kb-reason" title={reason.says}>{reason.chip}</div>}
-      <RowStatusLabel row={task} target={{ ticketId: task.id, missionId: task.mission_id }} title={task.name} />
+      <RowStatusLabel row={task} target={canAct ? { ticketId: task.id, missionId: task.mission_id } : NO_RETRY} title={task.name} />
       {!isCompact && task.description && (
         <div className="body">{task.description}</div>
       )}

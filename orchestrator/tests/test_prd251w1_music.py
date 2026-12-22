@@ -165,6 +165,10 @@ DELIVERABLES = sa.Table(
 # ---------------------------------------------------------------------------
 
 
+# ende.app stopped serving the tracks (403, 2026-12-18): the build fetches them from
+# this repository's release, the same bytes (each sha256 above is unchanged).
+MUSIC_RELEASE = "https://github.com/AutomatosAI/automatos-ai/releases/download/media-render-music-1/"
+
 def _manifest():
     return json.loads(MANIFEST.read_text())
 
@@ -176,7 +180,7 @@ def test_every_committed_track_has_licence_attribution_url_and_sha256():
         for field in ("title", "artist", "licence", "attribution", "url", "sha256"):
             assert isinstance(track.get(field), str) and track[field].strip(), (track["id"], field)
         assert track["sha256"] == PINNED[track["id"]]
-        assert re.fullmatch(r"https://ende\.app/storage/mp3low/[0-9a-f-]{36}\.mp3", track["url"]), track["url"]
+        assert track["url"] == f"{MUSIC_RELEASE}{track['id']}.mp3", track["url"]
         assert track["licence"] == "CC-BY-4.0"
         assert track["attribution"] == f'Music: "{track["title"]}" by Sascha Ende (ende.app), licensed CC BY 4.0.'
 

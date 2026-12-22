@@ -4,7 +4,7 @@
  * server's `approval` says no), Reject with a reason, the hosted edition's isolated-job note that
  * must name the digest, the signature request and paste-back, take-down, and who sees the queue.
  *
- * `@clerk/nextjs` is the double install-update.test.tsx uses: it does what Clerk's
+ * `@clerk/nextjs` is the double themes-section.test.tsx uses: it does what Clerk's
  * `createReverificationHandler` does with no `onNeedsReverification` (call the fetcher; on Clerk's
  * own `isReverificationHint(result)`, open the reverification, call the fetcher ONE more time), so
  * a step-up 403 on approve is proved to reach Clerk from the button.

@@ -119,7 +119,7 @@ from .credits import CreditBalance, CreditLedgerEntry  # noqa: F401  # PRD-265: 
 from .billing import BillingAccount, BillingEvent  # noqa: F401  # PRD-265 W2: subscriptions + provider events
 from .proactive import ProactiveCalibration, ProactivePersonSettings, ProactiveRun, ProactiveSuggestion  # noqa: F401  # PRD-268 W1: suggestions, runs, person settings; W3: calibrations
 from .marketplace_cloud import CLOUD_ITEM_TYPES, MARKETPLACE_CLOUD_SYNC_ROW_ID, MarketplaceCloudItem, MarketplaceCloudSync  # noqa: F401  # PRD-270: the Sync's status row (W1), the rows it wrote (W2)
-from .workspace_move import WorkspaceMoveJob  # noqa: F401  # PRD-273: a workspace's export (and import) jobs
+from .workspace_move import WorkspaceImportSource, WorkspaceMoveJob  # noqa: F401  # PRD-273: export/import jobs & source map
 from .memory_profiles import MemoryProfile  # noqa: F401  # what distillation keeps, by domain (Wave 4)
 from .run_callbacks import RunCallback, WorkspaceSigningSecret  # noqa: F401  # PRD-274 W1: signed completion callbacks
 from .end_users import EndUser  # noqa: F401  # PRD-274 W3: a product's end users and their consent
@@ -129,10 +129,27 @@ from .products import Product, ProductWorkspaceSpend  # noqa: F401  # PRD-274 W5
 from .user_identities import UserIdentity  # noqa: F401  # PRD-277 W2: a person's (issuer, subject) sign-in link
 from .auth_sessions import AuthSession  # noqa: F401  # PRD-277 W3: the sessions Automatos issues after sign-in
 from .oidc_pending_sign_ins import OidcPendingSignIn  # noqa: F401  # PRD-277 W4: sign-ins started, not finished
+from .rooms import ChatMember, WorkspaceRoomKindCrew  # noqa: F401  # PRD-289 W1: room members; PRD-297 W3: room kind crews
+from .agent_asks import AgentAsk  # noqa: F401  # PRD-289 W2: an agent's ask of another, in a room
+from .module_host import ModulePackage, WorkspaceModule  # noqa: F401  # PRD-288 W1: modules the install knows, per workspace
+from .module_host import ModuleRecord, PageDocument  # noqa: F401  # PRD-288 W3: module records, page versions
+from .dashboards import Dashboard, DashboardFeedValue, TelemetryDatasource  # noqa: F401  # PRD-300/308: dashboards, feed values, telemetry datasources
+from .budgets import BudgetAlertEvent, BudgetReservation, WorkspaceBudget, WorkspaceBudgetSpend  # noqa: F401  # PRD-307 W1: spending limits
 
 # PRD-38.4: SDK API Keys (safe — standalone table, no FK deps on workspaces)
 try:
     from .sdk_api_keys import *
+except ImportError:
+    pass
+
+try:
+    from .connector_webhooks import ConnectorWebhookEvent  # noqa: F401  # PRD-295 S2.4: Durable connector webhook events
+except ImportError:
+    pass
+
+try:
+    from .sandbox_git_grants import SandboxGitGrant  # noqa: F401  # PRD-296 S1.1: Zero-token Git Branch-Guard Proxy grants
+    from .sandbox_sessions import SandboxSession  # noqa: F401  # PRD-296 S2.1: Ephemeral coding sandbox sessions
 except ImportError:
     pass
 

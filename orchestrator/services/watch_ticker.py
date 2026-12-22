@@ -49,6 +49,7 @@ from core.models.watch_enums import (
     WatchStatus,
     WatchTargetType,
 )
+from services.rooms.watch_runs import checked_in_its_room
 from services.watch_service import WatchService
 
 logger = logging.getLogger(__name__)
@@ -143,6 +144,7 @@ class WatchTicker:
     # Per-watch checks
     # ------------------------------------------------------------------
 
+    @checked_in_its_room  # PRD-289 §5.11: a room's Watch is re-checked, then checked under the room's mark
     async def _check_watch(self, db: Session, watch: Watch, now: datetime) -> None:
         if watch.target_type == WatchTargetType.SCHEDULED_PLAYBOOK.value:
             await self._check_scheduled_playbook(db, watch, now)

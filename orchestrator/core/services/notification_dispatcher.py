@@ -31,7 +31,10 @@ Design notes:
   silently drop a completion event.
 * **External delivery** is delegated to
   ``core.services.notification_service.send_workspace_notification`` which
-  already knows how to talk to Telegram / Slack / webhooks.
+  already knows how to talk to Telegram / Slack / webhooks. A send that does
+  not go out (no channel connected, the platform refused it) is logged and the
+  notice is posted in the bell instead, unless the dispatch already wrote a
+  bell row (PRD-293 US-113, D16).
 * **Push** (PRD-266 US-010d, K7) is never a preference destination: a
   ``push`` row is each person's switch, read by the fan-out. After the
   destinations, the three push types go to ``services.push.fanout.hand_over``
@@ -53,12 +56,20 @@ from uuid import UUID
 from sqlalchemy import text
 
 from core.services.notification_columns import fit_columns
+from core.services.notification_links import notice_url
 from core.services.notification_service import send_workspace_notification
 
 logger = logging.getLogger(__name__)
 
 
 # ---------------------------------------------------------------- constants
+
+# PRD-289 Wave 4 (US-402): a person mentioned in a room. It is a valid event type only so that a
+# person's push switch for it can be saved (api/notifications.py); ``dispatch`` refuses it, whoever
+# calls, so it never makes a bell row or a line on a workspace channel. A mention is raised by
+# services/notification_events/room_mention.py alone, which hands it to the push fan-out.
+ROOM_MENTION_EVENT = "room_mention"
+_MENTION_REFUSED = "[notify] %s refused: a room mention is pushed by its own path only (ws=%s)"
 
 VALID_EVENT_TYPES: frozenset[str] = frozenset(
     {
@@ -101,6 +112,9 @@ VALID_EVENT_TYPES: frozenset[str] = frozenset(
         "billing_subscription_ended",
         # PRD-265 W2: a platform admin offered the workspace the Business plan (by invite).
         "billing_business_offered",
+        # PRD-307: the workspace's spending limit is close, or reached; once per share per period, to each owner and
+        # admin (link_type spending_limit: Settings -> Limits) (services/budgets/notices.py).
+        "spending_limit",
         # PRD-204 S4: watcher-plane events (verdicts S5/S6, corrective
         # actions S7/S8, escalations).
         "watch_verdict",
@@ -129,7 +143,17 @@ VALID_EVENT_TYPES: frozenset[str] = frozenset(
         # PRD-286 Wave 5 (US-505, D5): an app's sign-in ended at the provider; one per expiry, linked to
         # the app (link_type app_connection), a push type (needs_answer) (core/composio/expiry_notice.py).
         "app_sign_in_expired",
+        # PRD-287 Wave 4 (US-406, D11): a key in use went from works to refused, or a model agents are on was
+        # retired; one per change, to the workspace's owners and admins, linked to Settings -> Models (link_type
+        # model_key or model), a push type (needs_answer) (core/llm/model_notice.py).
+        "model_stopped_working",
+        # PRD-289 Wave 4 (US-402): a person mentioned in a room; a 'push' row only, the person's
+        # switch for that push (services/push/preferences.py). ``dispatch`` refuses it (see
+        # ROOM_MENTION_EVENT): services/notification_events/room_mention.py raises it alone.
+        ROOM_MENTION_EVENT,
         "agent_error",
+        # PRD-308 Wave 4: a live dashboard threshold alert fired (links to /dashboards/{id}).
+        "dashboard_alert_fired",
     }
 )
 
@@ -142,7 +166,11 @@ _STATUS_ICON: dict[str, str] = {
     "failed": "❌",
 }
 
-_EXTERNAL_DESTINATIONS: frozenset[str] = frozenset({"telegram", "slack", "webhook"})
+EXTERNAL_DESTINATIONS: frozenset[str] = frozenset({"telegram", "slack", "webhook"})
+_IN_APP = "in_app"
+# PRD-293 US-113: the rows that leave Automatos; one whose send did not go out posts in the bell instead.
+_OUTSIDE_DESTINATIONS: frozenset[str] = EXTERNAL_DESTINATIONS | {"channel"}
+_NOT_DELIVERED = "[Dispatcher] %s was not delivered to %s (ws=%s): posted in the bell instead"
 
 _MESSAGE_TRUNCATE = 200
 
@@ -265,9 +293,15 @@ class NotificationDispatcher:
         Returns a dict with a ``dispatched_to`` list naming every
         destination that was actually fired (``in_app``, ``telegram``,
         ``slack``, ``webhook``, ``channel:<uuid>``, ``push``). Silent and failed
-        destinations are not included. An event a ``holding`` block keeps back
+        destinations are not included; a failed outside send's bell row is (``in_app``). An event a ``holding`` block keeps back
         goes nowhere and says so (``held_back``).
+
+        PRD-289 Wave 4: a ``room_mention`` goes nowhere (``ROOM_MENTION_EVENT``): no bell row, no
+        channel, no push; its own announcer is the one path for a mention.
         """
+        if event_type == ROOM_MENTION_EVENT:
+            logger.warning(_MENTION_REFUSED, event_type, self.workspace_id)
+            return {"dispatched_to": []}
         if event_type in _HELD_EVENTS.get():
             logger.info("[notify] %s held back: the caller already told the owner", event_type)
             return {"dispatched_to": [], "held_back": HELD_BY_CALLER}
@@ -351,46 +385,92 @@ class NotificationDispatcher:
         A failed in-app row was written in a savepoint (``_insert_in_app``), so it is taken
         back alone: the caller's transaction stays usable. Returns the destinations fired and
         the in-app row's id (the first written, or None when none was).
+
+        PRD-293 US-113 (D16): a row for an outside channel (Telegram, Slack, a webhook, one
+        named channel) whose send did not go out posts the notice in the bell instead, unless
+        this dispatch already wrote a bell row, so a notice is never lost without a word
+        (``_bell_instead``). A row that is off or silent is not a failed send.
         """
         dispatched: list[str] = []
         notification_id: Optional[str] = None
+        missed: list[dict[str, Any]] = []
         for pref in prefs:
             destination = _live_destination(pref)
             if destination is None:
                 continue
-            try:
-                fired, row_id = await self._fire(notice, pref, destination)
-            except Exception:  # the dispatcher never raises
-                logger.exception(
-                    "[Dispatcher] Failed to deliver event_type=%s destination=%s ws=%s",
-                    notice.event_type,
-                    destination,
-                    self.workspace_id,
-                )
-                continue
+            fired, row_id = await self._fire_logged(notice, pref, destination)
             if fired:
                 dispatched.append(fired)
+            elif destination in _OUTSIDE_DESTINATIONS:
+                missed.append({**pref, "destination": destination})
+            notification_id = notification_id or row_id
+        if missed and _IN_APP not in dispatched:
+            posted, row_id = self._bell_instead(notice, missed)
+            if posted:
+                dispatched.append(_IN_APP)
             notification_id = notification_id or row_id
         return dispatched, notification_id
+
+    async def _fire_logged(
+        self, notice: _Notice, pref: dict[str, Any], destination: str
+    ) -> tuple[Optional[str], Optional[str]]:
+        """``_fire``, with a failure logged and read as nothing fired: the dispatcher never raises."""
+        try:
+            return await self._fire(notice, pref, destination)
+        except Exception:  # the dispatcher never raises
+            logger.exception(
+                "[Dispatcher] Failed to deliver event_type=%s destination=%s ws=%s",
+                notice.event_type,
+                destination,
+                self.workspace_id,
+            )
+            return None, None
+
+    def _bell_instead(
+        self, notice: _Notice, missed: list[dict[str, Any]]
+    ) -> tuple[bool, Optional[str]]:
+        """Log the outside sends that did not go out and post the notice in the bell.
+
+        The bell row is for the person the first missed row belongs to (None: the whole
+        workspace). Returns whether it was written, and its id.
+        """
+        logger.warning(
+            _NOT_DELIVERED,
+            notice.event_type,
+            ", ".join(pref["destination"] for pref in missed),
+            self.workspace_id,
+        )
+        try:
+            return True, self._bell_row(notice, missed[0].get("user_id", notice.user_id))
+        except Exception:  # the dispatcher never raises
+            logger.exception(
+                "[Dispatcher] The bell row for undelivered event_type=%s failed ws=%s",
+                notice.event_type,
+                self.workspace_id,
+            )
+            return False, None
+
+    def _bell_row(self, notice: _Notice, user_id: Optional[int]) -> Optional[str]:
+        """Write the notice's in-app row for ``user_id``; its id (None when none came back)."""
+        return self._insert_in_app(
+            user_id=user_id,
+            event_type=notice.event_type,
+            title=notice.title,
+            message=notice.message,
+            link_type=notice.link_type,
+            link_id=notice.link_id,
+            agent_id=notice.agent_id,
+            agent_name=notice.agent_name,
+            status=notice.status,
+        )
 
     async def _fire(
         self, notice: _Notice, pref: dict[str, Any], destination: str
     ) -> tuple[Optional[str], Optional[str]]:
         """Deliver one row: ``(what fired or None, the in-app row's id or None)``."""
-        if destination == "in_app":
-            row_id = self._insert_in_app(
-                user_id=pref.get("user_id", notice.user_id),
-                event_type=notice.event_type,
-                title=notice.title,
-                message=notice.message,
-                link_type=notice.link_type,
-                link_id=notice.link_id,
-                agent_id=notice.agent_id,
-                agent_name=notice.agent_name,
-                status=notice.status,
-            )
-            return "in_app", row_id
-        if destination in _EXTERNAL_DESTINATIONS:
+        if destination == _IN_APP:
+            return _IN_APP, self._bell_row(notice, pref.get("user_id", notice.user_id))
+        if destination in EXTERNAL_DESTINATIONS:
             sent = await send_workspace_notification(
                 self.workspace_id, self._external_body(notice), channel=destination
             )
@@ -427,6 +507,7 @@ class NotificationDispatcher:
             status=notice.status,
             agent_name=notice.agent_name,
             message=notice.message,
+            url=notice_url(notice.link_type, notice.link_id),
         )
 
     def _push(self, notice: _Notice, notification_id: Optional[str], quiet: bool) -> bool:
@@ -607,6 +688,7 @@ class NotificationDispatcher:
         status: str,
         agent_name: Optional[str],
         message: Optional[str],
+        url: Optional[str] = None,
     ) -> str:
         """Render a concise multi-line body for Telegram / Slack / webhook.
 
@@ -615,7 +697,9 @@ class NotificationDispatcher:
             {icon} {title}
             Agent: {agent_name}
             {truncated message}
-            🔗 (deep link TODO)
+            🔗 {url}
+
+        The last line is left out when the notice has no address to open.
         """
         icon = _STATUS_ICON.get((status or "ok").lower(), "ℹ️")
         lines: list[str] = [f"{icon} {title}"]
@@ -626,8 +710,8 @@ class NotificationDispatcher:
             if len(truncated) > _MESSAGE_TRUNCATE:
                 truncated = truncated[: _MESSAGE_TRUNCATE - 1].rstrip() + "…"
             lines.append(truncated)
-        # TODO(prd-128): append deep link once link_type → URL resolver exists.
-        lines.append("🔗 (deep link pending)")
+        if url:
+            lines.append(f"🔗 {url}")
         return "\n".join(lines)
 
     # ------------------------------------------------- specific channel
@@ -658,7 +742,7 @@ class NotificationDispatcher:
             return False
 
         platform = row[0] if not hasattr(row, "_mapping") else row._mapping["platform"]
-        if platform not in _EXTERNAL_DESTINATIONS:
+        if platform not in EXTERNAL_DESTINATIONS:
             logger.warning(
                 "[Dispatcher] channel_connection %s has unsupported platform '%s'",
                 connection_id,

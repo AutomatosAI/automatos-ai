@@ -4,7 +4,7 @@ Origin: Project Nayuki's **QR Code generator library**, TypeScript edition, **v1
 
 Licence: MIT. Copyright (c) Project Nayuki. The upstream licence header is kept, unchanged, at the top of every file here.
 
-Approved by Gerard on 24 Oct 2026 (PRD-266 decision K17) for the QR image in Settings → Phones & devices → Pair a phone (US-019c, `components/settings/phones-devices/pair-phone-qr.tsx`). It is vendored, not installed, so `frontend/package.json` and `package-lock.json` do not list it.
+Approved by Gerard on 24 Oct 2026 (PRD-266 decision K17) for the QR image in Settings → Phones & devices → Pair a phone (US-019c, `components/settings/sections/phones-devices/pair-phone-qr.tsx`). It is vendored, not installed, so `frontend/package.json` and `package-lock.json` do not list it.
 
 ## What changed from upstream
 
@@ -19,4 +19,4 @@ Every other line is upstream's.
 
 ## Updating
 
-Take `typescript-javascript/qrcodegen.ts` from a newer tag, apply the four changes above, and update the version, commit and SHA-256 here. The checks in `components/settings/phones-devices/__tests__/pair-phone-qr.test.tsx` cover the encoder's output.
+Take `typescript-javascript/qrcodegen.ts` from a newer tag, apply the four changes above, and update the version, commit and SHA-256 here. The checks in `components/settings/sections/phones-devices/__tests__/pair-phone-qr.test.tsx` cover the encoder's output.

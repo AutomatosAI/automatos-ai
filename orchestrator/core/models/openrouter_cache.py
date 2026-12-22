@@ -1,7 +1,8 @@
 """
 OpenRouter LLM model cache models.
 
-These tables back the /api/openrouter/* endpoints:
+These tables back the OpenRouter catalogue refresh (``core/services/openrouter_sync_service.py``,
+run by ``POST /api/marketplace/llm/sync/openrouter``):
 - openrouter_models_cache   -- cached model catalog from OpenRouter API
 - openrouter_sync_jobs      -- sync job tracking (separate from Composio)
 

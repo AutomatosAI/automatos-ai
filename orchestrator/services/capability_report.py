@@ -28,9 +28,13 @@ def _workspace_has_validated_llm_key(db: Any, workspace_id: Any) -> bool:
     fails its live provider test is stored inactive), and ``_resolve_api_key``
     only resolves ``is_active`` keys — so an active key is the workspace-scoped
     "you have a working key of your own" signal. ``db``/``workspace_id`` missing
-    → ``False`` (can't check, don't claim; never raises).
+    → ``False`` (can't check, don't claim; never raises). Where no workspace's key
+    is read at all (``key_resolver.own_keys_readable``: an install lock, or
+    ``WORKSPACE_KEYS_ALLOWED`` off) a saved key is no working key: ``False``.
     """
-    if db is None or workspace_id is None:
+    from core.llm.key_resolver import own_keys_readable
+
+    if db is None or workspace_id is None or not own_keys_readable():
         return False
     try:
         from core.models.core import UserApiKey

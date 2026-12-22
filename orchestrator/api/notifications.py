@@ -30,15 +30,27 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from core.auth.dependencies import RequestContext
-from core.auth.workspace_permission import require_workspace_permission
-from core.auth.hybrid import (
-    DEFAULT_NOTIFICATION_PREFERENCES,
-    get_request_context_hybrid,
-)
+from core.auth.workspace_permission import require_workspace_permission, workspace_permission_granted
+from core.auth.hybrid import get_request_context_hybrid
 # PRD-266: the request's integer users.id comes from the ONE resolver (a paired
 # device resolves too); bound to the old name so the call sites are untouched.
 from core.auth.principal import resolve_user_pk as _resolve_user_id
 from core.database.database import get_db
+from core.services.notification_catalogue import (
+    CATALOGUE_EVENT_TYPES,
+    DESTINATIONS,
+    EVENT_GROUPS,
+    OUTSIDE_DESTINATIONS,
+)
+from core.services.notification_channels import connected_platforms
+from core.services.notification_preference_scope import (
+    WORKSPACE_EVENTS_PERMISSION,
+    WORKSPACE_EVENTS_REFUSED,
+    is_workspace_row,
+    split_by_scope,
+    workspace_rows_changed,
+    write_workspace_rows,
+)
 from core.services.notification_dispatcher import VALID_EVENT_TYPES
 from services.push.preferences import push_row_allowed, push_types, refused_message, with_push_defaults
 
@@ -286,10 +298,14 @@ def _bulk_update_preferences_write(
     db: Session,
     ctx: RequestContext,
     user_id,
-    payload: PreferenceBulkUpdateRequest,
+    own_rows: List[PreferenceRow],
     affected_event_types: set,
 ) -> int:
-    """Delete the user's rows for the touched event types and insert the new ones; returns the count."""
+    """Delete the user's rows for the touched event types and insert the caller's own rows; returns the count.
+
+    PRD-293 US-113: a workspace event's destination rows are the workspace's (``write_workspace_rows``), so
+    the caller's leftover row for such an event is deleted here and not written again.
+    """
     # Delete every user-scoped row for the touched event_types in this workspace
     if affected_event_types:
         db.execute(
@@ -309,7 +325,7 @@ def _bulk_update_preferences_write(
         )
 
     updated = 0
-    for pref in payload.preferences:
+    for pref in own_rows:
         db.execute(
             text(
                 """
@@ -428,6 +444,37 @@ class PreferenceBulkUpdateResponse(BaseModel):
     updated_count: int
 
 
+class NotificationEventOut(BaseModel):
+    event_type: str
+    label: str
+    description: str
+    # "workspace": the workspace's choice, an owner's or admin's; "person": each person's own.
+    scope: str
+
+
+class NotificationEventGroupOut(BaseModel):
+    id: str
+    label: str
+    events: List[NotificationEventOut]
+
+
+class NotificationDestinationOut(BaseModel):
+    value: str
+    label: str
+    # True for Telegram, Slack and webhook: sent through a channel the workspace connects.
+    outside: bool
+    # False when an outside destination has no connected channel, so a notice sent there goes to the bell.
+    connected: bool
+
+
+class NotificationEventsResponse(BaseModel):
+    success: bool
+    groups: List[NotificationEventGroupOut]
+    destinations: List[NotificationDestinationOut]
+    # Whether the caller may change where a "workspace" event goes (workspace:manage).
+    can_change_workspace: bool
+
+
 # ---------------------------------------------------------------------------
 # Preferences endpoints (US-005)
 # ---------------------------------------------------------------------------
@@ -442,9 +489,11 @@ def _merge_preference_rows(
     shadows the workspace-default row. Workspace defaults whose destination is
     not overridden by the current user remain visible.
 
-    Event types absent from the DB but present in the global default set are
-    materialised as ``in_app`` enabled rows so the settings UI always shows
-    every supported event.
+    PRD-293 US-113 (D16): an event with no row is not listed. The dispatcher
+    sends such an event to the bell, and Settings → Notifications draws it as
+    not set; the events themselves come from ``GET /events``. A workspace
+    event's destination is the workspace's row: the caller's own leftover row
+    for it, which delivery never reads, is not listed (``is_workspace_row``).
     """
     user_rows: Dict[tuple, PreferenceRow] = {}
     default_rows: Dict[tuple, PreferenceRow] = {}
@@ -463,30 +512,18 @@ def _merge_preference_rows(
         )
         key = (pr.event_type, pr.destination)
         if m["user_id"] is not None and m["user_id"] == current_user_id:
-            user_rows[key] = pr
+            if not is_workspace_row(pr):
+                user_rows[key] = pr
         elif m["user_id"] is None:
             default_rows[key] = pr
 
     merged: Dict[tuple, PreferenceRow] = {**default_rows, **user_rows}
 
-    # Backfill any event_type that has no row at all so the UI sees every event.
-    seen_event_types = {k[0] for k in merged.keys()}
-    for event_type, destination in DEFAULT_NOTIFICATION_PREFERENCES:
-        if event_type not in seen_event_types:
-            merged[(event_type, destination)] = PreferenceRow(
-                event_type=event_type,
-                destination=destination,
-                enabled=True,
-                channel_connection_id=None,
-            )
-
-    # Stable ordering: defined event order, then destination alphabetically.
-    event_order = {
-        et: i for i, (et, _) in enumerate(DEFAULT_NOTIFICATION_PREFERENCES)
-    }
+    # Stable ordering: the screen's event order, then destination alphabetically.
+    event_order = {et: i for i, et in enumerate(CATALOGUE_EVENT_TYPES)}
     return sorted(
         merged.values(),
-        key=lambda p: (event_order.get(p.event_type, 999), p.destination),
+        key=lambda p: (event_order.get(p.event_type, len(event_order)), p.event_type, p.destination),
     )
 
 
@@ -527,6 +564,53 @@ def list_preferences(
     )
 
 
+@preferences_router.get(
+    "/events",
+    response_model=NotificationEventsResponse,
+    dependencies=[Depends(require_workspace_permission("members:read"))],
+)
+def list_notification_events(
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> NotificationEventsResponse:
+    """PRD-293 US-113 (D16): the events a person can send somewhere, in groups, and where they can go.
+
+    The events are the dispatcher's own (``core.services.notification_catalogue``). Each destination says
+    whether it delivers in this workspace: an outside one is ``connected`` only when the workspace has a
+    channel the sender can use for it (``connected_platforms``). Each event says whose choice it is
+    (``scope``), and ``can_change_workspace`` whether the caller may change a workspace event.
+    """
+    try:
+        connected = connected_platforms(db, str(ctx.workspace_id), sorted(OUTSIDE_DESTINATIONS))
+    except Exception as exc:
+        logger.exception("Failed to read the workspace's channels for notification events")
+        raise HTTPException(status_code=500, detail="Failed to read the workspace's channels") from exc
+
+    return NotificationEventsResponse(
+        success=True,
+        groups=[
+            NotificationEventGroupOut(
+                id=group.id,
+                label=group.label,
+                events=[
+                    NotificationEventOut(
+                        event_type=e.event_type, label=e.label, description=e.description, scope=e.scope
+                    )
+                    for e in group.events
+                ],
+            )
+            for group in EVENT_GROUPS
+        ],
+        destinations=[
+            NotificationDestinationOut(
+                value=d.value, label=d.label, outside=d.outside, connected=not d.outside or d.value in connected
+            )
+            for d in DESTINATIONS
+        ],
+        can_change_workspace=workspace_permission_granted(db, ctx, WORKSPACE_EVENTS_PERMISSION),
+    )
+
+
 @preferences_router.put("", response_model=PreferenceBulkUpdateResponse, dependencies=[Depends(require_workspace_permission("members:read"))])
 @preferences_router.put("/", response_model=PreferenceBulkUpdateResponse, dependencies=[Depends(require_workspace_permission("members:read"))])
 def bulk_update_preferences(
@@ -534,11 +618,15 @@ def bulk_update_preferences(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ) -> PreferenceBulkUpdateResponse:
-    """Bulk-replace user-scoped preferences for every event_type in the payload.
+    """Bulk-replace preferences for every event_type in the payload.
 
     For each unique ``event_type`` in ``payload.preferences`` we delete the
-    current user's existing rows for that event_type, then insert the new
-    rows. Workspace-default rows (``user_id IS NULL``) are never touched.
+    current user's existing rows for that event_type, then insert the caller's
+    own rows. PRD-293 US-113: a workspace event's destination rows replace the
+    workspace's rows (``user_id IS NULL``) instead, and changing them needs
+    ``workspace:manage``; without it the whole request is refused (403) and
+    nothing is written. Rows sent back exactly as stored are no change. Push
+    rows are always the caller's own.
     """
     user_id = _resolve_user_id(db, ctx)
     if user_id is None:
@@ -552,9 +640,16 @@ def bulk_update_preferences(
     _bulk_update_preferences_check_connections(db, ctx, payload)
 
     affected_event_types = {p.event_type for p in payload.preferences}
+    own_rows, workspace_rows = split_by_scope(payload.preferences)
+    workspace_id = str(ctx.workspace_id)
 
     try:
-        updated = _bulk_update_preferences_write(db, ctx, user_id, payload, affected_event_types)
+        workspace_change = workspace_rows_changed(db, workspace_id, workspace_rows)
+        if workspace_change and not workspace_permission_granted(db, ctx, WORKSPACE_EVENTS_PERMISSION):
+            raise HTTPException(status_code=403, detail=WORKSPACE_EVENTS_REFUSED)
+        updated = _bulk_update_preferences_write(db, ctx, user_id, own_rows, affected_event_types)
+        if workspace_change:
+            updated += write_workspace_rows(db, workspace_id, workspace_rows)
 
         db.commit()
     except HTTPException:

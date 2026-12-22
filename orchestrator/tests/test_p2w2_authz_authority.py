@@ -69,8 +69,9 @@ def test_workspace_hierarchy_and_wildcards():
     # S6 spec: settings/integrations/BYOK are workspace:manage — owner AND admin.
     assert workspace_has_permission("owner", "workspace:manage") is True
     assert workspace_has_permission("admin", "workspace:manage") is True
-    # …but only the owner changes roles / deletes / bills the workspace.
-    assert workspace_has_permission("admin", "members:change_role") is False
+    # PRD-304 Wave 2: admin may change editor <-> viewer roles (owner-only admin/owner
+    # transitions enforced in core.auth.people.change_member_role, preserving F152).
+    assert workspace_has_permission("admin", "members:change_role") is True
     assert workspace_has_permission("admin", "workspace:delete") is False
 
     # Viewer is a viewer: reads only.
@@ -97,9 +98,10 @@ def test_matrix_speaks_canonical_vocabulary_only():
     assert "missions:*" in all_perms and "playbooks:*" in all_perms
     resources = {p.split(":", 1)[0] for p in all_perms}
     # PRD-251 D6 adds ``socials`` (``socials:approve``, owner/admin/editor).
+    # PRD-289 D8 adds ``rooms`` (``rooms:create|read|post|manage``).
     assert resources == {
         "workspace", "members", "agents", "missions", "playbooks",
-        "documents", "knowledge", "audit", "socials",
+        "documents", "knowledge", "audit", "socials", "rooms",
     }, f"unexpected permission resources: {sorted(resources)}"
 
 
@@ -171,16 +173,27 @@ def test_super_admin_passes_admin_gates(monkeypatch):
 
 def test_admin_prompts_helper_delegates_to_authority():
     """The stray ``system_role in (...)`` checker in api/admin_prompts.py is
-    collapsed onto caller_is_admin — super-admin passes, member refuses."""
+    collapsed onto caller_is_admin — super-admin passes, member refuses.
+    PRD-294 §4.4: a key is refused too; only a person signs in to change prompts."""
     from fastapi import HTTPException
 
-    from api.admin_prompts import _assert_admin
+    from api.admin_prompts import _require_admin
 
-    _assert_admin(SimpleNamespace(auth_type="clerk", user=SimpleNamespace(system_role="super_admin")))
-    _assert_admin(SimpleNamespace(auth_type="api_key", user=None))  # service lane unchanged
-    with pytest.raises(HTTPException):
-        _assert_admin(SimpleNamespace(auth_type="clerk", user=SimpleNamespace(system_role="user")))
-    assert "caller_is_admin" in inspect.getsource(_assert_admin)
+    _require_admin(SimpleNamespace(auth_type="clerk", user=SimpleNamespace(system_role="super_admin")))
+    for refused in (
+        SimpleNamespace(auth_type="api_key", user=None),
+        SimpleNamespace(auth_type="api_key", user=SimpleNamespace(system_role="super_admin")),
+        SimpleNamespace(auth_type="clerk", user=SimpleNamespace(system_role="user")),
+    ):
+        with pytest.raises(HTTPException):
+            _require_admin(refused)
+    # PRD-294 D19: the helper asks the one decision, is_system_admin_person, which asks caller_is_admin.
+    # It still holds no role check of its own.
+    from core.auth.workspace_admin import is_system_admin_person
+
+    helper = inspect.getsource(_require_admin)
+    assert "is_system_admin_person" in helper and "system_role" not in helper
+    assert "caller_is_admin" in inspect.getsource(is_system_admin_person)
 
 
 # ---------------------------------------------------------------------------

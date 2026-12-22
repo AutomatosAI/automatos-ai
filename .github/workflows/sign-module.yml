@@ -1,0 +1,199 @@
+name: Sign a module
+
+# PRD-290: sign a module's manifest with Automatos's module key, run by hand. Modelled on the design kit's
+# theme-publish.yml (a job with no secrets first, then a job in an environment whose one step reads the key, and core's
+# own check of the envelope before anything is published). The operator page: docs/module-host/signing-a-module.md.
+#
+# Run workflow on main with the module's manifest (module.json as text) and, optionally, the digest it must have
+# (expect_digest: the one in the reviewed release or pull request). The inputs are untrusted: they reach a shell
+# through env only, and the scripts read them from a file or an argument. This repository is public: the inputs, the
+# summaries and the artifacts of a run are public too.
+#
+# prepare: no secrets, no environment, a read-only token, the orchestrator's locks installed.
+#   orchestrator/scripts/sign_module.py prepare reads the manifest with core's own check (manifest.parse_manifest) and
+#   refuses anything that is not a module's manifest, a module outside the namespaces Automatos signs for
+#   (ids.RESERVED_NAMESPACES), and a digest other than expect_digest. Its summary shows who started the run, the id,
+#   the version, the digest, what the module asks for (publisher, needs, permission keys, scopes, every part with its
+#   files' paths and sha256) and the exact signed text. It hands on the digest and the signed text.
+# sign: main only, the module-signing environment, whose required reviewer approves the run after reading prepare's
+#   summary. The key is never in a process that installed or imported the service stack: the job checks out only the
+#   signer and its requirements file, installs only cryptography (cffi, pycparser) by hash, and runs
+#   orchestrator/scripts/module_signer.py with python -I, standard library and cryptography only. Its Sign step, the
+#   only one that reads MODULE_SIGNING_KEY, signs prepare's text once it is canonical, is a module signature's
+#   payload in an automatos namespace and names the approved digest, and uploads {keyId, signature}.
+# verify: no secrets, no environment, the orchestrator's locks installed. sign_module.py verify reads the manifest
+#   again, refuses it unless its digest is the approved one and its signed text is exactly the text signed, builds the
+#   envelope and checks it with core's own signature_verify.verify against
+#   orchestrator/services/themes/data/signing-keys.json: only an active key marked "signs": ["modules"] passes. Only
+#   then does it upload signature.json (the envelope) and signed.json ({id, version, digest}) as the module-signature
+#   artifact and write both to the summary.
+#
+# The locks are installed as test.yml installs them: one command, hash-checked, the dev lock with it (PRD-262 US-022).
+# No pip cache anywhere in this workflow.
+
+on:
+  workflow_dispatch:
+    inputs:
+      manifest:
+        description: "The module's manifest: the text of module.json"
+        required: true
+        type: string
+      expect_digest:
+        description: "Optional: the digest the manifest must have (from the reviewed release or pull request)"
+        required: false
+        type: string
+        default: ""
+
+permissions: {}
+
+env:
+  # Where the input and the signer's answer are written, under the runner's temp folder.
+  MANIFEST_FILE: module.json
+  ANSWER_DIR: signer
+  ANSWER_FILE: answer.json
+  SIGNED_DIR: module-signature
+  SIGNER: orchestrator/scripts/module_signer.py
+  SIGNER_REQUIREMENTS: orchestrator/scripts/module-signer-requirements.txt
+
+jobs:
+  prepare:
+    name: Read the manifest (no secrets)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      digest: ${{ steps.prepare.outputs.digest }}
+      signed_text: ${{ steps.prepare.outputs.signed_text }}
+    defaults:
+      run:
+        working-directory: orchestrator
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --require-hashes -r requirements.lock -r requirements-dev.lock
+
+      - name: Write the manifest to a file
+        env:
+          MODULE_MANIFEST: ${{ inputs.manifest }}
+        run: printf '%s' "$MODULE_MANIFEST" > "$RUNNER_TEMP/$MANIFEST_FILE"
+
+      - name: Prepare
+        id: prepare
+        env:
+          EXPECT_DIGEST: ${{ inputs.expect_digest }}
+          DISPATCHED_BY: ${{ github.actor }}
+        run: |
+          python -m scripts.sign_module prepare --manifest "$RUNNER_TEMP/$MANIFEST_FILE" \
+            --expect-digest "$EXPECT_DIGEST" --actor "$DISPATCHED_BY" \
+            --summary "$GITHUB_STEP_SUMMARY" --outputs "$GITHUB_OUTPUT"
+
+  sign:
+    name: Sign the text (module-signing)
+    needs: prepare
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: module-signing
+    permissions:
+      contents: read
+    steps:
+      # The signer and its requirements file, nothing else.
+      - name: Checkout (the signer only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            orchestrator/scripts/module_signer.py
+            orchestrator/scripts/module-signer-requirements.txt
+          sparse-checkout-cone-mode: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      # cryptography, cffi and pycparser, each pinned and hashed as requirements.lock has them; nothing else.
+      - name: Install cryptography (hash-checked)
+        run: |
+          python -m pip install --no-deps --require-hashes --only-binary :all: -r "$SIGNER_REQUIREMENTS"
+
+      # The one step that reads MODULE_SIGNING_KEY. python -I: no PYTHON* variables, no user site, no script folder
+      # on the path. The signer prints the key id, never the key.
+      - name: Sign
+        env:
+          MODULE_SIGNING_KEY: ${{ secrets.MODULE_SIGNING_KEY }}
+          SIGNED_TEXT: ${{ needs.prepare.outputs.signed_text }}
+          APPROVED_DIGEST: ${{ needs.prepare.outputs.digest }}
+        run: python -I "$SIGNER" --out "$RUNNER_TEMP/$ANSWER_DIR/$ANSWER_FILE"
+
+      - name: Upload the signer's answer
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: module-signer-answer
+          path: ${{ runner.temp }}/${{ env.ANSWER_DIR }}/
+          if-no-files-found: error
+
+  verify:
+    name: Check the signature with core (no secrets)
+    needs: [prepare, sign]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: orchestrator
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --require-hashes -r requirements.lock -r requirements-dev.lock
+
+      - name: Write the manifest to a file
+        env:
+          MODULE_MANIFEST: ${{ inputs.manifest }}
+        run: printf '%s' "$MODULE_MANIFEST" > "$RUNNER_TEMP/$MANIFEST_FILE"
+
+      - name: Download the signer's answer
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: module-signer-answer
+          path: ${{ runner.temp }}/${{ env.ANSWER_DIR }}
+
+      - name: Verify
+        env:
+          SIGNED_TEXT: ${{ needs.prepare.outputs.signed_text }}
+          APPROVED_DIGEST: ${{ needs.prepare.outputs.digest }}
+        run: |
+          python -m scripts.sign_module verify --manifest "$RUNNER_TEMP/$MANIFEST_FILE" --digest "$APPROVED_DIGEST" \
+            --signed-text "$SIGNED_TEXT" --answer "$RUNNER_TEMP/$ANSWER_DIR/$ANSWER_FILE" \
+            --out "$RUNNER_TEMP/$SIGNED_DIR" --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the signature
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: module-signature
+          path: ${{ runner.temp }}/${{ env.SIGNED_DIR }}/
+          if-no-files-found: error

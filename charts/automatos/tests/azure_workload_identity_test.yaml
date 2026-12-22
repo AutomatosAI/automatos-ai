@@ -1,0 +1,85 @@
+suite: Azure AKS Workload Identity & Blob Storage wiring (ENT-016)
+templates:
+  - templates/api-deployment.yaml
+  - templates/migrate-job.yaml
+  - templates/worker.yaml
+  - templates/frontend.yaml
+  - templates/serviceaccount.yaml
+set:
+  existingSecret: automatos-secrets
+tests:
+  - it: adds api.podLabels (azure.workload.identity/use) on the API pod template only and annotates only the API ServiceAccount (Rule R4)
+    set:
+      serviceAccount:
+        api:
+          annotations:
+            azure.workload.identity/client-id: "11111111-2222-3333-4444-555555555555"
+      api:
+        podLabels:
+          azure.workload.identity/use: "true"
+      config:
+        STORAGE_BACKEND: azure_blob
+        AZURE_STORAGE_ACCOUNT_URL: https://stdevdata123456.blob.core.windows.net
+        AZURE_USE_WORKLOAD_IDENTITY: "true"
+        AZURE_OPENAI_ENDPOINT: https://foundry-atm-dev.cognitiveservices.azure.com
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels["azure.workload.identity/use"]
+          value: "true"
+        template: templates/api-deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: STORAGE_BACKEND, value: azure_blob}
+        template: templates/api-deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: AZURE_STORAGE_ACCOUNT_URL, value: https://stdevdata123456.blob.core.windows.net}
+        template: templates/api-deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: AZURE_USE_WORKLOAD_IDENTITY, value: "true"}
+        template: templates/api-deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: AZURE_OPENAI_ENDPOINT, value: https://foundry-atm-dev.cognitiveservices.azure.com}
+        template: templates/api-deployment.yaml
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: AZURE_OPENAI_API_KEY
+            valueFrom:
+              secretKeyRef:
+                name: automatos-secrets
+                key: AZURE_OPENAI_API_KEY
+                optional: true
+        template: templates/api-deployment.yaml
+      - notExists:
+          path: spec.template.metadata.labels["azure.workload.identity/use"]
+        template: templates/migrate-job.yaml
+      - notExists:
+          path: spec.template.metadata.labels["azure.workload.identity/use"]
+        template: templates/worker.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - notExists:
+          path: spec.template.metadata.labels["azure.workload.identity/use"]
+        template: templates/frontend.yaml
+        documentSelector: {path: kind, value: Deployment}
+      - equal:
+          path: metadata.annotations["azure.workload.identity/client-id"]
+          value: "11111111-2222-3333-4444-555555555555"
+        template: templates/serviceaccount.yaml
+        documentSelector:
+          path: 'metadata.labels["app.kubernetes.io/component"]'
+          value: api
+      - notExists:
+          path: metadata.annotations["azure.workload.identity/client-id"]
+        template: templates/serviceaccount.yaml
+        documentSelector:
+          path: 'metadata.labels["app.kubernetes.io/component"]'
+          value: worker
+      - notExists:
+          path: metadata.annotations["azure.workload.identity/client-id"]
+        template: templates/serviceaccount.yaml
+        documentSelector:
+          path: 'metadata.labels["app.kubernetes.io/component"]'
+          value: frontend

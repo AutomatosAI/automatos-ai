@@ -64,7 +64,7 @@ async def post_webhook(url: str, payload: dict[str, Any], *, delivery_id: Option
     checked. A redirect is never followed: a hop could land in a blocked range.
     """
     started = time.monotonic()
-    target = await operator_destination_async(url)
+    target = await operator_destination_async(url, purpose="callback")
     if not target.ok:
         logger.warning("[webhook] destination refused by the outbound guard (reason in the result)")
         return SendResult(ok=False, latency_ms=int((time.monotonic() - started) * 1000),

@@ -46,9 +46,10 @@ def _waiting_redo(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Any
     """The card when the call moves one plain card, waiting for its redo, to In progress."""
     from core.models.core import BoardTask
     from services.run_redo import takes_its_own_redo
+    from services.ticket_numbers import plain_digits
 
     said = str(params.get("task_id") or "").strip()
-    if str(params.get("status") or "").strip().lower() != IN_PROGRESS or params.get("task_ids") or not said.isdigit():
+    if str(params.get("status") or "").strip().lower() != IN_PROGRESS or params.get("task_ids") or not plain_digits(said):
         return None
     task = db.query(BoardTask).filter(BoardTask.id == int(said), BoardTask.workspace_id == workspace_id).first()
     if task is None or takes_its_own_redo(task) or getattr(task, "status", None) not in WAITS_FOR_ITS_AGENT:

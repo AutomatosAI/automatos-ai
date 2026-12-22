@@ -31,7 +31,7 @@ function AttachmentRow({ f, onRemove }: { f: UploadingFile; onRemove: () => void
       {f.status === 'error' && (
         <span className="text-destructive text-[10px] shrink-0">Failed</span>
       )}
-      <button
+      <button aria-label="Remove attachment"
         type="button"
         onClick={(e) => {
           e.stopPropagation()
@@ -39,7 +39,7 @@ function AttachmentRow({ f, onRemove }: { f: UploadingFile; onRemove: () => void
         }}
         className="text-muted-foreground hover:text-foreground shrink-0"
       >
-        <X className="w-3 h-3" />
+        <X className="w-3 h-3" aria-hidden="true" />
       </button>
     </div>
   )

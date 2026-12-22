@@ -173,6 +173,8 @@ def cafe(engine, new_session, monkeypatch):
     monkeypatch.setattr(board_events, "notify_suggestion_event", spy)
     monkeypatch.setattr(manager, "read_system_setting",
                         lambda category, key: state.mode if (category, key) == ("proactive", "mode") else None)
+    monkeypatch.setattr("services.proactive.switches._mode_setting",
+                        lambda: manager.read_system_setting("proactive", "mode"))
     monkeypatch.setattr(auto_message, "send_soon", announced)
     monkeypatch.setattr(config, "SPEND_CEILING_USD", 0)
     yield state

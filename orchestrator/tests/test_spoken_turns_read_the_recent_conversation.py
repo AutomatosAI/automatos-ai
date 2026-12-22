@@ -343,7 +343,7 @@ def route(monkeypatch):
 
     async def _the_lane(db, ctx, request, message_text, history_length, before=""):
         lane_lengths.append(history_length)
-        return NS(agent_id=request.agentId or AUTO, assessment=None, session_agent=None,
+        return NS(agent_id=request.agentId or AUTO, assessment=None, dashboards_model=None, session_agent=None,
                   suggest_mission=False, skip_composio=False)
 
     async def _inline(*, chat_id, produce, on_complete=None):

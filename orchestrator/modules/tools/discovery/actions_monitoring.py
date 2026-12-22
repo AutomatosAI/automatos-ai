@@ -26,7 +26,7 @@ def register_monitoring_actions(registry: ActionRegistry) -> None:
                 "service": {
                     "type": "string",
                     "description": (
-                        "Service to query logs from: 'automatos-backend', 'agent-opt-worker', "
+                        "Service to query logs from: 'automatos-backend', "
                         "'workspace-worker', 'mem0-server'. "
                         "Defaults to 'automatos-backend' if omitted."
                     ),
@@ -59,7 +59,7 @@ def register_monitoring_actions(registry: ActionRegistry) -> None:
         examples=[
             "show me error logs from the last hour",
             "search logs for 'heartbeat' in the backend",
-            "get warning and error logs from agent-opt-worker",
+            "get warning and error logs from workspace-worker",
             "find logs mentioning agent 147",
             "check for timeout errors in the last 30 minutes",
         ],

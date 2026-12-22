@@ -318,8 +318,10 @@ kit's `keys/theme-signing.json`:
 ```
 
 `keyId` is `ed25519:` and the first 16 hex characters of the sha256 of the SPKI DER. `status` is `active`,
-`retired` or `revoked`. A file that breaks any rule, or names a key twice, doesn't load. The file ships one key,
-Automatos's theme-signing key (`ed25519:e138b6d0fa7aaaf3`, `active`, added 2026-10-26). Every version the kit's
+`retired` or `revoked`. An entry may also say what the key signs: `signs`, a non-empty list of `themes` and
+`modules`, each once; an entry without it signs themes only, and a theme's signature is checked only against keys that
+sign themes. A file that breaks any rule, or names a key twice, doesn't load. The file ships one key, Automatos's
+theme-signing key (`ed25519:e138b6d0fa7aaaf3`, `active`, added 2026-10-26, no `signs`). Every version the kit's
 publish job lists is signed with it.
 
 **Verdicts** (`signature_verify.verify`): `verified` when an active key verifies the signature; `invalid` when no key

@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from api.widgets.auth import _extract_origin
 from core.security.log_safe import log_safe
 from core.database.database import get_db
+from core.auth.module_key_gate import refuse_module_key_on_widget_plane
 from core.services.api_key_service import ApiKeyService
 from core.services.blog_post_view import post_view, read_post_view  # PRD-264 EUAI-09/08b: ai_generated
 from core.services.blog_service import BlogService
@@ -72,6 +73,7 @@ async def resolve_blog_workspace(
                 detail="Invalid or expired API key",
             )
 
+        refuse_module_key_on_widget_plane(api_key_record)  # PRD-288 D17
         origin = _extract_origin(request)
         if origin and not ApiKeyService.check_domain(api_key_record, origin):
             logger.warning(

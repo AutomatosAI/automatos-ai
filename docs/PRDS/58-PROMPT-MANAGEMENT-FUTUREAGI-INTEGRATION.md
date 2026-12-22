@@ -1,7 +1,7 @@
 # PRD-58: System Prompt Management & FutureAGI Evaluation Integration
 
 **Version:** 3.0
-**Status:** In Progress
+**Status:** Removed by PRD-294.
 **Date:** February 19, 2026 (updated from v2.0 Feb 18)
 **Author:** Claude Code + Gerard
 **Prerequisites:** PRD-29 (FutureAGI Observability), PRD-55 (Autonomous Assistant / Soul Designer)

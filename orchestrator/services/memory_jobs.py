@@ -1,7 +1,7 @@
 """
 MemoryJobScheduler — Background Jobs for Unified Memory (PRD-79)
 ================================================================
-Eight recurring memory jobs, each a job kind with a platform schedule (PRD-276 Wave 2c): the
+Nine recurring jobs, each a job kind with a platform schedule (PRD-276 Wave 2c): the
 scheduler only queues a slot, and a worker runs it. Each catches up ``latest``: every job sweeps
 all workspaces, so one run after downtime does what the missed runs would have.
 
@@ -20,8 +20,8 @@ all workspaces, so one run after downtime does what the missed runs would have.
    deduped by content hash.
 
 4. **Archival** (monthly), 5. **audit retention** (PRD-196 S5), 6. **Qdrant snapshot** (daily,
-   PRD-197 S3), 7. **substrate metrics prune** (PRD-197 S4) and 8. **thread checkpoints**
-   (PRD-206 S2).
+   PRD-197 S3), 7. **substrate metrics prune** (PRD-197 S4), 8. **thread checkpoints**
+   (PRD-206 S2) and 9. **module record retention** (PRD-288 D37).
 
 All are resilient: one workspace failure does not stop the others. A run that fails as a whole is
 logged and raised, so the queue retries it with the kind's backoff. Synchronous database work runs
@@ -51,6 +51,7 @@ _JOBS: Tuple[Tuple[str, str, str, Optional[str]], ...] = (
     ("substrate_metrics_prune", "substrate.metrics_prune", "_run_substrate_prune", None),  # PRD-197 S4
     ("thread_checkpoint_sweep", "memory.thread_checkpoints", "_run_thread_checkpoints",
      "THREAD_CHECKPOINT_ENABLED"),  # PRD-206 S2
+    ("module_record_retention", "module_records.retention", "_run_module_record_retention", None),  # PRD-288 D37
 )
 
 
@@ -77,6 +78,8 @@ def _trigger(kind: str, config: Any) -> Any:
         "substrate.metrics_prune": lambda: interval(seconds=setting("SUBSTRATE_METRICS_PRUNE_INTERVAL_SECONDS", 86400)),
         "memory.thread_checkpoints": lambda: interval(
             seconds=setting("THREAD_CHECKPOINT_SWEEP_INTERVAL_SECONDS", 900)),
+        "module_records.retention": lambda: interval(
+            seconds=setting("MODULE_RECORD_RETENTION_INTERVAL_SECONDS", 86400)),
     }
     return triggers[kind]()
 
@@ -340,6 +343,19 @@ class MemoryJobScheduler:
             result.get("workspaces_affected", 0),
             result.get("cutoff"),
         )
+
+    async def _run_module_record_retention(self):
+        """PRD-288 D37: remove module records older than their type's remove_after_days, with one audit row
+        for each workspace, module and type, on a session of its own in a thread."""
+        from services.module_host.records.retention import remove_expired_records
+
+        try:
+            result = await asyncio.to_thread(_on_own_session, remove_expired_records)
+        except Exception:
+            logger.error("[MemoryJobs] Module record retention failed", exc_info=True)
+            raise
+        logger.info("[MemoryJobs] Module record retention: removed=%d, groups=%d",
+                    result.get("removed", 0), result.get("groups", 0))
 
     # ------------------------------------------------------------------
     # Job: Qdrant memory snapshots (PRD-197 S3)

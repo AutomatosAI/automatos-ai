@@ -49,7 +49,7 @@ def _arm_env(monkeypatch, *, agent_id, host=_TUNNEL_HOST, edition="saas"):
 
     monkeypatch.setattr(config, "PUBLIC_API_HOST", host)
     monkeypatch.setattr(config, "AUTH_EDITION", edition)
-    monkeypatch.setattr(vr.live_settings, "set_voice_setting", lambda db, k, v: None)
+    monkeypatch.setattr(vr.live_settings, "set_voice_setting", lambda db, k, v, saved_by=None: None)
     monkeypatch.setattr(
         vr.live_settings, "retell_credentials", lambda: RetellCredentials("key_k", "sec_k", agent_id)
     )

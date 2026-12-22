@@ -27,6 +27,7 @@ from starlette.concurrency import run_in_threadpool
 
 from core.auth.hybrid import _extract_origin
 from core.database.database import get_db
+from core.auth.module_key_gate import refuse_module_key_on_widget_plane
 from core.services.api_key_service import ApiKeyService
 from config import config
 
@@ -217,6 +218,7 @@ def _api_key_context(
             detail="Invalid or expired API key",
         )
 
+    refuse_module_key_on_widget_plane(api_key_record)  # PRD-288 D17
     _check_origin(request, api_key_record, origin_for_log)
 
     # If a workspace header was provided, it must match the key's workspace.

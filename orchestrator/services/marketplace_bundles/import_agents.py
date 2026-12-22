@@ -134,7 +134,7 @@ def upsert_agent(
         return (UNCHANGED, row) if at_revision(mapping, revision) else (REFUSED, None)
     fields = agent_fields(bundle, version, publisher, parts)
     outcome, row = _written_row(db, row, fields)
-    _replace_links(db, row.id, parts)
+    replace_links(db, row.id, parts)
     _map(db, mapping, bundle, revision, row.id, parts.unresolved)
     db.flush()
     db.expire(row, ["skills", "assigned_plugins"])
@@ -267,8 +267,9 @@ def _written_row(db: Session, row: Optional[Agent], fields: Dict[str, Any]) -> T
     return UPDATED, row
 
 
-def _replace_links(db: Session, agent_id: int, parts: AgentParts) -> None:
-    """The row's tool assignments, skills and plugins, replaced by ``parts``' (the row's own rows only)."""
+def replace_links(db: Session, agent_id: int, parts: AgentParts) -> None:
+    """The row's tool assignments, skills and plugins, replaced by ``parts``' (the row's own rows only). A module's
+    own source row is written this way too (``module_items``, PRD-290 §5.2)."""
     db.execute(_DELETE_APPS, {"agent_id": agent_id})
     if parts.apps:
         db.execute(_INSERT_APP, [{"agent_id": agent_id, "tool_id": app} for app in parts.apps])
@@ -309,5 +310,6 @@ def _map(
 
 
 __all__ = [
-    "AgentParts", "agent_fields", "model_config", "name_held", "named_by_an_item", "resolved_parts", "upsert_agent",
+    "AgentParts", "agent_fields", "model_config", "name_held", "named_by_an_item", "replace_links", "resolved_parts",
+    "upsert_agent",
 ]

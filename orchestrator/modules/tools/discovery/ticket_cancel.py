@@ -59,11 +59,10 @@ def stops_what_it_cancels(handler: Handler) -> Handler:
 
 
 def _as_id(ref: Any) -> Optional[int]:
-    if isinstance(ref, bool):
-        return None
-    if isinstance(ref, int):
-        return ref
-    return int(ref) if isinstance(ref, str) and ref.strip().isdigit() else None
+    """The ticket id ``ref`` gives, read as the handler reads it (``ticket_numbers.card_id``)."""
+    from services.ticket_numbers import card_id
+
+    return card_id(ref)
 
 
 def _run_cards(db: Session, workspace_id: Any, ids: List[Optional[int]]) -> Dict[int, Any]:
@@ -84,10 +83,11 @@ def _cancel(db: Session, workspace_id: Any, cards: Dict[int, Any], driver: Optio
     """Each card through cancel_ticket: what was cancelled (and what of its run stopped),
     and what was refused, with why. Signed by the user who clicked the approval card
     (PRD-256 US-004), an agent's otherwise; the driver's own rights decide what may stop."""
+    from modules.tools.discovery.key_ticket_changes import who_changes
     from services.run_cancel import cancel_ticket
     from services.ticket_numbers import ticket_label
 
-    by = signer or BY_AN_AGENT
+    by = signer or who_changes(BY_AN_AGENT)  # PRD-299 wave 2: a server key's cancel is the key's
     may = _may(db, workspace_id, driver)
     cancelled: List[Dict[str, Any]] = []
     refused: List[Dict[str, Any]] = []

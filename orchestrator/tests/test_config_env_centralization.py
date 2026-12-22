@@ -55,9 +55,6 @@ _SWEPT_ENV_VARS = (
     "PROMETHEUS_URL",
     "INTERNAL_API_HOSTNAME",
     "INTERNAL_FRONTEND_HOSTNAME",
-    "AGENT_OPT_WORKER_URL",
-    # PRD-262 US-006 — the token the API sends to agent-opt-worker.
-    "AGENT_OPT_WORKER_TOKEN",
     # PRD-251 S0.1 — the Socials group, swept so an env value can't mask the
     # defaults asserted below.
     "SOCIALS_ENABLED_DEFAULT",
@@ -174,7 +171,9 @@ SWEPT_MODULES = [
     "core/monitoring/automatos_alerts.py",
     "core/database/database.py",
     "api/wizard.py",
-    "api/channels.py",
+    # PRD-293 US-409: the channels routes' one config read, the public API host a webhook address is built
+    # on, moved from api/channels.py to the service that builds the address (the routes read no config now).
+    "services/workspace_webhook_address.py",
     # PRD-251 S0.1: the Socials switches read config, never the environment.
     "modules/socials/settings.py",
 ]
@@ -366,7 +365,6 @@ _RAILWAY_DEFAULT_ATTRS = (
     "PROMETHEUS_URL",
     "LOG_RELAY_URL",
     "LOKI_QUERY_URL",
-    "AGENT_OPT_WORKER_URL",
 )
 
 
@@ -396,24 +394,12 @@ def test_railway_default_is_localhost(monkeypatch, attr):
         ("INTERNAL_FRONTEND_HOSTNAME", "INTERNAL_FRONTEND_HOSTNAME", "automatos-ai-frontend.railway.internal"),
         ("LOKI_URL", "LOKI_URL", "http://loki.railway.internal:3100"),
         ("PROMETHEUS_URL", "PROMETHEUS_URL", "http://prometheus.railway.internal:9090"),
-        ("AGENT_OPT_WORKER_URL", "AGENT_OPT_WORKER_URL", "http://agent-opt-worker.railway.internal:8080"),
     ],
 )
 def test_railway_host_still_settable_via_env(monkeypatch, attr, env_name, saas_value):
     """SaaS supplies the real Railway host via env — only the default moved."""
     cfg = _reload_config(monkeypatch, {env_name: saas_value})
     assert getattr(cfg.config, attr) == saas_value
-
-
-@pytest.mark.parametrize(
-    "env,expected",
-    [({}, ""), ({"AGENT_OPT_WORKER_TOKEN": " worker-secret "}, "worker-secret"), ({"AGENT_OPT_WORKER_TOKEN": "   "}, "")],
-    ids=["unset", "padded", "blank"],
-)
-def test_agent_opt_worker_token(monkeypatch, env, expected):
-    """PRD-262 US-006: the X-Internal-Token value; blank counts as unset (no header is sent)."""
-    cfg = _reload_config(monkeypatch, env)
-    assert cfg.config.AGENT_OPT_WORKER_TOKEN == expected
 
 
 # ---------------------------------------------------------------------------

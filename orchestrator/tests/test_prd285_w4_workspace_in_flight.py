@@ -140,10 +140,10 @@ def test_a_key_check_counts_against_the_workspace_it_is_made_for(monkeypatch, gu
 
     async def _check():
         with own_server_limits.checks_for(ONE):   # the check runs on another thread, the workspace with it
-            return await uak._validate_provider_key(OWN, WORKSPACE_KEY, ADDRESS)
+            return await uak.validate_provider_key(OWN, WORKSPACE_KEY, ADDRESS)
 
     assert asyncio.run(_check()).valid is True
-    assert asyncio.run(uak._validate_provider_key(OWN, WORKSPACE_KEY, ADDRESS)).valid is True
+    assert asyncio.run(uak.validate_provider_key(OWN, WORKSPACE_KEY, ADDRESS)).valid is True
     assert owners == [ONE, None]   # with no workspace named: counted by address
 
 
@@ -158,7 +158,7 @@ def _check_records_owner(monkeypatch) -> list:
         owners.append(own_server_limits.check_limits().owner)
         raise _Stop()
 
-    monkeypatch.setattr(uak, "_validate_provider_key", _validate)
+    monkeypatch.setattr(uak, "validate_provider_key", _validate)
     monkeypatch.setattr(uak, "_enforce_install_provider", lambda _provider: None)
     return owners
 

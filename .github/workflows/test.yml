@@ -18,7 +18,7 @@ name: test
 # Concurrency cancels superseded runs on the same ref so rapid pushes don't queue.
 #
 # The path-gated lanes (the backend test shards, the image build, the frontend,
-# the CLI host, the sim units, agent-opt-worker, the W3 reference goldens) run on a
+# the CLI host, the sim units, the W3 reference goldens) run on a
 # PR only when it touches what they read — the `changes` job decides — and always
 # on main.
 #
@@ -63,8 +63,8 @@ jobs:
       prod_images: ${{ steps.match.outputs.prod_images }}
       frontend: ${{ steps.match.outputs.frontend }}
       cli_host: ${{ steps.match.outputs.cli_host }}
+      automatos_cli: ${{ steps.match.outputs.automatos_cli }}
       sim: ${{ steps.match.outputs.sim }}
-      agent_opt: ${{ steps.match.outputs.agent_opt }}
       references: ${{ steps.match.outputs.references }}
       backend_mode: ${{ steps.match.outputs.backend_mode }}
       backend_keywords: ${{ steps.match.outputs.backend_keywords }}
@@ -86,10 +86,11 @@ jobs:
           REPO: ${{ github.repository }}
           PR: ${{ github.event.pull_request.number }}
           # Each full shard finishes within 10 minutes on main (CONTRIBUTING.md, "Backend test
-          # shards"). A shard is about 5 minutes of fixed cost (the job's set-up, then pytest's
-          # collection and imports) plus its share of the tests: 33 minutes of them on 26 Nov,
-          # so 8 shards of about 9 minutes. 4 ran 11-19 minutes against the 20-minute timeout.
-          BACKEND_SHARDS: 8
+          # shards"). A shard is about 5.5-6 minutes of fixed cost (the job's set-up, then pytest's
+          # collection and imports) plus its share of the tests: ~37 minutes of them on 8 Dec,
+          # so 12 shards of ~3.1 minutes of tests (~8.5-9.5 minutes total). 10 shards still put
+          # 3 shards slightly over 10 minutes (10m04s-10m20s); 8 shards ran 8-15 minutes.
+          BACKEND_SHARDS: 12
           # What the three default-args builds bake: Dockerfiles, dependency
           # manifests and locks (with the splitter the API's pybuild runs, PRD-262
           # US-022), the frontend's install config (.npmrc, PRD-262 US-047), the
@@ -112,10 +113,10 @@ jobs:
           # CLI presets and the e2e theme fixtures. Keep it on one line:
           # frontend/scripts/__tests__/frontend-ci-lane-paths.test.ts reads it, and fails when a
           # frontend test names a theme module it leaves out.
-          FRONTEND_PATHS: ^frontend/|^orchestrator/reports/route-manifest\.json$|^orchestrator/contracts/page-manifest\.json$|^orchestrator/tests/fixtures/themes/|^orchestrator/services/themes/(audio_capture|contract|css_value|listings|look_schema|manifest|optin|review|review_package|review_stage|revocation_admin|revocation_pull|scan|signature_verify|signing|updates)\.py$|^orchestrator/core/(auth/step_up|cli_presets)\.py$|^e2e/browser/fixtures/hello-a(04d|09b)/|^\.github/workflows/test\.yml$
+          FRONTEND_PATHS: ^frontend/|^orchestrator/reports/route-manifest\.json$|^orchestrator/contracts/(page-manifest|a2ui-pages-catalogue)\.json$|^orchestrator/tests/fixtures/themes/|^orchestrator/services/themes/(audio_capture|contract|css_value|listings|look_schema|manifest|optin|review|review_package|review_stage|revocation_admin|revocation_pull|scan|signature_verify|signing|updates)\.py$|^orchestrator/services/themes/data/studio_[a-z_]+\.json$|^orchestrator/core/(auth/step_up|cli_presets)\.py$|^e2e/browser/fixtures/hello-a(04d|09b)/|^\.github/workflows/test\.yml$
           CLI_HOST_PATHS: ^services/cli-host/|^\.github/workflows/test\.yml$
+          AUTOMATOS_CLI_PATHS: ^clients/automatos-cli/|^docs/runbooks/automatos-cli\.md$|^ruff\.toml$|^\.github/workflows/test\.yml$
           SIM_PATHS: ^tests/sim/|^\.github/workflows/test\.yml$
-          AGENT_OPT_PATHS: ^services/agent-opt-worker/|^\.github/workflows/test\.yml$
           # PRD-262 W3: the goldens each code swap is judged against, the fixtures they
           # are recorded from, and the pinned libraries that record them.
           REFERENCE_PATHS: ^scripts/ci/reference/|^orchestrator/tests/fixtures/pdf_table|^orchestrator/tests/fixtures/text_splitter|^orchestrator/tests/fixtures/leiden_|^\.github/workflows/test\.yml$
@@ -128,7 +129,7 @@ jobs:
             echo "backend_shard_count=$BACKEND_SHARDS"
           }
           all() {
-            { printf '%s=true\n' prod_images frontend cli_host sim agent_opt references; full_backend; } | tee -a "$GITHUB_OUTPUT"
+            { printf '%s=true\n' prod_images frontend cli_host automatos_cli sim references; full_backend; } | tee -a "$GITHUB_OUTPUT"
             echo "every lane runs: $1"
           }
           if [ "$EVENT" != "pull_request" ]; then all "$EVENT"; exit 0; fi
@@ -142,8 +143,8 @@ jobs:
             lane prod_images "$PROD_IMAGE_PATHS"
             lane frontend "$FRONTEND_PATHS"
             lane cli_host "$CLI_HOST_PATHS"
+            lane automatos_cli "$AUTOMATOS_CLI_PATHS"
             lane sim "$SIM_PATHS"
-            lane agent_opt "$AGENT_OPT_PATHS"
             lane references "$REFERENCE_PATHS"
           } | tee -a "$GITHUB_OUTPUT"
           scope=$(python3 scripts/ci/backend_test_plan.py scope <<< "$files")
@@ -229,6 +230,14 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # PRD-288 Wave 2 (US-202, PRD §10.6): core is tested without built-in code. Built-in code is
+      # loaded only when BUILT_IN_MODULES names it, and nothing in this workflow sets it. Deleting the
+      # folders as well proves that no file of core needs them in order to import, build or pass.
+      # Neither folder exists yet: this is a no-op until one does.
+      - name: Remove built-in code (core is tested without it)
+        working-directory: ${{ github.workspace }}
+        run: rm -rf orchestrator/ee frontend/ee
 
       - name: Set up Python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -914,6 +923,23 @@ jobs:
           fi
           ROWS="$(psql -h 127.0.0.1 -U test -d alembic_zero_db -tAc 'SELECT count(*) FROM v_workspace_outputs;' | tr -d ' ')"
           echo "v_workspace_outputs answers (rows=${ROWS})"
+          # PRD-274: the replay makes 20260226_cto_agent's table-wide slug index, and
+          # agents_slug_per_workspace_20261211 must drop it, or a product's roster copies
+          # (which keep their marketplace agents' slugs) cannot be made on a fresh install.
+          echo "Asserting an agent's slug is unique per workspace, not across the table..."
+          # psql runs alone in the assignment, so a failed query fails the step (bash -e) instead of
+          # reading as an absent index; the spaces are stripped afterwards.
+          STRAY="$(psql -h 127.0.0.1 -U test -d alembic_zero_db -v ON_ERROR_STOP=1 -tAc "SELECT to_regclass('idx_agents_slug_unique');")"
+          STRAY="${STRAY// /}"
+          if [ -n "${STRAY}" ]; then
+            echo "::error::fresh schema still has idx_agents_slug_unique — a workspace's copy of a marketplace agent cannot keep its slug."
+            exit 1
+          fi
+          RULE="$(psql -h 127.0.0.1 -U test -d alembic_zero_db -tAc "SELECT pg_get_constraintdef(oid) FROM pg_constraint WHERE conname = 'uq_agent_workspace_slug' AND conrelid = to_regclass('agents');")"
+          if [ "${RULE}" != "UNIQUE (workspace_id, slug)" ]; then
+            echo "::error::fresh schema is missing uq_agent_workspace_slug UNIQUE (workspace_id, slug) (found [${RULE}])."
+            exit 1
+          fi
           echo "Fresh-clone boot path succeeded: complete schema + stamp + no-op upgrade."
 
       # PRD-262 US-030: the entrypoint runs no alembic when alembic_version already holds
@@ -1200,7 +1226,7 @@ jobs:
       - name: Backend — every native library in site-packages loads, without debug info
         run: docker run --rm -i --entrypoint python parity-be - < scripts/ci/image_site_packages.py
       # PRD-262 US-021: pybuild keeps botocore's models for the services we call (s3,
-      # s3vectors, bedrock-runtime, sts, sso, sso-oidc) and its top-level files, and
+      # s3vectors, bedrock-runtime, bedrock, sts, sso, sso-oidc) and its top-level files, and
       # deletes the rest. boto3 builds a client for each kept service, the s3 one presigns
       # a GET, and any other service is unknown (scripts/ci/image_botocore.py). This is
       # the Railway build; images.yml runs the same check on the GHCR build, on both
@@ -1371,7 +1397,7 @@ jobs:
           from executor import WorkspaceToolExecutor
           from workspace_manager import WorkspaceManager
 
-          ARGS = ["--no-sandbox", "--disable-dev-shm-usage", "--allow-file-access-from-files", "--disable-web-security"]
+          ARGS = ["--no-sandbox", "--disable-dev-shm-usage", "--allow-file-access-from-files"]
           PNG = b"\x89PNG\r\n\x1a\n"
           FIXTURES = {
               "latin": "<p id='text' style='font: 32px sans-serif'>Automatos render check</p>",
@@ -1699,8 +1725,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # PRD-288 Wave 2 (US-202, PRD §10.6): core is tested without built-in code. Built-in code is
+      # loaded only when BUILT_IN_MODULES names it, and nothing in this workflow sets it. Deleting the
+      # folders as well proves that no file of core needs them in order to import, build or pass.
+      # Neither folder exists yet: this is a no-op until one does.
+      - name: Remove built-in code (core is tested without it)
+        working-directory: ${{ github.workspace }}
+        run: rm -rf orchestrator/ee frontend/ee
+
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: npm
@@ -1892,100 +1926,37 @@ jobs:
           tests/test_winservice.py tests/test_hook_pipe.py tests/test_platform_guard.py
           tests/test_session_on_windows.py
 
-  # PRD-262 US-006: agent-opt-worker answers only the platform. Railway builds this
-  # image (no target, so the last stage, production); nothing else built it before.
-  # The lane checks the lock keeps the PyPI package `fi` out, builds the image as
-  # Railway does, imports the SDK modules inside it, proves it refuses to start
-  # without its token, runs the service's own TestClient suite inside the `test`
-  # stage, and checks the running container answers /health and 401s the rest.
-  agent-opt-worker:
-    name: agent-opt-worker (PRD-262) — locked image, token on every route (non-required)
+  # PRD-302 US-302-15: Automatos CLI unit, runbook, and lint checks across Linux and Windows.
+  # In-process ASGI contract tests and backend verb-parity tests run inside orchestrator-tests-shard.
+  automatos-cli-tests:
+    name: Automatos CLI (PRD-302) — ${{ matrix.os }} (non-required)
     needs: changes
-    if: needs.changes.outputs.agent_opt == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    env:
-      CONTEXT: services/agent-opt-worker
-      IMAGE: agent-opt-worker:ci
-      TEST_IMAGE: agent-opt-worker:test
+    if: needs.changes.outputs.automatos_cli == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: The lock keeps the PyPI package `fi` out, and every pin carries a hash
-        run: |
-          lock="$CONTEXT/requirements.lock"
-          if grep -nE '^fi==' "$lock"; then
-            echo "::error file=$lock::the lock installs the PyPI package fi (a 2019 sdist that runs setup.py); see $CONTEXT/overrides.txt"
-            exit 1
-          fi
-          pins=$(grep -cE '^[A-Za-z0-9._-]+==' "$lock")
-          unhashed=$(awk '/^[A-Za-z0-9._-]+==/ { if (pin != "" && !hashed) print pin; pin = $1; hashed = 0; next } /--hash=sha256:/ { hashed = 1 } END { if (pin != "" && !hashed) print pin }' "$lock")
-          if [ -n "$unhashed" ]; then echo "::error file=$lock::pins without a hash: $unhashed"; exit 1; fi
-          if grep -nE 'uvicorn\[' "$lock" "$CONTEXT/requirements.in"; then echo "::error::uvicorn extras are back"; exit 1; fi
-          echo "$pins pins, every one hashed, no fi==: PASS"
-      - name: Build the image (default target, as Railway builds it)
-        run: |
-          start=$(date +%s)
-          docker build -t "$IMAGE" "$CONTEXT"
-          echo "image build: $(( $(date +%s) - start )) s"
-          docker image ls "$IMAGE"
-      - name: The SDK modules import inside the image (fi.evals from ai-evaluation, fi.opt from agent-opt)
-        run: |
-          docker run --rm -e LOG_RELAY_ENABLED=false --entrypoint python "$IMAGE" \
-            -c 'import fi.evals, fi.opt.optimizers; print("fi.evals and fi.opt.optimizers import")'
-          if docker run --rm --entrypoint pip "$IMAGE" show fi > /dev/null 2>&1; then
-            echo "::error::the PyPI package fi is installed in the image"; exit 1
-          fi
-      - name: Start-up fails without the token
-        run: |
-          set +e
-          timeout 120 docker run --rm -e LOG_RELAY_ENABLED=false "$IMAGE" > boot.log 2>&1
-          code=$?
-          set -e
-          cat boot.log
-          if [ "$code" -eq 0 ] || [ "$code" -eq 124 ]; then
-            echo "::error::the worker started without AGENT_OPT_WORKER_TOKEN (exit $code)"; exit 1
-          fi
-          grep -q 'AGENT_OPT_WORKER_TOKEN is not set' boot.log
-          echo "the worker refused to start without its token (exit $code): PASS"
-      - name: The service's own suite, inside the image
-        run: |
-          docker build --target test -t "$TEST_IMAGE" "$CONTEXT"
-          docker run --rm -e LOG_RELAY_ENABLED=false --entrypoint python "$TEST_IMAGE" -m pytest -v
-      - name: The running container answers /health and /metrics, and 401s everything else without the token
-        env:
-          TOKEN: ci-agent-opt-worker-token
-        run: |
-          docker run -d --name agent-opt-worker -e LOG_RELAY_ENABLED=false \
-            -e AGENT_OPT_WORKER_TOKEN="$TOKEN" -p 127.0.0.1:8080:8080 "$IMAGE"
-          up=""
-          for i in $(seq 1 30); do
-            if curl -fsS http://127.0.0.1:8080/health; then up=1; echo; break; fi
-            sleep 2
-          done
-          if [ -z "$up" ]; then docker logs agent-opt-worker; echo "::error::/health never answered"; exit 1; fi
-          fail=""
-          check() {
-            got=$(curl -sS -o /dev/null -w '%{http_code}' "$@")
-            echo "$got  $*"
-            [ "$got" = "$expected" ] || fail=1
-          }
-          expected=200; check http://127.0.0.1:8080/metrics
-          expected=401
-          check -X POST http://127.0.0.1:8080/assess
-          check -X POST http://127.0.0.1:8080/safety
-          check -X POST http://127.0.0.1:8080/score
-          check -X POST http://127.0.0.1:8080/optimize
-          check http://127.0.0.1:8080/optimize/some-job
-          check -X POST -H 'X-Internal-Token: wrong' http://127.0.0.1:8080/assess
-          check -X POST -H 'Host: evil.example/health?' http://127.0.0.1:8080/assess
-          expected=404
-          check http://127.0.0.1:8080/docs
-          check http://127.0.0.1:8080/openapi.json
-          check -H "X-Internal-Token: $TOKEN" http://127.0.0.1:8080/test
-          expected=404; check -H "X-Internal-Token: $TOKEN" http://127.0.0.1:8080/optimize/some-job
-          docker logs agent-opt-worker 2>&1 | tail -n 20
-          docker rm -f agent-opt-worker > /dev/null
-          if [ -n "$fail" ]; then echo "::error::a route answered other than expected (above)"; exit 1; fi
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Upgrade pip
+        run: python -m pip install --upgrade pip
+      - name: Install Automatos CLI and pytest
+        run: python -m pip install -e ./clients/automatos-cli pytest
+      - name: Run Automatos CLI unit and runbook tests
+        run: python -m pytest -q clients/automatos-cli/tests
+      - name: Install pinned Ruff (Linux)
+        if: runner.os == 'Linux'
+        run: python -m pip install ruff==0.16.9
+      - name: Lint Automatos CLI with Ruff (Linux)
+        if: runner.os == 'Linux'
+        run: ruff check --config ruff.toml clients/automatos-cli
 
   # PRD-247: the simulation harness's own unit tests (tests/sim/tests). Pure
   # standard library, no database, no platform — parsers, pack validation,

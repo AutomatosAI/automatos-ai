@@ -11,7 +11,7 @@ NVIDIA list is stubbed at the httpx boundary. What is pinned:
   (alias-aware), prices the route at zero, skips non-chat ids, records a job;
 - `check_model_for_agent` judges the tagged route only;
 - `UsageTracker` prices the route that served the call;
-- `installed-ids` returns per-route keys; the manifest lists the new endpoints.
+- the manifest lists the catalogue and sync endpoints (PRD-287 US-306 deleted `installed-ids`).
 """
 from __future__ import annotations
 
@@ -40,7 +40,7 @@ def _row(**kw):
         max_output_tokens=32768, input_cost_per_1k_tokens=0.003, output_cost_per_1k_tokens=0.015,
         capabilities={}, recommended_for=[], supports_functions=True, supports_vision=False,
         supports_streaming=True, status="active", sourcing="aggregator", category="premium",
-        tags=["function-calling"], is_featured=False, is_default=False, requires_plan=None,
+        tags=["function-calling"], is_featured=False, is_default=False, is_suggested=False, requires_plan=None,
         install_count=0,
     )
     base.update(kw)
@@ -97,6 +97,10 @@ class _Q:
             for k, v in values.items():
                 setattr(r, k, v)
         return len(self._rows)
+
+    def with_for_update(self):
+        """PRD-287 US-406: the routes about to be retired are locked first (a no-op in memory)."""
+        return self
 
     def join(self, *_a, **_k):
         return self
@@ -279,7 +283,7 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     haiku_default = (versions / "auto_haiku_default_20261019.py").read_text()
     assert 'down_revision = "prd263_harness_runs"' in haiku_default
     # 2026-10-19 (PRD-262 US-030): prd262_boot_columns chains onto auto_haiku_default_20261019 —
-    # main.py's per-boot ALTERs (futureagi_eval_enabled, skills.content_hash) become a
+    # main.py's per-boot ALTERs (a system_prompts flag, skills.content_hash) become a
     # revision.
     boot_columns = (versions / "prd262_boot_columns.py").read_text()
     assert 'down_revision = "auto_haiku_default_20261019"' in boot_columns
@@ -470,9 +474,134 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # Wave 2's revision — a model name once per workspace on llm_models; the guard follows it.
     per_workspace = (versions / "prd285_w4_models_per_workspace_20261202.py").read_text()
     assert 'down_revision = "prd286_w2_added_to_disconnected_20261201"' in per_workspace
-    # The spend cap chains onto PRD-285 Wave 4's revision and is the head the guard follows.
-    capped = (versions / "product_spend_cap_20261113.py").read_text()
-    assert 'down_revision = "prd285_w4_models_per_workspace_20261202"' in capped
+    # 2026-12-02 (PRD-287 Wave 1, US-102 and US-104): prd287_w1_key_state_and_facts_20261202 chains onto
+    # PRD-285 Wave 4's revision — a key's state and a model's facts, new columns only; the guard follows it.
+    key_state = (versions / "prd287_w1_key_state_and_facts_20261202.py").read_text()
+    assert 'down_revision = "prd285_w4_models_per_workspace_20261202"' in key_state
+    # 2026-12-02 (PRD-288 Wave 1, §9.2): prd288_w1_module_host_20261202 chains onto PRD-287 Wave 1's
+    # revision — module_packages, workspace_modules and sdk_api_keys.module_id; the guard follows it.
+    module_host = (versions / "prd288_w1_module_host_20261202.py").read_text()
+    assert 'down_revision = "prd287_w1_key_state_and_facts_20261202"' in module_host
+    # 2026-12-02 (PRD-287 Wave 2, US-205): prd287_w2_suggested_model_20261202 chains onto PRD-288 Wave 1's
+    # revision — llm_models.is_suggested and its one-per-provider index; the guard follows it.
+    suggested = (versions / "prd287_w2_suggested_model_20261202.py").read_text()
+    assert 'down_revision = "prd288_w1_module_host_20261202"' in suggested
+    # 2026-12-02 (PRD-289 Wave 1, US-101): prd289_w1_rooms_20261202 chains onto PRD-287 Wave 2's
+    # revision — rooms: chat_members, chats.room_kind and four nullable messages columns; the guard follows it.
+    rooms = (versions / "prd289_w1_rooms_20261202.py").read_text()
+    assert 'down_revision = "prd287_w2_suggested_model_20261202"' in rooms
+    # 2026-12-03: messages_chat_created_index_20261203 chains onto PRD-289 Wave 1's revision — the index
+    # ix_messages_chat_created on messages (chat_id, created_at, id); the guard follows it.
+    chat_index = (versions / "messages_chat_created_index_20261203.py").read_text()
+    assert 'down_revision = "prd289_w1_rooms_20261202"' in chat_index
+    # 2026-12-03 (PRD-287 Wave 4, US-410): prd287_w4_key_tried_at_20261203 chains onto the messages chat
+    # index — user_api_keys.check_tried_at; the guard follows it.
+    key_tried = (versions / "prd287_w4_key_tried_at_20261203.py").read_text()
+    assert 'down_revision = "messages_chat_created_index_20261203"' in key_tried
+    # 2026-12-03 (PRD-288 Wave 3, §11.2 and §11.6): prd288_w3_records_and_pages_20261203 chains onto PRD-287
+    # Wave 4's revision — module_records, page_documents and two export times on workspace_modules; the guard
+    # follows it.
+    records = (versions / "prd288_w3_records_and_pages_20261203.py").read_text()
+    assert 'down_revision = "prd287_w4_key_tried_at_20261203"' in records
+    # 2026-12-03 (PRD-289 Wave 4, US-402): prd289_w4_room_mute_20261203 chains onto PRD-288 Wave 3's revision —
+    # chat_members.muted and the push-type CHECK widened to room_mention; the guard follows it.
+    room_mute = (versions / "prd289_w4_room_mute_20261203.py").read_text()
+    assert 'down_revision = "prd288_w3_records_and_pages_20261203"' in room_mute
+    # 2026-12-03 (PRD-289 Wave 2, US-201): prd289_w2_agent_asks_20261203 chains onto the room mute revision —
+    # the agent_asks table; the guard follows it.
+    agent_asks = (versions / "prd289_w2_agent_asks_20261203.py").read_text()
+    assert 'down_revision = "prd289_w4_room_mute_20261203"' in agent_asks
+    # 2026-12-03 (PRD-290 Wave 1, US-102): prd290_w1_module_owner_20261203 chains onto the agent asks revision —
+    # the owner_type rules widened to a module's own rows; the guard follows it.
+    module_owner = (versions / "prd290_w1_module_owner_20261203.py").read_text()
+    assert 'down_revision = "prd289_w2_agent_asks_20261203"' in module_owner
+    # 2026-12-03 (PRD-291 Wave 3, US-304): prd291_w3_agents_unmapped_columns_20261203 chains onto PRD-290 Wave 1's
+    # revision — the three agents columns no model maps, dropped IF EXISTS; the guard follows it.
+    agent_columns = (versions / "prd291_w3_agents_unmapped_columns_20261203.py").read_text()
+    assert 'down_revision = "prd290_w1_module_owner_20261203"' in agent_columns
+    # 2026-12-05 (PRD-294 Wave 1, US-101): prd294_w1_scoring_removed_20261205 chains onto PRD-291 Wave 3's
+    # revision — the removed prompt scoring's runs table and two columns, dropped IF EXISTS; the guard follows it.
+    scoring_removed = (versions / "prd294_w1_scoring_removed_20261205.py").read_text()
+    assert 'down_revision = "prd291_w3_agents_unmapped_columns_20261203"' in scoring_removed
+    # 2026-12-05 (PRD-293 Wave 1, US-101): prd293_w1_dead_settings_20261205 chains onto PRD-294 Wave 1's
+    # revision — the seeded system_settings rows nothing reads, deleted by category and key; the guard follows it.
+    dead_settings = (versions / "prd293_w1_dead_settings_20261205.py").read_text()
+    assert 'down_revision = "prd294_w1_scoring_removed_20261205"' in dead_settings
+    # 2026-12-05 (PRD-293 Wave 1, US-109): prd293_w1_setting_set_by_20261205 chains onto the dead settings
+    # revision — who set an install-wide setting and when, two nullable columns; the guard follows it.
+    setting_set_by = (versions / "prd293_w1_setting_set_by_20261205.py").read_text()
+    assert 'down_revision = "prd293_w1_dead_settings_20261205"' in setting_set_by
+    # 2026-12-05 (PRD-293 Wave 1, US-110): prd293_w1_spend_limit_20261205 chains onto that revision — a chosen
+    # daily spend limit is carried over and the legacy row deleted; the guard follows it.
+    spend_limit = (versions / "prd293_w1_spend_limit_20261205.py").read_text()
+    assert 'down_revision = "prd293_w1_setting_set_by_20261205"' in spend_limit
+    # 2026-12-05 (PRD-293 Wave 2, US-205 and US-117): prd293_w2_thinking_off_20261205 chains onto that revision — Auto's thinking level is Off in every workspace that never chose one; the guard follows it.
+    prd293_w2_thinking_off = (versions / "prd293_w2_thinking_off_20261205.py").read_text()
+    assert 'down_revision = "prd293_w1_spend_limit_20261205"' in prd293_w2_thinking_off
+    # 2026-12-05 (PRD-293 Wave 2, US-205 and US-117): prd293_w2_sampling_rows_20261205 chains onto that revision — the six seeded top P and penalty rows are deleted by category and key (bound parameters); the guard follows it.
+    prd293_w2_sampling_rows = (versions / "prd293_w2_sampling_rows_20261205.py").read_text()
+    assert 'down_revision = "prd293_w2_thinking_off_20261205"' in prd293_w2_sampling_rows
+    # 2026-12-05 (PRD-293 Wave 2, US-202): prd293_w2_limit_keys_20261205 chains onto that revision — the two request limits get their new names and their defaults, and a spend limit somebody chose is marked as set here; the guard follows it.
+    prd293_w2_limit_keys = (versions / "prd293_w2_limit_keys_20261205.py").read_text()
+    assert 'down_revision = "prd293_w2_sampling_rows_20261205"' in prd293_w2_limit_keys
+    # 2026-12-05 (PRD-293 Wave 2, US-111): prd293_w2_rerank_key_20261205 chains onto that revision — reranking has one switch and the Cohere key moves to the install's key store; the guard follows it.
+    prd293_w2_rerank_key = (versions / "prd293_w2_rerank_key_20261205.py").read_text()
+    assert 'down_revision = "prd293_w2_limit_keys_20261205"' in prd293_w2_rerank_key
+    # 2026-12-05 (PRD-293 Wave 2, US-210): prd293_w2b_set_by_20261205 chains onto that revision — a model key and a channel credential record when and by whom they were set; the guard follows it.
+    prd293_w2b_set_by = (versions / "prd293_w2b_set_by_20261205.py").read_text()
+    assert 'down_revision = "prd293_w2_rerank_key_20261205"' in prd293_w2b_set_by
+    # 2026-12-05 (PRD-294): prd294_w1_prompt_changes_20261205 chains onto that revision — one live version per stored prompt, and the table of prompt changes; the guard follows it.
+    prd294_w1_prompt_changes = (versions / "prd294_w1_prompt_changes_20261205.py").read_text()
+    assert 'down_revision = "prd293_w2b_set_by_20261205"' in prd294_w1_prompt_changes
+    # 2026-12-05 (PRD-294): prd294_w2_test_cases_20261205 chains onto that revision — the tables of prompt test cases and test runs; the guard follows it.
+    prd294_w2_test_cases = (versions / "prd294_w2_test_cases_20261205.py").read_text()
+    assert 'down_revision = "prd294_w1_prompt_changes_20261205"' in prd294_w2_test_cases
+    # 2026-12-05 (PRD-294 Wave 3): prd294_w3_harness_target_slug_20261205 chains onto that revision — a HARNESS change can name the stored prompt it targets; the guard follows it.
+    prd294_w3_harness_target_slug = (versions / "prd294_w3_harness_target_slug_20261205.py").read_text()
+    assert 'down_revision = "prd294_w2_test_cases_20261205"' in prd294_w3_harness_target_slug
+    # 2026-12-06 (PRD-295 Wave 2 S2.4): prd295_w2_connector_webhooks_20261206 chains onto that revision — durable connector_webhook_events table; the guard follows it.
+    prd295_w2_connector_webhooks = (versions / "prd295_w2_connector_webhooks_20261206.py").read_text()
+    assert 'down_revision = "prd294_w3_harness_target_slug_20261205"' in prd295_w2_connector_webhooks
+    # 2026-12-06 (PRD-296 Wave 1 S1.1): prd296_w1_sandbox_git_grants_20261206 chains onto that revision — sandbox_git_grants table; the guard follows it.
+    prd296_w1_git_grants = (versions / "prd296_w1_sandbox_git_grants_20261206.py").read_text()
+    assert 'down_revision = "prd295_w2_connector_webhooks_20261206"' in prd296_w1_git_grants
+    # 2026-12-06 (PRD-296 Wave 2 S2.1): prd296_w2_sandbox_sessions_20261206 chains onto that revision — sandbox_sessions table; the guard follows it.
+    prd296_w2_sessions = (versions / "prd296_w2_sandbox_sessions_20261206.py").read_text()
+    assert 'down_revision = "prd296_w1_sandbox_git_grants_20261206"' in prd296_w2_sessions
+    # 2026-12-10 (PRD-297 Wave 3 US-301): prd297_w3_room_kind_crews_20261210 chains onto that revision — workspace_room_kind_crews table; the guard follows it.
+    prd297_w3_crews = (versions / "prd297_w3_room_kind_crews_20261210.py").read_text()
+    assert 'down_revision = "prd296_w2_sandbox_sessions_20261206"' in prd297_w3_crews
+    # 2026-12-10 (Issue #1806): rooms_member_last_read_at_20261210 chains onto that revision — chat_members.last_read_at; the guard follows it.
+    rooms_last_read = (versions / "rooms_member_last_read_at_20261210.py").read_text()
+    assert 'down_revision = "prd297_w3_room_kind_crews_20261210"' in rooms_last_read
+    # 2026-12-10 (PRD-300 Wave 1): prd300_w1_dashboards_20261210 chains onto that revision — the tables of dashboards and of their stored feed values; the guard follows it.
+    prd300_w1_dashboards = (versions / "prd300_w1_dashboards_20261210.py").read_text()
+    assert 'down_revision = "rooms_member_last_read_at_20261210"' in prd300_w1_dashboards
+    # 2026-12-11 (PRD-274): agents_slug_per_workspace_20261211 chains onto that revision — the table-wide slug index goes, so agent slugs are unique per workspace everywhere; the guard follows it.
+    agents_slug_per_workspace = (versions / "agents_slug_per_workspace_20261211.py").read_text()
+    assert 'down_revision = "prd300_w1_dashboards_20261210"' in agents_slug_per_workspace
+    # 2026-12-11 (PRD-300 W2 US-201): prd300_w2_feed_tried_at_20261211 chains onto that revision — adds dashboard_feed_values.tried_at, when a tool feed last ran; the guard follows it.
+    prd300_w2_feed_tried_at = (versions / "prd300_w2_feed_tried_at_20261211.py").read_text()
+    assert 'down_revision = "agents_slug_per_workspace_20261211"' in prd300_w2_feed_tried_at
+    # 2026-12-11 (PRD-300 W2 US-220): prd300_w2_module_pages_a2ui_20261211 chains onto that revision — converts a module's stored page versions from automatos-page/v1 to A2UI 1.0 messages; the guard follows it.
+    prd300_w2_module_pages_a2ui = (versions / "prd300_w2_module_pages_a2ui_20261211.py").read_text()
+    assert 'down_revision = "prd300_w2_feed_tried_at_20261211"' in prd300_w2_module_pages_a2ui
+    # 2026-12-12 (PRD-273 Wave 2): prd273_w2_workspace_import_sources chains onto that revision — workspace_import_sources idempotency map.
+    prd273_w2_import = (versions / "prd273_w2_workspace_import_sources.py").read_text()
+    assert 'down_revision = "prd300_w2_module_pages_a2ui_20261211"' in prd273_w2_import
+    # 2026-12-12 (PRD-301 US-104): prd301_studio_look_20261212 chains onto prd273_w2_workspace_import_sources — theme_workspace_settings.studio_look and studio_look_locks, a workspace's Studio look and its locks; the guard follows it.
+    prd301_studio_look = (versions / "prd301_studio_look_20261212.py").read_text()
+    assert 'down_revision = "prd273_w2_workspace_import_sources"' in prd301_studio_look
+    # 2026-12-13 (GDPR erasure audit persistence): gdpr_audit_logs_ws_nullable_20261213 chains onto prd301_studio_look_20261212 — audit_logs.workspace_id nullable with governance CHECK.
+    gdpr_audit_ws = (versions / "gdpr_audit_logs_ws_nullable_20261213.py").read_text()
+    assert 'down_revision = "prd301_studio_look_20261212"' in gdpr_audit_ws
+    # 2026-12-13 (PRD-303 US-C1): prd303_end_users_in_rooms_20261213 chains onto gdpr_audit_logs_ws_nullable_20261213 — a product's end user as a room member (chat_members.end_user_record_id, display_name) and as a message's author (messages.author_end_user_record_id), ck_chat_members_one_member widened to one of three; the guard follows it.
+    prd303_end_users_in_rooms = (versions / "prd303_end_users_in_rooms_20261213.py").read_text()
+    assert 'down_revision = "gdpr_audit_logs_ws_nullable_20261213"' in prd303_end_users_in_rooms
+    # 2026-12-22 (PRD-274, the spend cap): product_spend_cap_20261113 chains onto prd307_w1_workspace_budgets_20261222 — a
+    # product's monthly credit cap and each of its workspaces' month; the guard follows it.
+    spend_cap = (versions / "product_spend_cap_20261113.py").read_text()
+    assert 'down_revision = "prd307_w1_workspace_budgets_20261222"' in spend_cap
     assert 'EXPECTED_HEAD = "product_spend_cap_20261113"' in guard
 
 
@@ -524,42 +653,18 @@ def test_model_to_out_labels_the_route_free_and_missing_key():
 
     nv = _row(id=2, serving_provider="nvidia", sourcing="hosted_open",
               input_cost_per_1k_tokens=0, output_cost_per_1k_tokens=0)
-    out = _model_to_out(nv, installed_row_ids={2}, available_providers={"openrouter"})
+    out = _model_to_out(nv, available_providers={"openrouter"})
     assert out.serving_provider == "nvidia" and out.serving_provider_label == "NVIDIA"
     assert out.route_label == "Kimi K3 · NVIDIA"
     assert out.vendor == "moonshotai" and out.provider == "moonshotai"
     assert out.is_free and out.price_tier == "free"
-    assert out.is_installed is True
     assert out.key_available is False
+    assert not hasattr(out, "is_installed") and not hasattr(out, "install_count")  # PRD-287 §4.3
     assert "trial" in (out.terms_note or "").lower()
 
-    orr = _model_to_out(_row(), installed_row_ids=set(), available_providers={"openrouter"})
+    orr = _model_to_out(_row(), available_providers={"openrouter"})
     assert orr.route_label == "Kimi K3 · OpenRouter" and not orr.is_free
-    assert orr.price_tier == "mid" and orr.key_available is True and orr.is_installed is False
-
-
-def test_installed_ids_returns_route_keys():
-    import api.llm_marketplace as mp
-
-    class _WSQ:
-        def __init__(self, rows):
-            self.rows = rows
-        def filter(self, *a):
-            return self
-        def all(self):
-            return self.rows
-
-    class _DB:
-        def query(self, *cols):
-            # first call: WorkspaceModel.model_id ; second: (serving_provider, model_id)
-            if len(cols) == 1:
-                return _WSQ([(1,), (2,)])
-            return _WSQ([("openrouter", "moonshotai/kimi-k3"), ("nvidia", "moonshotai/kimi-k3")])
-
-    ctx = SimpleNamespace(workspace_id=uuid4())
-    payload = mp.get_installed_ids(ctx=ctx, db=_DB())
-    assert payload["model_ids"] == ["moonshotai/kimi-k3"]
-    assert payload["routes"] == ["nvidia:moonshotai/kimi-k3", "openrouter:moonshotai/kimi-k3"]
+    assert orr.price_tier == "mid" and orr.key_available is True
 
 
 # --------------------------------------------------------------------------- #
@@ -673,7 +778,9 @@ def test_sync_nvidia_upserts_routes_and_records_a_job(monkeypatch):
 def test_sync_dispatch_refuses_unsyncable_providers():
     from core.services.provider_catalog_sync import ProviderCatalogSync, SYNCABLE_PROVIDERS
 
-    assert SYNCABLE_PROVIDERS == ("openrouter", "nvidia", "anthropic")  # #829 added Anthropic
+    # #829 added Anthropic; PRD-287 Wave 2 the four lists read with a key and Bedrock's own list.
+    assert SYNCABLE_PROVIDERS == ("openrouter", "nvidia", "anthropic", "openai", "google", "deepseek", "grok",
+                                  "bedrock")
     with pytest.raises(ValueError):
         ProviderCatalogSync(_Session()).sync("cohere")
 

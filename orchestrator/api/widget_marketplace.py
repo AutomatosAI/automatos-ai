@@ -11,11 +11,11 @@ from __future__ import annotations
 import logging
 import uuid
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import and_, desc, func as sqlfunc, or_, text
+from pydantic import BaseModel, Field
+from sqlalchemy import desc, func as sqlfunc
 from sqlalchemy.orm import Session
 
 from core.auth.clerk_person import clerk_person_row
@@ -26,6 +26,8 @@ from core.database.database import get_db
 from core.models.marketplace_widget import MarketplaceWidget
 from core.models.widget_installation import WidgetInstallation
 from core.models.widget_review import WidgetReview
+from api.marketplace_listing_fields import creator_display_name
+from services import widget_marketplace_reads as reads
 
 logger = logging.getLogger(__name__)
 
@@ -151,7 +153,7 @@ class InstallationOut(BaseModel):
 class ReviewOut(BaseModel):
     id: str
     widget_id: str
-    user_id: str
+    user_id: Optional[str] = None  # only on the caller's own review
     rating: int
     title: Optional[str] = None
     body: Optional[str] = None
@@ -241,45 +243,10 @@ def browse_widgets(
     db: Session = Depends(get_db),
 ):
     """Browse and search published marketplace widgets."""
-    query = db.query(MarketplaceWidget).filter(MarketplaceWidget.status == "published")
-
-    # Full-text-ish search
-    if q:
-        like = f"%{q}%"
-        query = query.filter(
-            or_(
-                MarketplaceWidget.name.ilike(like),
-                MarketplaceWidget.display_name.ilike(like),
-                MarketplaceWidget.description.ilike(like),
-            )
-        )
-
-    # Category filter (ANY on postgres array)
-    if category:
-        query = query.filter(MarketplaceWidget.categories.any(category))
-
-    # Pricing filter
-    if pricing:
-        query = query.filter(MarketplaceWidget.pricing_type == pricing)
-
-    # Sorting
-    if sort == "newest":
-        query = query.order_by(desc(MarketplaceWidget.published_at))
-    elif sort == "rating":
-        query = query.order_by(desc(MarketplaceWidget.rating_average))
-    else:  # popular (default)
-        query = query.order_by(desc(MarketplaceWidget.install_count))
-
-    total = query.count()
-    offset = (page - 1) * page_size
-    widgets = query.offset(offset).limit(page_size).all()
-
-    return WidgetListResponse(
-        widgets=[_widget_to_summary(w) for w in widgets],
-        total=total,
-        page=page,
-        page_size=page_size,
-    )
+    rows, total = reads.browse_widgets(db, search=q, category=category, pricing=pricing, sort=sort, page=page,
+                                       page_size=page_size, viewer_id=_get_user_db_id(db, ctx))
+    return WidgetListResponse(widgets=[WidgetSummaryOut(**row) for row in rows], total=total, page=page,
+                              page_size=page_size)
 
 
 # ===================================================================
@@ -288,24 +255,18 @@ def browse_widgets(
 
 @router.get("/widgets/{widget_id}", response_model=WidgetDetailOut)
 def get_widget_detail(
-    widget_id: str,
+    widget_id: uuid.UUID,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
     """Full widget detail including readme, screenshots, changelog."""
-    widget = db.query(MarketplaceWidget).filter(
-        MarketplaceWidget.id == widget_id
-    ).first()
-    if not widget:
+    # Must be published, or owned by current user (or an admin's to read).
+    viewer_id = _get_user_db_id(db, ctx)
+    widget = reads.visible_widget(
+        db, widget_id, lambda unpublished: str(unpublished.developer_id) == str(viewer_id) or _is_admin(ctx))
+    if widget is None:
         raise HTTPException(status_code=404, detail="Widget not found")
-
-    # Must be published, or owned by current user
-    if widget.status != "published":
-        user_db_id = _get_user_db_id(db, ctx)
-        if str(widget.developer_id) != str(user_db_id) and not _is_admin(ctx):
-            raise HTTPException(status_code=404, detail="Widget not found")
-
-    return _widget_to_detail(widget)
+    return _widget_to_detail(widget, viewer_id)
 
 
 # ===================================================================
@@ -318,16 +279,9 @@ def list_categories(
     db: Session = Depends(get_db),
 ):
     """List distinct categories from published widgets with counts."""
-    rows = db.execute(
-        text("""
-            SELECT cat, COUNT(*) AS cnt
-            FROM marketplace_widgets, unnest(categories) AS cat
-            WHERE status = 'published'
-            GROUP BY cat
-            ORDER BY cnt DESC, cat
-        """)
-    ).fetchall()
-    return [CategoryOut(name=r[0], count=r[1]) for r in rows]
+    from services.widget_marketplace_reads import widget_categories
+
+    return [CategoryOut(**category) for category in widget_categories(db)]
 
 
 # ===================================================================
@@ -340,14 +294,7 @@ def featured_widgets(
     db: Session = Depends(get_db),
 ):
     """Top 8 published widgets by install count."""
-    widgets = (
-        db.query(MarketplaceWidget)
-        .filter(MarketplaceWidget.status == "published")
-        .order_by(desc(MarketplaceWidget.install_count))
-        .limit(8)
-        .all()
-    )
-    return [_widget_to_summary(w) for w in widgets]
+    return [WidgetSummaryOut(**row) for row in reads.featured_widgets(db, _get_user_db_id(db, ctx))]
 
 
 # ===================================================================
@@ -356,7 +303,7 @@ def featured_widgets(
 
 @router.post("/widgets/{widget_id}/install", status_code=201, dependencies=[Depends(require_workspace_permission("workspace:manage"))])
 def install_widget(
-    widget_id: str,
+    widget_id: uuid.UUID,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -405,7 +352,7 @@ def install_widget(
 
 @router.delete("/widgets/{widget_id}/install", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
 def uninstall_widget(
-    widget_id: str,
+    widget_id: uuid.UUID,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -438,31 +385,8 @@ def list_installed_widgets(
     db: Session = Depends(get_db),
 ):
     """List widgets installed in the current workspace."""
-    installations = (
-        db.query(WidgetInstallation)
-        .filter(
-            WidgetInstallation.workspace_id == ctx.workspace_id,
-            WidgetInstallation.uninstalled_at.is_(None),
-        )
-        .order_by(desc(WidgetInstallation.installed_at))
-        .all()
-    )
-    results = []
-    for inst in installations:
-        widget = db.query(MarketplaceWidget).filter(
-            MarketplaceWidget.id == inst.widget_id
-        ).first()
-        results.append(InstallationOut(
-            id=str(inst.id),
-            widget_id=str(inst.widget_id),
-            workspace_id=str(inst.workspace_id),
-            user_id=str(inst.user_id) if inst.user_id else None,
-            installed_at=inst.installed_at,
-            last_used_at=inst.last_used_at,
-            use_count=inst.use_count or 0,
-            widget=_widget_to_summary(widget) if widget else None,
-        ))
-    return results
+    viewer_id = _get_user_db_id(db, ctx)
+    return [InstallationOut(**row) for row in reads.installed_widgets(db, ctx.workspace_id, viewer_id=viewer_id)]
 
 
 # ===================================================================
@@ -471,29 +395,15 @@ def list_installed_widgets(
 
 @router.get("/widgets/{widget_id}/reviews", response_model=ReviewListResponse)
 def list_reviews(
-    widget_id: str,
+    widget_id: uuid.UUID,
     page: int = Query(1, ge=1),
     page_size: int = Query(20, ge=1, le=50),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
     """List reviews for a widget, newest first."""
-    query = db.query(WidgetReview).filter(
-        WidgetReview.widget_id == widget_id,
-        WidgetReview.status == "published",
-    )
-    total = query.count()
-    offset = (page - 1) * page_size
-    reviews = (
-        query.order_by(desc(WidgetReview.created_at))
-        .offset(offset)
-        .limit(page_size)
-        .all()
-    )
-    return ReviewListResponse(
-        reviews=[_review_to_out(r) for r in reviews],
-        total=total,
-    )
+    rows, total = reads.list_reviews(db, widget_id, page=page, page_size=page_size, viewer_id=_get_user_db_id(db, ctx))
+    return ReviewListResponse(reviews=[ReviewOut(**row) for row in rows], total=total)
 
 
 # ===================================================================
@@ -502,7 +412,7 @@ def list_reviews(
 
 @router.post("/widgets/{widget_id}/reviews", response_model=ReviewOut, status_code=201, dependencies=[Depends(require_workspace_permission("documents:create"))])
 def create_review(
-    widget_id: str,
+    widget_id: uuid.UUID,
     body: CreateReviewRequest,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
@@ -549,7 +459,7 @@ def create_review(
     _recalculate_rating(db, widget.id)
     db.refresh(review)
 
-    return _review_to_out(review)
+    return _review_to_out(review, user_db_id)
 
 
 # ===================================================================
@@ -558,7 +468,7 @@ def create_review(
 
 @router.put("/reviews/{review_id}", response_model=ReviewOut, dependencies=[Depends(require_workspace_permission("documents:update"))])
 def update_review(
-    review_id: str,
+    review_id: uuid.UUID,
     body: UpdateReviewRequest,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
@@ -583,7 +493,7 @@ def update_review(
     _recalculate_rating(db, review.widget_id)
     db.refresh(review)
 
-    return _review_to_out(review)
+    return _review_to_out(review, user_db_id)
 
 
 # ===================================================================
@@ -592,7 +502,7 @@ def update_review(
 
 @router.delete("/reviews/{review_id}", dependencies=[Depends(require_workspace_permission("documents:delete"))])
 def delete_review(
-    review_id: str,
+    review_id: uuid.UUID,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -633,12 +543,8 @@ def create_widget(
     if existing:
         raise HTTPException(status_code=409, detail="A widget with this name already exists")
 
-    # Resolve developer display name
-    dev_row = db.execute(
-        text("SELECT email FROM users WHERE id = :uid LIMIT 1"),
-        {"uid": str(user_db_id)},
-    ).fetchone()
-    developer_name = dev_row[0] if dev_row else None
+    # The developer's display name, as the catalogue shows it to every workspace (none when the person has none).
+    developer_name = creator_display_name(db, user_db_id)
 
     widget = MarketplaceWidget(
         id=uuid.uuid4(),
@@ -665,7 +571,7 @@ def create_widget(
     db.commit()
     db.refresh(widget)
 
-    return _widget_to_detail(widget)
+    return _widget_to_detail(widget, user_db_id)
 
 
 # ===================================================================
@@ -674,7 +580,7 @@ def create_widget(
 
 @router.put("/widgets/{widget_id}", response_model=WidgetDetailOut, dependencies=[Depends(require_workspace_permission("documents:update"))])
 def update_widget(
-    widget_id: str,
+    widget_id: uuid.UUID,
     body: UpdateWidgetRequest,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
@@ -700,7 +606,7 @@ def update_widget(
     db.commit()
     db.refresh(widget)
 
-    return _widget_to_detail(widget)
+    return _widget_to_detail(widget, user_db_id)
 
 
 # ===================================================================
@@ -709,7 +615,7 @@ def update_widget(
 
 @router.post("/widgets/{widget_id}/submit", dependencies=[Depends(require_workspace_permission("documents:update"))])
 def submit_widget_for_review(
-    widget_id: str,
+    widget_id: uuid.UUID,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -767,7 +673,7 @@ def developer_widgets(
         .order_by(desc(MarketplaceWidget.updated_at))
         .all()
     )
-    return [_widget_to_summary(w) for w in widgets]
+    return [_widget_to_summary(w, user_db_id) for w in widgets]
 
 
 # ===================================================================
@@ -805,7 +711,7 @@ def developer_analytics(
 
 @router.put("/widgets/{widget_id}/approve")
 def approve_widget(
-    widget_id: str,
+    widget_id: uuid.UUID,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -834,7 +740,7 @@ def approve_widget(
 
 @router.put("/widgets/{widget_id}/suspend")
 def suspend_widget(
-    widget_id: str,
+    widget_id: uuid.UUID,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -855,74 +761,13 @@ def suspend_widget(
 # Serialization helpers
 # ===================================================================
 
-def _widget_to_summary(w: MarketplaceWidget) -> WidgetSummaryOut:
-    return WidgetSummaryOut(
-        id=str(w.id),
-        name=w.name,
-        display_name=w.display_name,
-        description=w.description,
-        developer_id=str(w.developer_id) if w.developer_id else None,
-        developer_name=w.developer_name,
-        version=w.version,
-        pricing_type=w.pricing_type,
-        price_cents=w.price_cents,
-        currency=w.currency,
-        icon_url=w.icon_url,
-        categories=w.categories,
-        keywords=w.keywords,
-        install_count=w.install_count or 0,
-        rating_average=float(w.rating_average or 0),
-        rating_count=w.rating_count or 0,
-        status=w.status,
-        published_at=w.published_at,
-        created_at=w.created_at,
-        updated_at=w.updated_at,
-    )
+def _widget_to_summary(w: MarketplaceWidget, viewer_id: Any = None) -> WidgetSummaryOut:
+    return WidgetSummaryOut(**reads.widget_summary(w, viewer_id))
 
 
-def _widget_to_detail(w: MarketplaceWidget) -> WidgetDetailOut:
-    return WidgetDetailOut(
-        id=str(w.id),
-        name=w.name,
-        display_name=w.display_name,
-        description=w.description,
-        long_description=w.long_description,
-        developer_id=str(w.developer_id) if w.developer_id else None,
-        developer_name=w.developer_name,
-        version=w.version,
-        pricing_type=w.pricing_type,
-        price_cents=w.price_cents,
-        currency=w.currency,
-        icon_url=w.icon_url,
-        screenshots=w.screenshots,
-        readme=w.readme,
-        changelog=w.changelog,
-        categories=w.categories,
-        keywords=w.keywords,
-        bundle_url=w.bundle_url,
-        bundle_size=w.bundle_size,
-        permissions=w.permissions,
-        min_plan=w.min_plan,
-        install_count=w.install_count or 0,
-        rating_average=float(w.rating_average or 0),
-        rating_count=w.rating_count or 0,
-        status=w.status,
-        published_at=w.published_at,
-        created_at=w.created_at,
-        updated_at=w.updated_at,
-    )
+def _widget_to_detail(w: MarketplaceWidget, viewer_id: Any = None) -> WidgetDetailOut:
+    return WidgetDetailOut(**reads.widget_detail(w, viewer_id))
 
 
-def _review_to_out(r: WidgetReview) -> ReviewOut:
-    return ReviewOut(
-        id=str(r.id),
-        widget_id=str(r.widget_id),
-        user_id=str(r.user_id),
-        rating=r.rating,
-        title=r.title,
-        body=r.body,
-        is_verified_purchase=r.is_verified_purchase or False,
-        status=r.status,
-        created_at=r.created_at,
-        updated_at=r.updated_at,
-    )
+def _review_to_out(r: WidgetReview, viewer_id: Any = None) -> ReviewOut:
+    return ReviewOut(**reads.review_row(r, viewer_id))

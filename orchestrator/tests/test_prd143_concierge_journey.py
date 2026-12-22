@@ -686,7 +686,7 @@ async def test_a_widget_turn_stores_no_memory():
         )
         async for _chunk in svc._post_response(
             "remember that refunds are free for me", "Noted.", "chat-1", SimpleNamespace(),
-            _AGENT_ID, SimpleNamespace(usage=None), None, user_id=7,
+            _AGENT_ID, SimpleNamespace(usage=None), user_id=7,
         ):
             pass
         stored[widget_mode] = store.await_args

@@ -88,12 +88,12 @@ export function PageHeader({
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.5 }}
       className={cn(
-        'flex flex-col sm:flex-row justify-between items-start gap-3',
+        'flex flex-col sm:flex-row sm:flex-wrap justify-between items-start gap-3',
         className
       )}
     >
       <PlacementSlot slot={PAGE_HEADER_ART_SLOT} props={placement} />
-      <div className="min-w-0">
+      <div className="flex-1 min-w-0 sm:basis-[320px]">
         {eyebrow && (
           <p
             className="studio-eyebrow mb-1 text-[11px] uppercase tracking-[0.08em] text-muted-foreground font-mono font-semibold"
@@ -117,7 +117,7 @@ export function PageHeader({
       </div>
       <PlacementSlot slot={PAGE_HEADER_MASCOT_SLOT} props={placement} />
       {actions && (
-        <div className="flex items-center gap-2 md:gap-3 shrink-0 flex-wrap">
+        <div className="flex items-center gap-2 md:gap-3 flex-wrap max-w-full">
           {actions}
         </div>
       )}

@@ -121,9 +121,13 @@ async def test_an_s3_source_that_cannot_be_fetched_is_no_source(sql, monkeypatch
 
 
 class _Db:
-    def __init__(self, document):
+    def __init__(self, document, held_elsewhere=False):
         self.document = document
         self.commits = 0
+        self.held_elsewhere = held_elsewhere  # another rebuild holds the document: the claim updates no row
+
+    def execute(self, statement, *a):  # the claim (document_key_writes.claimed)
+        return SimpleNamespace(rowcount=0 if self.held_elsewhere else 1)
 
     def query(self, *a):
         return self
@@ -192,3 +196,22 @@ async def test_with_nothing_to_rebuild_from_the_status_is_restored_and_it_says_s
     with pytest.raises(api.HTTPException) as refused:
         await api.reprocess_document(5, ctx=SimpleNamespace(workspace_id="ws-1"), db=_Db(document))
     assert refused.value.status_code == 400 and document.status == "completed"
+
+
+@pytest.mark.asyncio
+async def test_a_document_another_rebuild_holds_is_refused_and_nothing_is_started(monkeypatch):
+    from modules.tools.discovery.document_key_writes import BEING_PROCESSED
+
+    calls = []
+
+    async def rebuilt(*a):
+        calls.append(a)
+        return True
+
+    monkeypatch.setattr(api, "_reprocess_from_source", rebuilt)
+    monkeypatch.setattr(api, "get_document_manager", lambda ws: _Manager())
+    db = _Db(_document(status="processing"), held_elsewhere=True)
+    with pytest.raises(api.HTTPException) as refused:
+        await api.reprocess_document(5, ctx=SimpleNamespace(workspace_id="ws-1"), db=db)
+    assert (refused.value.status_code, refused.value.detail) == (409, BEING_PROCESSED.format(id=5))
+    assert calls == [] and db.commits == 0

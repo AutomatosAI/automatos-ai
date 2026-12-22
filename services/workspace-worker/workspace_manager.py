@@ -32,7 +32,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
-from worker_config import workspace_root
+from worker_config import WORKER_PRIVATE_DIR_NAME, sandbox_runner_enabled, workspace_root
 
 logger = logging.getLogger(__name__)
 
@@ -45,6 +45,14 @@ DEFAULT_QUOTA_GB = int(os.environ.get("WORKSPACE_DEFAULT_QUOTA_GB", "5"))
 # and download routes all check against this one list.
 SENSITIVE_NAMES = frozenset({".ssh", ".gitconfig", ".aws", ".gcp", ".workspace_meta.json", ".canvas"})
 SENSITIVE_PREFIXES = (".task_env_",)
+
+# The Canvas session state and SDK config directory (canvas_session_service).
+CANVAS_STATE_DIR = ".canvas"
+# Credentials inject_credentials writes: the deploy key, the git identity and the
+# per-task env files. With a sandbox runner they live outside the workspace.
+CREDENTIAL_SSH_DIR = ".ssh"
+CREDENTIAL_GITCONFIG = ".gitconfig"
+TASK_ENV_PREFIX = ".task_env_"
 
 
 def is_sensitive_name(name: str) -> bool:
@@ -83,6 +91,44 @@ class WorkspaceManager:
         self.root = Path(self.volume_path) / workspace_id
         self.quota_bytes = DEFAULT_QUOTA_GB * (1024 ** 3)
         self._current_usage: int = 0
+
+    @property
+    def private_root(self) -> Path:
+        """Worker-only state for this workspace, beside the workspace directories.
+
+        A sandbox runner mounts only ``<volume>/<workspace_id>``, so nothing here is
+        ever visible to a workspace container.
+        """
+        return Path(self.volume_path) / WORKER_PRIVATE_DIR_NAME / self.workspace_id
+
+    @property
+    def credentials_root(self) -> Path:
+        """Where injected credentials live.
+
+        Without a sandbox runner: the workspace root, as always. With one: the
+        private directory, so a key written at any time is never in the mounted tree.
+        """
+        return self.private_root if sandbox_runner_enabled() else self.root
+
+    def prepare_for_sandbox(self) -> None:
+        """Make this workspace safe to mount into a sandbox container.
+
+        Creates the entries the runner masks (``.canvas/`` and the metadata file),
+        so the runner never has to create them, and removes credentials an earlier
+        run without a runner left in the tree (they now live in ``private_root``).
+        """
+        self.ensure_workspace_exists()
+        (self.root / CANVAS_STATE_DIR).mkdir(exist_ok=True)
+        self._purge_in_tree_credentials()
+
+    def _purge_in_tree_credentials(self) -> None:
+        ssh_dir = self.root / CREDENTIAL_SSH_DIR
+        if ssh_dir.is_dir() and not ssh_dir.is_symlink():
+            shutil.rmtree(ssh_dir, ignore_errors=True)
+        (self.root / CREDENTIAL_GITCONFIG).unlink(missing_ok=True)
+        for entry in self.root.glob(f"{TASK_ENV_PREFIX}*"):
+            if entry.is_file() or entry.is_symlink():
+                entry.unlink(missing_ok=True)
 
     # =========================================================================
     # Directory provisioning
@@ -188,7 +234,7 @@ class WorkspaceManager:
             logger.debug("Cleaned up task dir: %s", task_dir)
 
         # Remove task-specific env file
-        task_env = self.root / f".task_env_{task_id}"
+        task_env = self.credentials_root / f"{TASK_ENV_PREFIX}{task_id}"
         if task_env.exists():
             task_env.unlink(missing_ok=True)
 
@@ -231,9 +277,13 @@ class WorkspaceManager:
         - git_email: Git author email for commits
         - env_vars: Dict of additional env vars to inject
         """
+        cred_root = self.credentials_root
+        if cred_root != self.root:
+            cred_root.mkdir(mode=0o700, parents=True, exist_ok=True)
+
         # SSH key
         if credentials.get("ssh_private_key"):
-            ssh_dir = self.root / ".ssh"
+            ssh_dir = cred_root / CREDENTIAL_SSH_DIR
             ssh_dir.mkdir(exist_ok=True)
             key_file = ssh_dir / "id_ed25519"
             key_file.write_text(credentials["ssh_private_key"])
@@ -256,7 +306,7 @@ class WorkspaceManager:
 
         # Git identity
         if credentials.get("git_name"):
-            gitconfig = self.root / ".gitconfig"
+            gitconfig = cred_root / CREDENTIAL_GITCONFIG
             gitconfig.write_text(
                 f'[user]\n'
                 f'    name = {credentials["git_name"]}\n'
@@ -265,18 +315,18 @@ class WorkspaceManager:
 
         # Task-specific env vars
         if credentials.get("env_vars"):
-            task_env = self.root / f".task_env_{task_id}"
+            task_env = cred_root / f"{TASK_ENV_PREFIX}{task_id}"
             lines = [f"{k}={v}" for k, v in credentials["env_vars"].items()]
             task_env.write_text("\n".join(lines))
             task_env.chmod(0o600)
 
     def clear_credentials(self) -> None:
         """Remove all injected credentials from workspace."""
-        ssh_dir = self.root / ".ssh"
+        ssh_dir = self.credentials_root / CREDENTIAL_SSH_DIR
         if ssh_dir.exists():
             shutil.rmtree(ssh_dir, ignore_errors=True)
 
-        gitconfig = self.root / ".gitconfig"
+        gitconfig = self.credentials_root / CREDENTIAL_GITCONFIG
         if gitconfig.exists():
             gitconfig.unlink(missing_ok=True)
 
@@ -310,6 +360,13 @@ class WorkspaceManager:
             )
 
         return resolved
+
+    def relative_cwd(self, cwd: Optional[str]) -> str:
+        """``cwd`` checked by ``resolve_safe_path`` and given relative to the root ("." if none)."""
+        if not cwd:
+            return "."
+        rel = self.resolve_safe_path(cwd).relative_to(self.root.resolve())
+        return str(rel) if str(rel) else "."
 
     def is_sensitive_path(self, target: Path) -> bool:
         """Any part of ``target`` (resolved, inside this workspace) is a

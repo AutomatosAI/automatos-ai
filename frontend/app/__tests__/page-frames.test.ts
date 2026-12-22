@@ -23,18 +23,26 @@ const FRONTEND = path.resolve(__dirname, '..', '..')
 const NO_HEADER: Record<string, string> = {
   '/': 'redirects to the workspace entry point',
   '/chat': 'a conversation surface, not a document page',
+  '/rooms': 'a conversation surface like /chat (PRD-289): the list column carries the Rooms heading',
+  '/rooms/[roomId]': 'permalink redirect to /rooms?room=<roomId> (PRD-312)',
   '/x/[...path]': "a theme's own route (registerRoute): the theme draws the page and its head, or the member is sent to /chat (or the 404)",
   '/missions': 'redirects to the Assignments Missions tab',
   '/playbooks': 'redirects to the Assignments Playbooks tab',
   '/marketplace/widgets/[id]': 'item detail — the record’s own name is the title',
+  '/agents/[agentId]/[[...tab]]': "the agent page (PRD-291): drawn by the agent segment's layout, whose head is the agent's own name; this page draws nothing",
+  '/agents/new': 'the agent page (PRD-291): the agent list beside the New agent form, whose head is its own',
+  '/settings': "the Settings page (PRD-293): the section list beside the open section, whose head is the section's own name",
+  '/settings/[...section]': 'the Settings page (PRD-293): draws /settings, opened at one section',
   '/accept-invitation': 'auth flow',
   '/reset-password': 'auth flow',
   '/sso-callback': 'auth flow',
   '/tools/callback': 'OAuth return, redirects',
+  '/tools/slack/callback': 'OAuth return (PRD-314), redirects to Settings, Channels',
   '/dev/reset-onboarding': 'developer utility',
   '/auth/signin/[[...rest]]': 'Clerk flow',
   '/auth/signup/[[...rest]]': 'Clerk flow',
   '/sign-in/[[...rest]]': 'Clerk flow',
+  '/sign-in/cli': "auth flow: where a CLI sign-in waits for Continue (enterprise)",
   '/sign-in/phone': "auth flow: where a phone's sign-in waits for Continue (enterprise)",
   '/sign-up/[[...rest]]': 'Clerk flow',
 }
@@ -43,11 +51,15 @@ const NO_HEADER: Record<string, string> = {
 // wear the core's note (components/theme-host/no-look-editor-note.tsx), which renders PageHeader.
 const IMPORT = /import \{ ([A-Z][A-Za-z]+)[^}]*\} from ["']@\/components\/([^"']+)["']/g
 const COMPONENTS = path.join(FRONTEND, 'components')
+// A catch-all that draws its parent route's page (`import Page from '../page'`, PRD-292's
+// /command-center/[...section]) wears that page's frame.
+const PARENT_PAGE = /import [A-Z][A-Za-z]+ from ["']\.\.\/page["']/
 
 function framed(file: string, depth = 0): boolean {
   const src = readFileSync(file, 'utf8')
   if (src.includes('<PageHeader') || src.includes('className="cc-page"') || src.includes('cc-h1')) return true
   if (depth > 1) return false
+  if (PARENT_PAGE.test(src)) return framed(path.join(path.dirname(file), '..', 'page.tsx'), depth + 1)
   for (const [, , rel] of src.matchAll(IMPORT)) {
     if (rel.includes('main-layout')) continue
     for (const cand of [path.join(COMPONENTS, `${rel}.tsx`), path.join(COMPONENTS, rel, 'index.tsx')]) {
@@ -86,6 +98,28 @@ describe('every page wears a frame', () => {
   it('no route hand-rolls its page header', () => {
     const unframed = all.filter((r) => !(r in NO_HEADER) && !framed(path.join(APP, r === '/' ? '' : r, 'page.tsx')))
     expect(unframed, 'use PageHeader (or a cc-page editorial head), or record the route in NO_HEADER').toEqual([])
+  })
+
+  it("Agent Management's Org Chart and Skills are pages of their own, each on a frame (PRD-291 §4.10)", () => {
+    for (const route of ['/agents/org-chart', '/agents/skills']) {
+      expect(all, route).toContain(route)
+      expect(route in NO_HEADER, route).toBe(false)
+      expect(framed(path.join(APP, route, 'page.tsx')), route).toBe(true)
+    }
+  })
+
+  it('the Knowledge Base sections have their route, and it wears the Documents page frame (PRD-291 §4.10)', () => {
+    expect(all).toContain('/documents')
+    expect(all).toContain('/documents/[...section]')
+    expect(framed(path.join(APP, 'documents', '[...section]', 'page.tsx'))).toBe(true)
+    expect(framed(path.join(APP, 'documents', 'page.tsx'))).toBe(true)
+  })
+
+  it('the Command Center sections have their route, and it wears the Command Center frame (PRD-292 §4.1)', () => {
+    expect(all).toContain('/command-center')
+    expect(all).toContain('/command-center/[...section]')
+    expect('/command-center/[...section]' in NO_HEADER).toBe(false)
+    expect(framed(path.join(APP, 'command-center', '[...section]', 'page.tsx'))).toBe(true)
   })
 
   it('the admin surfaces Gerard named are on the shared frame', () => {

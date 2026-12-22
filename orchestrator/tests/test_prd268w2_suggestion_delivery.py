@@ -105,6 +105,8 @@ def rig(monkeypatch):
 
     monkeypatch.setattr(manager, "read_system_setting",
                         lambda category, key: state.mode if (category, key) == ("proactive", "mode") else None)
+    monkeypatch.setattr("services.proactive.switches._mode_setting",
+                        lambda: manager.read_system_setting("proactive", "mode"))
     monkeypatch.setattr(NotificationDispatcher, "dispatch", record)
     monkeypatch.setattr(auto_message, "send_soon", announced)
     monkeypatch.setattr(delivery, "_now", lambda: state.now)

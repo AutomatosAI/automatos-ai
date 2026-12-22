@@ -26,6 +26,7 @@ const { requestMock, postMock, useWorkspaceMock } = vi.hoisted(() => ({
 vi.mock('@/lib/api-client', () => ({ apiClient: { request: requestMock, post: postMock } }))
 vi.mock('@/components/workspace-provider', () => ({
   useWorkspace: () => useWorkspaceMock(),
+  useWorkspaceOptional: () => useWorkspaceMock(),
 }))
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: Record<string, unknown>) => (
@@ -89,7 +90,10 @@ describe('TrialExhaustedBanner — the paused state (PRD-265 US-008)', () => {
     requestMock.mockReset()
     postMock.mockReset()
     useWorkspaceMock.mockReset()
-    useWorkspaceMock.mockReturnValue({ workspace: { onboarding: { stage: 'completed' } }, refreshWorkspace: vi.fn() })
+    useWorkspaceMock.mockReturnValue({
+      workspace: { role: 'owner', onboarding: { stage: 'completed' } },
+      refreshWorkspace: vi.fn(),
+    })
   })
   afterEach(() => vi.restoreAllMocks())
 
@@ -154,7 +158,7 @@ describe('TrialExhaustedBanner — the paused state (PRD-265 US-008)', () => {
     withSummary({ ...PAUSED, billing_open: true })
     const open = renderBanner()
     expect(await screen.findByTestId('trial-exhausted-top-up')).toHaveAttribute('href', TOP_UP_HREF)
-    expect(TOP_UP_HREF).toBe('/settings?tab=billing')
+    expect(TOP_UP_HREF).toBe('/settings/billing')
     open.unmount()
 
     withSummary({ ...PAUSED, billing_open: false })

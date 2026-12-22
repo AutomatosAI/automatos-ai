@@ -43,6 +43,8 @@ Handler = Callable[[Session, Any, Dict[str, Any]], Awaitable[Dict[str, Any]]]
 STATUS = "status"
 NOTE = "note"
 DESCRIPTION = "description"
+BLOCKED, BLOCKED_REASON = "blocked", "blocked_reason"   # a move to Blocked needs a reason, as the status tool asks
+NEEDS_A_REASON = "blocked_reason is required when setting status to 'blocked'. Nothing was changed."
 # The fields platform_update_task edits; a status call with none of them only moves the card.
 EDITED = ("title", DESCRIPTION, "priority", "review_mode", "tags")
 STATUS_IGNORED = ("The status was ignored: a new brief on a card its agent has already worked on is the board's "
@@ -70,6 +72,8 @@ async def edited_then_moved(edit: Handler, db: Session, workspace_id: Any, param
         if closing_status(params):
             return _close_or_rebrief()
         return await rebriefed_without_its_status(edit, db, workspace_id, params)
+    if params[STATUS].strip() == BLOCKED and not params.get(BLOCKED_REASON):   # refused before any field is edited
+        return {"success": False, "error": NEEDS_A_REASON}
     edits = {k: v for k, v in params.items() if k not in (STATUS, NOTE)}
     edited = await edit(db, workspace_id, edits) if any(edits.get(f) is not None for f in EDITED) else {}
     if edited and edited.get("success") is not True:
@@ -117,7 +121,7 @@ async def rebriefed_without_its_status(edit: Handler, db: Session, workspace_id:
 
 def _the_move(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
     """The status call: the card by its number, as the board says it (an id may be
-    another card's number), its status, the note, and who drives the call."""
+    another card's number), its status, the note, why it is blocked, and who drives the call."""
     from modules.tools.discovery.ticket_edits import _ticket
     from services.ticket_numbers import ticket_number
 
@@ -125,10 +129,11 @@ def _the_move(db: Session, workspace_id: Any, params: Dict[str, Any]) -> Dict[st
     move = {"task_id": (ticket_number(db, task) or task.id) if task is not None else params.get("task_id"),
             STATUS: params[STATUS].strip()}
     note = str(params.get(NOTE) or "").strip()
-    extra = {NOTE: note} if note else {}
+    extra = {**({NOTE: note} if note else {}),
+             **({BLOCKED_REASON: params[BLOCKED_REASON]} if params.get(BLOCKED_REASON) else {})}
     driver = {key: params[key] for key in ("_user_id", CLICKED_BY) if params.get(key)}
     return {**move, **extra, **driver}
 
 
-__all__ = ["CLOSE_OR_REBRIEF", "STATUS_IGNORED", "edited_then_moved", "moves_the_card", "rebrief_that_closes",
+__all__ = ["CLOSE_OR_REBRIEF", "NEEDS_A_REASON", "STATUS_IGNORED", "edited_then_moved", "moves_the_card", "rebrief_that_closes",
            "rebriefed_without_its_status"]

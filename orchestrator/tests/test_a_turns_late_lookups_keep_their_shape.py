@@ -30,6 +30,10 @@ from unittest.mock import MagicMock
 
 import pytest
 
+# Imported here, before any test runs: the ``composio`` fixture below swaps ``core.database.database.SessionLocal``
+# for a stand-in, and a module first imported inside it binds the stand-in for the rest of the process (a
+# cancelled run was then written to it, and its row stayed "running": tests/test_f116_...).
+import api.recipe_executor as recipe_executor
 from config import config
 from consumers.chatbot import knowledge_prefetch as kp
 from modules.tools.services.composio_hint_service import ComposioHintResult
@@ -233,7 +237,7 @@ async def test_a_scope_message_that_fails_after_the_merge_still_returns_the_merg
     def _broken(app_names):
         raise RuntimeError("the scope message broke")
 
-    monkeypatch.setattr("api.recipe_executor._composio_scope_message", _broken)
+    monkeypatch.setattr(recipe_executor, "_composio_scope_message", _broken)
     composio.found = _tools_found()
     given = [COMPOSIO_EXECUTE, LIST_AGENTS]
 

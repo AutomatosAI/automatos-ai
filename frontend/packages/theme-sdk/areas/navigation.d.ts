@@ -5,6 +5,17 @@
  */
 import type { AnchorHTMLAttributes, ForwardRefExoticComponent, PropsWithoutRef, ReactNode, RefAttributes } from 'react'
 
+/**
+ * One sub-entry of a core nav item (SDK 1.8.0). It carries no `match`: ask `resolveActiveNavChildId(pathname)`
+ * which one is active.
+ */
+export interface CoreNavChild {
+  readonly id: string
+  readonly label: string
+  /** A path inside the app. */
+  readonly href: string
+}
+
 export interface CoreNavItem {
   readonly id: string
   readonly label: string
@@ -15,6 +26,12 @@ export interface CoreNavItem {
   readonly group: string | null
   /** Opens in a new tab (Docs). */
   readonly external: boolean
+  /**
+   * The item's sub-entries, in order; absent when it has none (SDK 1.8.0). A frame built for SDK 1.8.0 or later
+   * draws them under the item and marks the one `resolveActiveNavChildId` names; the host takes a theme whose
+   * `engines.sdk` range starts at 1.8.0 or later to do so, and keeps each page's own tab row under any other theme.
+   */
+  readonly children?: readonly CoreNavChild[]
 }
 
 export interface CoreNav {
@@ -85,3 +102,8 @@ export declare function useHostSearchParams(): HostSearchParams
 export declare function useCoreNav(): CoreNav
 /** The id of the core nav item `pathname` belongs to, or null. */
 export declare function resolveActiveNavId(pathname: string): string | null
+/**
+ * The id of the sub-entry `pathname` belongs to, within the item `resolveActiveNavId` names, or null (that item has
+ * no `children`, none matches, or no menu is known yet) (SDK 1.8.0). The item holds the active page; this is it.
+ */
+export declare function resolveActiveNavChildId(pathname: string): string | null

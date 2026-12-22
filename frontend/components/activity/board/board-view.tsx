@@ -14,6 +14,7 @@ import { useTicketDeepLink } from '@/hooks/use-ticket-deep-link'
 import { useDeleteTask } from '@/hooks/use-board-tasks-api'
 import type { BoardTask, BoardStatus } from '@/types/board'
 import { cn } from '@/lib/utils'
+import { useCanAct } from '@/components/command-center/use-can-act'
 
 interface BoardViewProps {
   period: string
@@ -32,6 +33,8 @@ export function BoardView({ period, className }: BoardViewProps) {
   const { columns, isLoading, data } = useBoardTasks(activeFilters)
   const updateStatus = useUpdateTaskStatus()
   const deleteTask = useDeleteTask()
+  // PRD-292 §4.10 (D11): a viewer reads the board; Create Task is not drawn and a card does not drag (board-card.tsx).
+  const canAct = useCanAct()
 
   const handleDeleteTask = useCallback((taskId: string) => {
     deleteTask.mutate(taskId)
@@ -40,7 +43,7 @@ export function BoardView({ period, className }: BoardViewProps) {
   const totalTasks = data?.total ?? 0
 
   const handleDragEnd = useCallback((result: DropResult) => {
-    if (!result.destination) return
+    if (!canAct || !result.destination) return
     const sourceStatus = result.source.droppableId as BoardStatus
     const destStatus = result.destination.droppableId as BoardStatus
     if (sourceStatus === destStatus) return
@@ -49,7 +52,7 @@ export function BoardView({ period, className }: BoardViewProps) {
       taskId: result.draggableId,
       status: destStatus,
     })
-  }, [updateStatus])
+  }, [canAct, updateStatus])
 
   const [taskViewerOpen, setTaskViewerOpen] = useState(false)
 
@@ -94,13 +97,15 @@ export function BoardView({ period, className }: BoardViewProps) {
           taskCount={totalTasks}
           className="flex-1"
         />
-        <Button size="sm" onClick={() => setCreateOpen(true)} className="shrink-0">
-          <Plus className="w-3.5 h-3.5 mr-1.5" />
-          Create Task
-        </Button>
+        {canAct && (
+          <Button size="sm" onClick={() => setCreateOpen(true)} className="shrink-0">
+            <Plus className="w-3.5 h-3.5 mr-1.5" />
+            Create Task
+          </Button>
+        )}
       </div>
 
-      <CreateTaskDialog open={createOpen} onOpenChange={setCreateOpen} />
+      {canAct && <CreateTaskDialog open={createOpen} onOpenChange={setCreateOpen} />}
 
       {/* Board layout — full width, no sidebar */}
       <div className="flex gap-0 overflow-hidden rounded-xl border border-border/30">

@@ -13,8 +13,9 @@ Retell voice lane (PRD-203 V·S4 seam · PRD-207 Auto Live)
   webhook trust boundary and the WS credential.
 * ``POST /api/voice/retell/events`` — call-lifecycle webhook (HMAC
   fail-closed), the minute meter's write path.
-* ``GET /api/voice/live-status`` — the S7 settings read, and whether Auto
-  Live can start now (``available`` + ``reason``, the plan included).
+* ``GET /api/voice/live-status`` — the Voice section's one read, and whether
+  Auto Live can start now (``available`` + ``reason``, the plan included);
+  the operator's answer also carries the install card (PRD-293 US-211).
 
 The self-hosted pod path stays as the fallback; retiring the Pipecat/GPU pod
 is a cross-repo automatos-voice coordination (§8-Qd/Qe), NOT done here.
@@ -36,13 +37,14 @@ from sqlalchemy.orm import Session
 from config import config
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
-from core.database.database import get_db, get_db_session
+from core.database.database import SessionLocal, get_db, get_db_session
 from core.llm.request_scope import LIVE, set_spoken_turn
 from modules.policy import ai_disclosure
 from modules.voice import (
     arming,
     availability,
     call_events,
+    install_card,
     live_billing,
     live_settings,
     live_socket,
@@ -59,6 +61,7 @@ from modules.voice.providers.retell import (
     retell_response_frames,
     verify_webhook_signature,
 )
+from services.chat_answered_by import answered_by
 
 logger = logging.getLogger(__name__)
 router = APIRouter(tags=["voice"])
@@ -190,15 +193,21 @@ def voice_live_status(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ) -> dict:
-    """The S7 settings card's one read: both gates + the meter, honestly.
+    """Settings → Voice's one read (PRD-293 §4.9, US-211), and whether Auto Live can start.
 
-    Never returns credential VALUES — only whether they are present.
-    ``viewer_is_admin`` lets the card show the one-click Arm box to the
-    people who can actually use it. ``available`` says whether a mint would
-    pass every gate now (the plan and credits included), and ``reason`` names the
-    first gate that would refuse (``modules/voice/availability.py``); the host
-    voice provider offers Live from it. A plain ``def``: every read here is a
-    synchronous database read, so FastAPI runs it in its threadpool.
+    Everyone who may call it gets the install's switch as one true or false
+    (``platform_enabled``), so the workspace's switch can be drawn locked while
+    the install has Live off, and the workspace's own switch, voice and meter.
+    Only the operator (``viewer_is_admin``: the people the arm route and the
+    system-settings routes admit) gets ``install``, the "For the whole install"
+    card (``modules/voice/install_card.py``): whether the provider's values are
+    all present, and for each of its secrets set or not set, when and by whom,
+    never a value; the agent id's value. Anyone else gets ``install: null``.
+    ``available`` says whether a mint would pass every gate now (the plan and
+    credits included), and ``reason`` names the first gate that would refuse
+    (``modules/voice/availability.py``); the host voice provider offers Live
+    from it. A plain ``def``: every read here is a synchronous database read,
+    so FastAPI runs it in its threadpool.
     """
     from core.models.workspaces import Workspace
 
@@ -218,18 +227,19 @@ def voice_live_status(
         workspace_enabled=ws_voice.enabled,
         cap_allows=voice_meter.cap_allows_mint(reading, ws_voice.monthly_cap_minutes)[0],
     ))
+    operator = _is_platform_admin(ctx)
     return {
         "available": reason is None,
         "reason": reason,
         "platform_enabled": platform_enabled,
-        "armed": armed,
         "workspace_enabled": ws_voice.enabled,
         "retell_voice_id": ws_voice.retell_voice_id,
         "used_minutes": reading.ended_minutes,
         "cap_minutes": ws_voice.monthly_cap_minutes,
         "active_calls": reading.active_calls,
         "max_call_minutes": int(config.VOICE_LIVE_MAX_CALL_MINUTES),
-        "viewer_is_admin": _is_platform_admin(ctx),
+        "viewer_is_admin": operator,
+        "install": install_card.install_card(db, live_enabled=platform_enabled, armed=armed) if operator else None,
     }
 
 
@@ -268,7 +278,7 @@ async def arm_voice_live(
             api_key=body.api_key,
             voice_id=body.voice_id,
             workspace_id=ctx.workspace_id,
-            actor=getattr(getattr(ctx, "user", None), "id", "?"),
+            caller=ctx,
         )
     except arming.ArmRefused as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.detail) from exc
@@ -454,7 +464,7 @@ def _start_spoken_turn(db: Session, req: RetellLLMRequest, binding: Any) -> Asyn
     # Tool work mid-call still reads as the honest THINKING state.
     messages = ChatService(db).get_messages_by_chat_id(binding.chat_id)
     recent = messages[-int(config.VOICE_LIVE_TURN_HISTORY_MESSAGES):]
-    return StreamingChatService(db, workspace_id=binding.workspace_id).stream_response_with_agent(
+    reply = StreamingChatService(db, workspace_id=binding.workspace_id).stream_response_with_agent(
         chat_id=binding.chat_id,
         messages=history_for_model(recent),
         agent_id=agent_id,
@@ -471,6 +481,8 @@ def _start_spoken_turn(db: Session, req: RetellLLMRequest, binding: Any) -> Asyn
         # Same brain — this is a medium instruction, not a lobotomy.
         spoken_mode=True,
     )
+    # PRD-291 US-310: the call's chat records the agent that answered, handed over after the last frame.
+    return answered_by(reply, SessionLocal, binding.workspace_id, binding.chat_id, agent_id)
 
 
 def _stamp_and_notify(db: Session, req: RetellLLMRequest, binding: Any, turn_started_at: Any) -> None:

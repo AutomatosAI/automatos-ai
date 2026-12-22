@@ -50,13 +50,16 @@ def failover_for(exc: BaseException, model: Optional[str]) -> Optional[str]:
 async def answer_on_failover(manager: Any, target: str, messages: List[Dict[str, Any]],
                              tools: Optional[List[Dict]]) -> Any:
     """Ask ``target`` once, through a manager like ``manager`` (same provider, key and
-    usage attribution). Its own refusal is raised: the failover never fails over."""
+    usage attribution). Its own refusal is raised: the failover never fails over. A config
+    carrying Auto's thinking level has its output budget derived again for ``target``
+    (PRD-293 US-204, ``reasoning_request.for_its_model``)."""
     from core.llm.manager import LLMManager
+    from core.llm.reasoning_request import for_its_model
 
     logger.warning("[failover] %s refused; asking the operator's failover model %s",
                    manager.config.model, target)
-    sibling = LLMManager(config=dataclasses.replace(manager.config, model=target),
-                         service_name=manager.service_name, **manager._tracking_ctx)
+    config = await for_its_model(dataclasses.replace(manager.config, model=target))
+    sibling = LLMManager(config=config, service_name=manager.service_name, **manager._tracking_ctx)
     return await sibling.generate_response(messages, tools)
 
 

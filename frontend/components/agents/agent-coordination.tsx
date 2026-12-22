@@ -311,7 +311,7 @@ export function AgentCoordination({ agents, selectedAgentId }: AgentCoordination
                     value={coordinationConfig.strategy}
                     onValueChange={(value) => setCoordinationConfig(prev => ({ ...prev, strategy: value }))}
                   >
-                    <SelectTrigger>
+                    <SelectTrigger aria-label="Coordination strategy">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -333,7 +333,7 @@ export function AgentCoordination({ agents, selectedAgentId }: AgentCoordination
                     value={coordinationConfig.priority}
                     onValueChange={(value) => setCoordinationConfig(prev => ({ ...prev, priority: value }))}
                   >
-                    <SelectTrigger>
+                    <SelectTrigger aria-label="Coordination priority">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -388,9 +388,11 @@ export function AgentCoordination({ agents, selectedAgentId }: AgentCoordination
               <CardContent>
                 <div className="space-y-2 max-h-80 overflow-y-auto">
                   {activeAgents.map(agent => (
-                    <div
+                    <button
+                      type="button"
                       key={agent.id}
-                      className={`p-3 rounded-lg border cursor-pointer transition-all ${
+                      aria-pressed={coordinationConfig.selectedAgents.includes(agent.id)}
+                      className={`w-full text-left p-3 rounded-lg border cursor-pointer transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${
                         coordinationConfig.selectedAgents.includes(agent.id)
                           ? 'border-primary bg-primary/5'
                           : 'border-border hover:border-primary/50'
@@ -411,7 +413,7 @@ export function AgentCoordination({ agents, selectedAgentId }: AgentCoordination
                           <CheckCircle className="w-5 h-5 text-primary" />
                         )}
                       </div>
-                    </div>
+                    </button>
                   ))}
                 </div>
 
@@ -439,9 +441,11 @@ export function AgentCoordination({ agents, selectedAgentId }: AgentCoordination
                   const isSelected = coordinationConfig.strategy === strategy.id
                   
                   return (
-                    <div
+                    <button
+                      type="button"
                       key={strategy.id}
-                      className={`p-4 rounded-lg border cursor-pointer transition-all ${
+                      aria-pressed={isSelected}
+                      className={`w-full text-left p-4 rounded-lg border cursor-pointer transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${
                         isSelected
                           ? 'border-primary bg-primary/5'
                           : 'border-border hover:border-primary/50'
@@ -453,7 +457,7 @@ export function AgentCoordination({ agents, selectedAgentId }: AgentCoordination
                       </div>
                       <div className="font-medium text-sm mb-1">{strategy.name}</div>
                       <div className="text-xs text-muted-foreground">{strategy.description}</div>
-                    </div>
+                    </button>
                   )
                 })}
               </div>
@@ -476,7 +480,7 @@ export function AgentCoordination({ agents, selectedAgentId }: AgentCoordination
                     value={reasoningConfig.strategy}
                     onValueChange={(value) => setReasoningConfig(prev => ({ ...prev, strategy: value }))}
                   >
-                    <SelectTrigger>
+                    <SelectTrigger aria-label="Reasoning strategy">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -539,9 +543,11 @@ export function AgentCoordination({ agents, selectedAgentId }: AgentCoordination
               <CardContent>
                 <div className="space-y-2 max-h-80 overflow-y-auto">
                   {activeAgents.map(agent => (
-                    <div
+                    <button
+                      type="button"
                       key={agent.id}
-                      className={`p-3 rounded-lg border cursor-pointer transition-all ${
+                      aria-pressed={reasoningConfig.selectedAgents.includes(agent.id)}
+                      className={`w-full text-left p-3 rounded-lg border cursor-pointer transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${
                         reasoningConfig.selectedAgents.includes(agent.id)
                           ? 'border-primary bg-primary/5'
                           : 'border-border hover:border-primary/50'
@@ -562,7 +568,7 @@ export function AgentCoordination({ agents, selectedAgentId }: AgentCoordination
                           <CheckCircle className="w-5 h-5 text-primary" />
                         )}
                       </div>
-                    </div>
+                    </button>
                   ))}
                 </div>
               </CardContent>

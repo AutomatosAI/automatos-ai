@@ -11,8 +11,10 @@ route (POST/PUT/PATCH/DELETE) must be classified **exactly one** way:
 (b) super-admin-locked router-wide (the PRD-143 obs tier — classified, never
     relaxed);
 (c) ``require_workspace_admin``-gated (PRD-185 S12 — classified, never relaxed), or
-    ``require_workspace_answerer``-gated (PRD-266 D16: the approval-grant verbs an
-    owner, admin or editor may take; revoke stays workspace-admin), or
+    ``require_workspace_answerer``-gated (PRD-266 D16: the steps an owner, admin or
+    editor may take; revoke stays workspace-admin), or ``require_grant_answerer``-gated
+    (PRD-292: the approval-grant verbs grant, deny and answer, pinned below; a question
+    is answered by a member too, any other grant by the answerer rule), or
     ``require_workspace_eraser``-gated (#1443: the workspace-admin gate, plus a closed
     workspace's owner finishing its erasure; the erase route only, pinned below);
 (d) own non-hybrid auth (widget plane key auth, HMAC/secret webhooks, the
@@ -78,6 +80,11 @@ PUBLIC_BY_DESIGN = {
     # credential. 404 unless the edition signs in with OIDC; rate-limited per IP in its own
     # bucket (phone_sign_in_exchange_ip) before the code is read (api/mobile_devices.py).
     ("POST", "/api/v1/mobile/sign-in/exchange"),
+    # PRD-309 Wave 4 (D9, api/auth_cli.py): Automatos CLI PKCE S256 token exchange. The CLI has no
+    # session token yet, so the 120s single-use authorization code + PKCE verifier bound to its
+    # loopback redirect_uri is its only credential. 404 unless the edition issues sessions;
+    # rate-limited per IP before the code is consumed.
+    ("POST", "/api/v1/auth/cli/exchange"),
 }
 
 # (d) Own non-hybrid auth. Structurally enforced below: none of these may
@@ -90,9 +97,18 @@ OWN_AUTH_ROUTES = {
     # PRD-194 (P2-13) territory; classified here, not re-gated.
     ("POST", "/api/code-graph/webhook/github"),
     ("POST", "/api/composio/webhook"),
+    ("POST", "/api/connectors/webhook"),
+    # PRD-296 S1.1: Smart-HTTP Git Branch-Guard Proxy — authenticated by hashed short-lived
+    # opaque gtok_* grants via HTTP Basic/Bearer (sandboxes hold no user/Clerk session).
+    ("POST", "/api/git-proxy/{grant_id}/{owner}/{repo_git}/git-upload-pack"),
+    ("POST", "/api/git-proxy/{grant_id}/{owner}/{repo_git}/git-receive-pack"),
     ("POST", "/api/github/webhook"),
     ("POST", "/api/webhooks/recipe/{webhook_id}"),
     ("POST", "/api/webhooks/ws/{workspace_key}"),
+    # PRD-314: the shared Slack app's events (api/slack_events.py). Its credential is Slack's v0 signature
+    # over the raw body (SLACK_SIGNING_SECRET, 5-minute window, 401 while unset), checked before the body is
+    # parsed; Slack is not a signed-in person.
+    ("POST", "/api/webhooks/slack/events"),
     # Retell call-lifecycle events webhook (PRD-207 S3) — HMAC fail-closed
     # (verify_webhook_signature; secret from DB system_settings), NOT the shared
     # hybrid dependency. The custom-LLM lane is a WebSocket route (Retell's
@@ -171,7 +187,32 @@ OWN_AUTH_ROUTES = {
     # else, never a user. Not the shared hybrid dependency, and 404 unless
     # CLI_RUNTIME_ENABLED (local edition only).
     ("POST", "/api/v1/session-tools/mcp"),
+    # PRD-299 US-101 — Automatos over MCP for a product's backend. Its own credential: a
+    # server key holding mcp:connect (core/auth/server_key_gate.server_key_only), never a
+    # person and never the shared hybrid dependency; 404 unless MCP_SERVER_ENABLED.
+    ("POST", "/api/v1/mcp"),
+    # PRD-303 §5.3 — a product's rooms, for its end users. Their own credential: a server key holding
+    # rooms:manage or rooms:post (core/auth/server_key_gate.server_key_only), never a person and never the
+    # shared hybrid dependency; 404 unless ROOMS_ENABLED and PRODUCTS_ENABLED.
+    ("POST", "/api/product-rooms"),
+    ("DELETE", "/api/product-rooms/{room_id}"),
+    ("POST", "/api/product-rooms/{room_id}/members"),
+    ("DELETE", "/api/product-rooms/{room_id}/members"),
+    ("PATCH", "/api/product-rooms/{room_id}/members"),
+    ("POST", "/api/product-rooms/{room_id}/messages"),
+    ("POST", "/api/product-rooms/{room_id}/agent-posts"),
 }
+
+# PRD-274 §5.1: the product's own routes that only read. The sweep above classifies mutating routes only,
+# so these are held by their own test below: each is served by api/products.py, on the product's key
+# (``the_product``), and never rides the shared hybrid dependency, so no session, workspace key or
+# public key reaches it. The callback signing secret is one of them.
+PRODUCT_KEY_READ_ROUTES = {
+    ("GET", "/api/products/{product_id}/workspaces"),
+    ("GET", "/api/products/{product_id}/workspaces/{workspace_id}/callback-signing-secret"),
+}
+PRODUCT_ROUTES_PREFIX = "/api/products/"
+PRODUCT_ROUTES_MODULE = "api.products"
 
 # (f) Admin-gated in the handler body — the 8 admin-flavoured routers keep
 # their in-handler `caller_is_admin` gates (super-admin-inclusive since S1).
@@ -181,17 +222,24 @@ ADMIN_GATED_IN_HANDLER = {
     ("DELETE", "/api/admin/prompts/{prompt_id}/versions/{version_id}"),
     ("DELETE", "/api/admin/workspaces/{workspace_id}"),
     ("DELETE", "/api/marketplace/items/{item_id}"),
-    ("PATCH", "/api/admin/prompts/{prompt_id}/futureagi-toggle"),
     ("POST", "/api/admin/plugins/backfill-categories"),
     ("POST", "/api/admin/plugins/import-github"),
     ("POST", "/api/admin/plugins/upload"),
     ("POST", "/api/admin/plugins/{plugin_id}/approve"),
     ("POST", "/api/admin/plugins/{plugin_id}/deactivate"),
     ("POST", "/api/admin/plugins/{plugin_id}/reject"),
-    ("POST", "/api/admin/prompts/{prompt_id}/assess"),
+    # PRD-294 §4.4: every prompts route calls `_require_admin(ctx)` (a system admin signed in as a
+    # person, never a key) first in the handler; reset is Reset to default.
+    ("POST", "/api/admin/prompts/{prompt_id}/reset"),
     ("POST", "/api/admin/prompts/{prompt_id}/rollback"),
     ("POST", "/api/admin/prompts/{prompt_id}/versions"),
     ("POST", "/api/admin/prompts/{prompt_id}/versions/{version_id}/activate"),
+    # PRD-294 §4.5 (api/admin_prompt_cases.py): a prompt's test cases, the same `_require_admin(ctx)` first.
+    ("POST", "/api/admin/prompts/{prompt_id}/cases"),
+    ("PUT", "/api/admin/prompts/{prompt_id}/cases/{case_id}"),
+    ("DELETE", "/api/admin/prompts/{prompt_id}/cases/{case_id}"),
+    # PRD-294 §4.5 (api/admin_prompt_runs.py): start a prompt's test run, the same `_require_admin(ctx)` first.
+    ("POST", "/api/admin/prompts/{prompt_id}/runs"),
     ("PATCH", "/api/admin/workspaces/{workspace_id}/plan"),
     ("POST", "/api/admin/workspaces/{workspace_id}/pause"),
     ("POST", "/api/admin/workspaces/{workspace_id}/purge"),
@@ -245,6 +293,10 @@ ADMIN_GATED_IN_HANDLER = {
     ("POST", "/api/admin/themes/revocations"),
     ("POST", "/api/admin/themes/revocations/{revocation_id}/lift"),
     ("POST", "/api/admin/themes/revocations/sync/pull"),
+    # PRD-281 / PRD-295 S0.2: staged credential key rotation admin routes
+    # (api/admin_credential_rotation.py) call `_require_admin(ctx)` first behind `STEP_UP`.
+    ("POST", "/api/admin/credentials/rotate/reencrypt"),
+    ("POST", "/api/admin/credentials/rotate/report"),
     # PRD-265 US-007: grant/take-back a workspace's credits
     # (api/admin_credits.py adjust_workspace_credits) — platform-admin gate in
     # the handler body (`_require_platform_admin(ctx)` -> `caller_is_admin`,
@@ -264,13 +316,15 @@ ADMIN_GATED_IN_HANDLER = {
     ("PATCH", "/api/admin/products/{product_id}"),
     ("POST", "/api/admin/products/{product_id}/key"),
     ("DELETE", "/api/admin/products/{product_id}"),
+    # PRD-288 W1: a module's package (api/module_packages.py) reaches the whole install, so add,
+    # replace and remove are a system admin's: `require_system_admin` then a fresh step-up as
+    # dependencies, and `_require_admin(ctx)` (`caller_is_admin`, 403) first in the handler.
+    ("PUT", "/api/modules/{module_id}/package"),
+    ("DELETE", "/api/modules/{module_id}/package"),
 }
 
 # (g) Own explicit in-handler gate.
 OWN_GATE_IN_HANDLER = {
-    # Returns DECRYPTED secrets: admin / env-API-key only, gated in the
-    # handler; the NULL-workspace BOLA on its lookups is S7's fix.
-    ("POST", "/api/credentials/resolve"),
     # PRD-207 S1: the voice mint gates in the handler body — platform toggle,
     # armed creds, workspace toggle, cap, and a strict signed-in-user resolve
     # (403 "Live voice requires a signed-in user"); not a shared dependency.
@@ -297,6 +351,11 @@ OWN_GATE_IN_HANDLER = {
     # caller or the person isn't a current member (services.mobile.digest.belongs, the
     # scheduled digest's own read); the body names nobody. One per person per interval.
     ("POST", "/api/v1/mobile/digest/now"),
+    # PRD-309 Wave 4 (D9, api/auth_cli.py): Enterprise browser confirmation for CLI PKCE login.
+    # Mints a 120s code for the CALLER's own identity only: gated by _require_enterprise_sessions
+    # (404 outside Enterprise), HUMAN_ONLY (403 for sdk_key/api_key), STEP_UP (fresh auth_time),
+    # same-origin CSRF check on cookie requests, and explicit SESSION_AUTH_TYPE check in handler.
+    ("POST", "/api/v1/auth/cli/authorize"),
 }
 
 # The agent-tool RBAC fossil (api/permissions.py, vocabulary #5) — unmounted
@@ -335,6 +394,14 @@ PENDING_BLOCKS = {
 # answered 503. Any other route carrying require_workspace_eraser fails the sweep.
 WORKSPACE_ERASER_ROUTES = {("POST", "/api/v1/gdpr/erase")}
 
+# PRD-292: the routes that decide an approval grant by its kind (require_grant_answerer). Any other
+# route carrying it fails the sweep.
+GRANT_ANSWERER_ROUTES = {
+    ("POST", "/api/v1/approval-grants/{grant_id}/grant"),
+    ("POST", "/api/v1/approval-grants/{grant_id}/deny"),
+    ("POST", "/api/v1/approval-grants/{grant_id}/answer"),
+}
+
 # The PRD-143 obs tier modules that serve mutating routes — their su lock is
 # classified and additionally asserted per-route (never relaxed).
 SU_LOCKED_ENDPOINT_MODULES = {
@@ -345,15 +412,12 @@ SU_LOCKED_ENDPOINT_MODULES = {
     "api.reports",
 }
 
-# api.heartbeat (2026-09-16): the lock moved from the router to its obs routes.
-# Its per-agent mutating routes (PUT /agents/{id}/config, POST /agents/{id}/run,
-# PATCH /{id}/toggle) are workspace-gated (agents:update / agents:execute) and
-# classify as gated[...] above; the one obs mutating route stays super-admin and
-# is asserted here by route. tests/test_heartbeat_routes_workspace_gate.py
+# api.heartbeat (2026-09-16): the lock moved from the router to its obs routes,
+# none of which mutates. Its mutating routes are workspace-gated and classify as
+# gated[...] above: PUT /agents/{id}/config, POST /agents/{id}/run and
+# PATCH /{id}/toggle (agents:update / agents:execute), and, since PRD-293 D28,
+# POST /orchestrator/run (workspace:manage). tests/test_heartbeat_routes_workspace_gate.py
 # pins the full table of that router.
-SU_LOCKED_ROUTES = {
-    ("POST", "/api/heartbeat/orchestrator/run"),
-}
 
 
 # ---------------------------------------------------------------------------
@@ -454,6 +518,8 @@ def test_manifest_sweep_no_unclassified_mutating_routes(app_records):
             buckets.append("workspace-admin")
         if rec["wsanswer"]:
             buckets.append("workspace-answerer")
+        if rec["wsgrant"]:
+            buckets.append("grant-answerer")
         if rec["wseraser"]:
             buckets.append("workspace-eraser")
         if key in OWN_AUTH_ROUTES:
@@ -485,6 +551,12 @@ def test_manifest_sweep_no_unclassified_mutating_routes(app_records):
                 failures.append(
                     f"{key[0]} {key[1]} carries require_workspace_eraser, which only "
                     "the erase route may (WORKSPACE_ERASER_ROUTES)"
+                )
+        elif bucket == "grant-answerer":
+            if key not in GRANT_ANSWERER_ROUTES:
+                failures.append(
+                    f"{key[0]} {key[1]} carries require_grant_answerer, which only "
+                    "the approval-grant verbs may (GRANT_ANSWERER_ROUTES)"
                 )
         elif bucket == "admin-in-handler":
             if not rec["admin_in_handler"]:
@@ -528,6 +600,19 @@ def test_classification_sets_have_no_zombie_entries(app_records):
         assert not zombies, f"{name} lists routes the app does not serve: {sorted(zombies)}"
 
 
+def test_every_product_route_is_on_the_products_key_and_off_the_hybrid_lane(app_records):
+    """PRD-274 §5.1: every route under /api/products/ is classified (own-auth when it changes something,
+    PRODUCT_KEY_READ_ROUTES when it only reads), is served by api/products.py, and never rides the shared
+    hybrid dependency."""
+    served = {(r["method"], r["path"]): r for r in app_records if r["path"].startswith(PRODUCT_ROUTES_PREFIX)}
+    assert PRODUCT_KEY_READ_ROUTES <= set(served), sorted(PRODUCT_KEY_READ_ROUTES - set(served))
+    unclassified = sorted(set(served) - OWN_AUTH_ROUTES - PRODUCT_KEY_READ_ROUTES)
+    assert not unclassified, f"product routes in no classification: {unclassified}"
+    wrong = sorted(key for key, rec in served.items()
+                   if rec["hybrid"] or rec["module"] != PRODUCT_ROUTES_MODULE)
+    assert not wrong, f"product routes off the product's key: {wrong}"
+
+
 def test_obs_tier_mutating_routes_stay_super_admin_locked(app_records):
     """PRD-143 lock honoured: every mutating route on an obs-tier module keeps
     require_super_admin — classified, never relaxed, never re-gated."""
@@ -535,16 +620,16 @@ def test_obs_tier_mutating_routes_stay_super_admin_locked(app_records):
     for rec in app_records:
         if rec["method"] not in MUTATING_METHODS:
             continue
-        if rec["module"] in SU_LOCKED_ENDPOINT_MODULES or (rec["method"], rec["path"]) in SU_LOCKED_ROUTES:
+        if rec["module"] in SU_LOCKED_ENDPOINT_MODULES:
             checked += 1
             assert rec["su"], (
                 f"{rec['method']} {rec['path']} on {rec['module']} lost its "
                 "require_super_admin lock"
             )
     # 8 mutating routes across the five modules (2026-09-16: analytics_api 3,
-    # analytics_charts 1, llm_analytics 1, memory_stats 2, reports 1) + the
-    # heartbeat orchestrator run — below that the sweep is not looking.
-    assert checked >= 9, f"su sweep went vacuous (checked={checked})"
+    # analytics_charts 1, llm_analytics 1, memory_stats 2, reports 1) — below
+    # that the sweep is not looking.
+    assert checked >= 8, f"su sweep went vacuous (checked={checked})"
 
 
 if __name__ == "__main__":

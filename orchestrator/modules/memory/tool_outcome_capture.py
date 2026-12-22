@@ -21,7 +21,7 @@ import logging
 from collections import OrderedDict
 from typing import Any, Dict, Optional
 
-from core.security.end_user_turn import on_a_keys_own_turn
+from core.security.end_user_turn import stores_no_memory
 
 logger = logging.getLogger(__name__)
 
@@ -199,6 +199,15 @@ async def write_tool_outcome(
         return False
 
 
+def _on_a_keyed_turn() -> bool:
+    """Whether the turn is a website widget visitor's or a server key's call over MCP (PRD-299 US-104).
+    Neither is a lesson for the workspace's agents: what it read or was refused is not kept as a tool
+    outcome Auto later recalls. Imported here, not at module level."""
+    from core.security.surface import keyed_turn
+
+    return keyed_turn()
+
+
 def capture_tool_outcome(
     *,
     tool_name: str,
@@ -213,9 +222,11 @@ def capture_tool_outcome(
     / deduped / no event loop. Never raises.
     """
     try:
-        # PRD-274: a server key's own turn keeps no memory. It answers before the dedupe, so a hash it
-        # never wrote is never marked as seen and a later turn's same outcome is still written.
-        if not workspace_id or on_a_keys_own_turn():
+        # PRD-274: a server key's own turn keeps no memory, nor does a turn in a room (PRD-289 §5.6). It answers
+        # before the dedupe, so a hash it never wrote is never marked as seen and a later turn's is still written.
+        # A website widget visitor's turn and a server key's call store no tool outcome either (F154, PRD-299
+        # US-104): they answer before the dedupe too.
+        if not workspace_id or stores_no_memory() or _on_a_keyed_turn():
             return None
         record = build_tool_outcome(
             tool_name=tool_name,

@@ -61,7 +61,7 @@ Themes show the same words. A HUD-style theme may show them in capitals ("NEEDS 
 
 ## What Auto depends on
 
-**Settings → Orchestrator → What Auto depends on** lists what Auto needs to work and whether each is ready. It is the
+**Settings → Auto → What Auto depends on** lists what Auto needs to work and whether each is ready. It is the
 same in every theme, because Settings always belongs to Automatos.
 
 | Item | What it checks | Fix it offers |

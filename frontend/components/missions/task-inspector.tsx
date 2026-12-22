@@ -46,8 +46,8 @@ export function TaskInspector({ task, onClose, className }: TaskInspectorProps) 
             </span>
           </div>
         </div>
-        <Button variant="ghost" size="sm" className="h-7 w-7 p-0 shrink-0" onClick={onClose}>
-          <X className="w-4 h-4" />
+        <Button aria-label="Close task inspector" variant="ghost" size="sm" className="h-7 w-7 p-0 shrink-0" onClick={onClose}>
+          <X className="w-4 h-4" aria-hidden="true" />
         </Button>
       </div>
 

@@ -2,7 +2,7 @@
 
 /**
  * One Marketplace page for everyone (PRD-270 §5.7) — the pieces the signed-out visitor's
- * LLMs, Plugins and Skills tabs share: their read of the tab's public items, its
+ * Plugins and Skills tabs share: their read of the tab's public items, its
  * loading and refusal lines, and the member tabs' filter pills, drawn as the member tabs draw them.
  */
 import { useQuery } from '@tanstack/react-query'
@@ -10,10 +10,10 @@ import { useQuery } from '@tanstack/react-query'
 import { Button } from '@/components/ui/button'
 import type { PublicMarketplaceType } from '@/lib/marketplace/public-items'
 import type { PublicEntry } from '@/lib/marketplace/source/public-reads'
-import { themeErrorMessage } from '@/lib/theme-host/api'
 
 import { publicQueries } from '../access/public-source'
 import { LOADING_ITEMS } from './copy'
+import { VisitorCatalogError } from './visitor-catalog-error'
 
 export const ALL = 'all'
 const FILTER_ACTIVE = 'bg-secondary border-primary/50 text-foreground font-semibold'
@@ -32,14 +32,22 @@ export function usePublicEntries(type: PublicMarketplaceType) {
   return { read, entries: read.data ?? NONE }
 }
 
-/** The tab's loading line or the server's own refusal; null once its items are in. */
-export function PublicReadState({ read }: { read: ReturnType<typeof usePublicEntries>['read'] }) {
+/** The tab's loading line or the error card with Try again; null once its items are in. */
+export function PublicReadState({
+  read,
+  subject = 'items',
+}: {
+  read: ReturnType<typeof usePublicEntries>['read']
+  subject?: string
+}) {
   if (read.isLoading) return <p className="text-sm text-muted-foreground">{LOADING_ITEMS}</p>
   if (read.isError) {
     return (
-      <p className="text-sm text-destructive" role="alert">
-        {themeErrorMessage(read.error)}
-      </p>
+      <VisitorCatalogError
+        subject={subject}
+        retrying={read.isFetching}
+        onRetry={() => void read.refetch()}
+      />
     )
   }
   return null

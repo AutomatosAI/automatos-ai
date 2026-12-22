@@ -131,7 +131,7 @@ The body of both upload routes is capped on the wire at the package cap plus 512
 
 `POST /api/marketplace/themes/{listingId}/install` answers 404 for a listing or version that isn't listed, 409 when no
 version runs on this host, when the asked-for version needs another host, when the workspace runs another version of
-the theme ("Update it from Settings, Appearance, Themes.") or its own upload of it ("Uninstall it first…"), and 403
+the theme ("Update it from Settings → Themes.") or its own upload of it ("Uninstall it first…"), and 403
 while the Marketplace is off. A listing id is the theme id with its `/` written as `.` (`automatos.play`).
 
 In the local edition, a version a Sync with Automatos Cloud listed (`source: "cloud"`) is fetched from Automatos

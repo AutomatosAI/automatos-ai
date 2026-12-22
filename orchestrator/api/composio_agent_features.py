@@ -21,12 +21,17 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_agent import workspace_agent_or_404
 from core.auth.workspace_permission import require_workspace_permission
 from core.composio.client import get_composio_client
+from core.composio.gate import require_composio_allowed
 from core.composio.models import BatchFeatureToggleRequest
 from core.composio.tool_executor import ComposioToolExecutor
 from core.database.database import get_db
 from core.models.composio import AgentAppFeature
 
-router = APIRouter(prefix="/api/composio", tags=["Composio"])
+router = APIRouter(
+    prefix="/api/composio",
+    tags=["Composio"],
+    dependencies=[Depends(require_composio_allowed)],
+)
 
 AGENTS_UPDATE = [Depends(require_workspace_permission("agents:update"))]
 

@@ -732,6 +732,8 @@ def test_voice_turn_has_the_full_brain(monkeypatch):
         yield MagicMock()
 
     monkeypatch.setattr(vr, "get_db_session", fake_session)
+    # The turn's record that the agent answered (PRD-291 US-310) runs on a session of its own: no database.
+    monkeypatch.setattr(vr, "SessionLocal", MagicMock)
 
     from modules.voice.providers.retell import RetellLLMRequest
 
@@ -1094,7 +1096,7 @@ def _arm_env(monkeypatch, *, creds, workspace=None):
 
     written = {}
     monkeypatch.setattr(
-        vr.live_settings, "set_voice_setting", lambda db, k, v: written.__setitem__(k, v)
+        vr.live_settings, "set_voice_setting", lambda db, k, v, saved_by=None: written.__setitem__(k, v)
     )
     monkeypatch.setattr(vr.live_settings, "retell_credentials", lambda: creds)
 
@@ -1841,17 +1843,20 @@ def test_live_status_payload_never_leaks_credentials(monkeypatch):
     monkeypatch.setattr(vr.live_settings, "voice_live_enabled", lambda: True)
     monkeypatch.setattr(
         vr.live_settings, "retell_credentials",
-        lambda: RetellCredentials("k_secret", "s_secret", "agent_1"),
+        lambda: RetellCredentials("KEYVALUE", "SIGNVALUE", "agent_1"),
     )
     monkeypatch.setattr(vr.voice_meter, "monthly_meter", lambda db, w: MeterReading(12, 1, 10))
 
     ws = SimpleNamespace(settings={"voice_live": {"enabled": True, "monthly_cap_minutes": 100}})
-    out = vr.voice_live_status(ctx=_mint_ctx(), db=_mint_db(workspace=ws))
-
-    assert out["platform_enabled"] is True and out["armed"] is True
+    operator = SimpleNamespace(workspace_id=uuid.uuid4(), user=SimpleNamespace(id=7, system_role="super_admin"),
+                               auth_type="clerk")  # the install card is the operator's (PRD-293 US-211)
+    out = vr.voice_live_status(ctx=operator, db=_mint_db(workspace=ws))
+    assert out["platform_enabled"] is True and out["install"]["armed"] is True
     assert out["used_minutes"] == 12 and out["cap_minutes"] == 100
     blob = str(out)
-    assert "k_secret" not in blob and "s_secret" not in blob  # presence only, never values
+    # Presence only, never values. The two values are words no field name holds: the install card names
+    # its rows by setting key (``retell_webhook_secret``), which the old value "k_secret" was part of.
+    assert "KEYVALUE" not in blob and "SIGNVALUE" not in blob
 
 
 def test_spoken_sentence_grows_one_message(voice_workspace, new_session):

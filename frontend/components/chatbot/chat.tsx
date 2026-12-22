@@ -10,9 +10,10 @@ import { Button } from '@/components/ui/button'
 import { useStudioChat as useChat } from '@/lib/chat/use-studio-chat' // PRD-256: + the turn's receipts; PRD-265: + the paused state on load
 import { usePageContext } from '@/lib/page-context'
 import { MessageWithReceipts as Message } from './message-with-receipts' // PRD-256: the receipts above the reply
+import { ChatStatusAnnouncer } from './chat-status-announcer'
 import { MultimodalInput } from '@/components/proactive/composer-with-suggestion' // PRD-264: its box and controls pause while the AI label is hidden; voice never does. PRD-268: + the suggestion pinned above it in the Auto thread
 import { ArtifactViewer } from './artifact-viewer'
-import { generateTitle } from '@/lib/utils'
+import { generateTitle, generateUUID } from '@/lib/utils'
 import { updateChatTitle } from '@/lib/chat/api'
 import type { ChatMessage, VisibilityType, Artifact, AppUsage, CodeSnippet, DocumentReference, DatabaseResult, RoutingInfo } from '@/types'
 import { apiClient } from '@/lib/api-client'
@@ -30,6 +31,7 @@ import { OnboardingConnectCards } from '@/components/onboarding/onboarding-conne
 import { PowerUpCard } from '@/components/onboarding/power-up-card'
 import { SetupChecklistCard } from '@/components/onboarding/setup-checklist-card'
 import { TrialExhaustedBanner } from '@/components/onboarding/trial-exhausted-banner'
+import { LowCreditsBanner } from '@/components/onboarding/low-credits-banner'
 // PRD-265: the paused code is credits-based. Chat keeps its local name until it is split under the code-shape limit.
 import { CREDITS_EXHAUSTED_CODE as TRIAL_EXHAUSTED_CODE } from '@/lib/credits'
 
@@ -497,7 +499,7 @@ export function Chat({
 
           // Transform emails to the format EmailWidget expects
           const emailList = toolData.emails.map((email: any) => ({
-            id: email.id || email.messageId || crypto.randomUUID(),
+            id: email.id || email.messageId || generateUUID(),
             threadId: email.threadId,
             subject: email.subject || '(No Subject)',
             from: parseEmailAddress(email.from || email.sender),
@@ -639,8 +641,6 @@ export function Chat({
       }
     },
   })
-
-  const regenerate = () => reload()
 
   // PRD-82A US-008: Handle /mission slash command + US-003: Mission mode intercept
   const handleSendMessage = useCallback(
@@ -1006,12 +1006,18 @@ export function Chat({
 
   return (
     <>
+      <ChatStatusAnnouncer isBusy={isTyping} />
       {/* PRD-222 US-014: deterministic exhausted banner (embeds the power-up
           card, no model call). Renders on the exhausted snapshot OR the typed
           trial_exhausted error from the last send. */}
       {trialExhausted && (
         <div className="fixed bottom-28 left-1/2 z-50 -translate-x-1/2 px-4">
           <TrialExhaustedBanner errorCode={errorCode} />
+        </div>
+      )}
+      {!trialExhausted && workspace?.onboarding?.stage !== 'powerup' && (
+        <div className="fixed bottom-20 left-1/2 z-40 w-full max-w-lg -translate-x-1/2 px-4">
+          <LowCreditsBanner errorCode={errorCode} className="shadow-sm" />
         </div>
       )}
       {/* PRD-222 US-013: the power-up card appears once the workspace reaches
@@ -1072,6 +1078,11 @@ export function Chat({
                   {/* Messages */}
                   <div
                     ref={messagesContainerRef}
+                    role="log"
+                    aria-live="polite"
+                    aria-relevant="additions"
+                    aria-busy={isTyping}
+                    aria-label="Chat messages"
                     className="flex-1 w-full overflow-y-scroll overflow-x-hidden overscroll-contain"
                     style={{ overflowAnchor: 'none' }}
                   >
@@ -1083,7 +1094,7 @@ export function Chat({
                           message={message}
                           isLoading={isTyping && index === messages.length - 1}
                           setMessages={setMessages}
-                          regenerate={regenerate}
+                          regenerate={reload}
                           isReadonly={isReadonly}
                           onArtifactSelect={handleArtifactSelect}
                           onLaunchAsMission={handleLaunchPlanAsMission}
@@ -1151,12 +1162,12 @@ export function Chat({
                           >
                             <Target className="h-4 w-4 shrink-0" />
                             <span className="flex-1">Mission Mode — Describe your goal and an AI team will execute it</span>
-                            <button
+                            <button aria-label="Exit Mission Mode"
                               type="button"
                               onClick={() => setMissionMode(false)}
                               className="shrink-0 rounded p-0.5 hover:bg-primary/20 transition-colors"
                             >
-                              <X className="h-3.5 w-3.5" />
+                              <X className="h-3.5 w-3.5" aria-hidden="true" />
                             </button>
                           </motion.div>
                         )}
@@ -1206,7 +1217,14 @@ export function Chat({
               <ResizablePanel defaultSize={35} minSize={20} maxSize={60}>
                 <div className="relative h-full bg-muted dark:bg-background overflow-hidden">
                   <div className="flex h-full flex-col min-w-0">
-                    <div className="flex-1 w-full overflow-y-scroll overflow-x-hidden">
+                    <div
+                      role="log"
+                      aria-live="polite"
+                      aria-relevant="additions"
+                      aria-busy={isTyping}
+                      aria-label="Chat messages"
+                      className="flex-1 w-full overflow-y-scroll overflow-x-hidden"
+                    >
                       <div className="flex flex-col gap-4 px-4 py-4 min-w-0 break-words">
                         {messages.map((message, index) => (
                           <Message
@@ -1215,7 +1233,7 @@ export function Chat({
                             message={message}
                             isLoading={isTyping && index === messages.length - 1}
                             setMessages={setMessages}
-                            regenerate={regenerate}
+                            regenerate={reload}
                             isReadonly={isReadonly}
                             onArtifactSelect={handleArtifactSelect}
                           onLaunchAsMission={handleLaunchPlanAsMission}
@@ -1250,12 +1268,12 @@ export function Chat({
                             >
                               <Target className="h-4 w-4 shrink-0" />
                               <span className="flex-1">Mission Mode — Describe your goal and an AI team will execute it</span>
-                              <button
+                              <button aria-label="Exit Mission Mode"
                                 type="button"
                                 onClick={() => setMissionMode(false)}
                                 className="shrink-0 rounded p-0.5 hover:bg-warning/20 transition-colors"
                               >
-                                <X className="h-3.5 w-3.5" />
+                                <X className="h-3.5 w-3.5" aria-hidden="true" />
                               </button>
                             </motion.div>
                           )}
@@ -1390,12 +1408,12 @@ export function Chat({
                     >
                       <Target className="h-4 w-4 shrink-0" />
                       <span className="flex-1">Mission Mode — Describe your goal and an AI team will execute it</span>
-                      <button
+                      <button aria-label="Exit Mission Mode"
                         type="button"
                         onClick={() => setMissionMode(false)}
                         className="shrink-0 rounded p-0.5 hover:bg-primary/20 transition-colors"
                       >
-                        <X className="h-3.5 w-3.5" />
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
                     </motion.div>
                   )}
@@ -1440,6 +1458,11 @@ export function Chat({
           {!showWelcomeCard && (
             <div
               ref={messagesContainerRef}
+              role="log"
+              aria-live="polite"
+              aria-relevant="additions"
+              aria-busy={isTyping}
+              aria-label="Chat messages"
               className="relative z-10 flex-1 overflow-y-scroll overscroll-contain"
               style={{ overflowAnchor: 'none' }}
             >
@@ -1457,7 +1480,7 @@ export function Chat({
                       message={message}
                       isLoading={isTyping && index === messages.length - 1}
                       setMessages={setMessages}
-                      regenerate={regenerate}
+                      regenerate={reload}
                       isReadonly={isReadonly}
                       onArtifactSelect={handleArtifactSelect}
                       onCodeSelect={handleCodeSelect}
@@ -1513,6 +1536,7 @@ export function Chat({
               <Button
                 variant="outline"
                 size="icon"
+                aria-label="Scroll to latest messages"
                 className="rounded-full shadow-lg"
                 onClick={() => {
                   messagesContainerRef.current?.scrollTo({
@@ -1521,7 +1545,7 @@ export function Chat({
                   })
                 }}
               >
-                <ArrowDown className="h-4 w-4" />
+                <ArrowDown className="h-4 w-4" aria-hidden="true" />
               </Button>
             </motion.div>
           )}
@@ -1559,12 +1583,12 @@ export function Chat({
                     >
                       <Target className="h-4 w-4 shrink-0" />
                       <span className="flex-1">Mission Mode — Describe your goal and an AI team will execute it</span>
-                      <button
+                      <button aria-label="Exit Mission Mode"
                         type="button"
                         onClick={() => setMissionMode(false)}
                         className="shrink-0 rounded p-0.5 hover:bg-primary/20 transition-colors"
                       >
-                        <X className="h-3.5 w-3.5" />
+                        <X className="h-3.5 w-3.5" aria-hidden="true" />
                       </button>
                     </motion.div>
                   )}

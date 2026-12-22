@@ -21,6 +21,7 @@ from core.auth.bearer_registry import (
 )
 from core.auth.clerk import get_clerk_auth
 from core.auth.dependencies import RequestContext, UserContext, clerk_user
+from core.auth.module_key_gate import module_key_gate
 from core.auth.personal_workspace import insert_personal_workspace, seed_new_workspace
 from core.auth.user_link import ensure_user_row
 from core.database.database import SessionLocal
@@ -422,15 +423,20 @@ _LAST_SEEN_CACHE_MAX = 2048
 _last_seen_touched: dict = {}
 # Keyed on the row the Clerk ID names (``core.auth.person``), in the one statement.
 _LAST_SEEN_SQL = (
-    "UPDATE users SET last_sign_in = now() "
+    "UPDATE users "
+    "SET last_sign_in = now(), "
+    "    name = CASE WHEN (name IS NULL OR BTRIM(name) = '') AND CAST(:name AS TEXT) IS NOT NULL "
+    "                THEN CAST(:name AS TEXT) ELSE name END "
     "WHERE id = {person} "
     "  AND (last_sign_in IS NULL "
-    "       OR last_sign_in < now() - make_interval(secs => :age))"
+    "       OR last_sign_in < now() - make_interval(secs => :age) "
+    "       OR ((name IS NULL OR BTRIM(name) = '') AND CAST(:name AS TEXT) IS NOT NULL))"
 )
 
 
-def _touch_last_seen(db, clerk_user_id: Optional[str]) -> None:
-    """Stamp ``users.last_sign_in`` for this caller, at most once per interval.
+def _touch_last_seen(db, clerk_user_id: Optional[str], *, name: Optional[str] = None) -> None:
+    """Stamp ``users.last_sign_in`` and backfill NULL/blank ``users.name`` (PRD-304 Wave 1),
+    at most once per interval.
 
     Best-effort and never fatal: nobody loses a request because a bookkeeping
     write failed, so a failure rolls back (the caller reuses this session for
@@ -442,9 +448,13 @@ def _touch_last_seen(db, clerk_user_id: Optional[str]) -> None:
     seen_at = _last_seen_touched.get(clerk_user_id)
     if seen_at is not None and (now - seen_at) < _LAST_SEEN_THROTTLE_SECONDS:
         return
+    cleaned_name = name.strip()[:255] if isinstance(name, str) and name.strip() else None
     try:
         db.execute(*people.person_statement(
-            _LAST_SEEN_SQL, people.by_clerk_id(clerk_user_id), age=_LAST_SEEN_THROTTLE_SECONDS,
+            _LAST_SEEN_SQL,
+            people.by_clerk_id(clerk_user_id),
+            age=_LAST_SEEN_THROTTLE_SECONDS,
+            name=cleaned_name,
         ))
         db.commit()
     except Exception:
@@ -667,9 +677,7 @@ def _resolve_sdk_key_context(
         )
 
     if not _workspace_exists(db, workspace_id):
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid workspace_id"
-        )
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid workspace_id")
     _assert_workspace_usable(db, workspace_id, is_admin=False)
 
     result = RequestContext(
@@ -677,6 +685,7 @@ def _resolve_sdk_key_context(
         user=UserContext(id=f"sdk:{record.id}", role="service", system_role="service"),
         auth_type="sdk_key",
         api_key_id=str(record.id),
+        module_id=module_key_gate(db, request, record),  # PRD-288 D17: None for a key of no module
     )
     _enrich_log_context(result)
     return result
@@ -791,9 +800,9 @@ def _clerk_context(db, bearer: str, workspace_id: Optional[UUID], admin_all_work
     info = clerk.extract_user_info(claims)
     clerk_uid = info.get("clerk_user_id")
 
-    # Stamp last-seen before any branch below returns, so the admin
-    # console counts admin "__all__" calls as activity too.
-    _touch_last_seen(db, clerk_uid)
+    # Stamp last-seen and backfill NULL/blank users.name before any branch below returns,
+    # so repeat Clerk sign-ins populate display names without extra DB round-trips.
+    _touch_last_seen(db, clerk_uid, name=info.get("name"))
 
     # Determine admin status
     system_role = info.get("system_role") or info.get("role") or "user"

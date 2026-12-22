@@ -27,8 +27,13 @@ describe('S10 studio chrome — no fabricated metrics', () => {
   })
 
   it('the header sub-nav (and its fabricated per-tab counts) is gone — Studio pages compose their own tabs', () => {
-    const src = readFileSync(path.join(ROOT, 'lib/studio-menu.ts'), 'utf8')
-    expect(src).not.toContain('STUDIO_PAGE_TABS')
+    // PRD-288 §9.4: the menu is served by core now; lib/studio-menu.ts is deleted and the
+    // browser's menu code (lib/menu) carries no sub-nav config either.
+    expect(existsSync(path.join(ROOT, 'lib/studio-menu.ts'))).toBe(false)
+    const menuDir = path.join(ROOT, 'lib/menu')
+    const menuSources = readdirSync(menuDir).filter((f) => f.endsWith('.ts')).map((f) => readFileSync(path.join(menuDir, f), 'utf8'))
+    expect(menuSources.length).toBeGreaterThan(0)
+    expect(menuSources.filter((src) => src.includes('STUDIO_PAGE_TABS') || src.includes('slugifyTab'))).toEqual([])
     expect(existsSync(path.join(ROOT, 'components/layout/studio-page-tabs.tsx'))).toBe(false)
     expect(readFileSync(path.join(ROOT, 'components/layout/main-layout.tsx'), 'utf8')).not.toContain('StudioPageTabs')
     expect(readFileSync(path.join(ROOT, 'app/globals.css'), 'utf8')).not.toContain('.sh-tabs')

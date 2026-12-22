@@ -13,13 +13,8 @@ The following files were used as context for generating this wiki page:
 - [orchestrator/requirements-dev.lock](orchestrator/requirements-dev.lock)
 - [orchestrator/requirements-dev.txt](orchestrator/requirements-dev.txt)
 - [orchestrator/requirements.lock](orchestrator/requirements.lock)
-- [orchestrator/tests/test_prd262_agent_opt_worker_image.py](orchestrator/tests/test_prd262_agent_opt_worker_image.py)
 - [orchestrator/tests/test_prd262_media_render_esbuild.py](orchestrator/tests/test_prd262_media_render_esbuild.py)
 - [orchestrator/tests/test_prd262_media_render_stages.py](orchestrator/tests/test_prd262_media_render_stages.py)
-- [services/agent-opt-worker/Dockerfile](services/agent-opt-worker/Dockerfile)
-- [services/agent-opt-worker/overrides.txt](services/agent-opt-worker/overrides.txt)
-- [services/agent-opt-worker/requirements.in](services/agent-opt-worker/requirements.in)
-- [services/agent-opt-worker/requirements.lock](services/agent-opt-worker/requirements.lock)
 - [services/media-render/Dockerfile](services/media-render/Dockerfile)
 - [services/media-render/requirements.lock](services/media-render/requirements.lock)
 - [services/media-render/tests/test_image_esbuild.py](services/media-render/tests/test_image_esbuild.py)
@@ -189,8 +184,8 @@ The provided backend Dockerfile uses multiple stages: a pinned `uv` installer st
 
 The frontend Dockerfile documents a Node 24 Alpine base, a development stage with `npm run dev`, and a production builder that embeds `NEXT_PUBLIC_*` values into the client bundle. The comments warn that these public build-time variables must not contain secrets. [frontend/Dockerfile:1-10](), [frontend/Dockerfile:36-52](), [frontend/Dockerfile:69-110]()
 
-The additional service Dockerfiles establish that `agent-opt-worker` is a separate container for FutureAGI SDKs and that `media-render` assembles rendered media. The supplied Compose excerpt does not show their service definitions, so their Compose profile or dependency wiring is not asserted here. [services/agent-opt-worker/Dockerfile:1-10](), [services/media-render/Dockerfile:1-11]()
+The `media-render` Dockerfile establishes that it is a separate container that assembles rendered media. The supplied Compose excerpt does not show its service definition, so its Compose profile or dependency wiring is not asserted here. [services/media-render/Dockerfile:1-11]()
 
-Sources: [docker-compose.yml:25-44](), [orchestrator/Dockerfile:1-29](), [orchestrator/Dockerfile:44-78](), [frontend/Dockerfile:1-10](), [frontend/Dockerfile:36-52](), [frontend/Dockerfile:69-110](), [services/agent-opt-worker/Dockerfile:1-10](), [services/media-render/Dockerfile:1-11]()
+Sources: [docker-compose.yml:25-44](), [orchestrator/Dockerfile:1-29](), [orchestrator/Dockerfile:44-78](), [frontend/Dockerfile:1-10](), [frontend/Dockerfile:36-52](), [frontend/Dockerfile:69-110](), [services/media-render/Dockerfile:1-11]()
 
 ---

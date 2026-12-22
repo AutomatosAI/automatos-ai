@@ -43,7 +43,8 @@ def test_page_manifest_actions_all_registered():
 
 def test_page_manifest_shape():
     pages = all_pages()
-    assert len(pages) == 12, f"expected the 12 seeded pages, got {len(pages)}"
+    # PRD-300 US-207 added the thirteenth, dashboards.
+    assert len(pages) == 13, f"expected the 13 seeded pages, got {len(pages)}"
 
     keys = [page.key for page in pages]
     assert len(keys) == len(set(keys)), "page keys must be unique"

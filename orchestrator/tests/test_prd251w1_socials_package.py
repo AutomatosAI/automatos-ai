@@ -313,9 +313,9 @@ def test_the_setup_manifest_carries_the_questions_connects_guide_steps_and_repor
 
 
 def _search(monkeypatch, signals: dict) -> dict:
-    instances = [MarketplacePackage(**dict(pkg)) for pkg in PACKAGES]
-    monkeypatch.setattr("services.marketplace_packages.list_packages", lambda db: instances)
+    monkeypatch.setattr("services.marketplace_packages.list_packages", lambda db: [MarketplacePackage(**dict(pkg)) for pkg in PACKAGES])
     monkeypatch.setattr(hp, "_load_workspace", lambda db, workspace_id: None)
+    monkeypatch.setattr("services.marketplace_packages.socials_package_hidden", lambda db, workspace_id: False)  # Socials on
     return asyncio.run(hp.search_packages(SimpleNamespace(), "ws-1", signals))
 
 
@@ -356,12 +356,7 @@ def _marketplace_agent(**overrides):
     return SimpleNamespace(**values)
 
 
-def test_a_clone_keeps_the_marketplace_agents_persona():
-    persona_id = uuid.uuid4()
-    cloned, _name = ci.clone_agent_to_workspace(MagicMock(), uuid.uuid4(), _marketplace_agent(persona_id=persona_id))
-    assert cloned.custom_persona_prompt == AGENTS[DIRECTOR]["custom_persona_prompt"]
-    assert cloned.use_custom_persona is True and cloned.persona_id == persona_id
-    assert cloned.owner_type == "workspace" and cloned.cloned_from_id == 11
+# The clone keeps the marketplace agent's persona: test_prd251w1_rvw1_persona_tenancy.
 
 
 def test_the_remap_never_gives_a_fixed_step_an_agent_and_never_changes_the_marketplace_steps():
@@ -409,10 +404,10 @@ def test_a_template_id_is_unique_across_workspaces_not_only_within_one():
 
 
 def test_the_standalone_playbook_install_takes_its_template_id_the_same_way():
-    # The marketplace Playbooks tab installs one Playbook through its own route;
-    # its per-workspace counter collided on the second workspace (unique index).
-    source = (_ORCH / "api" / "workflow_recipes.py").read_text(encoding="utf-8")
-    assert "free_template_id(db, base_template_id, ctx.workspace_id)" in source
+    # The marketplace Playbooks tab's route (and the action, PRD-299 W4) share one install; its
+    # per-workspace counter collided on the second workspace (unique index).
+    source = (_ORCH / "services" / "playbook_marketplace.py").read_text(encoding="utf-8")
+    assert 'free_template_id(db, listing.template_id.replace("marketplace-", ""), workspace_id)' in source
 
 
 class _Rows:

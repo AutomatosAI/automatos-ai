@@ -102,9 +102,17 @@ def documents_summary(db: Any, workspace_id: Any) -> Optional[str]:
 
 def _key_may(scope: str) -> bool:
     """Any turn but a widget one; a widget turn only when its key holds ``scope``."""
-    from core.security.surface import widget_scopes, widget_turn
+    from core.security.surface import keyed_turn, widget_scopes
 
-    return not widget_turn() or scope in widget_scopes()
+    return not keyed_turn() or scope in widget_scopes()
+
+
+def _rooms_filter() -> str:
+    """PRD-289 §5.6: in a room's turn, only documents no team limits and no person keeps are counted or named."""
+    from core.security.surface import reads_only_the_shared
+    from services.document_key_access import REACHABLE_WHERE
+
+    return f" AND {REACHABLE_WHERE}" if reads_only_the_shared() else ""
 
 
 def _documents_held(db: Any, workspace_id: Any) -> Optional[str]:
@@ -114,12 +122,12 @@ def _documents_held(db: Any, workspace_id: Any) -> Optional[str]:
     # `sqlalchemy` is in sys.modules at that moment.
     from sqlalchemy import text
 
-    from core.security.surface import widget_team, widget_turn
+    from core.security.surface import keyed_turn, widget_team
     from core.team_access import TEAM_FILTER_CLAUSE
 
     # F155: a widget key with a team lock sees its team's documents and the shared ones.
     lock = widget_team()
-    team_filter = f" {TEAM_FILTER_CLAUSE}" if lock else ""
+    team_filter = (f" {TEAM_FILTER_CLAUSE}" if lock else "") + _rooms_filter()
     params = {"ws": str(workspace_id), **({"team": lock} if lock else {})}
     counts = db.execute(
         text(f"SELECT (source_type IS NOT DISTINCT FROM 'agent_output') AS report, count(*) FROM documents "
@@ -128,7 +136,7 @@ def _documents_held(db: Any, workspace_id: Any) -> Optional[str]:
     ).fetchall()
     by_kind = {bool(report): int(n) for report, n in counts}
     # The reports the agents saved are the owner's to read, never a widget visitor's.
-    owners, reports = by_kind.get(False, 0), (0 if widget_turn() else by_kind.get(True, 0))
+    owners, reports = by_kind.get(False, 0), (0 if keyed_turn() else by_kind.get(True, 0))
     if owners + reports == 0:
         return None
     titles = [row[0] for row in db.execute(
@@ -154,7 +162,7 @@ def _holds_a_spreadsheet(db: Any, workspace_id: Any) -> bool:
     from core.team_access import TEAM_FILTER_CLAUSE
 
     lock = widget_team()
-    team_filter = f" {TEAM_FILTER_CLAUSE}" if lock else ""
+    team_filter = (f" {TEAM_FILTER_CLAUSE}" if lock else "") + _rooms_filter()
     params = {"ws": str(workspace_id), **({"team": lock} if lock else {})}
     return bool(db.execute(
         text(f"SELECT EXISTS (SELECT 1 FROM documents WHERE workspace_id = CAST(:ws AS uuid) AND {_READY}"

@@ -300,7 +300,7 @@ def test_measure_writes_the_report_and_the_summary(monkeypatch, tmp_path, capsys
 def test_an_unpublished_image_reports_its_size_only(monkeypatch, tmp_path):
     _fake_registry(monkeypatch, (EDGE["api"]["manifest"], EDGE["api"]["config"]), {})
     out = tmp_path / "x.json"
-    report.main(["measure", "--name", "agent-opt-worker", "--arch", "amd64", "--image", "localhost:5000/x",
+    report.main(["measure", "--name", "voice-tts", "--arch", "amd64", "--image", "localhost:5000/x",
                  "--digest", "sha256:" + "ef" * 32, "--edge", "", "--out", str(out)])
     written = json.loads(out.read_text())
     assert written["delta"] is None and written["edge"] is None

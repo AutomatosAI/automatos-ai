@@ -1,5 +1,5 @@
 // Shared ChannelConnection shape — mirrors orchestrator/api/channels.py
-// list response. Source of truth: settings/ChannelsSettingsTab uses the
+// list response. Settings → Channels (components/settings/sections/channels) uses the
 // same shape; we extracted it here so /lib/sites can reference it
 // without importing UI code.
 
@@ -30,19 +30,14 @@ export interface ChannelConnection {
   updated_at?: string
 }
 
-// Platforms eligible as callback destinations. webhook + imessage +
-// irc are excluded for v1 — we want bidirectional, real-time channels
-// the merchant team monitors.
+// Platforms eligible as callback destinations: the two-way channels a
+// person can connect (GET /api/channels/platforms), without the plain
+// webhook.
 export const CALLBACK_PLATFORMS: readonly ChannelPlatform[] = [
   'slack',
   'telegram',
   'whatsapp',
-  'signal',
   'discord',
-  'teams',
-  'google_chat',
-  'matrix',
-  'line',
 ] as const
 
 export const PLATFORM_LABEL: Record<string, string> = {

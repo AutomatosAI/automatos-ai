@@ -70,6 +70,7 @@ def usage_scope(
     workspace_id: Any = None,
     ask_id: Optional[str] = None,
     charge_class: Optional[str] = None,
+    budget_reservation: Optional[str] = None,
     inherit: bool = True,
 ) -> Iterator[Dict[str, Any]]:
     """Attribute every LLM call made inside the block.
@@ -86,6 +87,8 @@ def usage_scope(
     sets it. ``execution_id`` can span many asks (``chat:<conversation>``).
     ``charge_class`` (``customer`` / ``overhead``) is set by ``LLMManager`` around
     the write of each model call's row, so the credit meter knows what to charge.
+    ``budget_reservation`` (PRD-307) is what that call reserved against its workspace's spending limit, for the
+    same write to delete.
     """
     merged: Dict[str, Any] = dict(current_usage_scope()) if inherit else {}
     for key, value in (
@@ -95,12 +98,16 @@ def usage_scope(
         ("workspace_id", workspace_id),
         ("ask_id", ask_id),
         ("charge_class", charge_class),
+        ("budget_reservation", budget_reservation),
     ):
         if value is not None:
             merged[key] = value
+    from core.services.prompt_registry import collect_prompt_reads  # imported here: that package reads this module
+
     token = _scope_var.set(merged)
     try:
-        yield merged
+        with collect_prompt_reads():  # a stored prompt read in the block is booked on its model call (PRD-294 §4.4)
+            yield merged
     finally:
         try:
             _scope_var.reset(token)

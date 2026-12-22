@@ -1,11 +1,14 @@
 /**
- * PRD-266 P266W3-RVW-1 (D27): the schedule feed now carries a paused scheduled task
- * (`paused: true`, US-018a) so the calendar can grey it. The Calendar tab's badge counts
- * only the work that will run, so pausing a task lowers it, as it did when the feed
- * dropped paused tasks.
+ * PRD-266 P266W3-RVW-1 (D27): the schedule feed carries a paused scheduled task
+ * (`paused: true`, US-018a) so the calendar can grey it, and the Calendar tab's
+ * badge counted only the work that would run.
+ *
+ * PRD-292 D2: the Calendar section carries no count at all, paused or not: it
+ * counted volume and never asked for action. Only Summary (the Needs-you total),
+ * Watchlist and Questions are counted.
  *
  * The shell's data hooks and child tabs are stubbed (the command-center-shell-questions
- * pattern); the focus is the Calendar badge.
+ * pattern); the focus is the Calendar section in the row.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, render, screen } from '@testing-library/react'
@@ -15,8 +18,9 @@ const schedule = vi.hoisted(() => ({ items: [] as unknown[] }))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
   usePathname: () => '/command-center',
-  useSearchParams: () => new URLSearchParams('tab=summary'),
+  useSearchParams: () => new URLSearchParams(),
 }))
+vi.mock('@/components/theme-host/use-sub-entries-drawn', () => ({ useSubEntriesDrawn: () => false }))
 vi.mock('@/hooks/use-activity-api', () => ({
   useActivityStats: () => ({ data: { working_now: 0, needs_attention: 0 } }),
   useActivityFeed: () => ({ data: { total: 0, items: [] } }),
@@ -28,8 +32,11 @@ vi.mock('@/hooks/use-watches-api', () => ({ useWatches: () => ({ data: { total: 
 vi.mock('@/hooks/use-approval-grants', () => ({ useQuestions: () => ({ data: { grants: [] } }) }))
 
 // Stub the child tabs/strips so the shell renders without their dependency trees.
-vi.mock('../stats-strip', () => ({ StatsStrip: () => <div /> }))
-vi.mock('../is-it-working-strip', () => ({ IsItWorkingStrip: () => <div /> }))
+// PRD-292 Wave 2: the head's number strips, period, Refresh and read-only line (prd292-shell-head.test.tsx).
+vi.mock('../numbers-fold', () => ({ CommandCenterNumbers: () => <div /> }))
+vi.mock('../use-command-center-period', () => ({ useCommandCenterPeriod: () => ({ period: '1d', setPeriod: vi.fn() }) }))
+vi.mock('../use-page-refresh', () => ({ usePageRefresh: () => ({ refresh: vi.fn(), refreshing: false, updated: null }) }))
+vi.mock('../viewer-notice', () => ({ ViewerNotice: () => null }))
 vi.mock('../summary-tab', () => ({ SummaryTab: () => <div>summary</div> }))
 vi.mock('../board-tab', () => ({ BoardTab: () => <div>board</div> }))
 vi.mock('../calendar-tab', () => ({ CalendarTab: () => <div>calendar</div> }))
@@ -47,16 +54,16 @@ const PAUSED_TASK = { id: 'task-2', scheduled_task_id: 2, name: 'Weekly digest',
 
 afterEach(() => cleanup())
 
-describe('the Calendar tab badge with a paused task (PRD-266 D27)', () => {
-  it('counts 1 for one active and one paused task', () => {
+describe('the Calendar section carries no count (PRD-292 D2)', () => {
+  it('shows none for one active and one paused task', () => {
     schedule.items = [ACTIVE_TASK, PAUSED_TASK]
     render(<CommandCenterShell />)
-    expect(screen.getByRole('button', { name: /Calendar/ }).textContent).toBe('Calendar1')
+    expect(screen.getByRole('link', { name: /Calendar/ }).textContent).toBe('Calendar')
   })
 
-  it('shows no badge when the only task is paused', () => {
+  it('shows none when the only task is paused', () => {
     schedule.items = [PAUSED_TASK]
     render(<CommandCenterShell />)
-    expect(screen.getByRole('button', { name: /Calendar/ }).textContent).not.toMatch(/\d/)
+    expect(screen.getByRole('link', { name: /Calendar/ }).textContent).not.toMatch(/\d/)
   })
 })

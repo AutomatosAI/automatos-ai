@@ -13,8 +13,8 @@ What is pinned here, one block per finding:
 - a malformed address, or one with a ``?`` or ``#`` part, is a plain refusal;
 - sizes have an upper bound; a model name with a control character is refused; an over-long name from
   the server is left out of the list;
-- the provider count holds the install's own rows only; removing a model reads only names and configs;
-- a seed with no models asks nothing per workspace; the two size settings are in the seed fingerprint.
+- removing a model reads only names and configs (the provider count's route is deleted, PRD-287 US-306);
+- the two size settings are in the seed fingerprint.
 """
 from __future__ import annotations
 
@@ -33,7 +33,6 @@ import pytest
 from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 
-import api.llm_marketplace as mp
 import api.own_server_models as osm
 import api.user_api_keys as uak
 import core.llm.byok_endpoint as be
@@ -41,7 +40,7 @@ import core.llm.key_resolver as kr
 from config import config
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import get_db
-from core.llm import endpoint_check
+from core.llm import endpoint_check, key_check
 from core.llm import own_server_models as own
 from core.llm import providers as registry
 from core.llm.own_server_catalog import sync_own_server_catalog
@@ -51,9 +50,7 @@ from tests.helpers_prd285_w1_own_server import (
     OWN,
     SAVED,
     SAVED_HOST,
-    add_install_model,
     add_workspace,
-    add_workspace_model,
     forget_every_check,
     keys_read_as_stored,
     permitted_context,
@@ -78,8 +75,7 @@ def sessions(monkeypatch):
     monkeypatch.setattr(config, "OWN_MODEL_API_KEY", None)
     keys_read_as_stored(monkeypatch)
     forget_every_check(monkeypatch)
-    for module in (mp, osm):
-        monkeypatch.setattr(module, "_get_available_providers", lambda _db, _ws: {OWN})
+    monkeypatch.setattr(osm, "callable_providers", lambda _db, _ws: {OWN})
     return sqlite_sessions()
 
 
@@ -162,8 +158,8 @@ def test_the_vendor_fit_finds_no_key_for_own_server_from_the_operator_workspace(
 
 @pytest.fixture
 def credential_store_holds_everything(monkeypatch):
-    monkeypatch.setitem(sys.modules, "core.credentials.resolver", types.SimpleNamespace(
-        get_credential_resolver=lambda: SimpleNamespace(get_credential_field=lambda *_a, **_k: "stored-key-example")))
+    monkeypatch.setattr("core.llm.install_credentials.install_credential_data",
+                        lambda _name: {"api_key": "stored-key-example"})
     monkeypatch.setattr(config, "PLATFORM_KEY_WORKSPACE_ID", "")
     monkeypatch.setattr(config, "AUTH_EDITION", "enterprise")
     monkeypatch.setattr(config, "OWN_MODEL_BASE_URL", INSTALL_ADDRESS)
@@ -291,12 +287,12 @@ class _KeysDB:
 @pytest.fixture
 def save(monkeypatch):
     async def _valid(*_a, **_k):
-        return uak.ApiKeyValidation(valid=True, message=uak.KEY_VALID, tested_at=datetime.utcnow())
+        return uak.ApiKeyValidation(valid=True, message=key_check.KEY_VALID, tested_at=datetime.utcnow())
 
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
     monkeypatch.setattr(config, "ENTERPRISE_LLM_PROVIDER", "")
     monkeypatch.setattr(config, "OWN_MODEL_BASE_URL", INSTALL_ADDRESS)
-    monkeypatch.setattr(uak, "_validate_provider_key", _valid)
+    monkeypatch.setattr(uak, "validate_provider_key", _valid)
     monkeypatch.setattr(uak, "get_encryption_service", lambda: SimpleNamespace(
         encrypt=lambda s: f"enc::{s}", decrypt=lambda s: s[5:]))
 
@@ -322,10 +318,10 @@ def test_the_key_check_runs_in_a_worker_thread(monkeypatch):
 
     def _check(*_a):
         ran_on.append(threading.get_ident())
-        return uak.KEY_VALID
+        return key_check.KEY_VALID
 
-    monkeypatch.setattr(uak, "_live_check_for", lambda _provider: _check)
-    result = asyncio.run(uak._validate_provider_key(PAID, "sk-or-example"))
+    monkeypatch.setattr(key_check, "live_check_for", lambda _provider: _check)
+    result = asyncio.run(uak.validate_provider_key(PAID, "sk-or-example"))
     assert result.valid is True and ran_on and ran_on[0] != threading.get_ident()
 
 
@@ -402,16 +398,6 @@ def test_an_over_long_name_from_the_server_is_left_out_of_the_list(monkeypatch, 
     assert [model["model_id"] for model in answer.json()["models"]] == [MODEL]
 
 
-# ── B11: the provider count holds the install's rows only ──────────────────
-
-
-def test_the_provider_count_leaves_out_other_workspaces_own_models(db):
-    add_install_model(db, "install-model")
-    add_workspace_model(db, add_workspace(db, own_server=True), "their-model")
-    counts = {item["provider"]: item["count"] for item in mp.list_providers(db=db)}
-    assert counts[OWN] == 1
-
-
 # ── B12: removing a model reads names and configs only ─────────────────────
 
 
@@ -427,12 +413,8 @@ def test_the_in_use_check_reads_only_each_agents_name_and_model_config(monkeypat
 # ── B13: the seed ──────────────────────────────────────────────────────────
 
 
-def test_a_seed_with_no_models_asks_nothing_per_workspace(monkeypatch, db):
-    import core.llm.bedrock_catalog as bedrock_catalog
-
-    monkeypatch.setattr(bedrock_catalog, "_active_workspace_ids",
-                        lambda *_a, **_k: pytest.fail("the workspaces were looked up"))
-    assert sync_own_server_catalog(db, "")["workspace_installed"] == 0
+# (A seed with no models asked nothing per workspace: the seed no longer installs for any workspace,
+# PRD-287 US-404, so there is no per-workspace step left to skip.)
 
 
 @pytest.mark.parametrize("name", ["CONTEXT_FIT_MARGIN", "OWN_MODEL_MIN_INPUT_TOKENS"])

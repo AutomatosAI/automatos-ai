@@ -64,7 +64,7 @@ export function normalizeSessionToolGroups(raw: unknown): SessionToolGroups | nu
 }
 
 /** The workspace capabilities a session cannot reach (`kind: "workspace"`), messageless rows dropped. Pure. */
-export function workspaceGaps(gaps: SessionToolGapEntry[] | null | undefined): WorkspaceCapabilityGap[] {
+export function workspaceGaps(gaps: readonly SessionToolGapEntry[] | null | undefined): WorkspaceCapabilityGap[] {
   if (!Array.isArray(gaps)) return []
   return gaps.flatMap((gap) => {
     if (gap?.kind !== 'workspace' || !str(gap.message)) return []

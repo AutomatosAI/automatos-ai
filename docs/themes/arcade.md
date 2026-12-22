@@ -22,7 +22,7 @@ Arcade is one of Automatos's own themes: Automatos as a 16-bit role-playing game
 Every number and name it shows is your workspace's own data. Arcade is `automatos/arcade` in the Marketplace.
 
 To install it, see [Installing and choosing a theme](installing-and-choosing.md#get-play-or-hud). Once it's active, it
-draws every page you see. Pages it doesn't redraw, such as the Command Centre, Agents and Settings, are the usual pages
+draws every page you see. Pages it doesn't redraw, such as the Command Center, Agents and Settings, are the usual pages
 inside Arcade's frame, in its colours.
 
 ---
@@ -102,7 +102,7 @@ Automatos Go has an Arcade style of its own, built into the app:
   - the story and the dialogue box, with the message box and hold to talk;
   - a D-pad: **▲ Quests** (the map, with your Board's tickets as quests), **▶ Inventory** (your Deliverables),
     **◀ Chat**, and **▼ Menu**.
-- **Elsewhere:** the Command Centre, sheets and settings appear in Arcade's square windows and pixel type. Auto is
+- **Elsewhere:** the Command Center, sheets and settings appear in Arcade's square windows and pixel type. Auto is
   the same pixel robot, with PAUSE.
 - **Older app versions:** a version of Automatos Go from before the Arcade style paints Arcade's colours on the
   app's usual layout.

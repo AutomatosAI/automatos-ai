@@ -92,7 +92,7 @@ def test_a_card_moved_to_done_names_the_card_and_where_it_went():
     assert moved["action"] == "platform_update_task_status"     # the dispatcher's inner action
     assert (moved["kind"], moved["status"]) == (WRITE, DONE)
     assert moved["subject"] == "#0422" and moved["effect"] == "moved to Done"
-    assert moved["link"] == "/command-center?tab=board&task_id=422"
+    assert moved["link"] == "/command-center/board?task_id=422"
     assert _on_the_board([moved]) == [moved]
 
 

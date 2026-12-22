@@ -1,11 +1,12 @@
 'use client'
 
 /**
- * PRD-268 §6.9, FR-13 — Proactive Auto's switches in Settings → Orchestrator.
+ * PRD-268 §6.9, FR-13 — Proactive Auto's switches, in Settings → Auto (acting on its own) and Settings →
+ * Notifications (Pause suggestions).
  *
- * - `useProactiveSettings` reads GET /api/proactive/settings, the workspace switch and its caps (owners and admins
- *   only: pass `enabled: false` for anyone else, who reads the switch from the workspace instead).
- * - `useChangeProactiveSettings` is PUT /api/proactive/settings `{enabled?, caps?}`.
+ * - `useProactiveSettings` reads GET /api/proactive/settings, the workspace switch and its caps, which every member
+ *   reads (PRD-293 US-214).
+ * - `useChangeProactiveSettings` is PUT /api/proactive/settings `{enabled?, caps?}`, owners and admins.
  * - `useMyProactiveSettings` and `useChangeMyProactiveSettings` are GET and PUT /api/proactive/me, the person's own
  *   "Pause suggestions" (any member).
  *
@@ -90,7 +91,7 @@ function keepMode<T extends { readonly effective_mode: EffectiveMode | null }>(
   return mode === null
 }
 
-/** The workspace switch and its caps; `enabled` false asks nothing (a member reads the switch from the workspace). */
+/** The workspace switch and its caps; `enabled` false asks nothing. */
 export function useProactiveSettings({ enabled = true }: { readonly enabled?: boolean } = {}) {
   const workspaceId = useWorkspaceId()
   return useQuery<ProactiveSettings>({

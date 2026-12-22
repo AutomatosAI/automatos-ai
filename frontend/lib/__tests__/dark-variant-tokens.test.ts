@@ -53,7 +53,6 @@ const DARK_STATE_CLASS = new RegExp(`^(?:dark:(${STATES})|(${STATES}):dark):(${C
 
 const SHEET_ARTIFACT_RATCHET = 'fix — blocked by the code-shape ratchet (SheetArtifact, 236 lines)'
 const MESSAGE_RATCHET = 'fix — blocked by the code-shape ratchet (Message, 409 lines)'
-const POWER_UP_CARD_RATCHET = 'fix — blocked by the code-shape ratchet (PowerUpCard, 222 lines)'
 
 /**
  * file:class pairs the audit could not fix: each sits inside a function over the
@@ -66,7 +65,6 @@ const ALLOWLIST: Record<string, string> = {
   'components/chatbot/sheet-artifact.tsx dark:text-gray-100': SHEET_ARTIFACT_RATCHET,
   'components/chatbot/sheet-artifact.tsx dark:divide-gray-800/70': SHEET_ARTIFACT_RATCHET,
   'components/chatbot/message.tsx dark:text-gray-200': MESSAGE_RATCHET,
-  'components/onboarding/power-up-card.tsx dark:text-emerald-400': POWER_UP_CARD_RATCHET,
 }
 
 /** Parsing every file that carries a dark: class takes a moment; the default 5 s is tight on a busy runner. */

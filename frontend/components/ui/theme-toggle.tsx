@@ -124,8 +124,8 @@ export function ThemeToggle() {
 
   if (!mounted) {
     return (
-      <Button variant="ghost" size="icon" disabled>
-        <Sun className="h-4 w-4" />
+      <Button variant="ghost" size="icon" disabled aria-label="Appearance">
+        <Sun className="h-4 w-4" aria-hidden="true" />
       </Button>
     )
   }
@@ -136,7 +136,7 @@ export function ThemeToggle() {
     <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="icon" className="hover:bg-secondary/80" aria-label="Appearance">
-          <ToneIcon className="h-4 w-4" />
+          <ToneIcon className="h-4 w-4" aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="min-w-[160px]">

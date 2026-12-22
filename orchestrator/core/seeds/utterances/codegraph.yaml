@@ -361,3 +361,42 @@ actions:
     source: authored
   - text: have every github push refresh the code graph
     source: authored
+  platform_codegraph_delete_project:
+  - text: delete the old storefront code project
+    source: example
+  - text: remove the shop repo from the code graph
+    source: example
+  - text: delete the code project shop-api
+    source: authored
+  - text: remove the old repo from the code graph
+    source: authored
+  - text: drop the indexed project called storefront
+    source: authored
+  - text: delete everything indexed for the legacy backend
+    source: authored
+  - text: remove that code project
+    source: authored
+  - text: get rid of the indexed project
+    source: authored
+  - text: I don't need the demo repo indexed anymore, delete it
+    source: authored
+  - text: delete the project from the codegraph
+    source: authored
+  - text: permanently remove the shop-web code project
+    source: authored
+  - text: wipe the index for the old service
+    source: authored
+  - text: remove the indexed repo, I'll index it again later if needed
+    source: authored
+  - text: delete project docs-site from the code graph
+    source: authored
+  - text: take the archived repository out of the code graph
+    source: authored
+  - text: clear out the legacy project and its symbols
+    source: authored
+  - text: delete the code index for that repository
+    source: authored
+  - text: remove the project and its call graph
+    source: authored
+  - text: delete the project named admin-tools
+    source: authored

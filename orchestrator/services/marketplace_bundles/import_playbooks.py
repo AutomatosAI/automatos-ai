@@ -24,8 +24,9 @@ approved marketplace agent: ``{slug}`` a seeded one, ``{item}`` the Cloud agent 
 doesn't (``{name}`` never does) leaves its step with no agent, ``needs_helper`` and ``agent_name`` its name
 (F223's shape, ``cascade_installer._unpin_foreign_helpers``), and is recorded in the mapping's
 ``unresolved`` as a helper (an ``{item}`` one with its agent's externalId); the Playbook is still
-written. The row is checked with the model's own three validators (the seed's ``_validate``) before
-anything is written.
+written. A step keeps every key of its bundle step, its review gate (PRD-298) among them. The row is checked
+with the model's own three validators (the seed's ``_validate``) before anything is written; the steps' check
+refuses a review gate that could not work (``core/playbook_review_gate.review_gate_problem``).
 
 Never touched: a row without a mapping (seeded, operator-made or submitted here) and a workspace's copy of a
 Cloud row. A REFUSED Playbook writes nothing: its mapping naming a row that is no longer a marketplace
@@ -38,7 +39,7 @@ from __future__ import annotations
 import logging
 from copy import deepcopy
 from types import MappingProxyType
-from typing import Any, Dict, Iterable, Mapping, NamedTuple, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, Mapping, NamedTuple, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -68,6 +69,8 @@ NOT_VALID = "It isn't a Playbook this install can run: {problem}"
 BAD_VERSION = "Its version can't be recorded here."
 
 NO_NAMES: Mapping[str, str] = MappingProxyType({})
+# Finds the agent row a Playbook's reference names, or None.
+AgentFinder = Callable[[Session, Mapping[str, Any]], Optional[LocalAgent]]
 
 
 class PlaybookParts(NamedTuple):
@@ -133,12 +136,18 @@ def _refusal(
     return TEMPLATE_ID_HELD if held is not None else None
 
 
-def resolved_parts(db: Session, body: Mapping[str, Any], agent_names: Mapping[str, str] = NO_NAMES) -> PlaybookParts:
+def resolved_parts(
+    db: Session, body: Mapping[str, Any], agent_names: Mapping[str, str] = NO_NAMES,
+    find_agent: Optional[AgentFinder] = None,
+) -> PlaybookParts:
     """The playbook object's steps with their agents found here, its recommended agents and the helpers
-    that didn't resolve (each agent the steps name, in the order they first name it)."""
+    that didn't resolve (each agent the steps name, in the order they first name it). ``find_agent`` finds the
+    row a reference names: by default a Marketplace agent (``resolve.agent_for_ref``); a module's Playbook finds
+    the module's own agents (``module_items``, PRD-290 §5.2)."""
+    finder = find_agent or agent_for_ref
     refs = body["agents"]
     named = _distinct(step[STEP_AGENT] for step in body["steps"] if step.get(STEP_AGENT) is not None)
-    found = {local_id: agent_for_ref(db, refs[local_id]) for local_id in named}
+    found = {local_id: finder(db, refs[local_id]) for local_id in named}
     return PlaybookParts(
         steps=tuple(_stored_step(step, refs, found, agent_names) for step in body["steps"]),
         recommended=_distinct(found[local_id].name for local_id in named if found[local_id] is not None),

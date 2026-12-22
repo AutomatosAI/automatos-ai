@@ -32,18 +32,25 @@ from starlette.concurrency import run_in_threadpool
 logger = logging.getLogger(__name__)
 
 # The calls a how-to question never makes: an agent and what it carries, a connection, the board's
-# work, the brand kit and the settings.
+# work, the brand kit, the settings and a module's records.
 REFUSED_ON_A_QUESTION = frozenset({
     "platform_create_agent", "platform_update_agent", "platform_delete_agent", "platform_configure_agent_heartbeat",
     "platform_assign_tool_to_agent", "platform_unassign_tool_from_agent", "platform_assign_plugin_to_agent",
     "platform_assign_skill_to_agent", "platform_unassign_skill_from_agent", "platform_install_plugin",
     "platform_uninstall_plugin", "platform_install_skill", "platform_install_marketplace_agent",
-    "platform_install_package", "platform_install_model", "platform_connect_channel", "platform_revoke_api_key",
+    "platform_install_package", "platform_connect_channel", "platform_revoke_api_key",
     "platform_create_task", "platform_assign_task", "platform_create_mission", "platform_schedule_task",
     "platform_schedule_playbook", "platform_update_system_setting", "platform_update_workspace_settings",
     "platform_update_brand_kit", "platform_propose_brand_kit", "platform_save_approved_brand_kit",
     "platform_create_workspace_skill", "platform_update_skill", "platform_set_skill_script_execution",
     "platform_connect_app", "platform_disconnect_app",  # PRD-286 Wave 4: a connection, as the channel's
+    "platform_change_module_page",  # PRD-288 Wave 3: a module's page, as a setting
+    "platform_save_dashboard",  # PRD-300 US-113: a dashboard, as a module's page
+    "platform_draft_dashboard", "platform_compose_dashboard",  # PRD-300 US-206 & PRD-311 W4: dashboard draft
+    "platform_change_dashboard",  # PRD-300 (13 Dec): a change handed over as a draft, as the draft
+    "platform_update_dashboard", "platform_delete_dashboard", "platform_restore_dashboard_version",  # 15 Dec
+    "platform_create_module_record", "platform_change_module_record",  # PRD-290 US-104: a module's records
+    "platform_create_room",  # PRD-312 US-312-02: a how-to question never opens a room
 })
 ANSWER_IT = ("The owner asked a question, {asked}, not for a change. Nothing was changed. Answer it in words: how "
              "and where they do it themselves, in the product. Then offer to do it for them; if they say yes in "
@@ -61,7 +68,7 @@ _REQUEST = re.compile(r"\b(?:can|could|would|will)\s+you\b|(?<!how )\b(?:can|cou
                       r"|\bplease\b|\bgo ahead\b|\bdo it\b|\bfor (?:me|us)\b"
                       r"|\bi(?:['’]d| would) like you to\b|\bi want you to\b|\bset (?:it|that|this) up\b", re.I)
 _INSTRUCTION = re.compile(r"^\s*(?:give|add|connect|assign|make|create|set|update|change|install|remove|delete|put|"
-                          r"use|send|upload|attach|switch|turn|move|start|run|file|draft|write|build|let['’]?s)\b",
+                          r"use|send|upload|attach|switch|turn|move|start|open|spin\s+up|run|file|draft|write|build|let['’]?s)\b",
                           re.I)
 _SENTENCES = re.compile(r"(?<=[.!?])\s+|\n+")
 

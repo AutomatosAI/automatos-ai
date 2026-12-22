@@ -1,18 +1,20 @@
 """Agent CRUD handlers for PlatformActionExecutor."""
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from uuid import UUID
 
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from modules.tools.discovery.agent_listing import (
-    assigned_skills, assigned_tools, runs_on, runtime_of as _runtime_of, tool_and_skill_counts,
-)
+from modules.tools.discovery.actions_agent_create import AGENT_TYPES, DEFAULT_AGENT_TYPE
+from modules.tools.discovery.agent_listing import assigned_skills, assigned_tools, runs_on, runtime_of as _runtime_of, tool_and_skill_counts
+from modules.tools.discovery.agent_key_writes import CREATE, DELETE, UNASSIGN_SKILL, UPDATE, a_keys_agent_write
 from modules.tools.discovery.agent_made_by import describes_the_agent, lists_the_team
+from modules.tools.discovery.agent_model_checks import model_change_refusal, model_not_offered, validate_update_model
 from modules.tools.discovery.agent_profiles import profiles_of
 from modules.tools.discovery.agent_runtime import sets_the_runtime_on_create, sets_the_runtime_on_update
+from modules.tools.discovery.agent_thinking_level import sets_the_thinking_level_on_update
 from services.session_capability_gaps import agent_session_view
 
 logger = logging.getLogger(__name__)
@@ -24,9 +26,12 @@ def _visitor_view(agent: Any) -> Dict[str, Any]:
     return {"name": agent.name, "description": (agent.description or "")[:200], "status": agent.status}
 
 
-def _widget_turn() -> bool:
-    from core.security.surface import widget_turn
-    return widget_turn()
+def _seen_as_a_visitor() -> bool:
+    """A key's turn reads an agent as a visitor, unless its server key holds agents:read (PRD-299 US-103)."""
+    from core.auth.scopes import AGENTS_READ
+    from core.security.surface import visitor_view
+
+    return visitor_view(AGENTS_READ)
 
 
 @lists_the_team  # F244: whether each can run now; FX-012: who made it, and when
@@ -40,8 +45,13 @@ async def list_agents(db: Session, workspace_id: UUID, params: Dict[str, Any]) -
         query = query.filter(Agent.status == status_filter)
 
     agents = query.order_by(Agent.id).all()
-    if _widget_turn():
+    if _seen_as_a_visitor():
         return {"success": True, "agents": [_visitor_view(a) for a in agents], "count": len(agents)}
+    return _owners_rows(db, agents)
+
+
+def _owners_rows(db: Session, agents: List[Any]) -> Dict[str, Any]:
+    """platform_list_agents's answer as the owner reads it: each agent's row."""
     tool_counts, skill_counts = tool_and_skill_counts(db, [a.id for a in agents])
 
     agent_list = []
@@ -61,7 +71,7 @@ async def list_agents(db: Session, workspace_id: UUID, params: Dict[str, Any]) -
             # PRD-234: which lane runs this agent — 'cli' = the user's own Claude Code
             # session on their machine, 'api' = a platform-run model.
             "runtime": _runtime_of(cfg),
-            "working_directory": cfg.get("working_directory") if isinstance(cfg, dict) else None,
+            **_where_it_works(cfg),
             "temperature": mc.get("temperature"),
             "tools_count": tool_counts.get(a.id, 0),
             "skills_count": skill_counts.get(a.id, 0),
@@ -78,6 +88,16 @@ async def list_agents(db: Session, workspace_id: UUID, params: Dict[str, Any]) -
         "agents": agent_list,
         "count": len(agent_list),
     }
+
+
+def _where_it_works(cfg: Any) -> Dict[str, Any]:
+    """A session agent's working directory, a folder on the computer its CLI host runs on. PRD-299: never
+    on a server key's turn: the path is that computer's, and names its person's account there."""
+    from core.security.surface import server_key_turn
+
+    if server_key_turn():
+        return {}
+    return {"working_directory": cfg.get("working_directory") if isinstance(cfg, dict) else None}
 
 
 @describes_the_agent  # FX-012: who made it and how it runs; N15-6: whether it can run now
@@ -104,7 +124,7 @@ async def get_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> 
     agent = query.first()
     if not agent:
         return {"success": False, "error": "Agent not found"}
-    if _widget_turn():
+    if _seen_as_a_visitor():
         return {"success": True, "agent": _visitor_view(agent)}
     described = {"success": True, "agent": _described(db, agent)}
     return {**described, "same_name": same_name} if same_name else described
@@ -148,23 +168,6 @@ def _described(db: Session, agent: Any) -> Dict[str, Any]:
         "created_at": agent.created_at.isoformat() if agent.created_at else None,
         "updated_at": agent.updated_at.isoformat() if agent.updated_at else None,
     }
-
-
-def _model_not_offered(route: Any, model_id: str) -> Optional[str]:
-    """Why an agent cannot run on ``model_id``, given its catalog ``route``; None when it can.
-
-    F141: every chat writer of an agent's model asks what the Model tab asks. An
-    id the catalog does not have (PRD-223 W1) or a route its provider no longer
-    offers (PRD-239 S5) never becomes an agent's model: every turn on it fails.
-    """
-    if route is None:
-        return f"Model '{model_id}' is not in the catalog"
-    if (getattr(route, "status", None) or "active") == "deprecated":
-        from core.llm import providers as registry
-
-        spec = registry.get_spec(route.serving_provider)
-        return f"Model '{model_id}' is no longer offered by {spec.label if spec else route.serving_provider}"
-    return None
 
 
 def _namesakes_refusal(namesakes: List[Any]) -> str:
@@ -213,20 +216,21 @@ def _resolve_create_model_config(db: Session, workspace_id: UUID, params: Dict[s
     """Build a new agent's ``model_config``. PRD-223 W1: the catalog is the sole
     authority on an explicit ``model_id``; an unknown or retired one falls back
     to the workspace default instead of failing the create (F141 told in the
-    result, not silently). Returns ``(model_config, model_note, error)`` —
-    ``error`` is a ready-to-return failure dict, or ``None``."""
-    from core.llm.new_agent_model import new_agent_model_config
+    result, not silently). A named model then passes the policy gate and the save's
+    own rule (PRD-287 US-501: inside the owner's limit, on a provider this workspace
+    can call). Returns ``(model_config, model_note, error)``: ``error`` is a
+    ready-to-return failure dict, or ``None``."""
+    from services.workspace_default_model import workspace_new_agent_model_config
 
-    model_config: Dict[str, Any] = new_agent_model_config()  # N13-8 (F415): Settings > Orchestrator, fitted
+    model_config: Dict[str, Any] = workspace_new_agent_model_config(db, workspace_id)  # PRD-287 D23: Auto's model
     model_id = params.get("model_id") or params.get("model")  # back-compat
-    model_note = None
+    model_note, named = None, False
     if model_id:
         from api.llm_marketplace import route_for_workspace
-        from core.llm.model_policy import check_model_for_agent
 
         # PRD-285: a model on your own model server only through the row for the server serving this workspace
         resolved = route_for_workspace(db, model_id, params.get("provider"), workspace_id)
-        not_offered = _model_not_offered(resolved, model_id)
+        not_offered = model_not_offered(resolved, model_id)
         if not_offered:
             default_id = model_config.get("model_id")
             logger.warning(
@@ -235,18 +239,33 @@ def _resolve_create_model_config(db: Session, workspace_id: UUID, params: Dict[s
             )
             model_note = f"{not_offered} — the agent uses the workspace default ({default_id}) instead."
         else:
-            allowed, reason = check_model_for_agent(
-                db, workspace_id, model_id, orchestrator_seat=False,
-                provider=resolved.serving_provider,
-            )
-            if not allowed:
-                return None, None, {"success": False, "error": f"Model rejected: {reason}"}
-            model_config["model_id"] = model_id
-            model_config["provider"] = resolved.serving_provider  # PRD-236 W1: the route, never the vendor
+            error = _named_model_refusal(db, workspace_id, model_id, resolved, params.get("provider"))
+            if error:
+                return None, None, error
+            model_config.update(model_id=model_id, provider=resolved.serving_provider)  # PRD-236 W1: the route
+            named = True
+    if not named:
+        from services.model_limit import refusal as outside_the_limit  # PRD-287 US-401: the default too
+        outside = outside_the_limit(db, workspace_id, model_config.get("provider"), model_config.get("model_id"))
+        if outside:
+            return None, None, {"success": False, "error": outside}
     temperature = params.get("temperature")
     if temperature is not None:
         model_config["temperature"] = max(0.0, min(2.0, float(temperature)))
     return model_config, model_note, None
+
+
+def _named_model_refusal(db: Session, workspace_id: UUID, model_id: str, route: Any,
+                         requested_provider: Optional[str]) -> Optional[Dict[str, Any]]:
+    """Why a new agent may not be made on the model it names: the policy gate (PRD-223), then the save's
+    own rule for a new model (``agent_model_checks.model_change_refusal``), which may offer the key card."""
+    from core.llm.model_policy import check_model_for_agent
+
+    allowed, reason = check_model_for_agent(db, workspace_id, model_id, orchestrator_seat=False,
+                                            provider=route.serving_provider)
+    if not allowed:
+        return {"success": False, "error": f"Model rejected: {reason}"}
+    return model_change_refusal(db, workspace_id, route, current=(None, None), requested_provider=requested_provider)
 
 
 def _create_agent_success_response(agent: Any, name: str, model_config: Dict[str, Any],
@@ -291,6 +310,24 @@ def _apply_create_org_fields(db: Session, workspace_id: UUID, agent: Any, params
     return None
 
 
+AGENT_TYPE_NOT_ONE = "agent_type must be one of {types}; {given!r} is not one. No agent was created."
+GIVEN_CHARS = 100  # how much of a refused agent_type the refusal repeats
+
+
+def _agent_type_of(params: Dict[str, Any]) -> Tuple[str, Optional[Dict[str, Any]]]:
+    """(the new agent's type, or the refusal): the default when none, or null, is given;
+    refused when it is not one of the declared types."""
+    given = params.get("agent_type")
+    if given is None:
+        return DEFAULT_AGENT_TYPE, None
+    if given not in AGENT_TYPES:
+        said = given[:GIVEN_CHARS] if isinstance(given, str) else given
+        return DEFAULT_AGENT_TYPE, {"success": False, "error": AGENT_TYPE_NOT_ONE.format(
+            types=", ".join(AGENT_TYPES), given=said)}
+    return given, None
+
+
+@a_keys_agent_write(CREATE)  # PRD-299 Wave 2: a server key's create, by the key's rules
 @sets_the_runtime_on_create  # FX-016: runtime api | cli (a Claude Code session), else DEFAULT_AGENT_RUNTIME
 async def create_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     from core.models import Agent
@@ -303,7 +340,9 @@ async def create_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
     if refusal:
         return refusal
 
-    agent_type = params.get("agent_type", "chatbot")
+    agent_type, refusal = _agent_type_of(params)
+    if refusal:
+        return refusal
     description = params.get("description", "")
     system_prompt = params.get("system_prompt")
     tags = params.get("tags")
@@ -350,36 +389,6 @@ async def create_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
     return _create_agent_success_response(agent, name, model_config, system_prompt, model_note)
 
 
-def _validate_update_model(db: Session, workspace_id: UUID, agent: Any, params: Dict[str, Any]):
-    """F141: a new model is checked before anything changes, as create_agent and
-    the Model tab check it (previously stored any string, provider guessed by
-    substring). Returns ``(route, error)`` — ``error`` is a ready-to-return
-    failure dict, or ``None`` when there is no ``model_id`` edit or it passes."""
-    model_id = params.get("model_id")
-    if not model_id:
-        return None, None
-    from api.llm_marketplace import route_for_workspace
-    from core.llm.model_policy import check_model_for_agent
-
-    route = route_for_workspace(db, model_id, params.get("provider"), workspace_id)  # PRD-285: the serving server's row
-    not_offered = _model_not_offered(route, model_id)
-    if not_offered:
-        current = (agent.model_config or {}).get("model_id") or "the default model"
-        return None, {
-            "success": False,
-            "error": (f"{not_offered}, so '{agent.name}' keeps {current}. "
-                      "Use a model that platform_list_workspace_models lists."),
-        }
-    allowed, reason = check_model_for_agent(
-        db, workspace_id, model_id,
-        orchestrator_seat=agent.name == "Auto" and bool(getattr(agent, "is_system_agent", False)),
-        provider=route.serving_provider,
-    )
-    if not allowed:
-        return None, {"success": False, "error": f"Model rejected: {reason}"}
-    return route, None
-
-
 def _validate_update_manager(db: Session, workspace_id: UUID, agent: Any, params: Dict[str, Any]):
     """#831: a bad manager (cross-workspace, self, or a cycle) is also checked
     before anything changes — same rule the REST API uses, for the same
@@ -397,7 +406,7 @@ def _validate_update_manager(db: Session, workspace_id: UUID, agent: Any, params
 
 
 def _apply_basic_and_model_fields(agent: Any, params: Dict[str, Any], model_id: Optional[str], route: Any) -> List[str]:
-    """Name/description/status and the model/temperature edit; return the change log."""
+    """Name/description and the model/temperature edit; return the change log (the status is ``_set_status``)."""
     changes: List[str] = []
     if params.get("new_name"):
         agent.name = params["new_name"]
@@ -405,10 +414,6 @@ def _apply_basic_and_model_fields(agent: Any, params: Dict[str, Any], model_id: 
     if params.get("description") is not None:
         agent.description = params["description"]
         changes.append("description updated")
-    if params.get("status"):
-        agent.status = params["status"]
-        changes.append(f"status -> '{params['status']}'")
-
     temperature = params.get("temperature")
     if model_id or temperature is not None:
         mc = dict(agent.model_config or {})
@@ -469,14 +474,31 @@ def _apply_update_fields(agent: Any, params: Dict[str, Any], model_id: Optional[
     )
 
 
+def _set_status(db: Session, agent: Any, params: Dict[str, Any]) -> Tuple[List[str], Optional[Dict[str, Any]]]:
+    """The status edit, through the one setter the update route uses (PRD-290 US-103): its change log, or the
+    refusal, when the status belongs to the agent's module."""
+    from services.agent_status import StatusRefused, set_agent_status
+
+    status = params.get("status")
+    if not status:
+        return [], None
+    try:
+        set_agent_status(db, agent, status)
+    except StatusRefused as refused:
+        return [], {"success": False, "error": refused.message, "agent_id": agent.id}
+    return [f"status -> '{status}'"], None
+
+
+@a_keys_agent_write(UPDATE)  # PRD-299 Wave 2
 @sets_the_runtime_on_update  # FX-016: runtime api → cli, a session's CLI and model
+@sets_the_thinking_level_on_update  # PRD-293 D26 as amended 18 Dec 2026: every agent's own level
 async def update_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     agent, err = _resolve_agent(db, workspace_id, params)
     if err:
         return err
 
     model_id = params.get("model_id")
-    route, model_error = _validate_update_model(db, workspace_id, agent, params)
+    route, model_error = validate_update_model(db, workspace_id, agent, params)
     if model_error:
         return model_error
 
@@ -484,7 +506,10 @@ async def update_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
     if org_error:
         return org_error
 
-    changes = _apply_update_fields(agent, params, model_id, route, reports_to_provided, manager_id)
+    status_changes, status_error = _set_status(db, agent, params)  # before any other field: a refusal changes nothing
+    if status_error:
+        return status_error
+    changes = status_changes + _apply_update_fields(agent, params, model_id, route, reports_to_provided, manager_id)
 
     if not changes:
         from modules.tools.discovery.action_registry import nothing_changed
@@ -503,6 +528,7 @@ async def update_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
     }
 
 
+@a_keys_agent_write(DELETE)  # PRD-299 Wave 2: never a protected agent
 async def delete_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Delete an agent. Requires confirmation (handled by execute()). A name is read as
     one agent's (agent_binding: the whole name, else the one name containing it); a name
@@ -598,6 +624,7 @@ async def get_agent_heartbeat(db: Session, workspace_id: UUID, params: Dict[str,
     }
 
 
+@a_keys_agent_write(UNASSIGN_SKILL)  # PRD-299 Wave 2
 async def unassign_skill_from_agent(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Remove a skill assignment from an agent. Idempotent — no-op if not assigned."""
     from sqlalchemy import and_

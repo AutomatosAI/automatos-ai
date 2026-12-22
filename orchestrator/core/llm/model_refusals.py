@@ -12,7 +12,10 @@ chat turn, a board task and a mission step all record it, in two places:
 - The catalog route (serving provider + model id) becomes ``deprecated``, the
   state PRD-239 S5 defines, for every workspace: a provider's catalog is the same
   for all of them. A catalog sync that lists the model again makes it active
-  (Sync is manual today).
+  (Sync is manual today). Only the install's rows (no workspace) are retired, and
+  only by a refusal on the install's key: a refusal on a workspace's own key says
+  what that key may call, and a workspace's key adds, it never takes away
+  (PRD-287 R9).
 - The agent carries ``model_config.unavailable`` when the refused id is its own
   model. That covers an id no catalog row serves, which the first record cannot
   mark (BEANCOUNTER's), and an agent whose stored provider is a legacy vendor
@@ -49,30 +52,49 @@ def is_the_agents_model(configured: Optional[str], called: Optional[str]) -> boo
 def remembers_refusals(provider: Optional[str]) -> bool:
     """Is a refusal from ``provider`` remembered? Not from your own model server (PRD-285 B11): its
     "no such model" means a mistyped name or another model loaded, never a model gone from a
-    catalogue, so the row keeps its status and the agent is not marked."""
+    catalogue, so the row keeps its status and the agent is not marked. Not from any provider whose
+    model names are the customer's own either (``names_as_given``: an Azure deployment, PRD-287
+    US-204): its "no such deployment" is about one workspace's resource, and the rows of that name are
+    each workspace's own, so one workspace's refusal never retires another's deployment."""
     from core.llm.providers import KIND_OWN, get_spec
 
     spec = get_spec(provider)
-    return not (spec is not None and spec.kind == KIND_OWN)
+    return not (spec is not None and (spec.kind == KIND_OWN or spec.names_as_given))
+
+
+def _retire_route(db: Any, provider: str, model: str, own_key: bool) -> int:
+    """Deprecate the install's row of ``model`` on ``provider`` (no workspace), for a refusal on the
+    install's key; nothing for one on a workspace's own key (R9). The rows retired."""
+    if own_key:
+        return 0
+    return db.execute(
+        text("UPDATE llm_models SET status = 'deprecated', updated_at = now() "
+             "WHERE serving_provider = :provider AND model_id = :model AND workspace_id IS NULL "
+             "AND status <> 'deprecated'"),
+        {"provider": provider, "model": model},
+    ).rowcount
 
 
 @off_loop
-def record_model_refusal(*, agent_id: Optional[int], provider: str, model: str, said: str) -> None:
+def record_model_refusal(*, agent_id: Optional[int], provider: str, model: str, said: str,
+                         own_key: bool = False) -> None:
     """Record a definitive refusal. Best effort (F105): off the event loop, in its
     own session, and never raised into the call that was refused. Nothing is
-    recorded for a provider whose refusals are not remembered (``remembers_refusals``)."""
+    recorded for a provider whose refusals are not remembered (``remembers_refusals``).
+    ``own_key``: the refused call ran on the workspace's own key, so the shared row
+    is left as it is (``_retire_route``); the agent is stamped either way.
+
+    When this record retired the row (its UPDATE changes only a row not yet deprecated), each
+    workspace with an agent on the model is told once it is committed (PRD-287 US-406)."""
     from core.database.database import SessionLocal
+    from core.llm.model_notice import tell_models_retired
 
     if not remembers_refusals(provider):
         logger.info("[model-refusal] %s's answer about %s is not remembered", provider, model)
         return
     db = SessionLocal()
     try:
-        routes = db.execute(
-            text("UPDATE llm_models SET status = 'deprecated', updated_at = now() "
-                 "WHERE serving_provider = :provider AND model_id = :model AND status <> 'deprecated'"),
-            {"provider": provider, "model": model},
-        ).rowcount
+        routes = _retire_route(db, provider, model, own_key)
         stamped = False
         if agent_id:
             configured = db.execute(
@@ -93,6 +115,8 @@ def record_model_refusal(*, agent_id: Optional[int], provider: str, model: str, 
             "[model-refusal] %s refused %s for good (%s): %d route row(s) deprecated; agent %s %s",
             provider, model, said[:200], routes or 0, agent_id, "stamped" if stamped else "not stamped",
         )
+        if routes:
+            tell_models_retired(db, ((provider, model),))  # never raises
     except Exception:  # noqa: BLE001 — a record must never be why a turn fails differently
         db.rollback()
         logger.warning("[model-refusal] could not record %s refusing %s", provider, model, exc_info=True)
@@ -113,11 +137,24 @@ def unavailable_reason(db: Any, agent: Any) -> Optional[str]:
     if not isinstance(config, Mapping) or not config.get("model_id"):
         return None
     model = str(config["model_id"])
-    stamp = config.get(UNAVAILABLE_KEY)
-    refused = isinstance(stamp, Mapping) and stamp.get("model_id") == model
-    if not refused and not _route_is_retired(db, config.get("provider"), model):
+    if not refusal_stamped(config) and not _route_is_retired(db, config.get("provider"), model):
         return None
-    return f"{getattr(agent, 'name', None) or 'The agent'}'s model {model} is not available from its provider"
+    return unavailable_sentence(getattr(agent, "name", None), model)
+
+
+def refusal_stamped(config: Optional[Mapping[str, Any]]) -> bool:
+    """Does ``config`` (an agent's model_config) carry a provider's refusal of its own model? A stamp
+    that names another model is void."""
+    if not isinstance(config, Mapping) or not config.get("model_id"):
+        return False
+    stamp = config.get(UNAVAILABLE_KEY)
+    return isinstance(stamp, Mapping) and stamp.get("model_id") == str(config["model_id"])
+
+
+def unavailable_sentence(agent_name: Optional[str], model: str) -> str:
+    """"<agent>'s model <model> is not available from its provider": the one wording, for the chat's
+    routing (``unavailable_reason``) and for the list of agents that cannot run (PRD-287 §4.7)."""
+    return f"{agent_name or 'The agent'}'s model {model} is not available from its provider"
 
 
 def _route_is_retired(db: Any, provider: Optional[str], model: str) -> bool:

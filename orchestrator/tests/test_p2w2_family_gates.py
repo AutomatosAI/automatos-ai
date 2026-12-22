@@ -62,8 +62,9 @@ REPRESENTATIVES = [
     ("S4", "api/missions.py", r'"/approval-policy"', "workspace:manage", "admin"),
     # ---- S5 · content plane (documents, knowledge, deliverables) ----------
     ("S5", "api/documents.py", r'"/upload"', "documents:create", "editor"),
-    # C.2's marquee consequence dies here: deliverable delete is owner/admin.
-    ("S5", "api/deliverables.py", r'"/\{deliverable_id\}"', "documents:delete", "admin"),
+    # PRD-304 Wave 2: route-level check enforces documents:delete (owner/admin) OR
+    # editor deleting their own unshared draft deliverable; viewer stays 403 at gate.
+    ("S5", "api/deliverables.py", r'"/\{deliverable_id\}"', "documents:create", "editor"),
     ("S5", "api/documents.py", r'"/\{document_id\}"', "documents:delete", "admin"),
     ("S5", "api/knowledge_graph.py", r'"/graph/build"', "knowledge:create", "editor"),
     ("S5", "api/knowledge_graph.py", r'"/graph"', "knowledge:delete", "admin"),
@@ -72,7 +73,7 @@ REPRESENTATIVES = [
     # Viewer cannot mint API keys, rewire integrations, or edit settings.
     ("S6", "api/api_keys.py", r'""', "workspace:manage", "admin"),
     ("S6", "api/workspaces.py", r'"/current/integrations"', "workspace:manage", "admin"),
-    ("S6", "api/system_settings.py", r'"/"', "workspace:manage", "admin"),
+    ("S6", "api/system_settings.py", r'"/bulk-update"', "workspace:manage", "admin"),
     ("S6", "api/channels.py", r'""', "workspace:manage", "admin"),
 ]
 
@@ -130,11 +131,10 @@ def test_representative_route_wiring_and_semantics(story, module, path_re, perm,
 
 def test_read_shaped_posts_stay_viewer_reachable():
     """Deliberate exceptions, documented: a handful of POST routes are pure
-    queries/telemetry (search, retrieval, cost estimation) — they carry
+    queries/telemetry (search, retrieval) — they carry
     ``<resource>:read`` so a viewer's read-only surface keeps working. The
     sweep still requires the marker; this pins the deliberate strings."""
     for module, path_re, perm in [
-        ("api/models_endpoints.py", r'"/estimate-cost"', "agents:read"),
         ("api/query.py", r'"/platform-help"', "agents:read"),
         # Per-user notification state stays reachable for every member,
         # including viewers (members:read = "is a member of this workspace").

@@ -106,6 +106,8 @@ def _security_baseline(monkeypatch):
     monkeypatch.setattr(cfg, "S3_VECTORS_ENABLED", False)
     monkeypatch.setattr(cfg, "CLERK_JWKS_URL", "https://x/.well-known/jwks.json")
     monkeypatch.setattr(cfg, "CLERK_SECRET_KEY", "sk_test")
+    # saas starts only with sign-in on, the value a saas process reads from its environment.
+    monkeypatch.setattr(cfg, "REQUIRE_AUTH", True)
     monkeypatch.setattr(cfg, "DEFAULT_WORKSPACE_ID", "00000000-0000-0000-0000-0000000000aa")
     return monkeypatch
 

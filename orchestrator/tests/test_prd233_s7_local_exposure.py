@@ -7,6 +7,7 @@ organisational features and hosting, never product capability).
 """
 from __future__ import annotations
 
+import inspect
 from pathlib import Path
 
 from services.plan_tiers import (
@@ -14,6 +15,7 @@ from services.plan_tiers import (
     _tiers,
     exposure_for_local_edition,
     exposure_for_plan,
+    exposure_for_workspace,
 )
 
 _WORKSPACES_SRC = (Path(__file__).resolve().parents[1] / "api" / "workspaces.py").read_text()
@@ -46,9 +48,13 @@ def test_saas_tiers_unchanged():
 
 
 def test_current_workspace_branches_on_edition_not_role():
-    # One seam: api/workspaces.py picks the profile by the exposure_profile capability
-    # (PRD-277 + PRD-284 US-301), and the saas branch is the exact pre-existing call.
-    assert "editions.current().exposure_profile" in _WORKSPACES_SRC
-    assert 'exposure_for_plan(workspace.plan or "basic")' in _WORKSPACES_SRC
-    assert _WORKSPACES_SRC.count("exposure_for_local_edition()") == 1
-    assert _WORKSPACES_SRC.count("exposure_for_enterprise_edition()") == 1
+    # One seam: the profile is picked by the exposure_profile capability (PRD-277 + PRD-284 US-301),
+    # and the saas branch is the exact pre-existing call. PRD-288 moved the seam from
+    # api/workspaces.py into services.plan_tiers.exposure_for_workspace, so the served menu reads the
+    # same answer; GET /api/workspaces/current still serves it.
+    seam = inspect.getsource(exposure_for_workspace)
+    assert "editions.current().exposure_profile" in seam
+    assert 'exposure_for_plan(workspace.plan or "basic")' in seam
+    assert seam.count("exposure_for_local_edition()") == 1
+    assert seam.count("exposure_for_enterprise_edition()") == 1
+    assert '"exposure": exposure_for_workspace(workspace)' in _WORKSPACES_SRC

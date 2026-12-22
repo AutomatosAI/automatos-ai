@@ -194,6 +194,15 @@ def page_actions_from_context(sanitized: Optional[Dict[str, Any]]) -> List[str]:
     return list(entry.actions) if entry else []
 
 
+def page_key_of(sanitized: Optional[Dict[str, Any]]) -> Optional[str]:
+    """The manifest key of the page a sanitized context points at (by its page key, else its
+    route), or None when it points at no known page. Never raises."""
+    if not sanitized:
+        return None
+    entry = _resolve_entry(sanitized)
+    return entry.key if entry else None
+
+
 def merge_into_trace(
     trace: Optional[Dict[str, Any]], sanitized: Optional[Dict[str, Any]]
 ) -> Optional[Dict[str, Any]]:

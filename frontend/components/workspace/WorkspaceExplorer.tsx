@@ -356,9 +356,9 @@ export function WorkspaceExplorer({
                         if (activeFile) handleSave(activeFile.path, activeFile.content ?? '')
                       }}
                       disabled={isSaving}
-                      title="Save (Ctrl+S)"
+                      title="Save (Ctrl+S)" aria-label="Save (Ctrl+S)"
                     >
-                      <Save className={`h-3.5 w-3.5 ${isSaving ? 'animate-pulse text-muted-foreground' : 'text-warning'}`} />
+                      <Save className={`h-3.5 w-3.5 ${isSaving ? 'animate-pulse text-muted-foreground' : 'text-warning'}`} aria-hidden="true" />
                     </Button>
                   )}
                   {terminal && (
@@ -367,10 +367,10 @@ export function WorkspaceExplorer({
                     size="icon"
                     className="h-7 w-7 shrink-0 mr-1"
                     onClick={() => setShowTerminal(prev => !prev)}
-                    title={`${showTerminal ? 'Hide' : 'Show'} the worker shell — a terminal inside the platform, not your machine (Ctrl+\`)`}
+                    title={`${showTerminal ? 'Hide' : 'Show'} the worker shell — a terminal inside the platform, not your machine (Ctrl+\`)`} aria-label={`${showTerminal ? 'Hide' : 'Show'} the worker shell — a terminal inside the platform, not your machine (Ctrl+\`)`}
                     data-testid="worker-shell-toggle"
                   >
-                    <Terminal className={`h-3.5 w-3.5 ${showTerminal ? 'text-primary' : 'text-muted-foreground'}`} />
+                    <Terminal className={`h-3.5 w-3.5 ${showTerminal ? 'text-primary' : 'text-muted-foreground'}`} aria-hidden="true" />
                   </Button>
                   )}
                 </div>

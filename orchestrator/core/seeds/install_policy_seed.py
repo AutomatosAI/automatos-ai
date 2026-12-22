@@ -40,9 +40,10 @@ RECONCILED_CATEGORIES = frozenset({
     "memory",
     "content_creation",
 })
-# PRD-285 US-202: the provider and model settings of two callers, refused when written under a lock but
-# not seeded, so ``seed_system_settings``'s loop never visits them (``reconcile_caller_settings`` does).
-UNSEEDED_CALLER_SETTINGS = (
+# PRD-285 US-202: the provider and model settings of two callers, refused when written under a lock.
+# ``seed_system_settings``'s loop seeds them empty and leaves the lock out of them; a stored value the
+# lock refuses is reconciled after the loop (``reconcile_caller_settings``).
+RECONCILED_CALLER_SETTINGS = (
     ("memory", "distill_provider"),
     ("memory", "distill_model"),
     ("content_creation", "blog_cover_provider"),
@@ -109,7 +110,7 @@ def _cover_targets(policy: InstallModelPolicy) -> Dict[tuple[str, str], Optional
 
 
 def reconcile_caller_settings(db: Any, policy: Optional[InstallModelPolicy]) -> List[Dict[str, Optional[str]]]:
-    """Under any lock, reconcile the stored ``UNSEEDED_CALLER_SETTINGS`` rows the lock refuses to the
+    """Under any lock, reconcile the stored ``RECONCILED_CALLER_SETTINGS`` rows the lock refuses to the
     lock's targets (``locked_default_for``), as the seed's loop does for the rows it seeds. Returns the
     changes for the audit row; a missing row is left missing. Unlocked, nothing is read. No commit."""
     if policy is None:
@@ -117,7 +118,7 @@ def reconcile_caller_settings(db: Any, policy: Optional[InstallModelPolicy]) -> 
     from core.models.system_settings import SystemSetting
 
     reconciled: List[Dict[str, Optional[str]]] = []
-    for category, key in UNSEEDED_CALLER_SETTINGS:
+    for category, key in RECONCILED_CALLER_SETTINGS:
         row = db.query(SystemSetting).filter(SystemSetting.category == category, SystemSetting.key == key).first()
         if row is None:
             continue
@@ -230,7 +231,7 @@ __all__ = [
     "RECONCILED_CATEGORIES",
     "active_seed_policy",
     "finalize_install_policy_reconciliation",
-    "UNSEEDED_CALLER_SETTINGS",
+    "RECONCILED_CALLER_SETTINGS",
     "locked_default_for",
     "reconcile_caller_settings",
     "reconciled_value_if_disallowed",

@@ -6,16 +6,18 @@ Manage and monitor heartbeat ticks for orchestrator and agents.
 PRD-72 adds workspace listing, toggle, and execution history endpoints.
 """
 
+import asyncio
 import json
 import logging
 from datetime import datetime
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy import desc, func, text
 from sqlalchemy.orm import Session
 
+from api.widgets.rate_limit import RateLimitStore
 from core.database.database import get_db
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.dependencies import RequestContext
@@ -24,6 +26,7 @@ from core.auth.workspace_permission import require_workspace_permission
 from core.security.web_access import resolve_outbound_async
 from core.models import Agent
 from modules.proactive.heartbeats import HEARTBEAT_MODES, MODE_KEY, heartbeat_mode, stated_mode
+from services.heartbeat_history import RUN_NOW_LIMIT, RUN_NOW_LIMITER_LABEL  # noqa: F401 (the route's names)
 
 logger = logging.getLogger(__name__)
 
@@ -35,11 +38,15 @@ logger = logging.getLogger(__name__)
 #   exactly like editing the agent itself: ``agents:read`` to see,
 #   ``agents:update`` to change, ``agents:execute`` to fire a tick. The
 #   handlers scope every row to ``ctx.workspace_id``.
+# - The orchestrator heartbeat's Run now and history (PRD-293 D28) are a
+#   workspace setting, gated like saving it (``workspace:manage``: owners and
+#   admins) and scoped to ``ctx.workspace_id``. Run now spends the workspace's
+#   model budget, so it is also held to its own rate limit, ``heartbeat_run_now``.
 # - The observability routes (``/status`` — every scheduler job across all
-#   workspaces — ``/analytics``, and the orchestrator heartbeat) keep the
-#   PRD-143 S6 super-admin lock, declared per route. ``tests/
-#   test_heartbeat_routes_workspace_gate.py`` walks the route table and refuses
-#   any endpoint that carries neither gate, so a new route cannot land open.
+#   workspaces — and ``/analytics``) keep the PRD-143 S6 super-admin lock,
+#   declared per route. ``tests/test_heartbeat_routes_workspace_gate.py`` walks
+#   the route table and refuses any endpoint that carries no gate, so a new
+#   route cannot land open.
 #
 # Before this split the whole router was ``require_super_admin`` and the agent
 # editor's heartbeat tab 403'd for every workspace owner while the scheduler
@@ -52,7 +59,15 @@ router = APIRouter(
 _READ = Depends(require_workspace_permission("agents:read"))
 _UPDATE = Depends(require_workspace_permission("agents:update"))
 _EXECUTE = Depends(require_workspace_permission("agents:execute"))
+_MANAGE = Depends(require_workspace_permission("workspace:manage"))
 _SU = Depends(require_super_admin)
+
+# The rate limit Run now is held to, per workspace (core/security/rate_limiter.py, RUN_NOW_LIMIT), counted in
+# the shared Redis window by RateLimitStore (the api/readiness.py pattern). Redis unreachable lets the run
+# through and logs an ERROR naming RUN_NOW_LIMITER_LABEL. The limit and its count are
+# services.heartbeat_history's, which platform_run_agent_heartbeat counts too.
+# Module-level so a test can hand it a fake Redis (RateLimitStore's redis_factory seam).
+_rate_store = RateLimitStore()
 
 
 # ── Heartbeat Config Schema ───────────────────────────────────────
@@ -65,9 +80,11 @@ class HeartbeatConfigPayload(BaseModel):
     active_hours_end: str = "20:00"
     prompt: str = ""
     auto_act: bool = False
-    report_to: str = "orchestrator"  # orchestrator | direct | channel:<id> | webhook
+    # The tick's report: "auto" files a board task for the workspace's Auto, "webhook" posts to
+    # webhook_url, and any other value goes to the workspace's own notification channels
+    # (services/heartbeat_service.py, _dispatch_heartbeat_notification).
+    report_to: str = "orchestrator"
     webhook_url: Optional[str] = None
-    channel_id: Optional[str] = None
     # PRD-268 K10: check_in | act. Unset: act when auto_act is set, else check_in.
     mode: Optional[str] = None
 
@@ -132,7 +149,6 @@ def get_agent_heartbeat_config(
         "auto_act": hb.get("auto_act", False),
         "report_to": hb.get("report_to", "orchestrator"),
         "webhook_url": hb.get("webhook_url"),
-        "channel_id": hb.get("channel_id"),
         "mode": heartbeat_mode(hb),  # PRD-268 K10: the stated mode, else its effective default
     }
 
@@ -154,7 +170,7 @@ async def save_agent_heartbeat_config(
         # here with the reason so the form can say why; the sink re-checks and
         # pins the address at send time (services/heartbeat_service.py), so a
         # DNS answer that changes later cannot undo this.
-        target = await resolve_outbound_async(webhook_url, enforce_switch=False)
+        target = await resolve_outbound_async(webhook_url, purpose="callback", enforce_switch=False)
         if not target.ok:
             raise HTTPException(400, f"webhook_url refused: {target.reason}")
     stored = {**payload.dict(), "webhook_url": webhook_url or None}
@@ -200,38 +216,34 @@ def get_agent_last_heartbeat(
     """Get the most recent heartbeat result for an agent."""
     _verify_agent_ownership(agent_id, str(ctx.workspace_id), db)
 
-    row = db.execute(
-        text("""
-            SELECT id, status, findings, actions_taken, tokens_used, cost, created_at
-            FROM heartbeat_results
-            WHERE workspace_id = :ws_id AND source_type = 'agent' AND source_id = :agent_id
-            ORDER BY created_at DESC
-            LIMIT 1
-        """),
-        {"ws_id": str(ctx.workspace_id), "agent_id": str(agent_id)},
-    ).fetchone()
+    from services.heartbeat_history import agent_runs, history_entry
 
-    if not row:
-        return None
-
-    return {
-        "id": row.id,
-        "status": row.status,
-        "findings": row.findings,
-        "actions_taken": row.actions_taken,
-        "tokens_used": row.tokens_used,
-        "cost": row.cost,
-        "created_at": row.created_at.isoformat() if row.created_at else None,
-    }
+    runs = agent_runs(db, ctx.workspace_id, agent_id, 1)
+    return history_entry(runs[0]) if runs else None
 
 
 # ── Orchestrator Heartbeat ─────────────────────────────────────────
 
-@router.post("/orchestrator/run", dependencies=[_SU])
+async def _limit_run_now(workspace_id: str) -> None:
+    """429 with a plain message once the workspace has used its Run now allowance
+    (``services.heartbeat_history.run_now_refusal``).
+
+    The count is a synchronous Redis round trip, so it runs in a worker thread, off the event loop.
+    """
+    from services.heartbeat_history import run_now_refusal
+
+    refused = await asyncio.to_thread(run_now_refusal, _rate_store, workspace_id)
+    if refused is not None:
+        message, reset_seconds = refused
+        raise HTTPException(429, message, headers={"Retry-After": str(reset_seconds)})
+
+
+@router.post("/orchestrator/run", dependencies=[_MANAGE])
 async def run_orchestrator_heartbeat(
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ):
-    """Trigger an immediate orchestrator heartbeat tick."""
+    """Trigger an immediate orchestrator heartbeat tick in the caller's workspace."""
+    await _limit_run_now(str(ctx.workspace_id))
     try:
         from services.heartbeat_service import get_heartbeat_service
         service = get_heartbeat_service()
@@ -242,13 +254,14 @@ async def run_orchestrator_heartbeat(
         raise HTTPException(500, "Internal server error")
 
 
-@router.get("/orchestrator/history", dependencies=[_SU])
+@router.get("/orchestrator/history", dependencies=[_MANAGE])
 def get_orchestrator_heartbeat_history(
     limit: int = Query(20, ge=1, le=100),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """List recent orchestrator heartbeat results."""
+    """The caller's workspace's recent orchestrator heartbeat results, newest first, as
+    ``{results, total}``."""
     rows = db.execute(
         text("""
             SELECT id, source_type, source_id, status, findings, actions_taken, tokens_used, cost, created_at
@@ -260,7 +273,7 @@ def get_orchestrator_heartbeat_history(
         {"ws_id": str(ctx.workspace_id), "lim": limit}
     ).fetchall()
 
-    return [
+    results = [
         {
             "id": r.id,
             "status": r.status,
@@ -272,6 +285,7 @@ def get_orchestrator_heartbeat_history(
         }
         for r in rows
     ]
+    return {"results": results, "total": len(results)}
 
 
 # ── Agent Heartbeat ────────────────────────────────────────────────
@@ -305,29 +319,9 @@ def get_agent_heartbeat_history(
     """List recent heartbeat results for a specific agent."""
     _verify_agent_ownership(agent_id, str(ctx.workspace_id), db)
 
-    rows = db.execute(
-        text("""
-            SELECT id, status, findings, actions_taken, tokens_used, cost, created_at
-            FROM heartbeat_results
-            WHERE workspace_id = :ws_id AND source_type = 'agent' AND source_id = :agent_id
-            ORDER BY created_at DESC
-            LIMIT :lim
-        """),
-        {"ws_id": str(ctx.workspace_id), "agent_id": str(agent_id), "lim": limit}
-    ).fetchall()
+    from services.heartbeat_history import agent_runs, history_entry
 
-    return [
-        {
-            "id": r.id,
-            "status": r.status,
-            "findings": r.findings,
-            "actions_taken": r.actions_taken,
-            "tokens_used": r.tokens_used,
-            "cost": r.cost,
-            "created_at": r.created_at.isoformat() if r.created_at else None,
-        }
-        for r in rows
-    ]
+    return [history_entry(run) for run in agent_runs(db, ctx.workspace_id, agent_id, limit)]
 
 
 # ── Global Status ──────────────────────────────────────────────────
@@ -425,55 +419,6 @@ def get_heartbeat_analytics(
 
 # ── PRD-72: Activity Command Centre Endpoints ─────────────────────
 
-def _list_workspace_heartbeats_entry(db, ws_id, agent, hb):
-    """One agent's heartbeat entry with its last run and next scheduled run."""
-    # Get last execution for this agent heartbeat
-    last_run_row = db.execute(
-        text("""
-            SELECT id, status, findings, tokens_used, cost, created_at
-            FROM heartbeat_results
-            WHERE workspace_id = :ws_id
-              AND source_type = 'agent'
-              AND source_id = :agent_id
-            ORDER BY created_at DESC
-            LIMIT 1
-        """),
-        {"ws_id": ws_id, "agent_id": str(agent.id)},
-    ).fetchone()
-
-    # Get next run time from scheduler if available
-    next_run_at = None
-    try:
-        from services.heartbeat_service import get_heartbeat_service
-        service = get_heartbeat_service()
-        if service._scheduler:
-            job = service._scheduler.get_job(f"agent_hb_{agent.id}")
-            if job and job.next_run_time:
-                next_run_at = job.next_run_time.isoformat()
-    except Exception:  # noqa: BLE001 — no scheduler here: the next run is unknown
-        pass  # Scheduler may not be running in all environments
-
-    return {
-        "id": agent.id,
-        "agent_id": agent.id,
-        "agent_name": agent.name,
-        "agent_description": agent.description,
-        "enabled": hb.get("enabled", False),
-        "interval_minutes": hb.get("interval_minutes", 60),
-        "prompt": hb.get("prompt", ""),
-        "auto_act": hb.get("auto_act", False),
-        "timezone": hb.get("timezone", "UTC"),
-        "active_hours_start": hb.get("active_hours_start", "08:00"),
-        "active_hours_end": hb.get("active_hours_end", "20:00"),
-        "last_run": {
-            "status": last_run_row.status,
-            "created_at": last_run_row.created_at.isoformat() if last_run_row.created_at else None,
-            "tokens_used": last_run_row.tokens_used,
-        } if last_run_row else None,
-        "next_run_at": next_run_at,
-    }
-
-
 @router.get("/workspace", dependencies=[_READ])
 def list_workspace_heartbeats(
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -484,25 +429,11 @@ def list_workspace_heartbeats(
     Returns agent heartbeats with their config, last run, and status.
     Used by the Activity Command Centre Routines tab (PRD-72).
     """
-    ws_id = str(ctx.workspace_id)
-
     try:
-        # Get all agents in this workspace
-        agents = (
-            db.query(Agent)
-            .filter(Agent.workspace_id == ctx.workspace_id)
-            .all()
-        )
+        # The list platform_list_agent_heartbeats reads too (services.heartbeat_history).
+        from services.heartbeat_history import workspace_heartbeats
 
-        heartbeats: List[Dict[str, Any]] = []
-        for agent in agents:
-            cfg = agent.configuration or {}
-            hb = cfg.get("heartbeat", {})
-            if not hb:
-                continue
-
-            heartbeats.append(_list_workspace_heartbeats_entry(db, ws_id, agent, hb))
-
+        heartbeats = workspace_heartbeats(db, ctx.workspace_id)
         return {"heartbeats": heartbeats, "total": len(heartbeats)}
 
     except Exception as e:
@@ -570,36 +501,6 @@ def toggle_heartbeat(
     }
 
 
-def _get_heartbeat_executions_rows(rows):
-    """Shape heartbeat_results rows into execution entries (error message from findings)."""
-    executions = []
-    for r in rows:
-        findings = r.findings
-        if isinstance(findings, str):
-            findings = json.loads(findings)
-
-        # Extract error message from findings if status is error
-        error_message = None
-        if r.status == "error" and findings:
-            for f in findings:
-                if f.get("check") in ("error", "llm_error"):
-                    error_message = f.get("detail", "")[:500]
-                    break
-
-        executions.append({
-            "id": r.id,
-            "status": r.status,
-            "started_at": r.created_at.isoformat() if r.created_at else None,
-            "completed_at": r.created_at.isoformat() if r.created_at else None,
-            "duration_seconds": None,  # Not tracked separately; heartbeats are fast
-            "tokens_used": r.tokens_used,
-            "cost": r.cost,
-            "error_message": error_message,
-            "findings_count": len(findings) if findings else 0,
-        })
-    return executions
-
-
 @router.get("/{heartbeat_id}/executions", dependencies=[_READ])
 def get_heartbeat_executions(
     heartbeat_id: int,
@@ -612,8 +513,6 @@ def get_heartbeat_executions(
     heartbeat_id is the agent ID. Returns the last N executions
     from heartbeat_results ordered by most recent first.
     """
-    ws_id = str(ctx.workspace_id)
-
     # Verify agent belongs to this workspace
     agent = (
         db.query(Agent)
@@ -624,20 +523,10 @@ def get_heartbeat_executions(
         raise HTTPException(404, f"Agent {heartbeat_id} not found in this workspace")
 
     try:
-        rows = db.execute(
-            text("""
-                SELECT id, status, findings, actions_taken, tokens_used, cost, created_at
-                FROM heartbeat_results
-                WHERE workspace_id = :ws_id
-                  AND source_type = 'agent'
-                  AND source_id = :agent_id
-                ORDER BY created_at DESC
-                LIMIT :lim
-            """),
-            {"ws_id": ws_id, "agent_id": str(heartbeat_id), "lim": limit},
-        ).fetchall()
+        # The runs platform_get_agent_heartbeat_history reads too (services.heartbeat_history).
+        from services.heartbeat_history import agent_runs, execution_entry
 
-        executions = _get_heartbeat_executions_rows(rows)
+        executions = [execution_entry(run) for run in agent_runs(db, ctx.workspace_id, heartbeat_id, limit)]
 
         return {
             "agent_id": heartbeat_id,

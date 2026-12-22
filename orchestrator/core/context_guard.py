@@ -242,7 +242,7 @@ _OWN_KEY_SEPARATOR = "\x00"  # never in a model name, so a server's key never me
 
 
 def get_context_window(model_name: str, db_session=None, *, provider: Any = None, workspace_id: Any = None,
-                       serving: Any = FROM_THE_KEY) -> int:
+                       serving: Any = FROM_THE_KEY, own_key: Optional[bool] = None) -> int:
     """
     Look up the context window for a model from the model registry DB.
 
@@ -250,8 +250,11 @@ def get_context_window(model_name: str, db_session=None, *, provider: Any = None
 
     PRD-285 §5.4: on ``own_server`` (``provider``) the window is the ``context_window`` of the row
     for the server that receives the call: ``serving`` (a workspace, or None for the install's), or
-    when not given the server ``workspace_id``'s key sends to. Any other provider, or none, reads by
-    name as before, and that read never answers with an ``own_server`` row.
+    when not given the server ``workspace_id``'s key sends to. On Azure the window of the deployment
+    ``workspace_id`` named, for a call on its own key (``own_key``: the call's ``is_byok``, else as the
+    resolver would pick), when it states one (``core.llm.deployment_window``, PRD-287 US-204). Any
+    other provider, or none, reads by name as before, and that read never answers with an
+    ``own_server`` row or a workspace's deployment.
 
     F105: the registry's answer (the window, or the default for a model it does not
     hold) is kept per model for ``CONTEXT_WINDOW_CACHE_TTL_SECONDS`` in a bounded LRU
@@ -264,6 +267,12 @@ def get_context_window(model_name: str, db_session=None, *, provider: Any = None
 
     if db_session and provider is not None and _names_own_server(provider):
         return _own_server_context_window(db_session, model_name, workspace_id, serving)
+
+    from core.llm.deployment_window import deployment_window
+
+    named = deployment_window(db_session, model_name, provider, workspace_id, own_key)
+    if named:
+        return named
 
     if db_session:
         kept = _kept_context_window(model_name)
@@ -390,6 +399,16 @@ def _keep_context_window(model_name: str, window: int) -> None:
 COMPACT_THRESHOLD = 0.80   # Compact when >80% of context used
 KEEP_RECENT_TURNS = 6      # Always keep the last N user+assistant messages
 SUMMARY_MAX_TOKENS = 500   # Max tokens for the compaction summary
+SUMMARY_INPUT_CHARS = 12000  # The conversation a summary call reads, so the call itself never overflows
+
+
+def summary_messages(system_text: str, text: str) -> List[Dict[str, str]]:
+    """The summary call's messages: ``system_text`` (the stored prompt "conversation-summary"), then the
+    conversation's text, cut to ``SUMMARY_INPUT_CHARS``."""
+    if len(text) > SUMMARY_INPUT_CHARS:
+        text = text[:SUMMARY_INPUT_CHARS] + "\n... [truncated]"
+    return [{"role": "system", "content": system_text},
+            {"role": "user", "content": f"Summarize this conversation:\n\n{text}"}]
 
 
 def _thresholds_for_model(context_window: int) -> Tuple[float, int]:
@@ -637,25 +656,12 @@ class ContextGuard:
         if not text.strip():
             return "No significant conversation history."
 
-        # Truncate input if very long (avoid context overflow in the summary call itself)
-        max_input_chars = 12000
-        if len(text) > max_input_chars:
-            text = text[:max_input_chars] + "\n... [truncated]"
+        # The stored prompt as it is live now (PRD-294 §4.2), read off the event loop. Imported here: this
+        # module stays light at import.
+        from core.services.prompt_registry import live_prompt
 
-        summary_prompt = [
-            {
-                "role": "system",
-                "content": (
-                    "You are a conversation summarizer. Produce a concise summary of the "
-                    "conversation below. Focus on: key decisions, user preferences, "
-                    "action items, and important facts. Keep under 300 words."
-                ),
-            },
-            {
-                "role": "user",
-                "content": f"Summarize this conversation:\n\n{text}",
-            },
-        ]
+        prompt = await asyncio.to_thread(live_prompt, "conversation-summary")
+        summary_prompt = summary_messages(prompt.text, text)
 
         try:
             response = await llm_manager.generate_response(

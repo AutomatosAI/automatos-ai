@@ -1,0 +1,400 @@
+/**
+ * PRD-293 US-406 — Settings → Themes on the section frame: Install theme with the scan report, update (compare and
+ * apply), rollback, uninstall, the workspace default and the workspace's theme settings, as a manager sees them; the
+ * read-only view of an editor or viewer (D29); an admin whom "who may install" leaves out (§4.10); a failed read.
+ *
+ * `@clerk/nextjs` is a double that does what Clerk's `createReverificationHandler` does
+ * (`@clerk/shared` react/index.mjs:1529-1576) when the caller passes no `onNeedsReverification`:
+ * call the fetcher; on Clerk's own `isReverificationHint(result)`, open Clerk's reverification
+ * (here `openReverification`, which completes), and call the fetcher ONE more time. So a step-up
+ * 403 from the upload or a settings change is proved to reach Clerk from the section.
+ */
+import type { ReactNode } from 'react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const api = vi.hoisted(() => ({
+  getInstalledThemes: vi.fn(),
+  getThemeSettings: vi.fn(),
+  getActiveTheme: vi.fn(),
+  putThemeChoice: vi.fn(),
+  importTheme: vi.fn(),
+  optInTheme: vi.fn(),
+  setDefaultTheme: vi.fn(),
+  compareThemeUpdate: vi.fn(),
+  updateThemeInstall: vi.fn(),
+  rollbackTheme: vi.fn(),
+  uninstallTheme: vi.fn(),
+  putThemeSettings: vi.fn(),
+}))
+const clerk = vi.hoisted(() => ({ openReverification: vi.fn() }))
+const workspaceState = vi.hoisted(() => ({ role: 'owner' }))
+
+vi.mock('@/lib/api-client', () => ({ apiClient: api }))
+vi.mock('@/components/workspace-provider', () => ({
+  useWorkspace: () => ({ workspace: { id: 'ws-1', name: 'Acme', role: workspaceState.role } }),
+}))
+vi.mock('@/contexts/ui-style-context', () => ({ useUiStyleOptional: () => ({ setStyle: vi.fn() }) }))
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+vi.mock('next/navigation', () => ({
+  useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
+  usePathname: () => '/settings/themes',
+}))
+vi.mock('next/link', () => ({
+  default: ({ href, children, ...rest }: { href: string; children: ReactNode; className?: string }) => (
+    <a href={href} {...rest}>{children}</a>
+  ),
+}))
+vi.mock('@clerk/nextjs', async () => {
+  const { isReverificationHint } = await import('@clerk/shared/authorization-errors')
+  type Fetcher = (...args: unknown[]) => Promise<unknown>
+  return {
+    useReverification: (fetcher: Fetcher) => async (...args: unknown[]) => {
+      let result = await fetcher(...args)
+      if (isReverificationHint(result)) {
+        await clerk.openReverification()
+        result = await fetcher(...args)
+      }
+      return result
+    },
+  }
+})
+
+import { toast } from 'sonner'
+
+import { SECTION_SAVE_BAR_TEST_ID } from '@/components/settings/parts/section-frame'
+import { APPLY_UPDATE } from '@/components/settings/themes/update-compare'
+import { INSTALL_THEME, UPLOADS_OFF } from '@/components/settings/themes/install-theme'
+import { MEMBERS_SEE_ONLY, PRIVATE_NOT_REVIEWED, UNREVIEWED_NOT_DEFAULT } from '@/components/settings/themes/theme-labels'
+import {
+  INSTALL_ID,
+  NEXT_PACKAGE_ID,
+  PACKAGE_ID,
+  installRow,
+  renderWithQuery,
+  stepUpError,
+  themeSettings,
+} from '@/components/settings/themes/__tests__/theme-fixtures'
+import { OWNER_ONLY_ROLE, PLATFORM_OFF_LOCK } from '../copy'
+import { ThemesSection } from '../themes-section'
+
+const SCAN_REPORT = {
+  schema: 'automatos-theme-scan/v1',
+  verdict: 'not_run',
+  checks: {
+    sizes: { status: 'pass', packageBytes: 20480, codeBytes: 10240, entryBytes: 2048 },
+    cssScope: { status: 'pass', path: 'dist/theme.css' },
+    looks: { status: 'pass', presets: ['default'] },
+    contrast: { status: 'not_run', reason: 'Not measured: no colour pairs.', presets: [{ id: 'default', status: 'not_run' }] },
+    automated: { status: 'not_run', reason: 'The automated review stage did not run.' },
+  },
+}
+
+const UPLOAD = {
+  package: {
+    id: PACKAGE_ID, themeId: 'acme/hello', version: '1.0.0', name: 'Hello theme', digest: 'a'.repeat(64),
+    ownerType: 'workspace', reviewed: false, scanVerdict: 'not_run', scanReport: SCAN_REPORT,
+  },
+  install: { id: INSTALL_ID, themeId: 'acme/hello', packageId: PACKAGE_ID, pendingPackageId: null, isDefault: false },
+  status: 'installed',
+  duplicate: false,
+}
+
+const COMPARISON = {
+  installId: INSTALL_ID,
+  from: { packageId: PACKAGE_ID, version: '1.0.0', reviewed: false },
+  to: { packageId: NEXT_PACKAGE_ID, version: '1.1.0', reviewed: false },
+  files: { added: ['dist/extra.js'], removed: [], changed: ['dist/entry.js'] },
+  scan: { verdict: { from: 'not_run', to: 'not_run' }, changed: { checks: { from: 1, to: 2 } } },
+}
+
+const PIN = { installId: INSTALL_ID, themeId: 'acme/hello', version: '1.0.0', pinnedVersion: null, pinnableVersions: ['1.0.0'] }
+
+function chooseFile(): File {
+  const file = new File(['zip'], 'hello.autotheme', { type: 'application/zip' })
+  fireEvent.change(screen.getByTestId('install-theme-input'), { target: { files: [file] } })
+  return file
+}
+
+async function renderSection(role = 'owner', readOnly = false) {
+  workspaceState.role = role
+  renderWithQuery(<ThemesSection isOperator={false} readOnly={readOnly} />)
+  return screen.findByTestId(`installed-theme-${INSTALL_ID}`)
+}
+
+beforeEach(() => {
+  for (const mock of Object.values(api)) mock.mockReset()
+  clerk.openReverification.mockReset()
+  clerk.openReverification.mockResolvedValue(undefined)
+  api.getInstalledThemes.mockResolvedValue({ installs: [installRow()] })
+  api.getActiveTheme.mockResolvedValue({ choice: 'studio', theme: null })
+  api.getThemeSettings.mockResolvedValue(themeSettings())
+})
+
+describe('who sees what', () => {
+  it.each(['owner', 'admin'])('%s: Install theme, the manage actions and the theme settings; never a Save bar', async (role) => {
+    const row = await renderSection(role)
+
+    expect(screen.getByRole('button', { name: INSTALL_THEME })).toBeInTheDocument()
+    expect(within(row).getByTestId('theme-manage-actions')).toBeInTheDocument()
+    expect(within(row).getByRole('button', { name: 'Uninstall' })).toBeInTheDocument()
+    expect(screen.getByRole('switch', { name: 'Members choose their own theme' })).toBeInTheDocument()
+    expect(screen.queryByText(MEMBERS_SEE_ONLY)).toBeNull()
+    expect(screen.queryByTestId(SECTION_SAVE_BAR_TEST_ID)).toBeNull()
+  })
+
+  it.each(['editor', 'viewer'])('%s reads the list and every value as words, with no control', async (role) => {
+    api.getThemeSettings.mockResolvedValue(themeSettings({ pins: [PIN] }))
+    api.getInstalledThemes.mockResolvedValue({ installs: [installRow({ pendingPackageId: NEXT_PACKAGE_ID, previousPackageId: 'p-0' })] })
+    const row = await renderSection(role, true)
+
+    expect(within(row).getByText(PRIVATE_NOT_REVIEWED)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: INSTALL_THEME })).toBeNull()
+    expect(screen.queryByTestId('theme-manage-actions')).toBeNull()
+    expect(screen.queryByRole('switch')).toBeNull()
+    expect(screen.queryByRole('combobox')).toBeNull()
+    expect(screen.getByTestId('theme-members-may-choose')).toHaveTextContent('On')
+    expect(screen.getByTestId('theme-install-role')).toHaveTextContent('Owners and admins')
+    expect(screen.getByTestId(`theme-pin-${INSTALL_ID}`)).toHaveTextContent('Not pinned')
+    expect(screen.getByText(MEMBERS_SEE_ONLY)).toBeInTheDocument()
+  })
+
+  it('a failed read shows the failed card with Retry and no list, and Retry reads again', async () => {
+    api.getThemeSettings.mockRejectedValueOnce(new Error('offline'))
+    workspaceState.role = 'owner'
+    renderWithQuery(<ThemesSection isOperator={false} readOnly={false} />)
+
+    expect(await screen.findByText('Themes did not load')).toBeInTheDocument()
+    expect(screen.queryByTestId('themes-installed')).toBeNull()
+    expect(screen.queryByRole('button', { name: INSTALL_THEME })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+
+    expect(await screen.findByTestId(`installed-theme-${INSTALL_ID}`)).toBeInTheDocument()
+    expect(api.getThemeSettings).toHaveBeenCalledTimes(2)
+  })
+
+  it('an unreviewed theme cannot be made the workspace default, and the row says why', async () => {
+    const row = await renderSection()
+    expect(within(row).getByRole('button', { name: 'Make default' })).toBeDisabled()
+    expect(within(row).getByText(UNREVIEWED_NOT_DEFAULT)).toBeVisible()
+  })
+})
+
+describe('an admin when only the owner may install (§4.10)', () => {
+  beforeEach(() => {
+    api.getThemeSettings.mockResolvedValue(themeSettings({ canInstall: false, installRole: 'owner', pins: [PIN] }))
+    api.getInstalledThemes.mockResolvedValue({ installs: [installRow({ pendingPackageId: NEXT_PACKAGE_ID, previousPackageId: 'p-0' })] })
+  })
+
+  it('draws no Review update or Roll back, says who does, and keeps Uninstall and the default', async () => {
+    const row = await renderSection('admin')
+
+    expect(within(row).queryByRole('button', { name: 'Review update' })).toBeNull()
+    expect(within(row).queryByRole('button', { name: 'Roll back' })).toBeNull()
+    expect(within(row).getByRole('button', { name: 'Uninstall' })).toBeEnabled()
+    expect(screen.getByTestId('themes-install-locked')).toHaveTextContent('only the workspace owner installs, updates, rolls back and pins')
+    expect(screen.getByRole('button', { name: INSTALL_THEME })).toBeDisabled()
+  })
+
+  it('locks the pins and who may install, with the reason', async () => {
+    await renderSection('admin')
+
+    expect(screen.getByLabelText('Hello theme')).toBeDisabled()
+    expect(screen.getByLabelText('Who may install themes')).toBeDisabled()
+    expect(within(screen.getByTestId('theme-install-role')).getByTestId('setting-row-locked')).toHaveTextContent(OWNER_ONLY_ROLE)
+  })
+})
+
+describe('Install theme', () => {
+  it('uploads the package and shows the scan report with "Private · not reviewed"', async () => {
+    api.importTheme.mockResolvedValue(UPLOAD)
+    await renderSection()
+    const file = chooseFile()
+
+    await waitFor(() => expect(api.importTheme).toHaveBeenCalledWith(file))
+    const result = await screen.findByTestId('theme-upload-result')
+    expect(within(result).getByText(PRIVATE_NOT_REVIEWED)).toBeInTheDocument()
+    const report = within(result).getByTestId('theme-scan-report')
+    expect(within(report).getByText('Sizes')).toBeInTheDocument()
+    expect(within(report).getByText('Contrast (AA)')).toBeInTheDocument()
+    expect(within(report).getByText('Not measured: no colour pairs.')).toBeInTheDocument()
+    expect(within(report).getAllByText('Not run').length).toBeGreaterThanOrEqual(2)
+    expect(clerk.openReverification).not.toHaveBeenCalled()
+  })
+
+  it('a step-up 403 opens Clerk once and the upload is sent again', async () => {
+    api.importTheme.mockRejectedValueOnce(stepUpError()).mockResolvedValueOnce(UPLOAD)
+    await renderSection()
+    chooseFile()
+
+    expect(await screen.findByTestId('theme-upload-result')).toBeInTheDocument()
+    expect(clerk.openReverification).toHaveBeenCalledTimes(1)
+    expect(api.importTheme).toHaveBeenCalledTimes(2)
+  })
+
+  it('is off, with the reason, when private uploads are off here', async () => {
+    api.getThemeSettings.mockResolvedValue(
+      themeSettings({ privateUploads: { setting: 'off', source: 'workspace', default: 'on', platform: 'auto', effective: 'off' } }),
+    )
+    await renderSection()
+
+    expect(await screen.findByText(UPLOADS_OFF)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: INSTALL_THEME })).toBeDisabled()
+  })
+
+  it('is off for an admin when only the owner may install', async () => {
+    api.getThemeSettings.mockResolvedValue(themeSettings({ canInstall: false, installRole: 'owner' }))
+    await renderSection('admin')
+
+    expect(await screen.findByText(/only the workspace owner can install themes/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: INSTALL_THEME })).toBeDisabled()
+  })
+})
+
+describe('update, rollback, uninstall and the default', () => {
+  it('compares the pending version and applies the package the compare showed', async () => {
+    api.getInstalledThemes.mockResolvedValue({
+      installs: [installRow({ pendingPackageId: NEXT_PACKAGE_ID, pendingVersion: '1.1.0' })],
+    })
+    api.compareThemeUpdate.mockResolvedValue(COMPARISON)
+    api.updateThemeInstall.mockResolvedValue(installRow({ version: '1.1.0' }))
+    const row = await renderSection()
+    fireEvent.click(within(row).getByRole('button', { name: 'Review update' }))
+
+    const compare = await screen.findByTestId('theme-update-compare')
+    expect(api.compareThemeUpdate).toHaveBeenCalledWith(INSTALL_ID, NEXT_PACKAGE_ID)
+    expect(within(compare).getByText('Version 1.0.0 → 1.1.0')).toBeInTheDocument()
+    expect(within(compare).getByText('dist/entry.js')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: APPLY_UPDATE }))
+
+    await waitFor(() => expect(api.updateThemeInstall).toHaveBeenCalledWith(INSTALL_ID, NEXT_PACKAGE_ID))
+  })
+
+  it('a 409 on Apply (the install already moved on) refetches the list and closes the compare', async () => {
+    api.getInstalledThemes.mockResolvedValue({
+      installs: [installRow({ pendingPackageId: NEXT_PACKAGE_ID, pendingVersion: '1.1.0' })],
+    })
+    api.compareThemeUpdate.mockResolvedValue(COMPARISON)
+    api.updateThemeInstall.mockRejectedValue(Object.assign(new Error('moved on'), { status: 409, body: { detail: 'moved on' } }))
+    const row = await renderSection()
+    fireEvent.click(within(row).getByRole('button', { name: 'Review update' }))
+    await screen.findByTestId('theme-update-compare')
+    fireEvent.click(screen.getByRole('button', { name: APPLY_UPDATE }))
+
+    await waitFor(() => expect(api.getInstalledThemes).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(screen.queryByTestId('theme-update-compare')).toBeNull())
+  })
+
+  it('rolls back to the previous version', async () => {
+    api.getInstalledThemes.mockResolvedValue({ installs: [installRow({ previousPackageId: 'previous-1' })] })
+    api.rollbackTheme.mockResolvedValue(installRow())
+    const row = await renderSection()
+    fireEvent.click(within(row).getByRole('button', { name: 'Roll back' }))
+
+    await waitFor(() => expect(api.rollbackTheme).toHaveBeenCalledWith(INSTALL_ID))
+  })
+
+  it('uninstalls only after a second, confirming click', async () => {
+    api.uninstallTheme.mockResolvedValue({ uninstalled: INSTALL_ID })
+    const row = await renderSection()
+    fireEvent.click(within(row).getByRole('button', { name: 'Uninstall' }))
+    expect(api.uninstallTheme).not.toHaveBeenCalled()
+    fireEvent.click(within(row).getByRole('button', { name: 'Confirm uninstall' }))
+
+    await waitFor(() => expect(api.uninstallTheme).toHaveBeenCalledWith(INSTALL_ID))
+  })
+
+  it('makes a reviewed theme the workspace default', async () => {
+    api.getInstalledThemes.mockResolvedValue({ installs: [installRow({ reviewed: true, private: false })] })
+    api.setDefaultTheme.mockResolvedValue({ defaultInstallId: INSTALL_ID })
+    const row = await renderSection()
+    fireEvent.click(within(row).getByRole('button', { name: 'Make default' }))
+
+    await waitFor(() => expect(api.setDefaultTheme).toHaveBeenCalledWith(INSTALL_ID))
+  })
+
+  it('clears the workspace default', async () => {
+    api.getInstalledThemes.mockResolvedValue({ installs: [installRow({ reviewed: true, private: false, isDefault: true })] })
+    api.setDefaultTheme.mockResolvedValue({ defaultInstallId: null })
+    const row = await renderSection()
+    fireEvent.click(within(row).getByRole('button', { name: 'Clear default' }))
+
+    await waitFor(() => expect(api.setDefaultTheme).toHaveBeenCalledWith(null))
+  })
+})
+
+describe('the workspace theme settings (A-07e), each saved at once', () => {
+  it('a step-up 403 on a change opens Clerk once and the change is sent again', async () => {
+    api.putThemeSettings.mockRejectedValueOnce(stepUpError()).mockResolvedValueOnce(themeSettings({ membersMayChoose: false }))
+    await renderSection()
+    fireEvent.click(screen.getByRole('switch', { name: 'Members choose their own theme' }))
+
+    await waitFor(() => expect(api.putThemeSettings).toHaveBeenCalledTimes(2))
+    expect(api.putThemeSettings).toHaveBeenNthCalledWith(2, { membersMayChoose: false })
+    expect(clerk.openReverification).toHaveBeenCalledTimes(1)
+  })
+
+  it("a refused change says the server's sentence and puts the switch back", async () => {
+    const refused = 'Theme settings are busy.'
+    api.putThemeSettings.mockRejectedValue(Object.assign(new Error('refused'), { status: 409, body: { detail: refused } }))
+    vi.mocked(toast.error).mockClear()
+    await renderSection()
+    const choose = screen.getByRole('switch', { name: 'Members choose their own theme' })
+    fireEvent.click(choose)
+
+    expect(await screen.findByText(refused)).toBeInTheDocument()
+    expect(choose).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getAllByText(refused)).toHaveLength(1)
+    expect(toast.error).not.toHaveBeenCalled()
+  })
+
+  it('a change made says "Saved" beside the row, with no toast', async () => {
+    api.putThemeSettings.mockResolvedValue(themeSettings({ membersMayChoose: false }))
+    vi.mocked(toast.success).mockClear()
+    await renderSection()
+    fireEvent.click(screen.getByRole('switch', { name: 'Members choose their own theme' }))
+
+    expect(await screen.findByText('Saved')).toBeInTheDocument()
+    expect(toast.success).not.toHaveBeenCalled()
+  })
+
+  it('locks private uploads when the platform switched them off, with the reason', async () => {
+    api.getThemeSettings.mockResolvedValue(
+      themeSettings({ privateUploads: { setting: null, source: 'default', default: 'on', platform: 'off', effective: 'off' } }),
+    )
+    await renderSection()
+
+    expect(screen.getByRole('switch', { name: 'Private theme uploads' })).toBeDisabled()
+    expect(within(screen.getByTestId('theme-private-uploads')).getByTestId('setting-row-locked')).toHaveTextContent(PLATFORM_OFF_LOCK)
+  })
+
+  it('pins an install to one of its versions', async () => {
+    api.getThemeSettings.mockResolvedValue(themeSettings({ pins: [PIN] }))
+    api.putThemeSettings.mockResolvedValue(themeSettings())
+    await renderSection()
+    fireEvent.change(screen.getByLabelText('Hello theme'), { target: { value: '1.0.0' } })
+
+    await waitFor(() =>
+      expect(api.putThemeSettings).toHaveBeenCalledWith({ pins: [{ installId: INSTALL_ID, version: '1.0.0' }] }),
+    )
+  })
+
+  it('says Marketplace themes update themselves and a pin holds the version', async () => {
+    api.getThemeSettings.mockResolvedValue(themeSettings({ pins: [PIN] }))
+    await renderSection()
+
+    expect(
+      screen.getByText(
+        'Marketplace themes update themselves to each new version. A pinned theme stays on that version until it is unpinned.',
+      ),
+    ).toBeInTheDocument()
+  })
+
+  it('the owner changes who may install', async () => {
+    api.putThemeSettings.mockResolvedValue(themeSettings({ installRole: 'owner' }))
+    await renderSection('owner')
+    fireEvent.change(screen.getByLabelText('Who may install themes'), { target: { value: 'owner' } })
+
+    await waitFor(() => expect(api.putThemeSettings).toHaveBeenCalledWith({ installRole: 'owner' }))
+  })
+})

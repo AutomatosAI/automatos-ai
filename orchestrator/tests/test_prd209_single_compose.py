@@ -51,7 +51,9 @@ def _tracked_compose_files() -> list[str]:
 
 _DEV_OVERRIDE = "docker-compose.dev.yml"
 _CORE_OVERRIDE = "docker-compose.core.yml"  # PRD-262 US-040
+_LITE_PROFILE_STACK = "docker-compose.lite.yml"  # PRD-305 Personal :lite 3-container profile
 _ALLOWED_OVERRIDES = {_DEV_OVERRIDE, _CORE_OVERRIDE}
+_ALLOWED_PROFILE_STACKS = {_LITE_PROFILE_STACK}
 # The only image an override may set: the dev override's local name for its own build.
 _DEV_IMAGE = re.compile(r"^automatos-[a-z0-9-]+:dev$")
 _BUILD_ONLY = "build"
@@ -86,11 +88,11 @@ def _image_allowed(name: str, svc: str, body: dict, canonical_services: dict) ->
 
 def test_exactly_one_tracked_stack_file():
     composes = _tracked_compose_files()
-    stacks = [c for c in composes if c not in _ALLOWED_OVERRIDES]
+    stacks = [c for c in composes if c not in _ALLOWED_OVERRIDES and c not in _ALLOWED_PROFILE_STACKS]
     assert stacks == ["docker-compose.yml"], (
         f"expected exactly one canonical stack file (root docker-compose.yml), found: {stacks}. "
         f"A second stack is the drift PRD-209 S9 deleted; a documented override belongs in "
-        f"{sorted(_ALLOWED_OVERRIDES)}."
+        f"{sorted(_ALLOWED_OVERRIDES)} and documented profile stacks belong in {sorted(_ALLOWED_PROFILE_STACKS)}."
     )
 
 

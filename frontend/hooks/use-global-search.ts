@@ -4,11 +4,14 @@ import { useState, useEffect, useRef, useCallback, useMemo, type Dispatch, type 
 import { apiClient, type WorkspaceSocialsState } from '@/lib/api-client'
 import type { ThemeChoiceEntry } from '@/lib/theme-host/choice-sync'
 import type { ThemeNavItem, UiStyle } from '@/lib/theme-host/registry-types'
+import { agentHref } from '@/lib/agents/agent-address'
 import { feedItemHref } from '@/lib/ticket-links'
+import { sectionHref } from '@/lib/command-center/sections'
+import { SETTINGS_HREF } from '@/lib/settings/sections'
 import { SOCIAL_STATUS_LABELS } from '@/components/deliverables/socials/socials-status'
 import { GLOBAL_SEARCH_OPEN_EVENT } from '@/lib/global-search-event'
 
-const ACTIVITY_HREF = '/command-center?tab=activity'
+const ACTIVITY_HREF = sectionHref('activity')
 
 export interface SearchResult {
   id: string
@@ -41,11 +44,12 @@ const NAVIGATION_PAGES: SearchResult[] = [
   { id: 'nav-chat', label: 'Chat', category: 'pages', path: '/chat' },
   { id: 'nav-analytics', label: 'Analytics', category: 'pages', path: '/analytics' },
   { id: 'nav-marketplace', label: 'Marketplace', category: 'pages', path: '/marketplace' },
-  { id: 'nav-settings', label: 'Settings', category: 'pages', path: '/settings' },
-  { id: 'nav-board', label: 'Board', category: 'pages', path: '/command-center?tab=board' },
-  { id: 'nav-calendar', label: 'Calendar', category: 'pages', path: '/command-center?tab=calendar' },
-  { id: 'nav-feed', label: 'Feed', category: 'pages', path: '/command-center?tab=feed' },
-  { id: 'nav-history', label: 'History', category: 'pages', path: '/command-center?tab=history' },
+  // PRD-293 §4.1: plain /settings opens the first section the person has.
+  { id: 'nav-settings', label: 'Settings', category: 'pages', path: SETTINGS_HREF },
+  // PRD-292 §4.1: the Command Center's sections at their own addresses; Feed and History are one Activity (D1).
+  { id: 'nav-board', label: 'Board', category: 'pages', path: sectionHref('board') },
+  { id: 'nav-calendar', label: 'Calendar', category: 'pages', path: sectionHref('calendar') },
+  { id: 'nav-activity', label: 'Activity', category: 'pages', path: ACTIVITY_HREF },
   { id: 'nav-playbooks', label: 'Playbooks', category: 'pages', path: '/assignments?tab=playbooks' },
   { id: 'nav-missions', label: 'Missions', category: 'pages', path: '/assignments?tab=missions' },
   { id: 'nav-blogs', label: 'Blogs', category: 'pages', path: '/deliverables?tab=blogs' },
@@ -129,7 +133,7 @@ async function searchAgents(query: string): Promise<SearchResult[]> {
     label: a.name || 'Unnamed Agent',
     description: a.role || a.skill || undefined,
     category: 'agents' as const,
-    path: `/agents?agent_id=${a.id}`,
+    path: agentHref(a.id),
   }))
 }
 

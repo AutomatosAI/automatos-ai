@@ -26,9 +26,11 @@ import logging
 from config import config as app_config
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.dependencies import RequestContext
+from core.auth.roles import caller_is_admin
+from core.auth.super_admin import require_system_admin
 from core.auth.workspace_permission import require_workspace_permission
 from api.system_health_checks import component_health, host_metrics, overall_status
-from api.system_metrics_report import analytics_sections, history, host_snapshot
+from api.system_metrics_report import analytics_sections, history, host_snapshot, report_without_figures
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/system", tags=["system"])
@@ -49,7 +51,10 @@ def _validate_system_config_value(config_key: str, config_value: Any) -> None:
         )
 
 # System Configuration endpoints
-@router.post("/config", response_model=SystemConfigResponse, dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+# One row for each key serves the whole install, so a write is a system admin's, as the other
+# install-wide settings are (api/system_settings.py), on top of the workspace permission.
+INSTALL_CONFIG_WRITE = [Depends(require_workspace_permission("workspace:manage")), Depends(require_system_admin)]
+@router.post("/config", response_model=SystemConfigResponse, dependencies=INSTALL_CONFIG_WRITE)
 def create_system_config(config_data: SystemConfigCreate, ctx: RequestContext = Depends(get_request_context_hybrid), db: Session = Depends(get_db)):
     """Create or update system configuration"""
     try:
@@ -177,7 +182,7 @@ def get_system_config(config_key: str, ctx: RequestContext = Depends(get_request
         logger.error(f"Error getting system config {config_key}: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
 
-@router.put("/config/{config_key}", response_model=SystemConfigResponse, dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+@router.put("/config/{config_key}", response_model=SystemConfigResponse, dependencies=INSTALL_CONFIG_WRITE)
 def update_system_config(
     config_key: str, 
     config_data: SystemConfigCreate, 
@@ -389,6 +394,7 @@ def get_system_health(ctx: RequestContext = Depends(get_request_context_hybrid),
             version=app_config.AUTOMATOS_VERSION,  # PRD-279 US-303: the web app shows it beside the edition
             timestamp=datetime.now(),
             capabilities=capabilities,
+            image_profile=app_config.AUTOMATOS_IMAGE_PROFILE,
         )
     except Exception as e:
         logger.exception("Error getting system health")
@@ -409,12 +415,17 @@ async def get_system_metrics(
       (falls back to the current snapshot when no rows were recorded yet)
 
     Metrics reported: CPU, Memory, Disk, Network. Built in ``api.system_metrics_report``.
+    They count the whole install, so they are a system admin's (the check the config writers'
+    ``require_system_admin`` makes); every other caller gets the same keys with no figures.
 
     #1100: this GET never writes to the database and never blocks the event
     loop — the CPU reading uses ``psutil.cpu_percent(interval=None)``. The
     historical ``system_metrics`` rows are left for a background collector to
     fill in; nothing writes them from a request handler anymore.
     """
+    user = getattr(ctx, "user", None)
+    if user is None or not caller_is_admin(user):
+        return report_without_figures(timeRange)
     try:
         # #1100: interval=None is non-blocking — the use since the previous
         # call. interval=1 slept a full second on the event loop on every poll.
@@ -511,9 +522,6 @@ def get_agent_status(
             "name": agent.name,
             "status": agent.status,
             "agent_type": agent.agent_type,
-            "priority_level": getattr(agent, 'priority_level', 'medium'),
-            "max_concurrent_tasks": getattr(agent, 'max_concurrent_tasks', 5),
-            "auto_start": getattr(agent, 'auto_start', False),
             "created_at": agent.created_at.isoformat() if agent.created_at else None,
             "updated_at": agent.updated_at.isoformat() if agent.updated_at else None,
             "configuration": agent.configuration or {}

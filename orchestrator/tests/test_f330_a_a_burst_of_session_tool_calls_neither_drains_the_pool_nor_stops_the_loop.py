@@ -18,6 +18,7 @@ and a heartbeat on the loop must keep beating throughout.
 from __future__ import annotations
 
 import asyncio
+import gc
 import json
 import time
 from types import SimpleNamespace
@@ -115,18 +116,29 @@ async def _heartbeat(beats, stop):
 
 
 async def _burst(engine):
+    """The burst's replies, how long it took and the heartbeat's beats. The collector is
+    emptied first and paused, as in the F105 loop tests and ``test_f330_c``: a full collection
+    in a large shard takes about half a second, wherever it lands, and reads as a stall. Which
+    files share this test's shard decides whether one lands here (two CI runs of one plan:
+    0.56 s and 0.52 s against ``LOOP_STALL_S``)."""
     beats, stop = [], asyncio.Event()
-    beating = asyncio.create_task(_heartbeat(beats, stop))
-    started = time.monotonic()
+    gc.collect()
+    gc.disable()
     try:
-        replies = await asyncio.wait_for(
-            asyncio.gather(*(_one_call(engine, n) for n in range(CALLS)), return_exceptions=True),
-            BURST_BOUND_S,
-        )
+        beating = asyncio.create_task(_heartbeat(beats, stop))
+        started = time.monotonic()
+        try:
+            replies = await asyncio.wait_for(
+                asyncio.gather(*(_one_call(engine, n) for n in range(CALLS)), return_exceptions=True),
+                BURST_BOUND_S,
+            )
+        finally:
+            stop.set()
+            await beating
+        elapsed = time.monotonic() - started
     finally:
-        stop.set()
-        await beating
-    return replies, time.monotonic() - started, beats
+        gc.enable()
+    return replies, elapsed, beats
 
 
 def _answered(reply, number: int) -> bool:

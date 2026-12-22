@@ -1,4 +1,3 @@
-
 """
 Database Models for Automatos AI System
 =======================================
@@ -13,8 +12,8 @@ from sqlalchemy.dialects.postgresql import ARRAY as PG_ARRAY, JSONB, UUID
 from core.database.base import Base
 # PRD-251 S1.2: the social template formats live with their contract, which is pure.
 from core.social_templates import SOCIAL_TEMPLATE_FORMATS
-# F271: so do a playbook schedule's types.
-from core.playbook_schedule import schedule_problem
+from core.playbook_schedule import schedule_problem  # F271: so do a playbook schedule's types.
+from core.thinking_level import AgentConfiguration  # an agent's thinking level is checked where it enters
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from datetime import datetime
@@ -24,16 +23,12 @@ from enum import Enum
 from uuid import uuid4
 # F292: a playbook's steps say their order on every read.
 from core.playbook_steps import steps_in_order
+from core.playbook_review_gate import review_gate_problem
 from core.models.blog_post_review import BlogPostReviewColumns
 from core.models.end_users import END_USER_ID_MAX
 from core.models.user_identities import UserSystemRoleColumns
-
-# Define PriorityLevel locally to avoid circular imports
-class PriorityLevel(str, Enum):
-    CRITICAL = "critical"
-    HIGH = "high"
-    MEDIUM = "medium"
-    LOW = "low"
+from core.models.rooms import RoomChatColumns, RoomMessageColumns, room_chat_table_args, room_message_table_args
+from core.models.model_catalog_columns import LLMModelFactsColumns, LLMModelSuggestedColumns, UserApiKeyCheckColumns, one_suggested_per_provider
 
 # Association tables for many-to-many relationships
 # PRD-191 S1/S4: one link per (agent, skill) — enforced, not implied — and a
@@ -54,7 +49,7 @@ workflow_agents = Table('workflow_agents', Base.metadata,
 # LLM MODEL REGISTRY (PRD-15: Multi-Model Configuration)
 # ===================================================================
 
-class LLMModel(Base):
+class LLMModel(LLMModelFactsColumns, LLMModelSuggestedColumns, Base):  # PRD-287: facts (US-104), suggested (US-205)
     """
     Registry of available LLM models from different providers.
     Stores model metadata, capabilities, costs, and recommended use cases.
@@ -64,6 +59,7 @@ class LLMModel(Base):
         # PRD-236 W1: one row per ROUTE ("moonshotai/kimi-k3" on OpenRouter and on NVIDIA). PRD-285 W4 (§5.12):
         # and per workspace; NULLS NOT DISTINCT keeps two install rows (no workspace) of one name a clash.
         UniqueConstraint('serving_provider', 'model_id', 'workspace_id', name='uq_llm_models_provider_model', postgresql_nulls_not_distinct=True),
+        one_suggested_per_provider(),  # PRD-287 R12: at most one suggested model for each serving provider
     )
 
     id = Column(Integer, primary_key=True)
@@ -155,7 +151,7 @@ class WorkspaceModel(Base):
     )
 
 
-class UserApiKey(Base):
+class UserApiKey(UserApiKeyCheckColumns, Base):  # PRD-287 R4: the key's state
     """BYOK (Bring Your Own Key) — user-provided API keys per workspace."""
     __tablename__ = 'user_api_keys'
 
@@ -202,9 +198,8 @@ class LLMUsage(Base):
     ask_id = Column(String(64), nullable=True)
     charge_class = Column(String(16), nullable=True)
     request_type = Column(String(50))  # chat, agent, recipe, routing, embedding
-
-    # Token usage. ``input_tokens`` is the FULL prompt (fresh + cached + written)
-    # on every provider; the two cache counters are its breakdown (2026-09-09).
+    prompt_versions = Column(JSONB, nullable=True)  # PRD-294: the stored prompts the call sent, slug -> version
+    # Token usage: ``input_tokens`` is the FULL prompt (fresh + cached + written) on every provider; the cache counters break it down.
     input_tokens = Column(Integer, nullable=False)
     output_tokens = Column(Integer, nullable=False)
     total_tokens = Column(Integer, nullable=False)
@@ -455,6 +450,7 @@ class Skill(Base):
     prompt_template = Column(Text, nullable=True)  # Core skill content (Level 2 progressive disclosure)
     tools_schema = Column(JSONB, nullable=True)  # PRD-22: Executable tool definitions for agents
     skill_version = Column(String(20), nullable=True)  # Version string
+    lock_version = Column(Integer, nullable=False, default=1, server_default='1')  # PRD-304 W2 optimistic lock
     skill_source = Column(String(50), nullable=True)  # Source identifier (builtin-seeds, anthropic-official, etc.)
     git_repo_url = Column(Text, nullable=True)  # Git repository URL
     git_commit_sha = Column(String(40), nullable=True)  # Git commit SHA
@@ -734,6 +730,7 @@ class AgentStatus(str, Enum):
     ACTIVE = "active"
     INACTIVE = "inactive"
     TRAINING = "training"
+    PAUSED = "paused"  # PRD-290 D4: set by a module while it is off; a person may only keep it (services/agent_status.py)
 
 class AgentType(str, Enum):
     CUSTOM = "custom"
@@ -780,7 +777,7 @@ class AgentCreate(BaseModel):
     description: Optional[str] = None
     job_title: Optional[str] = Field(None, max_length=120)
     agent_type: str  # Flexible agent type - no enum restriction
-    configuration: Optional[Dict[str, Any]] = None
+    configuration: AgentConfiguration = None
     skill_ids: Optional[List[int]] = []
     tool_ids: Optional[List[int]] = []  # NEW: Phase 3 - Tools
     tags: Optional[List[str]] = []
@@ -796,7 +793,7 @@ class AgentUpdate(BaseModel):
     agent_type: Optional[str] = None  # Allow updating agent type/category
     marketplace_category: Optional[str] = None  # UI category (Research, Marketing, etc.)
     status: Optional[AgentStatus] = None
-    configuration: Optional[Dict[str, Any]] = None
+    configuration: AgentConfiguration = None
     skill_ids: Optional[List[int]] = None
     tool_ids: Optional[List[int]] = None  # NEW: Allow updating tool assignments
     tags: Optional[List[str]] = None
@@ -819,9 +816,6 @@ class AgentResponse(BaseModel):
     configuration: Optional[Dict[str, Any]]
     performance_metrics: Optional[Dict[str, Any]] = None
     tags: List[str] = []
-    priority_level: str
-    max_concurrent_tasks: int
-    auto_start: bool
     created_at: datetime
     updated_at: datetime
     created_by: Optional[str] = None
@@ -1037,6 +1031,8 @@ class SystemHealthResponse(BaseModel):
     timestamp: datetime
     # PRD-222 US-007 — booleans-only capability report (no secret values).
     capabilities: Optional[Dict[str, bool]] = None
+    # PRD-305 — top-level image profile ("full" or "lite"), never inside capabilities.
+    image_profile: str = "full"
 
 class AgentStatistics(BaseModel):
     """Agent statistics for dashboard"""
@@ -1065,8 +1061,6 @@ class AgentTemplate(BaseModel):
     agent_type: AgentType
     default_skills: List[str]
     default_configuration: Dict[str, Any]
-    priority_level: PriorityLevel
-    max_concurrent_tasks: int
 
 # New models for advanced memory and tool systems
 
@@ -1215,7 +1209,7 @@ class WebSocketMessage(BaseModel):
 # PRD-27: CHAT MODELS
 # ===================================================================
 
-class Chat(Base):
+class Chat(RoomChatColumns, Base):  # PRD-289 W1: chats.room_kind; 'room' is a kind (core.models.rooms)
     """Chat session with user (PRD-27)"""
     __tablename__ = 'chats'
 
@@ -1250,7 +1244,7 @@ class Chat(Base):
 
     __table_args__ = (
         CheckConstraint("visibility IN ('private', 'public')", name='check_chat_visibility'),
-        CheckConstraint("kind IN ('user', 'auto')", name='check_chat_kind'),
+        *room_chat_table_args(),  # check_chat_kind ('user', 'auto', 'room') and ck_chats_room_kind
         Index('ix_chats_workspace_user', 'workspace_id', 'user_id'),
         Index('ix_chats_workspace_end_user', 'workspace_id', 'end_user_id',
               postgresql_where=text("end_user_id IS NOT NULL")),
@@ -1282,7 +1276,7 @@ class PinnedDocument(Base):
     )
 
 
-class Message(Base):
+class Message(RoomMessageColumns, Base):  # PRD-289 W1: a room message's author, mentions, reply_to
     """Individual message within a chat (PRD-27)"""
     __tablename__ = 'messages'
     
@@ -1317,8 +1311,8 @@ class Message(Base):
     votes = relationship("Vote", back_populates="message", cascade="all, delete-orphan")
     
     __table_args__ = (
-        CheckConstraint("role IN ('user', 'assistant', 'system')", name='check_message_role'),
-        {'extend_existing': True}
+        CheckConstraint("role IN ('user', 'assistant', 'system')", name='check_message_role'), *room_message_table_args(),
+        Index('ix_messages_chat_created', 'chat_id', 'created_at', 'id'), {'extend_existing': True}  # a chat's messages
     )
 
 
@@ -1434,6 +1428,7 @@ class WorkflowTemplate(Base):
 
     # Versioning
     version = Column(String(50), default='1.0')
+    lock_version = Column(Integer, nullable=False, default=1, server_default='1')  # PRD-304 W2 optimistic lock
     changelog = Column(JSONB, default=list)  # Version history
 
     # Timestamps and ownership
@@ -1471,7 +1466,8 @@ class WorkflowTemplate(Base):
                 if field not in step:
                     return False, f"Step {idx} missing required field: {field}"
 
-        return True, None
+        gate_problem = review_gate_problem(self.steps)  # PRD-298 §4.2: a review gate that could not work
+        return (False, gate_problem) if gate_problem else (True, None)
 
     def validate_execution_config(self):
         """Validate execution_config structure"""
@@ -1546,6 +1542,7 @@ class WorkflowTemplate(Base):
             'marketplace_category': self.marketplace_category,
             'marketplace_icon': self.marketplace_icon,
             'version': self.version,
+            'lock_version': self.lock_version or 1,
             'created_at': self.created_at.isoformat() if self.created_at else None,
             'updated_at': self.updated_at.isoformat() if self.updated_at else None,
             'created_by': self.created_by,
@@ -1689,6 +1686,10 @@ class BoardTask(Base):
     priority = Column(String(10), nullable=False, default='medium', server_default='medium')
     review_mode = Column(String(10), nullable=False, default='auto', server_default='auto')
     assigned_agent_id = Column(Integer, ForeignKey('agents.id', ondelete='SET NULL'), nullable=True)
+    # PRD-304 Wave 2: human owner, human reviewer, and optimistic concurrency version.
+    owner_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    reviewer_user_id = Column(Integer, ForeignKey('users.id', ondelete='SET NULL'), nullable=True)
+    lock_version = Column(Integer, nullable=False, default=1, server_default='1')
     created_by_type = Column(String(20), nullable=False, default='user', server_default='user')
     created_by_id = Column(String(255), nullable=True)
     parent_task_id = Column(Integer, ForeignKey('board_tasks.id', ondelete='SET NULL'), nullable=True)
@@ -1736,6 +1737,17 @@ class BoardTask(Base):
         # requests race (api/agent_execute.py).
         Index('uq_board_tasks_api_idempotency', 'workspace_id', 'source_id', unique=True,
               postgresql_where=text("source_type = 'api' AND source_id IS NOT NULL")),
+        # PRD-308 W3: at most one open investigation task per workspace + alert fingerprint.
+        Index(
+            'uq_board_tasks_open_alert_fingerprint',
+            'workspace_id',
+            'source_id',
+            unique=True,
+            postgresql_where=text(
+                "source_type = 'alert' AND source_id IS NOT NULL "
+                "AND status NOT IN ('done', 'cancelled', 'closed', 'failed')"
+            ),
+        ),
         {'extend_existing': True},
     )
 
@@ -1751,6 +1763,9 @@ class BoardTask(Base):
             "priority": self.priority,
             "review_mode": self.review_mode,
             "assigned_agent_id": self.assigned_agent_id,
+            "owner_user_id": self.owner_user_id,
+            "reviewer_user_id": self.reviewer_user_id,
+            "lock_version": self.lock_version or 1,
             "created_by_type": self.created_by_type,
             "created_by_id": self.created_by_id,
             "parent_task_id": self.parent_task_id,

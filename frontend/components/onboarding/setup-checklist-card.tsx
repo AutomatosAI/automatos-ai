@@ -1,7 +1,10 @@
 'use client'
 
-import { CheckCircle2, Circle, ExternalLink, X, ListChecks } from 'lucide-react'
+import type { ComponentProps } from 'react'
+import Link from 'next/link'
+import { CheckCircle2, ChevronRight, Circle, ExternalLink, X, ListChecks } from 'lucide-react'
 import { useWorkspace } from '@/components/workspace-provider'
+import { isRouteAvailableInEdition } from '@/lib/auth-edition'
 import {
   useOnboardingChecklist,
   useUpdateChecklist,
@@ -23,6 +26,70 @@ import {
  */
 
 const VISIBLE_STAGES = new Set(['powerup', 'completed'])
+
+function ChecklistItemRow({
+  item,
+  onOpenCourse,
+}: {
+  item: ChecklistItem
+  onOpenCourse: (item: ChecklistItem) => void
+}) {
+  const Icon = item.done ? CheckCircle2 : Circle
+  const iconClass = item.done ? 'text-success' : 'text-muted-foreground'
+  const content = (
+    <span className="flex items-center gap-2">
+      <Icon className={`w-4 h-4 shrink-0 ${iconClass}`} />
+      <span
+        className={
+          item.done
+            ? 'text-sm text-muted-foreground line-through'
+            : 'text-sm text-foreground/90'
+        }
+      >
+        {item.label}
+      </span>
+    </span>
+  )
+  const href = item.href
+  const isSafeInternal =
+    typeof href === 'string' &&
+    href.startsWith('/') &&
+    !href.startsWith('//') &&
+    isRouteAvailableInEdition(href)
+  const isSafeExternal = typeof href === 'string' && /^https?:\/\//i.test(href)
+
+  return (
+    <li
+      data-testid={`setup-checklist-item-${item.id}`}
+      data-done={item.done ? 'true' : 'false'}
+    >
+      {isSafeInternal && href ? (
+        <Link
+          href={href as ComponentProps<typeof Link>['href']}
+          data-testid={`setup-checklist-link-${item.id}`}
+          className="flex items-center justify-between gap-2 rounded-md px-1 py-0.5 hover:bg-secondary/40 transition-colors"
+        >
+          {content}
+          <ChevronRight className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+        </Link>
+      ) : isSafeExternal && href ? (
+        <a
+          href={href}
+          target="_blank"
+          rel="noopener noreferrer"
+          onClick={item.manual ? () => onOpenCourse(item) : undefined}
+          data-testid={`setup-checklist-link-${item.id}`}
+          className="flex items-center justify-between gap-2 rounded-md px-1 py-0.5 hover:bg-secondary/40 transition-colors"
+        >
+          {content}
+          <ExternalLink className="w-3 h-3 text-muted-foreground shrink-0" />
+        </a>
+      ) : (
+        <div className="px-1 py-0.5">{content}</div>
+      )}
+    </li>
+  )
+}
 
 export function SetupChecklistCard({ className = '' }: { className?: string }) {
   const { workspace } = useWorkspace()
@@ -75,47 +142,9 @@ export function SetupChecklistCard({ className = '' }: { className?: string }) {
       </p>
 
       <ul className="space-y-1.5">
-        {checklist.items.map((item) => {
-          const Icon = item.done ? CheckCircle2 : Circle
-          const iconClass = item.done ? 'text-success' : 'text-muted-foreground'
-          const content = (
-            <span className="flex items-center gap-2">
-              <Icon className={`w-4 h-4 shrink-0 ${iconClass}`} />
-              <span
-                className={
-                  item.done
-                    ? 'text-sm text-muted-foreground line-through'
-                    : 'text-sm text-foreground/90'
-                }
-              >
-                {item.label}
-              </span>
-            </span>
-          )
-          return (
-            <li
-              key={item.id}
-              data-testid={`setup-checklist-item-${item.id}`}
-              data-done={item.done ? 'true' : 'false'}
-            >
-              {item.href ? (
-                <a
-                  href={item.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={() => openCourse(item)}
-                  data-testid={`setup-checklist-link-${item.id}`}
-                  className="flex items-center justify-between gap-2 rounded-md px-1 py-0.5 hover:bg-secondary/40 transition-colors"
-                >
-                  {content}
-                  <ExternalLink className="w-3 h-3 text-muted-foreground shrink-0" />
-                </a>
-              ) : (
-                <div className="px-1 py-0.5">{content}</div>
-              )}
-            </li>
-          )
-        })}
+        {checklist.items.map((item) => (
+          <ChecklistItemRow key={item.id} item={item} onOpenCourse={openCourse} />
+        ))}
       </ul>
 
       <p className="text-xs text-muted-foreground/80 leading-snug">

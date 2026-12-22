@@ -86,13 +86,21 @@ async def agent_detail(
     })
 
 
-def with_session_tool_gaps(detail: Any, agent: Any) -> Any:
-    """F430: a marketplace agent's detail with ``dependencies.session_tool_gaps``: what its
-    skills name that a CLI-session copy on the default groups could not call (an install
-    is an API agent; a copy switched to a CLI session gets the default groups)."""
+def marketplace_session_gaps(agent: Any) -> Optional[List[Dict[str, Any]]]:
+    """F430: what a marketplace agent's skills name that a CLI-session copy on the default groups could not
+    call (an install is an API agent; a copy switched to a CLI session gets the default groups). None, logged,
+    when they cannot be read."""
     try:
-        gaps = [{**gap, "kind": SKILL_GAP_KIND} for gap in skill_gaps(agent, list(DEFAULT_SESSION_TOOL_GROUPS))]
+        return [{**gap, "kind": SKILL_GAP_KIND} for gap in skill_gaps(agent, list(DEFAULT_SESSION_TOOL_GROUPS))]
     except Exception:  # noqa: BLE001 — logged; the detail renders without the gaps
         logger.exception("[F430] session tool gaps unavailable for marketplace agent %s", getattr(agent, "id", "?"))
+        return None
+
+
+def with_session_tool_gaps(detail: Any, agent: Any) -> Any:
+    """F430: a marketplace agent's detail with ``dependencies.session_tool_gaps``
+    (``marketplace_session_gaps``); the detail as it was when they cannot be read."""
+    gaps = marketplace_session_gaps(agent)
+    if gaps is None:
         return detail
     return detail.model_copy(update={"dependencies": {**detail.dependencies, "session_tool_gaps": gaps}})

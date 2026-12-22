@@ -19,15 +19,28 @@ from sqlalchemy import func
 from core.models.socials import SocialCampaign, SocialPost, SocialTopic
 from core.models.workspaces import Workspace
 from modules.socials import batches, campaigns, plans, slot_phases, topics
+from modules.socials.service import SocialsError
 from modules.socials.settings import socials_off_reason
 from modules.socials.template_gallery import gallery
 
+# PRD-299 Wave 4: the longest slot key a move names, and why a made slot is not moved here.
+SLOT_KEY_MAX_CHARS = 160
+SLOT_KEY_TOO_LONG = "slot_key is too long"
+SLOT_POST_MADE = "This slot's post is made: move the post instead"
 # What a status change may come from (B6): an ended plan stays ended.
 STATUS_FROM = {
     plans.PAUSED: (plans.ACTIVE,),
     plans.ACTIVE: (plans.PAUSED,),
     plans.ENDED: (plans.ACTIVE, plans.PAUSED),
 }
+
+
+class SlotKeyTooLong(plans.InvalidPlan):
+    """A slot key longer than any slot's (422)."""
+
+
+class SlotPostMade(SocialsError):
+    """The slot's post is made already: it moves with the post (409)."""
 
 
 def templates_of(db: Any, workspace_id: UUID) -> Dict[str, plans.TemplateInfo]:
@@ -59,13 +72,21 @@ def list_plans(db: Any, workspace_id: UUID) -> List[SocialCampaign]:
     )
 
 
+def plans_with_counts(db: Any, workspace_id: UUID) -> List[Dict[str, Any]]:
+    """The workspace's plans, newest first, each as its row gives it with ``bank`` ({topics, unused}):
+    what ``GET /api/socials/plans`` and ``platform_list_social_plans`` answer (PRD-299 Wave 4)."""
+    rows = list_plans(db, workspace_id)
+    counts = bank_counts(db, [plan.id for plan in rows])
+    return [{**plan.to_dict(), "bank": counts.get(plan.id, {"topics": 0, "unused": 0})} for plan in rows]
+
+
 def active_plans(db: Any) -> List[SocialCampaign]:
     """Every active plan of every workspace: the make tick's list."""
     return db.query(SocialCampaign).filter(SocialCampaign.kind == plans.PLAN, SocialCampaign.status == plans.ACTIVE).all()
 
 
 def _apply(plan: SocialCampaign, fields: Mapping[str, Any], templates: Mapping[str, plans.TemplateInfo]) -> None:
-    for key in ("research", "make"):  # a save changes what it sends; the rest, and the records, stay
+    for key in ("research", "make", "sources"):  # a save changes what it sends; the rest, and the records, stay
         if isinstance(fields.get(key), Mapping):
             fields = {**fields, key: {**(getattr(plan, key) or {}), **fields[key]}}
     clean = plans.validate_fields(fields, templates)
@@ -212,11 +233,13 @@ def slot_facts(db: Any, plan: SocialCampaign) -> slot_phases.SlotFacts:
 
 
 def plan_slots(db: Any, plan: SocialCampaign, start: datetime, end: datetime, now: datetime,
-               facts: Optional[slot_phases.SlotFacts] = None) -> List[Dict[str, Any]]:
+               facts: Optional[slot_phases.SlotFacts] = None,
+               read_history: slot_phases.HistoryReader = None) -> List[Dict[str, Any]]:
     """The plan's slots in [start, end): each ``planned`` (no post yet, with the topic
     pinned to its day, if any) or ``made`` (with its post), and (P256-FIX-SOC-5) its ``phase``,
     ``why`` and ``batch`` at ``now`` (``slot_phases.slot_phase``; ``facts`` when the caller read
-    them already). ``state`` stays made or planned."""
+    them already; ``read_history``, PRD-299, how this turn reads a made post's history, as stored
+    when None). ``state`` stays made or planned."""
     slots = plans.expand_slots(plan, start, end)
     made = made_posts(db, plan, [slot.key for slot in slots])
     pinned = pinned_topics(db, plan)
@@ -225,7 +248,7 @@ def plan_slots(db: Any, plan: SocialCampaign, start: datetime, end: datetime, no
     for slot in slots:
         post = made.get(slot.key)
         topic = pinned.get(slot.local_date.isoformat())
-        phase, why, batch = slot_phases.slot_phase(plan, slot, now, post, facts)
+        phase, why, batch = slot_phases.slot_phase(plan, slot, now, post, facts, read_history)
         rows.append({
             **slot.to_dict(),
             "state": "made" if post is not None else "planned",
@@ -257,6 +280,18 @@ def move_slot(plan: SocialCampaign, key: str, *, to: Optional[datetime], skip: b
     plan.slot_overrides = overrides
     moved = plans.slot_for_key(plan, key)
     return {"key": key, "skipped": moved is None, "slot": moved.to_dict() if moved else None}
+
+
+def move_planned_slot(db: Any, plan: SocialCampaign, key: str, *, to: Optional[datetime], skip: bool) -> Dict[str, Any]:
+    """Move, put back or skip the planned slot ``key`` (:func:`move_slot`), after the two checks the slot
+    route and ``platform_move_social_plan_slot`` both make: a key no slot has the length of
+    (:class:`SlotKeyTooLong`), and a slot whose post is made, which moves with its post
+    (:class:`SlotPostMade`). Not committed."""
+    if len(key) > SLOT_KEY_MAX_CHARS:
+        raise SlotKeyTooLong(SLOT_KEY_TOO_LONG)
+    if made_posts(db, plan, [key]):
+        raise SlotPostMade(SLOT_POST_MADE)
+    return move_slot(plan, key, to=to, skip=skip)
 
 
 def _key_day_clock(key: str):

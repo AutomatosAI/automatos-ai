@@ -1,0 +1,25 @@
+# The API's data volume for chart.yml's install lane (deploy/kind/strict.sh prepare), as storage
+# that several API replicas can mount: one folder on the single kind node, which strict.sh makes
+# first, owned by group 1000 (the pods' group), since a hostPath volume ignores the pod's fsGroup.
+# On a real cluster it is an NFS export or a file share, made by a storage class that offers
+# ReadWriteMany.
+#
+# The chart makes the claim (api.data.storageClass and accessModes in strict-values.yaml). No
+# StorageClass of this name exists, so nothing provisions one: the claim binds to this volume,
+# which names it (claimRef) and shares its class name.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: automatos-ci-api-data
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes: [ReadWriteMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: automatos-ci-shared
+  hostPath:
+    path: /var/lib/automatos-ci/api-data
+    type: Directory
+  claimRef:
+    namespace: automatos
+    name: automatos-api-data

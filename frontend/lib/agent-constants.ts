@@ -20,7 +20,7 @@ import {
 /**
  * Shared agent category definitions — sourced from distinct persona categories in the DB.
  * IDs are lowercase to match database values exactly.
- * Used by both create-agent-modal and agent-configuration-modal.
+ * Used by the agent page (its General tab and the New agent form) and the Roster.
  */
 export const AGENT_CATEGORIES = [
   { id: 'analytics', name: 'Analytics', icon: BarChart3, color: 'text-rose-500' },
@@ -106,10 +106,10 @@ export const DB_TO_CATEGORY_MAP: Record<string, string> = {
 /**
  * Resolve an agent's user-facing category/team name (e.g. "Research", "Sales").
  *
- * Mirrors the precedence used by the Agent Configuration modal so the roster
- * card and the modal stay in sync:
+ * Mirrors the precedence the agent page's settings form uses (`categoryOf`) so the
+ * roster card and the page stay in sync:
  *   1. marketplace_category — set when the agent was installed from a template
- *   2. configuration.category — set when an admin picks a category in Configure
+ *   2. configuration.category — set when an admin picks a category on the General tab
  *   3. DB_TO_CATEGORY_MAP[agent_type] — fallback for legacy agents
  *
  * The result is normalized to the title-case display name from

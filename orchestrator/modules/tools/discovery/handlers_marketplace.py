@@ -1,12 +1,35 @@
 """Marketplace discovery & workspace inventory handlers for PlatformActionExecutor (PRD-71)."""
 
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional, Set
 from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from modules.tools.discovery.marketplace_key_writes import INSTALL_PLUGIN, INSTALL_SKILL, a_keys_install
+
 logger = logging.getLogger(__name__)
+
+DESCRIPTION_CHARS = 200  # a listed skill's description (PRD-299 5.4, workspace:read)
+
+# The escape character for the ilike patterns below: a search word's own % and _ are matched as written.
+LIKE_ESCAPE = "\\"
+ENABLED_READ_FAILED = "Could not read what this workspace already has, so nothing is listed. Try again."
+
+
+def _contains(text: str) -> str:
+    """An ilike pattern matching ``text`` anywhere, its ``%``, ``_`` and escape character taken literally."""
+    literal = text.replace(LIKE_ESCAPE, LIKE_ESCAPE * 2).replace("%", LIKE_ESCAPE + "%").replace("_", LIKE_ESCAPE + "_")
+    return f"%{literal}%"
+
+
+def _read_ids(db: Session, column: Any, *criteria: Any) -> Optional[Set[Any]]:
+    """The values of ``column`` on the rows matching ``criteria``; None when the read failed (logged)."""
+    try:
+        return {row[0] for row in db.query(column).filter(*criteria).all()}
+    except Exception:
+        logger.exception("[marketplace] could not read %s for this workspace", column)
+        return None
 
 
 async def browse_marketplace_plugins(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -22,11 +45,11 @@ async def browse_marketplace_plugins(db: Session, workspace_id: UUID, params: Di
 
     search = (params.get("search") or "").strip()
     if search:
-        like = f"%{search}%"
+        like = _contains(search)
         query = query.filter(
-            MarketplacePlugin.name.ilike(like)
-            | MarketplacePlugin.description.ilike(like)
-            | MarketplacePlugin.slug.ilike(like)
+            MarketplacePlugin.name.ilike(like, escape=LIKE_ESCAPE)
+            | MarketplacePlugin.description.ilike(like, escape=LIKE_ESCAPE)
+            | MarketplacePlugin.slug.ilike(like, escape=LIKE_ESCAPE)
         )
 
     category_slug = params.get("category")
@@ -41,16 +64,9 @@ async def browse_marketplace_plugins(db: Session, workspace_id: UUID, params: Di
     plugins = query.order_by(MarketplacePlugin.enable_count.desc()).limit(limit).all()
 
     # Cross-reference enabled plugins for this workspace
-    enabled_ids = set()
-    try:
-        rows = (
-            db.query(WorkspaceEnabledPlugin.plugin_id)
-            .filter(WorkspaceEnabledPlugin.workspace_id == workspace_id)
-            .all()
-        )
-        enabled_ids = {r.plugin_id for r in rows}
-    except Exception:
-        pass
+    enabled_ids = _read_ids(db, WorkspaceEnabledPlugin.plugin_id, WorkspaceEnabledPlugin.workspace_id == workspace_id)
+    if enabled_ids is None:
+        return {"success": False, "error": ENABLED_READ_FAILED}
 
     # Resolve category names in one query
     cat_ids = {p.category_id for p in plugins if p.category_id}
@@ -83,41 +99,35 @@ async def browse_marketplace_agents(db: Session, workspace_id: UUID, params: Dic
     """Browse/search marketplace agent templates (owner_type='marketplace')."""
     from core.models.core import Agent, agent_skills, Skill
 
+    # Approved agents only, as the Marketplace page lists them for a member.
     query = db.query(Agent).filter(
         Agent.owner_type == "marketplace",
         Agent.status == "active",
+        Agent.is_approved == True,  # noqa: E712
     )
 
     search = (params.get("search") or "").strip()
     if search:
-        like = f"%{search}%"
+        like = _contains(search)
         query = query.filter(
-            Agent.name.ilike(like)
-            | Agent.description.ilike(like)
-            | Agent.marketplace_category.ilike(like)
+            Agent.name.ilike(like, escape=LIKE_ESCAPE)
+            | Agent.description.ilike(like, escape=LIKE_ESCAPE)
+            | Agent.marketplace_category.ilike(like, escape=LIKE_ESCAPE)
         )
 
     category = params.get("category")
     if category:
-        query = query.filter(Agent.marketplace_category.ilike(f"%{category}%"))
+        query = query.filter(Agent.marketplace_category.ilike(_contains(str(category)), escape=LIKE_ESCAPE))
 
     limit = min(params.get("limit", 20), 50)
     agents = query.order_by(Agent.install_count.desc()).limit(limit).all()
 
     # Check which marketplace agents are already cloned into this workspace
-    cloned_from_ids = set()
-    try:
-        rows = (
-            db.query(Agent.cloned_from_id)
-            .filter(
-                Agent.workspace_id == workspace_id,
-                Agent.cloned_from_id.isnot(None),
-            )
-            .all()
-        )
-        cloned_from_ids = {r.cloned_from_id for r in rows}
-    except Exception:
-        pass
+    cloned_from_ids = _read_ids(
+        db, Agent.cloned_from_id, Agent.workspace_id == workspace_id, Agent.cloned_from_id.isnot(None),
+    )
+    if cloned_from_ids is None:
+        return {"success": False, "error": ENABLED_READ_FAILED}
 
     results = []
     for a in agents:
@@ -155,41 +165,70 @@ async def browse_marketplace_agents(db: Session, workspace_id: UUID, params: Dic
     }
 
 
-async def browse_marketplace_skills(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Browse/search global marketplace skills (workspace_id IS NULL)."""
-    from core.models.core import Skill
-    from core.models.marketplace_plugins import WorkspaceEnabledSkill
+SKILL_SOURCE_MAX, SKILL_TAGS_MAX, SKILL_TAG_MAX, SKILL_OFFSET_MAX = 100, 10, 64, 10_000
+SKILL_SOURCE_REFUSED = "source is text of at most 100 characters."
+SKILL_TAGS_REFUSED = "tags is a list of at most 10 tags, each text of at most 64 characters."
+SKILL_OFFSET_REFUSED = "offset is a whole number from 0 to 10000."
 
-    query = db.query(Skill).filter(
-        Skill.workspace_id.is_(None),
-        Skill.is_active == True,
-    )
+
+def _skill_browse_refusal(params: Dict[str, Any]) -> Optional[str]:
+    """Why a skills browse is refused before any query (a bound passed); None when it may run."""
+    source, tags, offset = params.get("source"), params.get("tags"), params.get("offset")
+    if source is not None and (not isinstance(source, str) or len(source) > SKILL_SOURCE_MAX):
+        return SKILL_SOURCE_REFUSED
+    if tags is not None and (not isinstance(tags, list) or len(tags) > SKILL_TAGS_MAX or not all(
+            isinstance(tag, str) and len(tag) <= SKILL_TAG_MAX for tag in tags)):
+        return SKILL_TAGS_REFUSED
+    if offset is not None and (isinstance(offset, bool) or not isinstance(offset, int)
+                               or not 0 <= offset <= SKILL_OFFSET_MAX):
+        return SKILL_OFFSET_REFUSED
+    return None
+
+
+def _skills_matching(query: Any, params: Dict[str, Any]) -> Any:
+    """The skills query narrowed by the call's search, category, source and tags."""
+    from core.models.core import Skill
 
     search = (params.get("search") or "").strip()
     if search:
-        like = f"%{search}%"
+        like = _contains(search)
         query = query.filter(
-            Skill.name.ilike(like) | Skill.description.ilike(like)
+            Skill.name.ilike(like, escape=LIKE_ESCAPE) | Skill.description.ilike(like, escape=LIKE_ESCAPE)
         )
+    if params.get("category"):
+        query = query.filter(Skill.category == params["category"])
+    if params.get("source"):
+        query = query.filter(Skill.skill_source == params["source"])
+    for tag in params.get("tags") or []:
+        query = query.filter(Skill.tags.contains([tag]))
+    return query
 
-    category = params.get("category")
-    if category:
-        query = query.filter(Skill.category == category)
 
+def _files_of(skill: Any) -> List[Dict[str, Any]]:
+    """A skill's files without their summaries (``services.skill_records``): path, type, size, tokens, level."""
+    from services.skill_records import skill_files
+
+    return [{key: value for key, value in listed.items() if key != "content_summary"} for listed in skill_files(skill)]
+
+
+async def browse_marketplace_skills(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
+    """Browse/search global marketplace skills (workspace_id IS NULL), as GET /api/v1/skills lists them to a
+    member who is no platform admin, ordered by name."""
+    from core.models.core import Skill
+    from core.models.marketplace_plugins import WorkspaceEnabledSkill
+
+    refusal = _skill_browse_refusal(params)
+    if refusal:
+        return {"success": False, "error": refusal}
+    query = _skills_matching(db.query(Skill).filter(Skill.workspace_id.is_(None), Skill.is_active == True), params)
+    total = query.count()
     limit = min(params.get("limit", 20), 50)
-    skills = query.order_by(Skill.name).limit(limit).all()
+    skills = query.order_by(Skill.name).offset(params.get("offset") or 0).limit(limit).all()
 
     # Cross-reference enabled skills for this workspace
-    enabled_ids = set()
-    try:
-        rows = (
-            db.query(WorkspaceEnabledSkill.skill_id)
-            .filter(WorkspaceEnabledSkill.workspace_id == workspace_id)
-            .all()
-        )
-        enabled_ids = {r.skill_id for r in rows}
-    except Exception:
-        pass
+    enabled_ids = _read_ids(db, WorkspaceEnabledSkill.skill_id, WorkspaceEnabledSkill.workspace_id == workspace_id)
+    if enabled_ids is None:
+        return {"success": False, "error": ENABLED_READ_FAILED}
 
     return {
         "success": True,
@@ -200,12 +239,17 @@ async def browse_marketplace_skills(db: Session, workspace_id: UUID, params: Dic
                 "description": (s.description or "")[:200],
                 "category": s.category,
                 "skill_type": s.skill_type,
+                "tags": s.tags or [],
+                "skill_version": s.skill_version,
+                "skill_source": s.skill_source,
+                "files": _files_of(s),
                 "estimated_tokens": len(s.prompt_template or "") // 4,
                 "is_enabled": s.id in enabled_ids,
             }
             for s in skills
         ],
         "count": len(skills),
+        "total": total,
     }
 
 
@@ -249,108 +293,53 @@ async def list_workspace_plugins(db: Session, workspace_id: UUID, params: Dict[s
 
 
 async def list_workspace_skills(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """List skills enabled for this workspace."""
-    from core.models.core import Skill
-    from core.models.marketplace_plugins import WorkspaceEnabledSkill
+    """List the skills this workspace can use, as ``GET /api/workspaces/{id}/skills`` lists them
+    (``services.workspace_skill_listing``): its own skills (``origin`` ``workspace``, with the Marketplace skill a
+    fork came from) and the Marketplace skills it switched on (``origin`` ``marketplace``), each with how many of
+    its agents hold it, and the Marketplace's size. A description is its first 200 characters; a skill's text is
+    ``platform_get_skill_content``'s."""
+    from services.workspace_skill_listing import listed_skills, marketplace_total
 
-    rows = (
-        db.query(WorkspaceEnabledSkill, Skill)
-        .join(Skill, WorkspaceEnabledSkill.skill_id == Skill.id)
-        .filter(WorkspaceEnabledSkill.workspace_id == workspace_id)
-        .order_by(WorkspaceEnabledSkill.enabled_at.desc())
-        .all()
-    )
-
+    listed = listed_skills(db, workspace_id)
     return {
         "success": True,
-        "skills": [
-            {
-                "id": skill.id,
-                "name": skill.name,
-                "description": (skill.description or "")[:200],
-                "category": skill.category,
-                "skill_type": skill.skill_type,
-                "estimated_tokens": len(skill.prompt_template or "") // 4,
-                "enabled_at": wes.enabled_at.isoformat() if wes.enabled_at else None,
-            }
-            for wes, skill in rows
-        ],
-        "count": len(rows),
+        "skills": [_workspace_skill_line(out, skill) for out, skill in listed],
+        "count": len(listed),
+        "marketplace_total": marketplace_total(db),
     }
 
 
-async def list_workspace_models(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """List LLM models installed for this workspace + default models. On your own model server only the
-    rows of the server that serves this workspace (PRD-285 §5.4, §5.12), as ``/installed`` lists them:
-    a name there can be held by the install's list and by this workspace's own server, with two sizes."""
-    from core.llm.own_server_models import listed_clause
-    from core.models.core import LLMModel, WorkspaceModel
-
-    listed = listed_clause(db, workspace_id)
-    # Workspace-installed models
-    installed = (
-        db.query(WorkspaceModel, LLMModel)
-        .join(LLMModel, WorkspaceModel.model_id == LLMModel.id)
-        .filter(
-            WorkspaceModel.workspace_id == workspace_id,
-            WorkspaceModel.is_active == True,
-            listed,
-        )
-        .all()
-    )
-
-    installed_llm_ids = {wm.model_id for wm, _ in installed}
-
-    # Default models (available to all workspaces, not already in installed set)
-    defaults = (
-        db.query(LLMModel)
-        .filter(
-            LLMModel.is_default == True,
-            LLMModel.status == "active",
-            listed,
-            ~LLMModel.id.in_(installed_llm_ids) if installed_llm_ids else True,
-        )
-        .all()
-    )
-
-    models = []
-    for wm, llm in installed:
-        models.append({
-            "model_id": llm.model_id,
-            "display_name": llm.display_name,
-            "provider": llm.provider,
-            "input_cost_per_1k": llm.input_cost_per_1k_tokens,
-            "output_cost_per_1k": llm.output_cost_per_1k_tokens,
-            "context_length": llm.context_window,
-            "supports_tools": llm.supports_functions,
-            "supports_vision": llm.supports_vision,
-            "category": llm.category,
-            "source": wm.source,
-            "installed_at": wm.installed_at.isoformat() if wm.installed_at else None,
-        })
-
-    for llm in defaults:
-        models.append({
-            "model_id": llm.model_id,
-            "display_name": llm.display_name,
-            "provider": llm.provider,
-            "input_cost_per_1k": llm.input_cost_per_1k_tokens,
-            "output_cost_per_1k": llm.output_cost_per_1k_tokens,
-            "context_length": llm.context_window,
-            "supports_tools": llm.supports_functions,
-            "supports_vision": llm.supports_vision,
-            "category": llm.category,
-            "source": "default",
-            "installed_at": None,
-        })
-
+def _workspace_skill_line(out: Any, skill: Any) -> Dict[str, Any]:
+    """One skill as the action lists it: the route's entry, its id as ``id``, its type, a short description."""
     return {
-        "success": True,
-        "models": models,
-        "count": len(models),
+        "id": out.skill_id,
+        "name": out.name,
+        "description": (out.description or "")[:DESCRIPTION_CHARS],
+        "category": out.category,
+        "skill_type": skill.skill_type,
+        "estimated_tokens": out.estimated_tokens,
+        "enabled_at": out.enabled_at,
+        "origin": out.origin,
+        "forked_from_skill_id": out.forked_from_skill_id,
+        "assigned_agent_count": out.assigned_agent_count,
+        "skill_version": out.skill_version,
+        "tags": out.tags,
+        "skill_source": out.skill_source,
     }
 
 
+PLUGIN_ID_REFUSED = "plugin_id must be a UUID"
+
+
+def _as_uuid(raw: Any) -> Optional[UUID]:
+    """``raw`` as a UUID, or None when it is not one."""
+    try:
+        return UUID(str(raw))
+    except ValueError:
+        return None
+
+
+@a_keys_install(INSTALL_PLUGIN)  # PRD-299 Wave 3: a key's install, after a person's yes
 async def install_plugin(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Enable a marketplace plugin for this workspace."""
     from core.models.marketplace_plugins import (
@@ -366,8 +355,10 @@ async def install_plugin(db: Session, workspace_id: UUID, params: Dict[str, Any]
     # Resolve plugin
     query = db.query(MarketplacePlugin)
     if plugin_id:
-        from uuid import UUID as _UUID
-        query = query.filter(MarketplacePlugin.id == _UUID(str(plugin_id)))
+        plugin_uuid = _as_uuid(plugin_id)
+        if plugin_uuid is None:
+            return {"success": False, "error": PLUGIN_ID_REFUSED}
+        query = query.filter(MarketplacePlugin.id == plugin_uuid)
     else:
         query = query.filter(MarketplacePlugin.slug == plugin_slug)
 
@@ -496,9 +487,31 @@ async def uninstall_plugin(db: Session, workspace_id: UUID, params: Dict[str, An
     }
 
 
+def _first_by_name(query: Any) -> Any:
+    """The first skill of ``query`` by name, then id: the same one on every call."""
+    from core.models.core import Skill
+
+    return next(iter(query.order_by(Skill.name, Skill.id).limit(1).all()), None)
+
+
+def _marketplace_skill(db: Session, skill_id: Any, skill_name: Any) -> Any:
+    """The Marketplace skill a call names: by id; else by its exact name; else the
+    first whose name holds the words as written, by name then id."""
+    from core.models.core import Skill
+
+    query = db.query(Skill).filter(Skill.workspace_id.is_(None))
+    if skill_id:
+        return query.filter(Skill.id == skill_id).first()
+    name = str(skill_name)
+    exact = _first_by_name(query.filter(Skill.name == name))
+    if exact is not None:
+        return exact
+    return _first_by_name(query.filter(Skill.name.ilike(_contains(name), escape=LIKE_ESCAPE)))
+
+
+@a_keys_install(INSTALL_SKILL)  # PRD-299 Wave 3: a key's install of an approved skill, after a person's yes
 async def install_skill(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Enable a marketplace skill for this workspace."""
-    from core.models.core import Skill
     from core.models.marketplace_plugins import WorkspaceEnabledSkill
 
     skill_id = params.get("skill_id")
@@ -507,14 +520,7 @@ async def install_skill(db: Session, workspace_id: UUID, params: Dict[str, Any])
     if not skill_id and not skill_name:
         return {"success": False, "error": "Provide skill_id or skill_name"}
 
-    # Resolve skill
-    query = db.query(Skill).filter(Skill.workspace_id.is_(None))
-    if skill_id:
-        query = query.filter(Skill.id == skill_id)
-    else:
-        query = query.filter(Skill.name.ilike(f"%{skill_name}%"))
-
-    skill = query.first()
+    skill = _marketplace_skill(db, skill_id, skill_name)
     if not skill:
         from modules.tools.discovery.not_found_candidates import find_candidates, not_found_error
 
@@ -559,159 +565,4 @@ async def install_skill(db: Session, workspace_id: UUID, params: Dict[str, Any])
         "success": True,
         "skill": {"id": skill.id, "name": skill.name},
         "message": f"Skill '{skill.name}' enabled for this workspace.",
-    }
-
-
-def _catalogue_route(db: Session, model_id: str, route: Optional[str]) -> Any:
-    """The active row for ``model_id`` on ``route``; with no route OpenRouter's, else any, else a
-    suffix match ("llama-3.3-70b-instruct" → "meta-llama/llama-3.3-70b-instruct"). A name alone
-    never selects a row on your own model server (PRD-285 §5.4): that row belongs to one server."""
-    from core.models.core import LLMModel
-
-    not_own = LLMModel.serving_provider != "own_server"
-    q = db.query(LLMModel).filter(LLMModel.model_id == model_id, LLMModel.status == "active", not_own)
-    if route:
-        return q.filter(LLMModel.serving_provider == route).first()
-    found = q.filter(LLMModel.serving_provider == "openrouter").first() or q.first()
-    if found:
-        return found
-    return db.query(LLMModel).filter(LLMModel.model_id.endswith(f"/{model_id}"), not_own).first()
-
-
-async def install_model(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Install an LLM model for this workspace from the OpenRouter catalog."""
-    from core.models.core import LLMModel, WorkspaceModel
-    from core.models.openrouter_cache import OpenRouterModelCache
-
-    model_id = params.get("model_id")
-    if not model_id:
-        return {"success": False, "error": "Missing required parameter: model_id"}
-
-    # Find or create LLMModel from OpenRouter cache
-    # Try exact match first, then suffix match (seed data may omit provider prefix)
-    # PRD-236 W1: one row per route — honour an explicit provider, else prefer
-    # the OpenRouter route (the platform key everyone has), else any row.
-    from core.llm.model_policy_install import check_install_chat_model
-    from core.llm.providers import normalize_slug
-    route = normalize_slug(params.get("provider"))
-    allowed, reason = check_install_chat_model(route, model_id)
-    if not allowed:
-        return {"success": False, "error": reason, "status_code": 422}
-    from core.llm import own_server_models as own_server
-
-    if route == own_server.OWN_SERVER:
-        # PRD-285: only the row for the server that serves this workspace, never another's, never the cache
-        llm = own_server.own_server_row(db, model_id, workspace_id)
-        if not llm:
-            return {"success": False, "error": own_server.missing_row_sentence(db, model_id, workspace_id)}
-    else:
-        llm = _catalogue_route(db, model_id, route)
-
-    if not llm:
-        cached = db.query(OpenRouterModelCache).filter(
-            OpenRouterModelCache.model_id == model_id,
-        ).first()
-        if not cached:
-            # Suffix match on OpenRouter cache
-            cached = db.query(OpenRouterModelCache).filter(
-                OpenRouterModelCache.model_id.endswith(f"/{model_id}"),
-            ).first()
-        if not cached:
-            return {"success": False, "error": f"Model '{model_id}' not found in OpenRouter catalog"}
-        cache_ok, cache_reason = check_install_chat_model("openrouter", cached.model_id)
-        if not cache_ok:
-            return {"success": False, "error": cache_reason, "status_code": 422}
-
-        llm = LLMModel(
-            provider=cached.provider,
-            model_id=cached.model_id,
-            display_name=cached.display_name,
-            description=cached.description,
-            model_family=cached.provider,
-            context_window=cached.context_length or 0,
-            max_output_tokens=cached.max_completion_tokens or 0,
-            input_cost_per_1k_tokens=(cached.prompt_cost or 0) * 1000,
-            output_cost_per_1k_tokens=(cached.completion_cost or 0) * 1000,
-            supports_functions=cached.supports_tools or False,
-            supports_vision=cached.supports_vision or False,
-            supports_streaming=cached.supports_streaming if cached.supports_streaming is not None else True,
-            status="active",
-            sourcing="aggregator",
-            serving_provider="openrouter",
-            category=cached.category,
-            tags=cached.tags or [],
-            capabilities={},
-            recommended_for=[],
-            external_id=cached.model_id,
-        )
-        db.add(llm)
-        db.flush()
-        logger.info("[PlatformExecutor] Auto-created LLMModel from cache: %s", model_id)
-
-    route_ok, route_reason = check_install_chat_model(llm.serving_provider, llm.model_id)
-    if not route_ok:
-        return {"success": False, "error": route_reason, "status_code": 422}
-
-    # Check for existing workspace install
-    existing = (
-        db.query(WorkspaceModel)
-        .filter(
-            WorkspaceModel.workspace_id == workspace_id,
-            WorkspaceModel.model_id == llm.id,
-        )
-        .first()
-    )
-
-    if existing:
-        if existing.is_active:
-            return {
-                "success": True,
-                "already_installed": True,
-                "model": {
-                    "model_id": llm.model_id,
-                    "display_name": llm.display_name,
-                    "provider": llm.provider,
-                },
-                "message": f"Model '{llm.display_name}' is already installed.",
-            }
-        # Re-activate
-        existing.is_active = True
-        db.flush()
-        logger.info("[PlatformExecutor] Re-activated model '%s' for workspace %s", model_id, workspace_id)
-        return {
-            "success": True,
-            "reactivated": True,
-            "model": {
-                "model_id": llm.model_id,
-                "display_name": llm.display_name,
-                "provider": llm.provider,
-            },
-            "message": f"Model '{llm.display_name}' re-activated for this workspace.",
-        }
-
-    # Create new workspace install
-    wm = WorkspaceModel(
-        workspace_id=workspace_id,
-        model_id=llm.id,
-        source="marketplace",
-    )
-    db.add(wm)
-
-    # Increment install_count
-    llm.install_count = (llm.install_count or 0) + 1
-    db.flush()
-
-    logger.info(
-        "[PlatformExecutor] Installed model '%s' for workspace %s",
-        model_id, workspace_id,
-    )
-
-    return {
-        "success": True,
-        "model": {
-            "model_id": llm.model_id,
-            "display_name": llm.display_name,
-            "provider": llm.provider,
-        },
-        "message": f"Model '{llm.display_name}' installed for this workspace.",
     }

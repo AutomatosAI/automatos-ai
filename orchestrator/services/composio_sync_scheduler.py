@@ -45,7 +45,12 @@ class ComposioSyncScheduler:
         from apscheduler.triggers.cron import CronTrigger
 
         from config import config as app_config
+        from core.composio.gate import composio_allowed
         from core.jobs.schedules import PLATFORM, schedule
+
+        if not composio_allowed():
+            logger.info("[ComposioSync] Composio disabled (calls_composio=False) — skipping schedule")
+            return
 
         self._scheduler = scheduler
         hour = int(getattr(app_config, "COMPOSIO_SYNC_HOUR_UTC", 4))
@@ -84,6 +89,11 @@ class ComposioSyncScheduler:
         """Execute the Composio action metadata sync, then, only once it has succeeded, check for
         expired sign-ins (PRD-286 Wave 5): a retried sync never repeats the check, and the check
         never delays the sync. The check never raises into the job."""
+        from core.composio.gate import composio_allowed
+
+        if not composio_allowed():
+            logger.info("[ComposioSync] Composio disabled (calls_composio=False) — skipping sync run")
+            return
         try:
             from jobs.sync_composio_actions import sync_all_composio_actions
 

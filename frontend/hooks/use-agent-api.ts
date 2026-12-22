@@ -18,6 +18,7 @@ const API_PREFIX = "/api"
 // Simple API client for demonstration - replace with your actual API client
 // Import real API client
 import { apiClient } from "@/lib/api-client"
+import { roomsQueryKeys } from '@/hooks/use-rooms'
 
 // Agent API client using main API client
 const agentApiClient = {
@@ -26,7 +27,6 @@ const agentApiClient = {
   getAgent: (id: string) => apiClient.getAgent(id),
   getAgentStats: () => apiClient.getSystemAgentStatistics(),
   getAgentTypes: () => apiClient.getSystemAgentTypes(),
-  createAgent: (data: any) => apiClient.createAgent(data),
   updateAgent: (id: string, data: any) => apiClient.updateAgent(id, data),
   deleteAgent: (id: string) => apiClient.deleteAgent(id),
 
@@ -41,7 +41,6 @@ const agentApiClient = {
   createSkillsBulk: (data: any[]) => apiClient.createSkillsBulk(data),
 
   // Configuration endpoints
-  getAgentConfig: (agentId: string) => apiClient.getAgent(agentId),
   updateAgentConfig: (agentId: string, config: any) => apiClient.updateAgent(agentId, config),
 
   // Coordination endpoints
@@ -51,7 +50,6 @@ const agentApiClient = {
 
   // Performance endpoints
   getAgentPerformance: (agentId: string) => apiClient.getAgentPerformance(agentId),
-  getAgentLogs: (agentId: string) => apiClient.getAgentLogs(agentId),
   getAgentMetrics: (agentId: string) => apiClient.getAgentStats(agentId),
 
   // Execution endpoints
@@ -67,7 +65,6 @@ export const agentQueryKeys = {
   agent: (id: string) => ['agents', id] as const,
   agentStats: ['agents', 'stats'] as const,
   agentTypes: ['agents', 'types'] as const,
-  agentLogs: (id: string) => ['agents', id, 'logs'] as const,
   agentMetrics: (id: string) => ['agents', id, 'metrics'] as const,
   agentPerformance: (id: string) => ['agents', id, 'performance'] as const,
 
@@ -77,9 +74,6 @@ export const agentQueryKeys = {
   // Skills
   skills: ['skills'] as const,
   agentSkills: (agentId: string) => ['agents', agentId, 'skills'] as const,
-
-  // Configuration
-  agentConfig: (agentId: string) => ['agents', agentId, 'configuration'] as const,
 
   // Coordination
   coordination: ['coordination'] as const,
@@ -231,15 +225,6 @@ export function useAgentSkills(agentId: string | null) {
   })
 }
 
-// Get agent configuration
-export function useAgentConfig(agentId: string | null) {
-  return useQuery({
-    queryKey: agentQueryKeys.agentConfig(agentId!),
-    queryFn: () => agentApiClient.getAgentConfig(agentId!),
-    enabled: !!agentId,
-  })
-}
-
 // Get agent performance
 export function useAgentPerformance(agentId: string | null) {
   return useQuery({
@@ -247,16 +232,6 @@ export function useAgentPerformance(agentId: string | null) {
     queryFn: () => agentApiClient.getAgentPerformance(agentId!),
     enabled: !!agentId,
     refetchInterval: 10000,
-  })
-}
-
-// Get agent logs
-export function useAgentLogs(agentId: string | null) {
-  return useQuery({
-    queryKey: agentQueryKeys.agentLogs(agentId!),
-    queryFn: () => agentApiClient.getAgentLogs(agentId!),
-    enabled: !!agentId,
-    refetchInterval: 5000, // More frequent for logs
   })
 }
 
@@ -270,26 +245,6 @@ export function useCoordinationStatus() {
 }
 
 // ============= MUTATION HOOKS =============
-
-// Create agent
-export function useCreateAgent() {
-  const queryClient = useQueryClient()
-
-  return useMutation({
-    mutationFn: (data) => agentApiClient.createAgent(data),
-    onSuccess: (data) => {
-      // Invalidate and refetch agent queries
-      queryClient.invalidateQueries({ queryKey: agentQueryKeys.agents })
-      queryClient.invalidateQueries({ queryKey: agentQueryKeys.agentStats })
-      toast.success('Agent created successfully!')
-      return data
-    },
-    onError: (error) => {
-      toast.error(`Failed to create agent: ${error.message}`)
-      throw error
-    },
-  })
-}
 
 // Update agent
 export function useUpdateAgent() {
@@ -379,13 +334,18 @@ export function useUpdateAgentConfig() {
   const queryClient = useQueryClient()
 
   return useMutation({
+    // A read of the agent that started before the update would land after it with the old record and put
+    // the old values back on the page; cancel it, as react-query's optimistic-update pattern does.
+    onMutate: async ({ agentId }: { agentId: string; config: any }) => {
+      await queryClient.cancelQueries({ queryKey: agentQueryKeys.agent(agentId) })
+    },
     mutationFn: ({ agentId, config }: { agentId: string; config: any }) =>
       agentApiClient.updateAgentConfig(agentId, config),
-    onSuccess: (data, variables) => {
-      // Invalidate agent config and agent data
-      queryClient.invalidateQueries({ queryKey: agentQueryKeys.agentConfig(variables.agentId) })
-      queryClient.invalidateQueries({ queryKey: agentQueryKeys.agent(variables.agentId) })
-      // Toast handled by the caller (agent-configuration-modal) to avoid duplicates
+    onSuccess: (data) => {
+      // The whole agents family: the agent's own read and the list (its rows, the Roster, the list-borne
+      // cannot-run sentence) both carry the name and status; the caller says what was saved
+      queryClient.invalidateQueries({ queryKey: agentQueryKeys.agents })
+      queryClient.invalidateQueries({ queryKey: roomsQueryKeys.all })
       return data
     },
     onError: (error) => {

@@ -225,6 +225,7 @@ def test_a_loopback_install_boots_as_today(boot):
 
 def test_saas_boot_never_reads_the_mode(boot, monkeypatch):
     monkeypatch.setattr(boot, "AUTH_EDITION", "saas")
+    monkeypatch.setattr(boot, "REQUIRE_AUTH", True)  # what a saas process reads from its environment
     monkeypatch.setattr(boot, "CLERK_JWKS_URL", "https://clerk.prd266.test/.well-known/jwks.json")
     monkeypatch.setattr(boot, "CLERK_SECRET_KEY", "not-a-key")
     monkeypatch.setattr(boot, "LOCAL_REMOTE_ACCESS", "banana")

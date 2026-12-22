@@ -17,7 +17,7 @@
 # tag@digest pin sits on a FROM line, where Dependabot reads it (FR-9). Only the
 # binary is copied, into pybuild, which never ships.
 # -----------------------------------------------------------------------------
-FROM ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f AS uv
+FROM ghcr.io/astral-sh/uv:0.13.17@sha256:8378047194bd6f361220fb1a9af9cebb3f348ae967f2c7d5997d47fc3dd64fe9 AS uv
 
 # -----------------------------------------------------------------------------
 # Wheel-build stage — compilers live HERE and never reach the runtime image
@@ -125,14 +125,15 @@ RUN scipy=/install/stable/lib/python3.11/site-packages/scipy && \
 
 # botocore keeps the models of the services we call, and no others (PRD-262 US-021).
 # botocore/data holds one for every AWS service, 437 directories and about 18.6 MB.
-# The app builds s3, s3vectors and bedrock-runtime clients; botocore's credential
+# The app builds s3, s3vectors, bedrock-runtime and bedrock clients (bedrock is the control
+# plane: the model list an install with no lock reads, PRD-287 US-203); botocore's credential
 # providers build sts (assumed roles, web identity), sso and sso-oidc (an SSO profile).
 # The top-level files (endpoints, partitions, retry and default configuration) stay.
 # A kept service missing from the install fails the build before anything goes. Any
 # other client raises UnknownServiceError: test_prd262_botocore_services.py fails when
 # code in orchestrator/ names one, and CI builds each kept client inside the image
 # (scripts/ci/image_botocore.py). botocore is in the second half of the lock.
-RUN keep="s3 s3vectors bedrock-runtime sts sso sso-oidc" && \
+RUN keep="s3 s3vectors bedrock-runtime bedrock sts sso sso-oidc secretsmanager" && \
     data=/install/rest/lib/python3.11/site-packages/botocore/data && \
     for service in $keep; do \
         test -d "$data/$service" || { echo "botocore/data has no $service" >&2; exit 1; }; \

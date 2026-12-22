@@ -54,7 +54,7 @@ message pointing at WSL2. What it needs, and what differs from macOS and Linux:
   with npm runs through a `.cmd` file, which the host refuses: `cmd.exe` would
   read the session's prompt as commands. **Codex** is not served on native
   Windows (for Codex agents, run the host inside WSL2), and **Antigravity**
-  (`agy`) is macOS-only until Linux and Windows are verified.
+  (`agy`) is verified on macOS and Linux (WSL2 may work on Windows, not yet verified; native Windows remains gated).
 - **No session sandbox.** Claude Code sandboxes its commands on macOS and Linux
   only. Start the host with `--no-session-sandbox` on a machine you accept as
   isolated. Without it, every session is refused with that reason.
@@ -434,31 +434,51 @@ volumes, and the next `make up` generates all three.
 one, but chat, agents and embeddings have no model to call until you set one of
 `OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, `OPENROUTER_API_KEY`, `NVIDIA_API_KEY`
 or `DEEPSEEK_API_KEY` in `.env` — or add a key later in the UI under
-**Settings → Model keys**, which lists every provider in the registry (OpenAI,
+**Settings → Models**, which lists every provider in the registry (OpenAI,
 Anthropic, Google, OpenRouter, NVIDIA, DeepSeek, Azure OpenAI, AWS Bedrock,
-Grok / xAI, Cohere, HuggingFace), validates a key live on save, and stores it
-encrypted in your local database. Models are installed *per route* in
-**Marketplace → LLMs** (one tab per provider): the same model served by NVIDIA
-and by OpenRouter is two cards with two prices, and an installed model is bound
-to the route you chose — the runtime never reroutes a free route to a paid one.
-NVIDIA's hosted endpoint (build.nvidia.com) serves its open models at no charge
+Grok / xAI, Cohere, HuggingFace, your own model server), validates a key live on
+save, and stores it encrypted in your local database. `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY`
+are not a Bedrock chat key by default, because the default compose file sets them
+to the file store's user: an install that runs Bedrock chat on environment
+credentials sets `BEDROCK_USES_ENVIRONMENT_CREDENTIALS=true` in `envs/api.local`
+(compose does not pass this one from `.env` to the backend) and restarts the
+backend. A model is chosen *per route*, in the model popup that every model
+field opens (grouped by provider, the providers with a working key first): the
+same model served by NVIDIA and by OpenRouter is two rows with two prices, and
+the model you choose is bound to its route — the runtime never reroutes a free
+route to a paid one. A key that works brings in its provider's models.
+One rule decides what can be chosen: a model can be chosen when its provider can
+be called by this workspace, on a key saved under Settings → Models or on the
+install's own key (one in `.env`, or on the install card of Settings → Models); nothing
+is added to the workspace first. Each model says who pays: *Your key* for a key
+saved under Settings → Models, *Install's key* for the install's, *Free* for
+NVIDIA and *Your server* for your own model server; the local edition bills
+nothing. When the first key saved there works and Auto cannot run
+on its model, Auto moves to that provider's suggested model and the save says so.
+Settings → Models lists any agent that cannot run, with the reason and, where
+another provider can be called, a one-press move to that provider's suggested
+model. NVIDIA's hosted endpoint (build.nvidia.com) serves its open models at no charge
 under NVIDIA's own trial terms and a rate limit of about 40 requests a minute;
 the key is your agreement with NVIDIA, and Automatos only routes to it
 (details in [QUICKSTART.md](../../QUICKSTART.md)). While no key is stored the chat page shows a banner,
-*"Add an LLM key to bring Auto to life"*, linking to that tab. The key stored
+*"Add an LLM key to bring Auto to life"*, linking to that section. The key stored
 there is also what embeddings use (`PLATFORM_KEY_WORKSPACE_ID` in
 `envs/api.defaults` points the platform key slot at the local workspace), so
 document uploads index with it; without any embedding provider an upload is
-accepted but its processing ends `failed`.
+accepted but its processing ends `failed`. The install's own keys, under
+the install card of *Settings → Models*, are set by a system admin (on the local edition,
+you) and are kept in the install's own workspace, `PLATFORM_KEY_WORKSPACE_ID`
+(else, on the local edition, `DEFAULT_WORKSPACE_ID`); the install reads only the
+keys kept there.
 
 **Memory and knowledge search need an embedding provider key: OpenRouter by
-default.** The embedding provider is *Settings → System Settings → Embeddings*
+default.** The embedding provider is on the install card of *Settings → Models*
 (`openrouter` unless changed), so an install whose only key is Anthropic,
 DeepSeek or NVIDIA runs its agents but cannot embed: the backend falls back to a
 stand-in that refuses to, and memory (storing and recalling), knowledge search
 and tool ranking are off. Add `OPENROUTER_API_KEY` (or the key of the embedding
 provider you set) and restart the backend; the embedding manager reads its key
-once per process. Until then **Settings → Orchestrator → What Auto depends on**
+once per process. Until then **Settings → Auto → What Auto depends on**
 shows *Memory and knowledge search: needs setup* (reason code
 `no_embedding_provider`, also in `GET /api/v1/memory/health` and on Knowledge →
 Memory), and Auto answers that memory is off on this install, not that it is
@@ -485,7 +505,7 @@ except the LLM provider you chose (and Composio, if you add a key).
 | `redis` | `automatos_redis` | `redis:7-alpine` | 6379 (`REDIS_PORT`) | Cache, pub/sub, queues. `FLUSHDB`, `FLUSHALL` and `DEBUG` are disabled; 256 MB `allkeys-lru`. Compose sets the backend's `REDIS_URL` to this service, so a `REDIS_URL` for a hosted Redis in `orchestrator/.env` is not picked up inside the container. |
 | `minio-volume-owner` | `automatos_minio_volume_owner` | `redis:7-alpine`, the same image as `redis` | none, and no network | One-shot, before MinIO starts: when root owns MinIO's volume, as on an install made while MinIO still ran as root, it re-owns the volume to uid 65532 once, says so in its log and exits; otherwise it exits at once. It runs as root with only the capabilities `chown` needs. MinIO starts only after it succeeds. |
 | `minio` | `automatos_minio` | `cgr.dev/chainguard/minio` (Chainguard's maintained MinIO build) | 9000 API (`MINIO_PORT`), 9001 console (`MINIO_CONSOLE_PORT`) | S3-compatible object store for documents, generated outputs, plugin packages and images. Runs as the image's own user, uid 65532, never root. The backend creates the documents bucket (`S3_DOCUMENTS_BUCKET`, default `automatos-ai`) and the others the first time it uses them. |
-| `qdrant` | `automatos_qdrant` | `qdrant/qdrant` | 6333 (`QDRANT_PORT`) | Durable (L3) and field memory. `envs/api.defaults` points the backend at it (`QDRANT_URL=http://qdrant:6333`). Writing a memory needs an embeddings key in **Settings → Model keys**: OpenRouter's, or the key of the provider chosen under Settings → System Settings → Embeddings; until there is one, **Knowledge → Memory** says so. Your own Qdrant: `QDRANT_URL` in `envs/api.local`; memory off: `QDRANT_URL=` (empty) there. |
+| `qdrant` | `automatos_qdrant` | `qdrant/qdrant` | 6333 (`QDRANT_PORT`) | Durable (L3) and field memory. `envs/api.defaults` points the backend at it (`QDRANT_URL=http://qdrant:6333`). Writing a memory needs an embeddings key in **Settings → Models**: OpenRouter's, or the key of the provider chosen under Settings → System Settings → Embeddings; until there is one, **Knowledge → Memory** says so. Your own Qdrant: `QDRANT_URL` in `envs/api.local`; memory off: `QDRANT_URL=` (empty) there. |
 | `backend` | `automatos_backend` | `ghcr.io/automatosai/automatos-api`, pulled: CI's build of `./orchestrator` (`production` target); `make build` builds it here | 8000 (`API_PORT`) | The FastAPI API, as CI builds and scans it: the code is inside the image and nothing reloads. `make dev` runs the `development` target instead, with the source bind-mounted and served by `uvicorn --reload`. |
 | `frontend` | `automatos_frontend` | `ghcr.io/automatosai/automatos-frontend`, pulled: CI's build of `./frontend` (`production` target); built here when `.env` changes its `NEXT_PUBLIC_*` values (§1b) | 3000 (`FRONTEND_PORT`) | The Next.js UI (the standalone server). Starts once the backend health check passes. `make dev` runs the `development` target instead (`npm run dev`, source bind-mounted). |
 | `workspace-worker` | `automatos_workspace_worker` | `ghcr.io/automatosai/automatos-workspace-worker`, pulled: CI's build of `./services/workspace-worker` | none — port 8081 stays inside the compose network | The Code Canvas runtime: the container in which agents read, write and run things, confined to your workspace directory (§5). |
@@ -499,7 +519,7 @@ workspace worker, six containers instead of seven (§1b, §5):
 
 **Optional profiles.** Each profile adds its services to the default stack:
 `docker compose --profile <profile> up -d`, or name the service, as below. All
-but `media` and `voice` pull a published image.
+but `media`, `voice` and `sandbox` pull a published image.
 
 | Profile | Service | Container | Image / build | Host port (variable) | What it does |
 |---|---|---|---|---|---|
@@ -507,6 +527,7 @@ but `media` and `voice` pull a published image.
 | `search` | `searxng` | `automatos_searxng` | `searxng/searxng` | 8888 (`SEARXNG_PORT`) | Web search for agents, with no key. Also set `SEARXNG_URL=http://searxng:8080` in `.env` ([§7a](#7a-web-access-for-agents-prd-240)). |
 | `media` | `media-render` | `automatos_media_render` | built here from `./services/media-render`; nothing publishes it | none — port 8090 stays inside the compose network | Renders a Socials post (a template, your brand kit, the Kokoro voice and the music) into an MP4 or PNG: `docker compose --profile media up -d media-render`, which builds it the first time. See [Media rendering](#7b-media-rendering-the-media-profile). |
 | `voice` | `voice-tts` | `automatos_voice_tts` | built here from `./services/voice-tts`; nothing publishes it | none — port 8100 stays inside the compose network | Auto's server voice: Kokoro speaks Auto's replies as MP3 for the phone and the web quick-ask. `docker compose --profile voice up -d voice-tts`, which builds it the first time, then `VOICE_TTS_URL=http://voice-tts:8100` in `.env`. See [Auto's server voice](#7c-autos-server-voice-the-voice-profile). |
+| `sandbox` | `sandbox-runner` | `automatos_sandbox_runner` | built here from `./services/sandbox-runner`; nothing publishes it | none — port 8090 stays inside the compose network | Opt-in command isolation: the worker runs agents' commands in one container per workspace instead of in its own. `docker compose --profile sandbox up -d sandbox-runner`, then the settings in [§5a](#5a-command-isolation-the-sandbox-profile) in `.env`. |
 
 Memory used to be an optional profile of its own. It is in the default stack
 now and that profile is gone: an `.env` or a command that still names it starts
@@ -528,6 +549,25 @@ workspace's directory is a **bind mount** of a host folder, not a volume (§5).
 `automatos_workspaces_data` holds the files of every other workspace on the
 stack (a second or a test workspace), so they survive recreating the
 containers; `make reset` removes it with the rest.
+
+### Personal `:lite` profile (3 containers)
+
+For a lightweight local tryout on a laptop (`<500 MB` combined compressed image footprint and `<30 s` cold container boot once built, single uvicorn worker `WEB_CONCURRENCY=1`, MCP-In enabled by default), run the standalone 3-container compose file (`postgres`, slim `backend` built locally from `orchestrator/Dockerfile.lite` on first run, and `frontend`):
+
+```bash
+make env   # generates .env with fresh POSTGRES_PASSWORD and API_KEY
+docker compose -f docker-compose.lite.yml up -d
+```
+
+What `:lite` intentionally omits compared to `docker-compose.yml` (and `docker-compose.core.yml`):
+- **Qdrant (`QDRANT_URL=""`):** L3 / field memory is off (`pgvector` in PostgreSQL still serves document RAG).
+- **Redis & `workspace-worker` (`REDIS_URL=""`, `TASK_RUNNER_BACKEND=local`):** isolated Code Canvas sandboxes are off; lightweight jobs run in-process.
+- **MinIO / S3 (`S3_ENDPOINT_URL=""`):** uploaded documents store under `/app/data/uploads` (`DOCUMENT_UPLOAD_DIR`) and generated documents under `/app/data/documents` (`DOCUMENT_STORAGE_DIR`), both on the shared `backend_data` volume.
+- **Optional heavy Python packages:** `graspologic-native`, `weasyprint`, `pytesseract`, `pillow`, `pypdfium2`, `openpyxl`, `xlsxwriter`, `docxtpl`, `scipy`, `tree-sitter*`, `composio*`, `python-telegram-bot`, `pysher`, and OTel exporters are omitted:
+  - Direct API endpoints for PDF, legacy DOCX, and XLSX generation and template previews (`/api/documents/generate`, `/api/documents/templates/{template_id}/preview`), brand-board rendering (`/api/documents/brand-kit/board`), and Leiden knowledge-graph clustering (`/api/knowledge/graph/import`, `/api/knowledge/graph/build`) return structured HTTP `501` refusals (`{detail, capability, upgrade_hint}`). Block-template DOCX generation (`python-docx`) remains available on `:lite`.
+  - Background/best-effort paths degrade gracefully without crashing: code-graph PageRank falls back to degree ranking without `scipy`, and background thumbnail rendering, multimodal PDF image/OCR extraction, and spreadsheet workspace mirroring skip cleanly.
+
+To upgrade from `:lite` to the full stack later, stop `docker-compose.lite.yml` and start `docker-compose.yml` — both compose files share the `automatos_postgres_data`, `backend_data`, and `automatos_workspaces_data` volumes, `.env` `CREDENTIAL_ENCRYPTION_KEY`, and PostgreSQL defaults (`POSTGRES_USER=postgres`, `POSTGRES_DB=orchestrator_db`), so your database and encryption key carry over unchanged.
 
 ### Where configuration lives
 
@@ -553,6 +593,15 @@ The backend writes its logs to the console (`make logs s=backend`). Two settings
 
 Any other value of either setting does not stop the backend: it uses the default (`INFO`,
 `text`) and writes one warning that names the setting and the values it takes.
+
+The level can also be saved in System Settings (Logging). A saved level wins over `LOG_LEVEL`, and
+every API process applies it within about a minute, with no restart. It moves the root logger, the
+handlers the backend's logging set up and uvicorn's own loggers; a handler other code added keeps its
+own level, and the floors below keep the level the process started with. With `LOG_FORMAT=json`,
+uvicorn's handlers also drop lines under `LOG_LEVEL`, so there a saved level can quieten uvicorn's
+lines but not show more of them than `LOG_LEVEL` does. The format is chosen when a process starts, so System Settings shows it as set by the environment
+(`LOG_FORMAT`) and never changes it. uvicorn's supervising process, which starts the API processes
+with more than one worker, never loads the app and keeps the environment's level.
 
 `LOG_LEVEL` applies to uvicorn's own loggers (`uvicorn`, `uvicorn.error`, `uvicorn.access`) as
 well as the app's, so `WARNING` also drops the access lines and the start-up lines. Two kinds of
@@ -665,9 +714,9 @@ Readiness, not liveness, is the signal that it is usable:
 
 | URL | Meaning |
 |---|---|
-| `http://localhost:8000/health` | 200 as soon as the API process answers, with per-component status (database, config, resources), and one entry each for Redis, object storage, the search index, the memory store and the model provider: `up`, `down` or `not configured`, with `checked_at`, or `unchecked` with no time (no check has finished yet, the last result is stale, or the store refused the pod's role with an explicit access-denied code; that refusal is logged once, naming the permission). A bare 403, which a wrong key, a bad signature or a revoked role also gives, reads `down`; on AWS that includes a role without `s3:ListBucket` on the documents bucket. Each is checked in the background every `HEALTH_DEPENDENCY_CHECK_SECONDS` (30 s), given `HEALTH_DEPENDENCY_CHECK_TIMEOUT_SECONDS` (3 s); a result older than three intervals and one time limit (93 s by default) counts as none. A bucket or index that does not exist yet reads `up` (the store answered) only where Automatos makes it on first use: the documents bucket with `S3_ENDPOINT_URL` set (MinIO), and the index with `S3_VECTORS_CREATE_IF_MISSING` on. Otherwise it reads `down`; on AWS a missing documents bucket is `down`, because Automatos does not create it there. The memory store left at its default address reads `not configured` when nothing answers there, so an install that relies on the default address cannot be told apart from one with no memory store when the store is down; set `QDRANT_URL` and it reads `down`. The model provider is never called: its entry is how the last call through the model manager ended (no connection, a time-out, a 5xx or the install's key refused reads `down` after 3 such calls in a row; fewer leave the entry as it was, and an answered call starts the count again; one refused request does not count), `unchecked` before the first call and 15 minutes after the last. Only the database changes the status code. `/metrics` carries the same as `automatos_dependency_up{dependency="..."}` (1 up, 0 down, no series otherwise), the database included; each server process reports its own. |
+| `http://localhost:8000/health` | 200 as soon as the API process answers, with per-component status (database, config, resources), and one entry each for Redis, object storage, the search index, the memory store and the model provider: `up`, `down` or `not configured`, with `checked_at`, or `unchecked` with no time (no check has finished yet, the last result is stale, or the store refused the pod's role with an explicit access-denied code; that refusal is logged once, naming the permission). A bare 403, which a wrong key, a bad signature or a revoked role also gives, reads `down`; on AWS that includes a role without `s3:ListBucket` on the documents bucket. Each is checked in the background every `HEALTH_DEPENDENCY_CHECK_SECONDS` (30 s), given `HEALTH_DEPENDENCY_CHECK_TIMEOUT_SECONDS` (3 s); a result older than three intervals and one time limit (93 s by default) counts as none. A bucket or index that does not exist yet reads `up` (the store answered) only where Automatos makes it on first use: the documents bucket with `S3_ENDPOINT_URL` set (MinIO), and the index with `S3_VECTORS_CREATE_IF_MISSING` on. Otherwise it reads `down`; on AWS a missing documents bucket is `down`, because Automatos does not create it there. The memory store left at its default address reads `not configured` when nothing answers there, so an install that relies on the default address cannot be told apart from one with no memory store when the store is down; set `QDRANT_URL` and it reads `down`. The model provider is never called: its entry is how the last call through the model manager ended (no connection, a time-out, a 5xx or the install's key refused reads `down` after 3 such calls in a row; fewer leave the entry as it was, and an answered call starts the count again; one refused request does not count), `unchecked` before the first call and 15 minutes after the last. Only the database changes the status code. `/metrics` carries the same as `automatos_dependency_up{dependency="..."}` (1 up, 0 down, no series otherwise), the database included; each server process reports its own. `/metrics` is served to a scraper that reaches the API directly; a request that came through a proxy (it carries `X-Forwarded-For`, `Forwarded` or `X-Real-IP`) gets 404. |
 | `http://localhost:8000/health/ready` | 503 `{"status": "starting"}` until the full boot finished, then 200 `{"status": "ready"}` while the database answers. The database is checked in the background every `HEALTH_READY_CHECK_SECONDS` (5 s), each check given `HEALTH_READY_CHECK_TIMEOUT_SECONDS` (3 s; both at least 1 s) on a connection of its own whose connect and TCP timeouts end at that limit; a full connection pool still counts as ready, and a database that does not answer makes it 503 `{"status": "not_ready"}` until it does. A result older than three check intervals and one time limit (18 s by default) counts as no check at all (503, `"database": "unchecked"`). Redis plays no part. |
-| `http://localhost:8000/health/bootstrap` | The per-stage boot report with timings. |
+| `http://localhost:8000/health/bootstrap` | The per-stage boot report with timings. A failed stage shows the type of its error (for example `OperationalError`); the API's log holds the error's text. |
 | `http://localhost:8000/docs` | The OpenAPI reference. |
 
 Then open **http://localhost:3000**. There is no login: the local edition has
@@ -752,6 +801,104 @@ profile and its files live **on your machine**:
   secret between backend and worker; the worker port is never published, so
   it is off by default.
 
+## 5a. Command isolation (the `sandbox` profile)
+
+Off by default, and off on hosted. Without it, which is how every install
+starts, the worker runs agents' commands in its own container, as §5 says,
+in every edition. Hosted (Automatos Cloud, on Railway) runs no sandbox runner
+and keeps exactly that behaviour.
+
+With it, the worker sends each command to `sandbox-runner`, which keeps **one
+container per workspace** (named for the workspace, `ws-<workspace_id>`,
+created on its first command and reused after that). Only that workspace's
+folder is mounted in it, at `/workspace`; the container runs as a non-root
+user with every capability dropped, a read-only root file system, PID, memory
+and CPU limits, and no network route out. What runs there: `POST /exec`,
+`workspace_exec` steps, the Deliverables search (`/files/grep`), the local
+`/git` operations (`status`, `diff`, `commit`, …) and the Bash commands you
+approve in Code Canvas. The worker's command allowlist still checks each
+command first. Inside the container `.canvas/` and `.workspace_meta.json` are
+empty and read-only.
+
+When a runner is configured and cannot be reached, is misconfigured or is at
+capacity, the command fails with HTTP 503 and `sandbox_unavailable: true`
+(a Canvas Bash command is denied). It never falls back to running on the
+worker: an install that asked for isolation does not lose it silently.
+
+**Git.** `git clone`, `pull`, `fetch` and `push` need the network and your
+deploy key, and the container has neither. With a runner on, the worker does
+them itself against a copy of the repository it alone can write
+(`<WORKSPACE_VOLUME_PATH>/.worker-private/<workspace_id>/git-mirrors/`), and
+moves commits in and out of the workspace's repository as git bundles; it
+never reads the git configuration in the workspace, which the container can
+change. The deploy key, the git identity and the per-task environment files
+are written to `<WORKSPACE_VOLUME_PATH>/.worker-private/<workspace_id>/`,
+outside the folder the container sees. On this path `/git` accepts only
+`push [-u] [origin] [<branch>|HEAD]`, `pull [origin] [<branch>]` and `fetch [origin]`,
+and a clone is a full clone, not a shallow one.
+
+**Packages.** The containers have no internet: `pip install` and `npm install`
+from the public registries fail. Use a workspace image with your dependencies
+already in it, or an internal package mirror reachable on the sandbox network.
+No setting opens general egress (how dependencies should be provided is
+PRD-296 decision D5, still open).
+
+**Turn it on.**
+
+1. Create the sandboxes' network once, with no route out, and build and start the runner:
+   `docker network create --internal automatos-sandbox-internal`, then
+   `docker compose --profile sandbox up -d sandbox-runner`. The runner refuses
+   to start a container until that network exists with `Internal=true`, and is
+   not on it itself, so a workspace container cannot reach it.
+   It drives your Docker Engine through the host's Docker socket (PRD-296
+   decision D3's "local sandbox runner sidecar" option). The socket is root on
+   the host: the runner holds no database, Redis or model credential, and
+   nothing else in the stack gets the socket.
+2. Choose a workspace image: one with a shell, `git` and the tools your agents
+   use, by digest (`name:tag@sha256:…`), present on the Docker host (the
+   runner does not pull by default).
+3. Find the workspaces folder's path **on the Docker host**:
+   `docker volume inspect automatos_workspaces_data --format '{{ .Mountpoint }}'`.
+4. Set in `.env`, then recreate the worker (`docker compose up -d workspace-worker`):
+
+| Variable | Read by | Default | What it does |
+|---|---|---|---|
+| `SANDBOX_RUNNER_URL` | worker | empty (off) | `http://sandbox-runner:8090`. The one switch: empty, commands run in the worker. The worker ignores `SANDBOX_LOCAL_RUNNER_URL` and `SANDBOX_K8S_RUNNER_URL`, which stay the API's coding-sandbox settings (PRD-296). |
+| `SANDBOX_RUNNER_TOKEN` | worker and runner | empty | A long random value, the same in both. Required: the runner refuses every call without it. |
+| `SANDBOX_WORKSPACE_IMAGE` | worker | empty | The workspace image from step 2. Required; it must be in `SANDBOX_ALLOWED_IMAGES`. |
+| `SANDBOX_ALLOWED_IMAGES` | runner | empty | Comma-separated images the runner may start. Empty: it starts none. |
+| `SANDBOX_WORKSPACES_HOST_ROOT` | runner | empty | The absolute path from step 3. Each workspace's container mounts `<this>/<workspace_id>`. |
+| `SANDBOX_CONTAINER_UID_GID` | runner | `1000:1000` | The user the containers run as: the worker's, so both can write the files. |
+| `SANDBOX_DOCKER_PULL_POLICY` | runner | `never` | Docker's `--pull` for the workspace image. |
+| `SANDBOX_DOCKER_GID` | compose | `0` | The Docker socket's group on the host, so the runner (uid 10001) can use it. Linux: `getent group docker \| cut -d: -f3`. Docker Desktop: `0`. |
+| `SANDBOX_EXEC_CPU_LIMIT` | worker | `2.0` | CPUs per workspace container. |
+| `SANDBOX_EXEC_MEMORY_MB` | worker | `2048` | Memory per workspace container. |
+| `SANDBOX_EXEC_PIDS_LIMIT` | worker | `256` | Processes per workspace container. |
+| `SANDBOX_EXEC_TTL_SECONDS` | worker | `3600` | How long a container lives at most (the runner keeps it between 60 and 14400); the next command makes a new one. |
+| `SANDBOX_GIT_TRANSFER_MAX_BYTES` | worker | `536870912` | The largest git bundle the worker takes out of a container on a push. |
+| `OUTBOUND_PRIVATE_ALLOW` | worker | empty | Its `git_proxy=host:port` entries let the worker clone from a private git server for a sandboxed workspace (RFC1918 / IPv6 ULA only). Without one, a clone's host must be public. |
+| `SANDBOX_MAX_WORKSPACE_SESSIONS` | runner | `20` | Workspace containers at once; past it a new one is refused (429) and the command fails with 503. |
+| `SANDBOX_WORKSPACE_IDLE_SECONDS` | runner | `900` | A workspace container unused this long is removed. |
+| `SANDBOX_REAPER_INTERVAL_SECONDS` | runner | `60` | How often the runner looks for idle containers. |
+
+The runner keeps its count and its idle clock in memory: containers made
+before a runner restart are not counted or removed for being idle; they end at
+their TTL.
+
+**The local workspace.** Your deliverables folder (`AUTOMATOS_WORKSPACE_DIR`,
+§5) is a bind mount of its own, not part of `automatos_workspaces_data`, so
+`<SANDBOX_WORKSPACES_HOST_ROOT>/<DEFAULT_WORKSPACE_ID>` is an empty folder on
+the Docker host and the local workspace's container would see nothing of your
+files. Every other workspace works as described. On Linux you can point
+`AUTOMATOS_WORKSPACE_DIR` at `<SANDBOX_WORKSPACES_HOST_ROOT>/<DEFAULT_WORKSPACE_ID>`
+so the two are one folder; on Docker Desktop that path is inside Docker's
+virtual machine, not on your Mac or PC. When your deliverables folder's owner
+is not uid 1000 (§5, *Linux ownership note*), set `SANDBOX_CONTAINER_UID_GID`
+to its `uid:gid`.
+
+Kubernetes: the chart's `sandboxRunner` values (disabled by default) are in
+`charts/automatos/README.md`.
+
 ## 6. Object storage — MinIO, and the real-S3 option
 
 The backend talks to **one** S3 code path (`orchestrator/core/storage/s3.py`
@@ -773,8 +920,28 @@ builds every client) and the compose stack points it at MinIO:
   change `MINIO_PORT`, set `S3_PUBLIC_ENDPOINT_URL` to the new host port in
   `envs/api.local`, or those links will not resolve.
 - The MinIO console is at **http://localhost:9001** (`MINIO_ROOT_USER` /
-  `MINIO_ROOT_PASSWORD`). Change both in `.env` before exposing the machine
-  to anyone else.
+  `MINIO_ROOT_PASSWORD`). Change both in `.env` before exposing the machine or
+  publishing MinIO behind a proxy (phone pairing does **not** protect the MinIO
+  port). To rotate them on an already-started install without wiping
+  `minio_data`: set new values (MinIO requires a username of at least 3
+  characters and a password of at least 8 characters, e.g.
+  `openssl rand -hex 24`) in `.env` — keeping `MINIO_ROOT_USER` unchanged and
+  rotating only `MINIO_ROOT_PASSWORD` avoids orphaning custom IAM users or
+  service accounts if any were created (stock compose uses root credentials
+  only) — and update `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` if you set
+  those separately, then recreate both containers
+  (`docker compose up -d minio backend`, or `make up`). MinIO reads
+  `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` on every start, and `backend`
+  reads them into `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`
+  (`docker-compose.yml`). Changing `NEXT_PUBLIC_MEDIA_ORIGINS` also requires
+  `make up` to rebuild the frontend with the updated CSP. Previously issued
+  presigned URLs signed with the old credentials stop working, and open console
+  sessions are signed out. Verify that the new credentials actually work (`GET
+  /health` does not check MinIO credentials):
+
+  ```bash
+  docker compose exec -T minio sh -c 'mc alias set check http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" && mc ls check'
+  ```
 
 **Real S3 instead of MinIO.** In `.env` set `S3_ENDPOINT_URL=` (empty — compose
 treats an empty value as "no custom endpoint") plus `S3_ACCESS_KEY_ID`,
@@ -835,8 +1002,8 @@ every agent has:
 
 1. **OpenRouter** — an OpenRouter key from the environment
    (`OPENROUTER_API_KEY`), the credential store, or the operator workspace's
-   Settings → Model keys (on a local install, the operator workspace is yours).
-   A key saved only in another workspace's Model keys is not used. The
+   Settings → Models (on a local install, the operator workspace is yours).
+   A key saved only in another workspace's Settings → Models is not used. The
    action runs one cheap completion (`WEB_SEARCH_OPENROUTER_MODEL`, default
    `openai/gpt-4o-mini`) carrying OpenRouter's `openrouter:web_search` server
    tool; the engine (Exa by default) does the searching and the pages come
@@ -1117,7 +1284,7 @@ hidden locally by an explicit list (`frontend/lib/auth-edition.ts`,
 | The community hub | **Themes, agents, Playbooks, packages and plugins shipped.** Marketplace → **Sync with Automatos Cloud** pulls what Automatos Cloud lists, only when an owner or admin presses the button: themes only in versions an Automatos key signed, agents, Playbooks, packages and plugins as **Reviewed on Automatos Cloud** (never Official), each shown with what it will use before it is added. It is pull only and sends no account, workspace or install id, and `AUTOMATOS_CLOUD_URL=` (empty) turns it off ([Sync with Automatos Cloud](../community-marketplace/sync-with-automatos-cloud.md)). On the hosted edition the Marketplace is public at `/marketplace`, browsable signed out. The seeded catalogue is local and offline. Pulling needs no account and nothing is paywalled; publishing happens on the hosted edition, with a free account, and passes review. |
 | S3 Vectors RAG | Hosted-only; local RAG runs on pgvector (`S3_VECTORS_ENABLED=false`). Never enable it against MinIO. |
 | Auto Live voice (Retell) | The switch and the Retell credentials live in the hosted edition's system settings; nothing in the local stack configures them. |
-| Loki / Prometheus / log relay, the agent-opt worker | Hosted telemetry and prompt-optimisation services — silenced by empty URLs in `envs/api.defaults`. |
+| Loki / Prometheus / log relay | Hosted telemetry services — silenced by empty URLs in `envs/api.defaults`. |
 
 Product capability is not gated: every agent, tool, Playbook, Mission and
 Deliverable feature that exists in the code runs locally.
@@ -1336,7 +1503,7 @@ table that `create_all` had already built. That is a bug in the migration
 edit `alembic_version` or stamp revisions by hand.
 
 **Chat answers nothing; banner "Add an LLM key to bring Auto to life".** No
-model key is stored. Settings → Model keys, or one of the keys in §2.
+model key is stored. Settings → Models, or one of the keys in §2.
 
 **Tools page: "Integrations are disabled".** No `COMPOSIO_KEY` (§7) — check the
 variable actually reached the container (`docker compose exec backend env | grep
@@ -1375,6 +1542,7 @@ There is **one codebase**. The edition is a runtime flag:
 | Configuration | `docker-compose.yml` + `envs/*.defaults` + `.env` | Railway sets each service's environment itself and **never reads** the compose file or `envs/*` — local defaults cost the hosted edition nothing | — |
 | Storage / RAG | MinIO + pgvector | AWS S3 + S3 Vectors | — |
 | Tools | native tools; Composio with your own key | native tools; Composio with the platform key | — |
+| Model calls | on a key saved in Settings → Models or the install's own keys; nothing is billed | on the workspace's own key, never charged, or on Automatos's keys, paid with credits. A refused key of the workspace's own stops that provider's calls, and a model with no known price is not run on Automatos's keys | — |
 
 The same CI gates both: every change is compose-only, fresh-clone-only, or
 guarded by `AUTH_EDITION`, and the fresh-clone smoke lane boots this exact
@@ -1710,8 +1878,11 @@ the backend from starting.
 
 **The settings.** `.env` reaches only the variables compose names; `envs/api.local`
 reaches every backend setting (§3, *Where configuration lives*). `.env.example`
-lists only `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_WS_URL`: change those two lines,
-and add the others yourself.
+lists `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL`, and commented
+`MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` lines: update those, and add the
+others yourself. You only need to publish MinIO if you open presigned
+Deliverable or media links from a phone or remote browser (with Tailscale, it
+stays on your tailnet rather than the public internet).
 
 | Setting | File | What it does for a phone |
 |---|---|---|
@@ -1720,6 +1891,9 @@ and add the others yourself.
 | `FRONTEND_URL` | `envs/api.local` | The web app's address: the host of every pairing link, and `web_url` in discovery. The default is `http://localhost:3000`. |
 | `CORS_ALLOW_ORIGINS` | `envs/api.local` | Add the web app's address, for browsers on other machines. The phone does not need it. |
 | `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL` | `.env` | The API address the web app uses in a browser. `make up` builds the web app here when they change (§1b). The phone does not read them. |
+| `S3_PUBLIC_ENDPOINT_URL` | `envs/api.local` | The public HTTPS origin of MinIO used to sign presigned Deliverable and media links (default `http://localhost:9000` in `envs/api.defaults`). Without this, links sent to a phone or remote browser point at `localhost:9000` and fail. Reverse proxies must leave the `Host` header unchanged so SigV4 signatures validate (§6). |
+| `NEXT_PUBLIC_MEDIA_ORIGINS` | `.env` | Must match `S3_PUBLIC_ENDPOINT_URL` (bare origin, no trailing slash). Baked into the frontend's Content Security Policy (`img-src` and `media-src`) at **build time** (`frontend/csp-sources.js`), so changing it causes `make up` to build the web app locally under a `local-<sha7>` tag instead of pulling the prebuilt image (§1b). |
+| `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD` | `.env` | MinIO's root credentials (defaults `minioadmin` / `minioadmin`). **Change both before exposing MinIO**: `LOCAL_REMOTE_ACCESS=paired` protects the API and web app only, not the MinIO port. See §6 for rotating them on an already-started install. |
 | `API_PUBLISH_ADDRESS`, `WEB_PUBLISH_ADDRESS` | `.env` | Publish only the API and the web app beyond `127.0.0.1`. You need them only when the proxy runs on another machine, or on a plain home network (below). Leave `BIND_ADDRESS` unset, so the datastores stay on `127.0.0.1`. |
 
 **The address the phone types.** The phone's **Server address** is the API's
@@ -1741,25 +1915,38 @@ it, and nothing is published.
 1. Install Tailscale on this machine and on the phone, signed in to the same
    tailnet. `tailscale serve` needs MagicDNS and HTTPS certificates turned on for
    the tailnet.
-2. Serve the web app and the API from this machine (use your `FRONTEND_PORT` and
-   `API_PORT` if you changed them):
+2. Serve the web app, the API, and MinIO from this machine (use your
+   `FRONTEND_PORT`, `API_PORT`, and `MINIO_PORT` if you changed them):
    ```bash
-   tailscale serve --bg 3000                # the web app: https://<machine>.<tailnet>.ts.net
-   tailscale serve --bg --https=8443 8000   # the API:     https://<machine>.<tailnet>.ts.net:8443
+   tailscale serve --bg 3000                                   # the web app: https://<machine>.<tailnet>.ts.net
+   tailscale serve --bg --https=8443 8000                      # the API:     https://<machine>.<tailnet>.ts.net:8443
+   tailscale serve --bg --https=10000 http://127.0.0.1:9000    # MinIO:       https://<machine>.<tailnet>.ts.net:10000
    ```
-3. In `.env`:
+   Leave `MINIO_CONSOLE_PORT` (`9001`) unexposed. MinIO stays bound to
+   `127.0.0.1` and is only reached through `tailscale serve`.
+3. **Change the default MinIO credentials first.** Phone pairing does **not**
+   protect port `10000`, so never expose MinIO with `minioadmin` /
+   `minioadmin`. In `.env`:
    ```bash
    LOCAL_REMOTE_ACCESS=paired
    NEXT_PUBLIC_API_URL=https://<machine>.<tailnet>.ts.net:8443
    NEXT_PUBLIC_WS_URL=wss://<machine>.<tailnet>.ts.net:8443/ws
+   NEXT_PUBLIC_MEDIA_ORIGINS=https://<machine>.<tailnet>.ts.net:10000
+   MINIO_ROOT_USER=<new-user-at-least-3-chars>
+   MINIO_ROOT_PASSWORD=<strong-random-password-at-least-8-chars>
    ```
    and in `envs/api.local`:
    ```bash
    PUBLIC_API_HOST=<machine>.<tailnet>.ts.net:8443
    FRONTEND_URL=https://<machine>.<tailnet>.ts.net
    CORS_ALLOW_ORIGINS=https://<machine>.<tailnet>.ts.net,http://localhost:3000
+   S3_PUBLIC_ENDPOINT_URL=https://<machine>.<tailnet>.ts.net:10000
    ```
-   Then `make up`.
+   Then `make up`. Because `NEXT_PUBLIC_MEDIA_ORIGINS` is baked into the web app
+   at build time, `make up` builds the frontend locally under a `local-<sha7>`
+   tag instead of pulling the prebuilt image (§1b), and recreates `minio` and
+   `backend` with the new credentials (see §6 for rotating credentials on an
+   already-started install).
 4. Publish nothing. `tailscale serve` reaches the ports on `127.0.0.1`.
 
 The phone's Server address is `https://<machine>.<tailnet>.ts.net:8443`. Use
@@ -1770,13 +1957,15 @@ The phone's Server address is `https://<machine>.<tailnet>.ts.net:8443`. Use
 For phones that are not on a tailnet. The web app and the API are then on the
 internet, and paired mode is what refuses everyone without a paired device.
 
-1. Make two names under your domain, both pointing at this machine: one for the
-   web app (`studio.example.com` below) and one for the API (`api.example.com`).
+1. Make three names under your domain, all pointing at this machine: one for
+   the web app (`studio.example.com` below), one for the API (`api.example.com`),
+   and one for MinIO (`files.example.com`).
    Ports 80 and 443 must reach Caddy, which uses them to get its certificates and
    serve them. Give the API a name of its own: the web app has its own
    `/api/chat` and `/api/themes/files` routes, so one name split by path sends some
    of the phone's calls to the wrong server.
-2. Caddy on this machine fetches the certificates itself:
+2. Caddy on this machine fetches the certificates itself (and passes the `Host`
+   header through unchanged, which presigned S3 URLs require):
    ```
    studio.example.com {
        reverse_proxy 127.0.0.1:3000
@@ -1784,20 +1973,33 @@ internet, and paired mode is what refuses everyone without a paired device.
    api.example.com {
        reverse_proxy 127.0.0.1:8000
    }
+   files.example.com {
+       reverse_proxy 127.0.0.1:9000
+   }
    ```
-3. In `.env`:
+   Leave `MINIO_CONSOLE_PORT` (`9001`) unexposed.
+3. **Change the default MinIO credentials first.** Phone pairing does **not**
+   protect `files.example.com`, so never expose MinIO with `minioadmin` /
+   `minioadmin`. In `.env`:
    ```bash
    LOCAL_REMOTE_ACCESS=paired
    NEXT_PUBLIC_API_URL=https://api.example.com
    NEXT_PUBLIC_WS_URL=wss://api.example.com/ws
+   NEXT_PUBLIC_MEDIA_ORIGINS=https://files.example.com
+   MINIO_ROOT_USER=<new-user-at-least-3-chars>
+   MINIO_ROOT_PASSWORD=<strong-random-password-at-least-8-chars>
    ```
    and in `envs/api.local`:
    ```bash
    PUBLIC_API_HOST=api.example.com
    FRONTEND_URL=https://studio.example.com
    CORS_ALLOW_ORIGINS=https://studio.example.com,http://localhost:3000
+   S3_PUBLIC_ENDPOINT_URL=https://files.example.com
    ```
-   Then `make up`.
+   Then `make up`. Because `NEXT_PUBLIC_MEDIA_ORIGINS` is baked into the web app
+   at build time, `make up` builds the frontend locally under a `local-<sha7>`
+   tag (§1b), and recreates `minio` and `backend` with the new credentials (see
+   §6 for rotating credentials on an already-started install).
 4. With Caddy on this machine, publish nothing: it reaches the ports on
    `127.0.0.1`. With Caddy on another machine, set `API_PUBLISH_ADDRESS` and
    `WEB_PUBLISH_ADDRESS` to this machine's address on the network between them,
@@ -1903,6 +2105,13 @@ for example `FRONTEND_URL must be an http(s) URL with a host`.
    (`LOCAL_OPERATOR_EMAIL`) in the local workspace (`DEFAULT_WORKSPACE_ID`). Type
    it into *Pair this browser*, or pair a phone with it (step 3).
 
+   On an install with more than one workspace, `--workspace-id <uuid>` or
+   `--workspace-slug <slug>` pairs the device to that workspace instead; the script
+   prints which workspace the code is for, and refuses one that is missing or
+   deleted. This chooses the device's working workspace, not a narrower access
+   level: a console-minted device is the operator everywhere, so install-wide
+   admin pages still answer it.
+
    The script refuses (exit 2) unless the install runs `paired`, and says how to
    turn it on. Exit 1 means it could not mint, and the message says why. Most
    often the operator's user row is missing: start the stack once (`make up`),
@@ -1976,6 +2185,11 @@ ones.
 - **Plain http over the internet.** The app refuses `http://` to any address
   outside a home network, and a browser on plain http sends its device token
   unencrypted. Use one of the two https setups.
+- **Exposing MinIO with the default `minioadmin` / `minioadmin` credentials.**
+  `LOCAL_REMOTE_ACCESS=paired` protects the API and the web app, not the object
+  store port (`:10000` / `files.example.com`). Rotate `MINIO_ROOT_USER` and
+  `MINIO_ROOT_PASSWORD` in `.env` before putting a proxy in front of MinIO (§6),
+  and keep the MinIO console (`9001`) on `127.0.0.1`.
 - **`BIND_ADDRESS=0.0.0.0` for a phone.** It publishes Postgres, Redis, MinIO and
   every other port too. A phone needs only the API. Publish only the API and the
   web app, and only when the proxy is on another machine, or on a plain home
@@ -2030,3 +2244,107 @@ this machine".** Set `paired` (this section), or publish on `127.0.0.1` again.
 
 **The console says "This install runs LOCAL_REMOTE_ACCESS=off…"** (exit 2). The
 script mints codes only in paired mode. Its message says how to turn it on.
+
+**Deliverable previews or media links fail on the phone (or point at
+`localhost:9000`).** Set `S3_PUBLIC_ENDPOINT_URL` in `envs/api.local` and
+`NEXT_PUBLIC_MEDIA_ORIGINS` in `.env` to the published MinIO HTTPS origin
+(no trailing slash), proxy `127.0.0.1:9000` with `tailscale serve` or Caddy
+leaving the `Host` header unchanged, and run `make up` so the web app rebuilds
+with the updated CSP and the backend signs links against the public URL.
+
+---
+
+## Move a workspace from Automatos Cloud
+
+You can export a workspace from Automatos Cloud (or another self-hosted install) into a single
+`.automatos-workspace` archive and import it into your self-hosted install. Auto arrives with its
+soul, brand kit, business profile, durable and field memories, documents, agents, skills,
+Playbooks, and chat history.
+
+Credentials, API keys, Composio connections, channel tokens, billing, and telemetry never leave
+the source install — you reconnect apps and channels on the target install after import.
+
+### 1. Export from the source install
+
+1. Open **Settings → Move workspace** as a workspace owner or admin.
+2. Choose which categories to include (**Auto** is always included; **Board** tickets and reports
+   are off by default).
+3. Optionally enter a passphrase (at least 12 characters). When set, every entry except
+   `manifest.json` is sealed with AES-256-GCM under a scrypt-derived key.
+4. Click **Export workspace**. Once ready, download the `.automatos-workspace` file. Download links
+   are single-use and expire automatically (`WORKSPACE_EXPORT_LINK_TTL_HOURS`, default 24 hours).
+
+> Treat the downloaded file as personal data — it contains memories, chats, and documents.
+
+### 2. Import via the browser (up to `WORKSPACE_IMPORT_MAX_UPLOAD_MB`)
+
+1. On your self-hosted install, open **Settings → Move workspace** as an owner or admin.
+2. Select your `.automatos-workspace` file (and enter its passphrase if encrypted) and click
+   **Preview import**.
+3. Review the per-category counts, any **Unresolved** items (models, plugins, global skills, or
+   shared personas that are not installed on this server), and the **Reconnect** list.
+4. Click **Import workspace**. Each category commits in its own transaction — if one category
+   fails, it rolls back cleanly without affecting the others. Re-importing the same file updates
+   previously imported rows rather than duplicating them.
+5. Restored documents are queued for re-indexing on your local vector store; the page shows live
+   `"Re-indexing: N of M documents"` progress.
+
+### 3. Import or export large files from the server command line
+
+For archives larger than the browser upload limit (`WORKSPACE_IMPORT_MAX_UPLOAD_MB`, default
+512 MB) — or very large workspaces whose export would exceed browser memory — run the server-side
+CLI inside the `backend` container.
+
+The `backend` container uses named volumes (`/app/data`) rather than a host bind mount, so copy the
+archive into the container first, run the CLI, and delete the file when finished (it holds personal
+data):
+
+```bash
+# 1. Copy the archive into the backend container's /app/data volume and ensure uid 1000 can read it
+#    (CLI exports are written 0600, and docker compose cp preserves the host file's uid/mode)
+docker compose cp my-workspace-2026-12-12.automatos-workspace \
+  backend:/app/data/import.automatos-workspace
+docker compose exec -u root backend chown 1000:1000 /app/data/import.automatos-workspace
+
+# 2. Preview what the archive holds (read-only)
+docker compose exec backend python -m scripts.workspace_move preview \
+  /app/data/import.automatos-workspace
+
+# 3. Import into this self-hosted install
+docker compose exec backend python -m scripts.workspace_move import \
+  /app/data/import.automatos-workspace
+
+# 4. Remove the temporary archive once the import finishes
+docker compose exec backend rm -f /app/data/import.automatos-workspace
+```
+
+For encrypted files in non-interactive scripts, pipe the passphrase via stdin instead of passing it
+as a command-line argument:
+
+```bash
+printf '%s\n' "$MOVE_PASSPHRASE" | docker compose exec -T backend \
+  python -m scripts.workspace_move import --passphrase-stdin \
+  /app/data/import.automatos-workspace
+```
+
+To export a large workspace directly from a self-hosted server without loading it in the browser:
+
+```bash
+docker compose exec backend python -m scripts.workspace_move export \
+  /app/data/export.automatos-workspace
+docker compose cp backend:/app/data/export.automatos-workspace ./my-workspace.automatos-workspace
+docker compose exec backend rm -f /app/data/export.automatos-workspace
+```
+
+Optional flags: `--workspace-id <uuid>` (required only when the install hosts multiple workspaces),
+`--user-id <id>` (explicit workspace member to attribute imported rows and audit entries to),
+`--categories auto,agents,knowledge,memory,chats`, and `--no-reindex`.
+
+### 4. After import
+
+- **Model & provider:** Auto keeps this install's configured model and provider (never overwritten
+  by the source workspace).
+- **Reconnect apps & channels:** Use the **Reconnect** list shown at the end of the import to
+  reconnect Composio apps and chat channels (Slack, WhatsApp, Telegram) in **Settings → Channels**
+  and **Settings → Credentials**.
+

@@ -191,7 +191,7 @@ CALLERS: tuple = (
     Caller("embeddings", "Embeddings, for document search",
            "the embeddings system settings (EMBEDDING_PROVIDER, EMBEDDING_MODEL)", _embeddings),
     Caller("rerank", "Rerank, for search results",
-           "COHERE_API_KEY (or the cohere_api_key system setting) and embeddings.rerank_model", _rerank),
+           "the install's Cohere key (else COHERE_API_KEY) and embeddings.rerank_model", _rerank),
 )
 
 

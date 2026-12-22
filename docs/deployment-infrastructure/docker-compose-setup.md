@@ -41,7 +41,7 @@ The Docker Compose configuration orchestrates all services required to run Autom
 - **Memory Subsystem**: Mem0 OpenMemory server with isolated storage (not directly in `docker-compose.yml`, but part of the broader infrastructure as seen in `infrastructure/railway-manifest.json`) [infrastructure/railway-manifest.json:31-38]().
 - **Voice Services**: TTS (Chatterbox), STT (Whisper), and WebSocket orchestration (not directly in `docker-compose.yml`, but part of the broader infrastructure as seen in `infrastructure/railway-manifest.json`) [infrastructure/railway-manifest.json:24-30]().
 - **Monitoring Stack**: Prometheus, Grafana, Loki, and exporters (not directly in `docker-compose.yml`, but part of the broader infrastructure as seen in `infrastructure/railway-manifest.json`) [infrastructure/railway-manifest.json:39-50]().
-- **Worker Services**: Workspace worker for isolated task execution and agent-opt-worker for prompt optimization [docker-compose.yml:218-270]().
+- **Worker Services**: Workspace worker for isolated task execution [docker-compose.yml:218-270]().
 
 Sources: [docker-compose.yml:1-270](), [infrastructure/railway-manifest.json:1-66]()
 
@@ -145,7 +145,7 @@ Sources: [docker-compose.yml:83-114]()
 
 ### Qdrant (Vector Store)
 
-Qdrant holds durable (L3) and field memory. It is in the default stack, and `envs/api.defaults` sets `QDRANT_URL=http://qdrant:6333`; writing a memory also needs an embeddings key (Settings → Model keys). `QDRANT_URL=` (empty) in `envs/api.local` turns memory off.
+Qdrant holds durable (L3) and field memory. It is in the default stack, and `envs/api.defaults` sets `QDRANT_URL=http://qdrant:6333`; writing a memory also needs an embeddings key (Settings → Models). `QDRANT_URL=` (empty) in `envs/api.local` turns memory off.
 
 Sources: [docker-compose.yml:116-133]()
 
@@ -173,6 +173,7 @@ Enables real-time TTS and STT capabilities for agents.
 A complete Prometheus/Grafana stack is included for system health tracking.
 - **log-relay**: Receives Railway log drains and pushes to **Loki** [infrastructure/railway-manifest.json:46]().
 - **exporters**: `postgres-exporter` and `redis-exporter` provide service-specific metrics to Prometheus [infrastructure/railway-manifest.json:49-50]().
+- **The API's `/metrics`**: served to a scraper that reaches the service directly, over the private network; a request that came through a proxy (it carries `X-Forwarded-For`, `Forwarded`, `X-Real-IP` or another header a proxy adds) gets 404. The check is a guard, not sign-in: a port published without a proxy, or a proxy that adds no such header, is served, so publish the API's port only behind a proxy that adds one, or block `/metrics` there [orchestrator/core/monitoring/automatos_metrics.py]().
 
 Sources: [infrastructure/railway-manifest.json:1-66]()
 
@@ -187,20 +188,17 @@ graph LR
     subgraph "Backend Codebase"
         main["orchestrator/main.py"]
         ws_worker_dir["services/workspace-worker/"]
-        opt_worker_dir["services/agent-opt-worker/"]
         fe_src["frontend/"]
     end
 
     subgraph "Docker Services"
         svc_api["[backend]<br/>automatos_backend"]
         svc_ws["[workspace-worker]<br/>automatos_workspace_worker"]
-        svc_opt["[agent-opt-worker]<br/>automatos_agent_opt_worker"]
         svc_fe["[frontend]<br/>automatos_frontend"]
     end
 
     main -.->|"Uvicorn Entry"| svc_api
     ws_worker_dir -.->|"ARQ Worker"| svc_ws
-    opt_worker_dir -.->|"Optimization API"| svc_opt
     fe_src -.->|"Next.js Standalone"| svc_fe
 ```
 

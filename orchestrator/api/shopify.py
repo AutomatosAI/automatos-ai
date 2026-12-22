@@ -22,12 +22,14 @@ from fastapi import APIRouter, Depends, HTTPException, Header
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from api.shopify_sync_errors import BULK_EXPORT_FAILED, BULK_EXPORT_HAS_NO_FILE, SYNC_FAILED, bulk_export_error, sync_error_state
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from core.models.workspaces import Workspace
 from core.utils.background_tasks import on_the_event_loop
+from services.shopify_sync_state import ORDERS_SYNC, PRODUCT_SYNC, stored_sync_state
 from config import config
 
 logger = logging.getLogger(__name__)
@@ -747,20 +749,14 @@ async def _product_sync_impl(workspace_id: str, db: Session) -> "SyncStartRespon
             "error": getattr(bulk, "error", None),
         }
         if not bulk_dict.get("successful"):
-            raise HTTPException(
-                status_code=502,
-                detail=f"Bulk Op failed: {bulk_dict.get('error') or bulk_dict}",
-            )
+            raise bulk_export_error(workspace_id, BULK_EXPORT_FAILED, bulk_dict.get("error") or bulk_dict)
         bulk_data = bulk_dict.get("data") or {}
         download_url = bulk_data.get("url")
         bulk_op_id = bulk_data.get("bulk_operation_id")
         object_count = int(bulk_data.get("object_count") or 0)
         file_size = int(bulk_data.get("file_size") or 0)
         if not download_url:
-            raise HTTPException(
-                status_code=502,
-                detail=f"Bulk Op did not return a download URL — data={bulk_data}",
-            )
+            raise bulk_export_error(workspace_id, BULK_EXPORT_HAS_NO_FILE, bulk_data)
 
         # 2. Download JSONL
         dl_t0 = time.time()
@@ -842,22 +838,18 @@ async def _product_sync_impl(workspace_id: str, db: Session) -> "SyncStartRespon
         # Persist the failure so the UI doesn't stay stuck on "running" — the
         # previous version's `except HTTPException: raise` skipped this and
         # left workspaces wedged in running-forever state.
-        settings["product_sync"] = {
-            "status": "error",
-            "error": str(he.detail) if isinstance(he.detail, str) else f"HTTP {he.status_code}",
-            "errored_at": time.time(),
-        }
+        settings["product_sync"] = sync_error_state(he)
         workspace.settings = settings
         flag_modified(workspace, "settings")
         db.commit()
         raise
     except Exception as e:  # noqa: BLE001
         logger.exception("PRD-009 sync failed for workspace %s", workspace_id)
-        settings["product_sync"] = {"status": "error", "error": str(e), "errored_at": time.time()}
+        settings["product_sync"] = sync_error_state(e)
         workspace.settings = settings
         flag_modified(workspace, "settings")
         db.commit()
-        raise HTTPException(status_code=500, detail=f"Sync failed: {e}")
+        raise HTTPException(status_code=500, detail=SYNC_FAILED) from e
 
 
 @router.get("/sync/status")
@@ -872,10 +864,9 @@ def get_product_sync_status(
     longer read another tenant's sync state.
     """
     effective_ws = _resolve_sync_workspace(ctx, workspace_id)
-    workspace = db.query(Workspace).get(effective_ws)
-    if not workspace:
+    if (state := stored_sync_state(db, effective_ws, PRODUCT_SYNC)) is None:
         raise HTTPException(status_code=404, detail="Workspace not found")
-    return (workspace.settings or {}).get("product_sync") or {"status": "never_synced"}
+    return state
 
 
 # ===================================================================
@@ -1023,20 +1014,14 @@ async def _orders_sync_impl(
             "error": getattr(bulk, "error", None),
         }
         if not bulk_dict.get("successful"):
-            raise HTTPException(
-                status_code=502,
-                detail=f"Bulk Op failed: {bulk_dict.get('error') or bulk_dict}",
-            )
+            raise bulk_export_error(workspace_id, BULK_EXPORT_FAILED, bulk_dict.get("error") or bulk_dict)
         bulk_data = bulk_dict.get("data") or {}
         download_url = bulk_data.get("url")
         bulk_op_id = bulk_data.get("bulk_operation_id")
         object_count = int(bulk_data.get("object_count") or 0)
         file_size = int(bulk_data.get("file_size") or 0)
         if not download_url:
-            raise HTTPException(
-                status_code=502,
-                detail=f"Bulk Op did not return a download URL — data={bulk_data}",
-            )
+            raise bulk_export_error(workspace_id, BULK_EXPORT_HAS_NO_FILE, bulk_data)
 
         async with httpx.AsyncClient(timeout=180.0) as http:
             resp = await http.get(download_url)
@@ -1142,22 +1127,18 @@ async def _orders_sync_impl(
             duration_seconds=duration,
         )
     except HTTPException as he:
-        settings["orders_sync"] = {
-            "status": "error",
-            "error": str(he.detail) if isinstance(he.detail, str) else f"HTTP {he.status_code}",
-            "errored_at": time.time(),
-        }
+        settings["orders_sync"] = sync_error_state(he)
         workspace.settings = settings
         flag_modified(workspace, "settings")
         db.commit()
         raise
     except Exception as e:  # noqa: BLE001
         logger.exception("PRD-009 orders sync failed for workspace %s", workspace_id)
-        settings["orders_sync"] = {"status": "error", "error": str(e), "errored_at": time.time()}
+        settings["orders_sync"] = sync_error_state(e)
         workspace.settings = settings
         flag_modified(workspace, "settings")
         db.commit()
-        raise HTTPException(status_code=500, detail=f"Sync failed: {e}")
+        raise HTTPException(status_code=500, detail=SYNC_FAILED) from e
 
 
 @router.get("/sync/orders/status")
@@ -1171,7 +1152,6 @@ def get_orders_sync_status(
     PRD-172 F003: scoped to the authenticated workspace.
     """
     effective_ws = _resolve_sync_workspace(ctx, workspace_id)
-    workspace = db.query(Workspace).get(effective_ws)
-    if not workspace:
+    if (state := stored_sync_state(db, effective_ws, ORDERS_SYNC)) is None:
         raise HTTPException(status_code=404, detail="Workspace not found")
-    return (workspace.settings or {}).get("orders_sync") or {"status": "never_synced"}
+    return state

@@ -223,9 +223,9 @@ def test_a_mission_step_held_for_the_owners_check_is_in_review(night, new_sessio
 
 
 def test_a_member_who_cannot_answer_still_sees_what_is_stuck(night, new_session):
-    from services.needs_you import needs_you, needs_you_counts
+    from services.needs_you import NO_ASK, needs_you, needs_you_counts
 
-    out = needs_you(new_session(), UUID(night.ws), may_answer=False)
+    out = needs_you(new_session(), UUID(night.ws), answers=NO_ASK)
 
     assert out["counts"] == {"review": 1, "question": 0, "approval": 1, "stuck": 6, "failed": 3}
-    assert needs_you_counts(new_session(), UUID(night.ws), may_answer=False)["total"] == out["total"] == 11
+    assert needs_you_counts(new_session(), UUID(night.ws), answers=NO_ASK)["total"] == out["total"] == 11

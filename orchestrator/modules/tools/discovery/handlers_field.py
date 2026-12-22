@@ -14,6 +14,9 @@ from sqlalchemy.orm import Session
 
 logger = logging.getLogger(__name__)
 
+# A field_id named in the call is used only when it is the field of a Mission in the caller's workspace.
+FIELD_NOT_HERE = "No shared field with that id in this workspace."
+
 
 def _actor_agent_id(params: Dict[str, Any], kwargs: Dict[str, Any]) -> int:
     """Resolve the acting agent id.
@@ -32,6 +35,31 @@ def _actor_agent_id(params: Dict[str, Any], kwargs: Dict[str, Any]) -> int:
         return int(raw)
     except (TypeError, ValueError):
         return 0
+
+
+def _a_mission_field_here(db: Session, workspace_id: Any, field_id: Any) -> bool:
+    """Whether ``field_id`` is the field of a Mission in ``workspace_id``: a run of this workspace whose
+    ``config['field_id']`` it is, as the Missions routes tie a field to its run. A read that fails is a no."""
+    from core.models.orchestration import OrchestrationRun
+
+    try:
+        run = (
+            db.query(OrchestrationRun.id)
+            .filter(
+                OrchestrationRun.workspace_id == workspace_id,
+                OrchestrationRun.config["field_id"].astext == str(field_id),
+            )
+            .first()
+        )
+    except Exception:
+        logger.exception("[Field] could not check field %s against workspace %s", field_id, workspace_id)
+        return False
+    return run is not None
+
+
+def _named_field_not_here(db: Session, workspace_id: Any, field_id: Any) -> bool:
+    """True when the call names a field_id that is not a Mission's field in this workspace."""
+    return bool(field_id) and not _a_mission_field_here(db, workspace_id, field_id)
 
 
 async def field_query(
@@ -55,6 +83,8 @@ async def field_query(
 
     if not query_text:
         return {"success": False, "error": "query is required"}
+    if _named_field_not_here(db, workspace_id, field_id):
+        return {"success": True, "results": [], "scope": "mission", "truncated": False, "message": FIELD_NOT_HERE}
 
     try:
         from config import config
@@ -69,7 +99,11 @@ async def field_query(
         scope = "mission"
         if field_id:
             results = await field.query(
-                context_id=field_id, query=query_text, agent_id=agent_id, top_k=top_k,
+                context_id=field_id,
+                query=query_text,
+                agent_id=agent_id,
+                top_k=top_k,
+                workspace_id=str(workspace_id),
             )
         elif hasattr(inner, "query_workspace"):
             # Q20: no active mission field → workspace-persistent recall (if any).
@@ -137,6 +171,8 @@ async def field_inject(
             "success": False,
             "error": "No shared field available — this tool only works during missions.",
         }
+    if _named_field_not_here(db, workspace_id, field_id):
+        return {"success": False, "error": FIELD_NOT_HERE}
 
     try:
         from modules.context.factory import get_shared_context
@@ -150,6 +186,7 @@ async def field_inject(
             value=value[:4000],  # Cap to prevent embedding blow-up
             agent_id=agent_id,
             strength=min(max(strength, 0.0), 1.0),
+            provenance={"workspace_id": str(workspace_id)},
         )
 
         return {
@@ -176,6 +213,8 @@ async def field_stability(
             "success": False,
             "error": "No shared field available — this tool only works during missions.",
         }
+    if _named_field_not_here(db, workspace_id, field_id):
+        return {"success": False, "error": FIELD_NOT_HERE}
 
     try:
         from modules.context.factory import get_shared_context
@@ -183,7 +222,11 @@ async def field_stability(
         field = get_shared_context()
         if not field:
             return {"success": False, "error": "Shared context backend unavailable"}
-        stats = await field._inner.measure_stability(field_id) if hasattr(field._inner, "measure_stability") else {}
+        stats = (
+            await field._inner.measure_stability(field_id, workspace_id=str(workspace_id))
+            if hasattr(field._inner, "measure_stability")
+            else {}
+        )
 
         return {
             "success": True,

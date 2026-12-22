@@ -27,7 +27,7 @@ from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
-from modules.memory.memory_profiles import GENERAL, SLUG_MAX
+from modules.memory.memory_profiles import GENERAL, SLUG_MAX, profile_item, profiles_enabled, profiles_for_workspace
 from modules.memory.write_contract import MEMORY_FACT_TYPES
 
 MANAGE = "workspace:manage"
@@ -43,12 +43,6 @@ EXAMPLE_FACT_MAX = 500
 ListItem = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=LIST_ITEM_MAX)]
 
 router = APIRouter(prefix="/api/v1/memory", tags=["Memory Explorer"])
-
-
-def _as_item(row: Any) -> Dict[str, Any]:
-    return {"slug": row.slug, "name": row.name, "description": row.description, "focus": row.focus,
-            "keep": list(row.keep or []), "skip": list(row.skip or []), "examples": list(row.examples or []),
-            "seeded": row.workspace_id is None}
 
 
 class ProfileExample(BaseModel):
@@ -112,19 +106,9 @@ def _own_or_404(db: Session, workspace_id: Any, slug: str) -> Any:
 @router.get("/profiles")
 def list_memory_profiles(ctx: RequestContext = Depends(get_request_context_hybrid),
                          db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """The profiles this workspace can pick, by slug; the dial says whether they apply yet."""
-    from config import config
-    from core.models.memory_profiles import MemoryProfile
-
-    rows = (db.query(MemoryProfile)
-            .filter((MemoryProfile.workspace_id == ctx.workspace_id) | MemoryProfile.workspace_id.is_(None))
-            .order_by(MemoryProfile.slug).all())
-    by_slug: Dict[str, Any] = {}
-    for row in rows:  # a workspace's own replaces the seeded one with its slug
-        if row.slug not in by_slug or row.workspace_id is not None:
-            by_slug[row.slug] = row
-    profiles: List[Dict[str, Any]] = [_as_item(row) for row in by_slug.values()]
-    return {"profiles": profiles, "enabled": bool(getattr(config, "MEMORY_PROFILES_ENABLED", False))}
+    """The profiles this workspace can pick, by slug; the dial says whether they apply yet
+    (``modules.memory.memory_profiles.profiles_for_workspace``, which ``platform_list_memory_profiles`` reads too)."""
+    return {"profiles": profiles_for_workspace(db, ctx.workspace_id), "enabled": profiles_enabled()}
 
 
 @router.post("/profiles", status_code=status.HTTP_201_CREATED,
@@ -146,7 +130,7 @@ def create_memory_profile(body: ProfileCreate, ctx: RequestContext = Depends(get
         db.rollback()
         raise conflict from None
     db.refresh(row)
-    return _as_item(row)
+    return profile_item(row)
 
 
 @router.put("/profiles/{slug}", dependencies=[Depends(require_workspace_permission(MANAGE))])
@@ -158,7 +142,7 @@ def update_memory_profile(slug: str, body: ProfileFields, ctx: RequestContext = 
         setattr(row, column, value)
     db.commit()
     db.refresh(row)
-    return _as_item(row)
+    return profile_item(row)
 
 
 @router.delete("/profiles/{slug}", status_code=status.HTTP_204_NO_CONTENT,

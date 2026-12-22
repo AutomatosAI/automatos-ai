@@ -10,8 +10,6 @@ import {
   AlertTriangle,
   Bot,
   GitCompare,
-  X,
-  ChevronDown,
   ArrowUpDown,
   Layers,
   BarChart3,
@@ -34,12 +32,6 @@ import {
   YAxis,
   Tooltip,
   CartesianGrid,
-  RadarChart,
-  Radar,
-  PolarGrid,
-  PolarAngleAxis,
-  PolarRadiusAxis,
-  Legend,
   Cell,
 } from 'recharts'
 import {
@@ -48,7 +40,7 @@ import {
   useCostProjections,
   useDailyCostByModel,
 } from '@/hooks/use-unified-analytics'
-import { useWorkspaceModels } from '@/hooks/use-model-api'
+import { ModelComparisonPicker, useComparedRoutes } from './model-comparison-picker'
 import { billingBadge, laneLabel, shortenModelName } from '@/lib/analytics-usage'
 import { AnalyticsOpenRouterCredits } from './analytics-openrouter-credits'
 
@@ -164,41 +156,12 @@ export function AnalyticsCosts({ days }: Props) {
   const { data, isLoading } = useCostAnalyticsUnified(days)
   const [chartPeriod, setChartPeriod] = useState('30d')
   const { data: dailyByModel, isLoading: dailyLoading } = useDailyCostByModel(chartPeriod)
-  const [selectedModelIds, setSelectedModelIds] = useState<string[]>([])
+  // PRD-287 US-303: the routes to compare come from the several-at-once form, keyed model@provider
+  const { routes: comparedRoutes, setRoutes: setComparedRoutes, modelIds: selectedModelIds } = useComparedRoutes()
   const [comparisonPeriod, setComparisonPeriod] = useState('30d')
-  const [modelDropdownOpen, setModelDropdownOpen] = useState(false)
   const [projectionPeriod, setProjectionPeriod] = useState('30d')
   const { data: comparisonData, isLoading: comparisonLoading } = useModelComparison(selectedModelIds, comparisonPeriod)
   const { data: projections, isLoading: projectionsLoading } = useCostProjections(projectionPeriod)
-  const { data: workspaceModels = [] } = useWorkspaceModels()
-
-  // Build a merged list of all models for the comparison dropdown:
-  // workspace models (all installed) + usage models (have cost data).
-  // Workspace models appear even when they have zero usage.
-  const allAvailableModels = useMemo(() => {
-    const seen = new Set<string>()
-    const result: Array<{ model: string; displayName: string; requests: number; totalCost: number }> = []
-
-    // Routes with usage first (they have stats to show) — keyed model@provider
-    for (const m of data?.byModel || []) {
-      const key = m.key.toLowerCase()
-      if (!seen.has(key)) {
-        seen.add(key)
-        result.push({ model: m.key, displayName: m.label, requests: m.requests, totalCost: m.totalCost })
-      }
-    }
-
-    // Workspace-installed models that have no usage yet
-    for (const wm of workspaceModels) {
-      const key = wm.model_id.toLowerCase()
-      if (!seen.has(key) && !result.some((r) => r.model.toLowerCase().startsWith(`${key}@`))) {
-        seen.add(key)
-        result.push({ model: wm.model_id, displayName: wm.display_name || shortenModelName(wm.model_id), requests: 0, totalCost: 0 })
-      }
-    }
-
-    return result
-  }, [data?.byModel, workspaceModels])
 
   // Route key → legend label (short model · provider) for the chart
   const routeLabels = useMemo(() => {
@@ -900,70 +863,13 @@ export function AnalyticsCosts({ days }: Props) {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            {/* Model selector */}
-            <div className="space-y-2">
-              <p className="text-xs text-muted-foreground">Select up to 4 models to compare</p>
-              <div className="flex flex-wrap gap-2 items-center">
-                {selectedModelIds.map((id, idx) => (
-                  <Badge
-                    key={id}
-                    variant="secondary"
-                    className="font-mono text-xs flex items-center gap-1.5 py-1"
-                    style={{ borderColor: COMPARISON_COLORS[idx] }}
-                  >
-                    <span className="w-2 h-2 rounded-full" style={{ background: COMPARISON_COLORS[idx] }} />
-                    {shortenModelName(id)}
-                    <button
-                      onClick={() => setSelectedModelIds(prev => prev.filter(m => m !== id))}
-                      className="ml-0.5 hover:text-destructive transition-colors"
-                    >
-                      <X className="w-3 h-3" />
-                    </button>
-                  </Badge>
-                ))}
-                {selectedModelIds.length < 4 && (
-                  <div className="relative">
-                    <button
-                      onClick={() => setModelDropdownOpen(prev => !prev)}
-                      className="inline-flex items-center gap-1 text-xs px-3 py-1.5 rounded-lg border border-dashed border-border/50 text-muted-foreground hover:text-foreground hover:border-primary/30 transition-all"
-                    >
-                      Add Model
-                      <ChevronDown className="w-3 h-3" />
-                    </button>
-                    {modelDropdownOpen && (
-                      <div className="absolute z-50 mt-1 w-72 max-h-56 overflow-y-auto rounded-xl border border-border bg-card shadow-xl">
-                        {allAvailableModels
-                          .filter(m => !selectedModelIds.includes(m.model))
-                          .map(m => (
-                            <button
-                              key={m.model}
-                              className="w-full text-left px-4 py-2.5 text-xs hover:bg-secondary/50 transition-colors font-mono flex items-center justify-between"
-                              onClick={() => {
-                                setSelectedModelIds(prev => [...prev, m.model])
-                                setModelDropdownOpen(false)
-                              }}
-                            >
-                              <span>{m.displayName}</span>
-                              <span className="text-muted-foreground">
-                                {m.requests > 0 ? `${m.requests} req · ${formatCost(m.totalCost)}` : 'No usage yet'}
-                              </span>
-                            </button>
-                          ))}
-                        {allAvailableModels.filter(m => !selectedModelIds.includes(m.model)).length === 0 && (
-                          <p className="px-4 py-3 text-xs text-muted-foreground">No more models available</p>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            </div>
+            <ModelComparisonPicker routes={comparedRoutes} onChange={setComparedRoutes} />
 
             {/* Comparison content */}
             {selectedModelIds.length === 0 ? (
               <div className="text-center py-12">
                 <GitCompare className="w-10 h-10 mx-auto mb-3 text-muted-foreground/30" />
-                <p className="text-sm text-muted-foreground">Select models above to compare cost, performance, and capabilities</p>
+                <p className="text-sm text-muted-foreground">Select models above to compare cost and performance</p>
               </div>
             ) : comparisonLoading ? (
               <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -1014,89 +920,9 @@ export function AnalyticsCosts({ days }: Props) {
                           ))}
                         </tr>
                       ))}
-                      <tr>
-                        <td className="p-3 text-xs text-muted-foreground">Capabilities</td>
-                        {comparisonData.map(m => (
-                          <td key={m.model_id} className="p-3 text-right">
-                            <div className="flex flex-wrap gap-1 justify-end">
-                              {m.capabilities && Object.entries(m.capabilities)
-                                .filter(([, v]) => v === true || (typeof v === 'number' && v > 0))
-                                .map(([cap]) => (
-                                  <Badge key={cap} variant="outline" className="text-[10px] px-1.5 py-0">
-                                    {cap}
-                                  </Badge>
-                                ))}
-                              {(!m.capabilities || Object.keys(m.capabilities).length === 0) && (
-                                <span className="text-xs text-muted-foreground">--</span>
-                              )}
-                            </div>
-                          </td>
-                        ))}
-                      </tr>
                     </tbody>
                   </table>
                 </div>
-
-                {/* Radar Chart */}
-                {(() => {
-                  const allCaps = new Set<string>()
-                  comparisonData.forEach(m => {
-                    if (m.capabilities) {
-                      Object.entries(m.capabilities).forEach(([k, v]) => {
-                        if (typeof v === 'number' || v === true) allCaps.add(k)
-                      })
-                    }
-                  })
-                  const capsList = Array.from(allCaps)
-                  if (capsList.length < 3) return null
-
-                  const radarData = capsList.map(cap => {
-                    const entry: Record<string, any> = { capability: cap }
-                    comparisonData.forEach(m => {
-                      const val = m.capabilities?.[cap]
-                      entry[m.model_id] = typeof val === 'number' ? val : val === true ? 1 : 0
-                    })
-                    return entry
-                  })
-
-                  return (
-                    <div className="mt-4">
-                      <p className="text-xs text-muted-foreground mb-2 uppercase tracking-wider">Capability Comparison</p>
-                      <div className="h-72">
-                        <ResponsiveContainer width="100%" height="100%">
-                          <RadarChart data={radarData}>
-                            <PolarGrid stroke="hsl(var(--border))" strokeOpacity={0.5} />
-                            <PolarAngleAxis
-                              dataKey="capability"
-                              tick={{ fontSize: 10, fill: 'hsl(var(--muted-foreground))' }}
-                            />
-                            <PolarRadiusAxis tick={{ fontSize: 9, fill: 'hsl(var(--muted-foreground))' }} />
-                            {comparisonData.map((m, idx) => (
-                              <Radar
-                                key={m.model_id}
-                                name={m.display_name || shortenModelName(m.model_id)}
-                                dataKey={m.model_id}
-                                stroke={COMPARISON_COLORS[idx]}
-                                fill={COMPARISON_COLORS[idx]}
-                                fillOpacity={0.1}
-                                strokeWidth={2}
-                              />
-                            ))}
-                            <Legend wrapperStyle={{ fontSize: '11px' }} />
-                            <Tooltip
-                              contentStyle={{
-                                backgroundColor: 'hsl(var(--card))',
-                                border: '1px solid hsl(var(--border))',
-                                borderRadius: '12px',
-                                fontSize: '12px',
-                              }}
-                            />
-                          </RadarChart>
-                        </ResponsiveContainer>
-                      </div>
-                    </div>
-                  )
-                })()}
               </>
             ) : (
               <div className="text-center py-8">

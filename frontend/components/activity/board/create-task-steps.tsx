@@ -92,9 +92,9 @@ export function QuickCreateForm(props: QuickCreateFormProps) {
 
       <div className="grid grid-cols-2 gap-3">
         <div className="space-y-2">
-          <Label className="text-xs">Priority</Label>
+          <Label htmlFor="create-task-priority" className="text-xs">Priority</Label>
           <Select value={props.priority} onValueChange={(v) => props.onPriorityChange(v as TaskPriority)}>
-            <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+            <SelectTrigger id="create-task-priority" className="h-8 text-xs"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="urgent">Urgent</SelectItem>
               <SelectItem value="high">High</SelectItem>
@@ -105,9 +105,9 @@ export function QuickCreateForm(props: QuickCreateFormProps) {
         </div>
 
         <div className="space-y-2">
-          <Label className="text-xs">Assign Agent</Label>
+          <Label htmlFor="create-task-agent" className="text-xs">Assign Agent</Label>
           <Select value={props.agentId} onValueChange={props.onAgentIdChange}>
-            <SelectTrigger className="h-8 text-xs"><SelectValue placeholder="Unassigned" /></SelectTrigger>
+            <SelectTrigger id="create-task-agent" className="h-8 text-xs"><SelectValue placeholder="Unassigned" /></SelectTrigger>
             <SelectContent>
               <SelectItem value="none">Unassigned</SelectItem>
               {(props.agents as any[]).map((agent: any) => (
@@ -133,9 +133,9 @@ export function QuickCreateForm(props: QuickCreateFormProps) {
         </div>
 
         <div className="space-y-2">
-          <Label className="text-xs">Review Mode</Label>
+          <Label htmlFor="create-task-review-mode" className="text-xs">Review Mode</Label>
           <Select value={props.reviewMode} onValueChange={(v) => props.onReviewModeChange(v as ReviewMode)}>
-            <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+            <SelectTrigger id="create-task-review-mode" className="h-8 text-xs"><SelectValue /></SelectTrigger>
             <SelectContent>
               <SelectItem value="auto">Auto</SelectItem>
               <SelectItem value="human">Human</SelectItem>
@@ -147,9 +147,9 @@ export function QuickCreateForm(props: QuickCreateFormProps) {
 
       <div className="grid grid-cols-2 gap-3">
         <div className="space-y-2">
-          <Label className="text-xs">When</Label>
+          <Label htmlFor="create-task-schedule-mode" className="text-xs">When</Label>
           <Select value={props.scheduleMode} onValueChange={(v) => props.onScheduleModeChange(v as ScheduleMode)}>
-            <SelectTrigger className="h-8 text-xs"><SelectValue /></SelectTrigger>
+            <SelectTrigger id="create-task-schedule-mode" className="h-8 text-xs"><SelectValue /></SelectTrigger>
             <SelectContent>
               {SCHEDULE_MODE_OPTIONS.map((o) => (
                 <SelectItem key={o.value} value={o.value}>{o.label}</SelectItem>

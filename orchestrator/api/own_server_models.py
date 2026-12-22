@@ -4,8 +4,8 @@ Four routes under ``/api/marketplace/llm/own-server``, acting on the calling wor
 only (the install's models come from ``OWN_MODEL_MODELS`` and nowhere else):
 
 - ``GET  /models/available`` asks the workspace's server for its model list;
-- ``POST /models`` adds a model: a catalogue row for this workspace, installed for it, so the agent
-  model picker lists it;
+- ``POST /models`` adds a model: a catalogue row for this workspace, which is the model added: the
+  model picker lists it and its calls run on it (no ``workspace_models`` row, PRD-287 US-306);
 - ``PATCH /models/{model_row_id}`` changes its size or abilities, never its name;
 - ``DELETE /models/{model_row_id}`` removes it, unless an agent of this workspace uses it.
 
@@ -26,8 +26,6 @@ from sqlalchemy.orm import Session
 from api.llm_marketplace import (
     LLMModelOut,
     _enforce_marketplace_model_policy,
-    _get_available_providers,
-    _get_installed_ids,
     _model_to_out,
 )
 from core.auth.dependencies import RequestContext
@@ -39,6 +37,8 @@ from core.llm import own_server_models as own
 from core.llm.byok_endpoint import endpoint_client
 from core.llm.own_server_limits import MAX_LISTED_MODELS, check_limits
 from core.llm.providers import NO_KEY_PLACEHOLDER
+from services.credits.routing import CreditsExhaustedError
+from services.provider_access import callable_providers
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/marketplace/llm/own-server", tags=["LLM Marketplace"])
@@ -58,6 +58,7 @@ class OwnServerModelCreate(BaseModel):
     max_output_tokens: Optional[int] = None
     supports_functions: bool = True
     supports_vision: bool = False
+    supports_reasoning: bool = False  # it thinks before it answers: a thinking level can reach it
     display_name: Optional[str] = Field(None, max_length=MAX_NAME_LENGTH)
 
 
@@ -70,6 +71,7 @@ class OwnServerModelChanges(BaseModel):
     max_output_tokens: Optional[int] = None
     supports_functions: Optional[bool] = None
     supports_vision: Optional[bool] = None
+    supports_reasoning: Optional[bool] = None
     display_name: Optional[str] = Field(None, max_length=MAX_NAME_LENGTH)
 
 
@@ -96,9 +98,13 @@ def _require_own_server(db: Session, workspace_id: Any) -> None:
 
 
 def _workspace_server(db: Session, workspace_id: Any) -> Tuple[str, str]:
-    """The address and key of this workspace's own server; 409 when it has none."""
+    """The address and key of this workspace's own server; 409 when it has none, or when its key was refused
+    where the edition bills (PRD-287 D26), with the sentence that names the key."""
     _require_own_server(db, workspace_id)
-    resolved = key_resolver.resolve_provider_key(db, own.OWN_SERVER, workspace_id=workspace_id, own_keys_only=True)
+    try:
+        resolved = key_resolver.resolve_provider_key(db, own.OWN_SERVER, workspace_id=workspace_id, own_keys_only=True)
+    except CreditsExhaustedError as stopped:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(stopped)) from stopped
     if resolved is None or not resolved.base_url:
         raise HTTPException(status.HTTP_409_CONFLICT, own.NO_SERVER)
     return resolved.base_url, resolved.api_key or NO_KEY_PLACEHOLDER
@@ -117,8 +123,8 @@ def _listed(listed: List[Any], added: set) -> List[Dict[str, Any]]:
 
 
 def _row_out(db: Session, row: Any, workspace_id: Any) -> LLMModelOut:
-    """The row as ``GET /api/marketplace/llm/installed`` sends it."""
-    return _model_to_out(row, _get_installed_ids(db, workspace_id), _get_available_providers(db, workspace_id))
+    """The row as the catalogue sends it (``LLMModelOut``)."""
+    return _model_to_out(row, callable_providers(db, workspace_id))
 
 
 def _refuse_a_size(context_window: Any, max_output_tokens: Any) -> None:
@@ -163,8 +169,8 @@ def add_model(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ) -> LLMModelOut:
-    """Add a model on the workspace's own server: free, active, this workspace's, installed for it. A
-    row of the name a lock set inactive comes back with these sizes (``own.add_row``)."""
+    """Add a model on the workspace's own server: free, active, this workspace's: the row is the model
+    added (PRD-287 US-306). A row of the name a lock set inactive comes back with these sizes (``own.add_row``)."""
     workspace_id = _workspace(ctx)
     model_id = body.model_id.strip()
     if not model_id:
@@ -182,7 +188,8 @@ def add_model(
     if taken:
         raise HTTPException(status.HTTP_409_CONFLICT, taken)
     fields = own.row_fields(model_id, body.context_window, max_output, supports_functions=body.supports_functions,
-                            supports_vision=body.supports_vision, display_name=body.display_name,
+                            supports_vision=body.supports_vision, supports_reasoning=body.supports_reasoning,
+                            display_name=body.display_name,
                             workspace_id=own.as_uuid(workspace_id))
     try:
         row = own.add_row(db, workspace_id, fields)
@@ -226,6 +233,8 @@ def change_model(
         row.supports_functions = body.supports_functions
     if body.supports_vision is not None:
         row.supports_vision = body.supports_vision
+    if body.supports_reasoning is not None:
+        row.supports_reasoning = body.supports_reasoning
     if "display_name" in body.model_fields_set:
         row.display_name = (body.display_name or "").strip() or row.model_id
     db.commit()

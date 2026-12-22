@@ -80,4 +80,25 @@ describe('an enterprise build', () => {
     await waitFor(() => expect(api.get).toHaveBeenCalledTimes(1))
     expect(result.current).toBeUndefined()
   })
+
+  it('says the answer is pending until it lands, and not after a failed read', async () => {
+    api.get.mockResolvedValue({ themeRevocations: false, cloudSync: true, cloudItems: false })
+    const { useHostedServiceState, wrapper } = await load('enterprise')
+
+    const { result } = renderHook(() => useHostedServiceState('cloudSync'), { wrapper })
+    expect(result.current).toEqual({ on: undefined, pending: true })
+    await waitFor(() => expect(result.current).toEqual({ on: true, pending: false }))
+
+    api.get.mockRejectedValue(new Error('offline'))
+    const failed = await load('enterprise')
+    const { result: unread } = renderHook(() => failed.useHostedServiceState('cloudSync'), { wrapper: failed.wrapper })
+    await waitFor(() => expect(unread.current).toEqual({ on: undefined, pending: false }))
+  })
+})
+
+describe('the state on the local and hosted builds', () => {
+  it('is never pending: the build knows the answer', async () => {
+    const { useHostedServiceState } = await load('local')
+    expect(renderHook(() => useHostedServiceState('cloudSync')).result.current).toEqual({ on: true, pending: false })
+  })
 })

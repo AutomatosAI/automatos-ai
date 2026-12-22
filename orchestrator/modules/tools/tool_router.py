@@ -35,6 +35,8 @@ from modules.tools.execution.owner_reasons import OWNER_REASON, intent_gate_erro
 from modules.tools.formatting.result_formatter import ToolResultFormatter
 from modules.tools.discovery.signal_recorder import ToolSignal, get_tool_signal_recorder
 from modules.tools.partner.offer import offers_partner_tools  # PRD-275
+from modules.tools.telemetry.offer import offers_telemetry_tools  # PRD-311 Wave 3
+from modules.tools.mcp_out.registry import offers_mcp_tools  # PRD-295 S2.1
 from core.database.database import SessionLocal
 from core.composio.client import composio_available, composio_unavailable_reason
 
@@ -943,9 +945,9 @@ def _resolve_workspace_admin(
 
     PRD-143: this fallback may flip is_admin ONLY — is_super_admin is never
     derived from workspace roles (su trap #2, PRD-143 §9)."""
-    from core.security.surface import widget_turn
+    from core.security.surface import keyed_turn
 
-    if widget_turn():  # F155: a public widget turn is offered no admin tier
+    if keyed_turn():  # F155, PRD-299: a key's turn (a widget's, a server key's) is offered no admin tier
         return False
     if is_admin or not workspace_id or session_used is None:
         return is_admin
@@ -968,6 +970,23 @@ def _resolve_workspace_admin(
     return is_admin
 
 
+def _offers_built_in_module_tools(core):
+    """PRD-297 US-201: lazy wrapper so importing modules.tools never creates a cycle with services.module_host."""
+    import functools
+
+    @functools.wraps(core)
+    def wrapped(**kwargs):
+        from services.module_host.built_in.tools import with_built_in_module_tools
+
+        return with_built_in_module_tools(
+            core(**kwargs), kwargs.get("session_used"), kwargs.get("agent_id"), kwargs.get("workspace_id"),
+        )
+    return wrapped
+
+
+@_offers_built_in_module_tools  # PRD-297 US-201: built-in tools of modules the agent works with
+@offers_telemetry_tools  # PRD-311 Wave 3: native read-only telemetry tools for authorized datasources
+@offers_mcp_tools  # PRD-295 S2.1: dual-granted remote/in-VPC MCP-Out tools join the agent's tools
 @offers_partner_tools  # PRD-275: the tools of the partner packs the agent lists join its tools
 def _get_tools_for_agent_core(
     *,
@@ -980,6 +999,7 @@ def _get_tools_for_agent_core(
     narrowing: Tuple[Optional[List[str]], Optional[str]],
     trace_id: str,
     start_time: float,
+    driving_user_id: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     """Shared body for get_tools_for_agent / get_tools_for_agent_async.
 
@@ -1248,6 +1268,7 @@ def get_tools_for_agent(
     is_admin: bool = False,
     query: Optional[str] = None,
     is_super_admin: bool = False,
+    driving_user_id: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     session_used = db_session or SessionLocal()
     trace_id = _new_trace_id()
@@ -1289,6 +1310,7 @@ def get_tools_for_agent(
                 narrowing=narrowing,
                 trace_id=trace_id,
                 start_time=start_time,
+                driving_user_id=driving_user_id,
             )
     except Exception as e:
         logger.error(f"[tool-trace {trace_id}] Error loading tools from registry: {e}")
@@ -1351,6 +1373,22 @@ async def _maybe_log_shadow_surface(
         logger.debug("[tool-shadow %s] failed", trace_id, exc_info=True)
 
 
+def _prepare_async_surface_inputs(
+    session_used: Any,
+    agent_id: Optional[int],
+    workspace_id: Optional[Any],
+    is_admin: bool,
+    trace_id: str,
+) -> Tuple[Optional[Any], bool, Any, Optional[str]]:
+    ws = _resolve_workspace_id_from_agent(session_used, agent_id, workspace_id, trace_id)
+    admin = _resolve_workspace_admin(session_used, ws, is_admin, trace_id)
+    hidden = _hidden_categories(ws, session_used)
+    from modules.tools.turn_narrowing import clear_narrowed_actions
+
+    clear_narrowed_actions()
+    return ws, admin, hidden, (str(ws) if ws is not None else None)
+
+
 async def get_tools_for_agent_async(
     agent_id: Optional[int] = None,
     db_session=None,
@@ -1359,46 +1397,29 @@ async def get_tools_for_agent_async(
     query: Optional[str] = None,
     is_super_admin: bool = False,
     page_actions: Optional[List[str]] = None,
+    driving_user_id: Optional[int] = None,
 ) -> List[Dict[str, Any]]:
     session_used = db_session or SessionLocal()
     trace_id = _new_trace_id()
     start_time = time.time()
     try:
-        workspace_id = _resolve_workspace_id_from_agent(session_used, agent_id, workspace_id, trace_id)
-        is_admin = _resolve_workspace_admin(session_used, workspace_id, is_admin, trace_id)
-        hidden = _hidden_categories(workspace_id, session_used)
-        ws_key = str(workspace_id) if workspace_id is not None else None
-        # A turn that does not narrow must not inherit the last one's line.
-        from modules.tools.turn_narrowing import clear_narrowed_actions
-
-        clear_narrowed_actions()
+        workspace_id, is_admin, hidden, ws_key = _prepare_async_surface_inputs(
+            session_used, agent_id, workspace_id, is_admin, trace_id
+        )
         narrowing = await _narrow_dispatcher_actions_async(
             query, is_admin, is_super_admin, workspace_id=ws_key, **_exclude_kwargs(hidden)
         )
-        # PRD-221 S4: fold the current page's manifest actions into the narrowed
-        # enum so page-relevant tools survive even when the query ranks them out.
-        # Gate-filtered by the SAME predicate as ranking — a manifest can never
-        # expose an admin/su tool to an unauthorized principal.
         narrowing = _apply_page_prior(narrowing, page_actions, is_admin, is_super_admin)
-        # 19 Nov 2026: the actions the query names by name survive narrowing too.
         narrowing = _apply_named_prior(narrowing, query, is_admin, is_super_admin, hidden)
-        # PRD-222: while onboarding is active, the spine's actions survive
-        # narrowing — the section instructs Auto to call them by name.
         narrowing = _apply_onboarding_prior(
             narrowing, session_used, workspace_id, is_admin, is_super_admin
         )
-        # PRD-251B US-B106: the registry leaves the hidden categories out of every listing.
         with _hidden_scope(hidden):
             tools = _get_tools_for_agent_core(
-                agent_id=agent_id,
-                session_used=session_used,
-                workspace_id=workspace_id,
-                is_admin=is_admin,
-                is_super_admin=is_super_admin,
-                query=query,
-                narrowing=narrowing,
-                trace_id=trace_id,
-                start_time=start_time,
+                agent_id=agent_id, session_used=session_used, workspace_id=workspace_id,
+                is_admin=is_admin, is_super_admin=is_super_admin, query=query,
+                narrowing=narrowing, trace_id=trace_id, start_time=start_time,
+                driving_user_id=driving_user_id,
             )
         tools = _apply_tier_exposure(session_used, workspace_id, tools, trace_id)
         await _maybe_log_shadow_surface(
@@ -1562,12 +1583,9 @@ class ToolRouter:
         agent_id: Optional[int],
         workspace_id: Optional[UUID],
     ) -> Dict[str, Any]:
-        """PRD-157 S5: drop document widgets the answering agent can't access.
-
-        Honest doc widgets: a scoped agent must not surface ``[View Document]``
-        links for documents outside its workspace/team. Documents with no id are
-        kept (they carry no working link to leak). Fail-open is avoided — any
-        error simply leaves the data unchanged rather than dropping everything.
+        """PRD-157 S5: drop document widgets the answering agent can't access: a scoped agent must not surface
+        ``[View Document]`` links for documents outside its workspace/team. Documents with no id are kept. When
+        the agent's team cannot be looked up no linked document is kept; any other error leaves the data unchanged.
         """
         if not isinstance(frontend_data, dict):
             return frontend_data
@@ -1580,13 +1598,15 @@ class ToolRouter:
         try:
             from core.database.database import SessionLocal
             from modules.rag.retrieval_filters import build_retrieval_filters, allowed_document_ids
-            from modules.tools.discovery.handlers_documents import _resolve_agent_team
+            from modules.tools.discovery.handlers_documents import TeamUnread, _resolve_agent_team
 
             db = SessionLocal()
             try:
                 team = _resolve_agent_team(db, agent_id)
                 filters = build_retrieval_filters(workspace_id=str(workspace_id), team=team)
                 allowed = allowed_document_ids(db, doc_ids, filters)
+            except TeamUnread:
+                allowed = set()
             finally:
                 db.close()
         except Exception:
@@ -1743,10 +1763,22 @@ class ToolRouter:
                         exc_info=True,
                     )
                     ask_frontend_data = {}
+            from modules.tools.untrusted_output import EXTERNAL_SOURCE_KEY, MCP_KEY
+
+            is_external_failure = (
+                not fatal_error
+                and not any(result.get(marker) for marker in STOP_MARKERS)
+                and (bool(result.get(EXTERNAL_SOURCE_KEY)) or isinstance(result.get(MCP_KEY), dict))
+            )
+            failure_llm_context = (
+                self.formatter.format_for_llm(result, tool_name)
+                if is_external_failure
+                else f"Tool {tool_name} failed: {llm_error}"
+            )
             envelope = {
                 "success": False,
                 "frontend_data": ask_frontend_data,
-                "llm_context": f"Tool {tool_name} failed: {llm_error}",
+                "llm_context": failure_llm_context,
                 "raw_result": result,
                 "fatal_error": fatal_error,
                 "error_type": error_type,

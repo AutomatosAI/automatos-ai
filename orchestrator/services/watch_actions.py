@@ -55,6 +55,7 @@ from uuid import uuid4
 from sqlalchemy.orm import Session
 
 from core.services.approval_policy import FULL_AUTO, evaluate_approval
+from services.rooms.watch_runs import no_action_in_a_later_run, no_escalation_in_a_later_run
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +104,7 @@ def estimate_mission_action_cost_usd(run) -> float:
 # ---------------------------------------------------------------------------
 
 
+@no_action_in_a_later_run  # PRD-289 §5.11: a room's later run starts no work
 async def run_mission_action(
     db: Session,
     watch,
@@ -163,13 +165,13 @@ async def run_mission_action(
         )
 
     # --- approval gate ---
-    # F155: a widget-born mission's action is decided as the widget's (never
-    # autonomous), as its planning is (core.security.surface.origin_surface).
+    # F155: a widget-born mission's action is decided as the widget's (never autonomous); PRD-299: a key's asks.
     from core.security.surface import origin_surface
+    from services.watch_key_work import decided_for_the_mission
 
     estimated = estimate_mission_action_cost_usd(run)
     with origin_surface(run.config):
-        decision = evaluate_approval(db, watch.workspace_id, estimated)
+        decision = decided_for_the_mission(run, evaluate_approval(db, watch.workspace_id, estimated))
     auto = decision.auto_approve
     if action == ACTION_SPAWN_AGENT and decision.policy != FULL_AUTO:
         # Section 8 Q5: spawn is ALWAYS grant-gated in v1 -- only full_auto
@@ -204,6 +206,7 @@ async def run_mission_action(
     )
 
 
+@no_action_in_a_later_run  # PRD-289 §5.11: a room's later run starts no work
 async def run_board_task_action(
     db: Session,
     watch,
@@ -241,11 +244,11 @@ async def run_board_task_action(
             action=action, escalated=True, error="target task missing"
         )
     from api.board_tasks import mission_runs_it
-
-    owned = mission_runs_it(db, task)
+    from services.watch_key_work import ticket_a_key_filed
+    owned = mission_runs_it(db, task) or ticket_a_key_filed(task)  # PRD-299: nor a key's ticket, on its own
     if owned:  # the board never runs a mission's step, a watch's re-run included
         await escalate_watch_now(db, watch, reason=owned)
-        return WatchActionOutcome(action=action, escalated=True, detail="a mission runs this ticket")
+        return WatchActionOutcome(action=action, escalated=True, detail=owned)
     if task.assigned_agent_id is None:
         await escalate_watch_now(
             db, watch, reason=f"task {watch.target_id} has no assigned agent to re-run"
@@ -605,11 +608,8 @@ async def _execute_spawn_agent(
     from core.models.orchestration import OrchestrationTask
     from core.models.orchestration_enums import TaskState
     from modules.tools.discovery.handlers_agents import create_agent
-    from services.blueprint_validator import (
-        get_blueprint_by_id,
-        get_default_blueprint,
-        validate_agent,
-    )
+    from services.blueprint_validator import get_blueprint_by_id, get_default_blueprint, validate_agent
+    from services.watch_spawn_type import spawn_agent_type
 
     spec = dict(spawn_spec or {})
 
@@ -645,7 +645,7 @@ async def _execute_spawn_agent(
 
     params: Dict[str, Any] = {
         "name": name,
-        "agent_type": spec.get("agent_type", "chatbot"),
+        "agent_type": spawn_agent_type(spec),  # a type outside the declared set is made as the default
         "description": spec.get("description")
         or f"Spawned by the watcher from blueprint '{blueprint.name}' to recover mission {run.id}",
         "tags": ["watch-spawned", f"blueprint:{blueprint.id}"],
@@ -710,6 +710,7 @@ async def _execute_spawn_agent(
 # ---------------------------------------------------------------------------
 
 
+@no_escalation_in_a_later_run  # PRD-289: a room's later run raises no card and changes no status
 async def escalate_watch_now(db: Session, watch, *, reason: str) -> None:
     """Board card + watch_escalation notification + watch -> escalated."""
     from core.models.watch_enums import WatchEventType, WatchStatus

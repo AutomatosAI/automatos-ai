@@ -119,9 +119,26 @@ async def list_github_repos(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """List GitHub repos accessible to the user via Composio."""
+    """List GitHub repos: prefers Plane 1 github_app connection, falls back to Composio iff allowed."""
     if str(ctx.workspace_id) != workspace_id:
         raise HTTPException(status_code=403, detail="Workspace access denied")
+
+    from core.composio.gate import composio_allowed
+    from services import native_github
+
+    native = await asyncio.to_thread(native_github.find_workspace_github_app, db, ctx.workspace_id)
+    if native is not None:
+        cred, fields = native
+        try:
+            repos = await native_github.list_installation_repos(
+                db, cred, fields, workspace_id=ctx.workspace_id, page=page, per_page=per_page,
+            )
+            return {"repos": repos, "page": page, "per_page": per_page, "source": "github_app"}
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=502, detail=f"GitHub App API error: {exc}") from exc
+
+    if not composio_allowed():
+        raise HTTPException(status_code=424, detail=_GITHUB_NOT_CONNECTED_MSG)
 
     try:
         from core.composio.client import get_composio_client
@@ -209,22 +226,32 @@ async def clone_github_repo(
                    f"Current backend: {runner.backend_name}",
         )
 
-    # Try to get GitHub token from Composio for authenticated clone
+    # Prefer Plane 1 github_app single-repo contents:read token; fall back to Composio iff allowed
     clone_url = body.repo_url
     try:
-        from core.composio.client import get_composio_client
-        client = get_composio_client()
-        entity_id = _get_entity_id(db, ctx.workspace_id)
-        token = await asyncio.to_thread(
-            client.get_app_access_token, entity_id, "GITHUB"
-        )
+        from core.composio.gate import composio_allowed
+        from services import native_github
+
+        token = None
+        allowed_host = "github.com"
+        native = await asyncio.to_thread(native_github.find_workspace_github_app, db, ctx.workspace_id)
+        if native is not None:
+            cred, fields = native
+            allowed_host = native_github.expected_git_host(fields.get("api_base_url"))
+            token = await native_github.mint_read_only_clone_token(
+                db, cred, fields, repo_url=body.repo_url, workspace_id=ctx.workspace_id,
+            )
+        elif composio_allowed():
+            from core.composio.client import get_composio_client
+            client = get_composio_client()
+            entity_id = _get_entity_id(db, ctx.workspace_id)
+            token = await asyncio.to_thread(
+                client.get_app_access_token, entity_id, "GITHUB"
+            )
         if token:
-            # Inject token into HTTPS URL: https://x-access-token:{token}@github.com/...
-            if clone_url.startswith("https://github.com"):
-                clone_url = clone_url.replace(
-                    "https://github.com",
-                    f"https://x-access-token:{token}@github.com",
-                )
+            injected = native_github.inject_clone_token(clone_url, token, allowed_host=allowed_host)
+            if injected != clone_url:
+                clone_url = injected
                 logger.info("Injected GitHub token for authenticated clone")
     except Exception as e:
         logger.warning("Could not retrieve GitHub token (public clone only): %s", e)

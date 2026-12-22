@@ -18,9 +18,18 @@ Fills ``llm_models`` with one row per ROUTE — ``(serving_provider, model_id)``
 - ``anthropic`` (#829): reads Anthropic's Models API with the workspace's own
   Anthropic key and writes rows served by Anthropic
   (``core.services.anthropic_catalog_sync``).
+- ``openai``, ``google``, ``deepseek``, ``grok`` (PRD-287 US-201): each reads the
+  provider's own models list with the key the workspace's calls use, borrowing
+  size, price and abilities from OpenRouter's row for the same model
+  (``core.services.keyed_catalog_sync``).
+- ``bedrock`` (PRD-287 US-203): Bedrock's own list (its system-defined inference
+  profiles and on-demand text models) for the install's region, read with the
+  install's own AWS credentials on an install with no lock, with facts from the
+  table in ``core.llm.bedrock_catalog`` where it matches
+  (``core.services.bedrock_list_sync``). A locked install keeps its own seeding.
 
-The other direct providers (OpenAI, Google, DeepSeek…) keep their seeded rows;
-their ``/models`` endpoints need a key and publish no prices.
+Azure and HuggingFace have no list here: Azure's deployments are named by the
+workspace (D13), HuggingFace keeps its hand-written rows.
 
 Job history rides on ``openrouter_sync_jobs`` (``job_type`` distinguishes the
 provider) — no new table (CLAUDE.md §4).
@@ -30,21 +39,31 @@ from __future__ import annotations
 import logging
 import re
 from datetime import datetime, timezone
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import httpx
+from sqlalchemy import case
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from core.llm import providers as registry
+from core.llm.model_notice import tell_models_retired
+from core.llm.suggested_models import suggest_after_refresh
 from core.models.core import LLMModel
 from core.models.openrouter_cache import OpenRouterModelCache, OpenRouterSyncJob
+from core.services.bedrock_list_sync import BEDROCK, BEDROCK_JOB_TYPE
+from core.services.keyed_catalog_sync import KEYED_JOB_TYPES
+from core.services.keyed_model_lists import KEYED_LIST_PROVIDERS
+from core.services.model_facts import facts_from_cache
 from core.services.openrouter_sync_service import OpenRouterSyncService
+from core.services.priced_routes import stored_price_is_usable
 
 logger = logging.getLogger(__name__)
 
-SYNCABLE_PROVIDERS = ("openrouter", "nvidia", "anthropic")
-JOB_TYPES = {"openrouter": "full_sync", "nvidia": "nvidia_sync", "anthropic": "anthropic_sync"}
+# OpenRouter first: the lists after it borrow their facts from its cache.
+SYNCABLE_PROVIDERS = ("openrouter", "nvidia", "anthropic") + KEYED_LIST_PROVIDERS + (BEDROCK,)
+JOB_TYPES = {"openrouter": "full_sync", "nvidia": "nvidia_sync", "anthropic": "anthropic_sync",
+             **KEYED_JOB_TYPES, BEDROCK: BEDROCK_JOB_TYPE}
 
 # NVIDIA lists embeddings, rerankers, reward models, OCR/parsers and safety
 # classifiers next to chat models. None of them answer chat completions.
@@ -63,19 +82,45 @@ class ProviderCatalogSync:
 
     def __init__(self, db: Session):
         self.db = db
+        # The routes this sync retired, as (serving provider, model id): what ``_deprecate_unlisted`` changed.
+        self._retired: Tuple[Tuple[str, str], ...] = ()
 
     # ------------------------------------------------------------------ #
     # Dispatch
     # ------------------------------------------------------------------ #
 
     def sync(self, provider: str, api_key: Optional[str] = None, workspace_id: Any = None) -> Dict[str, Any]:
+        """Refresh ``provider``'s list, then apply this release's suggested model for it (PRD-287 R12), then tell
+        each workspace with an agent on a model the refresh retired (PRD-287 US-406).
+
+        Every refresh (the sync route, a key's Save and the daily job) comes through here, so the release's
+        name lands when its row first arrives, and the owners are told of a retirement once the refresh has
+        committed it. Only a refresh that brought models applies the name; a failure while applying it, or while
+        telling the owners, is logged and the refresh's answer is returned as it was. The refresh writes the
+        catalogue's reasoning marks, so this process's cached answers about them are forgotten after it (PRD-293
+        US-204, ``reasoning_request.forget``)."""
+        from core.llm import reasoning_request
+
         slug = registry.normalize_slug(provider)
+        self._retired = ()
+        result = self._refresh(slug, provider, api_key=api_key, workspace_id=workspace_id)
+        reasoning_request.forget()
+        suggest_after_refresh(self.db, slug, result)
+        tell_models_retired(self.db, self._retired)
+        return result
+
+    def _refresh(self, slug: str, provider: str, api_key: Optional[str] = None,
+                 workspace_id: Any = None) -> Dict[str, Any]:
         if slug == "openrouter":
             return self.sync_openrouter()
         if slug == "nvidia":
             return self.sync_nvidia(api_key=api_key)
         if slug == "anthropic":
             return self.sync_anthropic(workspace_id=workspace_id)
+        if slug in KEYED_LIST_PROVIDERS:
+            return self.sync_keyed(slug, workspace_id=workspace_id)
+        if slug == BEDROCK:
+            return self.sync_bedrock()
         raise ValueError(f"Provider '{provider}' has no catalogue sync (syncable: {', '.join(SYNCABLE_PROVIDERS)})")
 
     def last_synced(self) -> Dict[str, Optional[str]]:
@@ -100,7 +145,9 @@ class ProviderCatalogSync:
 
     def sync_openrouter(self) -> Dict[str, Any]:
         result = OpenRouterSyncService(self.db).run_full_sync()
-        if result.get("status") == "skipped":
+        # PRD-287 R9: a skipped, failed or empty fetch changes no model's state (the projection would
+        # put back a route deprecated since, from a cache the fetch did not refresh).
+        if result.get("status") != "completed" or not result.get("models_synced"):
             return result
         result["projection"] = self.project_openrouter_cache()
         return result
@@ -121,17 +168,7 @@ class ProviderCatalogSync:
         for cached in rows:
             self._upsert_route("openrouter", cached.model_id, self._values_from_cache(cached))
             kept.append(cached.model_id)
-        deprecated = 0
-        if kept:
-            deprecated = (
-                self.db.query(LLMModel)
-                .filter(
-                    LLMModel.serving_provider == "openrouter",
-                    LLMModel.status == "active",
-                    ~LLMModel.model_id.in_(kept),
-                )
-                .update({"status": "deprecated"}, synchronize_session=False)
-            )
+        deprecated = self._deprecate_unlisted("openrouter", kept)
         self.db.commit()
         logger.info(
             "[CatalogSync] projected %d OpenRouter rows into llm_models (%d deprecated)",
@@ -161,6 +198,7 @@ class ProviderCatalogSync:
             recommended_for=[],
             external_id=cached.model_id,
             pricing_updated_at=datetime.utcnow(),
+            **facts_from_cache(cached),  # PRD-287 US-104: what it takes in, JSON, reasoning
         )
 
     # ------------------------------------------------------------------ #
@@ -172,6 +210,20 @@ class ProviderCatalogSync:
         from core.services.anthropic_catalog_sync import run_anthropic_sync
 
         return run_anthropic_sync(self, workspace_id=workspace_id)
+
+    def sync_keyed(self, provider: str, workspace_id: Any = None) -> Dict[str, Any]:
+        """OpenAI's, Google's, DeepSeek's or xAI's own model list, read with the key that pays for the
+        workspace's calls to it (PRD-287 US-201)."""
+        from core.services.keyed_catalog_sync import run_keyed_sync
+
+        return run_keyed_sync(self, provider, workspace_id=workspace_id)
+
+    def sync_bedrock(self) -> Dict[str, Any]:
+        """Bedrock's own model list, read with the install's own credentials (never a workspace's key), on
+        an install with no lock (PRD-287 US-203)."""
+        from core.services.bedrock_list_sync import run_bedrock_sync
+
+        return run_bedrock_sync(self)
 
     # ------------------------------------------------------------------ #
     # NVIDIA: public list + borrowed metadata
@@ -205,15 +257,7 @@ class ProviderCatalogSync:
                 synced += 1
             # Routes NVIDIA no longer lists (or that the chat filter now excludes)
             # stop being offered; installs keep their row, marked deprecated.
-            deprecated = (
-                self.db.query(LLMModel)
-                .filter(
-                    LLMModel.serving_provider == "nvidia",
-                    LLMModel.status == "active",
-                    ~LLMModel.model_id.in_(kept),
-                )
-                .update({"status": "deprecated"}, synchronize_session=False)
-            )
+            deprecated = self._deprecate_unlisted("nvidia", kept)
 
             finished = datetime.utcnow()
             job.status = "completed"
@@ -245,6 +289,55 @@ class ProviderCatalogSync:
             self.db.commit()
             logger.error("[CatalogSync] NVIDIA sync failed: %s", exc)
             raise
+
+    def _deprecate_unlisted(self, serving_provider: str, kept: List[str],
+                            spare: Optional[Callable[[str, List[str]], bool]] = None) -> int:
+        """Active routes of the install (no workspace) served by ``serving_provider`` and missing from
+        ``kept`` are marked deprecated, except those ``spare`` keeps (Anthropic: an alias of a listed id).
+        A route that belongs to a workspace is never touched: a list says nothing about what a workspace
+        named for itself. An empty ``kept`` (an empty answer, or one with no chat model) deprecates nothing
+        (PRD-287 R9).
+
+        The routes are locked before they are retired (``_unlisted``), and only those are retired, so the
+        routes noted for the owners' notice (``sync``) are exactly the ones this refresh changed: a refresh
+        running at the same moment waits for the lock, then finds them retired and retires, and tells,
+        nothing (PRD-287 US-406)."""
+        if not kept:
+            return 0
+        retiring = [model_id for model_id in self._unlisted(serving_provider, kept)
+                    if spare is None or not spare(model_id, kept)]
+        if not retiring:
+            return 0
+        deprecated = (
+            self.db.query(LLMModel)
+            .filter(
+                LLMModel.serving_provider == serving_provider,
+                LLMModel.workspace_id.is_(None),
+                LLMModel.status == "active",
+                ~LLMModel.model_id.in_(kept),
+                LLMModel.model_id.in_(retiring),
+            )
+            .update({"status": "deprecated"}, synchronize_session=False)
+        )
+        self._retired = (*self._retired, *((serving_provider, model_id) for model_id in retiring))
+        return int(deprecated or 0)
+
+    def _unlisted(self, serving_provider: str, kept: List[str]) -> List[str]:
+        """The install's active routes of ``serving_provider`` missing from ``kept``, locked until the refresh
+        commits (``FOR UPDATE``). A route another refresh retires meanwhile is read once that one commits, and
+        is then no longer active, so it is not returned."""
+        rows = (
+            self.db.query(LLMModel.model_id)
+            .filter(
+                LLMModel.serving_provider == serving_provider,
+                LLMModel.workspace_id.is_(None),
+                LLMModel.status == "active",
+                ~LLMModel.model_id.in_(kept),
+            )
+            .with_for_update()
+            .all()
+        )
+        return [row.model_id for row in rows]
 
     @staticmethod
     def _fetch_nvidia_ids(api_key: Optional[str]) -> List[str]:
@@ -346,3 +439,23 @@ class ProviderCatalogSync:
             .on_conflict_do_update(constraint="uq_llm_models_provider_model", set_=update)
         )
         self.db.execute(stmt)
+
+    def _refresh_existing_route(self, serving_provider: str, model_id: str, values: Dict[str, Any]) -> int:
+        """UPDATE the install's row of this route (no workspace) when there is one; never INSERT. A listed
+        model with no price to store, where the edition bills (``core.services.priced_routes``): its facts
+        are refreshed, and ``status``, when given, is written only where the row holds a usable price
+        (``stored_price_is_usable``), so a row with none keeps its state (never activated, never deactivated)."""
+        update: Dict[str, Any] = {name: value for name, value in values.items() if name != "status"}
+        if "status" in values:
+            holds_price = stored_price_is_usable(LLMModel)
+            update = {**update, "status": case((holds_price, values["status"]), else_=LLMModel.status)}
+        changed = (
+            self.db.query(LLMModel)
+            .filter(
+                LLMModel.serving_provider == serving_provider,
+                LLMModel.model_id == model_id,
+                LLMModel.workspace_id.is_(None),
+            )
+            .update({**update, "updated_at": datetime.utcnow()}, synchronize_session=False)
+        )
+        return int(changed or 0)

@@ -88,9 +88,9 @@ def test_a_connected_app_says_so(assign):
 
 
 def test_the_prompt_names_the_owners_upload_control():
-    from consumers.chatbot import personality
+    from core.services.prompt_contracts import get_contract
 
-    text = " ".join(open(personality.__file__).read().split())
+    text = " ".join(get_contract("auto-platform-skill").default.split())
     assert ("Read the files the owner adds: they upload them on **Knowledge Base → Upload Documents** (PDF, Word, "
             "Excel, CSV, text); for a file needed only in this chat, the paperclip in the message box. Never ask "
             "them to paste a file's contents into chat.") in text

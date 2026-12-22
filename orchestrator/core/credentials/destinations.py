@@ -37,10 +37,12 @@ class HttpDestination:
     options: Mapping[str, Any] = field(default_factory=dict)
 
 
-async def http_destination(url: str, headers: Optional[Mapping[str, str]] = None) -> HttpDestination:
+async def http_destination(
+    url: str, headers: Optional[Mapping[str, str]] = None, *, purpose: str = "partner",
+) -> HttpDestination:
     """The request for ``url`` with ``headers``: refused, pinned (the checked address,
     ``Host`` and ``server_hostname`` = the name, no redirects), or, unguarded, as given."""
-    target = await operator_destination_async(url)
+    target = await operator_destination_async(url, purpose=purpose)
     if not target.ok:
         return HttpDestination(refusal=target.reason)
     parts = pinned_request_parts(url, target, headers)

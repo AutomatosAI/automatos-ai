@@ -84,8 +84,7 @@ def install(monkeypatch, tmp_path):
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", ROLE_KEY_ID)
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", ROLE_SECRET)
     monkeypatch.setattr(boto3, "DEFAULT_SESSION", None)
-    monkeypatch.setitem(sys.modules, "core.credentials.resolver", types.SimpleNamespace(
-        get_credential_resolver=lambda: SimpleNamespace(get_credential_field=lambda *a, **k: None)))
+    monkeypatch.setattr("core.llm.install_credentials.install_credential_data", lambda _name: {})
     monkeypatch.setitem(sys.modules, "core.llm.workspace_keys",
                         types.SimpleNamespace(get_platform_workspace_key=lambda *_a, **_k: None))
     for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"):
@@ -303,12 +302,17 @@ def test_on_a_workspaces_own_key_saved_as_bedrock_pays_for_an_agent_stored_as_aw
         assert _signed_with(llm_config) == (WORKSPACE_API_KEY, INSTALL_REGION)
 
 
-def test_off_a_workspaces_own_key_is_looked_up_under_the_stored_name_only_as_on_main(monkeypatch):
+def test_off_a_workspaces_own_key_saved_as_bedrock_is_found_for_a_call_named_aws_bedrock(monkeypatch):
+    """PRD-287 R1: whatever the setting, the resolver looks a workspace's key up by its slug first, the
+    name it is saved under and the one the callable rule counts (``services.provider_access``). Before, with
+    the setting off, it looked only under the alias and missed the key the popup said was callable."""
     _identity(monkeypatch, False)
     asked = _own_key_saved_under(monkeypatch, "bedrock")
 
-    assert key_resolver.resolve_provider_key(MagicMock(), "aws_bedrock", workspace_id=WORKSPACE) is None
-    assert asked == ["aws_bedrock"]
+    resolved = key_resolver.resolve_provider_key(MagicMock(), "aws_bedrock", workspace_id=WORKSPACE)
+
+    assert (resolved.api_key, resolved.is_byok) == (WORKSPACE_API_KEY, True)
+    assert asked == ["bedrock"], "found under the slug, first"
 
 
 def test_on_an_inference_profile_arn_stays_on_bedrock_on_every_path(monkeypatch):
@@ -412,6 +416,7 @@ def test_off_keyless_bedrock_agents_move_to_openrouter_as_on_main(monkeypatch):
 def test_off_activation_and_the_spoken_model_leave_the_region_to_the_client_as_on_main(monkeypatch):
     _identity(monkeypatch, False)
     monkeypatch.setattr(config, "AWS_ACCESS_KEY_ID", BEDROCK_API_KEY)  # an env key, so the spoken model moves
+    monkeypatch.setattr(config, "BEDROCK_USES_ENVIRONMENT_CREDENTIALS", True)  # PRD-287 R7: it counts for chat
 
     activated, _, _ = _activated(monkeypatch, "aws_bedrock")
     spoken = _spoken(monkeypatch, "aws_bedrock").llm_manager.config

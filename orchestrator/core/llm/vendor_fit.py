@@ -37,6 +37,7 @@ from core.llm.providers import (
     REGISTRY,
     ProviderSpec,
     env_api_key,
+    env_key_counts_for_chat,
     get_spec,
     mismatched_vendor,
     never_rerouted,
@@ -93,7 +94,8 @@ def _routes(spec: ProviderSpec, model: str) -> Optional[List[Route]]:
 
 def _has_key(slug: str, service_name: str) -> bool:
     """Does the manager's key chain (credential store, operator workspace, env) hold
-    a key for ``slug``? The same tiers ``LLMManager._load_config_from_settings`` reads."""
+    a key for ``slug``? The same tiers ``LLMManager._load_config_from_settings`` reads, the env key
+    only where it counts for a chat call (``env_key_counts_for_chat``, PRD-287 R7)."""
     from core.llm import manager
     from core.llm.workspace_keys import get_platform_workspace_key
 
@@ -101,7 +103,7 @@ def _has_key(slug: str, service_name: str) -> bool:
     value = (spec.enum_value if spec else None) or slug
     cred = manager.get_credential_data(value, service_name=service_name) or {}
     return bool(cred.get("api_key") or cred.get("api_token")
-                or get_platform_workspace_key(value) or env_api_key(slug))
+                or get_platform_workspace_key(value) or (env_key_counts_for_chat(slug) and env_api_key(slug)))
 
 
 @lru_cache(maxsize=WARNED_MISMATCHES)

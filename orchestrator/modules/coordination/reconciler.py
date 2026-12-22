@@ -16,9 +16,11 @@ Source: PRD-82A Sections 4.2 (transitions), 8 (failure codes), 11 (retry guardra
         PRD-103 Sections 3-5 (verification service)
 """
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import List, Optional
 from uuid import UUID
 
@@ -27,6 +29,7 @@ from sqlalchemy.orm import Session
 
 from config import Config
 from core.database.database import end_open_transaction
+from core.observability.genai import traced_coordinator_phase
 from core.models.core import Agent
 from core.models.orchestration import OrchestrationRun, OrchestrationTask
 from core.models.orchestration_enums import (
@@ -45,9 +48,12 @@ from modules.coordination.verification import (
     VerificationResult,
     VerificationService,
 )
+from modules.coordination.limit_pause import check_waits_for_the_limit
 from modules.coordination.unfinished_work import redo_or_fail_unfinished, unfinished_failures
 from modules.coordination.mission_ends import counts_only_its_live_steps, fails_when_nothing_can_move
 from modules.coordination.what_was_asked import checked_against_its_goal
+from modules.coordination.session_step_origin import born_on_a_widget
+from services.budgets.errors import SpendingStop
 from services.orchestration_board_bridge import sync_board_status
 from services.orchestration_state import (
     ConflictError,
@@ -65,31 +71,25 @@ logger = logging.getLogger(__name__)
 
 
 async def _store_task_failure_safe(db: Session, task: OrchestrationTask) -> None:
-    """Store a permanently-failed task into memory. Never raises."""
+    """Store a permanently-failed task into memory. Never raises. None for a widget-born Mission (F155)."""
     try:
         from core.services.mission_memory_service import MissionMemoryService
-        await MissionMemoryService(db=db).store_task_failure(task=task)
+        if not born_on_a_widget(db, task):
+            await MissionMemoryService(db=db).store_task_failure(task=task)
     except Exception:
-        logger.warning(
-            "[Reconciler] Task failure memory capture skipped for task %s",
-            task.id,
-            exc_info=True,
-        )
+        logger.warning("[Reconciler] Task failure memory capture skipped for task %s", task.id, exc_info=True)
 
 
 async def _store_retry_recovery_safe(db: Session, task: OrchestrationTask) -> None:
-    """Store a successful recovery after retry. Never raises. Skips first-attempt wins."""
+    """Store a successful recovery after retry. Never raises. Skips first-attempt wins and widget-born Missions."""
     if (task.attempt_number or 0) <= 0:
         return
     try:
         from core.services.mission_memory_service import MissionMemoryService
-        await MissionMemoryService(db=db).store_retry_recovery(task=task)
+        if not born_on_a_widget(db, task):
+            await MissionMemoryService(db=db).store_retry_recovery(task=task)
     except Exception:
-        logger.warning(
-            "[Reconciler] Retry recovery memory capture skipped for task %s",
-            task.id,
-            exc_info=True,
-        )
+        logger.warning("[Reconciler] Retry recovery memory capture skipped for task %s", task.id, exc_info=True)
 
 
 # ---------------------------------------------------------------------------
@@ -154,6 +154,9 @@ class MissionReconciler:
             verify_counts = await MissionReconciler._verify_completed_tasks(db, run)
             tasks_verified = verify_counts[0]
             tasks_verification_failed = verify_counts[1]
+            if run.state == RunState.PAUSED.value:  # PRD-307: a step's check waits for the spending limit
+                return ReconcileResult(run_id=run_id, tasks_verified=tasks_verified,
+                                       tasks_verification_failed=tasks_verification_failed)
 
             # --- Stall detection + recovery ---
             stall_counts = await MissionReconciler._detect_and_recover_stalls(db, run_id)
@@ -314,7 +317,6 @@ class MissionReconciler:
 
         # Check if verification should be skipped (benchmark/testing mode)
         skip_verification = (run.config or {}).get("skip_verification", False)
-
         if skip_verification:
             for task in completed_tasks:
                 # Must go COMPLETED → VERIFYING → VERIFIED (state machine requires it)
@@ -350,6 +352,14 @@ class MissionReconciler:
                 run_id,
             )
             return (len(completed_tasks), 0)
+
+        from core.observability.work_links import links_of
+
+        run_snapshot = SimpleNamespace(
+            id=run_id,
+            workspace_id=run.workspace_id,
+            trace_links=links_of(getattr(run, "config", None)),
+        )
 
         verification_service = VerificationService()
 
@@ -416,8 +426,14 @@ class MissionReconciler:
             from core.llm.usage_context import usage_scope
 
             try:
-                with usage_scope(request_type="verifier", execution_id=f"mission:{run_id}",
-                                 workspace_id=run.workspace_id):
+                with (
+                    traced_coordinator_phase("verify", run_snapshot),
+                    usage_scope(
+                        request_type="verifier",
+                        execution_id=f"mission:{run_id}",
+                        workspace_id=run_snapshot.workspace_id,
+                    ),
+                ):
                     result: VerificationResult = await verification_service.verify_task(
                         task_title=t_title,
                         task_description=t_desc,
@@ -428,6 +444,9 @@ class MissionReconciler:
                         task_id=t_id,
                         definition_of_done=t_dod,
                     )
+            except SpendingStop as stop:  # PRD-307: no verdict; the check runs again when the limit allows it
+                await asyncio.to_thread(check_waits_for_the_limit, db, run, task, stop)
+                break
             except Exception:
                 logger.error(
                     "Verification service error for task %s", task.id,

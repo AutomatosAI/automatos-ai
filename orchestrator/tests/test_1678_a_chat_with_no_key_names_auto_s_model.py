@@ -21,7 +21,7 @@ from modules.agents.factory.agent_factory import AgentFactory
 
 AUTO = {"provider": "anthropic", "model": "claude-haiku-5-5"}  # a fresh install's Auto (core/llm/defaults.py)
 SENTENCE = ("No API key for Anthropic claude-haiku-5-5: add an Anthropic or OpenRouter key in "
-            "Settings → Model keys, or choose a model whose provider has a key.")
+            "Settings → Models, or choose a model whose provider has a key.")
 
 
 def _factory(monkeypatch, keys) -> AgentFactory:

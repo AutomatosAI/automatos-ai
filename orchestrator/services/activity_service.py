@@ -27,9 +27,14 @@ from core.models.core import (
     RecipeExecution,
     WorkflowTemplate,
 )
+from services.activity_agent_filter import (
+    agent_feed_types, chat_agent_filter, empty_feed, recipe_agent_filter, routine_agent_param, task_agent_filter,
+)
+from services.activity_chat_reader import chat_link, chat_reader_filter
 from services.activity_scheduled_task_items import scheduled_task_items
 from services.activity_social_items import social_post_items
-from services.needs_you import needs_you_counts
+from services import agent_latest_deliverable
+from services.needs_you import EVERY_ASK, Answers, needs_you_counts
 from services.ticket_numbers import ticket_label, ticket_numbers
 from services.schedule_util import interval_to_cron, is_valid_cron, next_run
 
@@ -89,19 +94,30 @@ class ActivityService:
         period: str = "7d",
         limit: int = 20,
         offset: int = 0,
+        agent_id: Optional[int] = None,
+        reader_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         """Return a unified activity feed sorted by started_at DESC.
 
         Parameters
         ----------
-        types : list of 'chat' | 'routine' | 'recipe'
+        types : list of 'chat' | 'routine' | 'recipe' | 'task'
             Filter to specific activity types.  None = all.
         status : str or None
             Filter by mapped status (working / done / attention / upcoming).
         period : str
             Time window — '1d', '7d', '30d', '90d'.
         limit / offset : pagination controls.
+        agent_id : int or None
+            PRD-291 US-104: one agent's items only (``services.activity_agent_filter``).
+        reader_id : int or None
+            The reader's ``users.id``: the chats are the reader's own and the workspace's visitor
+            conversations; with None, the visitor conversations alone (``services.activity_chat_reader``).
         """
+        if agent_id is not None:
+            types = agent_feed_types(self.db, self.workspace_id, agent_id, types)
+            if not types:
+                return empty_feed(limit, offset)
         since = self._period_start(period)
         items: List[Dict[str, Any]] = []
 
@@ -109,16 +125,16 @@ class ActivityService:
         want_types = set(types) if types else set()
 
         if want_all or "chat" in want_types:
-            items.extend(self._fetch_chats(since, limit + offset))
+            items.extend(self._fetch_chats(since, limit + offset, agent_id, reader_id))
 
         if want_all or "routine" in want_types:
-            items.extend(self._fetch_routines(since, limit + offset))
+            items.extend(self._fetch_routines(since, limit + offset, agent_id))
 
         if want_all or "recipe" in want_types:
-            items.extend(self._fetch_recipes(since, limit + offset))
+            items.extend(self._fetch_recipes(since, limit + offset, agent_id))
 
         if want_all or "task" in want_types:
-            items.extend(self._fetch_board_tasks(since, limit + offset))
+            items.extend(self._fetch_board_tasks(since, limit + offset, agent_id))
 
         # Apply status filter after merge
         if status:
@@ -186,19 +202,19 @@ class ActivityService:
                 "requires_attention": progress_requires_attention(event.event_type),
             }
 
-    def get_stats(self, *, period: str = "1d", may_answer: bool = True) -> Dict[str, Any]:
+    def get_stats(self, *, period: str = "1d", answers: Answers = EVERY_ASK) -> Dict[str, Any]:
         """Return hero-card stats for the Activity Command Centre.
 
         Returns working_now, channels_live, completed_today, needs_attention.
-        ``may_answer``: the viewer is an owner, admin or editor, so questions and
-        approval grants are theirs to answer (PRD-252 R5, PRD-266 D16).
+        ``answers``: which asks the reader may answer, questions and approval
+        grants each by its own rule (PRD-252 R5, PRD-266 D16, PRD-292).
         """
         since = self._period_start(period)
 
         working_now = self._count_working_now()
         channels_live = self._count_channels_live()
         completed_today = self._count_completed(since)
-        needs_attention = self._count_needs_attention(may_answer=may_answer)
+        needs_attention = self._count_needs_attention(answers=answers)
 
         return {
             "working_now": working_now,
@@ -215,8 +231,10 @@ class ActivityService:
 
     # ── Chat Fetching ─────────────────────────────────────────────
 
-    def _fetch_chats(self, since: datetime, max_rows: int) -> List[Dict[str, Any]]:
-        """Fetch recent chats scoped to workspace via messages join."""
+    def _fetch_chats(self, since: datetime, max_rows: int, agent_id: Optional[int] = None,
+                     reader_id: Optional[int] = None) -> List[Dict[str, Any]]:
+        """Fetch recent chats scoped to workspace via messages join: the reader's own and the workspace's visitor
+        conversations (``services.activity_chat_reader``), the ones ``agent_id`` answered in, given it."""
         try:
             # Subquery: chats that have messages in this workspace
             ws_filter = exists().where(
@@ -224,8 +242,9 @@ class ActivityService:
                 & (Message.workspace_id == self.workspace_id)
             )
             chats = (
-                self.db.query(Chat)
-                .filter(ws_filter, Chat.updated_at >= since)
+                self.db.query(Chat)  # PRD-289: only a room has a room_kind; its members alone see it
+                .filter(ws_filter, Chat.updated_at >= since, Chat.room_kind.is_(None), *chat_agent_filter(agent_id),
+                        *chat_reader_filter(self.workspace_id, reader_id))
                 .order_by(desc(Chat.updated_at))
                 .limit(max_rows)
                 .all()
@@ -245,7 +264,7 @@ class ActivityService:
                 )
                 summary = self._extract_message_text(first_msg)
 
-                # Get the agent used (from last_context if available)
+                # The agent that answered last (services.chat_answered_by records it in last_context)
                 agent_info = self._agent_from_chat_context(chat.last_context)
 
                 items.append(
@@ -259,7 +278,7 @@ class ActivityService:
                         agent=agent_info,
                         summary=summary,
                         source_id=str(chat.id),
-                        source_url=f"/chat/{chat.id}",
+                        source_url=chat_link(chat, reader_id),
                         trigger=None,
                     )
                 )
@@ -271,8 +290,9 @@ class ActivityService:
 
     # ── Routine (Heartbeat) Fetching ──────────────────────────────
 
-    def _fetch_routines(self, since: datetime, max_rows: int) -> List[Dict[str, Any]]:
-        """Fetch recent heartbeat executions as routine activity items."""
+    def _fetch_routines(self, since: datetime, max_rows: int,
+                        agent_id: Optional[int] = None) -> List[Dict[str, Any]]:
+        """Fetch recent heartbeat executions as routine activity items (one agent's, given ``agent_id``)."""
         try:
             rows = self.db.execute(
                 text("""
@@ -292,10 +312,13 @@ class ActivityService:
                     WHERE hr.workspace_id = :ws_id
                       AND hr.source_type IN ('agent', 'orchestrator')
                       AND hr.created_at >= :since
+                      AND (CAST(:agent_id AS text) IS NULL
+                           OR (hr.source_type = 'agent' AND hr.source_id = CAST(:agent_id AS text)))
                     ORDER BY hr.created_at DESC
                     LIMIT :lim
                 """),
-                {"ws_id": self._ws_str, "since": since, "lim": max_rows},
+                {"ws_id": self._ws_str, "since": since, "lim": max_rows,
+                 "agent_id": routine_agent_param(agent_id)},
             ).fetchall()
 
             items: List[Dict[str, Any]] = []
@@ -348,14 +371,16 @@ class ActivityService:
 
     # ── Recipe Execution Fetching ─────────────────────────────────
 
-    def _fetch_recipes(self, since: datetime, max_rows: int) -> List[Dict[str, Any]]:
-        """Fetch recent recipe executions as activity items."""
+    def _fetch_recipes(self, since: datetime, max_rows: int,
+                       agent_id: Optional[int] = None) -> List[Dict[str, Any]]:
+        """Fetch recent recipe executions as activity items (one agent's, given ``agent_id``)."""
         try:
             executions = (
                 self.db.query(RecipeExecution)
                 .filter(
                     RecipeExecution.workspace_id == self.workspace_id,
                     RecipeExecution.started_at >= since,
+                    *recipe_agent_filter(agent_id),
                 )
                 .order_by(desc(RecipeExecution.started_at))
                 .limit(max_rows)
@@ -435,10 +460,11 @@ class ActivityService:
 
     # ── Board Task Fetching ───────────────────────────────────────
 
-    def _fetch_board_tasks(self, since: datetime, max_rows: int) -> List[Dict[str, Any]]:
+    def _fetch_board_tasks(self, since: datetime, max_rows: int,
+                           agent_id: Optional[int] = None) -> List[Dict[str, Any]]:
         """
         Fetch recent board tasks (kanban) as activity items so completions and
-        in-flight work surface alongside heartbeats and chats.
+        in-flight work surface alongside heartbeats and chats (one agent's, given ``agent_id``).
         """
         try:
             tasks = (
@@ -455,6 +481,7 @@ class ActivityService:
                     # Only show tasks an agent has actually touched. inbox/assigned
                     # tasks aren't "activity" yet — they're queued.
                     BoardTask.status.in_(("in_progress", "review", "done", "blocked")),
+                    *task_agent_filter(agent_id),
                 )
                 .order_by(desc(BoardTask.updated_at))
                 .limit(max_rows)
@@ -511,7 +538,8 @@ class ActivityService:
             summary=summary,
             source_id=str(t.id),
             # PRD-252 R1 (F218): the board opens a ticket for ?task_id=; ?task= opened nothing.
-            source_url=f"/command-center?tab=board&task_id={t.id}",
+            # PRD-292 D14: the section form; rows written with ?tab=board still redirect.
+            source_url=f"/command-center/board?task_id={t.id}",
             trigger=t.source_type,
             error_message=t.error_message,
         )
@@ -646,7 +674,7 @@ class ActivityService:
             logger.error("Failed to count completed: %s", e)
             return 0
 
-    def _count_needs_attention(self, *, may_answer: bool) -> int:
+    def _count_needs_attention(self, *, answers: Answers) -> int:
         """PRD-252 R5: ATTENTION is the Needs-you number (services/needs_you.py).
 
         It summed failed playbook runs, routine errors, every Review or Blocked
@@ -656,7 +684,7 @@ class ActivityService:
         for any period (F246: what waits for the owner has no window).
         """
         try:
-            return needs_you_counts(self.db, self.workspace_id, may_answer=may_answer)["total"]
+            return needs_you_counts(self.db, self.workspace_id, answers=answers)["total"]
         except Exception:
             logger.exception("Failed to count needs_attention")
             self.db.rollback()
@@ -833,7 +861,11 @@ class ActivityService:
         if not total_steps:
             return None
 
-        step_results = execution.step_results or []
+        from core.playbook_review_gate import latest_per_step
+
+        # PRD-298: one result per step, its latest, when a review gate ran steps again
+        raw_results = execution.step_results or []
+        step_results = latest_per_step(raw_results) if isinstance(raw_results, list) else raw_results
         steps = []
         for i in range(total_steps):
             if i < len(step_results):
@@ -1183,24 +1215,8 @@ class ActivityService:
                     last_run = row.created_at.isoformat() if row.created_at else None
                     execution_id = str(row.id)
 
-                # Fetch the latest deliverable file_path for this agent
-                latest_file_path = None
-                try:
-                    fp_row = self.db.execute(
-                        text("""
-                            SELECT file_path FROM deliverables
-                            WHERE workspace_id = :ws_id
-                              AND agent_id = :agent_id
-                              AND deleted_at IS NULL
-                            ORDER BY created_at DESC
-                            LIMIT 1
-                        """),
-                        {"ws_id": self._ws_str, "agent_id": aid},
-                    ).fetchone()
-                    if fp_row:
-                        latest_file_path = fp_row.file_path
-                except Exception:
-                    pass  # Non-critical — card still works without it
+                # The latest deliverable's file_path, in a savepoint: a failed read costs only this path
+                latest_file_path = agent_latest_deliverable.latest_file_path(self.db, self._ws_str, aid)
 
                 reports.append({
                     "agent_id": aid,

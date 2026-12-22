@@ -85,9 +85,11 @@ def floor(db_session, seed_workspace, monkeypatch):
     monkeypatch.setattr(llm_manager_mod, "get_system_setting", _setting)
     monkeypatch.setattr(live_settings, "get_system_setting", _setting)
     reranker = rerank_manager_mod.RerankManager()
-    reranker._loaded = True  # its settings read found no key
+    rerank_keys = {}  # the reranker's key, under "cohere" once a test gives it one
+    monkeypatch.setattr(rerank_manager_mod, "rerank_key", lambda: rerank_keys.get("cohere"))
     monkeypatch.setattr(rerank_manager_mod, "get_rerank_manager", lambda: reranker)
-    return SimpleNamespace(db=db_session, ws=seed_workspace(), settings=settings, reranker=reranker)
+    return SimpleNamespace(db=db_session, ws=seed_workspace(), settings=settings, reranker=reranker,
+                           rerank_keys=rerank_keys)
 
 
 def _ids(floor) -> list:
@@ -171,7 +173,7 @@ def test_the_hugging_face_inference_api_is_named_as_the_registrys_hugging_face(f
 
 
 def test_the_reranker_counts_when_reranking_is_on_and_it_has_a_key(floor):
-    floor.reranker._api_key = RERANK_KEY_SENTINEL
+    floor.rerank_keys["cohere"] = RERANK_KEY_SENTINEL
 
     assert workspace_ai_providers(floor.db, floor.ws) == [{"id": "cohere", "name": "Cohere"}]
 
@@ -183,8 +185,8 @@ def test_the_reranker_does_not_count_without_a_key(floor):
 
 
 def test_the_reranker_does_not_count_when_reranking_is_off(floor):
-    floor.reranker._api_key = RERANK_KEY_SENTINEL
-    floor.settings[("rag", "rerank_enabled")] = "false"
+    floor.rerank_keys["cohere"] = RERANK_KEY_SENTINEL
+    floor.settings[("embeddings", "rerank_enabled")] = "false"
 
     assert _ids(floor) == []
 
@@ -341,7 +343,7 @@ def test_no_retell_key_or_any_other_key_value_appears_in_the_result_or_in_any_lo
     monkeypatch.setattr(config, "CLI_RUNTIME_ENABLED", True)
     monkeypatch.setattr(config, "ANTHROPIC_API_KEY", ENV_SENTINEL)
     floor.settings[("embeddings", "provider")] = "openai"
-    floor.reranker._api_key = RERANK_KEY_SENTINEL
+    floor.rerank_keys["cohere"] = RERANK_KEY_SENTINEL
     _agent(floor.db, floor.ws, {"runtime": "cli"})
     _platform_voice(floor)
     _workspace(floor, voice_live=True)

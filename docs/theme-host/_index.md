@@ -60,7 +60,7 @@ The following files were used as context for generating this page:
 - [frontend/components/theme-host/theme-look-runtime.tsx](../../frontend/components/theme-host/theme-look-runtime.tsx)
 - [frontend/lib/theme-sdk/index.ts](../../frontend/lib/theme-sdk/index.ts)
 - [frontend/lib/theme-sdk/surface](../../frontend/lib/theme-sdk/surface)
-- [frontend/components/settings/themes/appearance-tab.tsx](../../frontend/components/settings/themes/appearance-tab.tsx)
+- [frontend/components/settings/sections/themes/themes-section.tsx](../../frontend/components/settings/sections/themes/themes-section.tsx)
 - [frontend/components/marketplace/themes/tab.tsx](../../frontend/components/marketplace/themes/tab.tsx)
 - [frontend/app/admin/themes/page.tsx](../../frontend/app/admin/themes/page.tsx)
 - [frontend/app/looks/page.tsx](../../frontend/app/looks/page.tsx)
@@ -343,7 +343,7 @@ is an installed theme. The load (`frontend/lib/theme-host/sources.ts`, `loader.t
    (`STUDIO_BASE_ONLY`): this host runs only Studio-based themes for now. The server accepts both bases, so a
    `classic` package installs and can be chosen, then fails here with the `manifest` reason ("Its theme.json could
    not be read."), which doesn't count toward the three failures.
-3. The manifest's `engines.sdk` must accept the host's SDK version (1.6.0), or the entry is never requested.
+3. The manifest's `engines.sdk` must accept the host's SDK version (1.8.0), or the entry is never requested.
 4. The browser's own `import()` loads `/api/themes/files/<digest>/dist/entry.js`. Its bare imports (`react`,
    `react-dom`, `@automatos/theme-sdk`) resolve through the import map to the host's own instances under
    `/theme-sdk/v1/` (`shared-modules.json`).
@@ -382,9 +382,24 @@ controller's `agentId`, `chooseAgent`, `planMode` and `setPlanMode` (who answers
 own chat page places it once under each reply, and the host draws the cards that reply carries, as Studio does (the
 brief and suggestions, the inline connect cards, the calibration card, the follow-up lines and, with the theme's
 `onReply`, the chips). `skip` leaves out the kinds the theme draws itself, so a card core adds later appears without a
-new release of the theme. The brief and calibration cards hold the reply's own words, so a theme asks
+new release of the theme: the key cards came that way, and then the dashboard tile Auto draws in a reply (PRD-300),
+after the key cards, with its figures and "Add to a dashboard". The brief and calibration cards hold the reply's own words, so a theme asks
 `cards.replyWordsAreInExtras(message, skip)` before drawing the message's text under ReplyExtras, and draws the words
-once. Every name is in the [SDK surface map](sdk-surface-map.md); what each version added is in `frontend/packages/theme-sdk/CHANGELOG.md`.
+once. SDK 1.7.0 adds no name, only optional chat fields for a conversation of several people and agents: a
+message's `author`, and a conversation's `kind` and `members`. The chat area reads the person's own chats and never a
+room, so the host sets none of them today. SDK 1.8.0 adds one name, `navigation.resolveActiveNavChildId`, and an
+optional `children` on a core nav item (`CoreNavChild`: `id`, `label`, `href`): the menu's sub-entries (PRD-291
+§4.10, Agent Management's Roster, Org Chart and Skills, and Knowledge Base's five sections). **A frame built for SDK
+1.8.0 or later draws an item's `children` under it and marks the one `resolveActiveNavChildId(pathname)` names; the
+item itself is drawn as holding the active page, not as the page.** The host cannot see what a frame draws, so it goes
+by the range the theme asks for: under a theme whose `engines.sdk` range starts at 1.8.0 or later it takes the frame to
+draw sub-entries and the Agent Management and Knowledge Base pages leave out their own tab row; under a theme that
+asks for less, those pages keep their tab row, so no page becomes unreachable (`lib/theme-host/sub-entries.ts`).
+Where the core's own chrome is drawn (no theme, or below both the theme's `minWidth` and 1024 px) the sub-entries are
+drawn and the tab row is not. Between 1024 px and a `minWidth` above it, the Studio desktop shell draws the theme's
+frame, so the frame's rule applies there (`lib/theme-host/chrome-on-screen.ts`). 1.8.0 also drops `RosterAgent`'s optional `priority_level`; `pages/agents.useAgentStats` stays. Every name
+is in the [SDK surface map](sdk-surface-map.md); what each version added is in
+`frontend/packages/theme-sdk/CHANGELOG.md`.
 
 ## 8. The look runtime
 

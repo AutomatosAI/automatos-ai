@@ -7,7 +7,16 @@ keys can ever cross. A key an object spec does not mark optional is required. An
 absent rather than null, except where its spec allows null (a step's ``agent`` and ``pass_to``).
 A package member's ``type`` says which member spec it follows. A Playbook's agent step names an
 agent of the bundle and carries its prompt_template; its document step names none (validate.py
-checks both).
+checks both). A step may carry a review gate (PRD-298): ``review_gate``, an object of
+``send_back_to`` (an earlier step's order) and, optionally, ``max_loops``. Only its shape is
+checked here; the local import's model check (WorkflowTemplate.validate_steps) refuses a gate that
+could not work, such as one naming no earlier agent step. An install from before the key refuses a
+bundle whose step carries one ('unknown-key').
+
+A module's manifest (PRD-288 §9.1) is a bundle of type 'module' on the same envelope. Only its shape is
+checked here; the module host checks its meaning (services/module_host/manifest.py). The Marketplace
+never carries one: the items feed reads FEED_TYPES only, so a catalogue entry of type 'module' is
+skipped as an unknown type is.
 
 Stricter than K8's text, from the US-270-11c reviews: a package's setup objects take only the keys
 the seeds write and the web reads (K8 allowed any key on a pattern, which no allowlist covers); a
@@ -80,13 +89,22 @@ TEMPLATE_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$"
 REF_NAME_MAX = 255
 
 # A Playbook. STEP_KEYS are the keys a stored step carries (core.py PLAYBOOK_STEP_FIELDS, the
-# document step's, seed_socials_package.py) less agent_id, which names a row of the submitter's
-# workspace: a bundle's step names its agent by a local id of the bundle's `agents` instead.
+# document step's, seed_socials_package.py, and PRD-298's review gate) less agent_id, which names a
+# row of the submitter's workspace: a bundle's step names its agent by a local id of the bundle's
+# `agents` instead.
 LOCAL_ID_PATTERN = r"^a[0-9]{1,3}$"
 AGENTS_MAX = 50
 STEPS_MAX = 50
+# A step's review gate (PRD-298 §4.1). Its names and loop bounds are core/playbook_review_gate.py's, which this
+# package cannot import (standard library only); a test holds the two equal. send_back_to is an earlier step's
+# order, so it has an order's bounds; max_loops is optional (core reads 2 when it is left out).
+REVIEW_GATE_KEY = "review_gate"
+REVIEW_GATE_SEND_BACK_TO = "send_back_to"
+REVIEW_GATE_MAX_LOOPS = "max_loops"
+REVIEW_LOOPS_MIN = 1
+REVIEW_LOOPS_MAX = 5
 STEP_KEYS = ("step_id", "order", "type", "prompt_template", "output_key", "error_handling", "pass_to",
-             "config", "name", "title", "optional", "until", "instructions")
+             "config", "name", "title", "optional", "until", "instructions", REVIEW_GATE_KEY)
 DOCUMENT_STEP_TYPE = "generate_document"  # core.py PLAYBOOK_DOCUMENT_STEP: renders a template, runs no agent
 STEP_TYPES = ("agent", DOCUMENT_STEP_TYPE)
 STEP_ERROR_HANDLING = ("stop", "skip", "retry", "fallback")
@@ -166,6 +184,45 @@ SCANNED_AT_MAX = 32
 SCANNED_AT_PATTERN = (r"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?"
                       r"(?:Z|[+-][0-9]{2}:[0-9]{2})?$")
 
+# A module's manifest (PRD-288 §9.1), on the unchanged envelope: its id is the body's ``id``, never the
+# envelope's externalId (D12). The shape holds the structure and every cap; the names the module host
+# reads (the id, the module ids it needs, each socket, form, path, page, permission key and scope) keep only
+# their caps here, and the host checks their grammar, so its refusal can name the name that broke it
+# (services/module_host/manifest.py). The id's cap is the namespace's 20 characters, a dot and the
+# slug's 30; a permission key's is that id, ':' and a name of 32.
+MODULE_TYPE = "module"
+MODULE_SCHEMA = "automatos-module/v1"
+MODULE_ID_MAX = 51
+MODULE_NEEDS_MAX = 20
+MODULE_PARTS_MAX = 50
+MODULE_PERMISSIONS_MAX = 20
+MODULE_PERMISSION_MAX = MODULE_ID_MAX + 1 + 32
+MODULE_SCOPES_MAX = 20
+MODULE_SCOPE_MAX = 64
+MODULE_SOCKET_MAX = 32
+MODULE_FORM_MAX = 16
+MODULE_FILES_MAX = 100
+MODULE_PATH_MAX = 255
+MODULE_SHA256_LENGTH = 64
+MODULE_SHA256_PATTERN = r"^[0-9a-f]{64}$"
+MODULE_CORE_RANGE_MAX = 40
+MODULE_CORE_RANGE_PATTERN = r"^>=(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})\.(?:0|[1-9][0-9]{0,8})$"
+# A service part's chart and images (ENT-010): an OCI reference, such as registry/name:tag or
+# name@sha256:digest; no space, no scheme's '//' and no control character.
+MODULE_REFERENCE_MAX = 255
+MODULE_REFERENCE_PATTERN = r"^(?!.*//)[A-Za-z0-9][A-Za-z0-9._/:@+-]{0,254}$"
+MODULE_IMAGES_MAX = 20
+# A screens part's pages (PRD-288 §10.4, D28; §11.5, D40): up to 50 (the host refuses none on a built-in screens
+# part, and any on a part that is not a screens part), each an id (a letter, then up to 31 more), a path under the
+# module's own page (empty, or up to four segments), a label of up to 60 characters, whether the menu shows it and,
+# on a data screens part, ``document``: the path of the part's file that is the page's document, capped as a file's
+# path is. The host checks the id's and the path's grammar, each once in a manifest, that the label is not empty,
+# and which pages name a document (services/module_host/manifest_pages.py).
+MODULE_PAGES_MAX = 50
+MODULE_PAGE_ID_MAX = 32
+MODULE_PAGE_PATH_MAX = 128
+MODULE_PAGE_LABEL_MAX = 60
+
 # A skill a package names, by its name: any text but a control character.
 SKILL_REF_NAME_PATTERN = r"^[^\x00-\x1f\x7f]{1,255}$"
 
@@ -226,6 +283,13 @@ def obj(fields: Mapping[str, Spec], *, optional: Tuple[str, ...] = ()) -> Spec:
 def tagged(key: str, variants: Mapping[str, Spec]) -> Spec:
     """An object whose ``key`` names which of ``variants`` (object specs) it follows."""
     return MappingProxyType({"kind": "tagged", "key": key, "variants": MappingProxyType(dict(variants))})
+
+
+def either(*variants: Spec) -> Spec:
+    """One of ``variants``, picked by the value's JSON type: a string follows the first text or choice variant, an
+    object the first object variant (a described page's Button ``open``: a page's id, or a room or ticket target,
+    PRD-290 §5.6). A value of no variant's type has the wrong type."""
+    return MappingProxyType({"kind": "either", "variants": tuple(variants)})
 
 
 def named(key_pattern: str, values: Spec, max_entries: int) -> Spec:
@@ -291,6 +355,11 @@ AGENT_SPEC = obj({
     "plugins": listing(PLUGIN_SLUG, PLUGINS_MAX),
 })
 
+REVIEW_GATE_SPEC = obj({
+    REVIEW_GATE_SEND_BACK_TO: number(STEP_ORDER_MAX, integer=True),
+    REVIEW_GATE_MAX_LOOPS: number(REVIEW_LOOPS_MAX, min_value=REVIEW_LOOPS_MIN, integer=True),
+}, optional=(REVIEW_GATE_MAX_LOOPS,))
+
 STEP_SPEC = obj({
     "step_id": STEP_TOKEN,
     "order": number(STEP_ORDER_MAX, integer=True),
@@ -306,6 +375,7 @@ STEP_SPEC = obj({
     "optional": flag(),
     "until": text(STEP_UNTIL_MAX),
     "instructions": text(PROMPT_TEMPLATE_MAX),
+    REVIEW_GATE_KEY: REVIEW_GATE_SPEC,
 }, optional=tuple(key for key in STEP_KEYS if key not in ("step_id", "order")))
 
 IO_FIELD_SPEC = obj({
@@ -390,11 +460,52 @@ PLUGIN_SPEC = obj({
     "scan": SCAN_SPEC,
 })
 
+MODULE_ID_TEXT = text(MODULE_ID_MAX, min_len=1)
+
+MODULE_PAGE_SPEC = obj({
+    "id": text(MODULE_PAGE_ID_MAX),
+    "path": text(MODULE_PAGE_PATH_MAX),
+    "label": text(MODULE_PAGE_LABEL_MAX),
+    "menu": flag(),
+    "document": text(MODULE_PATH_MAX, min_len=1),
+}, optional=("document",))
+
+MODULE_PART_SPEC = obj({
+    "socket": text(MODULE_SOCKET_MAX, min_len=1),
+    "form": text(MODULE_FORM_MAX, min_len=1),
+    "files": listing(obj({
+        "path": text(MODULE_PATH_MAX, min_len=1),
+        "sha256": text(MODULE_SHA256_LENGTH, pattern=MODULE_SHA256_PATTERN),
+    }), MODULE_FILES_MAX),
+    "chart": text(MODULE_REFERENCE_MAX, pattern=MODULE_REFERENCE_PATTERN),
+    "images": listing(text(MODULE_REFERENCE_MAX, pattern=MODULE_REFERENCE_PATTERN), MODULE_IMAGES_MAX, min_items=1),
+    "needs": listing(MODULE_ID_TEXT, MODULE_NEEDS_MAX),
+    "pages": listing(MODULE_PAGE_SPEC, MODULE_PAGES_MAX),
+}, optional=("files", "chart", "images", "needs", "pages"))
+
+MODULE_SPEC = obj({
+    "schema": choice((MODULE_SCHEMA,)),
+    "id": MODULE_ID_TEXT,
+    "needs": obj({
+        "core": text(MODULE_CORE_RANGE_MAX, pattern=MODULE_CORE_RANGE_PATTERN),
+        "modules": listing(MODULE_ID_TEXT, MODULE_NEEDS_MAX),
+        "optional": listing(MODULE_ID_TEXT, MODULE_NEEDS_MAX),
+    }),
+    "parts": listing(MODULE_PART_SPEC, MODULE_PARTS_MAX, min_items=1),
+    "permissions": listing(text(MODULE_PERMISSION_MAX, min_len=1), MODULE_PERMISSIONS_MAX),
+    "scopes": listing(text(MODULE_SCOPE_MAX, min_len=1), MODULE_SCOPES_MAX),
+})
+
 # One spec per bundle type; the types a reader knows are the ones with a spec.
 TYPE_SPECS: Mapping[str, Spec] = MappingProxyType({
     "agent": _envelope("agent", AGENT_SPEC),
     "playbook": _envelope("playbook", PLAYBOOK_SPEC),
     "package": _envelope("package", PACKAGE_SPEC),
     "plugin": _envelope("plugin", PLUGIN_SPEC),
+    MODULE_TYPE: _envelope(MODULE_TYPE, MODULE_SPEC),
 })
 BUNDLE_TYPES: Tuple[str, ...] = tuple(TYPE_SPECS)
+# The types Automatos Cloud's catalogue carries as item entries, which the items feed reads and the Sync
+# fetches and imports (items_feed.py). A module is not one of them: a catalogue entry of type 'module' is
+# skipped as an unknown type is (PRD-288 §9.1).
+FEED_TYPES: Tuple[str, ...] = ("agent", "playbook", "package", "plugin")

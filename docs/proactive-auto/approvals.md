@@ -52,7 +52,10 @@ After **Deny**, the card says "Denied — the action will not run."
 With the card focused, the keyboard works too: **1** refuses and **3** approves. **2** does nothing for now: it is kept
 for an "Always allow" choice, which is not built. Every approval is for this one action only.
 
-Only owners, admins and editors can approve or refuse an approval; viewers can't.
+Only owners, admins and editors can approve or refuse an approval; members and viewers can't. Questions are
+different: owners, admins, editors and members answer them, and viewers can read them. A question that would let
+work run or change the workspace, such as allowing a held command, approving a session's plan or saving a brand kit
+proposal, is treated as an approval: members can read it, but only owners, admins and editors can answer it.
 
 The approval card is drawn by Automatos itself, whatever theme you use. A theme can place it but can't restyle or
 replace it.
@@ -70,7 +73,7 @@ policy and its approval settings:
 | The Balanced policy | "Balanced policy: ask before anything that sends to other people or acts in another app" |
 | The Strict policy | "Strict policy: ask before any change in this workspace" |
 | The Permissive policy | "Permissive policy: ask only before anything that deletes or can't be undone" |
-| Mission and ticket approval: always ask | "Ask before any Mission or task runs" |
+| Mission and ticket approval: always ask | "Ask before a Mission runs, or a task an agent or a key filed" |
 | Mission and ticket approval: ask above the budget | "Ask before work that costs more than your approval ceiling" |
 | Mission and ticket approval: full autonomy, while it is off | "Ask before work runs while full autonomy is off" |
 

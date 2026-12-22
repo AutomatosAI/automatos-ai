@@ -58,13 +58,6 @@ ALL_UPDATE_TYPES = {"major", "minor", "patch"}
 # Lock files no Dependabot updater can regenerate, each with the reason. An entry
 # leaves this map when its lock gains an updater or is deleted.
 LOCKS_DEPENDABOT_CANNOT_UPDATE = {
-    "services/agent-opt-worker/requirements.lock": (
-        "Dependabot's pip and uv updaters read only *.txt and *.in files, and both "
-        "recompile without uv's --overrides, which keeps the PyPI package fi out "
-        "(dependabot-core python/shared_file_fetcher.rb and "
-        "uv/file_updater/compile_file_updater.rb, read 18 Oct 2026). How this lock "
-        "is kept current is open for Gerard and Dave (PRD-262 US-012)."
-    ),
     # PRD-262 US-044. A pip entry for the directory would read requirements.in and
     # requirements-browser.in only, and bump a pin there while leaving the lock
     # behind (test_prd262_worker_locks.py then fails the lock against its input).
@@ -116,6 +109,13 @@ LOCKS_DEPENDABOT_CANNOT_UPDATE = {
         "[leiden] lock installed, which test.yml's reference-goldens job runs in a throwaway "
         "venv to re-record the partitions the graspologic-native adapter is judged against. "
         "A bump would change the reference, not fix anything that ships; no image installs it."
+    ),
+    # PRD-302 US-302-15: hash-pinned build/check/test tooling for release-cli.yml (--no-isolation).
+    "clients/automatos-cli/requirements-release.lock": (
+        "Dependabot's pip and uv updaters read only *.txt and *.in files "
+        "(dependabot-core python/shared_file_fetcher.rb, read 18 Oct 2026), so they "
+        "cannot regenerate a hashed requirements-release.lock from requirements-release.in. "
+        "Maintainers refresh it using the uv pip compile command at the top of the lock."
     ),
 }
 
@@ -256,13 +256,15 @@ def test_every_third_party_compose_image_is_pinned_as_tag_at_digest():
 
 
 def test_this_repositorys_own_compose_images_are_its_published_and_dev_names():
-    """docker-compose.yml names the three published images, docker-compose.dev.yml their dev builds."""
+    """docker-compose.yml names the three published images, docker-compose.lite.yml reuses the
+    published frontend, and docker-compose.dev.yml names their dev builds."""
     own = {where: image for where, image in _compose_images().items() if FIRST_PARTY.match(image)}
     # The registry is the reference's host, the part before its first slash.
     published = {where for where, image in own.items() if urlparse(f"//{image}").netloc == "ghcr.io"}
     dev = {where for where, image in own.items() if image.endswith(":dev")}
     services = ("backend", "frontend", "workspace-worker")
-    assert published == {f"docker-compose.yml:{service}" for service in services}
+    expected_published = {f"docker-compose.yml:{service}" for service in services} | {"docker-compose.lite.yml:frontend"}
+    assert published == expected_published
     assert dev == {f"docker-compose.dev.yml:{service}" for service in services}
 
 
@@ -285,8 +287,7 @@ def test_dependabot_config_is_version_2_with_the_three_ecosystems():
 
 def test_docker_covers_exactly_the_directories_that_hold_a_dockerfile():
     expected = {_directory_of(path) for path in _tracked(DOCKERFILE_NAME)}
-    assert {"/orchestrator", "/frontend", "/services/workspace-worker", "/services/media-render",
-            "/services/agent-opt-worker"} <= expected
+    assert {"/orchestrator", "/frontend", "/services/workspace-worker", "/services/media-render"} <= expected
     assert _directories(_entries("docker")[0]) == expected, (
         "a Dockerfile with no docker entry keeps its pins frozen, and an entry with no "
         "Dockerfile fails Dependabot's run: update .github/dependabot.yml"

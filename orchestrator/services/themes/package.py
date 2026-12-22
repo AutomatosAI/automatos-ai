@@ -15,7 +15,8 @@ with a code, the path and a plain sentence:
   ``THEME_MAX_CODE_KB``, bytes that are not what the path says (M-02: a phone's font,
   ``assets/fonts/mobile/<NAME>.ttf`` or ``.otf``, is one complete sfnt face, ``_sfnt_problem``; a phone
   screenshot, ``assets/previews/phone/<NAME>.png`` or ``.jpg``, starts with its format's magic bytes);
-* a theme.json the manifest check refuses (``services/themes/manifest.py``); a missing entry,
+* a theme.json the manifest check refuses (``services/themes/manifest.py``), or whose id core keeps
+  for itself (``RESERVED_THEME_ID``: PRD-301's ``automatos/studio``); a missing entry,
   look schema or preset, or a preset the schema refuses (``look_schema.py``); a prepaint value
   outside the CSS-value grammar (``css_value.py``); what the browser's first paint would drop of the
   table (a knob name, a value: ``BAD_PREPAINT``, ``BAD_CSS_VALUE``), defaults that don't fit what it keeps
@@ -48,7 +49,7 @@ from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Tup
 from config import config
 from modules.documents.brand_fonts import BrandFontError, check_woff2
 from services.themes.contract import (
-    CAP_SETTINGS, KB, MANIFEST_PATH, MB, ThemeError, echo, parse_json, theme_error,
+    CAP_SETTINGS, KB, MANIFEST_PATH, MB, RESERVED_THEME_IDS, ThemeError, echo, parse_json, theme_error,
 )
 from services.themes.css_scope import STYLE_PATH, css_scope_errors
 from services.themes.css_value import PREPAINT_PATH, prepaint_errors
@@ -67,9 +68,10 @@ PACKAGE_ERROR_CODES: Tuple[str, ...] = (
     "ENCRYPTED", "NOT_ALLOWED", "SVG_NOT_ALLOWED", "UNCOMPRESSED_TOO_LARGE", "CORRUPT_FILE", "FILE_TOO_LARGE",
     "ENTRY_TOO_LARGE", "CODE_TOO_LARGE", "CLIP_TOO_LARGE", "BAD_FILE_TYPE", "NOT_UTF8", "BAD_JSON", "MISSING_FILE",
     "NO_PRESET", "PRESET_ID_MISMATCH", "UNKNOWN_DEFAULT_LOOK", "MOBILE_CANNOT_PAINT", KNOB_NOT_PAINTED,
-    KNOB_NOT_IN_SCHEMA, PREPAINT_DEFAULTS_UNFIT,
+    KNOB_NOT_IN_SCHEMA, PREPAINT_DEFAULTS_UNFIT, "RESERVED_THEME_ID",
 )
 MOBILE_CANNOT_PAINT = "MOBILE_CANNOT_PAINT"
+RESERVED_THEME_ID = "RESERVED_THEME_ID"
 ENTRY_PATH = "dist/entry.js"
 
 # The plugin upload's limits (core/services/plugin_upload_service.py) hold for themes too.
@@ -497,13 +499,21 @@ def _mobile_link_errors(manifest: Mapping[str, Any], files: Mapping[str, ThemeFi
     return _paint_errors(block, files) + _mascot_file_errors(manifest, block, files)
 
 
+def _reserved_id_errors(manifest: Mapping[str, Any]) -> List[ThemeError]:
+    """PRD-301 D13: an id core keeps for itself (``RESERVED_THEME_IDS``) is refused on every route a package takes."""
+    theme_id = manifest.get("id")
+    if theme_id not in RESERVED_THEME_IDS:
+        return []
+    return [theme_error(RESERVED_THEME_ID, f"{MANIFEST_PATH}#id", f'The id "{theme_id}" is kept by Automatos. Choose another.')]
+
+
 def _content_errors(files: Mapping[str, ThemeFile]) -> Tuple[Optional[Dict[str, Any]], List[ThemeError]]:
     manifest, errors = _manifest(files)
     data = {path: item.data for path, item in files.items()}
     schema, look_errors = look_file_errors(data)
     errors = errors + _code_errors(files) + look_errors + _prepaint_errors(files) + first_paint_errors(schema, data)
     if manifest is not None:
-        errors += _manifest_link_errors(manifest, files) + _mobile_link_errors(manifest, files)
+        errors += _reserved_id_errors(manifest) + _manifest_link_errors(manifest, files) + _mobile_link_errors(manifest, files)
     return manifest, errors
 
 

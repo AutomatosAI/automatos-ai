@@ -128,14 +128,27 @@ async def get_deliverable(
 
 
 # ── Soft Delete ──────────────────────────────────────────────────────
-@router.delete("/{deliverable_id}", dependencies=[Depends(require_workspace_permission("documents:delete"))])
+@router.delete("/{deliverable_id}", dependencies=[Depends(require_workspace_permission("documents:create"))])
 def delete_deliverable(
     deliverable_id: str,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
-    """Soft-delete a deliverable (sets deleted_at = NOW())."""
+    """Soft-delete a deliverable (sets deleted_at = NOW()).
+
+    Callers with ``documents:delete`` (owner/admin) may delete any deliverable.
+    An ``editor`` (PRD-304 Wave 2) may delete only an unshared draft deliverable
+    they created (route-level ownership check — never widens global ``documents:delete``).
+    """
+    from core.auth.principal import resolve_user_pk
+    from core.auth.workspace_permission import workspace_permission_granted
+
     svc = DeliverableService(db, ctx.workspace_id)
+    if getattr(ctx, "auth_type", None) is not None and not workspace_permission_granted(db, ctx, "documents:delete"):
+        caller_uid = resolve_user_pk(db, ctx)
+        if caller_uid is None or not svc.can_editor_delete_own_draft(deliverable_id, caller_uid):
+            raise HTTPException(status_code=403, detail="Permission denied: documents:delete")
+
     result = svc.soft_delete(deliverable_id)
 
     if not result.get("success"):

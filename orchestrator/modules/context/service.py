@@ -33,7 +33,7 @@ from modules.context.budget import (
     TokenBudgetManager,
 )
 from core.context_guard import count_tokens, get_context_window
-from core.security.surface import widget_turn
+from core.security.surface import keyed_turn
 from modules.context.modes import (
     MODE_CONFIGS,
     ContextMode,
@@ -205,7 +205,7 @@ class ContextService:
             # F155: any context built during a widget turn or for work one started
             # (a mission's task, a playbook's step: core.security.surface) is a
             # widget context, whether or not its caller says so.
-            widget_mode=widget_mode or widget_turn(),
+            widget_mode=widget_mode or keyed_turn(),
             # PRD-229: carry the mode so tool loading + the action catalog can
             # apply mode-scoped admission (ask_orchestrator is execution-only).
             context_mode=mode.value if isinstance(mode, ContextMode) else str(mode),
@@ -461,7 +461,7 @@ class ContextService:
                 db_session=self._db_session,
                 messages=None,
                 task_description=goal,
-                widget_mode=widget_turn(),
+                widget_mode=keyed_turn(),
                 kwargs=kwargs,
             )
 

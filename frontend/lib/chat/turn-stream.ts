@@ -17,6 +17,18 @@
 import { apiClient } from '@/lib/api-client'
 import { withoutNarration } from '@/lib/chat/narration'
 import { parseChatLine, type ChatFrame } from '@/lib/chat/turn-frames'
+import type { PageMessage } from '@/lib/dashboards/types'
+import type { PageContext } from '@/lib/page-context'
+
+/**
+ * PRD-300: the change waiting unsaved for the open dashboard, sent beside a sentence of the dashboards' Tell Auto bar
+ * (chat_models.py ChatRequest.heldDashboard): the dashboard's id and the document as the page holds it. During the
+ * turn, Auto's read of that dashboard answers this document, marked unsaved. Nothing stores it.
+ */
+export interface HeldDashboard {
+  readonly id: string
+  readonly document: PageMessage
+}
 
 export interface ChatTurnRequest {
   /** The conversation; null starts a new one, whose id arrives through onChatId. */
@@ -26,6 +38,10 @@ export interface ChatTurnRequest {
   readonly spokenMode: boolean
   /** The person's language and region (BCP 47, e.g. pt-BR): Auto replies in that variant. Left out when unknown. */
   readonly locale?: string | null
+  /** PRD-300: where the person is (lib/page-context.ts), as useChat sends it; left out when not given. */
+  readonly context?: PageContext
+  /** PRD-300: the change waiting for the open dashboard; left out of the body when not given (plain chat never gives it). */
+  readonly heldDashboard?: HeldDashboard
 }
 
 export interface ChatTurnHandlers {
@@ -34,12 +50,21 @@ export interface ChatTurnHandlers {
   readonly onText: (textSoFar: string) => void
   /** The answering agent's name, when the turn names it. */
   readonly onAgent: (name: string) => void
+  /** PRD-300: a progress line from inside a tool call, as it arrives. Optional: a spoken turn does not show them. */
+  readonly onProgress?: (text: string) => void
+  /** PRD-300: a line of narration (what Auto says it is doing), as it leaves the answer. */
+  readonly onNarration?: (text: string) => void
+  /** PRD-300: a tool's structured payload (a `tool-data` frame), as it arrives. */
+  readonly onToolData?: (data: Readonly<Record<string, unknown>>) => void
 }
 
 export type ChatTurnOutcome =
   | { readonly kind: 'finished' }
-  /** message: the turn's own sentence (an `e:` frame), or null when only the reason is known. */
-  | { readonly kind: 'failed'; readonly reason: 'turn' | 'network'; readonly message: string | null }
+  /**
+   * message: the turn's own sentence (an `e:` frame), or null when only the reason is known. code: the frame's code
+   * (orchestrator/consumers/chatbot/turn_errors.py), there only when the frame carried one.
+   */
+  | { readonly kind: 'failed'; readonly reason: 'turn' | 'network'; readonly message: string | null; readonly code?: string }
   | { readonly kind: 'aborted' }
 
 export type ChatTurnSender = (
@@ -51,6 +76,7 @@ export type ChatTurnSender = (
 interface ReadState {
   readonly answer: string
   readonly errorMessage: string | null
+  readonly errorCode: string | null
 }
 
 /** The app's own chat route (app/api/chat/route.ts), not the backend's: useChat posts to it as well. */
@@ -59,7 +85,8 @@ const LOG_PREFIX = '[chat-turn]'
 const FINISHED: ChatTurnOutcome = Object.freeze({ kind: 'finished' })
 const ABORTED: ChatTurnOutcome = Object.freeze({ kind: 'aborted' })
 
-/** The JSON body of POST /api/chat for one text turn, as useChat sends it, with spokenMode and locale when given. */
+/** The JSON body of POST /api/chat for one text turn, as useChat sends it, with spokenMode, locale, context and the
+ * dashboard change waiting, each only when given. */
 export function chatTurnBody(request: ChatTurnRequest): Readonly<Record<string, unknown>> {
   return Object.freeze({
     id: request.chatId ?? '',
@@ -67,6 +94,8 @@ export function chatTurnBody(request: ChatTurnRequest): Readonly<Record<string, 
     selectedVisibilityType: 'private',
     ...(request.spokenMode ? { spokenMode: true } : {}),
     ...(request.locale ? { locale: request.locale } : {}),
+    ...(request.context ? { context: request.context } : {}),
+    ...(request.heldDashboard ? { heldDashboard: request.heldDashboard } : {}),
   })
 }
 
@@ -75,6 +104,7 @@ function foldFrame(state: ReadState, frame: ChatFrame, handlers: ChatTurnHandler
     case 'text':
     case 'narration': {
       const answer = frame.kind === 'text' ? state.answer + frame.text : withoutNarration(state.answer, frame.text)
+      if (frame.kind === 'narration') handlers.onNarration?.(frame.text)
       handlers.onText(answer)
       return { ...state, answer }
     }
@@ -84,8 +114,23 @@ function foldFrame(state: ReadState, frame: ChatFrame, handlers: ChatTurnHandler
     case 'agent':
       handlers.onAgent(frame.name)
       return state
-    default:
-      return { ...state, errorMessage: frame.message }
+    case 'progress':
+      handlers.onProgress?.(frame.text)
+      return state
+    case 'tool-data':
+      handlers.onToolData?.(frame.data)
+      return state
+    case 'room-turn':
+    case 'reasoning':
+    case 'receipts':
+      // A turn sent outside React reads text, narration, progress, tool data, chat-id, agent and error frames.
+      return state
+    case 'error':
+      return { ...state, errorMessage: frame.message, errorCode: frame.code }
+    default: {
+      const exhaustive: never = frame
+      return exhaustive
+    }
   }
 }
 
@@ -100,7 +145,7 @@ async function readTurn(body: ReadableStream<Uint8Array>, handlers: ChatTurnHand
   const reader = body.getReader()
   const decoder = new TextDecoder()
   let buffer = ''
-  let state: ReadState = { answer: '', errorMessage: null }
+  let state: ReadState = { answer: '', errorMessage: null, errorCode: null }
   for (;;) {
     const { done, value } = await reader.read()
     if (done) break
@@ -110,7 +155,8 @@ async function readTurn(body: ReadableStream<Uint8Array>, handlers: ChatTurnHand
   }
   state = foldLines(state, [buffer + decoder.decode()], handlers)
   if (state.errorMessage === null) return FINISHED
-  return { kind: 'failed', reason: 'turn', message: state.errorMessage }
+  const code = state.errorCode === null ? {} : { code: state.errorCode }
+  return { kind: 'failed', reason: 'turn', message: state.errorMessage, ...code }
 }
 
 /** Sends one turn and reads its reply to the end, telling the handlers as it streams. */

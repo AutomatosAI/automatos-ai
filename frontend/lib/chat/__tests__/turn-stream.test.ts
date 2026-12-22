@@ -60,6 +60,13 @@ describe('chatTurnBody', () => {
     expect(chatTurnBody({ ...SPOKEN, locale: 'pt-BR' })).toMatchObject({ spokenMode: true, locale: 'pt-BR' })
   })
 
+  it('carries the change waiting for an open dashboard only when the turn gives one (PRD-300)', () => {
+    const document = { version: '1.0' as const, createSurface: { surfaceId: 'dashboard', catalogId: 'c', components: [] } }
+    const heldDashboard = { id: '00000000-0000-4000-8000-000000000001', document }
+    expect(chatTurnBody({ ...SPOKEN, heldDashboard })).toMatchObject({ heldDashboard })
+    expect('heldDashboard' in chatTurnBody(SPOKEN)).toBe(false)
+  })
+
   it('leaves locale out when it is unknown', () => {
     expect('locale' in chatTurnBody(SPOKEN)).toBe(false)
     expect('locale' in chatTurnBody({ ...SPOKEN, locale: null })).toBe(false)
@@ -128,12 +135,42 @@ describe('streamChatTurn', () => {
     expect(told.onText.mock.calls.map(([text]) => text)).toEqual(['Let me check. ', '', 'You have two meetings.'])
   })
 
+  it('ignores reasoning, progress, tool-data, and receipts frames without failing a spoken turn', async () => {
+    const extraFrames = [
+      'd:{"type":"reasoning","data":{"delta":"Thinking..."}}\n',
+      'd:{"type":"progress","data":{"text":"Running check"}}\n',
+      'd:{"type":"tool-data","data":{"receipts":{"receipts":[]}}}\n',
+      'd:{"type":"receipts","data":{"receipts":[]}}\n',
+    ]
+    for (const extra of extraFrames) {
+      vi.stubGlobal('fetch', vi.fn(async () => chatResponse(['0:"Hello"\n', extra, '0:" there"\n'])))
+      const told = handlers()
+      const outcome = await streamChatTurn(SPOKEN, told, new AbortController().signal)
+      expect(outcome, extra).toEqual({ kind: 'finished' })
+      expect(told.onText).toHaveBeenLastCalledWith('Hello there')
+    }
+  })
+
   it('ends as a failed turn with the turn’s own sentence on an e: frame', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => chatResponse(['0:"Partly"\ne:{"message":"The model stopped answering."}\n'])))
 
     const outcome = await streamChatTurn(SPOKEN, handlers(), new AbortController().signal)
 
     expect(outcome).toEqual({ kind: 'failed', reason: 'turn', message: 'The model stopped answering.' })
+  })
+
+  it('keeps the e: frame’s code with the failed turn, so a screen can say why in its own words', async () => {
+    const frame = 'e:{"message":"The agent could not finish this reply: the AI provider refused the request.","code":"provider_failed"}\n'
+    vi.stubGlobal('fetch', vi.fn(async () => chatResponse([frame])))
+
+    const outcome = await streamChatTurn(SPOKEN, handlers(), new AbortController().signal)
+
+    expect(outcome).toEqual({
+      kind: 'failed',
+      reason: 'turn',
+      message: 'The agent could not finish this reply: the AI provider refused the request.',
+      code: 'provider_failed',
+    })
   })
 
   it('ends as a failed turn, with no internals, when the request is refused', async () => {

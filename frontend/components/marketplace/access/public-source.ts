@@ -38,9 +38,10 @@ export const publicQueries = {
     queryKey: [PUBLIC_KEY, 'entries', type] as const,
     queryFn: () => readPublicEntries(type),
     staleTime: PUBLIC_STALE_MS,
+    retry: false,
   }),
-  featured: () => ({ queryKey: [PUBLIC_KEY, 'featured'] as const, queryFn: readPublicFeatured, staleTime: PUBLIC_STALE_MS }),
-  counts: () => ({ queryKey: [PUBLIC_KEY, 'counts'] as const, queryFn: readPublicCounts, staleTime: PUBLIC_STALE_MS }),
+  featured: () => ({ queryKey: [PUBLIC_KEY, 'featured'] as const, queryFn: readPublicFeatured, staleTime: PUBLIC_STALE_MS, retry: false }),
+  counts: () => ({ queryKey: [PUBLIC_KEY, 'counts'] as const, queryFn: readPublicCounts, staleTime: PUBLIC_STALE_MS, retry: false }),
 }
 
 function isItemType(type: string | undefined): type is ItemType {

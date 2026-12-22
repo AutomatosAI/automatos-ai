@@ -7,6 +7,7 @@
  */
 import { useState, useEffect } from 'react'
 import { apiClient } from '@/lib/api-client'
+import { isEnterprise } from '@/lib/auth-edition'
 import { themeErrorMessage, useStepUp } from '@/lib/theme-host/api'
 import { useWorkspace } from '@/hooks/use-workspace'
 import type { PendingInvitation, TeamMember } from './team-types'
@@ -33,7 +34,9 @@ function useTeamRoster(workspaceId: string | null) {
             setLoadingMembers(true)
             const [membersRes, invitesRes] = await Promise.all([
                 apiClient.request<TeamMember[]>(`/api/workspaces/${workspaceId}/team/members`),
-                apiClient.request<PendingInvitation[]>(`/api/workspaces/${workspaceId}/team/invitations`).catch(() => []),
+                !isEnterprise
+                    ? apiClient.request<PendingInvitation[]>(`/api/workspaces/${workspaceId}/team/invitations`).catch(() => [])
+                    : Promise.resolve<PendingInvitation[]>([]),
             ])
             setMembers(membersRes)
             setPendingInvites(invitesRes)

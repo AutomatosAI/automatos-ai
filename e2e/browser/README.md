@@ -24,7 +24,11 @@ It is separate from the Python scenario runner in `e2e/` (`e2e/run.py`), which i
 5. Runs the `@package` and `@parity` specs in a step of their own (below), after the others.
    Since W-A8 (PRD-261 A-19f4) these are core's only proof that Play still runs: builtin Play left
    core, and Play lives only in the Design Kit.
-6. On a failure, uploads the Playwright report, traces, screenshots, videos and the backend and
+6. Runs the `@modules` specs in a step of its own, right after the main run (`--grep "@modules"`, one
+   worker, Chromium): each adds a throwaway module to the lane's one backend, switches it on, and
+   removes it again (PRD-288). The Wave 3 spec's module also keeps records and ships described pages;
+   its records are deleted before the package goes.
+7. On a failure, uploads the Playwright report, traces, screenshots, videos and the backend and
    frontend server logs as `browser-e2e-report` (kept 7 days).
 
 ## Play from the Design Kit (PRD-261 A-17a)
@@ -198,6 +202,20 @@ Every test carries one tag through the `tag` option, for example
 
 - `@smoke` — the lane itself works: the app loads, reaches the backend and draws the Studio shell,
   and under each core style's cookie that style's chrome (A-19f4).
+  `specs/menu-kept-reload.spec.ts` is one: a second full page load, with the menu kept from the
+  first, still draws Studio styled. Every test starts with empty browser storage, so a spec for
+  anything the app keeps on the device must load the page again and look at the shell.
+- `@modules` — `specs/module-page.spec.ts`: a module a workspace switched on has its section in
+  the menu and its own page. `specs/described-page.spec.ts` (PRD-288 Wave 3): a module that keeps
+  records and ships four described pages (`support/module-records.ts`) is driven end to end: its list
+  page opens from the menu, a record is made through the form page, the list and its status filter
+  show it, the `close` action closes it, a full reload keeps the page styled, and the manager changes
+  the page's columns, saves the workspace's version and goes back to the module's default. Since
+  PRD-300 Wave 2 (US-221) a module's page is one A2UI message drawn by the dashboards' renderer: three
+  of the package's pages stay in the old page format (`automatos-page/v1`), which the server converts
+  when it reads them, so the spec proves an old package still draws; the fourth ships in A2UI form and
+  is opened once to see it draw. The version the manager saves is the A2UI message the editor holds.
+  Both specs change the lane's one backend, so they run alone, with one worker, in Chromium.
 - `@off` — a fresh browser on Studio, and a browser on either core style's cookie, loads none of the
   theme host, and the server sends a page a ThemeSlot page entry wraps (`/agents`, `/chat`,
   `/deliverables`) with one shell of its style, in no outlined boundary. CI traces caught `/agents` and `/chat` coming down twice before the change;

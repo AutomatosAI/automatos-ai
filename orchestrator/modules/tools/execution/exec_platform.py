@@ -9,6 +9,9 @@ from uuid import UUID
 
 from starlette.concurrency import run_in_threadpool
 
+from modules.tools.discovery.record_tool_agent import with_calling_agent
+from modules.tools.discovery.room_reads import decoded_in_a_room
+
 logger = logging.getLogger(__name__)
 
 SEARCH_KNOWLEDGE = "search_knowledge"
@@ -99,6 +102,8 @@ async def execute_platform_action(
     # hierarchy permission check (core.security.hierarchy_permissions) entirely.
     # When agent_id is unknown the keys stay absent → the permission check sees
     # no actor and fails closed (anonymous_actor → deny).
+    # PRD-289 §5.6: in a room's turn a JSON string is decoded here, once, so the strip below applies to it.
+    parameters = decoded_in_a_room(parameters)
     if isinstance(parameters, dict):
         parameters = {
             k: v for k, v in parameters.items()
@@ -108,11 +113,16 @@ async def execute_platform_action(
             parameters["_agent_id"] = agent_id
             # F105: a database read, so in FastAPI's threadpool, never on the event loop.
             parameters.update(await run_in_threadpool(_agent_name_param, executor.db, agent_id, workspace_id))
+    caller_context = with_calling_agent(caller_context, tool_name, agent_id)  # PRD-290: a record's agent
 
     try:
         from modules.tools.discovery.platform_executor import PlatformActionExecutor
+        from modules.tools.execution.key_pre_ask import refused_before_the_ask
         from modules.tools.execution.turn_owner_words import owner_words_held
 
+        refused = await refused_before_the_ask(executor.db, workspace_id, tool_name, parameters)
+        if refused is not None:  # PRD-299 US-202: a key's own rules refuse it, so nobody is asked about it
+            return refused
         executor_inst = PlatformActionExecutor(db=executor.db, workspace_id=workspace_id)
         with owner_words_held(caller_context):  # F302: the turn's words reach platform_query_data's NL2SQL
             result = await executor_inst.execute(tool_name, parameters, caller_context=caller_context)

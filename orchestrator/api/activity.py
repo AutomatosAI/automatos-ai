@@ -18,18 +18,20 @@ from sqlalchemy.orm import Session
 
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
-from core.auth.workspace_admin import may_answer_workspace_questions
+from core.auth.workspace_admin import may_answer_workspace_approvals, may_answer_workspace_questions
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from pydantic import BaseModel, Field
 
 from core.models.core import Agent, BoardTask
 from modules.proactive.locale import request_locale
+from services.activity_schedule_reader import ScheduleForReader
 from services.activity_service import ActivityService
 from services.digest_feedback import STATE_HASH_MAX_LENGTH, rater_of, rating_of, record_rating
 from services.digest_service import generate_digest
-from services.needs_you import needs_you
+from services.needs_you import Answers, needs_you
 from services.proactive.display_state import needs_you_with_status
+from services.rooms.access import caller_person_id
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/activity", tags=["Activity"])
@@ -51,10 +53,22 @@ def get_activity_feed(
     ),
     limit: int = Query(20, ge=1, le=100, description="Items per page"),
     offset: int = Query(0, ge=0, description="Pagination offset"),
+    agent_id: Optional[int] = Query(
+        None,
+        gt=0,
+        description=(
+            "One agent's items only: its routines, the Playbook runs it ran a step of, the tickets "
+            "assigned to it and the chats it answered in. Another workspace's agent gives an empty feed."
+        ),
+    ),
     db: Session = Depends(get_db),
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ):
-    """Return a unified activity feed merging chats, routines, and recipes."""
+    """Return a unified activity feed merging chats, routines, and recipes (PRD-291 US-104: or one agent's).
+
+    Its chats are the caller's own and the workspace's visitor conversations; a caller that is no person
+    (a server key) gets the visitor conversations alone (``services.activity_chat_reader``).
+    """
     try:
         types = [t.strip() for t in type.split(",") if t.strip()] if type else None
 
@@ -65,6 +79,8 @@ def get_activity_feed(
             period=period,
             limit=limit,
             offset=offset,
+            agent_id=agent_id,
+            reader_id=caller_person_id(db, ctx),
         )
         return result
     except Exception as e:
@@ -157,7 +173,8 @@ def get_activity_schedule(
         days_map = {"7d": 7, "14d": 14, "30d": 30}
         range_days = days_map.get(range, 7)
 
-        svc = ActivityService(db, ctx.workspace_id)
+        # PRD-289 §5.11: a room's scheduled task is on the calendar of its room's members alone.
+        svc = ScheduleForReader(db, ctx.workspace_id, caller_person_id(db, ctx))
         return svc.get_schedule(range_days=range_days)
     except Exception as e:
         logger.error("Activity schedule error: %s", e, exc_info=True)
@@ -323,13 +340,20 @@ def get_activity_stats(
     """
     try:
         svc = ActivityService(db, ctx.workspace_id)
-        return svc.get_stats(period=period, may_answer=may_answer_workspace_questions(db, ctx))
+        return svc.get_stats(period=period, answers=answers_of(db, ctx))
     except Exception as e:
         logger.error("Activity stats error: %s", e, exc_info=True)
         raise HTTPException(status_code=500, detail="Failed to fetch activity stats") from e
 
 
 NEEDS_YOU_NOT_LOADED = "What needs you could not be loaded. Try again shortly."
+
+
+def answers_of(db: Session, ctx: RequestContext) -> Answers:
+    """Which asks this caller may answer, so Needs you counts them: the questions (PRD-292) and the
+    approval grants (PRD-266 D16), each by its own rule in ``core.auth.workspace_admin``."""
+    return Answers(questions=may_answer_workspace_questions(db, ctx),
+                   approvals=may_answer_workspace_approvals(db, ctx))
 
 
 @router.get("/needs-you")
@@ -341,15 +365,17 @@ def get_needs_you(
     """PRD-252 R5: the one Needs-you number and the rows behind it.
 
     The Board tab badge, ATTENTION and Auto's pill show ``total``; the Needs
-    you widget lists ``rows``. Questions and approval grants count only for an
-    owner, admin or editor, who can answer them (PRD-266 D16). A failure is a 503 with a
+    you widget lists ``rows``. Each ask counts only for someone who can answer it
+    (``answers_of``): a question for an owner, admin, editor or member (PRD-292), an
+    approval grant for an owner, admin or editor (PRD-266 D16). A failure is a 503 with a
     message, never "nothing needs you" (F207). It has no period (F246): what
     waits for the owner waits until it is dealt with. PRD-268 §6.11.1: each row
     also says where it stands, its next step and what Try again does, in the
     language ``Accept-Language`` asks for (English by default).
     """
     try:
-        found = needs_you(db, ctx.workspace_id, may_answer=may_answer_workspace_questions(db, ctx))
+        found = needs_you(db, ctx.workspace_id, answers=answers_of(db, ctx),
+                          person_id=caller_person_id(db, ctx))  # PRD-289: a room's card in its words, to its asker
         return needs_you_with_status(found, request_locale(accept_language))
     except Exception as e:
         logger.exception("Needs-you read failed for workspace %s", ctx.workspace_id)

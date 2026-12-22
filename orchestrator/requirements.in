@@ -31,12 +31,19 @@ websockets==13.1
 sqlalchemy==2.0.23
 alembic==1.12.1
 psycopg2-binary==2.9.9
+PyMySQL[rsa]==1.2.4  # NL2SQL over a MySQL source (modules/nl2sql/connection.py); rsa: MySQL 8 sign-in without TLS
 asyncpg==0.29.0
 # pgvector is the Postgres extension only: the code casts to `vector` in SQL and never
 # imports the Python package, so it is not installed (PRD-262 US-015).
 sqlparse>=0.5.4
 sqlglot>=25.5.1  # PRD-160 S2: AST-based NL2SQL SQL validation (SELECT-only, table allowlist, cross-schema)
 greenlet>=3.0.0
+
+# Pattern matching with a time limit: platform_grep_documents matches through regex, whose
+# searches take a timeout and release the GIL in a worker thread (the standard library's re
+# does neither), in modules/tools/discovery/document_grep.py. Pinned at the version a2ui-core
+# and tiktoken already brought into the lock.
+regex==2026.9.29
 
 # Data validation
 pydantic>=2.7.4,<3.0.0
@@ -97,6 +104,11 @@ redis>=4.5.0
 # proofs run on qdrant-client's in-memory engine, so requirements-dev.txt keeps it for CI.
 paramiko>=2.9.0
 jsonschema>=4.0.0
+# A2UI 1.0 (PRD-300): the A2UI project's own library checks a page document against core's
+# catalogue (services/a2ui_pages). Pinned exactly: the specification is 1.0 and stable, the
+# library is still 0.x and releases about weekly, so an upgrade is a change someone reads.
+# It brings babel; the lock already holds its other requirements.
+a2ui-core==0.9.0
 
 # Document processing & OCR. pdfplumber also extracts PDF tables (PRD-262 US-023).
 pdfplumber>=0.11.7

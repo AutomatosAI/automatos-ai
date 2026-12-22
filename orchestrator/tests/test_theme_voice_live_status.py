@@ -167,7 +167,9 @@ def test_each_gate_names_itself_and_the_first_one_wins(local, monkeypatch, gates
 def test_the_settings_card_fields_stay(local, monkeypatch):
     _gates(monkeypatch, reading=MeterReading(12, 1, 10))
     body = _status(_workspace("business"))
-    assert body["platform_enabled"] is True and body["armed"] is True and body["workspace_enabled"] is True
+    assert body["platform_enabled"] is True and body["workspace_enabled"] is True
+    # Whether the provider's values are present is the operator's install card (PRD-293 US-211).
+    assert "armed" not in body and body["install"] is None
     assert body["used_minutes"] == 12 and body["cap_minutes"] == CAP_MINUTES and body["active_calls"] == 1
     assert "key_fx" not in str(body) and "sig_fx" not in str(body)
 

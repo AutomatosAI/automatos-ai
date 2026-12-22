@@ -18,6 +18,10 @@ from core.models.composio_cache import AgentAppAssignment
 
 logger = logging.getLogger(__name__)
 
+# How many running tasks count as an agent's full load in its availability (workload and
+# is_available). Every agent has the same number: no setting or column holds a per-agent one.
+AGENT_TASK_CAPACITY = 5
+
 
 @dataclass
 class AgentCapabilities:
@@ -214,10 +218,9 @@ class AgentRegistry:
                 WorkflowExecution.status.in_(['pending', 'running'])
             ).count()
             
-            # Get agent max concurrent tasks (default 5)
             agent = self.db.query(Agent).filter(Agent.id == agent_id).first()
-            max_concurrent = agent.max_concurrent_tasks if hasattr(agent, 'max_concurrent_tasks') else 5
-            
+            max_concurrent = AGENT_TASK_CAPACITY
+
             workload = running_tasks / max_concurrent if max_concurrent > 0 else 0.0
             
             return {

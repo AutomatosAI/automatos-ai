@@ -30,7 +30,6 @@ import pytest
 
 import core.llm.clients.bedrock_client as bedrock_mod
 import modules.agents.factory.agent_factory as factory_mod
-from api.llm_marketplace import _get_available_providers
 from config import config
 from consumers.chatbot.spoken_model import _key_refusal
 from core.llm import providers as registry
@@ -45,7 +44,7 @@ from core.llm.key_resolver import (
 )
 from core.llm.manager import LLMManager
 from modules.agents.factory.agent_factory import AgentFactory, ModelConfiguration
-from services import ai_providers
+from services import ai_providers, provider_access
 
 NOVA = "amazon.nova-pro-v1:0"
 
@@ -53,8 +52,7 @@ NOVA = "amazon.nova-pro-v1:0"
 @pytest.fixture(autouse=True)
 def no_platform_keys(monkeypatch):
     """No workspace key, no credential-store key, no env key: only the role can answer."""
-    monkeypatch.setitem(sys.modules, "core.credentials.resolver", types.SimpleNamespace(
-        get_credential_resolver=lambda: SimpleNamespace(get_credential_field=lambda *a, **k: None)))
+    monkeypatch.setattr("core.llm.install_credentials.install_credential_data", lambda _name: {})
     monkeypatch.setitem(sys.modules, "core.llm.workspace_keys",
                         types.SimpleNamespace(get_platform_workspace_key=lambda *_a, **_k: None))
     monkeypatch.setattr(config, "AWS_ACCESS_KEY_ID", None)
@@ -232,16 +230,22 @@ def test_on_the_spoken_model_takes_the_role_as_a_key():
 # --------------------------------------------------------------------------- #
 
 
-@pytest.mark.parametrize("on", [True, False])
-def test_the_platform_routes_offer_bedrock_only_with_the_setting_on(monkeypatch, on):
-    _identity(monkeypatch, on)
+def _no_stored_keys(monkeypatch) -> None:
+    """No env key, no operator workspace key, no credential-store key, no install lock."""
     for spec in registry.REGISTRY.values():
         if spec.env_key:
             monkeypatch.setattr(config, spec.env_key, "", raising=False)
-    monkeypatch.setattr(ai_providers, "_operator_workspace_slugs", lambda _db: [])
-    monkeypatch.setattr(ai_providers, "_credential_store_slugs", lambda _db, _slugs: [])
+    monkeypatch.setattr(config, "ENTERPRISE_LLM_PROVIDER", "")
+    monkeypatch.setattr(provider_access, "operator_workspace_slugs", lambda _db: [])
+    monkeypatch.setattr(provider_access, "credential_store_slugs", lambda _db, _slugs: [])
 
-    routes = ai_providers._platform_routes(None, None)
+
+@pytest.mark.parametrize("on", [True, False])
+def test_the_platform_routes_offer_bedrock_only_with_the_setting_on(monkeypatch, on):
+    _identity(monkeypatch, on)
+    _no_stored_keys(monkeypatch)
+
+    routes = ai_providers._chat_routes(None, None)
 
     assert ("bedrock" in routes) is on
     assert set(routes) <= {"bedrock"}
@@ -250,11 +254,9 @@ def test_the_platform_routes_offer_bedrock_only_with_the_setting_on(monkeypatch,
 @pytest.mark.parametrize("on", [True, False])
 def test_the_marketplace_counts_bedrock_as_available_only_with_the_setting_on(monkeypatch, on):
     _identity(monkeypatch, on)
-    for spec in registry.REGISTRY.values():
-        if spec.env_key:
-            monkeypatch.setattr(config, spec.env_key, "", raising=False)
+    _no_stored_keys(monkeypatch)
 
-    available = _get_available_providers(None, None)
+    available = provider_access.callable_providers(None, None)
 
     assert ("bedrock" in available) is on
     assert available <= {"bedrock"}

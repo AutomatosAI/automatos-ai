@@ -43,15 +43,15 @@ export function PlaybookRunDots({ recipeId, useCount, compact, onClick }: Playbo
   if (executions.length === 0) return null
 
   return (
-    <div
-      className={`flex items-center gap-2 cursor-pointer group/dots ${compact ? '' : 'py-0.5'}`}
+    <button
+      type="button"
+      className={`flex items-center gap-2 cursor-pointer group/dots rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 ${compact ? '' : 'py-0.5'}`}
       onClick={(e) => {
         e.stopPropagation()
         onClick?.()
       }}
-      role="button"
-      tabIndex={0}
       title="View run history"
+      aria-label="View run history"
     >
       <div className="flex items-center gap-1.5">
         {executions.map((exec: any, i: number) => (
@@ -75,6 +75,6 @@ export function PlaybookRunDots({ recipeId, useCount, compact, onClick }: Playbo
           Ran {useCount} times
         </span>
       )}
-    </div>
+    </button>
   )
 }

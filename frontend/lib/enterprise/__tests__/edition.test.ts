@@ -62,10 +62,6 @@ describe('isRouteAvailableInEdition in enterprise', () => {
     vi.resetModules()
     expect((await seam('saas')).isRouteAvailableInEdition('/accept-invitation')).toBe(true)
   })
-
-  it('fails the plan exposure open, as local does (no plans in enterprise)', async () => {
-    expect((await seam('enterprise')).navExposureForEdition({ nav: { analytics: false } })).toBeUndefined()
-  })
 })
 
 describe("the theme SDK's useEdition", () => {

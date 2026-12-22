@@ -1,16 +1,17 @@
 'use client'
 
 import { useMemo } from 'react'
+import Link from 'next/link'
 import { Calendar, Clock, RefreshCw, ChefHat } from 'lucide-react'
 import { useActivitySchedule } from '@/hooks/use-activity-api'
 import type { ScheduleItem } from '@/hooks/use-activity-api'
 import { format, startOfWeek, addDays, isToday, isSameDay, parseISO } from 'date-fns'
 import { cn } from '@/lib/utils'
+import { commandCenterHref } from '@/lib/command-center/sections'
 import { isPausedItem } from '@/components/command-center/calendar-actions'
 
 interface ScheduleWidgetProps {
   className?: string
-  onViewAll?: () => void
 }
 
 function WeekCalendar({ items }: { items: ScheduleItem[] }) {
@@ -106,7 +107,7 @@ function UpcomingList({ items }: { items: ScheduleItem[] }) {
   )
 }
 
-export function ScheduleWidget({ className, onViewAll }: ScheduleWidgetProps) {
+export function ScheduleWidget({ className }: ScheduleWidgetProps) {
   const { data, isLoading, isError } = useActivitySchedule('7d')
   const items = data?.scheduled ?? []
   // PRD-266 D27: a paused task stays in the feed, but it will not run, so it is
@@ -121,16 +122,10 @@ export function ScheduleWidget({ className, onViewAll }: ScheduleWidgetProps) {
           <Calendar className="w-4 h-4 text-[hsl(var(--success))]" />
           <h3 className="text-sm font-semibold">Schedule</h3>
         </div>
-        {onViewAll ? (
-          <button
-            onClick={onViewAll}
-            className="text-[10px] text-primary hover:underline"
-          >
-            View All →
-          </button>
-        ) : (
-          <span className="text-[10px] text-muted-foreground">This Week</span>
-        )}
+        {/* PRD-292 §4.7 (US-204): opens the Calendar section. */}
+        <Link href={commandCenterHref('calendar')} scroll={false} className="text-[10px] text-primary hover:underline">
+          View All →
+        </Link>
       </div>
 
       <div className="flex-1 overflow-y-auto px-4 py-3 space-y-4">

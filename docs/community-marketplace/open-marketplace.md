@@ -21,7 +21,7 @@ The following files were used as context for generating this page:
 - [frontend/components/marketplace/cloud/cloud-item-badges.tsx](../../frontend/components/marketplace/cloud/cloud-item-badges.tsx)
 - [frontend/components/marketplace/cloud/disclosure-dialog.tsx](../../frontend/components/marketplace/cloud/disclosure-dialog.tsx)
 - [frontend/components/marketplace/cloud/update-notices.tsx](../../frontend/components/marketplace/cloud/update-notices.tsx)
-- [frontend/components/settings/automatos-cloud-panel.tsx](../../frontend/components/settings/automatos-cloud-panel.tsx)
+- [frontend/components/settings/sections/cloud-sync/cloud-sync-section.tsx](../../frontend/components/settings/sections/cloud-sync/cloud-sync-section.tsx)
 - [frontend/components/marketplace/themes/listing-format.ts](../../frontend/components/marketplace/themes/listing-format.ts)
 - [orchestrator/services/marketplace_cloud/pull.py](../../orchestrator/services/marketplace_cloud/pull.py)
 - [orchestrator/services/marketplace_cloud/package.py](../../orchestrator/services/marketplace_cloud/package.py)
@@ -47,7 +47,7 @@ This page says what you can do and where. For how it works (the routes, the chec
 
 Open `/marketplace` on the hosted app. Signed out, you get the same Marketplace page members see, under a slim
 header: the Automatos logo and **Studio** (both take you back to the Studio site), **Sign in** and **Join the
-waitlist**. It reads: "Themes, agents, Playbooks, packages, plugins, skills and LLMs for Automatos. Browse all of it here. To
+waitlist**. It reads: "Themes, agents, Playbooks, packages, plugins and skills for Automatos. Browse all of it here. To
 add any of it to a workspace, sign in. Hosted beta opens November 2026 · Join the waitlist."
 
 Until the hosted beta opens, new accounts are by waitlist: **Join the waitlist** goes to the waitlist on the Studio
@@ -59,8 +59,12 @@ site, and nothing on the page offers sign-up.
   a **Popular** strip (the most installed agents and Playbooks) where members see "Recommended for You".
 - **Themes**: the same storefront members see, with each theme's web and phone screenshots, its looks and screens,
   and its **Details**. See [Marketplace › Themes](themes-tab.md).
-- **Every other tab**, read-only: Packages, Agents, Playbooks, LLMs, and Capabilities (plugins and
+- **Every other tab**, read-only: Packages, Agents, Playbooks, and Capabilities (plugins and
   skills). Each item opens its details.
+- **No LLMs tab.** Models are not on the Marketplace: a model is chosen in the model popup wherever a model is
+  chosen, and keys and models live in **Settings → Models**. An old
+  Marketplace link to a model (`/marketplace?tab=llms`) opens Settings → Models instead, which asks you to sign in
+  first, the same way any page of the app does.
 - **Search** across what is listed.
 
 **What you don't see:** anything that belongs to a workspace. There is no **In this workspace** mark or update badge,
@@ -109,7 +113,7 @@ Playbooks, packages and plugins Automatos Cloud's review approved. You add them 
   2 agents · 1 Playbook" (a type you hold none of is left out), "Not synced yet", or the last error in plain words.
   While it runs it shows "Syncing with Automatos Cloud…". Then a message says what it brought, themes and items
   together: "2 new, 1 updated from Automatos Cloud", or "Nothing new from Automatos Cloud".
-- **Settings › Automatos Cloud:** the address it syncs from, the last success, the last check, the last error, the
+- **Settings › Cloud sync:** the address it syncs from, the last success, the last check, the last error, the
   last Sync's counts ("2 new, 1 updated, 5 unchanged, 0 refused"), the themes and the items (agents, Playbooks,
   packages, plugins) held here from Automatos Cloud, **Sync now**, and how to turn it off.
 
@@ -147,7 +151,9 @@ Click **Add to my workspace** (for a plugin, enable it). First you see what it w
 with nothing asked of Automatos Cloud:
 
 - **An agent:** its prompt as plain text, its model and whether your install has it, the apps it uses and which
-  **needs a connection**, and its skills and plugins, each **on this install** or **not on this install**.
+  **needs a connection**, and its skills and plugins, each **on this install** or **not on this install**. The copy
+  takes that model when your workspace can call it, or the same model through OpenRouter, else your workspace's
+  default model, and the add says which.
 - **A Playbook:** each step's helper and prompt (a step whose helper isn't here **needs a helper**), and its apps.
 - **A package:** its members and whether each is here, and the connections its setup asks for.
 - **A plugin:** Automatos Cloud's scan report, your install's own check, what it contains, and "Updates apply to
@@ -184,7 +190,7 @@ notice in this browser.
 The Sync is on by default. The server's operator turns it off by setting `AUTOMATOS_CLOUD_URL=` (empty) in
 `envs/api.local` and restarting the backend. Then:
 
-- the button and Settings › Automatos Cloud disappear;
+- the button and Settings › Cloud sync disappear;
 - the themes and items a Sync already listed stay listed, installed themes keep running from their stored files, and
   synced agents, Playbooks, packages and plugins can still be added, after their review;
 - adding a Cloud theme whose files aren't stored here is refused: "… comes from Automatos Cloud, and this install

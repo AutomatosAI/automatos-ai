@@ -30,7 +30,7 @@ from sqlalchemy.orm import Session
 
 from core import editions
 from core.llm.manager import get_system_setting, read_system_setting
-from core.models.system_settings import SettingCategory, SystemSetting
+from core.models.system_settings import SavedBy, SettingCategory, SystemSetting, save_marks
 
 CONSENT_CATEGORY = SettingCategory.NOTIFICATIONS.value
 KEY_PUSH_VIA_EXPO = "push_via_expo"
@@ -91,12 +91,14 @@ def consent_state() -> ConsentState:
     return ConsentState(agreed=agreed, answered=answered_at is not None, answered_at=answered_at)
 
 
-def _write_setting(db: Session, key: str, value: str, value_type: str) -> None:
-    """Update every ``notifications.<key>`` row, or add one when this install has none yet."""
+def _write_setting(db: Session, key: str, value: str, value_type: str, saved_by: Optional[SavedBy]) -> None:
+    """Update every ``notifications.<key>`` row, or add one when this install has none yet. A person's
+    save (``saved_by``) also records when and who (PRD-293 §4.6); a system write records neither."""
+    marks = save_marks(saved_by)
     updated = (
         db.query(SystemSetting)
         .filter(SystemSetting.category == CONSENT_CATEGORY, SystemSetting.key == key)
-        .update({SystemSetting.value: value}, synchronize_session="fetch")
+        .update({"value": value, **marks}, synchronize_session="fetch")
     )
     if updated:
         return
@@ -108,17 +110,20 @@ def _write_setting(db: Session, key: str, value: str, value_type: str) -> None:
         description=SETTING_DESCRIPTIONS[key],
         is_sensitive=False,
         created_by=CREATED_BY,
+        **marks,
     ))
 
 
-def set_push_consent(db: Session, agreed: bool) -> ConsentState:
+def set_push_consent(db: Session, agreed: bool, saved_by: Optional[SavedBy] = None) -> ConsentState:
     """Record the operator's answer and when it was given; flushes, never commits.
 
-    Returns the state as written, so the caller can answer with it once it commits.
+    ``saved_by`` is the person who answered (the route passes it); with none, as a system job
+    would write, neither ``set_at`` nor ``set_by`` is recorded. Returns the state as written, so
+    the caller can answer with it once it commits.
     """
     answered_at = _now().isoformat()
-    _write_setting(db, KEY_PUSH_VIA_EXPO, AGREED if agreed else DECLINED, BOOLEAN_TYPE)
-    _write_setting(db, KEY_ANSWERED_AT, answered_at, STRING_TYPE)
+    _write_setting(db, KEY_PUSH_VIA_EXPO, AGREED if agreed else DECLINED, BOOLEAN_TYPE, saved_by)
+    _write_setting(db, KEY_ANSWERED_AT, answered_at, STRING_TYPE, saved_by)
     db.flush()
     return ConsentState(agreed=agreed, answered=True, answered_at=answered_at)
 

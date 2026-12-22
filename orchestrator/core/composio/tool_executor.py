@@ -32,6 +32,7 @@ from core.composio.post_gate import refused_result
 from core.composio.resolved_action import post_action_refusal  # P256-FIX-RVW-3: + the click on a resolved send
 from core.composio import upload_spec
 from core.composio.linkedin_image_workaround import leaves_its_images_to_the_direct_api
+from core.composio.room_files import no_workspace_files_in_a_room  # PRD-289 §5.6
 
 logger = logging.getLogger(__name__)
 
@@ -385,6 +386,7 @@ class ComposioToolExecutor:
             app_name=app_name, upload_params=upload_params, way_through=way_through,
         )
 
+    @no_workspace_files_in_a_room  # PRD-289 §5.6: in a room, no file from the workspace's volume
     async def execute(
         self,
         action: str,
@@ -414,6 +416,16 @@ class ComposioToolExecutor:
             Execution result in standard format
         """
         start_time = time.time()
+
+        from core.composio.gate import composio_disabled_reason
+
+        disabled_reason = composio_disabled_reason()
+        if disabled_reason is not None:
+            return {
+                "success": False,
+                "error": disabled_reason,
+                "action": str(action or "").strip(),
+            }
 
         # Normalize action and derive app name
         action = str(action or "").strip()

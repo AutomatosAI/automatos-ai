@@ -257,7 +257,13 @@ def test_answer_parses_redacted_and_mixed_reasoning_content_cleanly():
     })
     assert mixed["content"] == "Done"
     assert mixed["reasoning"] == "Step 1\n\nStep 2"
-    assert len(mixed["reasoning_blocks"]) == 4
+    assert mixed["reasoning_blocks"] == [
+        {"reasoningContent": {"reasoningText": {"text": "Step 1"}}},
+        {"reasoningContent": {"redactedContent": "YWJj"}},
+        {"reasoningContent": {"reasoningText": {"text": None}}},
+        {"reasoningContent": {"reasoningText": {"text": "Step 2"}}},
+        {"text": "Done"},
+    ]
 
 
 def test_ergo_tool_loop_replays_reasoning_content_blocks_unmodified_across_turns():
@@ -296,8 +302,8 @@ def test_ergo_tool_loop_replays_reasoning_content_blocks_unmodified_across_turns
 
     messages = [{"role": "user", "content": "Weather in Paris?"}]
     turn1 = asyncio.run(provider.generate_response(messages, tools=tools))
-    assert turn1.reasoning_blocks is not None
-    assert len(turn1.reasoning_blocks) == 2
+    assert [list(block) for block in turn1.reasoning_blocks] == [
+        ["reasoningContent"], ["reasoningContent"], ["text"], ["toolUse"]]
 
     assistant_msg = _build_assistant_tool_message(turn1.tool_calls, turn1.content, turn1.reasoning_blocks)
     assert assistant_msg["reasoning_blocks"] == turn1.reasoning_blocks
@@ -394,8 +400,7 @@ def test_with_workload_identity_a_keyless_bedrock_model_resolves_and_signs_with_
     from config import config
     from core.llm.key_resolver import is_workload_identity, resolve_provider_key
 
-    monkeypatch.setitem(sys.modules, "core.credentials.resolver", types.SimpleNamespace(
-        get_credential_resolver=lambda: types.SimpleNamespace(get_credential_field=lambda *a, **k: None)))
+    monkeypatch.setattr("core.llm.install_credentials.install_credential_data", lambda _name: {})
     monkeypatch.setitem(sys.modules, "core.llm.workspace_keys",
                         types.SimpleNamespace(get_platform_workspace_key=lambda *_a, **_k: None))
     monkeypatch.setattr(config, "AWS_USE_WORKLOAD_IDENTITY", True)

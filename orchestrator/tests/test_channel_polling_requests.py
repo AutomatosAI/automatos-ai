@@ -64,6 +64,7 @@ class _Driver:
     """A polling-capable driver that records every platform call."""
 
     calls: list = []
+    required_config = (("bot_token", "Bot Token", ""),)
 
     def default_mode(self):
         return ConnectivityMode.POLLING
@@ -203,7 +204,8 @@ def _list_row(status):
     return SimpleNamespace(
         id=CHANNEL, platform="telegram", status=status, mode="polling", webhook_url=None,
         last_verified=None, last_error=None, metadata={}, config={}, default_agent_id=None,
-        message_count=0, last_activity_at=None, created_at=None,
+        message_count=0, last_activity_at=None, created_at=None, last_test_at=None, last_test_ok=None,
+        set_at=None, default_agent_name=None, set_by_name=None, first_of_platform=True,
     )
 
 
@@ -217,7 +219,7 @@ def test_the_list_reports_the_owners_running_poller_and_writes_nothing(monkeypat
     out = channels_api.list_channels(ctx=CTX, db=db)
 
     assert out[0]["status"] == "active", "a poller running on the polling worker reads as active anywhere"
-    assert len(db.calls) == 1 and db.calls[0][0].startswith("SELECT"), "the list must not write the row back"
+    assert all(sql.startswith("SELECT") for sql, _ in db.calls), "the list must not write the row back"
     assert db.commits == 0
 
 

@@ -7,8 +7,8 @@ and (under starlette 0.41.3) every forged Host header added a counter series and
 a histogram family that lived until the next restart.
 
 - every vendored copy is byte-identical to services/shared;
-- the FastAPI middleware (agent-opt-worker) and the Starlette middleware
-  (workspace-worker) label by route template, with one "unmatched" label for
+- the FastAPI middleware and the Starlette middleware (workspace-worker)
+  label by route template, with one "unmatched" label for
   paths no route matches, and an "OTHER" method for non-standard methods;
 - the worker's /metrics answers 200 with prometheus_client's own content type
   (PRD-262 US-045: aiohttp raised on the charset in it, so the worker's /metrics was
@@ -56,7 +56,7 @@ def _labels(module, service: str, label: str) -> set[str]:
 
 def test_every_vendored_copy_is_byte_identical_to_services_shared():
     copies = _vendored_copies()
-    assert {p.parent.name for p in copies} >= {"agent-opt-worker", "workspace-worker"}
+    assert {p.parent.name for p in copies} >= {"workspace-worker"}
     source = SHARED.read_bytes()
     differ = [str(p.relative_to(ROOT)) for p in copies if p.read_bytes() != source]
     assert not differ, (

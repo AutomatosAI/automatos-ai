@@ -88,13 +88,13 @@ Sources: `orchestrator/core/models/__init__.py:1-23`, `orchestrator/core/models/
 
 ## 2. Core Entity Models & JSONB Handling
 
-### LLM Registry and Workspace Installs
+### LLM Registry and Workspace Model Rows
 
-`LLMModel` maps to `llm_models`. Its columns describe model identity and serving provider, capabilities, token limits, supported features, costs, status, marketplace metadata, and timestamps. `capabilities` and `recommended_for` use SQLAlchemy `JSON`; these declarations are not PostgreSQL `JSONB` columns in the shown model excerpt. The model also declares a uniqueness constraint on `(serving_provider, model_id)`. [orchestrator/core/models/core.py:55-65](), [orchestrator/core/models/core.py:67-119]()
+`LLMModel` maps to `llm_models`, one row per route. Its columns describe model identity and serving provider, token limits, supported features (tool calling, vision, JSON output, reasoning, the inputs it accepts), costs, status, the suggested-model mark, and timestamps. The columns `capabilities`, `recommended_for`, `install_count` and `is_featured` are still mapped and written, and no code reads them (PRD-287 US-505). The model declares a uniqueness constraint on `(serving_provider, model_id, workspace_id)`, with NULLs not distinct, so the install holds a name once. [orchestrator/core/models/core.py:58-128]()
 
 `LLMModel.workspace_id` is a nullable UUID foreign key to `workspaces.id`, allowing the model row to be workspace-scoped or system-wide. Its `workspace_installs` relationship points to `WorkspaceModel` through `back_populates="model"` and uses `cascade="all, delete-orphan"`. [orchestrator/core/models/core.py:120-124]()
 
-`WorkspaceModel` maps to `workspace_models`. It records a required workspace foreign key and a required model foreign key, both configured with `ON DELETE CASCADE`, plus installation time, active state, and source. [orchestrator/core/models/core.py:127-136]()
+`WorkspaceModel` maps to `workspace_models`: a workspace's own row for a model. It records a required workspace foreign key and a required model foreign key, both configured with `ON DELETE CASCADE`, plus the time it was written, active state, source, and the workspace's approval state for the model (a quarantine, or the roles it is approved for). Nothing has to be added to a workspace before a model is chosen: a model with no row is not restricted. While the owner's limit is on, the workspace's active rows are the models it may choose. Only the limit's routes add a row (`services/model_limit_list.py`). [orchestrator/core/models/core.py:131-150]()
 
 The central model module defines two association tables. `agent_skills` links agents and skills, stores a required attachment priority, and enforces uniqueness for `(agent_id, skill_id)`. `workflow_agents` links workflows to agents. [orchestrator/core/models/core.py:36-49]()
 
@@ -114,8 +114,8 @@ The migration test verifies that the `HarnessTaskLedger` ORM model and its Alemb
 
 ```mermaid
 erDiagram
-    workspaces ||--o{ workspace_models : "workspace installs"
-    llm_models ||--o{ workspace_models : "model installed"
+    workspaces ||--o{ workspace_models : "approval or limit row"
+    llm_models ||--o{ workspace_models : "model row"
     workspaces ||--o{ harness_runs : "workspace run history"
     workspaces ||--o{ harness_task_ledger : "workspace change ledger"
 
@@ -124,7 +124,7 @@ erDiagram
         string provider
         string serving_provider
         string model_id
-        json capabilities
+        boolean is_suggested
         uuid workspace_id FK
     }
 
@@ -168,15 +168,15 @@ Sources: `orchestrator/core/models/core.py:55-95`, `orchestrator/core/models/cor
 
 The shown models use `workspace_id` foreign keys to express tenant ownership. `LLMModel.workspace_id` is nullable; `WorkspaceModel.workspace_id`, `HarnessRun.workspace_id`, and `HarnessTaskLedger.workspace_id` are required and configured to cascade when the referenced workspace is deleted. [orchestrator/core/models/core.py:120-133](), [orchestrator/core/models/harness.py:61-66](), [orchestrator/core/models/harness.py:107-110]()
 
-`WorkspaceModel.model_id` references `llm_models.id` with `ON DELETE CASCADE`. The `LLMModel.workspace_installs` ORM relationship connects the model row to its install rows using the `model` back-reference. [orchestrator/core/models/core.py:120-124](), [orchestrator/core/models/core.py:127-136]()
+`WorkspaceModel.model_id` references `llm_models.id` with `ON DELETE CASCADE`. The `LLMModel.workspace_installs` ORM relationship connects the model row to the workspaces' rows of it using the `model` back-reference. [orchestrator/core/models/core.py:120-124](), [orchestrator/core/models/core.py:127-136]()
 
 The HARNESS backfill implementation illustrates a workspace-scoped data migration: it imports records per workspace and ISO week, leaves an existing `(workspace, week)` run alone, and scopes its operations to a selected workspace when requested. Its tests verify that a second apply does not duplicate imported weeks. [orchestrator/scripts/harness_backfill_runs.py:8-23](), [orchestrator/scripts/harness_backfill_runs.py:35-46](), [orchestrator/tests/test_prd263_harness_backfill_runs.py:94-110]()
 
-**Natural Language Space to Code Entity Mapping: workspace installs a model**
+**Natural Language Space to Code Entity Mapping: a workspace's row for a model**
 
 ```mermaid
 flowchart LR
-    InstallConcept["Workspace installs a model"]
+    InstallConcept["A workspace's approval or limit row for a model"]
     WorkspaceModel["WorkspaceModel"]
     WorkspaceFK["workspace_id"]
     WorkspaceTable["workspaces.id"]

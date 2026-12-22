@@ -343,7 +343,7 @@ def push(monkeypatch):
     state = {"ctx": _operator(), "member": True, "db": _Staged()}
     answered = consent.ConsentState(agreed=True, answered=True, answered_at="2026-11-21T09:00:00+00:00")
     monkeypatch.setattr(admin_mod, "_is_member_in", lambda db, ctx, roles: state["member"])
-    monkeypatch.setattr(consent, "set_push_consent", lambda db, agreed: answered)
+    monkeypatch.setattr(consent, "set_push_consent", lambda db, agreed, saved_by=None: answered)
     monkeypatch.setattr(consent, "consent_state", lambda: answered)
     app = FastAPI()
     app.include_router(push_api.router)

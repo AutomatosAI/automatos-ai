@@ -36,7 +36,10 @@ app binary can talk to hosted Studio and to a self-hosted install alike:
   ``CALIBRATION_ENABLED`` is on (PRD-268 K15, K21: it ships off); ``turn_timing`` only while
   ``CHAT_TURN_TIMING_ENABLED`` is on, so turning it off also stops phones sending ``turnRef``;
   ``spoken_unit_ends`` only while ``SPOKEN_MODE_UNIT_ENDS`` is on, and ``tts_first_clause`` only
-  with ``VOICE_TTS_URL`` and while ``VOICE_TTS_FIRST_CLAUSE`` is on (both ship off).
+  with ``VOICE_TTS_URL`` and while ``VOICE_TTS_FIRST_CLAUSE`` is on (both ship off); ``rooms``
+  only while ``ROOMS_ENABLED`` is on (PRD-289 Wave 4, US-401: every room route answers 404 while it is
+  off). A capability whose feature spans several routes names them all in ``CAPABILITY_ROUTE_SETS``
+  (a test checks each against the app's routes); ``CAPABILITY_ROUTES`` holds the first.
 
 Names and capabilities only, never a secret: the publishable key is the one key in the body,
 and it is public by design (the web app ships it in its bundle). A misconfigured address or
@@ -85,6 +88,11 @@ def spoken_unit_ends_enabled() -> bool:
     return config.SPOKEN_MODE_UNIT_ENDS
 
 
+def rooms_enabled() -> bool:
+    """Whether this install has rooms switched on (PRD-289): the room routes answer 404 while it is off."""
+    return bool(config.ROOMS_ENABLED)
+
+
 def first_clause_enabled() -> bool:
     """Whether phones may ask the server voice for a long first sentence's first clause alone."""
     return voice_tts_configured() and config.VOICE_TTS_FIRST_CLAUSE
@@ -117,19 +125,38 @@ def first_clause_enabled() -> bool:
 # ends the text so far has ended; listed only while SPOKEN_MODE_UNIT_ENDS is true.
 # tts_first_clause: the phone may ask for the first clause of a long first sentence as its own
 # speech request; listed only with VOICE_TTS_URL and while VOICE_TTS_FIRST_CLAUSE is true.
+# menu: core serves the menu (PRD-288 US-105, §9.4): core's entries, then a section for each module
+# the caller may see. modules: the modules this install knows, with their states for the caller's
+# workspace (US-101). Both are listed in every edition; which modules an install has is told only
+# to a signed-in member, through those routes, never here (D22).
+# module_records: a module's records, read and written by the caller's keys (PRD-288 §11.3).
+# module_pages: a module's described page, its document as this caller sees it (§11.6, §11.8).
+# Both are listed in every edition, as menu and modules are.
+# rooms: team chat with people and agents (PRD-289 Wave 4, US-401): the person's rooms, a room with its
+# members, its messages, posting, the members, leaving and muting (CAPABILITY_ROUTE_SETS["rooms"]). Listed
+# only while ROOMS_ENABLED is on. The app registers the room_mention push category only when this is listed.
+# studio_look: the Studio look the person sees, workspace's and their own resolved, as data (PRD-301 §4.9:
+# tokens per tone, fonts by id, shape, density and motion); the app paints it over its Studio style under
+# Studio, and keeps plain Studio when this isn't listed. Listed in every edition.
 CAPABILITY_ROUTES: Mapping[str, Tuple[str, str]] = MappingProxyType({
     "approval_view": ("GET", "/api/v1/approval-grants/{grant_id}/view"),
     "brief": ("POST", "/api/proactive/brief/open"),
     "calibration": ("POST", "/api/auto/calibration"),
     "digest": ("GET", "/api/notification-preferences"),
     "digest_now": ("POST", "/api/v1/mobile/digest/now"),
+    "menu": ("GET", "/api/menu"),
     "mobile_theme": ("GET", "/api/themes/mobile/{install_id}"),
+    "module_pages": ("GET", "/api/modules/{module_id}/pages/{page_id}"),
+    "module_records": ("GET", "/api/modules/{module_id}/records"),
+    "modules": ("GET", "/api/modules"),
     "push": ("POST", "/api/v1/mobile/devices"),
     "readiness": ("GET", "/api/readiness"),
     # PRD-266 §4.8 US-016a: "Report this" on an AI reply; the app offers it only when this is listed.
     "report_content": ("POST", "/api/v1/reports"),
+    "rooms": ("GET", "/api/rooms"),
     "spoken_mode": ("POST", "/api/chat"),
     "spoken_unit_ends": ("POST", "/api/chat"),
+    "studio_look": ("GET", "/api/themes/studio-look/resolved"),
     "suggestion_push": ("POST", "/api/v1/mobile/devices"),
     "suggestions": ("GET", "/api/proactive/suggestions"),
     "tts": ("POST", "/api/voice/speech"),
@@ -141,12 +168,31 @@ CAPABILITY_ROUTES: Mapping[str, Tuple[str, str]] = MappingProxyType({
 # check that says it is. The others are listed whenever this build runs.
 CONFIGURED_CAPABILITIES: Mapping[str, Callable[[], bool]] = MappingProxyType({
     "calibration": calibration_enabled,
+    "rooms": rooms_enabled,
     "spoken_unit_ends": spoken_unit_ends_enabled,
     "suggestion_push": suggestion_push_enabled,
     "tts": voice_tts_configured,
     "tts_first_clause": first_clause_enabled,
     "turn_timing": turn_clock.enabled,
 })
+
+
+# The room routes the app calls (api/rooms.py, api/rooms_members.py), in the (method, path) shape of
+# CAPABILITY_ROUTES: the list, a room (its members are in it), its messages, posting, adding and removing
+# a member, leaving, and muting and unmuting.
+ROOM_ROUTES: Tuple[Tuple[str, str], ...] = (
+    ("GET", "/api/rooms"),
+    ("GET", "/api/rooms/{room_id}"),
+    ("GET", "/api/rooms/{room_id}/messages"),
+    ("POST", "/api/rooms/{room_id}/messages"),
+    ("POST", "/api/rooms/{room_id}/members"),
+    ("DELETE", "/api/rooms/{room_id}/members"),
+    ("POST", "/api/rooms/{room_id}/leave"),
+    ("POST", "/api/rooms/{room_id}/mute"),
+    ("DELETE", "/api/rooms/{room_id}/mute"),
+)
+# A capability whose feature spans several routes -> every route it names, its CAPABILITY_ROUTES entry first.
+CAPABILITY_ROUTE_SETS: Mapping[str, Tuple[Tuple[str, str], ...]] = MappingProxyType({"rooms": ROOM_ROUTES})
 
 
 class DiscoveryUnavailable(RuntimeError):
@@ -241,7 +287,9 @@ def build_discovery(request_base_url: str) -> Dict[str, Any]:
 
 __all__ = [
     "CAPABILITY_ROUTES",
+    "CAPABILITY_ROUTE_SETS",
     "CONFIGURED_CAPABILITIES",
+    "ROOM_ROUTES",
     "DISCOVERY_SCHEMA",
     "DiscoveryUnavailable",
     "build_discovery",

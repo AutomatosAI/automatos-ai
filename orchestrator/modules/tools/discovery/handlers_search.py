@@ -9,7 +9,12 @@ from uuid import UUID
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from modules.tools.discovery.memory_off import off_when_nothing_is_found
+from modules.tools.discovery.memory_key_reads import readable_by_a_key, reads_as_a_key  # PRD-299 US-103
+from modules.tools.discovery.memory_off import (
+    MemoryReadFailed, as_read, durable_memory_off_answer, failed_read_answer, off_when_nothing_is_found,
+)
+from modules.tools.discovery.memory_owner import DRIVER  # the server-injected users.id of who drives the turn
+from modules.tools.discovery.room_reads import seen_in_a_room  # PRD-289 §5.6
 
 logger = logging.getLogger(__name__)
 
@@ -35,10 +40,15 @@ def chat_search_terms(query: str) -> List[str]:
     return [word.translate(_LIKE_SPECIALS) for word in words if word][:CHAT_SEARCH_TERMS]
 
 
+# What a memory tool answers when the store fails: a fixed sentence; the store's own error goes to the log.
+MEMORY_SEARCH_FAILED = "Memory search error: the memory service failed."
+MEMORY_STORE_UNAVAILABLE = "Memory service unavailable."
 # How much of each memory a search answer repeats; how many of the workspace's agents it reads.
 MEMORY_CHARS = 150
 AGENTS_SEARCHED = 5
 AGENT_MEMORIES = 5
+# How many memories one browse reads, as GET /api/memory caps a page.
+BROWSE_DEFAULT, BROWSE_MAX = 20, 200
 
 
 def _bounded(raw: Any, default: int, top: int) -> int:
@@ -55,9 +65,11 @@ async def search_memory(db: Session, workspace_id: UUID, params: Dict[str, Any])
 
     F325 (night 9b): a memory that names an agent's report or output as where a fact
     came from is left out, and the answer says how many were
-    (modules/memory/agent_sources)."""
+    (modules/memory/agent_sources). PRD-206 Q7: a memory private to a person is read only on a turn
+    that person drives (``services.memory_reader``, the rule ``GET /api/memory/search`` reads by)."""
     from modules.memory.agent_sources import agents_document_names, owners_memories
     from modules.memory.unified_memory_service import get_unified_memory_service
+    from services.memory_reader import readable_by_person
 
     query = params.get("query", "").strip()
     if not query:
@@ -66,13 +78,17 @@ async def search_memory(db: Session, workspace_id: UUID, params: Dict[str, Any])
     try:
         service = get_unified_memory_service()
         if not service.is_durable_configured:
-            return {"success": False, "error": "Memory service not configured (QDRANT_URL empty)"}
-        found, scanned, total_agents = await _memories_in_tiers(db, service, workspace_id, query, limit)
+            return durable_memory_off_answer()
+        in_tiers, scanned, total_agents = await _memories_in_tiers(db, service, workspace_id, query, limit)
+        found = readable_by_person(in_tiers, params.get(DRIVER))
         kept = owners_memories(found, agents_document_names(db, workspace_id))
         return _memory_search_answer(query, kept, limit, (scanned, total_agents), len(found) - len(kept))
-    except Exception as e:
+    except MemoryReadFailed as failed:  # the service logged the store's error; this names the read
+        logger.warning("[PlatformExecutor] Memory search: the store failed the read of %s", failed)
+        return await failed_read_answer(service, MEMORY_SEARCH_FAILED)
+    except Exception:
         logger.exception("[PlatformExecutor] Memory search failed")
-        return {"success": False, "error": f"Memory search error: {e}"}
+        return {"success": False, "error": MEMORY_SEARCH_FAILED}
 
 
 async def _memories_in_tiers(db: Session, service: Any, workspace_id: UUID, query: str,
@@ -83,17 +99,20 @@ async def _memories_in_tiers(db: Session, service: Any, workspace_id: UUID, quer
     from core.models.core import Agent
 
     ws_id = str(workspace_id)
-    global_results = await service.search_long_term(workspace_id=ws_id, query=query, limit=limit)
+    global_results = as_read(
+        await service.search_long_term(workspace_id=ws_id, query=query, limit=limit), "the workspace's memories")
+    if reads_as_a_key():  # PRD-299 US-103: the workspace's tier alone, as GET /api/memory/search gives a key
+        return [{**m, "_tier": "global"} for m in readable_by_a_key(global_results)], 0, 0
     agents = db.query(Agent.id).filter(Agent.workspace_id == workspace_id).limit(AGENTS_SEARCHED).all()
     total_agents = int(db.query(func.count(Agent.id)).filter(Agent.workspace_id == workspace_id).scalar() or 0)
     batches = await asyncio.gather(*[
         service.search_long_term(workspace_id=ws_id, query=query, agent_id=aid, limit=AGENT_MEMORIES)
         for (aid,) in agents
     ]) if agents else []
-    found = [{**m, "_tier": "global"} for m in (global_results or []) if isinstance(m, dict)]
+    found = [{**m, "_tier": "global"} for m in global_results if isinstance(m, dict)]
     for (aid,), batch in zip(agents, batches):
-        found += [{**m, "_tier": f"agent-{aid}"} for m in (batch or []) if isinstance(m, dict)]
-    return found, len(agents), total_agents
+        found += [{**m, "_tier": f"agent-{aid}"} for m in as_read(batch, f"agent {aid}'s memories") if isinstance(m, dict)]
+    return seen_in_a_room(found), len(agents), total_agents  # PRD-289 §5.6: a room's turn has no viewer
 
 
 def _memory_search_answer(query: str, kept: List[Dict[str, Any]], limit: int, agents_read: Tuple[int, int],
@@ -129,6 +148,8 @@ async def _asking_persons_rules(workspace_id: str, params: Dict[str, Any]) -> Tu
     from modules.context.sections.memory import owners_rule_rows
     from modules.memory.forget import subject_of
 
+    if reads_as_a_key():  # PRD-299 US-103: a key's turn is no person's, so it reads no one's standing rules
+        return [], {}
     try:
         return await owners_rule_rows(workspace_id, subject_of(params.get("_driving_user_id"))), {}
     except Exception:  # noqa: BLE001 — logged; the browse answers without them, and says so
@@ -141,14 +162,17 @@ async def browse_memories(db: Session, workspace_id: UUID, params: Dict[str, Any
     """Browse/search durable memories. F325 (night 9b): one that names an agent's report
     or output as where a fact came from is left out, and the answer says how many were.
     P256-FIX-N14-4: with no query, the asking person's standing rules come first, each with
-    the id platform_delete_memory takes (the same read the prompt's block makes)."""
+    the id platform_delete_memory takes (the same read the prompt's block makes). PRD-206 Q7: a
+    memory private to a person is listed only on a turn that person drives (``services.memory_reader``,
+    the rule ``GET /api/memory`` reads by)."""
     try:
         from modules.memory.agent_sources import agents_document_names, left_out_note, owners_memories
         from modules.memory.unified_memory_service import get_unified_memory_service
+        from services.memory_reader import readable_by_person
 
         service = get_unified_memory_service()
         ws_id = str(workspace_id)
-        limit = params.get("limit", 20)
+        limit = max(1, _bounded(params.get("limit"), BROWSE_DEFAULT, BROWSE_MAX))
         query = params.get("query")
 
         if query:
@@ -159,7 +183,9 @@ async def browse_memories(db: Session, workspace_id: UUID, params: Dict[str, Any
             results = await service.get_all_memories(
                 workspace_id=ws_id, limit=limit,
             )
-        found = [m for m in (results or []) if isinstance(m, dict)]
+        results = as_read(results, "the workspace's memories")
+        # PRD-299 US-103: on a key's turn, what GET /api/memory gives a key; PRD-206 Q7: else the person's own
+        found = readable_by_person(readable_by_a_key(results), params.get(DRIVER))
         kept = owners_memories(found, agents_document_names(db, workspace_id))
         rules, unread = ([], {}) if query else await _asking_persons_rules(ws_id, params)
         rule_ids = {str(r.get("id")) for r in rules}
@@ -183,9 +209,12 @@ async def browse_memories(db: Session, workspace_id: UUID, params: Dict[str, Any
             **left_out_note(len(found) - len(kept)),
             **unread,
         }
-    except Exception as e:
+    except MemoryReadFailed as failed:  # the service logged the store's error; this names the read
+        logger.warning("[PlatformExecutor] browse_memories: the store failed the read of %s", failed)
+        return await failed_read_answer(service, MEMORY_STORE_UNAVAILABLE)
+    except Exception:
         logger.exception("[PlatformExecutor] browse_memories failed")
-        return {"success": False, "error": f"Memory service unavailable: {str(e)[:200]}"}
+        return {"success": False, "error": MEMORY_STORE_UNAVAILABLE}
 
 
 async def delete_memory(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -193,13 +222,20 @@ async def delete_memory(db: Session, workspace_id: UUID, params: Dict[str, Any])
     this workspace it was stored. P256-FIX-N14-4: the store reads the point's own namespace (the
     old check looked for the id among the first 500 rows and missed every newer one); a private
     memory is deleted only for its owner (the server's ``_driving_user_id``, never the model's)."""
-    from modules.memory.forget import forget, subject_of
+    from modules.memory.forget import NOT_FOUND_ERROR, forget, subject_of
+    from modules.tools.discovery.memory_key_writes import MEMORY_ID_REQUIRED, a_key_may_forget
 
     memory_id = params.get("memory_id")
     if not memory_id:
-        return {"success": False, "error": "memory_id is required"}
+        return {"success": False, "error": MEMORY_ID_REQUIRED}
     try:
+        from modules.memory.unified_memory_service import get_unified_memory_service
+
+        if not get_unified_memory_service().is_durable_configured:
+            return durable_memory_off_answer()
+        if not await a_key_may_forget(memory_id, workspace_id):  # PRD-299 US-201: only what the key reads
+            return {"success": False, "error": NOT_FOUND_ERROR}
         return await forget(str(memory_id), workspace_id, subject_of(params.get("_driving_user_id")))
     except Exception as e:
         logger.error("[PlatformExecutor] delete_memory failed: %s", e, exc_info=True)
-        return {"success": False, "error": f"Memory service unavailable: {str(e)[:200]}"}
+        return {"success": False, "error": MEMORY_STORE_UNAVAILABLE}

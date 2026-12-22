@@ -330,13 +330,9 @@ class DocumentGenerationService:
           3. No template → brand-aware block render of the legacy data shape
              (``blocks_from_legacy``). Replaces the old hardcoded fallback template.
         """
-        try:
-            from weasyprint import HTML
-        except ImportError:
-            raise ImportError(
-                "weasyprint is required for PDF generation. "
-                "Install with: pip install weasyprint>=62.0"
-            )
+        from core.utils.optional_deps import require_optional_module
+
+        HTML = require_optional_module("weasyprint", capability="PDF generation", package="weasyprint").HTML
 
         block_payload = getattr(template, "blocks", None) if template else None
         unresolved: list = []
@@ -413,7 +409,7 @@ class DocumentGenerationService:
                 data, self.db, workspace_id, brand_kit)
             paths = collect_variable_paths(block_doc)
             resolved = VariableResolver(self.db).resolve(workspace_id, user_id, paths, extra_data=data)
-            rendered = render_document_docx(block_doc, resolved.values, brand_kit, data=data)
+            rendered = render_document_docx(block_doc, resolved.values, brand_kit, data=data, workspace_id=workspace_id)
             # P2-09 S3: capture the render-honesty lists for the finalisation
             # gate in generate() — same unknown/unresolved split as the HTML path.
             unknown = list(resolved.unknown)
@@ -425,14 +421,13 @@ class DocumentGenerationService:
             )
 
         # Path 2: legacy uploaded .docx template via docxtpl.
-        try:
-            from docxtpl import DocxTemplate, InlineImage
-            from docx.shared import Mm
-        except ImportError:
-            raise ImportError(
-                "docxtpl is required for legacy .docx template generation. "
-                "Install with: pip install docxtpl>=0.18.0"
-            )
+        from core.utils.optional_deps import require_optional_module
+
+        docxtpl_mod = require_optional_module(
+            "docxtpl", capability="Legacy DOCX template generation", package="docxtpl"
+        )
+        DocxTemplate, InlineImage = docxtpl_mod.DocxTemplate, docxtpl_mod.InlineImage
+        from docx.shared import Mm
 
         if not os.path.exists(template.template_file_path):
             raise FileNotFoundError(
@@ -473,7 +468,7 @@ class DocumentGenerationService:
         if not data.get("columns"):
             raise ValueError("XLSX generation requires 'columns' in data.")
         output_path = self._output_path(workspace_id, title, "xlsx")
-        write_xlsx(output_path, title, data, brand_assets(self.db, workspace_id))
+        write_xlsx(output_path, title, data, brand_assets(self.db, workspace_id), workspace_id=workspace_id)
         return self._build_result(output_path, "xlsx", title, workspace_id)
 
     # ------------------------------------------------------------------

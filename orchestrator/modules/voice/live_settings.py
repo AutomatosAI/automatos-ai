@@ -20,10 +20,13 @@ shape: ``{enabled: bool, monthly_cap_minutes?: int, retell_voice_id?: str}``.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, Optional
+from typing import TYPE_CHECKING, Any, Dict, Optional
 
 from config import config
 from core.llm.manager import get_system_setting
+
+if TYPE_CHECKING:  # the model is imported where a row is written, as before
+    from core.models.system_settings import SavedBy
 
 VOICE_SETTINGS_CATEGORY = "voice"
 KEY_LIVE_ENABLED = "live_enabled"
@@ -68,13 +71,15 @@ def retell_credentials() -> RetellCredentials:
     )
 
 
-def set_voice_setting(db, key: str, value: str) -> None:
+def set_voice_setting(db, key: str, value: str, saved_by: Optional["SavedBy"] = None) -> None:
     """Write one ``voice.*`` system-settings row (the arm endpoint's pen).
 
     Rows are migration-seeded; if one is missing (fresh env), it is created
-    with the safe shape rather than silently skipped.
+    with the safe shape rather than silently skipped. A person's save
+    (``saved_by``) records when and who (PRD-293 §4.6); a write with none, a
+    system job's, records neither.
     """
-    from core.models.system_settings import SystemSetting
+    from core.models.system_settings import SystemSetting, mark_saved
 
     row = (
         db.query(SystemSetting)
@@ -93,6 +98,7 @@ def set_voice_setting(db, key: str, value: str) -> None:
         db.add(row)
     else:
         row.value = value
+    mark_saved(row, saved_by)
 
 
 @dataclass(frozen=True)

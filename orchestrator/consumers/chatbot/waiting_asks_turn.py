@@ -44,14 +44,17 @@ def waiting_note(asks: List[Dict[str, str]]) -> str:
 
 
 def _read(chat: Any, chat_id: Any) -> List[Dict[str, str]]:
-    """The chat's person's waiting cards, read in a savepoint; [] when there are none or they can't be read."""
+    """The chat's person's waiting cards, read in a savepoint; [] when there are none or they can't be read.
+    PRD-289 (§5.11): a room has no one person; its creator's cards are never read into a room's turn."""
     from core.models.core import Chat
+    from core.models.rooms import CHAT_KIND_ROOM
     from services.waiting_asks import waiting_asks
 
     try:
         with chat.db.begin_nested():
             row = (chat.db.query(Chat.user_id)
-                   .filter(Chat.id == uuid.UUID(str(chat_id)), Chat.workspace_id == chat.workspace_id).first())
+                   .filter(Chat.id == uuid.UUID(str(chat_id)), Chat.workspace_id == chat.workspace_id,
+                           Chat.kind != CHAT_KIND_ROOM).first())
             if row is None:
                 return []
             return waiting_asks(chat.db, chat.workspace_id, row[0], datetime.now(timezone.utc))

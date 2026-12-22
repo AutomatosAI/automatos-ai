@@ -1,8 +1,8 @@
 'use client'
 
 /**
- * PRD-286 Wave 3 (US-301, US-302) — the agent Tools tab: one component for the create modal, the
- * configuration modal and the configuration page, which each kept their own copy before.
+ * PRD-286 Wave 3 (US-301, US-302) — the agent Tools tab: one component, drawn by the agent page's Tools tab
+ * (PRD-291), where three agent screens each kept their own copy before.
  *
  * - The workspace's connected apps, with tick boxes; a tick is the app's id in the form's
  *   `tool_ids` (agent-tool.ts says which id).
@@ -17,10 +17,11 @@
 import { useCallback, useId, useRef } from 'react'
 import { Search } from 'lucide-react'
 
+import { TileGrid } from '@/components/shared/page/columns'
+import type { TileSize } from '@/components/shared/page/columns'
 import { ConnectControl } from '@/components/tools/connect-control'
 import { useCanConnectApps } from '@/components/tools/use-tools-connect'
 import { Input } from '@/components/ui/input'
-import { cn } from '@/lib/utils'
 import type { AgentAssignedTool, PickerApp } from './agent-tool'
 import { NO_APPS_CONNECTED, SEARCH_PLACEHOLDER } from './picker-copy'
 import { AppTickRow } from './picker-rows'
@@ -39,11 +40,29 @@ export interface AgentToolsPickerProps {
   readonly onChange: ToolIdsUpdate
   /** The agent's assigned apps from its read; none for a new agent. */
   readonly agentTools?: readonly AgentAssignedTool[]
-  /** Three columns on a wide screen (the configuration page); two otherwise. */
+  /**
+   * The agent page's Tools tab (PRD-291 §4.9a): the apps are tiles that fill the width at their smallest size, so
+   * four or five sit across a wide tab. Otherwise the tiles are the medium size. Either way the count of columns
+   * comes from the width the picker is given, never the window's.
+   */
   readonly wide?: boolean
+  /** A viewer's read: every tick box is disabled and nothing is hidden. */
+  readonly readOnly?: boolean
 }
 
 const NO_TOOLS: readonly AgentAssignedTool[] = []
+
+/**
+ * PRD-291 US-406: the magnifier sits over the search box's left padding. The box (`Input`) has `backdrop-blur`,
+ * which makes it a stacking context painted above an earlier positioned sibling of z-index auto, so without a
+ * z-index of its own the icon was painted under the box and showed only as a blurred square.
+ */
+export const SEARCH_ICON_CLASS = 'pointer-events-none absolute left-3 top-1/2 z-10 h-4 w-4 -translate-y-1/2 text-muted-foreground'
+
+/** The size of an app's tile: the smallest on the agent page's wide Tools tab. */
+export function pickerTileSize(wide: boolean): TileSize {
+  return wide ? 'small' : 'medium'
+}
 
 export function toggledIds(ids: readonly number[], id: number): number[] {
   return ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id]
@@ -81,7 +100,7 @@ function LoadingRows() {
   )
 }
 
-export function AgentToolsPicker({ selectedIds, onChange, agentTools = NO_TOOLS, wide = false }: AgentToolsPickerProps) {
+export function AgentToolsPicker({ selectedIds, onChange, agentTools = NO_TOOLS, wide = false, readOnly = false }: AgentToolsPickerProps) {
   const baseId = useId()
   const lists = usePickerLists(agentTools)
   const search = usePickerSearch(lists.listedNames)
@@ -115,7 +134,7 @@ export function AgentToolsPicker({ selectedIds, onChange, agentTools = NO_TOOLS,
   return (
     <div className="space-y-4" data-testid="agent-tools-picker">
       <div className="relative">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+        <Search className={SEARCH_ICON_CLASS} aria-hidden="true" data-testid="picker-search-icon" />
         <Input
           value={search.search}
           onChange={(event) => typeSearch(event.target.value)}
@@ -124,12 +143,12 @@ export function AgentToolsPicker({ selectedIds, onChange, agentTools = NO_TOOLS,
           className="pl-9"
         />
       </div>
-      <SearchResults search={search} connectFor={connectFor} />
+      <SearchResults search={search} connectFor={connectFor} tile={pickerTileSize(wide)} />
       <PickerNoticeLine notice={notice} />
       {lists.loading ? <LoadingRows /> : rows.length === 0 ? (
         <p className="text-sm text-muted-foreground py-4" data-testid="picker-empty">{NO_APPS_CONNECTED}</p>
       ) : (
-        <div className={cn('grid grid-cols-1 md:grid-cols-2 gap-4', wide && 'lg:grid-cols-3')}>
+        <TileGrid tile={pickerTileSize(wide)}>
           {rows.map((app) => (
             <AppTickRow
               key={`${app.name}-${app.id}`}
@@ -137,12 +156,13 @@ export function AgentToolsPicker({ selectedIds, onChange, agentTools = NO_TOOLS,
               inputId={`${baseId}-tool-${app.id}`}
               checked={selectedIds.includes(app.id)}
               onToggle={toggle}
+              disabled={readOnly}
               notConnected={notConnected.has(app.name)}
               expired={isExpired(app)}
               connect={notConnected.has(app.name) ? connectFor(app) : undefined}
             />
           ))}
-        </div>
+        </TileGrid>
       )}
     </div>
   )

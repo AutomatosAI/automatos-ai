@@ -83,8 +83,13 @@ def cap_left(db: Any, workspace_id: Any) -> Optional[int]:
     return None if cap is None else cap - spent_this_month(db, workspace_id)
 
 
-def under_cap(db: Any, workspace_id: Any) -> bool:
-    """Whether work may start: the workspace has no cap, or credits left under it."""
+def under_cap(db: Any, workspace_id: Any, funding: Any) -> bool:
+    """Whether work ``funding`` pays for may start: it isn't paid in credits (nothing is then read), or the
+    workspace has no cap, or credits left under it."""
+    from services.credits.routing import FUNDED_BY_CREDITS
+
+    if funding.funded_by != FUNDED_BY_CREDITS:
+        return True
     left = cap_left(db, workspace_id)
     return left is None or left > 0
 

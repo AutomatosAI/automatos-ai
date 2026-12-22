@@ -35,7 +35,7 @@ The following files were used as context for generating this page:
 - [frontend/components/marketplace/cloud/disclosure-dialog.tsx](../../frontend/components/marketplace/cloud/disclosure-dialog.tsx)
 - [frontend/components/marketplace/cloud/update-notices.tsx](../../frontend/components/marketplace/cloud/update-notices.tsx)
 - [frontend/lib/marketplace/cloud-install-gate.ts](../../frontend/lib/marketplace/cloud-install-gate.ts)
-- [frontend/components/settings/automatos-cloud-panel.tsx](../../frontend/components/settings/automatos-cloud-panel.tsx)
+- [frontend/components/settings/sections/cloud-sync/cloud-sync-section.tsx](../../frontend/components/settings/sections/cloud-sync/cloud-sync-section.tsx)
 - [frontend/lib/marketplace/cloud-files.ts](../../frontend/lib/marketplace/cloud-files.ts)
 - [frontend/csp-sources.js](../../frontend/csp-sources.js)
 - [frontend/components/marketplace/public/marketplace-page.tsx](../../frontend/components/marketplace/public/marketplace-page.tsx)
@@ -72,9 +72,10 @@ There are two places to press it:
   a type with none left out), "Not synced yet", or the last error in plain words. While a Sync runs the button
   shows a spinner; after it, a toast says what it brought, themes and items together ("2 new, 1 updated from
   Automatos Cloud", or "Nothing new from Automatos Cloud").
-- **Settings › Automatos Cloud:** the URL in use (read-only), the last success, the last check, the last error, the
-  last Sync's counts (new, updated, unchanged, refused; themes and items together), the themes held here from
-  Automatos Cloud, **Sync now**, and how to turn it off.
+- **Settings → Cloud sync** (`/settings/cloud-sync`, the install's operator): the URL in use (read-only), the
+  themes and the agents, Playbooks, packages and plugins held here from Automatos Cloud, and how to turn it off;
+  beside them, the last Sync (its success, check, error and counts: new, updated, unchanged, refused, themes and
+  items together) and **Sync now**. A status that could not be read says so, with the server's sentence and Retry.
 
 Nothing schedules a Sync. The button is the only way one runs, and a second press while one is running is answered
 "A Sync with Automatos Cloud is already running. Try again when it has finished."
@@ -241,8 +242,10 @@ doesn't define, at any depth, refuses the bundle, so only these cross:
 - **An agent:** its type, its prompt and whether it uses it, its persona by slug (only a shared persona), its model's
   id and provider, its skills by name and plugin, the Composio apps it uses, and its plugins by slug.
 - **A Playbook:** its steps (each step's own fields and its prompt template; a document step's title, format,
-  template and data), the agents its steps name (as a seeded agent's slug, another catalogue item, or a name only),
-  its inputs and outputs, its run settings and its apps.
+  template and data; a review step's gate, `review_gate`: the earlier step it sends the work back to and at most how
+  many times, which the install preview shows on that step), the agents its steps name (as a seeded agent's slug,
+  another catalogue item, or a name only), its inputs and outputs, its run settings and its apps. An install from
+  before review gates refuses a Playbook whose step carries one, and takes every other item as before.
 - **A package:** its slug, vertical tags, matching signals, members (each named by a seeded agent's slug or a
   seeded Playbook's template id, another catalogue item, a skill's name, a plugin's slug, a model's id or an app)
   and its setup: questions, connections, guide steps and report templates.
@@ -417,7 +420,7 @@ A theme package's cap is the theme host's own `THEME_MAX_PACKAGE_MB` (32 by defa
 
 Set `AUTOMATOS_CLOUD_URL=` (empty) in `envs/api.local`, then recreate the backend: `docker compose up -d backend`.
 
-- The Marketplace's button and Settings › Automatos Cloud disappear. The Sync route answers 409, and the status
+- The Marketplace's button and Settings › Cloud sync disappear. The Sync route answers 409, and the status
   route says `enabled: false`.
 - Listings already synced stay listed, and themes already installed keep running from their stored files.
 - Agents, Playbooks, packages and plugins already synced stay listed and can still be added, after their review:
@@ -543,7 +546,7 @@ the same page under a slim header, reading only the public routes (`components/m
 - **What a visitor sees:** the same page, read-only. The item and install counts (`/counts`), the Featured hero and
   rail and a **Popular** strip in place of the personal "Recommended for You" (`/featured`), the Themes storefront
   from the catalogue, with its web and phone screenshots, and the other tabs (Packages, Agents,
-  Playbooks, LLMs, and Capabilities' plugins and skills) from `GET /api/public/marketplace/<type>`, which answers
+  Playbooks, and Capabilities' plugins and skills) from `GET /api/public/marketplace/<type>`, which answers
   each type's approved Marketplace rows with display fields only. Nothing a workspace holds is shown: no installed
   marks, no update badges, no Publish form, no admin approve or reject, no GitHub import.
 - **The header:** the Automatos logo and **Studio** (both back to the Studio product site), **Sign in** and
@@ -573,7 +576,7 @@ the same page under a slim header, reading only the public routes (`components/m
 | The plugins from Automatos Cloud couldn't be read, so no plugin or item was added; the themes stand. | The plugin pass couldn't start. The themes of the same Sync are listed; the next Sync tries again. |
 | The items from Automatos Cloud couldn't be read, so none was added; the themes and plugins stand. | This install's record of its Cloud items couldn't be read, so no agent, Playbook or package was fetched. The next Sync tries again. |
 | The items from Automatos Cloud couldn't be saved, so none was added; the themes and plugins stand. / The items from Automatos Cloud failed unexpectedly, so none was added; the server log has the detail. | The item pass rolled back whole. The next Sync tries again. |
-| The Sync's plugin and item counts couldn't be saved; what it added stands. | What the Sync added stands, but the counts it recorded (Settings › Automatos Cloud) are the themes' only. |
+| The Sync's plugin and item counts couldn't be saved; what it added stands. | What the Sync added stands, but the counts it recorded (Settings › Cloud sync) are the themes' only. |
 | Nothing was added: you closed the review. | You closed a Cloud item's review without adding it. |
 | Couldn't check where this item comes from. Try again. | The Marketplace couldn't read which items came from Automatos Cloud, so it added nothing rather than skip the review. |
 | Open it in the Marketplace to see what it will use, then add it there. | A Cloud item was added from a page that can't show its review. |

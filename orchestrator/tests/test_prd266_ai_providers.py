@@ -74,9 +74,9 @@ def floor(db_session, seed_workspace, monkeypatch):
     monkeypatch.setattr(config, "EMBEDDING_PROVIDER", None)
     monkeypatch.setattr(config, "CLI_RUNTIME_ENABLED", False)
     monkeypatch.setattr(rerank_manager_mod, "get_rerank_manager", lambda: SimpleNamespace(is_available=lambda: False))
-    # The platform lane reads the credential store unscoped, so a row another test
-    # committed would count here: removed inside this test's transaction (its
-    # rollback restores it).
+    # A row of these names another test committed in the install's own workspace
+    # would count here: removed inside this test's transaction (its rollback
+    # restores it).
     every_name = [form.format(slug=slug) for slug in registry.all_slugs() for form in CREDENTIAL_NAME_FORMS]
     db_session.query(Credential).filter(Credential.name.in_(every_name)).delete(synchronize_session=False)
     return SimpleNamespace(db=db_session, ws=seed_workspace(), operator_ws=seed_workspace())
@@ -167,13 +167,15 @@ def test_an_operator_workspace_id_that_is_not_a_uuid_counts_nothing_and_breaks_n
 
 
 @pytest.mark.parametrize("form", CREDENTIAL_NAME_FORMS)
-def test_a_credential_store_row_under_each_of_the_resolver_names_counts(floor, form):
+def test_a_credential_store_row_under_each_of_the_resolver_names_counts(floor, form, monkeypatch):
+    monkeypatch.setattr(config, "PLATFORM_KEY_WORKSPACE_ID", floor.operator_ws)  # the install's own workspace
     _credential(floor.db, floor.operator_ws, form.format(slug="grok"))
 
     assert workspace_ai_providers(floor.db, floor.ws) == [{"id": "grok", "name": "Grok / xAI"}]
 
 
-def test_an_inactive_credential_store_row_does_not_count(floor):
+def test_an_inactive_credential_store_row_does_not_count(floor, monkeypatch):
+    monkeypatch.setattr(config, "PLATFORM_KEY_WORKSPACE_ID", floor.operator_ws)  # the install's own workspace
     _credential(floor.db, floor.operator_ws, "openai_api", active=False)
 
     assert _ids(floor) == []

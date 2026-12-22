@@ -34,7 +34,7 @@ def succeeded(pack_name: str, tool_name: str, operation: Operation, status_code:
         "success": True,
         PARTNER_KEY: _source(pack_name, tool_name, operation),
         "data": kept.data,
-        "metadata": {"source": f"GET {operation.path}", "status_code": status_code,
+        "metadata": {"source": f"{operation.method} {operation.path}", "status_code": status_code,
                      "truncated": kept.truncated, **counts},
     }
 

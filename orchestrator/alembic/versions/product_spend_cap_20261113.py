@@ -11,13 +11,13 @@ PRD-274 Wave 5, the spend cap proposed in #1520. Two additions, no row changed:
 only when missing, ``CREATE TABLE IF NOT EXISTS``. The downgrade drops both.
 
 Revision ID: product_spend_cap_20261113
-Revises: prd285_w4_models_per_workspace_20261202
+Revises: prd307_w1_workspace_budgets_20261222
 Create Date: 2026-11-13
 """
 from alembic import op
 
 revision = "product_spend_cap_20261113"
-down_revision = "prd285_w4_models_per_workspace_20261202"
+down_revision = "prd307_w1_workspace_budgets_20261222"
 branch_labels = None
 depends_on = None
 

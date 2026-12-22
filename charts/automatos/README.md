@@ -18,10 +18,12 @@ services, or anything you run yourself.
 | Resource | What it does |
 |---|---|
 | Job `<release>-migrate` | A `pre-install`/`pre-upgrade` hook running `docker-entrypoint.sh migrate`: waits for PostgreSQL, builds an empty database, migrates, seeds, and (local edition) creates the workspace and operator. A failure fails the install or upgrade. |
-| Deployment `<release>-api` | The API. It starts uvicorn with `AUTOMATOS_SKIP_MIGRATIONS=true`, so the image's entrypoint runs no boot step and the Job is the only thing that changes the schema. **One replica**: the in-process schedulers use a per-container lock, so a second replica would run every scheduled job twice. |
+| Deployment `<release>-api` | The API. It starts uvicorn with `AUTOMATOS_SKIP_MIGRATIONS=true`, so the image's entrypoint runs no boot step and the Job is the only thing that changes the schema. One replica by default; see "More than one API replica" below. |
 | Deployment `<release>-frontend` | The web app: the edition's own image, `frontend.image` (local) or `frontend.enterpriseImage` (enterprise), as `edition.authEdition` names. |
 | Deployment `<release>-worker` | The workspace worker (Code Canvas runtime). One pod, `Recreate` strategy. It runs as uid 1000 with no capability, and nothing in the container can gain privileges (`allowPrivilegeEscalation: false`). It re-owns nothing: the storage must hand its volume over writable by the pod's group (`fsGroup: 1000`), and it stops with a message that says so when it cannot write the volume. |
 | StatefulSet and Service `<release>-qdrant` (off by default) | The memory store: one Qdrant, with a disk of its own, reached by the API on port 6333. See [The memory store](#the-memory-store). |
+| NetworkPolicy `<fullname>-qdrant` (with `qdrant.enabled`, unless `qdrant.networkPolicy.enabled=false`) | Ingress-only policy selecting the memory store and allowing TCP 6333 strictly from this release's API pods; TCP 6334 and all other ports are denied from all pods (including API pods), and all other pods (in-namespace and cross-namespace) are denied. See [The memory store](#the-memory-store). |
+| Deployment and Service `<release>-sandbox-runner` (off by default, and to stay off for now) | The worker's optional command isolation. It cannot run commands on Kubernetes yet. See [Command isolation (sandbox runner)](#command-isolation-sandbox-runner). |
 | ServiceAccounts `<fullname>-api`, `<fullname>-frontend`, `<fullname>-worker`, `<fullname>-migrate`, and `<fullname>-qdrant` with the memory store | One account for each component, so a cloud role you tie to one reaches that component only (`<fullname>` is the prefix the chart puts on every resource's name: the release name, with `-automatos` added unless the release name already contains it (release `demo`: `demo-automatos`)). The migration Job's account is a hook that runs just before the Job. Helm deletes it once the hooks succeed; after a failed Job it can be left behind until the next install or upgrade replaces it. None of them mounts a token for the cluster's own API: nothing in Automatos calls it. |
 | PVC `<release>-workspaces` | Agent files: the worker reads and writes, the API reads. Kept on `helm uninstall`. Pods on several nodes need `ReadWriteMany` storage. Not created when either side names a claim of its own (`workspaces.api.existingClaim`, `workspaces.worker.existingClaim`). |
 | PVC `<release>-api-data` | The API's files at `/app/data`: uploads, brand files and generated documents. Kept on `helm uninstall`. With `ReadWriteOnce`, the default, every rollout stops the old API pod first, so the API is down until the new pod is ready. |
@@ -47,7 +49,7 @@ services, or anything you run yourself.
    | `REDIS_URL` | `redis://` is a plain connection. A Redis that requires TLS takes `rediss://`, and the server's certificate and host name are then checked against the image's trust store; nothing in the address can switch that check off. A user name (a Redis ACL user) goes before the password: `rediss://USER:PASSWORD@HOST:6379/0`. |
    | `API_KEY` | The platform API key. |
    | `CREDENTIAL_ENCRYPTION_KEY` | A Fernet key. **Keep it and back it up**: credentials saved in the app are encrypted with it, and every pod must share it. |
-   | `WORKER_INTERNAL_TOKEN` | Optional. Shared secret between the API and the worker. Required, in this Secret and the worker's, when the worker has a Secret of its own (`worker.existingSecret`). |
+   | `WORKER_INTERNAL_TOKEN` | Required while `worker.enabled` is true. Shared secret between the API and the worker (must hold the same value in `worker.existingSecret` when the worker uses its own Secret). |
    | `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` | Optional. For the worker's Code Canvas agent. |
    | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` | Optional. Object storage credentials, for S3 or for MinIO with `S3_ENDPOINT_URL` in `config`. |
    | `OIDC_CLIENT_SECRET` | The enterprise edition only, and required there: the application's client secret at your identity provider. |
@@ -70,7 +72,7 @@ services, or anything you run yourself.
    open http://localhost:3000
    ```
 
-LLM keys are added in the app (Settings → Model keys) and stored encrypted in the
+LLM keys are added in the app (Settings → Models) and stored encrypted in the
 database.
 
 ## Install a released version
@@ -112,6 +114,7 @@ See [`values.yaml`](values.yaml). The ones you're most likely to change:
 | `edition.enterprise.*` | empty | The enterprise edition's sign-in: [The enterprise edition](#the-enterprise-edition). |
 | `config` | optional services off | Extra non-secret settings for the API and the Job: a name `orchestrator/config.py` reads, e.g. `S3_ENDPOINT_URL`, `QDRANT_URL`. Rendering fails on `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` (they go in the Secret), on `DOCUMENT_UPLOAD_DIR` and `DOCUMENT_STORAGE_DIR` while `api.data` is on (and, while it is off under a read-only root, on either outside the API's scratch volumes), on `HOME` under the API's read-only root (the chart sets it), on `DATABASE_SSLMODE` and `DATABASE_SSLROOTCERT` (set `database.*`), on `OIDC_CLIENT_SECRET`, `OWN_MODEL_API_KEY` and `OWN_MODEL_EMBEDDING_API_KEY` (they go in the Secret), with `qdrant.enabled` on a non-empty `QDRANT_URL` (the chart sets it) and on `QDRANT_API_KEY` (it goes in the Secret), and in the enterprise edition on each setting `edition.enterprise` sets and on `SESSION_COOKIE_NAME` and `SESSION_CSRF_HEADER`. Quote `LOCAL_REMOTE_ACCESS`: YAML reads a bare `off` as `false`, which the API refuses. |
 | `config.LOG_FORMAT`, `config.LOG_LEVEL` | unset (text), `INFO` | The logs (PRD-282). `LOG_FORMAT: json` writes one JSON record per line from the API and the worker, each with its own service name; unset, every pod writes text as before. The migration Job is given both, but its output (the start script's lines, the migration tool's and the seed loader's) stays text at its own level. `LOG_LEVEL` is the API's level: `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL` (`WARN` and `FATAL` too), in any case; `DEBUG` is for a development install. The worker is not given it and keeps its image's `INFO`. Rendering stops on a `LOG_FORMAT` other than `text` or `json` and on a `LOG_LEVEL` the code does not read; at run time either would be the default, with one warning. |
+| `config.MODULES_ALLOWED` | unset | PRD-290: the ids of modules (`<namespace>.<slug>`, comma-separated) the install allows although they have a service or built-in part, such as a program of your own. Unset, only modules made of data parts are allowed. A registered provider and a hosted plan's list still answer first. An entry that is not a module id is ignored, with a warning in the API's log. |
 | `database.sslmode`, `database.caConfigMap`, `database.caKey` | empty, empty, `ca.crt` | TLS on every connection to PostgreSQL, from the API, the migration Job and the worker. `sslmode` sets `DATABASE_SSLMODE`; `verify-full` checks the server's certificate and its host name. `caConfigMap` names a ConfigMap you create in the release's namespace holding the CA that signed the server's certificate (for a managed database, the provider's bundle), under the key `caKey`, as a PEM file (the three read a file: libpq's `system` store is not used): the chart mounts it read-only at `/etc/automatos/database-ca` in all three and sets `DATABASE_SSLROOTCERT` to the file. It needs `sslmode` `verify-ca` or `verify-full`, and each of those needs it: rendering stops on one without the other. In the enterprise edition rendering stops unless `sslmode` is `verify-full` with `caConfigMap` (PRD-278 D-6), and its API refuses to start without `DATABASE_SSLMODE=verify-full`. The API enforces that rule itself; the worker and the migration step get it only from these values, so an enterprise install made without this chart must set `DATABASE_SSLMODE=verify-full` and `DATABASE_SSLROOTCERT` on all three. When you change the ConfigMap, the kubelet updates the mounted file after its sync delay (a minute or so); each new connection then trusts the new file, while a connection already open keeps its session until it closes, and a file with no certificate in it stops a pod at its next start. Keep the old and the new CA in one bundle until the server presents its new certificate, and restart the pods to be certain. All empty: nothing is set or mounted, and each connection behaves as before. Example: `kubectl -n automatos create configmap database-ca --from-file=ca.crt=<bundle>.pem`, then `--set database.sslmode=verify-full --set database.caConfigMap=database-ca`. The API holds two session-level advisory locks on this database, the scheduler's lock and the start-up lock its boot seeding takes, so a connection pooler in transaction mode, which hands each transaction a different server connection, cannot sit between the API and PostgreSQL: connect it directly, or through a pooler in session mode. |
 | `api.image.tag`, `frontend.image.tag`, `frontend.enterpriseImage.tag`, `worker.image.tag` | the chart's `appVersion` (`edge`) | Pin a `sha-…` or version tag for repeatable installs (below). |
 | `api.image.digest`, `frontend.image.digest`, `frontend.enterpriseImage.digest`, `worker.image.digest` | empty | `sha256:<64 hex>`: the pod runs `repository@digest`, that exact build, whatever the tag. |
@@ -121,7 +124,7 @@ See [`values.yaml`](values.yaml). The ones you're most likely to change:
 | `workspaces.storageClass`, `workspaces.accessModes` | cluster default, `ReadWriteMany` | |
 | `workspaces.api.existingClaim`, `workspaces.worker.existingClaim` | empty | A claim that already exists for that side of the agent-files volume; the chart then creates none. In one namespace, a claim named for either side serves both. With `worker.namespace`, both are required (below). |
 | `worker.namespace` | empty: the release's namespace | The worker's Deployment, Service and account go there, and the API's `WORKER_INTERNAL_URL` becomes `http://<fullname>-worker.<namespace>.svc:8081`. The release's own namespace counts as empty. See "The worker in a namespace of its own" below. |
-| `worker.existingSecret` | empty: `existingSecret` | The worker's own Secret, in the worker's namespace. The worker reads no other: `DATABASE_URL`, `REDIS_URL` and `WORKER_INTERNAL_TOKEN` (required), `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` and `OTEL_EXPORTER_OTLP_HEADERS` (optional). Set, `WORKER_INTERNAL_TOKEN` becomes required in `existingSecret` too, the same value. |
+| `worker.existingSecret` | empty: `existingSecret` | The worker's own Secret, in the worker's namespace. The worker reads no other: `DATABASE_URL`, `REDIS_URL` and `WORKER_INTERNAL_TOKEN` (required — the same value as in `existingSecret`), `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` and `OTEL_EXPORTER_OTLP_HEADERS` (optional). |
 | `api.data.enabled`, `api.data.size`, `api.data.storageClass`, `api.data.accessModes` | on, `10Gi`, cluster default, `ReadWriteOnce` | The API's files. Off, they're lost on every restart. `accessModes` can't change once the claim exists; more than one API replica needs a mode other than `ReadWriteOnce` or `ReadWriteOncePod`. The storage must honour the pod's `fsGroup`, or the API can't write here: some NFS-style drivers don't. |
 | `serviceAccount.create` | `true` | The chart creates one account for each component (above). `false`: it creates none, and each pod runs under the account `serviceAccount.<component>.name` names, or the namespace's `default`; several components may name the same one. |
 | `serviceAccount.api`, `.frontend`, `.worker`, `.migrate`, `.qdrant` (`.name`, `.annotations`) | `<fullname>-<component>`, none | `name` renames that account; `annotations` go on it alone, e.g. `eks.amazonaws.com/role-arn` or `iam.gke.io/gcp-service-account` on the API's. With `serviceAccount.create=true` each account needs a name of its own. Tying a role to an account is yours to do; a token a cloud's webhook projects for that role (EKS IRSA) is separate from the cluster token the chart turns off. |
@@ -132,6 +135,7 @@ See [`values.yaml`](values.yaml). The ones you're most likely to change:
 | `qdrant.storage.size`, `.storageClass`, `.accessModes` | `10Gi`, cluster default, `ReadWriteOnce` | The store's disk. None can change once the claim exists. The storage must honour the pod's `fsGroup` (1000). |
 | `qdrant.snapshots.sizeLimit` | unset: no limit | A size limit on the scratch volume snapshots are made in, e.g. `20Gi`. A snapshot can be as large as the data, and a pod over the limit is evicted. |
 | `qdrant.resources` | 100m CPU and 512Mi requested, 2Gi limit | Qdrant keeps vectors in memory by default: size the limit to the memories you keep. |
+| `qdrant.networkPolicy.enabled` | `true` | Renders an ingress-only `NetworkPolicy` for Qdrant when `qdrant.enabled` is true, allowing TCP 6333 strictly from this release's API pods. TCP 6334 and all ports other than TCP 6333 are denied from all pods (including API pods), and all other pods (in-namespace and cross-namespace) are denied. Set `false` to opt out. |
 | `ingress.*` | off | |
 | `otel.enabled`, `otel.endpoint` | off | OpenTelemetry traces from the API, the worker and the web app's server side, and the API's GenAI metrics, over OTLP/HTTP to your collector ([`deploy/otel/`](../../deploy/otel/) has a reference config). Headers for the endpoint go in the Secret as `OTEL_EXPORTER_OTLP_HEADERS`. `otel.samplerRatio` keeps a share of new traces; `otel.resourceAttributes` adds to the pod and namespace names on every span. |
 | `sessionMode.enabled` | off | Session mode: your own Claude Code, Codex or Copilot sessions as agents, through the CLI host on your machine. Local edition only. Each session's files are uploaded into the workspace volume; the projects folder isn't browsable on a cluster. With the ingress on, `/api/v1/cli-hosts` gets its own Ingress (`sessionMode.ingressAnnotations`, a 64 MB body limit for ingress-nginx). |
@@ -154,7 +158,7 @@ Every container's root file system is read-only, so what runs stays what was rel
 
 Each component's `readOnlyRootFilesystem` value turns it off for that component alone; the memory store has none. A path of your own in `config` (a temporary folder, a log file) has to be under one of these, or the API cannot write it.
 
-CI installs the chart into a kind cluster on every change to the chart (Markdown aside) or to an image's start-up (`.github/workflows/chart.yml`, `deploy/kind/strict.sh`), with the values in `deploy/kind/strict-values.yaml`, whose header lists what they turn on and what they do not exercise. The worker runs there in a namespace of its own, with a Secret of its own and the agent-files volume as two claims on one folder, as "The worker in a namespace of its own" below describes; the release's namespace and the worker's both enforce "restricted", and every pod must become ready. The worker must run as uid 1000 and write its volume, and the API must read what it wrote through its own claim. Every pod the release makes, the migration Job's included, must also be admitted by a second namespace that enforces "restricted", as a dry run, so a refusal names the pod and its violations. Every container and init container of those pods must set `readOnlyRootFilesystem: true` in its spec, and in the API, the web app and the worker, which keep running, a write to the root must fail. The memory store runs there too: it must run as uid 1000 with its root mounted read-only, answer the API's request with the API's key and refuse the same request without it, and, through the API's pod and with the key, create a collection, add a point, take a snapshot, list it, and delete the snapshot and the collection.
+CI installs the chart into a kind cluster on every change to the chart (Markdown aside) or to an image's start-up (`.github/workflows/chart.yml`, `deploy/kind/strict.sh`), with the values in `deploy/kind/strict-values.yaml`, whose header lists what they turn on and what they do not exercise. The worker runs there in a namespace of its own, with a Secret of its own and the agent-files volume as two claims on one folder, as "The worker in a namespace of its own" below describes; the release's namespace and the worker's both enforce "restricted", and every pod must become ready. The worker must run as uid 1000 and write its volume, and the API must read what it wrote through its own claim. Every pod the release makes, the migration Job's included, must also be admitted by a second namespace that enforces "restricted", as a dry run, so a refusal names the pod and its violations. Every container and init container of those pods must set `readOnlyRootFilesystem: true` in its spec, and in the API, the web app and the worker, which keep running, a write to the root must fail. The memory store runs there too: it must run as uid 1000 with its root mounted read-only, answer the API's request with the API's key and refuse the same request without it, and, through the API's pod and with the key, create a collection, add a point, take a snapshot, list it, and delete the snapshot and the collection. Then the API runs as two replicas ("More than one API replica" below).
 
 ## The enterprise edition
 
@@ -387,9 +391,10 @@ is needed.
   and refuses to start with a message that names the model. By default a model must leave 24,000
   tokens to read after its answer and a 5% margin, so with the default answer size (a quarter of
   the window, at most 4,096 tokens) the smallest window is about 29,600 tokens.
-- **What the API may call.** The chart adds no NetworkPolicy and limits no pod's outbound calls.
-  Where your cluster does, allow the API's pods to reach the model server's address and port, and
-  the embedding server's.
+- **What the API may call.** The chart adds an ingress-only `NetworkPolicy` for Qdrant when
+  `qdrant.enabled` is true (unless `qdrant.networkPolicy.enabled=false`), and limits no pod's
+  outbound calls. Where your cluster does, allow the API's pods to reach the model server's
+  address and port, and the embedding server's.
 - **Unlocked.** An install that is not locked needs none of this: leave `ownServer` empty and set
   `OWN_MODEL_BASE_URL` and `OWN_MODEL_MODELS` (one JSON list on one line) in `config`, with the key
   in the Secret as above.
@@ -426,7 +431,7 @@ The models' sizes, the smallest size accepted and the embedder's size are explai
 `worker.namespace` puts the worker in a namespace other than the release's, so it can have its own pod security level, network rules and quotas. A Secret, a ServiceAccount and a PersistentVolumeClaim belong to one namespace, and the chart never creates a namespace, so you provide, before `helm install`:
 
 1. **The namespace**, with the pod security labels you want (`restricted` passes).
-2. **The worker's Secret** in it, named in `worker.existingSecret`: `DATABASE_URL`, `REDIS_URL` and `WORKER_INTERNAL_TOKEN` (the same token as in `existingSecret`, which must now hold it too), and any of `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` and `OTEL_EXPORTER_OTLP_HEADERS` the worker uses.
+2. **The worker's Secret** in it, named in `worker.existingSecret`: `DATABASE_URL`, `REDIS_URL` and `WORKER_INTERNAL_TOKEN` (the same token as in `existingSecret`), and any of `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN` and `OTEL_EXPORTER_OTLP_HEADERS` the worker uses.
 3. **Two claims on one file system**: `workspaces.api.existingClaim` in the release's namespace, `workspaces.worker.existingClaim` in the worker's. A claim the chart made would be a disk of its own, so the chart makes none here: bind both to the same storage, for example two PersistentVolumes on one NFS export or file share, each with a `claimRef` to its claim. The storage must give uid 1000 or group 1000 write access (the worker writes, the API reads).
 4. With `database.caConfigMap`: a ConfigMap of that name in the worker's namespace too.
 5. With `serviceAccount.create=false`: the account `serviceAccount.worker.name` names, in the worker's namespace.
@@ -452,12 +457,45 @@ Rendering stops with a message on a combination that cannot work:
 - **How it runs.** As uid 1000, no capability, no privilege escalation, the runtime's default system-call filter and a read-only root: Qdrant's own documentation runs its image this way, with `/qdrant/storage` and `/qdrant/snapshots` on volumes. It passes "restricted". The container checks the key, then runs the image's own command, `./entrypoint.sh`, unchanged. The image is pulled from its public registry, Docker Hub, unless `qdrant.image.repository` names a mirror of your own.
 - **What it mounts.** Its disk at `/qdrant/storage`; scratch `emptyDir`s at `/qdrant/snapshots` and `/qdrant/init` ([`PRD-280-US-103-WRITE-PATHS.md`](../../docs/PRDS/PRD-280-US-103-WRITE-PATHS.md), section 5). The API's daily snapshot job (`MEMORY_SNAPSHOT_*` in `config`) copies each snapshot to object storage; the copy on the scratch volume goes with the pod. A snapshot can be as large as the data: `qdrant.snapshots.sizeLimit` caps the scratch volume, and a pod that goes over it is evicted.
 - **What it calls.** Nothing: the chart turns off the usage statistics Qdrant otherwise sends to its makers (`QDRANT__TELEMETRY_DISABLED`), and a single store needs no connection out of the cluster, so a network rule that denies all of its egress costs nothing. Its Service offers port 6333 only.
+- **Who may call it.** When `qdrant.enabled` is true (unless `qdrant.networkPolicy.enabled=false`), the chart renders an ingress-only `NetworkPolicy` named `<fullname>-qdrant` that selects the Qdrant pod and allows TCP 6333 strictly from this release's API pods. TCP 6334 (gRPC) and all ports other than TCP 6333 are denied from all pods (including API pods), and all other pods (in-namespace and cross-namespace) are denied; outbound calls are not restricted. Upgrading an existing `qdrant.enabled=true` install with `--reuse-values` enables this `NetworkPolicy` automatically (an omitted `qdrant.networkPolicy` defaults to enabled). On CNIs with strict host-firewall enforcement that block kubelet probes, set `qdrant.networkPolicy.enabled=false` as an escape hatch. For ad-hoc admin or debug access, use `kubectl -n <namespace> port-forward svc/<fullname>-qdrant 6333:6333` or run the request from an API pod.
 - **Its disk is kept.** The claim, `storage-<fullname>-qdrant-0`, is made by the StatefulSet from its template, so it is not one of the release's objects and `helm uninstall` leaves it; the StatefulSet's own policy (`persistentVolumeClaimRetentionPolicy`, `Retain` when it is deleted or scaled down) keeps it too. An install under the same release name in the same namespace mounts it again. To remove it on purpose, after `helm uninstall`: `kubectl -n <namespace> delete pvc storage-<fullname>-qdrant-0`. Whether the disk behind it is then deleted is the storage class's reclaim policy.
 - **Its disk's settings are fixed.** A StatefulSet's claim template cannot change, so changing `qdrant.storage.size`, `.storageClass` or `.accessModes` after the first install makes the upgrade fail. Put the value back to upgrade. To grow the disk, expand the claim itself (`kubectl -n <namespace> patch pvc storage-<fullname>-qdrant-0`, where the storage class allows expansion) and leave `qdrant.storage.size` as it was. For a new class or access mode: take a snapshot, uninstall the store (`qdrant.enabled=false`), delete the claim, and turn it on again with the new values, then restore the snapshot (`docs/runbooks/DR-qdrant.md`).
 - **Turning it off.** `qdrant.enabled=false` removes the store's StatefulSet and Service and keeps its disk. The API goes back to `config.QDRANT_URL`, empty by default, so memory is then off.
 
+## More than one API replica
+
+Set `api.replicas` to 2 or more, with a data volume every replica can mount:
+
+```yaml
+api:
+  replicas: 2
+  data:
+    storageClass: <a class that offers ReadWriteMany>
+    accessModes: [ReadWriteMany]
+```
+
+Choose it at install: a claim's access modes can't change afterwards, and rendering stops for more than one replica on `ReadWriteOnce` or `ReadWriteOncePod`.
+
+- **Every replica answers requests and runs queued work.** One of them, the holder of a lock in PostgreSQL, also runs the schedules (heartbeats, Playbook schedules, missions) and polls the channels connected in polling mode. The others try the lock every `SCHEDULER_LEADER_CHECK_SECONDS` (5 by default), and one takes over when the holder goes: within seconds of a stopped pod, and in about a minute when its machine dies without closing the connection.
+- **Uploads, generated documents, templates and brand files are shared,** on the data volume. With `api.data.enabled=false` each replica has files the others can't open, so keep the volume on.
+- **Each replica keeps these to itself,** and loses them when its pod is replaced, as a single replica does: the clones of skill repositories added from Git (so a skill's extra files open, and its repository updates or rolls back, only on the replica that cloned it; its instructions are in the database), the SSH host keys it has seen, and the decision shadow log.
+- **Rate limits are counted in each process,** so two replicas allow up to twice the configured rate.
+- **Two messages sent to one chat at the same moment** wait for each other within a process only. On two replicas both can run at once, and the second may not have the first one's reply in front of it.
+
+CI installs one replica on shared storage, raises it to two, checks that each reads the other's files and that one runs the schedules, then kills that one and waits for the other to take over (`deploy/kind/strict.sh replicas`). It runs on one node, so it does not show the loss of a machine.
+
+## Command isolation (sandbox runner)
+
+`sandboxRunner` (off by default) would run the worker's commands in one pod per workspace, started by `services/sandbox-runner` with its `k8s_sandbox_runner` backend, instead of in the worker's own container. **Leave it off.** The runner's Kubernetes backend has no pod-exec bridge yet (`services/sandbox-runner/main.py` builds it without one): it can create and delete a workspace's pod but cannot run a command in it, so with it on every workspace command fails closed with HTTP 503 (`sandbox_unavailable: true`). The values and the template exist so the wiring can be reviewed. Off, nothing renders, the worker gets none of the settings, and it runs commands in its own container, as before. Hosted runs no runner. What the isolation does, and every setting: [`docs/workspace-execution/security-sandboxing.md`](../../docs/workspace-execution/security-sandboxing.md#optional-command-isolation-sandbox-runner).
+
+- **What renders when on.** A Deployment and a Service (port 8090) named `<fullname>-sandbox-runner` in the release's namespace; the worker gets `SANDBOX_RUNNER_URL` (that Service), `SANDBOX_WORKSPACE_IMAGE` and `SANDBOX_RUNNER_TOKEN`.
+- **Required when on.** `sandboxRunner.image.repository` (no registry publishes the runner's image: build `services/sandbox-runner` and push it), `sandboxRunner.serviceAccountName`, `sandboxRunner.workspaceImage` (by digest), and `SANDBOX_RUNNER_TOKEN`, the same value, in both the chart's Secret and the worker's.
+- **Its account.** The chart creates none. The one you name needs `pods` (create, get, delete) and `pods/exec` in `sandboxRunner.sandboxNamespace`; `services/sandbox-runner/manifests/rbac.yaml` is a reference. Unlike the chart's own accounts, it mounts a token for the cluster's API: the runner calls it to manage the pods.
+- **The namespace.** A pod mounts only a claim in its own namespace, and each workspace pod mounts the worker's workspaces claim (`subPath: <workspace_id>`). So `sandboxRunner.sandboxNamespace` must hold that claim; empty, it is the worker's namespace.
+
 ## Upgrading to 0.11.0
 
+- **`WORKER_INTERNAL_TOKEN` is required in `existingSecret` whenever `worker.enabled` is true** (the worker now fails closed without a shared token in hosted/chart deployments). Before upgrading from 0.10.0 on a single-Secret install that omitted it, add `WORKER_INTERNAL_TOKEN` (e.g. `openssl rand -hex 24`) to `existingSecret` — otherwise the pre-upgrade migration Job will wait in `CreateContainerConfigError` before touching running pods.
 - **The chart can install the memory store** (`qdrant.enabled`, PRD-280 US-601; [The memory store](#the-memory-store)). Off by default, and nothing changes while it is off. Before turning it on, add `QDRANT_API_KEY`, not empty, to the Secret (e.g. `openssl rand -hex 24`): the store and the API need it to start ([The memory store](#the-memory-store) shows what a missing key looks like). Turning it on with a Qdrant of your own in `config.QDRANT_URL` stops the render: remove `QDRANT_URL` from `config`, and move `QDRANT_API_KEY` from `config`, if it is there, to the Secret. Memories in your own Qdrant are not copied into the new store; restore a snapshot (`docs/runbooks/DR-qdrant.md`) to bring them.
 - **The local edition gets one change: one extra ingress path.** With `ingress.enabled`, exactly `/.well-known/automatos.json`, the discovery document a phone reads, now goes to the API (`pathType: Exact`), between `/ws` and the web app's `/`. Before, the web app answered it. In the enterprise edition it offers phones sign-in and, while device pairing is on, pairing, every address in it the install's public address (PRD-277 US-602). The rest of `/.well-known/` stays the web app's, and `/exports/`, `/health`, `/metrics` and `/docs` are not routed. With the ingress off (the default) nothing changes but the chart's version label (`charts/automatos/tests/default_render_test.yaml` pins the default render).
 - **The enterprise edition can be installed** (`edition.authEdition=enterprise`, PRD-277). It needs, before `helm install`:
@@ -530,6 +568,45 @@ install, pin one build instead, and the chart pulls it `IfNotPresent`:
 - **At package time:** `helm package charts/automatos --app-version sha-1a2b3c4`
   stamps the chart's `appVersion`, the tag every component uses when its own tag
   and digest are empty.
+
+## Troubleshooting
+
+### Ubuntu 26.04 (k3s / containerd): PostgreSQL cannot start (`Permission denied` in `gosu`/`pg_ctl`)
+
+On Ubuntu 26.04 with `kernel.apparmor_restrict_unprivileged_unconfined=1`,
+containerd stacks the AppArmor label (`cri-containerd.apparmor.d//&unconfined`),
+which can prevent processes inside a k3s container from signalling each other.
+PostgreSQL then fails to start with `Permission denied` from `gosu` or `pg_ctl`,
+while Redis and MinIO report healthy.
+
+> This was observed on **k3s (containerd) on Ubuntu 26.04.1** and has **not**
+> been confirmed for Docker Compose on Ubuntu 26.04.
+
+**Diagnose:**
+
+```bash
+kubectl exec <pod> -- cat /proc/1/attr/current
+kubectl exec <pod> -- sh -c 'sleep 100 & kill $!'
+```
+
+If `/proc/1/attr/current` shows `cri-containerd.apparmor.d//&unconfined` and
+`kill` fails with `Permission denied`, this AppArmor restriction is the cause.
+
+**Workaround (host-wide):**
+
+```bash
+echo 'kernel.apparmor_restrict_unprivileged_unconfined = 0' | sudo tee /etc/sysctl.d/90-k3s-apparmor.conf
+sudo sysctl -p /etc/sysctl.d/90-k3s-apparmor.conf
+```
+
+Then recreate the affected pods so they start under the updated sysctl.
+
+> **Security note:** Setting
+> `kernel.apparmor_restrict_unprivileged_unconfined = 0` relaxes a **host-wide**
+> Ubuntu hardening control. A container-scoped alternative is setting
+> `securityContext.appArmorProfile: {type: Unconfined}` on the affected pod or
+> container spec (the Automatos Helm chart does not currently expose a value for
+> this field).
 
 ## Tests
 

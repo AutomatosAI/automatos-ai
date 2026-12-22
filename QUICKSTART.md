@@ -52,12 +52,19 @@ search for every model your agents run on. Auto starts on Claude Haiku 5.5
 (`anthropic` / `claude-haiku-5-5`), and so does the internal System LLM; with no
 Anthropic key, both send their calls through OpenRouter as
 `anthropic/claude-haiku-5.5`. Get a key at
-openrouter.ai/keys and add it under **Settings → Model keys**. Add **NVIDIA**
+openrouter.ai/keys and add it under **Settings → Models**. Add **NVIDIA**
 beside it for free open models (Kimi, DeepSeek, Nemotron — see below).
+Nothing else is needed to choose a model: a provider's models can be chosen
+once its key works. When the first key you save works and Auto cannot run on
+its model, Auto moves to that provider's suggested model and the save says so;
+an Auto that can run keeps its model. Settings → Models lists any agent that
+cannot run, with the reason and, where another provider can be called, a
+one-press move to that provider's suggested model.
 
-**Every provider is added in the app** — **Settings → Model keys** lists OpenAI,
+**Every provider is added in the app** — **Settings → Models** lists OpenAI,
 Anthropic, OpenRouter, NVIDIA, DeepSeek, Google, Grok / xAI, Cohere, Azure
-OpenAI, AWS Bedrock and HuggingFace, and validates the key on save. Only two
+OpenAI, AWS Bedrock, HuggingFace and your own model server, and validates the
+key on save. Only two
 keys ever need to be in `.env`, and only for the Code Canvas worker, which
 reads the environment rather than Settings:
 
@@ -74,12 +81,11 @@ internal testing and evaluation, not production, and no personal, financial or
 health data (NVIDIA API Trial Terms §1.2, §1.4, §4.3); the free tier allows about
 40 requests per minute per key. The key is your own agreement with NVIDIA —
 Automatos only routes to it. A model run on NVIDIA is recorded at zero cost and
-is never silently rerouted to a paid provider when the limit is hit. In
-**Marketplace → LLMs** open the *NVIDIA* tab, press *Sync NVIDIA* once, and add
-the models you want — "Kimi K3 · NVIDIA" is a different route from
-"Kimi K3 · OpenRouter" and installs with its own (zero) price. Then pick the
-route in **Settings → Orchestrator** (or on any agent): provider *NVIDIA*, model
-*Kimi K3*. (PRD-236)
+is never silently rerouted to a paid provider when the limit is hit. Once the
+key works, NVIDIA's models are in the model popup, grouped under NVIDIA:
+"Kimi K3 · NVIDIA" is a different route from "Kimi K3 · OpenRouter", with its
+own (zero) price. Choose it in **Settings → Orchestrator** (or on any agent).
+(PRD-236, PRD-287)
 
 **Skills.** A fresh install ships the platform's 12 built-in skills (Auto's
 platform skill and the Socials and design skills). For more, **Marketplace →
@@ -189,12 +195,12 @@ does not).
   Postgres (`S3_VECTORS_ENABLED=false`) — no AWS needed.
 - **MinIO object storage.** An S3-compatible store (ports 9000 / 9001) holds
   generated outputs so nothing is lost between runs.
-- **Every provider, one router.** Settings → Model keys lists every registered
+- **Every provider, one router.** Settings → Models lists every registered
   provider (OpenAI, Anthropic, Google, OpenRouter, NVIDIA, DeepSeek, Azure
-  OpenAI, AWS Bedrock, Grok / xAI, Cohere, HuggingFace) and validates a key on
-  save. Marketplace → LLMs shows one card per *route* — the same model served
-  by NVIDIA (free) and by OpenRouter (paid) is two cards with two prices — and
-  an installed model is bound to the route you picked.
+  OpenAI, AWS Bedrock, Grok / xAI, Cohere, HuggingFace, your own model server)
+  and validates a key on save. The model popup, wherever a model is chosen, lists one row per
+  *route*: the same model served by NVIDIA (free) and by OpenRouter (paid) is
+  two rows with two prices, and the model you choose is bound to its route.
 - **Cost analytics that tag everything.** Analytics → LLM & Costs records every
   call with the provider that served it and how it bills: paid API, free
   route, or Claude Code subscription; cost by provider, by lane (chat, board
@@ -208,7 +214,7 @@ does not).
   is confined to that directory and mutations still need your approval.
   The Canvas's *Auto session* engine (a headless Claude Agent SDK subprocess,
   billed to an API key) needs `ANTHROPIC_API_KEY` or `CLAUDE_CODE_OAUTH_TOKEN`
-  in `.env` — it reads env only, not Settings → Model keys. The **Runtime
+  in `.env` — it reads env only, not Settings → Models. The **Runtime
   Canvas** for session agents (below) needs no key at all: it is your own
   Claude Code, launched by the host on your machine. On a Linux host the worker
   writes under `./workspaces` as that folder's owner, your user; it cannot write
@@ -260,13 +266,18 @@ install once it has an https address and every device proves who it is. With
 and each browser pairs once, with a one-time code. Turn that on before the
 install is reachable, then put TLS in front.
 
-1. **Turn on paired mode and give the stack its public addresses**: two https
-   addresses, one for the web app and one for the API (below, Caddy's
-   `studio.example.com` and `api.example.com`). In `.env`:
+1. **Turn on paired mode and give the stack its public addresses**: three https
+   addresses — for the web app, the API, and object storage/MinIO (below,
+   Caddy's `studio.example.com`, `api.example.com`, and `files.example.com`).
+   Change the default MinIO credentials first: phone pairing does **not**
+   protect the MinIO port. In `.env`:
    ```bash
    LOCAL_REMOTE_ACCESS=paired
    NEXT_PUBLIC_API_URL=https://api.example.com
    NEXT_PUBLIC_WS_URL=wss://api.example.com/ws
+   NEXT_PUBLIC_MEDIA_ORIGINS=https://files.example.com
+   MINIO_ROOT_USER=<new-user-at-least-3-chars>
+   MINIO_ROOT_PASSWORD=<strong-random-password-at-least-8-chars>
    ```
    and in `envs/api.local` (`.env` reaches only the variables compose names; this
    file reaches every backend setting):
@@ -274,16 +285,26 @@ install is reachable, then put TLS in front.
    PUBLIC_API_HOST=api.example.com
    FRONTEND_URL=https://studio.example.com
    CORS_ALLOW_ORIGINS=https://studio.example.com,http://localhost:3000
+   S3_PUBLIC_ENDPOINT_URL=https://files.example.com
    ```
-   A phone is handed the API as `https://<PUBLIC_API_HOST>`. When the proxy will
-   run on another machine, also publish the API and the web app, and only those:
+   A phone is handed the API as `https://<PUBLIC_API_HOST>`, and presigned
+   Deliverable/media links use `S3_PUBLIC_ENDPOINT_URL` instead of
+   `http://localhost:9000` (which would point at the phone itself).
+   `NEXT_PUBLIC_MEDIA_ORIGINS` is baked into the web app at build time so its
+   Content Security Policy allows those media links. When the proxy will run on
+   another machine, also publish the API and the web app, and only those:
    `API_PUBLISH_ADDRESS=0.0.0.0` and `WEB_PUBLISH_ADDRESS=0.0.0.0` in `.env`.
    Leave `BIND_ADDRESS` unset, so Postgres, Redis, MinIO and the other datastores
-   stay on `127.0.0.1`. Then `make up`: it builds the web app here, because its
-   API address changed.
+   stay on `127.0.0.1`. Then `make up`: it builds the web app here (under a
+   `local-<sha7>` tag), because its `NEXT_PUBLIC_*` values changed, and recreates
+   MinIO and the backend with the new credentials. (If the stack was already
+   running with `minioadmin` / `minioadmin`, changing `MINIO_ROOT_USER` /
+   `MINIO_ROOT_PASSWORD` in `.env` and recreating `minio` and `backend` rotates
+   them without wiping data; details in
+   [self-hosting guide §6](docs/getting-started/self-hosting.md#6-object-storage--minio-and-the-real-s3-option).)
 2. **Put TLS in front:**
-   - **Caddy** on this machine, with both DNS names pointing at it (it fetches
-     the certificates itself):
+   - **Caddy** on this machine, with all three DNS names pointing at it (it
+     fetches the certificates itself):
      ```
      studio.example.com {
          reverse_proxy 127.0.0.1:3000
@@ -291,15 +312,23 @@ install is reachable, then put TLS in front.
      api.example.com {
          reverse_proxy 127.0.0.1:8000
      }
+     files.example.com {
+         reverse_proxy 127.0.0.1:9000
+     }
      ```
-   - **Tailscale**, for devices on your tailnet only: `tailscale serve --bg 3000`
-     serves the web app at `https://<machine>.<tailnet>.ts.net`, and
-     `tailscale serve --bg --https=8443 8000` the API on port 8443. In step 1
-     the web address is then `https://<machine>.<tailnet>.ts.net` and
-     `PUBLIC_API_HOST` is `<machine>.<tailnet>.ts.net:8443`.
+   - **Tailscale**, for devices on your tailnet only:
+     ```bash
+     tailscale serve --bg 3000                                   # web app
+     tailscale serve --bg --https=8443 8000                      # API
+     tailscale serve --bg --https=10000 http://127.0.0.1:9000    # MinIO
+     ```
+     In step 1 the web address is then `https://<machine>.<tailnet>.ts.net`,
+     `PUBLIC_API_HOST` is `<machine>.<tailnet>.ts.net:8443`, and both
+     `S3_PUBLIC_ENDPOINT_URL` and `NEXT_PUBLIC_MEDIA_ORIGINS` are
+     `https://<machine>.<tailnet>.ts.net:10000`.
 
    A proxy on this machine reaches the ports on `127.0.0.1`, so nothing more is
-   published.
+   published (keep the MinIO console on `9001` unexposed).
 3. **Mint the first code on the server** and type it into *Pair this browser*,
    which every unpaired browser now shows in place of the app:
    ```bash
@@ -308,6 +337,8 @@ install is reachable, then put TLS in front.
    It prints the code (it works once, for ten minutes) and its pairing link.
    For App Review, `--review --ttl-hours N` mints one code that lasts N hours (at most 336,
    two weeks); it still works once, and minting it is written to the audit log.
+   `--workspace-id <uuid>` or `--workspace-slug <slug>` pairs the device to another
+   workspace on this install instead of the default one.
 4. **Pair phones from Studio.** **Settings → Phones & devices → Get a pairing
    code** shows a code, its ten-minute countdown and the pairing link; enter the
    code in Automatos Go. Another browser opens the web address and enters a code
@@ -352,7 +383,7 @@ A tunnel or proxy on this machine is invisible to that check, so behind one run
   your OpenRouter key or a SearXNG container as well as with Composio.
 - **Memory needs an embeddings key.** Durable and field memory run on the
   Qdrant container the default stack starts, but writing a memory needs an
-  embedding provider: an OpenRouter key in **Settings → Model keys** (or the key of
+  embedding provider: an OpenRouter key in **Settings → Models** (or the key of
   the provider chosen under Settings → System Settings → Embeddings), then
   `docker compose restart backend` so memory picks it up. Until then,
   **Knowledge → Memory** shows *Unavailable* and says why.
@@ -402,6 +433,6 @@ Database migrations run on every backend boot.
 - **Database GUI:** Adminer at http://localhost:8080 (with `--profile all`).
 - **API reference:** http://localhost:8000/docs
 
-All keys you add through Settings → Model keys are encrypted in the database and
+All keys you add through Settings → Models are encrypted in the database and
 available to the platform immediately. More in
 [docs/getting-started/self-hosting.md](docs/getting-started/self-hosting.md).

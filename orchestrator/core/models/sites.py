@@ -30,7 +30,7 @@ SITE_TYPES: tuple[str, ...] = ("shopify", "wix", "woocommerce", "custom")
 
 
 # Capability keys exposed to the dashboard. Frontend components branch on
-# these (e.g. CartIdlePanel renders only if has_cart). Adding a new key
+# these (e.g. Settings → Widget draws cart-idle only if has_cart). Adding a new key
 # requires a coordinated frontend + backend change — keep them in this
 # canonical tuple so the trip-wire test catches drift.
 CAPABILITY_KEYS: tuple[str, ...] = (

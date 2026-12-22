@@ -5,15 +5,11 @@
 
 The following files were used as context for generating this wiki page:
 
-- [frontend/components/agents/agent-configuration-modal.tsx](frontend/components/agents/agent-configuration-modal.tsx)
-- [frontend/components/agents/agent-configuration.tsx](frontend/components/agents/agent-configuration.tsx)
-- [frontend/components/agents/agent-details-modal.tsx](frontend/components/agents/agent-details-modal.tsx)
+- [frontend/components/agents/page/README.md](frontend/components/agents/page/README.md)
+- [frontend/components/agents/page/new-agent-form.tsx](frontend/components/agents/page/new-agent-form.tsx)
 - [frontend/components/agents/agent-management.tsx](frontend/components/agents/agent-management.tsx)
-- [frontend/components/agents/agent-performance.tsx](frontend/components/agents/agent-performance.tsx)
 - [frontend/components/agents/agent-roster.tsx](frontend/components/agents/agent-roster.tsx)
 - [frontend/components/agents/agent-skills.tsx](frontend/components/agents/agent-skills.tsx)
-- [frontend/components/agents/agent-status-control-modal.tsx](frontend/components/agents/agent-status-control-modal.tsx)
-- [frontend/components/agents/create-agent-modal.tsx](frontend/components/agents/create-agent-modal.tsx)
 - [frontend/components/agents/create-skill-modal.tsx](frontend/components/agents/create-skill-modal.tsx)
 - [frontend/components/agents/skill-configuration-modal.tsx](frontend/components/agents/skill-configuration-modal.tsx)
 - [frontend/components/documents/document-management.tsx](frontend/components/documents/document-management.tsx)
@@ -83,9 +79,9 @@ Agents are autonomous AI workers configured with models, skills, plugins, and to
 
 ### Frontend Agent Components
 
-- **CreateAgentModal**: Captures user inputs for agent creation including name, category, description, initial plugins, and tools [frontend/components/agents/create-agent-modal.tsx:67-79](). It also handles model configuration and runtime settings [frontend/components/agents/create-agent-modal.tsx:82-85]().
-- **AgentConfigurationModal**: Manages persistent agent settings, resource limits, heartbeat configurations, persona, and skill/plugin assignments [frontend/components/agents/agent-configuration-modal.tsx:98-171]().
-- **AgentRoster**: Renders the active roster in grid or list views, supporting status changes, configuration, and deletion [frontend/components/agents/agent-roster.tsx:206-221]().
+- **New agent form** (`/agents/new`, `NewAgentForm`): Category, Agent name, Description and Tags, then **Create agent**. The agent starts on the workspace's default model and opens on its General tab [frontend/components/agents/page/new-agent-form.tsx]().
+- **The agent page** (`/agents/<id>`): seven tabs (General, Persona, Capabilities, Model, Tools, Heartbeat, Activity) and one **Save**. Persona, model and runtime, tools, capabilities and skills, and the heartbeat are all set here [frontend/components/agents/page/README.md]().
+- **The Roster** (`/agents`): the workspace's agents in grid or list views, with search and the status pills; a card opens the agent's page [frontend/components/agents/agent-roster.tsx]().
 
 ### Backend Factory & Endpoints
 
@@ -97,7 +93,7 @@ Title: "Agent Creation Sequence"
 
 ```mermaid
 sequenceDiagram
-    participant UI as CreateAgentModal frontend/components/agents/create-agent-modal.tsx
+    participant UI as NewAgentForm frontend/components/agents/page/new-agent-form.tsx
     participant API as AgentRouter orchestrator/api/agents.py
     participant DB as PostgreSQLAgentTable core/models/agent.py
 
@@ -109,7 +105,7 @@ sequenceDiagram
     API-->>UI: Respond 200 with AgentResponse
 ```
 
-Sources: [frontend/components/agents/create-agent-modal.tsx:67-79](), [frontend/components/agents/create-agent-modal.tsx:82-85](), [orchestrator/api/agents.py:35-89](), [orchestrator/api/agents.py:38-54](), [orchestrator/api/agents.py:1-26](), [frontend/components/agents/agent-configuration-modal.tsx:98-171](), [frontend/components/agents/agent-roster.tsx:206-221](), [frontend/hooks/use-agent-api.ts:23-46]()
+Sources: [frontend/components/agents/page/new-agent-form.tsx](), [frontend/components/agents/page/README.md](), [orchestrator/api/agents.py](), [frontend/components/agents/agent-roster.tsx](), [frontend/hooks/use-agent-api.ts]()
 
 ---
 
@@ -132,8 +128,8 @@ graph TD
     InitiateConnection --> ComposioAPI["Composio OAuth Flow"]
     ComposioAPI --> DB["ComposioAppCache & AgentAppAssignment Tables"]
     DB --> Resolver["_resolve_tool_ids_to_app_names orchestrator/api/agents.py"]
-    Resolver --> AgentConfigurationModal["AgentConfigurationModal (tool assignment)"]
-    AgentConfigurationModal --> AgentRuntime["Agent Execution (UnifiedToolExecutor)"]
+    Resolver --> AgentToolsTab["The agent page's Tools tab (tool assignment)"]
+    AgentToolsTab --> AgentRuntime["Agent Execution (UnifiedToolExecutor)"]
 ```
 
 Sources: [frontend/components/tools/tools-dashboard.tsx](), [orchestrator/api/agents.py:142-164](), [orchestrator/api/agents.py:151-162]()

@@ -62,6 +62,8 @@ export function useTicketDeepLink(onOpen: OpenTicket): () => void {
     if (!DEEP_LINK_PARAMS.some((name) => searchParams?.has(name))) return
     const params = new URLSearchParams(searchParams?.toString() ?? '')
     DEEP_LINK_PARAMS.forEach((name) => params.delete(name))
-    router.replace(`${pathname}?${params.toString()}` as any, { scroll: false })
+    // PRD-292 §4.1: on Board's own address the ticket link is usually the whole query; leave no bare `?`.
+    const query = params.toString()
+    router.replace((query ? `${pathname}?${query}` : pathname) as any, { scroll: false })
   }, [router, pathname, searchParams])
 }

@@ -172,7 +172,7 @@ export function InteractiveTerminal({ workspaceId, className, initialCwd }: Inte
   return (
     <div
       className={cn('flex flex-col h-full bg-[#1e1e1e] text-gray-100 font-mono text-sm', className)}
-      onClick={handleContainerClick}
+      onPointerUp={handleContainerClick}
     >
       {/* Terminal toolbar */}
       <div className="flex items-center justify-between px-3 py-1 border-b border-[#333] bg-[#252526] text-xs text-muted-foreground shrink-0">
@@ -182,9 +182,9 @@ export function InteractiveTerminal({ workspaceId, className, initialCwd }: Inte
           size="icon"
           className="h-5 w-5 text-muted-foreground hover:text-gray-200"
           onClick={handleClear}
-          title="Clear terminal"
+          title="Clear terminal" aria-label="Clear terminal"
         >
-          <Trash2 className="h-3 w-3" />
+          <Trash2 className="h-3 w-3" aria-hidden="true" />
         </Button>
       </div>
 

@@ -67,7 +67,7 @@ class _Store:
         self.calls.append(("store", user_id, metadata))
         return {"success": True, "id": "m-1"}
 
-    async def get_all_memories_scoped(self, user_id, limit=100, workspace_id=None):
+    async def get_all(self, user_id, limit=100, workspace_id=None):  # the store's own read, as a list reads it
         self.calls.append(("list", user_id))
         return [dict(r) for r in ROWS]
 
@@ -197,7 +197,8 @@ def test_an_erase_deletes_the_namespace_and_the_record(new_session, workspace, s
     key = _key(new_session, workspace)
     _call(new_session, eum.record_consent, eum.EndUserConsent(consent=True), end_user_id="player-7", ctx=key)
     erased = _call(new_session, eum.erase_end_user, end_user_id="player-7", ctx=key)
-    assert erased == {"end_user_id": "player-7", "erased": True, "memories_deleted": 3, "chats_deleted": 0}
+    assert erased == {"end_user_id": "player-7", "erased": True, "memories_deleted": 3, "chats_deleted": 0,
+                      "rooms_left": 0, "room_messages_erased": 0}  # PRD-303: in no product room
     assert store.calls == [("erase", f"mem:{workspace}:end_user:player-7")]
     s = new_session()
     assert s.query(EndUser).filter(EndUser.workspace_id == uuid.UUID(workspace)).count() == 0

@@ -34,7 +34,6 @@ export interface LLMDefaults extends ModelRoute {
   top_p: number
   frequency_penalty: number
   presence_penalty: number
-  fallback_model_id: string | null
 }
 
 // The platform default as last read from the API, and the read in flight (one at a time).
@@ -81,7 +80,6 @@ export const LLM_DEFAULTS: LLMDefaults = {
   top_p: 1.0,
   frequency_penalty: 0.0,
   presence_penalty: 0.0,
-  fallback_model_id: null,
 }
 
 /**

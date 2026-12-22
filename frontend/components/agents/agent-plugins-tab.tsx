@@ -61,7 +61,7 @@ export function AgentPlugins({ agents, selectedAgentId, onAgentSelect }: AgentPl
           value={selectedAgentId || ''}
           onValueChange={(value) => onAgentSelect(value)}
         >
-          <SelectTrigger className="w-[220px]">
+          <SelectTrigger aria-label="Select agent" className="w-[220px]">
             <SelectValue placeholder="Select an agent" />
           </SelectTrigger>
           <SelectContent>

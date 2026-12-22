@@ -5,39 +5,47 @@ tasks, playbook runs, and (future) scheduled/webhook agents. A pending grant
 holds its subject blocked; granting it here authorises the subject and re-queues
 a blocked board task; revoking a live grant retracts the authorisation.
 
-PRD-266 D16 (Gerard, 20 Oct, #1253) reverses PRD-196 S2's admin-only posture here:
-list, grant, deny and answer take ``require_workspace_answerer`` (an owner, admin or
-editor answers; a viewer is refused), and revoke keeps ``require_workspace_admin``
-(PRD-185 S12): only an owner or admin retracts an authorisation once given.
+PRD-266 D16 (Gerard, 20 Oct, #1253) reverses PRD-196 S2's admin-only posture: an owner, admin or
+editor decides an approval; revoke keeps ``require_workspace_admin`` (PRD-185 S12). PRD-292 (owner's
+decision, 4 Dec 2026): questions are read by every workspace role and answered by members too;
+approvals unchanged. The list (``require_workspace_question_reader``) serves ``kind=question`` to any
+role and every other list, no kind included, to the approvals rule only; grant, deny (a question's
+dismiss) and answer (``require_grant_answerer``) pick the rule by the grant (``answered_as_a_question``).
 
 Every state change is audited (governance action) via the S1 nullable-user audit
 path — the actor here is the human approver.
+
+PRD-289 Wave 1 (§5.6, US-106): a card raised in a room's turn is answered (grant, deny, answer) by the person
+whose mention raised it, alone (``services.rooms.approvals``); its call and its click's line run under the room's mark.
 """
 from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
 from typing import Any, Dict, List, NamedTuple, Optional
+from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from core.auth.dependencies import RequestContext
-from core.auth.workspace_admin import require_workspace_admin, require_workspace_answerer
+from core.auth.workspace_admin import (require_grant_answerer, require_grant_revoker, require_workspace_answerer,
+                                       require_workspace_question_reader)
 from core.database.database import get_db
-from core.models.approval_grants import (
-    ApprovalGrant,
-    GrantStatus,
-    KIND_QUESTION,
-    SUBJECT_BOARD_TASK,
-)
+from core.models.approval_grants import KIND_QUESTION, SUBJECT_BOARD_TASK, ApprovalGrant, GrantStatus, answered_as_a_question
 from api.approval_grant_lapses import the_card_can_run
+from api.approval_grant_refusals import approval_not_question, question_not_approval  # F091-A2
 from core.services.approval_grants import approval_values
 from core.models.core import BoardTask
 from modules.policy.ai_act import oversight_for_risk
+from services import click_memory
 from services.click_memory import APPROVED, DECLINED, remembers_the_decision
-from services.click_results import executed_summary, failed_summary, said_in_the_chat
+from services.click_results import answered_in_the_room, denied_in_the_chat, executed_summary, failed_summary, said_in_the_chat
+from services.mcp_server.approvals import runs_for_its_key
+from services.rooms.approval_followup import queue_room_approval_followup
+from services.rooms.approvals import (answered_by_its_asker, as_the_caller_sees_them, in_its_room, revoked_by_its_asker,
+                                      room_of, runs_in_its_room)
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/approval-grants", tags=["approval-grants"])
@@ -60,15 +68,15 @@ def grant_with_oversight(grant: ApprovalGrant) -> Dict[str, Any]:
 def _grant_payload(db: Session, grant: ApprovalGrant) -> Dict[str, Any]:
     """List payload for one grant. Question-kind rows carry their blocked
     cascade (PRD-225) so the Questions tab renders the downstream work stuck
-    behind the ask without a second round-trip."""
+    behind the ask without a second round-trip, and ``answered_by_approvers`` (PRD-292: a card
+    answered as an approval, ``answered_as_a_question`` false, which a member reads and does not answer)."""
     data = grant_with_oversight(grant)
     if getattr(grant, "kind", None) == KIND_QUESTION:
+        data["answered_by_approvers"] = not answered_as_a_question(grant)
         if grant.subject_type == SUBJECT_BOARD_TASK:
             from services.ask_cascade import board_task_cascade_detail
 
-            data["cascade"] = board_task_cascade_detail(
-                db, grant.workspace_id, grant.subject_id
-            )
+            data["cascade"] = board_task_cascade_detail(db, grant.workspace_id, grant.subject_id)
         else:
             data["cascade"] = {"total": 0, "tasks": []}
     return data
@@ -110,16 +118,25 @@ def _audit(db: Session, ctx: RequestContext, action: str, grant: ApprovalGrant) 
 def list_grants(
     status: Optional[str] = None,
     kind: Optional[str] = None,
-    ctx: RequestContext = Depends(require_workspace_answerer),
+    room_id: Optional[UUID] = None,
+    ctx: RequestContext = Depends(require_workspace_question_reader),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """List this workspace's approval grants, newest first.
 
-    Filter by ``status`` and/or ``kind`` — the Questions tab reuses THIS route
-    with ``kind=question`` (PRD-225: no separate list endpoint). Question rows
-    are enriched with their blocked cascade.
-    """
+    Filter by ``status``, ``kind``, and/or ``room_id``: the Questions tab reuses THIS route with ``kind=question``
+    (PRD-225), its rows enriched with their blocked cascade. PRD-292: any role reads ``kind=question``
+    (``services.question_reads``). Passing ``room_id`` verifies the caller is an active member of that room in this
+    workspace (404 otherwise) and returns only grants raised in that room — still filtered by
+    ``as_the_caller_sees_them`` so non-askers never read another person's card details."""
+    if kind != KIND_QUESTION:  # every other list holds approvals: 403 ANSWERER_ONLY but for those who decide them
+        require_workspace_answerer(ctx=ctx, db=db)
     q = db.query(ApprovalGrant).filter(ApprovalGrant.workspace_id == ctx.workspace_id)
+    if room_id is not None:
+        from services.rooms.access import room_for_member
+
+        opened = room_for_member(db, ctx, room_id)
+        q = q.filter(ApprovalGrant.details["caller_context"]["conversation_id"].astext == str(opened.room.id))
     if status:
         q = q.filter(ApprovalGrant.status == status)
     if kind:
@@ -127,35 +144,11 @@ def list_grants(
     rows: List[ApprovalGrant] = q.order_by(ApprovalGrant.requested_at.desc()).limit(200).all()
     # F091-E1: every card says whose job it is — the agent and the ticket.
     from services.grant_owners import grant_owners
+    from services.question_reads import as_a_question_reader_sees_them
 
     owners = grant_owners(db, ctx.workspace_id, rows)
-    return {"grants": [{**_grant_payload(db, g), "owner": owners.get(g.id)} for g in rows]}
-
-
-# F091-A2 (night 3): the two kinds keep their own verbs (PRD-225), but a refusal
-# says exactly what to call instead — the real id, the real options. The old text
-# said "approval-grants/{id}/answer" literally.
-_GRANTS_PATH = "/api/v1/approval-grants"
-_DENY_WORDS = ("deny", "no", "refuse", "reject", "decline", "stop", "cancel")
-
-
-def question_not_approval(grant: ApprovalGrant) -> str:
-    """The 422 for /grant on a question: the exact /answer call to make."""
-    options = [str(o) for o in (grant.options or []) if str(o).strip()]
-    body = (f'{{"option": "<one of: {", ".join(options)}>"}}' if options
-            else '{"answer_text": "<your answer>"}')
-    return (f"Grant {grant.id} is a question, not an approval — answer it: "
-            f"POST {_GRANTS_PATH}/{grant.id}/answer with {body}. "
-            "The /grant route is only for approval rows.")
-
-
-def approval_not_question(grant: ApprovalGrant, said: str) -> str:
-    """The 422 for /answer on an approval: the exact /deny or /grant call."""
-    deny = f"to refuse it: POST {_GRANTS_PATH}/{grant.id}/deny"
-    allow = f"to approve it: POST {_GRANTS_PATH}/{grant.id}/grant"
-    first, second = (deny, allow) if said.strip().lower().startswith(_DENY_WORDS) else (allow, deny)
-    return (f"Grant {grant.id} is an approval, not a question — {first}; {second}. "
-            "The /answer route is only for questions.")
+    shown = as_the_caller_sees_them(db, ctx, rows, [{**_grant_payload(db, g), "owner": owners.get(g.id)} for g in rows])  # PRD-289
+    return {"grants": as_a_question_reader_sees_them(db, ctx, shown)}  # PRD-292
 
 
 def _load_grant(db: Session, ctx: RequestContext, grant_id: int) -> ApprovalGrant:
@@ -169,15 +162,22 @@ def _load_grant(db: Session, ctx: RequestContext, grant_id: int) -> ApprovalGran
     return grant
 
 
-@router.post("/{grant_id}/grant")
-@remembers_the_decision(APPROVED)  # P256-FIX-N13-4: the owner's click reaches what Auto knows
+@router.post("/{grant_id}/grant", dependencies=[Depends(answered_by_its_asker)])  # PRD-289: a room card's asker
 async def grant_approval(
     grant_id: int,
-    ctx: RequestContext = Depends(require_workspace_answerer),
+    ctx: RequestContext = Depends(require_grant_answerer),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """Approve a pending grant (a human says yes) and re-queue any blocked subject."""
-    grant = _load_grant(db, ctx, grant_id)
+    grant = await give_the_approval(db, ctx, _load_grant(db, ctx, grant_id))
+    return {"grant": grant.to_dict()}
+
+
+async def give_the_approval(db: Session, ctx: RequestContext, grant: ApprovalGrant) -> ApprovalGrant:
+    """A person's yes to ``grant``: the one path ``/grant`` and a held ticket's Approve
+    (``api.board_ticket_holds``) both take. The caller has already checked who may answer it
+    (``require_grant_answerer``, ``answered_by_its_asker``). Flips it PENDING -> GRANTED once,
+    commits, resumes its subject, posts the click's line, audits it and remembers the decision."""
     # PRD-225: a question is answered, never approved — /answer is its only
     # completion path (a yes/no can't stand in for a free-text decision).
     if grant.kind == KIND_QUESTION:
@@ -202,9 +202,12 @@ async def grant_approval(
     # (consume-then-execute against the now-committed grant).
     await _requeue_subject(db, grant)
     db.commit()
-    said_in_the_chat(db, grant)  # PRD-256 FX-009: the chat's next turn reads what the click ran
+    with in_its_room(db, grant):  # PRD-289 §5.6: a room's line is posted under the card's room mark
+        click_msg = said_in_the_chat(db, grant)  # PRD-256 FX-009: the chat's next turn reads what the click ran
+    queue_room_approval_followup(db, grant, click_msg)
     _audit(db, ctx, "approval_grant:granted", grant)
-    return {"grant": grant.to_dict()}
+    await click_memory.remember_the_click(db, ctx, grant.id, APPROVED)  # P256-FIX-N13-4: the owner's click reaches what Auto knows
+    return grant
 
 
 def _cas_grant(db: Session, grant: ApprovalGrant, *, actor: str, now: datetime) -> bool:
@@ -277,11 +280,11 @@ def _cas_resolve_grant(
     return True
 
 
-@router.post("/{grant_id}/deny")
+@router.post("/{grant_id}/deny", dependencies=[Depends(answered_by_its_asker)])  # PRD-289: a room card's asker
 @remembers_the_decision(DECLINED)  # P256-FIX-N13-4: a decline is remembered too
 def deny_approval(
     grant_id: int,
-    ctx: RequestContext = Depends(require_workspace_answerer),
+    ctx: RequestContext = Depends(require_grant_answerer),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """Refuse a pending grant. An approval denial FAILS the subject; a question
@@ -316,14 +319,16 @@ def deny_approval(
         if ask_marker(grant) is not None:
             dismiss_stopped_run(db, grant)
     db.commit()
+    with in_its_room(db, grant):  # PRD-289 §5.6 / #1805: mirror decline/dismiss into the room thread
+        denied_in_the_chat(db, grant)
     _audit(db, ctx, "question:dismissed" if is_question else "approval_grant:denied", grant)
     return {"grant": grant.to_dict()}
 
 
-@router.post("/{grant_id}/revoke")
+@router.post("/{grant_id}/revoke", dependencies=[Depends(revoked_by_its_asker)])  # PRD-289: a room card's asker, under the admin gate
 def revoke_approval(
     grant_id: int,
-    ctx: RequestContext = Depends(require_workspace_admin),
+    ctx: RequestContext = Depends(require_grant_revoker),  # require_workspace_admin, and D19 for a prompt card
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """Retract a granted authorisation before it expires."""
@@ -358,11 +363,11 @@ class AnswerRequest(BaseModel):
     option: Optional[str] = None
 
 
-@router.post("/{grant_id}/answer")
+@router.post("/{grant_id}/answer", dependencies=[Depends(answered_by_its_asker)])  # PRD-289: a room card's asker
 async def answer_question(
     grant_id: int,
     body: AnswerRequest,
-    ctx: RequestContext = Depends(require_workspace_answerer),
+    ctx: RequestContext = Depends(require_grant_answerer),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """Answer a pending question: record the answer, resume the parked subject
@@ -506,6 +511,10 @@ def _confirm_answer_into_chat(db: Session, grant: ApprovalGrant, *, resumed: boo
     channel-hold answer, or a subject whose resume was a no-op, records the
     answer without a false 'resuming' the human would act on."""
     try:
+        if room_of(db, grant) is not None:
+            with in_its_room(db, grant):
+                answered_in_the_room(db, grant, resumed=resumed)
+            return
         from services.chat_messenger import deliver_background_message
 
         from services.playbook_owner_ask import ask_marker
@@ -709,6 +718,8 @@ def _resume_clarification_if_parked(db: Session, grant: ApprovalGrant) -> bool:
     return apply_answered_clarification(db, task)
 
 
+@runs_for_its_key  # PRD-299 US-202: a server key's card resumes on that key's turn, as the key stands now
+@runs_in_its_room  # PRD-289 §5.6: a room card's call resumes under the room's mark, for its asker
 async def _resume_tool_call(db: Session, grant: ApprovalGrant) -> None:
     """PRD-193 S4 (P2-12): approving must complete the work, not just flip a row.
 
@@ -731,9 +742,7 @@ async def _resume_tool_call(db: Session, grant: ApprovalGrant) -> None:
         return
     details = dict(grant.details) if isinstance(grant.details, dict) else {}
     board_task_id = details.get("board_task_id")
-    if board_task_id is not None and _requeue_blocked_task(
-        db, grant.workspace_id, board_task_id
-    ):
+    if board_task_id is not None and _requeue_blocked_task(db, grant.workspace_id, board_task_id):
         grant.details = {
             **details,
             "executed_result": {

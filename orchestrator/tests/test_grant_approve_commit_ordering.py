@@ -26,13 +26,14 @@ _API = Path(__file__).resolve().parent.parent / "api" / "approval_grants.py"
 
 
 def _grant_approval_call_order() -> list[str]:
-    """The ordered relevant calls inside grant_approval, by name."""
+    """The ordered relevant calls inside give_the_approval (the one path /grant and a held
+    ticket's Approve both take), by name."""
     tree = ast.parse(_API.read_text(encoding="utf-8"))
     fn = next(
         node
         for node in tree.body
         if isinstance(node, (ast.AsyncFunctionDef, ast.FunctionDef))
-        and node.name == "grant_approval"
+        and node.name == "give_the_approval"
     )
     # F193: the yes is the compare-and-set _cas_grant (it was grant_grant).
     interesting = {"_cas_grant", "_requeue_subject", "commit"}
@@ -60,7 +61,7 @@ def test_approval_is_committed_before_the_resume():
 
     between = order[grant_i + 1 : resume_i]
     assert "commit" in between, (
-        "grant_approval must db.commit() between _cas_grant and "
+        "give_the_approval must db.commit() between _cas_grant and "
         "_requeue_subject — with autoflush=False the gate's SQL cannot see "
         f"an uncommitted GRANTED row and re-asks (grant 77). Order: {order}"
     )

@@ -1,317 +1,188 @@
 'use client'
 
-import { useState, useEffect } from 'react'
-import { useSearchParams } from 'next/navigation'
+/**
+ * Agent Management in the Classic style: the head, the toolbar and the Roster.
+ *
+ * PRD-291 §4.8 — trimmed as Studio is: no number cards, no Configuration tab, no popups. A card opens the
+ * agent's page and New agent opens the New agent form; the toolbar gains Needs attention.
+ *
+ * PRD-291 §4.10 (US-204, US-206) — the Roster, Org Chart and Skills are three pages at their own addresses, each
+ * drawn under this one head and frame (`AgentsClassicFrame`). The row of links to them is drawn only where the
+ * chrome on screen does not draw the menu's sub-entries (an installed theme built before SDK 1.8.0, O2).
+ */
+import { useEffect } from 'react'
+import type { ReactNode } from 'react'
+import Link from 'next/link'
 import { motion } from 'framer-motion'
 import { useInView } from 'react-intersection-observer'
+import { Brain, Network, Users } from 'lucide-react'
+import type { LucideIcon } from 'lucide-react'
+
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import {
-  Plus,
-  Bot,
-  Settings,
-  Users,
-  Zap,
-  AlertTriangle,
-  RefreshCw,
-  Network,
-  Activity,
-  Brain,
-} from 'lucide-react'
-
-// Shared components
 import { PageHeader } from '@/components/shared/page-header'
-import { StatsBar, type StatItem } from '@/components/shared/stats-bar'
 import { SearchInput } from '@/components/shared/search-input'
-import { FilterTabs, TabsContent } from '@/components/shared/filter-tabs'
 import { ViewToggle } from '@/components/shared/view-toggle'
+import { useSubEntriesDrawn } from '@/components/theme-host/use-sub-entries-drawn'
+import { useAreaEntrance } from '@/hooks/use-area-entrance'
 import { useViewMode } from '@/hooks/use-view-mode'
-import { useWorkspace } from '@/components/workspace-provider'
-import { AGENT_TAB_VALUES, type AgentTab } from '@/lib/agents/tabs'
-
-// Import all tab components
-import { AgentRoster } from './agent-roster'
-
-import { AgentConfiguration } from './agent-configuration'
-import { WorkspaceSkillsTab } from './skills/workspace-skills-tab'
-import { CreateAgentModal } from './create-agent-modal'
-import { AgentDetailsModal } from './agent-details-modal'
-import { OrgChartTab } from './org-chart-tab'
-
-// API hooks for real data
-import { useAgents, useAgentStats, useAgentTypes } from '@/hooks/use-agent-api'
 import { apiClient } from '@/lib/api-client'
+import { AGENT_SECTIONS, AGENT_SECTION_HREFS, AGENT_SECTION_LABELS } from '@/lib/agents/tabs'
+import type { AgentSection } from '@/lib/agents/tabs'
+import { cn } from '@/lib/utils'
+import { AgentRoster } from './agent-roster'
+import {
+  AGENTS_ROUTE_HINT, CLASSIC_API_ERROR, CLASSIC_FAILED_BODY, CLASSIC_FAILED_TITLE, RETRY, ROSTER_EYEBROW, ROSTER_LEDE,
+  SEARCH_ROSTER, SECTIONS_LABEL,
+} from './roster/roster-copy'
+import { ClassicRosterFilters } from './roster/roster-filters'
+import { ClassicRosterActions } from './roster/roster-head-actions'
+import { useRosterData } from './roster/use-roster-data'
+import { useRosterFilters } from './roster/use-roster-filters'
 
-export function AgentManagement() {
-  const { canEdit } = useWorkspace()
-  const [activeTab, setActiveTab] = useState<string>('roster')
-  // PRD-244 W0: the Studio page tabs link here with `?tab=<slug>`; honour it
-  // (the values are the tab list's own — see lib/agents/tabs.ts).
-  const requestedTab = useSearchParams()?.get('tab') ?? null
-  useEffect(() => {
-    if (requestedTab && (AGENT_TAB_VALUES as readonly string[]).includes(requestedTab)) {
-      setActiveTab(requestedTab as AgentTab)
-    }
-  }, [requestedTab])
-  const [viewMode, setViewMode] = useViewMode('agents')
-  const [showCreateModal, setShowCreateModal] = useState(false)
-  const [selectedAgentId, setSelectedAgentId] = useState<string | null>(null)
-  const [viewDetailsAgentId, setViewDetailsAgentId] = useState<string | null>(null)
-  const [mounted, setMounted] = useState(false)
+const FALLBACK_HTTP_STATUS = '500'
 
-  // Fetch real data from APIs
-  const { data: agents = [], isLoading: agentsLoading, refetch: refetchAgents, error: agentsError } = useAgents()
-  const { data: agentStats, isLoading: statsLoading } = useAgentStats()
-  const { data: agentTypes = [] } = useAgentTypes()
+/**
+ * The area the Roster, Org Chart and Skills share (hooks/use-area-entrance.ts): the Roster's entrance plays on
+ * arriving in Agent Management, not on a move between its three pages.
+ */
+export const AGENTS_AREA = 'agent-management'
 
-  // Debug logging
-  console.log('Agents API Response:', { agents, agentsLoading, agentsError })
-  console.log('Agent count:', (agents as any[])?.length)
+const SECTION_ICONS: Readonly<Record<AgentSection, LucideIcon>> = {
+  roster: Users,
+  'org-chart': Network,
+  skills: Brain,
+}
 
-  // Debug log active tab changes
-  useEffect(() => {
-    console.log('Active tab changed:', activeTab)
-    if (activeTab === 'configuration' && !selectedAgentId && (agents as any[])?.length > 0) {
-      setSelectedAgentId((agents as any[])[0].id.toString())
-    }
-  }, [activeTab, agents, selectedAgentId])
+const LINK_ROW_CLASS =
+  'inline-flex h-10 max-w-full items-center overflow-x-auto rounded-full border border-border/40 bg-secondary/40 p-1 text-muted-foreground scrollbar-hide'
+const LINK_CLASS =
+  'inline-flex min-h-[44px] items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-sm font-medium transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:min-h-0'
+const CURRENT_LINK_CLASS = 'bg-background font-bold text-foreground'
 
-  useEffect(() => {
-    setMounted(true)
-    setViewDetailsAgentId(null)
-    apiClient.setCurrentPage('agents')
-  }, [])
-  // PRD-244 review: /agents?agent=<id>&panel=<tab> opens that agent's details
-  // (an activity routine row lands on its Reports panel).
-  const deepLinkAgent = useSearchParams()?.get('agent') ?? null
-  const deepLinkPanel = useSearchParams()?.get('panel') ?? undefined
-  useEffect(() => {
-    if (deepLinkAgent) setViewDetailsAgentId(deepLinkAgent)
-  }, [deepLinkAgent])
-  const [searchTerm, setSearchTerm] = useState('')
-  const [statusFilter, setStatusFilter] = useState('all')
-  const [ref, inView] = useInView({
-    triggerOnce: true,
-    threshold: 0.1,
-  })
+function httpStatusOf(error: unknown): number | string {
+  return (error as { status?: number } | null)?.status || FALLBACK_HTTP_STATUS
+}
 
-  // Calculate real statistics from actual data
-  const stats: StatItem[] = [
-    {
-      label: 'Total Agents',
-      value: String((agentStats as any)?.total_agents || (agents as any[])?.length || '0'),
-      change: (agentStats as any)?.total_agents ? `${(agentStats as any).total_agents} agents` : '0 agents',
-      icon: Bot,
-      iconColor: 'text-primary',
-      globalIconKey: 'global_agent',
-
-    },
-    {
-      label: 'Active Agents',
-      value: String((agentStats as any)?.active_agents || (agents as any[])?.filter((a: any) => a.status === 'active')?.length || '0'),
-      change: (agentStats as any)?.active_agents && (agentStats as any)?.total_agents ? `${Math.round(((agentStats as any).active_agents / (agentStats as any).total_agents) * 100)}% online` : '0% online',
-      icon: Zap,
-      iconColor: 'text-[hsl(var(--success))]',
-      globalIconKey: 'global_agent',
-
-    },
-    {
-      label: 'Needs Attention',
-      value: String((agents as any[])?.filter((a: any) => a.status === 'error' || a.status === 'failed' || a.status === 'inactive')?.length || 0),
-      change: (agents as any[])?.filter((a: any) => a.status === 'error' || a.status === 'failed')?.length
-        ? `${(agents as any[]).filter((a: any) => a.status === 'error' || a.status === 'failed').length} failing`
-        : 'All healthy',
-      icon: AlertTriangle,
-      iconColor: 'text-destructive',
-    },
-    {
-      label: 'Avg Success Rate',
-      value: `${(agentStats as any)?.average_performance?.toFixed(1) || '0.0'}%`,
-      change: (agentStats as any)?.average_performance
-        ? ((agentStats as any).average_performance >= 90 ? 'Healthy' : 'Needs optimization')
-        : 'No data',
-      icon: Activity,
-      iconColor: 'text-[hsl(var(--agent))]',
-      globalIconKey: 'global_performance',
-    }
-  ]
-
-  const handleRefresh = async () => {
-    await refetchAgents()
-  }
-
-  const handleViewDetails = (agentId: string | null) => {
-    if (agentId) {
-      setViewDetailsAgentId(agentId)
-    }
-  }
-
-  const tabDefs = [
-    { value: 'roster', label: 'Agent Roster', icon: Users },
-    { value: 'org-chart', label: 'Org Chart', icon: Network },
-    { value: 'configuration', label: 'Configuration', icon: Settings },
-    { value: 'skills', label: 'Skills', icon: Brain },
-  ]
-
+function AgentsFailed({ onRetry }: { readonly onRetry: () => void }) {
   return (
-    <div ref={ref} className="space-y-6">
-      {/* Header */}
-      <div>
+    <div className="rounded-2xl border border-[hsl(var(--destructive))]/20 bg-[hsl(var(--destructive))]/5 p-4">
+      <div className="text-sm font-semibold text-[hsl(var(--destructive))]">{CLASSIC_FAILED_TITLE}</div>
+      <div className="mt-1 text-sm text-muted-foreground">
+        {CLASSIC_FAILED_BODY} <code className="rounded bg-secondary/40 px-1.5 py-0.5 text-xs">{AGENTS_ROUTE_HINT}</code>.
+      </div>
+      <div className="mt-3 flex gap-2">
+        <Button variant="outline" size="sm" onClick={onRetry}>{RETRY}</Button>
+      </div>
+    </div>
+  )
+}
+
+/** The row of links to the three pages, the current one marked; none where the menu draws them as sub-entries. */
+function ClassicSectionLinks({ section }: { readonly section: AgentSection }) {
+  if (useSubEntriesDrawn()) return null
+  return (
+    <nav aria-label={SECTIONS_LABEL} className={LINK_ROW_CLASS}>
+      {AGENT_SECTIONS.map((key) => {
+        const Icon = SECTION_ICONS[key]
+        const label = AGENT_SECTION_LABELS[key]
+        return (
+          <Link
+            key={key}
+            href={AGENT_SECTION_HREFS[key]}
+            aria-label={label}
+            aria-current={section === key ? 'page' : undefined}
+            className={cn(LINK_CLASS, section === key && CURRENT_LINK_CLASS)}
+          >
+            <Icon className="h-4 w-4" aria-hidden="true" />
+            {/* the icon stands in for the label on a phone; the link keeps its name */}
+            <span className="hidden sm:inline">{label}</span>
+          </Link>
+        )
+      })}
+    </nav>
+  )
+}
+
+export interface AgentsClassicFrameProps {
+  readonly section: AgentSection
+  /** The head's controls (the Roster's Refresh and New agent). */
+  readonly actions?: ReactNode
+  /** A notice between the head and the row of links (the Roster's failed load). */
+  readonly notice?: ReactNode
+  readonly children: ReactNode
+}
+
+/** Agent Management's head and frame in the Classic style, shared by its three pages. */
+export function AgentsClassicFrame({ section, actions, notice, children }: AgentsClassicFrameProps) {
+  return (
+    <div className="space-y-6">
       <PageHeader
         title="Agent"
         titleAccent="Management"
-        eyebrow="Workforce · roster"
-        lede="Your agents, what they're good at, and what they're doing. Configure capabilities, swap models, install skills, retire the ones you no longer need."
-        actions={
-          <>
-            {!!agentsError && (
-              <Badge variant="outline" className="border-[hsl(var(--destructive))]/30 bg-[hsl(var(--destructive))]/10 text-[hsl(var(--destructive))]">
-                Agents API error (HTTP {(agentsError as any)?.status || '500'})
-              </Badge>
-            )}
-            <Button
-              onClick={handleRefresh}
-              variant="outline"
-              size="sm"
-              disabled={agentsLoading && !agentsError}
-            >
-              <RefreshCw className={`w-4 h-4 mr-2 ${agentsLoading ? 'animate-spin' : ''}`} />
-              Refresh
-            </Button>
-
-            <Button
-              variant="outline"
-              onClick={() => setShowCreateModal(true)}
-              disabled={!canEdit}
-              title={canEdit ? undefined : 'Viewers have read-only access'}
-            >
-              <Plus className="w-4 h-4 mr-2" />
-              Create Agent
-            </Button>
-          </>
-        }
+        eyebrow={`${ROSTER_EYEBROW} · ${AGENT_SECTION_LABELS[section].toLowerCase()}`}
+        lede={ROSTER_LEDE}
+        actions={actions}
       />
-      </div>
-
-      {!!agentsError && (
-        <div className="rounded-2xl border border-[hsl(var(--destructive))]/20 bg-[hsl(var(--destructive))]/5 p-4">
-          <div className="text-sm font-semibold text-[hsl(var(--destructive))]">
-            Agents failed to load (backend error)
-          </div>
-          <div className="mt-1 text-sm text-muted-foreground">
-            The backend returned an error for the Agents endpoints. Check the backend logs for <code className="rounded bg-secondary/40 px-1.5 py-0.5 text-xs">/api/agents</code>.
-          </div>
-          <div className="mt-3 flex gap-2">
-            <Button variant="outline" size="sm" onClick={handleRefresh}>
-              Retry
-            </Button>
-          </div>
-        </div>
-      )}
-
-      {/* Statistics Cards */}
-      <StatsBar stats={stats} loading={statsLoading} />
-
-      {/* Search and Filters */}
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={inView ? { opacity: 1, y: 0 } : {}}
-        transition={{ duration: 0.6, delay: 0.2 }}
-        className="flex flex-col sm:flex-row gap-4"
-      >
-        <SearchInput
-          value={searchTerm}
-          onChange={setSearchTerm}
-          placeholder="Search agents by name, type, or capabilities..."
-          className="flex-1"
-        />
-
-        <div className="flex gap-2">
-          <Button
-            variant={statusFilter === 'all' ? 'default' : 'outline'}
-            size="sm"
-            onClick={() => setStatusFilter('all')}
-          >
-            All
-          </Button>
-          <Button
-            variant={statusFilter === 'active' ? 'default' : 'outline'}
-            size="sm"
-            onClick={() => setStatusFilter('active')}
-          >
-            Active
-          </Button>
-          <Button
-            variant={statusFilter === 'idle' ? 'default' : 'outline'}
-            size="sm"
-            onClick={() => setStatusFilter('idle')}
-          >
-            Idle
-          </Button>
-        </div>
-      </motion.div>
-
-      {/* Main Tabs */}
-      <motion.div
-        initial={{ opacity: 0, y: 20 }}
-        animate={inView ? { opacity: 1, y: 0 } : {}}
-        transition={{ duration: 0.6, delay: 0.3 }}
-      >
-        <FilterTabs tabs={tabDefs} value={activeTab} onValueChange={setActiveTab} trailing={<ViewToggle value={viewMode} onChange={setViewMode} className="ml-auto" />}>
-          <TabsContent value="roster" className="space-y-6">
-            <div>
-              <AgentRoster
-                agents={agents as any[]}
-                loading={agentsLoading && !agentsError}
-                searchTerm={searchTerm}
-                statusFilter={statusFilter}
-                onAgentSelect={setSelectedAgentId}
-                onViewDetails={handleViewDetails}
-                selectedAgentId={selectedAgentId}
-                onRefresh={() => refetchAgents()}
-                setSearchTerm={setSearchTerm}
-                viewMode={viewMode}
-              />
-            </div>
-          </TabsContent>
-
-          <TabsContent value="org-chart" className="space-y-6">
-            <OrgChartTab />
-          </TabsContent>
-
-          <TabsContent value="configuration" className="space-y-6">
-            <AgentConfiguration
-              agents={agents as any[]}
-              selectedAgentId={selectedAgentId}
-              onAgentSelect={setSelectedAgentId}
-            />
-          </TabsContent>
-
-          <TabsContent value="skills" className="space-y-6">
-            <WorkspaceSkillsTab viewMode={viewMode} />
-          </TabsContent>
-        </FilterTabs>
-      </motion.div>
-
-      {/* Agent Details Modal */}
-      {mounted && viewDetailsAgentId && (
-        <AgentDetailsModal
-          agentId={Number(viewDetailsAgentId)}
-          open={!!viewDetailsAgentId}
-          onClose={() => setViewDetailsAgentId(null)}
-          initialTab={deepLinkPanel}
-        />
-      )}
-
-      {/* Create Agent Modal */}
-      <CreateAgentModal
-        open={showCreateModal}
-        onClose={() => setShowCreateModal(false)}
-        onSuccess={() => {
-          setShowCreateModal(false)
-          handleRefresh()
-        }}
-      />
+      {notice}
+      <ClassicSectionLinks section={section} />
+      {children}
     </div>
+  )
+}
+
+/** The Roster (`/agents`) in the Classic style. */
+export function AgentManagement() {
+  const roster = useRosterData()
+  const filters = useRosterFilters(roster.entries)
+  const [viewMode, setViewMode] = useViewMode('agents')
+  const [ref, inView] = useInView({ triggerOnce: true, threshold: 0.1 })
+  const entrance = useAreaEntrance(AGENTS_AREA)
+  useEffect(() => {
+    apiClient.setCurrentPage('agents')
+  }, [])
+  const reveal = (delay: number) => ({
+    initial: entrance ? { opacity: 0, y: 20 } : (false as const),
+    animate: inView ? { opacity: 1, y: 0 } : {},
+    transition: { duration: 0.6, delay },
+  })
+
+  return (
+    <AgentsClassicFrame
+      section="roster"
+      actions={
+        <>
+          {!!roster.error && (
+            <Badge variant="outline" className="border-[hsl(var(--destructive))]/30 bg-[hsl(var(--destructive))]/10 text-[hsl(var(--destructive))]">
+              {CLASSIC_API_ERROR(httpStatusOf(roster.error))}
+            </Badge>
+          )}
+          <ClassicRosterActions
+            canEdit={roster.canEdit}
+            refreshing={roster.fetching}
+            refreshDisabled={roster.loading && !roster.error}
+            onRefresh={roster.refresh}
+          />
+        </>
+      }
+      notice={!!roster.error && <AgentsFailed onRetry={roster.refresh} />}
+    >
+      <div ref={ref} className="space-y-6">
+        <motion.div {...reveal(0.2)} className="flex flex-col gap-4 sm:flex-row">
+          <SearchInput value={filters.searchTerm} onChange={filters.setSearchTerm} placeholder={SEARCH_ROSTER} className="flex-1" />
+          <ClassicRosterFilters counts={filters.counts} value={filters.filter} onChange={filters.setFilter} />
+          <ViewToggle value={viewMode} onChange={setViewMode} className="self-start sm:self-auto" />
+        </motion.div>
+        <motion.div {...reveal(0.3)}>
+          <AgentRoster
+            entries={roster.entries}
+            loading={roster.loading}
+            searchTerm={filters.searchTerm}
+            statusFilter={filters.filter}
+            viewMode={viewMode}
+          />
+        </motion.div>
+      </div>
+    </AgentsClassicFrame>
   )
 }

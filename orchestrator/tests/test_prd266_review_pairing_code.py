@@ -381,3 +381,29 @@ def test_the_docstring_and_the_docs_name_the_review_flags():
     assert "--review --ttl-hours N" in script.__doc__
     for doc in ("QUICKSTART.md", "SETUP.md"):
         assert "--review --ttl-hours" in (ORCH.parent / doc).read_text(encoding="utf-8")
+
+
+def test_review_code_with_workspace_id_audits_the_target_workspace(db_session, paired, seed_workspace):
+    secondary_ws_id = uuid.UUID(seed_workspace(name="Secondary Review WS"))
+    db_session.commit()
+
+    exit_code, out, err = _review(24, "--workspace-id", str(secondary_ws_id), "--name", DEVICE_NAME)
+
+    assert (exit_code, err) == (script.EXIT_OK, "")
+    assert f"Workspace:    Secondary Review WS ({secondary_ws_id})" in out
+    assert _rows(db_session, paired) == []
+    assert _audits(db_session, paired) == []
+    db_session.expire_all()
+    secondary_devices = db_session.query(MobileDevice).filter(
+        MobileDevice.workspace_id == secondary_ws_id,
+        MobileDevice.user_id == paired.user_pk,
+    ).all()
+    secondary_audits = db_session.query(AuditLog).filter(
+        AuditLog.workspace_id == secondary_ws_id,
+        AuditLog.action == script.REVIEW_CODE_ACTION,
+    ).all()
+    assert len(secondary_devices) == 1
+    assert len(secondary_audits) == 1
+    assert secondary_audits[0].workspace_id == secondary_ws_id
+    assert secondary_audits[0].user_id == paired.user_pk
+    assert secondary_audits[0].resource_name == DEVICE_NAME

@@ -11,6 +11,8 @@ const config: Config = {
     './pages/**/*.{js,ts,jsx,tsx,mdx}',
     './components/**/*.{js,ts,jsx,tsx,mdx}',
     './app/**/*.{js,ts,jsx,tsx,mdx}',
+    // PRD-288 §10.4: built-in screens live in ee/ when a build has it; a glob for no folder matches nothing.
+    './ee/**/*.{js,ts,jsx,tsx,mdx}',
   ],
   theme: {
     extend: {
@@ -42,6 +44,18 @@ const config: Config = {
         lg: 'var(--radius)',
         md: 'calc(var(--radius) - 2px)',
         sm: 'calc(var(--radius) - 4px)',
+      },
+      // PRD-301 US-202: a Studio look's border width and shadows. --look-border-width and the four
+      // --look-shadow-* are set only by the Studio look painter (lib/studio-look/values.ts), while the
+      // style is Studio; unset, each falls back to Tailwind's own value, so nothing else changes.
+      borderWidth: {
+        DEFAULT: 'var(--look-border-width, 1px)',
+      },
+      boxShadow: {
+        sm: 'var(--look-shadow-sm, 0 1px 2px 0 rgb(0 0 0 / 0.05))',
+        DEFAULT: 'var(--look-shadow, 0 1px 3px 0 rgb(0 0 0 / 0.1), 0 1px 2px -1px rgb(0 0 0 / 0.1))',
+        md: 'var(--look-shadow-md, 0 4px 6px -1px rgb(0 0 0 / 0.1), 0 2px 4px -2px rgb(0 0 0 / 0.1))',
+        lg: 'var(--look-shadow-lg, 0 10px 15px -3px rgb(0 0 0 / 0.1), 0 4px 6px -4px rgb(0 0 0 / 0.1))',
       },
       colors: {
         background: 'hsl(var(--background))',
@@ -81,6 +95,7 @@ const config: Config = {
         warning: {
           DEFAULT: 'hsl(var(--warning))',
           foreground: 'hsl(var(--warning-foreground))',
+          ink: 'hsl(var(--warn-ink))',
         },
         info: {
           DEFAULT: 'hsl(var(--info))',
@@ -157,6 +172,11 @@ const config: Config = {
             boxShadow: '0 0 30px hsla(var(--primary) / 0.4)',
           },
         },
+        // PRD-300, the "Tell Auto" bar: the sheen that crosses a tile Auto is changing.
+        sheen: {
+          from: { backgroundPosition: '150% 0' },
+          to: { backgroundPosition: '-150% 0' },
+        },
       },
       animation: {
         'accordion-down': 'accordion-down 0.2s ease-out',
@@ -165,6 +185,7 @@ const config: Config = {
         'slide-in': 'slide-in 0.3s ease-out',
         'pulse-glow': 'pulse-glow 2s ease-in-out infinite',
         'glow-pulse': 'glow-pulse 2s ease-in-out infinite',
+        sheen: 'sheen 1.6s linear infinite',
       },
     },
   },

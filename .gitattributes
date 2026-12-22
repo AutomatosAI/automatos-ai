@@ -11,3 +11,5 @@ Makefile     text eol=lf
 *.yaml       text eol=lf
 .env.example text eol=lf
 envs/*       text eol=lf
+# The generated registry is compared byte for byte with what the build step would write.
+frontend/lib/modules/built-in-pages.ts text eol=lf

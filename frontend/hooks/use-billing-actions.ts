@@ -1,11 +1,11 @@
 /**
- * PRD-265 W2 — buying and cancelling from the Billing tab, without leaving it.
+ * PRD-265 W2 — buying and cancelling from the Billing section, without leaving it.
  *
  * `POST /api/v1/billing/checkout` (`{kind: 'plan', plan}` or `{kind: 'topup'}`, with
  * `accept_terms: true` once the buyer has ticked the terms) answers an in-page Checkout
- * Session: its client secret and Stripe's publishable key, which the tab's own payment form
- * mounts Stripe's card fields with (components/settings/billing/checkout-panel.tsx). Nothing
- * here, or anywhere in the tab, sends the browser to a Stripe page.
+ * Session: its client secret and Stripe's publishable key, which the section's own payment form
+ * mounts Stripe's card fields with (components/settings/sections/billing/checkout-panel.tsx).
+ * Nothing here, or anywhere in the section, sends the browser to a Stripe page.
  *
  * `POST /api/v1/billing/subscription/cancel` ends the plan at the end of the period it is paid
  * for; `…/resume` takes that back. All three are owner/admin only. A refusal is shown in the

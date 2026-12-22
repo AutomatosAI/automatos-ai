@@ -83,10 +83,11 @@ from tests.test_prd277_enterprise_start_up import (  # noqa: E402,F401  (the rel
     _restore_config_module,
 )
 
-REVOCATIONS, SYNC, ITEMS = (editions.HOSTED_SERVICE_SETTINGS[field] for field in (
-    "calls_theme_revocations", "calls_cloud_sync", "calls_cloud_items"))
-SETTINGS = (REVOCATIONS, SYNC, ITEMS)
-FIELDS = ("calls_theme_revocations", "calls_cloud_sync", "calls_cloud_items")
+REVOCATIONS, SYNC, ITEMS, COMPOSIO = (editions.HOSTED_SERVICE_SETTINGS[field] for field in (
+    "calls_theme_revocations", "calls_cloud_sync", "calls_cloud_items", "calls_composio"))
+SETTINGS = (REVOCATIONS, SYNC, ITEMS, COMPOSIO)
+FIELDS = ("calls_theme_revocations", "calls_cloud_sync", "calls_cloud_items", "calls_composio")
+AUTOMATOS_CLOUD_FIELDS = ("calls_theme_revocations", "calls_cloud_sync", "calls_cloud_items")
 FEED_URL = "https://feed.example.test/api/themes/revocations"
 CLOUD = "https://cloud.example.test"
 WS = uuid.uuid4()
@@ -104,8 +105,8 @@ GARBAGE = dict.fromkeys(SETTINGS, MARKER)
 
 
 def _switch(monkeypatch, edition, **values):
-    """``edition`` with each named setting set (``revocations``, ``sync``, ``items``), the rest ``false``."""
-    named = {"revocations": REVOCATIONS, "sync": SYNC, "items": ITEMS}
+    """``edition`` with each named setting set (``revocations``, ``sync``, ``items``, ``composio``), the rest ``false``."""
+    named = {"revocations": REVOCATIONS, "sync": SYNC, "items": ITEMS, "composio": COMPOSIO}
     monkeypatch.setattr(config, "AUTH_EDITION", edition)
     for key, setting in named.items():
         monkeypatch.setattr(config, setting, values.get(key, "false"))
@@ -204,7 +205,9 @@ def test_local_and_saas_ignore_the_settings(monkeypatch, edition, settings):
 
 def test_local_calls_each_service_and_saas_calls_none():
     local, saas = editions.capabilities_for("local"), editions.capabilities_for("saas")
-    assert all(getattr(local, field) for field in FIELDS) and not any(getattr(saas, field) for field in FIELDS)
+    assert all(getattr(local, field) for field in FIELDS)
+    assert not any(getattr(saas, field) for field in AUTOMATOS_CLOUD_FIELDS)
+    assert saas.calls_composio is True
     assert saas.hosts_automatos_cloud and not local.hosts_automatos_cloud
 
 
@@ -557,7 +560,13 @@ def _held_items(monkeypatch):
     monkeypatch.setattr(items_api, "cloud_items", lambda db: {"agents": [{"id": 7}]})
     monkeypatch.setattr(items_api, "disclosure", lambda db, kind, key: {"kind": kind, "uses": ["an app"]})
     monkeypatch.setattr(items_api, "updates", lambda db, ws: {"updates": []})
-    return [(200, {"agents": [{"id": 7}]}), (200, {"kind": "agent", "uses": ["an app"]}), (200, {"updates": []})]
+    monkeypatch.setattr(items_api, "actor_id_of", lambda _db, _ctx: "user:1")
+    monkeypatch.setattr(items_api, "issue_review_token", lambda **_kw: "tok.sig")
+    return [
+        (200, {"agents": [{"id": 7}]}),
+        (200, {"kind": "agent", "uses": ["an app"], "review_token": "tok.sig"}),
+        (200, {"updates": []}),
+    ]
 
 
 def test_items_brought_while_on_are_still_listed_and_reviewed_once_switched_off(monkeypatch, no_requests):
@@ -612,15 +621,15 @@ def test_the_hosted_services_route_is_mounted_and_in_the_manifest():
     assert {"method": "GET", "path": "/api/hosted-services"} in manifest["routes"]
 
 
-def test_auto_names_the_automatos_cloud_tab_in_an_organisation_only_while_it_syncs(monkeypatch):
+def test_auto_names_the_cloud_sync_section_in_an_organisation_only_while_it_syncs(monkeypatch):
     from modules.context.sections import product_facts as facts
 
     _switch(monkeypatch, "enterprise", revocations="true", items="false")
-    assert facts.CLOUD_SYNC_TAB not in facts.edition_facts()
+    assert facts.CLOUD_SYNC_SECTION not in facts.edition_facts()
     _switch(monkeypatch, "enterprise", revocations="true", sync="true")
-    tabs = facts.organisation_settings_tabs(cloud_sync_on=True)
-    assert tabs[-1] == facts.CLOUD_SYNC_TAB and tabs[:-1] == facts.organisation_settings_tabs()
-    assert f"Settings has these tabs: {', '.join(tabs)}." in facts.edition_facts()
+    operator = facts.operator_sections(session_mode=False, cloud_sync_on=True)
+    assert operator[-2:] == (facts.CLOUD_SYNC_SECTION, facts.ABOUT_SECTION)
+    assert f"The install's operator also has: {', '.join(operator)}." in facts.edition_facts()
 
 
 # --------------------------------------------------------------------------- local and saas are unchanged

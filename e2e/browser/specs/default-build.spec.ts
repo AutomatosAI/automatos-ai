@@ -29,6 +29,8 @@ const APP_URL = process.env.E2E_APP_URL ?? 'http://localhost:3000'
 const WORKSPACE_PATH = '/api/workspaces/current'
 const STUDIO_CLASS = /\bstudio\b/
 const ACTIVE_PATH = '/api/themes/active'
+/** PRD-301: Studio's own look (GET /api/themes/studio-look/resolved) is core's, not the theme host's. */
+const STUDIO_LOOK_ROOT = '/api/themes/studio-look'
 const STYLE_COOKIE = 'automatos-style'
 const ACTIVE_ROUTE = '**/api/themes/active'
 const OK = 200
@@ -70,7 +72,9 @@ async function expectNoThemeHost(page: Page, core: CoreStyle): Promise<void> {
   expect(await page.evaluate(() => typeof window.__AUTOMATOS_THEME_HOST__)).toBe('undefined')
   await expect(page.locator('html')).not.toHaveAttribute('data-theme-host')
   // A cross-origin preflight (OPTIONS) is not a request for a theme: the GETs are counted.
-  expect(themeRequestPaths(gets)).toEqual([ACTIVE_PATH])
+  // PRD-301: Studio asks for its own look; that is core's, not the theme host's, so it is not counted.
+  const hostPaths = themeRequestPaths(gets).filter((pathname) => !pathname.startsWith(STUDIO_LOOK_ROOT))
+  expect(hostPaths).toEqual([ACTIVE_PATH])
 }
 
 test('Studio loads none of the theme host', { tag: '@off' }, async ({ page }) => {

@@ -15,6 +15,7 @@ import {
   Loader2,
 } from 'lucide-react'
 import { formatDistanceToNow, format } from 'date-fns'
+import { agentHref } from '@/lib/agents/agent-address'
 import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { ItemCard } from '@/components/shared/item-card'
@@ -75,7 +76,7 @@ export function RoutineCard({ heartbeat, animationDelay = 0 }: RoutineCardProps)
 
   const handleEdit = (e: React.MouseEvent) => {
     e.stopPropagation()
-    router.push(`/agents?agent=${heartbeat.agent_id}`)
+    router.push(agentHref(heartbeat.agent_id))
   }
 
   const handleExpandToggle = (e: React.MouseEvent) => {

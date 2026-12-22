@@ -16,8 +16,9 @@
 import { MainLayout } from '@/components/layout/main-layout'
 import { MarketplaceHomepage } from '@/components/marketplace/marketplace-homepage'
 import { usePageAPI } from '@/hooks/use-page-api'
+import { isEnterprise, isSaaS } from '@/lib/auth-edition'
 import { useAuth } from '@/lib/auth-hooks'
-import { isSaaS } from '@/lib/auth-edition'
+import { useEnterpriseSession } from '@/lib/enterprise/session-context'
 
 import { VisitorAccessProvider } from '../access/visitor-access'
 import { VisitorHeader } from './visitor-header'
@@ -57,8 +58,22 @@ function SaasMarketplace() {
   return isSignedIn ? <MemberMarketplace /> : <SignedOutMarketplace />
 }
 
+function EnterpriseMarketplace() {
+  const session = useEnterpriseSession()
+  if (session?.status === 'loading') {
+    return (
+      <p role="status" className="px-4 py-10 text-center text-sm text-muted-foreground">
+        {MARKETPLACE_LOADING}
+      </p>
+    )
+  }
+  return session?.status === 'signed-in' ? <MemberMarketplace /> : <SignedOutMarketplace />
+}
+
 /** The /marketplace page: the one homepage, in the app shell or under the visitor header. */
 export function MarketplacePage() {
   usePageAPI('marketplace')
-  return isSaaS ? <SaasMarketplace /> : <MemberMarketplace />
+  if (isSaaS) return <SaasMarketplace />
+  if (isEnterprise) return <EnterpriseMarketplace />
+  return <MemberMarketplace />
 }

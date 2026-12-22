@@ -114,6 +114,54 @@ Sources: [services/workspace-worker/entrypoint.sh:21-52](), [services/workspace-
 
 ---
 
+## Optional Command Isolation (sandbox runner)
+
+By default, and always on hosted, agents' commands run inside the workspace worker's own container, confined by the command allowlist and the path checks described above. An operator can opt in to stronger isolation: with `SANDBOX_RUNNER_URL` set on the worker, each command runs in a container of its own workspace, started by `services/sandbox-runner`. Nothing else turns it on. Hosted (Automatos Cloud, on Railway) runs no runner, so it keeps today's execution; the local edition's compose file offers the runner as the `sandbox` profile, off by default ([self-hosting.md §5a](../getting-started/self-hosting.md#5a-command-isolation-the-sandbox-profile)), and the Helm chart as `sandboxRunner.enabled`, false by default.
+
+**What it changes, when on.**
+
+- **One container per workspace**, not per chat or per task: session `ws-<workspace_id>`, created on the workspace's first command and reused until it is idle (`SANDBOX_WORKSPACE_IDLE_SECONDS`) or reaches its TTL (`SANDBOX_EXEC_TTL_SECONDS`).
+- **Only that workspace is mounted**, at `/workspace`: `<SANDBOX_WORKSPACES_HOST_ROOT>/<workspace_id>` with Docker, the workspaces claim with `subPath: <workspace_id>` on Kubernetes. Never the parent folder, so a command cannot list or read another workspace.
+- **Hardening.** A non-root user (`SANDBOX_CONTAINER_UID_GID`, default the worker's `1000:1000`), every capability dropped, no new privileges, a read-only root file system, PID, memory and CPU limits, and `proxy_only` egress: on Docker the `--internal` network `automatos-sandbox-internal`, which has no route out.
+- **Masked state.** `.canvas/` (Code Canvas's session state and the Agent SDK's configuration) and `.workspace_meta.json` are empty and read-only inside the container, on both backends, so a command cannot change what the worker itself reads.
+- **Secrets stay outside.** With a runner configured, the worker writes a task's deploy key (`.ssh/`), git identity (`.gitconfig`) and environment file (`.task_env_<task_id>`) to `<WORKSPACE_VOLUME_PATH>/.worker-private/<workspace_id>/`, which no container mounts.
+- **Git.** `clone`, `pull`, `fetch` and `push` run in the worker, against a bare copy of the repository under `.worker-private/<workspace_id>/git-mirrors/` that only the worker writes; commits move in and out of the workspace's repository as git bundles. The worker never runs git on the repository in the workspace, whose configuration and hooks a command can change. On this path `/git` accepts `push [-u] [origin] [<branch>|HEAD]`, `pull [origin] [<branch>]` and `fetch [origin]`, and clones are full rather than shallow. Local operations (`status`, `diff`, `commit`, …) run in the container. The remote is the URL given to `clone`, recorded in that bare copy: `pull`, `fetch` and `push` use it, never the `origin` in the workspace's repository (a command can change that), and a repository not cloned this way is refused. A clone's host must resolve only to public addresses; a private git server is reached only when it is listed as `git_proxy=host:port` in `OUTBOUND_PRIVATE_ALLOW` (ignored on the hosted edition), and loopback, link-local and cloud metadata addresses never are. The recorded remote is checked again before every fetch and push, and the worker's git follows no HTTP redirect (a renamed repository must be cloned from its new URL).
+- **Packages.** No public registry is reachable from the container: use a workspace image with the dependencies in it, or an internal mirror on the sandbox network. Opening egress is not a setting (PRD-296 decision D5).
+- **Fails closed.** A runner that is configured but unreachable, misconfigured or full answers HTTP 503 with `sandbox_unavailable: true`, and an approved Canvas Bash command is denied. The worker never falls back to running the command itself.
+- **What still runs in the worker:** the allowlist check, `cd` (answered from the path checks), and the file routes (list, read, write, download), which keep their own path and protected-name checks.
+
+**Settings.**
+
+| Variable | Read by | Default | Meaning |
+|---|---|---|---|
+| `SANDBOX_RUNNER_URL` | worker | empty | The runner's address. Empty: off. The worker ignores `SANDBOX_LOCAL_RUNNER_URL` and `SANDBOX_K8S_RUNNER_URL` (the API's PRD-296 coding-sandbox settings). |
+| `SANDBOX_RUNNER_TOKEN` | worker, runner | empty | Shared bearer token; required on both. |
+| `SANDBOX_WORKSPACE_IMAGE` | worker | empty | The image for workspace containers; required, and one of `SANDBOX_ALLOWED_IMAGES`. |
+| `SANDBOX_EXEC_CPU_LIMIT` | worker | `2.0` | CPUs per container. |
+| `SANDBOX_EXEC_MEMORY_MB` | worker | `2048` | Memory per container. |
+| `SANDBOX_EXEC_PIDS_LIMIT` | worker | `256` | Processes per container. |
+| `SANDBOX_EXEC_TTL_SECONDS` | worker | `3600` | A container's longest life; the runner keeps it within 60 to 14400. |
+| `SANDBOX_GIT_TRANSFER_MAX_BYTES` | worker | `536870912` | The largest bundle taken out of a container on a push. |
+| `OUTBOUND_PRIVATE_ALLOW` | worker | empty | Its `git_proxy=host:port` entries: private git servers the worker may clone from for a sandboxed workspace (RFC1918 / IPv6 ULA only; ignored on the hosted edition). |
+| `SANDBOX_RUNNER_BACKEND` | runner | `docker_local` | `docker_local`, or `k8s_sandbox_runner`. |
+| `SANDBOX_ALLOWED_IMAGES` | runner | empty | Comma-separated images the runner may start; empty: none. |
+| `SANDBOX_DOCKER_NETWORK` | runner (Docker) | `automatos-sandbox-internal` | Must exist with `Internal=true`. |
+| `SANDBOX_CONTAINER_UID_GID` | runner (Docker) | `1000:1000` | The containers' user; never root. |
+| `SANDBOX_DOCKER_PULL_POLICY` | runner (Docker) | `never` | Docker's `--pull`. |
+| `SANDBOX_WORKSPACES_HOST_ROOT` | runner (Docker) | empty | The Docker host's absolute path of the workspaces folder: the bind source. Required for workspace containers. |
+| `SANDBOX_WORKSPACES_PVC_NAME` | runner (Kubernetes) | empty | The workspaces claim, mounted with `subPath: <workspace_id>`. Required for workspace containers. |
+| `SANDBOX_MAX_WORKSPACE_SESSIONS` | runner | `20` | Workspace containers at once; past it, 429 (the worker answers 503). |
+| `SANDBOX_WORKSPACE_IDLE_SECONDS` | runner | `900` | Idle workspace containers are removed after this. |
+| `SANDBOX_REAPER_INTERVAL_SECONDS` | runner | `60` | How often idle containers are looked for. |
+
+The runner keeps its count and idle clock in memory: containers created before a runner restart are neither counted nor reaped for idleness; they end at their TTL.
+
+**Kubernetes today.** `services/sandbox-runner/main.py` builds the Kubernetes backend without a pod-exec bridge, so on Kubernetes the runner can create and delete workspace pods but cannot run a command in them: every command fails closed with 503. The chart's `sandboxRunner` values exist so the wiring is reviewed, and stay off until such a bridge exists. A pod can mount only a claim in its own namespace, so `SANDBOX_K8S_NAMESPACE` must be the namespace of the workspaces claim.
+
+Sources: [services/workspace-worker/sandbox_client.py](), [services/workspace-worker/worker_config.py](), [services/sandbox-runner/app.py](), [services/sandbox-runner/docker_backend.py](), [services/sandbox-runner/k8s_backend.py](), [docker-compose.yml](), [charts/automatos/values.yaml]()
+
+---
+
 ## Storage Quotas & Resource Limits
 
 Storage quotas are within this page’s scope, but the supplied excerpts do not show the quota implementation, its configuration key, or the enforcement call sites. Accordingly, this page does not state a quota value or claim how usage is measured. [docs/workspace-execution/security-sandboxing.md:29-30]()

@@ -8,6 +8,8 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from modules.tools.discovery.blog_key_writes import a_keys_blog_mission, a_keys_blog_write, made_by_the_key
+from modules.tools.discovery.mission_key_writes import CREATE, a_keys_mission_write
 from services.chat_messenger import strip_caller_narration_origin
 
 logger = logging.getLogger(__name__)
@@ -80,6 +82,7 @@ def goes_live(params: Dict[str, Any]) -> bool:
     return said is True or (isinstance(said, str) and said.strip().lower() == "true")
 
 
+@a_keys_blog_write("platform_publish_blog_post")  # PRD-299 W3: a key's draft, its author the key (blog_key_writes)
 async def publish_blog_post(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Create and optionally publish a blog post."""
     from core.services.blog_service import BlogService
@@ -123,12 +126,50 @@ async def publish_blog_post(db: Session, workspace_id: UUID, params: Dict[str, A
     }
 
 
+PUBLISHED = "published"
+DEFAULT_LIST_LIMIT = 10
+MAX_LIST_LIMIT = 50
+MIN_LIST_LIMIT = 1
+LIMIT_REFUSED = "limit must be a whole number"
+POST_ID_REFUSED = "post_id must be a UUID"
+POST_NOT_FOUND = "Post not found"
+
+
+def _list_limit(raw: Any) -> Optional[int]:
+    """The page size a list call asks for, at most ``MAX_LIST_LIMIT``; None when
+    ``raw`` is not a whole number (a number, or text that reads as one) of at
+    least ``MIN_LIST_LIMIT``."""
+    if raw is None:
+        return DEFAULT_LIST_LIMIT
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+        return None
+    try:
+        value = float(raw)
+    except (ValueError, OverflowError):
+        return None
+    if not value.is_integer() or value < MIN_LIST_LIMIT:
+        return None
+    return min(int(value), MAX_LIST_LIMIT)
+
+
+def _post_uuid(raw: Any) -> Optional[UUID]:
+    """``raw`` as a post id, or None when it is not a UUID."""
+    try:
+        return UUID(str(raw))
+    except ValueError:
+        return None
+
+
 async def list_blog_posts(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """List blog posts in the workspace."""
+    """List blog posts in the workspace. A website visitor's turn lists published
+    posts only, whatever status the call names."""
+    from core.security.surface import widget_turn
     from core.services.blog_service import BlogService
 
-    status = params.get("status", "published")
-    limit = min(params.get("limit", 10), 50)
+    status = PUBLISHED if widget_turn() else params.get("status", PUBLISHED)
+    limit = _list_limit(params.get("limit"))
+    if limit is None:
+        return {"success": False, "error": LIMIT_REFUSED}
     category = params.get("category")
 
     svc = BlogService(db, workspace_id)
@@ -161,22 +202,24 @@ async def list_blog_posts(db: Session, workspace_id: UUID, params: Dict[str, Any
 
 
 async def get_blog_post(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Get full blog post content by ID or slug."""
+    """Get full blog post content by ID or slug. On a website visitor's turn a
+    post that is not published answers exactly as one that does not exist."""
+    from core.security.surface import widget_turn
     from core.services.blog_service import BlogService
 
     post_id = params.get("post_id")
     slug = params.get("slug")
     if not post_id and not slug:
         return {"success": False, "error": "post_id or slug is required"}
+    post_uuid = _post_uuid(post_id) if post_id else None
+    if post_id and post_uuid is None:
+        return {"success": False, "error": POST_ID_REFUSED}
 
     svc = BlogService(db, workspace_id)
-    if post_id:
-        post = svc.get_post(UUID(post_id))
-    else:
-        post = svc.get_post_by_slug(slug)
+    post = svc.get_post(post_uuid) if post_uuid else svc.get_post_by_slug(slug)
 
-    if not post:
-        return {"success": False, "error": "Post not found"}
+    if not post or (widget_turn() and post.status != PUBLISHED):
+        return {"success": False, "error": POST_NOT_FOUND}
 
     content = await svc.get_content(post)
 
@@ -196,6 +239,7 @@ async def get_blog_post(db: Session, workspace_id: UUID, params: Dict[str, Any])
     }
 
 
+@a_keys_blog_write("platform_update_blog_post")  # PRD-299 W3: a key's change (blog_key_writes)
 async def update_blog_post(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Update fields on an existing blog post."""
     from core.services.blog_service import BlogService
@@ -250,6 +294,8 @@ _BLOG_MISSION_GOAL_TEMPLATE = (
 )
 
 
+@a_keys_blog_mission  # PRD-299 W3: a key's topic, bounded, and its answer (blog_key_writes)
+@a_keys_mission_write(CREATE)  # PRD-299 W2: a key's Mission, its record and its plan's wait (mission_key_writes)
 async def create_blog_post_from_topic(
     db: Session, workspace_id: UUID, params: Dict[str, Any]
 ) -> Dict[str, Any]:
@@ -265,7 +311,9 @@ async def create_blog_post_from_topic(
 
     category = (params.get("category") or "AI & Automation").strip()
     goal = _BLOG_MISSION_GOAL_TEMPLATE.format(topic=topic, category=category)
-    created_by = str(params.get("_agent_id") or params.get("_user_id") or "system")
+    from services.mission_key_record import key_principal
+
+    created_by = key_principal() or str(params.get("_agent_id") or params.get("_user_id") or "system")
 
     try:
         from services.coordinator_service import CoordinatorService
@@ -432,6 +480,7 @@ def _image_url(image_id: str) -> str:
     return f"{config.BACKEND_URL.rstrip('/')}{generated_image_path(image_id)}"
 
 
+@a_keys_blog_write("platform_generate_cover_image")  # PRD-299 W3: a key's image (blog_key_writes)
 async def generate_cover_image(
     db: Session, workspace_id: UUID, params: Dict[str, Any]
 ) -> Dict[str, Any]:
@@ -564,5 +613,5 @@ def _register_image(db: Session, workspace_id: UUID, params: Dict[str, Any], *, 
         file_size_bytes=len(base64.b64decode(b64)),
         preview_url=generated_image_path(image_id),
         preview_type="image",
-        extra={"image_id": image_id, "prompt": prompt, "aspect_ratio": aspect},
+        extra={"image_id": image_id, "prompt": prompt, "aspect_ratio": aspect, **made_by_the_key()},
     )

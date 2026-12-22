@@ -6,7 +6,7 @@
   and Playbook sections gets its code, and every code and every cap of those specs has a case.
 * Strictness is the allowlist: a key outside the spec at the top, inside agent, inside a step and
   inside a step's config is 'unknown-key'; neither spec has a configuration, schedule_config, id,
-  email or workspace field; a step's keys are K8's STEP_KEYS plus agent.
+  email or workspace field; a step's keys are K8's STEP_KEYS plus agent (PRD-298 added review_gate).
 * A step agent naming no local id and a reference of the wrong kind are 'ref'; a document over the
   cap is 'too-large'; the revision does not move with key order, and the canonical bytes of a
   value JSON cannot carry raise a BundleError, never another error.
@@ -48,6 +48,7 @@ CAPS = (
     "AGENT_SLUG_MAX", "REF_NAME_MAX", "AGENTS_MAX", "STEPS_MAX", "STEP_TOKEN_MAX", "STEP_ORDER_MAX",
     "PROMPT_TEMPLATE_MAX", "STEP_TEXT_MAX", "STEP_UNTIL_MAX", "STEP_CONFIG_VALUE_MAX", "IO_MAX", "IO_TYPE_MAX",
     "IO_DESCRIPTION_MAX", "SCALAR_TEXT_MAX", "SCALAR_NUMBER_MAX", "SCALAR_LIST_MAX", "EXECUTION_NUMBER_MAX",
+    "REVIEW_LOOPS_MIN", "REVIEW_LOOPS_MAX",
 )
 # Fields no agent or Playbook spec may have (AC: neither has a configuration, schedule_config, id,
 # email or workspace field). Exact names, then substrings, case-insensitive.
@@ -175,6 +176,7 @@ def test_the_specs_have_only_k8_fields():
     step = playbook["steps"]["items"]["fields"]
     assert set(step) == set(schema.STEP_KEYS) | {"agent"}
     assert set(step["config"]["fields"]) == {"title", "format", "template_name", "data"}
+    assert set(step["review_gate"]["fields"]) == {"send_back_to", "max_loops"}  # PRD-298's review gate
     assert set(playbook["execution"]["fields"]) == {
         "mode", "max_retries", "timeout_per_step", "total_timeout", "parallel_limit", "wait_for_me"}
     agent = schema.TYPE_SPECS["agent"]["fields"]["agent"]["fields"]

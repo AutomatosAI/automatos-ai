@@ -7,14 +7,10 @@ The following files were used as context for generating this wiki page:
 
 - [docs/PRDS/52-UNIFIED-ANALYTICS.md](docs/PRDS/52-UNIFIED-ANALYTICS.md)
 - [frontend/app/analytics/page.tsx](frontend/app/analytics/page.tsx)
-- [frontend/components/agents/agent-configuration-modal.tsx](frontend/components/agents/agent-configuration-modal.tsx)
-- [frontend/components/agents/agent-configuration.tsx](frontend/components/agents/agent-configuration.tsx)
-- [frontend/components/agents/agent-details-modal.tsx](frontend/components/agents/agent-details-modal.tsx)
-- [frontend/components/agents/agent-performance.tsx](frontend/components/agents/agent-performance.tsx)
+- [frontend/components/agents/page/README.md](frontend/components/agents/page/README.md)
+- [frontend/components/agents/page/draft/settings-draft.tsx](frontend/components/agents/page/draft/settings-draft.tsx)
 - [frontend/components/agents/agent-roster.tsx](frontend/components/agents/agent-roster.tsx)
 - [frontend/components/agents/agent-skills.tsx](frontend/components/agents/agent-skills.tsx)
-- [frontend/components/agents/agent-status-control-modal.tsx](frontend/components/agents/agent-status-control-modal.tsx)
-- [frontend/components/agents/create-agent-modal.tsx](frontend/components/agents/create-agent-modal.tsx)
 - [frontend/components/agents/create-skill-modal.tsx](frontend/components/agents/create-skill-modal.tsx)
 - [frontend/components/agents/model-selector.tsx](frontend/components/agents/model-selector.tsx)
 - [frontend/components/agents/skill-configuration-modal.tsx](frontend/components/agents/skill-configuration-modal.tsx)
@@ -165,55 +161,45 @@ Hooks for managing skills.
 - `useSkillsApi()`: Fetches all skills [frontend/hooks/use-skills-api.ts:10-16]().
 - `useCreateSkill()`: Creates a new skill, invalidating the `skills` query [frontend/hooks/use-skills-api.ts:26-36]().
 
-### React Query Flow Diagram (Agent Configuration Example)
+### React Query Flow Diagram (The Agent Page)
 
 ```mermaid
 graph TD
-    A[AgentConfigurationModal] --> B{useAgent(agentId)}
-    A --> C{useAgentConfig(agentId)}
+    A[Agent page /agents/id] --> B{useAgent(agentId)}
     A --> D{useAgentModelConfig(agentId)}
-    A --> E{useAgentSkills(agentId)}
-    A --> F{useWorkspaceApps()}
-    A --> G{useSystemIcons()}
+    A --> F{useAgents() and useAgentsCannotRun()}
 
-    B -- "Agent Data" --> H[Form State]
-    C -- "Config Data" --> H
+    B -- "Agent Data" --> H[Settings draft: General, Model, Tools]
     D -- "Model Config Data" --> H
-    E -- "Assigned Skills" --> H
-    F -- "Connected Apps" --> H
-    G -- "Icon Mappings" --> H
+    A -- "Each tab's own read" --> P[Tab parts: Persona, Heartbeat]
 
-    H -- "User Edits" --> I[handleSave]
+    H -- "User Edits" --> I[Save: saveAll]
+    P -- "User Edits" --> I
 
-    I --> J{useUpdateAgentConfig.mutate}
-    I --> K{useUpdateAgentModelConfig.mutate}
-    I --> L{useAddSkillToAgent.mutate / useRemoveSkillFromAgent.mutate}
+    I --> J{useUpdateAgentConfig.mutateAsync}
+    I --> K{useUpdateAgentModelConfig.mutateAsync}
+    I --> L{apiClient.put persona, heartbeat config}
 
     J -- "Success" --> M[QueryClient.invalidateQueries(['agents', agentId])]
-    K -- "Success" --> N[QueryClient.invalidateQueries(['agent-models', agentId])]
-    L -- "Success" --> O[QueryClient.invalidateQueries(['agents', agentId, 'skills'])]
+    K -- "Success" --> N[QueryClient.invalidateQueries(['agent-model-config', agentId])]
 
     M --> B
     N --> D
-    O --> E
 
     style A fill:#f9f,stroke:#333,stroke-width:2px
     style B fill:#ccf,stroke:#333,stroke-width:2px
-    style C fill:#ccf,stroke:#333,stroke-width:2px
     style D fill:#ccf,stroke:#333,stroke-width:2px
-    style E fill:#ccf,stroke:#333,stroke-width:2px
     style F fill:#ccf,stroke:#333,stroke-width:2px
-    style G fill:#ccf,stroke:#333,stroke-width:2px
     style H fill:#ffc,stroke:#333,stroke-width:2px
+    style P fill:#ffc,stroke:#333,stroke-width:2px
     style I fill:#fcf,stroke:#333,stroke-width:2px
     style J fill:#cfc,stroke:#333,stroke-width:2px
     style K fill:#cfc,stroke:#333,stroke-width:2px
     style L fill:#cfc,stroke:#333,stroke-width:2px
     style M fill:#fcc,stroke:#333,stroke-width:2px
     style N fill:#fcc,stroke:#333,stroke-width:2px
-    style O fill:#fcc,stroke:#333,stroke-width:2px
 ```
-This diagram illustrates the data flow for agent configuration. When the `AgentConfigurationModal` [frontend/components/agents/agent-configuration-modal.tsx]() opens, it uses several React Query hooks to fetch initial data. User edits update local form state. Upon saving, mutation hooks are triggered, which then invalidate relevant query keys, causing React Query to refetch the updated data and keep the UI synchronized.
+This diagram illustrates the data flow on an agent's page (`/agents/<id>`). The page reads the agent (`useAgent`, polled every 10 seconds), its model configuration and the agent list with the agents that cannot run. General, Model and Tools share one settings draft (`useSettingsDraft`); Persona and Heartbeat each register a part of their own (`useDraftPart`). One press of Save runs every changed part, sending only what changed, and the mutations invalidate the agent's queries so the page reads them again. Switches on Capabilities save at once and are not part of Save. The contract is `frontend/components/agents/page/README.md`.
 
 Sources: [frontend/hooks/use-page-api.ts:10-34](), [frontend/components/providers.tsx:78-85](), [frontend/hooks/use-agent-api.ts:100-507](), [frontend/hooks/use-unified-analytics.ts:46-296](), [frontend/hooks/use-model-api.ts:10-57](), [frontend/hooks/use-skills-api.ts:10-36]()
 

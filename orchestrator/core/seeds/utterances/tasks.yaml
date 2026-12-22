@@ -395,3 +395,44 @@ actions:
     source: authored
   - text: wrap up task 22 and mark it done
     source: authored
+  platform_delete_task:
+  - text: "delete ticket #0042"
+    source: example
+  - text: "remove the duplicate card #0117 from the board"
+    source: example
+  - text: delete a ticket
+    source: authored
+  - text: "remove card #0042 from the board"
+    source: authored
+  - text: "delete task #0117"
+    source: authored
+  - text: "get rid of ticket #0200"
+    source: authored
+  - text: erase the duplicate ticket from the board
+    source: authored
+  - text: delete the ticket for good
+    source: authored
+  - text: "I don't need ticket #0091 any more, delete it"
+    source: authored
+  - text: "take card #0033 off the board permanently"
+    source: authored
+  - text: remove the test ticket I made
+    source: authored
+  - text: delete this task, it was a mistake
+    source: authored
+  - text: please delete ticket 55
+    source: authored
+  - text: remove that ticket and don't keep it
+    source: authored
+  - text: "delete the Task #0150"
+    source: authored
+  - text: "wipe ticket #0012 from the board"
+    source: authored
+  - text: throw away the duplicate card
+    source: authored
+  - text: can you delete the ticket about the old logo?
+    source: authored
+  - text: "drop ticket #0301 from the board"
+    source: authored
+  - text: delete the card, not just close it
+    source: authored

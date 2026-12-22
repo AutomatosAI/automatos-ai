@@ -27,11 +27,12 @@ from core.llm import LLMConfig, LLMManager
 from core.llm.defaults import DEFAULT_MAX_OUTPUT_TOKENS
 from core.llm.key_resolver import ResolvedKey, carries_calls, is_workload_identity, resolve_provider_key  # noqa: F401  # ResolvedKey: re-exported
 from core.llm.no_key import not_set_up_sentence
+from core.llm.reasoning_request import with_thinking_level_async
 from core.llm.providers import (
-    model_is_deployment_name, never_rerouted, platform_key_allowed, runs_on_workload_identity, stored_provider_enum,
+    model_is_deployment_name, platform_key_allowed, runs_on_workload_identity, stays_put, stored_provider_enum,
     workload_identity_region,
 )
-from core.models import Agent, Base, PriorityLevel, Skill
+from core.models import Agent
 from core.models.composio_cache import AgentAppAssignment, ComposioAppCache
 from core.security.memory_audience import reads_memory_as_its_agent
 from modules.agents.factory.answer_check import said_plainly  # F297
@@ -50,7 +51,7 @@ def no_key_error(provider: str, model: Optional[str] = None) -> ValueError:
         return ValueError(not_set_up)
     return ValueError(
         f"No API key available for {provider}. "
-        f"Add one in Settings → Model keys, or set platform fallback "
+        f"Add one in Settings → Models, or set platform fallback "
         f"({provider.upper()}_API_KEY env var on the API service)."
     )
 
@@ -58,6 +59,27 @@ def no_key_error(provider: str, model: Optional[str] = None) -> ValueError:
 # F040: statuses that mean "the owner has switched this agent off". Anything
 # else runs — a new status word should not silently disable a fleet.
 from core.agent_statuses import INACTIVE_AGENT_STATUSES  # noqa: E402 (one definition: PRD-286's app lists read it too)
+
+
+def _held_by_its_module(db: Session, db_agent: Any) -> bool:
+    """PRD-290 D4: activation writes ``active``, so it asks the one status setter's rule first
+    (``services.agent_status.status_refusal``, keyed on the module's state): a copy of a module that is off in its
+    workspace, or no longer on the install, is never activated, whatever its status (paused, inactive, training),
+    and a module that can't be read refuses. Its run is then refused by ``_inactive_refusal``."""
+    from services.agent_status import status_refusal
+
+    refusal = status_refusal(db, db_agent, AgentLifecycle.ACTIVE.value)
+    if refusal is not None:
+        logger.warning("Agent %s is not activated: %s", db_agent.id, refusal)
+    return refusal is not None
+
+
+def _mark_active(db: Session, db_agent: Any) -> None:
+    """An activated agent's status, set by the one status setter (``services.agent_status``): ``StatusRefused``
+    when the agent's module holds it (checked again at the write), which ``activate_agent`` answers with None."""
+    from services.agent_status import set_agent_status
+
+    set_agent_status(db, db_agent, AgentLifecycle.ACTIVE.value)
 
 
 # Lazy imports (avoid circular deps)
@@ -95,7 +117,6 @@ class ModelConfiguration:
     top_p: float = 1.0
     frequency_penalty: float = 0.0
     presence_penalty: float = 0.0
-    fallback_model_id: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return {
@@ -106,7 +127,6 @@ class ModelConfiguration:
             "top_p": self.top_p,
             "frequency_penalty": self.frequency_penalty,
             "presence_penalty": self.presence_penalty,
-            "fallback_model_id": self.fallback_model_id,
         }
 
     @staticmethod
@@ -120,7 +140,6 @@ class ModelConfiguration:
             top_p=data.get("top_p", 1.0),
             frequency_penalty=data.get("frequency_penalty", 0.0),
             presence_penalty=data.get("presence_penalty", 0.0),
-            fallback_model_id=data.get("fallback_model_id"),
         )
 
     @staticmethod
@@ -162,16 +181,6 @@ class AgentMetadata:
                 max_tokens=self.max_tokens or DEFAULT_MAX_OUTPUT_TOKENS,
             )
         return ModelConfiguration.get_default()
-
-    def get_llm_config(self) -> Dict[str, Any]:
-        mc = self.get_model_config()
-        return {
-            "provider": mc.provider,
-            "model": mc.model_id,
-            "temperature": mc.temperature,
-            "max_tokens": mc.max_tokens,
-            "context_window": self.context_window or 8192,
-        }
 
 
 @dataclass
@@ -216,6 +225,57 @@ class AgentRuntime:
 # ---------------------------------------------------------------------------
 # AgentFactory
 # ---------------------------------------------------------------------------
+
+def _build_field_caller_context(context: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Derive server-trusted caller_context from an AgentFactory ``context`` dict (PRD-229/193/297/311)."""
+    out = {"field_context": context} if context and (context.get("field_id") or context.get("run_id")) else None
+    if context and context.get("source") == "board_task" and context.get("task_id") is not None:
+        out = {**(out or {}), "board_task_id": context.get("task_id")}
+    if context and isinstance(context.get("caller_context"), dict):
+        out = {**(out or {}), **context["caller_context"]}
+    return out
+
+
+def _format_agent_tool_result(name: str, raw: Any) -> Dict[str, Any]:
+    """Fence external tool outputs (telemetry/partner/MCP/Composio) on unattended runs (PRD-295/311).
+
+    - Telemetry, Partner, and MCP results route through ``ToolResultFormatter.format_for_llm`` (which preserves
+      their full bounded payloads and applies ``@fences_external_tool_output``).
+    - Upstream Composio responses (carrying ``EXTERNAL_SOURCE_KEY`` / ``composio_action`` / ``composio_direct``)
+      serialize their full JSON payload and wrap with ``fence_external_tool_output`` so per-action SDK tools
+      (e.g. ``TAVILY_SEARCH``) never lose ``raw["data"]`` or suffer preview truncation.
+    - Internal tools and local pre-egress refusals/confirmations (no external-origin marker) stay unfenced JSON.
+    """
+    from modules.tools.formatting.result_formatter import ToolResultFormatter
+    from modules.tools.partner.answer import PARTNER_KEY
+    from modules.tools.telemetry.actions import TELEMETRY_TOOL_NAMES
+    from modules.tools.untrusted_output import (
+        EXTERNAL_SOURCE_KEY,
+        MCP_KEY,
+        external_source_for_result,
+        fence_external_tool_output,
+    )
+
+    if isinstance(raw, dict) and (name in TELEMETRY_TOOL_NAMES or PARTNER_KEY in raw or MCP_KEY in raw):
+        if external_source_for_result(raw, name) is not None:
+            return {
+                "success": bool(raw.get("success", True)),
+                "llm_context": ToolResultFormatter.format_for_llm(raw, name),
+                "raw_result": raw,
+            }
+    if isinstance(raw, dict) and (
+        raw.get(EXTERNAL_SOURCE_KEY) or raw.get("composio_action") or raw.get("composio_direct")
+    ):
+        payload = {k: v for k, v in raw.items() if k != EXTERNAL_SOURCE_KEY}
+        body = json.dumps(payload, default=str, ensure_ascii=False)
+        source = str(raw.get(EXTERNAL_SOURCE_KEY) or "composio")
+        return {
+            "success": bool(raw.get("success", raw.get("successful", True))),
+            "llm_context": fence_external_tool_output(body, source=source, tool_name=name),
+            "raw_result": raw,
+        }
+    return {"success": True, "llm_context": json.dumps(raw), "raw_result": raw}
+
 
 class AgentFactory:
     """
@@ -543,10 +603,12 @@ class AgentFactory:
             workload_identity=is_workload_identity(resolved),
         )
 
-        # Bedrock uses IAM auth. On the pod's role (PRD-278) the server holds no secret to give.
+        # Bedrock uses IAM auth for platform credentials. A workspace's own key carries no server
+        # secret and keeps its saved region (#1173); on the pod's role (PRD-278) there is no secret.
         if effective_provider in ("aws_bedrock", "bedrock"):
-            llm_config.secret_key = None if config.AWS_USE_WORKLOAD_IDENTITY else config.AWS_SECRET_ACCESS_KEY
-            llm_config.base_url = config.AWS_REGION or "us-east-1"
+            no_server_secret = resolved.is_byok or config.AWS_USE_WORKLOAD_IDENTITY
+            llm_config.secret_key = None if no_server_secret else config.AWS_SECRET_ACCESS_KEY
+            llm_config.base_url = getattr(resolved, "base_url", None) or config.AWS_REGION or "us-east-1"
 
         self.logger.info(
             f"Creating LLM manager for {agent_name or 'agent'}: "
@@ -615,137 +677,13 @@ class AgentFactory:
 
     @staticmethod
     def _stays_put(provider: str) -> bool:
-        """Is a keyless call for ``provider`` never moved to OpenRouter: one the install's role
-        signs for (PRD-278 US-105), or one whose calls are never rerouted (PRD-285 §5.6)?"""
-        return runs_on_workload_identity(provider) or never_rerouted(provider)
-
-    async def _verify_llm_connection(self, llm_manager: LLMManager) -> Dict[str, Any]:
-        """Verify LLM connection with minimal test."""
-        try:
-            start_time = time.time()
-            messages = [{"role": "user", "content": "Respond with 'OK' to confirm connection."}]
-            response = await llm_manager.generate_response(messages)
-            response_time = time.time() - start_time
-            if response and response.content:
-                return {
-                    "success": True,
-                    "response_time": response_time,
-                    "tokens_used": response.usage.get("total_tokens", 0) if response.usage else 0,
-                }
-            return {"success": False, "error": "No response from LLM"}
-        except Exception as e:
-            return {"success": False, "error": str(e)}
+        """Is a keyless call for ``provider`` never moved to OpenRouter? The registry's one rule
+        (``providers.stays_put``), which an installed agent's model also asks (PRD-287 US-404)."""
+        return stays_put(provider)
 
     # ==================================================================
     # Agent Lifecycle
     # ==================================================================
-
-    async def create_agent(
-        self,
-        metadata: Union[AgentMetadata, Dict[str, Any]],
-        auto_verify: bool = True,
-    ) -> AgentRuntime:
-        """Create an agent from user-defined metadata."""
-        start_time = time.time()
-
-        if isinstance(metadata, dict):
-            model_config = None
-            if "model_config" in metadata:
-                model_config = ModelConfiguration.from_dict(metadata["model_config"])
-            metadata = AgentMetadata(
-                name=metadata.get("name", "Unnamed Agent"),
-                agent_type=metadata.get("type", "generic"),
-                description=metadata.get("description"),
-                skills=metadata.get("skills", []),
-                model_config=model_config,
-                preferred_model=metadata.get("preferred_model"),
-                temperature=metadata.get("temperature"),
-                max_tokens=metadata.get("max_tokens"),
-                context_window=metadata.get("context_window"),
-                custom_metadata=metadata.get("metadata", {}),
-            )
-
-        model_config = metadata.get_model_config()
-
-        db_agent = Agent(
-            name=metadata.name,
-            description=metadata.description or f"User-defined {metadata.agent_type} agent",
-            agent_type=metadata.agent_type,
-            status=AgentLifecycle.INITIALIZING.value,
-            configuration={
-                "skills": metadata.skills,
-                "llm_config": metadata.get_llm_config(),
-                "custom_metadata": metadata.custom_metadata,
-            },
-            model_config=model_config.to_dict(),
-            priority_level=PriorityLevel.MEDIUM.value,
-            max_concurrent_tasks=5,
-            auto_start=False,
-            created_by="agent_factory",
-        )
-
-        self.db_session.add(db_agent)
-        self.db_session.commit()
-
-        try:
-            llm_manager, resolved = await self._create_llm_manager(
-                model_config, db_agent.name, workspace_id=db_agent.workspace_id, agent_id=db_agent.id,
-            )
-
-            if auto_verify:
-                verification_result = await self._verify_llm_connection(llm_manager)
-                if not verification_result["success"] and model_config.fallback_model_id:
-                    self.logger.warning(
-                        f"Primary model '{model_config.model_id}' failed, trying fallback '{model_config.fallback_model_id}'"
-                    )
-                    fallback_config = ModelConfiguration(
-                        provider=model_config.provider,
-                        model_id=model_config.fallback_model_id,
-                        temperature=model_config.temperature,
-                        max_tokens=model_config.max_tokens,
-                    )
-                    llm_manager, resolved = await self._create_llm_manager(
-                        fallback_config, db_agent.name, workspace_id=db_agent.workspace_id, agent_id=db_agent.id,
-                    )
-                    verification_result = await self._verify_llm_connection(llm_manager)
-                    if verification_result["success"]:
-                        db_agent.model_config = fallback_config.to_dict()
-                        self.db_session.commit()
-
-                if not verification_result["success"]:
-                    self.db_session.delete(db_agent)
-                    self.db_session.commit()
-                    raise Exception(f"LLM verification failed: {verification_result['error']}")
-
-            agent_tools = await self._load_agent_tools(db_agent.id)
-
-            agent_runtime = AgentRuntime(
-                agent_id=db_agent.id,
-                metadata=metadata,
-                llm_manager=llm_manager,
-                lifecycle_state=AgentLifecycle.ACTIVE,
-                created_at=datetime.now(),
-                tools=agent_tools,
-                is_byok=resolved.is_byok,
-                resolved_provider=resolved.provider,
-                workspace_id=db_agent.workspace_id,
-            )
-
-            db_agent.status = AgentLifecycle.ACTIVE.value
-            self.db_session.commit()
-            self.active_agents[db_agent.id] = agent_runtime
-
-            self.logger.info(
-                f"Agent '{metadata.name}' (type: {metadata.agent_type}) created in {time.time() - start_time:.2f}s"
-            )
-            return agent_runtime
-
-        except Exception as e:
-            self.logger.error(f"Failed to create agent: {e}")
-            if db_agent.id:
-                self.db_session.delete(db_agent)
-                self.db_session.commit()
-            raise
 
     async def activate_agent(
         self,
@@ -785,7 +723,7 @@ class AgentFactory:
             if not db_agent:
                 self.logger.error(f"Agent {agent_id} not found in database")
                 return None
-            if self._runs_as_cli_session(db_agent, agent_id):
+            if _held_by_its_module(self.db_session, db_agent) or self._runs_as_cli_session(db_agent, agent_id):
                 return None
 
             effective_ws_id = self._effective_workspace(workspace_id, db_agent)
@@ -807,8 +745,8 @@ class AgentFactory:
                 workspace_id=db_agent.workspace_id,
             )
 
+            _mark_active(self.db_session, db_agent)  # PRD-290: through the one status setter; a refusal is None
             self.active_agents[agent_id] = agent_runtime
-            db_agent.status = AgentLifecycle.ACTIVE.value
             self.db_session.commit()
 
             self.logger.info(f"Activated agent {agent_id} ({db_agent.name}) with {llm_config_dict.get('model')}")
@@ -870,20 +808,16 @@ class AgentFactory:
     ) -> Dict[str, Any]:
         """The agent's LLM config: its own model_config → the forced or
         orchestrator tier from settings, then the orchestrator-seat policy. Sized for
-        ``workspace_id``'s calls (PRD-285 §5.4)."""
+        ``workspace_id``'s calls (PRD-285 §5.4). It carries the agent's own thinking level, on
+        the seat or off it: Auto's and every other agent's (PRD-293 US-204, D26 as amended 18 Dec 2026)."""
+        from core.thinking_level import stored_thinking_level
+
         llm_config_dict = self._tier_llm_config(
             db_agent, agent_id, use_orchestrator_llm, force_llm_tier, workspace_id=workspace_id)
-        is_orchestrator_seat = (
-            use_orchestrator_llm
-            or force_llm_tier == "orchestrator_llm"
-            or (
-                getattr(db_agent, "name", "") == "Auto"
-                and bool(getattr(db_agent, "is_system_agent", False))
-            )
-        )
-        if is_orchestrator_seat:
+        is_auto = getattr(db_agent, "name", "") == "Auto" and bool(getattr(db_agent, "is_system_agent", False))
+        if use_orchestrator_llm or force_llm_tier == "orchestrator_llm" or is_auto:
             llm_config_dict = self._seat_policy_config(db_agent, agent_id, llm_config_dict)
-        return llm_config_dict
+        return {**llm_config_dict, "thinking_level": stored_thinking_level(db_agent)}
 
     def _settings_tier_config(self, tier_config: Dict[str, Any], agent_llm_config: Dict[str, Any]) -> Dict[str, Any]:
         """An agent on the orchestrator tier from settings (its own temperature wins)."""
@@ -1045,10 +979,14 @@ class AgentFactory:
         provider_str, model_id_str, resolved = await self._activation_key(
             llm_config_dict, db_agent.name, effective_ws_id,
         )
-        llm_config = LLMConfig(
+        llm_config = await with_thinking_level_async(LLMConfig(  # the agent's level, off the loop (PRD-293 US-204)
             provider=stored_provider_enum(provider_str),
             model=model_id_str,
-            base_url=workload_identity_region(provider_str),  # Bedrock's region; None leaves the client's
+            base_url=workload_identity_region(
+                provider_str,
+                getattr(resolved, "base_url", None),
+                on_role=is_workload_identity(resolved),
+            ),  # Bedrock's region or Azure's install endpoint; None leaves the client's
             temperature=llm_config_dict.get("temperature", 0.7),
             max_tokens=llm_config_dict.get("max_tokens", DEFAULT_MAX_OUTPUT_TOKENS),
             output_ceiling=llm_config_dict.get("output_ceiling"),
@@ -1059,7 +997,7 @@ class AgentFactory:
             stop=llm_config_dict.get("stop"),
             timeout=llm_config_dict.get("timeout"),
             workload_identity=is_workload_identity(resolved),
-        )
+        ), llm_config_dict.get("thinking_level"))
         llm_manager = LLMManager(
             config=llm_config,
             workspace_id=effective_ws_id,
@@ -1245,25 +1183,47 @@ class AgentFactory:
         the run is one ask unless it runs inside one already (a sub-agent of a
         chat turn); its calls are metered at their real cost.
         """
+        from core.llm.task_token_budget import (
+            TaskTokenBudgetExceededError,
+            prior_execution_tokens_own_session,
+            token_budget_scope,
+        )
         from core.llm.usage_context import execution_ref_for_context, lane_for_context, usage_scope
+        from services.budgets.stopped_work import CALLS_KEY, noting_calls
         from services.credits.asks import LANE_AGENT_RUN, ask_scope, is_background_lane
         from services.credits.routing import is_credit_stop
 
         lane = lane_for_context(context)
+        exec_ref = execution_ref_for_context(context)
+        raw_cap = context.get("token_budget_cap") if isinstance(context, dict) else None
+        cap = raw_cap if isinstance(raw_cap, int) and not isinstance(raw_cap, bool) and raw_cap > 0 else None
+        initial_used = 0
+        if cap is not None:
+            raw_prior = context.get("token_budget_initial_used") if isinstance(context, dict) else None
+            if isinstance(raw_prior, int) and not isinstance(raw_prior, bool) and raw_prior >= 0:
+                initial_used = raw_prior
+            else:
+                ws_id = agent_runtime.workspace_id or (context.get("workspace_id") if isinstance(context, dict) else None)
+                if ws_id is not None and exec_ref:
+                    initial_used = await asyncio.to_thread(prior_execution_tokens_own_session, ws_id, exec_ref)
         with usage_scope(
             request_type=lane,
-            execution_id=execution_ref_for_context(context),
+            execution_id=exec_ref,
             agent_id=agent_runtime.agent_id,
             workspace_id=agent_runtime.workspace_id,
         ), ask_scope(lane or LANE_AGENT_RUN, workspace_id=agent_runtime.workspace_id,
-                     background=is_background_lane(lane)):
+                     background=is_background_lane(lane)), token_budget_scope(
+                         cap, initial_used=initial_used), noting_calls() as calls:
             try:
                 agent_runtime = await self._runtime_for_funding(agent, agent_runtime, workspace_dir)
+                return await run(agent_runtime)
+            except TaskTokenBudgetExceededError as exc:
+                return {"status": "error", "error": str(exc), "error_code": exc.error_code}
             except Exception as exc:
                 if not is_credit_stop(exc):
                     raise
-                return {"status": "error", "error": str(exc), "error_code": exc.error_code}
-            return await run(agent_runtime)
+                # PRD-307: what it called decides whether the work may start again by itself
+                return {"status": "error", "error": str(exc), "error_code": exc.error_code, CALLS_KEY: list(calls)}
 
     async def _runtime_for_funding(self, agent, agent_runtime: AgentRuntime, workspace_dir) -> AgentRuntime:
         """PRD-265: a cached runtime keeps the key it was activated with. When that
@@ -1303,6 +1263,8 @@ class AgentFactory:
 
             # System prompt: explicit OR ContextService
             context_result = None  # Populated when ContextService builds the prompt
+            _field_caller_context = _build_field_caller_context(context)
+            from modules.tools.telemetry.offer import telemetry_offer_context
 
             if system_prompt:
                 messages.append({"role": "system", "content": system_prompt})
@@ -1320,17 +1282,18 @@ class AgentFactory:
                     # into context_result.messages would be discarded. Resolution happens
                     # below after the user prompt is appended — single chokepoint for
                     # both system_prompt-bypass and ContextService paths.
-                    context_result = await ContextService(self.db_session).build_context(
-                        mode=mode,
-                        agent=db_agent,
-                        workspace_id=agent_runtime.workspace_id,
-                        task_description=prompt,
-                        # Narrow the dispatcher enum to task-relevant actions —
-                        # without a query this lane shipped all 137 every run.
-                        query=prompt,
-                        conversation=conversation,
-                        llm_manager=agent_runtime.llm_manager,  # PRD-285 §5.5: sized to its own model
-                    )
+                    with telemetry_offer_context(_field_caller_context):
+                        context_result = await ContextService(self.db_session).build_context(
+                            mode=mode,
+                            agent=db_agent,
+                            workspace_id=agent_runtime.workspace_id,
+                            task_description=prompt,
+                            # Narrow the dispatcher enum to task-relevant actions —
+                            # without a query this lane shipped all 137 every run.
+                            query=prompt,
+                            conversation=conversation,
+                            llm_manager=agent_runtime.llm_manager,  # PRD-285 §5.5: sized to its own model
+                        )
                     # PRD-201 S4: carry the assembler's cache-stable prefix on the
                     # system message so the Anthropic client can place its
                     # cache_control breakpoint there. Non-Anthropic providers
@@ -1368,17 +1331,18 @@ class AgentFactory:
                 # back to the full enum if SEMANTIC_TOOL_ROUTING is off,
                 # the prompt is empty, or ranking fails. Awaited on this
                 # loop — never bridged through a helper thread.
-                tool_schemas = await get_tools_for_agent_async(
-                    agent_id=agent_runtime.agent_id,
-                    db_session=self.db_session,
-                    workspace_id=agent_runtime.workspace_id,
-                    query=prompt,
-                )
+                with telemetry_offer_context(_field_caller_context):
+                    tool_schemas = await get_tools_for_agent_async(
+                        agent_id=agent_runtime.agent_id,
+                        db_session=self.db_session,
+                        workspace_id=agent_runtime.workspace_id,
+                        query=prompt,
+                    )
 
             # F155: a task run under the widget mark (a widget-born mission's) is
             # offered only what the widget key's scopes allow and none of the
             # owner's connected apps, as the widget chat is.
-            from core.security.surface import widget_scopes, widget_turn
+            from core.security.surface import keyed_turn, widget_scopes, widget_turn
 
             on_widget = widget_turn()
             if on_widget:
@@ -1388,7 +1352,7 @@ class AgentFactory:
 
             # Composio hint injection (enriches composio_execute with action enum + hints)
             workspace_id = agent_runtime.workspace_id
-            composio_apps = [] if on_widget else [
+            composio_apps = [] if keyed_turn() else [  # PRD-299: nor on a server key's turn
                 t for t in (agent_runtime.tools or []) if t.get("provider") == "Composio"
             ]
             if composio_apps:
@@ -1482,6 +1446,7 @@ class AgentFactory:
 
                     # --- Converged tool loop (PRD-142 W3-S4 / G6): same executor as chat ---
                     from modules.tools.execution.tool_loop import ToolLoopExecutor
+                    from services.budgets.stopped_work import OUTCOME_UNKNOWN, noted
 
                     async def _agent_llm_cb(msgs, tls):
                         # PRD-201 S5: keep the headless scope across the tool loop's
@@ -1492,39 +1457,18 @@ class AgentFactory:
                     # PRD-178 S1 (F020): thread the calling task's field context
                     # so PlatformActionExecutor binds field tools to THIS run's
                     # field_id — never a `.first()` guess over concurrent missions.
-                    # PRD-229: also thread it when the context carries the calling
-                    # task/run identity (run_id) even without a field, so
-                    # ask_orchestrator can resolve its subject from server context.
-                    _field_caller_context = (
-                        {"field_context": context}
-                        if context and (context.get("field_id") or context.get("run_id"))
-                        else None
-                    )
-                    # PRD-193 S1/S4 (P2-12): a confirmation ask fired on a
-                    # board-task run must link its grant back to the task
-                    # (details.board_task_id), so the grant API's existing
-                    # board re-queue resumes the run into the now-active
-                    # grant. api/board_tasks passes source/task_id in context.
-                    if (
-                        context
-                        and context.get("source") == "board_task"
-                        and context.get("task_id") is not None
-                    ):
-                        _field_caller_context = {
-                            **(_field_caller_context or {}),
-                            "board_task_id": context.get("task_id"),
-                        }
+                    # _field_caller_context built above before tool loading (PRD-229/193/297/311)
 
                     async def _agent_tool_cb(name, args, call_id, ws_id):
                         # PRD-201 S5: the Anthropic memory tool is client-executed —
                         # run it against the durable store with the /memories
                         # traversal guard, never through the platform tool registry.
-                        # F155: so the executor's widget gate never sees it; under
-                        # the widget mark it is refused (the store is the owner's).
-                        if name == "memory" and widget_turn():
-                            from core.security.widget_scopes import WIDGET_REFUSAL
+                        # F155, PRD-299: so the executor's key gate never sees it; on a
+                        # key's turn it is refused (the store is the owner's).
+                        if name == "memory" and keyed_turn():
+                            from core.security.server_key_scopes import key_turn_refusal
 
-                            return {"success": False, "llm_context": json.dumps({"error": WIDGET_REFUSAL})}
+                            return {"success": False, "llm_context": json.dumps({"error": key_turn_refusal()})}
                         if name == "memory":
                             from modules.memory.memory_tool import (
                                 DurableMemoryStoreBackend,
@@ -1565,21 +1509,18 @@ class AgentFactory:
                                 workspace_id=ws_id,
                                 caller_context=_cb_caller_context,
                             )
-                            return {
-                                "success": True,
-                                "llm_context": json.dumps(raw),
-                                "raw_result": raw,
-                            }
+                            return _format_agent_tool_result(name, raw)
                         except Exception as tool_err:
                             self.logger.error(f"    [TRACE] {name} failed: {tool_err}")
                             return {
                                 "success": False,
                                 "llm_context": json.dumps({"error": str(tool_err)}),
+                                OUTCOME_UNKNOWN: True,
                             }
 
                     loop_executor = ToolLoopExecutor(
                         llm_callback=_agent_llm_cb,
-                        tool_callback=_agent_tool_cb,
+                        tool_callback=noted(_agent_tool_cb),  # PRD-307: a stop says what the run had done
                         max_iterations=max_tool_iterations,
                         content_truncate_tokens=0,  # agent path historically did not truncate
                     )
@@ -1731,6 +1672,12 @@ class AgentFactory:
                         last_error = "Empty response from LLM"
 
                 except Exception as e:
+                    from core.llm.task_token_budget import TaskTokenBudgetExceededError
+                    from services.credits.routing import is_credit_stop
+
+                    if isinstance(e, TaskTokenBudgetExceededError) or is_credit_stop(e):
+                        agent_runtime.lifecycle_state = AgentLifecycle.ACTIVE
+                        raise
                     last_error = str(e)
                     self.logger.warning(f"Attempt {attempt + 1} failed: {last_error}")
                     if attempt < max_retries - 1:
@@ -1756,6 +1703,11 @@ class AgentFactory:
 
         except Exception as e:
             agent_runtime.lifecycle_state = AgentLifecycle.ACTIVE
+            from core.llm.task_token_budget import TaskTokenBudgetExceededError
+            from services.credits.routing import is_credit_stop
+
+            if isinstance(e, TaskTokenBudgetExceededError) or is_credit_stop(e):
+                raise
             self.logger.error(f"Task execution error: {e}")
             from core.llm.credit import plain_failure
 

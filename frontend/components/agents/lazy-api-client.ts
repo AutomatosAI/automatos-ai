@@ -1,5 +1,5 @@
 /**
- * #942 — the one lazy import of `apiClient` for the agent form's runtime hooks.
+ * #942 — the one lazy import of `apiClient` for the Model tab's session and profile reads.
  *
  * The Runtime section's hooks each did `await import('@/lib/api-client')` on mount, in the same
  * tick. In vitest (2.1) two concurrent dynamic imports of a `vi.doMock`ed module from ONE module

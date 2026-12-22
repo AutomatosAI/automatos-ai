@@ -38,7 +38,7 @@ import api.workflow_recipes as workflow_recipes
 import core.models  # noqa: F401  (registers every table the foreign keys name)
 import services.agent_quota as agent_quota
 from core.auth.dependencies import RequestContext, UserContext
-from core.models.core import Agent, LLMModel, Skill, WorkflowTemplate
+from core.models.core import Agent, LLMModel, Skill, WorkflowTemplate, WorkspaceModel
 from core.models.marketplace_cloud import MarketplaceCloudItem
 from core.models.marketplace_packages import MarketplacePackage
 from core.models.marketplace_plugins import MarketplacePlugin
@@ -52,6 +52,7 @@ from services.marketplace_bundles.items_feed import CatalogEntry, FetchedBundle
 from services.marketplace_bundles.validate import validate_bundle
 from services.marketplace_cloud import pull
 from services.marketplace_cloud.feed import CheckedItem
+from services.package_model_member import STATUS_NEEDS_KEY, STATUS_NO_INSTALL_NEEDED
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "marketplace_bundles"
 PUBLISHER = "Test Publisher"
@@ -244,7 +245,17 @@ def test_a_playbook_step_takes_a_cloud_agent_of_the_pass_a_seeded_agent_or_needs
     assert mapping.unresolved == [{"kind": "helper", "name": editor}]
 
 
-def test_install_recipe_from_marketplace_clones_the_playbook_with_its_cloud_agent(db, room):
+def test_install_recipe_from_marketplace_clones_the_playbook_with_its_cloud_agent(db, room, monkeypatch):
+    from starlette.requests import Request
+    from config import config
+    from services.marketplace_bundles.disclosure import disclosure
+    from services.marketplace_bundles.review_tokens import (
+        REVIEW_TOKEN_HEADER,
+        actor_id_of,
+        issue_review_token,
+    )
+
+    monkeypatch.setattr(config, "CREDENTIAL_ENCRYPTION_KEY", "automatos-ci-hmac-key-9f3c2a7b1d4e8056")
     tag = uuid.uuid4().hex[:10]
     agent = _agent_bundle(tag)
     playbook = _one_step(tag, {"a1": {"item": agent["externalId"]}})
@@ -255,7 +266,17 @@ def test_install_recipe_from_marketplace_clones_the_playbook_with_its_cloud_agen
     ctx = RequestContext(workspace_id=ws, auth_type="clerk",
                          user=UserContext(id="t270ii-member", clerk_user_id="clerk-t270ii-member"))
 
-    answer = asyncio.run(workflow_recipes.install_recipe_from_marketplace(recipe_id=row.id, ctx=ctx, db=db))
+    token = issue_review_token(
+        workspace_id=ws,
+        actor_id=actor_id_of(db, ctx),
+        kind="playbook",
+        key=row.id,
+        disclosure_payload=disclosure(db, "playbook", str(row.id)),
+    )
+    req = Request({"type": "http", "headers": [(REVIEW_TOKEN_HEADER.lower().encode("ascii"), token.encode("ascii"))]})
+    answer = asyncio.run(workflow_recipes.install_recipe_from_marketplace(
+        recipe_id=row.id, request=req, ctx=ctx, db=db,
+    ))
 
     assert answer["success"] is True
     db.expire_all()
@@ -340,7 +361,13 @@ def test_a_package_whose_members_resolve_installs_through_install_package(db, ro
     # Each member's own registration (a cascade may add its dependencies' beside them).
     assert ("skill", str(held["skill"].id), "installed") in registered
     assert ("plugin", str(held["plugin"].id), "installed") in registered
-    assert ("llm", held["model"].model_id, "installed") in registered and ("tool", "SLACK", "installed") in registered
+    assert ("tool", "SLACK", "installed") in registered
+    # A model is never installed (PRD-287 US-404): its member says whether the workspace can already use it or
+    # needs a key for its provider, and no workspace_models row is written for it.
+    [model_status] = [status for kind, ref, status in registered if (kind, ref) == ("llm", held["model"].model_id)]
+    assert model_status in (STATUS_NO_INSTALL_NEEDED, STATUS_NEEDS_KEY)
+    assert db.query(WorkspaceModel).filter(WorkspaceModel.workspace_id == ws,
+                                           WorkspaceModel.model_id == held["model"].id).count() == 0
     [helper] = db.query(Agent).filter(Agent.cloned_from_id == _cloud_row(db, agent).id, Agent.workspace_id == ws).all()
     [copied] = db.query(WorkflowTemplate).filter(WorkflowTemplate.cloned_from_id == _playbook_id(db, playbook),
                                                  WorkflowTemplate.workspace_id == ws).all()

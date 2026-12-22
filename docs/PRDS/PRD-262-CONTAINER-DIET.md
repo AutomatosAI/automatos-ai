@@ -477,7 +477,7 @@ Each wave is one branch, one push, one PR and one CI run. Stories commit inside 
 **Description:** As a self-hoster, I want botocore's service models cut to the ones the code uses.
 
 **Acceptance criteria:**
-- [ ] In `pybuild`, `botocore/data/*` is deleted except `s3`, `s3vectors`, `bedrock-runtime`, `sts`, `sso`, `sso-oidc` and the top-level data files.
+- [ ] In `pybuild`, `botocore/data/*` is deleted except `s3`, `s3vectors`, `bedrock-runtime`, `sts`, `sso`, `sso-oidc` and the top-level data files. (`PRD-287` Wave 2 added `bedrock` to the kept list: the model list an install with no lock reads.)
 - [ ] An AST test fails if any `boto3.client(...)` or `boto3.resource(...)` in `orchestrator/` names a service outside that list. This is the guard for future code and for botocore bumps.
 - [ ] CI: inside the image, a client is constructed for each kept service. The fresh-clone smoke (`scripts/ci/smoke-fresh-clone.sh`) builds this Dockerfile and starts MinIO with the backend. Its development stage shares `base`, and so the pruned botocore. The smoke uploads a document and fetches its presigned URL. The backend shards prove nothing here: they install the full botocore on the runner.
 

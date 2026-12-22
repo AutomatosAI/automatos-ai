@@ -38,7 +38,9 @@ from core.models.review_entries import REVIEW
 from services.agent_last_run import refreshes_the_flag
 from services.board_events import notify_board_event
 from services.notification_events.review_pending import announce as announce_review_pending
+from services.budgets.releases import start_released_playbooks
 from services.daily_spend_guard import release_spend_holds
+from services.module_host.module_paused import NOT_PAUSED_SQL
 from services.pasted_data import pasted_data_rule
 from services.ticket_owner_ask import ticket_answers_block
 from services.ticket_redo import redo_block
@@ -179,9 +181,12 @@ def claim_tasks(
     runtime_sql_t = runtime_predicate_sql(runtime, alias="t")
     # Recipe-mirror tickets of API agents are driven by the recipe executor, never
     # the board — but a session agent's playbook step IS a ticket its host must
-    # claim (PRD-239 S3): the exclusion applies to the API runtime only.
-    recipe_sql = recipe_exclusion_sql(runtime, alias="board_tasks") + " " + mission_mirror_exclusion_sql(runtime, "board_tasks")
-    recipe_sql_t = recipe_exclusion_sql(runtime, alias="t") + " " + mission_mirror_exclusion_sql(runtime, "t")
+    # claim (PRD-239 S3): the exclusion applies to the API runtime only. A ticket of an agent its module paused
+    # stays assigned until the module is on again (PRD-290 US-103).
+    recipe_sql = (recipe_exclusion_sql(runtime, alias="board_tasks") + " " + mission_mirror_exclusion_sql(runtime, "board_tasks")
+                  + " AND " + NOT_PAUSED_SQL.format(alias="board_tasks"))
+    recipe_sql_t = (recipe_exclusion_sql(runtime, alias="t") + " " + mission_mirror_exclusion_sql(runtime, "t")
+                    + " AND " + NOT_PAUSED_SQL.format(alias="t"))
     ws_sql = "AND workspace_id = CAST(:ws AS uuid)" if workspace_id is not None else ""
     ws_sql_t = "AND t.workspace_id = CAST(:ws AS uuid)" if workspace_id is not None else ""
     ws_params = {"ws": str(workspace_id)} if workspace_id is not None else {}
@@ -674,6 +679,8 @@ def _claim_and_sweep(session_factory, cfg, worker_id: str) -> List[dict]:
                 prompt = f"{prompt}\n\n{redo}"
                 t.review_feedback = None
             prompt = card_prompt_with_brand_rules(prompt, t)  # brand kit at generation (night 9b)
+            from services.rooms.ticket_handoff import task_caller_context
+
             out.append(
                 {
                     "task_id": t.id,
@@ -684,6 +691,7 @@ def _claim_and_sweep(session_factory, cfg, worker_id: str) -> List[dict]:
                     "attachment_ids": t.attachment_ids or [],
                     "run_id": (getattr(t, "runtime_ref", None) or {}).get(RUN_ID_KEY),
                     "trace_links": links_of(getattr(t, "planning_data", None)),  # PRD-256 O4
+                    "caller_context": task_caller_context(db, t),  # PRD-297 US-401
                 }
             )
         db.commit()  # persist consumed review_feedback
@@ -709,6 +717,7 @@ def _launch_one(task: dict) -> None:
             review_mode=task["review_mode"],
             attachment_ids=task["attachment_ids"],
             run_id=task.get("run_id"),
+            caller_context=task.get("caller_context"),
         )
 
 
@@ -752,6 +761,7 @@ async def run_dispatch_loop(*, stop_event: Optional["asyncio.Event"] = None) -> 
                     _launch_one(task)
                 for breach in tick["breached"]:
                     await _notify_sla_breach(breach)
+                await start_released_playbooks(SessionLocal)  # PRD-307; services.budgets.releases does it, too
             except Exception:  # noqa: BLE001 — a bad tick must never kill the loop
                 logger.exception("[dispatch] tick failed — continuing")
 

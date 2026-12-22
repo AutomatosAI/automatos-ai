@@ -10,8 +10,6 @@ API routes for Composio integration:
 """
 
 import asyncio
-import hmac
-import hashlib
 import logging
 from typing import Optional, List, Dict, Any
 from uuid import UUID
@@ -28,6 +26,7 @@ from core.auth.dependencies import RequestContext
 from api.composio_account_events import account_event_answer
 from api.composio_connect import connect_workspace_app, disconnect_workspace_app
 from api.composio_connection_state import callback_answer, settle_after_sign_in, settle_connection
+from api.composio_webhook_signature import require_composio_signature
 from core.composio.client import ComposioClient, get_composio_client
 from core.composio.entity_manager import EntityManager
 from core.composio.pending_connections import CONNECTED, PENDING
@@ -43,9 +42,17 @@ from core.routing.ingestors.jira_trigger import JiraTriggerIngestor
 from services import webhook_dedup
 from config import config
 
+from core.composio.gate import require_composio_allowed
+
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/api/composio", tags=["Composio"])
+
+def _require_composio_route() -> None:
+    """PRD-295 S0.1: refuse Composio routes when ``calls_composio`` is off."""
+    require_composio_allowed()
+
+
+router = APIRouter(prefix="/api/composio", tags=["Composio"], dependencies=[Depends(_require_composio_route)])
 SUBSCRIPTION_NOT_FOUND = "Subscription not found"
 
 
@@ -358,38 +365,9 @@ async def handle_webhook(
     # Get raw body for signature verification
     body = await request.body()
 
-    # Verify signature — supports both legacy (x-composio-signature)
-    # and V3 (webhook-signature with "v1,<base64>" format).
-    # When a secret is configured, a valid signature is mandatory:
-    # mismatch, verification error, or missing header ⇒ 401 (P2-13).
-    webhook_secret = config.COMPOSIO_WEBHOOK_SECRET
-    v3_signature = request.headers.get("webhook-signature")
-    if webhook_secret and v3_signature:
-        # V3 format: "v1,<base64_signature>"
-        try:
-            import base64
-            webhook_id = request.headers.get("webhook-id", "")
-            webhook_ts = request.headers.get("webhook-timestamp", "")
-            signed_content = f"{webhook_id}.{webhook_ts}.".encode() + body
-            expected_sig = base64.b64encode(
-                hmac.new(base64.b64decode(webhook_secret), signed_content, hashlib.sha256).digest()
-            ).decode()
-            sig_value = v3_signature.split(",", 1)[-1] if "," in v3_signature else v3_signature
-            signature_ok = hmac.compare_digest(sig_value, expected_sig)
-        except Exception:
-            logger.warning("V3 signature verification error — rejecting", exc_info=True)
-            raise HTTPException(status_code=401, detail="Invalid webhook signature")
-        if not signature_ok:
-            logger.warning("V3 webhook signature mismatch — rejecting")
-            raise HTTPException(status_code=401, detail="Invalid webhook signature")
-    elif webhook_secret and x_composio_signature:
-        # Legacy format: plain HMAC hex digest
-        expected_sig = hmac.new(webhook_secret.encode(), body, hashlib.sha256).hexdigest()
-        if not hmac.compare_digest(x_composio_signature, expected_sig):
-            raise HTTPException(status_code=401, detail="Invalid webhook signature")
-    elif webhook_secret:
-        logger.warning("Webhook rejected: COMPOSIO_WEBHOOK_SECRET is set but no signature header present")
-        raise HTTPException(status_code=401, detail="Missing webhook signature")
+    # A delivery is signed with COMPOSIO_WEBHOOK_SECRET, V3 (webhook-signature) or the earlier
+    # x-composio-signature; no secret configured, no signature or a wrong one is refused (P2-13).
+    require_composio_signature(request, body, x_composio_signature)
 
     # Replay guard + event dedup (PRD-194 S2, P2-13). Composio V3 sends
     # webhook-id + webhook-timestamp on every delivery, and both are part of
@@ -607,6 +585,10 @@ async def _dispatch_agent(
                 prompt=content,
                 context=metadata,
             )
+            from services.budgets.errors import stopped_by_limit
+            if stopped_by_limit(result):  # PRD-307
+                logger.warning("[webhook] Agent %s did not do the trigger's work: %s", agent_id, result.get("error"))
+                return
             status = result.get("status", "unknown")
             logger.info(
                 f"[webhook] Agent {agent_id} execution completed: status={status}"

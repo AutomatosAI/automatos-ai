@@ -1,0 +1,8 @@
+# What the "Sign a release's modules" workflow's prepare job installs before it checks the release's proof, beside
+# module-signer-requirements.txt (cryptography, cffi, pycparser): PyJWT only. A GitHub OIDC token lives minutes, so
+# the proof is checked before the orchestrator's locks are installed. The pin and hashes are copied from
+# requirements.lock, and tests/test_prd290_sign_release_workflow.py holds them equal; change them only with the lock.
+# Installed with: pip install --no-deps --require-hashes --only-binary :all: -r <signer file> -r <this file>
+pyjwt==2.15.1 \
+    --hash=sha256:42d59d631f7768a1028a64c7ff581a9bf7519804daf91fc5b6c56e30eec5e193 \
+    --hash=sha256:4f259e80cdfb6b3fc18a7de51fd1ef9ec79652f25019bae68975ca2468a34df8

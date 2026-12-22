@@ -48,6 +48,7 @@ logger = logging.getLogger(__name__)
 
 PER_POST = "per_post"
 SERIES = "series"
+CAMPAIGN = "campaign"  # social_campaigns.kind of a campaign (a plan's is plans.PLAN)
 APPROVAL_MODES = (PER_POST, SERIES)  # core.models.socials.SOCIAL_CAMPAIGN_APPROVAL_MODES
 CAMPAIGN_NAME_MAX_CHARS = 200  # social_campaigns.name is String(200)
 # The most posts one series approval may carry.
@@ -139,23 +140,26 @@ def update_campaign(campaign: SocialCampaign, changes: Mapping[str, Any]) -> Soc
     return campaign
 
 
-def get_campaign(db: Any, workspace_id: UUID, campaign_id: UUID) -> Optional[SocialCampaign]:
-    """The caller's campaign, or ``None``: another workspace's is never returned."""
-    return (
-        db.query(SocialCampaign)
-        .filter(SocialCampaign.workspace_id == workspace_id, SocialCampaign.id == campaign_id)
-        .first()
-    )
+def _of_kind(query: Any, kind: Optional[str]) -> Any:
+    """``query`` over campaigns, narrowed to rows of ``kind`` when one is named."""
+    return query if kind is None else query.filter(SocialCampaign.kind == kind)
 
 
-def list_campaigns(db: Any, workspace_id: UUID) -> List[SocialCampaign]:
-    """The caller's campaigns, newest first."""
-    return (
-        db.query(SocialCampaign)
-        .filter(SocialCampaign.workspace_id == workspace_id)
-        .order_by(SocialCampaign.created_at.desc(), SocialCampaign.id.desc())
-        .all()
+def get_campaign(
+    db: Any, workspace_id: UUID, campaign_id: UUID, kind: Optional[str] = None
+) -> Optional[SocialCampaign]:
+    """The caller's campaign (only of ``kind`` when one is named), or ``None``: another
+    workspace's is never returned."""
+    query = db.query(SocialCampaign).filter(
+        SocialCampaign.workspace_id == workspace_id, SocialCampaign.id == campaign_id
     )
+    return _of_kind(query, kind).first()
+
+
+def list_campaigns(db: Any, workspace_id: UUID, kind: Optional[str] = None) -> List[SocialCampaign]:
+    """The caller's campaigns (only of ``kind`` when one is named), newest first."""
+    query = _of_kind(db.query(SocialCampaign).filter(SocialCampaign.workspace_id == workspace_id), kind)
+    return query.order_by(SocialCampaign.created_at.desc(), SocialCampaign.id.desc()).all()
 
 
 def post_counts(db: Any, workspace_id: UUID) -> Dict[UUID, int]:
@@ -179,20 +183,29 @@ def campaign_posts(db: Any, workspace_id: UUID, campaign_id: UUID) -> List[Socia
     )
 
 
+def with_posts(db: Any, campaign: SocialCampaign) -> Dict[str, Any]:
+    """The campaign as stored (``to_dict``) with its posts, oldest first, each as stored: what
+    the campaign routes answer and what ``platform_get_social_campaign`` reads its posts from."""
+    posts = campaign_posts(db, campaign.workspace_id, campaign.id)
+    return {**campaign.to_dict(), "posts": [post.to_dict() for post in posts]}
+
+
 def add_post(campaign: SocialCampaign, post: SocialPost) -> SocialPost:
-    """Put ``post`` in ``campaign`` (from another campaign, it moves). Membership is
-    not content: the hash and any approval stay as they are."""
+    """Put ``post`` in ``campaign`` (from another campaign or a plan, it moves, and a plan's
+    slot stays behind: ``slot_key`` is cleared). Membership is not content: the hash and
+    any approval stay as they are."""
     if post.workspace_id != campaign.workspace_id:
         raise service.PostNotFound()
-    post.campaign_id = campaign.id
+    post.campaign_id, post.slot_key = campaign.id, None
     return post
 
 
 def remove_post(campaign: SocialCampaign, post: SocialPost) -> SocialPost:
-    """Take ``post`` out of ``campaign``; a post the campaign does not hold is not found."""
+    """Take ``post`` out of ``campaign``, with any plan slot it held (``slot_key``), as deleting
+    a plan leaves its posts; a post the campaign does not hold is not found."""
     if post.campaign_id != campaign.id:
         raise service.PostNotFound()
-    post.campaign_id = None
+    post.campaign_id, post.slot_key = None, None
     return post
 
 

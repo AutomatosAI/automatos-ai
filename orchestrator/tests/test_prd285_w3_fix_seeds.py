@@ -5,15 +5,16 @@ have added a model before the lock under a name that ``ENTERPRISE_ALLOWED_MODELS
 made the install take that row, because the table held one row per provider and model name. Since Wave 4
 (§5.12) the table holds a name once per server, so the seed adds the install's row beside the
 workspace's, locked or not, and leaves the workspace's row as it was. Under the lock the catalogue
-sync then keeps the install's row active, installed and approved, and sets the workspace's row and its
-install inactive; every call, the workspace's included, uses the install's row.
+sync then keeps the install's row active (with no ``workspace_models`` row: PRD-287 US-404), and sets the
+workspace's row inactive (it has no install either: the row is the model added, PRD-287 US-306); every call,
+the workspace's included, uses the install's row.
 
 **The stored settings of the callers Wave 2 gave a provider setting.** ``memory.distill_*`` and
-``content_creation.blog_cover_*`` are refused when written under a lock, but they are not seeded, so the
-seed's reconcile never visited a value stored before the lock. ``seed_system_settings`` now reconciles
-them too, under any lock, with the audit row: distilling runs on the lock's provider and system model; a
-Bedrock lock's cover runs on Bedrock with the caller's default model; under a lock on your own model
-server (no images) both cover settings become empty. An unlocked install's rows are not touched.
+``content_creation.blog_cover_*`` are refused when written under a lock. ``seed_system_settings`` reconciles
+a value stored before the lock, under any lock, with the audit row: distilling runs on the lock's provider
+and system model; a Bedrock lock's cover runs on Bedrock with the caller's default model; under a lock on
+your own model server (no images) both cover settings become empty. An unlocked install's rows are not
+touched. A missing row is seeded empty (PRD-293 US-413), locked or not: the caller's own default.
 
 In-memory SQLite over the real ORM tables.
 """
@@ -111,7 +112,7 @@ def test_under_the_own_server_lock_the_installs_row_runs_and_the_workspaces_is_r
     assert counts["upserted"] == 2 and counts["skipped"] == 0
     installs = {i.model_id: (i.is_active, i.approval_status)
                 for i in db.query(WorkspaceModel).filter(WorkspaceModel.workspace_id == workspace_id)}
-    assert installs[rows[None].id] == (True, "approved") and installs[held.id][0] is False
+    assert rows[None].id not in installs and held.id not in installs  # no row for either (PRD-287 US-404, US-306)
     # Under the lock a workspace's own key picks none of its rows: its calls use the install's row.
     assert own.own_server_row(db, CHAT, workspace_id).id == rows[None].id
 
@@ -198,13 +199,14 @@ def test_an_unlocked_installs_caller_settings_are_not_touched(db, monkeypatch):
     assert db.query(AuditLog).filter(AuditLog.action == AUDIT_ACTION).count() == 0
 
 
-def test_a_missing_caller_setting_is_not_created(db, monkeypatch):
+def test_a_missing_caller_setting_is_seeded_empty_under_the_lock(db, monkeypatch):
+    """Empty is the caller's own default, as with no row, and every lock allows it: nothing to reconcile."""
     _lock(monkeypatch, OWN)
 
     _seed(db, monkeypatch)
 
-    assert db.query(SystemSetting).filter(SystemSetting.category.in_(["memory", "content_creation"]),
-                                          SystemSetting.key.in_([k for _c, k in STORED])).count() == 0
+    assert _values(db) == {place: "" for place in STORED}
+    assert db.query(AuditLog).filter(AuditLog.action == AUDIT_ACTION).count() == 0
 
 
 def test_distilling_takes_the_default_model_when_the_lock_names_no_system_model():

@@ -1,8 +1,45 @@
 # @automatos/theme-sdk — changelog
 
-What each version of the SDK's types added. A `1.x` only adds: a theme built against an older `1.x` keeps working on
-a newer host. The host refuses a theme whose `engines.sdk` its version does not meet, so a theme that uses a name
-below asks for the version that added it (`^1.5.0` for what 1.5.0 added).
+What each version of the SDK's types added, and the one thing a version removed. A `1.x` adds, so a theme built
+against an older `1.x` keeps working on a newer host, with one exception: 1.8.0 removes one optional field from a
+declared type (`RosterAgent.priority_level`, below). The host refuses a theme whose `engines.sdk` its version does not
+meet, so a theme that uses a name below asks for the version that added it (`^1.5.0` for what 1.5.0 added).
+
+## 1.8.0
+
+Sub-entries in the menu (PRD-291). One name and one type are added, one optional field is removed from a declared
+type, and the host contract stays 1.1.0.
+
+- **navigation:** `CoreNavItem` gains an optional `children` (`CoreNavChild`: `id`, `label`, `href`): the item's
+  sub-entries, in order. Agent Management carries Roster, Org Chart and Skills; Knowledge Base carries Documents,
+  Database, CodeGraph, Knowledge Graph and Memory. An item with none carries no `children`.
+- **navigation:** `resolveActiveNavChildId(pathname)`: the id of the active sub-entry within the item
+  `resolveActiveNavId` names (the one whose address is the longest match), or null. A sub-entry carries no `match`:
+  ask this.
+- **The rule for a frame.** A frame built for 1.8.0 or later draws each item's `children` under it and marks the one
+  `resolveActiveNavChildId` names; the item is marked as holding the active page, not as the page. The host cannot
+  see what a frame draws, so it goes by `engines.sdk`: under a theme whose range starts at 1.8.0 or later, Agent
+  Management and Knowledge Base leave out their own tab row and rely on the frame; under a theme that asks for less
+  they keep it. A theme that asks for `^1.7.0` (or `^1.5.0`, `^1.6.0`) loads unchanged and keeps the tab rows.
+- **pages/agents: a removal.** `RosterAgent` no longer declares its optional `priority_level`. Its value never did
+  anything: no part of Automatos acts on an agent's priority level, which is "medium" unless the agent was made from
+  a template that set another, and the field is leaving the API's answers (PRD-291 §4.11). A theme that reads
+  `priority_level` in TypeScript no longer compiles against 1.8.0: delete the read. A theme that never read it
+  changes nothing, and a theme already built keeps loading on this host. `useAgentStats` stays, for a theme's own
+  page; the core page draws no counts.
+
+## 1.7.0
+
+Conversations of several people and agents (PRD-289, rooms). Three types are added, and every new field is optional;
+the host contract stays 1.1.0.
+
+- **chat:** `HostChatMessage` gains an optional `author` (`HostChatAuthor`: `type` `user` or `agent`, `id`, `name`):
+  who wrote the message, where a conversation has several authors. A message with no author is the person's own, or
+  Auto's reply, as before 1.7.0.
+- **chat:** `HostChatConversation` gains an optional `kind` (`HostConversationKind`: `user`, `auto` or `room`) and
+  optional `members` (`HostChatMember`: `type`, `id`, `name` and `roomRole`).
+- The chat area reads the person's own chats, never a room, so the host sets none of these today: a theme reads each
+  only where it is set. A theme built against `^1.6.0` loads unchanged.
 
 ## 1.6.0
 

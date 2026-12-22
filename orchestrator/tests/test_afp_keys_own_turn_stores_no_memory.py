@@ -211,21 +211,14 @@ async def _post_response(service, lean):
     svc._smart_chat.orchestrator = _orchestrator(service)
     svc.db = NS(query=lambda *a: NS(filter=lambda *a: NS(first=lambda: None)))  # no agent row to count on
     with end_user_turn(getattr(lean, "end_user", None)), keys_own_turn(lean):
-        frames = [c async for c in svc._post_response(ASKED, SAID, "chat-1", NS(), 42, NS(usage=None), None,
+        frames = [c async for c in svc._post_response(ASKED, SAID, "chat-1", NS(), 42, NS(usage=None),
                                                       user_id=9)]
         await _settled()
     return frames
 
 
-@pytest.fixture
-def no_live_eval(monkeypatch):
-    from core.services.futureagi_service import futureagi_service
-
-    monkeypatch.setattr(futureagi_service, "schedule_live_eval", lambda *a, **k: None)
-
-
 @pytest.mark.asyncio
-async def test_everything_after_a_keys_own_reply_writes_no_memory(no_live_eval):
+async def test_everything_after_a_keys_own_reply_writes_no_memory():
     """The guard: the whole post-response path of a key's own turn, through the real memory plane, makes
     no write. A new write added to that path reaches one of these exits, and fails this test unless held."""
     _store, service, written = _memory_plane()
@@ -235,7 +228,7 @@ async def test_everything_after_a_keys_own_reply_writes_no_memory(no_live_eval):
 
 
 @pytest.mark.asyncio
-async def test_a_persons_turn_writes_every_layer_as_before(no_live_eval):
+async def test_a_persons_turn_writes_every_layer_as_before():
     """The same path on a person's lean turn writes every layer, so the test above sees each exit."""
     _store, service, written = _memory_plane()
     await _post_response(service, PERSONS_LEAN_REQUEST)

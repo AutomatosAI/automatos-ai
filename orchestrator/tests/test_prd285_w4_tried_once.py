@@ -187,7 +187,7 @@ def test_a_key_check_answered_compressed_says_the_answer_was_too_large(guarded, 
     server.reply["answer"] = lambda: httpx.Response(200, headers={"content-encoding": "gzip"},
                                                     stream=Chunks([MODEL_LIST]))
 
-    result = asyncio.run(uak._validate_provider_key(OWN, WORKSPACE_KEY, ADDRESS))
+    result = asyncio.run(uak.validate_provider_key(OWN, WORKSPACE_KEY, ADDRESS))
 
     assert result.valid is False and len(server.sent) == 1
     assert result.message == own_server_errors.ANSWER_TOO_LARGE_SENTENCE.format(host=HOST)

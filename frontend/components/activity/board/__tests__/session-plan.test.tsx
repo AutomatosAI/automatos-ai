@@ -33,7 +33,7 @@ describe('SessionPlanPanel', () => {
     expect(panel.textContent).toContain('Waiting for your approval of its plan (round 2)')
     expect(panel.textContent).toContain('2. Verify with cat')
     expect(screen.getByRole('link', { name: 'Command Center → Questions' }).getAttribute('href')).toBe(
-      '/command-center?tab=questions',
+      '/command-center/questions',
     )
   })
 

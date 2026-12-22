@@ -1,11 +1,12 @@
 /**
  * PRD-266 US-006b — editors answer on the web too (§4.6, D16).
  *
- * The API decides who answers (`require_workspace_answerer`: owner, admin or editor); the
- * web reads its answer. With grants returned (an editor), the Questions tab renders a
- * QuestionCard that answers, and the Governance approvals inbox renders its cards with
- * Grant and Deny. With a 403 (a viewer), both say plainly who can answer; any other
- * failure keeps the surface's load-error line. No copy calls an editor a non-admin.
+ * The API decides who answers (`require_workspace_answerer`: owner, admin or editor decide the
+ * approvals; PRD-292: every workspace role reads the questions); the web reads its answer. With
+ * grants returned (an editor), the Questions tab renders a QuestionCard that answers, and the
+ * Governance approvals inbox renders its cards with Grant and Deny. With a 403 (approvals: a
+ * member or a viewer; questions: someone with no workspace role), each says plainly who may read
+ * it; any other failure keeps the surface's load-error line. No copy calls an editor a non-admin.
  *
  * The real apiClient and hooks run over a stubbed fetch, so every call travels the real path.
  */
@@ -34,13 +35,15 @@ const GRANTS = 'GET /api/v1/approval-grants'
 const MISSIONS = 'GET /api/missions'
 const ANSWER = 'POST /api/v1/approval-grants/7/answer'
 const GRANT = 'POST /api/v1/approval-grants/8/grant'
-const REFUSAL = 'Only owners, admins and editors can answer questions.'
+const APPROVALS_REFUSAL = 'Only owners, admins and editors can grant or deny approvals.'
+const QUESTIONS_REFUSAL = 'Only people in this workspace can read its questions.'
 const ADMIN_ONLY_COPY = /workspace admin/i
 
 type Answer = { readonly status: number; readonly body: unknown }
 
 const ok = (body: unknown): Answer => ({ status: 200, body })
-const viewerRefused: Answer = { status: 403, body: { detail: REFUSAL } }
+const viewerRefused: Answer = { status: 403, body: { detail: APPROVALS_REFUSAL } }
+const noRoleRefused: Answer = { status: 403, body: { detail: QUESTIONS_REFUSAL } }
 const serverFailed: Answer = { status: 500, body: { detail: 'Internal Server Error' } }
 
 function grant(overrides: Partial<ApprovalGrant>): ApprovalGrant {
@@ -102,11 +105,12 @@ describe('the Questions tab for editors and viewers (PRD-266 US-006b)', () => {
     expect(screen.queryByText(ADMIN_ONLY_COPY)).not.toBeInTheDocument()
   })
 
-  it("a viewer's 403 says plainly who can answer", async () => {
-    stubApi({ [GRANTS]: viewerRefused })
+  it('a 403 (no workspace role, PRD-292) says plainly who may read the questions', async () => {
+    stubApi({ [GRANTS]: noRoleRefused })
     renderSurface(<QuestionsTab />)
 
-    expect(await screen.findByText(REFUSAL)).toBeInTheDocument()
+    expect(await screen.findByText(QUESTIONS_REFUSAL)).toBeInTheDocument()
+    expect(screen.queryByText(APPROVALS_REFUSAL)).not.toBeInTheDocument()
     expect(screen.queryByText(ADMIN_ONLY_COPY)).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Question')).not.toBeInTheDocument()
   })
@@ -116,7 +120,7 @@ describe('the Questions tab for editors and viewers (PRD-266 US-006b)', () => {
     renderSurface(<QuestionsTab />)
 
     expect(await screen.findByText('Could not load questions.')).toBeInTheDocument()
-    expect(screen.queryByText(REFUSAL)).not.toBeInTheDocument()
+    expect(screen.queryByText(QUESTIONS_REFUSAL)).not.toBeInTheDocument()
   })
 })
 
@@ -132,11 +136,11 @@ describe('the Governance approvals inbox for editors and viewers (PRD-266 US-006
     expect(screen.queryByText(ADMIN_ONLY_COPY)).not.toBeInTheDocument()
   })
 
-  it("a viewer's 403 says plainly who can answer", async () => {
+  it("a member's or viewer's 403 says plainly who decides approvals", async () => {
     stubApi({ [GRANTS]: viewerRefused, [MISSIONS]: ok({ missions: [] }) })
     renderSurface(<ApprovalsInbox />)
 
-    expect(await screen.findByText(REFUSAL)).toBeInTheDocument()
+    expect(await screen.findByText(APPROVALS_REFUSAL)).toBeInTheDocument()
     expect(screen.queryByText(ADMIN_ONLY_COPY)).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Grant/ })).not.toBeInTheDocument()
   })
@@ -146,6 +150,6 @@ describe('the Governance approvals inbox for editors and viewers (PRD-266 US-006
     renderSurface(<ApprovalsInbox />)
 
     expect(await screen.findByText('Could not load approvals.')).toBeInTheDocument()
-    expect(screen.queryByText(REFUSAL)).not.toBeInTheDocument()
+    expect(screen.queryByText(APPROVALS_REFUSAL)).not.toBeInTheDocument()
   })
 })

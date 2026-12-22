@@ -1,0 +1,241 @@
+name: Sign a release's modules
+run-name: "Sign a release's modules (${{ inputs.request_id }})"
+
+# Signing as part of a module release (owner's decision, 10 Dec 2026). A module release in the allowed repository
+# runs its checks at its tag, then dispatches this workflow once, asking core to sign every module of the release.
+# One person approves once, after reading what changed in each module since its last signature. The key stays here,
+# and "Sign a module" (sign-module.yml) stays for a one-off. Modelled on sign-module.yml: a job with no secrets
+# first, then a job in an environment whose one step reads the key, then core's own check before anything is
+# uploaded. The operator page: docs/module-host/signing-a-module.md.
+#
+# Inputs (all untrusted: the scripts read them from a file or an argument, and no `run` holds an expression).
+# request_id and request reach a shell through env. The proof is a live token and a step's env is printed in the
+# run's log, which is public, so prepare reads the proof from the run's event file and no env ever holds it.
+#   request_id: 32 lower-case hex characters, the request's own id; it names the run so the asker can find it.
+#   request:    JSON text, form automatos-module-signing-request/v1, naming the release (repository, tag, commit,
+#               run) and 1 to 20 modules' manifests (orchestrator/scripts/release_request.py).
+#   proof:      a GitHub Actions OIDC token the release's own job requested with the audience
+#               automatos-module-signing:<sha256 hex of the request text's UTF-8 bytes, exactly as sent>.
+# This repository is public: the inputs, the summaries and the artifacts of a run are public too.
+#
+# prepare: no secrets, no environment, a read-only token.
+#   First, with nothing installed but PyJWT and cryptography (hash-checked; a token lives minutes),
+#   orchestrator/scripts/release_proof.py checks the proof: RS256 only, GitHub's OIDC keys, its issuer, not expired,
+#   the audience bound to this exact request text. Then, with the orchestrator's locks installed,
+#   orchestrator/scripts/sign_release.py prepare holds the request to its shape and its id to request_id, the
+#   proof's claims to the release (RELEASE_REPOSITORY, RELEASE_WORKFLOW, the tag, the commit, the run, a push),
+#   and every manifest to core's own check, an automatos namespace, the tag's version and one id each. It reads each
+#   module's last signed package from the registry (PACKAGE_REGISTRY, PACKAGE_REPOSITORY_PREFIX), best effort,
+#   trusts it only when core's check verifies its signature, and writes what changed to the summary. It hands on
+#   the batch: canonical JSON of [{id, version, digest, signed_text}].
+# sign: main only, the module-signing environment, whose required reviewer approves the run after reading prepare's
+#   summary. As in sign-module.yml: only the signer and its requirements file are checked out, only cryptography
+#   (cffi, pycparser) is installed, by hash, and orchestrator/scripts/module_signer.py runs with python -I, standard
+#   library and cryptography only. A step with no key writes the batch to a file; the Sign step, the only one that
+#   reads MODULE_SIGNING_KEY, signs every entry or none and uploads [{keyId, signature}].
+# verify: no secrets, no environment, the orchestrator's locks installed. sign_release.py verify holds each answer
+#   to core's own check (sign_module.verify_signed) with its module's manifest, digest and signed text, and only
+#   when every module passes uploads the module-signatures artifact: <id>/signature.json and <id>/signed.json for
+#   each module, the bytes sign-module.yml writes for one.
+#
+# The locks are installed as test.yml installs them: one command, hash-checked, the dev lock with it (PRD-262 US-022),
+# but with the runner's own pip: prepare and verify decide what is signed, so neither fetches an unpinned pip.
+# No pip cache anywhere in this workflow. This workflow has never run.
+
+on:
+  workflow_dispatch:
+    inputs:
+      request_id:
+        description: "The request's id: 32 lower-case hex characters"
+        required: true
+        type: string
+      request:
+        description: "The request: JSON, form automatos-module-signing-request/v1"
+        required: true
+        type: string
+      proof:
+        description: "The release job's GitHub OIDC token, its audience bound to the request"
+        required: true
+        type: string
+
+permissions: {}
+
+env:
+  # The one repository and workflow allowed to ask (the proof's claims must name them).
+  RELEASE_REPOSITORY: AutomatosAI/automatos-enterprise
+  RELEASE_WORKFLOW: .github/workflows/module-release.yml
+  # Where a release publishes each module's package: <registry>/<prefix>/<module id>:<version>.
+  PACKAGE_REGISTRY: ghcr.io
+  PACKAGE_REPOSITORY_PREFIX: automatosai/module-packages
+  # Where the inputs, the batch and the signer's answers are written, under the runner's temp folder.
+  REQUEST_FILE: request.json
+  PROOF_FILE: proof.txt
+  CLAIMS_FILE: claims.json
+  BATCH_FILE: batch.json
+  ANSWER_DIR: signer
+  ANSWERS_FILE: answers.json
+  SIGNED_DIR: module-signatures
+  SIGNER: orchestrator/scripts/module_signer.py
+  SIGNER_REQUIREMENTS: orchestrator/scripts/module-signer-requirements.txt
+  PROOF_REQUIREMENTS: orchestrator/scripts/release-proof-requirements.txt
+
+jobs:
+  prepare:
+    name: Read the release's request (no secrets)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    outputs:
+      batch: ${{ steps.prepare.outputs.batch }}
+    defaults:
+      run:
+        working-directory: orchestrator
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      # The proof comes from the run's event file, never from env: a step's env is printed in this public log.
+      - name: Write the request and the proof to files
+        env:
+          SIGNING_REQUEST: ${{ inputs.request }}
+        run: |
+          printf '%s' "$SIGNING_REQUEST" > "$RUNNER_TEMP/$REQUEST_FILE"
+          jq -j '.inputs.proof' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/$PROOF_FILE"
+
+      # PyJWT, cryptography, cffi and pycparser, each pinned and hashed as requirements.lock has them; nothing else.
+      - name: Install what the proof check needs (hash-checked)
+        working-directory: .
+        run: |
+          python -m pip install --no-deps --require-hashes --only-binary :all: \
+            -r "$SIGNER_REQUIREMENTS" -r "$PROOF_REQUIREMENTS"
+
+      - name: Check the proof
+        run: |
+          python -m scripts.release_proof --request "$RUNNER_TEMP/$REQUEST_FILE" --proof "$RUNNER_TEMP/$PROOF_FILE" \
+            --claims-out "$RUNNER_TEMP/$CLAIMS_FILE"
+
+      # pip itself is not upgraded here: this job decides what is signed, so it fetches nothing unpinned.
+      - name: Install Python dependencies
+        run: python -m pip install --require-hashes -r requirements.lock -r requirements-dev.lock
+
+      - name: Prepare
+        id: prepare
+        env:
+          REQUEST_ID: ${{ inputs.request_id }}
+          DISPATCHED_BY: ${{ github.actor }}
+        run: |
+          python -m scripts.sign_release prepare --request "$RUNNER_TEMP/$REQUEST_FILE" --request-id "$REQUEST_ID" \
+            --claims "$RUNNER_TEMP/$CLAIMS_FILE" --release-repository "$RELEASE_REPOSITORY" \
+            --release-workflow "$RELEASE_WORKFLOW" --registry "$PACKAGE_REGISTRY" \
+            --package-prefix "$PACKAGE_REPOSITORY_PREFIX" --actor "$DISPATCHED_BY" \
+            --summary "$GITHUB_STEP_SUMMARY" --outputs "$GITHUB_OUTPUT"
+
+  sign:
+    name: Sign every module's text (module-signing)
+    needs: prepare
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: module-signing
+    permissions:
+      contents: read
+    steps:
+      # The signer and its requirements file, nothing else.
+      - name: Checkout (the signer only)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            orchestrator/scripts/module_signer.py
+            orchestrator/scripts/module-signer-requirements.txt
+          sparse-checkout-cone-mode: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      # cryptography, cffi and pycparser, each pinned and hashed as requirements.lock has them; nothing else.
+      - name: Install cryptography (hash-checked)
+        run: |
+          python -m pip install --no-deps --require-hashes --only-binary :all: -r "$SIGNER_REQUIREMENTS"
+
+      # No key in this step's environment.
+      - name: Write the batch to a file
+        env:
+          SIGNING_BATCH: ${{ needs.prepare.outputs.batch }}
+        run: printf '%s' "$SIGNING_BATCH" > "$RUNNER_TEMP/$BATCH_FILE"
+
+      # The one step that reads MODULE_SIGNING_KEY. python -I: no PYTHON* variables, no user site, no script folder
+      # on the path. The signer signs every entry of the batch or none, and prints the key id, never the key.
+      - name: Sign
+        env:
+          MODULE_SIGNING_KEY: ${{ secrets.MODULE_SIGNING_KEY }}
+        run: python -I "$SIGNER" --batch "$RUNNER_TEMP/$BATCH_FILE" --out "$RUNNER_TEMP/$ANSWER_DIR/$ANSWERS_FILE"
+
+      - name: Upload the signer's answers
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: module-signer-answers
+          path: ${{ runner.temp }}/${{ env.ANSWER_DIR }}/
+          if-no-files-found: error
+
+  verify:
+    name: Check every signature with core (no secrets)
+    needs: [prepare, sign]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: orchestrator
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      # pip itself is not upgraded here: this job decides what is signed, so it fetches nothing unpinned.
+      - name: Install Python dependencies
+        run: python -m pip install --require-hashes -r requirements.lock -r requirements-dev.lock
+
+      - name: Write the request and the batch to files
+        env:
+          SIGNING_REQUEST: ${{ inputs.request }}
+          SIGNING_BATCH: ${{ needs.prepare.outputs.batch }}
+        run: |
+          printf '%s' "$SIGNING_REQUEST" > "$RUNNER_TEMP/$REQUEST_FILE"
+          printf '%s' "$SIGNING_BATCH" > "$RUNNER_TEMP/$BATCH_FILE"
+
+      - name: Download the signer's answers
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: module-signer-answers
+          path: ${{ runner.temp }}/${{ env.ANSWER_DIR }}
+
+      - name: Verify
+        run: |
+          python -m scripts.sign_release verify --request "$RUNNER_TEMP/$REQUEST_FILE" \
+            --batch "$RUNNER_TEMP/$BATCH_FILE" --answers "$RUNNER_TEMP/$ANSWER_DIR/$ANSWERS_FILE" \
+            --out "$RUNNER_TEMP/$SIGNED_DIR" --summary "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the signatures
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: module-signatures
+          path: ${{ runner.temp }}/${{ env.SIGNED_DIR }}/
+          if-no-files-found: error

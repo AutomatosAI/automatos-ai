@@ -140,11 +140,10 @@ def test_the_multimodal_processor_is_refused(lock):
 
 def test_rerank_is_off_under_any_lock(lock):
     manager = RerankManager()
-    manager._api_key = COHERE_KEY
-    manager._loaded = True
-    assert manager.is_available() is False
-    with patch("core.llm.rerank_manager.get_rerank_manager", return_value=manager):
-        assert call_map._rerank().state == call_map.STATE_OFF
+    with patch("core.llm.rerank_manager.rerank_key", return_value=COHERE_KEY):
+        assert manager.is_available() is False
+        with patch("core.llm.rerank_manager.get_rerank_manager", return_value=manager):
+            assert call_map._rerank().state == call_map.STATE_OFF
 
 
 def test_outside_syncs_and_analytics_are_skipped(lock):

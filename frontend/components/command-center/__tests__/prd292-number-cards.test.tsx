@@ -1,0 +1,223 @@
+/**
+ * PRD-292 §4.7–§4.9 (US-205's strips, US-206, US-207) — the two number strips:
+ * - each card with a list opens it; Cache-hit and $/req open Analytics for workspace admins only; a card with no list
+ *   is not a link;
+ * - the reads that can follow the page's period do, and each card names its window when it is not the period on
+ *   screen;
+ * - a failed read is a muted dash, never a 0 and never a healthy colour.
+ */
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { render, screen, within } from '@testing-library/react'
+
+type Read = { data?: unknown; isError?: boolean }
+const r = vi.hoisted(() => ({
+  role: { workspace: { id: 'w1', role: 'member' } } as { workspace: { id: string; role: string } } | null,
+  stats: {} as Read,
+  needsYou: {} as Read,
+  heartbeats: {} as Read,
+  cost: {} as Read,
+  errors: {} as Read,
+  mission: {} as Read,
+  calls: {} as Record<string, unknown[]>,
+  /** Notes the argument a read was asked with, and hands back its answer. */
+  answer(name: string, arg: unknown, read: Read): Read {
+    r.calls[name] = [...(r.calls[name] ?? []), arg]
+    return read
+  },
+}))
+
+vi.mock('@/components/workspace-provider', () => ({ useWorkspaceOptional: () => r.role }))
+vi.mock('@/hooks/use-activity-api', () => ({
+  useActivityStats: (period: unknown) => r.answer('stats', period, r.stats),
+}))
+vi.mock('@/hooks/use-needs-you', () => ({ useNeedsYou: () => r.needsYou }))
+vi.mock('@/hooks/use-heartbeats-api', () => ({ useHeartbeats: () => r.heartbeats }))
+vi.mock('@/hooks/use-unified-analytics', () => ({
+  useCostAnalyticsUnified: (days: unknown) => r.answer('cost', days, r.cost),
+}))
+vi.mock('@/hooks/use-analytics-api', () => ({
+  useWorkspaceActivation: () => ({ data: { activated: true, completed_missions: 4 } }),
+  useMissionSuccessRate: () => r.mission,
+  useErrorsBySubsystem: (span: unknown) => r.answer('errors', span, r.errors),
+  useWidgetEngagement: (span: unknown) => r.answer('widget', span, { data: { sessions: 2, by_event_type: [] } }),
+  usePrimitiveHealth: () => ({ data: undefined }),
+  useSLOs: (span: unknown) => r.answer('slos', span, { data: undefined }),
+  useSubstrateHealth: (span: unknown) => r.answer('substrate', span, { data: undefined }),
+  useDeliverableFreshness: () => ({ data: { total: 3, age_seconds: 7200 } }),
+  useCommerceIntegrity: () => ({ data: undefined }),
+}))
+vi.mock('@/hooks/use-governance', () => ({
+  useGovernanceStatus: () => ({ data: { policy_plane: { enforcing: true } } }),
+}))
+
+import { StatsStrip } from '../stats-strip'
+import { IsItWorkingStrip } from '../is-it-working-strip'
+
+/** The card a label heads: the link or the plain cell. */
+function card(label: string): HTMLElement {
+  return screen.getByText(label).closest('.cell') as HTMLElement
+}
+function hrefOf(label: string): string | null {
+  const el = card(label)
+  return el.tagName === 'A' ? el.getAttribute('href') : null
+}
+function valueOf(label: string): HTMLElement {
+  return card(label).querySelector('.v') as HTMLElement
+}
+function windowOf(label: string): string | null {
+  return within(card(label)).queryByTestId('card-window')?.textContent ?? null
+}
+
+const SUMMARY_7D = { period: '7d', periodVisible: true } as const
+const SUMMARY_1D = { period: '1d', periodVisible: true } as const
+
+beforeEach(() => {
+  r.role = { workspace: { id: 'w1', role: 'member' } }
+  r.stats = { data: { working_now: 2, agents_active: 1, tasks_in_queue: 3 } }
+  r.needsYou = { data: { total: 4 } }
+  r.heartbeats = { data: { heartbeats: [{ enabled: true }, { enabled: false }] } }
+  r.cost = { data: { summary: { totalCost: 2, totalRequests: 400, cacheShare: 0.25, cacheReadTokens: 12_000 } } }
+  r.errors = { data: { total: 6, by_subsystem: [{ subsystem: 'tools', count: 6, rate: 1 }] } }
+  r.mission = { data: { value: 90, total_executions: 10, successful_executions: 9 } }
+  r.calls = {}
+})
+
+describe('the workforce strip’s cards open their lists', () => {
+  it('Working and Queue open Board, Agents Agent Management, Attention the Needs you list on Summary', () => {
+    render(<StatsStrip frame={SUMMARY_1D} />)
+    expect(hrefOf('WORKING')).toBe('/command-center/board')
+    expect(hrefOf('QUEUE')).toBe('/command-center/board')
+    expect(hrefOf('AGENTS')).toBe('/agents')
+    expect(hrefOf('ATTENTION')).toBe('/command-center')
+  })
+
+  it('Cache-hit and $/req are not links for someone who does not administer the workspace', () => {
+    render(<StatsStrip frame={SUMMARY_1D} />)
+    expect(hrefOf('CACHE-HIT')).toBeNull()
+    expect(hrefOf('$ / REQ')).toBeNull()
+  })
+
+  it.each(['owner', 'admin'])('Cache-hit and $/req open Analytics for an %s', (role) => {
+    r.role = { workspace: { id: 'w1', role } }
+    render(<StatsStrip frame={SUMMARY_1D} />)
+    expect(hrefOf('CACHE-HIT')).toBe('/analytics')
+    expect(hrefOf('$ / REQ')).toBe('/analytics')
+  })
+})
+
+describe('the "is it working?" strip’s cards', () => {
+  it('Missions, Errors, Deliverables and the policy plane open their pages; the rest are not links', () => {
+    render(<IsItWorkingStrip frame={SUMMARY_7D} />)
+    expect(hrefOf('MISSIONS')).toBe('/assignments?tab=missions')
+    expect(hrefOf('ERRORS')).toBe('/command-center/activity?status=failed&period=7d')
+    expect(hrefOf('DELIVERABLES')).toBe('/deliverables')
+    expect(hrefOf('POLICY PLANE')).toBe('/command-center/governance')
+    ;['ACTIVATION', 'SLOs', 'WIDGET', 'PRIMITIVES', 'RETRIEVAL'].forEach((label) => {
+      expect(card(label).tagName).toBe('DIV')
+    })
+  })
+
+  it('Errors on the default period opens Activity’s failed items with no period in the address', () => {
+    render(<IsItWorkingStrip frame={SUMMARY_1D} />)
+    expect(hrefOf('ERRORS')).toBe('/command-center/activity?status=failed')
+  })
+})
+
+describe('the period and each card’s window', () => {
+  it('the reads that can follow the period do', () => {
+    render(
+      <>
+        <StatsStrip frame={SUMMARY_7D} />
+        <IsItWorkingStrip frame={SUMMARY_7D} />
+      </>,
+    )
+    expect(r.calls.stats).toContain('7d')
+    expect(r.calls.cost).toContain(7)
+    expect(r.calls.errors).toContain('7d')
+    expect(r.calls.widget).toContain('7d')
+    // Health checks keep their fixed day.
+    expect(r.calls.slos).toContain('24h')
+    expect(r.calls.substrate).toContain('24h')
+  })
+
+  it('a card that follows the period says no window; one with its own window says it', () => {
+    render(
+      <>
+        <StatsStrip frame={SUMMARY_7D} />
+        <IsItWorkingStrip frame={SUMMARY_7D} />
+      </>,
+    )
+    expect(windowOf('ERRORS')).toBeNull()
+    expect(windowOf('CACHE-HIT')).toBeNull()
+    expect(windowOf('$ / REQ')).toBeNull()
+    expect(windowOf('WIDGET')).toBeNull()
+    expect(windowOf('WORKING')).toBe(' · now')
+    expect(windowOf('ATTENTION')).toBe(' · now')
+    expect(windowOf('SLOs')).toBe(' · 24h')
+    expect(windowOf('RETRIEVAL')).toBe(' · 24h')
+    expect(windowOf('MISSIONS')).toBe(' · all time')
+  })
+
+  it('a 24h card on the 1 day period says nothing: its window is the period’s', () => {
+    render(<IsItWorkingStrip frame={SUMMARY_1D} />)
+    expect(windowOf('SLOs')).toBeNull()
+    expect(windowOf('MISSIONS')).toBe(' · all time')
+  })
+
+  it('where no period is on screen, every card names its window, the followers included', () => {
+    render(<IsItWorkingStrip frame={{ period: '1d', periodVisible: false }} />)
+    expect(windowOf('ERRORS')).toBe(' · 24h')
+    expect(windowOf('SLOs')).toBe(' · 24h')
+  })
+})
+
+describe('a failed read', () => {
+  it('shows a muted dash on the workforce cards, never a 0', () => {
+    r.stats = { data: undefined, isError: true }
+    render(<StatsStrip frame={SUMMARY_1D} />)
+    ;['WORKING', 'AGENTS', 'QUEUE'].forEach((label) => {
+      expect(valueOf(label).textContent).toBe('—')
+      expect(valueOf(label).className.trim()).toBe('v')
+      expect(within(card(label)).getByText('not available')).toBeInTheDocument()
+    })
+    // The card still opens its list.
+    expect(hrefOf('WORKING')).toBe('/command-center/board')
+  })
+
+  it('shows a muted dash for Errors instead of a healthy 0', () => {
+    r.errors = { data: undefined, isError: true }
+    render(<IsItWorkingStrip frame={SUMMARY_1D} />)
+    expect(valueOf('ERRORS').textContent).toBe('—')
+    expect(valueOf('ERRORS').className).not.toContain('ok')
+  })
+
+  it('shows a muted dash for Missions and the spend cards', () => {
+    r.mission = { data: undefined, isError: true }
+    r.cost = { data: undefined, isError: true }
+    render(
+      <>
+        <StatsStrip frame={SUMMARY_1D} />
+        <IsItWorkingStrip frame={SUMMARY_1D} />
+      </>,
+    )
+    expect(valueOf('MISSIONS').textContent).toBe('—')
+    expect(valueOf('CACHE-HIT').textContent).toBe('—')
+    expect(valueOf('$ / REQ').textContent).toBe('—')
+    expect(valueOf('$ / REQ').className).not.toContain('ok')
+  })
+
+  it('$/req with nothing to divide is a dash in the muted tone, never the healthy one', () => {
+    r.cost = { data: { summary: { totalCost: 0, totalRequests: 0 } } }
+    render(<StatsStrip frame={SUMMARY_1D} />)
+    expect(valueOf('$ / REQ').textContent).toBe('—')
+    expect(valueOf('$ / REQ').className).not.toContain('ok')
+  })
+
+  it('while loading (no answer, no failure), the cards keep today’s look and their links', () => {
+    r.stats = { data: undefined }
+    render(<StatsStrip frame={SUMMARY_1D} />)
+    expect(valueOf('WORKING').textContent).toBe('0')
+    expect(within(card('WORKING')).getByText('idle')).toBeInTheDocument()
+    expect(hrefOf('WORKING')).toBe('/command-center/board')
+  })
+})

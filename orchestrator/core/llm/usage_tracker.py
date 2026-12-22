@@ -25,7 +25,7 @@ from __future__ import annotations
 import logging
 import math
 from datetime import datetime
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Mapping, Optional, Tuple
 from uuid import UUID
 
 from core.best_effort import off_loop
@@ -80,6 +80,17 @@ def resolve_workspace_id(workspace_id: Any = None) -> Optional[Any]:
     except Exception:
         pass
     return None
+
+
+def calling_workspace(tracking_workspace: Any = None) -> Optional[Any]:
+    """The workspace a call is made for, by the one chain its price is read with: the manager's own
+    (its tracking context), else the usage scope's, else ``resolve_workspace_id``'s fallbacks (the
+    request's logging context, then the one workspace of the local edition). ``LLMManager`` asks it both
+    to refuse a call (``own_server_models.refuse_a_model_not_added``) and to book and price it, so the
+    two never name different workspaces. None when no source names one: install-level work."""
+    from core.llm.usage_context import current_usage_scope
+
+    return resolve_workspace_id(tracking_workspace or current_usage_scope().get("workspace_id"))
 
 
 def _as_uuid(value: Any) -> Optional[UUID]:
@@ -148,10 +159,14 @@ def _cache_row(db, cache_model: Any, model_id: str) -> Any:
     return None
 
 
-def resolve_price(db, model_id: str, provider: Optional[str]) -> Dict[str, Any]:
+def resolve_price(db, model_id: str, provider: Optional[str], workspace_id: Any = None,
+                  own_key: Optional[bool] = None) -> Dict[str, Any]:
     """``_route_price`` plus the ``model_id`` it priced, which ``price_call`` reads
-    for the model's cache-read multiplier and prompt-length tier (P256-FIX-T2)."""
-    price = _own_server_price(provider) or _route_price(db, model_id, provider)
+    for the model's cache-read multiplier and prompt-length tier (P256-FIX-T2).
+    ``workspace_id`` is the calling workspace and ``own_key`` whether the call ran on its own key (the
+    call's ``is_byok``; None: as the resolver would pick): on Azure the workspace's own deployment prices
+    a call on its own key only (``own_server_models.deployment_row``)."""
+    price = _own_server_price(provider) or _route_price(db, model_id, provider, workspace_id, own_key)
     return {**price, "model_id": model_id}
 
 
@@ -168,14 +183,30 @@ def _own_server_price(provider: Optional[str]) -> Optional[Dict[str, Any]]:
             "source": "route", "multiplier": 1.0}
 
 
-def _route_price(db, model_id: str, provider: Optional[str]) -> Dict[str, Any]:
+def _route_row(db, model_id: str, route: Optional[str], workspace_id: Any, own_key: Optional[bool] = None) -> Any:
+    """The catalogue row of the route that served ``model_id``, or None. On a provider whose model names
+    are the customer's own (Azure) the calling workspace's deployment for a call on its own key, then the
+    install's row of that name, never another workspace's row (``deployment_row``, PRD-287 US-204)."""
+    from core.llm.own_server_models import deployment_row
+    from core.llm.providers import model_is_deployment_name
+    from core.models.core import LLMModel
+
+    if not route:
+        return None
+    if model_is_deployment_name(route):
+        return deployment_row(db, model_id, workspace_id, route, own_key)
+    return db.query(LLMModel).filter(LLMModel.model_id == model_id, LLMModel.serving_provider == route).first()
+
+
+def _route_price(db, model_id: str, provider: Optional[str], workspace_id: Any = None,
+                 own_key: Optional[bool] = None) -> Dict[str, Any]:
     """``{input_per_1k, output_per_1k, tier, source, multiplier}`` for the route
     that served ``model_id``. ``source`` names where the price came from so a
     test (or a curious operator) can tell an estimate from a catalogue price.
     An unpriced row (``_has_price``) is passed over, as a missing row is (#829)."""
     from sqlalchemy import and_, or_
 
-    from core.llm.own_server_models import OWN_SERVER
+    from core.llm.model_size import not_own_server_clause
     from core.llm.providers import get_spec, normalize_slug, price_multiplier_for
     from core.models.core import LLMModel
 
@@ -184,13 +215,7 @@ def _route_price(db, model_id: str, provider: Optional[str]) -> Dict[str, Any]:
     kind = spec.kind if spec else TIER_UNKNOWN
     multiplier = price_multiplier_for(provider)
 
-    row = None
-    if route:
-        row = (
-            db.query(LLMModel)
-            .filter(LLMModel.model_id == model_id, LLMModel.serving_provider == route)
-            .first()
-        )
+    row = _route_row(db, model_id, route, workspace_id, own_key)
     if row is not None and _has_price(row):
         return {
             "input_per_1k": float(row.input_cost_per_1k_tokens or 0),
@@ -203,9 +228,9 @@ def _route_price(db, model_id: str, provider: Optional[str]) -> Dict[str, Any]:
         db.query(LLMModel)
         .filter(
             LLMModel.model_id == model_id,
-            and_(  # PRD-285 §5.4: a read by name never answers with one server's own_server row
+            and_(  # PRD-285 §5.4, PRD-287 US-204: a read by name never answers with a row a workspace named
                 or_(LLMModel.input_cost_per_1k_tokens.isnot(None), LLMModel.output_cost_per_1k_tokens.isnot(None)),
-                LLMModel.serving_provider != OWN_SERVER,
+                not_own_server_clause(),
             ),
         )
         .first()
@@ -319,6 +344,7 @@ class UsageTracker:
         cache_write_tokens: int = 0,
         reported_cost: Optional[float] = None,
         cost_override: Optional[Tuple[float, float]] = None,
+        prompt_versions: Optional[Mapping[str, Optional[int]]] = None,
     ) -> None:
         """Record one call. Runs in its own DB session so a failure here never
         touches the caller's transaction, and never raises. On an event loop it
@@ -329,6 +355,8 @@ class UsageTracker:
         explicit ``(input_cost, output_cost)`` for calls priced elsewhere
         (a subscription session books ``(0, 0)``; a rerank prices its search
         units). ``tier`` given explicitly wins over the route's kind.
+        ``prompt_versions`` (PRD-294 §4.4) names the stored prompts the call was
+        built from, slug to version number (None: the code's default was sent).
         """
         try:
             ws = _as_uuid(resolve_workspace_id(workspace_id))
@@ -337,9 +365,12 @@ class UsageTracker:
                 return
             from core.database.database import SessionLocal
             from core.models.core import LLMUsage
+            from services.budgets.notices import tell
+            from services.budgets.settle import settle
 
             db = SessionLocal()
             try:
+                unpriced = False
                 model_id = model_id or "unknown"
                 input_tokens = int(input_tokens or 0)
                 output_tokens = int(output_tokens or 0)
@@ -350,7 +381,7 @@ class UsageTracker:
                     input_cost, output_cost = float(cost_override[0]), float(cost_override[1])
                     row_tier = tier or TIER_UNKNOWN
                 else:
-                    price = resolve_price(db, model_id, provider)
+                    price = resolve_price(db, model_id, provider, ws, bool(is_byok))
                     row_tier = tier or price["tier"] or TIER_UNKNOWN
                     input_cost, output_cost = price_call(
                         price,
@@ -368,6 +399,7 @@ class UsageTracker:
                         input_cost = float(reported_cost) * share
                         output_cost = float(reported_cost) - input_cost
                     elif price["source"] == "none" and (input_tokens or output_tokens) and price["multiplier"] > 0:
+                        unpriced = True
                         logger.info(
                             "usage priced at $0: no price known for %s via %s (request_type=%s)",
                             model_id, provider, request_type,
@@ -396,11 +428,14 @@ class UsageTracker:
                     latency_ms=latency_ms,
                     status=status,
                     error_message=error_message,
+                    prompt_versions=dict(prompt_versions) if prompt_versions else None,
                 )
                 db.add(row)
                 if agent_id and status == STATUS_SUCCESS:
                     bump_agent_usage_stats(db, agent_id, total_tokens=total_tokens, total_cost=total_cost)
+                standing = settle(db, ws, row.total_cost, unpriced=unpriced)  # PRD-307: in this transaction
                 db.commit()
+                tell(standing)
             finally:
                 db.close()
         except Exception as e:  # noqa: BLE001 — usage tracking never breaks the main flow

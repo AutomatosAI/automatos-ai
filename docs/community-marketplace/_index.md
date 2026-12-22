@@ -30,7 +30,7 @@ The following files were used as context for generating this wiki page:
 
 ## Purpose and scope
 
-The Community Marketplace is the discovery and installation surface for reusable agents, playbooks, packages, plugins, skills, and themes, alongside catalog areas such as LLMs. Apps (Gmail, GitHub and so on) are not on the Marketplace: they are found and connected on the Tools & Integrations page. `MarketplaceHomepage` composes marketplace tabs and shared UI; individual tabs connect to catalog and workspace APIs. This parent page summarizes how the areas fit together and links to child pages for implementation details. [frontend/components/marketplace/marketplace-homepage.tsx:16-25](), [frontend/components/marketplace/marketplace-agents-tab.tsx:83-107](), [frontend/components/marketplace/marketplace-playbooks-tab.tsx:25-45]()
+The Community Marketplace is the discovery and installation surface for reusable agents, playbooks, packages, plugins, skills, and themes. Apps (Gmail, GitHub and so on) are not on the Marketplace: they are found and connected on the Tools & Integrations page. Models are not on it either: a workspace chooses them in Settings → Models (PRD-287), and an old `/marketplace?tab=llms` link opens that tab. `MarketplaceHomepage` composes marketplace tabs and shared UI; individual tabs connect to catalog and workspace APIs. This parent page summarizes how the areas fit together and links to child pages for implementation details. [frontend/components/marketplace/marketplace-homepage.tsx:16-25](), [frontend/components/marketplace/marketplace-agents-tab.tsx:83-107](), [frontend/components/marketplace/marketplace-playbooks-tab.tsx:25-45]()
 
 Sources: [frontend/components/marketplace/marketplace-homepage.tsx:16-25](), [frontend/components/marketplace/marketplace-agents-tab.tsx:83-107](), [frontend/components/marketplace/marketplace-playbooks-tab.tsx:25-45]()
 
@@ -108,7 +108,7 @@ Sources: [frontend/components/marketplace/marketplace-item-modal.tsx:21-39](), [
 
 ## 14.1 Marketplace Overview
 
-`MarketplaceHomepage` composes marketplace tabs, shared search and category navigation, featured content, and item detail views. The available catalogs include agents and playbooks, packages, plugin and skill capabilities, LLMs, and themes; the homepage also imports category and tab configuration rather than embedding all tab behavior in one component. [frontend/components/marketplace/marketplace-homepage.tsx:11-35](), [frontend/components/marketplace/marketplace-homepage.tsx:62-81]()
+`MarketplaceHomepage` composes marketplace tabs, shared search and category navigation, featured content, and item detail views. The available catalogs include agents and playbooks, packages, plugin and skill capabilities, and themes; the homepage also imports category and tab configuration rather than embedding all tab behavior in one component. [frontend/components/marketplace/marketplace-homepage.tsx:11-35](), [frontend/components/marketplace/marketplace-homepage.tsx:62-81]()
 
 For details, see [Marketplace Overview](#14.1).
 
@@ -137,7 +137,7 @@ Sources: [frontend/components/marketplace/github-import-modal.tsx:21-64](), [fro
 ---
 
 ## Detailed Documentation
-- [Marketplace Overview](#14.1) — MarketplaceHomepage, tabs (Themes, Packages, Agents, Playbooks, LLMs, Capabilities), search, search
+- [Marketplace Overview](#14.1) — MarketplaceHomepage, tabs (Themes, Packages, Agents, Playbooks, Capabilities), search, search
 - [Browsing & Installing Items](#14.2) — Item cards, detail modals, install flow, cascade installer for dependencies, install_count tracking
 - [Publishing to Marketplace](#14.3) — Clone-to-workspace pattern, owner_type, dependency cloning, marketplace S3 asset storage, publish/developer pages
 - [Marketplace Backend & LLM Catalog](#14.4) — marketplace.py, marketplace_plugins.py, llm_marketplace.py, user_api_keys, usage tracker, workspace isolation and cloning logic

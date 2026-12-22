@@ -40,11 +40,14 @@ vi.mock('@/hooks/use-mobile', () => ({
   useIsTabletOrBelow: () => width.compact,
 }))
 
+// PRD-292 §4.1: the section is the address.
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
-  usePathname: () => '/command-center',
-  useSearchParams: () => new URLSearchParams('tab=governance'),
+  usePathname: () => '/command-center/governance',
+  useSearchParams: () => new URLSearchParams(),
 }))
+// The page's own row of sections is drawn (an installed theme's frame that predates SDK 1.8.0).
+vi.mock('@/components/theme-host/use-sub-entries-drawn', () => ({ useSubEntriesDrawn: () => false }))
 
 vi.mock('@/hooks/use-activity-api', () => ({
   activityQueryKeys: { all: ['activity'] },
@@ -68,12 +71,15 @@ vi.mock('@/hooks/use-scheduled-tasks-api', () => ({
   useUpdateScheduledTaskStatus: () => ({ mutate: vi.fn() }),
 }))
 
-vi.mock('../stats-strip', () => ({ StatsStrip: () => <div /> }))
-vi.mock('../is-it-working-strip', () => ({ IsItWorkingStrip: () => <div /> }))
+// PRD-292 Wave 2: the head's number strips, period, Refresh and read-only line (prd292-shell-head.test.tsx).
+vi.mock('../numbers-fold', () => ({ CommandCenterNumbers: () => <div /> }))
+vi.mock('../use-command-center-period', () => ({ useCommandCenterPeriod: () => ({ period: '1d', setPeriod: vi.fn() }) }))
+vi.mock('../use-page-refresh', () => ({ usePageRefresh: () => ({ refresh: vi.fn(), refreshing: false, updated: null }) }))
+vi.mock('../viewer-notice', () => ({ ViewerNotice: () => null }))
 vi.mock('../summary-tab', () => ({ SummaryTab: () => <div>summary</div> }))
 vi.mock('../board-tab', () => ({ BoardTab: () => <div>board</div> }))
 // ActivityTab and CalendarTab are NOT stubbed — they are under test here, and
-// the shell only mounts the tab named by `?tab=` (governance).
+// the shell only mounts the section its address names (governance).
 vi.mock('../watchlist-tab', () => ({ WatchlistTab: () => <div>watchlist</div> }))
 vi.mock('../governance-tab', () => ({ GovernanceTab: () => <div>governance</div> }))
 vi.mock('../questions-tab', () => ({ QuestionsTab: () => <div>questions</div> }))

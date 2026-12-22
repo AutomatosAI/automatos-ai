@@ -57,13 +57,15 @@ def matching(items: Iterable[Item], key: Optional[str]) -> List[Item]:
 
 
 def writes_in(db: Any, workspace_id: Any, user_id: int, window: Window) -> Found:
-    """The done and waiting writes of ``user_id``'s chats in ``window``, oldest first."""
+    """The done and waiting writes of ``user_id``'s chats in ``window``, oldest first. PRD-289 (§5.11): their
+    own chats only; a room they created holds others' turns too, and is never one of them."""
     from core.models.core import Chat, Message
+    from core.models.rooms import CHAT_KIND_ROOM
 
     rows = (db.query(Message.parts, Message.created_at, Chat.id, Chat.title)
             .join(Chat, Chat.id == Message.chat_id)
             .filter(Message.workspace_id == workspace_id, Chat.workspace_id == workspace_id,
-                    Chat.user_id == user_id, Message.role == ASSISTANT, Message.parts.contains(HOLDS_A_WRITE),
+                    Chat.user_id == user_id, Chat.kind != CHAT_KIND_ROOM, Message.role == ASSISTANT, Message.parts.contains(HOLDS_A_WRITE),
                     Message.created_at >= _naive(window.start), Message.created_at < _naive(window.end))
             .order_by(Message.created_at.asc(), Message.id.asc()).limit(MAX_MESSAGES + 1).all())
     items = [item for row in rows[:MAX_MESSAGES] for item in _writes_of(row)]

@@ -39,6 +39,7 @@ from uuid import UUID
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from core.models.rooms import CHAT_KIND_ROOM
 from modules.proactive.follow_up_caps import (
     ABOUT_KINDS, WATCHED_KINDS, CapBroken, FollowUpCaps, FollowUpTimeRefused, follow_up_time, time_broken,
 )
@@ -92,13 +93,15 @@ def names_a_ticket(reason: str) -> bool:
 
 
 def _own_chat(db: Session, workspace_id: UUID, user_id: int, chat_id: Any) -> Optional[UUID]:
-    """The turn's chat when it is the person's own chat in this workspace, else None."""
+    """The turn's chat when it is the person's own chat in this workspace, else None. PRD-289 (§5.11): never a
+    room they created: a check-in is the person's own, so in a room turn the tools answer ``no_conversation``."""
     try:
         chat = UUID(str(chat_id))
     except (TypeError, ValueError):
         return None
     row = db.execute(text("SELECT 1 FROM chats WHERE id = CAST(:id AS uuid) AND workspace_id = CAST(:ws AS uuid) "
-                          "AND user_id = :user"), {"id": str(chat), "ws": str(workspace_id), "user": user_id}).first()
+                          "AND user_id = :user AND kind <> :room"),
+                     {"id": str(chat), "ws": str(workspace_id), "user": user_id, "room": CHAT_KIND_ROOM}).first()
     return chat if row is not None else None
 
 

@@ -26,7 +26,7 @@ export interface MarketplaceAgent {
   id: number
   name: string
   description: string
-  creator_name: string
+  creator_name: string | null  // a display name; null when the creator has none
   category: string
   install_count: number
   is_approved?: boolean
@@ -163,9 +163,9 @@ export function AgentListRow({ agent, iconMappings, isAdmin, onOpen }: {
             </div>
             <CloudItemBadges kind="agent" id={agent.id} className="mt-1" />
           </div>
-          <Button variant="ghost" size="sm" className="h-8 w-8 p-0 shrink-0"
+          <Button aria-label={`Install ${agent.name}`} variant="ghost" size="sm" className="h-8 w-8 p-0 shrink-0"
             onClick={(e) => { e.stopPropagation(); onOpen(agent) }}>
-            <Download className="w-4 h-4" />
+            <Download className="w-4 h-4" aria-hidden="true" />
           </Button>
         </div>
       </CardContent>
@@ -177,8 +177,8 @@ function AgentCardAdminMenu({ agent, admin }: { agent: MarketplaceAgent; admin: 
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button variant="ghost" size="sm" className="h-8 w-8 p-0" onClick={(e) => e.stopPropagation()}>
-          <MoreVertical className="h-4 w-4" />
+        <Button aria-label="Agent actions" variant="ghost" size="sm" className="h-8 w-8 p-0" onClick={(e) => e.stopPropagation()}>
+          <MoreVertical className="h-4 w-4" aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
@@ -272,7 +272,7 @@ export function AgentGridCard({ agent, iconMappings, isAdmin, admin, installStat
                 <h3 className="font-semibold text-foreground line-clamp-1">{agent.name}</h3>
                 {isAdmin && !agent.is_approved && <PendingBadge />}
               </div>
-              <p className="text-xs text-muted-foreground">by {agent.creator_name}</p>
+              <p className="text-xs text-muted-foreground">by {agent.creator_name || 'Unknown'}</p>
             </div>
           </div>
           {isAdmin && <AgentCardAdminMenu agent={agent} admin={admin} />}

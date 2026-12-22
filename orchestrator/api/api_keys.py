@@ -12,19 +12,22 @@ from typing import Dict, List, Optional
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy.orm import Session
 
 from core.auth.dependencies import RequestContext
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.step_up import require_step_up
 from core.auth.hybrid import get_request_context_hybrid
-from core.auth.scopes import (
-    AGENTS_CHAT, DOCUMENTS_READ, DOCUMENTS_WRITE, MEMORY_READ, MEMORY_WRITE, REPORTS_WRITE, TASKS_READ,
-    TASKS_WRITE,
-)
+from core.auth.scopes import VALID_PERMISSIONS
 from core.database.database import get_db
-from core.services.api_key_service import ApiKeyService
+from core.services.api_key_service import (
+    ApiKeyService,
+    KeyTakesNoModelList,
+    ModuleKeyListRefused,
+    ModuleKeyRevokeRefused,
+)
+from services.key_scope_choices import KeyScopeChoices, key_scope_choices
 from config import config
 
 logger = logging.getLogger(__name__)
@@ -37,32 +40,8 @@ router = APIRouter(prefix="/api/api-keys", tags=["API Keys"])
 # A key or anonymous caller cannot reverify, so in SaaS it is refused (step_up_unavailable).
 STEP_UP = require_step_up(config.STEP_UP_MAX_AGE_MINUTES)
 
-# PRD-195 S8 (G1): SDK scopes speak the canonical vocabulary — the legacy
-# workflows:* strings are renamed to missions:* + playbooks:* (CLAUDE.md §10).
-# Nothing ever CHECKED workflows:* (grep-verified), so already-minted keys
-# carrying the old strings lose nothing; the validator only shapes new mints.
-VALID_PERMISSIONS = [
-    "chat",
-    "blog",
-    DOCUMENTS_READ,  # PRD-274 W1: a server key also lists, gets and searches knowledge documents
-    DOCUMENTS_WRITE,  # and uploads and deletes them (api/documents.py)
-    "data:query",
-    "data:execute",
-    "agents:read",
-    "agents:execute",
-    "missions:read",
-    "missions:execute",
-    "playbooks:read",
-    "playbooks:execute",
-    # Board task scopes (PRD-09). Named constant = single source of truth shared
-    # with the board auth gate in core/auth/hybrid.py.
-    TASKS_READ,
-    TASKS_WRITE,  # PRD-274 W1: a server key files a ticket (core/auth/server_key_gate.py)
-    MEMORY_READ,  # PRD-274 W1: a server key reads and stores the workspace's memory
-    MEMORY_WRITE,
-    AGENTS_CHAT,  # PRD-274 W1: a server key chats with a lean agent (api/chat_server_key.py)
-    REPORTS_WRITE,  # a server key reports a reply in its own chats (api/content_reports.py)
-]
+# The scopes a key can be given: core/auth/scopes.py VALID_PERMISSIONS, imported above (PRD-288: the
+# module host reads the same list, and a service never imports an api module).
 
 
 # ── Pydantic schemas ─────────────────────────────────────────────────
@@ -72,6 +51,20 @@ IP_ALLOWLIST_REFUSAL = (
     "allowed_ips is not supported yet: a key's IP allow-list is not enforced. "
     "Leave it out, and keep the key secret on your own server."
 )
+
+
+ModelAllowList = Optional[List[Dict[str, str]]]
+
+
+def checked_model_allow_list(v: ModelAllowList) -> ModelAllowList:
+    """A key's ``model_allow_list`` takes the shape an agent's ``configuration.model_allow_list`` takes: a list of
+    ``{"provider": ..., "model_id": ...}``. The one check for the create body and the update body."""
+    from consumers.chatbot.lean_request import MODEL_ALLOW_LIST_KEY, allow_list_errors
+
+    errors = allow_list_errors({MODEL_ALLOW_LIST_KEY: v}) if v is not None else []
+    if errors:
+        raise ValueError("; ".join(errors))
+    return v
 
 
 class ApiKeyCreateRequest(BaseModel):
@@ -93,14 +86,9 @@ class ApiKeyCreateRequest(BaseModel):
 
     @field_validator("model_allow_list")
     @classmethod
-    def validate_model_allow_list(cls, v: Optional[List[Dict[str, str]]]) -> Optional[List[Dict[str, str]]]:
+    def validate_model_allow_list(cls, v: ModelAllowList) -> ModelAllowList:
         """The same shape an agent's ``configuration.model_allow_list`` takes."""
-        from consumers.chatbot.lean_request import MODEL_ALLOW_LIST_KEY, allow_list_errors
-
-        errors = allow_list_errors({MODEL_ALLOW_LIST_KEY: v}) if v is not None else []
-        if errors:
-            raise ValueError("; ".join(errors))
-        return v
+        return checked_model_allow_list(v)
 
     @field_validator("key_type")
     @classmethod
@@ -127,6 +115,23 @@ class ApiKeyCreateRequest(BaseModel):
         return v
 
 
+class ApiKeyModelListUpdate(BaseModel):
+    """PRD-287 US-408: a server key's model allow-list, and nothing else. A list replaces it; null (or an empty
+    list) clears it. Any other field is refused, so this body can never change a key's scopes, name, type or
+    expiry."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model_allow_list: ModelAllowList = Field(..., description=(
+        "Models a request through this key may ask a lean agent for, as [{provider, model_id}]; null clears it"))
+
+    @field_validator("model_allow_list")
+    @classmethod
+    def validate_model_allow_list(cls, v: ModelAllowList) -> ModelAllowList:
+        """The create body's check (``checked_model_allow_list``)."""
+        return checked_model_allow_list(v)
+
+
 class ApiKeyCreateResponse(BaseModel):
     id: str
     name: str
@@ -145,6 +150,8 @@ class ApiKeyCreateResponse(BaseModel):
 
 
 class ApiKeyListItem(BaseModel):
+    """One key as the list shows it: masked, with the module it belongs to (PRD-288), if any."""
+
     id: str
     name: str
     key_prefix: str = Field(..., description="Masked key prefix")
@@ -160,6 +167,9 @@ class ApiKeyListItem(BaseModel):
     created_at: Optional[datetime] = None
     last_used_at: Optional[datetime] = None
     is_active: Optional[bool] = None
+    module_id: Optional[str] = Field(None, description="The module this key belongs to (PRD-288), or null")
+    model_allow_list: Optional[List[Dict[str, str]]] = Field(None, description=(
+        "PRD-287 US-408: the models a request through this key may name, as [{provider, model_id}]; null: none"))
 
 
 class RevokeResponse(BaseModel):
@@ -236,23 +246,70 @@ def list_api_keys(
     return [ApiKeyListItem(**k) for k in keys]
 
 
+@router.get("/scopes", response_model=KeyScopeChoices)
+def list_key_scope_choices(ctx: RequestContext = Depends(get_request_context_hybrid)) -> KeyScopeChoices:
+    """PRD-299 US-204: what the key screen offers a server key: its scopes by category, the actions each opens
+    over MCP, the "read everything" and "read and write" choices, and whether the MCP route is on. Called by
+    whoever may list the keys; built from core's own lists on every call (services/key_scope_choices.py)."""
+    if not ctx.workspace_id:
+        raise HTTPException(400, "Workspace context required")
+    return key_scope_choices()
+
+
 @router.delete("/{key_id}", response_model=RevokeResponse, dependencies=[Depends(require_workspace_permission("workspace:manage"))])
 def revoke_api_key(
     key_id: UUID,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
-):
-    """Revoke (deactivate) an SDK API key."""
+) -> RevokeResponse:
+    """Revoke (deactivate) an SDK API key. A module's key is 409: switching its module off revokes it."""
     if not ctx.workspace_id:
         raise HTTPException(400, "Workspace context required")
 
-    revoked = ApiKeyService.revoke_api_key(
-        db=db,
-        key_id=key_id,
-        workspace_id=ctx.workspace_id,
-    )
+    try:
+        revoked = ApiKeyService.revoke_api_key(db=db, key_id=key_id, workspace_id=ctx.workspace_id)
+    except ModuleKeyRevokeRefused as refused:  # PRD-288 D17: switching the module off revokes it
+        raise HTTPException(409, refused.message) from None
     if not revoked:
         raise HTTPException(404, "API key not found")
 
     logger.info("SDK API key revoked key_id=%s workspace=%s", key_id, ctx.workspace_id)
     return RevokeResponse(detail="API key revoked")
+
+
+@router.patch(
+    "/{key_id}",
+    response_model=ApiKeyListItem,
+    dependencies=[Depends(require_workspace_permission("workspace:manage")), Depends(STEP_UP)],
+)
+def update_api_key_model_list(
+    key_id: UUID,
+    body: ApiKeyModelListUpdate,
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> ApiKeyListItem:
+    """PRD-287 US-408: replace a server key's model allow-list (null clears it). Gated as creating a key is: the
+    list widens what a standing credential may ask for. Another workspace's key, a revoked key and an unknown id
+    are the same 404; a key that is not a server key is 422; a module's key is 409. Nothing else on the key changes."""
+    if not ctx.workspace_id:
+        raise HTTPException(400, "Workspace context required")
+
+    try:
+        updated = ApiKeyService.set_model_allow_list(
+            db=db, key_id=key_id, workspace_id=ctx.workspace_id, model_allow_list=body.model_allow_list,
+        )
+    except KeyTakesNoModelList as refused:
+        raise HTTPException(422, refused.message) from None
+    except ModuleKeyListRefused as refused:  # PRD-288 D17: the module sets its key's list, as it revokes it
+        raise HTTPException(409, refused.message) from None
+    if updated is None:
+        raise HTTPException(404, "API key not found")
+
+    logger.info(
+        "SDK API key model allow-list set key_id=%s workspace=%s by=%s models=%d",
+        key_id,
+        ctx.workspace_id,
+        getattr(getattr(ctx, "user", None), "id", None),
+        len(updated["model_allow_list"] or []),
+    )
+    return ApiKeyListItem(**updated)

@@ -8,6 +8,11 @@ in the feed with ``paused: true`` instead of vanishing, so the calendar can grey
 offer Resume (``POST /api/v1/scheduled-tasks/{id}/resume``); a cancelled task never shows.
 A recurring task shows at its next cron slot (where it would run), a one-off at its
 ``next_run_at``. One query per call, whatever the row count.
+
+PRD-289 §5.11: a room's task is on the calendar only of a member of its room (``reader_id``,
+``services.rooms.later_work``: one more read, when a row names an origin chat); with no reader
+(a tool outside a room's turn, the brief) it is left out, and in a room's turn only that room's
+tasks are listed.
 """
 from __future__ import annotations
 
@@ -36,6 +41,7 @@ _TASKS_SQL = text(
     """
     SELECT t.id, t.task_type, t.description, t.schedule, t.next_run_at, t.status,
            t.deliver_as, t.payload->>'title' AS payload_title,
+           t.origin_chat_id, t.payload,
            ta.name AS target_name
     FROM agent_scheduled_tasks t
     LEFT JOIN agents ta ON ta.id = t.target_agent_id
@@ -79,12 +85,16 @@ def _item(row: Any, cron: Optional[str], slot: datetime) -> Dict[str, Any]:
     }
 
 
-def scheduled_task_items(db: Session, workspace_id: UUID, now: datetime, horizon: datetime) -> List[Dict[str, Any]]:
+def scheduled_task_items(db: Session, workspace_id: UUID, now: datetime, horizon: datetime,
+                         reader_id: Optional[int] = None) -> List[Dict[str, Any]]:
     """The workspace's active and paused scheduled tasks whose next slot is no later
-    than ``horizon``, as a new list of calendar items (one ``execute()``)."""
-    rows = db.execute(
+    than ``horizon``, as a new list of calendar items, as ``reader_id`` may see them."""
+    from services.rooms.later_work import kept_rows
+    from services.rooms.schedules import records_a_room
+
+    rows = kept_rows(db, workspace_id, db.execute(
         _TASKS_SQL, {"ws": str(workspace_id), "active": ACTIVE, "paused": PAUSED, "follow_up": DELIVER_FOLLOW_UP},
-    ).fetchall()
+    ).fetchall(), reader_id=reader_id, marked_of=records_a_room)
     items: List[Dict[str, Any]] = []
     for row in rows:
         cron = row.schedule if is_valid_cron(row.schedule) else None

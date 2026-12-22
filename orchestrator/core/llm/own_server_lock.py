@@ -24,8 +24,8 @@ asks the policy's provider.
   The routes for a workspace's own server's models refuse too (``models_routes_refusal``): the
   install's list is the only list.
 - **The catalogue** (``sync_locked_own_server_catalog``): after ``OWN_MODEL_MODELS`` is seeded, only
-  the install's rows the lock allows stay active, installed and approved in every workspace, as
-  ``bedrock_catalog.sync_locked_bedrock_catalog`` does for a Bedrock lock.
+  the install's rows the lock allows stay active, as ``bedrock_catalog.sync_locked_bedrock_catalog``
+  keeps a Bedrock lock's; no workspace is given a row of one (PRD-287 US-404).
 - **The policy route** (``policy_extras``): the provider's label, and the server's host for a caller
   who may read the install's settings.
 
@@ -50,8 +50,6 @@ logger = logging.getLogger(__name__)
 
 SIZE_SETTING = "OWN_MODEL_EMBEDDING_DIMENSION"
 _ADDRESS_SCHEMES = ("http://", "https://")
-APPROVED = "approved"
-UNREVIEWED = "unreviewed"
 
 WORKSPACE_KEY_REFUSED = (
     "This install is locked to its own model server: every model call goes to the server the install "
@@ -257,6 +255,7 @@ def _allowed_install_rows(db: Any, policy: InstallModelPolicy) -> List[Any]:
     """The install's active rows for the models the lock allows, the default one marked. A model with
     no row (its entry was refused, which start-up does not let pass) is logged and left out."""
     from core.llm import own_server_models as own
+    from core.llm.suggested_models import keep_in_step_with_lock
 
     rows = []
     for model_id in policy.allowed_models:
@@ -266,6 +265,7 @@ def _allowed_install_rows(db: Any, policy: InstallModelPolicy) -> List[Any]:
                            "it can't run until the list holds it", model_id)
             continue
         row.is_default = model_id == policy.default_model
+        keep_in_step_with_lock(db, row, row.is_default)  # PRD-287 R12: the lock's default is the suggested one
         rows.append(row)
     return rows
 
@@ -281,50 +281,28 @@ def _deactivate_the_rest(db: Any, allowed_ids: set) -> int:
         if row.id not in allowed_ids:
             row.status = own.INACTIVE
             row.is_default = False
+            row.is_suggested = False  # PRD-287 R12: an inactive row is no provider's suggested model
             count += 1
     return count
 
 
-def _record_approvals(db: Any, allowed_rows: List[Any]) -> int:
-    """PRD-223's recorded approval, as PRD-284 records it for a Bedrock lock's models: a workspace's
-    active install of an allowed model reads ``approved``. The seed of ``OWN_MODEL_MODELS`` installs
-    each model first, unreviewed; those installs are approved here. A ``quarantined`` install is a
-    workspace's own restriction and is kept."""
-    from core.models.core import WorkspaceModel
-
-    ids = [row.id for row in allowed_rows]
-    if not ids:
-        return 0
-    installs = (db.query(WorkspaceModel)
-                .filter(WorkspaceModel.model_id.in_(ids), WorkspaceModel.is_active.is_(True),
-                        WorkspaceModel.approval_status == UNREVIEWED)
-                .all())
-    for install in installs:
-        install.approval_status = APPROVED
-    return len(installs)
-
-
-def sync_locked_own_server_catalog(db: Any, policy: Optional[InstallModelPolicy], *,
-                                   default_workspace_id: Optional[str] = None) -> Dict[str, int]:
-    """Under a lock on your own model server, leave active only the install's rows the lock allows,
-    installed and approved for every active workspace (and the default one), and every other row and
-    install inactive. Run after ``own_server_catalog.sync_own_server_catalog`` has seeded the list.
-    No-op for any other lock or none. Commits."""
+def sync_locked_own_server_catalog(db: Any, policy: Optional[InstallModelPolicy]) -> Dict[str, int]:
+    """Under a lock on your own model server, leave active only the install's rows the lock allows, and
+    every other row, and every workspace's row of one, inactive. No workspace is given a row: an allowed
+    model is usable with none (PRD-287 US-404, D10). Run after ``own_server_catalog.sync_own_server_catalog``
+    has seeded the list. No-op for any other lock or none. Commits."""
     if not locks_to_own_server(policy):
-        return {"allowed": 0, "deactivated_models": 0, "workspace_installed": 0, "workspace_deactivated": 0,
-                "approved": 0}
-    from core.llm.bedrock_catalog import _sync_default_workspace_models
+        return {"allowed": 0, "deactivated_models": 0, "workspace_deactivated": 0}
+    from core.llm.bedrock_catalog import deactivate_disallowed_workspace_rows
 
     allowed_rows = _allowed_install_rows(db, policy)
-    deactivated = _deactivate_the_rest(db, {row.id for row in allowed_rows})
-    installed, ws_deactivated = _sync_default_workspace_models(db, default_workspace_id, allowed_rows)
-    approved = _record_approvals(db, allowed_rows)
+    allowed_ids = {row.id for row in allowed_rows}
+    deactivated = _deactivate_the_rest(db, allowed_ids)
+    ws_deactivated = deactivate_disallowed_workspace_rows(db, allowed_ids)
     db.commit()
-    counts = {"allowed": len(allowed_rows), "deactivated_models": deactivated, "workspace_installed": installed,
-              "workspace_deactivated": ws_deactivated, "approved": approved}
+    counts = {"allowed": len(allowed_rows), "deactivated_models": deactivated, "workspace_deactivated": ws_deactivated}
     logger.info("Own model server catalog held to the install lock: %(allowed)d allowed, %(deactivated_models)d "
-                "set inactive, %(workspace_installed)d workspace installs, %(workspace_deactivated)d workspace "
-                "installs set inactive, %(approved)d approved", counts)
+                "set inactive, %(workspace_deactivated)d workspace rows set inactive", counts)
     return counts
 
 
