@@ -212,7 +212,7 @@ def _current_settler(expected_rev: Optional[Tuple[bool, Any]]) -> Callable[..., 
     return settle
 
 
-def _build_feed_updates(
+def build_feed_updates(
     db: Session, workspace_id: Any, dashboard_id: Any, feeds: Sequence[Feed], now: datetime
 ) -> List[Dict[str, Any]]:
     """Build per-feed A2UI 1.0 ``updateDataModel`` patches at ``/feeds/<key>`` (never clobbers sibling feeds)."""
@@ -351,7 +351,7 @@ async def _broadcast_dashboard_updates(
     moment: datetime,
 ) -> None:
     try:
-        update_msgs = await work(_build_feed_updates, ws_id, dash_id, feeds, moment)
+        update_msgs = await work(build_feed_updates, ws_id, dash_id, feeds, moment)
         for update_msg in update_msgs:
             await stream_hub.publish(ws_id, dash_id, update_msg)
     except Exception:  # noqa: BLE001 — one broadcast error never blocks sibling dashboards
@@ -471,6 +471,6 @@ def get_dashboard_telemetry_scheduler() -> DashboardTelemetryScheduler:
 
 __all__ = [
     "TELEMETRY_FEEDS_PER_TICK", "TELEMETRY_FEEDS_PER_WORKSPACE_PER_TICK",
-    "TELEMETRY_MAX_CONCURRENCY", "DashboardTelemetryScheduler", "claim_due_telemetry",
-    "get_dashboard_telemetry_scheduler", "run_telemetry_tick",
+    "TELEMETRY_MAX_CONCURRENCY", "DashboardTelemetryScheduler", "build_feed_updates", "claim_due_telemetry",
+    "get_dashboard_telemetry_scheduler", "run_telemetry_tick", "warn_if_live_push_refused",
 ]

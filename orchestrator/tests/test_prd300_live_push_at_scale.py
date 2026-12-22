@@ -3,6 +3,8 @@
 * Each live feed runs within ``DASHBOARD_LIVE_FEED_DEADLINE_SECONDS``: a slow datasource's run has failed with a
   plain sentence (and counts a failure), and the feeds that answered are pushed to viewers as each settles, before
   the slow one ends.
+* A datasource switched off or deleted pushes its feeds' cleared state to open tabs (``purge_push``): one frame
+  per feed, no data, the purge's state and sentence.
 * With several workers (``WEB_CONCURRENCY``) and no Redis, the stream is refused with 503 and a sentence, boot
   says so in the log, and a read of the dashboard's figures keeps it viewed on that worker for a while.
 
@@ -32,7 +34,10 @@ from services.a2ui_pages.document import dashboard_surface_id
 from services.dashboards.checks import checked_version
 from services.dashboards.feed_run import STATUS_OK, FeedOutcome
 from services.dashboards.telemetry import stream_hub, ticker
-from services.dashboards.telemetry.datasources import NewDatasource, create_datasource
+from services.dashboards.telemetry.datasources import (
+    DISABLED_FEED_MSG, REMOVED_FEED_MSG, NewDatasource, create_datasource, delete_datasource, update_datasource,
+)
+from services.dashboards.telemetry.purge_push import publish_purge
 from services.dashboards.telemetry.stream_hub import DashboardStreamHub
 from services.dashboards.versions import store_version
 from services.module_host.module_pages import PageCaller
@@ -176,3 +181,48 @@ def test_a_read_of_the_figures_keeps_a_dashboard_viewed_for_a_while():
 
     assert dash in hub.active_viewer_dashboard_ids(now_monotonic=100.0 + stream_hub.POLLED_VIEW_SECONDS - 1)
     assert dash not in hub.active_viewer_dashboard_ids(now_monotonic=100.0 + stream_hub.POLLED_VIEW_SECONDS + 1)
+
+
+# --------------------------------------------------------------------------- a purge is pushed
+
+
+def _seen(db, dash, keys):
+    """A viewer of ``dash`` whose feeds of ``keys`` showed figures: its hub and subscriber."""
+    for key in keys:
+        row = _row(db, dash, key)
+        row.status, row.data = "ok", {"rows": [{"message": "old"}], "total": 1}
+    db.commit()
+    hub = DashboardStreamHub(grace_seconds=30.0)
+    return hub, hub.subscribe(dash.workspace_id, dash.id, "viewer")
+
+
+def _pushed(sub):
+    return {frame.message["updateDataModel"]["path"]: frame.message["updateDataModel"]["value"]
+            for frame in (sub.queue.get_nowait() for _ in range(sub.queue.qsize()))}
+
+
+def test_switching_a_datasource_off_pushes_its_feeds_cleared_state(db):
+    ws, dash, caller, ds = live_dashboard(db)
+    hub, sub = _seen(db, dash, (SLOW, FAST))
+    update_datasource(db, caller, ds["id"], {"is_enabled": False})
+    db.commit()
+
+    assert asyncio.run(publish_purge(ws, ds["id"], db_work=inline(db), hub=hub)) is True
+
+    pushed = _pushed(sub)
+    assert set(pushed) == {f"/feeds/{SLOW}", f"/feeds/{FAST}"}
+    for state in pushed.values():
+        assert (state["status"], state["data"]) == ("unavailable", None)
+        assert state["error"] == DISABLED_FEED_MSG.format(name="Loki Live")
+
+
+def test_deleting_a_datasource_pushes_its_feeds_as_not_connected(db):
+    ws, dash, caller, ds = live_dashboard(db, keys=(FAST,))
+    hub, sub = _seen(db, dash, (FAST,))
+    delete_datasource(db, caller, ds["id"], force=True)
+    db.commit()
+
+    asyncio.run(publish_purge(ws, ds["id"], db_work=inline(db), hub=hub))
+
+    state = _pushed(sub)[f"/feeds/{FAST}"]
+    assert (state["status"], state["data"], state["error"]) == ("not_connected", None, REMOVED_FEED_MSG)
