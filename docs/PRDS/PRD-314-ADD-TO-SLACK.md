@@ -65,7 +65,7 @@ A Slack team is connected to one Automatos workspace at a time, held by a unique
 - A message with only a file is held unless the connection allows everything: a file's name is not the message. Automatos sees a file's name and does not open the file, so it does not ask Slack for `files:read`.
 - No request changes a workspace on an unverified body. Verification fails closed when the signing secret is missing.
 - Queries are scoped to the workspace, except the one lookup by Slack team id, which happens only after the signature is verified.
-- Connecting and disconnecting are audited, without the token.
+- Connecting and disconnecting are audited, without the token. The record is written in the same transaction as the change: if it cannot be written, nothing changes (a removal told by Slack is answered with a 500, so Slack sends it again).
 
 ## 6. What the maintainer does in Slack
 

@@ -82,8 +82,8 @@ def _disconnect(db: Session, row: ChannelConnection, event: SlackEvent) -> str:
         return IGNORED
     channel_id, workspace_id = held.id, held.workspace_id
     release(held)
-    db.commit()
     record_removed_in_slack(db, workspace_id, channel_id, team_id=event.team_id, event=event.kind)
+    db.commit()
     logger.info("[slack-app] channel %s was disconnected in Slack (%s)", channel_id, event.kind)
     return DISCONNECTED
 

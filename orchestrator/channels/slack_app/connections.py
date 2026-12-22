@@ -13,11 +13,12 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Mapping, Optional
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from channels.slack_app.audit import record_connect
 from channels.slack_app.oauth import SlackInstall
 from channels.slack_app.tokens import (
     DEFAULT_TARGET_KEY,
@@ -85,14 +86,15 @@ def _row_to_update(rows: List[ChannelConnection], team_id: str) -> Optional[Chan
 
 
 def save_connection(db: Session, workspace_id: Any, install: SlackInstall, set_by: Optional[int]) -> SavedConnection:
-    """Saves ``install`` as the workspace's connection to its Slack team and commits. The same team again
+    """Saves ``install`` as the workspace's connection to its Slack team, with its audit record, and commits
+    both. The same team again
     updates its row and keeps its default agent, trust setting and default channel; a row used for another
     team keeps only its default agent, so the new team starts at the strict trust setting. Automatos's own
     messages go to the person who installed it until an admin sets a default channel; nobody who writes to
     the bot changes that. Raises
     ``SlackTeamTaken`` when another workspace holds the team, with nothing saved."""
     found = _row_to_update(_shared_rows(db, workspace_id), install.team_id)
-    row = found if found is not None else ChannelConnection(workspace_id=workspace_id, platform=SLACK)
+    row = found if found is not None else ChannelConnection(id=uuid4(), workspace_id=workspace_id, platform=SLACK)
     same_team = found is not None and _team_of(found) == install.team_id
     kept_config = {k: v for k, v in _mapping(row.config).items() if k in EDITABLE_KEYS} if same_team else {}
     kept_metadata = _mapping(row.metadata_) if same_team else {}
@@ -108,12 +110,15 @@ def save_connection(db: Session, workspace_id: Any, install: SlackInstall, set_b
     row.set_at, row.set_by = stamp["set_at"], stamp["set_by"]
     if found is None:
         db.add(row)
+    saved = SavedConnection(str(row.id), install.team_id, install.team_name, reconnected=found is not None)
     try:
-        db.commit()
+        db.flush()  # the unique team index refuses here, before anything else is written
     except IntegrityError:
         db.rollback()
         raise SlackTeamTaken() from None
-    return SavedConnection(str(row.id), install.team_id, install.team_name, reconnected=found is not None)
+    record_connect(db, workspace_id, set_by, saved.channel_id, team_id=saved.team_id, reconnected=saved.reconnected)
+    db.commit()
+    return saved
 
 
 def connection_for_team(db: Session, team_id: str) -> Optional[ChannelConnection]:

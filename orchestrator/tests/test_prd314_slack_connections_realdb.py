@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 import uuid
 from types import SimpleNamespace
 
@@ -24,6 +25,8 @@ from channels.slack_app.oauth import REVOKE_URL
 from config import config
 from core.credentials.encryption import get_encryption_service
 from core.models.channels import ChannelConnection
+from core.workspaces.audit import AuditService
+from services import slack_events
 from services import workspace_webhook_address as webhook_address
 from tests.helpers_prd314_slack import (  # noqa: F401  (fixtures)
     BOT_TOKEN,
@@ -31,6 +34,7 @@ from tests.helpers_prd314_slack import (  # noqa: F401  (fixtures)
     OTHER_TEAM,
     TEAM,
     connect,
+    direct_message,
     new_workspace,
     row_of,
     set_config,
@@ -282,6 +286,47 @@ def test_when_slack_cannot_be_reached_the_row_still_goes_and_the_person_is_told(
     made = connect(slack_db, ws)
     answer = _delete(slack_db, ws, made.channel_id)
     assert _gone(slack_db, made.channel_id) and answer["notice"] == REMOVE_IN_SLACK
+
+
+# ------------------------------------------------------------------ no change without its audit record
+
+
+@pytest.fixture
+def no_audit(monkeypatch):
+    """The audit record cannot be written."""
+    def refuse(*args, **kwargs):
+        raise RuntimeError("audit refused")
+
+    monkeypatch.setattr(AuditService, "_entry", staticmethod(refuse))
+
+
+def test_a_connect_that_cannot_be_audited_saves_nothing(slack_db, slack_app, no_audit):  # noqa: F811
+    ws = new_workspace(slack_db)
+    with pytest.raises(RuntimeError):
+        connect(slack_db, ws)
+    slack_db.rollback()
+    assert slack_db.query(ChannelConnection).filter(ChannelConnection.workspace_id == ws).count() == 0
+
+
+def test_a_disconnect_that_cannot_be_audited_keeps_the_row(slack_db, slack, quiet, request):  # noqa: F811
+    ws = new_workspace(slack_db)
+    made = connect(slack_db, ws)
+    request.getfixturevalue("no_audit")
+    with pytest.raises(RuntimeError):
+        _delete(slack_db, ws, made.channel_id)
+    slack_db.rollback()
+    assert not _gone(slack_db, made.channel_id)
+
+
+def test_a_removal_in_slack_that_cannot_be_audited_changes_nothing(slack_db, slack_app, request):  # noqa: F811
+    made = connect(slack_db, new_workspace(slack_db))
+    request.getfixturevalue("no_audit")
+    body = {**direct_message(), "event": {"type": "app_uninstalled"}, "event_time": int(time.time()) + 5}
+    with pytest.raises(RuntimeError):
+        slack_events.accept_event(slack_db, body)
+    slack_db.rollback()
+    row = row_of(slack_db, made.channel_id)
+    assert (row.status, row.slack_team_id) == ("active", TEAM)
 
 
 # ------------------------------------------------------------------ what nobody writes by hand
