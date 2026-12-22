@@ -38,6 +38,7 @@ from core.llm import failover, key_refusals, last_call, output_budget, own_serve
 from core.llm.usage_counts import UsageCounts, usage_counts
 from core.observability.genai import traced_llm_call
 from services.budgets.gate import within_spending_limit, within_spending_limit_sync
+from services.budgets.waiting import pass_the_gate, pass_the_gate_sync
 
 logger = logging.getLogger(__name__)
 
@@ -539,7 +540,7 @@ class LLMManager:
         """
         # PRD-265: the credit gate may read the database (an ask's first call), so it
         # runs off the event loop (F105); to_thread carries the ask's context with it.
-        await asyncio.to_thread(self._credit_gate)
+        await pass_the_gate(self._credit_gate)  # PRD-307: it may wait for the calls under way
         tools = await tool_use.tools_for_the_call(self, tools)  # PRD-285 §5.7: none to a model that can't use them
         self._ensure_provider_initialized()
         start = time.monotonic()
@@ -580,7 +581,7 @@ class LLMManager:
     @within_spending_limit_sync  # PRD-307: as on the async path
     def generate_response_sync(self, messages: List[Dict[str, str]]) -> Any:
         """Generate response using the configured provider (synchronous), with usage tracking."""
-        self._credit_gate()
+        pass_the_gate_sync(self._credit_gate)
         self._ensure_provider_initialized()
         start = time.monotonic()
         budget = self._call_budget()

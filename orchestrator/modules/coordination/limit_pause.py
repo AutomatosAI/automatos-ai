@@ -40,12 +40,12 @@ def pause_at_limit(db: Session, run: Any, reason: str) -> None:
 
 
 def _limit_reached(db: Session, run: Any) -> Optional[str]:
-    """Why the Mission's next model call would be refused, or None. When that cannot be read the work goes on, and
+    """Why the Mission may start no more work, or None. When that cannot be read the work goes on, and
     the gate in front of the call answers."""
-    from services.budgets.holds import stop_reason
+    from services.budgets.holds import limit_reached
 
     try:
-        return stop_reason(db, run.workspace_id)
+        return limit_reached(db, run.workspace_id)
     except Exception:  # noqa: BLE001 — logged; the gate still stands in front of every model call
         logger.warning("[budget] mission %s: its workspace's limit could not be read", run.id, exc_info=True)
         db.rollback()

@@ -6,7 +6,8 @@ other. What it does:
 
 1. No limit, or one that only warns: the call goes ahead with no query (``services.budgets.known``).
 2. Else, holding the workspace's budget row: at the limit, counting what other calls under way may cost, the call is
-   refused with ``BudgetExceededError``; under it, what this call may cost is reserved.
+   refused with ``BudgetExceededError``; under it, what this call may cost is reserved. When only those other calls
+   stand in the way, the call waits for them first (``services.budgets.waiting``).
 3. The limit cannot be read: refused with ``BudgetCheckUnavailableError`` when the workspace is known to have a limit
    that stops work and chose to stop then, or, when this process never read one, when the install did
    (``BUDGET_GATE_FAIL_CLOSED_ON_COLD_ERROR``). Else it goes ahead, and the log says so.
@@ -30,6 +31,7 @@ from services.budgets import estimate, known, store, words
 from services.budgets.errors import BudgetCheckUnavailableError, BudgetExceededError
 from services.budgets.notices import tell
 from services.budgets.reservation import RESERVATION_TTL_SECONDS, current_hold, holding
+from services.budgets.waiting import CallsUnderWay
 
 logger = logging.getLogger(__name__)
 
@@ -79,6 +81,10 @@ def before_budgeted_call(manager: Any, workspace_id: Any) -> None:
         return
     if refused is None:
         return
+    if refused.reached_by is None:
+        logger.info("[budget] workspace %s: its calls under way may use the rest of its limit", workspace)
+        raise CallsUnderWay(words.stop_sentence(refused),
+                            functools.partial(before_budgeted_call, manager, workspace_id))
     logger.info("[budget] workspace %s is at its limit: a model call was refused", workspace)
     tell(refused)
     raise BudgetExceededError(words.stop_sentence(refused))

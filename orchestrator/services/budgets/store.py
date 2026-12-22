@@ -106,11 +106,19 @@ class Standing:
     reserved_usd: Decimal
 
     @property
+    def reached_by(self) -> Optional[PeriodSpend]:
+        """The period whose limit the spend alone has reached: the month's first, as it takes longer to reset."""
+        return self._stopping(ZERO)
+
+    @property
     def stopped_by(self) -> Optional[PeriodSpend]:
-        """The period whose limit stops the next call: the month's first, as it takes longer to reset."""
+        """The period whose limit stops the next call, counting what the calls under way may cost."""
+        return self.reached_by or self._stopping(self.reserved_usd)
+
+    def _stopping(self, reserved: Decimal) -> Optional[PeriodSpend]:
         if not self.budget.hard_stop:
             return None
-        return next((spend for spend in (self.month, self.day) if spend.reached(self.reserved_usd)), None)
+        return next((spend for spend in (self.month, self.day) if spend.reached(reserved)), None)
 
 
 def read_budget(db: Session, workspace_id: UUID, *, lock: bool = False) -> Optional[Budget]:

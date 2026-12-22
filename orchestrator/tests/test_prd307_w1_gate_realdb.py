@@ -6,6 +6,7 @@ Through the real ``LLMManager`` on the real database, with only the model stood 
   the install's, with a sentence naming the limit, the spend, the reset and where to change it;
 * a limit that only warns never stops a call;
 * ten calls at once pass the limit by at most one call;
+* a call refused only for what calls under way may cost waits for them, a bounded time, and starts no hold;
 * a reservation is given back when a call fails, never starts, or is cancelled, also while the gate still runs; one
   that leaks stops counting after its time; a long call's is renewed;
 * the cost is booked in the usage row's own transaction: when that fails, the reservation stays;
@@ -25,7 +26,7 @@ from sqlalchemy import text
 
 from config import config
 from core import best_effort
-from services.budgets import known, periods, reservation, store
+from services.budgets import holds, known, periods, reservation, store, waiting
 from services.budgets.errors import BudgetCheckUnavailableError, BudgetExceededError
 from tests import helpers_prd307 as h
 
@@ -123,6 +124,80 @@ def test_ten_calls_at_once_pass_the_limit_by_at_most_one_call(new_session, ws, b
     assert h.spent(new_session, ws) - limit < 1 and h.reservations(new_session, ws) == 0
 
 
+# ── only the calls under way are in the way ─────────────────────────────────
+
+@pytest.fixture
+def a_call_under_way(new_session, ws):
+    """$0.40 of a $1 limit is spent and a call under way holds the rest. ``end()`` settles it at nothing."""
+    h.set_limit(new_session, ws, daily=1)
+    s = new_session()
+    store.add_spend(s, ws, store.database_now(s), Decimal("0.4"), 0)
+    held = store.reserve(s, ws, Decimal("1"), reservation.RESERVATION_TTL_SECONDS)
+    s.commit()
+
+    def end():
+        store.release(s, ws, held)
+        s.commit()
+
+    yield end
+    s.close()
+
+
+def test_ten_cheap_calls_at_once_take_turns_and_none_is_refused(new_session, ws, monkeypatch):
+    """Each reserves the whole limit and costs a twentieth of it."""
+    monkeypatch.setattr(waiting, "ASK_AGAIN_SECONDS", 0.05)
+    h.set_limit(new_session, ws, daily=1)
+    provider = h.Provider(cost=0.05)
+
+    async def ten():
+        return await asyncio.gather(*(h.manager(ws, provider).generate_response(h.MESSAGES) for _ in range(10)))
+
+    asyncio.run(ten())
+    assert best_effort.drain(h.SETTLED_SECONDS)
+    assert (provider.calls, h.spent(new_session, ws)) == (10, Decimal("0.5"))
+
+
+def test_a_call_waits_off_the_loop_and_holds_nothing_until_the_others_end(new_session, ws, a_call_under_way,
+                                                                         monkeypatch):
+    monkeypatch.setattr(waiting, "ASK_AGAIN_SECONDS", 0.05)
+    provider = h.Provider(cost=0.1)
+
+    async def waits_then_goes():
+        waiter = asyncio.create_task(h.manager(ws, provider).generate_response(h.MESSAGES))
+        for _ in range(10):  # the loop turns meanwhile
+            await asyncio.sleep(0.05)
+        assert not waiter.done() and provider.calls == 0
+        s = new_session()
+        s.execute(text("SET LOCAL lock_timeout = '2s'"))  # the row is free: a wait that held it would refuse this
+        assert store.read_budget(s, ws, lock=True) is not None
+        s.close()
+        a_call_under_way()
+        await waiter
+
+    asyncio.run(waits_then_goes())
+    assert provider.calls == 1
+
+
+@pytest.mark.usefixtures("a_call_under_way")
+def test_a_call_that_still_does_not_fit_after_its_wait_is_refused(ws, monkeypatch):
+    monkeypatch.setattr(waiting, "WAIT_FOR_CALLS_SECONDS", 0.2)
+    monkeypatch.setattr(waiting, "ASK_AGAIN_SECONDS", 0.05)
+    provider = h.Provider()
+    with pytest.raises(BudgetExceededError, match="is nearly used"):
+        h.call(h.manager(ws, provider))
+    with pytest.raises(BudgetExceededError, match="is nearly used"):
+        h.manager(ws, provider).generate_response_sync(h.MESSAGES)
+    assert provider.calls == 0
+
+
+@pytest.mark.usefixtures("a_call_under_way")
+def test_calls_under_way_hold_no_work_that_is_about_to_start(new_session, ws):
+    s = new_session()
+    assert holds.limit_reached(s, ws) is None and holds.why_not_start(ws, "a ticket") is None
+    assert "is nearly used" in holds.stop_reason(s, ws), "held work stays held until the gate would let it through"
+    s.close()
+
+
 # ── the reservation ─────────────────────────────────────────────────────────
 
 def test_a_call_that_fails_gives_its_reservation_back(new_session, ws):
@@ -176,7 +251,9 @@ def test_a_call_cancelled_while_the_gate_still_writes_gives_it_back(new_session,
     assert h.reservations(new_session, ws) == 0
 
 
-def test_a_leaked_reservation_counts_until_its_time_is_over(new_session, ws):
+def test_a_leaked_reservation_counts_until_its_time_is_over(new_session, ws, monkeypatch):
+    monkeypatch.setattr(waiting, "WAIT_FOR_CALLS_SECONDS", 0.1)
+    monkeypatch.setattr(waiting, "ASK_AGAIN_SECONDS", 0.05)
     h.set_limit(new_session, ws, daily=1)
     s = new_session()
     store.reserve(s, ws, Decimal("1"), reservation.RESERVATION_TTL_SECONDS)
