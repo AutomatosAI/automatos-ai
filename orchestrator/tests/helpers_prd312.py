@@ -25,12 +25,20 @@ RECORDS = {"format": "automatos-records/v1",
            "types": [_type("incident", {"name": "room", "label": "Room", "type": "room"}), _type("note")]}
 
 
+def _guarded(mid: str, permissions: Optional[Sequence[str]]) -> Dict[str, Any]:
+    """The records file. A module with no ``read`` permission guards its types with ``manage`` alone."""
+    if permissions is None or f"{mid}:read" in permissions:
+        return RECORDS
+    keys = {"read": "manage", "change": "manage"}
+    return {**RECORDS, "types": [{**kind, "keys": keys} for kind in RECORDS["types"]]}
+
+
 def incident_module(*, name: str = "Incident Desk", mid: Optional[str] = None,
                     permissions: Optional[Sequence[str]] = None) -> SimpleNamespace:
     """The crew module of PRD-290 with its kinds ``review`` and ``watch``, a skill of Auto's, and two record types:
     ``incident``, which keeps a room, and ``note``, which keeps none."""
     module = r.crew_with_rooms(mid)
-    records = {RECORDS_FILE: json.dumps(RECORDS)}
+    records = {RECORDS_FILE: json.dumps(_guarded(module.id, permissions))}
     parts = [h.data_part("records", records), *module.manifest["module"]["parts"]]
     raw = h.manifest(module.id, parts=parts, scopes=(), name=name, permissions=permissions)
     return SimpleNamespace(id=module.id, ids=module.ids, files={**records, **module.files}, manifest=raw)

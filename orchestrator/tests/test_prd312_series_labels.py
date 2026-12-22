@@ -82,7 +82,7 @@ def _asked(monkeypatch, **labeller) -> list:
     monkeypatch.setattr(adapters, "build_auth_headers", lambda *_a, **_k: {})
     target = NS(engine="prometheus", tenant_label=TENANT, tenant_values=("shop",), auth_mode="none", credential=None,
                 workspace_id="ws-1", base_url="https://prom.example.com")
-    data, _query = asyncio.run(adapters.query_datasource_async(target, "up", "series", **labeller))
+    data, _query = asyncio.run(adapters.query_datasource_async(target, query="up", shape_kind="series", **labeller))
     return [series["label"] for series in data["series"]]
 
 

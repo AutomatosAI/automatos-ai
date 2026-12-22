@@ -118,7 +118,7 @@ def test_the_rooms_check_reads_an_id_as_the_ticket_tools_do():
 
 
 def test_a_question_about_an_id_no_reader_takes_is_refused_and_never_asked():
-    from modules.tools.discovery.ask_ticket_numbers import NOT_A_TICKET, asks_by_ticket_number
+    from modules.tools.discovery.ask_ticket_numbers import NOT_A_TICKET, NOT_ON_THE_BOARD, asks_by_ticket_number
 
     asked = []
 
@@ -128,5 +128,6 @@ def test_a_question_about_an_id_no_reader_takes_is_refused_and_never_asked():
 
     for ref in ("+12", True, 12.0):
         out = asyncio.run(asks_by_ticket_number(ask)(None, None, {"subject_type": "board_task", "subject_id": ref}))
-        assert out == {"success": False, "error": NOT_A_TICKET.format(ref=ref)}
+        assert out == {"success": False, "error": NOT_A_TICKET.format(ref=ref),
+                       "owner_reason": NOT_ON_THE_BOARD, "parked": False}  # PRD-312 US-312-03
     assert asked == []
