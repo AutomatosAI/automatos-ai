@@ -113,7 +113,7 @@ ARRIVED_AS: Tuple[Tuple[type, str], ...] = ((str, "text"), (list, "a list"), (bo
                                             ((int, float), "a number"), (type(None), "nothing"))
 SOMETHING_ELSE = "something else"
 FEEDS_NOT_AN_OBJECT = "The feeds are not an object: write them as {\"<key>\": {\"source\": ..., \"shape\": ...}}."
-UNKNOWN_KEY = "The feed '{key}' has the key {name}, which a feed does not have: use source, shape and every."
+UNKNOWN_KEY = "The feed '{key}' has the key {name}, which a feed does not have: use source, shape, every, thresholds and alert."
 MISPLACED_KEY = ("The feed '{key}' has the key {name} beside source, and it belongs inside source: write the feed as "
                  "{{\"source\": {forms}, \"shape\": ...}}.")
 MISPLACED_SHAPE_KEY = ("The feed '{key}' has the key {name} beside shape, and it belongs inside shape: write the feed "
@@ -124,7 +124,8 @@ MISPLACED_PART_KEY = ("The feed '{key}' has the key {name} beside shape, and it 
                       "{parts}.")
 MISSING_KEY = "The feed '{key}' has no {name}: every feed has a source and a shape."
 SOURCE_NOT_AN_OBJECT = "The source of the feed '{key}' is not an object."
-UNKNOWN_KIND = "The source of the feed '{key}' has the kind {kind}: use automatos, module or tool."
+UNKNOWN_KIND = "The source of the feed '{key}' has the kind {kind}: use automatos, module, tool or datasource."
+DATASOURCE_ID_HINT = "The source of the feed '{key}' uses datasource_id: rename it to connection_id (from the datasource UUID)."
 UNKNOWN_SOURCE_KEY = ("The source of the feed '{key}' has the key {name}, which a source of the kind {kind} does not "
                       "have.")
 MISSING_SOURCE_KEY = "The source of the feed '{key}' has no {name}, which a source of the kind {kind} needs."
@@ -292,6 +293,8 @@ def _int_bound(key: str, source: Mapping[str, Any], name: str, low: int, high: i
 def _datasource_source(key: str, source: Mapping[str, Any]) -> Dict[str, Any]:
     from uuid import UUID
 
+    if "datasource_id" in source and "connection_id" not in source:
+        raise _refused(DATASOURCE_ID_HINT, key)
     _check_source_keys(key, source, KIND_DATASOURCE, ("connection_id", "engine", "query"))
     conn_raw = source["connection_id"]
     try:

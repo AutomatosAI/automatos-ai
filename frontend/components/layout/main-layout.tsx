@@ -96,9 +96,9 @@ function StudioDesktopShell({ children, fullBleed, autoWidget }: DesktopShellPro
         ) : (
           <main className="px-4 py-4 md:px-6 md:py-6 lg:px-12 lg:py-8 2xl:px-16">
             <motion.div
-              initial={{ opacity: 0, y: 20 }}
+              initial={false}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.5 }}
+              transition={{ duration: 0.25 }}
               className="max-w-[1720px] mx-auto"
             >
               {children}
@@ -231,9 +231,9 @@ function ClassicShell({ children, fullBleed, autoWidget, isMobileLayout, isStudi
           className={bleed ? 'flex-1 min-h-0 flex flex-col' : 'px-4 py-4 md:px-6 md:py-6 lg:px-14 lg:py-8 2xl:px-16'}
         >
           <motion.div
-            initial={{ opacity: 0, y: 20 }}
+            initial={false}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: isMobileLayout ? 0.2 : 0.5 }}
+            transition={{ duration: isMobileLayout ? 0.2 : 0.25 }}
             className={bleed ? 'flex-1 min-h-0 flex flex-col' : 'max-w-[1720px] mx-auto'}
           >
             {children}

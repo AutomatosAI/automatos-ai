@@ -64,6 +64,12 @@ const HORIZONTAL_AXIS = 24
 const LABEL_SHARE = 0.4
 const LABEL_CHAR_PX = 6.5
 const END_LABEL_PAD = 2
+const Y_AXIS_CHAR_PX = 7
+const Y_AXIS_PAD_PX = 14
+const Y_AXIS_MIN_CURRENCY = 60
+const Y_AXIS_MAX = 88
+const ISO_MOMENT_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/
+const ONE_DAY_MS = 24 * 60 * 60 * 1000
 const STACK = 'stack'
 const UP: [number, number, number, number] = [BAR_RADIUS, BAR_RADIUS, 0, 0]
 const ACROSS: [number, number, number, number] = [0, BAR_RADIUS, BAR_RADIUS, 0]
@@ -77,6 +83,51 @@ export function isCartesian(kind: ChartKind): kind is CartesianKind {
 /** The height bars across are drawn at: a row per category, never under the chart height. */
 export function horizontalHeight(categories: number): number {
   return Math.max(CHART_HEIGHT, Math.min(categories, HORIZONTAL_MOST) * ROW_HEIGHT + HORIZONTAL_AXIS)
+}
+
+/** Shortens verbose ISO-8601 timestamps on the X-axis to HH:MM (or "D Mon HH:MM" across days). */
+export function formatCategoryTick(value: unknown, multiDay: boolean): string {
+  const raw = String(value ?? '')
+  if (!ISO_MOMENT_RE.test(raw)) return raw
+  const d = new Date(raw)
+  if (Number.isNaN(d.getTime())) return raw
+  const hh = String(d.getUTCHours()).padStart(2, '0')
+  const mm = String(d.getUTCMinutes()).padStart(2, '0')
+  if (!multiDay) return `${hh}:${mm}`
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+  return `${d.getUTCDate()} ${months[d.getUTCMonth()]} ${hh}:${mm}`
+}
+
+function seriesSpansMultipleDays(rows: readonly Record<string, unknown>[]): boolean {
+  let minTs = Number.POSITIVE_INFINITY
+  let maxTs = Number.NEGATIVE_INFINITY
+  for (const row of rows) {
+    const x = row.x
+    if (typeof x !== 'string' || !ISO_MOMENT_RE.test(x)) continue
+    const t = Date.parse(x)
+    if (!Number.isNaN(t)) {
+      if (t < minTs) minTs = t
+      if (t > maxTs) maxTs = t
+    }
+  }
+  return Number.isFinite(minTs) && Number.isFinite(maxTs) && maxTs - minTs >= ONE_DAY_MS
+}
+
+/** Dynamic left Y-axis width so currency prefixes (e.g. US$0.14) and compact units never clip. */
+export function yAxisWidthOf(series: readonly ChartSeries[], format?: ValueFormat): number {
+  const axisFormat: ValueFormat = { style: 'number', ...format, compact: true }
+  let maxChars = 0
+  for (const one of series) {
+    for (const pt of one.points) {
+      if (typeof pt.y === 'number' && Number.isFinite(pt.y)) {
+        const len = formatValue(pt.y, axisFormat).length
+        if (len > maxChars) maxChars = len
+      }
+    }
+  }
+  const measured = maxChars > 0 ? Math.ceil(maxChars * Y_AXIS_CHAR_PX) + Y_AXIS_PAD_PX : Y_AXIS_WIDTH
+  const floor = format?.style === 'currency' ? Math.max(Y_AXIS_WIDTH, Y_AXIS_MIN_CURRENCY) : Y_AXIS_WIDTH
+  return Math.min(Y_AXIS_MAX, Math.max(floor, measured))
 }
 
 interface EndLabelProps {
@@ -177,13 +228,13 @@ function hoverOf(kind: CartesianKind) {
 }
 
 /** The value axis and the category axis: y up and x along, or turned for bars across. */
-function axesOf(kind: CartesianKind, width: number, format?: ValueFormat) {
+function axesOf(kind: CartesianKind, width: number, yWidth: number, multiDay: boolean, format?: ValueFormat) {
   const axisFormat: ValueFormat = { style: 'number', ...format, compact: true }
   const values = { tick: TICK, tickLine: false, tickCount: GRID_LINES + 1, tickFormatter: (value: number) => formatValue(value, axisFormat) }
   if (kind !== 'bar-horizontal') {
     return [
-      <XAxis key="x" dataKey="x" tick={TICK} tickLine={false} axisLine={{ stroke: BORDER }} interval="preserveStartEnd" minTickGap={8} />,
-      <YAxis key="y" {...values} axisLine={false} width={Y_AXIS_WIDTH} />,
+      <XAxis key="x" dataKey="x" tick={TICK} tickLine={false} axisLine={{ stroke: BORDER }} interval="preserveStartEnd" minTickGap={16} tickFormatter={(value: unknown) => formatCategoryTick(value, multiDay)} />,
+      <YAxis key="y" {...values} axisLine={false} width={yWidth} />,
     ]
   }
   const labelWidth = Math.round(width * LABEL_SHARE)
@@ -215,12 +266,14 @@ export function CartesianChart({ kind, series, format, width, colourEachBar, thr
   const rows = across ? all.slice(0, HORIZONTAL_MOST) : all
   const fills = barFillsOf(kind, series, colourEachBar)
   const height = across ? horizontalHeight(rows.length) : CHART_HEIGHT
+  const yWidth = yAxisWidthOf(series, format)
   const right = rightMarginOf(kind, series, width)
   const endLabelWidth = right - END_LABEL_GAP - END_LABEL_PAD
+  const multiDay = seriesSpansMultipleDays(rows)
   return (
     <ComposedChart width={width} height={height} data={[...rows]} margin={{ ...MARGIN, right }} layout={across ? 'vertical' : 'horizontal'} accessibilityLayer>
       <CartesianGrid vertical={across} horizontal={!across} stroke={BORDER} strokeDasharray={GRID_DASH} />
-      {axesOf(kind, width, format)}
+      {axesOf(kind, width, yWidth, multiDay, format)}
       {thresholdLines(kind, series.length, thresholds)}
       <Tooltip content={<ChartTip format={format} />} cursor={hoverOf(kind)} isAnimationActive={false} />
       {series.map((one, index) => seriesMark({ kind, one, index, count: series.length, last: rows.length - 1, fills, endLabelWidth }))}
