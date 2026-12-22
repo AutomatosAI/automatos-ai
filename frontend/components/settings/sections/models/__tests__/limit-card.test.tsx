@@ -9,7 +9,8 @@
  *   with no agent affected the dialog still says how the list starts.
  * - Taking a model off previews, then confirms. Switching off is one plain confirm.
  * - A route's refusal is shown in its own sentence. "Add models" sends the ticked models to the add route.
- * - The card carries the anchor `#model-limit` the model popup links to (the shell scrolls to it).
+ * - The card carries the anchor `#model-limit` the model popup links to (the shell opens it and scrolls to it).
+ * - Closed, the card says "Off" or "On, N models" (PRD-315 1.1); most tests here draw it open.
  *
  * The provider labels and groups come from the section's catalogue read, passed in as `summary`. The
  * several-at-once form is a stand-in here (it has its own tests in components/models): it ticks one model.
@@ -52,7 +53,7 @@ import {
 import type { LimitAgent, LimitChange, LimitRead } from '@/components/settings/models/limit/limit-types'
 import type { ModelsSummaryAnswer } from '@/components/settings/models/models-summary'
 import { MODELS_LIMIT_ANCHOR } from '@/lib/settings/models-links'
-import { MANAGERS_ONLY } from '../copy'
+import { MANAGERS_ONLY, limitOnLine } from '../copy'
 import { LimitCard } from '../limit-card'
 
 const WAIT = { timeout: 3000 }
@@ -93,10 +94,11 @@ function cannotRunReads(): number {
   return api.get.mock.calls.filter(([path]) => String(path).startsWith(CANNOT_RUN_PATH)).length
 }
 
-function renderCard(readOnly = false) {
+function renderCard(readOnly = false, open = true) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
-  return render(<><LimitCard readOnly={readOnly} summary={SUMMARY} /><CannotRunProbe /></>, { wrapper })
+  const opening = { open, onOpenChange: vi.fn() }
+  return render(<><LimitCard readOnly={readOnly} summary={SUMMARY} opening={opening} /><CannotRunProbe /></>, { wrapper })
 }
 
 async function limitSwitch(): Promise<HTMLElement> {
@@ -134,7 +136,8 @@ describe('who sees what', () => {
     expect(within(await screen.findByTestId('limit-list', {}, WAIT)).getByText('GPT In')).toBeInTheDocument()
     await waitFor(() => expect(screen.getByTestId('limit-model')).toHaveTextContent('OpenRouter · Paid with credits'), WAIT)
     expect(screen.queryByRole('switch')).toBeNull()
-    expect(screen.queryByRole('button')).toBeNull()
+    // The card's own header is a button too: it opens and closes the card, and changes nothing.
+    expect(screen.queryAllByRole('button').filter((button) => !button.hasAttribute('aria-expanded'))).toHaveLength(0)
     expect(within(screen.getByTestId('limit-switch')).getByTestId('setting-row-locked')).toHaveTextContent(MANAGERS_ONLY)
   })
 
@@ -148,9 +151,23 @@ describe('who sees what', () => {
   it('carries the anchor the model popup links to', async () => {
     renderCard()
     await limitSwitch()
-    const anchor = document.getElementById(MODELS_LIMIT_ANCHOR)
-    expect(anchor).not.toBeNull()
-    expect(anchor).toContainElement(screen.getByTestId('model-limit'))
+    expect(document.getElementById(MODELS_LIMIT_ANCHOR)).toBe(screen.getByTestId('model-limit'))
+  })
+})
+
+describe('the closed card', () => {
+  it('says the limit is off, and draws no switch', async () => {
+    renderCard(false, false)
+    await waitFor(() => expect(screen.getByTestId('card-summary')).toHaveTextContent(LIMIT_OFF), WAIT)
+    expect(screen.queryByRole('switch')).toBeNull()
+  })
+
+  it('says how many models are on the list while it is on', async () => {
+    limit = read({ limited: true })
+    renderCard(false, false)
+    await waitFor(() => expect(screen.getByTestId('card-summary')).toHaveTextContent(limitOnLine(1)), WAIT)
+    expect(limitOnLine(1)).toBe('On, 1 model')
+    expect(limitOnLine(6)).toBe('On, 6 models')
   })
 })
 

@@ -5,7 +5,7 @@
  * -----------------------------------
  * Bell icon + popover dropdown wired to /api/notifications.
  * - Polls unread-count every 30s
- * - Fetches the 20 most recent notifications when the popover opens
+ * - Lists them when the popover opens, newest first, with Show more (notification-list.tsx)
  * - Clicking a row marks it read and navigates via next/navigation router.push
  * - Dismiss (x), Mark-all-read, and a footer link to /settings/notifications
  */
@@ -24,7 +24,6 @@ import {
 } from '@/components/ui/popover'
 import {
   NotificationRow,
-  useNotifications,
   useUnreadNotificationCount,
   useMarkNotificationRead,
   useMarkAllNotificationsRead,
@@ -36,6 +35,7 @@ import { TOOLS_PATH, toolsAppPath } from '@/lib/tools/links'
 import { SETTINGS_MODELS_PATH } from '@/lib/settings/models-links'
 import { settingsSectionHref } from '@/lib/settings/sections'
 import { roomHref } from '@/lib/rooms/links'
+import { NotificationList } from './notification-list'
 
 // PRD-293 §4.3: the person's own notification settings, Settings → Notifications.
 export const NOTIFICATION_SETTINGS_HREF = settingsSectionHref('notifications')
@@ -243,12 +243,6 @@ export function NotificationBell() {
   const { data: unreadData } = useUnreadNotificationCount()
   const unreadCount = unreadData?.count ?? 0
 
-  const { data: listData, isLoading } = useNotifications({
-    limit: 20,
-    enabled: open,
-  })
-  const notifications = listData?.notifications ?? []
-
   const markRead = useMarkNotificationRead()
   const markAllRead = useMarkAllNotificationsRead()
   const dismiss = useDismissNotification()
@@ -290,7 +284,7 @@ export function NotificationBell() {
         >
           <Bell className="w-5 h-5" />
           {unreadCount > 0 && (
-            <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 bg-primary rounded-full text-[10px] font-semibold flex items-center justify-center text-black">
+            <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 bg-primary rounded-full text-[10px] font-semibold flex items-center justify-center text-primary-foreground">
               {badgeLabel}
             </span>
           )}
@@ -325,28 +319,16 @@ export function NotificationBell() {
         </div>
 
         <div className="max-h-96 overflow-y-auto">
-          {isLoading ? (
-            <div className="px-4 py-10 text-center text-xs text-muted-foreground">
-              Loading…
-            </div>
-          ) : notifications.length === 0 ? (
-            <div className="px-4 py-10 text-center">
-              <Bell className="w-8 h-8 mx-auto text-muted-foreground/40 mb-2" />
-              <p className="text-sm text-muted-foreground">No notifications</p>
-              <p className="text-[11px] text-muted-foreground/70 mt-1">
-                You&apos;re all caught up.
-              </p>
-            </div>
-          ) : (
-            notifications.map((row) => (
+          <NotificationList
+            renderRow={(row) => (
               <NotificationItem
                 key={row.id}
                 row={row}
                 onClick={handleClick}
                 onDismiss={handleDismiss}
               />
-            ))
-          )}
+            )}
+          />
         </div>
 
         <button

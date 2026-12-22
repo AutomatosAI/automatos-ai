@@ -10,7 +10,7 @@ import type { BoardTask } from '@/types/board'
 // PRE-11: the viewer's actions row reads the caller's workspace role; no provider here.
 vi.mock('@/components/workspace-provider', () => ({ useWorkspaceOptional: () => null }))
 
-import { KeptDraft } from '../board-task-viewer'
+import { KeptDraft } from '../ticket-finished'
 
 function card(over: Partial<BoardTask> = {}): BoardTask {
   return { id: '171', type: 'task', name: "Rosa's apology", status: 'failed', priority: 'medium', tags: [],

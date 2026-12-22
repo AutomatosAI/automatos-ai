@@ -10,7 +10,7 @@
 import { andMore } from '@/lib/dashboards/labels-chart-view'
 
 import type { ChartFigures } from './chart-figures'
-import { cellText } from './table-data'
+import { cellText, momentKeys } from './table-data'
 
 /** The most rows the screen reader's table reads. */
 export const SCREEN_TABLE_MOST = 100
@@ -18,6 +18,7 @@ export const SCREEN_TABLE_MOST = 100
 export function ChartScreenTable({ label, figures }: { label: string; figures: ChartFigures }) {
   const rows = figures.rows.slice(0, SCREEN_TABLE_MOST)
   const more = figures.rows.length - rows.length
+  const moments = momentKeys(figures.columns, rows)
   return (
     <table className="sr-only" aria-label={label} data-chart-table>
       <thead>
@@ -33,7 +34,7 @@ export function ChartScreenTable({ label, figures }: { label: string; figures: C
         {rows.map((row, index) => (
           <tr key={index}>
             {figures.columns.map((column) => (
-              <td key={column.key}>{cellText(row, column)}</td>
+              <td key={column.key}>{cellText(row, column, moments)}</td>
             ))}
           </tr>
         ))}

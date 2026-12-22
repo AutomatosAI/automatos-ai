@@ -1,11 +1,11 @@
 /**
  * PRD-291 §4.11 (US-302) — the one rule for which document statuses count as finished (document-status.ts), which
- * the Processing tab's count reads. The backend writes `uploaded`, `processing`, `processed`, `completed` and
+ * the Processing tab's counts and lists read. The backend writes `uploaded`, `processing`, `processed`, `completed` and
  * `failed`; the browser may hold `pending` or `uploading`. The number cards' old rule missed `uploaded`.
  */
 import { describe, expect, it } from 'vitest'
 
-import { documentProgress, isUnfinished, partitionDocuments, unfinishedCount, type DocumentProgress } from '../document-status'
+import { documentCounts, documentProgress, openingList, partitionDocuments, type DocumentProgress } from '../document-status'
 
 const withStatus = (...statuses: Array<string | undefined>) => statuses.map((status) => ({ status }))
 
@@ -32,21 +32,6 @@ describe('documentProgress', () => {
 
   it.each([['pending_reprocess'], ['indexed'], [''], [undefined], [null]])('reads %s as unknown', (status) => {
     expect(documentProgress(status)).toBe('unknown')
-  })
-})
-
-describe('isUnfinished', () => {
-  it('is false only for a finished document', () => {
-    expect(isUnfinished('processed')).toBe(false)
-    expect(isUnfinished('completed')).toBe(false)
-    for (const status of ['uploaded', 'processing', 'pending', 'uploading', 'failed']) {
-      expect(isUnfinished(status), status).toBe(true)
-    }
-  })
-
-  it('counts an unknown or missing status as not finished: only processed and completed are known to be searchable', () => {
-    expect(isUnfinished('pending_reprocess')).toBe(true)
-    expect(isUnfinished(undefined)).toBe(true)
   })
 })
 
@@ -81,13 +66,11 @@ describe('partitionDocuments', () => {
     expect(lists.finished).toHaveLength(1)
   })
 
-  it('shows under queue + active + failed exactly as many documents as the label counts', () => {
+  it('puts every document in exactly one list', () => {
     const statuses = ['uploaded', 'processing', 'pending', 'uploading', 'failed', 'processed', 'completed', 'mystery', undefined, ' FAILED ']
     const documents = withStatus(...statuses)
     const lists = partitionDocuments(documents)
-    expect(lists.waiting.length + lists.processing.length + lists.failed.length).toBe(unfinishedCount(documents))
     expect(lists.waiting.length + lists.processing.length + lists.failed.length + lists.finished.length).toBe(documents.length)
-    expect(unfinishedCount(mixed)).toBe(4)
   })
 
   it('returns empty lists for no documents', () => {
@@ -95,24 +78,50 @@ describe('partitionDocuments', () => {
   })
 })
 
-describe('unfinishedCount', () => {
-  it('is zero for no documents', () => {
-    expect(unfinishedCount([])).toBe(0)
+describe('documentCounts', () => {
+  /** How many are in each list, from the server's count of each status. */
+  const sizes = (statuses: Record<string, number>) => {
+    const counts = documentCounts(statuses)
+    return [counts.waiting.count, counts.processing.count, counts.finished.count, counts.failed.count]
+  }
+
+  it('is zero everywhere for no documents', () => {
+    expect(sizes({})).toEqual([0, 0, 0, 0])
   })
 
-  it('is zero when every document is finished', () => {
-    expect(unfinishedCount(withStatus('processed', 'completed', 'completed'))).toBe(0)
+  it('counts nothing as unfinished when every document is processed or completed', () => {
+    expect(sizes({ processed: 1, completed: 2 })).toEqual([0, 0, 3, 0])
   })
 
-  it('counts two processing and one failed as 3, and leaves the finished ones out', () => {
-    expect(unfinishedCount(withStatus('processing', 'processing', 'failed', 'completed', 'processed'))).toBe(3)
+  it('counts two processing and one failed, each in its own list', () => {
+    expect(sizes({ processing: 2, failed: 1, completed: 1, processed: 1 })).toEqual([0, 2, 2, 1])
   })
 
   it('counts an upload the backend has only stored (uploaded), which the cards missed', () => {
-    expect(unfinishedCount(withStatus('uploaded', 'completed'))).toBe(1)
+    expect(sizes({ uploaded: 1, completed: 1 })).toEqual([1, 0, 1, 0])
   })
 
-  it('counts every in-flight, failed and unknown status once', () => {
-    expect(unfinishedCount(withStatus('uploaded', 'processing', 'pending', 'uploading', 'failed', 'mystery', undefined))).toBe(7)
+  it('counts every in-flight and unknown status as waiting: only processed and completed are known to be searchable', () => {
+    expect(sizes({ uploaded: 1, pending: 1, uploading: 1, mystery: 4, unknown: 1 })).toEqual([8, 0, 0, 0])
+  })
+
+  it('names the statuses each list is read by, as the server writes them', () => {
+    const counts = documentCounts({ processed: 5, Completed: 3, uploaded: 2, unknown: 1, failed: 12 })
+    expect(counts.finished.statuses).toEqual(['processed', 'Completed'])
+    expect(counts.waiting.statuses).toEqual(['uploaded', 'unknown'])
+    expect(counts.failed.statuses).toEqual(['failed'])
+    expect(counts.processing.statuses).toEqual([])
+  })
+})
+
+describe('openingList (PRD-315 2.16)', () => {
+  it.each([
+    ['failures first, whatever else there is', { failed: 12, processing: 3, uploaded: 1, processed: 90 }, 'failed'],
+    ['then what is being processed', { processing: 3, uploaded: 1, processed: 90 }, 'processing'],
+    ['then what waits', { uploaded: 1, processed: 90 }, 'waiting'],
+    ['then what is done', { processed: 90 }, 'finished'],
+    ['and the queue when there is nothing', {}, 'waiting'],
+  ])('opens on %s', (_rule, statuses, list) => {
+    expect(openingList(documentCounts(statuses))).toBe(list)
   })
 })

@@ -9,7 +9,6 @@ Words Slack repeats (``blocks`` usually says again what ``text`` says) are kept 
 """
 from __future__ import annotations
 
-import html
 import re
 from typing import Any, Dict, Iterator, List, Mapping, Set, Tuple
 
@@ -22,6 +21,8 @@ _TOKEN = re.compile(r"\w+|\s+|[^\w\s]")
 _BETWEEN = "\x00"  # between tokens, so that one piece is found in another only on whole tokens
 # Slack's own ways of writing a link or a mention: <address|label>, <address>, <@U…>, <#C…>, <!here>.
 _LINK = re.compile(r"<((?:https?://|mailto:|tel:|[@#!])[^<>|\s]*)(?:\|([^<>]*))?>")
+# The only three characters Slack escapes; "&" last, so an escaped "&lt;" stays the words "&lt;".
+_ESCAPED = (("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&"))
 _QUOTE_MARK = re.compile(r"(?m)^[ \t]*>+[ \t]?")
 # The mrkdwn markers, and the line breaks no pair of them reaches across.
 _MARK_OR_BREAK = re.compile(r"\n|```|[`*_~]")
@@ -120,12 +121,19 @@ def _unmarked(text: str) -> str:
     return "".join([*kept, text[start:]])
 
 
+def _unescaped(text: str) -> str:
+    """``text`` with the three characters Slack escapes put back; any other entity is the person's own words."""
+    for escaped, character in _ESCAPED:
+        text = text.replace(escaped, character)
+    return text
+
+
 def _compared(text: str) -> str:
     """The text as it is compared: every word, every symbol and whether space parts them (one run of it is as
-    good as another), without what only formats it (mrkdwn markers, link and mention brackets, HTML
-    entities), so the same sentence matches however Slack wrote it."""
+    good as another), without what only formats it (mrkdwn markers, link and mention brackets, Slack's
+    escapes), so the same sentence matches however Slack wrote it."""
     linked = _LINK.sub(lambda link: f"{link.group(1)} {link.group(2)}" if link.group(2) else link.group(1), text)
-    plain = _unmarked(_QUOTE_MARK.sub("", html.unescape(linked)))
+    plain = _unmarked(_QUOTE_MARK.sub("", _unescaped(linked)))
     tokens = [" " if token.isspace() else token for token in _TOKEN.findall(plain.strip())]
     return _BETWEEN.join(["", *tokens, ""]) if tokens else text.strip()
 

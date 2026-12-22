@@ -61,3 +61,11 @@ export function decisionLine(grant: ApprovalGrant, decision: Decision): string {
 export function decisionFailedLine(grant: ApprovalGrant, decision: Decision): string {
   return `Could not ${VERB[decision]}: ${grantAction(grant)}`
 }
+
+/** A card's time, as every card says one: "5 Oct, 09:30", or a dash when there is none. */
+export function whenLabel(iso: string | null): string {
+  if (!iso) return '—'
+  const d = new Date(iso)
+  if (Number.isNaN(d.getTime())) return '—'
+  return d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
+}

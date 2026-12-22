@@ -64,7 +64,7 @@ function SearchBox({ value, onChange, onKeyDown }: {
 }) {
   return (
     <div className="relative px-0.5 pb-1">
-      <Search className="pointer-events-none absolute left-3 top-2.5 h-[15px] w-[15px] text-muted-foreground" aria-hidden="true" />
+      <Search className="pointer-events-none z-10 absolute left-3 top-2.5 h-[15px] w-[15px] text-muted-foreground" aria-hidden="true" />
       <Input
         type="search"
         aria-label={SEARCH_LABEL}

@@ -5,12 +5,23 @@
  * publishable key, client secrets), not real keys. Not a test file itself.
  */
 import React from 'react'
-import { render } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { openCardsKey } from '@/components/settings/parts/use-card-state'
 import type { BillingLedger } from '@/hooks/use-billing-ledger'
 import type { CardOnFile, Invoice } from '@/hooks/use-billing-payment'
 import type { BillingPlan, BillingPlans, BillingSubscription } from '@/hooks/use-billing-plans'
 import type { BillingSummary } from '@/hooks/use-billing-summary'
+
+/** Billing as a person who opened its cards left it: they start closed (PRD-315 1.14, ./billing-cards.test.tsx). */
+export function leaveCardsOpen(): void {
+  window.localStorage.setItem(openCardsKey('settings.billing'), JSON.stringify({ plans: true, payment: true, ledger: true }))
+}
+
+/** The buttons that do something, a card's own open-and-close button aside. */
+export function actionButtons(): HTMLElement[] {
+  return screen.queryAllByRole('button').filter((button) => !button.hasAttribute('aria-expanded'))
+}
 
 export const PERIOD_END = '2026-11-23T10:00:00+00:00'
 export const PUBLISHABLE_KEY = 'pk_test_1'

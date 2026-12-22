@@ -1,8 +1,9 @@
 'use client'
 
 /**
- * PRD-293 US-404 — Auto's main column: what Auto depends on (open, as before), then Open all and Close all over
- * the cards, which start closed (§4.5): Model, Thinking, Personality, Acting on its own, Heartbeat, Weekly review.
+ * PRD-293 US-404 — Auto's main column: Open all and Close all over the cards (§4.5): what Auto depends on, which
+ * starts open only while something needs a person (PRD-315 1.9), then Model, Thinking, Personality, Acting on its
+ * own, Heartbeat and Weekly review, which start closed. Each card comes back as it was left (PRD-315 1.10).
  *
  * Auto's settings are one part of the section's draft, across the cards that hold an edit: Save sends only the
  * changed fields in one request (`payloadOf`), a refused save keeps the edits and the bar says why, and Discard
@@ -14,7 +15,7 @@ import { OpenCloseAll } from '@/components/settings/parts/settings-card'
 import { useCardState } from '@/components/settings/parts/use-card-state'
 import { editsSinceSave } from '@/components/settings/parts/edits-since-save'
 import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
-import { WhatAutoDependsOn } from '@/components/settings/what-auto-depends-on'
+import { WhatAutoDependsOn, autoCardStart, useWhatAutoDependsOn } from '@/components/settings/what-auto-depends-on'
 import type { AutoSettingPath } from '@/lib/settings/auto-settings'
 import { ActingCard } from './acting-card'
 import { AutoFormProvider } from './auto-form-context'
@@ -32,7 +33,9 @@ import { useThinkingSupport } from './use-thinking-support'
 import { WeeklyReviewCard } from './weekly-review-card'
 
 const AUTO_PART_ID = 'auto-settings'
-const CARD_IDS = AUTO_CARDS.map((card) => card.id)
+const CARD_IDS: readonly string[] = AUTO_CARDS.map((card) => card.id)
+/** Where the open cards are kept in this browser. */
+const KEPT_AS = 'settings.auto'
 
 export interface AutoMainProps {
   readonly read: AutoRead
@@ -78,11 +81,13 @@ function useAutoDraft({ read, readOnly, onSave, onReset }: AutoMainProps) {
 
 export function AutoMain(props: AutoMainProps) {
   const { form, thinking } = useAutoDraft(props)
-  const cards = useCardState(CARD_IDS, 'closed')
+  const dependsOn = useWhatAutoDependsOn()
+  const cardIds = useMemo(() => [dependsOn.cardId, ...CARD_IDS], [dependsOn.cardId])
+  const cards = useCardState(cardIds, autoCardStart, KEPT_AS)
   return (
     <AutoFormProvider value={form}>
-      <WhatAutoDependsOn />
       <OpenCloseAll cards={cards} />
+      <WhatAutoDependsOn state={dependsOn} opening={cards.bind(dependsOn.cardId)} />
       <ModelCard opening={cards.bind('model')} />
       <ThinkingCard opening={cards.bind('thinking')} thinking={thinking} />
       <PersonalityCard opening={cards.bind('personality')} />

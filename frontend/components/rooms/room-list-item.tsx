@@ -34,6 +34,8 @@ export function RoomListItem({ room, active, unread, onOpen }: RoomListItemProps
   const unreadCount = active ? 0 : Math.max(0, room.unreadCount ?? 0)
   const hasUnread = !active && (unreadCount > 0 || unread)
   const unreadBadge = unreadCount > 99 ? '99+' : String(unreadCount)
+  // PRD-315 2.15: the open room is filled with the accent, so its small print takes the accent's own text colour.
+  const quiet = active ? 'text-accent-foreground' : 'text-muted-foreground'
   return (
     <li>
       <button
@@ -45,7 +47,7 @@ export function RoomListItem({ room, active, unread, onOpen }: RoomListItemProps
           active ? 'bg-accent text-accent-foreground' : 'hover:bg-muted',
         )}
       >
-        <Hash aria-hidden className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" />
+        <Hash aria-hidden className={cn('mt-0.5 h-4 w-4 shrink-0', quiet)} />
         <span className="min-w-0 flex-1">
           <span className="flex items-center gap-2">
             <span className={cn('truncate text-sm', hasUnread ? 'font-semibold text-foreground' : 'font-medium')}>{room.title}</span>
@@ -60,11 +62,11 @@ export function RoomListItem({ room, active, unread, onOpen }: RoomListItemProps
               <span aria-label="Unread" role="img" className="h-1.5 w-1.5 shrink-0 rounded-full bg-primary" />
             ) : null}
             {room.myMuted === true && (
-              <BellOff aria-label={MUTED_MARK} role="img" className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+              <BellOff aria-label={MUTED_MARK} role="img" className={cn('h-3.5 w-3.5 shrink-0', quiet)} />
             )}
-            {when && <span className="ml-auto shrink-0 text-xs text-muted-foreground">{formatRelative(when)}</span>}
+            {when && <span className={cn('ml-auto shrink-0 text-xs', quiet)}>{formatRelative(when)}</span>}
           </span>
-          <span className="block truncate text-xs text-muted-foreground">
+          <span className={cn('block truncate text-xs', quiet)}>
             {`${roomKindLabel(room)} · ${preview(room)}`}
           </span>
         </span>

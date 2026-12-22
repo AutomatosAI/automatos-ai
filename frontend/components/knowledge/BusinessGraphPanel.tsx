@@ -598,7 +598,7 @@ export function BusinessGraphPanel() {
   const searchConfidenceBar = (
     <div className="glass-card bg-white/5 backdrop-blur-sm border border-white/10 rounded-lg px-4 py-3 flex flex-col sm:flex-row items-start sm:items-center gap-4">
       <div className="relative flex-1 w-full sm:max-w-xs">
-        <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+        <Search className="pointer-events-none z-10 absolute left-2.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
         <Input
           placeholder="Search nodes..."
           value={searchTerm}
@@ -694,7 +694,7 @@ function ClusterSidebar({ communities, selectedCommunity, onSelect }: ClusterSid
       </div>
 
       <div className="relative">
-        <Search className="w-3.5 h-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
+        <Search className="pointer-events-none z-10 w-3.5 h-3.5 absolute left-2 top-1/2 -translate-y-1/2 text-muted-foreground" />
         <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search… or >100" className="h-8 pl-7 text-xs bg-black/30 border-white/10" />
       </div>
 

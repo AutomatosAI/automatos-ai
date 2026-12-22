@@ -10,6 +10,7 @@ import { RUN_STATE_CONFIG } from '@/types/missions'
 const STATE_TO_VARIANT: Record<RunState, StatusVariant> = {
   pending: 'neutral',
   planning: 'info',
+  replanning: 'info',
   awaiting_approval: 'warning',
   running: 'primary',
   paused: 'neutral',

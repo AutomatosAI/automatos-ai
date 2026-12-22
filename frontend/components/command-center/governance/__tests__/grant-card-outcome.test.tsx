@@ -87,6 +87,15 @@ describe('GrantCard — what the click ran', () => {
     expect(toast.error).not.toHaveBeenCalled()
   })
 
+  // PRD-315 2.1: a ticket still offers its own lapsed card (the server takes a late yes there), and says it expired.
+  it('a card past its time says it expired, not that it will', () => {
+    const lapsed = { ...grant({ expires_at: '2026-10-17T10:00:00Z' }), stopped_waiting: 'expired' as const }
+    const { rerender } = render(<GrantCard grant={lapsed} />)
+    expect(screen.getByText(/· expired 17 Oct/)).toBeInTheDocument()
+    rerender(<GrantCard grant={{ ...lapsed, stopped_waiting: undefined }} />)
+    expect(screen.getByText(/· expires 17 Oct/)).toBeInTheDocument()
+  })
+
   it('a revoke is never read as a failed run, whatever the grant ran before', async () => {
     revokeMutate.mockResolvedValue(granted({ success: false, error: NO_AGENT }))
     render(<GrantCard grant={grant({ status: 'granted' })} />)

@@ -1368,6 +1368,9 @@
     flex: 1; min-height: 0; overflow-y: auto;
     display: flex; flex-direction: column; gap: 0;
   }
+  /* PRD-315 2.28: the open chats take the room they need, so Recent follows at once. With many
+     open they stop at half the column; both lists scroll. */
+  :is(.studio, .sh-chat) .sh-chat-thread-list.open { flex: 0 1 auto; max-height: 50%; }
   :is(.studio, .sh-chat) .sh-chat-thread {
     display: flex; align-items: center; gap: 7px;
     padding: 6px 8px; border-radius: 5px;

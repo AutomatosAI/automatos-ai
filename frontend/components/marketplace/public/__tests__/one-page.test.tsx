@@ -63,7 +63,7 @@ import { RETURN_PATH_STORAGE_KEY, STUDIO_SITE_URL, marketplaceItemPath, signInUr
 
 import { ADD_TO_WORKSPACE, INSTALLED_BADGE, INSTALLED_HEADING, UPDATE_BADGE } from '../../themes/listing-format'
 import { PUBLISH_THEME } from '../../themes/publish-theme'
-import { POPULAR_TITLE, VISITOR_LEDE } from '../copy'
+import { NO_ITEM_MATCHES, POPULAR_TITLE, VISITOR_LEDE } from '../copy'
 import { MarketplacePage } from '../marketplace-page'
 import { PLUGIN_ID, PUBLIC_REQUEST, publicAnswerFor } from './one-page-fixtures'
 
@@ -211,6 +211,20 @@ describe('every tab renders its real cards from the public reads, and every add 
 
     fireEvent.click(within(panel).getAllByRole('button', { name: ADD })[0])
     expectSignInFor(tab, key)
+  })
+
+  it('Skills are searched from the one search box on the page (PRD-315 2.35)', async () => {
+    renderPage()
+    chooseTab('Capabilities')
+    chooseTab('Skills')
+    const panel = openPanel()
+    await waitFor(() => expect(within(panel).getAllByRole('button', { name: ADD }).length).toBeGreaterThan(0))
+
+    expect(within(panel).queryByRole('textbox')).not.toBeInTheDocument()
+    fireEvent.change(screen.getByPlaceholderText('Search the marketplace...'), { target: { value: 'no such skill' } })
+    expect(within(openPanel()).getByText(NO_ITEM_MATCHES)).toBeInTheDocument()
+    // The cards fade out before they go.
+    await waitFor(() => expect(within(openPanel()).queryByRole('button', { name: ADD })).not.toBeInTheDocument(), { timeout: 3000 })
   })
 
   it('Packages: the real card, and its detail’s Add goes to sign-in carrying the package', async () => {

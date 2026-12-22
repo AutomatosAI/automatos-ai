@@ -4,12 +4,13 @@
  * PRD-234 S4, PRD-293 US-411 — Settings → Session mode (Platform, the operator's; local edition): whether session
  * mode is on; while it is, the paired computers, pairing a new one, and the two choices that apply at once (the
  * default permission mode, where a folder-less ticket runs), with the two folders and the login beside them.
- * Nothing waits for a Save, so the frame draws no Save bar. A failed read is the failed card with Retry.
+ * Nothing waits for a Save, so the frame draws no Save bar. A failed read is the failed card with Retry. Every card
+ * but the first opens and closes (./use-session-cards.ts).
  */
 import { SectionFrame } from '@/components/settings/parts/section-frame'
 import type { LoadingCards } from '@/components/settings/parts/section-frame'
 import { SettingRow } from '@/components/settings/parts/setting-row'
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { OpenCloseAll, SettingsCard } from '@/components/settings/parts/settings-card'
 import type { SectionBodyProps } from '@/components/settings/shell/section-bodies'
 import { DefaultFolderCard, PermissionModeCard } from './choice-cards'
 import { ConnectCard } from './connect-card'
@@ -17,6 +18,7 @@ import { OFF_HELP, OFF_LINE, STATE_LABEL, STATE_LINE, STATE_OFF, STATE_ON, STATE
 import { HostsList } from './hosts-card'
 import type { HostRow, SessionModeSettings } from './session-mode-state'
 import { SessionModeSide } from './session-mode-side'
+import { useSessionCards } from './use-session-cards'
 import { useSessionModeRead } from './use-session-mode-read'
 import { useSessionSettingSave } from './use-session-setting-save'
 
@@ -41,13 +43,15 @@ interface OnCardsProps {
 
 function OnCards({ hosts, settings, readOnly }: OnCardsProps) {
   const save = useSessionSettingSave()
+  const cards = useSessionCards(hosts)
   return (
     <>
       <StateCard enabled />
-      <HostsList hosts={hosts} />
-      <ConnectCard readOnly={readOnly} />
-      <PermissionModeCard settings={settings} readOnly={readOnly} onSave={save} />
-      <DefaultFolderCard settings={settings} readOnly={readOnly} onSave={save} />
+      <OpenCloseAll cards={cards.all} />
+      <HostsList hosts={hosts} opening={cards.hosts} />
+      <ConnectCard readOnly={readOnly} opening={cards.connect} />
+      <PermissionModeCard settings={settings} readOnly={readOnly} onSave={save} opening={cards.mode} />
+      <DefaultFolderCard settings={settings} readOnly={readOnly} onSave={save} opening={cards.folder} />
     </>
   )
 }

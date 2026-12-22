@@ -38,7 +38,7 @@ interface DocumentDetailsModalProps {
   open: boolean
   onClose: () => void
   onDownload?: (documentId: number, filename: string) => void
-  onDelete?: (documentId: number) => void
+  onDelete?: (documentId: number, filename: string) => void
 }
 
 interface DocumentDetails {
@@ -166,7 +166,7 @@ export function DocumentDetailsModal({
 
   const handleDelete = () => {
     if (document && onDelete) {
-      onDelete(document.id)
+      onDelete(document.id, document.filename)
       onClose()
     }
   }

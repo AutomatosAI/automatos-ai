@@ -206,7 +206,7 @@ export function DataWidget({
         {/* Search */}
         <div className="p-2 border-b border-border/30">
           <div className="relative">
-            <Search className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+            <Search className="pointer-events-none z-10 absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
             <Input
               placeholder="Search rows..."
               value={searchTerm}

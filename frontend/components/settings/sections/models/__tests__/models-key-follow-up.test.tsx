@@ -57,7 +57,7 @@ vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: v
 import { DONE, autoNowRunsOn } from '@/components/settings/models/agents/agent-move-copy'
 import type { AgentsToMove, AutoMove } from '@/components/settings/models/agents/agent-move-types'
 import { TEST_KEY } from '../copy'
-import { REGISTRY, policy, renderModels, routeReads, savedKey } from './models-world'
+import { REGISTRY, openModels, policy, routeReads, savedKey } from './models-world'
 
 const MOVED_AUTO: AutoMove = { moved: true, code: 'moved', provider: 'anthropic', model_id: 'claude-s', reason: null }
 
@@ -83,6 +83,7 @@ async function anthropicCard() {
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
   Object.values(api).forEach((fn) => fn.mockReset())
   policyApi.fetchModelPolicyResult.mockReset()
   registry.current = REGISTRY
@@ -100,7 +101,7 @@ describe('Settings → Models, what a key that passed did', () => {
       ...savedKey(12, 'anthropic'), validation: PASSED, auto_move: MOVED_AUTO, agents_to_move: TWO_STOPPED,
     })
     api.delete.mockResolvedValue({})
-    renderModels(false)
+    await openModels(false)
     const card = await anthropicCard()
     fireEvent.click(card.getByRole('button', { name: 'Replace' }))
     fireEvent.change(card.getByLabelText('New value for API key'), { target: { value: 'typed-anthropic-value' } })
@@ -118,7 +119,7 @@ describe('Settings → Models, what a key that passed did', () => {
     api.post.mockResolvedValue({
       valid: true, message: 'API key is valid', provider: 'anthropic', auto_move: MOVED_AUTO, agents_to_move: NONE_STOPPED,
     })
-    renderModels(false)
+    await openModels(false)
     const check = within((await anthropicCard()).getByTestId('key-check'))
     await act(async () => { fireEvent.click(check.getByRole('button', { name: TEST_KEY })) })
     const dialog = within(await screen.findByTestId('key-follow-up-dialog'))
@@ -131,7 +132,7 @@ describe('Settings → Models, what a key that passed did', () => {
     api.post.mockResolvedValue({
       valid: true, message: 'API key is valid', provider: 'anthropic', auto_move: null, agents_to_move: NONE_STOPPED,
     })
-    renderModels(false)
+    await openModels(false)
     const check = within((await anthropicCard()).getByTestId('key-check'))
     await act(async () => { fireEvent.click(check.getByRole('button', { name: TEST_KEY })) })
     expect(await check.findByRole('status')).toHaveTextContent('API key is valid')

@@ -34,6 +34,8 @@ export interface SwitchRowProps {
   /** The section's sentence for a refused save, said when the failure carries none meant for the person. */
   readonly refusedWords?: string
   readonly testId?: string
+  /** What a link to this setting names (`settingAnchor`). */
+  readonly id?: string
 }
 
 export function SwitchRow(props: SwitchRowProps) {
@@ -53,7 +55,7 @@ export function SwitchRow(props: SwitchRowProps) {
   return (
     <SettingRow
       label={props.label} help={props.help} keyName={props.keyName} marks={props.marks}
-      readOnly={readOnly} value={shown ? onWord : offWord} lockedReason={lockedReason} testId={props.testId}
+      readOnly={readOnly} value={shown ? onWord : offWord} lockedReason={lockedReason} testId={props.testId} id={props.id}
       control={(ids) => (
         <>
           <SavedWord save={save} />

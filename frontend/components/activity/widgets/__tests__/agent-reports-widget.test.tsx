@@ -81,6 +81,16 @@ describe('AgentReportsWidget (F157)', () => {
     expect(screen.getByText(/Weekly sales are up 4%/)).toBeInTheDocument()
   })
 
+  // PRD-315 2.2: columns counted from the window drew four cards over each other in a half-width box.
+  it('fits its columns to its own box, and no card is wider than its column', () => {
+    reportsFor.mockReturnValue([SALES])
+    render(<AgentReportsWidget />)
+    const grid = screen.getByTestId('agent-reports-grid')
+    expect(grid.style.gridTemplateColumns).toMatch(/^repeat\(auto-fill, minmax\(min\(100%, .+\), 1fr\)\)$/)
+    expect(grid.className).not.toMatch(/grid-cols-/)
+    expect(grid.firstElementChild).toHaveClass('min-w-0')
+  })
+
   it('keeps the live pins in pin order', () => {
     expect(livePins([9, 3, 7], [7, 3])).toEqual([3, 7])
   })

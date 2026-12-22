@@ -13,6 +13,7 @@ import { AutoWidget } from '../chatbot/chat-widget'
 import { Sheet, SheetContent } from '@/components/ui/sheet'
 import { ThemeFrameSlot } from '@/components/theme-host/theme-frame-slot'
 import { useWorkspaceOptional } from '@/components/workspace-provider'
+import { useLlmDefaultsLoader } from '@/hooks/use-llm-defaults-loader'
 import { useIsTabletOrBelow } from '@/hooks/use-mobile'
 import { useIsStudio, useThemeLayout } from '@/hooks/use-studio-theme'
 import { shellMount } from '@/lib/theme-host/chrome-on-screen'
@@ -254,6 +255,7 @@ export function MainLayout({ children, fullBleed = false }: MainLayoutProps) {
   const isStudio = useIsStudio()
   const themeLayout = useThemeLayout()
   const pathname = usePathname()
+  useLlmDefaultsLoader()
 
   // Auto Widget — floating assistant on every page except /chat and /rooms, in every shell
   const autoWidget = (

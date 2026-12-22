@@ -8,6 +8,7 @@
 import { LOCKED_BY_OPERATOR } from '@/components/settings/parts/parts-copy'
 import { SettingsCard } from '@/components/settings/parts/settings-card'
 import { SwitchRow } from '@/components/settings/parts/switch-row'
+import { WORKSPACE_CATEGORY, settingAnchor } from '@/components/settings/shell/settings-register'
 import {
   ASK_A_MANAGER, WORKSPACE_CARD_LINE, WORKSPACE_CARD_TITLE, WORKSPACE_SWITCH_LABEL, workspaceSwitchHelp,
 } from './copy'
@@ -39,6 +40,7 @@ export function WorkspaceSocialsCard({ available, enabled, readOnly, onSave }: W
         readOnly={readOnly}
         lockedReason={lockedReasonOf(available, readOnly)}
         testId="socials-workspace-switch"
+        id={settingAnchor(WORKSPACE_CATEGORY, 'socials.enabled')}
       />
     </SettingsCard>
   )

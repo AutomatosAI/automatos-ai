@@ -32,6 +32,8 @@ export function TeamManagement() {
         handleRevokeInvite,
         handleRoleChange,
         handleRemoveMember,
+        error,
+        retry,
     } = useTeamMembers()
     const [isInviteOpen, setIsInviteOpen] = useState(false)
     const [searchTerm, setSearchTerm] = useState('')
@@ -58,15 +60,18 @@ export function TeamManagement() {
                 lede="Who has access to this workspace, what they can do, and who's pending an invite. Roles inherit from workspace to team to individual."
                 actions={
                     <>
-                        <Badge variant="outline" className="text-brand-primary border-brand-primary/30">
-                            <Users className="w-3 h-3 mr-1" />
-                            {members.length} Members
-                            {canSeeActivity && (
-                                <span className="text-muted-foreground font-normal ml-1">
-                                    · {members.filter((m) => isWithinDays(m.last_active_at, ACTIVE_WITHIN_DAYS)).length} active this week
-                                </span>
-                            )}
-                        </Badge>
+                        {/* PRD-315 3.6: a team always has someone in it, so "0 Members" is a read that is not in. */}
+                        {!error && members.length > 0 && (
+                            <Badge variant="outline" className="text-brand-primary border-brand-primary/30">
+                                <Users className="w-3 h-3 mr-1" />
+                                {members.length} Members
+                                {canSeeActivity && (
+                                    <span className="text-muted-foreground font-normal ml-1">
+                                        · {members.filter((m) => isWithinDays(m.last_active_at, ACTIVE_WITHIN_DAYS)).length} active this week
+                                    </span>
+                                )}
+                            </Badge>
+                        )}
 
                         <Button
                             onClick={fetchMembers}
@@ -109,6 +114,8 @@ export function TeamManagement() {
             <MembersTable
                 members={filteredMembers}
                 loading={loading}
+                error={error}
+                onRetry={retry}
                 onRoleChange={handleRoleChange}
                 onRemove={handleRemoveMember}
                 renderActions={isEnterprise ? (member) => <EnterpriseMemberActions member={member} onChanged={fetchMembers} /> : undefined}

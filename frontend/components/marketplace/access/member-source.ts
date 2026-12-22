@@ -1,26 +1,24 @@
 /**
  * The Marketplace seam's member side (source.ts): today's routes, read exactly as the homepage and
- * its tabs read them before the seam (the header's counts over the first 100 items, the
- * "Recommended for You" strip from the 20 most installed less the featured ones).
+ * its tabs read them before the seam (the "Recommended for You" strip from the 20 most installed less
+ * the featured ones). The counts are the server's own, over every item (PRD-315 3.8).
  */
 import type { MarketplaceItem } from '@/hooks/use-marketplace-api'
 import { apiClient } from '@/lib/api-client'
 
 import { marketplaceItemKey } from '../marketplace-item-ref'
 import type { MarketplacePackage } from '../package-types'
-import type { MarketplaceCounts, MarketplaceSource } from './source'
+import type { MarketplaceCountFilters, MarketplaceCounts, MarketplaceSource } from './source'
 
 const MARKETPLACE_ITEMS = '/api/marketplace/items'
-const COUNTED_ITEMS = 100
 const RECOMMENDATION_POOL = 20
 const RECOMMENDATIONS_SHOWN = 6
 
-async function counts(): Promise<MarketplaceCounts> {
-  const items: MarketplaceItem[] = await apiClient.get(`${MARKETPLACE_ITEMS}?limit=${COUNTED_ITEMS}`)
-  return {
-    totalItems: items.length,
-    totalInstalls: items.reduce((sum, item) => sum + item.install_count, 0),
-  }
+async function counts(filters: MarketplaceCountFilters = {}): Promise<MarketplaceCounts> {
+  const given = Object.entries(filters).filter((entry): entry is [string, string] => Boolean(entry[1]))
+  const query = new URLSearchParams(given).toString()
+  const counted = await apiClient.get<{ total: number; installs: number }>(`${MARKETPLACE_ITEMS}/count${query ? `?${query}` : ''}`)
+  return { totalItems: counted.total, totalInstalls: counted.installs }
 }
 
 async function recommended(featured: readonly MarketplaceItem[]): Promise<MarketplaceItem[]> {

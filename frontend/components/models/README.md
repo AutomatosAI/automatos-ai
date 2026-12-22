@@ -78,7 +78,8 @@ Both need a `QueryClientProvider` and the `WorkspaceProvider` (they read the wor
 | `model-list.tsx` | Search, filters, count, groups, "Show more", footer; the arrow keys walk the rows. |
 | `catalog-filters.tsx` | The filter pills: accepts, can, who pays, only what can run now. |
 | `provider-group.tsx` | One provider's group; its header toggles it and announces its state. |
-| `closed-group.tsx` | A provider with no working key: the server's reason, what a key would add, Add a key or the ask line. |
+| `closed-group.tsx` | A provider with no working key, once its group is opened: the reason, what a key would add, Add a key or the ask line. |
+| `reason-words.ts` | Why a provider or a model cannot be used: the server's sentence, except inside Settings, where "Add one in Settings" reads "No key yet". |
 | `model-row.tsx` | One model: pick button (popup) or tick box (several-at-once), suggested mark, note, reason, Details. |
 | `model-details.tsx` | A model's details, facts only. |
 | `popup-key-form.tsx` | Add a key inside the popup: Settings' `ApiKeyForm` for the closed provider. |

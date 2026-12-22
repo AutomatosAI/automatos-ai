@@ -263,6 +263,13 @@ def test_one_sentence_formatted_two_ways_is_kept_once(written, repeated):
     assert message_words({"text": written, "attachments": [{"text": repeated}]}) == written
 
 
+@pytest.mark.parametrize("written", ["&copy; and &#169;", "&#" + "9" * 5000 + ";", "&amp;lt;"])
+def test_only_the_characters_slack_escapes_are_put_back(written):
+    """Slack escapes &, < and > and nothing else: any other entity is what the person typed, of any length."""
+    assert message_words({"text": written, "blocks": BLOCKS}) == f"{written}\ndelete the vault"
+    assert content._unescaped(written) == written.replace("&amp;", "&")
+
+
 @pytest.mark.parametrize("first, second", [
     ("rm -rf /tmp/a", "rm -rf / tmp/a"), ("do not delete the vault", "delete the vault"),
     ("delete the vault now", "delete the vault"),

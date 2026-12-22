@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/button'
 import { OUTLINE_BUTTON } from '@/components/settings/parts/chips'
 import { SwitchRow } from '@/components/settings/parts/switch-row'
 import type { CardOpening } from '@/components/settings/parts/use-card-state'
+import { WORKSPACE_CATEGORY, settingAnchor } from '@/components/settings/shell/settings-register'
 import { refusedLine } from '@/components/proactive/use-suggestion-card'
 import { useChangeProactiveSettings, useProactiveSettings } from '@/hooks/use-proactive-settings'
 import { CAPS_STORED_WRONG, DEFAULT_CAPS_CHANGE } from '@/lib/proactive/settings'
@@ -73,6 +74,7 @@ function ActingRows({ settings, readOnly }: { readonly settings: ProactiveSettin
       <SwitchRow
         label={WORKSPACE_SWITCH_LABEL} help={WORKSPACE_SWITCH_HELP} checked={settings.enabled} readOnly={readOnly}
         lockedReason={readOnly ? WHO_CAN_CHANGE : undefined} testId="proactive-switch"
+        id={settingAnchor(WORKSPACE_CATEGORY, 'proactive.enabled')}
         onSave={async (enabled) => { await change.mutateAsync({ enabled }) }}
       />
       {line && <p role="status" className="m-0 py-3 text-[12.5px] text-foreground" data-effective-mode={settings.effective_mode ?? undefined}>{line}</p>}

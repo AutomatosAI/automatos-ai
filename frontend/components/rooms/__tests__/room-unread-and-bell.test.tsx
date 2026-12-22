@@ -8,7 +8,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import React from 'react'
 import type { Room, RoomSummary } from '@/lib/rooms/types'
-import type { NotificationRow } from '@/hooks/use-notifications-api'
+import type { NotificationPages } from '@/hooks/use-notifications-api'
 
 const push = vi.hoisted(() => vi.fn())
 const markReadNotification = vi.hoisted(() => vi.fn())
@@ -20,29 +20,34 @@ const getRoomMessagesMock = vi.hoisted(() => vi.fn())
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }))
 vi.mock('@/hooks/use-notifications-api', () => ({
   useUnreadNotificationCount: () => ({ data: { count: 1 } }),
-  useNotifications: () => ({
-    isLoading: false,
-    data: {
-      notifications: [
-        {
-          id: 'n-room-1',
-          workspace_id: 'ws-1',
-          user_id: 2,
-          event_type: 'room_mention',
-          title: 'Ed mentioned you in Launch',
-          message: 'Please review the release checklist',
-          link_type: 'room',
-          link_id: 'room-42',
-          agent_id: null,
-          agent_name: null,
-          status: 'ok',
-          read_at: null,
-          dismissed_at: null,
-          created_at: new Date().toISOString(),
-        } satisfies NotificationRow,
-      ],
-    },
-  }),
+  useNotificationPages: () => ({
+    rows: [
+      {
+        id: 'n-room-1',
+        workspace_id: 'ws-1',
+        user_id: 2,
+        event_type: 'room_mention',
+        title: 'Ed mentioned you in Launch',
+        message: 'Please review the release checklist',
+        link_type: 'room',
+        link_id: 'room-42',
+        agent_id: null,
+        agent_name: null,
+        status: 'ok',
+        read_at: null,
+        dismissed_at: null,
+        created_at: new Date().toISOString(),
+      },
+    ],
+    total: 1,
+    loading: false,
+    failed: false,
+    hasMore: false,
+    loadingMore: false,
+    moreFailed: false,
+    showMore: vi.fn(),
+    retry: vi.fn(),
+  } satisfies NotificationPages),
   useMarkNotificationRead: () => ({ mutate: markReadNotification }),
   useMarkAllNotificationsRead: () => ({ mutate: vi.fn(), isLoading: false }),
   useDismissNotification: () => ({ mutate: vi.fn() }),

@@ -6,6 +6,7 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import type { useDatabaseKnowledge } from '@/hooks/use-database-knowledge'
+import { dateValue } from '@/lib/dashboards/format'
 
 export type DatabaseSource = ReturnType<typeof useDatabaseKnowledge>['sources'][number]
 
@@ -20,7 +21,10 @@ interface DatabaseSourcesCardProps {
   readonly onDelete: (source: { id: number; name: string }) => void
 }
 
-/** The Database section's head card: the connected sources, the one chosen, and Add Database. Moved unchanged. */
+/**
+ * The Database section's head card: the connected sources, the one chosen, and Add Database. When a source was last
+ * read is written as "25 Feb, 16:02" by the formatter the dashboards use (PRD-315 2.10).
+ */
 export function DatabaseSourcesCard({ sources, loading, activeId, onSelect, onSync, onAdd, onDelete }: DatabaseSourcesCardProps) {
   return (
     <Card className="glass-card">
@@ -84,7 +88,7 @@ export function DatabaseSourcesCard({ sources, loading, activeId, onSelect, onSy
                     <Badge variant="outline">{source.dialect}</Badge>
                   </div>
                   <p className="text-sm text-muted-foreground mb-2">
-                    {source.tables_count} tables • Last synced {source.last_synced}
+                    {source.tables_count} tables • Last synced {dateValue(source.last_synced, true)}
                   </p>
                 </button>
                 <div className="flex gap-2">

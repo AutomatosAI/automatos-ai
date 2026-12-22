@@ -12,6 +12,7 @@ import type { RowStatus } from '@/lib/proactive/types'
 export type RunState =
   | 'pending'
   | 'planning'
+  | 'replanning'
   | 'awaiting_approval'
   | 'running'
   | 'paused'
@@ -58,6 +59,8 @@ export interface MissionResponse extends RowStatus {
   parallel_groups: string[]
   has_synthesis_tasks: boolean
   created_by: string
+  /** Who that is, by name (PRD-315 2.5); the Missions list carries it. Null when no name could be read. */
+  created_by_name?: string | null
   /** Why the run stopped or paused (F153: a budget pause names the spend). */
   stop_reason?: string | null
   stop_detail?: string | null
@@ -240,6 +243,11 @@ export const RUN_STATE_CONFIG: Record<RunState, {
   },
   planning: {
     label: 'Planning',
+    color: 'text-[hsl(var(--info))]',
+    bgClass: 'bg-[hsl(var(--info))]/10 border-[hsl(var(--info))]/20',
+  },
+  replanning: {
+    label: 'Replanning',
     color: 'text-[hsl(var(--info))]',
     bgClass: 'bg-[hsl(var(--info))]/10 border-[hsl(var(--info))]/20',
   },

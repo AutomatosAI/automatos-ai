@@ -127,6 +127,9 @@ export function intervalLabel(minutes: number): string {
   return INTERVALS.find((option) => option.value === minutes)?.label ?? `Every ${minutes} minutes`
 }
 
+/** In place of the heartbeat's other rows while it is off. */
+export const HEARTBEAT_OFF_LINE = 'Its interval, active hours, time zone and checklist are set here while the heartbeat is on.'
+
 /** D19, D31: where the heartbeat's reports go, with a link to Notifications. */
 export const REPORTS_LABEL = 'Reports'
 export const REPORTS_LEAD = 'Heartbeat reports go where'

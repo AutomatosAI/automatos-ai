@@ -22,10 +22,28 @@ export const NO_PLAN = 'No plan'
 export const PLANS_TITLE = 'Plans'
 export const PLANS_LINE = 'Every plan, and what this workspace can do about each. You pay here, in this page.'
 
+/** The closed card's line: "You are on Pro. 4 plans". */
+export function plansSummary(current: string | null, count: number): string {
+  const plans = count === 1 ? '1 plan' : `${count} plans`
+  return current ? `You are on ${current}. ${plans}` : plans
+}
+
 export const PAYMENT_TITLE = 'Payment'
 export const PAYMENT_LINE = 'The card this workspace pays with, and its invoices.'
 
+/** Between the parts of a closed card's line. */
+export const SUMMARY_SEPARATOR = ' · '
+export const NO_CARD_SUMMARY = 'No card on file'
+export function invoicesSummary(count: number): string {
+  if (count === 0) return 'No invoices yet'
+  return count === 1 ? '1 invoice' : `${count} invoices`
+}
+
 export const LEDGER_TITLE = 'Credit ledger'
+export function movementsSummary(count: number): string {
+  if (count === 0) return 'No movements yet'
+  return count === 1 ? '1 movement' : `${count} movements`
+}
 
 export const CREDITS_TITLE = 'Credits'
 export const CREDITS_LOADING = loadingWords(CREDITS_TITLE)

@@ -8,12 +8,13 @@
  */
 import { InstallCard } from '@/components/settings/parts/settings-card'
 import { SwitchRow } from '@/components/settings/parts/switch-row'
+import { settingAnchor } from '@/components/settings/shell/settings-register'
 import { LoadFailed } from '@/components/shared/page/page-parts'
 import {
   INSTALL_CARD_LINE, INSTALL_CARD_TITLE, INSTALL_LOADING, INSTALL_READ_FAILED, INSTALL_ROW_MISSING,
   INSTALL_SWITCH_HELP, INSTALL_SWITCH_LABEL,
 } from './copy'
-import { enabledRow, isOn } from './install-rows'
+import { SOCIALS_CATEGORY, SOCIALS_ENABLED_KEY, enabledRow, isOn } from './install-rows'
 import type { InstallSocials } from './use-install-socials'
 
 const NOTE_CLASS = 'm-0 py-4 text-[13px] leading-normal text-muted-foreground'
@@ -39,6 +40,7 @@ function InstallRows({ install }: { readonly install: InstallSocials }) {
       checked={isOn(row)}
       onSave={install.saveSwitch}
       testId="socials-install-switch"
+      id={settingAnchor(SOCIALS_CATEGORY, SOCIALS_ENABLED_KEY)}
     />
   )
 }

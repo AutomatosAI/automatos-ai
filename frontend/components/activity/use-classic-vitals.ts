@@ -27,26 +27,25 @@ function activationItem(activation: Activation): StatItem {
 }
 
 function missionItem(mission: MissionRate): StatItem {
-  const missionTotal = mission?.total_executions ?? 0
-  const missionPct = missionTotal > 0 ? Math.round(mission?.value ?? 0) : 0
+  // The rate is of the finished ones (PRD-315 3.2), so the count beside it is of them too.
+  const finished = mission?.finished_executions ?? 0
+  const noRate = (mission?.total_executions ?? 0) > 0 ? 'None finished yet' : 'No missions yet'
   return {
     label: 'Mission success rate',
-    value: missionTotal > 0 ? `${missionPct}%` : '—',
-    change: missionTotal > 0 ? `${mission?.successful_executions ?? 0}/${missionTotal} missions` : 'No missions yet',
+    value: finished > 0 ? `${Math.round(mission?.value ?? 0)}%` : '—',
+    change: finished > 0 ? `${mission?.successful_executions ?? 0} of ${finished} finished` : noRate,
     icon: CheckCircle2,
     iconColor: 'text-[hsl(var(--success))]',
   }
 }
 
 function errorsItem(errors: Errors): StatItem {
-  const errorTotal = errors?.total ?? 0
-  const worstSubsystem = errors?.by_subsystem?.length
-    ? [...errors.by_subsystem].sort((a, b) => b.count - a.count)[0]
-    : null
+  // The failed runs and tasks the Activity tab lists for the same day (PRD-315 3.1), not the server's error log.
+  const errorTotal = errors?.failures?.total ?? 0
   return {
-    label: 'Error rate by subsystem',
+    label: 'Errors',
     value: errorTotal,
-    change: errorTotal > 0 && worstSubsystem ? `${worstSubsystem.subsystem} (${worstSubsystem.count}) · 24h` : 'None · 24h',
+    change: errorTotal > 0 ? 'Failed runs and tasks · 24h' : 'None · 24h',
     icon: AlertTriangle,
     iconColor: errorTotal > 0 ? 'text-destructive' : 'text-[hsl(var(--success))]',
   }

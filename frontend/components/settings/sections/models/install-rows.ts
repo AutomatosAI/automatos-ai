@@ -20,12 +20,14 @@ export type TierCategory = typeof ORCHESTRATOR_CATEGORY | typeof SYSTEM_CATEGORY
 
 export const PROVIDER_KEY = 'provider'
 export const MODEL_KEY = 'model'
+export const TEMPERATURE_KEY = 'temperature'
+export const DIMENSIONS_KEY = 'dimensions'
 export const RERANK_ENABLED_KEY = 'rerank_enabled'
 export const RERANK_MODEL_KEY = 'rerank_model'
 
 /** The rows each card draws, in order; the tiers' provider and model are one model field. */
-export const TIER_VALUE_KEYS: readonly string[] = ['temperature', 'max_tokens']
-export const EMBEDDING_KEYS: readonly string[] = [PROVIDER_KEY, MODEL_KEY, 'dimensions', 'chunk_size', 'cache_dir']
+export const TIER_VALUE_KEYS: readonly string[] = [TEMPERATURE_KEY, 'max_tokens']
+export const EMBEDDING_KEYS: readonly string[] = [PROVIDER_KEY, MODEL_KEY, DIMENSIONS_KEY, 'chunk_size', 'cache_dir']
 
 const ON_TEXT = 'true'
 const OFF_TEXT = 'false'

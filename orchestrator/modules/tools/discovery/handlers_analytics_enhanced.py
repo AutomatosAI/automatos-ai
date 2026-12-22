@@ -26,42 +26,12 @@ def _utc_now() -> datetime:
 
 
 async def get_success_rate(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """Agent success rate with 7-day trend."""
-    from core.models import WorkflowExecution
+    """The workspace's Mission success rate, with a 7-day trend: the figures the Command Center's card shows
+    (``services.mission_stats``, PRD-315 3.2), so an agent and the page say the same."""
+    from services.mission_stats import success_card
 
     try:
-        total = db.query(func.count(WorkflowExecution.id)).filter(
-            WorkflowExecution.workspace_id == workspace_id,
-        ).scalar() or 0
-
-        successful = db.query(func.count(WorkflowExecution.id)).filter(
-            WorkflowExecution.workspace_id == workspace_id,
-            WorkflowExecution.status == "completed",
-        ).scalar() or 0
-
-        success_rate = round((successful / total * 100) if total > 0 else 0, 1)
-
-        week_ago = _utc_now() - timedelta(days=7)
-        week_total = db.query(func.count(WorkflowExecution.id)).filter(
-            WorkflowExecution.workspace_id == workspace_id,
-            WorkflowExecution.started_at >= week_ago,
-        ).scalar() or 0
-
-        week_successful = db.query(func.count(WorkflowExecution.id)).filter(
-            WorkflowExecution.workspace_id == workspace_id,
-            WorkflowExecution.status == "completed",
-            WorkflowExecution.started_at >= week_ago,
-        ).scalar() or 0
-
-        week_rate = round((week_successful / week_total * 100) if week_total > 0 else 0, 1)
-
-        return {
-            "success": True,
-            "value": success_rate,
-            "trend": round(success_rate - week_rate, 1),
-            "total_executions": total,
-            "successful_executions": successful,
-        }
+        return {"success": True, **success_card(db, workspace_id)}
     except Exception as e:
         logger.error("get_success_rate failed: %s", e, exc_info=True)
         return {"success": False, "error": ANALYTICS_READ_FAILED}

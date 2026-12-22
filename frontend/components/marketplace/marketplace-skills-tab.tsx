@@ -8,12 +8,10 @@ import {
   Loader2,
   Download,
   Trash2,
-  Search,
 } from 'lucide-react'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Separator } from '@/components/ui/separator'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
 import { StatusBadge, PremiumIcon } from '@/components/shared'
 import { ViewToggle } from '@/components/shared/view-toggle'
 import { useViewMode } from '@/hooks/use-view-mode'
@@ -68,7 +66,6 @@ export function MarketplaceSkillsTab({ searchQuery, workspaceId }: MarketplaceSk
   const [loading, setLoading] = useState(true)
   const [enabling, setEnabling] = useState<number | null>(null)
   const [disabling, setDisabling] = useState<number | null>(null)
-  const [localSearch, setLocalSearch] = useState('')
   // A fresh install has no skills. Admins (the local operator is super_admin)
   // get a one-click import of the free baseline library from the empty state.
   const [showImport, setShowImport] = useState(false)
@@ -152,7 +149,7 @@ export function MarketplaceSkillsTab({ searchQuery, workspaceId }: MarketplaceSk
 
   // Client-side search filter (matches plugin tab pattern)
   const filteredAvailable = useMemo(() => {
-    const query = (searchQuery || localSearch).toLowerCase().trim()
+    const query = searchQuery.toLowerCase().trim()
     if (!query) return available.filter(s => !s.is_enabled)
 
     return available
@@ -164,7 +161,7 @@ export function MarketplaceSkillsTab({ searchQuery, workspaceId }: MarketplaceSk
           s.category?.toLowerCase().includes(query) ||
           (s.tags || []).some(t => t.toLowerCase().includes(query))
       )
-  }, [available, searchQuery, localSearch])
+  }, [available, searchQuery])
 
   const enabledIds = new Set(enabled.map(s => s.skill_id))
 
@@ -223,16 +220,8 @@ export function MarketplaceSkillsTab({ searchQuery, workspaceId }: MarketplaceSk
         </div>
       </div>
 
-      {/* Search + View Toggle */}
-      <div className="flex items-center justify-between gap-4">
-        <div className="flex gap-2 flex-1">
-          <Input
-            placeholder="Search skills..."
-            value={localSearch}
-            onChange={e => setLocalSearch(e.target.value)}
-            className="bg-secondary/50 border-secondary"
-          />
-        </div>
+      {/* The page's search box covers this tab (PRD-315 2.35) */}
+      <div className="flex items-center justify-end">
         <ViewToggle value={viewMode} onChange={setViewMode} />
       </div>
 
@@ -248,11 +237,11 @@ export function MarketplaceSkillsTab({ searchQuery, workspaceId }: MarketplaceSk
           </div>
           <h3 className="text-lg font-semibold mb-2">No skills found</h3>
           <p className="text-muted-foreground mb-4">
-            {(searchQuery || localSearch)
-              ? `No skills match "${searchQuery || localSearch}"`
+            {searchQuery
+              ? `No skills match "${searchQuery}"`
               : `No marketplace skills yet. Start with the free baseline skills at ${BASELINE_SKILLS_REPO_LABEL} — Capabilities › Plugins › Import from GitHub.`}
           </p>
-          {isAdmin && !(searchQuery || localSearch) && (
+          {isAdmin && !searchQuery && (
             <Button size="sm" onClick={() => setShowImport(true)}>
               Import the baseline skills
             </Button>

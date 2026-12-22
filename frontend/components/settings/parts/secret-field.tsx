@@ -44,6 +44,8 @@ export interface SecretFieldProps {
   readonly readOnly?: boolean
   readonly lockedReason?: string
   readonly testId?: string
+  /** What a link to this setting names (`settingAnchor`). */
+  readonly id?: string
 }
 
 interface StatusProps {
@@ -98,7 +100,7 @@ export function SecretField(props: SecretFieldProps) {
 
   return (
     <SettingRow
-      label={label} help={props.help} keyName={props.keyName} lockedReason={lockedReason} testId={props.testId}
+      label={label} help={props.help} keyName={props.keyName} lockedReason={lockedReason} testId={props.testId} id={props.id}
       control={(
         <>
           <SavedWord save={saving} />

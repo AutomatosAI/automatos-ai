@@ -5,21 +5,23 @@ import { Cloud, Upload } from 'lucide-react'
 
 import { Card } from '@/components/ui/card'
 import { useCloudConnections } from '@/hooks/use-cloud-storage'
+import { useDocumentTotals } from '@/hooks/use-document-lists'
 
 import { ProviderCards } from '../provider-cards'
 
 import type { OpenedProvider } from './document-provider-view'
-import type { BackendDocument } from './types'
 
 type CardProvider = ComponentProps<typeof ProviderCards>['providers'][number]
 
 interface DocumentsLibraryTabProps {
-  readonly documents: readonly BackendDocument[]
+  /** The page's team filter, or null for all teams: the storage card counts the documents it lists. */
+  readonly team: string | null
   readonly onOpenProvider: (provider: OpenedProvider) => void
 }
 
 /** The Library tab: Automatos storage and each connected cloud app, as cards. Moved from document-management.tsx. */
-export function DocumentsLibraryTab({ documents, onOpenProvider }: DocumentsLibraryTabProps) {
+export function DocumentsLibraryTab({ team, onOpenProvider }: DocumentsLibraryTabProps) {
+  const { data: totals } = useDocumentTotals(team)
   const { data: cloudConnections = [], isLoading: cloudConnectionsLoading, error: cloudConnectionsError } = useCloudConnections()
 
   return (
@@ -55,8 +57,8 @@ export function DocumentsLibraryTab({ documents, onOpenProvider }: DocumentsLibr
             color: 'text-info',
             connected: true,
             stats: {
-              documentCount: documents.length,
-              chunkCount: documents.reduce((sum, d) => sum + (d.chunk_count || 0), 0),
+              documentCount: totals?.total,
+              chunkCount: totals?.chunks,
               syncStatus: 'idle',
             }
           },

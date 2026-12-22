@@ -137,6 +137,22 @@ export const SETTINGS_REGISTER: readonly RegisterSetting[] = Object.freeze([
   { category: "workspace", key: "voice_live.retell_voice_id", section: "voice", label: "Voice", advanced: false },
 ] satisfies readonly RegisterSetting[])
 
+/**
+ * The settings no page draws, by anchor: only the API reads and writes them, so a search does not offer them
+ * (PRD-315 1.11). One that gets a row must leave this list (`__tests__/setting-anchors.test.tsx`).
+ */
+export const SETTINGS_WITH_NO_ROW: readonly string[] = Object.freeze([
+  settingAnchor(WORKSPACE_CATEGORY, 'socials.media_monthly_cap_usd'),
+  settingAnchor(WORKSPACE_CATEGORY, 'socials.series_approval'),
+])
+
+/** The settings a search finds: each has a name, and a row to land on. */
+export function searchedSettings(): readonly RegisterSetting[] {
+  return SETTINGS_REGISTER.filter(({ category, key, label }) => (
+    label.trim() !== '' && !SETTINGS_WITH_NO_ROW.includes(settingAnchor(category, key))
+  ))
+}
+
 /** The system-settings rows the register puts in a section's Advanced card. */
 export function advancedSettingsOf(section: SettingsSectionId): readonly RegisterSetting[] {
   return SETTINGS_REGISTER.filter((entry) => entry.section === section && entry.advanced && entry.category !== WORKSPACE_CATEGORY)

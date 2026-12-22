@@ -21,7 +21,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 vi.mock('@/components/workspace-provider', () => ({ useWorkspaceOptional: () => ({ workspace: { id: 'ws-1' } }) }))
 vi.mock('@/hooks/use-model-policy', () => ({ useModelPolicy: () => ({ locked: false }) }))
-vi.mock('@/components/settings/what-auto-depends-on', () => ({ WhatAutoDependsOn: () => null }))
+vi.mock('@/components/settings/what-auto-depends-on', () => import('./depends-on-double'))
 vi.mock('@/components/models/model-field', () => ({
   ModelField: (props: {
     label: string
@@ -62,6 +62,7 @@ function readWith(dashboards: typeof STRONGER | null, stored: readonly string[] 
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
   Object.values(api).forEach((mock) => mock.mockReset())
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
 })

@@ -20,6 +20,8 @@ import { isChoosable } from './model-types'
 import type { CatalogModel } from './model-types'
 import { canTick, isPicked } from './pick-mode'
 import type { PickMode } from './pick-mode'
+import { reasonWords } from './reason-words'
+import type { KeyPermission } from './use-key-permission'
 
 const ROW_CLASS = 'flex items-start gap-3 rounded-2xl border border-border/30 bg-secondary/20 p-3 transition-colors'
 
@@ -27,9 +29,11 @@ interface RowMetaProps {
   id: string
   model: CatalogModel
   picked: boolean
+  /** Why it cannot be chosen, in words; null when it can. */
+  reason: string | null
 }
 
-function RowMeta({ id, model, picked }: RowMetaProps) {
+function RowMeta({ id, model, picked, reason }: RowMetaProps) {
   const pays = whoPaysLabel(model.who_pays)
   const facts = [shortFacts(model), pays].filter(Boolean).join(' · ')
   return (
@@ -55,10 +59,10 @@ function RowMeta({ id, model, picked }: RowMetaProps) {
           {model.note.message}
         </span>
       )}
-      {model.not_choosable_reason && (
+      {reason && (
         <span className="flex items-start gap-1 text-xs text-warning" data-testid="model-reason">
           <AlertTriangle className="mt-0.5 h-3 w-3 shrink-0" aria-hidden="true" />
-          {model.not_choosable_reason.message}
+          {reason}
         </span>
       )}
     </span>
@@ -68,6 +72,7 @@ function RowMeta({ id, model, picked }: RowMetaProps) {
 interface ModelRowProps {
   model: CatalogModel
   mode: PickMode
+  permission: KeyPermission
   onDetails: (model: CatalogModel) => void
 }
 
@@ -108,9 +113,10 @@ function PickButton({ model, mode, metaId }: { model: CatalogModel; mode: Extrac
   )
 }
 
-export function ModelRow({ model, mode, onDetails }: ModelRowProps) {
+export function ModelRow({ model, mode, permission, onDetails }: ModelRowProps) {
   const metaId = `${useId()}-meta`
   const picked = isPicked(mode, model)
+  const reason = model.not_choosable_reason ? reasonWords(model.not_choosable_reason, mode, permission) : null
   return (
     <li
       className={cn(ROW_CLASS, picked ? 'border-primary/40' : 'hover:border-primary/40')}
@@ -123,7 +129,7 @@ export function ModelRow({ model, mode, onDetails }: ModelRowProps) {
         {mode.kind === 'one'
           ? <PickButton model={model} mode={mode} metaId={metaId} />
           : <span className="block text-sm font-medium">{model.display_name}</span>}
-        <RowMeta id={metaId} model={model} picked={picked} />
+        <RowMeta id={metaId} model={model} picked={picked} reason={reason} />
       </div>
       <Button
         type="button"

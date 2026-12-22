@@ -97,6 +97,7 @@ function saveBar() {
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
   Object.values(api).forEach((fn) => fn.mockReset())
   world.role = 'owner'
   world.push.mockReset()
@@ -139,6 +140,22 @@ describe('folded shut until opened', () => {
     fireEvent.click(header())
     await screen.findAllByTestId('advanced-row')
     expect(api.read).toHaveBeenCalledTimes(1)
+  })
+
+  it('comes back open when it was left open, each section with its own memory (PRD-315 1.10)', async () => {
+    api.read.mockResolvedValue(readOf())
+    const { unmount } = show(<AdvancedCard section="limits" isOperator />)
+    fireEvent.click(header())
+    await screen.findAllByTestId('advanced-row')
+    unmount()
+
+    const other = show(<AdvancedCard section="auto" isOperator />)
+    expect(header()).toHaveAttribute('aria-expanded', 'false')
+    other.unmount()
+
+    show(<AdvancedCard section="limits" isOperator />)
+    expect(header()).toHaveAttribute('aria-expanded', 'true')
+    expect(await screen.findAllByTestId('advanced-row')).not.toHaveLength(0)
   })
 
   it("draws the section's rows the register marks advanced, and no other", async () => {

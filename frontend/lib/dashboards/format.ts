@@ -63,6 +63,8 @@ const NO_ZONE = /^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/
 /** A day with no time is the same day everywhere: read and written in UTC, so it never moves a day. */
 export const DAY_ZONE = 'UTC'
 const DATE_STYLES: ReadonlySet<string> = new Set(['date', 'datetime'])
+/** How a moment is written when nothing says how: "21 Dec, 09:00" (PRD-315 2.10). */
+export const MOMENT_FORMAT: ValueFormat = Object.freeze({ style: 'datetime' })
 
 type DurationUnit = 'second' | 'minute' | 'hour' | 'day'
 
@@ -146,6 +148,11 @@ export function readsAsDay(value: unknown): value is string {
 /** True for text that is a day and a time of day, as "2026-12-07T09:00:21.660632+00:00". */
 export function readsAsMoment(value: unknown): value is string {
   return typeof value === 'string' && DATE_AND_TIME.test(value) && readTime(value) !== null
+}
+
+/** The format a lone value is written by: its own, or `MOMENT_FORMAT` for a moment that came with none. */
+export function formatFor(value: unknown, format?: ValueFormat): ValueFormat | undefined {
+  return format === undefined && readsAsMoment(value) ? MOMENT_FORMAT : format
 }
 
 /** What a value is written as when a date style cannot read it: text as given, a number as its digits, else nothing. */

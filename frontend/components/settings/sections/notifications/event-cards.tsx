@@ -23,6 +23,8 @@ import {
 import type { NotificationEventGroup, NotificationEvents, RowChange, RowEdits, RowState } from './notification-events'
 
 const EVENTS_PART_ID = 'notification-events'
+/** Where the open cards are kept in this browser. */
+const KEPT_AS = 'settings.notifications'
 
 interface GroupCardProps {
   readonly group: NotificationEventGroup
@@ -71,7 +73,7 @@ export interface EventCardsProps {
 export function EventCards({ events, prefs, readOnly, onSave }: EventCardsProps) {
   const [edits, setEdits] = useState<RowEdits>(NO_EDITS)
   const ids = useMemo(() => events.groups.map((group) => group.id), [events.groups])
-  const cards = useCardState(ids, 'closed')
+  const cards = useCardState(ids, 'closed', KEPT_AS)
   const changed = changedGroupIds(events.groups, edits)
   useDraftPart({
     id: EVENTS_PART_ID,

@@ -1,5 +1,5 @@
 {
-  "route_count": 1222,
+  "route_count": 1223,
   "routes": [
     {
       "method": "GET",
@@ -1980,6 +1980,10 @@
     {
       "method": "GET",
       "path": "/api/marketplace/items"
+    },
+    {
+      "method": "GET",
+      "path": "/api/marketplace/items/count"
     },
     {
       "method": "GET",

@@ -22,6 +22,8 @@ export const OFF_HELP =
 export const HOSTS_TITLE = 'Computers'
 export const HOSTS_LINE = 'The computers paired to run sessions, and the command-line tools each one offers.'
 export const NO_HOSTS = 'No computer paired yet.'
+/** The closed card's line (PRD-315 1.15), with `hostsSummary` (./session-mode-state.ts) for the paired ones. */
+export const NO_HOSTS_SUMMARY = 'No computer paired yet'
 export const NOT_RUNNING_HINT = 'A paired computer that is not running: start it with make cli-host from the repository.'
 
 // Connect Claude Code
@@ -34,6 +36,8 @@ export const CONNECT_STEPS: readonly string[] = [
 ]
 export const HOST_NAME_LABEL = 'Name for this machine (optional)'
 export const GET_CODE = 'Get a pairing code'
+/** The closed card's line for someone who may only read: there is no button to get a code. */
+export const CONNECT_READ_ONLY_SUMMARY = 'How to pair a computer'
 export const GETTING_CODE = 'Getting a pairing code…'
 export const CODE_LINE = 'One-time code, valid for ten minutes. Run this on the machine that will run your sessions:'
 export const CODE_FAILED = 'No pairing code was issued. Try again in a moment.'

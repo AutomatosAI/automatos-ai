@@ -52,6 +52,21 @@ describe('TicketApprovals', () => {
     expect(container).toBeEmptyDOMElement()
   })
 
+  // PRD-315 2.1: the server takes a late answer to a ticket's approval, and it may be all that releases the ticket.
+  it('keeps one that was not answered in time, and says it is late', () => {
+    pending.grants = [{ id: 11, reason: 'Send the price list', subject_type: 'board_task', subject_id: '760', stopped_waiting: 'expired' }]
+    render(<TicketApprovals taskId="760" />)
+    expect(screen.getByText('Not answered in time. You can still decide.')).toBeInTheDocument()
+    expect(screen.queryByText('Waiting for your approval')).toBeNull()
+    expect(screen.getByText('Send the price list')).toBeInTheDocument()
+  })
+
+  it('leaves out one whose ticket was cancelled or closed', () => {
+    pending.grants = [{ id: 11, reason: 'Send the price list', subject_type: 'board_task', subject_id: '760', stopped_waiting: 'ticket_ended' }]
+    const { container } = render(<TicketApprovals taskId="760" />)
+    expect(container).toBeEmptyDOMElement()
+  })
+
   it('renders nothing for a ticket with no pending approval', () => {
     pending.grants = [{ id: 13, reason: 'Another ticket', subject_type: 'board_task', subject_id: '7' }]
     const { container } = render(<TicketApprovals taskId="760" />)

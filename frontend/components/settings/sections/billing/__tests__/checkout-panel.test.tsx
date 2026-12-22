@@ -27,6 +27,7 @@ import {
   answerBillingReads,
   answerBillingWrites,
   httpError,
+  leaveCardsOpen,
   ledgerPage,
   renderWithClient,
 } from './billing-fixtures'
@@ -72,6 +73,8 @@ async function openProCheckout(plans: BillingPlans = BETA_ADMIN) {
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
+  leaveCardsOpen()
   requestMock.mockReset()
   postMock.mockReset()
   assign.mockReset()

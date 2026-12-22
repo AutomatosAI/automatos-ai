@@ -81,6 +81,11 @@ export function validMonths(days: number): number {
   return Math.max(1, Math.round((days * MONTHS_PER_YEAR) / DAYS_PER_YEAR))
 }
 
+/** The last renewal was not paid: the workspace is asked to update its card. */
+export function isPastDue({ status }: Pick<BillingSubscription, 'status'>): boolean {
+  return status === 'past_due' || status === 'unpaid'
+}
+
 /** The line under the plan name: the subscription's state in plain words. */
 export function subscriptionNotice(
   subscription: BillingSubscription,
@@ -88,7 +93,7 @@ export function subscriptionNotice(
   periodEnd: string | null,
 ): StatusNotice {
   const { status } = subscription
-  if (status === 'past_due' || status === 'unpaid') return { tone: 'warning', text: PAST_DUE_NOTICE }
+  if (isPastDue(subscription)) return { tone: 'warning', text: PAST_DUE_NOTICE }
   if (subscription.cancel_at_period_end && periodEnd) return { tone: 'warning', text: `Ends on ${formatDay(periodEnd)}.` }
   if (status === 'active' || status === 'trialing') {
     return { tone: 'ok', text: periodEnd ? `Active · renews on ${formatDay(periodEnd)}.` : 'Active.' }

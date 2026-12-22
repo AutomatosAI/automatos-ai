@@ -14,6 +14,7 @@ interface MissionCardProps {
 const STATE_TO_TONE: Record<RunState, Tone> = {
   pending: 'muted',
   planning: 'info',
+  replanning: 'info',
   awaiting_approval: 'warn',
   running: 'run',
   paused: 'info',
@@ -27,6 +28,7 @@ const STATE_TO_TONE: Record<RunState, Tone> = {
 const STATE_LABEL: Record<RunState, string> = {
   pending: 'PENDING',
   planning: 'PLANNING',
+  replanning: 'REPLANNING',
   awaiting_approval: 'NEEDS APPROVAL',
   running: 'RUNNING',
   paused: 'PAUSED',
@@ -37,18 +39,8 @@ const STATE_LABEL: Record<RunState, string> = {
   cancelled: 'CANCELLED',
 }
 
-const STATE_CTA: Record<RunState, string> = {
-  pending: 'Open',
-  planning: 'Watch',
-  awaiting_approval: 'Approve',
-  running: 'Watch live',
-  paused: 'Resume',
-  verifying: 'Watch',
-  awaiting_human: 'Take call',
-  completed: 'Review',
-  failed: 'Re-plan',
-  cancelled: 'Open',
-}
+/** What the card's button says: a click anywhere on the card opens the Mission, and that is all it does (PRD-315 2.31). */
+const OPEN_LABEL = 'Open'
 
 function shortId(id: string) {
   // M-2027 style: take first 4 alphanumerics after a dash, or trim 8 chars.
@@ -75,7 +67,6 @@ function fmtTokens(n: number) {
 export function MissionCard({ mission, onOpen }: MissionCardProps) {
   const tone = STATE_TO_TONE[mission.state]
   const label = STATE_LABEL[mission.state]
-  const cta = STATE_CTA[mission.state]
 
   const stateClass =
     mission.state === 'awaiting_approval' || mission.state === 'awaiting_human'
@@ -180,7 +171,7 @@ export function MissionCard({ mission, onOpen }: MissionCardProps) {
             pointerEvents: 'none',
           }}
         >
-          {cta}
+          {OPEN_LABEL}
           <ArrowRight style={{ width: 11, height: 11 }} />
         </span>
       </div>

@@ -28,6 +28,10 @@ type, and the host contract stays 1.1.0.
   changes nothing, and a theme already built keeps loading on this host. `useAgentStats` stays, for a theme's own
   page; the core page draws no counts.
 
+- **pages/assignments: a correction (PRD-315).** `MissionRunState` now lists `replanning`, which a Mission's `state`
+  could already be: Auto is planning it again after a step failed. No value changed and no name was added, so the
+  version stays 1.8.0. A theme with a table keyed by every state adds this one.
+
 ## 1.7.0
 
 Conversations of several people and agents (PRD-289, rooms). Three types are added, and every new field is optional;

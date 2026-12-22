@@ -29,8 +29,48 @@ It is separate from the Python scenario runner in `e2e/` (`e2e/run.py`), which i
    the lane's one backend, switches it on, and removes it again (PRD-288). The Wave 3 spec's module also
    keeps records and ships described pages; its records are deleted before the package goes. The
    `@changes` spec adds an Executor, an approval key and a ticket, and takes them away again (PRD-316).
-7. On a failure, uploads the Playwright report, traces, screenshots, videos and the backend and
+7. Runs the `@lengths` spec in a step of its own (below), right after the main run and before the
+   `@modules` and `@changes` specs, and uploads a picture of every page it opened as `page-pictures`, on every run.
+8. On a failure, uploads the Playwright report, traces, screenshots, videos and the backend and
    frontend server logs as `browser-e2e-report` (kept 7 days).
+
+## Page lengths and page pictures (PRD-315)
+
+`specs/page-lengths.spec.ts` (`@lengths`, Chromium, one worker) stops a page from growing back. It opens
+each page in `support/page-lengths/pages.ts` with a busy workspace's data, measures its length and fails
+when the page is over its limit. A length is in screens: everything the page's own scroller holds, divided
+by what it shows at 1440 x 900. 1.0 fits in the window; 2.0 has a second screen under it. Most pages
+scroll in a box beside the menu, not in the window, so `measure.ts` finds that box: it scrolls up and
+down, takes at least half the window each way, and has the most in it. Before it measures, the spec waits
+for the page's own cards with the sample data in them, so an empty or failed page never passes. It also
+opens each page at 390 x 844 and fails when the page scrolls sideways.
+
+Three more tests in the same spec hold what the short pages rest on: Governance shows only the approvals a
+person can still act on, and its Expired group has no button that acts on one; a link to a provider with no
+key opens that provider's card on Models; a card opened on Auto is still open after a reload.
+
+Only the reads that make a page long are answered by the spec (`page.route`); the session, the menu and
+the settings come from the real backend. The sample data is in `support/page-lengths/`, one file per
+subject, with invented names only.
+
+**The pictures.** The run's page on GitHub lists `page-pictures` under Artifacts, also when every spec
+passed (kept 7 days). Download it and open:
+
+- `<page>-desktop-light.png` and `<page>-desktop-dark.png`: the whole page at 1440 wide;
+- `<page>-phone-light.png` and `<page>-phone-dark.png`: the whole page at 390 wide;
+- `lengths.md`: each page's length beside its limit. The run's summary shows the same table.
+
+A picture shows all of a page, below the first screen too: the window is made as tall as the page before
+the picture is taken. So a bar that is fixed to the foot of the window is drawn at the foot of the picture.
+The top 900 pixels of a desktop picture (844 on a phone) are what a person sees first. The data is made
+up, so look at what is drawn and where, not at the figures.
+
+**To add a page,** add a `LongPage` to `pages.ts`: its address, its limit, its sample data, and the card
+that must be drawn before it is measured. When a page is over its limit, fold it or page it
+(`docs/frontend-architecture/page-rules.md`). A limit goes up only when the PRD that set it changes.
+
+Settings > Billing has a limit in PRD-315 and no test here: its plans and ledger are read only in the
+hosted build, and this lane runs the local one.
 
 ## Play from the Design Kit (PRD-261 A-17a)
 
@@ -223,6 +263,8 @@ Every test carries one tag through the `tag` option, for example
   repository, so `support/executor.ts` makes its calls with a server key, and checks the signature from
   the public key alone, as the Executor does. The spec also checks that a key the Executor does not
   know gives no button, and that the plain approve route refuses the change.
+- `@lengths`: each page is at most as long as its limit, and has no sideways scroll on a phone (above).
+  Selected only by the workflow's own step for it, never by the main run's `--grep`.
 - `@off` — a fresh browser on Studio, and a browser on either core style's cookie, loads none of the
   theme host, and the server sends a page a ThemeSlot page entry wraps (`/agents`, `/chat`,
   `/deliverables`) with one shell of its style, in no outlined boundary. CI traces caught `/agents` and `/chat` coming down twice before the change;
@@ -249,7 +291,8 @@ workflow's `paths:` list: the root layout, the pages and components PRD-261 Phas
 the Q3 pages, the theme host, the looks pages, the Style axis files, the theme routes and services
 on the backend; since A-17b also the chat code the Play specs read through the SDK, `lib/chat/` and
 `components/widgets/`; since B-03h the web app's host file the kit's CLI reads,
-`app/automatos-host.json/`), `next.config.js`, the middleware, the frontend's package files, the
+`app/automatos-host.json/`; since PRD-315 all of Settings, the Command Center, the model list and
+`app/globals.css`, whose pages the `@lengths` spec measures), `next.config.js`, the middleware, the frontend's package files, the
 compose boot files and this folder. Builtin Play's folders left the list when W-A8 deleted them
 (A-19f4): Play is the kit's now, and the lane installs it from `KIT_REF`. It does not watch the
 rest of the backend or the other pages, so a change there can break the lane without running it.

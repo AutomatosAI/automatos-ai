@@ -15,19 +15,15 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Skeleton } from '@/components/ui/skeleton'
-
-interface Recommendation {
-  id: string
-  type: 'cost' | 'performance' | 'document' | 'quota'
-  title: string
-  description: string
-  impact: string
-  action?: string
-}
+import type { Recommendation } from '@/hooks/unified-analytics/recommendations'
+import { FiguresFailed } from './read-failed'
 
 interface Props {
   recommendations: Recommendation[]
   isLoading: boolean
+  /** The read behind the suggestions failed: that is not "no insights yet". */
+  failed?: boolean
+  onRetry: () => void
 }
 
 interface TypeStyles {
@@ -70,7 +66,7 @@ const typeConfig: Record<Recommendation['type'], TypeStyles> = {
   },
 }
 
-export function AnalyticsRecommendations({ recommendations, isLoading }: Props) {
+export function AnalyticsRecommendations({ recommendations, isLoading, failed = false, onRetry }: Props) {
   const [dismissed, setDismissed] = useState<Set<string>>(new Set())
 
   const visible = recommendations.filter(r => !dismissed.has(r.id))
@@ -90,6 +86,10 @@ export function AnalyticsRecommendations({ recommendations, isLoading }: Props) 
     )
   }
 
+  if (failed) {
+    return <Card className="glass-card"><FiguresFailed what="Recommendations" onRetry={onRetry} /></Card>
+  }
+
   if (visible.length === 0) {
     return (
       <Card className="glass-card">
@@ -97,7 +97,7 @@ export function AnalyticsRecommendations({ recommendations, isLoading }: Props) 
           <Sparkles className="w-10 h-10 mx-auto text-green-400 mb-3" />
           <p className="font-medium">No insights yet</p>
           <p className="text-sm text-muted-foreground mt-1">
-            Insights will appear as usage data is collected from chats, recipes, and workflows.
+            Insights will appear as usage data is collected from chats, Playbooks and Missions.
           </p>
         </CardContent>
       </Card>

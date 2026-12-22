@@ -28,6 +28,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { ListEnd } from '@/components/shared/list-end'
 import { ViewToggle } from '@/components/shared/view-toggle'
 import { useViewMode } from '@/hooks/use-view-mode'
 
@@ -48,7 +49,12 @@ interface LocalDocument {
 const PARTIAL_HINT = "Part of this file's text did not make it into the knowledge base — agents cannot find what is missing. Upload the file again to index it in full, then remove this copy."
 
 interface LocalStorageBrowserProps {
+  /** The documents loaded so far; `total` is how many there are, once the server has counted. */
   documents: LocalDocument[]
+  total?: number
+  hasMore: boolean
+  loadingMore: boolean
+  onShowMore: () => void
   onBack: () => void
   onUpload: () => void
   onViewDetails: (id: number) => void
@@ -67,8 +73,23 @@ const typeIcons: Record<string, any> = {
   xml: File
 }
 
+/** What an empty list says: a search covers only the documents loaded, so it says so while there are more. */
+function emptyText(searching: boolean, loaded: number, hasMore: boolean): string {
+  if (!searching) return 'No documents uploaded yet'
+  return hasMore ? `No match in the ${loaded.toLocaleString()} documents shown so far` : 'No files match your search'
+}
+
+/** "Documents (1,942)"; without a number while it is not known how many there are (PRD-315 3.3). */
+function listTitle(count: number | null): string {
+  return count === null ? 'Documents' : `Documents (${count.toLocaleString()})`
+}
+
 export function LocalStorageBrowser({
   documents,
+  total,
+  hasMore,
+  loadingMore,
+  onShowMore,
   onBack,
   onUpload,
   onViewDetails,
@@ -152,7 +173,7 @@ export function LocalStorageBrowser({
       {/* Search + Team Filter + View Toggle */}
       <div className="flex items-center gap-3">
         <div className="relative flex-1">
-          <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+          <Search className="pointer-events-none z-10 absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-muted-foreground" />
           <Input
             placeholder="Search files..."
             value={searchTerm}
@@ -187,7 +208,7 @@ export function LocalStorageBrowser({
         <CardHeader>
           <CardTitle className="text-lg flex items-center gap-2">
             <File className="w-5 h-5 text-warning" />
-            Documents ({filteredDocuments.length})
+            {listTitle(searchTerm ? filteredDocuments.length : total ?? (hasMore ? null : filteredDocuments.length))}
           </CardTitle>
         </CardHeader>
         <CardContent>
@@ -195,7 +216,7 @@ export function LocalStorageBrowser({
             <div className="text-center py-12">
               <File className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
               <p className="text-muted-foreground">
-                {searchTerm ? 'No files match your search' : 'No documents uploaded yet'}
+                {emptyText(searchTerm !== '', documents.length, hasMore)}
               </p>
               {!searchTerm && (
                 <Button onClick={onUpload} className="mt-4">
@@ -403,6 +424,7 @@ export function LocalStorageBrowser({
               </AnimatePresence>
             </div>
           )}
+          <ListEnd shown={documents.length} total={total} filtered={searchTerm !== ''} hasMore={hasMore} busy={loadingMore} onMore={onShowMore} />
         </CardContent>
       </Card>
     </div>

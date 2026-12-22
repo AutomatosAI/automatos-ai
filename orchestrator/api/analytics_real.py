@@ -76,58 +76,16 @@ class PerformanceEnhancements(BaseModel):
 
 @ws_router.get("/dashboard/success-rate")
 def get_agent_success_rate(ctx: RequestContext = Depends(get_request_context_hybrid), db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """Get agent success rate percentage with trend (UNION: workflows + missions)"""
+    """The workspace's Missions since the start: how many, how many finished, and the share of the finished that
+    completed, from ``services.mission_stats`` (PRD-315 3.2: the one definition, which Assignments and Analytics
+    read too). ``trend`` is the all-time rate less the last 7 days' rate."""
+    from services.mission_stats import success_card
+
     try:
-        ws = ctx.workspace_id
-
-        # --- Legacy workflow executions ---
-        wf_total = db.query(WorkflowExecution).filter(WorkflowExecution.workspace_id == ws).count()
-        wf_success = db.query(WorkflowExecution).filter(
-            WorkflowExecution.workspace_id == ws, WorkflowExecution.status == 'completed'
-        ).count()
-
-        # --- PRD-125 Phase 2: Mission runs ---
-        m_total = db.query(OrchestrationRun).filter(OrchestrationRun.workspace_id == ws).count()
-        m_success = db.query(OrchestrationRun).filter(
-            OrchestrationRun.workspace_id == ws,
-            OrchestrationRun.state == RunState.COMPLETED.value,
-        ).count()
-
-        total_executions = wf_total + m_total
-        successful = wf_success + m_success
-        success_rate = (successful / total_executions * 100) if total_executions > 0 else 0
-
-        # 7-day trend (combined)
-        week_ago = datetime.now() - timedelta(days=7)
-        week_wf_total = db.query(WorkflowExecution).filter(
-            WorkflowExecution.workspace_id == ws, WorkflowExecution.started_at >= week_ago
-        ).count()
-        week_wf_success = db.query(WorkflowExecution).filter(and_(
-            WorkflowExecution.workspace_id == ws, WorkflowExecution.status == 'completed',
-            WorkflowExecution.started_at >= week_ago
-        )).count()
-        week_m_total = db.query(OrchestrationRun).filter(
-            OrchestrationRun.workspace_id == ws, OrchestrationRun.created_at >= week_ago
-        ).count()
-        week_m_success = db.query(OrchestrationRun).filter(and_(
-            OrchestrationRun.workspace_id == ws,
-            OrchestrationRun.state == RunState.COMPLETED.value,
-            OrchestrationRun.created_at >= week_ago
-        )).count()
-
-        week_total = week_wf_total + week_m_total
-        week_successful = week_wf_success + week_m_success
-        week_success_rate = (week_successful / week_total * 100) if week_total > 0 else 0
-        trend = success_rate - week_success_rate
-
-        return {
-            "value": round(success_rate, 1),
-            "trend": round(trend, 1),
-            "total_executions": total_executions,
-            "successful_executions": successful,
-            "sources": {"workflows": wf_total, "missions": m_total},
-        }
-
+        card = success_card(db, ctx.workspace_id)
+        legacy = db.query(WorkflowExecution).filter(WorkflowExecution.workspace_id == ctx.workspace_id).count()
+        # Legacy runs are named beside the Missions and are in no total.
+        return {**card, "sources": {"workflows": legacy, "missions": card["total_executions"]}}
     except Exception:
         # CodeQL py/stack-trace-exposure: the exception's text stays in the server log.
         logger.exception("Error calculating success rate")
@@ -228,9 +186,13 @@ def get_errors_by_subsystem(
     created_at)`` filter + ``GROUP BY subsystem`` — no full-table scan.
 
     Returns ``{window, total, by_subsystem: [{subsystem, count, rate}],
-    generated_at}``. ``rate = count / total`` over the window; 0 when
-    total is 0 (no divide-by-zero).
+    failures, generated_at}``. ``rate = count / total`` over the window; 0 when
+    total is 0 (no divide-by-zero). ``failures`` counts what the Activity page
+    lists as failed over the same window (PRD-315 3.1), which is what the
+    Command Center's Errors card shows and opens.
     """
+    from services.activity_failures import count_failures
+
     window_start = datetime.utcnow() - _parse_window(window)
 
     rows = (
@@ -260,6 +222,7 @@ def get_errors_by_subsystem(
         "window": window,
         "total": total,
         "by_subsystem": by_subsystem,
+        "failures": count_failures(db, ctx.workspace_id, window_start),
         "generated_at": datetime.utcnow().isoformat(),
     }
 

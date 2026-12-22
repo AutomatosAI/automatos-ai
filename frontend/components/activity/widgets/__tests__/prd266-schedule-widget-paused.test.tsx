@@ -18,6 +18,9 @@ vi.mock('@/hooks/use-activity-api', () => ({ useActivitySchedule: () => query })
 
 import { ScheduleWidget } from '@/components/activity/widgets/schedule-widget'
 
+/** A fixed morning, so an item "today at 14:00" is still to come whatever the hour the test runs at. */
+const THIS_MORNING = new Date(2026, 5, 10, 9, 0, 0)
+
 /** Today at the given hour: inside the widget's week, far from a day boundary. */
 function todayAt(hours: number): Date {
   const d = new Date()
@@ -50,11 +53,15 @@ function todaysDots(): Element[] {
 }
 
 beforeEach(() => {
+  vi.useFakeTimers({ now: THIS_MORNING, toFake: ['Date'] })
   query.data = undefined
   query.isLoading = false
   query.isError = false
 })
-afterEach(() => cleanup())
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
 
 describe('ScheduleWidget with a paused task (PRD-266 D27)', () => {
   it("lists only the active task under 'Upcoming' and dots its day once", () => {

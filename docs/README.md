@@ -174,6 +174,7 @@ Last synced: 2026-11-04 19:42:39 UTC
   - [Design System & UI Components](frontend-architecture/design-system-ui-components.md)
   - [Navigation & Layout](frontend-architecture/navigation-layout.md)
   - [Settings Panels](frontend-architecture/settings-panels.md)
+  - [Page Rules](frontend-architecture/page-rules.md)
   - [Looks, Theme Host & Play Shell](frontend-architecture/looks-theme-host-play-shell.md)
 - [Deployment & Infrastructure](deployment-infrastructure/_index.md)
   - [Docker Containerization](deployment-infrastructure/docker-containerization.md)

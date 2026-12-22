@@ -9,12 +9,13 @@
  * - **Rename** and **Delete** change the saved list at once (PUT mine with the new list, the person's fields as the
  *   server has them); Delete asks first. Neither touches the draft.
  *
- * A reader sees the looks and changes none.
+ * A reader sees the looks and changes none. Closed, the card says how many there are.
  */
 import { useEffect, useState } from 'react'
 
 import { DESTRUCTIVE_OUTLINE_BUTTON, OUTLINE_BUTTON } from '@/components/settings/parts/chips'
 import { SettingsCard } from '@/components/settings/parts/settings-card'
+import type { CardOpening } from '@/components/settings/parts/use-card-state'
 import { useInstantSave } from '@/components/settings/parts/use-instant-save'
 import {
   AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
@@ -26,11 +27,15 @@ import { renamedSavedLook, withoutSavedLook } from '@/lib/studio-look/saved-look
 import {
   APPLY, CANCEL, DELETE, DELETE_LINE, GROUP_TITLES, RENAME, RENAME_CONFIRM, RENAME_TITLE, SAVED_EMPTY, SAVED_LINE,
   SAVED_LOOK_NOT_CHANGED, SAVED_TITLE, applyLabel, deleteLabel, deleteTitle, lockedNotApplied, renameLabel, renameLine,
+  savedCount,
 } from './copy'
 import { useLookEditor } from './look-editor'
 import { NameDialog } from './name-dialog'
 import { Sample } from './presets-row'
 import { useSaveSavedLooks } from './use-saved-looks'
+
+/** The card's id among the editor's cards. */
+export const SAVED_LOOKS_CARD = 'saved'
 
 /** The saved look a dialog is open for, and which dialog. */
 interface Pending {
@@ -120,7 +125,7 @@ function RenameDialog({ pending, onClose }: { readonly pending: Pending | null; 
   )
 }
 
-export function SavedLooksRow() {
+export function SavedLooksRow({ opening }: { readonly opening: CardOpening }) {
   const editor = useLookEditor()
   const [pending, setPending] = useState<Pending | null>(null)
   const [note, setNote] = useState<string | null>(null)
@@ -132,7 +137,7 @@ export function SavedLooksRow() {
   }
   const close = () => setPending(null)
   return (
-    <SettingsCard alwaysOpen title={SAVED_TITLE} description={SAVED_LINE} testId="look-saved">
+    <SettingsCard title={SAVED_TITLE} description={SAVED_LINE} summary={savedCount(saved.length)} testId="look-saved" {...opening}>
       {saved.length === 0 && <p className="m-0 py-3 text-[13px] text-muted-foreground" data-testid="saved-looks-empty">{SAVED_EMPTY}</p>}
       {saved.length > 0 && (
         <ul className="m-0 flex list-none gap-3 overflow-x-auto p-0 py-3" aria-label={SAVED_TITLE}>

@@ -31,7 +31,7 @@ vi.mock('@/components/shared/icon-selector', () => ({
 }))
 
 import { SECTION_LEAVE_DIALOG_TEST_ID, SECTION_SAVE_BAR_TEST_ID } from '@/components/settings/parts/section-frame'
-import { ICON_STYLES } from '../copy'
+import { ICON_GROUPS, ICON_STYLES, groupSummary } from '../copy'
 import { IconsSection } from '../icons-section'
 
 const STORED = {
@@ -57,15 +57,21 @@ function renderSection(readOnly = false, extra: ReactNode = null) {
   )
 }
 
+/** The place's row, its card opened: the cards start closed (PRD-315 1.13). */
 async function place(id: string) {
-  return within(await screen.findByTestId(`icon-place-${id}`))
+  const row = await screen.findByTestId(`icon-place-${id}`)
+  fireEvent.click(screen.getByRole('button', { name: 'Open all' }))
+  return within(row)
 }
+
+const cardHeader = (group: string) => within(screen.getByTestId(`icon-group-${group}`)).getAllByRole('button')[0]
 
 function saveBar() {
   return screen.queryByTestId(SECTION_SAVE_BAR_TEST_ID)
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
   api.getSystemConfigKey.mockReset()
   api.updateSystemConfigKey.mockReset()
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
@@ -108,6 +114,32 @@ describe('Settings → Icons, read', () => {
     expect(screen.queryByTestId('icon-styles')).toBeNull()
     expect(screen.getByTestId('icon-style-card')).toHaveTextContent('Core Line, Blue')
     expect(saveBar()).toBeNull()
+  })
+})
+
+describe('Settings → Icons, its cards (PRD-315 1.10, 1.13)', () => {
+  it('starts every group closed with how many of its places have an icon, and opens and closes them all', async () => {
+    answer()
+    renderSection()
+    await screen.findByTestId('icon-group-sidebar')
+    for (const group of ICON_GROUPS) expect(cardHeader(group.id)).toHaveAttribute('aria-expanded', 'false')
+    expect(within(screen.getByTestId('icon-group-sidebar')).getByTestId('card-summary')).toHaveTextContent(groupSummary(1, 12))
+    fireEvent.click(screen.getByRole('button', { name: 'Open all' }))
+    for (const group of ICON_GROUPS) expect(cardHeader(group.id)).toHaveAttribute('aria-expanded', 'true')
+    fireEvent.click(screen.getByRole('button', { name: 'Close all' }))
+    for (const group of ICON_GROUPS) expect(cardHeader(group.id)).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('comes back with the groups as they were left', async () => {
+    answer()
+    const { unmount } = renderSection()
+    await screen.findByTestId('icon-group-skills')
+    fireEvent.click(cardHeader('skills'))
+    unmount()
+    renderSection()
+    await screen.findByTestId('icon-group-skills')
+    expect(cardHeader('skills')).toHaveAttribute('aria-expanded', 'true')
+    expect(cardHeader('sidebar')).toHaveAttribute('aria-expanded', 'false')
   })
 })
 
