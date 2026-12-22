@@ -163,7 +163,10 @@ def test_a_tick_runs_its_feeds_at_once_within_its_bound_and_each_workspaces(db, 
 
     assert counts == {"ran": 6, "paused": 0, "not_stored": 0}  # feeds_per_tick() is 2 waves of 3
     assert executor.most["all"] == 3
-    assert executor.most[str(owner.workspace_id)] == 2 and executor.most[str(other_ws)] == 2
+    # Which workspace's runs take the tick's places first is the event loop's, so each stays within its bound and
+    # at least one reaches it.
+    of_each = [executor.most[str(owner.workspace_id)], executor.most[str(other_ws)]]
+    assert max(of_each) == 2 and all(1 <= most <= 2 for most in of_each)
     ran = [row for dashboard_id in (first, second) for row in r.rows(db, dashboard_id).values()
            if row.status == "ok"]
     assert len(ran) == 6 and {row.next_run_at for row in ran} == {MOMENT + timedelta(seconds=EVERY)}
@@ -440,6 +443,9 @@ def test_a_telemetry_answer_is_shaped_off_the_event_loops_thread(monkeypatch):
 # --------------------------------------------------------------------------- a draft's feeds run at once
 
 
+LIMIT_ABOVE_THE_ROWS = 11
+
+
 def test_a_drafts_feeds_run_at_once_within_a_workspaces_bound_and_keep_their_order(db, owner, shop, monkeypatch):
     from services.dashboards.draft import draft_states
     from tests import helpers_prd300_dashboards as d
@@ -447,7 +453,8 @@ def test_a_drafts_feeds_run_at_once_within_a_workspaces_bound_and_keep_their_ord
     monkeypatch.setattr(config, "DASHBOARD_FEEDS_AT_ONCE_PER_WORKSPACE", 2)
     monkeypatch.setattr(config, "DASHBOARD_FEED_TRIES_PER_HOUR", 3)
     keys = ["e_last", "b_second", "d_third", "a_fourth"]  # not in sorted order, so the order kept is the document's
-    feeds = {key: r.orders_feed(*shop, params={"limit": n + 1}) for n, key in enumerate(keys)}
+    # Each limit is above the answer's 3 rows, so no run reads as cut at its limit (shapes.cutoff: partial).
+    feeds = {key: r.orders_feed(*shop, params={"limit": LIMIT_ABOVE_THE_ROWS + n}) for n, key in enumerate(keys)}
     executor = CountingExecutor()
 
     _checked, states = asyncio.run(draft_states(owner, d.document(feeds), None, db_work=r.inline_work(db), ctx=None,
@@ -456,7 +463,7 @@ def test_a_drafts_feeds_run_at_once_within_a_workspaces_bound_and_keep_their_ord
     assert list(states) == keys
     assert [states[key]["status"] for key in keys] == ["ok", "ok", "ok", "unavailable"]  # the trials go first come
     assert executor.most["all"] == 2
-    assert [call["params"]["limit"] for call in executor.calls] == [1, 2, 3]
+    assert [call["params"]["limit"] for call in executor.calls] == [LIMIT_ABOVE_THE_ROWS + n for n in range(3)]
 
 
 def test_a_drafts_database_work_runs_one_piece_at_a_time_in_the_order_asked():
