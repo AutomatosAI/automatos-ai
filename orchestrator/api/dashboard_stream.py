@@ -5,6 +5,9 @@
 * Enforces ``NO_KEY`` (refuses server keys) and ``members:read`` + dashboard ``audience``
   (404 on foreign or manager-only dashboards for non-managers).
 * Uses short-lived DB sessions off the event loop (NEVER holds ``get_db`` open for the stream).
+* 503 with a plain sentence where live streaming is refused (several workers and no Redis:
+  ``stream_hub.live_push_refused``), rather than a stream that would carry only this worker's frames; the page
+  then reads its figures on its timer.
 * Re-checks active workspace status, active membership, role, and ``audience`` every 60s; on
   revocation emits ``event: revoked`` and terminates cleanly.
 * Refreshes Redis viewer leases on a monotonic timer off the event loop so active streams never
@@ -34,6 +37,8 @@ from services.dashboards.telemetry.stream_hub import (
     StreamCapacityExceeded,
     _Subscriber,
     get_dashboard_stream_hub,
+    live_push_refused,
+    live_push_refused_sentence,
 )
 from services.module_host.module_pages import NOT_FOUND, PageCaller, PageProblem
 
@@ -163,6 +168,8 @@ async def stream_dashboard_telemetry(
     # Release the request-scoped DB session opened by ``MEMBERS`` (``require_workspace_permission``)
     # BEFORE starting ``StreamingResponse`` so no pooled connection stays idle-in-transaction (F105).
     await asyncio.to_thread(db.close)
+    if live_push_refused():
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=live_push_refused_sentence())
     try:
         ws_id, dash_id, user_key = await asyncio.to_thread(_check_viewer_access_sync, ctx, dashboard_id)
     except PageProblem as problem:

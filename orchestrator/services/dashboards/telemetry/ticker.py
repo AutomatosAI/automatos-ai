@@ -44,7 +44,9 @@ from services.dashboards.feeds.definition import EVERY_DEFAULT_SECONDS, KIND_DAT
 from services.dashboards.feeds.problem import STATUS_FAILED
 from services.dashboards.shown import checked_only, feeds_by_key, shown_documents
 from services.dashboards.telemetry.runner import run_datasource_feed
-from services.dashboards.telemetry.stream_hub import DashboardStreamHub, get_dashboard_stream_hub
+from services.dashboards.telemetry.stream_hub import (
+    DashboardStreamHub, get_dashboard_stream_hub, live_push_refused, live_push_refused_sentence,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -403,6 +405,15 @@ async def run_telemetry_tick(
     return len(claimed)
 
 
+def warn_if_live_push_refused() -> bool:
+    """Log once at boot when live streaming is refused here (several workers, no Redis), naming what turns it on;
+    True when it is."""
+    if not live_push_refused():
+        return False
+    logger.warning("Dashboard live streaming is off: %s", live_push_refused_sentence())
+    return True
+
+
 class DashboardTelemetryScheduler:
     """Async background loop driving ``run_telemetry_tick`` every ``DASHBOARD_TELEMETRY_TICK_SECONDS``."""
 
@@ -415,6 +426,7 @@ class DashboardTelemetryScheduler:
             return
         if self._task is not None and not self._task.done():
             return
+        warn_if_live_push_refused()
         self._stop_event = asyncio.Event()
         self._task = asyncio.create_task(self._loop(), name="dashboard-telemetry-ticker")
         logger.info(

@@ -136,6 +136,13 @@ def _enterprise_bucket_fallback(env_name: str, default: str, auth_edition: str) 
     return default
 
 
+def _worker_count() -> int:
+    """``WEB_CONCURRENCY``, uvicorn's worker processes, as a whole number of at least 1: unset, 0 or anything but
+    digits is one process (the entrypoint resolves 0 and ``auto`` before the server starts). Never raises."""
+    raw = (os.getenv("WEB_CONCURRENCY") or "").strip()
+    return max(1, int(raw)) if raw.isascii() and raw.isdigit() else 1
+
+
 # Load .env file
 env_path = Path(__file__).parent.parent / '.env'
 load_dotenv(env_path)
@@ -2714,6 +2721,10 @@ class Config:
     DASHBOARD_TELEMETRY_TICK_SECONDS: int = int(os.getenv("DASHBOARD_TELEMETRY_TICK_SECONDS", "5"))
     # Grace window (seconds) after the last SSE viewer disconnects before stopping live polls (PRD-308 D3).
     DASHBOARD_STREAM_GRACE_SECONDS: int = int(os.getenv("DASHBOARD_STREAM_GRACE_SECONDS", "30"))
+    # uvicorn's worker processes in this server (PRD-262 US-029: the image's ENV, envs/api.defaults, resolved by
+    # docker-entrypoint.sh). Read here so the code can tell one process from several: a dashboard's live stream
+    # needs Redis to reach every worker's viewers, and is refused with several workers and no Redis.
+    WEB_CONCURRENCY: int = _worker_count()
     # Maximum concurrent dashboard SSE streams per authenticated user (PRD-308 §5.3).
     DASHBOARD_SSE_MAX_PER_USER: int = int(os.getenv("DASHBOARD_SSE_MAX_PER_USER", "10"))
     # Maximum concurrent dashboard SSE streams per workspace (PRD-308 §5.3).
