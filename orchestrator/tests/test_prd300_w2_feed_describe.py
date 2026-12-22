@@ -94,7 +94,8 @@ def test_a_comparison_says_the_period_against_the_one_before(bucket):
     shape = {"kind": "sum", "rows": "/orders", "field": "/total_price",
              "compare": {"field": "/created_at", "bucket": bucket}}
     assert shows_of(_tool(shape)) == (
-        f"The sum of total_price, this {bucket} against the {bucket} before, by created_at.")
+        f"The sum of total_price, this {bucket} so far against the same stretch of the {bucket} before, "
+        f"by created_at.")
 
 
 def test_where_and_compare_together():
