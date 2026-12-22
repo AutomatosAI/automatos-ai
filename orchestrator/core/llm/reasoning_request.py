@@ -54,7 +54,8 @@ from core.llm.clients.anthropic_limits import nonstreaming_max_tokens
 from core.llm.clients.base import LLMConfig, LLMProvider, run_blocking
 from core.llm.reasoning_claude import THINKING_BUDGETS, thinking_mode
 from core.llm.reasoning_retry import (REFUSAL_SCOPE_OFF, REFUSAL_SCOPE_ON, forget_refusals,
-                                      refusal_remembered, refuses_thinking, remember_refusal)
+                                      is_masked_openrouter_400, refusal_remembered, refuses_thinking,
+                                      remember_refusal)
 from core.thinking_level import OFF, THINKING_LEVELS
 
 logger = logging.getLogger(__name__)
@@ -411,26 +412,40 @@ def _sends_disable_reasoning(kwargs: Mapping[str, Any]) -> bool:
     return False
 
 
+def _record_refusal(config: Any, kwargs: Mapping[str, Any], exc: Exception) -> None:
+    model = getattr(config, "model", None)
+    disabling = _sends_disable_reasoning(kwargs)
+    scope = REFUSAL_SCOPE_OFF if disabling else REFUSAL_SCOPE_ON
+    if remember_refusal(_slug(config), model, scope=scope):
+        what = "disabling reasoning" if disabling else "the thinking level"
+        logger.warning("[thinking] %s refused %s (%s); asked once more without it",
+                       model, what, _said(exc)[:SAID_CHARS])
+
+
 def create_without_refused(create: Callable[..., Any], kwargs: Mapping[str, Any], config: Any,
                            level_off: LevelOff) -> Any:
     """``create(**kwargs)``; when the request carried a reasoning setting and the provider refused it
     (``reasoning_retry.refuses_thinking``, the rule every route reads), the refusal is remembered for
     the route and model (logged once, at warning, scoped separately for disabling vs. enabling) and
     the call is asked once more without ``reasoning`` (``level_off(kwargs)``: the route's own rebuild).
+
+    When OpenRouter's server-tool wrapper masks a 400 as ``Model call failed: invalid request (400)``
+    (``is_masked_openrouter_400``), the call is retried once without ``reasoning`` and the refusal is
+    remembered only if the retry succeeds — so an unrelated 400 never poisons refusal memory.
     Any other error is raised."""
     try:
         return create(**kwargs)
     except Exception as exc:  # noqa: BLE001 — re-raised unless it is the refusal the retry is for
-        if not (sends_reasoning(kwargs) and refuses_thinking(exc)):
+        if not sends_reasoning(kwargs):
             raise
-        model = getattr(config, "model", None)
-        disabling = _sends_disable_reasoning(kwargs)
-        scope = REFUSAL_SCOPE_OFF if disabling else REFUSAL_SCOPE_ON
-        if remember_refusal(_slug(config), model, scope=scope):
-            what = "disabling reasoning" if disabling else "the thinking level"
-            logger.warning("[thinking] %s refused %s (%s); asked once more without it",
-                           model, what, _said(exc)[:SAID_CHARS])
-    return create(**level_off(kwargs))
+        if refuses_thinking(exc):
+            _record_refusal(config, kwargs, exc)
+            return create(**level_off(kwargs))
+        if _slug(config) == _OPENROUTER and is_masked_openrouter_400(exc):
+            result = create(**level_off(kwargs))
+            _record_refusal(config, kwargs, exc)
+            return result
+        raise
 
 
 __all__ = [

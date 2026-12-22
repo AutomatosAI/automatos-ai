@@ -298,3 +298,39 @@ def test_anthropic_stream_skips_effort_for_when_level_is_off(monkeypatch):
     monkeypatch.setattr(provider, "_read_live", fake_read_live)
     answer = asyncio.run(provider._stream_response(MESSAGES))
     assert answer.content == "ok" and called == []
+
+
+MASKED_OR_400 = "Model call failed: invalid request (400)"
+
+
+def test_openrouter_masked_400_retries_and_remembers_only_when_retry_succeeds(caplog):
+    caplog.set_level(logging.WARNING, logger=LOGGER)
+    provider = _openrouter(_Refused(MASKED_OR_400), level="off")
+
+    answer = asyncio.run(provider.generate_response(MESSAGES))
+    assert answer.content == "ok"
+    first, second = provider.client.chat.completions.sent
+    assert first["extra_body"]["reasoning"] == {"effort": "none"}
+    assert "reasoning" not in second["extra_body"]
+    assert reasoning_retry.refusal_remembered("openrouter", MARKED, scope=REFUSAL_SCOPE_OFF) is True
+    assert reasoning_retry.refusal_remembered("openrouter", MARKED, scope=REFUSAL_SCOPE_ON) is False
+    assert caplog.text.count("refused disabling reasoning") == 1
+
+
+def test_openrouter_masked_400_does_not_poison_refusal_memory_when_retry_also_fails():
+    provider = _openrouter(_Refused(MASKED_OR_400), _Refused(MASKED_OR_400), level="off")
+
+    with pytest.raises(_Refused):
+        asyncio.run(provider.generate_response(MESSAGES))
+    assert len(provider.client.chat.completions.sent) == 2
+    assert reasoning_retry.refusal_remembered("openrouter", MARKED, scope=REFUSAL_SCOPE_OFF) is False
+    assert reasoning_retry.refusal_remembered("openrouter", MARKED, scope=REFUSAL_SCOPE_ON) is False
+
+
+def test_masked_400_does_not_retry_on_non_openrouter_routes():
+    create = _Completions(_Refused(MASKED_OR_400))
+    with pytest.raises(_Refused):
+        reasoning_request.create_without_refused(
+            create.create, {"model": MARKED, "reasoning_effort": "high"},
+            _config(provider=LLMProvider.OPENAI, level="high"), reasoning_request.without_reasoning)
+    assert len(create.sent) == 1

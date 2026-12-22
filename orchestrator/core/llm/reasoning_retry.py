@@ -37,6 +37,9 @@ _NAMES_PARAMETER = re.compile(
     r"(?<![\w./-])(?:reasoning_effort|reasoning|thinking|budget_tokens|output_config)(?![\w-])", re.IGNORECASE)
 # What a 400 about a replayed message says instead: a block's signature, a block by name, a message path.
 _ABOUT_A_REPLAYED_BLOCK = re.compile(r"signature|thinking block|redacted_thinking|messages\.\d", re.IGNORECASE)
+# OpenRouter's server-tool wrapper (e.g. openrouter:web_search) masks upstream 400s — including
+# mandatory-reasoning refusals of reasoning.effort="none" — behind this generic error string.
+_MASKED_OPENROUTER_400 = "model call failed: invalid request (400)"
 _DETAIL_CHARS = 300
 
 # How long a refusal is remembered for its route and model, in seconds.
@@ -76,6 +79,14 @@ def refuses_thinking(error: BaseException) -> bool:
         return False
     said = f"{error} {getattr(error, 'body', '') or ''}"
     return bool(_NAMES_PARAMETER.search(said)) and not _ABOUT_A_REPLAYED_BLOCK.search(said)
+
+
+def is_masked_openrouter_400(error: BaseException) -> bool:
+    """True when OpenRouter's server-tool wrapper returned its generic 400 without upstream details."""
+    if _status(error) != _BAD_REQUEST:
+        return False
+    said = f"{error} {getattr(error, 'body', '') or ''}".lower()
+    return _MASKED_OPENROUTER_400 in said
 
 
 # ── the memory ───────────────────────────────────────────────────────────────
@@ -162,6 +173,6 @@ async def at_level_async(call: Callable[[Optional[str]], Awaitable[_T]], effort:
 
 __all__ = [
     "REFUSAL_MEMORY_SECONDS", "REFUSAL_SCOPE_OFF", "REFUSAL_SCOPE_ON", "asked_once_more",
-    "asked_once_more_async", "at_level", "at_level_async", "forget_refusals", "refusal_remembered",
-    "refuses_thinking", "remember_refusal",
+    "asked_once_more_async", "at_level", "at_level_async", "forget_refusals", "is_masked_openrouter_400",
+    "refusal_remembered", "refuses_thinking", "remember_refusal",
 ]
