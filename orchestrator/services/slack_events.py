@@ -129,7 +129,7 @@ async def _work_on(db: Session, job: Job) -> None:
     reply_ctx = {**webhooks._extract_reply_context(body, SLACK), "connection_id": str(row.id), "team_id": team_id}
     integrations = (workspace.settings or {}).get("integrations", {})
     if job.attempts > 1:
-        await send_reply(INTERRUPTED_REPLY, reply_ctx, integrations, workspace_id=workspace.id)
+        await send_reply(INTERRUPTED_REPLY, reply_ctx, workspace_id=workspace.id)
         return
     answer = await webhooks.process_inbound_message(db, workspace, body, SLACK, reply_ctx, integrations)
     logger.info("[slack-app] job %s ended: status=%s", job.id, answer.get("status"))
