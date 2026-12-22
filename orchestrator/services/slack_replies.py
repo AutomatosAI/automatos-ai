@@ -34,8 +34,9 @@ async def _send(said: str, reply_ctx: Dict[str, Any], integrations: Mapping[str,
 
     try:
         return await webhooks._deliver_reply(said, reply_ctx, integrations, workspace_id=workspace_id)
-    except Exception:  # noqa: BLE001 — logged; the reply counts as not sent and is sent again
-        logger.exception("[slack-app] a reply could not be sent for ws=%s", workspace_id)
+    except Exception as exc:  # noqa: BLE001 — logged; the reply counts as not sent and is sent again
+        # The type alone: an error's message and traceback can carry the reply's words.
+        logger.error("[slack-app] a reply could not be sent for ws=%s (%s)", workspace_id, type(exc).__name__)
         return False
 
 
@@ -45,8 +46,10 @@ async def _send_later(said: str, reply_ctx: Dict[str, Any], workspace_id: Any) -
     run_at = datetime.now(timezone.utc) + timedelta(seconds=FIRST_RETRY_SECONDS)
     try:
         await asyncio.to_thread(enqueue_now, SLACK_REPLY_JOB, payload, workspace_id=workspace_id, run_at=run_at)
-    except Exception:  # noqa: BLE001 — logged; raising here would run the agent again
-        logger.exception("[slack-app] a reply that failed could not be saved to be sent again, ws=%s", workspace_id)
+    except Exception as exc:  # noqa: BLE001 — logged; raising here would run the agent again
+        # The type alone: a database error's message holds its parameters, the reply's words among them.
+        logger.error("[slack-app] a reply that failed could not be saved to be sent again, ws=%s (%s)",
+                     workspace_id, type(exc).__name__)
 
 
 async def send_reply(said: str, reply_ctx: Dict[str, Any], integrations: Mapping[str, Any], *,

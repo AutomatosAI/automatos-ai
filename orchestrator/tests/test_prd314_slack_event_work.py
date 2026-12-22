@@ -559,3 +559,23 @@ def test_a_reply_goes_out_only_while_the_row_is_still_the_teams(
     answer, ran, _ = _routed_answer(slack_db, channel_id, monkeypatch, None,
                                     during_run=lambda: change(slack_db, channel_id))
     assert (len(slack.calls), answer["reply_delivered"], ran) == (sent, bool(sent), [7])
+
+
+@pytest.mark.parametrize("failing", ["the send", "the save"])
+def test_a_replys_words_never_reach_the_log(monkeypatch, caplog, failing):
+    """A database error's message names its parameters."""
+    said = "the words of the reply"
+
+    def refuse(*args, **kwargs):
+        raise RuntimeError(f"INSERT failed, parameters: {said}")
+
+    async def deliver(*args, **kwargs):
+        if failing == "the send":
+            refuse()
+        return False
+
+    monkeypatch.setattr(webhooks, "_deliver_reply", deliver)
+    monkeypatch.setattr(slack_replies, "enqueue_now", refuse if failing == "the save" else lambda *a, **k: None)
+    sent = asyncio.run(slack_replies.send_reply(said, {"connection_id": "c", "team_id": TEAM}, {},
+                                                workspace_id=uuid.uuid4()))
+    assert sent is False and "RuntimeError" in caplog.text and said not in caplog.text
