@@ -108,25 +108,33 @@ def _note(watched: Watched, before: Optional[Values], after: Optional[Values]) -
             "left": before[WORKSPACE] if before and after and _moved(before, after) else None}
 
 
-def _referred(db: Session, ref: Optional[Ref], row: Values) -> Values:
-    """The name of the row ``ref`` points at, and its workspace, found through its own owner if need be."""
+def _referred(db: Session, ref: Optional[Ref], row: Values, seen: Dict[Any, Values]) -> Values:
+    """The name of the row ``ref`` points at, and its workspace, found through its own owner if need be.
+    ``seen`` holds the answers of one flush: many skills are given to one agent."""
     if ref is None or row.get(ref.column) is None:
         return {}
+    asked = (ref, row[ref.column])
+    if asked not in seen:
+        seen[asked] = _look_up(db, ref, row, seen)
+    return seen[asked]
+
+
+def _look_up(db: Session, ref: Ref, row: Values, seen: Dict[Any, Values]) -> Values:
     table = Base.metadata.tables[ref.table]
     found = db.connection().execute(select(table).where(table.c.id == row[ref.column])).mappings().first()
     if found is None:
         return {}
     workspace_id = found.get("workspace_id")
     if workspace_id is None and ref.table in WATCHED:
-        workspace_id = _referred(db, WATCHED[ref.table].owner, found).get("workspace_id")
+        workspace_id = _referred(db, WATCHED[ref.table].owner, found, seen).get("workspace_id")
     return {"name": found.get(ref.name), "workspace_id": workspace_id}
 
 
-def _entry(db: Session, note: Note) -> Dict[str, Any]:
+def _entry(db: Session, note: Note, seen: Dict[Any, Values]) -> Dict[str, Any]:
     """The note as an audit row says it: which thing, in which workspace. A part is its owner's row."""
     watched, row, verb = note["watched"], note["row"], note["verb"]
-    owner, item = _referred(db, watched.owner, row), _referred(db, watched.item, row)
-    name = item.get("name") or row.get(watched.name or "")
+    owner, item = _referred(db, watched.owner, row, seen), _referred(db, watched.item, row, seen)
+    name = item.get("name") or row.get(watched.name or "") or (owner.get("name") if watched.part is None else None)
     item_id = row.get(watched.item.column) if watched.item else row.get("id")
     entry = {"workspace_id": row.get(WORKSPACE) or owner.get("workspace_id"), "resource_type": watched.kind}
     if watched.part is None:
@@ -143,8 +151,9 @@ def _entries(db: Session, notes: List[Note]) -> Iterator[Dict[str, Any]]:
     install changing its own catalogue. One that moved is in the log it left and the log it joined. A part
     whose owner went with it is in the owner's row."""
     who: Actor = acting(db)
+    seen: Dict[Any, Values] = {}
     for note in notes:
-        entry = _entry(db, note)
+        entry = _entry(db, note, seen)
         if note["watched"].part and entry["resource_name"] is None:
             continue
         logs = [entry["workspace_id"] or request_workspace(), note["left"]]
@@ -177,7 +186,8 @@ def record_with_cursor(cursor: Any, table_name: str, before: Optional[Values], a
 
 
 def _on_postgres(db: Session) -> bool:
-    return db.get_bind().dialect.name == "postgresql"
+    bind = getattr(db, "get_bind", None)  # some callers are handed something that only runs SQL
+    return bind is not None and bind().dialect.name == "postgresql"
 
 
 def _watched_of(db: Session, obj: Any) -> Optional[Watched]:
@@ -294,6 +304,23 @@ def _compare(db: Session, watched: Watched, before: Mapping[Any, Values], after:
 
 
 @contextmanager
+def unrecorded(db: Session, table_name: str) -> Iterator[None]:
+    """Around a change the system makes to ``table_name`` over and over, that another log already holds: a
+    token refreshed every hour. Never around what a person or an agent asked for."""
+    if not _on_postgres(db):
+        yield
+        return
+    db.flush()
+    comparing = db.info.setdefault(_COMPARING, [])
+    comparing.append(table_name)
+    try:
+        yield
+        db.flush()
+    finally:
+        comparing.remove(table_name)
+
+
+@contextmanager
 def changes_to(db: Session, table_name: str, **match: Any) -> Iterator[None]:
     """Around SQL written as text: the rows of ``table_name`` that ``match`` picks (a column's value, or a
     list of them) are compared before and after, and each change is recorded in the same transaction. Only
@@ -349,4 +376,4 @@ def _bulk(state: ORMExecuteState) -> Any:
     return result
 
 
-__all__ = ["changes_to", "record_with_cursor"]
+__all__ = ["changes_to", "record_with_cursor", "unrecorded"]
