@@ -515,7 +515,7 @@ class TestClaimsBackedRoomAndLink:
         # Linked room MUST NOT widen "connected" claims.
         assert unbacked_where("I've connected your GitHub account.", [r_linked]) != []
 
-        # already_linked=True MUST NOT emit TASK_LINKED.
+        # already_linked=True MUST NOT back "linked", "opened", or "created" for the room.
         r_existing = receipt(
             "platform_create_room",
             {"title": "Incident #42", "link_task_id": "#0042"},
@@ -523,6 +523,25 @@ class TestClaimsBackedRoomAndLink:
         )
         assert "linked" not in r_existing["effect"].lower()
         assert unbacked_where("I've linked ticket #0042 to the room.", [r_existing]) != []
+        assert unbacked_where("I've opened the Incident #42 room.", [r_existing]) != []
+        assert unbacked_where("I've created the Incident #42 room.", [r_existing]) != []
+
+        # "opened" family is scoped to room sentences so opening non-room things never triggers the not-done line.
+        from tests.helpers_receipts_rule import call as rule_call
+        from tests.helpers_receipts_rule import line as not_done_line
+
+        for non_room_claim in (
+            "I've opened a ticket for this.",
+            "I've opened the report.",
+            "I've opened an incident in the War Room.",
+            "I've opened the ticket with a room link.",
+        ):
+            assert not_done_line(non_room_claim, rule_call("platform_create_task")) is None, non_room_claim
+        # Opening a room without creating/opening a room DOES trigger the not-done line.
+        assert not_done_line("I've opened the incident room.", rule_call("platform_create_task")) is not None
+        # A Composio app's own open action backs no room.
+        r_app = receipt("GITHUB_OPEN_PULL_REQUEST", {}, {"success": True})
+        assert unbacked_where("I've opened the room.", [r_app]) != []
 
         # widget_open_callback_form still backs "I've opened ...".
         r_widget = receipt("widget_open_callback_form", {}, {"success": True})

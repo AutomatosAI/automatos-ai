@@ -127,8 +127,13 @@ SIGN_IN_LINK_ONLY = "sign-in link given, not connected yet"
 # call. ``APP_CONNECTED`` is a connect's ``status`` when the app is connected outright.
 ASSIGN_APP = "platform_assign_tool_to_agent"
 APP_CONNECTED = "connected"
-# PRD-312 US-312-02: platform_create_room carries linked_task_id when it bidirectionally linked a ticket.
-TASK_LINKED = "task_linked"
+# PRD-312 US-312-02: platform_create_room. Its answer has ``linked_task_id`` only when a task was newly linked, so a
+# room made alone backs no "linked"; ``already_linked`` when the ticket already had the room, so nothing was opened,
+# created, or linked.
+CREATE_ROOM = "platform_create_room"
+ROOM_LINKED, ROOM_THERE = "room_linked", "room_there"
+ROOM_LINKED_SAID = "room linked to its ticket"
+ROOM_THERE_SAID = "the room its ticket already had"
 
 
 def answers_in(result: Any) -> List[Dict[str, Any]]:
@@ -204,18 +209,17 @@ def result_effects(result: Any) -> Tuple[str, ...]:
 
 
 def _create_room_effects(action: str, result: Any) -> Tuple[str, ...]:
-    """A ``platform_create_room`` call that newly linked a board task (PRD-312 US-312-02)."""
-    if str(action).strip() != "platform_create_room":
+    """What a ``platform_create_room`` answer says beyond a room made: its ticket already had the room, or a ticket
+    was newly linked to it; () for any other call (PRD-312 US-312-02)."""
+    if str(action).strip() != CREATE_ROOM:
         return ()
-    for answer in answers_in(result):
+    answers = answers_in(result)
+    if any(answer.get("already_linked") is True for answer in answers):
+        return (ROOM_THERE,)
+    for answer in answers:
         linked_tid = answer.get("linked_task_id")
-        if (
-            isinstance(linked_tid, int)
-            and not isinstance(linked_tid, bool)
-            and linked_tid > 0
-            and answer.get("already_linked") is not True
-        ):
-            return (TASK_LINKED,)
+        if isinstance(linked_tid, int) and not isinstance(linked_tid, bool) and linked_tid > 0:
+            return (ROOM_LINKED,)
     return ()
 
 
@@ -254,6 +258,6 @@ def call_params(tool_name: str, tool_args: Dict[str, Any]) -> Dict[str, Any]:
     return {k: v for k, v in tool_args.items() if k not in ("action", "name", "params")}
 
 
-__all__ = ["APP_CONNECTED", "ASSIGN_APP", "CONNECT_APP", "DOCUMENT_MAKES", "GIVEN_AGAIN", "MAKE_REFUSED", "NOT_A_STANDING_RULE", "REVIEWED_BY_YOU", "RUNS_AGAIN_SAID", "SANDBOX_EXEC",
-           "SENT_BACK_SAID", "SIGN_IN_LINK_ONLY", "SIGN_IN_NEEDED", "STATUS_IGNORED_SAID", "STATUS_WORDS", "STEPS_CHECKED", "STEPS_UNCHECKED", "TASK_LINKED", "answers_in", "call_effects",
+__all__ = ["APP_CONNECTED", "ASSIGN_APP", "CONNECT_APP", "CREATE_ROOM", "DOCUMENT_MAKES", "GIVEN_AGAIN", "MAKE_REFUSED", "NOT_A_STANDING_RULE", "REVIEWED_BY_YOU", "ROOM_LINKED", "ROOM_LINKED_SAID", "ROOM_THERE", "ROOM_THERE_SAID", "RUNS_AGAIN_SAID", "SANDBOX_EXEC",
+           "SENT_BACK_SAID", "SIGN_IN_LINK_ONLY", "SIGN_IN_NEEDED", "STATUS_IGNORED_SAID", "STATUS_WORDS", "STEPS_CHECKED", "STEPS_UNCHECKED", "answers_in", "call_effects",
            "call_params", "command_exit_reason", "command_failed", "done_effects", "is_sandbox_exec", "refused_effects", "result_effects", "what_it_said"]

@@ -85,7 +85,7 @@ from typing import Any, Callable, Dict, FrozenSet, List, Optional, Sequence, Tup
 from consumers.chatbot import claims_by_kind as kinds
 from consumers.chatbot.claim_check import NOT_DONE
 from consumers.chatbot.claims_not_reports import looked_something_up, not_a_report, recalled
-from modules.tools.execution.call_effects import SIGN_IN_LINK_ONLY
+from modules.tools.execution.call_effects import ROOM_LINKED_SAID, ROOM_THERE_SAID, SIGN_IN_LINK_ONLY
 from modules.tools.execution.composio_action import is_slug, slug_stems
 
 Receipt = Dict[str, Any]
@@ -295,6 +295,21 @@ def _connected(r: Receipt) -> bool:
     return _starts("connect_")(r) and not _says(SIGN_IN_LINK_ONLY)(r)
 
 
+def _room_opened(r: Receipt) -> bool:
+    """A room made this turn (PRD-312), not one its ticket already had."""
+    return _starts("create_room")(r) and not _says(ROOM_THERE_SAID)(r)
+
+
+def _newly_made(r: Receipt) -> bool:
+    """A call that makes a thing, less a room its ticket already had (PRD-312)."""
+    return _starts("create_", "generate_", "make_", "build_", "sandbox_create")(r) and not _says(ROOM_THERE_SAID)(r)
+
+
+def _opens(r: Receipt) -> bool:
+    """A call one of whose words is "open": e.g. ``m_<module>__open_incident`` or ``widget_open_*``, never an app's."""
+    return not _composio(r) and any("open" in stem.split("_") for stem in _stems(r))
+
+
 # PRD-300 (15 Dec 2026): a dashboard drafted or changed is on the person's screen, unsaved: it backs what was made of it
 # ("I've added a Tasks by status bar chart", "I've changed it to a pie chart"), never "saved" (no tool saves one unasked).
 _DASHBOARD_CHANGED = _starts("draft_dashboard", "compose_dashboard", "change_dashboard")
@@ -306,7 +321,7 @@ _SANDBOX_EXEC = _exact("sandbox_exec")
 # stem (``_unfamiliar``, P256-FIX-RVW-36).
 FAMILIES: Tuple[Tuple[FrozenSet[str], Backs], ...] = (
     (frozenset({"created", "built", "generated"}),
-     _any(_starts("create_", "generate_", "make_", "build_", "sandbox_create"), _SANDBOX_EXEC, _DASHBOARD_MADE)),
+     _any(_newly_made, _SANDBOX_EXEC, _DASHBOARD_MADE)),
     (frozenset({"approved", "closed", "completed", "finished"}), _any(_starts("approve_"), _says("moved to done"))),
     (frozenset({"started", "launched", "kicked", "resumed", "initiated", "triggered"}),
      _any(_starts("start_", "launch_", "execute_", "run_", "resume_", "trigger_", "approve_mission",
@@ -356,9 +371,9 @@ FAMILIES: Tuple[Tuple[FrozenSet[str], Backs], ...] = (
     (frozenset({"paid"}), _placed("pay", "payment", "payments", "charge", "charges")),
     (frozenset({"connected"}), _any(_connected, _starts("link_", "install_", "update_"))),
     # PRD-312 US-312-02: "linked" is backed by task-linked room creation without widening "connected".
-    (frozenset({"linked"}), _any(_connected, _starts("link_", "install_", "update_"), _says("linked"))),
-    # PRD-312 US-312-02: opening a room, war-room incident, or widget callback form backs "I've opened ...".
-    (frozenset({"opened"}), _starts("create_room", "open_", "widget_open_")),
+    (frozenset({"linked"}), _any(_connected, _starts("link_", "install_", "update_"), _says(ROOM_LINKED_SAID))),
+    # PRD-312 US-312-02: opening a room (scoped to room sentences by _ROOM_OPENED) backs "I've opened ... room".
+    (frozenset({"opened"}), _any(_room_opened, _opens)),
     # PRD-286 Wave 4: an app disconnected is said only by a disconnect (platform_disconnect_app).
     (frozenset({"disconnected"}), _starts("disconnect_")),
 )
@@ -366,6 +381,14 @@ FAMILIES: Tuple[Tuple[FrozenSet[str], Backs], ...] = (
 _PHRASAL = frozenset(verb for verbs, _ in FAMILIES for verb in verbs if " " in verb)
 # P256-FIX-RVW-34: "made" says what it made by what follows it; the family it takes ("made the changes": none).
 _MADE = "made"
+# PRD-312: "opened" is a write's claim when a room is what was opened; "I've opened a ticket" after
+# platform_create_task or "I've opened the report" is not restricted to this family.
+_OPENED = "opened"
+_ROOM_OPENED = re.compile(
+    r"\bopened\s+(?:(?!(?:in|on|for|at|to|from|with|and|by|of|about)\b)[\w'’-]+\s+){0,4}room\b"
+    r"(?!\s+(?:link|page|list)\b)",
+    re.I,
+)
 _MADE_AS = (
     (re.compile(r"\bmade\s+a\s+note\b", re.I), "noted"),
     (re.compile(r"\bmade\s+(?:[\w'’-]+\s+){1,3}(?:the\s+)?(?:owner|assignee)\b", re.I), "assigned"),
@@ -448,6 +471,8 @@ def _family(verb: str, sentence: str) -> Optional[Backs]:
     if verb == _MADE:
         said = next((family for pattern, family in _MADE_AS if pattern.search(sentence)), None)
         return _of(said) if said else None
+    if verb == _OPENED and not _ROOM_OPENED.search(sentence):
+        return None
     return kinds.document_backs(verb, sentence) or _of(verb)       # RVW-37 (F351): a document needs one made
 
 
