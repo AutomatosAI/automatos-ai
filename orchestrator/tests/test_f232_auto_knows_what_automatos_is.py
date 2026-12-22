@@ -180,7 +180,8 @@ def test_the_atom_prompt_carries_the_same_facts():
     assert "acting for" not in bare
 
     source = (ORCH / "consumers" / "chatbot" / "service.py").read_text(encoding="utf-8")
-    assert "facts=product_facts(self.db, self.workspace_id)" in source
+    assert "product_facts_off_loop(" in source and "self.db," in source and "self.workspace_id," in source
+    assert "facts=_facts," in source
 
 
 def test_autos_doctrine_says_it_never_describes_what_it_hasnt_seen():

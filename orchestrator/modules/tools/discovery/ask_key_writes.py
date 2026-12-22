@@ -34,6 +34,8 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from modules.tools.execution.owner_reasons import OWNER_REASON, SENT_WRONG
+
 logger = logging.getLogger(__name__)
 
 Handler = Callable[[Session, Any, Dict[str, Any]], Awaitable[Dict[str, Any]]]
@@ -55,8 +57,24 @@ OVER_THE_CAP = (f"This key already has {OPEN_QUESTIONS_PER_KEY} questions waitin
 NOT_COUNTED = "The question could not be asked just now, so nothing was asked. Try again later."
 
 
+def _owner_reason_for(why: str) -> str:
+    if why == NOT_FOUND or why.startswith("No ticket") or "no ticket" in why.lower():
+        return "that board task wasn't found in this workspace"
+    if why == NEEDS_TASKS_WRITE:
+        return "this API key doesn't have permission to update board tasks"
+    if why == QUESTION_TOO_LONG:
+        return "the question was too long to send"
+    if why == OVER_THE_CAP:
+        return "this API key already has the maximum number of open questions waiting"
+    if why == NOT_COUNTED:
+        return "the question couldn't be filed just now"
+    if "must be a ticket's number" in why:
+        return SENT_WRONG
+    return "that board task can't be parked in its current state"
+
+
 def _refused(why: str) -> Dict[str, Any]:
-    return {"success": False, "parked": False, "error": why}
+    return {"success": False, "parked": False, "error": why, OWNER_REASON: _owner_reason_for(why)}
 
 
 def the_card(db: Session, workspace_id: Any, ref: Any) -> Tuple[Any, Optional[str]]:

@@ -244,10 +244,32 @@ def resolve_timeout(
     return val
 
 
-def _pick_profile(cfg: ConfigFile, profile_flag: Optional[str], env: Mapping[str, str]) -> Optional[Profile]:
+def _human_session_names(env: Mapping[str, str], config_path: Optional[Path] = None) -> list[str]:
+    """Return sorted profile names stored in the human session store (best-effort, never leaks tokens)."""
+    try:
+        from automatos_cli.session import default_session_path, load_sessions
+
+        sess_path = default_session_path(config_path=config_path, env=env)
+        return sorted(load_sessions(sess_path, env=env).keys())
+    except (ConfigError, OSError, ValueError):
+        return []
+
+
+def _pick_profile(
+    cfg: ConfigFile,
+    profile_flag: Optional[str],
+    env: Mapping[str, str],
+    config_path: Optional[Path] = None,
+) -> Optional[Profile]:
     explicit = profile_flag or env.get(ENV_PROFILE)
     if explicit:
         if explicit not in cfg.profiles:
+            if explicit in _human_session_names(env, config_path):
+                raise ConfigError(
+                    f"Profile '{explicit}' is signed in as a human user session (used for credentials, datasources, "
+                    f"and alerts), not a server-key MCP profile. Run 'automatos auth login --profile {explicit} "
+                    f"--url <URL>' with a server key to use MCP commands."
+                )
             raise ConfigError(f"Profile '{explicit}' not found. Run 'automatos profile list' to inspect profiles.")
         return cfg.profiles[explicit]
     if not cfg.default_profile:
@@ -310,13 +332,23 @@ def resolve_connection(
         cfg, prof = ConfigFile(), None
     else:
         cfg = load_config(config_path, env=environ)
-        prof = _pick_profile(cfg, profile_flag, environ)
+        prof = _pick_profile(cfg, profile_flag, environ, config_path=config_path)
 
     chosen_url = explicit_url or (prof.url if prof else "")
     if not chosen_url:
         if cfg.profiles and not cfg.default_profile:
             raise ConfigError(
                 "No default profile is active. Pass --profile <name> or run 'automatos profile use <name>'."
+            )
+        human_profiles = _human_session_names(environ, config_path)
+        if human_profiles:
+            shown = ", ".join(f"'{p}'" for p in human_profiles[:5])
+            if len(human_profiles) > 5:
+                shown = f"{shown} (+{len(human_profiles) - 5} more)"
+            raise ConfigError(
+                f"No server-key MCP profile is configured (human session(s) found for {shown}, which are for "
+                f"credentials, datasources, and alerts). Run 'automatos auth login --url <url>' with a server key "
+                f"or set {ENV_URL} and {ENV_API_KEY}."
             )
         raise ConfigError(f"No Automatos URL configured. Run 'automatos auth login --url <url>' or set {ENV_URL}.")
 
