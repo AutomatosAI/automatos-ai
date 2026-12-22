@@ -291,12 +291,31 @@ describe('editing, for a manager', () => {
   })
 })
 
+/** The worked dashboard with its row of two figures undone, each figure on the page itself: a row keeps two parts,
+ * so the tile could not be removed from it. */
+function withoutTheRow(): PageMessage {
+  const document = readOf().document as PageMessage
+  const parts = document.createSurface.components
+  const row = parts.find((part) => part.component === 'Columns')
+  const inRow = (row?.children ?? []) as readonly string[]
+  const components = parts
+    .filter((part) => part !== row)
+    .map((part) => (part.id === 'root'
+      ? { ...part, children: (part.children as readonly string[]).flatMap((id) => (id === row?.id ? inRow : [id])) }
+      : part))
+  return { ...document, createSurface: { ...document.createSurface, components } }
+}
+
 describe('a tile’s Remove at rest while a draft for another dashboard waits', () => {
   const elsewhere: HeldDraft = {
     workspaceId: 'ws-1',
     draft: { title: 'Another draft', described_as: null, document: readOf().document as PageMessage, dashboard_id: null },
     chatId: 'chat-9',
   }
+
+  beforeEach(() => {
+    api.getDashboard.mockResolvedValue(readOf({ document: withoutTheRow() }))
+  })
 
   async function removeTheTile() {
     const menu = await openMenu(tileMenu(TILE_LABEL))

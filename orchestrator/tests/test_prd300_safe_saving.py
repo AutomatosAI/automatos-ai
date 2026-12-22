@@ -15,6 +15,7 @@ Real Postgres, in a transaction rolled back at the end (``savepoint_session``).
 """
 from __future__ import annotations
 
+import uuid
 from types import SimpleNamespace
 
 import pytest
@@ -165,6 +166,15 @@ def test_ones_own_waiting_version_is_replaced(approval_db):
 KEY_SCOPES = ("dashboards:read", "dashboards:write")
 
 
+def _another_key(ws):
+    """A second server key of the workspace: its own id, as ``core.auth.hybrid`` names each key ``sdk:<its id>``
+    (``h.server_key`` gives every key the same one)."""
+    from core.auth.dependencies import RequestContext, UserContext
+
+    user = UserContext(id=f"sdk:{uuid.uuid4()}", email=None, system_role="service")
+    return RequestContext(workspace_id=ws, user=user, auth_type="sdk_key", api_key_id=str(uuid.uuid4()))
+
+
 def _approved_by_key(db, ws, owner):
     """A dashboard a server key made and the owner approved: the key's client, its id and its shown version."""
     key = d.client_factory(db)(h.server_key(ws), KEY_SCOPES)
@@ -189,7 +199,7 @@ def test_another_keys_waiting_version_is_not_withdrawn(approval_db):
     ws, owner, _ = _two_managers(approval_db)
     key, dashboard_id, shown = _approved_by_key(approval_db, ws, owner)
     first = _save(key, dashboard_id, NEWER, shown).json()["waiting"]["version"]
-    other = d.client_factory(approval_db)(h.server_key(ws), KEY_SCOPES)
+    other = d.client_factory(approval_db)(_another_key(ws), KEY_SCOPES)
 
     for client in (other, owner):
         refused = _save(client, dashboard_id, MINE, shown)
