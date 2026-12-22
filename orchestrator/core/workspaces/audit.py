@@ -1,6 +1,8 @@
 """The workspace's audit log: its table and its one writer (PRD-181 S1, PRD-313 §4.1)."""
 import logging
+import uuid
 from contextlib import contextmanager
+from datetime import datetime, timezone
 from typing import Any, Iterator, Mapping, Optional
 
 from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, Index, Integer, String, event, false, text
@@ -13,6 +15,7 @@ from core.database.base import Base
 from core.workspaces import audit_failures
 from core.workspaces.audit_actor import ACTOR_PERSON, ACTOR_SYSTEM, Actor, acting, request_actor
 from core.workspaces.audit_clean import clean_details, fit
+from core.workspaces.audit_signing import sign
 from core.workspaces.audit_guard import ERASABLE, guard
 
 logger = logging.getLogger(__name__)
@@ -22,7 +25,8 @@ LOCK_TIMEOUT_MS = 3000
 _TEXT_COLUMNS = ("actor_type", "action", "resource_type", "resource_id", "resource_name", "ip_address", "user_agent")
 
 
-_IS_HERE = "SELECT 1 FROM workspaces WHERE id = CAST({} AS uuid)"
+# Whether the workspace exists, and the time as the column's own default gives it: the start of the transaction.
+_WHERE_AND_WHEN = "SELECT EXISTS (SELECT 1 FROM workspaces WHERE id = CAST({} AS uuid)), LOCALTIMESTAMP"
 
 
 class AuditLog(Base):
@@ -68,6 +72,17 @@ class AuditLog(Base):
     actor_erased = Column(Boolean, nullable=False, default=False, server_default=false())
     content_erased = Column(Boolean, nullable=False, default=False, server_default=false())
 
+    # What shows that the row is as it was written (PRD-313 §4.6, ``audit_signing``). Empty in a row from before that.
+    event_id = Column(UUID(as_uuid=True), nullable=True)
+    actor_salt = Column(String(64), nullable=True)
+    actor_digest = Column(String(64), nullable=True)
+    content_salt = Column(String(64), nullable=True)
+    content_digest = Column(String(64), nullable=True)
+    key_id = Column(String(16), nullable=True)
+    signature = Column(String(64), nullable=True)
+    actor_mark = Column(String(100), nullable=True)  # signed by the erasure that emptied the part
+    content_mark = Column(String(100), nullable=True)
+
     __table_args__ = (
         # PRD-196 S3: the audit-log read view (workspace-scoped, newest-first)
         # and the S5 retention sweep (created_at < cutoff) both scan by these two
@@ -76,6 +91,8 @@ class AuditLog(Base):
         Index("ix_audit_logs_workspace_created", "workspace_id", "created_at"),
         # The rows one person made (PRD-313 §4.7): the erasure of their account, and the daily check.
         Index("ix_audit_logs_user", "user_id", postgresql_where=text("user_id IS NOT NULL")),
+        # A copy of a signed row would have a good signature (PRD-313 §4.6).
+        Index("ux_audit_logs_event", "event_id", unique=True, postgresql_where=text("event_id IS NOT NULL")),
         # Only post-erasure governance receipts and NULL-workspace retention sweep
         # summaries may omit workspace_id; all other audit writers stay fail-closed.
         CheckConstraint(
@@ -90,35 +107,41 @@ guard(AuditLog.__table__, ERASABLE)
 
 @event.listens_for(AuditLog, "before_insert")
 def _storable(_mapper: Any, connection: Any, row: AuditLog) -> None:
-    """Every row, whoever built it, is cut and cleaned to what its columns hold (PRD-313 US-101), and is refused
-    for a workspace that does not exist."""
-    if row.workspace_id is not None and connection.dialect.name == "postgresql":
-        _refuse_nowhere(row, connection.execute(text(_IS_HERE.format("(:ws)")), {"ws": str(row.workspace_id)}).scalar())
-    _clean(row)
+    """Every row, whoever built it, is cut and cleaned to what its columns hold (PRD-313 US-101), refused for a
+    workspace that does not exist, and signed."""
+    found, now = True, datetime.now(timezone.utc).replace(tzinfo=None)
+    if connection.dialect.name == "postgresql":
+        found, now = connection.execute(text(_WHERE_AND_WHEN.format("(:ws)")), {"ws": _said(row.workspace_id)}).one()
+    _finish(row, found, now)
 
 
-def _refuse_nowhere(row: AuditLog, found: Any) -> None:
-    """What the foreign key did, for a new row only."""
-    if not found:
+def _said(workspace_id: Any) -> Optional[str]:
+    return str(workspace_id) if workspace_id is not None else None
+
+
+def _finish(row: AuditLog, found: bool, now: datetime) -> None:
+    """The row as the database will keep it, and its signature. The refusal is what the foreign key did, for a
+    new row only."""
+    if row.workspace_id is not None and not found:
         raise IntegrityError("INSERT INTO audit_logs", {"workspace_id": str(row.workspace_id)},
                              LookupError("an audit row names a workspace that does not exist"))
-
-
-def _clean(row: AuditLog) -> None:
     for name in _TEXT_COLUMNS:
         setattr(row, name, fit(getattr(row, name), AuditLog.__table__.columns[name].type.length))
     row.details = clean_details(row.details)
+    row.actor_type = row.actor_type or ACTOR_PERSON
+    row.workspace_id = uuid.UUID(str(row.workspace_id)) if row.workspace_id is not None else None
+    row.created_at = row.created_at or now
+    sign(row)
 
 
 def write_with_cursor(cursor: Any, row: AuditLog) -> None:
     """``row`` in the transaction of a psycopg2 cursor, for the few writers that hold one instead of a session."""
     from psycopg2.extras import Json
 
-    _clean(row)
-    cursor.execute(_IS_HERE.format("(%s)"), (str(row.workspace_id),))
-    _refuse_nowhere(row, cursor.fetchone())
+    cursor.execute(_WHERE_AND_WHEN.format("(%s)"), (_said(row.workspace_id),))
+    _finish(row, *cursor.fetchone())
     given = {c.name: getattr(row, c.name) for c in AuditLog.__table__.columns if getattr(row, c.name) is not None}
-    values = {**given, "workspace_id": str(row.workspace_id), "details": Json(row.details)}
+    values = {**given, "workspace_id": str(row.workspace_id), "event_id": str(row.event_id), "details": Json(row.details)}
     columns, named = ", ".join(values), ", ".join(f"%({name})s" for name in values)
     cursor.execute(f"INSERT INTO audit_logs ({columns}) VALUES ({named})", values)  # noqa: S608 — the model's column names
 

@@ -1,4 +1,4 @@
-"""PRD-313 US-201 and US-203 — their migrations, on PostgreSQL, inside a transaction that is rolled back."""
+"""PRD-313 US-201, US-203 and US-204 — their migrations, on PostgreSQL, inside a transaction that is rolled back."""
 from __future__ import annotations
 
 import importlib.util
@@ -39,7 +39,7 @@ def steps():
     """A connection to be rolled back, and this wave's migrations, oldest first."""
     with engine.connect() as conn:
         transaction = conn.begin()
-        yield conn, [_load(f"prd313_w2_audit_{name}_20261222", conn) for name in ("erasure", "guard")]
+        yield conn, [_load(f"prd313_w2_audit_{name}_20261222", conn) for name in ("erasure", "guard", "signed_rows")]
         transaction.rollback()
 
 
@@ -53,20 +53,23 @@ def _shape(conn):
 
 
 def test_down_and_up_again_gives_what_the_models_declare(steps):
-    conn, (migration, guard) = steps
+    conn, (migration, guard, signed) = steps
     declared = _shape(conn)
     assert declared[1] == 0
     migration.upgrade()
-    assert _shape(conn) == declared  # over what create_all built, it changes nothing
+    signed.upgrade()
+    assert _shape(conn) == declared  # over what create_all built, they change nothing
     conn.execute(text("INSERT INTO audit_logs (workspace_id, user_id, action) VALUES (gen_random_uuid(), NULL, 'agent:created')"))
     conn.execute(text("INSERT INTO audit_logs (workspace_id, user_id, action) VALUES (NULL, 2000000000, 'gdpr:erasure')"))
+    signed.downgrade()
     guard.downgrade()
     migration.downgrade()
     columns, foreign_keys, receipts, indexes = _shape(conn)
     assert foreign_keys == 2 and not receipts and "actor_erased" not in columns
     assert "ix_audit_logs_user" in declared[3] and "ix_audit_logs_user" not in indexes
     assert conn.execute(text("SELECT count(*) FROM audit_logs WHERE user_id = 2000000000")).scalar() == 0
-    migration.upgrade()
+    for step in (migration, guard, signed):
+        step.upgrade()
     assert _shape(conn) == declared
 
 
@@ -81,11 +84,14 @@ def _guards(conn):
 
 
 def test_the_guards_migration_makes_what_create_all_makes(steps):
-    conn, (_, guard) = steps
+    conn, (_, guard, signed) = steps
     declared = _guards(conn)
     assert (len(declared[0]), len(declared[1])) == (1, 4)
     guard.downgrade()
     assert _guards(conn) == ([], [])
     guard.upgrade()
-    guard.upgrade()
+    assert _guards(conn) != declared  # it knows no salts yet
+    for _ in range(2):
+        guard.upgrade()
+        signed.upgrade()
     assert _guards(conn) == declared

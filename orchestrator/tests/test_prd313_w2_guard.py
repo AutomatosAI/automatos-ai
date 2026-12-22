@@ -80,9 +80,11 @@ def test_retention_deletes_and_never_edits(db, world):
 
 def test_an_erasure_changes_only_what_can_point_to_a_person(db, world):
     kept = {column.name for column in AuditLog.__table__.columns} - set(ERASABLE)
-    assert kept == {"id", "workspace_id", "actor_type", "action", "resource_type", "created_at"}
+    assert kept == {"id", "workspace_id", "actor_type", "action", "resource_type", "created_at",
+                    "event_id", "actor_digest", "content_digest", "key_id", "signature"}
     other = {"id": "id + 1000000", "workspace_id": "gen_random_uuid()", "actor_type": "'agent'", "action": "'agent:created'",
-             "resource_type": "NULL", "created_at": "now()"}
+             "resource_type": "NULL", "created_at": "now()", "event_id": "gen_random_uuid()",
+             **dict.fromkeys(("actor_digest", "content_digest", "key_id", "signature"), "'0'")}
     with maintenance(db, ERASURE):
         for column, value in other.items():
             _refused(db, f"UPDATE audit_logs SET {column} = {value} WHERE workspace_id = CAST(:ws AS uuid)", ws=world.workspace)

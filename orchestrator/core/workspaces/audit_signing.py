@@ -1,0 +1,131 @@
+"""PRD-313 §4.6: each audit row is signed as it is written, and a changed one is caught.
+
+The writer calls ``sign`` on every row. The signature is an HMAC-SHA256 of the row's hash (``audit_canonical``)
+with a key from the environment, ``AUDIT_SIGNING_KEY``, which is never in the database. A row holds the name of
+the key that signed it, so a key can be replaced: the one before it goes into ``AUDIT_SIGNING_KEYS_PREVIOUS``,
+which checks and never signs. With no key a row gets its digests and no signature.
+
+``check`` says what is wrong with a row read back. An erasure leaves a signed ``mark`` on each part it empties, so
+that a true one can be told from a part that somebody emptied.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import logging
+import secrets
+import uuid
+from typing import Any, Dict, Mapping, NamedTuple, Optional
+
+from core.workspaces.audit_canonical import ACTOR, CONTENT, canonical, part_digest, row_hash, sha256
+
+logger = logging.getLogger(__name__)
+
+MIN_KEY_LENGTH = 32
+MARK_VERSION = "automatos-audit-erased-1"
+ACTOR_PART, CONTENT_PART = "actor", "content"
+PARTS = {ACTOR_PART: ACTOR, CONTENT_PART: CONTENT}
+# What ``check`` answers.
+INTACT, NOT_SIGNED, ALTERED, KEY_UNKNOWN = "intact", "not_signed", "altered", "key_unknown"
+
+
+class Key(NamedTuple):
+    name: str
+    secret: bytes
+
+
+def _key(secret: str) -> Key:
+    """Its name is made from it, so two installs or two workers never give one name to two keys."""
+    return Key(sha256(f"automatos-audit-key:{secret}")[:16], secret.encode("utf-8"))
+
+
+def signing_key() -> Optional[Key]:
+    """The key new rows are signed with, or None. One too short to be safe is not used."""
+    from config import config
+
+    secret = config.AUDIT_SIGNING_KEY
+    if not secret:
+        return None
+    if len(secret) < MIN_KEY_LENGTH:
+        logger.error("[audit] AUDIT_SIGNING_KEY is shorter than %d characters, so audit rows are not signed", MIN_KEY_LENGTH)
+        return None
+    return _key(secret)
+
+
+def known_keys() -> Dict[str, Key]:
+    """Every key a signature may have been made with, by name."""
+    from config import config
+
+    now = signing_key()
+    before = (secret.strip() for secret in config.AUDIT_SIGNING_KEYS_PREVIOUS.split(","))
+    return {key.name: key for key in (*([now] if now else []), *(_key(secret) for secret in before if secret))}
+
+
+def signature(key: Key, said: str) -> str:
+    return hmac.new(key.secret, said.encode("utf-8"), hashlib.sha256).hexdigest()
+
+
+def is_signed_by(keys: Mapping[str, Key], name: Optional[str], said: str, given: Optional[str]) -> bool:
+    key = keys.get(name or "")
+    return key is not None and hmac.compare_digest(signature(key, said), given or "")
+
+
+def sign(row: Any) -> None:
+    """Give an ``AuditLog`` that is about to be inserted its event id, digests and signature. Its values must be
+    the ones the database will keep."""
+    row.event_id = row.event_id or uuid.uuid4()
+    row.actor_salt, row.content_salt = secrets.token_hex(32), secrets.token_hex(32)
+    said = values(row)
+    row.actor_digest = part_digest(said, ACTOR, row.actor_salt)
+    row.content_digest = part_digest(said, CONTENT, row.content_salt)
+    key = signing_key()
+    row.key_id = key.name if key else None
+    row.signature = signature(key, row_hash(values(row))) if key else None
+
+
+def values(row: Any) -> Dict[str, Any]:
+    """An ``AuditLog`` as the mapping that the functions here read."""
+    return {column.name: getattr(row, column.name) for column in type(row).__table__.columns}
+
+
+def mark(row: Mapping[str, Any], part: str) -> Optional[str]:
+    """What an erasure leaves on a part it empties. None with no key."""
+    key = signing_key()
+    return f"{key.name}:{signature(key, _erased(row, part))}" if key else None
+
+
+def _erased(row: Mapping[str, Any], part: str) -> str:
+    """Which part of which row. The digest that stays ties the mark to what the part held."""
+    return canonical([MARK_VERSION, part, row["id"], row["event_id"], row[f"{part}_digest"]])
+
+
+def check(row: Mapping[str, Any], keys: Mapping[str, Key]) -> str:
+    """What the row's own values say about it. Whether it is one of the rows there should be is the seals' work."""
+    if row["event_id"] is None or row["actor_digest"] is None or row["content_digest"] is None:
+        return NOT_SIGNED if row["signature"] is None else ALTERED
+    if not all(_part_holds(row, part, keys) for part in PARTS):
+        return ALTERED
+    if row["signature"] is None:
+        return NOT_SIGNED
+    if row["key_id"] not in keys:
+        return KEY_UNKNOWN
+    return INTACT if is_signed_by(keys, row["key_id"], row_hash(row), row["signature"]) else ALTERED
+
+
+def _part_holds(row: Mapping[str, Any], part: str, keys: Mapping[str, Key]) -> bool:
+    """The part is what its digest says, or it was emptied by an erasure that signed for it."""
+    salt = row[f"{part}_salt"]
+    if not row[f"{part}_erased"]:
+        return salt is not None and part_digest(row, PARTS[part], salt) == row[f"{part}_digest"]
+    if salt is not None or any(row[name] not in (None, {}) for name in PARTS[part]):
+        return False
+    if row["signature"] is None and row[f"{part}_mark"] is None:
+        return True  # an install with no key can sign neither
+    name, _, given = (row[f"{part}_mark"] or "").partition(":")
+    return is_signed_by(keys, name, _erased(row, part), given)
+
+
+__all__ = [
+    "ACTOR_PART", "ALTERED", "CONTENT_PART", "INTACT", "KEY_UNKNOWN", "MIN_KEY_LENGTH", "NOT_SIGNED", "Key", "check",
+    "is_signed_by", "known_keys", "mark", "sign", "signature", "signing_key", "values",
+]

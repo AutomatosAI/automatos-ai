@@ -1377,6 +1377,12 @@ class Config:
     # migration; explicit budgets always win). 0 disables the default.
     AUTONOMY_DEFAULT_BUDGET_USD: float = float(os.getenv("AUTOMATOS_AUTONOMY_DEFAULT_BUDGET_USD", "50"))
 
+    # PRD-313 §4.6: signs each audit row as it is written, so that a changed one is caught. Any random text of at
+    # least 32 characters, the same for every process, kept outside the database. Without it, rows are not signed.
+    # To replace it, put the old one in AUDIT_SIGNING_KEYS_PREVIOUS (comma-separated): those check and never sign.
+    AUDIT_SIGNING_KEY: str = (os.getenv("AUDIT_SIGNING_KEY") or "").strip()
+    AUDIT_SIGNING_KEYS_PREVIOUS: str = (os.getenv("AUDIT_SIGNING_KEYS_PREVIOUS") or "").strip()
+
     # PRD-196 S5 — audit-log retention. EU-AI-Act Art.12 mandates >= 6 months
     # (a floor, so retention is a compliance requirement, not housekeeping) while
     # GDPR data-minimisation forbids forever. Platform-wide default 365 days; a

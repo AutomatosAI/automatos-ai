@@ -331,6 +331,9 @@ services:
       # Optional: pin the credential-encryption key instead of the auto-generated
       # one on the backend_data volume (CREDENTIAL_KEY_FILE in envs/api.defaults).
       CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:-}
+      # Optional: signs the audit log, so that a changed row is caught (PRD-313).
+      AUDIT_SIGNING_KEY: ${AUDIT_SIGNING_KEY:-}
+      AUDIT_SIGNING_KEYS_PREVIOUS: ${AUDIT_SIGNING_KEYS_PREVIOUS:-}
       # Composio (hosted tool integrations) — bring your own key; without it the
       # integrations surface stays empty (PRD-233 makes that honest in the UI).
       # COMPOSIO_KEY is the canonical name (it matches the Railway variable);

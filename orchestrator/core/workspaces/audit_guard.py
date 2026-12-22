@@ -8,7 +8,7 @@ It stops a bug, a stray script or SQL run without care. It does not stop somebod
 the table, and an owner can switch a trigger off.
 
 ``create_all`` puts it on a table it makes. An existing install gets it from ``prd313_w2_audit_guard_20261222``,
-which holds the same statements; ``tests/test_prd313_w2_guard.py`` compares the two.
+and those after it, which hold the same statements; ``tests/test_prd313_w2_migrations.py`` compares the two.
 """
 from __future__ import annotations
 
@@ -19,10 +19,11 @@ from sqlalchemy import DDL, Table, event
 from core.workspaces.audit_maintenance import ERASURE, RETENTION, SETTING
 
 FUNCTION = "audit_rows_are_written_once"
-# What an erasure may change in an audit row: who acted, what the row says, and the marks that say it did.
+# What an erasure may change in an audit row: who acted, what the row says, the salt of each, and the marks that
+# say it did.
 ERASABLE = (
-    "user_id", "ip_address", "user_agent", "actor_erased",
-    "resource_id", "resource_name", "details", "content_erased",
+    "user_id", "ip_address", "user_agent", "actor_erased", "actor_salt", "actor_mark",
+    "resource_id", "resource_name", "details", "content_erased", "content_salt", "content_mark",
 )
 
 REFUSE = f"""

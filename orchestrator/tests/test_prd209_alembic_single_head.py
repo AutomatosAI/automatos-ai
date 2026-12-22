@@ -291,7 +291,9 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # prd311_w1_allow_agent_read_20261216 — audit_logs loses its foreign keys and gains the erased marks; audit_receipts
 # 2026-12-22 (PRD-313 US-203): prd313_w2_audit_guard_20261222 chains onto
 # prd313_w2_audit_erasure_20261222 — a trigger refuses to change or delete an audit row, outside erasure and retention
-EXPECTED_HEAD = "prd313_w2_audit_guard_20261222"
+# 2026-12-22 (PRD-313 US-204): prd313_w2_audit_signed_rows_20261222 chains onto
+# prd313_w2_audit_guard_20261222 — audit rows and receipts get their digests and signature
+EXPECTED_HEAD = "prd313_w2_audit_signed_rows_20261222"
 
 
 def _literal(node: ast.AST):

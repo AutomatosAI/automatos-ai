@@ -22,6 +22,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from core.workspaces.audit_maintenance import ERASURE, maintenance
+from core.workspaces.audit_signing import ACTOR_PART, CONTENT_PART, mark
 from core.workspaces.audit_receipts import PERSON_ERASED, WORKSPACE_CLOSED, give_receipt
 from services.audit_names import Named
 
@@ -34,7 +35,8 @@ _PEOPLE_A_DAY = 100  # each is one read of the whole log
 
 # The first look: rows that may name them. ``Named.is_in`` decides.
 _MAY_NAME = text(r"""
-    SELECT id, workspace_id, action, resource_type, resource_id, resource_name, details FROM audit_logs
+    SELECT id, workspace_id, action, resource_type, resource_id, resource_name, details, event_id, content_digest
+    FROM audit_logs
     WHERE (CAST(:ws AS uuid) IS NULL OR workspace_id = CAST(:ws AS uuid)) AND NOT content_erased
       AND (lower(resource_id) = ANY(CAST(:ids AS text[]))
            OR EXISTS (SELECT 1 FROM unnest(CAST(:said AS text[])) word
@@ -42,14 +44,22 @@ _MAY_NAME = text(r"""
            OR EXISTS (SELECT 1 FROM unnest(CAST(:numbers AS text[])) number
                       WHERE details::text ~ ('\m' || regexp_replace(number, '\W', '\\\&', 'g') || '\M')))
 """)
-_FORGET_WHO = text("""
-    UPDATE audit_logs SET user_id = NULL, ip_address = NULL, user_agent = NULL, actor_erased = true
+_MADE_BY = text("""
+    SELECT id, event_id, actor_digest FROM audit_logs
     WHERE user_id = :person AND (CAST(:ws AS uuid) IS NULL OR workspace_id = CAST(:ws AS uuid))
-    RETURNING workspace_id
+""")
+# Each part goes with its salt, without which its digest points to nobody, and a signed mark says an erasure did it.
+_FORGET_WHO = text("""
+    UPDATE audit_logs a SET user_id = NULL, ip_address = NULL, user_agent = NULL, actor_salt = NULL, actor_erased = true,
+        actor_mark = m.mark
+    FROM unnest(CAST(:rows AS integer[]), CAST(:marks AS text[])) m(id, mark)
+    WHERE a.id = m.id AND NOT a.actor_erased RETURNING a.workspace_id
 """)
 _FORGET_WHAT = text("""
-    UPDATE audit_logs SET resource_id = NULL, resource_name = NULL, details = '{}'::jsonb, content_erased = true
-    WHERE id = ANY(CAST(:rows AS integer[])) AND NOT content_erased RETURNING workspace_id
+    UPDATE audit_logs a SET resource_id = NULL, resource_name = NULL, details = '{}'::jsonb, content_salt = NULL,
+        content_erased = true, content_mark = m.mark
+    FROM unnest(CAST(:rows AS integer[]), CAST(:marks AS text[])) m(id, mark)
+    WHERE a.id = m.id AND NOT a.content_erased RETURNING a.workspace_id
 """)
 
 
@@ -138,18 +148,22 @@ def _forget(db: Session, who: Named, workspace_id: Any, reference: str) -> Dict[
     where = {"ws": str(workspace_id) if workspace_id is not None else None}
     rows = db.execute(_MAY_NAME, {**where, "ids": [i.lower() for i in who.ids], "said": who.said, "numbers": who.numbers},
                       execution_options={"stream_results": True, "yield_per": 1000}).mappings()
-    naming = [row["id"] for row in rows if who.is_in(row)]
-    made: Counter = Counter()
-    named: Counter = Counter()
+    naming = {row["id"]: mark(row, CONTENT_PART) for row in rows if who.is_in(row)}
+    making = {row["id"]: mark(row, ACTOR_PART)
+              for row in db.execute(_MADE_BY, {**where, "person": who.account}).mappings()}
     with maintenance(db, ERASURE):
-        if who.account is not None:
-            made.update(db.execute(_FORGET_WHO, {**where, "person": who.account}).scalars())
-        if naming:
-            named.update(db.execute(_FORGET_WHAT, {"rows": naming}).scalars())
+        made, named = _empty(db, _FORGET_WHO, making), _empty(db, _FORGET_WHAT, naming)
     for workspace in {*made, *named}:
         give_receipt(db, PERSON_ERASED, workspace, reference=reference, rows_they_made=made[workspace],
                      rows_that_named_them=named[workspace])
     return {"rows_they_made": made.total(), "rows_that_named_them": named.total()}
+
+
+def _empty(db: Session, statement: Any, marks: Dict[int, Optional[str]]) -> Counter:
+    """How many rows of each workspace it emptied."""
+    if not marks:
+        return Counter()
+    return Counter(db.execute(statement, {"rows": list(marks), "marks": list(marks.values())}).scalars())
 
 
 def _person(db: Session, user_id: int) -> Named:
