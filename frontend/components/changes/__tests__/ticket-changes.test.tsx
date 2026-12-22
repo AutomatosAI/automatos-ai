@@ -26,7 +26,7 @@ const fill = (label: string, value: string) => fireEvent.change(screen.getByLabe
 const openForm = async () => fireEvent.click(await screen.findByRole('button', { name: 'Ask for a change' }))
 const send = () => fireEvent.click(screen.getAllByRole('button', { name: 'Ask for a change' }).at(-1) as HTMLElement)
 
-afterEach(() => { cleanup(); vi.clearAllMocks(); host.canEdit = true })
+afterEach(() => { cleanup(); vi.clearAllMocks(); vi.useRealTimers(); host.canEdit = true })
 
 describe('the changes on a ticket', () => {
   it('shows nothing where no Executor is connected and no change was asked for', async () => {
@@ -42,6 +42,16 @@ describe('the changes on a ticket', () => {
     const cards = await screen.findAllByTestId('change-card')
     expect(cards.map((card) => card.parentElement?.getAttribute('data-focused') ?? null)).toEqual([null, 'true'])
     expect(await screen.findByTestId('change-facts')).toBeInTheDocument()
+  })
+
+  it('reads a quiet ticket again while an Executor is connected, for a change an agent asks for', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    answer([], [EXECUTOR])
+    withQueries(<TicketChanges taskId="142" />)
+    await screen.findByRole('button', { name: 'Ask for a change' })
+    answer([SUMMARY], [EXECUTOR])
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(await screen.findByTestId('change-card')).toBeInTheDocument()
   })
 
   it('offers no way to ask to a viewer', async () => {

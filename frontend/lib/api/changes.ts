@@ -53,6 +53,8 @@ export interface ChangeSummary {
   readonly signatures: readonly { readonly keyid: string; readonly name: string | null; readonly at: string }[]
   readonly signers_needed: number
   readonly approval_ends_at: number | null
+  /** The Executor has been given the signed approval, so taking it back may be too late. */
+  readonly collected: boolean
   readonly outcome: { readonly code: string | null; readonly detail: string | null }
   readonly history: readonly ChangeStep[]
   readonly created_at: string | null

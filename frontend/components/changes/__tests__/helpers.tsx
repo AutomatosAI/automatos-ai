@@ -29,6 +29,7 @@ export const SUMMARY: ChangeSummary = {
   asked_by: { agent: 'Scout', person: null },
   executor: { id: fields.audience, last_seen_at: '2026-12-22T14:03:00Z', quiet: false, paused: false },
   risk: 'low', hash: EXAMPLES.proposal.hash, approval_grant_id: 77, signatures: [], signers_needed: 1, approval_ends_at: null,
+  collected: false,
   outcome: { code: null, detail: null },
   history: [
     { state: 'requested', at: '2026-12-22T14:00:00Z', by: 'agent:12', name: null, code: null, detail: null },

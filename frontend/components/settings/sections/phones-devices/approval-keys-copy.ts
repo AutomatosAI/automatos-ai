@@ -19,10 +19,11 @@ export const MAKE_IT = 'Make the passkey'
 export const CONFIRM_LINE = 'The passkey is made. Use it once now to add it.'
 export const CONFIRM_IT = 'Use it and add it'
 export const ADDED_TITLE = 'One more step: tell the Executor'
-export const ADDED_LINE = 'The Executor accepts only the keys in its own configuration, which Automatos cannot change. Give these lines to whoever looks after it.'
+export const ADDED_LINE = 'The Executor accepts only the keys in its own configuration, which Automatos cannot change. Give these lines to whoever looks after it, and read them the key’s id by phone or in person. They are shown only now.'
 export const LINES_LABEL = 'Copy the lines'
 export const DONE = 'Done'
 export const ADD_FAILED = 'The key was not added. Try again.'
+export const ANOTHER_KEY = 'Automatos answered with a different key from the one your device made. Do not use it, and tell whoever looks after this install.'
 
 export const REMOVE_KEY = 'Remove'
 export const REMOVE_EFFECT = 'It stops working in Automatos at once. Take its lines out of the Executor’s configuration too. The passkey stays on your device until you delete it there.'
@@ -30,7 +31,11 @@ export const REMOVE_FAILED = 'The key was not removed. Try again.'
 export const removeLabel = (name: string): string => `Remove ${name}`
 export const removeTitle = (name: string): string => `Remove ${name}?`
 
-export const SHOW_LINES = 'Lines for the Executor’s configuration'
+export const LINES_LOST = 'Its lines were shown once, when it was added. If they were lost, remove this key and add a new one.'
+export const keyIdWords = (key: Pick<ApproverKey, 'keyid'>): string => `Key id ${key.keyid}`
+
+/** A key as the Executor is told to trust it. */
+export type KeyToTrust = Pick<ApproverKey, 'keyid' | 'subject' | 'public_key'>
 
 const dayOf = (at: string): string => new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 
@@ -48,11 +53,11 @@ export function knownWords(key: ApproverKey, executors: readonly string[]): stri
   const missing = executors.filter((id) => !key.known_to.includes(id))
   if (executors.length === 0) return 'No Executor is connected.'
   if (missing.length === 0) return `Known to ${executors.join(', ')}.`
-  return `Not in the configuration of ${missing.join(', ')} yet, so it cannot approve anything there.`
+  return `Not in the configuration of ${missing.join(', ')} yet, so it cannot approve anything there. ${LINES_LOST}`
 }
 
 /** What the customer adds to the Executor's configuration. They decide what the key may approve: it starts at the least. */
-export function configLines(key: Pick<ApproverKey, 'keyid' | 'subject' | 'public_key'>, site: string): string {
+export function configLines(key: KeyToTrust, site: string): string {
   return [
     `# Under [automatos], if it is not there yet: site = "${site}"`,
     '[[approvers]]',

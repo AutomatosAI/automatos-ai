@@ -11,17 +11,16 @@ import { KeyRound } from 'lucide-react'
 import { APPROVAL_KEYS_ANCHOR } from '@/components/changes/words'
 import { DESTRUCTIVE_OUTLINE_BUTTON, OUTLINE_BUTTON } from '@/components/settings/parts/chips'
 import { SettingsCard } from '@/components/settings/parts/settings-card'
-import { CopyLine } from '@/components/settings/sections/session-mode/copy-line'
 import { Button } from '@/components/ui/button'
 import { useApproverKeys } from '@/hooks/use-changes'
 import type { ApiHttpError } from '@/lib/api-client'
 import type { ApproverKey, ApproverKeys } from '@/lib/api/changes'
 import { whyNoPasskeys } from '@/lib/changes/passkeys'
+import { cn } from '@/lib/utils'
 
 import { AddApprovalKeyDialog } from './add-approval-key-dialog'
 import {
-  ADD_KEY, KEYS_FAILED, KEYS_LINE, KEYS_RETRY, KEYS_TITLE, LINES_LABEL, NO_KEYS, REMOVE_KEY, SHOW_LINES, configLines, keyFacts,
-  knownWords, removeLabel,
+  ADD_KEY, KEYS_FAILED, KEYS_LINE, KEYS_RETRY, KEYS_TITLE, NO_KEYS, REMOVE_KEY, keyFacts, keyIdWords, knownWords, removeLabel,
 } from './approval-keys-copy'
 import { RemoveApprovalKeyDialog } from './remove-approval-key-dialog'
 
@@ -42,6 +41,7 @@ function KeyItem({ of: key, mine, readOnly, onRemove }: KeyItemProps) {
       <div className="flex min-w-[12rem] flex-1 flex-col gap-0.5">
         <p className="m-0 truncate text-sm font-medium text-foreground">{key.name}</p>
         <p className={LINE}>{keyFacts(key)}</p>
+        <p className={cn(LINE, 'break-all')}>{keyIdWords(key)}</p>
         <p className={LINE}>{knownWords(key, mine.executors)}</p>
       </div>
       {!readOnly && (
@@ -49,10 +49,6 @@ function KeyItem({ of: key, mine, readOnly, onRemove }: KeyItemProps) {
           {REMOVE_KEY}
         </Button>
       )}
-      <details className="w-full text-[12.5px]">
-        <summary className="cursor-pointer text-muted-foreground">{SHOW_LINES}</summary>
-        <div className="mt-2"><CopyLine value={configLines(key, mine.site)} label={LINES_LABEL} /></div>
-      </details>
     </li>
   )
 }

@@ -3,7 +3,7 @@
  */
 import { diffLines } from '@/lib/changes/diff'
 import type { LineKind } from '@/lib/changes/diff'
-import { visible } from '@/lib/changes/visible'
+import { AS_WRITTEN, visible } from '@/lib/changes/visible'
 import { cn } from '@/lib/utils'
 
 const LOOKS: Readonly<Record<LineKind, string>> = {
@@ -17,7 +17,7 @@ export function DiffText({ title, text }: { readonly title: string; readonly tex
       <h5 className="text-xs font-medium text-muted-foreground">{title}</h5>
       <div className="rounded-lg border border-border bg-secondary/30 p-2 font-mono text-xs leading-relaxed" data-testid="change-diff">
         {diffLines(text).map(({ kind, text: line }, index) => (
-          <div key={index} data-kind={kind} className={cn('min-h-[1.4em] whitespace-pre-wrap break-all px-1', LOOKS[kind])}>
+          <div key={index} data-kind={kind} className={cn('min-h-[1.4em] whitespace-pre-wrap break-all px-1', AS_WRITTEN, LOOKS[kind])}>
             {SPOKEN[kind] && <span className="sr-only">{SPOKEN[kind]}</span>}
             {visible(line)}
           </div>

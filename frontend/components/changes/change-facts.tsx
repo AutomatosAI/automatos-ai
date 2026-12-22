@@ -5,7 +5,8 @@
 import type { ReactNode } from 'react'
 
 import type { ChangeDocument, ReadChange } from '@/lib/changes/approval'
-import { visible } from '@/lib/changes/visible'
+import { AS_WRITTEN, visible } from '@/lib/changes/visible'
+import { cn } from '@/lib/utils'
 
 import { DiffText } from './diff-text'
 import { RISK_WORDS, WORKED_OUT_AGAIN, lengthWords } from './words'
@@ -19,7 +20,7 @@ function Fact({ name, children }: { readonly name: string; readonly children: Re
   )
 }
 
-const Code = ({ children }: { readonly children: string }) => <code className="break-all font-mono text-xs">{visible(children)}</code>
+const Code = ({ children }: { readonly children: string }) => <code className={cn('break-all font-mono text-xs', AS_WRITTEN)}>{visible(children)}</code>
 
 function Target({ document }: { readonly document: ChangeDocument }) {
   const { target, template, params } = document
@@ -61,7 +62,7 @@ function Record({ read }: { readonly read: ReadChange }) {
         <Fact name="Patch"><Code>{document.change.patch}</Code></Fact>
         <Fact name="Patch to undo it"><Code>{document.rollback.patch}</Code></Fact>
       </dl>
-      <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border bg-secondary/30 p-2 font-mono" data-testid="change-record">
+      <pre className={cn('mt-2 max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-lg border border-border bg-secondary/30 p-2 font-mono', AS_WRITTEN)} data-testid="change-record">
         {visible(JSON.stringify(document, null, 2))}
       </pre>
     </details>

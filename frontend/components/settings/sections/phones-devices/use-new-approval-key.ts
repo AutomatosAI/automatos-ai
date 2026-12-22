@@ -5,6 +5,9 @@
  *
  * They are two because some browsers let a page ask for a passkey only straight after a click, once per click. What
  * the passkey signs names this workspace, this person, this key and the time, by the server's clock.
+ *
+ * What the Executor is told to trust comes from the key this browser made, never from the server's answer: whoever
+ * could change that answer could otherwise put their own key in the customer's configuration.
  */
 import { useState } from 'react'
 
@@ -12,18 +15,19 @@ import { DraftRefusal } from '@/components/shared/page/draft/draft-model'
 import { useInstantSave } from '@/components/settings/parts/use-instant-save'
 import type { InstantSave } from '@/components/settings/parts/use-instant-save'
 import { useAddApproverKey } from '@/hooks/use-changes'
-import type { ApproverKey, ApproverKeys } from '@/lib/api/changes'
-import { PasskeyProblem, makePasskey, signWith, statementChallenge } from '@/lib/changes/passkeys'
+import type { ApproverKeys } from '@/lib/api/changes'
+import { PasskeyProblem, keyIdOf, makePasskey, signWith, statementChallenge } from '@/lib/changes/passkeys'
 import type { NewPasskey } from '@/lib/changes/passkeys'
 import { isStepUpCancelled, themeErrorMessage } from '@/lib/theme-host/api'
 
-import { ADD_FAILED, NAME_NEEDED } from './approval-keys-copy'
+import { ADD_FAILED, ANOTHER_KEY, NAME_NEEDED } from './approval-keys-copy'
+import type { KeyToTrust } from './approval-keys-copy'
 
 const MS = 1_000
 
 export interface NewApprovalKey {
   readonly made: (NewPasskey & { readonly name: string }) | null
-  readonly added: ApproverKey | null
+  readonly added: KeyToTrust | null
   readonly save: InstantSave
   make(name: string): Promise<void>
   confirm(): Promise<void>
@@ -44,7 +48,7 @@ export function useNewApprovalKey(mine: ApproverKeys, readAt: number): NewApprov
   const add = useAddApproverKey()
   const save = useInstantSave()
   const [made, setMade] = useState<NewApprovalKey['made']>(null)
-  const [added, setAdded] = useState<ApproverKey | null>(null)
+  const [added, setAdded] = useState<KeyToTrust | null>(null)
 
   const make = async (typed: string) => {
     const name = typed.trim()
@@ -60,9 +64,12 @@ export function useNewApprovalKey(mine: ApproverKeys, readAt: number): NewApprov
       const { workspace, subject } = mine
       const challenge = await statementChallenge({ workspace, subject, publicKey: made.publicKey, name: made.name, issuedAt })
       const { parts } = await signWith([made.credentialId], challenge)
-      setAdded(await add.mutateAsync({
+      const keyid = await keyIdOf(made.publicKey)
+      const kept = await add.mutateAsync({
         name: made.name, public_key: made.publicKey, credential_id: made.credentialId, issued_at: issuedAt, ...parts,
-      }))
+      })
+      if (kept.keyid !== keyid || kept.public_key !== made.publicKey) throw new DraftRefusal(ANOTHER_KEY)
+      setAdded({ keyid, subject, public_key: made.publicKey })
     }), ADD_FAILED)
   }
   return { made, added, save, make, confirm }

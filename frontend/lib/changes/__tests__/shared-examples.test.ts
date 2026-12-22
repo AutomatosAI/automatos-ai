@@ -12,7 +12,7 @@ import { HASH_DIFFERS, OTHER_APPROVAL, approvalText, challengeOf, readChange } f
 import type { ApprovalTerms } from '../approval'
 import { CanonicalError, canonicalText, domainHash, readCanonical } from '../canonical'
 import type { Json } from '../canonical'
-import { statementChallenge, toBase64Url } from '../passkeys'
+import { keyIdOf, statementChallenge, toBase64Url } from '../passkeys'
 
 const EXAMPLES = JSON.parse(readFileSync(
   path.resolve(__dirname, '../../../../orchestrator/tests/fixtures/signed_approvals/examples.json'), 'utf8'))
@@ -93,6 +93,10 @@ describe('the approval', () => {
 })
 
 describe('a new key', () => {
+  it('has the shared id, worked out here', async () => {
+    expect(await keyIdOf(EXAMPLES.passkey.public_key)).toBe(EXAMPLES.passkey.keyid)
+  })
+
   it('signs the shared statement', async () => {
     const { statement, challenge } = EXAMPLES.approver_key
     expect(toBase64Url(await statementChallenge({

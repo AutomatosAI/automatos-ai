@@ -10,7 +10,7 @@ import { openAt } from '@/lib/changes/passkeys'
 
 const { api, toast, host } = vi.hoisted(() => ({
   api: { get: vi.fn(), post: vi.fn(), delete: vi.fn() },
-  toast: { success: vi.fn(), error: vi.fn() },
+  toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() },
   host: { role: 'owner' as string },
 }))
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
@@ -23,6 +23,8 @@ import { ChangeCard } from '../change-card'
 import { CHANGE_ID, DETAIL, EXAMPLES, SIGNING, SUMMARY, challengeBytes, stubPasskeys, withQueries } from './helpers'
 
 const SIGN = { name: 'Sign and approve' }
+const NO = 'Declined. Nothing was applied.'
+const LATE = 'The approval was taken back after the Executor had collected it, so the change may still be applied.'
 let passkey: ReturnType<typeof stubPasskeys>
 
 function show(over: Partial<ChangeDetail> = {}, opened = false) {
@@ -88,11 +90,23 @@ describe('a change that waits for a signature', () => {
     expect(await screen.findByText('This change was decided a moment ago. Open it again.')).toBeInTheDocument()
   })
 
+  it('names the Executor the approval is for', async () => {
+    show()
+    expect(await screen.findByText(new RegExp(`for the Executor ${SIGNING.audience}, and nothing else`))).toBeInTheDocument()
+  })
+
+  it('keeps every character of the change where it was written', async () => {
+    show()
+    const [change] = await screen.findAllByTestId('change-diff')
+    for (const part of [...change.children, screen.getByTestId('change-record')]) expect(part.className).toContain('bidi-override')
+  })
+
   it('declines', async () => {
-    api.post.mockResolvedValue({ change: { ...SUMMARY, state: 'declined' } })
+    api.post.mockResolvedValue({ change: { ...SUMMARY, state: 'declined', outcome: { code: null, detail: NO } } })
     show()
     fireEvent.click(await screen.findByRole('button', { name: 'Decline' }))
-    await waitFor(() => expect(api.post).toHaveBeenCalledWith(`/api/v1/changes/${CHANGE_ID}/decline`))
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith(NO))
+    expect(api.post).toHaveBeenCalledWith(`/api/v1/changes/${CHANGE_ID}/decline`)
   })
 })
 
@@ -138,11 +152,18 @@ describe('what the ticket says', () => {
     ['nobody has signed yet', {}, /The exact change is written\. It needs one signature\./],
     ['two people have to sign', { signers_needed: 2 }, /It needs the signatures of 2 people\./],
     ['the Executor found its time had run out', { state: 'refused', history: [step('signed')], outcome: { code: 'expired', detail: null } }, /Not applied in time\. Nothing was changed\./],
-    ['it ran out of time', { state: 'expired', history: [step('signed')] }, /Not applied in time\. Nothing was changed\./],
   ])('%s', (_name, over, text) => {
     show(over)
     expect(screen.getByTestId('change-card')).toHaveTextContent(text)
     if (over.outcome?.detail) expect(screen.getByText(over.outcome.detail)).toBeInTheDocument()
+  })
+
+  it.each<[string, Partial<ChangeDetail>]>([
+    ['a person took it back late', { state: 'declined', collected: true, history: [step('signed')], outcome: { code: null, detail: LATE } }],
+    ['nobody signed it', { state: 'expired', outcome: { code: null, detail: 'Nobody signed this change in time.' } }],
+  ])("says how it ended in core's words, once, when %s", (_name, over) => {
+    show(over)
+    expect(screen.getAllByText(over.outcome?.detail ?? '')).toHaveLength(1)
   })
 
   it('does not blame a quiet Executor once a change has ended', () => {
@@ -166,5 +187,13 @@ describe('what the ticket says', () => {
   it('offers to take back a signed change', () => {
     show({ state: 'signed', signing: null, history: [step('signed')], approval_ends_at: 1797940000 })
     expect(screen.getByRole('button', { name: 'Take back the approval' })).toBeInTheDocument()
+  })
+
+  it('warns when the approval was taken back after the Executor had it', async () => {
+    api.post.mockResolvedValue({ change: { ...SUMMARY, state: 'declined', collected: true, outcome: { code: null, detail: LATE } } })
+    show({ state: 'signed', signing: null, history: [step('signed')], approval_ends_at: 1797940000 })
+    fireEvent.click(screen.getByRole('button', { name: 'Take back the approval' }))
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith(LATE))
+    expect(toast.success).not.toHaveBeenCalled()
   })
 })

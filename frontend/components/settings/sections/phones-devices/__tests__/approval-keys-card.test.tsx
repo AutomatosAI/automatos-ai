@@ -12,7 +12,7 @@ vi.mock('@/components/workspace-provider', () => ({ useWorkspaceOptional: () => 
 
 import { CREDENTIAL, SITE, challengeBytes, stubPasskeys, withQueries } from '@/components/changes/__tests__/helpers'
 import type { ApproverKey, ApproverKeys } from '@/lib/api/changes'
-import { fromBase64Url, statementChallenge } from '@/lib/changes/passkeys'
+import { fromBase64Url, keyIdOf, statementChallenge } from '@/lib/changes/passkeys'
 import { ApprovalKeysCard } from '../approval-keys-card'
 
 const KEY: ApproverKey = {
@@ -56,14 +56,14 @@ describe('when the card is drawn', () => {
 })
 
 describe('a key', () => {
-  it('says what it is, who knows it, and the lines the Executor needs', async () => {
+  it('says what it is and who knows it, and gives no lines to copy again', async () => {
     show({ executors: ['prod-eu-1', 'prod-us-1'] })
     const item = await screen.findByTestId('approval-key-pk-3f')
     expect(item).toHaveTextContent('Added 1 Dec 2026 · Never used · Stays on one device')
     expect(item).toHaveTextContent('Not in the configuration of prod-us-1 yet')
-    for (const line of ['[[approvers]]', 'keyid = "pk-3f"', 'subject = "user:12"', 'type = "passkey"', 'public_key = "AAEC"', 'max_risk = "low"', `site = "${SITE}"`]) {
-      expect(item).toHaveTextContent(line)
-    }
+    expect(item).toHaveTextContent('Key id pk-3f')
+    expect(item).toHaveTextContent('If they were lost, remove this key and add a new one.')
+    expect(item).not.toHaveTextContent('public_key')
   })
 
   it('is removed only after the question is answered', async () => {
@@ -95,11 +95,14 @@ describe('adding one', () => {
   }
 
   it('makes a passkey, then has it sign who it is for, and shows the lines to pass on', async () => {
-    api.post.mockResolvedValue({ key: { ...KEY, id: 'k-2', keyid: 'pk-new', name: 'Phone', known_to: [] } })
+    const keyid = await keyIdOf(KEY.public_key)
+    api.post.mockResolvedValue({ key: { ...KEY, id: 'k-2', keyid, name: 'Phone', known_to: [] } })
     await made()
     fireEvent.click(await screen.findByRole('button', { name: 'Use it and add it' }))
     expect(await screen.findByText('One more step: tell the Executor')).toBeInTheDocument()
-    expect(screen.getAllByText(/keyid = "pk-new"/).length).toBeGreaterThan(0)
+    for (const line of ['[[approvers]]', `keyid = "${keyid}"`, 'subject = "user:12"', 'type = "passkey"', 'public_key = "AAEC"', 'max_risk = "low"', `site = "${SITE}"`]) {
+      expect(screen.getByRole('dialog')).toHaveTextContent(line)
+    }
 
     const [address, body] = api.post.mock.calls[0]
     expect(address).toBe('/api/v1/approver-keys')
@@ -111,6 +114,17 @@ describe('adding one', () => {
     const [{ publicKey: options }] = passkey.create.mock.calls[0]
     expect(options?.authenticatorSelection?.userVerification).toBe('required')
     expect(options?.excludeCredentials?.map((one) => new Uint8Array(one.id as ArrayBuffer))).toEqual([fromBase64Url(KEY.credential_id)])
+  })
+
+  it.each([
+    ['another key', { public_key: 'AAED' }],
+    ['another id for it', { keyid: 'pk-other' }],
+  ])('gives nobody lines to pass on when the server answers with %s', async (_name, over) => {
+    api.post.mockResolvedValue({ key: { ...KEY, keyid: await keyIdOf(KEY.public_key), ...over } })
+    await made()
+    fireEvent.click(await screen.findByRole('button', { name: 'Use it and add it' }))
+    expect(await screen.findByText(/a different key from the one your device made/)).toBeInTheDocument()
+    expect(screen.queryByText(/\[\[approvers\]\]/)).toBeNull()
   })
 
   it('needs a name', async () => {

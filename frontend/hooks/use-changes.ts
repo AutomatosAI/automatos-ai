@@ -2,8 +2,10 @@
  * PRD-316 §4 — the changes on a ticket and a person's approval keys, as React Query reads and writes them.
  *
  * A change moves when the Executor reports, so a list holding one that has not ended is read again every few
- * seconds. Signing or declining also answers the approval card, so both refresh the approvals. Adding and removing
- * a key goes through `useStepUp`: the server asks for a sign-in from the last few minutes.
+ * seconds. Where an Executor is connected, a quiet ticket is read again too, less often: an agent may ask for a
+ * change on it, and a result may still arrive for one that was taken back late. Signing or declining also answers
+ * the approval card, so both refresh the approvals. Adding and removing a key goes through `useStepUp`: the server
+ * asks for a sign-in from the last few minutes.
  */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
@@ -17,6 +19,7 @@ import type { ApproverKeys, ChangeDetail, ChangeOptions, ChangeState, ChangeSumm
 import { useStepUp } from '@/lib/theme-host/api'
 
 const LIVE_POLL_MS = 10_000
+const QUIET_POLL_MS = 60_000
 const OPTIONS_FRESH_MS = 60_000
 const ENDED: readonly ChangeState[] = ['verified', 'rolled_back', 'rollback_blocked', 'refused', 'declined', 'expired']
 
@@ -33,13 +36,16 @@ export const hasEnded = (state: ChangeState): boolean => ENDED.includes(state)
 
 const useWorkspaceId = (): string | null => useWorkspaceOptional()?.workspace?.id ?? null
 
-/** A ticket's changes, newest first. */
-export function useTicketChanges(taskId: number) {
+/** A ticket's changes, newest first. `connected`: this workspace has an Executor. */
+export function useTicketChanges(taskId: number, connected: boolean) {
   return useQuery<readonly ChangeSummary[]>({
     queryKey: changesQueryKeys.ticket(useWorkspaceId(), taskId),
     queryFn: () => listTicketChanges(taskId),
     enabled: Number.isInteger(taskId),
-    refetchInterval: (changes) => (changes?.some((change) => !hasEnded(change.state)) ? LIVE_POLL_MS : false),
+    refetchInterval: (changes) => {
+      if (changes?.some((change) => !hasEnded(change.state))) return LIVE_POLL_MS
+      return connected ? QUIET_POLL_MS : false
+    },
   })
 }
 

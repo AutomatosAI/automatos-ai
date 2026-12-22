@@ -11,10 +11,11 @@ import { Button } from '@/components/ui/button'
 import type { ChangeDetail, SigningKey, SigningPart } from '@/lib/api/changes'
 import type { ReadChange } from '@/lib/changes/approval'
 import { whyNoPasskeys } from '@/lib/changes/passkeys'
+import { visible } from '@/lib/changes/visible'
 
 import { DeclineButton } from './decline-button'
 import { useSigning } from './use-signing'
-import { ADD_A_KEY, APPROVAL_KEYS_HREF, NO_KEY_FITS, NO_KEY_YET, SEE_YOUR_KEYS, SIGN, SIGNING, WHAT_SIGNING_DOES } from './words'
+import { ADD_A_KEY, APPROVAL_KEYS_HREF, NO_KEY_FITS, NO_KEY_YET, SEE_YOUR_KEYS, SIGN, SIGNING, whatSigningDoes } from './words'
 
 const LINK = 'font-medium text-foreground underline underline-offset-2'
 
@@ -50,7 +51,7 @@ export function SignBar({ change, signing, read, readAt }: SignBarProps) {
   const may = refused === null && fits
   return (
     <div className="space-y-2 border-t border-border pt-3 text-sm" data-testid="sign-bar">
-      {may && <p className="m-0 text-xs text-muted-foreground">{WHAT_SIGNING_DOES}</p>}
+      {may && <p className="m-0 text-xs text-muted-foreground">{whatSigningDoes(visible(signing.audience))}</p>}
       {refused !== null && <p className="m-0">{refused}</p>}
       {refused === null && !fits && <KeysNeeded keys={signing.keys} />}
       {problem !== null && <p role="alert" className="m-0 text-destructive">{problem}</p>}

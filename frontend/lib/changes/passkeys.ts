@@ -13,6 +13,7 @@ const ASK_FOR_MS = 120_000
 const APPROVER_KEY_SCHEMA = 'automatos.approver-key.v1'
 const USER_ID_BYTES = 32
 const MAKE_CHALLENGE_BYTES = 32
+const KEY_ID_DIGITS = 32
 
 export const NEEDS_HTTPS = 'Signing needs a secure page. Open Automatos over HTTPS, or on localhost, to sign.'
 export const NO_PASSKEYS = 'This browser cannot use passkeys. Use a current version of Chrome, Edge, Safari or Firefox.'
@@ -49,6 +50,12 @@ export function toBase64Url(bytes: ArrayBuffer | Uint8Array): string {
 
 export function fromBase64Url(text: string): Uint8Array {
   return Uint8Array.from(atob(text.replace(/-/g, '+').replace(/_/g, '/')), (letter) => letter.charCodeAt(0))
+}
+
+/** A public key's id: `pk-` and the first 32 hex digits of its SHA-256 (§11.4). */
+export async function keyIdOf(publicKey: string): Promise<string> {
+  const digest = await sha256(Uint8Array.from(atob(publicKey), (letter) => letter.charCodeAt(0)))
+  return `pk-${Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('').slice(0, KEY_ID_DIGITS)}`
 }
 
 /** Why this page cannot use an approval key of `site`; null when it can. */

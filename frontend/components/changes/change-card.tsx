@@ -20,7 +20,7 @@ import { cn } from '@/lib/utils'
 import { ChangeReading } from './change-reading'
 import { DeclineButton } from './decline-button'
 import {
-  ASKED_AGAIN, DRAFT_AGAIN, HIDE_IT, READ_IT, canDraftAgain, executorProblem, historyWord, standingWords, stateWord, toneOf,
+  ASKED_AGAIN, DRAFT_AGAIN, HIDE_IT, READ_IT, canDraftAgain, executorProblem, executorSaid, historyWord, standingWords, stateWord, toneOf,
   whenWords,
 } from './words'
 import type { Tone } from './words'
@@ -51,10 +51,11 @@ function Head({ change }: { readonly change: ChangeSummary }) {
 
 function Standing({ change }: { readonly change: ChangeSummary }) {
   const stuck = hasEnded(change.state) ? null : executorProblem(change.executor)
+  const said = executorSaid(change)
   return (
     <div className="space-y-1 text-sm">
       <p className="m-0">{standingWords(change)}</p>
-      {change.outcome.detail && <p className="m-0 break-words text-xs text-muted-foreground">{visible(change.outcome.detail)}</p>}
+      {said && <p className="m-0 break-words text-xs text-muted-foreground">{visible(said)}</p>}
       {stuck && <p role="status" className="m-0 rounded border border-warning/80 bg-warning/30 px-2 py-1 text-xs">{stuck}</p>}
     </div>
   )

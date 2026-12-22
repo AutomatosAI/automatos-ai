@@ -65,12 +65,17 @@ The Executor calls Automatos. Nothing calls the Executor, so it needs no open po
 
 The fourth row is the honest limit of signing in a web page. Signing in the phone app removes it, because the app's code does not come from the server (section 8, Wave 2).
 
+Two more limits follow from it:
+
+- **Adding a key needs an honest page at that moment.** A taken-over page could show the lines of someone else's key. So the lines come from the key the browser itself made, never from the server's answer, and the approver reads the key's id to whoever adds the lines by phone or in person.
+- **Only Automatos knows who asked for a change.** So "nobody approves their own medium or high-risk change" (D4) is checked by core, not by the Executor. A high-risk template that needs two people is checked by both.
+
 ### 4.2 The approver's key
 
 - An approver adds an **approval key** in Settings, under Phones & devices, after a fresh sign-in check. It is a passkey, separate from any passkey they sign in with. Core stores its public half, its id, a name and the date.
-- **Core cannot make a key count.** The page shows the lines to add to the Executor's configuration, and someone on the customer's side adds them through their own review. Until then the Executor refuses that signature, and the card says "this key is not registered yet".
+- **Core cannot make a key count.** The page shows the lines to add to the Executor's configuration, and someone on the customer's side adds them through their own review. Until then the Executor refuses that signature, and the card says that the Executor does not know this key yet. The lines are shown once, when the key is added. Settings shows the key's id afterwards. If the lines are lost, the person removes the key and adds a new one.
 - What a person may approve (their highest risk, and which templates) is set in the Executor's configuration only. **[X]**
-- A removed key stops working in core at once. The page says to remove it from the Executor's configuration too.
+- A removed key stops working in core at once, and an approval it signed that has not been applied is taken back, or signed again if it still waited for a second person. The page says to remove it from the Executor's configuration too.
 
 ### 4.3 The signature
 
@@ -98,16 +103,18 @@ The fourth row is the honest limit of signing in a web page. Signing in the phon
 | `GET /api/v1/changes?task_id=` | Whoever can see the ticket | The ticket's changes, newest first |
 | `GET /api/v1/changes/{id}` | Whoever can see the ticket | The change and its history |
 | `POST /api/v1/changes/{id}/sign` | An owner, admin or editor, with an approval key | Check and store the signature |
-| `POST /api/v1/changes/{id}/decline` | An owner, admin or editor | Say no, or take back a yes the Executor has not collected |
+| `POST /api/v1/changes/{id}/decline` | An owner, admin or editor | Say no, or take back a yes. If the Executor had already collected it, the answer says that the change may still be applied |
 | `GET /api/v1/changes/work` | The Executor's key | What to draft, and what is signed, for this Executor only |
 | `POST /api/v1/changes/hello` | The Executor's key | What this Executor allows: template names and limits, and the ids of the keys it knows |
 | `POST /api/v1/changes/{id}/draft`, `/report` | The Executor's key | The exact change; each result |
 | `GET`, `POST`, `DELETE /api/v1/approver-keys` | The person, for their own keys | Manage keys |
 
 - **One new scope, `changes:execute`,** for the four Executor routes and nothing else. The Executor's module lists it, so its key is minted when the module is switched on.
-- **One agent tool, `platform_propose_change`.** It files the request and cannot sign, approve or read a signature.
+- **One key speaks for an Executor.** The first key to say hello as an Executor keeps its name while that key works. Another key that uses the name gets a 403, so a second key cannot take its work or report for it.
+- **Limits.** At most 10 changes wait on a ticket and 50 in a workspace. Asking for the same change twice gives back the one that already waits, for the same person only.
+- **One agent tool, `platform_propose_change`.** It files the request and cannot sign, approve or read a signature. If no person is in the conversation, the person who filed the ticket counts as the one who asked.
 - **No other way to say yes.** `approval_values` refuses the subject `change_proposal` unless the call comes from the sign route, so the plain approve button, the MCP server, Slack, Telegram and a click in a room all answer "open this change to sign it". Declining works everywhere.
-- **Audit.** Asked, drafted, signed (with the key's id), collected, and each result write to the audit trail.
+- **Audit.** Asked, drafted, signed (with the key's id), collected (once), declined or taken back, a removed key, and each result write to the audit trail.
 - **Off until used.** With no Executor module on, there is no menu entry, no tool and no card.
 - **Editions.** The code is the same in all three. A browser allows passkeys only over HTTPS or on `localhost`, so an install reached over plain HTTP by its address cannot sign, and the page says why.
 
@@ -125,9 +132,10 @@ The fourth row is the honest limit of signing in a web page. Signing in the phon
 |---|---|
 | The values are outside the customer's limits | Which value, and that nothing was drafted |
 | The target moved after signing | "The repository changed after you approved this. Nothing was applied." with **Draft again** |
-| The key is not registered with the Executor | Who has to add it, and the lines to add |
+| The Executor does not know the key | That it would refuse the signature. Settings names the Executor, and says what to do if the lines were lost |
 | No Executor has asked for work in 15 minutes | "The Executor has not been in touch since …", before anyone signs |
-| The approval ran out | "Not applied in time", with **Draft again** |
+| The approval ran out | "Not applied in time", with **Draft again**. If the Executor had collected it and said nothing since: to check the target first |
+| The approval was taken back after the Executor had collected it | That the change may still be applied, and that the ticket says so if it is |
 | The check failed and the change was undone | The reading that failed, and that the rollback is in |
 
 ## 8. Waves
@@ -238,6 +246,7 @@ At most 200 keys, 200 templates and 200 entries in any list; ids of 1 to 256 cha
 ### 11.4 The approval and the passkey
 
 - The payload is the `automatos.grant.v1` the Executor already reads: `kind` is `standard`, `audience` is the Executor's id, `approver` is `user:<id>` of the first person to sign, and `grant_id` is `chg-<change id>`. One change has one approval id, so it can be spent once.
+- Core takes an approval that started up to 3 minutes ago or up to 1 minute ahead of its own clock. A passkey prompt may stay open for 2 minutes.
 - `challenge` = SHA-256 of `pae(payloadType, payload)`.
 - A passkey's signature is `{"keyid", "sig", "authenticator_data", "client_data_json"}` in the envelope's `signatures`, each value in standard base64. `sig` is the ECDSA signature in DER form, over `authenticator_data || SHA-256(client_data_json)`.
 - It verifies only if all of these hold: `type` is `webauthn.get`; `challenge` matches (base64url without padding); `origin` is exactly the configured site; `crossOrigin` is not true; the first 32 bytes of `authenticator_data` are the SHA-256 of the site's host name; the user-present (0x01) and user-verified (0x04) flags are set; and the ECDSA P-256 signature is good.

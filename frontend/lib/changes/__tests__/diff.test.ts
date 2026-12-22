@@ -14,6 +14,11 @@ it('counts a hunk, so a line that looks like a name is still what it is', () => 
   expect(kinds(diff)).toEqual(['place', 'place', 'place', 'same', 'removed', 'added', 'same', 'place', 'place', 'place', 'added'])
 })
 
+it('counts the mark for a missing last newline on neither side', () => {
+  const diff = '--- a/x\n+++ b/x\n@@ -1 +1,2 @@\n-a\n\\ No newline at end of file\n+a\n+++ replicas: 900\n\\ No newline at end of file'
+  expect(kinds(diff)).toEqual(['place', 'place', 'place', 'removed', 'place', 'added', 'added', 'place'])
+})
+
 it('keeps every line, in order, and reads text that is no diff by its marks', () => {
   const text = 'scale payments\n+ replicas 12\n- replicas 4\n\nend'
   expect(diffLines(text).map((line) => line.text).join('\n')).toBe(text)

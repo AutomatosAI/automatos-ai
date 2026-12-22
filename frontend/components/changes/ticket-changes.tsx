@@ -24,8 +24,8 @@ interface TicketChangesProps {
 
 export function TicketChanges({ taskId, focusGrantId }: TicketChangesProps) {
   const task = Number(taskId)
-  const { data: changes = [], isError } = useTicketChanges(task)
   const { data: options } = useChangeOptions()
+  const { data: changes = [], isError } = useTicketChanges(task, (options?.executors.length ?? 0) > 0)
   const canAct = useCanAct()
   const [asking, setAsking] = useState(false)
   const focused = useRef<HTMLDivElement | null>(null)

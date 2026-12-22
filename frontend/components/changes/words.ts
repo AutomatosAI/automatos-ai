@@ -31,7 +31,9 @@ export const SIGN = 'Sign and approve'
 export const SIGNING = 'Waiting for your passkey…'
 export const DECLINE = 'Decline'
 export const TAKE_BACK = 'Take back the approval'
-export const WHAT_SIGNING_DOES = 'Signing approves exactly what is shown above, and nothing else. Your device asks for your fingerprint, your face or its PIN.'
+/** `audience` is the Executor the approval names, so it counts nowhere else. */
+export const whatSigningDoes = (audience: string): string =>
+  `Signing approves exactly what is shown above, for the Executor ${audience}, and nothing else. Your device asks for your fingerprint, your face or its PIN.`
 export const WORKED_OUT_AGAIN = 'The Executor works both out again from the patch in the record before it touches anything, and refuses if they differ from what is shown here.'
 export const ONLY_DECIDERS = 'An owner, admin or editor of this workspace can sign this change.'
 export const NO_KEY_YET = 'You need an approval key to sign. It is a passkey on your phone, your laptop or a security key.'
@@ -95,6 +97,13 @@ function draftedWords(change: ChangeSummary): string {
   return `${names} signed. It still needs ${missing === 1 ? 'one more person' : `${missing} more people`}.`
 }
 
+/** Core ends these itself, and says how in `outcome.detail`: whether it was in time, or may still be applied. */
+const ENDED_BY_CORE: readonly ChangeState[] = ['declined', 'expired']
+
+/** What the Executor said about it, under the sentence. How core ended one is the sentence itself. */
+export const executorSaid = ({ state, outcome }: ChangeSummary): string | null =>
+  (ENDED_BY_CORE.includes(state) ? null : outcome.detail)
+
 /** Where the change stands, in one sentence. */
 export function standingWords(change: ChangeSummary): string {
   switch (change.state) {
@@ -109,8 +118,8 @@ export function standingWords(change: ChangeSummary): string {
     case 'rolled_back': return 'The check failed, and the change was undone.'
     case 'rollback_blocked': return 'The check failed, and undoing the change would write over other work. Someone has to look.'
     case 'refused': return refusedWords(change)
-    case 'declined': return wasSigned(change) ? 'The approval was taken back.' : 'Declined. Nothing was applied.'
-    case 'expired': return wasSigned(change) ? NOT_IN_TIME : 'Nobody signed it in time.'
+    case 'declined':
+    case 'expired': return change.outcome.detail ?? `${stateWord(change.state)}.`
   }
 }
 

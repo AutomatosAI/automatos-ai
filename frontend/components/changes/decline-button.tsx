@@ -1,6 +1,6 @@
 'use client'
 
-/** PRD-316 — say no to a change, or take back an approval that the Executor has not collected yet. */
+/** PRD-316 — say no to a change, or take back an approval: the answer says whether the Executor had collected it. */
 import { X } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -16,8 +16,9 @@ export function DeclineButton({ change, disabled = false }: { readonly change: C
   const decline = useDeclineChange(change.id)
   const no = async () => {
     try {
-      await decline.mutateAsync()
-      toast.success(DECLINED_DONE)
+      const answer = await decline.mutateAsync()
+      const say = answer.collected ? toast.warning : toast.success
+      say(answer.outcome.detail ?? DECLINED_DONE)
     } catch (error) {
       toast.error(themeErrorMessage(error))
     }
