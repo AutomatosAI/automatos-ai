@@ -89,8 +89,8 @@ def values(row: Any) -> Dict[str, Any]:
 
 
 def mark(row: Mapping[str, Any], part: str) -> Optional[str]:
-    """What an erasure leaves on a part it empties. None with no key."""
-    key = signing_key()
+    """What an erasure leaves on a part it empties. None with no key, or for a row that has no digests."""
+    key = signing_key() if row["event_id"] is not None else None
     return f"{key.name}:{signature(key, _erased(row, part))}" if key else None
 
 

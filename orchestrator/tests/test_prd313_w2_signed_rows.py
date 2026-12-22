@@ -180,6 +180,7 @@ def test_a_row_from_before_is_not_signed(db, world):
                         {"ws": world.workspace}).scalar_one()
     db.commit()
     assert _checked(db, row_id) == NOT_SIGNED
+    assert audit_signing.mark(_read(db, row_id), audit_signing.CONTENT_PART) is None  # there is no digest to tie it to
 
 
 def test_an_erasure_leaves_a_mark_that_checks(db, world, tamper):
