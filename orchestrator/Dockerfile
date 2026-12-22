@@ -17,7 +17,7 @@
 # tag@digest pin sits on a FROM line, where Dependabot reads it (FR-9). Only the
 # binary is copied, into pybuild, which never ships.
 # -----------------------------------------------------------------------------
-FROM ghcr.io/astral-sh/uv:0.13.10@sha256:a3ea1357342c1a4bf9a0c53a3deb1b55379aefa037338d8113d5771efa01774f AS uv
+FROM ghcr.io/astral-sh/uv:0.13.17@sha256:8378047194bd6f361220fb1a9af9cebb3f348ae967f2c7d5997d47fc3dd64fe9 AS uv
 
 # -----------------------------------------------------------------------------
 # Wheel-build stage — compilers live HERE and never reach the runtime image
