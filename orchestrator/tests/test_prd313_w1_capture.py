@@ -18,7 +18,6 @@ from core.database.database import engine
 from core.models.core import Agent, Document, Skill, WorkflowTemplate
 from core.models.credentials import Credential, CredentialType
 from core.models.database_knowledge import DatabaseKnowledgeSource
-from core.workspaces.audit_actor import acting_for
 from core.workspaces.audit_capture import changes_to, record_with_cursor
 from modules.tools.execution.acting_agent import records_as_its_agent
 from tests.helpers_audit_rows import refuse_audit_rows

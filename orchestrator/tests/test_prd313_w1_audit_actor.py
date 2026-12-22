@@ -6,7 +6,6 @@ import uuid
 
 import pytest
 from fastapi import APIRouter, Depends
-from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from api import governance
