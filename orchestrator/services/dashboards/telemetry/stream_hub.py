@@ -454,11 +454,16 @@ class DashboardStreamHub:
             if self._redis_tasks.get(key) is asyncio.current_task():
                 self._redis_tasks.pop(key, None)
 
-    async def shutdown_all(self) -> None:
-        """Signal all SSE subscribers to exit cleanly, cancel Redis tasks, and close pooled clients."""
+    def end_streams(self) -> None:
+        """End every open stream of this worker: each subscriber's generator stops at its next frame, so its
+        response completes (``stream_snapshot.install_stream_drain`` calls it on a stop signal)."""
         for ch in list(self._channels.values()):
             for sub in list(ch.subscribers):
                 _push_drop_oldest(sub.queue, None)
+
+    async def shutdown_all(self) -> None:
+        """Signal all SSE subscribers to exit cleanly, cancel Redis tasks, and close pooled clients."""
+        self.end_streams()
         tasks = list(self._redis_tasks.values())
         self._redis_tasks.clear()
         self._redis_ready.clear()

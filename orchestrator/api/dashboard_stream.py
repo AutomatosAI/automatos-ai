@@ -12,15 +12,21 @@
   revocation emits ``event: revoked`` and terminates cleanly.
 * Refreshes Redis viewer leases on a monotonic timer off the event loop so active streams never
   expire their lease even when frames arrive faster than the heartbeat interval.
+* Starts with a snapshot of every live feed's stored state (``stream_snapshot``), sent with no ``id``, so a tab that
+  reconnects to another worker is right at once; frame numbers are one worker's own, so ``Last-Event-ID`` replay is
+  not used. A stop signal ends this worker's open streams first (``stream_snapshot.install_stream_drain``), so a
+  deploy does not wait on them.
 """
 from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
 from typing import AsyncGenerator, Callable, Optional, Tuple
+from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 from starlette.background import BackgroundTask
@@ -32,6 +38,8 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import SessionLocal, get_db
 from core.models.workspaces import Workspace
 from services.dashboards.access import opened_dashboard
+from services.dashboards.feed_rows import utc_now
+from services.dashboards.telemetry.stream_snapshot import snapshot_message, snapshot_sse
 from services.dashboards.telemetry.stream_hub import (
     DashboardStreamHub,
     StreamCapacityExceeded,
@@ -45,6 +53,8 @@ from services.module_host.module_pages import NOT_FOUND, PageCaller, PageProblem
 HEARTBEAT_SECONDS = 20.0
 RECHECK_INTERVAL_SECONDS = 60.0
 RETRY_AFTER_429_SECONDS = "5"
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(
     prefix="/api/dashboards",
@@ -85,10 +95,18 @@ def _check_viewer_access_sync(ctx: RequestContext, dashboard_id: str) -> Tuple[s
         db.close()
 
 
-def _parse_last_event_id(raw: Optional[str]) -> Optional[int]:
-    if not raw or not str(raw).strip().isdigit():
+def _snapshot_sync(workspace_id: str, dashboard_id: str) -> Optional[str]:
+    """The stream's first frame (``stream_snapshot``) on a short-lived session, or None when the dashboard shows no
+    live feed; None, logged, when it cannot be read (the stream then starts with the next frame)."""
+    db = SessionLocal()
+    try:
+        message = snapshot_message(db, UUID(workspace_id), UUID(dashboard_id), utc_now())
+        return snapshot_sse(message) if message is not None else None
+    except Exception:  # logged: the stream still serves the frames that follow
+        logger.exception("Dashboard stream snapshot failed for dashboard %s", dashboard_id)
         return None
-    return int(str(raw).strip())
+    finally:
+        db.close()
 
 
 def _revoked_sse_frame() -> str:
@@ -119,14 +137,18 @@ async def dashboard_sse_generator(
     access_checker: Callable[[RequestContext, str], Tuple[str, str, str]] = _check_viewer_access_sync,
     heartbeat_seconds: float = HEARTBEAT_SECONDS,
     recheck_seconds: float = RECHECK_INTERVAL_SECONDS,
+    snapshot: Optional[str] = None,
 ) -> AsyncGenerator[str, None]:
-    """Stream A2UI 1.0 ``updateDataModel`` SSE frames with periodic revocation checks and lease renewal."""
+    """Stream A2UI 1.0 ``updateDataModel`` SSE frames with periodic revocation checks and lease renewal; the
+    ``snapshot`` frame, when given, right after the first line."""
     lease_interval = min(15.0, max(1.0, hub.grace_seconds() / 2.0))
     await hub.refresh_viewer_lease_async(workspace_id, dashboard_id)
     last_lease = time.monotonic()
     last_recheck = last_lease
     try:
         yield ": connected\n\n"
+        if snapshot is not None:
+            yield snapshot
         while True:
             if await request.is_disconnected():
                 break
@@ -160,7 +182,6 @@ async def dashboard_sse_generator(
 async def stream_dashboard_telemetry(
     dashboard_id: str,
     request: Request,
-    last_event_id: Optional[str] = Header(None, alias="Last-Event-ID"),
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ) -> StreamingResponse:
@@ -176,9 +197,8 @@ async def stream_dashboard_telemetry(
         raise HTTPException(status_code=problem.status, detail=problem.message) from None
 
     hub = get_dashboard_stream_hub()
-    parsed_id = _parse_last_event_id(last_event_id)
     try:
-        sub = hub.subscribe(ws_id, dash_id, user_key, last_event_id=parsed_id)
+        sub = hub.subscribe(ws_id, dash_id, user_key)
     except StreamCapacityExceeded as exc:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
@@ -186,6 +206,7 @@ async def stream_dashboard_telemetry(
             headers={"Retry-After": RETRY_AFTER_429_SECONDS},
         ) from None
 
+    snapshot = await asyncio.to_thread(_snapshot_sync, ws_id, dash_id)  # after subscribing: no frame is missed
     gen = dashboard_sse_generator(
         request=request,
         ctx=ctx,
@@ -193,6 +214,7 @@ async def stream_dashboard_telemetry(
         dashboard_id=dash_id,
         sub=sub,
         hub=hub,
+        snapshot=snapshot,
     )
     return StreamingResponse(
         gen,

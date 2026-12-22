@@ -5,6 +5,8 @@
   the slow one ends.
 * A datasource switched off or deleted pushes its feeds' cleared state to open tabs (``purge_push``): one frame
   per feed, no data, the purge's state and sentence.
+* A stream starts with a snapshot of every live feed's stored state, sent with no ``id``, and a stop signal ends
+  the worker's open streams before it reaches the server's own handler.
 * With several workers (``WEB_CONCURRENCY``) and no Redis, the stream is refused with 503 and a sentence, boot
   says so in the log, and a read of the dashboard's figures keeps it viewed on that worker for a while.
 
@@ -15,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import signal
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from uuid import uuid4
@@ -33,7 +36,7 @@ from services.a2ui_pages.catalogue import A2UI_VERSION, CATALOG_ID, FEEDS_EXTENS
 from services.a2ui_pages.document import dashboard_surface_id
 from services.dashboards.checks import checked_version
 from services.dashboards.feed_run import STATUS_OK, FeedOutcome
-from services.dashboards.telemetry import stream_hub, ticker
+from services.dashboards.telemetry import stream_hub, stream_snapshot, ticker
 from services.dashboards.telemetry.datasources import (
     DISABLED_FEED_MSG, REMOVED_FEED_MSG, NewDatasource, create_datasource, delete_datasource, update_datasource,
 )
@@ -226,3 +229,62 @@ def test_deleting_a_datasource_pushes_its_feeds_as_not_connected(db):
 
     state = _pushed(sub)[f"/feeds/{FAST}"]
     assert (state["status"], state["data"], state["error"]) == ("not_connected", None, REMOVED_FEED_MSG)
+
+
+# --------------------------------------------------------------------------- a snapshot first, an end on a stop
+
+
+def test_a_stream_starts_with_a_snapshot_of_every_live_feeds_stored_state(db):
+    ws, dash, _caller, _ds = live_dashboard(db)
+    _seen(db, dash, (FAST,))
+
+    message = stream_snapshot.snapshot_message(db, ws, dash.id, datetime.now(timezone.utc))
+    frame = stream_snapshot.snapshot_sse(message)
+
+    update = message["updateDataModel"]
+    assert (update["path"], set(update["value"])) == ("/feeds", {SLOW, FAST})
+    assert update["value"][FAST]["status"] == "ok" and update["value"][SLOW]["status"] == "pending"
+    assert frame.startswith("event: updateDataModel\ndata: ") and "\nid:" not in frame and not frame.startswith("id:")
+    assert stream_snapshot.snapshot_message(db, ws, uuid4(), datetime.now(timezone.utc)) is None
+
+
+class _OpenRequest:
+    async def is_disconnected(self):
+        return False
+
+
+def test_the_snapshot_is_sent_right_after_the_first_line_and_ending_the_streams_ends_it():
+    hub = DashboardStreamHub(grace_seconds=5.0)
+    ws, dash = str(uuid4()), str(uuid4())
+    sub = hub.subscribe(ws, dash, "viewer")
+
+    async def stream():
+        gen = stream_api.dashboard_sse_generator(
+            request=_OpenRequest(), ctx=SimpleNamespace(workspace_id=ws), workspace_id=ws, dashboard_id=dash, sub=sub,
+            hub=hub, access_checker=lambda _c, _d: (ws, dash, "viewer"), heartbeat_seconds=10.0,
+            recheck_seconds=60.0, snapshot="event: updateDataModel\ndata: {}\n\n")
+        first, second = await gen.__anext__(), await gen.__anext__()
+        hub.end_streams()
+        return [first, second, *[chunk async for chunk in gen]]
+
+    assert asyncio.run(stream()) == [": connected\n\n", "event: updateDataModel\ndata: {}\n\n"]
+    assert hub._user_counts == {}
+
+
+def test_a_stop_signal_ends_the_streams_then_reaches_the_servers_own_handler():
+    kept = {signum: signal.getsignal(signum) for signum in stream_snapshot.DRAIN_SIGNALS}
+    seen, drained = [], []
+    try:
+        signal.signal(signal.SIGTERM, lambda signum, _frame: seen.append(signum))
+
+        async def stop():
+            assert stream_snapshot.install_stream_drain(lambda: drained.append(True), asyncio.get_running_loop())
+            signal.getsignal(signal.SIGTERM)(signal.SIGTERM, None)
+            await asyncio.sleep(0)
+
+        asyncio.run(stop())
+    finally:
+        for signum, handler in kept.items():
+            signal.signal(signum, handler)
+
+    assert drained == [True] and seen == [signal.SIGTERM]

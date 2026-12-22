@@ -44,6 +44,7 @@ from services.dashboards.feeds.definition import EVERY_DEFAULT_SECONDS, KIND_DAT
 from services.dashboards.feeds.problem import STATUS_FAILED
 from services.dashboards.shown import checked_only, feeds_by_key, shown_documents
 from services.dashboards.telemetry.runner import run_datasource_feed
+from services.dashboards.telemetry.stream_snapshot import install_stream_drain
 from services.dashboards.telemetry.stream_hub import (
     DashboardStreamHub, get_dashboard_stream_hub, live_push_refused, live_push_refused_sentence,
 )
@@ -420,6 +421,7 @@ class DashboardTelemetryScheduler:
     def __init__(self) -> None:
         self._stop_event: Optional[asyncio.Event] = None
         self._task: Optional[asyncio.Task[None]] = None
+        self._drain_installed = False
 
     def start(self) -> None:
         if not (config.DASHBOARDS_ENABLED and config.DASHBOARD_TELEMETRY_ENABLED):
@@ -427,6 +429,9 @@ class DashboardTelemetryScheduler:
         if self._task is not None and not self._task.done():
             return
         warn_if_live_push_refused()
+        if not self._drain_installed:  # a stop signal ends this worker's open streams first (stream_snapshot)
+            self._drain_installed = install_stream_drain(get_dashboard_stream_hub().end_streams,
+                                                         asyncio.get_running_loop())
         self._stop_event = asyncio.Event()
         self._task = asyncio.create_task(self._loop(), name="dashboard-telemetry-ticker")
         logger.info(
