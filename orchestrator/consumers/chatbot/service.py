@@ -269,10 +269,26 @@ def _session_agent_mismatch(db: Any, agent_id: Any) -> Optional[Exception]:
     return None
 
 
+def _usage_tokens(response: Any) -> Optional[int]:
+    """Total tokens reported on ``response.usage``, falling back to prompt/completion sums."""
+    usage = getattr(response, "usage", None)
+    if not isinstance(usage, Mapping):
+        return None
+    total = usage.get("total_tokens")
+    if isinstance(total, (int, float)) and not isinstance(total, bool) and total > 0:
+        return int(total)
+    for in_key, out_key in (("prompt_tokens", "completion_tokens"), ("input_tokens", "output_tokens")):
+        left, right = usage.get(in_key), usage.get(out_key)
+        parts = [v for v in (left, right) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0]
+        if parts:
+            return int(sum(parts))
+    return None
+
+
 def _update_runtime_metrics(agent_runtime: Any, response: Any) -> None:
     """Count the turn on the agent runtime's in-process metrics, when it keeps any."""
     if hasattr(agent_runtime, 'update_metrics'):
-        tokens_used = response.usage.get('total_tokens', 0) if response.usage else 0
+        tokens_used = _usage_tokens(response) or 0
         agent_runtime.update_metrics(execution_time=1.0, tokens_used=tokens_used, success=True)
 
 
@@ -1192,27 +1208,33 @@ class StreamingChatService:
         user_id: Optional[int] = None,
     ) -> AsyncGenerator[str, None]:
         """Store memory, emit memory-stored event, update metrics."""
+        # Capture turn duration BEFORE memory distillation so background memory work is excluded.
+        started = getattr(self, "_turn_started", None)
+        turn_duration_ms = (
+            round((time.perf_counter() - started) * 1000)
+            if isinstance(started, (int, float)) and not isinstance(started, bool)
+            else None
+        )
         async for chunk in self._remember_the_turn(latest_text, full_response, chat_id, user_id):
             yield chunk
 
         _update_runtime_metrics(agent_runtime, response)
 
-        # Persist task counter to DB
+        # Persist task counter and rolling averages to DB
         try:
             from core.models import Agent as AgentModel
+            from services.agent_usage_view import record_task_metrics
             from sqlalchemy.orm.attributes import flag_modified
             agent_row = self.db.query(AgentModel).filter(AgentModel.id == agent_id).first()
             if agent_row:
-                metrics = dict(agent_row.performance_metrics or {})
-                total = metrics.get("total_tasks_executed", 0) + 1
-                successes = metrics.get("success_count", 0) + 1
-                metrics["total_tasks_executed"] = total
-                metrics["tasks_completed"] = total
-                metrics["success_count"] = successes
-                metrics["success_rate"] = round(successes / total, 4) if total > 0 else 0
-                metrics["last_task_at"] = datetime.now(timezone.utc).isoformat()
-                metrics["last_task_success"] = True
-                agent_row.performance_metrics = metrics
+                agent_row.performance_metrics = record_task_metrics(
+                    agent_row.performance_metrics,
+                    success=True,
+                    now_iso=datetime.now(timezone.utc).isoformat(),
+                    duration_ms=turn_duration_ms,
+                    tokens_used=_usage_tokens(response),
+                    usage_stats=getattr(agent_row, "model_usage_stats", None),
+                )
                 flag_modified(agent_row, "performance_metrics")
                 self.db.commit()
         except Exception as metric_err:

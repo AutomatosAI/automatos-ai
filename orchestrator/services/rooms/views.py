@@ -26,6 +26,80 @@ from services.rooms.roster import UNNAMED_AGENT, UNNAMED_PERSON, Roster, RosterE
 PREVIEW_MAX_CHARS = 140
 ELLIPSIS = "…"
 TEXT_PART = "text"
+REASONING_PART = "reasoning"
+NARRATION_PART = "narration"
+RECEIPTS_PART = "receipts"
+REMOVED_PART = "removed"
+PICTURE_PART = "picture"
+RECEIPT_KEYS = ("action", "kind", "status", "subject", "effect", "link", "reason")
+
+
+def _safe_receipt_link(value: Any) -> Optional[str]:
+    if isinstance(value, str) and value.startswith("/") and not value.startswith("//"):
+        return value
+    return None
+
+
+def _receipt_view(item: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(item, Mapping):
+        return None
+    sanitized: Dict[str, Any] = {}
+    for key in RECEIPT_KEYS:
+        if key not in item:
+            continue
+        value = item[key]
+        if key == "link":
+            sanitized[key] = _safe_receipt_link(value)
+        elif value is None or isinstance(value, str):
+            sanitized[key] = value
+    return sanitized
+
+
+def _text_part_view(part: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    text = part.get("text")
+    return {"type": TEXT_PART, "text": text} if isinstance(text, str) else None
+
+
+def _note_part_view(part: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    kind = part["type"]
+    value = part.get(kind) if isinstance(part.get(kind), str) else part.get("text")
+    return {"type": kind, kind: value} if isinstance(value, str) and value else None
+
+
+def _receipts_part_view(part: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
+    raw = part.get("receipts")
+    if not isinstance(raw, list):
+        return None
+    receipts = [r for item in raw if (r := _receipt_view(item)) is not None]
+    return {"type": RECEIPTS_PART, "receipts": receipts}
+
+
+def _marker_part_view(part: Mapping[str, Any]) -> Dict[str, Any]:
+    return {"type": part["type"]}
+
+
+_PART_PROJECTORS = {
+    TEXT_PART: _text_part_view,
+    REASONING_PART: _note_part_view,
+    NARRATION_PART: _note_part_view,
+    RECEIPTS_PART: _receipts_part_view,
+    REMOVED_PART: _marker_part_view,
+    PICTURE_PART: _marker_part_view,
+}
+
+
+def _part_view(part: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(part, Mapping):
+        return None
+    projector = _PART_PROJECTORS.get(part.get("type"))
+    return projector(part) if projector is not None else None
+
+
+def message_parts_view(parts: Any) -> List[Dict[str, Any]]:
+    """A room message's parts projected to public fields only (never leaking private keys)."""
+    if not isinstance(parts, list):
+        return []
+    return [shown for part in parts if (shown := _part_view(part)) is not None]
 
 
 def parts_text(parts: Any) -> str:
@@ -68,7 +142,7 @@ def message_view(row: Any, user_names: Mapping[int, str], agent_names: Mapping[i
         "author": author_view(row, user_names, agent_names),
         "mentions": list(row.mentions or []),
         "replyTo": str(reply_to) if reply_to is not None else None,
-        "parts": row.parts or [],
+        "parts": message_parts_view(row.parts),
         "attachments": row.attachments or [],
         "source": row.source,
         "createdAt": utc_iso(row.created_at),
@@ -141,6 +215,7 @@ __all__ = [
     "author_view",
     "last_message_view",
     "member_view",
+    "message_parts_view",
     "message_view",
     "parts_text",
     "preview",
