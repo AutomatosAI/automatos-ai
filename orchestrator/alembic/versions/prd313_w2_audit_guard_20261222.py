@@ -24,11 +24,20 @@ _REFUSE = """
 CREATE OR REPLACE FUNCTION audit_rows_are_written_once() RETURNS trigger LANGUAGE plpgsql AS $guard$
 DECLARE
     purpose text := coalesce(current_setting('automatos.audit_maintenance', true), '');
+    was jsonb := to_jsonb(OLD);
+    will jsonb := to_jsonb(NEW);
+    part text;
 BEGIN
     IF TG_OP = 'DELETE' AND purpose IN ('erasure', 'retention') THEN
         RETURN OLD;
     END IF;
-    IF TG_OP = 'UPDATE' AND purpose = 'erasure' AND to_jsonb(NEW) - TG_ARGV = to_jsonb(OLD) - TG_ARGV THEN
+    IF TG_OP = 'UPDATE' AND purpose = 'erasure' AND will - TG_ARGV = was - TG_ARGV THEN
+        FOREACH part IN ARRAY TG_ARGV LOOP
+            CONTINUE WHEN will -> part IN ('null', '{}', 'true') OR will -> part = was -> part;
+            CONTINUE WHEN part LIKE '%_mark' AND was -> part = 'null';
+            RAISE EXCEPTION 'erasure of % refused: it may empty %, and not fill it', TG_TABLE_NAME, part
+                USING ERRCODE = 'restrict_violation';
+        END LOOP;
         RETURN NEW;
     END IF;
     RAISE EXCEPTION '% on % refused: an audit row is written once', TG_OP, TG_TABLE_NAME
