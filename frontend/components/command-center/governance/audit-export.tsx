@@ -4,6 +4,7 @@
 import { useState } from 'react'
 import { toast } from 'sonner'
 
+import { Button } from '@/components/ui/button'
 import { apiClient } from '@/lib/api-client'
 import type { ApiHttpError } from '@/lib/api-client'
 import { downloadBlob } from '@/lib/download-text'
@@ -44,8 +45,8 @@ export function AuditExport({ from, to }: AuditExportProps) {
   }
 
   return (
-    <button type="button" className="cc-btn text-xs" disabled={working} title={EXPLAINED} onClick={save}>
+    <Button type="button" size="sm" variant="outline" disabled={working} title={EXPLAINED} onClick={save}>
       {working ? 'Exporting…' : EXPORT}
-    </button>
+    </Button>
   )
 }

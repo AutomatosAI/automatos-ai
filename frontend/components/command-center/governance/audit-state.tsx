@@ -5,6 +5,7 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
+import { Button } from '@/components/ui/button'
 import { AUDIT_STATE_PATH, checkAuditLog, readAuditState, type AuditFeed, type AuditState } from '@/lib/governance/audit-state'
 import { themeErrorMessage } from '@/lib/theme-host/api'
 import { when } from './audit-words'
@@ -84,9 +85,9 @@ export function AuditStateLine() {
       {auditStateLines(data, Date.now()).map(({ text, isWrong }, at) => (
         <span key={`${at} ${text}`} className={isWrong ? 'font-medium text-destructive' : undefined}>{text}</span>
       ))}
-      <button type="button" className="cc-btn text-xs" disabled={checking} onClick={check}>
+      <Button type="button" size="sm" variant="outline" disabled={checking} onClick={check}>
         {checking ? 'Checking…' : 'Check now'}
-      </button>
+      </Button>
     </div>
   )
 }
