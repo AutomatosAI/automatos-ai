@@ -50,6 +50,8 @@ export interface ProviderSpec {
    * must be a public https:// address. Shown under the endpoint input. Absent or null elsewhere.
    */
   endpoint_note?: string | null
+  /** How the endpoint is normalised (`as_given`, `azure_v1`, or `aws_region` for Bedrock #1173). */
+  endpoint_form?: string | null
   /** Set when a key may carry the workspace it bills (an organization-level Anthropic key); the placeholder. */
   workspace_id_placeholder?: string | null
   /** A key may be left empty (PRD-285: your own model server). Absent means false. */
@@ -110,7 +112,10 @@ export const STATIC_PROVIDER_FALLBACK: ProviderRegistry = {
     staticSpec('azure', 'Azure OpenAI (Microsoft Foundry)', {
       endpoint_placeholder: 'https://<resource>.openai.azure.com',
     }),
-    staticSpec('bedrock', 'AWS Bedrock'),
+    staticSpec('bedrock', 'AWS Bedrock', {
+      endpoint_placeholder: 'eu-west-1',
+      endpoint_form: 'aws_region',
+    }),
     staticSpec('grok', 'Grok / xAI'),
     staticSpec('cohere', 'Cohere', { chat: false }),
     staticSpec('huggingface', 'HuggingFace'),
@@ -219,9 +224,21 @@ export function keyIsOptional(registry: ProviderRegistry, slug: string | null | 
   return findProvider(registry, slug)?.key_optional ?? false
 }
 
-/** The address field's label: "Address" for your own model server (PRD-285), else "Endpoint". */
+/** The address field's label: "Region" for Bedrock (#1173), "Address" for your own model server (PRD-285), else "Endpoint". */
 export function endpointLabel(registry: ProviderRegistry, slug: string | null | undefined): string {
-  return findProvider(registry, slug)?.kind === 'own' ? 'Address' : 'Endpoint'
+  const spec = findProvider(registry, slug)
+  if (spec?.endpoint_form === 'aws_region') return 'Region'
+  return spec?.kind === 'own' ? 'Address' : 'Endpoint'
+}
+
+/** The HTML input type for the endpoint field: "text" for an AWS region (#1173), else "url". */
+export function endpointInputType(registry: ProviderRegistry, slug: string | null | undefined): 'text' | 'url' {
+  return findProvider(registry, slug)?.endpoint_form === 'aws_region' ? 'text' : 'url'
+}
+
+/** True when a provider's endpoint field is optional (Bedrock's AWS region, #1173). */
+export function endpointIsOptional(registry: ProviderRegistry, slug: string | null | undefined): boolean {
+  return findProvider(registry, slug)?.endpoint_form === 'aws_region'
 }
 
 /** The workspace input's placeholder when this provider's key may name a workspace, else null. */

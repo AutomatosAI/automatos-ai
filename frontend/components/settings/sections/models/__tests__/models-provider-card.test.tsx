@@ -96,7 +96,7 @@ const PROVIDERS: ProviderRegistry = {
     spec('anthropic', 'Anthropic', { workspace_id_placeholder: 'wrkspc_…' }),
     spec('azure', 'Azure OpenAI', { endpoint_placeholder: 'https://your-resource.openai.azure.com', endpoint_note: GUARDED }),
     spec('own_server', OWN_SERVER_LABEL, { kind: 'own', key_optional: true, endpoint_placeholder: 'http://host:port/v1' }),
-    spec('bedrock', 'Amazon Bedrock'),
+    spec('bedrock', 'Amazon Bedrock', { endpoint_placeholder: 'eu-west-1', endpoint_form: 'aws_region' }),
   ],
 }
 
@@ -151,6 +151,17 @@ describe('a provider’s card, the line under its name', () => {
     expect((await providerCard('azure')).getByTestId('key-address')).toHaveTextContent(addressLine('Endpoint', ENDPOINT))
     expect((await providerCard('bedrock')).getByTestId('bedrock-region')).toHaveTextContent(regionLine('eu-west-1'))
     expect((await providerCard('openai')).queryByTestId('bedrock-region')).toBeNull()
+  })
+
+  it('shows only the saved Bedrock key region when both key and server regions exist, as optional text', async () => {
+    const bedrock = group({ provider: 'bedrock', label: 'Amazon Bedrock', region: 'us-east-1' })
+    setWorld({ keys: [keyWith(11, 'bedrock', { base_url: 'eu-west-1' })] }, [bedrock])
+    renderModels(false)
+    const card = await providerCard('bedrock')
+    expect(card.getByTestId('key-address')).toHaveTextContent(addressLine('Region', 'eu-west-1'))
+    expect(card.queryByTestId('bedrock-region')).toBeNull()
+    const input = card.getByLabelText('Region (optional)')
+    expect(input).toHaveAttribute('type', 'text')
   })
 })
 

@@ -95,8 +95,8 @@ def _instruments() -> tuple:
     return _State.instruments
 
 
-def record_llm_call(attributes: Dict[str, Any], seconds: float, input_tokens: int = 0,
-                    output_tokens: int = 0) -> None:
+def record_llm_call(attributes: Dict[str, Any], seconds: float, input_tokens: Optional[int] = 0,
+                    output_tokens: Optional[int] = 0) -> None:
     """One LLM call: its duration, and its tokens by type (none for a call that failed).
     ``attributes`` are the call's low-cardinality ones (see the module)."""
     if _State.provider is None:
@@ -106,4 +106,5 @@ def record_llm_call(attributes: Dict[str, Any], seconds: float, input_tokens: in
     if "error.type" in attributes:
         return
     for token_type, count in (("input", input_tokens), ("output", output_tokens)):
-        tokens.record(count, {**attributes, "gen_ai.token.type": token_type})
+        if count is not None:
+            tokens.record(count, {**attributes, "gen_ai.token.type": token_type})

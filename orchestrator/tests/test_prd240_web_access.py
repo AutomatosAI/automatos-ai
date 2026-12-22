@@ -498,7 +498,7 @@ async def test_openrouter_backend_falls_back_to_urls_in_text(monkeypatch):
 async def test_search_surfaces_unverified_links_in_a_note(monkeypatch, web_on):
     _keys(monkeypatch, openrouter=True)
 
-    async def fake(query, max_results, workspace_id):
+    async def fake(query, max_results, workspace_id, db=None):
         return [{"title": "Maybe", "url": "https://maybe.test/", "snippet": "", "unverified": True}]
     monkeypatch.setattr(ws, "_search_openrouter", fake)
     out = await hw.web_search(MagicMock(), WS, {"query": "q"})

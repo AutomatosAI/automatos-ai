@@ -80,6 +80,7 @@ EXCLUDED: Mapping[str, str] = MappingProxyType({
     "platform_harness_apply": A_PERSON_ONLY,  # runs only as the resume of the owner's Approve click on a HARNESS card
     "platform_list_follow_ups": A_PERSON_ONLY,  # the person's own follow-ups from Auto; refused for no person or not Auto
     "platform_my_actions": A_PERSON_ONLY,  # what Auto did in the asking person's chats; with no person it reads nothing
+    "platform_ask_interview": A_PERSON_ONLY,  # PRD-306: an interview card a person answers in their chat or room
     "platform_offer_replies": A_PERSON_ONLY,  # reply chips under Auto's question in a person's chat; chat only
     "platform_propose_brand_kit": A_PERSON_ONLY,  # files an approval card on the calling agent's own ticket (server-set); a key has no ticket
     "platform_reject_mission": A_PERSON_ONLY,  # declines a Mission plan's approval; a key never decides one (D3)
