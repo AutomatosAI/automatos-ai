@@ -22,6 +22,7 @@ from sqlalchemy import text
 
 from core.workspaces.audit_maintenance import RETENTION, maintenance
 from core.workspaces.audit_receipts import ROWS_EXPIRED, give_receipt
+from services.audit_sealing import drop_expired_seals
 
 logger = logging.getLogger(__name__)
 
@@ -112,6 +113,7 @@ def sweep_expired_audit_logs(
     while batch := _delete_batch(db, cutoff, batch_size):
         counts.update({workspace_id: len(ids) for workspace_id, ids in batch.items()})
     total_deleted = counts.total()
+    drop_expired_seals(db, cutoff)
 
     audit = AuditService(db)
     for workspace_id, cnt in counts.items():

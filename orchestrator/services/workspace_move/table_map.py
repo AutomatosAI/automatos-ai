@@ -171,6 +171,7 @@ _NOT_MOVED = (
     not_moved("workspace_models", "The models this install offers; the target keeps its own (§8-Q7)."),
     not_moved("llm_models", "The model catalogue of this install; the target keeps its own (§8-Q7)."),
     not_moved("audit_logs", _TELEMETRY),
+    not_moved("audit_seals", "The seals of this install's own audit log."),
     not_moved("audit_receipts", "What this install kept when its own audit rows went."),
     not_moved("permission_bypass_log", _TELEMETRY),
     not_moved("error_events", _TELEMETRY),

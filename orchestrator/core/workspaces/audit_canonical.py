@@ -12,12 +12,14 @@ import hashlib
 import json
 from datetime import date, datetime, timezone
 from decimal import Decimal
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, Iterable, Mapping, Optional, Tuple
 
 ROW_VERSION = "automatos-audit-row-1"
 FIXED = ("event_id", "workspace_id", "actor_type", "action", "resource_type", "created_at")
 ACTOR = ("user_id", "ip_address", "user_agent")
 CONTENT = ("resource_id", "resource_name", "details")
+SEAL_VERSION = "automatos-audit-seal-1"
+SEALED = ("workspace_id", "number", "created_at", "rows", "last_row_id", "before_signing", "rows_hash", "previous_hash")
 
 
 def canonical(value: Any) -> str:
@@ -66,8 +68,19 @@ def row_hash(row: Mapping[str, Any]) -> str:
     return sha256(canonical([ROW_VERSION, fixed, row["actor_digest"], row["content_digest"]]))
 
 
+def rows_hash(listed: Iterable[Tuple[int, str, bool]]) -> str:
+    """The hash of a seal's list: each row's number, its hash and whether it was signed, in order of number."""
+    return sha256(canonical([[row_id, said, signed] for row_id, said, signed in listed]))
+
+
+def seal_hash(seal: Mapping[str, Any]) -> str:
+    """The hash that the next seal holds, and that the signature is made over."""
+    return sha256(canonical([SEAL_VERSION, {name: seal[name] for name in SEALED}]))
+
+
 def _plain(value: Any) -> Optional[str]:
     return None if value is None else moment(value)
 
 
-__all__ = ["ACTOR", "CONTENT", "FIXED", "ROW_VERSION", "canonical", "moment", "part_digest", "row_hash", "sha256"]
+__all__ = ["ACTOR", "CONTENT", "FIXED", "ROW_VERSION", "canonical", "moment", "part_digest", "row_hash",
+           "rows_hash", "seal_hash", "sha256"]

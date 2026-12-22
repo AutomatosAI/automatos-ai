@@ -25,7 +25,11 @@ def remove_audit_rows(db: Any, where: str, **params: Any) -> None:
 
 
 def remove_workspace_audit(db: Any, workspace_id: Any) -> None:
-    """The workspace's rows and receipts."""
-    remove_audit_rows(db, "workspace_id = CAST(:ws AS uuid)", ws=str(workspace_id))
+    """The workspace's rows, seals and receipts."""
+    ws = {"ws": str(workspace_id)}
+    remove_audit_rows(db, "workspace_id = CAST(:ws AS uuid)", **ws)
     with maintenance(db, RETENTION):
-        db.execute(text("DELETE FROM audit_receipts WHERE workspace_id = CAST(:ws AS uuid)"), {"ws": str(workspace_id)})
+        db.execute(text("DELETE FROM audit_seal_rows WHERE seal_id IN "
+                        "(SELECT id FROM audit_seals WHERE workspace_id = CAST(:ws AS uuid))"), ws)
+        for table in ("audit_seals", "audit_receipts"):
+            db.execute(text(f"DELETE FROM {table} WHERE workspace_id = CAST(:ws AS uuid)"), ws)  # noqa: S608 — two fixed names

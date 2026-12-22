@@ -1383,6 +1383,9 @@ class Config:
     AUDIT_SIGNING_KEY: str = (os.getenv("AUDIT_SIGNING_KEY") or "").strip()
     AUDIT_SIGNING_KEYS_PREVIOUS: str = (os.getenv("AUDIT_SIGNING_KEYS_PREVIOUS") or "").strip()
 
+    # How often new audit rows are sealed (PRD-313 D5). Until then, a row that somebody deletes is not missed.
+    AUDIT_SEAL_INTERVAL_SECONDS: int = max(10, int(os.getenv("AUDIT_SEAL_INTERVAL_SECONDS", "60")))
+
     # PRD-196 S5 — audit-log retention. EU-AI-Act Art.12 mandates >= 6 months
     # (a floor, so retention is a compliance requirement, not housekeeping) while
     # GDPR data-minimisation forbids forever. Platform-wide default 365 days; a

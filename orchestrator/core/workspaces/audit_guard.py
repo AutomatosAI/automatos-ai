@@ -2,7 +2,8 @@
 
 A trigger refuses UPDATE, DELETE and TRUNCATE on the audit tables. ``audit_maintenance.maintenance`` names the
 two jobs it lets through: an erasure may delete, or empty the parts of a row that can point to a person and
-nothing else, and write a mark beside each; retention may delete. Neither may TRUNCATE.
+nothing else, and write a mark beside each; retention may delete. Neither may TRUNCATE. The sealing job may give a
+row from before signing its digests, once.
 
 It stops a bug, a stray script or SQL run without care. It does not stop somebody who means to: the app owns
 the table, and an owner can switch a trigger off.
@@ -16,7 +17,7 @@ from typing import Sequence, Tuple
 
 from sqlalchemy import DDL, Table, event
 
-from core.workspaces.audit_maintenance import ERASURE, RETENTION, SETTING
+from core.workspaces.audit_maintenance import ERASURE, RETENTION, SEALING, SETTING
 
 FUNCTION = "audit_rows_are_written_once"
 # What an erasure may change in an audit row: who acted, what the row says, the salt of each, and the marks that
@@ -25,11 +26,13 @@ ERASABLE = (
     "user_id", "ip_address", "user_agent", "actor_erased", "actor_salt", "actor_mark",
     "resource_id", "resource_name", "details", "content_erased", "content_salt", "content_mark",
 )
+DIGESTS = ("event_id", "actor_salt", "actor_digest", "content_salt", "content_digest")
 
 REFUSE = f"""
 CREATE OR REPLACE FUNCTION {FUNCTION}() RETURNS trigger LANGUAGE plpgsql AS $guard$
 DECLARE
     purpose text := coalesce(current_setting('{SETTING}', true), '');
+    digests text[] := ARRAY[{", ".join(f"'{column}'" for column in DIGESTS)}];
     was jsonb := to_jsonb(OLD);
     will jsonb := to_jsonb(NEW);
     part text;
@@ -44,6 +47,9 @@ BEGIN
             RAISE EXCEPTION 'erasure of % refused: it may empty %, and not fill it', TG_TABLE_NAME, part
                 USING ERRCODE = 'restrict_violation';
         END LOOP;
+        RETURN NEW;
+    END IF;
+    IF TG_OP = 'UPDATE' AND purpose = '{SEALING}' AND was -> 'event_id' = 'null' AND will - digests = was - digests THEN
         RETURN NEW;
     END IF;
     RAISE EXCEPTION '% on % refused: an audit row is written once', TG_OP, TG_TABLE_NAME
@@ -75,4 +81,4 @@ def guard(table: Table, erasable: Sequence[str] = ()) -> None:
         event.listen(table, "after_create", ddl)
 
 
-__all__ = ["ERASABLE", "FUNCTION", "REFUSE", "guard", "on_table"]
+__all__ = ["DIGESTS", "ERASABLE", "FUNCTION", "REFUSE", "guard", "on_table"]

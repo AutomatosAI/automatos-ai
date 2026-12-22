@@ -247,6 +247,7 @@ def test_audit_retention_handles_null_workspace_id_rows(monkeypatch):
 
     monkeypatch.setattr(audit_mod, "AuditService", _RecordingAuditService)
     monkeypatch.setattr(audit_retention, "maintenance", lambda *_: nullcontext())
+    monkeypatch.setattr(audit_retention, "drop_expired_seals", lambda *_: 0)
     db = _FakeRetentionDb()
     audit_retention.sweep_expired_audit_logs(db)
     assert [(row.kind, row.workspace_id, row.body["ids"]) for row in db.added] == [("rows_expired", None, [[101, 102]])]

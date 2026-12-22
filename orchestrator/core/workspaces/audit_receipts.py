@@ -4,6 +4,7 @@
 * ``person_erased``: rows of a workspace no longer say who, or no longer name somebody. How many, and the
   reference the answer to the request carries. Never who, and never which rows: a list would link them again.
 * ``rows_expired``: rows older than the retention window. How many, and which numbers they had.
+* ``seals_expired``: the oldest seals of a chain, all of whose rows are gone. The number and hash of the last one.
 
 A receipt has no foreign key to the workspace, because it outlives it. It holds nothing about a person. It is
 signed with the audit key, as a row is (``audit_signing``), so that one cannot be made up to explain a missing row.
@@ -24,7 +25,8 @@ from core.workspaces.audit_canonical import canonical
 from core.workspaces.audit_guard import guard
 from core.workspaces.audit_signing import Key, is_signed_by, signature, signing_key
 
-WORKSPACE_CLOSED, PERSON_ERASED, ROWS_EXPIRED = "workspace_closed", "person_erased", "rows_expired"
+WORKSPACE_CLOSED, PERSON_ERASED = "workspace_closed", "person_erased"
+ROWS_EXPIRED, SEALS_EXPIRED = "rows_expired", "seals_expired"
 RECEIPT_VERSION = "automatos-audit-receipt-1"
 
 
@@ -62,4 +64,4 @@ def is_genuine(receipt: AuditReceipt, keys: Mapping[str, Key]) -> bool:
     return is_signed_by(keys, receipt.key_id, _said(receipt), receipt.signature)
 
 
-__all__ = ["PERSON_ERASED", "ROWS_EXPIRED", "WORKSPACE_CLOSED", "AuditReceipt", "give_receipt", "is_genuine"]
+__all__ = ["PERSON_ERASED", "ROWS_EXPIRED", "SEALS_EXPIRED", "WORKSPACE_CLOSED", "AuditReceipt", "give_receipt", "is_genuine"]

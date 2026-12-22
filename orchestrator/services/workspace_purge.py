@@ -59,10 +59,10 @@ logger = logging.getLogger(__name__)
 _PURGE_SKIP_TABLES: frozenset[str] = frozenset({"credential_audit_logs"})
 
 
-# The audit log and its receipts (PRD-313 §4.5). A full erasure deletes the rows as a step of its own and leaves
+# The audit log, its seals and its receipts (PRD-313 §4.5). A full erasure deletes the rows as a step of its own and leaves
 # a receipt (``services.audit_erasure.close_workspace``); an onboarding reset keeps them. The GDPR export still
-# finds both.
-_AUDIT_TABLES: frozenset[str] = frozenset({"audit_logs", "audit_receipts"})
+# finds them.
+_AUDIT_TABLES: frozenset[str] = frozenset({"audit_logs", "audit_receipts", "audit_seals"})
 
 
 def _discover_scoped_tables(db: Session, *, skip: frozenset[str] = frozenset()) -> list[str]:
