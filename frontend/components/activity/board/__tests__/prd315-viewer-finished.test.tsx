@@ -25,6 +25,7 @@ vi.mock('@/components/ui/dialog', () => ({
 }))
 vi.mock('../ticket-questions', () => ({ TicketQuestions: () => null }))
 vi.mock('../ticket-approvals', () => ({ TicketApprovals: () => null }))
+vi.mock('@/components/changes/ticket-changes', () => ({ TicketChanges: () => null }))
 vi.mock('../ticket-pull-request', () => ({ TicketPullRequestSection: () => null }))
 vi.mock('../ticket-actions-bar', () => ({ TicketActionsBar: () => null, CancelledBanner: () => null }))
 vi.mock('../task-deliverables-panel', () => ({ TaskDeliverablesPanel: () => null }))
