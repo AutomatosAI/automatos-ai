@@ -146,7 +146,7 @@ export interface NeedsYouTicketRow {
   readonly opens?: 'ticket' | 'mission'
   readonly at: string | null
   /** On a stuck ticket: why nothing will move it. */
-  readonly why?: 'no_host' | 'no_agent' | 'not_picked_up' | 'mission_ended' | 'step_failed' | 'over_budget' | 'out_of_credit'
+  readonly why?: 'no_host' | 'no_agent' | 'not_picked_up' | 'mission_ended' | 'step_failed' | 'over_budget' | 'out_of_credit' | 'limit_asks'
 }
 
 export interface NeedsYouAskRow {

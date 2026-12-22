@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from core.settings_links import SETTINGS_HREF, SETTINGS_SECTIONS, settings_section_href
+from core.settings_links import SETTINGS_HREF, SETTINGS_SECTION_IDS, SETTINGS_SECTIONS, settings_section_href
 
 ORCH = Path(__file__).resolve().parents[1]
 REPO = ORCH.parent
@@ -42,8 +42,8 @@ def test_a_section_settings_does_not_have_is_refused_where_it_is_written():
 
 
 def test_the_server_knows_the_same_sections_as_the_web_app():
-    listed = set(SECTION_ID.findall(SECTION_LIST.read_text(encoding="utf-8")))
-    assert listed == set(SETTINGS_SECTIONS)
+    listed = SECTION_ID.findall(SECTION_LIST.read_text(encoding="utf-8"))
+    assert listed == list(SETTINGS_SECTION_IDS), "the same sections, in the same order"
     assert len(SETTINGS_SECTIONS) == 27
 
 

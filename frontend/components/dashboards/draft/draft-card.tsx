@@ -5,6 +5,7 @@
  * family of the chat's other cards: "Dashboard draft", its title, that nothing is saved yet, and one action, "Open the
  * draft". The action puts the draft in Data's store with the chat it came from (so the next change continues that chat
  * and a save marks it as made by Auto) and opens it: on the new dashboard's page, or on its dashboard when it carries one.
+ * A draft of an existing dashboard keeps the version it was drafted from, which saving it names (PRD-300 §5.13).
  *
  * Drawn only for a manager of the workspace, only while the install has dashboards on, and only while the current
  * workspace is the one the draft was made in (its stamp); otherwise nothing. A draft with no stamp is never drawn. The
@@ -30,10 +31,15 @@ export interface DashboardDraftCardProps {
   readonly chatId: string
 }
 
+/** The version a draft of an existing dashboard was made from, as the store holds it; nothing for a new one. */
+function baseOf(baseVersion: string | undefined): { baseVersion?: string } {
+  return baseVersion === undefined ? {} : { baseVersion }
+}
+
 export function DashboardDraftCard({ draft, chatId }: DashboardDraftCardProps) {
   const workspace = useWorkspaceOptional()?.workspace
   const hold = useDraftStore((state) => state.hold)
-  const { workspaceId: madeIn, ...plain } = draft
+  const { workspaceId: madeIn, base_version: baseVersion, ...plain } = draft
   if (workspace === undefined || workspace === null || workspace.dashboards !== true || !isWorkspaceManager(workspace.role)) {
     return null
   }
@@ -48,7 +54,7 @@ export function DashboardDraftCard({ draft, chatId }: DashboardDraftCardProps) {
           <p className="text-[12.5px] text-muted-foreground">{DRAFT_BAND}</p>
         </div>
         <Button asChild size="sm" className={BAR_BUTTON}>
-          <Link href={draftHref(draft.dashboard_id)} onClick={() => hold({ workspaceId: madeIn, draft: plain, chatId })}>
+          <Link href={draftHref(draft.dashboard_id)} onClick={() => hold({ workspaceId: madeIn, draft: plain, chatId, ...baseOf(baseVersion) })}>
             {OPEN_THE_DRAFT}
           </Link>
         </Button>

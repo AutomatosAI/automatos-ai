@@ -16,6 +16,7 @@ from sqlalchemy.orm import Session
 from core.routing.cache import get_routing_cache
 from core.routing.engine import UniversalRouter
 from core.routing.ingestors.webhook import extract_inbound_text
+from services.budgets.errors import stopped_by_limit
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +99,15 @@ async def _execute(message: InboundMessage, actions: InboundActions, agent_id: i
     return result, await _reply(message, actions, actions.response_text(result))
 
 
+def how_it_ended(result: Any) -> Answer:
+    """The ``status`` a message's caller is answered with. PRD-307: a run the workspace's spending limit stopped is an
+    error with its code and sentence, never completed."""
+    if not stopped_by_limit(result):
+        return {"status": "completed"}
+    logger.warning("[webhook/ws] not done: %s", result.get("error"))
+    return {"status": "error", "error": result.get("error"), "error_code": result.get("error_code")}
+
+
 async def _platform_tool(message: InboundMessage, actions: InboundActions) -> Optional[Answer]:
     """Platform tool interception — if the message matches a platform keyword,
     route to Auto (CTO agent) which has all platform tools, instead of going
@@ -153,7 +163,7 @@ async def _run_platform_tool(
     except Exception:  # noqa: BLE001 — logged; the sender and the caller are told it failed
         return await _execution_failed(message, actions, "platform_tool", agent_id)
     return {
-        "status": "completed",
+        **how_it_ended(result),
         "routed": True,
         "route_type": "platform_tool",
         "tool": platform_tool,
@@ -205,7 +215,7 @@ async def _run_agent(message: InboundMessage, actions: InboundActions, decision:
     except Exception:  # noqa: BLE001 — logged; the sender and the caller are told it failed
         return await _execution_failed(message, actions, decision.route_type, agent_id)
     return {
-        "status": "completed",
+        **how_it_ended(result),
         "routed": True,
         "route_type": decision.route_type,
         "agent_id": agent_id,
@@ -238,4 +248,4 @@ async def _run_workflow(message: InboundMessage, actions: InboundActions, decisi
     }
 
 
-__all__ = ["InboundActions", "InboundMessage", "route_inbound"]
+__all__ = ["InboundActions", "InboundMessage", "how_it_ended", "route_inbound"]

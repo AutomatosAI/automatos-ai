@@ -17,6 +17,7 @@ from modules.tools.discovery.mission_cost_view import with_its_cost
 from modules.tools.discovery.mission_refs import DECIDES, READS, RUNS, takes_card_numbers
 from modules.tools.discovery.mission_step_verdicts import APPROVES, REJECTS, decided_on_the_step, with_the_check_said
 from modules.tools.discovery.plan_edits import reads_the_plan_edits
+from services.budgets.errors import SpendingStop
 from services.chat_messenger import ORIGIN_AGENT_KEY, strip_caller_narration_origin
 
 logger = logging.getLogger(__name__)
@@ -675,7 +676,7 @@ async def replan_mission(db: Session, workspace_id: UUID, params: Dict[str, Any]
             db, run.id, actor_id, notes=params.get("notes"), staffing=params.get("staffing"),
         )
         return _ok(updated, "replanned → running")
-    except ValueError as e:
+    except (ValueError, SpendingStop) as e:
         return {"success": False, "error": str(e)}
     except Exception as e:  # pragma: no cover - defensive
         logger.error("[Missions] replan failed: %s", e, exc_info=True)

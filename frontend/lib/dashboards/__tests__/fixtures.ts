@@ -178,6 +178,9 @@ export const RECORD: DashboardRecord = {
   updated_by_name: 'Ben',
 }
 
+/** The id of the version the read answers as shown. */
+export const SHOWN_VERSION = 'b0c1d2e3-0000-4000-8000-000000000003'
+
 /** `GET /api/dashboards/{id}` as the server sends it. */
 export function readAnswer(total = 42): Record<string, unknown> {
   return {
@@ -187,6 +190,7 @@ export function readAnswer(total = 42): Record<string, unknown> {
     can_approve: false,
     waiting: null,
     document: WORKED_DOCUMENT,
+    shown_version: SHOWN_VERSION,
     catalogue: CATALOG_ID,
     messages: [readMessage(total)],
     refreshed_at: '2026-12-10T21:02:00Z',

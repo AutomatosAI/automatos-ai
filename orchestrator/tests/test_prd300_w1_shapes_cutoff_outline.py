@@ -3,8 +3,11 @@
 Pinned:
 
 * an answer looks cut off when its row count equals a limit parameter (each of the names, whatever their case,
-  ``_`` or ``-``) and for each next-page marker, at the top level and one object down; not for a count under the
-  limit, a limit that is not a whole number, an empty marker or a marker two objects down;
+  ``_`` or ``-``) and for each next-page marker, at the top level and up to ``MARKER_DEPTH`` objects down
+  (``data.pageInfo.hasNextPage``); not for a count under the limit, a limit that is not a whole number, an empty
+  marker, a marker deeper than that or one inside a list;
+* a figure over exactly a common page size of rows with no limit parameter may be a first page
+  (``looks_first_page``); a table, a limit of any value, or another count is not;
 * an outline holds no value: an answer whose every text is a marker and whose every number is a marker number gives
   an outline in which neither appears;
 * an outline of an answer shows only the keys core knows (``outline_of(value, known)``): an unknown key is counted,
@@ -19,7 +22,9 @@ import json
 
 import pytest
 
-from services.dashboards.shapes.cutoff import LIMIT_PARAM_NAMES, MORE_FLAGS, NEXT_PAGE_KEYS, looks_cut_off
+from services.dashboards.shapes.cutoff import (
+    COMMON_PAGE_SIZES, LIMIT_PARAM_NAMES, MARKER_DEPTH, MORE_FLAGS, NEXT_PAGE_KEYS, looks_cut_off, looks_first_page,
+)
 from services.dashboards.shapes.outline import (
     OUTLINE_MAX_NODES, outline_names, outline_of, outline_of_core_structure, schema_names,
 )
@@ -34,8 +39,12 @@ MARKER_NUMBER = 98765.4321
 
 def test_the_names_are_kept_in_constants():
     assert LIMIT_PARAM_NAMES == frozenset(("limit", "perpage", "pagesize", "maxresults", "count", "top", "first"))
-    assert NEXT_PAGE_KEYS == ("next_cursor", "next_page_token", "nextPageToken", "next_page", "nextPage", "next")
-    assert MORE_FLAGS == ("has_more", "hasMore", "has_next_page", "hasNextPage")
+    assert NEXT_PAGE_KEYS == ("next_cursor", "nextCursor", "next_page_token", "nextPageToken", "next_page",
+                              "nextPage", "next_page_url", "nextPageUrl", "next_url", "nextUrl", "next_link",
+                              "nextLink", "@odata.nextLink", "next")
+    assert MORE_FLAGS == ("has_more", "hasMore", "has_next_page", "hasNextPage", "has_next", "hasNext")
+    assert MARKER_DEPTH == 3
+    assert COMMON_PAGE_SIZES == frozenset((10, 20, 25, 30, 50, 100))
 
 
 @pytest.mark.parametrize("name", ["limit", "LIMIT", "per_page", "perPage", "page_size", "pageSize", "max_results",
@@ -61,7 +70,7 @@ def test_no_rows_or_empty_rows_never_equal_a_limit():
     assert not looks_cut_off({"rows": []}, [], {"limit": 0})
 
 
-@pytest.mark.parametrize("key", ["next_cursor", "next_page_token", "nextPageToken", "next_page", "nextPage", "next"])
+@pytest.mark.parametrize("key", NEXT_PAGE_KEYS)
 def test_each_next_page_marker_at_the_top_and_one_object_down(key):
     assert looks_cut_off({"orders": ROWS_3, key: "cursor-abc"}, ROWS_3, {})
     assert looks_cut_off({"orders": ROWS_3, "meta": {key: 2}}, ROWS_3, {})
@@ -73,7 +82,7 @@ def test_an_empty_next_page_marker_is_no_marker(empty):
     assert not looks_cut_off({"orders": ROWS_3, "next_cursor": empty, "links": {"next": empty}}, ROWS_3, {})
 
 
-@pytest.mark.parametrize("flag", ["has_more", "hasMore", "has_next_page", "hasNextPage"])
+@pytest.mark.parametrize("flag", MORE_FLAGS)
 def test_each_more_flag_that_is_true(flag):
     assert looks_cut_off({"data": ROWS_3, flag: True}, ROWS_3, {})
     assert looks_cut_off({"data": ROWS_3, "page_info": {flag: True}}, ROWS_3, {})
@@ -82,9 +91,38 @@ def test_each_more_flag_that_is_true(flag):
     assert not looks_cut_off({"data": ROWS_3, flag: 1}, ROWS_3, {})
 
 
-def test_a_marker_two_objects_down_or_in_a_list_answer_is_not_read():
-    assert not looks_cut_off({"data": {"page": {"has_more": True, "next": "abc"}}}, ROWS_3, {})
+def test_a_marker_nested_up_to_three_objects_down_is_read():
+    assert looks_cut_off({"data": {"items": ROWS_3, "pageInfo": {"hasNextPage": True}}}, ROWS_3, {})
+    assert looks_cut_off({"data": {"page": {"has_more": True}}}, ROWS_3, {})
+    assert looks_cut_off({"a": {"b": {"c": {"next_cursor": "abc"}}}}, ROWS_3, {})
+    assert not looks_cut_off({"data": {"items": ROWS_3, "pageInfo": {"hasNextPage": False}}}, ROWS_3, {})
+
+
+def test_a_marker_four_objects_down_or_in_a_list_is_not_read():
+    assert not looks_cut_off({"a": {"b": {"c": {"d": {"has_more": True}}}}}, ROWS_3, {})
     assert not looks_cut_off([{"has_more": True}], [{"has_more": True}], {})
+    assert not looks_cut_off({"orders": [{"has_more": True, "next": "x"}]}, [{"has_more": True, "next": "x"}], {})
+
+
+@pytest.mark.parametrize("size", sorted(COMMON_PAGE_SIZES))
+@pytest.mark.parametrize("kind", ["count", "sum", "avg", "min", "max"])
+def test_a_figure_over_exactly_a_page_size_with_no_limit_may_be_a_first_page(kind, size):
+    rows = [{"id": n} for n in range(size)]
+    assert looks_first_page(kind, rows, {})
+    assert looks_first_page(kind, rows, {"status": "open"})
+
+
+@pytest.mark.parametrize("kind, count, params", [
+    ("count", 30, {"limit": 100}),          # a limit was asked for, whatever its value
+    ("count", 30, {"per_page": 30}),
+    ("count", 31, {}),                      # not a page size
+    ("count", 0, {}),
+    ("table", 30, {}),                      # a table counts its own total
+    ("series", 30, {}),
+])
+def test_not_a_first_page(kind, count, params):
+    assert not looks_first_page(kind, [{"id": n} for n in range(count)], params)
+    assert not looks_first_page("count", None, {})
 
 
 # --------------------------------------------------------------------------- the outline

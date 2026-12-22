@@ -1,7 +1,8 @@
 /**
  * PRD-300, more chart kinds (14 Dec 2026) — the words a chart draws (components/dashboards/tiles/chart-*.tsx): the
  * "Other" part, the sentences a chart says when its figures cannot be drawn as its kind, the scale of a heatmap, the
- * "Showing" lines of a cut chart (and of one that draws fewer of a telemetry feed's series than it answered), the phrases of every kind's text alternative, the headers of a chart's table of
+ * "Showing" lines of a cut chart (and of one that draws fewer of a telemetry feed's series than it answered), the line
+ * under a whole or a funnel that cannot draw its values at zero or below, the phrases of every kind's text alternative, the headers of a chart's table of
  * figures and the tile menu's "Show the figures". `chartAlt` and `partAlt` moved here from ./labels.ts. The kind's own
  * words (`CHART_KIND_ALT`, `CHART_KIND_WORDS`) stay in ./labels.ts.
  */
@@ -61,6 +62,13 @@ export const RADAR_NEEDS_THREE = 'A radar needs at least three categories, and t
 export const SCATTER_NEEDS_PAIRS = 'No point here is a pair of numbers, so there is nothing to plot.'
 export const HEATMAP_NEEDS_CELLS = 'No figure here has a row and a column, so there is no cell to colour.'
 export const NO_WHOLE = 'No figure here is above zero, so there is no whole to divide.'
+/** Under a part of a whole or a funnel that holds values at zero or below, which it cannot draw: "2 values at zero
+ * or below are not drawn: a part needs a value above zero." "Show the figures" still lists them. */
+export function notDrawn(count: number): string {
+  return count === 1
+    ? '1 value at zero or below is not drawn: a part needs a value above zero.'
+    : `${count} values at zero or below are not drawn: a part needs a value above zero.`
+}
 
 // ===== Cut charts and the heatmap's scale =====
 

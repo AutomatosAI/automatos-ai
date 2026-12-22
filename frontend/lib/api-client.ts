@@ -4421,9 +4421,9 @@ class ApiClient {
     return readAnswer(answer, dashboardAnswers.parseDeleted, dashboardWords.UNREADABLE_DELETED)
   }
 
-  /** PUT /api/dashboards/{id}/version: saves a version; it is shown, or waits where the edition asks. */
-  async saveDashboardVersion(id: string, document: PageMessage, note?: string): Promise<DashboardChange> {
-    const body = note === undefined ? { document } : { document, note }
+  /** PUT /api/dashboards/{id}/version: saves a version made from `baseVersion`; 409 when someone saved since. */
+  async saveDashboardVersion(id: string, document: PageMessage, note?: string, baseVersion?: string | null): Promise<DashboardChange> {
+    const body = { document, ...(note === undefined ? {} : { note }), ...(baseVersion ? { base_version: baseVersion } : {}) }
     const answer = await this.request<unknown>(`/api/dashboards/${this.segment(id)}/version`, {
       method: 'PUT',
       body: JSON.stringify(body),
@@ -4444,10 +4444,10 @@ class ApiClient {
   }
 
   /** POST /api/dashboards/{id}/versions/{version_id}/restore: shows a version shown before again, as a new version. */
-  async restoreDashboardVersion(id: string, versionId: string, note?: string): Promise<DashboardChange> {
+  async restoreDashboardVersion(id: string, versionId: string, note?: string, baseVersion?: string | null): Promise<DashboardChange> {
     const answer = await this.request<unknown>(
       `/api/dashboards/${this.segment(id)}/versions/${this.segment(versionId)}/restore`,
-      { method: 'POST', body: JSON.stringify(note === undefined ? {} : { note }) },
+      { method: 'POST', body: JSON.stringify({ ...(note === undefined ? {} : { note }), ...(baseVersion ? { base_version: baseVersion } : {}) }) },
     )
     return readAnswer(answer, dashboardAnswers.parseDashboardChange, dashboardWords.UNREADABLE_DASHBOARD)
   }

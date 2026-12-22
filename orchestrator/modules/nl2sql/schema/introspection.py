@@ -4,7 +4,7 @@ import time
 from typing import Dict, Any, List
 from uuid import UUID
 from decimal import Decimal
-from datetime import datetime, date
+from datetime import datetime, date, time as time_of_day, timedelta
 
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
@@ -25,8 +25,10 @@ def make_json_serializable(obj):
     """Convert non-JSON-serializable types to JSON-serializable formats"""
     if isinstance(obj, Decimal):
         return float(obj)
-    elif isinstance(obj, (datetime, date)):
+    elif isinstance(obj, (datetime, date, time_of_day)):
         return obj.isoformat()
+    elif isinstance(obj, timedelta):  # how PyMySQL returns a TIME column
+        return str(obj)
     elif isinstance(obj, bytes):
         return obj.decode('utf-8', errors='ignore')
     elif isinstance(obj, UUID):
@@ -235,7 +237,7 @@ class DatabaseIntrospectionService:
                                 sample_sql = text(f"SELECT DISTINCT `{_validate_identifier(col_name)}` FROM `{_validate_identifier(table)}` WHERE `{_validate_identifier(col_name)}` IS NOT NULL LIMIT :lim")
                                 samples = conn.execute(sample_sql, {"lim": sample_limit}).fetchall()
                                 col["samples"] = [r[0] for r in samples]
-                            except SQLAlchemyError:
+                            except (SQLAlchemyError, ValueError):  # ValueError: a name _validate_identifier refuses
                                 try:
                                     conn.rollback()
                                 except SQLAlchemyError:
@@ -246,7 +248,7 @@ class DatabaseIntrospectionService:
                     try:
                         cnt = conn.execute(text(f"SELECT COUNT(*) FROM `{_validate_identifier(table)}`"))
                         row_count = cnt.scalar() or 0
-                    except SQLAlchemyError:
+                    except (SQLAlchemyError, ValueError):  # ValueError: a name _validate_identifier refuses
                         try:
                             conn.rollback()
                         except SQLAlchemyError:

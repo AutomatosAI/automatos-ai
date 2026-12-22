@@ -3,9 +3,10 @@
  * (the 14 Dec ruling 4, through the Table's own view) and what the screen reader's table reads (./chart-table.tsx).
  * Every value the chart holds, never folded: only the picture folds into "Other". A row per point (x along the bars,
  * lines and areas, or category of a radar) with a column per series, and for a stack drawn from one grouped series a
- * column per group, every group; a row per part of a whole (parts, pie, donut, treemap), every part above zero, with
- * its value and its share of the true whole;
- * a row per funnel stage with its share of the first; a row per scatter point with its series, name and two numbers;
+ * column per group, every group; a row per part of a whole (parts, pie, donut, treemap), every part, with its value
+ * and its share of the true whole (the parts above zero), a part at zero or below last and with no share, as the
+ * picture does not draw it;
+ * a row per funnel stage with its share of the first, the stages at zero or below last and with no share; a row per scatter point with its series, name and two numbers;
  * a row per heatmap cell. Figure columns carry the chart's format, so they are written and aligned as a Table's are.
  * Pure.
  */
@@ -15,7 +16,7 @@ import { FIGURE_HEADS } from '@/lib/dashboards/labels-chart-view'
 import type { Fields } from '@/lib/described-pages/guards'
 
 import { rowsOf, seriesKey, type ChartSeries } from './chart-data'
-import { funnelStages, groupedSeries, isStacked } from './chart-folds'
+import { funnelStages, groupedSeries, isDrawable, isStacked } from './chart-folds'
 import type { TableColumn } from './table-data'
 
 export interface ChartFigures {
@@ -44,22 +45,30 @@ function pointFigures(kind: ChartKind, series: readonly ChartSeries[], format?: 
   return { columns, rows: rowsOf(drawn) }
 }
 
+/** The rows of the values a whole or a funnel does not draw: each with no share. */
+function undrawnRows(series: readonly ChartSeries[]): readonly Fields[] {
+  const undrawn = (series[0]?.points ?? []).filter((point) => !isDrawable(point))
+  return undrawn.map((point) => ({ [X]: String(point.x), [Y]: point.y, [SHARE_KEY]: null }))
+}
+
 function wholeFigures(series: readonly ChartSeries[], format?: ValueFormat): ChartFigures {
   const first = series[0]
-  const positive = (first?.points ?? []).filter((point) => point.y > 0)
+  const positive = (first?.points ?? []).filter(isDrawable)
   const whole = positive.reduce((sum, point) => sum + point.y, 0)
+  const drawn = positive.map((point) => ({ [X]: String(point.x), [Y]: point.y, [SHARE_KEY]: whole === 0 ? 0 : point.y / whole }))
   return {
     columns: [{ key: X, label: FIGURE_HEADS.part }, { key: Y, label: first?.label ?? '', format: figureFormat(format) }, { key: SHARE_KEY, label: FIGURE_HEADS.share, format: SHARE }],
-    rows: positive.map((point) => ({ [X]: String(point.x), [Y]: point.y, [SHARE_KEY]: whole === 0 ? 0 : point.y / whole })),
+    rows: [...drawn, ...undrawnRows(series)],
   }
 }
 
 function funnelFigures(series: readonly ChartSeries[], format?: ValueFormat): ChartFigures {
   const { stages } = funnelStages(series, format, Number.POSITIVE_INFINITY)
   const first = stages[0]?.value ?? 0
+  const drawn = stages.map((stage) => ({ [X]: stage.label, [Y]: stage.value, [SHARE_KEY]: first === 0 ? 0 : stage.value / first }))
   return {
     columns: [{ key: X, label: FIGURE_HEADS.stage }, { key: Y, label: series[0]?.label ?? '', format: figureFormat(format) }, { key: SHARE_KEY, label: FIGURE_HEADS.share, format: SHARE }],
-    rows: stages.map((stage) => ({ [X]: stage.label, [Y]: stage.value, [SHARE_KEY]: first === 0 ? 0 : stage.value / first })),
+    rows: [...drawn, ...undrawnRows(series)],
   }
 }
 

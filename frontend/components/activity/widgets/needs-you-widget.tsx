@@ -102,6 +102,7 @@ export const STUCK_WHY: Record<StuckWhy, string> = {
   step_failed: 'It failed its mission\'s check, and the mission waits',
   over_budget: 'Paused at its budget: raise it or resume',
   out_of_credit: 'Paused: the AI credit ran out. Top up, then resume',
+  limit_asks: 'Paused: the spending limit stopped a step part-way. Resume or cancel',
 }
 
 function stuckRow(r: NeedsYouTicketRow): ShownRow {

@@ -31,6 +31,7 @@ websockets==13.1
 sqlalchemy==2.0.23
 alembic==1.12.1
 psycopg2-binary==2.9.9
+PyMySQL[rsa]==1.2.4  # NL2SQL over a MySQL source (modules/nl2sql/connection.py); rsa: MySQL 8 sign-in without TLS
 asyncpg==0.29.0
 # pgvector is the Postgres extension only: the code casts to `vector` in SQL and never
 # imports the Python package, so it is not installed (PRD-262 US-015).

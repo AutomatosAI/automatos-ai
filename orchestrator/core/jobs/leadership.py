@@ -5,12 +5,14 @@ the ``/tmp`` file lock, which held within one container only.
 
 * **The lock is only as good as its connection.** A session lock goes quietly when its connection
   drops (a failover, an idle timeout), and a pooler in transaction mode can't hold one. So it's
-  held on a dedicated connection, outside the app's pool, with TCP keepalive (``SchedulerLock``).
+  held on a dedicated connection, outside the app's pool, with TCP keepalive on both sides
+  (``SchedulerLock``): the server's own frees the lock of a machine that died without a word.
 * **Checked, and given back.** Every ``SCHEDULER_LEADER_CHECK_SECONDS`` the holder checks its
   connection. When the lock is gone it pauses the scheduler, so it stops ticking until it holds
   the lock again; a waiting process tries the lock as often, and starts the scheduled services
   the first time it gets it (``Leadership``). When the holder dies, another process takes over
-  within that interval.
+  within that interval. What must also run in one process only, and isn't a job on the scheduler
+  (channel polling), is told each time the lead is taken or lost (``on_change``).
 * **The lock isn't the safety.** It keeps the work to one scheduler most of the time. The per-slot
   key and the ``job_schedules`` cursor (Wave 2b) make a second scheduler harmless when it slips.
 """
@@ -25,7 +27,16 @@ from sqlalchemy import text
 logger = logging.getLogger(__name__)
 
 SCHEDULER_LOCK_KEY = 2_760_000_001  # one fixed advisory-lock key: PRD-276's scheduler
-KEEPALIVE = {"keepalives": 1, "keepalives_idle": 30, "keepalives_interval": 10, "keepalives_count": 3}
+# Keepalive finds a dead peer on a quiet connection; the user timeout (ms) finds one that died with data
+# still unacknowledged, where Linux sends no keepalive and retries for about 15 minutes.
+KEEPALIVE = {"keepalives": 1, "keepalives_idle": 30, "keepalives_interval": 10, "keepalives_count": 3,
+             "tcp_user_timeout": 60_000}
+# The server's side of the same check. When the holder's machine dies, no packet tells PostgreSQL, and
+# it keeps the lock until its own keepalive gives up: two hours by default on Linux. With these, a minute.
+_SERVER_KEEPALIVE = tuple(text(statement) for statement in (
+    "SET tcp_keepalives_idle = 30", "SET tcp_keepalives_interval = 10", "SET tcp_keepalives_count = 3",
+    "SET tcp_user_timeout = 60000"))
+LeadChanged = Callable[[bool], Awaitable[None]]
 _TRY = text("SELECT pg_try_advisory_lock(:key)")
 _ALIVE = text("SELECT 1")
 _UNLOCK = text("SELECT pg_advisory_unlock(:key)")
@@ -48,7 +59,19 @@ class SchedulerLock:
         if self._engine is None:
             # Secured like every other connection to the app's database (PRD-278 W3).
             self._engine = create_app_engine(self._url, poolclass=NullPool, connect_args=KEEPALIVE)
-        return self._engine.connect().execution_options(isolation_level="AUTOCOMMIT")
+        conn = self._engine.connect().execution_options(isolation_level="AUTOCOMMIT")
+        self._keep_alive_on_the_server(conn)
+        return conn
+
+    @staticmethod
+    def _keep_alive_on_the_server(conn: Any) -> None:
+        """Best effort: a server that refuses the settings still gives the lock, freed more slowly."""
+        try:
+            for statement in _SERVER_KEEPALIVE:
+                conn.execute(statement)
+        except Exception:  # noqa: BLE001 — logged; the lock works without them
+            logger.warning("[scheduler] could not set the server's keepalive on the scheduler lock's connection",
+                           exc_info=True)
 
     def try_acquire(self) -> bool:
         """Takes the lock if no other session holds it; True when this one now does."""
@@ -99,12 +122,14 @@ class Leadership:
 
     ``start_services`` runs once, the first time the lock is held: it starts the shared scheduler
     and registers the scheduled services on it. ``set_paused`` pauses or resumes that scheduler
-    when the lock is lost or held again.
+    when the lock is lost or held again. ``on_change`` is told every time this process takes the
+    lead (True, after the services started or resumed) or loses it (False).
     """
 
     def __init__(self, lock: SchedulerLock, start_services: Callable[[], Awaitable[None]],
-                 set_paused: Callable[[bool], None]) -> None:
+                 set_paused: Callable[[bool], None], on_change: Optional[LeadChanged] = None) -> None:
         self._lock, self._start_services, self._set_paused = lock, start_services, set_paused
+        self._on_change = on_change
         self.started = False
         self.leading = False
 
@@ -119,7 +144,9 @@ class Leadership:
             self._set_paused(not holds)
             logger.warning("[scheduler] scheduler lock %s; scheduler %s", "held again" if holds else "lost",
                            "resumed" if holds else "paused until it is held again")
-        self.leading = holds
+        changed, self.leading = holds != self.leading, holds
+        if changed and self._on_change is not None:
+            await self._on_change(holds)
         return holds
 
     def release(self) -> None:
@@ -151,6 +178,6 @@ def database_url() -> str:
 
 
 def leadership_for(start_services: Callable[[], Awaitable[None]], set_paused: Callable[[bool], None],
-                   lock: Optional[SchedulerLock] = None) -> Leadership:
+                   lock: Optional[SchedulerLock] = None, on_change: Optional[LeadChanged] = None) -> Leadership:
     """A ``Leadership`` on the app's database (tests pass their own lock)."""
-    return Leadership(lock or SchedulerLock(database_url()), start_services, set_paused)
+    return Leadership(lock or SchedulerLock(database_url()), start_services, set_paused, on_change)

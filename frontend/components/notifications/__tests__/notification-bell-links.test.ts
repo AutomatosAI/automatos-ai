@@ -46,6 +46,7 @@ const BACKEND_NOTIFICATION_LINK_TYPES = [
   'model_key', // PRD-287 US-406: core/llm/model_notice.py (a key in use stopped working; link_id = the provider)
   'model', // PRD-287 US-406: core/llm/model_notice.py (a model agents are on was retired; link_id = the provider)
   'server_key', // PRD-299 Wave 3: modules/tools/discovery/notify_key_writes.py (a server key's message; link_id = the key)
+  'spending_limit', // PRD-307: services/budgets/notices.py (the workspace's spending limit is close, or reached; link_id = day or month)
   'dashboard', // PRD-308 Wave 4: services/dashboards/telemetry/alert_handoff.py (dashboard threshold alert; link_id = dashboard id)
 ] as const
 
@@ -118,6 +119,11 @@ describe('PRD-227 US-003 — bell deep-link drift guard', () => {
   it("PRD-299 Wave 3: a server key's message opens Settings → API keys, where the key is kept", () => {
     expect(linkFor(row('server_key', 'sdk:0d9f2c51-7a43-4b8e-9c61-2e5f7a1b3c4d'))).toBe('/settings/api-keys')
     expect(linkFor(row('server_key'))).toBe('/settings/api-keys')
+  })
+
+  it('PRD-307: a spending limit that is close or reached opens Settings → Limits', () => {
+    expect(linkFor(row('spending_limit', 'day'))).toBe('/settings/limits')
+    expect(linkFor(row('spending_limit'))).toBe('/settings/limits')
   })
 
   it("PRD-293 §4.3: the footer's notification settings open Settings → Notifications at its own address", () => {

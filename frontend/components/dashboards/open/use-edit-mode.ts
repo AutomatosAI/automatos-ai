@@ -6,7 +6,8 @@
  * ../edit/dashboard-editor.tsx) and the Tell Auto bar with its idea chips and its answer card.
  *
  * - Edit turns editing on and opens the editor. A tile's "Ask Auto about this tile" does the same and attaches the
- *   tile to the bar (`attachTile`); a tile's Remove takes it out as an unsaved change, which is edited too.
+ *   tile to the bar (`attachTile`); a tile's Remove takes it out as an unsaved change, which is edited too (once it is
+ *   out: when that would replace a draft held elsewhere, editing waits for the person's answer).
  * - A change held for this dashboard (one Auto drafted, or kept by hand, not saved) keeps editing on: unsaved work is
  *   never hidden at rest.
  * - While editing, the editor is open whenever it can be: a sentence sent leaves it (Auto's change is drawn with its
@@ -88,9 +89,8 @@ export function useEditMode(tools: DashboardTools): EditMode {
       start()
       tell.attachTile(tileId)
     },
-    remove: (tileId) => {
-      setChosen(true)
-      tell.remove(tileId)
-    },
+    // Editing starts once the tile is out: while "Replace the waiting draft?" is open, the editor must not open on
+    // the shown version, or it would keep the tile the person removed.
+    remove: (tileId) => tell.remove(tileId, () => setChosen(true)),
   }
 }

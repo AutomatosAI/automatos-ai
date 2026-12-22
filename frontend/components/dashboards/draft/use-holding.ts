@@ -6,6 +6,9 @@
  *
  * `mark` counts the drafts this screen dropped (discarded or saved). A turn takes it as it begins; a turn that ends
  * after a drop changes nothing, so a discarded or saved draft is never put back.
+ *
+ * `baseVersion` is the shown version a change to an open dashboard is made from: every draft this screen puts is held
+ * with it, so its save is refused when someone saved since (null for a new dashboard).
  */
 import { useRef } from 'react'
 
@@ -21,12 +24,12 @@ export interface Holding {
   readonly mark: () => number
 }
 
-export function useHolding(workspaceId: string | undefined): Holding {
+export function useHolding(workspaceId: string | undefined, baseVersion: string | null = null): Holding {
   const hold = useDraftStore((state) => state.hold)
   const clearStore = useDraftStore((state) => state.clear)
   const dropped = useRef(0)
   const put = (draft: DashboardDraft, chatId: string | null) => {
-    if (workspaceId !== undefined) hold({ workspaceId, draft, chatId })
+    if (workspaceId !== undefined) hold({ workspaceId, draft, chatId, ...(baseVersion === null ? {} : { baseVersion }) })
   }
   const restore = (before: HeldDraft | null) => (before === null ? clearStore() : hold(before))
   const clear = () => {

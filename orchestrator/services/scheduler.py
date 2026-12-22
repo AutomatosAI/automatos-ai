@@ -70,18 +70,20 @@ class UnifiedScheduler:
         except Exception:
             logger.exception("[Scheduler] Could not start ThemeRevocationScheduler (non-fatal)")
 
-    async def lead(self, register_services: Callable[[Any], Awaitable[None]], every_seconds: float) -> bool:
+    async def lead(self, register_services: Callable[[Any], Awaitable[None]], every_seconds: float,
+                   on_change: Optional[Callable[[bool], Awaitable[None]]] = None) -> bool:
         """Tries the scheduler lock now, then keeps checking it in the background. The first time
         this process holds it, the scheduler starts and ``register_services`` puts the scheduled
-        services on it; losing the lock pauses it, and holding it again resumes it. True when this
-        process leads after the first try."""
+        services on it; losing the lock pauses it, and holding it again resumes it. ``on_change``
+        is told each time this process takes the lead or loses it. True when this process leads
+        after the first try."""
         from core.jobs.leadership import leadership_for
 
         async def start_services() -> None:
             self.start()
             await register_services(self._scheduler)
 
-        self._leadership = leadership_for(start_services, self.set_paused)
+        self._leadership = leadership_for(start_services, self.set_paused, on_change=on_change)
         leading = await self._leadership.check()
         self._leader_stop = asyncio.Event()
         self._leader_task = asyncio.create_task(self._leadership.run(self._leader_stop, every_seconds))

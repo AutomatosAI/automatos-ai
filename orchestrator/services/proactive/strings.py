@@ -14,6 +14,7 @@ from typing import Mapping
 
 from modules.proactive.locale import DEFAULT_LOCALE
 from services.needs_you import (
+    STUCK_LIMIT_ASKS,
     STUCK_MISSION_ENDED,
     STUCK_NO_AGENT,
     STUCK_NO_HOST,
@@ -29,7 +30,7 @@ __all__ = ["APPROVAL_PLAN", "FAILED_MISSION", "NEXT_STEP_CHARS", "STRINGS", "STU
 NEXT_STEP_CHARS = 90
 # Every reason a stuck ticket gives (services/needs_you.py), each with its own sentence.
 STUCK_REASONS = (STUCK_NO_HOST, STUCK_NO_AGENT, STUCK_NOT_PICKED_UP, STUCK_MISSION_ENDED,
-                 STUCK_STEP_FAILED, STUCK_OVER_BUDGET, STUCK_OUT_OF_CREDIT)
+                 STUCK_STEP_FAILED, STUCK_OVER_BUDGET, STUCK_OUT_OF_CREDIT, STUCK_LIMIT_ASKS)
 # A Mission waiting for its plan's approval, and a Mission's own card that failed: their
 # kind's sentence would tell the person to allow an action or rerun a ticket.
 APPROVAL_PLAN = "approval_plan"
@@ -51,6 +52,7 @@ STRINGS: Mapping[str, Mapping[str, str]] = MappingProxyType({
         STUCK_STEP_FAILED: "It failed its Mission's check: open the Mission to retry it, or let it go.",
         STUCK_OVER_BUDGET: "The Mission paused at its budget: raise the budget, then resume it.",
         STUCK_OUT_OF_CREDIT: "The Mission paused when the AI credit ran out: top up, then resume it.",
+        STUCK_LIMIT_ASKS: "The spending limit stopped a step part-way: open the Mission, then resume or cancel it.",
     }),
     "pt-BR": MappingProxyType({
         "review": "Revise o trabalho: aprove, ou devolva dizendo o que mudar.",
@@ -67,6 +69,7 @@ STRINGS: Mapping[str, Mapping[str, str]] = MappingProxyType({
         STUCK_STEP_FAILED: "Falhou na verificação da Missão: abra a Missão para tentar de novo, ou deixe para lá.",
         STUCK_OVER_BUDGET: "A Missão pausou no orçamento: aumente o orçamento e retome.",
         STUCK_OUT_OF_CREDIT: "A Missão pausou quando o crédito de IA acabou: recarregue e retome.",
+        STUCK_LIMIT_ASKS: "O limite de gastos parou uma etapa no meio: abra a Missão e retome ou cancele.",
     }),
 })
 

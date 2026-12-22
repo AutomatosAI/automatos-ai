@@ -175,6 +175,8 @@ def create_rerun_execution(
     rerun a server key asked for (``run_mark``, PRD-299 wave 4).
     """
     from core.security.surface import origin_of
+    from services.budgets.stopped_work import LIMIT_STOPS_KEY, stops_of
+    from services.playbook_owner_ask import STOPPED_KEY
     from services.watch_key_work import key_mark_of
 
     metadata: Dict[str, Any] = {
@@ -187,6 +189,8 @@ def create_rerun_execution(
     }
     if step_overrides:
         metadata["step_overrides"] = step_overrides
+    if STOPPED_KEY in (original.execution_metadata or {}):  # PRD-307: a limit's second stop of one job asks its owner
+        metadata[LIMIT_STOPS_KEY] = stops_of(original.execution_metadata)
 
     execution = RecipeExecution(
         execution_id=f"rerun-{uuid4().hex[:12]}",

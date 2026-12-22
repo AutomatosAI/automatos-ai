@@ -85,14 +85,14 @@ CURATED_VERBS: Tuple[VerbSpec, ...] = (
     VerbSpec(
         "dashboards create", "platform_save_dashboard", ("document", "title"), ("described_as", "audience", "note"),
     ),
-    VerbSpec("dashboards save", "platform_save_dashboard", ("document", "dashboard_id"), ("note",)),
+    VerbSpec("dashboards save", "platform_save_dashboard", ("document", "dashboard_id"), ("note", "base_version")),
     VerbSpec(
         "dashboards change", "platform_change_dashboard", ("dashboard_id", "tile"),
         ("kind", "width", "label", "colour_each_bar", "ring", "trend", "move_to", "remove"),
     ),
     VerbSpec("dashboards update", "platform_update_dashboard", ("dashboard_id",), ("title", "audience")),
     VerbSpec("dashboards history", "platform_read_dashboard_history", ("dashboard_id",), ("version", "against", "offset")),
-    VerbSpec("dashboards restore", "platform_restore_dashboard_version", ("dashboard_id", "version"), ("note",)),
+    VerbSpec("dashboards restore", "platform_restore_dashboard_version", ("dashboard_id", "version"), ("note", "base_version")),
     VerbSpec("dashboards refresh", "platform_refresh_dashboard", ("dashboard_id",)),
     VerbSpec("dashboards delete", "platform_delete_dashboard", ("dashboard_id",)),
 )

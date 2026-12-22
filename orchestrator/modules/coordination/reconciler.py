@@ -16,6 +16,7 @@ Source: PRD-82A Sections 4.2 (transitions), 8 (failure codes), 11 (retry guardra
         PRD-103 Sections 3-5 (verification service)
 """
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -47,10 +48,12 @@ from modules.coordination.verification import (
     VerificationResult,
     VerificationService,
 )
+from modules.coordination.limit_pause import check_waits_for_the_limit
 from modules.coordination.unfinished_work import redo_or_fail_unfinished, unfinished_failures
 from modules.coordination.mission_ends import counts_only_its_live_steps, fails_when_nothing_can_move
 from modules.coordination.what_was_asked import checked_against_its_goal
 from modules.coordination.session_step_origin import born_on_a_widget
+from services.budgets.errors import SpendingStop
 from services.orchestration_board_bridge import sync_board_status
 from services.orchestration_state import (
     ConflictError,
@@ -151,6 +154,9 @@ class MissionReconciler:
             verify_counts = await MissionReconciler._verify_completed_tasks(db, run)
             tasks_verified = verify_counts[0]
             tasks_verification_failed = verify_counts[1]
+            if run.state == RunState.PAUSED.value:  # PRD-307: a step's check waits for the spending limit
+                return ReconcileResult(run_id=run_id, tasks_verified=tasks_verified,
+                                       tasks_verification_failed=tasks_verification_failed)
 
             # --- Stall detection + recovery ---
             stall_counts = await MissionReconciler._detect_and_recover_stalls(db, run_id)
@@ -438,6 +444,9 @@ class MissionReconciler:
                         task_id=t_id,
                         definition_of_done=t_dod,
                     )
+            except SpendingStop as stop:  # PRD-307: no verdict; the check runs again when the limit allows it
+                await asyncio.to_thread(check_waits_for_the_limit, db, run, task, stop)
+                break
             except Exception:
                 logger.error(
                     "Verification service error for task %s", task.id,

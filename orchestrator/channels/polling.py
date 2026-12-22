@@ -14,6 +14,8 @@ Now the worker that holds the scheduler lock (``main.py``) owns them all:
   ``CHANNEL_POLLING_RECONCILE_SECONDS``, so a change written on any worker
   reaches the owner within one interval (``services/schedule_reconcile.py``
   does the same for scheduled jobs).
+* The lock can move while the backend runs: the process that takes it starts the
+  pollers, and one that loses it stops them (:func:`follow_the_scheduler`).
 * A route or tool that writes a channel row calls :func:`apply_polling_change`:
   on the owner the pass runs at once; any other worker starts and stops no
   poller and leaves the change to the owner's tick.
@@ -193,6 +195,20 @@ async def start_channel_polling() -> bool:
     return await _own_polling(scheduler)
 
 
+async def follow_the_scheduler(leading: bool) -> None:
+    """This process took the scheduler lock, or lost it: polling goes with the lock. Without this,
+    a process that took over from a dead one ran its schedules and left every bot unpolled, and
+    one that lost the lock polled beside its successor."""
+    if not config.CHANNELS_ENABLED:
+        return
+    if leading:
+        await start_channel_polling()
+    else:
+        # The successor publishes these same bots as running: deleting their keys here could delete
+        # its own. With no successor they expire (``polling_status.TTL_INTERVALS``).
+        await stop_channel_polling(unpublish=False)
+
+
 async def apply_polling_change(connection_id: str) -> bool:
     """After a route or tool wrote ``connection_id``'s row. True when this worker
     applied the change now.
@@ -215,15 +231,16 @@ async def apply_polling_change(connection_id: str) -> bool:
     return True
 
 
-async def stop_channel_polling() -> None:
-    """Shutdown: stop this worker's adapters and drop them from the shared
-    running set. Never raises, so the rest of the shutdown runs."""
+async def stop_channel_polling(*, unpublish: bool = True) -> None:
+    """Shutdown, or the scheduler lock was lost: stop this worker's adapters and,
+    with ``unpublish``, drop them from the shared running set. Never raises, so
+    the caller goes on."""
     manager = get_channel_manager()
     try:
         async with _PASS_LOCK:
             manager.release_polling_ownership()
             stopped = await manager.stop_all()
-            if stopped:
+            if stopped and unpublish:
                 await asyncio.to_thread(polling_status.publish, (), stopped)
     except Exception:
         logger.exception("[ChannelPolling] stopping the polling adapters failed")

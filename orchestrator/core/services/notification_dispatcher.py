@@ -112,6 +112,9 @@ VALID_EVENT_TYPES: frozenset[str] = frozenset(
         "billing_subscription_ended",
         # PRD-265 W2: a platform admin offered the workspace the Business plan (by invite).
         "billing_business_offered",
+        # PRD-307: the workspace's spending limit is close, or reached; once per share per period, to each owner and
+        # admin (link_type spending_limit: Settings -> Limits) (services/budgets/notices.py).
+        "spending_limit",
         # PRD-204 S4: watcher-plane events (verdicts S5/S6, corrective
         # actions S7/S8, escalations).
         "watch_verdict",

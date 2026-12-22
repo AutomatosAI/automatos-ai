@@ -17,6 +17,7 @@ import type { RowStatus } from '@/lib/proactive/types'
  * mission's check, and a mission paused at its budget or when the AI credit ran out. */
 export type StuckWhy =
   | 'no_host' | 'no_agent' | 'not_picked_up' | 'mission_ended' | 'step_failed' | 'over_budget' | 'out_of_credit'
+  | 'limit_asks'
 
 /** F293: what a row opens: the ticket in the board's viewer, or its mission. */
 export type NeedsYouOpens = 'ticket' | 'mission'
