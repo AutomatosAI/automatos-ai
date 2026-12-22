@@ -151,7 +151,7 @@ WATCHED: Mapping[str, Watched] = MappingProxyType({
         }),
     ),
     "cloud_sync_config": Watched(
-        "cloud_sync", name=None, owner=Ref("composio_connections", "connection_id"),
+        "cloud_sync", name=None, owner=Ref("composio_connections", "connection_id", name="app_name"),
         values=frozenset({"sync_enabled", "sync_frequency_minutes", "default_team_access"}),
         quiet=frozenset({"last_sync_at"}),
     ),
@@ -191,7 +191,7 @@ WATCHED: Mapping[str, Watched] = MappingProxyType({
     ),
     "cli_hosts": Watched(
         "cli_host", values=frozenset({"name", "status", "paired_at", "revoked_at"}),
-        quiet=frozenset({"last_seen_at"}),
+        quiet=frozenset({"last_seen_at", "capabilities"}),  # the host reports both of itself
     ),
 })
 

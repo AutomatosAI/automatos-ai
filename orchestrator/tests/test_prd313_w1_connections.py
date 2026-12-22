@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import uuid
 
+import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from api import channels as channels_api
 from core.auth.hybrid import get_request_context_hybrid
+from core.credentials.drivers import oauth2_pkce
 from core.credentials.service import CredentialStore
 from core.database.database import engine
 from core.models.channels import ChannelConnection
@@ -86,6 +88,19 @@ def test_a_credential_changed_used_and_deleted(world, db):
     assert _only(world, "credential:deleted").resource_name == "Mail login"
     assert _only(world, "tool_config:updated").details["changed"] == ["credential_id"]
     _no_secret(world)
+
+
+@pytest.mark.asyncio
+async def test_a_token_refreshed_by_itself_is_not_a_change_a_new_one_is(world, db):
+    login = _credential(db, world)
+    fresh = httpx.MockTransport(lambda _: httpx.Response(200, json={"access_token": SECRET, "expires_in": 3600}))
+    data = {"refresh_token": SECRET, "provider": "example", "token_url": "https://93.184.216.34/token"}
+    await oauth2_pkce._refresh_locked(db, credential=login, cred_data=data, workspace_id=world.workspace,
+                                      acting_user_id=None, transport=fresh)
+    assert [r.action for r in world.rows()] == ["credential:created"]
+    login.encrypted_data = SECRET + "2"
+    db.commit()
+    assert _only(world, "credential:updated").details == {"changed": ["encrypted_data"]}
 
 
 def test_an_api_key_made_used_and_revoked(world, db):
@@ -164,7 +179,8 @@ def test_a_connected_app_and_its_sync_are_in_their_workspaces_log(world, db):
     db.commit()
     changed = _only(world, "app_connection:updated")
     assert (changed.resource_name, changed.details["changed"]) == ("GOOGLEDRIVE", ["connection_id", "status"])
-    assert "Clients" not in json.dumps(_only(world, "cloud_sync:created").details)
+    sync = _only(world, "cloud_sync:created")
+    assert sync.resource_name == "GOOGLEDRIVE" and "Clients" not in json.dumps(sync.details)
     db.query(CloudSyncConfig).filter(CloudSyncConfig.connection_id == connection.id).delete()
     db.delete(connection)
     db.commit()

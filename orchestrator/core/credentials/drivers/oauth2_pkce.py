@@ -35,6 +35,7 @@ from core.credentials.drivers.audit import (
 )
 from core.credentials.encryption import get_encryption_service
 from core.security import web_access
+from core.workspaces.audit_capture import unrecorded
 
 logger = logging.getLogger(__name__)
 
@@ -522,8 +523,9 @@ async def _refresh_locked(
         raise OAuth2DriverError(f"OAuth token refresh failed (HTTP {resp.status_code}).")
 
     updated = _apply_token_response(cred_data, resp.json())
-    credential.encrypted_data = get_encryption_service().encrypt_dict(updated)
-    credential.test_status = "passed"
+    with unrecorded(db, "credentials"):  # nobody changed the credential: _audit_oauth logs the refresh
+        credential.encrypted_data = get_encryption_service().encrypt_dict(updated)
+        credential.test_status = "passed"
     db.commit()
     _audit_oauth(
         db, credential.id, action="oauth2_token_refresh", success=True,
