@@ -39,7 +39,7 @@ import {
 } from './theater/theater-self-learning-panel'
 import { PlaybookSuggestionsPanel, type SuggestionsData } from './playbook-suggestions-panel'
 import { PlaybookStepProgress, type PlaybookStepResult } from './playbook-step-progress'
-import { ExecutionHeader, PLAYBOOK_RUN_LEDE, PlaybookRunState } from './execution-header'
+import { ExecutionHeader, PLAYBOOK_RUN_LEDE, PlaybookRunState } from '@/components/workflows/execution-header'
 
 /** The room left under the app's own header: the viewer never takes more than one screen (PRD-315 2.32). */
 const FRAME_HEIGHT = 'h-[calc(100dvh-6rem)] md:h-[calc(100dvh-8.5rem)]'

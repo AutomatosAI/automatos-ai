@@ -92,8 +92,11 @@ describe('the groups', () => {
     expect(hasRow('gpt-x')).toBe(false)
 
     openGroup('openai')
-    expect(within(closed).getByText('A key would add 40 models.')).toBeInTheDocument()
-    expect(within(closed).getByText('No key for this provider. Add one in Settings.')).toBeInTheDocument()
+    // Each of its models gives the reason too, so what the group says is read in the group's own box.
+    const said = within(within(closed).getByTestId('closed-group-info'))
+    expect(said.getByText('A key would add 40 models.')).toBeInTheDocument()
+    expect(said.getByText('No key for this provider. Add one in Settings.')).toBeInTheDocument()
+    expect(hasRow('gpt-x')).toBe(true)
   })
 
   it('marks the suggested model of a provider, and only that one', async () => {

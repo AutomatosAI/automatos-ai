@@ -223,7 +223,8 @@ describe('every tab renders its real cards from the public reads, and every add 
     expect(within(panel).queryByRole('textbox')).not.toBeInTheDocument()
     fireEvent.change(screen.getByPlaceholderText('Search the marketplace...'), { target: { value: 'no such skill' } })
     expect(within(openPanel()).getByText(NO_ITEM_MATCHES)).toBeInTheDocument()
-    expect(within(openPanel()).queryByRole('button', { name: ADD })).not.toBeInTheDocument()
+    // The cards fade out before they go.
+    await waitFor(() => expect(within(openPanel()).queryByRole('button', { name: ADD })).not.toBeInTheDocument(), { timeout: 3000 })
   })
 
   it('Packages: the real card, and its detail’s Add goes to sign-in carrying the package', async () => {

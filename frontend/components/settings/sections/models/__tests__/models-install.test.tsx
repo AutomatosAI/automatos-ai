@@ -64,7 +64,11 @@ vi.mock('@/components/settings/models/limit/use-limit-change', () => ({
 }))
 vi.mock('@/components/settings/models/limit/limit-change-dialog', () => ({ LimitChangeDialog: () => null }))
 vi.mock('@/components/settings/models/limit/limit-list', () => ({ LimitList: () => null }))
-vi.mock('@/components/workspace-provider', () => ({ useWorkspace: () => ({ workspace: { id: 'w1' } }) }))
+vi.mock('@/components/workspace-provider', () => {
+  const read = () => ({ workspace: { id: 'w1' } })
+  // The closed Azure card says how many deployments are named, so the page reads them under the workspace's key.
+  return { useWorkspace: read, useWorkspaceOptional: read }
+})
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   usePathname: () => '/settings/models',
