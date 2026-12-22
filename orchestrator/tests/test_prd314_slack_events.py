@@ -179,3 +179,13 @@ def test_a_removal_that_is_not_about_this_token_changes_nothing(connected, slack
     slack_events.accept_event(slack_db, {**direct_message(), **body})
     row = row_of(slack_db, connected.channel_id)
     assert (row.status, row.slack_team_id) == ("active", TEAM)
+
+
+def test_a_removal_is_judged_on_the_row_as_it_is_now(connected, slack_db):  # noqa: F811
+    """A reconnect that finished after the event's first read: its newer time is what the event is held to."""
+    stale = row_of(slack_db, connected.channel_id)
+    slack_db.execute(text("UPDATE channel_connections SET last_verified = NOW() + INTERVAL '1 hour' "
+                          "WHERE CAST(id AS TEXT) = :id"), {"id": connected.channel_id})
+    event = slack_events.read_event({**direct_message(), "event": {"type": "app_uninstalled"},
+                                     "event_time": int(time.time()) + 5})
+    assert slack_events._disconnect(slack_db, stale, event) == slack_events.IGNORED

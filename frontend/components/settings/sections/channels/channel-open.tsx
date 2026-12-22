@@ -12,7 +12,7 @@ import type { ChannelPlatform, ConnectedChannel } from '@/components/settings/ch
 import { settingsSectionHref } from '@/lib/settings/sections'
 
 import { ChannelActionButtons } from './channel-actions'
-import { offersReconnect } from './channel-platforms'
+import { offersReconnect, removedInSlack } from './channel-platforms'
 import { ChannelStateWord } from './channel-state-word'
 import { ConnectionCard } from './connection-card'
 import { NO_LONGER_AVAILABLE_TEXT, OPEN_LINE } from './copy'
@@ -28,7 +28,7 @@ export interface ChannelOpenProps {
 
 function lineOf(channel: ConnectedChannel, served: boolean): string {
   if (!served) return NO_LONGER_AVAILABLE_TEXT
-  return channel.reconnect && channel.state === 'not_connected' ? REMOVED_IN_SLACK : OPEN_LINE
+  return removedInSlack(channel) ? REMOVED_IN_SLACK : OPEN_LINE
 }
 
 export function ChannelOpen({ channel, platform, name, readOnly }: ChannelOpenProps) {
@@ -37,6 +37,7 @@ export function ChannelOpen({ channel, platform, name, readOnly }: ChannelOpenPr
   const actions = readOnly ? undefined : (
     <ChannelActionButtons
       channelId={channel.id} name={name} served={served} addToSlack={offersReconnect(platform, channel)}
+      testable={!removedInSlack(channel)}
       onRemoved={() => router.replace(settingsSectionHref('channels'))}
     />
   )

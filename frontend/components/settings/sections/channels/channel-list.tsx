@@ -18,7 +18,7 @@ import { AddToSlack } from './add-to-slack'
 import { ChannelActionButtons } from './channel-actions'
 import type { ChannelGroups } from './channel-groups'
 import { ChannelListRow, openChannelHref } from './channel-list-row'
-import { offersReconnect, storedPlatformName } from './channel-platforms'
+import { offersReconnect, removedInSlack, storedPlatformName } from './channel-platforms'
 import { ChannelStateWord } from './channel-state-word'
 import {
   ALL_CONNECTED, AVAILABLE_ANCHOR, AVAILABLE_LINE, AVAILABLE_TITLE, CONNECT, CONNECTED_LINE, CONNECTED_TITLE,
@@ -37,7 +37,7 @@ export interface ChannelListProps {
 }
 
 function lineOf(channel: ConnectedChannel): string | null {
-  if (channel.reconnect && channel.state === 'not_connected') return REMOVED_IN_SLACK
+  if (removedInSlack(channel)) return REMOVED_IN_SLACK
   if (channel.connected_as) return connectedAs(channel.connected_as)
   return channel.state === 'error' ? channel.last_error : null
 }
@@ -61,6 +61,7 @@ function ConnectedCard({ groups, readOnly }: Pick<ChannelListProps, 'groups' | '
                 actions={readOnly ? undefined : (
                   <ChannelActionButtons
                     channelId={channel.id} name={name} served addToSlack={offersReconnect(platform, channel)}
+                    testable={!removedInSlack(channel)}
                   />
                 )}
               />

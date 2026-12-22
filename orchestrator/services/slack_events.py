@@ -25,6 +25,7 @@ from channels.slack_app.connections import (
     SLACK,
     connection_for_team,
     connection_in_workspace,
+    lock_for_removal,
     release,
 )
 from channels.slack_app.events import SlackEvent, is_from_a_person, job_body, read_event, removes_the_app
@@ -75,10 +76,12 @@ def _is_older_than_the_connection(row: ChannelConnection, event: SlackEvent) -> 
 
 
 def _disconnect(db: Session, row: ChannelConnection, event: SlackEvent) -> str:
-    if _is_older_than_the_connection(row, event):
+    held = lock_for_removal(db, row, event.team_id)
+    if held is None or _is_older_than_the_connection(held, event):
+        db.rollback()  # lets the row go
         return IGNORED
-    channel_id, workspace_id = row.id, row.workspace_id
-    release(row)
+    channel_id, workspace_id = held.id, held.workspace_id
+    release(held)
     db.commit()
     record_removed_in_slack(db, workspace_id, channel_id, team_id=event.team_id, event=event.kind)
     logger.info("[slack-app] channel %s was disconnected in Slack (%s)", channel_id, event.kind)

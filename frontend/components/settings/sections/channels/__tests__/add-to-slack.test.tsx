@@ -128,6 +128,14 @@ describe('a channel connected with it', () => {
     expect(row.queryByRole('button', { name: 'Test' })).not.toBeInTheDocument()
   })
 
+  it('keeps Test beside Add to Slack after a failed check, which may only be Slack not answering', async () => {
+    renderSection(slackPlatform(true), [slackChannel({ status: 'error', state: 'error', reconnect: true })])
+
+    const row = within(await screen.findByTestId('channel-ch-9'))
+    expect(row.getByRole('button', { name: ADD_TO_SLACK })).toBeInTheDocument()
+    expect(row.getByRole('button', { name: 'Test' })).toBeInTheDocument()
+  })
+
   it('keeps what is left to do in Slack on screen when Slack did not confirm the disconnect', async () => {
     api.delete.mockResolvedValue({ status: 'deleted', notice: NOTICE })
     renderSection(slackPlatform(true), [slackChannel()])

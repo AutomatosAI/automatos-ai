@@ -21,19 +21,21 @@ export interface ChannelActionsProps {
   readonly channelId: string
   readonly name: string
   readonly served: boolean
-  /** PRD-314: Test is replaced by Add to Slack, the one thing that brings the channel back. */
+  /** PRD-314: Add to Slack is offered, to connect the channel again. */
   readonly addToSlack?: boolean
+  /** Whether there is a connection to test: not once the app was removed in Slack. */
+  readonly testable?: boolean
   readonly onRemoved?: () => void
 }
 
-export function ChannelActionButtons({ channelId, name, served, addToSlack = false, onRemoved }: ChannelActionsProps) {
+export function ChannelActionButtons({ channelId, name, served, addToSlack = false, testable = true, onRemoved }: ChannelActionsProps) {
   const actions = useChannelActions()
   const [asking, setAsking] = useState(false)
   const testing = actions.test.isLoading && actions.test.variables === channelId
   return (
     <div className="flex flex-wrap gap-2">
       {addToSlack && <AddToSlack />}
-      {served && !addToSlack && (
+      {served && testable && (
         <Button type="button" variant="outline" className={OUTLINE_BUTTON} disabled={testing} onClick={() => { void testChannel(actions, channelId) }}>
           {testing && <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />}
           {TEST}

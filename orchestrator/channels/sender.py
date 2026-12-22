@@ -44,7 +44,7 @@ from .drivers import (
     UnknownPlatform,
     get_driver,
 )
-from .slack_app.tokens import SHARED_APP_KEY, is_shared_app, own_messages_target
+from .slack_app.tokens import ENCRYPTED_TOKEN_KEY, SHARED_APP_KEY, is_shared_app, own_messages_target
 
 logger = logging.getLogger(__name__)
 
@@ -68,9 +68,11 @@ class ReplyVia:
 
 _ANY_CONNECTION = ReplyVia()
 
+# A shared-app row with no token is one Slack disconnected: it sends nothing, so it hides no row that can.
 _OLDEST_CONNECTION = sql_text(
     "SELECT id, config, metadata FROM channel_connections "
     "WHERE workspace_id = :ws AND platform = :plat "
+    "AND ((config ->> :shared_app_key) IS NULL OR (config ->> :token_key) IS NOT NULL) "
     "ORDER BY created_at ASC LIMIT 1"
 )
 _NAMED_CONNECTION = sql_text(
@@ -95,7 +97,7 @@ def _connection_query(workspace_id: str, platform: str, via: ReplyVia) -> Tuple[
         return _NAMED_CONNECTION, {**params, "connection_id": via.connection_id}
     if via.own_app_only:
         return _OLDEST_OWN_APP_CONNECTION, {**params, "shared_app_key": SHARED_APP_KEY}
-    return _OLDEST_CONNECTION, params
+    return _OLDEST_CONNECTION, {**params, "shared_app_key": SHARED_APP_KEY, "token_key": ENCRYPTED_TOKEN_KEY}
 
 
 def _load_connection(

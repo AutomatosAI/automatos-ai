@@ -176,6 +176,18 @@ def test_with_no_target_it_is_not_sent_and_the_older_settings_are_not_used(slack
     assert slack.calls == []
 
 
+def test_a_row_slack_disconnected_does_not_hide_the_workspaces_other_bot(slack_db, slack, no_notice):  # noqa: F811
+    ws = new_workspace(slack_db)
+    made = connect(slack_db, ws)
+    release(slack_db.get(ChannelConnection, uuid.UUID(made.channel_id)))
+    slack_db.commit()
+    assert not _send(slack_db, ws, target="C0EXAMPLE1").ok
+    _pasted(slack_db, ws)
+    assert _send(slack_db, ws, target="C0EXAMPLE1").ok
+    [(_, sent)] = slack.calls
+    assert sent["headers"]["Authorization"] == "Bearer placeholder-pasted"
+
+
 def test_a_reply_goes_back_through_its_own_connection_in_its_thread(slack_db, slack, no_notice):  # noqa: F811
     ws = new_workspace(slack_db)
     _pasted(slack_db, ws)

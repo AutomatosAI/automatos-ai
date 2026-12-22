@@ -122,6 +122,18 @@ def connection_for_team(db: Session, team_id: str) -> Optional[ChannelConnection
     return db.query(ChannelConnection).filter(ChannelConnection.slack_team_id == team_id).first()
 
 
+def lock_for_removal(db: Session, row: ChannelConnection, team_id: str) -> Optional[ChannelConnection]:
+    """The row as it is now, locked until the commit, so a reconnect finishing at the same moment is seen
+    whole; None when it is gone or no longer answers for ``team_id``."""
+    return (
+        db.query(ChannelConnection)
+        .filter(ChannelConnection.id == row.id, ChannelConnection.slack_team_id == team_id)
+        .populate_existing()
+        .with_for_update()
+        .first()
+    )
+
+
 def connection_in_workspace(db: Session, workspace_id: Any, channel_id: Any) -> Optional[ChannelConnection]:
     """One shared-app connection of this workspace; None when it is gone or is not one."""
     row = db.query(ChannelConnection).filter(
@@ -142,5 +154,5 @@ def release(row: ChannelConnection) -> None:
 
 __all__ = [
     "SLACK", "INACTIVE", "SavedConnection", "SlackTeamTaken", "TEAM_TAKEN", "connection_for_team",
-    "connection_in_workspace", "release", "save_connection",
+    "connection_in_workspace", "lock_for_removal", "release", "save_connection",
 ]
