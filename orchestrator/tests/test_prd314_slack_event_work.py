@@ -219,6 +219,29 @@ def test_words_only_the_blocks_have_are_added():
     assert message_words({"text": "hello", "blocks": BLOCKS}) == "hello\ndelete the vault"
 
 
+@pytest.mark.parametrize("first, second", [
+    ("x + y", "x - y"), ("a > b", "a < b"), ("rm -rf /", "rm rf"), ("2 * 3 * 4", "2 3 4"),
+    ("set max_rows", "set max rows"), ("pay $5", "pay 5%"), ("delete *.log", "delete .log"),
+    ("<https://one.example.com|the file>", "<https://two.example.com|the file>"),
+])
+def test_two_pieces_that_differ_by_a_symbol_are_both_kept(first, second):
+    event = {"text": "", "attachments": [{"text": first}, {"text": second}]}
+    assert message_words(event) == f"{first}\n{second}"
+
+
+@pytest.mark.parametrize("written, repeated", [
+    ("*delete* the _old_ ~new~ `vault`", "delete the old new vault"),
+    ("_*delete the vault*_", "delete the vault"),
+    ("x &lt; y &amp;&amp; y &gt; z", "x < y && y > z"),
+    ("delete   the\nvault", "delete the vault"),
+    ("&gt; delete the\n&gt; vault", "delete the\nvault"),
+    ("see <https://example.com|this page>", "this page"),
+    ("see <https://example.com>", "see https://example.com"),
+])
+def test_one_sentence_formatted_two_ways_is_kept_once(written, repeated):
+    assert message_words({"text": written, "attachments": [{"text": repeated}]}) == written
+
+
 @pytest.mark.parametrize("attachment, words", [
     ({"fallback": "delete it"}, "delete it"),
     ({"title": "Notes", "fallback": "Notes"}, "Notes"),

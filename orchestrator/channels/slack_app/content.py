@@ -16,7 +16,17 @@ from typing import Any, Iterator, List, Mapping, Tuple
 #: What a file with no title and no name is called.
 UNNAMED_FILE = "A file"
 _MAX_DEPTH = 16
-_WORD = re.compile(r"[^\W_]+")
+# For comparing two pieces: a word, or any one other character, so no symbol is lost.
+_TOKEN = re.compile(r"\w+|[^\w\s]")
+# Slack's own ways of writing a link or a mention: <address|label>, <address>, <@U…>, <#C…>, <!here>.
+_LINK = re.compile(r"<((?:https?://|mailto:|tel:|[@#!])[^<>|\s]*)(?:\|([^<>]*))?>")
+_QUOTE_MARK = re.compile(r"(?m)^[ \t]*>+[ \t]?")
+# A pair of mrkdwn markers around a span. A marker touching a letter or a digit on the outside, or a space
+# on the inside, formats nothing in Slack: it is a symbol of the sentence ("2 * 3", "snake_case").
+_MARKED = tuple(
+    re.compile(rf"(?<![^\W_])(?<!{mark})(?:{mark})(?=[^\s{chars}])(.+?)(?<=[^\s{chars}])(?:{mark})(?![^\W_]|{mark})")
+    for mark, chars in ((r"```", "`"), (r"`", "`"), (r"\*", r"\*"), (r"_", "_"), (r"~", "~"))
+)
 # A rich text run is one line made of these; every other element is a container.
 _RUN_TYPES = frozenset({"rich_text_section", "rich_text_quote", "rich_text_preformatted"})
 # Where a block, an attachment or a table cell keeps words, or the parts that do; in reading order.
@@ -76,10 +86,19 @@ def _attachment_words(attachment: Any) -> List[str]:
     return found or ([fallback] if isinstance(fallback, str) else [])
 
 
+def _unmarked(text: str) -> str:
+    for marked in _MARKED:
+        text = marked.sub(r"\1", text)
+    return text
+
+
 def _compared(text: str) -> str:
-    """The text's words alone, so the same sentence matches whatever its formatting."""
-    words = _WORD.findall(html.unescape(text).lower())
-    return f" {' '.join(words)} " if words else text.strip()
+    """The text as it is compared: every word and every symbol, without what only formats it (mrkdwn markers,
+    link and mention brackets, HTML entities, spacing), so the same sentence matches however Slack wrote it."""
+    linked = _LINK.sub(lambda link: f" {link.group(1)} {link.group(2) or ''} ", text)
+    plain = _unmarked(_QUOTE_MARK.sub("", html.unescape(linked)))
+    tokens = _TOKEN.findall(plain)
+    return f" {' '.join(tokens)} " if tokens else text.strip()
 
 
 def _once(pieces: List[str]) -> List[str]:
