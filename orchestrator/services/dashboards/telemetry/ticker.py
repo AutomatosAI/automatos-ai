@@ -21,6 +21,9 @@ written back, gives each run ``config.DASHBOARD_LIVE_FEED_DEADLINE_SECONDS`` (pa
 ``dashboard_feed_values`` (an outcome the database refuses is stored as ``failed``
 instead, through ``feed_scheduler.settle_failed``, and its tile is told), and broadcasts per-feed A2UI 1.0
 ``updateDataModel`` patches to ``DashboardStreamHub`` for 1-to-N tab fan-out, each feed's as soon as it settles.
+A feed an alert rule watches is evaluated in the transaction that stores its run (``alert_tick.evaluate_alerts``:
+the threshold, a handoff owed), and what that leaves to do (a handoff, a notice) runs after the commit, whichever
+way the run was stored (``alert_tick.dispatch_alert_work``).
 """
 from __future__ import annotations
 
@@ -189,8 +192,9 @@ def _settle_if_current(
     now: datetime,
     expected_rev: Optional[Tuple[bool, Any]],
 ) -> Tuple[bool, Optional[Any]]:
-    """Atomically verify datasource revision + feed digest, settle outcome, and evaluate threshold in one txn."""
-    from services.dashboards.telemetry.threshold_alerts import evaluate_threshold_tick
+    """Atomically verify datasource revision + feed digest, settle outcome, and evaluate its alert rule in one txn;
+    answers whether it was stored, and the ``alert_tick.AlertWork`` to do after the commit, or None."""
+    from services.dashboards.telemetry.alert_tick import evaluate_alerts, run_before
 
     row = (
         db.query(DashboardFeedValue)
@@ -213,16 +217,15 @@ def _settle_if_current(
             db.rollback()
             return False, None
 
-    previous_good_at = row.fetched_at  # read before the run is stored: a breach after a gap is pending afresh
+    before = run_before(row)  # read before the run is stored: the last good run's time, the failures in a row
     store_outcome(row, outcome, now)
     schedule_after(row, item, outcome, now)  # a failed run backs off; a datasource feed is never stopped
 
-    transition = None
+    alert_work = None
     if item.feed.alert and row.has_alert_rule:
-        transition = evaluate_threshold_tick(db, row=row, feed=item.feed, outcome=outcome, now=now,
-                                             previous_good_at=previous_good_at)
+        alert_work = evaluate_alerts(db, row=row, feed=item.feed, outcome=outcome, now=now, before=before)
     db.commit()
-    return True, transition
+    return True, alert_work
 
 
 def _current_settler(expected_rev: Optional[Tuple[bool, Any]]) -> Callable[..., Any]:
@@ -274,47 +277,13 @@ async def _own_session_work(work: Callable[..., Any], *args: Any) -> Any:
     return await asyncio.to_thread(_default_db_work, work, *args)
 
 
-async def _dispatch_transition_safe(
-    work: DbWork,
-    item: Claimed,
-    transition: Any,
-    notifier: Optional[Callable[..., Any]] = None,
-) -> None:
-    """Run ``on_fire`` / recovery handoff for a threshold transition without failing the tick.
+async def _after_settle(work: DbWork, item: Claimed, answer: Any, notifier: Optional[Callable[..., Any]]) -> None:
+    """Run what a stored run left its alert rule to do (``alert_tick.dispatch_alert_work``), when ``answer`` (what
+    ``_settle_if_current`` answered, directly or through ``settle_failed``) says it was stored and left work."""
+    from services.dashboards.telemetry.alert_tick import dispatch_alert_work
 
-    Phase 1 runs sync DB work (task/room creation, recovery notice, recipient resolution) via ``work``.
-    Phase 2 awaits async notification delivery directly on the running event loop (never ``asyncio.run``).
-    """
-    from core.models.dashboards import Dashboard
-    from services.dashboards.telemetry.alert_handoff import (
-        deliver_alert_notifications_own_session,
-        execute_alert_transition_db,
-    )
-
-    def _run_db_handoff(db: Session):
-        dash = db.get(Dashboard, item.dashboard_id)
-        fv = (
-            db.query(DashboardFeedValue)
-            .filter(
-                DashboardFeedValue.workspace_id == item.workspace_id,
-                DashboardFeedValue.dashboard_id == item.dashboard_id,
-                DashboardFeedValue.feed_key == item.feed.key,
-            )
-            .first()
-        )
-        if dash is None or fv is None:
-            return None
-        _res, spec = execute_alert_transition_db(db, transition=transition, dashboard=dash, feed_row=fv)
-        db.commit()
-        return spec
-
-    try:
-        spec = await work(_run_db_handoff)
-        if spec is not None:
-            deliver = notifier or deliver_alert_notifications_own_session
-            await deliver(spec)
-    except Exception:  # noqa: BLE001 — handoff error never breaks live telemetry ticks
-        logger.exception("Telemetry alert handoff failed for feed %s", item.feed.key)
+    if isinstance(answer, tuple) and len(answer) == 2 and answer[0] and answer[1] is not None:
+        await dispatch_alert_work(work, item, answer[1], notifier=notifier)
 
 
 async def _run_within_deadline(item: Claimed, work: DbWork, moment: datetime,
@@ -353,14 +322,14 @@ async def _execute_one_claimed(
                 return None
         outcome = await _run_within_deadline(item, work, moment, runner)
         try:
-            settled, transition = await work(_settle_if_current, item, outcome, moment, expected_rev)
+            answer = await work(_settle_if_current, item, outcome, moment, expected_rev)
         except Exception:  # noqa: BLE001
             logger.exception("Telemetry feed settle failed for feed %s", item.feed.key)
-            await settle_failed(item, outcome, moment, work, _current_settler(expected_rev))
+            stored = await settle_failed(item, outcome, moment, work, _current_settler(expected_rev))
+            await _after_settle(work, item, stored, notifier)
             return item
-        if settled and transition is not None:
-            await _dispatch_transition_safe(work, item, transition, notifier=notifier)
-        return item if settled else None
+        await _after_settle(work, item, answer, notifier)
+        return item if answer[0] else None
 
 
 async def _broadcast_dashboard_updates(

@@ -13,6 +13,17 @@ Security & FinOps boundaries:
   ``notify`` if revoked (NEVER escalating to workspace owner).
 * Automated recovery posts a non-closing recovery observation into any linked war room without
   auto-closing the incident.
+* A later incident of the same alert posts into the same room (PRD-300 dashboards review, LV-8): the feed row keeps
+  ``alert_active_room_id`` after a resolve, and a fire that finds the room posts the new incident's opening message
+  there (``post_incident_to_room``), once per incident (its messages carry the incident's start, ``INCIDENT_KEY``),
+  and notifies the room. It used to reuse the room and post nothing. Posting, rather than clearing the link on
+  resolve so the next incident opens a new room, is what the rooms support cleanly: a room has no closed state
+  (``core.models.rooms``), ``save_room_message`` posts into any room, the recovery notice already leaves the
+  incident open for a person to close, and one alert's incidents stay in one room with their history. A room opened
+  from "Investigate spike" (a person's own, ``creator_override``) is reused as before, with nothing posted.
+* A handoff that worked is written on the alert's row (``telemetry.alert_owed.record_done``: the task's and the
+  room's ids, which the alerts page links to); a ``retry`` transition (a handoff owed after a failure) runs the same
+  handoff as ``fired``, and opens nothing twice.
 """
 from __future__ import annotations
 
@@ -32,13 +43,14 @@ from sqlalchemy.orm import Session
 
 from config import config
 from core import editions
-from core.models.core import BoardTask, Chat, User
+from core.models.core import BoardTask, Chat, Message, User
 from core.models.dashboards import Dashboard, DashboardFeedValue
 from core.models.rooms import CHAT_KIND_ROOM, MEMBER_ROLE_MEMBER, MENTION_USER
 from core.models.workspaces import Workspace
 from core.services.notification_dispatcher import NotificationDispatcher
 from core.workspaces.models import WorkspaceMember
 from modules.policy.roles import workspace_has_permission
+from services.dashboards.telemetry.alert_owed import incident_start, record_done
 from services.dashboards.telemetry.threshold_alerts import AlertTransition, ThresholdRule, json_observed
 
 logger = logging.getLogger(__name__)
@@ -47,6 +59,7 @@ WAR_ROOM_INCIDENT_KIND = "automatos.war-room/incident"
 CLOSED_TASK_STATUSES = ("done", "cancelled", "closed", "failed")
 DASHBOARD_ALERT_EVENT = "dashboard_alert_fired"
 ALERT_MESSAGE_ORIGIN = "dashboard_threshold_alert"
+INCIDENT_KEY = "incident"  # a room message's source: the start of the incident it opens (the handoff's window_start)
 
 
 @dataclass(frozen=True)
@@ -402,13 +415,71 @@ def _create_war_room_and_post(
         db.commit()
     saved = save_room_message(
         db, made.room, [{"type": "text", "text": _format_alert_opening_message(rule, handoff)}],
-        author_user_id=creator_id, source={"origin": ALERT_MESSAGE_ORIGIN, "fingerprint": rule.fingerprint},
+        author_user_id=creator_id, source=_incident_source(rule, handoff),
     )
     notify_room_event(db, workspace_id=made.room.workspace_id, chat_id=made.room.id, message_id=saved.id)
     db.commit()
     return HandoffResult(
         kind="war_room", fingerprint=rule.fingerprint, reused=False,
         room_id=str(made.room.id), url=f"/rooms?room={made.room.id}",
+    )
+
+
+def _incident_source(rule: ThresholdRule, handoff: Mapping[str, Any]) -> Dict[str, Any]:
+    """The source of an incident's opening message in its room: the alert's fingerprint and the incident's start."""
+    return {"origin": ALERT_MESSAGE_ORIGIN, "fingerprint": rule.fingerprint,
+            INCIDENT_KEY: str(handoff.get("window_start") or "")}
+
+
+def _incident_posted(db: Session, room_id: Any, rule: ThresholdRule, incident: str) -> bool:
+    """Whether the room already holds the opening message of the incident that started at ``incident``."""
+    return (db.query(Message.id)
+            .filter(Message.chat_id == room_id,
+                    Message.source["origin"].astext == ALERT_MESSAGE_ORIGIN,
+                    Message.source["fingerprint"].astext == rule.fingerprint,
+                    Message.source[INCIDENT_KEY].astext == incident)
+            .first()) is not None
+
+
+def post_incident_to_room(db: Session, *, workspace_id: Any, room: Chat, rule: ThresholdRule,
+                          handoff: Mapping[str, Any]) -> bool:
+    """Post an incident's opening message into the room reused for it (module docstring), once per incident, and
+    notify the room; False when it was posted already, or when no person can author it."""
+    incident = str(handoff.get("window_start") or "")
+    if not incident or _incident_posted(db, room.id, rule, incident):
+        return False
+    author_id = _recovery_author_user_id(db, workspace_id, room)
+    if author_id is None:
+        logger.warning("Skipping incident message for room %s: no valid author user_id", room.id)
+        return False
+    from services.board_events import notify_room_event
+    from services.rooms.messages import save_room_message
+
+    saved = save_room_message(
+        db, room, [{"type": "text", "text": _format_alert_opening_message(rule, handoff)}],
+        author_user_id=author_id, source=_incident_source(rule, handoff),
+    )
+    notify_room_event(db, workspace_id=room.workspace_id, chat_id=room.id, message_id=saved.id)
+    return True
+
+
+def _reused_room(db: Session, *, workspace_id: Any, existing: Chat, feed_row: Optional[DashboardFeedValue],
+                 rule: ThresholdRule, handoff: Mapping[str, Any],
+                 creator_override: Optional[int]) -> Optional[HandoffResult]:
+    """The room the alert already has, reused: for a person's own investigation only when they are in it; for an
+    automated fire, with the incident's message posted there (``post_incident_to_room``)."""
+    if creator_override is not None:
+        from services.rooms.members import person_membership
+
+        if person_membership(db, existing.id, int(creator_override)) is None:
+            return None
+    if feed_row is not None:
+        feed_row.alert_active_room_id = existing.id
+    if creator_override is None:
+        post_incident_to_room(db, workspace_id=workspace_id, room=existing, rule=rule, handoff=handoff)
+    return HandoffResult(
+        kind="war_room", fingerprint=rule.fingerprint, reused=True,
+        room_id=str(existing.id), url=f"/rooms?room={existing.id}",
     )
 
 
@@ -444,18 +515,8 @@ def open_or_reuse_war_room_incident(
         active_room_id = _fresh_active_room_id(db, feed_row)
         existing = _existing_active_room(db, workspace_id, active_room_id)
         if existing is not None:
-            if creator_override is not None:
-                from services.rooms.members import person_membership
-
-                member = person_membership(db, existing.id, int(creator_override))
-                if member is None:
-                    return None
-            if feed_row is not None:
-                feed_row.alert_active_room_id = existing.id
-            return HandoffResult(
-                kind="war_room", fingerprint=rule.fingerprint, reused=True,
-                room_id=str(existing.id), url=f"/rooms?room={existing.id}",
-            )
+            return _reused_room(db, workspace_id=workspace_id, existing=existing, feed_row=feed_row, rule=rule,
+                                handoff=handoff, creator_override=creator_override)
         creator_id = _resolve_war_room_creator(db, workspace_id, dashboard, creator_override)
         if creator_id is None:
             if editions.current().multi_person:
@@ -554,7 +615,8 @@ def execute_alert_transition_db(
     dashboard: Dashboard,
     feed_row: DashboardFeedValue,
 ) -> Tuple[Optional[HandoffResult], Optional[AlertNotificationSpec]]:
-    """Run synchronous DB portion of an alert transition and return any async notification spec."""
+    """Run synchronous DB portion of an alert transition and return any async notification spec. A ``retry``
+    (``alert_owed.retry_due``) runs the handoff a ``fired`` does; either writes what it opened on the alert's row."""
     rule = transition.rule
     if transition.kind == "resolved":
         post_recovery_notice_to_room(
@@ -563,19 +625,36 @@ def execute_alert_transition_db(
         )
         return None, None
     now = transition.at or datetime.now(timezone.utc)
-    handoff = build_alert_handoff_payload(rule, observed=transition.observed, window_start=transition.starts_at, window_end=now)
+    handoff = build_alert_handoff_payload(rule, observed=transition.observed,
+                                          window_start=incident_start(transition.starts_at), window_end=now)
+    res, spec = _fire_handoff_db(db, dashboard=dashboard, feed_row=feed_row, rule=rule,
+                                 observed=transition.observed, handoff=handoff)
+    record_done(db, transition, res.task_id, res.room_id)
+    return res, spec
+
+
+def _fire_handoff_db(
+    db: Session,
+    *,
+    dashboard: Dashboard,
+    feed_row: DashboardFeedValue,
+    rule: ThresholdRule,
+    observed: Optional[float],
+    handoff: Mapping[str, Any],
+) -> Tuple[HandoffResult, AlertNotificationSpec]:
+    """The rule's ``on_fire`` handoff: a war room (or its fallback), a board task, or a notice alone."""
     if rule.on_fire == "open_war_room":
         return _execute_war_room_or_fallback_db(
-            db, dashboard=dashboard, feed_row=feed_row, rule=rule, observed=transition.observed, handoff=handoff
+            db, dashboard=dashboard, feed_row=feed_row, rule=rule, observed=observed, handoff=handoff
         )
     if rule.on_fire == "create_task":
         task_res = open_or_reuse_alert_task(db, workspace_id=rule.workspace_id, feed_row=feed_row, rule=rule, handoff=handoff)
         spec = build_alert_notification_spec(
-            db, workspace_id=rule.workspace_id, dashboard_id=dashboard.id, rule=rule, observed=transition.observed
+            db, workspace_id=rule.workspace_id, dashboard_id=dashboard.id, rule=rule, observed=observed
         )
         return task_res, spec
     spec = build_alert_notification_spec(
-        db, workspace_id=rule.workspace_id, dashboard_id=dashboard.id, rule=rule, observed=transition.observed
+        db, workspace_id=rule.workspace_id, dashboard_id=dashboard.id, rule=rule, observed=observed
     )
     return HandoffResult(kind="notify", fingerprint=rule.fingerprint, url=f"/dashboards/{dashboard.id}"), spec
 
@@ -595,10 +674,11 @@ async def dispatch_alert_transition(
 
 
 __all__ = [
-    "ALERT_MESSAGE_ORIGIN", "DASHBOARD_ALERT_EVENT", "WAR_ROOM_INCIDENT_KIND",
+    "ALERT_MESSAGE_ORIGIN", "DASHBOARD_ALERT_EVENT", "INCIDENT_KEY", "WAR_ROOM_INCIDENT_KIND",
     "AlertNotificationSpec", "HandoffResult",
     "build_alert_handoff_payload", "build_alert_notification_spec",
     "deliver_alert_notifications", "deliver_alert_notifications_own_session",
     "dispatch_alert_transition", "execute_alert_transition_db", "notify_dashboard_alert",
-    "open_or_reuse_alert_task", "open_or_reuse_war_room_incident", "post_recovery_notice_to_room",
+    "observed_text", "open_or_reuse_alert_task", "open_or_reuse_war_room_incident", "post_incident_to_room",
+    "post_recovery_notice_to_room",
 ]

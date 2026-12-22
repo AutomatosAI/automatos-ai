@@ -5,19 +5,30 @@
   whose samples were there but none a usable number (NaN) changes nothing; +Inf and -Inf are values, compared with
   the threshold; a breach whose last good run came more than ``PENDING_GAP_INTERVALS`` intervals before is pending
   afresh; breaches in a row over ``for_seconds`` still fire.
+* **LV-4, a failed handoff is told and owed**: when the task or room cannot be made, the managers are told once,
+  the handoff is tried again at the next good runs while the alert fires, at most ``HANDOFF_MAX_ATTEMPTS`` times,
+  and a retry that works opens one task or one room only.
+* **LV-8, a later incident posts into its room**: an alert that fires again after it resolved posts the new
+  incident's opening message into the room it already has, once per incident; a person's own investigation posts
+  nothing.
 """
 from __future__ import annotations
 
 import asyncio
 import math
 from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 
 import pytest
 
 from config import config
+from core.models.core import BoardTask, Chat, Message
+from core.models.rooms import CHAT_KIND_ROOM
 from services.dashboards.feed_run import STATUS_OK, FeedOutcome
 from services.dashboards.feeds.problem import STATUS_FAILED
-from services.dashboards.telemetry import adapters
+from services.dashboards.telemetry import adapters, alert_handoff
+from services.dashboards.telemetry.alert_owed import HANDOFF_ATTEMPTS, HANDOFF_MAX_ATTEMPTS, HANDOFF_OWED, ROOM_ID, TASK_ID
+from services.dashboards.telemetry.alert_tick import OWED_NOTE
 from services.dashboards.telemetry.threshold_alerts import (
     ALERT_STATUS_FIRING, ALERT_STATUS_OK, ALERT_STATUS_PENDING, ALERT_STATUS_RESOLVED, PENDING_GAP_INTERVALS,
     evaluate_threshold_tick, extract_observed_value,
@@ -250,3 +261,180 @@ def test_samples_with_no_usable_number_never_resolve_a_firing_alert(db, unusable
 
     assert row.alert_status == ALERT_STATUS_FIRING and row.alert_clean_ticks == 1
     assert a.alert_rows(db, ws)[0].status == "firing"
+
+
+# --------------------------------------------------------------------------- LV-4: a failed handoff is owed
+
+async def _breach(_feed, _ws, **_kw):
+    return BREACH
+
+
+def _ticks(db, count, notifier, runner=_breach, start=None):
+    """``count`` telemetry ticks a minute apart (each feed due again by then), each with ``runner``'s answer."""
+    first = start or datetime.now(timezone.utc) + timedelta(seconds=1)
+    for step in range(count):
+        asyncio.run(run_telemetry_tick(db_work=a.inline_work(db), now=first + timedelta(minutes=step),
+                                       active_dashboards=set(), runner=runner, notifier=notifier))
+    return first
+
+
+def _flaky(real, failures):
+    """``real``, raising for its first ``failures`` calls; counts every call."""
+    calls = {"n": 0}
+
+    def flaky(*args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] <= failures:
+            raise RuntimeError("the handoff could not be saved")
+        return real(*args, **kwargs)
+    return flaky, calls
+
+
+OWED_SAID = OWED_NOTE.format(what="handoff").split(" for ")[1].split(",")[0]  # "this alert could not be opened"
+
+
+def _owed_notes(sent):
+    return [spec for spec in sent if OWED_SAID in spec.message]
+
+
+def _annotations(db, ws):
+    (alert,) = a.alert_rows(db, ws)
+    return alert.annotations
+
+
+def test_a_failed_handoff_tells_the_managers_once_and_a_later_check_opens_one_task(db, monkeypatch):
+    ws = h.workspace(db)
+    a.seed(db, ws, a.caller(db, ws), for_seconds=0, on_fire="create_task")
+    flaky, calls = _flaky(alert_handoff.open_or_reuse_alert_task, failures=2)
+    monkeypatch.setattr(alert_handoff, "open_or_reuse_alert_task", flaky)
+    sent = []
+
+    async def notifier(spec):
+        sent.append(spec)
+
+    _ticks(db, 1, notifier)
+    assert len(sent) == 1 and len(_owed_notes(sent)) == 1 and "board task" in sent[0].message
+    assert _annotations(db, ws)[HANDOFF_OWED] is True and _annotations(db, ws)[HANDOFF_ATTEMPTS] == 1
+    assert db.query(BoardTask).filter_by(workspace_id=ws, source_type="alert").count() == 0
+
+    _ticks(db, 3, notifier, start=datetime.now(timezone.utc) + timedelta(minutes=2))
+
+    tasks = db.query(BoardTask).filter_by(workspace_id=ws, source_type="alert").all()
+    assert len(tasks) == 1 and calls["n"] == 3  # the fire, a retry that failed, a retry that worked; then none
+    assert len(_owed_notes(sent)) == 1 and len(sent) == 2  # the owed notice once, then the task's own notice
+    said = _annotations(db, ws)
+    assert said[HANDOFF_OWED] is False and said[TASK_ID] == tasks[0].id and said[HANDOFF_ATTEMPTS] == 3
+
+
+def test_a_handoff_that_keeps_failing_is_tried_a_bounded_number_of_times_and_told_once(db, monkeypatch):
+    ws = h.workspace(db)
+    a.seed(db, ws, a.caller(db, ws), for_seconds=0, on_fire="create_task")
+    flaky, calls = _flaky(alert_handoff.open_or_reuse_alert_task, failures=10 ** 6)
+    monkeypatch.setattr(alert_handoff, "open_or_reuse_alert_task", flaky)
+    sent = []
+
+    async def notifier(spec):
+        sent.append(spec)
+
+    _ticks(db, HANDOFF_MAX_ATTEMPTS + 3, notifier)
+
+    assert calls["n"] == HANDOFF_MAX_ATTEMPTS
+    assert _annotations(db, ws)[HANDOFF_ATTEMPTS] == HANDOFF_MAX_ATTEMPTS
+    assert len(sent) == 1 and len(_owed_notes(sent)) == 1
+
+
+def _war_rooms(db, monkeypatch, ws, owner):
+    """War rooms on, with ``make_room`` making a plain room row and counting; answers the counts."""
+    monkeypatch.setattr(config, "ROOMS_ENABLED", True)
+    monkeypatch.setattr(alert_handoff, "_war_room_kind_available", lambda _db, _ws: True)
+    made, told = [], []
+
+    def make_room(_db, **kwargs):
+        room = Chat(workspace_id=ws, user_id=owner.user_id, title=kwargs["title"], kind=CHAT_KIND_ROOM,
+                    room_kind=alert_handoff.WAR_ROOM_INCIDENT_KIND)
+        _db.add(room)
+        _db.flush()
+        made.append(room.id)
+        return SimpleNamespace(room=room, left_out=())
+
+    monkeypatch.setattr("services.rooms.kind_rooms.make_room", make_room)
+    monkeypatch.setattr("services.board_events.notify_room_event", lambda _db, **kw: told.append(kw))
+    return made, told
+
+
+def _opening_messages(db, room_id):
+    return [m for m in db.query(Message).filter(Message.chat_id == room_id).order_by(Message.created_at).all()
+            if (m.source or {}).get(alert_handoff.INCIDENT_KEY)]
+
+
+def test_a_war_room_whose_first_message_failed_is_reused_by_the_retry_with_one_message(db, monkeypatch):
+    ws = h.workspace(db)
+    owner = a.caller(db, ws)
+    a.seed(db, ws, owner, for_seconds=0, on_fire="open_war_room")
+    made, _told = _war_rooms(db, monkeypatch, ws, owner)
+    from services.rooms import messages
+
+    flaky, calls = _flaky(messages.save_room_message, failures=1)
+    monkeypatch.setattr(messages, "save_room_message", flaky)
+    sent = []
+
+    async def notifier(spec):
+        sent.append(spec)
+
+    _ticks(db, 3, notifier)
+
+    assert len(made) == 1 and calls["n"] == 2
+    assert len(_opening_messages(db, made[0])) == 1
+    assert len(_owed_notes(sent)) == 1 and "war room" in _owed_notes(sent)[0].message
+    said = _annotations(db, ws)
+    assert said[HANDOFF_OWED] is False and said[ROOM_ID] == str(made[0])
+
+
+# --------------------------------------------------------------------------- LV-8: a later incident, the same room
+
+
+async def _clean(_feed, _ws, **_kw):
+    return CLEAN
+
+
+def test_an_alert_that_fires_again_posts_the_new_incident_into_its_room(db, monkeypatch):
+    ws = h.workspace(db)
+    owner = a.caller(db, ws)
+    _dash, _feed, row = a.seed(db, ws, owner, for_seconds=0, resolve_ticks=1, cooldown_seconds=0,
+                               on_fire="open_war_room")
+    made, told = _war_rooms(db, monkeypatch, ws, owner)
+
+    async def notifier(_spec):
+        return None
+
+    start = _ticks(db, 1, notifier)                                       # incident 1: the room, its message
+    _ticks(db, 1, notifier, runner=_clean, start=start + timedelta(minutes=1))   # resolved: the recovery notice
+    _ticks(db, 2, notifier, start=start + timedelta(minutes=2))          # incident 2: the same room, a message
+
+    db.refresh(row)
+    assert len(made) == 1 and row.alert_active_room_id == made[0]
+    openings = _opening_messages(db, made[0])
+    assert len(openings) == 2
+    assert len({m.source[alert_handoff.INCIDENT_KEY] for m in openings}) == 2
+    assert len(told) == 3  # two openings and the recovery notice, each told to the room
+    assert [r.status for r in a.alert_rows(db, ws)] == ["resolved", "firing"]
+
+
+def test_an_incident_is_posted_once_and_a_persons_own_investigation_posts_nothing(db, monkeypatch):
+    ws = h.workspace(db)
+    owner = a.caller(db, ws)
+    dash, feed, row = a.seed(db, ws, owner, for_seconds=0, on_fire="open_war_room")
+    made, _told = _war_rooms(db, monkeypatch, ws, owner)
+    rule = alert_handoff.ThresholdRule.from_feed(ws, dash.id, feed)
+    handoff = alert_handoff.build_alert_handoff_payload(rule, observed=0.5, window_start=T0, window_end=T0)
+
+    def opened(**extra):
+        return alert_handoff.open_or_reuse_war_room_incident(
+            db, workspace_id=ws, dashboard=dash, feed_row=row, rule=rule, handoff=handoff, **extra)
+
+    first, again = opened(), opened()
+    monkeypatch.setattr("services.rooms.members.person_membership", lambda _db, _room, _user: object())
+    mine = opened(creator_override=owner.user_id)
+
+    assert (first.reused, again.reused, mine.reused) == (False, True, True)
+    assert len(made) == 1 and len(_opening_messages(db, made[0])) == 1
