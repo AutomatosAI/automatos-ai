@@ -26,7 +26,6 @@ from channels.slack_app.connections import (
     connection_for_team,
     connection_in_workspace,
     release,
-    remember_default_target,
 )
 from channels.slack_app.events import SlackEvent, is_from_a_person, job_body, read_event, removes_the_app
 from core.jobs.queue import Job, enqueue
@@ -60,7 +59,11 @@ def accept_event(db: Session, body: Mapping[str, Any]) -> str:
     bot_user_id = _metadata(row).get("user_id")
     if row.status == INACTIVE or not is_from_a_person(event.event, bot_user_id):
         return IGNORED
-    queued = enqueue(db, SLACK_EVENT_JOB, {"channel_id": str(row.id), "body": job_body(event, bot_user_id)},
+    message = job_body(event, bot_user_id)
+    if message is None:
+        logger.info("[slack-app] an event was ignored: it has no words and no file")
+        return IGNORED
+    queued = enqueue(db, SLACK_EVENT_JOB, {"channel_id": str(row.id), "body": message},
                      workspace_id=row.workspace_id, key=event.event_id)
     db.commit()
     return QUEUED if queued is not None else DUPLICATE
@@ -117,7 +120,6 @@ async def _work_on(db: Session, job: Job) -> None:
     if job.attempts > 1:
         await webhooks._deliver_reply(INTERRUPTED_REPLY, reply_ctx, integrations, workspace_id=workspace.id)
         return
-    remember_default_target(db, row, reply_ctx.get("channel"))
     answer = await webhooks.process_inbound_message(db, workspace, body, SLACK, reply_ctx, integrations)
     logger.info("[slack-app] job %s ended: status=%s", job.id, answer.get("status"))
 

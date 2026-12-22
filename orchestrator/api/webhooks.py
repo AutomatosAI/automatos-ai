@@ -475,6 +475,34 @@ def _fence_untrusted(text: str) -> str:
     return f"{fence}\n{body}\n{fence}"
 
 
+def _has_no_words(body: Dict[str, Any], reply_ctx: Dict[str, Any]) -> bool:
+    """Whether a message of the shared Slack app (PRD-314) says nothing the gate can judge: only a file, whose
+    name is not the message. Such a message is held unless the channel is allow_all. Its ``text`` holds every
+    word it has (``channels.slack_app.events.job_body``)."""
+    if not reply_ctx.get("connection_id"):
+        return False
+    event = body.get("event")
+    return not str(event.get("text") or "").strip() if isinstance(event, dict) else True
+
+
+def _held_question(text_in: str) -> str:
+    """What the operator reads about a held message.
+
+    Honest copy: answering a channel hold records a note but does NOT auto-route
+    the directive — there is no channel resume path, so the old "answer 'route it'
+    to let it proceed" promised something the answer never did (P225-RVW-11). The
+    gate's value is that the directive was held and NOT executed; the operator
+    acts on it.
+    """
+    return (
+        "**Inbound directive held for review**\n\n"
+        f"{_fence_untrusted(text_in)}\n\n"
+        "_This message was held and NOT executed. Dismiss it once you've "
+        "handled it — answering here records a note but does not auto-route "
+        "the directive._"
+    )
+
+
 async def _apply_trust_gate(
     db: Session,
     workspace: Any,
@@ -509,10 +537,10 @@ async def _apply_trust_gate(
         if mode == TRIGGER_MODE_ALLOW_ALL:
             return None
 
-        text_in = _inbound_text(body)
-        if not text_in.strip():
+        text_in, wordless = _inbound_text(body), _has_no_words(body, reply_ctx)
+        if not text_in.strip() and not wordless:
             return None  # nothing to hold (non-text update)
-        if not should_hold(mode, text_in):
+        if not wordless and not should_hold(mode, text_in):
             # NOTE: never log the message body — only the gate decision.
             logger.info(
                 "[trust-gate] ws=%s channel=%s platform=%s mode=%s verdict=route",
@@ -528,18 +556,7 @@ async def _apply_trust_gate(
             db, workspace.id,
             subject_type="channel", subject_id=str(channel.id),
             kind=KIND_QUESTION,
-            # Honest copy: answering a channel hold records a note but does NOT
-            # auto-route the directive — there is no channel resume path, so the
-            # old "answer 'route it' to let it proceed" promised something the
-            # answer never did (P225-RVW-11). The gate's value is that the
-            # directive was held and NOT executed; the operator acts on it.
-            question_md=(
-                "**Inbound directive held for review**\n\n"
-                f"{_fence_untrusted(text_in)}\n\n"
-                "_This message was held and NOT executed. Dismiss it once you've "
-                "handled it — answering here records a note but does not auto-route "
-                "the directive._"
-            ),
+            question_md=_held_question(text_in),
             reason="Inbound directive held by the channel trust gate",
         )
         db.commit()

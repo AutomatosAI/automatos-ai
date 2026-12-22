@@ -6,7 +6,7 @@ Expand-only:
 - Adds a unique index over the rows that name a team, so a Slack team has one shared-app connection across
   every workspace.
 
-Safe on a database ``create_all`` built, which has both already.
+The wait for a lock is bounded, and set back as the last statement. Safe on a database ``create_all`` built, which has both already.
 """
 from __future__ import annotations
 
@@ -18,12 +18,17 @@ branch_labels = None
 depends_on = None
 
 
+LOCK_TIMEOUT = "10s"
+
+
 def upgrade() -> None:
+    op.execute(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT}'")
     op.execute("ALTER TABLE IF EXISTS channel_connections ADD COLUMN IF NOT EXISTS slack_team_id VARCHAR(64)")
     op.execute(
         "CREATE UNIQUE INDEX IF NOT EXISTS uq_channel_connections_slack_team "
         "ON channel_connections (slack_team_id) WHERE slack_team_id IS NOT NULL"
     )
+    op.execute("SET LOCAL lock_timeout TO DEFAULT")
 
 
 def downgrade() -> None:

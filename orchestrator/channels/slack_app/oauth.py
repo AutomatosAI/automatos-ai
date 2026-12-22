@@ -60,6 +60,7 @@ class SlackInstall:
     team_name: str
     app_id: str
     bot_user_id: str
+    installer_id: str  # the person who pressed Allow; empty when Slack does not name them
     token: str = field(repr=False)
 
 
@@ -141,9 +142,11 @@ def install_from(data: Mapping[str, Any]) -> SlackInstall:
 
 def _checked_install(data: Mapping[str, Any]) -> SlackInstall:
     team = data.get("team")
+    installer = _text(data.get("authed_user"), "id")
     install = SlackInstall(
         team_id=_text(team, "id"), team_name=_text(team, "name"), app_id=_text(data, "app_id"),
-        bot_user_id=_text(data, "bot_user_id"), token=_text(data, "access_token"),
+        bot_user_id=_text(data, "bot_user_id"), installer_id=installer if _USER_ID.match(installer) else "",
+        token=_text(data, "access_token"),
     )
     shaped = (_TEAM_ID.match(install.team_id), _APP_ID.match(install.app_id), _USER_ID.match(install.bot_user_id))
     # A token that expires would need refreshing, which the app's manifest turns off.

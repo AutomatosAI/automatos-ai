@@ -116,7 +116,7 @@ async def _verify_slack_signature(request: Request, signing_secret: str) -> None
         ts_int = int(ts)
     except (TypeError, ValueError):
         logger.warning("[webhook] Slack signature rejected: bad timestamp header")
-        raise HTTPException(status_code=401, detail="Invalid webhook signature")
+        raise HTTPException(status_code=401, detail="Invalid webhook signature") from None
     if abs(time.time() - ts_int) > _SLACK_TS_SKEW_SECONDS:
         logger.warning("[webhook] Slack signature rejected: stale timestamp")
         raise HTTPException(status_code=401, detail="Invalid webhook signature")

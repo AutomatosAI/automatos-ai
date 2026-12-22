@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Dict, Mapping, Optional
 
+from channels.slack_app.content import file_names, message_words
+
 ADDRESS_CHECK = "url_verification"
 MENTION = "app_mention"
 MESSAGE = "message"
@@ -21,6 +23,8 @@ _PERSON_SUBTYPES = frozenset({None, "", "file_share"})
 _SLACKBOT = "USLACKBOT"
 # What the queued job keeps of the envelope: never Slack's deprecated verification token.
 _KEPT_KEYS = ("type", "team_id", "api_app_id", "event_id", "event_time")
+# What the queued event does not repeat, because its words are in ``text``.
+_READ_INTO_TEXT = frozenset({"blocks", "attachments"})
 
 
 @dataclass(frozen=True)
@@ -91,14 +95,20 @@ def is_from_a_person(event: Mapping[str, Any], bot_user_id: Optional[str]) -> bo
     return bool(author) and author not in (bot_user_id, _SLACKBOT)
 
 
-def job_body(event: SlackEvent, bot_user_id: Optional[str]) -> Dict[str, Any]:
-    """The body the work runs on: the envelope's own keys and the event, without the bot's leading mention
-    when words follow it."""
-    text = str(event.event.get("text") or "")
+def job_body(event: SlackEvent, bot_user_id: Optional[str]) -> Optional[Dict[str, Any]]:
+    """The body the work runs on; None for a message with no words and no file. ``text`` holds all its words
+    (``channels.slack_app.content``), without the bot's leading mention when words or a file come with it.
+    The fields they came from are dropped, and a file is only its name: what the trust gate reads is all
+    there is."""
+    written, files = message_words(event.event), file_names(event.event)
     mention = f"<@{bot_user_id}>"
-    words = text.strip().removeprefix(mention).strip() if bot_user_id else text
+    words = written.removeprefix(mention).strip() if bot_user_id else written
+    text = words if words or files else written
+    if not text and not files:
+        return None
     kept = {key: event.body[key] for key in _KEPT_KEYS if key in event.body}
-    return {**kept, "event": {**event.event, "text": words or text}}
+    message = {key: value for key, value in event.event.items() if key not in _READ_INTO_TEXT}
+    return {**kept, "event": {**message, "text": text, "files": [{"title": name} for name in files]}}
 
 
 __all__ = ["ADDRESS_CHECK", "SlackEvent", "is_from_a_person", "job_body", "read_event", "removes_the_app"]

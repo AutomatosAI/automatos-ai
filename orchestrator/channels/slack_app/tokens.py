@@ -13,7 +13,7 @@ notification dispatcher, the channel list) hands the config on as it is stored a
 from __future__ import annotations
 
 import logging
-from typing import Any, FrozenSet, Mapping
+from typing import Any, FrozenSet, Mapping, Optional
 
 from core.credentials.encryption import get_encryption_service
 
@@ -25,6 +25,9 @@ ENCRYPTED_TOKEN_KEY = "bot_token_encrypted"
 MANAGED_KEYS: FrozenSet[str] = frozenset({SHARED_APP_KEY, ENCRYPTED_TOKEN_KEY})
 #: The config keys a person may change on a shared-app channel.
 EDITABLE_KEYS: FrozenSet[str] = frozenset({"trigger_mode", "default_channel"})
+
+DEFAULT_CHANNEL_KEY = "default_channel"  # config: the channel an admin chose for Automatos's own messages
+DEFAULT_TARGET_KEY = "default_target"    # metadata: the person who installed the app, until an admin chooses
 
 NOT_CONNECTED = "Slack is no longer connected. Use Add to Slack in Settings, Channels."
 PASTED_TOKEN_MISSING = "bot_token is required"
@@ -39,6 +42,13 @@ def is_shared_app(config: Any) -> bool:
 def sealed_config(token: str) -> dict:
     """The credential part of a shared-app channel's config: the token encrypted, never in the clear."""
     return {SHARED_APP_KEY: True, ENCRYPTED_TOKEN_KEY: get_encryption_service().encrypt(token)}
+
+
+def own_messages_target(config: Mapping[str, Any], metadata: Any) -> Optional[str]:
+    """Where a shared-app channel sends what no message asked for: the admin's channel, else the person who
+    installed the app, else nowhere."""
+    installer = metadata.get(DEFAULT_TARGET_KEY) if isinstance(metadata, Mapping) else None
+    return str(config.get(DEFAULT_CHANNEL_KEY) or "").strip() or str(installer or "").strip() or None
 
 
 def has_token(config: Any) -> bool:
@@ -90,7 +100,7 @@ def edited_config(stored: Any, written: Mapping[str, Any]) -> dict:
 
 
 __all__ = [
-    "EDITABLE_KEYS", "ENCRYPTED_TOKEN_KEY", "MANAGED_KEYS", "MANAGED_KEY_REFUSED", "NOT_CONNECTED", "SHARED_APP_KEY",
-    "edited_config", "has_token", "is_shared_app", "missing_token_error", "refuse_managed_keys", "sealed_config",
-    "slack_bot_token", "waits_for_add_to_slack",
+    "DEFAULT_TARGET_KEY", "EDITABLE_KEYS", "ENCRYPTED_TOKEN_KEY", "MANAGED_KEYS", "MANAGED_KEY_REFUSED",
+    "NOT_CONNECTED", "SHARED_APP_KEY", "edited_config", "has_token", "is_shared_app", "missing_token_error",
+    "own_messages_target", "refuse_managed_keys", "sealed_config", "slack_bot_token", "waits_for_add_to_slack",
 ]

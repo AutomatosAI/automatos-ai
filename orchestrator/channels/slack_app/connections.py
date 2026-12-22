@@ -19,7 +19,14 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from channels.slack_app.oauth import SlackInstall
-from channels.slack_app.tokens import EDITABLE_KEYS, ENCRYPTED_TOKEN_KEY, has_token, is_shared_app, sealed_config
+from channels.slack_app.tokens import (
+    DEFAULT_TARGET_KEY,
+    EDITABLE_KEYS,
+    ENCRYPTED_TOKEN_KEY,
+    has_token,
+    is_shared_app,
+    sealed_config,
+)
 from core.models.channels import ChannelConnection
 from core.models.secret_set import secret_set_values
 
@@ -27,7 +34,6 @@ SLACK = "slack"
 ACTIVE = "active"
 INACTIVE = "inactive"
 WEBHOOK_MODE = "webhook"
-DEFAULT_TARGET_KEY = "default_target"  # channels.sender._resolve_target reads it first
 TEAM_TAKEN = (
     "This Slack workspace is already connected to another Automatos workspace. Disconnect it there, or remove "
     "Automatos in Slack, then try again."
@@ -81,7 +87,9 @@ def _row_to_update(rows: List[ChannelConnection], team_id: str) -> Optional[Chan
 def save_connection(db: Session, workspace_id: Any, install: SlackInstall, set_by: Optional[int]) -> SavedConnection:
     """Saves ``install`` as the workspace's connection to its Slack team and commits. The same team again
     updates its row and keeps its default agent, trust setting and default channel; a row used for another
-    team keeps only its default agent, so the new team starts at the strict trust setting. Raises
+    team keeps only its default agent, so the new team starts at the strict trust setting. Automatos's own
+    messages go to the person who installed it until an admin sets a default channel; nobody who writes to
+    the bot changes that. Raises
     ``SlackTeamTaken`` when another workspace holds the team, with nothing saved."""
     found = _row_to_update(_shared_rows(db, workspace_id), install.team_id)
     row = found if found is not None else ChannelConnection(workspace_id=workspace_id, platform=SLACK)
@@ -92,7 +100,8 @@ def save_connection(db: Session, workspace_id: Any, install: SlackInstall, set_b
     row.slack_team_id = install.team_id
     row.config = {**kept_config, **sealed_config(install.token)}
     row.metadata_ = {**kept_metadata, "team_id": install.team_id, "team": install.team_name,
-                     "app_id": install.app_id, "user_id": install.bot_user_id}
+                     "app_id": install.app_id, "user_id": install.bot_user_id,
+                     DEFAULT_TARGET_KEY: install.installer_id or kept_metadata.get(DEFAULT_TARGET_KEY)}
     row.status, row.mode, row.webhook_url = ACTIVE, WEBHOOK_MODE, None
     row.last_error, row.last_verified = None, datetime.now(timezone.utc)
     stamp = secret_set_values(set_by)
@@ -131,17 +140,7 @@ def release(row: ChannelConnection) -> None:
     row.last_error = None
 
 
-def remember_default_target(db: Session, row: ChannelConnection, channel: Optional[str]) -> None:
-    """The first Slack channel that writes to this connection becomes where Automatos's own messages go.
-    Set once, on this row: later messages never move it (P225-RVW-10). Commits."""
-    metadata = _mapping(row.metadata_)
-    if not channel or metadata.get(DEFAULT_TARGET_KEY):
-        return
-    row.metadata_ = {**metadata, DEFAULT_TARGET_KEY: str(channel)}
-    db.commit()
-
-
 __all__ = [
     "SLACK", "INACTIVE", "SavedConnection", "SlackTeamTaken", "TEAM_TAKEN", "connection_for_team",
-    "connection_in_workspace", "release", "remember_default_target", "save_connection",
+    "connection_in_workspace", "release", "save_connection",
 ]

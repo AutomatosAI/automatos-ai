@@ -44,7 +44,7 @@ from .drivers import (
     UnknownPlatform,
     get_driver,
 )
-from .slack_app.tokens import SHARED_APP_KEY
+from .slack_app.tokens import SHARED_APP_KEY, is_shared_app, own_messages_target
 
 logger = logging.getLogger(__name__)
 
@@ -224,6 +224,8 @@ def route_for(
         connection_id, config, metadata = LEGACY_CONNECTION_ID, legacy, {}
     else:
         connection_id, config, metadata = loaded
+    if is_shared_app(config):  # PRD-314: never the older settings bag, which another Slack app filled
+        return _Route(connection_id, config, explicit_target or own_messages_target(config, metadata))
     target = _resolve_target(
         db=db,
         workspace_id=workspace_id,
