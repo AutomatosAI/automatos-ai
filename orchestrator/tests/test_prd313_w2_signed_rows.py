@@ -92,7 +92,8 @@ def test_the_databases_time_zone_does_not_matter(db, world, zone):
 
 
 def test_the_time_is_the_one_the_database_would_have_given(db, world):
-    started = db.execute(text("SELECT LOCALTIMESTAMP")).scalar_one()
+    db.execute(text("SET LOCAL TIME ZONE 'Asia/Tokyo'"))
+    started = db.execute(text("SELECT now() AT TIME ZONE 'UTC'")).scalar_one()
     row = AuditService(db).add(world.workspace, None, "agent:updated")
     db.commit()
     assert _read(db, row.id)["created_at"] == started
