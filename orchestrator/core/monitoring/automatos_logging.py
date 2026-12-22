@@ -409,6 +409,23 @@ def _console_formatter(service: str, log_format: str) -> logging.Formatter:
     return logging.Formatter(TEXT_FORMAT)
 
 
+def _resolve_startup_logging(
+    log_format: Optional[str], level: Optional[int]
+) -> tuple[int, str, list[str]]:
+    """Resolve effective startup level, format, and warnings (enforcing #1659 edition guard)."""
+    format_raw = config.LOG_FORMAT if log_format is None else log_format
+    warnings = list(log_settings.unusable(format_raw, config.LOG_LEVEL if level is None else None))
+    if level is None:
+        level, debug_warning = log_settings.effective_log_level(
+            config.LOG_LEVEL,
+            edition=config.AUTH_EDITION,
+            allow_debug=config.ALLOW_DEBUG_LOGS,
+        )
+        if debug_warning:
+            warnings.append(debug_warning)
+    return level, log_settings.log_format(format_raw), warnings
+
+
 def setup_logging(
     service: str,
     level: Optional[int] = None,
@@ -434,10 +451,8 @@ def setup_logging(
     Returns:
         Root logger (already configured)
     """
-    format_raw = config.LOG_FORMAT if log_format is None else log_format
-    unusable = log_settings.unusable(format_raw, config.LOG_LEVEL if level is None else None)
-    level = log_settings.log_level(config.LOG_LEVEL) if level is None else level
-    console_formatter = _console_formatter(service, log_settings.log_format(format_raw))
+    level, resolved_format, warnings = _resolve_startup_logging(log_format, level)
+    console_formatter = _console_formatter(service, resolved_format)
     root = logging.getLogger()
     root.setLevel(level)
     logging.getLogger(CREDENTIALS_LOGGER).setLevel(max(level, logging.INFO))
@@ -478,7 +493,7 @@ def setup_logging(
     level_server_lines(level)
     guard_request_logs()
     guard_access_log_digests()   # PRD-264 FR-17: no checked file hash in the access log
-    for warning in unusable:
+    for warning in warnings:
         logging.getLogger(__name__).warning(warning)
     return root
 
@@ -493,11 +508,18 @@ def apply_log_level(level: str) -> bool:
     is False.
     """
     name = level.strip().upper() if isinstance(level, str) else ""
-    value = log_settings.LOG_LEVELS.get(name)
-    if value is None:
+    if name not in log_settings.LOG_LEVELS:
         logging.getLogger(__name__).warning(
             "The log level was not changed: it must be one of %s.", ", ".join(log_settings.LOG_LEVELS))
         return False
+    value, debug_warning = log_settings.effective_log_level(
+        name,
+        edition=config.AUTH_EDITION,
+        allow_debug=config.ALLOW_DEBUG_LOGS,
+    )
+    if debug_warning:
+        logging.getLogger(__name__).warning(debug_warning)
+        name = log_settings.DEFAULT_LOG_LEVEL
     root = logging.getLogger()
     root.setLevel(value)
     for handler in root.handlers:
