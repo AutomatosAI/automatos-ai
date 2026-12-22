@@ -14,11 +14,8 @@ Two webhook paths:
 """
 
 import asyncio
-import hashlib
-import hmac
 import logging
 import re
-import time
 from types import SimpleNamespace
 from typing import Any, Dict, Optional, Set
 from uuid import UUID, uuid4
@@ -27,11 +24,17 @@ import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
+from api.webhook_routing import InboundActions, InboundMessage, route_inbound
+from api.webhook_signatures import (
+    _resolve_slack_signing_secret,
+    _verify_slack_signature,
+    _verify_webhook_signature,
+)
 from channels.inbound_activity import record_inbound_activity
+from channels.slack_app.connections import connection_in_workspace
+from channels.slack_app.tokens import is_shared_app
 from core.database.database import get_db
 from core.models.workspaces import Workspace
-from core.routing.cache import get_routing_cache
-from core.routing.engine import UniversalRouter
 from core.routing.ingestors.webhook import WebhookIngestor, extract_inbound_text
 from services import webhook_dedup
 from config import config
@@ -42,115 +45,6 @@ router = APIRouter(prefix="/api/webhooks", tags=["webhooks"])
 
 # Track background tasks to prevent GC collection
 _background_tasks: Set[asyncio.Task] = set()
-
-
-# =============================================================================
-# HMAC-SHA256 Signature Verification
-# =============================================================================
-
-async def _verify_webhook_signature(
-    request: Request,
-    secret: Optional[str],
-) -> None:
-    """
-    Verify HMAC-SHA256 signature on an incoming webhook request.
-
-    Checks headers: X-Hub-Signature-256 (GitHub), X-Composio-Signature,
-    X-Webhook-Signature.
-
-    When a secret is configured, a valid signature is mandatory: a missing
-    header, a mismatch, or a verification error all reject with 401 (P2-13).
-    If no secret is configured, verification is skipped (URL-as-secret
-    pattern still applies).
-    """
-    if not secret:
-        return
-
-    # Look for signature in common headers
-    sig_header = (
-        request.headers.get("x-hub-signature-256")
-        or request.headers.get("x-composio-signature")
-        or request.headers.get("x-webhook-signature")
-    )
-    if not sig_header:
-        logger.warning("[webhook] Rejected: secret configured but no signature header present")
-        raise HTTPException(status_code=401, detail="Missing webhook signature")
-
-    raw_body = await request.body()
-
-    # Strip optional "sha256=" prefix (GitHub format)
-    expected_sig = sig_header.removeprefix("sha256=")
-
-    computed = hmac.new(
-        secret.encode("utf-8"),
-        raw_body,
-        hashlib.sha256,
-    ).hexdigest()
-
-    if not hmac.compare_digest(computed, expected_sig):
-        logger.warning("[webhook] HMAC signature mismatch")
-        raise HTTPException(status_code=401, detail="Invalid webhook signature")
-
-
-# Slack's documented v0 replay window: reject requests whose signing
-# timestamp is further than 5 minutes from now.
-_SLACK_TS_SKEW_SECONDS = 60 * 5
-
-
-def _resolve_slack_signing_secret(db: Session, workspace: Workspace) -> Optional[str]:
-    """The signing secret collected for this workspace's Slack channel, if any.
-
-    Prefers an active ``channel_connections`` row; falls back to any Slack row
-    that carries a secret. Returns ``None`` when Slack was never configured
-    with a signing secret (verification is then skipped — URL-as-secret floor).
-    """
-    from core.models.channels import ChannelConnection
-
-    rows = (
-        db.query(ChannelConnection)
-        .filter(
-            ChannelConnection.workspace_id == workspace.id,
-            ChannelConnection.platform == "slack",
-        )
-        .all()
-    )
-    fallback: Optional[str] = None
-    for row in rows:
-        secret = (row.config or {}).get("signing_secret")
-        if not secret:
-            continue
-        if row.status == "active":
-            return str(secret)
-        fallback = fallback or str(secret)
-    return fallback
-
-
-async def _verify_slack_signature(request: Request, signing_secret: str) -> None:
-    """Verify Slack's v0 signing scheme.
-
-    Slack signs ``v0:{timestamp}:{raw_body}`` with the app's signing secret and
-    sends ``X-Slack-Signature: v0=<hex>`` + ``X-Slack-Request-Timestamp``.
-    Mandatory once a signing secret is collected: bad timestamp, stale
-    timestamp, or mismatch ⇒ 401 (P2-13).
-    """
-    sig_header = request.headers.get("x-slack-signature", "")
-    ts = request.headers.get("x-slack-request-timestamp", "")
-    raw_body = await request.body()
-
-    try:
-        ts_int = int(ts)
-    except (TypeError, ValueError):
-        logger.warning("[webhook] Slack signature rejected: bad timestamp header")
-        raise HTTPException(status_code=401, detail="Invalid webhook signature")
-    if abs(time.time() - ts_int) > _SLACK_TS_SKEW_SECONDS:
-        logger.warning("[webhook] Slack signature rejected: stale timestamp")
-        raise HTTPException(status_code=401, detail="Invalid webhook signature")
-
-    base = f"v0:{ts}:".encode("utf-8") + raw_body
-    computed = "v0=" + hmac.new(signing_secret.encode("utf-8"), base, hashlib.sha256).hexdigest()
-    if not hmac.compare_digest(computed, sig_header):
-        logger.warning("[webhook] Slack signature mismatch")
-        raise HTTPException(status_code=401, detail="Invalid webhook signature")
 
 
 # =============================================================================
@@ -473,7 +367,24 @@ def _channel_for_platform(db: Session, workspace_id: Any, platform: str):
     )
 
 
-def _gated_channel_for_platform(db: Session, workspace: Any, platform: str):
+def _own_channel_for_platform(db: Session, workspace_id: Any, platform: str):
+    """The channel a message at the WORKSPACE address belongs to: the platform's
+    first, but never one of the shared Slack app (PRD-314), whose events arrive
+    at an address of their own, while the workspace has one of its own."""
+    from core.models.channels import ChannelConnection
+
+    first = _channel_for_platform(db, workspace_id, platform)
+    if first is None or not is_shared_app(first.config):
+        return first
+    rows = db.query(ChannelConnection).filter(
+        ChannelConnection.workspace_id == workspace_id, ChannelConnection.platform == platform,
+    ).all()
+    return next((row for row in rows if not is_shared_app(row.config)), None)
+
+
+def _gated_channel_for_platform(
+    db: Session, workspace: Any, platform: str, connection_id: Optional[str] = None,
+):
     """The channel this inbound is gated against — a ``ChannelConnection`` row if
     one exists, else a synthetic channel for a Telegram/Slack bot that is LIVE
     via the legacy ``settings.integrations`` bag (no channel_connections row).
@@ -491,15 +402,26 @@ def _gated_channel_for_platform(db: Session, workspace: Any, platform: str):
     no gate, legacy inbound unchanged). A legacy channel's trigger_mode rides the
     bag under ``{platform}_trigger_mode`` (settable via Settings→Integrations),
     defaulting to strict when unset — the same default a ChannelConnection uses.
+
+    PRD-314: a message of the shared Slack app names its ``connection_id`` and is
+    gated by exactly that row; when the row is gone this raises, so the message is
+    held. At the workspace address a shared-app row is the last resort: its trust
+    setting never replaces that of the workspace's own bot.
     """
-    channel = _channel_for_platform(db, workspace.id, platform)
+    if connection_id:
+        named = connection_in_workspace(db, workspace.id, connection_id)
+        if named is None:
+            raise LookupError("the Slack connection this message arrived on is gone")
+        return named
+    channel = _own_channel_for_platform(db, workspace.id, platform)
     if channel is not None:
         return channel
 
     settings = getattr(workspace, "settings", None)
     integrations = settings.get("integrations") or {} if isinstance(settings, dict) else {}
     if not integrations.get(f"{platform}_bot_token"):
-        return None  # not live via legacy integrations either → no gate
+        # Not live via legacy integrations either: a shared-app row, else no gate.
+        return _channel_for_platform(db, workspace.id, platform)
 
     mode = integrations.get(f"{platform}_trigger_mode")
     return SimpleNamespace(
@@ -572,7 +494,7 @@ async def _apply_trust_gate(
         should_hold, trigger_mode_of, TRIGGER_MODE_ALLOW_ALL,
     )
 
-    channel = _gated_channel_for_platform(db, workspace, platform)
+    channel = _gated_channel_for_platform(db, workspace, platform, reply_ctx.get("connection_id"))
     if channel is None:
         return None  # platform not live here → the gate does not apply
 
@@ -648,7 +570,9 @@ async def _apply_trust_gate(
     }
 
 
-def _channel_is_allow_all(db: Session, workspace: Any, platform: str) -> bool:
+def _channel_is_allow_all(
+    db: Session, workspace: Any, platform: str, connection_id: Optional[str] = None,
+) -> bool:
     """True only when the channel is provably ``allow_all`` — including a legacy
     integrations-configured bot (P225-RVW-12), resolved the same way the gate is.
 
@@ -660,7 +584,7 @@ def _channel_is_allow_all(db: Session, workspace: Any, platform: str) -> bool:
     try:
         from services.ingress_gate import trigger_mode_of, TRIGGER_MODE_ALLOW_ALL
 
-        channel = _gated_channel_for_platform(db, workspace, platform)
+        channel = _gated_channel_for_platform(db, workspace, platform, connection_id)
         if channel is None:
             return False
         return trigger_mode_of(channel.config) == TRIGGER_MODE_ALLOW_ALL
@@ -685,6 +609,20 @@ def _channel_is_allow_all(db: Session, workspace: Any, platform: str) -> bool:
 # nothing should import them. ``notification_service.send_workspace_notification``
 # now calls the sender directly.
 # =============================================================================
+
+
+def _reply_route(platform: str, reply_ctx: Dict[str, Any]) -> Dict[str, Any]:
+    """The sender's ``via`` for a Slack reply (PRD-314): a message of the shared
+    app goes back through its own connection, in its thread; one that came to the
+    workspace address never goes out with the shared app's token."""
+    if platform != "slack":
+        return {}
+    from channels.sender import ReplyVia
+
+    connection_id = reply_ctx.get("connection_id")
+    if not connection_id:
+        return {"via": ReplyVia(own_app_only=True)}
+    return {"via": ReplyVia(connection_id=connection_id, thread_ts=reply_ctx.get("thread_ts"))}
 
 
 async def _deliver_reply(
@@ -724,6 +662,7 @@ async def _deliver_reply(
         result = await send_to_channel(
             db=db, workspace_id=workspace_id, platform=platform,
             text=reply_text, target=target, in_reply_to=reply_ctx.get("inbound_text"),
+            **_reply_route(platform, reply_ctx),
         )
     finally:
         try:
@@ -801,6 +740,115 @@ def _persist_integration_default(db: Session, workspace, key: str, value: str):
         logger.info("[webhook] Seeded %s for workspace %s (set-once)", key, workspace.id)
     except Exception as e:
         logger.debug("[webhook] Failed to persist %s: %s", key, e)
+
+
+# =============================================================================
+# The path every accepted message takes, whichever address it arrived at
+# =============================================================================
+
+async def process_inbound_message(
+    db: Session,
+    workspace: Any,
+    body: Dict[str, Any],
+    platform: Optional[str],
+    reply_ctx: Dict[str, Any],
+    integrations: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Answer correlation, trust gate, count, then routing and the reply.
+
+    Called once a message's sender is verified: by the workspace address
+    (:func:`general_workspace_webhook`) and by the shared Slack app's job
+    (``services.slack_events``, PRD-314), whose ``reply_ctx`` names its
+    ``connection_id``: the gate, the count and the reply then use that row.
+    """
+    answered = await _answered_question(db, workspace, body, platform, reply_ctx, integrations)
+    if answered is not None:
+        return answered
+    held = await _held_by_trust_gate(db, workspace, body, platform, reply_ctx, integrations)
+    if held is not None:
+        return held
+
+    # PRD-293 US-209: the message is accepted; count it on its channel, off the event loop.
+    connection_id = reply_ctx.get("connection_id")
+    named = (connection_id,) if connection_id else ()
+    await record_inbound_activity(workspace.id, platform, body, *named)
+
+    message = InboundMessage(
+        db=db, workspace_id=workspace.id, platform=platform, body=body,
+        envelope=WebhookIngestor().ingest(body=body, workspace_id=workspace.id),
+        can_reply=bool(platform and (integrations or connection_id)),
+    )
+    return await route_inbound(message, InboundActions(
+        execute_agent=_execute_agent_sync,
+        dispatch_workflow=_dispatch_workflow_async,
+        response_text=_extract_response_text,
+        reply=_reply_sender(workspace.id, reply_ctx, integrations),
+    ))
+
+
+def _reply_sender(workspace_id: Any, reply_ctx: Dict[str, Any], integrations: Dict[str, Any]):
+    """How the routed message's reply is sent: after the HTTP answer at the workspace address, whose caller
+    waits for it; before the job ends for the shared Slack app, so a finished job has answered."""
+
+    async def _now(text: str) -> None:
+        try:
+            await _deliver_reply(text, reply_ctx, integrations, workspace_id=workspace_id)
+        except Exception:  # noqa: BLE001 — logged; a reply that fails never runs the agent again
+            logger.exception("[reply] a Slack reply could not be sent for ws=%s", workspace_id)
+
+    async def _soon(text: str) -> None:
+        task = asyncio.create_task(_deliver_reply(text, reply_ctx, integrations, workspace_id=workspace_id))
+        _background_tasks.add(task)
+        task.add_done_callback(_background_tasks.discard)
+
+    return _now if reply_ctx.get("connection_id") else _soon
+
+
+async def _answered_question(
+    db: Session, workspace: Any, body: Dict[str, Any], platform: Optional[str],
+    reply_ctx: Dict[str, Any], integrations: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """PRD-225 US-005: a reply / `/answer` to a pending question is a RESPONSE,
+    not a directive — correlate it BEFORE any routing (this also bypasses the
+    ingress trust gate, since answers are always allowed)."""
+    if platform != "telegram":
+        return None
+    try:
+        return await _maybe_answer_question(db, workspace, body, reply_ctx, integrations)
+    except Exception:  # noqa: BLE001 — logged; the message goes on to the trust gate and routing
+        logger.exception(
+            "[webhook/ws] question-answer correlation failed for ws=%s — "
+            "falling through to routing", workspace.id,
+        )
+        return None
+
+
+async def _held_by_trust_gate(
+    db: Session, workspace: Any, body: Dict[str, Any], platform: Optional[str],
+    reply_ctx: Dict[str, Any], integrations: Dict[str, Any],
+) -> Optional[Dict[str, Any]]:
+    """PRD-225 US-006: the ingress trust gate. Per the channel's trigger_mode,
+    hold inbound directives as pending questions instead of routing them.
+    Runs AFTER correlation (answers already returned) and BEFORE any routing or
+    platform-tool interception. Fail CLOSED on gate error (P225-RVW-5): a
+    strict / communication_only channel must never be opened by an internal
+    gate error — only a provably-allow_all channel falls through to routing."""
+    if not platform:
+        return None
+    try:
+        return await _apply_trust_gate(db, workspace, platform, body, reply_ctx, integrations)
+    except Exception:  # noqa: BLE001 — logged; the message is held unless its channel is allow_all
+        logger.exception("[webhook/ws] trust gate errored for ws=%s — failing closed", workspace.id)
+    if _channel_is_allow_all(db, workspace, platform, reply_ctx.get("connection_id")):
+        return None
+    try:
+        await _deliver_reply(
+            "Received — an internal check must clear before I can act on it.",
+            reply_ctx, integrations, workspace_id=workspace.id,
+        )
+    except Exception:  # noqa: BLE001 — logged; best-effort ack
+        logger.exception("[trust-gate] fail-closed ack failed for ws=%s", workspace.id)
+    return {"status": "held", "routed": False, "reason": "trust_gate_error"}
 
 
 # =============================================================================
@@ -957,294 +1005,7 @@ async def general_workspace_webhook(
     elif platform == "slack" and reply_ctx.get("channel"):
         _persist_integration_default(db, workspace, "slack_default_channel", reply_ctx["channel"])
 
-    # 2c. PRD-225 US-005: a reply / `/answer` to a pending question is a
-    # RESPONSE, not a directive — correlate it BEFORE any routing (this also
-    # bypasses the ingress trust gate, since answers are always allowed).
-    if platform == "telegram":
-        try:
-            answered = await _maybe_answer_question(db, workspace, body, reply_ctx, integrations)
-            if answered is not None:
-                return answered
-        except Exception:
-            logger.exception(
-                "[webhook/ws] question-answer correlation failed for ws=%s — "
-                "falling through to routing", workspace.id,
-            )
-
-    # 2d. PRD-225 US-006: the ingress trust gate. Per the channel's trigger_mode,
-    # hold inbound directives as pending questions instead of routing them.
-    # Runs AFTER correlation (answers already returned) and BEFORE any routing or
-    # platform-tool interception. Fail CLOSED on gate error (P225-RVW-5): a
-    # strict / communication_only channel must never be opened by an internal
-    # gate error — only a provably-allow_all channel falls through to routing.
-    if platform:
-        try:
-            held = await _apply_trust_gate(db, workspace, platform, body, reply_ctx, integrations)
-            if held is not None:
-                return held
-        except Exception:
-            logger.error(
-                "[webhook/ws] trust gate errored for ws=%s — failing closed",
-                workspace.id, exc_info=True,
-            )
-            if not _channel_is_allow_all(db, workspace, platform):
-                try:
-                    await _deliver_reply(
-                        "Received — an internal check must clear before I can act on it.",
-                        reply_ctx, integrations, workspace_id=workspace.id,
-                    )
-                except Exception:  # noqa: BLE001 — best-effort ack
-                    logger.debug("[trust-gate] fail-closed ack failed", exc_info=True)
-                return {"status": "held", "routed": False, "reason": "trust_gate_error"}
-
-    # 2e. PRD-293 US-209: the message is accepted; count it on its channel, off the event loop.
-    await record_inbound_activity(workspace.id, platform, body)
-
-    # 3. Build RequestEnvelope via WebhookIngestor
-    envelope = WebhookIngestor().ingest(body=body, workspace_id=workspace.id)
-
-    # 3b. Platform tool interception — if the message matches a platform keyword,
-    # route to Auto (CTO agent) which has all platform tools, instead of going
-    # through UniversalRouter. This lets Telegram/Slack users trigger missions,
-    # create tasks, check stats, etc. just like they can from the chat UI.
-    #
-    # ONLY when the inbound carries RECOGNISED message text. A content-less update
-    # (delivery/status callback, a bare membership change, arbitrary JSON) whose
-    # only "content" is the ingestor's ``json.dumps(body)`` fallback must NOT be
-    # scanned: AutoBrain._match_platform_query is UNANCHORED and would match a
-    # platform keyword buried anywhere in the serialised blob — a caption /
-    # filename / new_chat_title / file title the scorer never surfaced (P225-RVW-16).
-    # Such updates still reach UniversalRouter below for rule-based routing; they
-    # just cannot silently invoke a platform tool via a keyword the gate couldn't
-    # see. When real text IS present, envelope.content IS that text (both come from
-    # extract_inbound_text), so this changes nothing for genuine commands.
-    has_recognised_text = bool(extract_inbound_text(body).strip())
-    try:
-        from consumers.chatbot.auto import AutoBrain
-        platform_tool = (
-            AutoBrain._match_platform_query(envelope.content.lower())
-            if has_recognised_text else None
-        )
-        if platform_tool:
-            logger.info(
-                "[webhook/ws] Platform tool detected: %s — routing to Auto",
-                platform_tool,
-            )
-            # Find the CTO/Auto agent
-            from core.models.core import Agent as AgentModel
-            auto_agent = db.query(AgentModel).filter(
-                AgentModel.slug == "auto-cto",
-                AgentModel.is_system_agent.is_(True),
-                AgentModel.status == "active",
-            ).first()
-            if auto_agent:
-                result = await _execute_agent_sync(
-                    agent_id=auto_agent.id,
-                    content=envelope.content,
-                    metadata=envelope.metadata,
-                    workspace_id=workspace.id,
-                )
-                if platform and integrations:
-                    reply_text = _extract_response_text(result)
-                    task = asyncio.create_task(
-                        _deliver_reply(reply_text, reply_ctx, integrations, workspace_id=workspace.id)
-                    )
-                    _background_tasks.add(task)
-                    task.add_done_callback(_background_tasks.discard)
-
-                return {
-                    "status": "completed",
-                    "routed": True,
-                    "route_type": "platform_tool",
-                    "tool": platform_tool,
-                    "platform": platform,
-                    "reply_delivered": platform is not None and bool(integrations),
-                    "result": result,
-                }
-    except Exception:
-        logger.debug("[webhook/ws] Platform tool interception failed, continuing to router", exc_info=True)
-
-    # 4. Route through UniversalRouter
-    universal_router = UniversalRouter(db, cache=get_routing_cache())
-    try:
-        decision = await universal_router.route(envelope)
-    except Exception:
-        logger.exception("[webhook/ws] Router failed for workspace %s", workspace.id)
-        decision = None
-
-    if decision is None:
-        # Try to let the platform know there's no route configured
-        if platform and integrations:
-            task = asyncio.create_task(
-                _deliver_reply(
-                    "I received your message but no routing rules are configured yet. "
-                    "Please set up agents and routing in the Automatos dashboard.",
-                    reply_ctx,
-                    integrations,
-                    workspace_id=workspace.id,
-                )
-            )
-            _background_tasks.add(task)
-            task.add_done_callback(_background_tasks.discard)
-
-        return {
-            "status": "received",
-            "routed": False,
-            "reason": "No route found — configure routing rules or add agents to your workspace.",
-        }
-
-    # 5. Dispatch based on routing decision
-    if decision.route_type == "agent" and decision.agent_id is not None:
-        # Execute agent synchronously for webhook callers who want a response
-        try:
-            result = await _execute_agent_sync(
-                agent_id=decision.agent_id,
-                content=envelope.content,
-                metadata=envelope.metadata,
-                workspace_id=workspace.id,
-            )
-
-            # Deliver reply back to platform (async, don't block response)
-            if platform and integrations:
-                reply_text = _extract_response_text(result)
-                task = asyncio.create_task(
-                    _deliver_reply(reply_text, reply_ctx, integrations, workspace_id=workspace.id)
-                )
-                _background_tasks.add(task)
-                task.add_done_callback(_background_tasks.discard)
-
-            return {
-                "status": "completed",
-                "routed": True,
-                "route_type": "agent",
-                "agent_id": decision.agent_id,
-                "confidence": decision.confidence,
-                "platform": platform,
-                "reply_delivered": platform is not None and bool(integrations),
-                "result": result,
-            }
-        except Exception:
-            logger.exception("[webhook/ws] Agent %d execution failed", decision.agent_id)
-
-            if platform and integrations:
-                task = asyncio.create_task(
-                    _deliver_reply(
-                        "Sorry, I encountered an error processing your request. Please try again.",
-                        reply_ctx,
-                        integrations,
-                        workspace_id=workspace.id,
-                    )
-                )
-                _background_tasks.add(task)
-                task.add_done_callback(_background_tasks.discard)
-
-            return {
-                "status": "error",
-                "routed": True,
-                "route_type": "agent",
-                "agent_id": decision.agent_id,
-                "error": "Agent execution failed",
-            }
-
-    elif decision.route_type == "workflow" and decision.workflow_id is not None:
-        # Dispatch workflow/recipe async, return execution_id
-        execution_id = await _dispatch_workflow_async(
-            workflow_id=decision.workflow_id,
-            envelope=envelope,
-            db=db,
-        )
-
-        # Let user know the workflow is running
-        if platform and integrations:
-            task = asyncio.create_task(
-                _deliver_reply(
-                    f"Your request has been dispatched to a workflow (ID: {execution_id}). "
-                    "I'll process it in the background.",
-                    reply_ctx,
-                    integrations,
-                    workspace_id=workspace.id,
-                )
-            )
-            _background_tasks.add(task)
-            task.add_done_callback(_background_tasks.discard)
-
-        return {
-            "status": "dispatched",
-            "routed": True,
-            "route_type": "workflow",
-            "workflow_id": decision.workflow_id,
-            "execution_id": execution_id,
-            "confidence": decision.confidence,
-        }
-
-    # Orchestrate / unknown route_type — find default agent and execute
-    if decision.route_type == "orchestrate":
-        from api.chat import get_default_agent_id
-
-        default_agent_id = get_default_agent_id(db, workspace.id)
-        logger.info(
-            "[webhook/ws] orchestrate → default agent %s for workspace %s",
-            default_agent_id, workspace.id,
-        )
-        try:
-            result = await _execute_agent_sync(
-                agent_id=default_agent_id,
-                content=envelope.content,
-                metadata=envelope.metadata,
-                workspace_id=workspace.id,
-            )
-
-            if platform and integrations:
-                reply_text = _extract_response_text(result)
-                task = asyncio.create_task(
-                    _deliver_reply(reply_text, reply_ctx, integrations, workspace_id=workspace.id)
-                )
-                _background_tasks.add(task)
-                task.add_done_callback(_background_tasks.discard)
-
-            return {
-                "status": "completed",
-                "routed": True,
-                "route_type": "orchestrate",
-                "agent_id": default_agent_id,
-                "confidence": decision.confidence,
-                "platform": platform,
-                "reply_delivered": platform is not None and bool(integrations),
-                "result": result,
-            }
-        except Exception:
-            logger.exception(
-                "[webhook/ws] Orchestrate execution failed (agent=%s)", default_agent_id
-            )
-
-            if platform and integrations:
-                task = asyncio.create_task(
-                    _deliver_reply(
-                        "Sorry, I encountered an error processing your request. Please try again.",
-                        reply_ctx,
-                        integrations,
-                        workspace_id=workspace.id,
-                    )
-                )
-                _background_tasks.add(task)
-                task.add_done_callback(_background_tasks.discard)
-
-            return {
-                "status": "error",
-                "routed": True,
-                "route_type": "orchestrate",
-                "agent_id": default_agent_id,
-                "error": "Orchestrate execution failed",
-            }
-
-    # Truly unknown route_type — acknowledge only
-    return {
-        "status": "received",
-        "routed": True,
-        "route_type": decision.route_type,
-        "confidence": decision.confidence,
-        "reasoning": decision.reasoning[:200] if decision.reasoning else "",
-    }
+    return await process_inbound_message(db, workspace, body, platform, reply_ctx, integrations)
 
 
 # =============================================================================
