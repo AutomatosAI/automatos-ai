@@ -80,6 +80,9 @@ function secondaryLinkFor(linkType: string, linkId: string | null): string | nul
     // PRD-299 Wave 3: a server key's message to the owner → Settings → API keys, where the key is kept.
     case 'server_key':
       return settingsSectionHref('api-keys')
+    // PRD-307: the workspace's spending limit is close, or reached → Settings → Limits.
+    case 'spending_limit':
+      return settingsSectionHref('limits')
     // PRD-308 Wave 4: a dashboard threshold alert → that dashboard.
     case 'dashboard':
       return linkId ? `/dashboards/${encodeURIComponent(linkId)}` : '/dashboards'

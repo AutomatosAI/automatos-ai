@@ -29,6 +29,7 @@ from typing import Any, Iterable, Optional
 from sqlalchemy import text
 
 from core.llm import key_resolver
+from services.budgets.errors import SPENDING_STOP_CODES
 from services.credits.ledger import BUCKET_TRIAL, SPEND_ORDER, Balance, read_balance
 
 logger = logging.getLogger(__name__)
@@ -38,7 +39,8 @@ CREDITS_EXHAUSTED_CODE = "credits_exhausted"
 KEY_REFUSED_CODE = "key_refused"
 # PRD-287 D28: a call on the install's key, where it bills, for a model with no known price.
 MODEL_UNPRICED_CODE = "model_unpriced"
-CREDIT_STOP_CODES = frozenset({CREDITS_EXHAUSTED_CODE, KEY_REFUSED_CODE, MODEL_UNPRICED_CODE})
+# With PRD-307's two: a call the workspace's own spending limit stopped ends the work the same way.
+CREDIT_STOP_CODES = frozenset({CREDITS_EXHAUSTED_CODE, KEY_REFUSED_CODE, MODEL_UNPRICED_CODE}) | SPENDING_STOP_CODES
 
 FUNDED_BY_OWN_KEY = "own_key"
 FUNDED_BY_CREDITS = "credits"
