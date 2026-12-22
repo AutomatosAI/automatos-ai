@@ -24,7 +24,7 @@ from core.auth.hybrid import get_request_context_hybrid  # noqa: E402
 from core.auth.pairing import hash_secret  # noqa: E402
 from core.auth.principal import MOBILE_DEVICE_CLAIM_SOURCE  # noqa: E402
 from core.database.database import get_db  # noqa: E402
-from services.mobile import device_audit, devices, edition_change, pairing, sign_in_codes, token_age  # noqa: E402
+from services.mobile import devices, edition_change, pairing, sign_in_codes, token_age  # noqa: E402
 
 SETTING = "ENTERPRISE_DEVICE_TOKEN_MAX_AGE_DAYS"
 NOW = datetime(2026, 12, 22, 12, 0, tzinfo=timezone.utc)
@@ -59,6 +59,9 @@ def _row(**overrides):
 
 
 class _FakeDb:
+    def add(self, _row):
+        return None
+
     def commit(self):
         return None
 
@@ -91,7 +94,6 @@ def _client(monkeypatch, edition: str, *, ctx=None) -> TestClient:
     monkeypatch.setattr(config, "LOCAL_REMOTE_ACCESS", "paired")
     monkeypatch.setattr(devices_api, "_rate_store", SimpleNamespace(check=lambda *a, **k: (True, 100, 99, 600)))
     monkeypatch.setattr(edition_change, "_status", edition_change.CONFIRMED)
-    monkeypatch.setattr(device_audit, "records_devices", lambda: False)
     app = FastAPI()
     app.include_router(devices_api.router)
     app.dependency_overrides[get_db] = _FakeDb
