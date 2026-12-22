@@ -1,6 +1,6 @@
 # PRD-307: FinOps Hard Budgets, Model-Role Governance, AI Gateway Attribution & Partner Scale
 
-**Status:** Draft for review, 13 Dec 2026. Decisions D1 to D12 (§9) carry recommendations and await owner approval (`[?]`).
+**Status:** Wave 1 approved and in build, 22 Dec 2026 (D1 and D2 as recommended; §10 is the build contract). Waves 2 to 4 are still a draft: D3 to D12 (§9) await owner approval (`[?]`).
 **Owner:** Dave · **Reviewer:** Gerard
 **Grounded on:** `automatos-ai` `main @ 6fb3d0ca5` (plus companion bugfix PR `#1936` and open PR `#1522` for `PRD-274` §8), read on 13 Dec 2026. Numbered `PRD-307` (next free number after `PRD-303` in open PR `#1934`, and draft `PRD-304`–`PRD-306`).
 **Labels:** **[T]** verified in `automatos-ai` code at `6fb3d0ca5`; **[S]** verified empirically in local/cloud spike (`spike/exp-010-external-ai-gateway` @ `8b0c89de3`); **[I]** intended, to be built under this PRD; **[?]** open for owner decision.
@@ -156,8 +156,8 @@ Automatos already ships strong primitives for LLM execution (`PRD-223`, `PRD-284
 
 | # | Decision | Recommendation | Status |
 |---|---|---|---|
-| **D1** | Where should `WorkspaceBudget` live — Apache-2.0 Core or `automatos-enterprise`? | **Apache-2.0 Core** (reconciled with `#1522`'s `PRD-274` cap); multi-workspace `OrgBudget` rollups live in `automatos-enterprise` | **[?]** |
-| **D2** | How should `budgets/gate.py` handle DB lookup errors without blocking unbudgeted installs? | Cache `has_budget` per workspace (`30 s` TTL, invalidated on `PUT /budget`): **fail closed (`503`)** when `has_budget=True` and `fail_closed_on_error=True`; configurable cold-start behavior (`BUDGET_GATE_FAIL_CLOSED_ON_COLD_ERROR`, default `false` on local, `true` on enterprise) | **[?]** |
+| **D1** | Where should `WorkspaceBudget` live — Apache-2.0 Core or `automatos-enterprise`? | **Apache-2.0 Core** (reconciled with `#1522`'s `PRD-274` cap); multi-workspace `OrgBudget` rollups live in `automatos-enterprise` | **Approved, 22 Dec 2026** |
+| **D2** | How should `budgets/gate.py` handle DB lookup errors without blocking unbudgeted installs? | Cache `has_budget` per workspace (`30 s` TTL, invalidated on `PUT /budget`): **fail closed (`503`)** when `has_budget=True` and `fail_closed_on_error=True`; configurable cold-start behavior (`BUDGET_GATE_FAIL_CLOSED_ON_COLD_ERROR`, default `false` on local, `true` on enterprise) | **Approved, 22 Dec 2026** |
 | **D3** | Flip enterprise default of `WORKSPACE_KEYS_ALLOWED` to `false` via `EditionCapabilities.workspace_keys_default`? | **Yes** (with explicit upgrade release note requiring BYOK enterprise installs to pin `WORKSPACE_KEYS_ALLOWED=true`) | **[?]** |
 | **D4** | Multi-provider lock configuration format? | Add `ENTERPRISE_LLM_PROVIDERS` (comma-separated) while retaining `ENTERPRISE_LLM_PROVIDER` (`config.py:768`) as single-value alias | **[?]** |
 | **D5** | Header values for `X-Automatos-Actor` & MCP-Out attachment? | **Opaque IDs only** (`user:<id>`, `server_key:<id>`, `autonomous:<source>`); attach to MCP-Out servers **only** when explicitly opted in per connector | **[?]** |
@@ -168,3 +168,44 @@ Automatos already ships strong primitives for LLM execution (`PRD-223`, `PRD-284
 | **D10** | Should `sync-roster` overwrite workspace-edited agent prompts? | **No by default** (additive + untouched-hash updates only; explicit `force=true` flag for full reset) | **[?]** |
 | **D11** | Partner tool rate limits without Redis? | Redis sliding window when `REDIS_URL` is configured; clean fallback to process-local limiter on single-node/`:lite` installs | **[?]** |
 | **D12** | Entra Agent ID OBO token exchange? | **Defer** (Pod Workload Identity + attribution headers cover both interactive and unattended runs) | **[?]** |
+
+---
+
+## 10. Wave 1 build contract (22 Dec 2026)
+
+Where this section and §4.1 differ, this section holds. It was checked against `main @ 7f8696b9a`.
+
+### 10.1 What a person gets
+
+An owner or admin opens **Settings → Limits**, sets a daily limit, a monthly limit or both in US dollars, and chooses what happens at the limit: **stop** or **only warn**. The card shows spend so far today and this month against each limit. The workspace's owners and admins are told at 50%, 80% and 95%, and when work stops. At the limit, the next model call is refused with a message that names the limit, the amount spent, when it resets and where to change it.
+
+### 10.2 How it fits the decisions already made
+
+- **PRD-293 D27 stands: no limit by default.** A workspace with no row in `workspace_budgets` behaves exactly as it does today, and no migration creates a row.
+- **`daily_spend_guard.py` keeps its rule that a person's chat is never blocked.** That guard is the operator's, for the whole install, and is unchanged. A workspace limit is different because the workspace's own manager chose **stop**, so it covers every lane, chat included. The form says so before saving.
+- **The periods are UTC calendar days and months.** The operator's guard keeps its own spend day (`SPEND_DAY_START_HOUR`). The card states the reset time, so the two are not confused.
+- **`task_token_budget` and the credit gate stay as they are.** Whichever limit is reached first stops the call.
+
+### 10.3 Rules the build must hold
+
+1. **One gate.** The check runs in `LLMManager._credit_gate`, beside `before_platform_call`. It applies to a workspace's own keys and to editions that do not bill, which the credit gate lets through.
+2. **Settled from the ledger's own write.** `UsageTracker.track` adds the call's cost to `workspace_budget_spend` in the same transaction as its `llm_usage` row, so the two cannot disagree.
+3. **A limit set mid-period counts what was already spent.** Saving a first limit fills the current day and month from `llm_usage`.
+4. **Reservations.** A call on a limited workspace reserves its estimate and releases it in `finally`, on success, failure and cancellation. A reservation left by a crash expires after `RESERVATION_TTL_SECONDS`. Reserving is atomic per workspace, so parallel calls cannot all pass on the same remaining amount.
+5. **No cost for a workspace with no limit.** Its answer is cached for 30 seconds. A save clears the cache in the process that served it; other processes see the change within 30 seconds, and the form says so.
+6. **Failure (D2).** With a limit known and `fail_closed_on_error` on, a failed read refuses the call with `503 budget_check_unavailable`. On a cold start with nothing known, `BUDGET_GATE_FAIL_CLOSED_ON_COLD_ERROR` decides: `false` on local and hosted, `true` on enterprise.
+7. **Unpriced calls are counted and shown.** A call with no known price cannot count towards a dollar limit. The card says how many there were.
+8. **Work that stops is not lost.** A board ticket, Mission or Playbook step that meets the limit is held with the reason, using the existing spend hold where it applies, and is not marked as a success. Held tickets are released when the limit is raised or the period turns over.
+9. **Who may change it.** Reading needs `members:read`. Changing needs `workspace:manage` and step-up, is refused to server keys and agents, and is audited.
+10. **Notices** go through `NotificationDispatcher`, once per threshold per period.
+
+### 10.4 Not in this pull request
+
+- **A dollar limit per product workspace** (`monthly_budget_usd`, §4.1 item 1). It extends the route in #1522, which is open and not on `main`. A product's workspace is a workspace, so its own manager can already set the limit above.
+- **`alert_webhook_url`.** Workspaces already have webhook, Slack and Telegram destinations for notices; a second address for one kind of notice would duplicate them.
+
+### 10.5 Done when
+
+- Real-database tests cover: chat, `/execute`, MCP and board work stopping at the limit; warn-only never stopping; ten parallel calls overshooting by at most one call; release on error and on cancellation; expiry of a leaked reservation; a first limit counting earlier spend; the day and month turning over; both failure modes; server-key refusal; step-up; and one workspace never seeing another's limit or spend.
+- A workspace with no limit makes no additional query per call once cached, shown by a query count.
+- Frontend tests cover the card with no limit, under, near, at and over the limit, for a manager and for a viewer.
