@@ -58,6 +58,7 @@ ALLOW_LIST: Set[str] = {
     "platform_create_playbook",
     "platform_create_mission",
     "platform_create_blueprint",
+    "platform_create_room",  # PRD-312 US-312-02: RBAC-checked against rooms:create for the driving human; no existing target to scope
     # Workspace / memory writes — not hierarchy-scoped.
     "platform_store_memory",
     "platform_delete_memory",

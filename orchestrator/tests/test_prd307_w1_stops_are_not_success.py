@@ -123,11 +123,12 @@ def test_a_channels_answer_is_sent_as_before(the_run, monkeypatch):
 # ── a webhook and an app's trigger ──────────────────────────────────────────
 
 def test_a_webhook_answers_an_error_with_its_code_and_the_channel_hears_no_figures():
-    from api.webhooks import _extract_response_text, _how_it_ended
+    from api.webhook_routing import how_it_ended
+    from api.webhooks import _extract_response_text
 
-    assert _how_it_ended(STOPPED) == {"status": "error", "error": SENTENCE, "error_code": BUDGET_EXCEEDED_CODE}
+    assert how_it_ended(STOPPED) == {"status": "error", "error": SENTENCE, "error_code": BUDGET_EXCEEDED_CODE}
     assert _extract_response_text(STOPPED) == VISITOR_MESSAGE
-    assert _how_it_ended(ANSWERED) == {"status": "completed"}
+    assert how_it_ended(ANSWERED) == {"status": "completed"}
     assert _extract_response_text(ANSWERED) == "Here is the digest."
 
 

@@ -13,7 +13,8 @@
         "platform_search_memory",
         "platform_store_memory",
         "platform_create_mission",
-        "platform_create_task"
+        "platform_create_task",
+        "platform_create_room"
       ],
       "quick_prompts": [
         {"text": "What can you do from here?"},

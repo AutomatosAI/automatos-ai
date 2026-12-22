@@ -1,5 +1,5 @@
 {
-  "route_count": 1192,
+  "route_count": 1195,
   "routes": [
     {
       "method": "GET",
@@ -784,6 +784,14 @@
     {
       "method": "GET",
       "path": "/api/channels/platforms"
+    },
+    {
+      "method": "POST",
+      "path": "/api/channels/slack/oauth/callback"
+    },
+    {
+      "method": "POST",
+      "path": "/api/channels/slack/oauth/start"
     },
     {
       "method": "DELETE",
@@ -4096,6 +4104,10 @@
     {
       "method": "POST",
       "path": "/api/webhooks/recipe/{webhook_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/webhooks/slack/events"
     },
     {
       "method": "GET",

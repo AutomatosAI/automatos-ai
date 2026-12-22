@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 
 from channels.drivers import ChannelDriver, UnknownPlatform, get_driver
 from channels.facts import ACTIVE, DEFAULT_MODE, clean_error
+from channels.slack_app.tokens import is_shared_app
 from config import config
 from core.auth.principal import resolve_user_pk
 from core.models.workspaces import Workspace
@@ -116,10 +117,12 @@ def _receiving(row: Any) -> Optional[ReceivingChannel]:
         driver = get_driver(row.platform)()
     except UnknownPlatform:
         return None
-    if not driver.receives_at_workspace_address:
+    config_of_row = _config_of(row.config)
+    # PRD-314: the shared Slack app's events arrive at its own address, so this one's change is no concern.
+    if not driver.receives_at_workspace_address or is_shared_app(config_of_row):
         return None
     name = driver.display_name or str(row.platform).title()
-    return ReceivingChannel(str(row.id), row.platform, name, _config_of(row.config), driver)
+    return ReceivingChannel(str(row.id), row.platform, name, config_of_row, driver)
 
 
 def receiving_channels(db: Session, workspace_id: Any) -> Tuple[ReceivingChannel, ...]:

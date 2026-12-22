@@ -245,7 +245,11 @@ def test_the_install_route_copies_no_timer_or_trigger(shop):
     try:
         ctx = RequestContext(workspace_id=UUID(shop.ws), auth_type="clerk",
                              user=UserContext(id="t299w4-owner", clerk_user_id="clerk-t299w4-owner"))
-        answer = asyncio.run(install_recipe_from_marketplace(recipe_id=shop.listed, ctx=ctx, db=s))
+        from starlette.requests import Request
+
+        answer = asyncio.run(install_recipe_from_marketplace(
+            recipe_id=shop.listed, request=Request({"type": "http", "headers": []}), ctx=ctx, db=s,
+        ))
     finally:
         s.close()
     assert answer["success"] is True and answer["message"] == f"Market menu {shop.tag} installed successfully"

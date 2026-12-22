@@ -204,9 +204,10 @@ STARTS_WORK_ELSEWHERE = frozenset({
     "platform_connect_channel", "platform_start_channel", "platform_scan_business_site", "platform_install_package",
     "platform_install_marketplace_agent",
     # a Playbook's edit (it can set its timer), a Socials post's render or approval, a question whose answer
-    # re-opens a ticket, a project's push-driven reindex
+    # re-opens a ticket, a project's push-driven reindex, or spawning a new room from inside a room
     "platform_update_playbook", "platform_create_social_post", "platform_update_social_post",
     "platform_submit_social_post", "platform_ask_human", "platform_codegraph_set_auto_reindex",
+    "platform_create_room",
 })
 # Refused: what changes what later work does on its own: instructions kept where a later run follows them (an
 # agent's, a skill, a Playbook and its steps, a template, the brand kit, the Socials topics, onboarding,

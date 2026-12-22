@@ -71,6 +71,8 @@ export const UNKNOWN_ERROR = 'Unknown error'
 export const BACK_TO_LIST = 'Channels'
 export const OPEN_LINE = 'Connected to this workspace.'
 export const CONNECT_LINE = 'Not connected yet. Fill in what the platform gave you, then connect.'
+/** Where Add to Slack is offered above the form (PRD-314). */
+export const NOT_CONNECTED_LINE = 'Not connected yet.'
 export const CONNECTION_TITLE = 'Connection'
 export function connectionLine(name: string): string {
   return `How Automatos reaches ${name}.`

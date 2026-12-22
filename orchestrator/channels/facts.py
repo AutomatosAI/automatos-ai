@@ -36,6 +36,7 @@ from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional, Tupl
 from sqlalchemy import text
 
 from channels.drivers import UnknownPlatform, get_driver
+from channels.slack_app.tokens import is_shared_app, waits_for_add_to_slack
 from core.models.secret_set import secret_set_values
 from core.monitoring.request_log_guard import REDACTED, without_paths
 from services.ingress_gate import trigger_mode_of
@@ -234,10 +235,17 @@ def last_test_of(row: Any) -> Optional[Dict[str, Any]]:
     return {"ok": bool(row.last_test_ok), "at": _iso(row.last_test_at)}
 
 
+def needs_reconnect(config: Any, status: str) -> bool:
+    """Whether "Add to Slack" is what brings the channel back (PRD-314 §4.5): one of the shared app whose
+    token is gone, because the app was removed in Slack, or no longer works."""
+    return waits_for_add_to_slack(config) or (is_shared_app(config) and status == ERROR)
+
+
 def channel_view(row: Any, status: str, address_shown: bool, notified: Mapping[str, Tuple[str, ...]],
                  questions_platform: Optional[str]) -> Dict[str, Any]:
     """One row of ``LIST_CHANNELS`` as ``GET /api/channels`` answers it. No credential leaves: of the
-    config only ``trigger_mode`` (PRD-225 US-006), and the error text cleaned of every secret."""
+    config only ``trigger_mode`` (PRD-225 US-006), and the error text cleaned of every secret.
+    ``shared_app``: connected with "Add to Slack"."""
     return {
         "id": str(row.id),
         "platform": row.platform,
@@ -258,6 +266,8 @@ def channel_view(row: Any, status: str, address_shown: bool, notified: Mapping[s
         "created_at": _iso(row.created_at),
         "set_at": _iso(row.set_at),
         "set_by_name": row.set_by_name,
+        "shared_app": is_shared_app(row.config),
+        "reconnect": needs_reconnect(row.config, status),
     }
 
 

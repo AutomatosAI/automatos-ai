@@ -3,8 +3,11 @@
 /**
  * PRD-293 US-407 — Disconnect (a channel on a served platform) or Remove (one on a platform no longer served)
  * asks once, then sends today's request, `DELETE /api/channels/{id}`, as an action made at once. On success the
- * box closes and the list is read again; a refusal keeps the box open and says why.
+ * box closes and the list is read again; a refusal keeps the box open and says why. When something is left to do
+ * on the platform (PRD-314: Slack did not confirm the disconnect), the server's words stay up until dismissed.
  */
+import { toast } from 'sonner'
+
 import { Button } from '@/components/ui/button'
 import {
   Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
@@ -36,7 +39,10 @@ export function RemoveChannelDialog({ open, channelId, name, served, actions, on
     onClose()
   }
   const confirm = async () => {
-    const removed = await save.run(async () => { await actions.remove.mutateAsync(channelId) })
+    const removed = await save.run(async () => {
+      const answer = await actions.remove.mutateAsync(channelId)
+      if (answer?.notice) toast.warning(answer.notice, { duration: Infinity, closeButton: true })
+    })
     if (!removed) return
     close()
     onRemoved?.()

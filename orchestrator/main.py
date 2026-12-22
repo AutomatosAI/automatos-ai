@@ -961,7 +961,7 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
     # traceparent/tracestate (PRD-256 O2a): a browser that starts a trace can continue it here.
     allow_headers=["Content-Type", "Authorization", "X-API-Key", "X-Workspace-ID", "X-Request-ID",
-                   "traceparent", "tracestate"],
+                   "X-Automatos-Cloud-Review-Token", "traceparent", "tracestate"],
     expose_headers=["X-Request-ID", "X-Routing-Agent-ID", "X-Routing-Confidence", "X-Routing-Type", "X-Routing-Reasoning", "X-Routing-Request-ID", *ROOM_HEADERS],
 )
 
@@ -1013,6 +1013,8 @@ PATH_BODY_LIMITS = {
     SPEECH_ROUTE: SPEECH_MAX_BODY_BYTES,
     # PRD-295 S2.4: exact-path connector webhook receiver, stream-capped to 1 MB.
     "/api/connectors/webhook": 1_000_000,
+    # PRD-314: the shared Slack app's events, counted on the wire: the signature needs the whole body.
+    "/api/webhooks/slack/events": 1_000_000,
     # PRD-296 S1.1: Zero-Token Git Branch-Guard Proxy, stream-capped to 50 MiB packfiles.
     "/api/git-proxy/": 50 * 1024 * 1024,
     # PRD-273 Wave 2: .automatos-workspace browser uploads up to WORKSPACE_IMPORT_MAX_UPLOAD_MB + multipart overhead.

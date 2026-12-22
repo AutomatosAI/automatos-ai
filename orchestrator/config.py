@@ -912,6 +912,12 @@ class Config:
     GITHUB_APP_PRIVATE_KEY: str = os.getenv("GITHUB_APP_PRIVATE_KEY", "")
     GITHUB_APP_INSTALLATION_ID: str = os.getenv("GITHUB_APP_INSTALLATION_ID", "")
 
+    # PRD-314: the shared Slack app behind "Add to Slack" (docs/runbooks/slack-app.md). The button shows only
+    # when all three are set. The secret and the signing secret are credentials, never logged.
+    SLACK_CLIENT_ID: str = os.getenv("SLACK_CLIENT_ID", "").strip()
+    SLACK_CLIENT_SECRET: str = os.getenv("SLACK_CLIENT_SECRET", "").strip()
+    SLACK_SIGNING_SECRET: str = os.getenv("SLACK_SIGNING_SECRET", "").strip()
+
     # Webhooks / Widgets
     WEBHOOK_SECRET: str = os.getenv("WEBHOOK_SECRET")
     # PRD-266 US-016b: the Automatos moderation inbox for content reports. SaaS only
@@ -1212,6 +1218,9 @@ class Config:
     # setting (core/monitoring/log_settings.py), and empty is the default.
     LOG_FORMAT: str = os.getenv("LOG_FORMAT", "")
     LOG_LEVEL: str = os.getenv("LOG_LEVEL", "")
+    # #1659: DEBUG logs are clamped to INFO on enterprise and saas unless explicitly opted in.
+    from core.monitoring.log_settings import is_truthy as _is_truthy  # noqa: PLC0415
+    ALLOW_DEBUG_LOGS: bool = _is_truthy(os.getenv("ALLOW_DEBUG_LOGS", "false"))
     # Log relay client (core/monitoring/automatos_logging.py).
     # PRD-176 F068: local-safe default host + OFF by default. SaaS points this at
     # log-relay.railway.internal and sets LOG_RELAY_ENABLED=true via env; a fresh
@@ -1867,6 +1876,9 @@ class Config:
     # The share of new traces kept (0.0–1.0); a request whose caller sampled it follows the caller.
     # Kept as text and parsed when tracing starts, so a bad value can never stop a boot (otel.py).
     OTEL_TRACES_SAMPLER_RATIO: str = os.getenv("OTEL_TRACES_SAMPLER_RATIO", "1.0")
+    # Comma-separated hostnames or host:port entries allowed to receive W3C traceparent/tracestate
+    # on outbound HTTP calls, in addition to Automatos's own internal service URLs (#1113).
+    OTEL_PROPAGATE_TO_HOSTS: str = os.getenv("OTEL_PROPAGATE_TO_HOSTS", "")
 
     # =============================================================================
     # OBJECT STORAGE (S3 / MinIO) + AWS S3 VECTORS (PRD-42: Cloud Document Sync)

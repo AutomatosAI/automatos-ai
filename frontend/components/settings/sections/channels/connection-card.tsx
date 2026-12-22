@@ -21,6 +21,7 @@ import {
   CONNECTION_TITLE, COPIED, COPY, LAST_ERROR_LABEL, MODE_LABEL, SECRET_HELP, WEBHOOK_URL_LABEL, connectionLine,
   webhookUrlHelp,
 } from './copy'
+import { SLACK_APP_LABEL, SLACK_APP_VALUE } from './slack-connect'
 
 /** A stored channel's secret is drawn read-only, so its save is never called. */
 const KEEPS_STORED_VALUE = (): Promise<void> => Promise.resolve()
@@ -49,7 +50,8 @@ export interface ConnectionCardProps {
 export function ConnectionCard({ channel, platform, name, readOnly }: ConnectionCardProps) {
   return (
     <SettingsCard alwaysOpen title={CONNECTION_TITLE} description={connectionLine(name)} testId="channel-connection">
-      {(platform?.required_config ?? []).map((field) => (
+      {channel.shared_app && <SettingRow label={SLACK_APP_LABEL} readOnly value={SLACK_APP_VALUE} testId="channel-slack-app" />}
+      {(channel.shared_app ? [] : platform?.required_config ?? []).map((field) => (
         <SecretField
           key={field.key} label={field.label} help={SECRET_HELP} isSet readOnly
           setAt={channel.set_at} setBy={channel.set_by_name} onSave={KEEPS_STORED_VALUE} testId={`channel-secret-${field.key}`}

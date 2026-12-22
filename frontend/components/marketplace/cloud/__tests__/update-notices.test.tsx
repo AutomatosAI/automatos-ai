@@ -76,8 +76,8 @@ const HEADER = {
   version: '1.2.0', syncedAt: SYNCED, trust: 'reviewed' as const, publisher: 'Cloud Publisher', unresolved: [],
 }
 
-const AGENT: AgentDisclosure = {
-  ...HEADER, kind: 'agent', name: 'Ledger Helper',
+const AGENT: AgentDisclosure & { review_token: string } = {
+  ...HEADER, kind: 'agent', name: 'Ledger Helper', review_token: 'agent-update.sig',
   prompt: { source: 'custom', text: 'You keep the books.', personaName: null },
   model: null, apps: [], skills: [], plugins: [],
 }
@@ -89,7 +89,8 @@ const PLUGIN: PluginDisclosure = {
 }
 
 const PLAYBOOK = {
-  ...HEADER, kind: 'playbook', name: 'Month End Close', steps: [], agents: [], apps: [],
+  ...HEADER, kind: 'playbook', name: 'Month End Close', review_token: 'playbook-update.sig',
+  steps: [], agents: [], apps: [],
 }
 
 function json(body: unknown, status = 200): Response {
@@ -99,7 +100,7 @@ function json(body: unknown, status = 200): Response {
 /** What GET /updates answers; an install takes its item's notice off, as a copy at the new version would. */
 let updatesAnswer: unknown
 /** When set, every install fails on the server. */
-let installsFail = false
+let installsFail: false | 'server' | 'stale' = false
 
 function disclosureOf(path: string): unknown {
   if (path.endsWith('/items/agent/7/disclosure')) return AGENT
@@ -109,6 +110,9 @@ function disclosureOf(path: string): unknown {
 }
 
 function installed(path: string): Response {
+  if (installsFail === 'stale') {
+    return json({ detail: { code: 'cloud_disclosure_required', message: 'Review it again.' } }, 403)
+  }
   if (installsFail) return json({ detail: 'The install failed.' }, 500)
   const kind = path.includes('/workflow-recipes/') ? 'playbook' : 'agent'
   const { updates } = updatesAnswer as { updates: CloudUpdate[] }
@@ -228,6 +232,8 @@ describe('Add from a notice', () => {
 
     await waitFor(() => expect(installsSent()).toHaveLength(1))
     expect(installsSent()[0].endsWith('/api/marketplace/items/7/install')).toBe(true)
+    const installCall = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')
+    expect((installCall?.[1]?.headers as Record<string, string>)['X-Automatos-Cloud-Review-Token']).toBe('agent-update.sig')
     // The gate took the allowance: it never read the Cloud items to ask again.
     expect(requested('/api/marketplace/cloud-sync/items')).toEqual([])
     await waitFor(() => expect(screen.queryByTestId('cloud-disclosure')).not.toBeInTheDocument())
@@ -250,7 +256,7 @@ describe('Add from a notice', () => {
   })
 
   it('keeps the review open when the install fails, and Add can be pressed again', async () => {
-    installsFail = true
+    installsFail = 'server'
     renderLayer()
 
     fireEvent.click(within(await noticeFor('Ledger Helper')).getByTestId('cloud-update-review'))
@@ -261,6 +267,18 @@ describe('Add from a notice', () => {
     expect(screen.getByTestId('cloud-disclosure')).toBeInTheDocument()
     expect(screen.getByText(newerVersionLine('Ledger Helper'))).toBeInTheDocument()
     expect(requested('/api/marketplace/cloud-sync/items')).toEqual([])
+  })
+
+  it('closes the review and refetches on a 403 stale disclosure token', async () => {
+    installsFail = 'stale'
+    renderLayer()
+
+    fireEvent.click(within(await noticeFor('Ledger Helper')).getByTestId('cloud-update-review'))
+    fireEvent.click(await screen.findByTestId('cloud-disclosure-add'))
+
+    await waitFor(() => expect(installsSent()).toHaveLength(1))
+    await waitFor(() => expect(screen.queryByTestId('cloud-disclosure')).not.toBeInTheDocument())
+    expect(screen.getByText(newerVersionLine('Ledger Helper'))).toBeInTheDocument()
   })
 })
 

@@ -42,13 +42,13 @@ def oldest_channel_id(db: Session, workspace_id: Any, platform: str) -> Optional
     return str(row.id) if row is not None else None
 
 
-def count_inbound(workspace_id: Any, platform: str) -> None:
-    """Count one message on the workspace's channel for ``platform``, on a session of its own, closed after.
+def count_inbound(workspace_id: Any, platform: str, channel_id: Optional[str] = None) -> None:
+    """Count one message on ``channel_id``, or the workspace's oldest channel for ``platform``, on a session of its own, closed after.
     Best effort: a failure is logged and never raised."""
     db: Optional[Session] = None
     try:
         db = _open_session()
-        channel_id = oldest_channel_id(db, workspace_id, platform)
+        channel_id = channel_id or oldest_channel_id(db, workspace_id, platform)
         if channel_id is not None:
             record_channel_activity(db, channel_id)
     except Exception:  # noqa: BLE001 — the count is best effort; the message goes on
@@ -58,11 +58,14 @@ def count_inbound(workspace_id: Any, platform: str) -> None:
             db.close()
 
 
-async def record_inbound_activity(workspace_id: Any, platform: Optional[str], body: Any) -> None:
-    """Count an accepted inbound message with text on its channel, off the event loop."""
+async def record_inbound_activity(workspace_id: Any, platform: Optional[str], body: Any,
+                                  channel_id: Optional[str] = None) -> None:
+    """Count an accepted inbound message with text on its channel, off the event loop: ``channel_id`` when the
+    message names its connection (PRD-314's shared Slack app), else the platform's oldest."""
     if not platform or not isinstance(body, dict) or not extract_inbound_text(body).strip():
         return
-    await asyncio.to_thread(count_inbound, workspace_id, platform)
+    named = (channel_id,) if channel_id else ()
+    await asyncio.to_thread(count_inbound, workspace_id, platform, *named)
 
 
 __all__ = ["count_inbound", "oldest_channel_id", "record_inbound_activity"]

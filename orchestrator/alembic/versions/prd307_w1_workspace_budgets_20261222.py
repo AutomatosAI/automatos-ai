@@ -4,14 +4,14 @@ Expand-only. Four new tables and no rows: a workspace has no limit until a perso
 models built already (``create_all``) keeps its tables and gets the index if it is missing.
 
 Revision ID: prd307_w1_workspace_budgets_20261222
-Revises: prd311_w1_allow_agent_read_20261216
+Revises: prd314_slack_team_id_20261222
 """
 from __future__ import annotations
 
 from alembic import op
 
 revision = "prd307_w1_workspace_budgets_20261222"
-down_revision = "prd311_w1_allow_agent_read_20261216"
+down_revision = "prd314_slack_team_id_20261222"
 branch_labels = None
 depends_on = None
 

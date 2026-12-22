@@ -73,7 +73,7 @@ def _setup_in_a_fresh_process(**settings) -> subprocess.CompletedProcess:
         "print(logging.getLevelName(root.level))\n"
         "print(','.join(logging.getLevelName(logging.getLogger(n).level) for n in ('uvicorn', 'uvicorn.error', 'uvicorn.access')))\n"
     )
-    env = {**{k: v for k, v in os.environ.items() if k not in ("LOG_FORMAT", "LOG_LEVEL")}, **settings}
+    env = {**{k: v for k, v in os.environ.items() if k not in ("LOG_FORMAT", "LOG_LEVEL", "AUTH_EDITION", "ALLOW_DEBUG_LOGS")}, **settings}
     return subprocess.run([sys.executable, "-c", script], cwd=ORCH, env=env, capture_output=True, text=True,
                           timeout=120)
 
@@ -88,8 +88,12 @@ def test_start_up_goes_on_with_one_warning_on_a_value_it_cannot_use(name):
     assert PLANTED not in done.stderr + done.stdout
 
 
-@pytest.mark.parametrize("settings, level", [({}, "INFO"), ({"LOG_LEVEL": ""}, "INFO"),
-                                             ({"LOG_LEVEL": "warning"}, "WARNING"), ({"LOG_LEVEL": "DEBUG"}, "DEBUG")])
+@pytest.mark.parametrize("settings, level", [
+    ({}, "INFO"),
+    ({"LOG_LEVEL": ""}, "INFO"),
+    ({"LOG_LEVEL": "warning"}, "WARNING"),
+    ({"LOG_LEVEL": "DEBUG", "AUTH_EDITION": "local"}, "DEBUG"),
+])
 def test_log_level_sets_the_level_and_unset_is_info(settings, level):
     done = _setup_in_a_fresh_process(**settings)
     assert done.returncode == 0, done.stderr[-2000:]
@@ -115,8 +119,8 @@ print('|'.join(r.getMessage() for r in shipped))
 
 @pytest.mark.parametrize("log_format_value", ["text", "json"])
 def test_at_debug_the_sdks_and_credential_handling_write_no_debug_line(log_format_value):
-    env = {**{k: v for k, v in os.environ.items() if k not in ("LOG_FORMAT", "LOG_LEVEL")},
-           "LOG_LEVEL": "DEBUG", "LOG_FORMAT": log_format_value}
+    env = {**{k: v for k, v in os.environ.items() if k not in ("LOG_FORMAT", "LOG_LEVEL", "AUTH_EDITION", "ALLOW_DEBUG_LOGS")},
+           "LOG_LEVEL": "DEBUG", "LOG_FORMAT": log_format_value, "AUTH_EDITION": "local"}
     done = subprocess.run([sys.executable, "-W", "ignore", "-c", HELD], cwd=ORCH, env=env, capture_output=True,
                           text=True, timeout=120)
     assert done.returncode == 0, done.stderr[-2000:]

@@ -1,10 +1,10 @@
 """PRD-256 O2a (#847): the server span's children — SQL, Redis, outbound HTTP, AWS.
 
 On: one client span per SQL statement, Redis command, HTTP request and AWS call,
-under the request that made it; ``traceparent`` goes out with every HTTP request
-(the workspace worker continues the trace in O2b); no query value, Redis
-argument or SQL bound value reaches the collector. Off: nothing is instrumented.
-Spans go to an in-memory exporter; each test undoes the instrumentation.
+under the request that made it; ``traceparent`` goes out only to allowlisted
+internal hosts (#1113; the workspace worker continues the trace in O2b); no query
+value, Redis argument or SQL bound value reaches the collector. Off: nothing is
+instrumented. Spans go to an in-memory exporter; each test undoes the instrumentation.
 """
 from __future__ import annotations
 
@@ -138,13 +138,14 @@ def _leaks(finished):
     return [(s.name, k) for s in finished for k, v in s.attributes.items() if SECRET in str(v)]
 
 
-def test_an_outbound_request_is_a_child_span_that_carries_traceparent(spans, http_server):
+def test_an_outbound_request_is_a_child_span_that_carries_traceparent(spans, http_server, monkeypatch):
     import httpx
     from opentelemetry import trace
     from opentelemetry.trace import SpanKind
 
     exporter, _ = spans
     base, seen = http_server
+    monkeypatch.setattr(otel.config, "WORKER_INTERNAL_URL", base, raising=False)
     with trace.get_tracer("t").start_as_current_span("GET /api/agents/") as parent:
         assert httpx.get(f"{base}/v1/models?key={SECRET}&page=2").status_code == 200
 
@@ -162,7 +163,8 @@ def test_an_outbound_request_is_a_child_span_that_carries_traceparent(spans, htt
 
 
 def test_a_model_call_through_the_openai_sdk_is_a_client_span_too(spans, http_server):
-    """#1112: openai 3.x sends through httpx2, which the httpx instrumentation doesn't patch."""
+    """#1112: openai 3.x sends through httpx2, which the httpx instrumentation doesn't patch.
+    #1113: external model providers never receive traceparent/tracestate."""
     import openai
     from opentelemetry import trace
     from opentelemetry.trace import SpanKind
@@ -175,13 +177,14 @@ def test_a_model_call_through_the_openai_sdk_is_a_client_span_too(spans, http_se
     assert reply.choices[0].message.content == "ok"
     [call] = [s for s in exporter.get_finished_spans() if s.kind == SpanKind.CLIENT]
     assert call.parent.span_id == parent.get_span_context().span_id
-    assert seen[0] and seen[0].split("-")[1] == format(parent.get_span_context().trace_id, "032x")
+    assert seen == [None]
     assert call.attributes["http.url"].endswith("/v1/chat/completions?key=REDACTED")
     assert _leaks(exporter.get_finished_spans()) == []
 
 
 def test_an_async_model_call_through_the_openai_sdk_is_a_client_span_too(spans, http_server):
-    """The embedding clients (and any async caller) use AsyncOpenAI: httpx2's async transport."""
+    """The embedding clients (and any async caller) use AsyncOpenAI: httpx2's async transport.
+    #1113: external model providers never receive traceparent/tracestate."""
     import openai
     from opentelemetry import trace
     from opentelemetry.trace import SpanKind
@@ -199,8 +202,65 @@ def test_an_async_model_call_through_the_openai_sdk_is_a_client_span_too(spans, 
     parent = asyncio.run(call())
     [span] = [s for s in exporter.get_finished_spans() if s.kind == SpanKind.CLIENT]
     assert span.parent.span_id == parent.get_span_context().span_id
-    assert seen[0] and seen[0].split("-")[1] == format(parent.get_span_context().trace_id, "032x")
+    assert seen == [None]
     assert span.attributes["http.url"].endswith("?key=REDACTED") and _leaks(exporter.get_finished_spans()) == []
+
+
+def test_a_redirect_from_internal_to_external_strips_traceparent(spans, http_server, monkeypatch):
+    """#1113: a 302 from an allowlisted internal host to an external host sends traceparent
+    only on the internal hop, never on the redirected external hop."""
+    import httpx
+    from opentelemetry import trace
+
+    exporter, _ = spans
+    external_base, external_seen = http_server
+
+    class RedirectHandler(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            internal_seen.append(self.headers.get("traceparent"))
+            self.send_response(302)
+            self.send_header("Location", f"{external_base}/target")
+            self.end_headers()
+
+    internal_seen = []
+    internal_server = ThreadingHTTPServer(("127.0.0.1", 0), RedirectHandler)
+    threading.Thread(target=internal_server.serve_forever, daemon=True).start()
+    try:
+        internal_base = f"http://127.0.0.1:{internal_server.server_port}"
+        monkeypatch.setattr(otel.config, "WORKER_INTERNAL_URL", internal_base, raising=False)
+        with trace.get_tracer("t").start_as_current_span("GET /redirect") as parent:
+            with httpx.Client(follow_redirects=True) as client:
+                assert client.get(f"{internal_base}/start").status_code == 200
+        trace_id = format(parent.get_span_context().trace_id, "032x")
+        assert len(internal_seen) == 1 and internal_seen[0] and internal_seen[0].split("-")[1] == trace_id
+        assert external_seen == [None]
+        assert exporter.get_finished_spans()
+    finally:
+        internal_server.shutdown()
+        internal_server.server_close()
+
+
+def test_duplicate_and_mixed_case_trace_headers_are_stripped_for_external_hosts(spans, http_server):
+    """#1113: pre-existing mixed-case/duplicate Traceparent/TRACEPARENT/tracestate headers
+    never leave for a non-allowlisted host."""
+    import httpx
+    from opentelemetry import trace
+
+    base, seen = http_server
+    with trace.get_tracer("t").start_as_current_span("GET /external"):
+        response = httpx.get(
+            f"{base}/ext",
+            headers=[
+                ("Traceparent", "00-11111111111111111111111111111111-1111111111111111-01"),
+                ("TRACEPARENT", "00-22222222222222222222222222222222-2222222222222222-01"),
+                ("TraceState", "vendor=secret"),
+            ],
+        )
+    assert response.status_code == 200
+    assert seen == [None]
 
 
 def test_a_sql_statement_is_a_span_without_its_bound_values(spans):
