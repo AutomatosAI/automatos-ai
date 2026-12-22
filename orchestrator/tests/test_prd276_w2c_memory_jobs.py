@@ -72,7 +72,8 @@ SETTINGS = {
 DEFAULTS = {
     "memory.consolidation": ("interval", 3600, True, "UTC"), "memory.decay": ("interval", 3600, True, "UTC"),
     "memory.promotion": ("cron", "*", "3", "0", "UTC"), "memory.archival": ("cron", "1", "3", "0", "UTC"),
-    "audit.retention_sweep": ("interval", 86400, True, "UTC"), "audit.seal": ("interval", 60, True, "UTC"),
+    "audit.retention_sweep": ("interval", 86400, True, "UTC"),
+    "audit.other_logs_sweep": ("interval", 86400, True, "UTC"), "audit.seal": ("interval", 60, True, "UTC"),
     "memory.snapshot": ("cron", "*", "4", "0", "UTC"),
     "substrate.metrics_prune": ("interval", 86400, True, "UTC"),
     "memory.thread_checkpoints": ("interval", 900, True, "UTC"),
@@ -80,7 +81,8 @@ DEFAULTS = {
 SET = {
     "memory.consolidation": ("interval", 1800, True, "UTC"), "memory.decay": ("interval", 7200, True, "UTC"),
     "memory.promotion": ("cron", "*", "5", "0", "UTC"), "memory.archival": ("cron", "15", "2", "0", "UTC"),
-    "audit.retention_sweep": ("interval", 43200, True, "UTC"), "audit.seal": ("interval", 120, True, "UTC"),
+    "audit.retention_sweep": ("interval", 43200, True, "UTC"),
+    "audit.other_logs_sweep": ("interval", 43200, True, "UTC"), "audit.seal": ("interval", 120, True, "UTC"),
     "memory.snapshot": ("cron", "*", "6", "0", "UTC"),
     "substrate.metrics_prune": ("interval", 3600, True, "UTC"),
     "memory.thread_checkpoints": ("interval", 600, True, "UTC"),
@@ -149,6 +151,7 @@ def test_every_worker_loads_them():
 
 @pytest.mark.parametrize("method, target, work", [
     ("_run_audit_retention", "services.audit_retention.sweep_expired_audit_logs", lambda db: {"total_deleted": 0}),
+    ("_run_other_logs_retention", "services.other_logs_retention.sweep_other_logs", lambda db: {}),
     ("_run_audit_sealing", "services.audit_sealing.seal_new_rows", lambda db: {"seals": 0, "rows": 0}),
     ("_run_substrate_prune", "services.substrate_health.prune_substrate_metrics", lambda db, retention_days: 0),
 ])

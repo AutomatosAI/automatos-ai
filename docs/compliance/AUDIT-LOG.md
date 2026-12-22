@@ -135,6 +135,14 @@ has left the install: keep a note of who has one.
 - Rows older than the retention window (`AUDIT_RETENTION_DAYS`, 365 by default and never less than 180) are deleted
   each day, with a signed receipt. A legal hold or a longer window of the workspace's own keeps them.
 
+## The logs beside it
+
+The tool, database and credential logs hold more detail than the audit log, and are not sealed or signed. Their rows are
+deleted after `AUDIT_RETENTION_DAYS` too. What people asked, the SQL and the error messages in them are cleared sooner:
+after `LOG_TEXT_RETENTION_DAYS`, 90 by default and never fewer than 30. This includes the credential log's rows of a
+workspace that was deleted, which stay without a name until then. While any legal hold is in force in a workspace, all of
+this stays as it is, for the whole workspace. A longer window of a workspace's own is for its audit log only.
+
 ## Legal holds
 
 An admin places a hold from Governance, Compliance, on the workspace's whole log or on one person in it, with a reason.
@@ -154,7 +162,7 @@ The operator of the install does the same for any workspace, also one that is cl
 
 Name a person the way an erasure would: by the email address of their account, or by your own id for a customer. A hold
 on an address does not cover rows that know the person only by an id, and the other way round. A hold covers the
-workspace's own log, not the operator's log of the install. It stops retention of the audit log and these erasures;
+workspace's own log, not the operator's log of the install. It stops retention of the logs and these erasures;
 other data that people delete in the app, such as a document, is still deleted.
 
 The log says that a hold was placed or lifted, by whom and when, and not on whom or why: that is in the hold, which goes
