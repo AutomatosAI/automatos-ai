@@ -46,6 +46,7 @@ from contextvars import ContextVar
 from typing import Any, MutableMapping, Optional
 
 from config import config
+from core import editions
 # PRD-282 US-301: LOG_FORMAT and LOG_LEVEL, the JSON line, and uvicorn's own lines (standard library only).
 from core.monitoring import log_settings
 from core.monitoring.json_log_format import JsonLineFormatter
@@ -418,7 +419,7 @@ def _resolve_startup_logging(
     if level is None:
         level, debug_warning = log_settings.effective_log_level(
             config.LOG_LEVEL,
-            edition=config.AUTH_EDITION,
+            edition=editions.current_name(),
             allow_debug=config.ALLOW_DEBUG_LOGS,
         )
         if debug_warning:
@@ -514,7 +515,7 @@ def apply_log_level(level: str) -> bool:
         return False
     value, debug_warning = log_settings.effective_log_level(
         name,
-        edition=config.AUTH_EDITION,
+        edition=editions.current_name(),
         allow_debug=config.ALLOW_DEBUG_LOGS,
     )
     if debug_warning:

@@ -19,6 +19,7 @@ import threading
 from typing import Callable, Optional
 
 from config import config
+from core import editions
 from core.monitoring import log_settings
 from core.monitoring.automatos_logging import apply_log_level
 from core.settings_register.resolver import setting_value
@@ -69,7 +70,7 @@ class LogLevelSync:
         if normal in log_settings.LOG_LEVELS:
             _, debug_warning = log_settings.effective_log_level(
                 normal,
-                edition=config.AUTH_EDITION,
+                edition=editions.current_name(),
                 allow_debug=config.ALLOW_DEBUG_LOGS,
             )
             if debug_warning:
