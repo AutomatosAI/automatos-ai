@@ -3,9 +3,9 @@
 /**
  * Studio Assignments hub.
  *
- * Editorial top → "Start something" 4-up EntryGrid → Playbooks/Missions
+ * Editorial top → "Start something", one slim row → Playbooks/Missions
  * flip tabs (URL-synced via ?tab=) → the matching Body component
- * (PlaybooksBody / MissionsBody).
+ * (PlaybooksBody / MissionsBody), right under the tab that picks it.
  *
  * Awaiting-approval missions surface inside the Missions tab via the
  * "Needs your call" group in MissionsBody's Grouped view, so the hub
@@ -20,7 +20,7 @@ import { useTabStripScroll } from '@/hooks/use-tab-strip-scroll'
 import { useMissions } from '@/hooks/use-missions-api'
 import { useWorkflowPlaybooks } from '@/hooks/use-playbook-api'
 
-import { EntryGrid, type EntryType } from './entry-grid'
+import { PLAN_HREF, StartSomething, type StartType } from '../start-something'
 import { MissionsBody } from './missions-body'
 import { PlaybooksBody } from './playbooks-body'
 import { RunPlaybookDialog } from './run-playbook-dialog'
@@ -84,20 +84,20 @@ export function StudioAssignmentsHub() {
     router.replace(`${pathname}?${params.toString()}` as any, { scroll: false })
   }, [pathname, router, searchParams])
 
-  const handleEntry = useCallback(
-    (type: EntryType) => {
+  const handleStart = useCallback(
+    (type: StartType) => {
       if (type === 'mission') setMissionOpen(true)
       else if (type === 'playbook') setPlaybookOpen(true)
       else if (type === 'task') setTaskOpen(true)
-      else if (type === 'plan') router.push('/chat?mode=plan&from=assignments')
+      else if (type === 'plan') router.push(PLAN_HREF)
     },
     [router],
   )
 
   return (
     <div className="cc-page">
-      {/* Editorial top — actions removed: Filter was dead, and "+ New
-          mission" duplicated the Mission card in the EntryGrid below. */}
+      {/* Editorial top, with no actions of its own: "+ New mission" would
+          repeat the Mission button in the row below. */}
       <div className="cc-headrow">
         <div className="cc-head">
           <p className="cc-eyebrow">The work · pilot · {missionCount} op</p>
@@ -109,9 +109,9 @@ export function StudioAssignmentsHub() {
         </div>
       </div>
 
-      {/* Flip tabs — moved above Start something so they're the first
-          navigation element visible at scroll=0 and stay sticky as the
-          user scrolls into the library below. */}
+      <StartSomething onPick={handleStart} />
+
+      {/* Flip tabs: right above the list they change (PRD-315 4.8). */}
       <nav className="cc-tabs" aria-label="Assignments sections" ref={tabStrip}>
         <button
           type="button"
@@ -132,33 +132,6 @@ export function StudioAssignmentsHub() {
           {missionCount > 0 && <span className="cc-tab-ct">{missionCount}</span>}
         </button>
       </nav>
-
-      {/* Start something — EntryGrid */}
-      <section style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10 }}>
-          <span
-            style={{
-              fontFamily: 'var(--serif)',
-              fontSize: 17,
-              fontWeight: 500,
-              color: 'var(--fg)',
-            }}
-          >
-            Start something
-          </span>
-          <span
-            style={{
-              fontFamily: 'var(--font-geist-mono, monospace)',
-              fontSize: 10,
-              color: 'var(--fg-3)',
-              letterSpacing: '0.06em',
-            }}
-          >
-            pick the kind of work · all share the same composer
-          </span>
-        </div>
-        <EntryGrid recommended="mission" onPick={handleEntry} />
-      </section>
 
       {/* Tab body */}
       {tab === 'playbooks' ? (

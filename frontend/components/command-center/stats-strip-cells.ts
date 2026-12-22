@@ -1,10 +1,10 @@
 /**
- * PRD-292 §4.7–§4.9 — the cards of the workforce strip (`stats-strip.tsx`), built from its reads. Pure, so the folded
- * line (`numbers-fold.tsx`) shows the same four workforce numbers the open strip does.
+ * PRD-292 §4.7–§4.9 — the cards of the workforce strip (`stats-strip.tsx`), built from its reads. The folded line
+ * (`numbers-line.tsx`) says two of the same numbers, from the same reads.
  *
  * Windows (§4.9): WORKING, AGENTS, QUEUE and ATTENTION count what is true now (work in flight, tickets waiting, the
  * Needs-you total, which has no period: F246), so they say "now". CACHE-HIT and $/REQ follow the page's period: the
- * spend summary is read over the same window.
+ * spend summary is read over the same window, and with no request in it they have no data (PRD-315 4.9).
  */
 import type { ActivityStats } from '@/hooks/use-activity-api'
 import type { NeedsYou } from '@/hooks/use-needs-you'
@@ -102,6 +102,11 @@ function formatTokens(n: number): string {
   return `${n} tok`
 }
 
+/** The summary answered, and no request was made in its window. */
+function noRequests(cost: CardRead<CostRead>): boolean {
+  return cost.data?.summary !== undefined && !cost.data.summary.totalRequests
+}
+
 /** CACHE-HIT: the share of input tokens the providers served from prompt cache (PRD-231). */
 function cacheHitCell(cost: CardRead<CostRead>, href: string | null): NumberCell {
   const summary = cost.data?.summary
@@ -116,6 +121,7 @@ function cacheHitCell(cost: CardRead<CostRead>, href: string | null): NumberCell
     delta: share > 0 ? `${formatTokens(summary?.cacheReadTokens ?? 0)} cached` : emptyDelta,
     window: FOLLOWS_PERIOD,
     href,
+    noData: noRequests(cost),
   })
 }
 
@@ -132,6 +138,7 @@ function costPerRequestCell(cost: CardRead<CostRead>, href: string | null): Numb
     delta: requests ? `${requests} req` : `${DASH} req`,
     window: FOLLOWS_PERIOD,
     href,
+    noData: noRequests(cost),
     spark: spark && spark.length > 1 ? spark : undefined,
   })
 }

@@ -3,12 +3,12 @@
  *
  * The drag library is replaced by its render output, recording what each card hands it: a viewer's card passes
  * `isDragDisabled`, an editor's does not, and a drop a viewer could still fire moves nothing. A viewer's board draws
- * no Create Task, no card menu (Assign, Cancel), no Delete and no Try again; an editor's draws all of them.
+ * no Create Task or New ticket, no card menu (Assign, Cancel), no Delete and no Try again; an editor's draws all of them.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import type { ReactElement, ReactNode } from 'react'
+import type { ComponentType, ReactElement, ReactNode } from 'react'
 import type { BoardTask } from '@/types/board'
 
 type Role = 'owner' | 'editor' | 'viewer'
@@ -59,6 +59,18 @@ vi.mock('@/hooks/use-ticket-deep-link', () => ({ useTicketDeepLink: () => () => 
 vi.mock('../host-offline-banner', () => ({ HostOfflineBanner: () => null }))
 vi.mock('../board-filters', () => ({ BoardFiltersBar: () => null }))
 vi.mock('../board-task-viewer', () => ({ BoardTaskViewer: () => null }))
+// next/dynamic as React.lazy: the Studio board loads the dialog when it is asked for.
+vi.mock('next/dynamic', async () => {
+  const React = await import('react')
+  return {
+    default: (load: () => Promise<ComponentType<Record<string, unknown>>>) => {
+      const Lazy = React.lazy(async () => ({ default: await load() }))
+      return function Dynamic(props: Record<string, unknown>) {
+        return React.createElement(React.Suspense, { fallback: null }, React.createElement(Lazy, props))
+      }
+    },
+  }
+})
 vi.mock('../create-task-dialog', () => ({ CreateTaskDialog: () => <div data-testid="create-task-dialog" /> }))
 vi.mock('@/components/shared', () => ({ PremiumIcon: () => null }))
 vi.mock('next/link', () => ({
@@ -174,5 +186,22 @@ describe('Classic board: create and delete', () => {
     expect(screen.queryByRole('button', { name: /Create Task/ })).not.toBeInTheDocument()
     expect(screen.queryByTestId('create-task-dialog')).not.toBeInTheDocument()
     expect(screen.queryByTitle('Delete task')).not.toBeInTheDocument()
+  })
+})
+
+describe('Studio board: New ticket (PRD-315 4.10)', () => {
+  it('an editor opens the same dialog as Classic and Assignments, once asked for', async () => {
+    host.state = as('editor')
+    draw(<BoardTab />)
+    expect(screen.queryByTestId('create-task-dialog')).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'New ticket' }))
+    expect(await screen.findByTestId('create-task-dialog')).toBeInTheDocument()
+  })
+
+  it('a viewer, who may not make a ticket, gets no button', () => {
+    host.state = as('viewer')
+    draw(<BoardTab />)
+    expect(screen.queryByRole('button', { name: 'New ticket' })).not.toBeInTheDocument()
+    expect(screen.queryByTestId('create-task-dialog')).not.toBeInTheDocument()
   })
 })

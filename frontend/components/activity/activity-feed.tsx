@@ -1,27 +1,18 @@
 'use client'
 
 import { useState, useMemo, useCallback, useRef, useEffect } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
 import {
   Activity,
   RefreshCw,
   ChefHat,
   Rocket,
   Loader2,
-  CheckCircle,
-  AlertTriangle,
-  Clock,
-  Zap,
-  Eye,
   MessageCircle,
-  CheckSquare,
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react'
 import { useRouter } from 'next/navigation'
-import { formatDistanceToNow } from 'date-fns'
 import { Button } from '@/components/ui/button'
-import { Badge } from '@/components/ui/badge'
 import {
   Select,
   SelectContent,
@@ -32,9 +23,12 @@ import {
 import { useActivityFeed } from '@/hooks/use-activity-api'
 import type { ActivityFeedFilters, ActivityFeedItem } from '@/hooks/use-activity-api'
 import { ExecutionDetail } from './execution-detail'
+import { FeedList } from './activity-feed-group'
+import { ActivityNotLoaded } from './activity-not-loaded'
+import { STATUS_OPTIONS } from './activity-feed-status'
+import { groupRuns } from './run-groups'
+import { useOpenGroups } from './use-open-groups'
 import { feedItemHref } from '@/lib/ticket-links'
-import { boardStatusWord } from './board-status-word'
-import { numberedTitle } from './board/ticket-kind'
 import { useAddressStatus } from '@/components/command-center/use-address-status'
 import { cn } from '@/lib/utils'
 
@@ -53,77 +47,11 @@ const TYPE_CHIPS = [
   { value: 'mission', label: 'Missions', icon: Rocket, comingSoon: true },
 ] as const
 
-const STATUS_OPTIONS = [
-  { value: 'all', label: 'All Statuses' },
-  { value: 'running', label: 'Working' },
-  { value: 'completed', label: 'Done' },
-  { value: 'failed', label: 'Needs Attention' },
-  { value: 'pending', label: 'Upcoming' },
-  { value: 'cancelled', label: 'Cancelled' },
-  { value: 'paused', label: 'Partial' },
-] as const
-
 /** One page of the stream (the feed answers at most 100 a request, api/activity.py). */
 const PAGE_SIZE = 20
 
-// ─── Status Helpers ─────────────────────────────────────
-
-function getStatusIcon(status: string) {
-  switch (status) {
-    case 'completed':
-      return <CheckCircle className="w-5 h-5 text-success" />
-    case 'failed':
-      return <AlertTriangle className="w-5 h-5 text-destructive" />
-    case 'running':
-      return <Activity className="w-5 h-5 text-info animate-pulse" />
-    default:
-      return <Clock className="w-5 h-5 text-muted-foreground" />
-  }
-}
-
-function getStatusBg(status: string) {
-  switch (status) {
-    case 'completed':
-      return 'bg-success/20'
-    case 'failed':
-      return 'bg-destructive/20'
-    case 'running':
-      return 'bg-info/20'
-    default:
-      return 'bg-secondary/50'
-  }
-}
-
-/** PRD-292 §4.7: a status in the filter's own words (Done, Needs Attention, Working…), never "cooked" or "burnt". */
-function statusWord(status: string): string {
-  return STATUS_OPTIONS.find((opt) => opt.value === status)?.label ?? status
-}
-
-function getStatusBadge(status: string) {
-  const label = statusWord(status)
-  switch (status) {
-    case 'completed':
-      return { label, className: 'bg-success/20 text-success border-success/30' }
-    case 'failed':
-      return { label, className: 'bg-destructive/20 text-destructive border-destructive/30' }
-    case 'running':
-      return { label, className: 'bg-info/20 text-info border-info/30' }
-    default:
-      return { label, className: 'bg-secondary/50 text-muted-foreground border-border/30' }
-  }
-}
-
 /** Every status the filter offers: `?status=` starts the stream on one of them (PRD-292 §4.8). */
 const OFFERED_STATUSES: readonly string[] = STATUS_OPTIONS.map((opt) => opt.value)
-
-function formatTimestamp(dateStr: string | null) {
-  if (!dateStr) return ''
-  try {
-    return formatDistanceToNow(new Date(dateStr), { addSuffix: true })
-  } catch {
-    return ''
-  }
-}
 
 // ─── Component ──────────────────────────────────────────
 
@@ -163,13 +91,17 @@ export function ActivityFeed({ period = '1d' }: ActivityFeedProps) {
     [activeTypes, statusFilter, period, page]
   )
 
-  const { data, isLoading, isFetching } = useActivityFeed(filters)
+  const { data, isLoading, isFetching, isError, refetch } = useActivityFeed(filters)
 
   const items = data?.items ?? []
   const total = data?.total ?? 0
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
 
   const newItemIds = useNewItemIds(items)
+  // PRD-315 4.1: a day's runs of one routine or Playbook, on this page, are one row. The page and its total count runs.
+  const groups = useOpenGroups()
+  const cut = { newer: page > 0, older: page + 1 < totalPages }
+  const entries = groupRuns(items, cut)
 
   const toggleType = useCallback((type: string) => {
     setActiveTypes((prev) => {
@@ -202,6 +134,23 @@ export function ActivityFeed({ period = '1d' }: ActivityFeedProps) {
 
   if (selectedItem) {
     return <ExecutionDetail item={selectedItem} onClose={handleCloseDetail} />
+  }
+
+  // ─── The read failed ────────────────────────────
+
+  if (isError && !data) {
+    return (
+      <div className="space-y-4">
+        <FilterBar
+          activeTypes={activeTypes}
+          statusFilter={statusFilter}
+          onToggleType={toggleType}
+          onStatusChange={handleStatusChange}
+          isFetching={isFetching}
+        />
+        <ActivityNotLoaded onRetry={() => void refetch()} />
+      </div>
+    )
   }
 
   // ─── Empty State ────────────────────────────────
@@ -250,19 +199,7 @@ export function ActivityFeed({ period = '1d' }: ActivityFeedProps) {
         isFetching={isFetching}
       />
 
-      <div className="space-y-3">
-        <AnimatePresence mode="popLayout">
-          {items.map((item, index) => (
-            <FeedRow
-              key={item.id}
-              item={item}
-              index={index}
-              isNew={newItemIds.has(item.id)}
-              onView={handleViewItem}
-            />
-          ))}
-        </AnimatePresence>
-      </div>
+      <FeedList entries={entries} groups={groups} newIds={newItemIds} onView={handleViewItem} />
 
       {total > PAGE_SIZE && <FeedPager page={page} totalPages={totalPages} total={total} onPage={setPage} />}
     </div>
@@ -368,242 +305,6 @@ function FeedSkeleton() {
         </div>
       ))}
     </div>
-  )
-}
-
-/** The row's kind and stage. PRD-252 R5: a ticket's stage reads in the board's words. */
-function FeedRowBadges({ item }: { item: ActivityFeedItem }) {
-  const statusBadge = getStatusBadge(item.status)
-  return (
-    <>
-      {item.type === 'chat' && (
-        <Badge className="text-xs bg-info/20 text-info/80 border-info/30 shrink-0">
-          <MessageCircle className="w-3 h-3 mr-1" />
-          Chat
-        </Badge>
-      )}
-      {item.type === 'routine' && (
-        <Badge className="text-xs bg-agent/20 text-agent/80 border-agent/30 shrink-0">
-          <RefreshCw className="w-3 h-3 mr-1" />
-          Routine
-        </Badge>
-      )}
-      {item.type === 'recipe' && (
-        <Badge className="text-xs bg-primary/20 text-primary border-primary/30 shrink-0">
-          <Zap className="w-3 h-3 mr-1" />
-          Playbook
-        </Badge>
-      )}
-      {item.type === 'mission' && (
-        <Badge className="text-xs bg-cyan-500/20 text-cyan-300 border-cyan-500/30 shrink-0">
-          <Rocket className="w-3 h-3 mr-1" />
-          Mission
-        </Badge>
-      )}
-      {item.type === 'task' && (
-        <Badge className="text-xs bg-purple-500/20 text-purple-300 border-purple-500/30 shrink-0">
-          <CheckSquare className="w-3 h-3 mr-1" />
-          Task
-        </Badge>
-      )}
-      <Badge className={cn('text-xs shrink-0', statusBadge.className)}>
-        {boardStatusWord(item) ?? statusBadge.label}
-      </Badge>
-    </>
-  )
-}
-
-/** Time, steps, tokens and duration (hidden on mobile). */
-function FeedRowMetrics({ item }: { item: ActivityFeedItem }) {
-  const isRecipe = item.type === 'recipe'
-  const isRoutine = item.type === 'routine'
-  return (
-    <div className="hidden lg:flex items-center gap-6 text-sm shrink-0">
-      {item.started_at && (
-        <div className="text-left max-w-[200px]">
-          <div className="flex items-center gap-1 text-xs text-muted-foreground">
-            <Clock className="w-3 h-3" />
-            <span>{formatTimestamp(item.started_at)}</span>
-          </div>
-        </div>
-      )}
-
-      {isRecipe && item.step_progress && (
-        <div className="text-center">
-          <p className="text-muted-foreground text-xs">Steps</p>
-          <p className="font-medium">{item.step_progress.total}</p>
-        </div>
-      )}
-
-      {/* Tokens for recipes */}
-      {isRecipe && item.total_tokens != null && item.total_tokens > 0 && (
-        <div className="text-center">
-          <p className="text-muted-foreground text-xs">Tokens</p>
-          <p className="font-medium">{item.total_tokens.toLocaleString()}</p>
-        </div>
-      )}
-
-      {/* Tokens for routines */}
-      {isRoutine && item.tokens_used != null && item.tokens_used > 0 && (
-        <div className="text-center">
-          <p className="text-muted-foreground text-xs">Tokens</p>
-          <p className="font-medium">{item.tokens_used.toLocaleString()}</p>
-        </div>
-      )}
-
-      {/* Duration for recipes */}
-      {isRecipe && item.total_duration_ms != null && item.total_duration_ms > 0 && (
-        <div className="text-center">
-          <p className="text-muted-foreground text-xs">Duration</p>
-          <p className="font-medium">{(item.total_duration_ms / 1000).toFixed(1)}s</p>
-        </div>
-      )}
-
-      {/* Duration fallback from duration_seconds */}
-      {!isRecipe && item.duration_seconds != null && item.duration_seconds > 0 && (
-        <div className="text-center">
-          <p className="text-muted-foreground text-xs">Duration</p>
-          <p className="font-medium">{item.duration_seconds.toFixed(1)}s</p>
-        </div>
-      )}
-    </div>
-  )
-}
-
-// ─── Feed Row (Cooking-Style Slim Row) ──────────────────
-
-interface FeedRowProps {
-  item: ActivityFeedItem
-  index: number
-  isNew: boolean
-  onView: (item: ActivityFeedItem) => void
-}
-
-function FeedRow({ item, index, isNew, onView }: FeedRowProps) {
-  const isRecipe = item.type === 'recipe'
-
-  return (
-    <motion.div
-      className="glass-card card-glow p-4 hover:border-primary/20 transition-all duration-300 cursor-pointer"
-      initial={{ opacity: 0, x: isNew ? -20 : 0 }}
-      animate={{ opacity: 1, x: 0 }}
-      exit={{ opacity: 0, x: 20 }}
-      transition={{ duration: 0.3, delay: index * 0.05 }}
-      layout
-      onClick={() => onView(item)}
-    >
-      <div className="flex items-center gap-4">
-        {/* Status Indicator */}
-        <div className={cn('flex items-center justify-center w-10 h-10 rounded-lg shrink-0', getStatusBg(item.status))}>
-          {getStatusIcon(item.status)}
-        </div>
-
-        {/* Info */}
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2 mb-1 flex-wrap">
-            <h4 className="font-semibold text-sm sm:text-base truncate">{numberedTitle(item.number, item.name)}</h4>
-            <FeedRowBadges item={item} />
-          </div>
-
-          {/* Sub-line: step progress or summary */}
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            {isRecipe && item.step_progress ? (
-              <>
-                <span>Step {item.step_progress.current} of {item.step_progress.total}</span>
-                {item.error_message && (
-                  <span className="text-destructive truncate max-w-[200px]">{item.error_message}</span>
-                )}
-              </>
-            ) : (
-              <span className="truncate max-w-[300px]">{item.summary}</span>
-            )}
-          </div>
-
-          {/* Agent pills */}
-          {item.agents && item.agents.length > 0 && (
-            <div className="flex gap-2 flex-wrap mt-1.5">
-              {item.agents.map((agent, agentIdx) => (
-                <div
-                  key={agent.id ?? agentIdx}
-                  className={cn(
-                    'flex items-center gap-1 text-xs px-2 py-0.5 rounded-md',
-                    item.status === 'completed'
-                      ? 'bg-success/10 text-success'
-                      : item.status === 'failed'
-                        ? 'bg-destructive/10 text-destructive'
-                        : item.status === 'running'
-                          ? 'bg-info/10 text-info'
-                          : 'bg-secondary/50 text-muted-foreground'
-                  )}
-                >
-                  {item.status === 'completed' ? (
-                    <CheckCircle className="w-3 h-3" />
-                  ) : item.status === 'failed' ? (
-                    <AlertTriangle className="w-3 h-3" />
-                  ) : item.status === 'running' ? (
-                    <Activity className="w-3 h-3 animate-pulse" />
-                  ) : (
-                    <Clock className="w-3 h-3" />
-                  )}
-                  <span>{agent.name}</span>
-                  {item.duration_seconds != null && item.duration_seconds > 0 && (
-                    <span className="opacity-60">({item.duration_seconds.toFixed(1)}s)</span>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-
-          {/* Recipe step agent pills (from step_progress) */}
-          {isRecipe && item.step_progress?.steps && item.step_progress.steps.length > 0 && item.agents.length === 0 && (
-            <div className="flex gap-2 flex-wrap mt-1.5">
-              {item.step_progress.steps.map((step, stepIdx) => (
-                <div
-                  key={stepIdx}
-                  className={cn(
-                    'flex items-center gap-1 text-xs px-2 py-0.5 rounded-md',
-                    step.status === 'completed'
-                      ? 'bg-success/10 text-success'
-                      : step.status === 'failed'
-                        ? 'bg-destructive/10 text-destructive'
-                        : step.status === 'running'
-                          ? 'bg-info/10 text-info'
-                          : 'bg-secondary/50 text-muted-foreground'
-                  )}
-                >
-                  {step.status === 'completed' ? (
-                    <CheckCircle className="w-3 h-3" />
-                  ) : step.status === 'failed' ? (
-                    <AlertTriangle className="w-3 h-3" />
-                  ) : step.status === 'running' ? (
-                    <Activity className="w-3 h-3 animate-pulse" />
-                  ) : (
-                    <Clock className="w-3 h-3" />
-                  )}
-                  <span>{step.name}</span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-
-        <FeedRowMetrics item={item} />
-
-        {/* View button */}
-        <Button
-          size="sm"
-          variant="outline"
-          className="shrink-0"
-          onClick={(e) => {
-            e.stopPropagation()
-            onView(item)
-          }}
-        >
-          <Eye className="w-4 h-4" />
-          <span className="hidden xl:inline ml-1">View</span>
-        </Button>
-      </div>
-    </motion.div>
   )
 }
 

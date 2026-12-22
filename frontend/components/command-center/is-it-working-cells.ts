@@ -12,6 +12,8 @@
  * - §4.9: ERRORS and WIDGET are counts over a window and follow the page's period. SLOs and RETRIEVAL are health checks
  *   over a fixed day ("24h"). ACTIVATION and MISSIONS are totals since the start ("all time"). DELIVERABLES,
  *   PRIMITIVES, COMMERCE and POLICY PLANE are states read now ("now").
+ * - PRD-315 4.9: a card whose read answered that nothing has happened or been measured yet is `noData`, and the strip
+ *   leaves it out. ERRORS never is: none is an answer.
  */
 import type {
   CommerceIntegrityMetric,
@@ -83,6 +85,7 @@ function activationCell(read: HealthReads['activation']): NumberCell {
     tone: data?.activated ? 'ok' : 'muted',
     delta: data?.activated ? 'reached first value' : 'awaiting first value',
     window: ALL_TIME,
+    noData: data !== undefined && !data.activated && !(data.completed_missions > 0),
   })
 }
 
@@ -107,6 +110,7 @@ function missionsCell(read: HealthReads['mission']): NumberCell {
     delta: missionsDelta(total, finished, read.data?.successful_executions ?? 0),
     window: ALL_TIME,
     href: NUMBER_CARD_HREFS.missions,
+    noData: read.data !== undefined && total === 0,
   })
 }
 
@@ -156,6 +160,7 @@ function slosCell(read: HealthReads['slos']): NumberCell {
     tone: breached ? 'err' : quiet,
     delta: sloDelta(slos, measured),
     window: LAST_DAY,
+    noData: read.data !== undefined && measured === 0,
   })
 }
 
@@ -179,6 +184,7 @@ function deliverablesCell(read: HealthReads['fresh']): NumberCell {
     delta: total > 0 ? `${total} total · last output` : 'none produced yet',
     window: NOW,
     href: NUMBER_CARD_HREFS.deliverables,
+    noData: read.data !== undefined && total === 0,
   })
 }
 
@@ -214,6 +220,7 @@ function widgetCell(read: HealthReads['widget']): NumberCell {
     tone: sessions > 0 ? 'info' : 'muted',
     delta: sessions > 0 ? `${events} events` : DASH,
     window: FOLLOWS_PERIOD,
+    noData: read.data !== undefined && sessions === 0,
   })
 }
 
@@ -226,6 +233,7 @@ function primitivesCell(read: HealthReads['primitives']): NumberCell {
     tone: rollupTone(counts),
     delta: counts.known === 0 ? 'awaiting checks' : joined([worst, unmeasured(counts)]),
     window: NOW,
+    noData: read.data !== undefined && counts.known === 0,
   })
 }
 
@@ -247,6 +255,7 @@ function retrievalCell(read: HealthReads['substrate']): NumberCell {
     tone: rollupTone(counts),
     delta: counts.known === 0 ? 'awaiting searches' : joined([retrievalHeadline(seams, counts), unmeasured(counts)]),
     window: LAST_DAY,
+    noData: read.data !== undefined && counts.known === 0,
   })
 }
 

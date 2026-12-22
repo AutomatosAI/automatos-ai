@@ -133,6 +133,7 @@ export function TypeRow({ type, onSeeAll, portrait = false, className }: TypeRow
           {deliverables.map((d) => (
             <div
               key={d.id}
+              data-testid="deliverable"
               className={cn(
                 'shrink-0 snap-start',
                 portrait ? 'w-40 sm:w-44' : 'w-44 sm:w-52',

@@ -2,7 +2,7 @@
 
 import { useCallback, useMemo, useState } from 'react'
 import { useRouter } from 'next/navigation'
-import { ArrowLeft, Pause, Play, X, Eye, Target, Check, XCircle, Save, RefreshCw, RotateCcw, Package } from 'lucide-react'
+import { ArrowLeft, Pause, Play, X, Save, RefreshCw, RotateCcw, Package } from 'lucide-react'
 import Link from 'next/link'
 import { cn } from '@/lib/utils'
 import { Button } from '@/components/ui/button'
@@ -39,19 +39,13 @@ import { TaskInspector } from './task-inspector'
 import { MissionResultsPanel } from './mission-results-panel'
 import { MissionFieldPanel } from './mission-field-panel'
 import { MissionDeliverablesPanel } from './mission-deliverables-panel'
-import { approveBody, BUDGET_MIN_TOKENS } from './approve-body'
+import { MissionApprovalBar } from './mission-approval-bar'
+import { MissionStepCheckToggle } from './mission-step-check-toggle'
 import { useIsBelowWidth } from '@/hooks/use-below-width'
-import { useMission, usePauseMission, useResumeMission, useCancelMission, useApproveMission, useRejectMission, useSaveAsRoutine, useReplanMission, useRerunMission } from '@/hooks/use-missions-api'
+import { useMission, usePauseMission, useResumeMission, useCancelMission, useSaveAsRoutine, useReplanMission, useRerunMission } from '@/hooks/use-missions-api'
 import { useMissionStore } from '@/stores/mission-store'
 import type { MissionDetailResponse, TaskResponse } from '@/types/missions'
 import { computeMissionStats, TERMINAL_RUN_STATES } from '@/types/missions'
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { Brain } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -292,21 +286,13 @@ export function MissionDetailPage({ missionId }: MissionDetailPageProps) {
   const pauseMutation = usePauseMission()
   const resumeMutation = useResumeMission()
   const cancelMutation = useCancelMission()
-  const approveMutation = useApproveMission()
-  const rejectMutation = useRejectMission()
-
   const saveAsRoutineMutation = useSaveAsRoutine()
   const replanMutation = useReplanMission()
   const rerunMutation = useRerunMission()
 
   const [rightTab, setRightTab] = useState<'activity' | 'field' | 'deliverables'>('activity')
-  const [showRejectInput, setShowRejectInput] = useState(false)
-  const [rejectFeedback, setRejectFeedback] = useState('')
   const [showReplan, setShowReplan] = useState(false)
   const [replanNotes, setReplanNotes] = useState('')
-  const [maxConcurrentOverride, setMaxConcurrentOverride] = useState<string | null>(null)
-  // F165: the approve route takes a token budget; plan edits go to the plan route first.
-  const [tokenBudgetOverride, setTokenBudgetOverride] = useState('')
   const [showSaveRoutine, setShowSaveRoutine] = useState(false)
   const [routineName, setRoutineName] = useState('')
   const [routineDescription, setRoutineDescription] = useState('')
@@ -644,138 +630,13 @@ export function MissionDetailPage({ missionId }: MissionDetailPageProps) {
             isResuming={resumeMutation.isLoading}
           />
         )}
+
+        {/* While a plan waits for approval this switch is in the approval bar; at any other time, here (PRD-315 4.15) */}
+        {mission.state !== 'awaiting_approval' && <MissionStepCheckToggle missionId={missionId} />}
       </div>
 
       {/* Plan approval bar */}
-      {mission.state === 'awaiting_approval' && (
-        <div className="px-4 md:px-6 py-3 border-b border-primary/30 bg-primary/5">
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex-1 min-w-0">
-              <div className="flex items-center gap-2 text-sm text-primary">
-                <Eye className="w-4 h-4 shrink-0" />
-                <span>Review the plan below, then approve or reject</span>
-              </div>
-              {/* Parallel info + budget estimate */}
-              <div className="flex items-center gap-3 mt-1.5 text-[11px] text-muted-foreground">
-                {mission.complexity_tier && (
-                  <span>Complexity: <span className="font-medium text-foreground">{mission.complexity_tier}</span></span>
-                )}
-                {mission.token_budget_estimate != null && mission.token_budget_estimate > 0 && (
-                  <span>Est. tokens: <span className="font-medium text-foreground">{mission.token_budget_estimate.toLocaleString()}</span></span>
-                )}
-                {Array.isArray(mission.parallel_groups) && mission.parallel_groups.length > 0 && (
-                  <span>Parallel groups: <span className="font-medium text-foreground">{mission.parallel_groups.join(', ')}</span></span>
-                )}
-                {mission.has_synthesis_tasks && (
-                  <span className="text-agent">Has synthesis tasks</span>
-                )}
-              </div>
-            </div>
-            <div className="flex items-center gap-2 shrink-0">
-              {/* Max concurrent override */}
-              <div className="flex items-center gap-1.5">
-                <span className="text-[11px] text-muted-foreground whitespace-nowrap">Parallel:</span>
-                <Select
-                  value={maxConcurrentOverride ?? String(mission.max_concurrent)}
-                  onValueChange={(v) => setMaxConcurrentOverride(v)}
-                >
-                  <SelectTrigger aria-label="Max concurrent steps" className="h-7 w-16 text-xs !rounded-md">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="1">1</SelectItem>
-                    <SelectItem value="2">2</SelectItem>
-                    <SelectItem value="3">3</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              {/* Token budget override (F165) */}
-              <div className="flex items-center gap-1.5">
-                <span className="text-[11px] text-muted-foreground whitespace-nowrap">Budget:</span>
-                <Input
-                  type="number"
-                  inputMode="numeric"
-                  min={BUDGET_MIN_TOKENS}
-                  step={BUDGET_MIN_TOKENS}
-                  placeholder={mission.token_budget_estimate != null ? String(mission.token_budget_estimate) : 'tokens'}
-                  value={tokenBudgetOverride}
-                  onChange={(e) => setTokenBudgetOverride(e.target.value)}
-                  className="h-7 w-28 text-xs"
-                  aria-label="Token budget for this mission"
-                />
-              </div>
-              <Button
-                variant="outline"
-                size="sm"
-                className="text-destructive border-destructive/30 hover:bg-destructive/10"
-                onClick={() => setShowRejectInput((prev) => !prev)}
-              >
-                <XCircle className="w-3.5 h-3.5 mr-1.5" />
-                Reject
-              </Button>
-              <Button
-                size="sm"
-                className="bg-success hover:bg-success/80 text-white"
-                disabled={approveMutation.isLoading}
-                onClick={() => {
-                  const { body, error } = approveBody(maxConcurrentOverride, tokenBudgetOverride, mission.max_concurrent)
-                  if (error) {
-                    toast.error(error)
-                    return
-                  }
-                  approveMutation.mutate(
-                    { id: missionId, body },
-                    {
-                      onSuccess: () => {
-                        toast.success('Plan approved — mission is running')
-                        setMaxConcurrentOverride(null)
-                        setTokenBudgetOverride('')
-                      },
-                      onError: (err) => toast.error(err.message),
-                    },
-                  )
-                }}
-              >
-                <Check className="w-3.5 h-3.5 mr-1.5" />
-                Approve
-              </Button>
-            </div>
-          </div>
-
-          {showRejectInput && (
-            <div className="mt-3 flex gap-2">
-              <Textarea
-                placeholder="Why should this plan be revised?"
-                value={rejectFeedback}
-                onChange={(e) => setRejectFeedback(e.target.value)}
-                className="min-h-[60px] text-sm bg-background/50"
-                rows={2}
-              />
-              <Button
-                variant="destructive"
-                size="sm"
-                className="self-end"
-                disabled={rejectMutation.isLoading || !rejectFeedback.trim()}
-                onClick={() =>
-                  rejectMutation.mutate(
-                    { id: missionId, body: { reason: rejectFeedback.trim() } },
-                    {
-                      onSuccess: () => {
-                        toast.success('Plan rejected — provide more details')
-                        setRejectFeedback('')
-                        setShowRejectInput(false)
-                      },
-                      onError: (err) => toast.error(err.message),
-                    },
-                  )
-                }
-              >
-                Send
-              </Button>
-            </div>
-          )}
-        </div>
-      )}
+      <MissionApprovalBar missionId={missionId} mission={mission} />
 
       {/* Main content */}
       <div className="flex-1 min-h-0">

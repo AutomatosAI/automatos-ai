@@ -4,11 +4,15 @@
  * Replaces the older `created-today.tsx`. Wider card with a headline,
  * type-count pills, and a horizontal strip of thumbnails. Heartbeats
  * are excluded — they go to the System Strip.
+ *
+ * PRD-315 4.2: the panel is drawn only when something shipped today. With
+ * nothing to show it is one line, so the page starts with its rows. A day that
+ * could not be read says that, and never "nothing shipped".
  */
 
 'use client'
 
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
 import { format } from 'date-fns'
 import { ChevronLeft, ChevronRight, Loader2 } from 'lucide-react'
 
@@ -19,6 +23,7 @@ import {
   type Deliverable,
   type FilterState,
 } from '@/hooks/use-deliverables-api'
+import { TOUCH_TARGET } from '@/components/shared/fold/chips'
 import { DeliverablePreview } from '@/components/workspace/gallery-view/deliverable-preview'
 import { DeliverableCard } from '@/components/workspace/gallery-view/deliverable-card'
 import {
@@ -83,21 +88,69 @@ function TypePill({ type, count }: TypePillProps) {
 
 export interface TodayHeroProps {
   className?: string
-  onBrowseRecent?: () => void
 }
 
-export function TodayHero({ className, onBrowseRecent }: TodayHeroProps) {
-  const { data, isLoading } = useDeliverables(TODAY_FILTERS)
-  const [previewId, setPreviewId] = useState<string | null>(null)
-  const [previewOpen, setPreviewOpen] = useState(false)
-  const scrollRef = useRef<HTMLDivElement>(null)
+/** One line in the panel's place. */
+function TodayLine({ className, children }: { className?: string; children: ReactNode }) {
+  return (
+    <p data-testid="today-line" className={cn('text-sm text-muted-foreground', className)}>
+      {children}
+    </p>
+  )
+}
+
+export function TodayHero({ className }: TodayHeroProps) {
+  const { data, isLoading, isError, refetch } = useDeliverables(TODAY_FILTERS)
 
   const deliverables = useMemo<Deliverable[]>(() => {
     if (!data?.pages) return []
     return data.pages.flatMap((page) => page.deliverables)
   }, [data])
 
-  const total = data?.pages?.[0]?.total ?? deliverables.length
+  if (deliverables.length > 0) {
+    const total = data?.pages?.[0]?.total ?? deliverables.length
+    return <TodayPanel className={className} deliverables={deliverables} total={total} />
+  }
+  if (isLoading) {
+    return (
+      <TodayLine className={className}>
+        <Loader2 className="mr-2 inline h-4 w-4 animate-spin" aria-hidden="true" />
+        Loading today&apos;s deliverables…
+      </TodayLine>
+    )
+  }
+  if (isError) {
+    return (
+      <TodayLine className={className}>
+        What shipped today could not be read.{' '}
+        <button
+          type="button"
+          onClick={() => void refetch()}
+          className={cn('font-medium text-primary hover:underline', TOUCH_TARGET)}
+        >
+          Try again
+        </button>
+      </TodayLine>
+    )
+  }
+  return (
+    <TodayLine className={className}>
+      <span className="font-medium text-foreground">Nothing shipped today yet.</span>
+      <span className="max-sm:hidden"> New work shows here as your agents finish it.</span>
+    </TodayLine>
+  )
+}
+
+interface TodayPanelProps {
+  className?: string
+  deliverables: Deliverable[]
+  total: number
+}
+
+function TodayPanel({ className, deliverables, total }: TodayPanelProps) {
+  const [previewId, setPreviewId] = useState<string | null>(null)
+  const [previewOpen, setPreviewOpen] = useState(false)
+  const scrollRef = useRef<HTMLDivElement>(null)
 
   const typeCounts = useMemo<Record<string, number>>(() => {
     const counts: Record<string, number> = {}
@@ -125,44 +178,6 @@ export function TodayHero({ className, onBrowseRecent }: TodayHeroProps) {
   }, [])
 
   const todayLabel = format(new Date(), 'EEEE, MMM d')
-
-  if (isLoading) {
-    return (
-      <div className={cn('rounded-xl border border-border bg-card/30 px-6 py-8', className)}>
-        <div className="flex items-center gap-2 text-sm text-muted-foreground">
-          <Loader2 className="h-4 w-4 animate-spin" />
-          Loading today&apos;s deliverables…
-        </div>
-      </div>
-    )
-  }
-
-  if (deliverables.length === 0) {
-    return (
-      <div
-        className={cn(
-          'rounded-xl border border-border bg-gradient-to-br from-card/50 to-card/20 px-6 py-7',
-          className,
-        )}
-      >
-        <h2 className="text-lg font-semibold tracking-tight text-foreground">
-          Nothing shipped today — yet.
-        </h2>
-        <p className="mt-1 text-sm text-muted-foreground">
-          {todayLabel}. When your agents create reports, slides, or images, they&apos;ll show up here.
-        </p>
-        {onBrowseRecent && (
-          <button
-            type="button"
-            onClick={onBrowseRecent}
-            className="mt-3 text-sm font-medium text-primary hover:underline"
-          >
-            Browse recent →
-          </button>
-        )}
-      </div>
-    )
-  }
 
   return (
     <div
@@ -234,7 +249,7 @@ export function TodayHero({ className, onBrowseRecent }: TodayHeroProps) {
           className="flex snap-x snap-mandatory gap-3 overflow-x-auto pb-2 scrollbar-thin scrollbar-track-transparent scrollbar-thumb-border"
         >
           {deliverables.map((d) => (
-            <div key={d.id} className="w-44 shrink-0 snap-start sm:w-52">
+            <div key={d.id} data-testid="deliverable" className="w-44 shrink-0 snap-start sm:w-52">
               <DeliverableCard deliverable={d} onClick={handleCardClick} />
             </div>
           ))}

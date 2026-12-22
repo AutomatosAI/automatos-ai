@@ -21,17 +21,17 @@ export interface NumbersFold {
 }
 
 /**
- * PRD-292 §4.5 (US-201, D4, D15) — whether the Command Center's numbers are folded to one line. Open by default. The
- * choice is kept in this browser under a key that names the workspace, as the agent list's fold is
+ * PRD-292 §4.5 (US-201, D4, D15) — whether the Command Center's numbers are folded to one line. Folded until this
+ * person opens them (PRD-315 4.9: 15 tiles stood before the work, on every section). The choice is kept in this browser under a key that names the workspace, as the agent list's fold is
  * (`use-local-storage-state`, which draws the default on the server and on hydration and reads the kept value after,
  * so the first paint never mismatches). With no workspace known the choice lasts as long as the page and is not kept.
- * No default is written: an unset key reads as open.
+ * No default is written: an unset key reads as folded, and whoever opened or folded them before keeps that.
  */
 export function useNumbersFold(): NumbersFold {
   const workspaceId = useWorkspaceOptional()?.workspace?.id ?? null
   const [kept, setKept] = useLocalStorageState<boolean>(workspaceId ? numbersFoldedKey(workspaceId) : NO_WORKSPACE_KEY)
-  const [unkept, setUnkept] = useState(false)
+  const [unkept, setUnkept] = useState(true)
 
   if (!workspaceId) return { folded: unkept, setFolded: setUnkept }
-  return { folded: kept === true, setFolded: setKept }
+  return { folded: kept !== false, setFolded: setKept }
 }

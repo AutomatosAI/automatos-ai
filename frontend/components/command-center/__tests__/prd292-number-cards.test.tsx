@@ -4,7 +4,8 @@
  *   is not a link;
  * - the reads that can follow the page's period do, and each card names its window when it is not the period on
  *   screen;
- * - a failed read is a muted dash, never a 0 and never a healthy colour.
+ * - a failed read is a muted dash, never a 0 and never a healthy colour;
+ * - a card whose read answered that there is nothing to show yet is left out (PRD-315 4.9).
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
@@ -18,6 +19,7 @@ const r = vi.hoisted(() => ({
   cost: {} as Read,
   errors: {} as Read,
   mission: {} as Read,
+  health: {} as Record<'activation' | 'widget' | 'primitives' | 'slos' | 'substrate' | 'fresh', Read>,
   calls: {} as Record<string, unknown[]>,
   /** Notes the argument a read was asked with, and hands back its answer. */
   answer(name: string, arg: unknown, read: Read): Read {
@@ -36,14 +38,14 @@ vi.mock('@/hooks/use-unified-analytics', () => ({
   useCostAnalyticsUnified: (days: unknown) => r.answer('cost', days, r.cost),
 }))
 vi.mock('@/hooks/use-analytics-api', () => ({
-  useWorkspaceActivation: () => ({ data: { activated: true, completed_missions: 4 } }),
+  useWorkspaceActivation: () => r.health.activation,
   useMissionSuccessRate: () => r.mission,
   useErrorsBySubsystem: (span: unknown) => r.answer('errors', span, r.errors),
-  useWidgetEngagement: (span: unknown) => r.answer('widget', span, { data: { sessions: 2, by_event_type: [] } }),
-  usePrimitiveHealth: () => ({ data: undefined }),
-  useSLOs: (span: unknown) => r.answer('slos', span, { data: undefined }),
-  useSubstrateHealth: (span: unknown) => r.answer('substrate', span, { data: undefined }),
-  useDeliverableFreshness: () => ({ data: { total: 3, age_seconds: 7200 } }),
+  useWidgetEngagement: (span: unknown) => r.answer('widget', span, r.health.widget),
+  usePrimitiveHealth: () => r.health.primitives,
+  useSLOs: (span: unknown) => r.answer('slos', span, r.health.slos),
+  useSubstrateHealth: (span: unknown) => r.answer('substrate', span, r.health.substrate),
+  useDeliverableFreshness: () => r.health.fresh,
   useCommerceIntegrity: () => ({ data: undefined }),
 }))
 vi.mock('@/hooks/use-governance', () => ({
@@ -85,6 +87,15 @@ beforeEach(() => {
     },
   }
   r.mission = { data: { value: 90, total_executions: 14, finished_executions: 10, successful_executions: 9 } }
+  r.health = {
+    activation: { data: { activated: true, completed_missions: 4 } },
+    widget: { data: { sessions: 2, by_event_type: [] } },
+    // Not answered yet: their cards are drawn while they are read.
+    primitives: { data: undefined },
+    slos: { data: undefined },
+    substrate: { data: undefined },
+    fresh: { data: { total: 3, age_seconds: 7200 } },
+  }
   r.calls = {}
 })
 
@@ -249,8 +260,8 @@ describe('a failed read', () => {
     expect(valueOf('$ / REQ').className).not.toContain('ok')
   })
 
-  it('$/req with nothing to divide is a dash in the muted tone, never the healthy one', () => {
-    r.cost = { data: { summary: { totalCost: 0, totalRequests: 0 } } }
+  it('$/req with no spend recorded is a dash in the muted tone, never the healthy one', () => {
+    r.cost = { data: { summary: { totalCost: 0, totalRequests: 5 } } }
     render(<StatsStrip frame={SUMMARY_1D} />)
     expect(valueOf('$ / REQ').textContent).toBe('—')
     expect(valueOf('$ / REQ').className).not.toContain('ok')
@@ -262,5 +273,50 @@ describe('a failed read', () => {
     expect(valueOf('WORKING').textContent).toBe('0')
     expect(within(card('WORKING')).getByText('idle')).toBeInTheDocument()
     expect(hrefOf('WORKING')).toBe('/command-center/board')
+  })
+})
+
+describe('a card with no data (PRD-315 4.9)', () => {
+  const NOTHING_MEASURED = { status: 'unknown' }
+  const labels = () => Array.from(document.querySelectorAll('.cell .l')).map((label) => label.textContent)
+
+  it('is left out once its read answers that there is nothing to show; Errors at 0 stays', () => {
+    r.mission = { data: { value: 0, total_executions: 0, finished_executions: 0, successful_executions: 0 } }
+    r.errors = { data: { total: 0, by_subsystem: [], failures: { total: 0, by_type: {} } } }
+    r.health = {
+      activation: { data: { activated: false, completed_missions: 0 } },
+      widget: { data: { sessions: 0, by_event_type: [] } },
+      primitives: { data: { primitives: [NOTHING_MEASURED] } },
+      slos: { data: { slos: [{ sli: 'dispatch', meets_target: null }] } },
+      substrate: { data: { seams: [NOTHING_MEASURED] } },
+      fresh: { data: { total: 0, age_seconds: null } },
+    }
+    render(<IsItWorkingStrip frame={SUMMARY_1D} />)
+    expect(labels()).toEqual(['ERRORS', 'POLICY PLANE'])
+    expect(valueOf('ERRORS').textContent).toBe('0')
+  })
+
+  it('the spend cards are left out for a period with no request, and the workforce cards never are', () => {
+    r.stats = { data: { working_now: 0, agents_active: 0, tasks_in_queue: 0 } }
+    r.needsYou = { data: { total: 0 } }
+    r.cost = { data: { summary: { totalCost: 0, totalRequests: 0, cacheShare: 0, cacheReadTokens: 0 } } }
+    render(<StatsStrip frame={SUMMARY_1D} />)
+    expect(labels()).toEqual(['WORKING', 'AGENTS', 'QUEUE', 'ATTENTION'])
+  })
+
+  it('a card that could not be read stays and says so: that is not "no data"', () => {
+    const failed = { data: undefined, isError: true }
+    r.health = { activation: failed, widget: failed, primitives: failed, slos: failed, substrate: failed, fresh: failed }
+    r.cost = { data: { summary: { totalCost: 0, totalRequests: 0 }, summaryFailed: true } }
+    render(
+      <>
+        <StatsStrip frame={SUMMARY_1D} />
+        <IsItWorkingStrip frame={SUMMARY_1D} />
+      </>,
+    )
+    ;['CACHE-HIT', '$ / REQ', 'ACTIVATION', 'WIDGET', 'PRIMITIVES', 'SLOs', 'RETRIEVAL', 'DELIVERABLES'].forEach((label) => {
+      expect(valueOf(label).textContent).toBe('—')
+      expect(card(label)).toHaveTextContent('not available')
+    })
   })
 })

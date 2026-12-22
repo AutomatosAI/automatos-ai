@@ -5,7 +5,7 @@ import type { SubstrateHealthMetric } from '@/lib/api-client'
 // PRD-197 S4 — the RETRIEVAL substrate tile. Per-seam health (documents /
 // memory / field) rolled into the Command Center "is-it-working" strip:
 // healthy renders green with the roll-up count, a degraded seam is named,
-// and no-data renders the honest "awaiting searches" muted state — never a
+// and with no search measured the tile is left out (PRD-315 4.9) — never a
 // fabricated green.
 
 const holder: { substrate?: SubstrateHealthMetric } = {}
@@ -87,7 +87,7 @@ describe('PRD-197 S4 — RETRIEVAL substrate tile', () => {
     expect(getByText('documents down')).toBeTruthy()
   })
 
-  it('renders the honest no-data state, never a fake green', async () => {
+  it('is left out when no search was measured, never a fake green', async () => {
     holder.substrate = {
       generated_at: '2026-07-16T21:00:00Z',
       window_seconds: 86400,
@@ -97,7 +97,9 @@ describe('PRD-197 S4 — RETRIEVAL substrate tile', () => {
         seam('field', 'unknown', 0),
       ],
     }
-    const { getByText } = await renderStrip()
-    expect(getByText('awaiting searches')).toBeTruthy()
+    const { getByText, queryByText } = await renderStrip()
+    expect(getByText('ERRORS')).toBeTruthy()
+    expect(queryByText('RETRIEVAL')).toBeNull()
+    expect(queryByText('0/3')).toBeNull()
   })
 })

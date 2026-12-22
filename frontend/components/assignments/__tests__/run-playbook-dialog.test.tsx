@@ -35,7 +35,6 @@ vi.mock('sonner', () => ({ toast: Object.assign(toasts.shown, { error: toasts.er
 vi.mock('next/dynamic', () => ({ default: () => () => null }))
 vi.mock('@/components/assignments/studio/playbooks-body', () => ({ PlaybooksBody: () => null }))
 vi.mock('@/components/assignments/studio/missions-body', () => ({ MissionsBody: () => null }))
-vi.mock('@/components/assignments/studio/entry-grid', () => ({ EntryGrid: () => null }))
 vi.mock('@/hooks/use-missions-api', () => ({ useMissions: () => ({ data: { missions: [] } }) }))
 
 import { RunPlaybookDialog } from '../studio/run-playbook-dialog'
