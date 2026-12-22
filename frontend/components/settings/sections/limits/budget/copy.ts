@@ -14,12 +14,16 @@ export const DAILY_HELP = 'The most to spend in one UTC day. Leave it empty for 
 export const MONTHLY_LABEL = 'Monthly limit'
 export const MONTHLY_HELP = 'The most to spend in one UTC calendar month. Leave it empty for no monthly limit.'
 
+/** The daily limit is above the monthly one: allowed, and worth knowing. */
+export const MONTHLY_FIRST = 'The daily limit is above the monthly limit, so the monthly limit will be reached first.'
+
 export const AT_LIMIT_LABEL = 'At the limit'
 export const STOP_WORK = 'Stop work'
 export const ONLY_WARN = 'Only warn'
 export const STOP_HELP =
   'Auto and your agents stop everywhere: chat, tickets, Missions, Playbooks, heartbeats and connected apps. '
   + 'Tickets, Missions and Playbooks that stop start again when the limit resets or is raised. '
+  + 'One that had already changed something, or that a limit stops twice, waits for a person to decide. '
   + 'Document search and indexing, images and audio go on, and count towards the limit.'
 export const WARN_HELP = 'Work goes on. Owners and admins are told, and nothing stops.'
 

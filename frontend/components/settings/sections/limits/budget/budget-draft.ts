@@ -34,6 +34,8 @@ export interface BudgetForm {
   readonly hardStop: boolean
   /** A box holds something, so what happens at the limit is a question. */
   readonly hasLimit: boolean
+  /** The daily limit is above the monthly one, which is then reached first. */
+  readonly monthlyFirst: boolean
   readonly dirty: boolean
   /** The limits to save; null while an amount does not read. */
   readonly change: BudgetChange | null
@@ -57,6 +59,7 @@ export function budgetForm(budget: WorkspaceBudget, edits: BudgetEdits): BudgetF
   return {
     daily, monthly, hardStop, change,
     hasLimit: daily.trim() !== '' || monthly.trim() !== '',
+    monthlyFirst: (dailyUsd ?? 0) > (monthlyUsd ?? Number.POSITIVE_INFINITY),
     dirty: change === null || isChanged(budget, change),
   }
 }

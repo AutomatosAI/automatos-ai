@@ -35,6 +35,12 @@ describe('budgetForm', () => {
     expect(budgetForm(budget({ monthly_limit_usd: 9 }), { hardStop: false }).dirty).toBe(true)
   })
 
+  it.each([
+    ['30', '20', true], ['20', '20', false], ['5', '100', false], ['30', '', false], ['', '20', false], ['ten', '20', false],
+  ])('a daily limit of %j and a monthly one of %j: the monthly is reached first is %s', (daily, monthly, first) => {
+    expect(budgetForm(budget(), { daily, monthly }).monthlyFirst).toBe(first)
+  })
+
   it('has nothing to send while an amount does not read, and stays dirty', () => {
     expect(budgetForm(budget(), { daily: 'ten' })).toMatchObject({ change: null, dirty: true })
   })

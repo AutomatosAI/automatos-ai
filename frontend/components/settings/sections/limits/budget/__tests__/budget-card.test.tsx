@@ -34,7 +34,7 @@ import { SECTION_SAVE_BAR_TEST_ID } from '@/components/settings/parts/section-fr
 import { STEP_UP_CANCELLED_MESSAGE } from '@/lib/theme-host/api'
 import { LimitsSection } from '../../limits-section'
 import { BUDGET_PATH } from '../budget-api'
-import { NEAR_LINE, NOT_AN_AMOUNT, REACHED_STOPS, REACHED_WARNS, STOP_HELP, WARN_HELP } from '../copy'
+import { MONTHLY_FIRST, NEAR_LINE, NOT_AN_AMOUNT, REACHED_STOPS, REACHED_WARNS, STOP_HELP, WARN_HELP } from '../copy'
 import { budget } from './budget-fixture'
 
 function section(client: QueryClient, readOnly: boolean) {
@@ -89,6 +89,16 @@ describe('for someone who manages the workspace', () => {
     expect(screen.getByTestId('budget-row-at-limit')).toHaveTextContent(STOP_HELP)
     expect(STOP_HELP).toMatch(/chat/)
     expect(screen.getByTestId('budget-notes')).toHaveTextContent('within 30 seconds')
+  })
+
+  it('a daily limit above the monthly one is noted, and is saved all the same', async () => {
+    await show(budget({ monthly_limit_usd: 20 }))
+    expect(screen.queryByTestId('budget-monthly-first')).toBeNull()
+    type('Daily limit', '30')
+    expect(screen.getByTestId('budget-monthly-first')).toHaveTextContent(MONTHLY_FIRST)
+    api.put.mockResolvedValue(budget({ daily_limit_usd: 30, monthly_limit_usd: 20 }))
+    await save()
+    expect(api.put).toHaveBeenCalledWith(BUDGET_PATH, { daily_limit_usd: 30, monthly_limit_usd: 20, hard_stop: true })
   })
 
   it('under the limit: the figures, the bar and when it resets, in UTC', async () => {

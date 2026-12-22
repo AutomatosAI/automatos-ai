@@ -20,8 +20,8 @@ import type { BudgetChange, WorkspaceBudget } from './budget-api'
 import { NO_EDITS, amountOf, budgetForm } from './budget-draft'
 import type { BudgetEdits } from './budget-draft'
 import {
-  AT_LIMIT_LABEL, BUDGET_LINE, BUDGET_PART_LABEL, BUDGET_TITLE, DAILY_HELP, DAILY_LABEL, MONTHLY_HELP, MONTHLY_LABEL,
-  NOT_AN_AMOUNT, ONLY_WARN, STOP_HELP, STOP_WORK, WARN_HELP, WHO_IS_TOLD, appliesLine, limitText, unpricedLine,
+  AT_LIMIT_LABEL, BUDGET_LINE, BUDGET_PART_LABEL, BUDGET_TITLE, DAILY_HELP, DAILY_LABEL, MONTHLY_FIRST, MONTHLY_HELP,
+  MONTHLY_LABEL, NOT_AN_AMOUNT, ONLY_WARN, STOP_HELP, STOP_WORK, WARN_HELP, WHO_IS_TOLD, appliesLine, limitText, unpricedLine,
 } from './copy'
 import type { PeriodName } from './copy'
 import { SpendMeter } from './spend-meter'
@@ -123,6 +123,7 @@ export function BudgetCard({ budget, readOnly, onSave }: BudgetCardProps) {
       <AmountRow name="month" budget={budget} text={form.monthly} readOnly={readOnly} onChange={(monthly) => edit({ monthly })} />
       {form.hasLimit && <AtLimitRow hardStop={form.hardStop} readOnly={readOnly} onChange={(hardStop) => edit({ hardStop })} />}
       <div className="flex flex-col gap-1.5 py-4" data-testid="budget-notes">
+        {form.monthlyFirst && <p className={NOTE_CLASS} role="status" data-testid="budget-monthly-first">{MONTHLY_FIRST}</p>}
         {unpriced > 0 && <p className={NOTE_CLASS} data-testid="budget-unpriced">{unpricedLine(unpriced)}</p>}
         {!readOnly && <p className={NOTE_CLASS}>{WHO_IS_TOLD}</p>}
         {!readOnly && <p className={NOTE_CLASS}>{appliesLine(budget.applies_within_seconds)}</p>}
