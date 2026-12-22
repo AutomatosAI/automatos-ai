@@ -86,7 +86,7 @@ def export_audit_log(
     try:
         with snapshot() as log:
             made = write_export(log, ctx.workspace_id, since, until, file)
-        AuditService(db).save(
+        kept = AuditService(db).save(
             ctx.workspace_id, None, "audit:exported", resource_type="audit_log",
             details={"since": made["since"], "until": made["until"], "rows": made["rows"], "intact": made["intact"]})
     except TooManyRows as error:
@@ -98,6 +98,9 @@ def export_audit_log(
     except Exception:
         file.close()
         raise
+    if kept is None:
+        file.close()
+        raise HTTPException(status_code=503, detail="the export could not be recorded, so it is not given; try again")
     size = file.tell()
     file.seek(0)
     name = f"audit-log-{ctx.workspace_id}-{until:%Y-%m-%d}.zip"

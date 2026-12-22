@@ -12,12 +12,13 @@ import hashlib
 import io
 import json
 import zipfile
+from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, BinaryIO, Dict, Iterable, Iterator, List, Mapping, Optional, Sequence, Tuple
 
-from sqlalchemy import text
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 import core.workspaces.audit_canonical as audit_canonical
@@ -33,6 +34,7 @@ from services.audit_view import Filters, matching, shown
 EXPORT_VERSION = "automatos-audit-export-1"  # as scripts/check_audit_export.py has it
 MAX_ROWS = 200_000
 _AT_ONCE = 500
+_BIGGEST_MANIFEST = 50_000_000
 _SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "check_audit_export.py"
 _CSV_COLUMNS = ("id", "created_at", "actor_type", "person", "agent", "user_id", "action", "resource_type", "resource_id",
                 "resource_name", "details", "actor_erased", "content_erased", "ip_address", "user_agent")
@@ -58,9 +60,16 @@ What is in it
 
 How to check it
   Unpack it and run, in that folder:  python3 check_audit_export.py
-  It needs Python 3.8 or later, and no account, network or key. It finds a row that was changed, taken out or put in.
-  Somebody who makes every hash anew cannot be found out that way. For that, compare anchor.json with one that was
-  saved elsewhere, or ask the operator of the install to run:  python -m scripts.check_audit_log --export <the zip>
+  It needs Python 3.8 or later, and no account, network or key. It finds a row that was changed, taken out or put in
+  without making the hashes agree again.
+
+  Somebody who knows how the hashes are made can change an export, or this script, so that it says everything agrees.
+  When that matters, do one of these:
+  - ask the operator of the install to run, with the zip file as you got it:
+      python -m scripts.check_audit_log --export <the zip file>
+    It checks the signature over every file, which nobody can make without the install's key.
+  - compare anchor.json with an anchor that was saved elsewhere.
+  The two scripts are also in the source of Automatos, in orchestrator/scripts and orchestrator/core/workspaces.
 
 Times are in UTC. "Erased" means that a person's right to erasure emptied that part of the row.
 
@@ -122,9 +131,12 @@ def write_export(db: Session, workspace_id: Any, since: Optional[datetime], unti
 def read_manifest(path: Path, keys: Mapping[str, Key]) -> Tuple[str, List[str]]:
     """What the signature of an export says, and the files in it that are not the ones it was made with."""
     with zipfile.ZipFile(path) as file:
+        if file.getinfo("manifest.json").file_size > _BIGGEST_MANIFEST:
+            raise ValueError("its manifest is too big to be an export's")
         manifest = json.loads(file.read("manifest.json"))
         wrong = [name for name, said in manifest["files"].items() if _hash_of(file, name) != said]
-        wrong += sorted(set(file.namelist()) - {*manifest["files"], "manifest.json"})
+        names = Counter(file.namelist())  # of two files with one name, each program that unpacks it takes its own pick
+        wrong += sorted(name for name in names if names[name] > 1 or name not in {*manifest["files"], "manifest.json"})
     if manifest.get("signature") is None:
         return NOT_SIGNED, wrong
     if manifest.get("key_id") not in keys:
@@ -186,7 +198,10 @@ def _seals(db: Session, workspace_id: Any, rows: _Rows, since: Optional[datetime
             ends.append(end[0])
     if not ends:
         return ()
-    return chain.filter(AuditSeal.number.between(min(ends), max(ends))).order_by(AuditSeal.number).yield_per(_AT_ONCE)
+    wanted = chain.filter(AuditSeal.number.between(min(ends), max(ends)))
+    if (wanted.with_entities(func.sum(AuditSeal.rows)).scalar() or 0) > MAX_ROWS + len(rows.ids):
+        raise TooManyRows("the seals of these dates list too many rows of other dates; ask for other dates")
+    return wanted.order_by(AuditSeal.number).yield_per(_AT_ONCE)
 
 
 def _sealed(db: Session, seal: AuditSeal, here: frozenset, elsewhere: List[int]) -> Dict[str, Any]:
@@ -220,7 +235,7 @@ def _plain(value: Any) -> Any:
 
 
 def _csv(rows: _Rows) -> Iterator[str]:
-    yield _csv_line(_CSV_COLUMNS)
+    yield "\ufeff" + _csv_line(_CSV_COLUMNS)  # the mark by which a spreadsheet knows that it is UTF-8
     for some in rows.some_at_a_time():
         for row, words in zip(some, shown(rows.db, rows.workspace_id, some)):
             said = {**words, "created_at": moment(row.created_at), "ip_address": row.ip_address, "user_agent": row.user_agent,

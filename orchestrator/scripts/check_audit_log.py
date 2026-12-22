@@ -86,13 +86,16 @@ def _run(given: argparse.Namespace) -> int:
 
 
 def _check_export(path: Path) -> int:
+    """One that has no signature, or one by a key that is not set here, cannot be told: that is not the same as changed."""
+    from core.workspaces.audit_signing import KEY_UNKNOWN, NOT_SIGNED, known_keys
     from core.workspaces.audit_signing import INTACT as GOOD
-    from core.workspaces.audit_signing import known_keys
     from services.audit_export import read_manifest
 
     signature, wrong = read_manifest(path, known_keys())
     print(f"signature: {signature}" + "".join(f"\nnot as exported: {name}" for name in wrong))
-    return INTACT if signature == GOOD and not wrong else NOT_INTACT
+    if wrong or signature not in (GOOD, NOT_SIGNED, KEY_UNKNOWN):
+        return NOT_INTACT
+    return INTACT if signature == GOOD else NOT_CHECKED
 
 
 def _save(path: Path) -> None:

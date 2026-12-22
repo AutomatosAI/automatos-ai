@@ -29,6 +29,7 @@ from services.audit_erasure import erase_person
 from services.audit_export import read_manifest
 from services.audit_retention import sweep_expired_audit_logs
 from services.audit_sealing import seal_new_rows
+from tests.helpers_audit_rows import forget_every_seal, refuse_audit_rows
 from tests.helpers_prd313 import as_person, committed_world, rows, signed_in_api
 
 EXPORT = "/api/v1/governance/audit/export"
@@ -36,8 +37,11 @@ EXPORT = "/api/v1/governance/audit/export"
 
 @pytest.fixture(autouse=True)
 def key(monkeypatch):
+    forget_every_seal()
     monkeypatch.setattr(config, "AUDIT_SIGNING_KEY", "export-" + "k" * 32)
     monkeypatch.setattr(config, "AUDIT_SIGNING_KEYS_PREVIOUS", "")
+    yield
+    forget_every_seal()
 
 
 @pytest.fixture
@@ -176,6 +180,31 @@ def _pretend_it_was_erased(folder):
     _edit(folder, "rows.jsonl", 0, actor_erased=True)
 
 
+_EMPTY = {"actor_erased": True, "user_id": None, "ip_address": None, "user_agent": None, "actor_salt": None}
+
+
+def _say_everything_expired(folder, **receipt):
+    _write(folder, "rows.jsonl", [])
+    (folder / "rows.csv").write_text("id\n")
+    _write(folder, "receipts.jsonl", [{"id": "1", "kind": "rows_expired", "signature": "0", **receipt}])
+
+
+def _say_the_manifest_has(folder, name):
+    manifest = json.loads((folder / "manifest.json").read_text())
+    manifest["files"][name] = "0"
+    (folder / "manifest.json").write_text(json.dumps(manifest))
+
+
+def _change_the_spreadsheet(folder, was, now):
+    """One word of it, or its last row."""
+    said = (folder / "rows.csv").read_text(encoding="utf-8")
+    said = said.replace(was, now, 1) if was else said[:said.rstrip().rindex("\n") + 1]
+    (folder / "rows.csv").write_text(said, encoding="utf-8")
+    manifest = json.loads((folder / "manifest.json").read_text())
+    manifest["files"]["rows.csv"] = hashlib.sha256((folder / "rows.csv").read_bytes()).hexdigest()
+    (folder / "manifest.json").write_text(json.dumps(manifest))
+
+
 def _shorten_the_chain(folder):
     seals = _read(folder, "seals.jsonl")
     seals[1].update(number=2, previous_hash="0" * 64)
@@ -194,6 +223,12 @@ def _shorten_the_chain(folder):
     (_add, "a row is in no seal"),
     (lambda f: _drop(f, "seals.jsonl", 1), "it does not follow seal 1"),
     (_shorten_the_chain, "it does not follow seal 1"),
+    (lambda f: _edit(f, "rows.jsonl", 0, **_EMPTY), "no erasure left its mark"),
+    (lambda f: _say_everything_expired(f, body={"rows": 1, "ids": [[0, 2 ** 31 - 1]]}), "it names more rows, or fewer"),
+    (lambda f: _say_everything_expired(f, body={"rows": 9, "ids": [[1, 9]]}, signature=None), "has no signature, and the seals have one"),
+    (lambda f: _change_the_spreadsheet(f, "agent:updated", "agent:created"), "rows.csv does not say what rows.jsonl does"),
+    (lambda f: _change_the_spreadsheet(f, None, None), "rows.csv does not have the rows"),
+    (lambda f: _say_the_manifest_has(f, "/dev/zero"), "does not name the files of an export: ['/dev/zero']"),
     (lambda f: _edit(f, "seals.jsonl", 0, created_at="2020-01-01T00:00:00.000000"), "seal 1: it was changed"),
     (lambda f: (f / "rows.csv").write_text("nothing"), "rows.csv is not the file that was exported"),
     (lambda f: (f / "anchor.json").write_text((f / "anchor.json").read_text().replace('"number": ', '"number": 1')), "anchor.json is not"),
@@ -215,8 +250,15 @@ def test_a_log_that_was_changed_first_is_said_in_its_export(world, log, export):
 
 def test_what_cannot_be_read_is_not_called_changed(world, log, export):
     folder = export()
+    (folder / "rows.jsonl").write_text("[" * 200_000)
+    assert _run(folder).returncode == 2
     (folder / "manifest.json").write_text("{}")
     assert _run(folder).returncode == 2
+
+
+def test_the_script_says_what_it_cannot_tell(world, log, export):
+    said = _run(export()).stdout
+    assert "Taken on trust" in said.split("1  rows not sealed yet")[0] and "only its key can tell" in said
 
 
 def test_the_signature_shows_what_the_script_cannot(world, log, export, capsys, monkeypatch):
@@ -235,10 +277,19 @@ def test_the_signature_shows_what_the_script_cannot(world, log, export, capsys, 
     assert check_audit_log.main(["--export", str(changed)]) == 1
     monkeypatch.setattr(config, "AUDIT_SIGNING_KEY", "another-" + "k" * 32)
     assert read_manifest(whole, known_keys())[0] == "key_unknown"
+    assert check_audit_log.main(["--export", str(whole)]) == 2  # that is not the same as changed
+
+
+@pytest.mark.filterwarnings("ignore:Duplicate name")
+def test_an_export_with_two_files_of_one_name_is_not_as_exported(world, log, export):
+    whole = export().with_suffix(".zip")
+    with zipfile.ZipFile(whole, "a") as file:
+        file.writestr("rows.csv", file.read("rows.csv"))
+    assert read_manifest(whole, known_keys()) == ("intact", ["rows.csv"])
 
 
 def test_the_spreadsheet_says_who_and_runs_nothing(world, log, export):
-    said = list(csv.DictReader(io.StringIO((export() / "rows.csv").read_text(encoding="utf-8"))))
+    said = list(csv.DictReader(io.StringIO((export() / "rows.csv").read_text(encoding="utf-8-sig"))))
     assert len(said) == 7 and said[0]["resource_name"] == "'=1+1" and said[0]["person"]
     assert json.loads(said[0]["details"])["word"] == "Éloïse \U0001f600"
 
@@ -254,9 +305,9 @@ def test_an_export_is_of_ones_own_log_and_leaves_a_row(db, world, log, export):
 
 
 def test_an_export_that_cannot_be_recorded_is_not_given(world, log, monkeypatch):
-    monkeypatch.setattr(AuditService, "save", lambda *_, **__: 1 / 0)
-    with pytest.raises(ZeroDivisionError):
-        _ask(world)
+    refuse_audit_rows(monkeypatch)
+    answer = _ask(world)
+    assert answer.status_code == 503 and "not given" in answer.json()["detail"]
 
 
 def test_dates_that_make_no_sense_and_too_many_rows_are_refused(world, log, monkeypatch):
@@ -265,6 +316,16 @@ def test_dates_that_make_no_sense_and_too_many_rows_are_refused(world, log, monk
     assert _ask(world, until="9999-12-31T23:59:59-23:00").status_code == 422
     monkeypatch.setattr(audit_export, "MAX_ROWS", 3)
     assert _ask(world).status_code == 413 and "at most 3 rows" in _ask(world).json()["detail"]
+
+
+def test_the_seals_of_one_day_do_not_bring_the_whole_log(db, world, log, monkeypatch):
+    """A row that was given an old date is in the newest seal, and all between are needed to follow the chain."""
+    db.add(AuditLog(workspace_id=world.workspace, action="agent:updated", created_at=datetime.now() - timedelta(hours=61)))
+    db.commit()
+    seal_new_rows(db, every_row=True)
+    monkeypatch.setattr(audit_export, "MAX_ROWS", 4)
+    answer = _ask(world, until=(datetime.now(timezone.utc) - timedelta(hours=59)).isoformat())
+    assert answer.status_code == 413 and "other dates" in answer.json()["detail"]
 
 
 def test_an_empty_range_is_an_export_too(world, export):

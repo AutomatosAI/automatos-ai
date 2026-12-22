@@ -110,14 +110,18 @@ The answer is a zip file, of at most 200,000 rows: the rows as a spreadsheet and
 them, the install's own check, an anchor, and a script that checks it all. Whoever gets it unpacks it and runs
 `python3 check_audit_export.py` in that folder. It needs Python 3.8 or later, and no account, network or key.
 
-The script finds a row that was changed, taken out or put in. Somebody who makes every hash anew can only be found out
-with an anchor, or by the install that made the export, which signed it:
+The script finds a row that was changed, taken out or put in without making the hashes agree again. It has no key, so
+it lists what it takes on trust. Somebody who knows how the hashes are made can make a changed export agree. The
+install that made it can tell for certain, because it signed every file:
 
 ```bash
 python -m scripts.check_audit_log --export audit-log.zip
 ```
 
-Each export leaves a row, `audit:exported`. An export holds personal data, and an erasure does not reach a file that
+It exits with 0 when the export is as it was made, 1 when it was changed, and 2 when that cannot be told, because the
+export has no signature or its key is not set here.
+
+Each export leaves a row, `audit:exported`, and is not given if that row cannot be written. An export holds personal data, and an erasure does not reach a file that
 has left the install: keep a note of who has one.
 
 ## Erasure and retention
