@@ -8,14 +8,19 @@
  * it says "Changed" when the section says it holds a value that is not the default, and "Unsaved" when it holds
  * edits not yet saved. A closed card keeps its rows mounted (hidden), so their edits are kept.
  *
+ * PRD-315: the summary is outside the heading, so it is set in the text's typeface and a screen reader hears the
+ * title as the heading and the summary as its description. The whole header still opens the card. A link to
+ * something inside a closed card opens it (./open-folds.ts); `id` makes the card itself something to link to.
+ *
  * A card marked always open has no button. The "For the whole install" card is the same card with an
  * info-tinted border and a chip saying so.
  */
-import { useId, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type ReactNode, type RefObject } from 'react'
 import { Building2, ChevronDown, ChevronRight } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 import { FOCUS_RING, StateChip, UnsavedChip } from './chips'
+import { OPEN_FOLD_EVENT } from './open-folds'
 import { CHANGED, CLOSE_ALL, FOR_THE_WHOLE_INSTALL, OPEN_ALL } from './parts-copy'
 import type { CardState } from './use-card-state'
 
@@ -30,6 +35,8 @@ interface CardContent {
   /** The rows. */
   readonly children: ReactNode
   readonly testId?: string
+  /** The card's own anchor: an address whose hash is this id opens the card and scrolls to it. */
+  readonly id?: string
 }
 
 type Opening =
@@ -80,51 +87,73 @@ function StaticHeader({ title, description, changed, unsaved }: Omit<CardContent
   )
 }
 
-interface ToggleHeaderProps extends Omit<CardContent, 'children'> {
+interface ToggleHeaderProps extends Omit<CardContent, 'children' | 'testId' | 'id'> {
   readonly open: boolean
   readonly summary?: ReactNode
   readonly bodyId: string
   readonly onToggle: () => void
 }
 
-/** The header of a card that opens: a button with the title, the marks, and the summary or the line. */
+/** The button covers its whole header, the line under the title included, and shows its focus around all of it. */
+const COVERS_HEADER =
+  "after:absolute after:inset-0 after:rounded-md after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-offset-2 focus-visible:after:ring-offset-background"
+
+/** The header of a card that opens: a button with the title and the marks, and under it the summary or the line. */
 function ToggleHeader({ title, description, changed, unsaved, open, summary, bodyId, onToggle }: ToggleHeaderProps) {
+  const lineId = useId()
   const Chevron = open ? ChevronDown : ChevronRight
   const line = open ? description : summary
   return (
-    <h2 className="m-0">
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-controls={bodyId}
-        onClick={onToggle}
-        className={cn('flex w-full items-start gap-3 rounded-md bg-transparent p-0 text-left text-foreground', FOCUS_RING)}
-      >
-        <span className="flex pt-0.5"><Chevron className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" /></span>
-        <span className="flex min-w-0 flex-1 flex-col gap-1">
-          <span className="flex flex-wrap items-center gap-2">
+    <div className="relative flex items-start gap-3">
+      <span className="flex pt-0.5"><Chevron className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" /></span>
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <h2 className="m-0 flex">
+          <button
+            type="button"
+            aria-expanded={open}
+            aria-controls={bodyId}
+            aria-describedby={line ? lineId : undefined}
+            onClick={onToggle}
+            className={cn('flex w-full flex-wrap items-center gap-2 bg-transparent p-0 text-left text-foreground', COVERS_HEADER)}
+          >
             <span className={TITLE_CLASS}>{title}</span>
             <Marks changed={changed} unsaved={unsaved} />
-          </span>
-          {line && (
-            <span data-testid={open ? undefined : 'card-summary'} className={open ? LINE_CLASS : 'text-[13px] leading-normal text-foreground'}>
-              {line}
-            </span>
-          )}
-        </span>
-      </button>
-    </h2>
+          </button>
+        </h2>
+        {line && (
+          <div id={lineId} data-testid={open ? undefined : 'card-summary'} className={open ? LINE_CLASS : 'text-[13px] leading-normal text-foreground'}>
+            {line}
+          </div>
+        )}
+      </div>
+    </div>
   )
+}
+
+/** Opens the card when a link names something inside it. */
+function useOpensForLinks(body: RefObject<HTMLDivElement>, open: (() => void) | null): void {
+  const latest = useRef(open)
+  latest.current = open
+  useEffect(() => {
+    const element = body.current
+    if (!element) return undefined
+    const onAsked = () => latest.current?.()
+    element.addEventListener(OPEN_FOLD_EVENT, onAsked)
+    return () => element.removeEventListener(OPEN_FOLD_EVENT, onAsked)
+  }, [body])
 }
 
 const ROWS_CLASS = 'flex-col divide-y divide-border/60'
 
 function CardFrame({ card, install }: { readonly card: SettingsCardProps; readonly install: boolean }) {
   const bodyId = useId()
+  const body = useRef<HTMLDivElement>(null)
   const { title, description, changed, unsaved } = card
   const toggle = card.alwaysOpen === true ? null : { open: card.open, onOpenChange: card.onOpenChange, summary: card.summary }
+  useOpensForLinks(body, toggle === null ? null : () => toggle.onOpenChange(true))
   return (
     <section
+      id={card.id}
       data-testid={card.testId}
       className={cn(
         'flex flex-col gap-1 rounded-lg border bg-card',
@@ -146,7 +175,7 @@ function CardFrame({ card, install }: { readonly card: SettingsCardProps; readon
             onToggle={() => toggle.onOpenChange(!toggle.open)}
           />
           {/* Closed rows stay mounted, hidden, so what was typed in them is kept. */}
-          <div id={bodyId} hidden={!toggle.open} className={cn(toggle.open ? 'flex' : 'hidden', ROWS_CLASS, 'pl-7 pt-2.5')}>
+          <div ref={body} id={bodyId} data-fold-body="" hidden={!toggle.open} className={cn(toggle.open ? 'flex' : 'hidden', ROWS_CLASS, 'pl-7 pt-2.5')}>
             {card.children}
           </div>
         </>
