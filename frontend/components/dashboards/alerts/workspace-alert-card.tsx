@@ -7,6 +7,10 @@
  * PRD-300 dashboards review (LV-7): a "no data" alert (label `alert_kind: no_data`, raised when a watched feed's
  * source failed too many times in a row to check its rule) fires like any alert, and its pill says ALERT_NO_DATA,
  * not "firing", with its own mark.
+ *
+ * FE-10: the War Room link is the Rooms page's own address, `roomHref` (`/rooms?room=<id>`, which the Rooms page
+ * opens; `/rooms/<id>` redirects there). The server writes `task_id` and `room_id` on the alert once its handoff
+ * opened them (`telemetry/alert_owed.record_done`), so the links show for a dashboard's own alerts.
  */
 import Link from 'next/link'
 import { AlertTriangle, CheckCircle2, ExternalLink, Sparkles, WifiOff } from 'lucide-react'
@@ -14,6 +18,7 @@ import { AlertTriangle, CheckCircle2, ExternalLink, Sparkles, WifiOff } from 'lu
 import { dashboardHref } from '@/components/dashboards/page/hrefs'
 import { AI_ASSISTED_TRIAGE, ALERT_NO_DATA } from '@/lib/dashboards/labels'
 import type { WorkspaceAlert } from '@/lib/dashboards/types'
+import { roomHref } from '@/lib/rooms/links'
 
 const SAFE_DASHBOARD_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
 const RESERVED_DASHBOARD_SLUGS = new Set(['new', 'alerts', 'components'])
@@ -146,7 +151,7 @@ export function WorkspaceAlertCard({ alert }: { readonly alert: WorkspaceAlert }
             </Link>
           )}
           {roomId && (
-            <Link href={`/rooms?room=${encodeURIComponent(roomId)}`} className="inline-flex items-center gap-1 text-primary hover:underline">
+            <Link href={roomHref(roomId)} className="inline-flex items-center gap-1 text-primary hover:underline">
               War Room <ExternalLink className="h-3 w-3" aria-hidden />
             </Link>
           )}

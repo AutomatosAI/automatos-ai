@@ -395,6 +395,29 @@ def test_a_war_room_whose_first_message_failed_is_reused_by_the_retry_with_one_m
     assert said[HANDOFF_OWED] is False and said[ROOM_ID] == str(made[0])
 
 
+def test_the_alert_row_names_the_task_its_handoff_opened_and_keeps_it_once_resolved(db):
+    """FE-10: the alerts page links an alert's board task and room from its annotations (``task_id``,
+    ``room_id``), which nothing wrote before; a resolve merges its annotations into the row's, so they stay."""
+    ws = h.workspace(db)
+    a.seed(db, ws, a.caller(db, ws), for_seconds=0, resolve_ticks=1, on_fire="create_task")
+
+    async def notifier(_spec):
+        return None
+
+    start = _ticks(db, 1, notifier)
+    (task,) = db.query(BoardTask).filter_by(workspace_id=ws, source_type="alert").all()
+    assert _annotations(db, ws)[TASK_ID] == task.id and _annotations(db, ws)[HANDOFF_OWED] is False
+
+    _ticks(db, 1, notifier, runner=_clean_run, start=start + timedelta(minutes=1))
+
+    (alert,) = a.alert_rows(db, ws)
+    assert alert.status == "resolved" and alert.annotations[TASK_ID] == task.id
+
+
+async def _clean_run(_feed, _ws, **_kw):
+    return CLEAN
+
+
 # --------------------------------------------------------------------------- LV-8: a later incident, the same room
 
 
