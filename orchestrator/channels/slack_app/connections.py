@@ -15,6 +15,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Mapping, Optional
 from uuid import UUID, uuid4
 
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -35,6 +36,8 @@ SLACK = "slack"
 ACTIVE = "active"
 INACTIVE = "inactive"
 WEBHOOK_MODE = "webhook"
+# Held until the transaction ends: one workspace's saves take turns, a save that makes a new row included.
+_SAVE_TURN = text("SELECT pg_advisory_xact_lock(hashtext('slack:connect:' || :ws))")
 TEAM_TAKEN = (
     "This Slack workspace is already connected to another Automatos workspace. Disconnect it there, or remove "
     "Automatos in Slack, then try again."
@@ -68,10 +71,13 @@ def _team_of(row: ChannelConnection) -> Optional[str]:
 
 
 def _shared_rows(db: Session, workspace_id: Any) -> List[ChannelConnection]:
+    """The workspace's shared-app rows as they are now, locked until the commit."""
     rows = (
         db.query(ChannelConnection)
         .filter(ChannelConnection.workspace_id == workspace_id, ChannelConnection.platform == SLACK)
         .order_by(ChannelConnection.created_at.asc())
+        .populate_existing()
+        .with_for_update()
         .all()
     )
     return [row for row in rows if is_shared_app(row.config)]
@@ -92,7 +98,9 @@ def save_connection(db: Session, workspace_id: Any, install: SlackInstall, set_b
     team keeps only its default agent, so the new team starts at the strict trust setting. Automatos's own
     messages go to the person who installed it until an admin sets a default channel; nobody who writes to
     the bot changes that. Raises
-    ``SlackTeamTaken`` when another workspace holds the team, with nothing saved."""
+    ``SlackTeamTaken`` when another workspace holds the team, with nothing saved. Saves of one workspace
+    take turns, so two installs finishing at once never pick the same row."""
+    db.execute(_SAVE_TURN, {"ws": str(workspace_id)})
     found = _row_to_update(_shared_rows(db, workspace_id), install.team_id)
     row = found if found is not None else ChannelConnection(id=uuid4(), workspace_id=workspace_id, platform=SLACK)
     same_team = found is not None and _team_of(found) == install.team_id

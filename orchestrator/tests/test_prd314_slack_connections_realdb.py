@@ -4,20 +4,23 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import httpx
 import pytest
 from sqlalchemy import text
+from sqlalchemy.orm import Session
 
 from api import channels as channels_api
 from api.webhook_signatures import _resolve_slack_signing_secret
 from channels import sender
 from channels.drivers.slack import SlackDriver
 from channels.facts import needs_reconnect
-from channels.slack_app import tokens
+from channels.slack_app import connections, tokens
 from channels.slack_app.audit import REMOVE_IN_SLACK
 from channels.slack_app.connections import SlackTeamTaken, release
 from channels.slack_app.key_rotation import slack_token_store
@@ -354,3 +357,51 @@ def test_the_team_of_a_disconnected_row_can_be_connected_elsewhere(slack_db, sla
     release(row_of(slack_db, made.channel_id))
     slack_db.commit()
     assert row_of(slack_db, connect(slack_db, second).channel_id).slack_team_id == TEAM
+
+
+# ------------------------------------------------------------------ two installs finishing at once
+
+
+@pytest.fixture
+def committed(test_engine, slack_tables, slack_app):  # noqa: F811
+    """Sessions that really commit, one per thread, and a workspace removed again afterwards."""
+    with Session(test_engine) as db:
+        ws = new_workspace(db)
+    yield SimpleNamespace(session=lambda: Session(test_engine), ws=ws)
+    with Session(test_engine) as db:
+        for table, column in (("channel_connections", "workspace_id"), ("audit_logs", "workspace_id"),
+                              ("workspaces", "id")):
+            db.execute(text(f"DELETE FROM {table} WHERE {column} = CAST(:w AS uuid)"), {"w": str(ws)})  # noqa: S608
+        db.commit()
+
+
+def test_two_installs_at_once_never_take_the_same_released_row(committed, monkeypatch):
+    first_team, second_team, old_team = (f"T0{uuid.uuid4().hex[:9].upper()}" for _ in range(3))
+    with committed.session() as db:
+        made = connect(db, committed.ws, team_id=old_team)
+        release(row_of(db, made.channel_id))
+        db.commit()
+    both_chose = threading.Barrier(2)
+    choose = connections._row_to_update
+
+    def choose_then_wait(rows, team_id):
+        chosen = choose(rows, team_id)
+        try:
+            both_chose.wait(timeout=2)  # met only when the two saves do not take turns
+        except threading.BrokenBarrierError:
+            pass
+        return chosen
+
+    monkeypatch.setattr(connections, "_row_to_update", choose_then_wait)
+
+    def install(team_id):
+        with committed.session() as db:
+            return connect(db, committed.ws, team_id=team_id)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        saved = list(pool.map(install, (first_team, second_team)))
+
+    with committed.session() as db:
+        teams = db.query(ChannelConnection.slack_team_id).filter(ChannelConnection.workspace_id == committed.ws).all()
+    assert sorted(team for (team,) in teams) == sorted((first_team, second_team))
+    assert len({one.channel_id for one in saved}) == 2

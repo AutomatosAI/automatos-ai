@@ -53,7 +53,7 @@ Pressing Cancel in Slack returns them to Channels with a plain message and nothi
 - The bot's own messages and other bots' are ignored.
 
 ### 4.4 One Slack workspace, one Automatos workspace
-A Slack team is connected to one Automatos workspace at a time, held by a unique index. A second attempt is refused with a message that does not name the other workspace; its new token is not revoked, because Slack gives one team one bot token and revoking it would break the first connection. Reconnecting from the same workspace updates the row and keeps its default agent, trust setting and default channel. A disconnected row used for a different Slack team keeps only its default agent.
+A Slack team is connected to one Automatos workspace at a time, held by a unique index. A second attempt is refused with a message that does not name the other workspace; its new token is not revoked, because Slack gives one team one bot token and revoking it would break the first connection. Reconnecting from the same workspace updates the row and keeps its default agent, trust setting and default channel. A disconnected row used for a different Slack team keeps only its default agent. Two installs of one workspace finishing at the same moment are saved one after the other, so each keeps its own connection.
 
 ### 4.5 Disconnecting
 - Disconnecting in Automatos revokes the token at Slack (`auth.revoke`) and removes the row. If Slack cannot be reached, the row is still removed and the person is told how to remove the app in Slack.
