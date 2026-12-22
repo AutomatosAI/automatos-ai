@@ -1,6 +1,6 @@
 # PRD-306: Structured Decision Interviews (Grill-Me) in Chat & Rooms
 
-**Status:** Draft for review, 13 Dec 2026 (rebased on open PR `#1932` / `PRD-300` "Chart cards in Auto's chat"). Decisions D1 to D8 (§9) carry recommendations and await owner approval (`[?]`).
+**Status:** Decisions D1 to D8 approved as recommended by the owner, 22 Dec 2026. Waves 1 and 2 built, off by default (`GRILL_ME_CARDS_ENABLED`). §11 says where the build differs from the text below.
 **Owner:** Dave · **Reviewer:** Gerard
 **Grounded on:** `automatos-ai` `main @ 6fb3d0ca5`, open PR `#1932` (`PRD-300` `dashboard_card@1` + `platform_show_dashboard_tile`), and open bugfix PR `#1937` (`user:<id>` note attribution), read on 13 Dec 2026.
 **Labels:** **[T]** verified in `automatos-ai` code at `6fb3d0ca5` (or open PR `#1932` where noted); **[S]** verified in UI prototype (`spike/exp-022-a2ui-in-chat` @ `44c4d224e`); **[I]** intended, to be built under this PRD; **[?]** open for owner decision.
@@ -168,18 +168,18 @@ Open PR **`#1932` (`PRD-300`: "Chart cards in Auto's chat")** already solves inl
 
 ---
 
-## 9. Decisions (Awaiting Owner Approval)
+## 9. Decisions (approved 22 Dec 2026)
 
 | # | Decision | Recommendation | Status |
 |---|---|---|---|
-| **D1** | Persist `grill_me_card@1` in existing `Message.parts` JSONB (matching `#1932`'s `dashboard_card@1`)? | **Yes** — zero schema migration, inherits message retention & erasure | **[?]** |
-| **D2** | Keep `grill_me_card@1` as a dedicated React component (not A2UI 1.0)? | **Yes** — simpler, strictly typed, zero coupling to `a2ui-core` chart/feed rules | **[?]** |
-| **D3** | Who can submit a `grill_me_card@1` in a shared Room (`/rooms`)? | **Any participant with `rooms:post`**; first submit locks atomically (`SELECT ... FOR UPDATE`, `409` on race); `@agent` follow-up trigger still requires `agents:execute` (`api/rooms_turns.py:41,54`) | **[?]** |
-| **D4** | Card & free-text bounds? | Max **1 card/message**, **`16 KiB`** max payload, **`1–10` questions**, **`2–6` options/question**, **`<= 1,000` chars** per `Other` free-text input | **[?]** |
-| **D5** | Linked decision logging (`target_task_id` / `target_deliverable_id`)? | Append via `add_operator_note(..., by=actor_ref(ctx))` or `DeliverableService` **only when caller holds write permission** on that resource | **[?]** |
-| **D6** | Feature flag default on initial merge? | **`GRILL_ME_CARDS_ENABLED=false`** initially; enable after verification on local/staging | **[?]** |
-| **D7** | Fallback for CLI (`PRD-302`), mobile, and widget clients? | Always include a concise plain-Markdown `{type: "text", text: ...}` entry alongside `grill_me_card@1` | **[?]** |
-| **D8** | Prompt-injection framing for `Other` free text in shared Rooms? | Wrap `other_text` in explicit untrusted-user-input delimiters when constructing the follow-up turn | **[?]** |
+| **D1** | Persist `grill_me_card@1` in existing `Message.parts` JSONB (matching `#1932`'s `dashboard_card@1`)? | **Yes** — zero schema migration, inherits message retention & erasure | **Approved** |
+| **D2** | Keep `grill_me_card@1` as a dedicated React component (not A2UI 1.0)? | **Yes** — simpler, strictly typed, zero coupling to `a2ui-core` chart/feed rules | **Approved** |
+| **D3** | Who can submit a `grill_me_card@1` in a shared Room (`/rooms`)? | **Any participant with `rooms:post`**; first submit locks atomically (`SELECT ... FOR UPDATE`, `409` on race); `@agent` follow-up trigger still requires `agents:execute` (`api/rooms_turns.py:41,54`) | **Approved** |
+| **D4** | Card & free-text bounds? | Max **1 card/message**, **`16 KiB`** max payload, **`1–10` questions**, **`2–6` options/question**, **`<= 1,000` chars** per `Other` free-text input | **Approved** |
+| **D5** | Linked decision logging (`target_task_id` / `target_deliverable_id`)? | Append via `add_operator_note(..., by=actor_ref(ctx))` or `DeliverableService` **only when caller holds write permission** on that resource | **Approved** |
+| **D6** | Feature flag default on initial merge? | **`GRILL_ME_CARDS_ENABLED=false`** initially; enable after verification on local/staging | **Approved** |
+| **D7** | Fallback for CLI (`PRD-302`), mobile, and widget clients? | Always include a concise plain-Markdown `{type: "text", text: ...}` entry alongside `grill_me_card@1` | **Approved** |
+| **D8** | Prompt-injection framing for `Other` free text in shared Rooms? | Wrap `other_text` in explicit untrusted-user-input delimiters when constructing the follow-up turn | **Approved** |
 
 ---
 
@@ -190,3 +190,17 @@ These are strictly optional future extensions to `#1932` (`dashboard_card@1`) �
 1. **Rooms support for `dashboard_card@1`:** `#1932` intentionally refuses `platform_show_dashboard_tile` in `/rooms` today. Would you like a future `PRD-300` follow-up allowing `dashboard_card@1` in Rooms (with per-viewer `may_use(caller, read)` live evaluation and zero cached snapshot), or keep chat chart cards strictly in 1:1 Auto chat?
 2. **Non-manager core-read tiles in 1:1 chat:** `#1932` keeps `dashboard_card@1` owners/admins-only to match Dashboards. Should `editor`/`viewer` roles eventually see read-only non-manager core tiles in chat (with "Add to a dashboard" hidden), or stay managers-only?
 3. **Inline `Chart.kind` switcher (`bar` / `line` / `area` / `parts`):** Worth adding as a lightweight client-side toggle on `#1932`'s `<DashboardTileCard>` (carrying the chosen `kind` into `card-merge.ts` when clicking "Add to a dashboard"), or keep follow-up turns ("make it a line chart") as the single path?
+
+---
+
+## 11. As built (22 Dec 2026)
+
+- **`check_hierarchy_gate.py`:** its list holds actions that change something, and a `read` action on it fails as stale. `platform_ask_interview` is a `read`, so the gate runs unchanged with no entry.
+- **`answered_by`** is `user:<users.id>`, the id a room's members carry, so the page can name the person. A ticket's note uses the same; on an edition with one person it says `you`, as the board does.
+- **Every question needs an answer or a skip.** An answer left out is 422, so nothing is skipped without the person saying so.
+- **The server writes the follow-up** and the submit answers with it, so a chat and a room send the same words. What the person typed is a quoted block (D8), not a tag, because the message shows on screen.
+- **A live card carries its message's id** (`message_id` on its `turn_parts` frame): a reply being streamed has no saved id on the page until the chat is read again.
+- **D7's plain text** is the model's own sentence or two; the tool tells it to say what needs deciding and stop. It is not a copy of the questions.
+- **A Deliverable link** always saves a new decision log that names the Deliverable; the Deliverable itself is never changed.
+- **While the flag is off** the submit route answers 404. A saved card still shows; an open one can't be answered.
+- **Erasing a person in a room** did not reach a card they had answered, since the card is on the agent's message. `services/rooms/erasure.py` now removes their name and their own words from it; the options chosen stay.

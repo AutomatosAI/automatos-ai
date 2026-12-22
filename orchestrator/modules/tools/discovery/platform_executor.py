@@ -234,6 +234,7 @@ from modules.tools.discovery.handlers_brief import carries_the_brief_caller, get
 from modules.tools.discovery.handlers_follow_ups import cancel_follow_up, list_follow_ups, schedule_follow_up  # US-C11c
 from modules.tools.discovery.follow_up_context import carries_the_follow_up  # PRD-268 US-C11c
 from modules.tools.discovery.handlers_replies import offer_replies  # PRD-268 US-C12a
+from modules.tools.discovery.handlers_interview import ask_interview  # PRD-306
 from services.board_consent import OPERATOR_CONSENT_ACTIONS  # PRD-234 D16, moved (K3)
 from modules.tools.discovery.super_admin_caller import caller_is_super_admin as _caller_is_super_admin  # moved (K3)
 from modules.tools.discovery.handlers_missions import (
@@ -1568,6 +1569,7 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     "platform_list_follow_ups": list_follow_ups,  # PRD-268 US-C11c
     "platform_cancel_follow_up": cancel_follow_up,  # PRD-268 US-C11c
     "platform_offer_replies": offer_replies,  # PRD-268 US-C12a: reply chips, chat only
+    "platform_ask_interview": ask_interview,  # PRD-306: several decisions at once, as a card
     # PRD-163 S1: mission lifecycle control
     "platform_approve_mission": approve_mission,
     "platform_reject_mission": reject_mission,

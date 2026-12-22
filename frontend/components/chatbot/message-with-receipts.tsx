@@ -42,6 +42,9 @@
  * PRD-300 (owner's decision of 13 Dec 2026): the dashboard tile an assistant message drew (its live `dashboardCard`,
  * else its `dashboard_card@1` part) goes to ThreadCards with its chat and the reply's time, which says when its figures
  * are read; none on a read-only chat, whose viewer is not the one Auto answered.
+ *
+ * PRD-306: the interview an assistant message asked (its live `grillMeCard`, else its `grill_me_card@1` part) goes to
+ * ThreadCards with its chat; on a read-only chat it shows only once it is answered.
  */
 import { memo, useMemo } from 'react'
 import { DashboardDraftCard } from '@/components/dashboards/draft/draft-card'
@@ -53,6 +56,7 @@ import {
   dashboardCardOfMessage,
   deliverableCardsOfMessage,
   followUpsOfMessage,
+  grillMeCardOfMessage,
   modelKeysOfMessage,
   replyChipsOfMessage,
   turnPartsOf,
@@ -66,6 +70,7 @@ import type { ThreadCalibrationProps } from '@/components/proactive/thread-calib
 import type { ThreadConnectAppsProps } from '@/components/proactive/thread-connect-apps'
 import type { ThreadDashboardCardProps } from '@/components/proactive/thread-dashboard-card'
 import type { ThreadDeliverablesProps } from '@/components/proactive/thread-deliverables'
+import type { ThreadGrillMeProps } from '@/components/proactive/thread-grill-me'
 import type { ThreadModelKeysProps } from '@/components/proactive/thread-model-keys'
 import type { ThreadReplyChipsProps } from '@/components/proactive/thread-reply-chips'
 import { threadPartsOf, type ThreadParts } from '@/lib/proactive/thread-parts'
@@ -135,6 +140,12 @@ function threadDashboardCard(
   return card ? { card, chatId, repliedAt: repliedAtOf(message) } : undefined
 }
 
+/** The interview a message asked, with its chat; none when it asked none. */
+function threadGrillMe({ chatId, message, isReadonly }: MessageProps): ThreadGrillMeProps | undefined {
+  const card = grillMeCardOfMessage(message)
+  return card ? { card, chatId, isReadonly } : undefined
+}
+
 /** The calibration a message carries, with its chat; none when it carries none. */
 function threadCalibration({ chatId, isReadonly }: MessageProps, { calibration }: ThreadParts): ThreadCalibrationProps | undefined {
   return calibration ? { chatId, calibration, isReadonly } : undefined
@@ -163,6 +174,7 @@ export const MessageWithReceipts = memo(function MessageWithReceipts(props: Mess
         modelKeys={threadModelKeys(props, savedTurnParts)}
         deliverables={threadDeliverables(props, savedTurnParts)}
         dashboardCard={threadDashboardCard(props, savedTurnParts)}
+        grillMe={threadGrillMe(props)}
       />
       {props.message.dashboardDraft && !props.isReadonly && (
         <DashboardDraftCard draft={props.message.dashboardDraft} chatId={props.chatId} />

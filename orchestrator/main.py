@@ -160,6 +160,7 @@ from api.query import router as query_router
 from api.recommendations import router as recommendations_router
 # WebSocket removed - using AI SDK SSE streaming instead
 from api.chat import router as chat_router  # PRD-27: New streaming chat with history
+from api.chat_interviews import router as chat_interviews_router  # PRD-306: an interview card's answers
 # document_processing removed - use api/documents.py instead
 from api.agent_endpoints import router as agent_endpoints_router
 # redis_websocket removed - using AI SDK SSE streaming instead
@@ -1193,6 +1194,7 @@ app.include_router(query_router)
 app.include_router(recommendations_router)
 # WebSocket routers removed - using AI SDK SSE streaming
 app.include_router(chat_router)  # PRD-27: New streaming chat with SSE, history, and artifacts
+app.include_router(chat_interviews_router)  # PRD-306: an interview card's answers
 # document_processing_router removed - api/documents.py handles all document processing
 app.include_router(agent_endpoints_router)
 app.include_router(database_knowledge_router)  # PRD-21: Database Knowledge

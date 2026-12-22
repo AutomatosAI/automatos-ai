@@ -11,6 +11,7 @@ import remarkGfm from 'remark-gfm'
 import { Bot, ChevronRight, CornerDownRight, ListChecks, Loader2, User } from 'lucide-react'
 import { chatMarkdownComponents } from '@/components/chatbot/markdown-components'
 import { ReasoningBlock } from '@/components/chatbot/reasoning-block'
+import { GrillMeCard } from '@/components/chatbot/grill-me-card'
 import { ReceiptsBlock } from '@/components/chatbot/receipts-block'
 import { formatAbsoluteDate, formatRelative } from '@/lib/format-relative'
 import { initialsFor } from '@/lib/initials'
@@ -129,18 +130,29 @@ export function MessageBody({ view }: { view: RoomMessageView }) {
   )
 }
 
+/** PRD-306: what a room gives an interview card: a name for `user:<id>`, and, for a member who may post, the way to
+ * send the answers on as their own message (false when nothing was sent). */
+export interface RoomInterviews {
+  readonly nameOf: (answeredBy: string) => string
+  readonly send?: (view: RoomMessageView, followUp: string) => Promise<boolean>
+  /** Another person answered first: the room's messages are read again. */
+  readonly onStale: () => void
+}
+
 export interface RoomMessageItemProps {
   readonly view: RoomMessageView
+  readonly interviews?: RoomInterviews
   readonly canPost?: boolean
   readonly onReply?: (view: RoomMessageView) => void
 }
 
-export function RoomMessageItem({ view, canPost = false, onReply }: RoomMessageItemProps) {
+export function RoomMessageItem({ view, interviews, canPost = false, onReply }: RoomMessageItemProps) {
   if (view.removed) {
     return <li className="px-2 py-1 text-sm italic text-muted-foreground">{view.text}</li>
   }
   const kind = view.authorKind ?? 'former'
   const name = view.authorName ?? ''
+  const sendAnswers = interviews?.send
   const showReply = canPost && Boolean(onReply) && !view.pending
   return (
     <li className={cn('flex gap-3 rounded-xl px-2 py-2', view.pending && 'opacity-80')} aria-busy={view.pending || undefined}>
@@ -174,6 +186,14 @@ export function RoomMessageItem({ view, canPost = false, onReply }: RoomMessageI
         </div>
         {view.replyTo && <ReplyLine reply={view.replyTo} />}
         <MessageBody view={view} />
+        {view.grillMe && interviews && (
+          <GrillMeCard
+            card={view.grillMe}
+            nameOf={interviews.nameOf}
+            onStale={interviews.onStale}
+            send={sendAnswers ? (followUp) => sendAnswers(view, followUp) : undefined}
+          />
+        )}
       </div>
     </li>
   )

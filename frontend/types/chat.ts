@@ -235,6 +235,49 @@ export type ChatMessage = UIMessage<MessageMetadata> & {
    * `turn_parts` frame (saved as a `dashboard_card@1` part); drawn with its figures read when it is shown
    * (lib/chat/dashboard-card-part.ts). */
   dashboardCard?: TurnDashboardCard
+  /** PRD-306: the interview Auto asked under this reply, live from its `turn_parts` frame (saved as a `grill_me_card@1`
+   * part); one submit locks it (lib/chat/grill-me-card-part.ts). */
+  grillMeCard?: TurnGrillMeCard
+}
+
+/** PRD-306: one answer a question of an interview card offers. Plain text throughout. */
+export interface GrillMeOption {
+  readonly id: string
+  readonly label: string
+  readonly rationale: string | null
+  readonly recommended: boolean
+}
+
+export interface GrillMeQuestion {
+  readonly id: string
+  readonly prompt: string
+  readonly multiSelect: boolean
+  /** The person may answer in their own words. */
+  readonly allowOther: boolean
+  readonly options: readonly GrillMeOption[]
+}
+
+export interface GrillMeAnswer {
+  readonly questionId: string
+  readonly selectedOptionIds: readonly string[]
+  readonly otherText: string | null
+  readonly skipped: boolean
+}
+
+/** PRD-306: several decisions asked at once (`platform_ask_interview`), as a reply's `grill_me_card@1` part holds them. */
+export interface TurnGrillMeCard {
+  readonly cardId: string
+  /** The saved message that holds the card: where its answers are sent. */
+  readonly messageId: string
+  readonly title: string
+  readonly context: string | null
+  readonly questions: readonly GrillMeQuestion[]
+  readonly locked: boolean
+  /** One for each question once locked; empty before. */
+  readonly answers: readonly GrillMeAnswer[]
+  /** `user:<id>`; null before, and once that person is erased. */
+  readonly answeredBy: string | null
+  readonly answeredAt: string | null
 }
 
 /**
