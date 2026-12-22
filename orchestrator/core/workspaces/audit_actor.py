@@ -99,6 +99,9 @@ def acting(db: Any) -> Actor:
     asked = request_actor(db)
     if not held:
         return asked or Actor()
+    if asked is not None and asked.actor_type == ACTOR_KEY:  # whose key asked the agent
+        return replace(held[0], ip_address=asked.ip_address, user_agent=asked.user_agent,
+                       details={**asked.details, **held[0].details})
     if asked is None or asked.user_id is None or asked.user_id != held[0].user_id:
         return held[0]
     return replace(held[0], ip_address=asked.ip_address, user_agent=asked.user_agent)

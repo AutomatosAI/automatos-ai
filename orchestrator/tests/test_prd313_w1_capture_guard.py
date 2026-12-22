@@ -3,6 +3,9 @@
 A session records what it saves by itself. SQL written as text, and an ``insert()`` construct, it cannot
 read, so each must sit inside ``with changes_to(db, "<table>", ...)``, or be named below with the reason
 its change leaves no row. Reads the source; needs no database.
+
+A table named by a variable is not seen. The one such writer is ``services/workspace_move/import_rows.py``:
+an import brings a whole workspace in, and has a row of its own (``workspace_move:import``).
 """
 from __future__ import annotations
 
@@ -19,6 +22,7 @@ PARTS = ("api", "channels", "consumers", "core", "integrations", "modules", "ser
 WRITES = re.compile(r"\b(?:INSERT\s+INTO|DELETE\s+FROM|UPDATE(?=\s+\w+\s+(?:AS\s+)?(?:\w+\s+)?SET\b))\s+(\w+)", re.I)
 INSERTS = {"insert", "pg_insert"}
 TABLES = {"agent_skills": "agent_skills", "agent_skills_table": "agent_skills"}  # joined with no class of its own
+BULK = {"bulk_insert_mappings", "bulk_update_mappings"}  # these pass every event of a session by
 
 # (file, table): why the change leaves no audit row of its own.
 UNRECORDED: Dict[Tuple[str, str], str] = {
@@ -57,10 +61,11 @@ def _covered(node: ast.With | ast.AsyncWith) -> List[str]:
 
 def _written(node: ast.AST, models: Dict[str, str]) -> List[str]:
     """The watched tables this node writes, as text or as an ``insert(Model)``."""
-    if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "insert":
-        table = TABLES.get(getattr(node.func.value, "id", ""))
-        return [table] if table else []
-    if isinstance(node, ast.Call) and getattr(node.func, "id", "") in INSERTS and node.args:
+    name = getattr(node.func, "id", getattr(node.func, "attr", "")) if isinstance(node, ast.Call) else ""
+    if name == "insert" and not node.args and isinstance(node.func, ast.Attribute):  # Model.__table__.insert()
+        owner = getattr(node.func.value, "value", node.func.value)
+        return [models[owner.id]] if getattr(owner, "id", "") in models else []
+    if name in INSERTS | BULK and node.args:
         target = node.args[0].value if isinstance(node.args[0], ast.Attribute) else node.args[0]
         return [models[target.id]] if isinstance(target, ast.Name) and target.id in models else []
     return [table.lower() for table in WRITES.findall(_text(node)) if table.lower() in WATCHED]
