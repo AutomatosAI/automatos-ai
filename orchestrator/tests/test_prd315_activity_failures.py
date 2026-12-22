@@ -17,6 +17,7 @@ from unittest.mock import MagicMock
 import pytest
 from sqlalchemy import text
 
+from core.models.error_event import ErrorEvent
 from services.activity_failures import count_failures
 from services.activity_service import ActivityService
 from tests.test_prd291_activity_feed_agent_filter import MIGRATION_ONLY, _agent, _playbook_run, _routine, _ticket
@@ -32,6 +33,8 @@ def world(db_session, seed_workspace):
     for table, ddl in MIGRATION_ONLY.items():
         if not db.execute(text("SELECT to_regclass(:t) IS NOT NULL"), {"t": table}).scalar():
             db.execute(text(ddl))
+    # The error log is made by its migration, so a test database built from the models may not have it.
+    ErrorEvent.__table__.create(bind=db.connection(), checkfirst=True)
     w, v = uuid.UUID(seed_workspace()), uuid.UUID(seed_workspace())
     agent = _agent(db, w, "Analyst")
     _routine(db, w, "agent", agent.id, 1, "error")
