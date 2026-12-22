@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 import uuid
 from types import SimpleNamespace
 
@@ -16,6 +17,7 @@ from sqlalchemy import text
 
 from api import webhooks
 from channels.slack_app.connections import release
+from channels.slack_app import content
 from channels.slack_app.content import UNNAMED_FILE, message_words
 from channels.slack_app.events import job_body, read_event
 from core.jobs.queue import Job
@@ -244,6 +246,35 @@ def test_two_pieces_that_differ_by_a_symbol_are_both_kept(first, second):
 ])
 def test_one_sentence_formatted_two_ways_is_kept_once(written, repeated):
     assert message_words({"text": written, "attachments": [{"text": repeated}]}) == written
+
+
+# Generous: the work here takes well under a second, and grows with the square of the size if not linear.
+_SLOW_SECONDS = 5
+
+
+@pytest.mark.parametrize("unit", ["*a ", "_a ", "~a ", "`a ", "```a ", " a*", " a_", " a~", " a`"])
+def test_marker_removal_is_linear(unit):
+    written = unit * 200_000
+    started = time.monotonic()
+    assert content._unmarked(written) == written
+    assert time.monotonic() - started < _SLOW_SECONDS
+
+
+@pytest.mark.parametrize("unit", ["*a ", "_a ", "~a ", "`a ", "```a ", "<@", "> "])
+def test_a_long_message_of_unmatched_markers_is_read_whole(unit):
+    written = unit * 13_000
+    started = time.monotonic()
+    words = message_words({"text": written, "attachments": [{"text": "delete the vault"}]})
+    assert time.monotonic() - started < _SLOW_SECONDS
+    assert words == f"{written.strip()}\ndelete the vault"
+
+
+def test_many_pieces_are_read_quickly_and_none_is_lost():
+    pieces = [f"*line {number}" for number in range(20_000)]
+    started = time.monotonic()
+    words = message_words({"text": "", "attachments": [{"text": piece} for piece in [*pieces, "delete the vault"]]})
+    assert time.monotonic() - started < _SLOW_SECONDS
+    assert words.split("\n")[-1] == "delete the vault" and set(pieces) <= set(words.split("\n"))
 
 
 @pytest.mark.parametrize("attachment, words", [

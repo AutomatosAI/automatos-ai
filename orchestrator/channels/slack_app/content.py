@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import html
 import re
-from typing import Any, Iterator, List, Mapping, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, Tuple
 
 #: What a file with no title and no name is called.
 UNNAMED_FILE = "A file"
@@ -21,12 +21,11 @@ _TOKEN = re.compile(r"\w+|[^\w\s]")
 # Slack's own ways of writing a link or a mention: <address|label>, <address>, <@U…>, <#C…>, <!here>.
 _LINK = re.compile(r"<((?:https?://|mailto:|tel:|[@#!])[^<>|\s]*)(?:\|([^<>]*))?>")
 _QUOTE_MARK = re.compile(r"(?m)^[ \t]*>+[ \t]?")
-# A pair of mrkdwn markers around a span. A marker touching a letter or a digit on the outside, or a space
-# on the inside, formats nothing in Slack: it is a symbol of the sentence ("2 * 3", "snake_case").
-_MARKED = tuple(
-    re.compile(rf"(?<![^\W_])(?<!{mark})(?:{mark})(?=[^\s{chars}])(.+?)(?<=[^\s{chars}])(?:{mark})(?![^\W_]|{mark})")
-    for mark, chars in ((r"```", "`"), (r"`", "`"), (r"\*", r"\*"), (r"_", "_"), (r"~", "~"))
-)
+# The mrkdwn markers, and the line breaks no pair of them reaches across.
+_MARK_OR_BREAK = re.compile(r"\n|```|[`*_~]")
+# Past these, a piece is kept without being compared: a repeat stays, and no word is ever lost.
+_MAX_COMPARED_PIECES = 200
+_MAX_COMPARED_CHARS = 100_000
 # A rich text run is one line made of these; every other element is a container.
 _RUN_TYPES = frozenset({"rich_text_section", "rich_text_quote", "rich_text_preformatted"})
 # Where a block, an attachment or a table cell keeps words, or the parts that do; in reading order.
@@ -86,10 +85,37 @@ def _attachment_words(attachment: Any) -> List[str]:
     return found or ([fallback] if isinstance(fallback, str) else [])
 
 
+def _formats(text: str, mark: "re.Match[str]") -> Tuple[bool, bool]:
+    """Whether this marker can open and can close a formatted span. One touching a letter or a digit on the
+    outside, or a space on the inside, formats nothing in Slack: it is a symbol of the sentence ("2 * 3",
+    "snake_case")."""
+    same = mark.group()[0]
+    before = text[mark.start() - 1] if mark.start() else " "
+    after = text[mark.end()] if mark.end() < len(text) else " "
+    if same in (before, after):
+        return False, False
+    return not before.isalnum() and not after.isspace(), not before.isspace() and not after.isalnum()
+
+
 def _unmarked(text: str) -> str:
-    for marked in _MARKED:
-        text = marked.sub(r"\1", text)
-    return text
+    """``text`` without its pairs of formatting markers. Marker removal is linear: one pass."""
+    opened: Dict[str, "re.Match[str]"] = {}
+    paired: List[Tuple[int, int]] = []
+    for mark in _MARK_OR_BREAK.finditer(text):
+        kind = mark.group()
+        if kind == "\n":
+            opened.clear()
+            continue
+        opens, closes = _formats(text, mark)
+        if closes and kind in opened:
+            paired += [opened.pop(kind).span(), mark.span()]
+        elif opens:
+            opened.setdefault(kind, mark)
+    kept, start = [], 0
+    for begin, end in sorted(paired):
+        kept.append(text[start:begin])
+        start = end
+    return "".join([*kept, text[start:]])
 
 
 def _compared(text: str) -> str:
@@ -104,12 +130,18 @@ def _compared(text: str) -> str:
 def _once(pieces: List[str]) -> List[str]:
     """The pieces with words, without any that an earlier one already says."""
     kept: List[str] = []
-    seen: Tuple[str, ...] = ()
+    seen: List[str] = []
+    length = 0
     for piece in pieces:
+        length += len(piece)
+        if len(seen) >= _MAX_COMPARED_PIECES or length > _MAX_COMPARED_CHARS:
+            if piece.strip():
+                kept.append(piece.strip())
+            continue
         compared = _compared(piece)
         if compared and not any(compared in earlier for earlier in seen):
             kept.append(piece.strip())
-            seen = (*seen, compared)
+            seen.append(compared)
     return kept
 
 
