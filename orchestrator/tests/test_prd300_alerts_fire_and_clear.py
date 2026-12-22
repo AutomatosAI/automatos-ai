@@ -14,6 +14,8 @@
 * **LV-8, a later incident posts into its room**: an alert that fires again after it resolved posts the new
   incident's opening message into the room it already has, once per incident; a person's own investigation posts
   nothing.
+* **FE-18, the alerts list pages and counts the whole**: the workspace alerts route answers a page from ``offset``
+  with ``total`` (all that match) and ``firing`` (all of the severity asked for that fire, whatever the status).
 """
 from __future__ import annotations
 
@@ -24,9 +26,16 @@ from types import SimpleNamespace
 
 import pytest
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from api import workspace_alerts as ws_alerts_api
 from config import config
+from core.auth.hybrid import get_request_context_hybrid
+from core.database.database import get_db
 from core.models.core import BoardTask, Chat, Message
 from core.models.rooms import CHAT_KIND_ROOM
+from core.monitoring.automatos_alerts import upsert_workspace_alert
 from services.dashboards.feed_run import STATUS_OK, FeedOutcome
 from services.dashboards.feeds.problem import STATUS_FAILED
 from services.dashboards.telemetry import adapters, alert_handoff
@@ -543,3 +552,46 @@ def test_deleting_the_dashboard_clears_its_no_data_alert(db, three):
     delete_dashboard(db, owner, dash.id)
 
     assert [r.status for r in _no_data_rows(db, ws)] == ["resolved"]
+
+
+# ---- FE-18: the alerts list pages and counts the whole ------------------------------------------------------------
+
+
+def _alerts_client(db, monkeypatch, ws):
+    """The workspace alerts route, asked by an admin of ``ws``."""
+    admin_ctx, _ = h.member(db, ws, "admin")
+    monkeypatch.setattr(config, "AUTH_EDITION", "enterprise")
+    app = FastAPI()
+    app.include_router(ws_alerts_api.router)
+    app.dependency_overrides[get_db] = lambda: db
+    app.dependency_overrides[get_request_context_hybrid] = lambda: admin_ctx
+    return TestClient(app)
+
+
+def _alert(db, ws, name, severity, status):
+    upsert_workspace_alert(db, workspace_id=ws, fingerprint=f"fp-{name}", alertname=name, severity=severity,
+                           status=status, starts_at=T0)
+
+
+def test_the_alerts_route_pages_from_an_offset_and_counts_the_whole(db, monkeypatch):
+    ws, other = h.workspace(db), h.workspace(db)
+    _alert(db, ws, "a1", "critical", "firing")
+    _alert(db, ws, "a2", "warning", "firing")
+    _alert(db, ws, "a3", "critical", "resolved")
+    _alert(db, other, "b1", "critical", "firing")
+    db.flush()
+    client = _alerts_client(db, monkeypatch, ws)
+
+    first = client.get("/api/workspaces/current/alerts?limit=2").json()
+    second = client.get("/api/workspaces/current/alerts?limit=2&offset=2").json()
+    assert (first["count"], first["total"], first["firing"]) == (2, 3, 2)
+    assert (second["count"], second["total"], second["firing"]) == (1, 3, 2)
+    names = [x["alertname"] for x in first["alerts"] + second["alerts"]]
+    assert sorted(names) == ["a1", "a2", "a3"]
+
+    resolved = client.get("/api/workspaces/current/alerts?status=resolved").json()
+    assert (resolved["count"], resolved["total"], resolved["firing"]) == (1, 1, 2)
+    critical = client.get("/api/workspaces/current/alerts?severity=critical").json()
+    assert (critical["total"], critical["firing"]) == (2, 1)
+    assert client.get("/api/workspaces/current/alerts?offset=-1").status_code == 422
+    assert client.get(f"/api/workspaces/current/alerts?offset={ws_alerts_api.MAX_OFFSET + 1}").status_code == 422

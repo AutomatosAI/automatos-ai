@@ -329,9 +329,13 @@ export interface WorkspaceAlert {
   readonly resolved_at: string | null
 }
 
+/** A page of the workspace's alerts: `count` is the page's length; `total` how many match the filters in all, and
+ * `firing` how many of the severity asked for fire now, whatever the status asked for (FE-18). */
 export interface WorkspaceAlertsAnswer {
   readonly alerts: readonly WorkspaceAlert[]
   readonly count: number
+  readonly total: number
+  readonly firing: number
 }
 
 /** `POST /api/dashboards/feeds/try`: one run of a feed, nothing stored. */
