@@ -291,6 +291,9 @@
     "PATCH /api/api-keys/{key_id}": [
       "api_key:updated"
     ],
+    "PATCH /api/chat/messages/{message_id}/interviews/{card_id}": [
+      "output:created"
+    ],
     "PATCH /api/chat/vote": "opinion",
     "PATCH /api/chat/{chat_id}": "chat",
     "PATCH /api/code-graph/projects/{project_id}/auto-reindex": [

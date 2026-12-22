@@ -40,6 +40,7 @@ DRIVER_AWARE_ACTIONS: Tuple[str, ...] = (
     "platform_delete_social_post",                    # held to the person's documents:delete, as the route is
     "platform_set_agent_persona",                     # Auto's own row only for a person
     "platform_submit_marketplace_agent",              # a trusted person's submission is published at once
+    "platform_ask_interview",                         # PRD-306: an interview needs a person to answer it
     "platform_update_widget_config",                  # REST asks workspace:manage of the person who asked
 )
 

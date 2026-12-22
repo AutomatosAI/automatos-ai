@@ -6,6 +6,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({
+  get: vi.fn().mockResolvedValue({ datasources: [] }),
   listWorkspaceAlerts: vi.fn(),
   getDashboardSources: vi.fn(),
 }))
@@ -33,6 +34,8 @@ function renderWithQuery(ui: React.ReactElement) {
 
 afterEach(() => {
   cleanup()
+  api.get.mockReset()
+  api.get.mockResolvedValue({ datasources: [] })
   api.listWorkspaceAlerts.mockReset()
   api.getDashboardSources.mockReset()
   workspaceState.workspace.role = 'owner'

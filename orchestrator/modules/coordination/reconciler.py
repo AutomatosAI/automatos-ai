@@ -19,6 +19,7 @@ Source: PRD-82A Sections 4.2 (transitions), 8 (failure codes), 11 (retry guardra
 import logging
 from dataclasses import dataclass
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import List, Optional
 from uuid import UUID
 
@@ -27,6 +28,7 @@ from sqlalchemy.orm import Session
 
 from config import Config
 from core.database.database import end_open_transaction
+from core.observability.genai import traced_coordinator_phase
 from core.models.core import Agent
 from core.models.orchestration import OrchestrationRun, OrchestrationTask
 from core.models.orchestration_enums import (
@@ -309,7 +311,6 @@ class MissionReconciler:
 
         # Check if verification should be skipped (benchmark/testing mode)
         skip_verification = (run.config or {}).get("skip_verification", False)
-
         if skip_verification:
             for task in completed_tasks:
                 # Must go COMPLETED → VERIFYING → VERIFIED (state machine requires it)
@@ -345,6 +346,14 @@ class MissionReconciler:
                 run_id,
             )
             return (len(completed_tasks), 0)
+
+        from core.observability.work_links import links_of
+
+        run_snapshot = SimpleNamespace(
+            id=run_id,
+            workspace_id=run.workspace_id,
+            trace_links=links_of(getattr(run, "config", None)),
+        )
 
         verification_service = VerificationService()
 
@@ -411,8 +420,14 @@ class MissionReconciler:
             from core.llm.usage_context import usage_scope
 
             try:
-                with usage_scope(request_type="verifier", execution_id=f"mission:{run_id}",
-                                 workspace_id=run.workspace_id):
+                with (
+                    traced_coordinator_phase("verify", run_snapshot),
+                    usage_scope(
+                        request_type="verifier",
+                        execution_id=f"mission:{run_id}",
+                        workspace_id=run_snapshot.workspace_id,
+                    ),
+                ):
                     result: VerificationResult = await verification_service.verify_task(
                         task_title=t_title,
                         task_description=t_desc,
