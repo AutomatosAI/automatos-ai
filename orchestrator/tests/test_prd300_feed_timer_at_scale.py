@@ -13,7 +13,9 @@
 * An app's answer is shaped off the event loop's thread, and one larger than ``DASHBOARD_FEED_MAX_ANSWER_BYTES``
   is a failed run, never shaped; a telemetry answer is parsed and shaped off that thread too.
 * A draft runs its feeds at once, at most ``DASHBOARD_FEEDS_AT_ONCE_PER_WORKSPACE``, its trials taken in the
-  document's order and its states kept in it; its database work runs one piece at a time.
+  document's order and its states kept in it; its database work runs one piece at a time, and a cancelled
+  draft holds that turn until the piece's thread has ended. When one feed raises, the others are stopped and
+  have ended before the error goes on; a datasource feed that raises is a failed run, never an error.
 
 Real Postgres, in a transaction rolled back at the end (``savepoint_session``); the executor is a fake.
 """
@@ -484,16 +486,17 @@ def test_a_drafts_database_work_runs_one_piece_at_a_time_in_the_order_asked():
     assert most[0] == 1 and order == [0, 1, 2, 3, 4]
 
 
-def test_when_one_of_a_drafts_feeds_raises_the_others_are_stopped_and_the_error_goes_on():
+def test_when_one_of_a_drafts_feeds_raises_the_others_are_stopped_and_have_ended_before_the_error_goes_on():
     from services.dashboards.draft import in_order
 
-    stopped = []
+    ended = []
 
     async def slow():
         try:
             await asyncio.sleep(5)
         except asyncio.CancelledError:
-            stopped.append(True)
+            await asyncio.sleep(0.02)  # a feed that takes a moment to stop
+            ended.append(True)
             raise
 
     async def fails():
@@ -502,7 +505,53 @@ def test_when_one_of_a_drafts_feeds_raises_the_others_are_stopped_and_the_error_
     async def run():
         with pytest.raises(ValueError):
             await in_order([slow(), fails()])
-        await asyncio.sleep(0)
+        return list(ended)
 
-    asyncio.run(run())
-    assert stopped == [True]
+    assert asyncio.run(run()) == [True]
+
+
+def test_a_cancelled_drafts_database_work_holds_the_lock_until_its_thread_has_ended():
+    import threading
+
+    from services.dashboards.draft import one_at_a_time
+
+    async def scenario():
+        loop, started, release = asyncio.get_running_loop(), asyncio.Event(), threading.Event()
+
+        async def db_work(fn, *args):
+            return await asyncio.to_thread(fn, None, *args)
+
+        def blocking(_db):
+            loop.call_soon_threadsafe(started.set)
+            release.wait(5)
+            return "first"
+
+        serial = one_at_a_time(db_work)
+        first = asyncio.ensure_future(serial(blocking))
+        await started.wait()
+        first.cancel()
+        second = asyncio.ensure_future(serial(lambda _db: "second"))
+        await asyncio.sleep(0.05)
+        held = not first.done() and not second.done()
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        return held, await second
+
+    assert asyncio.run(scenario()) == (True, "second")
+
+
+def test_a_datasource_feed_that_raises_is_a_failed_run_never_an_error():
+    from services.dashboards.feed_run import RUN_FAILED
+    from services.dashboards.feeds.definition import Feed
+    from services.dashboards.telemetry import runner
+
+    feed = Feed(key="m1", kind="datasource", source={"kind": "datasource", "connection_id": "c", "query": "up"},
+                shape={"kind": "value"}, every=60, digest="d")
+
+    async def broken(_fn, *_args):
+        raise RuntimeError("the database went away")
+
+    outcome = asyncio.run(runner.run_datasource_feed(feed, "ws-1", db_work=broken))
+
+    assert (outcome.status, outcome.data, outcome.error) == (STATUS_FAILED, None, RUN_FAILED)

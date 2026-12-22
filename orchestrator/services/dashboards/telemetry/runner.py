@@ -7,13 +7,14 @@ and its tile says so. An alert rule cannot be set on such a feed (``feeds.defini
 """
 from __future__ import annotations
 
+import logging
 import time
 from datetime import datetime, timezone
 from typing import Any, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
-from services.dashboards.feed_run import STATUS_OK, STATUS_PARTIAL, DbWork, FeedOutcome
+from services.dashboards.feed_run import RUN_FAILED, STATUS_OK, STATUS_PARTIAL, DbWork, FeedOutcome, took_since
 from services.dashboards.feeds.definition import Feed
 from services.dashboards.feeds.problem import STATUS_FAILED, STATUS_NOT_CONNECTED, STATUS_UNAVAILABLE, FeedProblem
 from services.dashboards.partial_said import CAPPED
@@ -34,6 +35,8 @@ from services.dashboards.telemetry.label_enforcer import QueryScopeRefused
 from services.dashboards.telemetry.series_labels import short_labels
 from services.dashboards.telemetry.shaped import is_log_query
 from services.module_host.module_pages import PageProblem
+
+logger = logging.getLogger(__name__)
 
 
 VALUE_SHAPE, VALUE_KEY = "value", "value"
@@ -75,8 +78,21 @@ async def run_datasource_feed(
     now: Optional[datetime] = None,
     with_outline: bool = False,
 ) -> FeedOutcome:
-    """Execute one datasource feed with fail-closed tenant enforcement and pinned HTTP."""
+    """Execute one datasource feed with fail-closed tenant enforcement and pinned HTTP. Never raises, as
+    ``feed_run.run_tool_feed``: anything unexpected is logged and is a failed run (``RUN_FAILED``), so one feed's
+    error never stops the others a draft or a tick runs beside it."""
     started = time.monotonic()
+    try:
+        return await _run_datasource(feed, workspace_id, db_work, now, with_outline, started)
+    except Exception:  # anything unexpected is a failed run, logged; the provider's text never reaches a person
+        logger.exception("[dashboards] the datasource feed %s of workspace %s could not be run", feed.key,
+                         workspace_id)
+        return FeedOutcome(STATUS_FAILED, None, RUN_FAILED, took_since(started))
+
+
+async def _run_datasource(feed: Feed, workspace_id: Any, db_work: DbWork, now: Optional[datetime],
+                          with_outline: bool, started: float) -> FeedOutcome:
+    """``run_datasource_feed``'s steps: the datasource read, its target made, the query run and shaped."""
     problem, snapshot = await db_work(_load_for_run, workspace_id, feed)
     if problem is not None or snapshot is None:
         took_ms = int((time.monotonic() - started) * 1000)

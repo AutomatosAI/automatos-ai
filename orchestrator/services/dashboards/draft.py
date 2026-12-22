@@ -25,6 +25,7 @@ rows. The data is for the person's screen, never given to a model.
 from __future__ import annotations
 
 import asyncio
+import logging
 from datetime import datetime
 from typing import Any, Awaitable, Dict, List, Optional, Sequence, Tuple
 
@@ -50,6 +51,8 @@ from services.dashboards.trial import note_for, record_trial, too_many_tries, tr
 from services.dashboards.view_reads import automatos_outcome, module_outcome
 from services.module_host.module_pages import PageCaller
 from services.page_documents import store
+
+logger = logging.getLogger(__name__)
 
 DRAFT_SURFACE_ID = DASHBOARD_SURFACE_PREFIX + "draft"
 GOOD_STATUSES = (STATUS_OK, STATUS_PARTIAL)
@@ -126,27 +129,48 @@ async def _read_state(feed: Feed, caller: PageCaller, ctx: Optional[RequestConte
     return outcome_state(outcome, feed, read_source(feed), now), note_for(caller, outcome)
 
 
+async def _until_done(running: "asyncio.Future[Any]", name: str) -> None:
+    """Wait for a piece of database work whose caller was cancelled to end, however often the wait is cancelled
+    too: cancelling the caller does not stop the thread that runs it. Its own error is logged, not raised."""
+    while not running.done():
+        try:
+            await asyncio.wait({running})
+        except asyncio.CancelledError:
+            continue  # the caller re-raises its cancellation once the work has ended
+    if not running.cancelled() and running.exception() is not None:
+        logger.error("[dashboards] the draft's database work %s failed after the draft was stopped", name,
+                     exc_info=running.exception())
+
+
 def one_at_a_time(db_work: DbWork) -> DbWork:
     """``db_work`` that runs one piece at a time, in the order asked (``asyncio.Lock`` is first come, first
-    served): a draft's feeds run at once, but the request's one session is never used by two threads."""
+    served): a draft's feeds run at once, but the request's one session is never used by two threads. A piece
+    runs as its own task behind ``asyncio.shield``: when the draft is cancelled, the lock is held until the
+    piece's thread has ended, and then the cancellation goes on."""
     lock = asyncio.Lock()
 
     async def work(fn: Any, *args: Any) -> Any:
         async with lock:
-            return await db_work(fn, *args)
+            running = asyncio.ensure_future(db_work(fn, *args))
+            try:
+                return await asyncio.shield(running)
+            except asyncio.CancelledError:
+                await _until_done(running, getattr(fn, "__name__", repr(fn)))
+                raise
 
     return work
 
 
 async def in_order(runs: Sequence[Awaitable[Any]]) -> List[Any]:
-    """Each run's answer, in the order given. When one raises, the others still running are cancelled and the
-    error goes on to the caller, as a draft read one feed after another stopped at the first error."""
+    """Each run's answer, in the order given. When one raises (or the draft is cancelled), the others still
+    running are cancelled and waited for, so none outlives the call, and the error goes on to the caller."""
     tasks = [asyncio.ensure_future(run) for run in runs]
     try:
         return list(await asyncio.gather(*tasks))
     except BaseException:
         for task in tasks:
             task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         raise
 
 
