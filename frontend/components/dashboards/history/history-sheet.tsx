@@ -92,7 +92,12 @@ function VersionItem({ row, number, compare, onCompare, onRestore }: VersionItem
   )
 }
 
-function Versions({ dashboardId, onCompare, onRestore }: { dashboardId: string; onCompare: VersionItemProps['onCompare']; onRestore: VersionItemProps['onRestore'] }) {
+/** The version the history lists as shown: what a restore chosen from this list was made from. */
+function shownIn(rows: readonly VersionRow[]): string | null {
+  return rows.find((row) => row.status === 'shown')?.version ?? null
+}
+
+function Versions({ dashboardId, onCompare, onRestore }: { dashboardId: string; onCompare: VersionItemProps['onCompare']; onRestore: (choice: Restoring) => void }) {
   const versions = useDashboardVersions(dashboardId)
   if (versions.isLoading) return <p className="text-[13px] text-muted-foreground">{LOADING_HISTORY}</p>
   if (versions.isError) return <p role="alert" className="text-[13px] text-foreground">{themeErrorMessage(versions.error)}</p>
@@ -101,10 +106,17 @@ function Versions({ dashboardId, onCompare, onRestore }: { dashboardId: string; 
   return (
     <ol className="m-0 flex list-none flex-col gap-2.5 p-0" data-testid="history-versions">
       {rows.map((row, at) => (
-        <VersionItem key={row.version} row={row} number={rows.length - at} compare={compareFor(row, rows)} onCompare={onCompare} onRestore={onRestore} />
+        <VersionItem key={row.version} row={row} number={rows.length - at} compare={compareFor(row, rows)} onCompare={onCompare}
+          onRestore={(version) => onRestore({ version, base: shownIn(rows) })} />
       ))}
     </ol>
   )
+}
+
+/** A version chosen to show again, and the version shown when it was chosen. */
+interface Restoring {
+  readonly version: VersionRow
+  readonly base: string | null
 }
 
 export interface HistorySheetProps {
@@ -118,7 +130,7 @@ export interface HistorySheetProps {
 }
 
 export function HistorySheet({ open, dashboard, needsApproval, onOpenChange, onCompare, onRestored }: HistorySheetProps) {
-  const [restoring, setRestoring] = useState<VersionRow | null>(null)
+  const [restoring, setRestoring] = useState<Restoring | null>(null)
   return (
     <>
       <Sheet open={open} onOpenChange={onOpenChange}>
@@ -130,7 +142,8 @@ export function HistorySheet({ open, dashboard, needsApproval, onOpenChange, onC
       </Sheet>
       <RestoreDialog
         dashboardId={dashboard.id}
-        version={restoring}
+        version={restoring?.version ?? null}
+        baseVersion={restoring?.base ?? null}
         needsApproval={needsApproval}
         onClose={() => setRestoring(null)}
         onRestored={(sentence) => {

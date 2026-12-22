@@ -36,6 +36,8 @@ export interface UnsavedChangeViewProps {
   readonly dashboardId: string
   /** The shown version's document, to mark what differs; null while none is shown. */
   readonly shown: PageMessage | null
+  /** The shown version the change was made from: saving is refused when someone saved since. */
+  readonly baseVersion: string | null
   /** The document as changed, not saved. */
   readonly document: PageMessage
   /** Saving waits for another manager (the read's `needs_approval`). */
@@ -79,14 +81,17 @@ export function SaveRow({ document, needsApproval, saving, onCancel, onSave }: {
   )
 }
 
-/** Saving a document as a version: the outcome to `onSaved`, a refusal as the server's sentence. */
-export function useSaveVersion(dashboardId: string, onSaved: (sentence: string) => void) {
+/**
+ * Saving a document as a version made from `baseVersion` (the shown version the change started from): the outcome to
+ * `onSaved`, a refusal as the server's sentence. Someone saving since refuses it (409), and the change is kept.
+ */
+export function useSaveVersion(dashboardId: string, onSaved: (sentence: string) => void, baseVersion: string | null) {
   const save = useSaveDashboardVersion(dashboardId)
   const [refused, setRefused] = useState<string | null>(null)
   const run = async (document: PageMessage, note: string) => {
     setRefused(null)
     try {
-      const change = await save.mutateAsync({ document, ...(note === '' ? {} : { note }) })
+      const change = await save.mutateAsync({ document, baseVersion, ...(note === '' ? {} : { note }) })
       onSaved(versionSentence(change))
     } catch (error) {
       setRefused(themeErrorMessage(error))
@@ -96,10 +101,10 @@ export function useSaveVersion(dashboardId: string, onSaved: (sentence: string) 
 }
 
 export function UnsavedChangeView(props: UnsavedChangeViewProps) {
-  const { dashboardId, shown, document, needsApproval, tile, onDiscard, onSaved, children, figures: known } = props
+  const { dashboardId, shown, baseVersion, document, needsApproval, tile, onDiscard, onSaved, children, figures: known } = props
   const figures = useDraftFigures(known === undefined ? document : null, dashboardId)
   const [asking, setAsking] = useState(false)
-  const saving = useSaveVersion(dashboardId, onSaved)
+  const saving = useSaveVersion(dashboardId, onSaved, baseVersion)
   const changedIds = useMemo(() => changedIdsOf(shown, document), [shown, document])
   const marked = useMemo<TileContextValue>(() => ({ ...tile, changedIds }), [tile, changedIds])
   const answer = figures.answer

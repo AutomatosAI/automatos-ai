@@ -28,7 +28,7 @@ vi.mock('@/components/workspace-provider', () => ({
 vi.mock('next/navigation', () => ({ useRouter: () => router }))
 
 import { APP_CARD, APP_TILE } from '@/lib/dashboards/__tests__/card-fixtures'
-import { DASHBOARD_ID, RECORD, WORKED_DOCUMENT, readAnswer } from '@/lib/dashboards/__tests__/fixtures'
+import { DASHBOARD_ID, RECORD, SHOWN_VERSION, WORKED_DOCUMENT, readAnswer } from '@/lib/dashboards/__tests__/fixtures'
 import { addCardTo, cardAsNewDraft } from '@/lib/dashboards/card-merge'
 import { componentOf } from '@/lib/dashboards/document'
 import { useDraftStore, type HeldDraft } from '@/lib/dashboards/draft-store'
@@ -103,7 +103,7 @@ describe('the picker', () => {
 })
 
 describe('adding to a dashboard', () => {
-  it('holds the tile added to its shown version as an unsaved change with this chat, and opens it', async () => {
+  it('holds the tile added to its shown version as an unsaved change with this chat and that version, and opens it', async () => {
     renderPicker()
     await choose(RECORD.title)
 
@@ -119,16 +119,18 @@ describe('adding to a dashboard', () => {
         dashboard_id: DASHBOARD_ID,
       },
       chatId: 'chat-1',
+      baseVersion: SHOWN_VERSION,
     })
     expect(componentOf(held?.draft.document as PageMessage, APP_TILE)).toBeDefined()
     nothingSaved()
   })
 
-  it('adds to the draft already held for that dashboard, keeping its words, without asking', async () => {
+  it('adds to the draft already held for that dashboard, keeping its words and its version, without asking', async () => {
     const before: HeldDraft = {
       workspaceId: 'ws-1',
       draft: { title: 'Held title', described_as: 'held words', document: WORKED_DOCUMENT, dashboard_id: DASHBOARD_ID },
       chatId: 'chat-2',
+      baseVersion: 'v-1',
     }
     useDraftStore.getState().hold(before)
     renderPicker()
@@ -141,6 +143,7 @@ describe('adding to a dashboard', () => {
       ...before.draft,
       document: addCardTo(WORKED_DOCUMENT, APP_CARD.document).message,
     })
+    expect(useDraftStore.getState().held?.baseVersion).toBe('v-1')
   })
 
   it('says why when the tile cannot be added, and holds nothing', async () => {

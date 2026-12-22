@@ -25,6 +25,13 @@ GUIDE_PARTS = ("page", "rules", "components", "charts", "example")
 FROM_THE_READ = ("To change a dashboard, start from the document platform_read_dashboard returned: when that read says "
                  "unsaved, it is the change waiting on the person's screen, so build on it, never on the saved "
                  "version.")
+BASE_VERSION_WORDS = ("Give it whenever you save a version of a dashboard that exists: the shown_version "
+                      "platform_read_dashboard returned, the version your change was made from. The save is refused when "
+                      "someone saved a newer version since, or when another person's change waits for approval, so "
+                      "nobody's change is lost; read the dashboard again, then make the change on what it holds now.")
+DRAFT_BASE_WORDS = ("Optional, for a dashboard that exists: the shown_version platform_read_dashboard returned, the "
+                    "version your change was made from. Saving the draft names it, so a version someone saved since "
+                    "is never overwritten. Left out, the version shown now is used.")
 OFFSET_WORDS = ("Optional: where to start, as the answer's page.next_offset gives it, when an answer says there is "
                 "more to read. Leave it out to start at the beginning.")
 
@@ -155,6 +162,7 @@ def save_parameters() -> Dict[str, Any]:
                 "type": "string",
                 "description": "Optional: one short sentence saying what this version is or what changed.",
             },
+            "base_version": {"type": "string", "description": BASE_VERSION_WORDS},
         },
         "required": ["document"],
     }
@@ -185,6 +193,7 @@ def draft_parameters() -> Dict[str, Any]:
                 "description": ("Optional: the id of the dashboard this draft changes. Leave it out for a new "
                                 "dashboard."),
             },
+            "base_version": {"type": "string", "description": DRAFT_BASE_WORDS},
         },
         "required": ["document", "title"],
     }
@@ -220,6 +229,7 @@ def change_parameters() -> Dict[str, Any]:
                                                           "reads). Send nothing else with it.")},
             "move_to": {"type": "integer", "minimum": 1, "description": ("Optional: the tile's new place among the "
                         "parts it sits with on the dashboard (or in its section), counted from 1.")},
+            "base_version": {"type": "string", "description": DRAFT_BASE_WORDS},
         },
         "required": ["dashboard_id", "tile"],
     }
@@ -263,6 +273,7 @@ def restore_parameters() -> Dict[str, Any]:
         required=("version",),
         version={"type": "string", "description": "The version to bring back, " + A_VERSION},
         note={"type": "string", "description": "Optional: one short sentence saying why, kept in the history."},
+        base_version={"type": "string", "description": BASE_VERSION_WORDS},
     )
 
 
@@ -297,6 +308,7 @@ def compose_parameters() -> Dict[str, Any]:
             },
             "described_as": {"type": "string", "description": "Optional: the person's own sentence of what they asked for."},
             "dashboard_id": {"type": "string", "description": "Optional: existing dashboard id to replace with a new draft."},
+            "base_version": {"type": "string", "description": DRAFT_BASE_WORDS},
         },
         "required": ["title", "tiles"],
     }

@@ -30,6 +30,7 @@ import type { TileContextValue } from '@/components/dashboards/tiles/tile-contex
 import { useUnloadGuard } from '@/components/shared/page/draft/leave-listeners'
 import { componentOf, isTile } from '@/lib/dashboards/document'
 import { DRAFT_BAND, SAVE_VERSION } from '@/lib/dashboards/labels'
+import { NEWER_WHILE_EDITING } from '@/lib/dashboards/labels-in-place'
 import {
   DISCARD_CHANGES_LINE,
   DISCARD_CHANGES_TITLE,
@@ -39,6 +40,7 @@ import {
 import type { DashboardAnswer, DashboardData, PageMessage } from '@/lib/dashboards/types'
 import { flattenRows } from '@/lib/dashboards/width-edit'
 
+import { ReplaceHeldDialog } from '../chat-card/replace-held-dialog'
 import { barView, drawnMessages, type BarView } from './bar-view'
 import { DockBand } from './dock-band'
 import { Said } from './draft-parts'
@@ -49,7 +51,8 @@ import { TellAutoDock } from './tell-auto-dock'
 import { SaveRow, useSaveVersion } from './unsaved-change'
 import { useConnectedDatasources, useConnectedSources } from './use-connected-apps'
 import { useDraftFigures, type DraftFigures } from './use-draft-figures'
-import type { TellAuto } from './use-tell-auto'
+import { useMadeFrom } from './use-made-from'
+import { baseVersionOf, type TellAuto } from './use-tell-auto'
 import { WorkingSurface } from './working-surface'
 
 /** The dashboard being changed by hand: the editor, the change made by hand (null while there is none), and how to leave it. */
@@ -95,7 +98,7 @@ function useBarTile(tile: TileContextValue, tell: TellAuto, view: BarView): Tile
 
 function SaveDock({ answer, tell, figures, kept }: { answer: DashboardAnswer; tell: TellAuto; figures: DraftFigures; kept: number }) {
   const [asking, setAsking] = useState(false)
-  const saving = useSaveVersion(answer.dashboard.id, tell.saved)
+  const saving = useSaveVersion(answer.dashboard.id, tell.saved, baseVersionOf(tell.held, answer))
   const document = figures.answer?.document ?? null
   if (tell.held === null || (tell.sentences.open !== null && kept === 0)) return null
   return (
@@ -133,10 +136,7 @@ function HeldSurface({ figures, tell, answer, view, value }: { figures: DraftFig
 /** Sends a sentence: while the dashboard is changed by hand, it leaves the editor first, keeping the change made by hand. */
 function sendOf(tell: TellAuto, editing: ChangingByHand | null) {
   if (editing === null) return (sentence: string) => tell.send(sentence)
-  return (sentence: string) => {
-    editing.leave()
-    tell.send(sentence, editing.hand)
-  }
+  return (sentence: string) => tell.send(sentence, editing.hand, editing.leave)
 }
 
 export function ChangeBySaying(props: ChangeBySayingProps) {
@@ -148,8 +148,11 @@ export function ChangeBySaying(props: ChangeBySayingProps) {
   const figures = useDraftFigures(held?.draft.document ?? null, answer.dashboard.id)
   const heldDocument = held?.draft.document ?? null
   const { open, card } = sentences
-  // The shown version laid out by width, as the editor lays it out: taking rows apart is never a change the bar counts.
-  const shown = useMemo(() => (answer.document === null ? null : flattenRows(answer.document).message), [answer.document])
+  // The version the held change was made from (the one shown now, unless someone saved since), laid out by width as
+  // the editor lays it out: taking rows apart is never a change the bar counts.
+  const madeFrom = useMadeFrom(answer.dashboard.id, held?.baseVersion, answer.shown_version, answer.document)
+  const base = madeFrom.document
+  const shown = useMemo(() => (base === null ? null : flattenRows(base).message), [base])
   const view = useMemo(() => barView({ shown, held: heldDocument, open, card }), [shown, heldDocument, open, card])
   // Opening the editor ends "Attach a tile": the editor's frames have their own "Ask Auto".
   const changingByHand = editing !== null
@@ -169,6 +172,7 @@ export function ChangeBySaying(props: ChangeBySayingProps) {
       {tell.outcome !== null && <Said>{tell.outcome}</Said>}
       <HeldElsewhere here={answer.dashboard.id} />
       {tell.refused !== null && <Said alert>{tell.refused}</Said>}
+      {madeFrom.newer && editing === null && <Said alert>{NEWER_WHILE_EDITING}</Said>}
       {editing !== null ? (
         editing.editor
       ) : (
@@ -186,6 +190,7 @@ export function ChangeBySaying(props: ChangeBySayingProps) {
         onSend={sendOf(tell, editing)}
         above={editing === null && <SaveDock answer={answer} tell={tell} figures={figures} kept={view.kept} />}
       />
+      <ReplaceHeldDialog open={tell.replacing.open} onKeep={tell.replacing.keep} onReplace={tell.replacing.replace} />
     </div>
   )
 }

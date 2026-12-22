@@ -27,7 +27,8 @@ from sqlalchemy.orm import Session
 from modules.tools.discovery.dashboard_reads import listed_answer, version_answer
 from modules.tools.discovery.fitted_answers import BAD_OFFSET, offset_of
 from modules.tools.discovery.handlers_dashboards import (
-    SAVED_SHOWN, SAVED_WAITING, answered_off_loop, driving_caller, id_of, kept, note_of, refusal, switched_off,
+    SAVED_SHOWN, SAVED_WAITING, answered_off_loop, base_version_of, driving_caller, id_of, kept, note_of, refusal,
+    switched_off,
 )
 from services.dashboards.history import compare_dashboard, dashboard_history
 from services.dashboards.live import refresh_dashboard
@@ -64,7 +65,8 @@ def _updated(db: Session, caller: PageCaller, params: Mapping[str, Any]) -> Dict
 
 
 def _restored(db: Session, caller: PageCaller, params: Mapping[str, Any]) -> Dict[str, Any]:
-    answer = restore_version(db, caller, id_of(params), _text(params, "version"), note_of(params))
+    answer = restore_version(db, caller, id_of(params), _text(params, "version"), note_of(params),
+                             base_version_of(params))
     waits = answer.get("waiting") is not None
     return {"success": True, "dashboard": answer["dashboard"], "waiting": waits,
             "message": SAVED_WAITING if waits else SAVED_SHOWN}

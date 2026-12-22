@@ -134,6 +134,8 @@ export interface DashboardChange {
   readonly can_approve: boolean
   readonly waiting: WaitingVersion | null
   readonly document: PageMessage | null
+  /** The shown version's id (null while none is shown): what a save names as the version its change was made from. */
+  readonly shown_version: string | null
   readonly catalogue: string
 }
 
@@ -228,6 +230,8 @@ export interface DashboardDraft {
   readonly described_as: string | null
   readonly document: PageMessage
   readonly dashboard_id: string | null
+  /** For a draft of an existing dashboard: the version shown when it was drafted, which saving it names. */
+  readonly base_version?: string
 }
 
 /** `GET /api/dashboards/catalogue`: the catalog document as served, and the catalogue in words. */

@@ -38,8 +38,10 @@ lives in ``handlers_dashboard_sources``.
 **The draft** (``platform_draft_dashboard`` ``{document, title, described_as?, dashboard_id?}``) runs a draft's
 checks (``services.dashboards.draft.check_draft``, with the title and the sentence checked as a new dashboard's are),
 stores nothing and runs no feed. It answers ``frontend_data: {"dashboard_draft": {title, described_as, document,
-dashboard_id}}``, which the chat turn's ``tool-data`` frame carries (``modules/tools/formatting/dashboard_draft.py``)
-and the model never reads back: the screen asks ``POST /api/dashboards/draft`` for the figures and draws it, and the
+dashboard_id}}`` (with ``base_version`` for a draft of an existing dashboard, as the compose and change tools'
+drafts have too: the version the model read, else the one shown now; saving the draft names it, so a version saved
+since is never overwritten), which the chat turn's ``tool-data`` frame carries
+(``modules/tools/formatting/dashboard_draft.py``) and the model never reads back: the screen asks ``POST /api/dashboards/draft`` for the figures and draws it, and the
 person saves it or asks for a change. The model reads one sentence that says so.
 
 **The change tool** (``platform_change_dashboard`` ``{dashboard_id, tile, kind?, width?, label?, colour_each_bar?,
@@ -88,7 +90,7 @@ from modules.tools.discovery.fitted_answers import BAD_OFFSET, fits, offset_of
 from modules.tools.discovery.handlers_module_pages import role_of_user
 from modules.policy.roles import WorkspaceRole
 from services.dashboards.access import as_uuid
-from services.dashboards.draft import check_draft
+from services.dashboards.draft import check_draft, draft_base_version
 from services.dashboards.makers import maker_of
 from services.dashboards.reading import list_dashboards, read_dashboard
 from services.dashboards.records import NewDashboard, checked_described_as, checked_title, make_dashboard
@@ -227,6 +229,12 @@ def note_of(params: Mapping[str, Any]) -> Optional[str]:
     return note if isinstance(note, str) else None
 
 
+def base_version_of(params: Mapping[str, Any]) -> Optional[str]:
+    """The shown version the change was made from (``base_version``), or None when it is left out or empty."""
+    base = params.get("base_version")
+    return base.strip() or None if isinstance(base, str) else None
+
+
 def _stored(db: Session, caller: PageCaller, params: Mapping[str, Any]) -> Dict[str, Any]:
     """Make the dashboard (no id; marked as made by Auto when a person asked for it, else its key or agent is its
     maker) or save a version of it, through the service."""
@@ -236,7 +244,8 @@ def _stored(db: Session, caller: PageCaller, params: Mapping[str, Any]) -> Dict[
                            described_as=params.get("described_as"), audience=params.get("audience"),
                            note=note_of(params), made_by_auto=maker_of(caller) is None)
         return make_dashboard(db, caller, new)
-    return save_dashboard_version(db, caller, dashboard_id, params.get("document"), note_of(params))
+    return save_dashboard_version(db, caller, dashboard_id, params.get("document"), note_of(params),
+                                  base_version_of(params))
 
 
 def _saved_sentence(made: bool, waits: bool) -> str:
@@ -329,6 +338,16 @@ async def try_dashboard_feed_tool(db: Session, workspace_id: UUID, params: Dict[
     return fitted_trial(makers_tools.tried(told, answer, feed))
 
 
+def based(db: Session, caller: PageCaller, draft: Mapping[str, Any], params: Mapping[str, Any]) -> Dict[str, Any]:
+    """``draft`` as it is handed over: for a dashboard that exists, with ``base_version``, the version the change was
+    made from (the one the model read, else the one shown now), which saving the draft names (PRD-300 §5.13)."""
+    dashboard_id = draft.get("dashboard_id")
+    if dashboard_id is None:
+        return dict(draft)
+    base = base_version_of(params) or draft_base_version(db, caller, as_uuid(dashboard_id))
+    return {**draft, "base_version": base}
+
+
 def _drafted(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Dict[str, Any]:
     """The draft's checks, synchronously, writing nothing (as the read, it neither commits nor rolls back); the
     draft handed over on the frontend data."""
@@ -339,7 +358,7 @@ def _drafted(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Dict
     checked = check_draft(db, caller, params.get("document"), dashboard_id)
     draft = {"title": title, "described_as": described_as, "document": checked.document,
              "dashboard_id": str(as_uuid(dashboard_id)) if dashboard_id is not None else None}
-    return {"success": True, "message": HANDED_OVER, "frontend_data": {DRAFT_KEY: draft}}
+    return {"success": True, "message": HANDED_OVER, "frontend_data": {DRAFT_KEY: based(db, caller, draft, params)}}
 
 
 async def draft_dashboard_tool(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -372,7 +391,8 @@ def _changed(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Dict
     caller = driving_caller(db, workspace_id, params)
     if makers_tools.by_a_maker(params):
         return kept(db, lambda: makers_tools.changed(db, caller, params))
-    return changed_draft(db, caller, params)
+    answer = changed_draft(db, caller, params)
+    return {**answer, "frontend_data": {DRAFT_KEY: based(db, caller, answer["frontend_data"][DRAFT_KEY], params)}}
 
 
 async def change_dashboard_tool(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -489,17 +509,17 @@ async def compose_dashboard_tool(db: Session, workspace_id: UUID, params: Dict[s
         if makers_tools.by_a_maker(params):
             return await _compose_for_maker(caller, built, dashboard_id, work)
         built = await _expand_human_multi_series(caller, built, work)
+        draft = await work(based, caller, {
+            "title": built.composed.title,
+            "described_as": built.composed.described_as,
+            "document": built.document,
+            "dashboard_id": built.dashboard_id,
+        }, params)
     except PageProblem as problem:
         return refusal(problem.message)
     except Exception:
         logger.exception("[dashboards] Auto's compose dashboard tool failed")
         return refusal(NOT_DRAFTED)
-    draft = {
-        "title": built.composed.title,
-        "described_as": built.composed.described_as,
-        "document": built.document,
-        "dashboard_id": built.dashboard_id,
-    }
     return {
         "success": True,
         "message": HANDED_OVER,
@@ -511,7 +531,8 @@ async def compose_dashboard_tool(db: Session, workspace_id: UUID, params: Dict[s
 __all__ = [
     "DOCUMENT_IS_DATA", "HANDED_OVER", "KEYS_HIDDEN", "NOT_CHANGED", "NOT_DRAFTED", "NOT_RUN_HERE", "NOT_SHOWN",
     "OUTLINES_ONLY", "SWITCHED_OFF", "answered_off_loop", "change_dashboard_tool", "compose_dashboard_tool",
-    "draft_dashboard_tool", "driving_caller", "id_of", "kept", "note_of", "outlined", "read_dashboard_tool",
+    "base_version_of", "draft_dashboard_tool", "driving_caller", "id_of", "kept", "note_of", "outlined",
+    "read_dashboard_tool",
     "reading_caller", "refusal", "save_dashboard_tool", "show_dashboard_tile_tool", "switched_off",
     "try_dashboard_feed_tool",
 ]

@@ -29,6 +29,8 @@ AUDIENCES = click.Choice(["managers", "workspace"], case_sensitive=False)
 GUIDE_PARTS = click.Choice(["page", "rules", "components", "charts", "example"], case_sensitive=False)
 FEEDS_EXTENSION = "app_automatos_feeds"
 DOCUMENT_HELP = "The dashboard document as JSON, @file.json, or '-' for stdin."
+BASE_VERSION_HELP = ("The shown_version 'dashboards get' gave, the version your change was made from: refused when "
+                     "someone saved a newer one since.")
 Rows = Tuple[Tuple[str, ...], List[Tuple[Any, ...]]]
 
 
@@ -211,9 +213,11 @@ def dashboards_create(
 @click.argument("dashboard_id")
 @click.option("--document", required=True, help=DOCUMENT_HELP)
 @click.option("--note", default=None, help="One short sentence saying what changed.")
+@click.option("--base-version", default=None, help=BASE_VERSION_HELP)
 @click.pass_obj
-def dashboards_save(ctx: AppContext, dashboard_id: str, document: str, note: Optional[str]) -> None:
-    params = _drop_none({"dashboard_id": dashboard_id, "note": note,
+def dashboards_save(ctx: AppContext, dashboard_id: str, document: str, note: Optional[str],
+                    base_version: Optional[str]) -> None:
+    params = _drop_none({"dashboard_id": dashboard_id, "note": note, "base_version": base_version,
                          "document": load_json_object(document, sys.stdin, "--document")})
     run_and_emit(ctx, "platform_save_dashboard", params)
 
@@ -271,10 +275,13 @@ def dashboards_history(
 @click.argument("dashboard_id")
 @click.argument("version")
 @click.option("--note", default=None, help="One short sentence saying why.")
+@click.option("--base-version", default=None, help=BASE_VERSION_HELP)
 @click.pass_obj
-def dashboards_restore(ctx: AppContext, dashboard_id: str, version: str, note: Optional[str]) -> None:
+def dashboards_restore(ctx: AppContext, dashboard_id: str, version: str, note: Optional[str],
+                       base_version: Optional[str]) -> None:
     run_and_emit(ctx, "platform_restore_dashboard_version",
-                 _drop_none({"dashboard_id": dashboard_id, "version": version, "note": note}))
+                 _drop_none({"dashboard_id": dashboard_id, "version": version, "note": note,
+                             "base_version": base_version}))
 
 
 @dashboards_group.command("refresh", help="Ask for a dashboard's app and telemetry feeds to run again soon.")
