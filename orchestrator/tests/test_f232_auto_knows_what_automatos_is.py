@@ -180,7 +180,12 @@ def test_the_atom_prompt_carries_the_same_facts():
     assert "acting for" not in bare
 
     source = (ORCH / "consumers" / "chatbot" / "service.py").read_text(encoding="utf-8")
-    assert "facts=product_facts(self.db, self.workspace_id)" in source
+    assert re.search(
+        r"_facts\s*=\s*\"\"\s*if\s+self\.widget_mode\s+else\s+await\s+product_facts_off_loop\(\s*self\.db,\s*self\.workspace_id,",
+        source,
+    )
+    atom_path = source[source.index("def _prepare_atom_path"):source.index("def _prepare_full_path")]
+    assert re.search(r"atom_system_prompt,.*facts=_facts,", atom_path, re.S)
 
 
 def test_autos_doctrine_says_it_never_describes_what_it_hasnt_seen():
