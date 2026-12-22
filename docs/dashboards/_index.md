@@ -268,13 +268,25 @@ The provider's own error text goes to the server log only. A person reads core's
 
 ## The timer
 
-One job kind, `dashboards.feeds`, ticks every `DASHBOARD_FEEDS_TICK_SECONDS` (`feed_scheduler.py`). It runs the tool feeds of shown versions that are due, at most 20 a tick and at most 10 of one workspace (its oldest due), one workspace after another. The feeds of a tick run in turn, so many slow apps at once still delay the ones after them.
+One job kind, `dashboards.feeds`, ticks every `DASHBOARD_FEEDS_TICK_SECONDS` (`feed_scheduler.py`). It runs the tool feeds of shown versions that are due, at most `2 × DASHBOARD_FEEDS_AT_ONCE` a tick (20) and at most 10 of one workspace (its oldest due). The feeds of a tick run at once: at most `DASHBOARD_FEEDS_AT_ONCE` (10) in all and `DASHBOARD_FEEDS_AT_ONCE_PER_WORKSPACE` (5) of one workspace, so one slow app delays only its own feed. Each run has a deadline, `DASHBOARD_FEED_TIMEOUT_SECONDS` plus 5 seconds (35): past it the run has failed with a sentence and the tick goes on.
 
-- **A feed is claimed before it runs:** its next run time is moved on by its interval in a short transaction of its own (`FOR UPDATE SKIP LOCKED`), so two ticks that overlap never run it twice.
-- **Before each run:** the switch is on, the edition lets core call Composio, the workspace may spend in the background, and every check of [Feeds](#feeds) still holds.
-- **The run:** the Composio executor as the platform, with `skip_validation`, inside `DASHBOARD_FEED_TIMEOUT_SECONDS`. Then the shape, then the stored row.
-- **The stored rows follow the shown version** (`dashboard_feed_values`, one row for each tool feed): made when a version with tool feeds is shown, reset when a feed's definition changes, removed when the feed is gone or the dashboard is deleted. A version that waits for approval has no rows, so its feeds never run.
+- **A feed is claimed before it runs,** in a short transaction of its own (`FOR UPDATE SKIP LOCKED`): its next run time is moved to a short lease, two ticks' worth of deadlines and one more (105 seconds), longer than a tick can take and shorter than any interval. The run's outcome then sets the real next time, the claim's time plus the interval. Two ticks that overlap never run a feed twice; a process that stops mid-tick leaves only the lease, so its feeds run again when it ends, not an interval later; a refresh asked while a feed runs is kept.
+- **Before each run:** the switch is on, the edition lets core call Composio, the workspace may spend in the background, and every check of [Feeds](#feeds) still holds. A workspace that may not spend has its claimed feeds `unavailable` with a sentence, due again an interval after the claim.
+- **The run:** the Composio executor as the platform, with `skip_validation`, inside `DASHBOARD_FEED_TIMEOUT_SECONDS`. Then the shape, off the event loop's thread; an answer larger than `DASHBOARD_FEED_MAX_ANSWER_BYTES` as JSON (5 MiB, as a telemetry response's cap) is a failed run with a sentence and is never shaped. Then the stored row.
+- **A failed run backs off:** the interval times 2^(failures − 1), at most 32 intervals and a day, and never sooner than the provider's `Retry-After` when it sent one (a 429's, read only as a short run of ASCII digits and held to the same ceilings). After `DASHBOARD_FEED_STOP_AFTER_FAILURES` (8) failures in a row a tool feed stops: `unavailable` with a sentence, its last data kept, no next run, and the dashboard's managers are told once (`dashboard_feed_stopped`). A refresh runs it again; a good run sets its failures back to 0. A telemetry feed never stops (its alert rules must keep running), and one an alert rule watches waits at most 3 of its intervals and 5 minutes, `Retry-After` included.
+- **The stored rows follow the shown version** (`dashboard_feed_values`, one row for each tool feed): made when a version with tool feeds is shown, reset when a feed's definition changes, removed when the feed is gone or the dashboard is deleted. A version that waits for approval has no rows, so its feeds never run. A claim that finds a row out of line commits first, then brings that dashboard in line in a transaction of its own (`feed_realign.py`).
+- **One lock order.** Every writer of a dashboard's rows locks the dashboard's row first (a save, a refresh, an approval), then its live page rows, then its feed rows in `feed_key` order, and the rows of several dashboards in one query in `(dashboard_id, feed_key)` order (`feed_rows.locked_rows`: a pause, a datasource's purge). The timers never hold a feed row while they wait for another.
 - A manager's `POST /api/dashboards/{id}/refresh` makes its tool feeds due now, at most once a minute for a dashboard. It answers `{dashboard, feeds, next_tick_seconds}`; sooner, a 429 with `Retry-After` and the seconds in its sentence.
+- **A draft** (`POST /api/dashboards/draft`) runs its feeds at once too, at most `DASHBOARD_FEEDS_AT_ONCE_PER_WORKSPACE`, started in the document's order so the hour's trials go to the first feeds, and keeps their states in that order. Its pieces of database work run one at a time on the request's session, and a draft that is stopped waits for the piece in hand to end. A feed that raises is a failed run, never the draft's error.
+
+### Live feeds (telemetry)
+
+The telemetry ticker (`telemetry/ticker.py`) runs the live (datasource) feeds of dashboards someone has open, and of those an alert rule watches, every `DASHBOARD_TELEMETRY_TICK_SECONDS`. Each run has `DASHBOARD_LIVE_FEED_DEADLINE_SECONDS` (15): past it the run has failed with a sentence, so one slow Prometheus or Loki never holds the others back, and each feed's frame is pushed to the open tabs as soon as it settles. A telemetry answer is parsed and shaped off the event loop's thread.
+
+- **A stream starts with a snapshot** (`GET /api/dashboards/{id}/stream`): after `: connected`, one `updateDataModel` at `/feeds` with the stored state of every live feed of the shown version, with no `id`. A frame's number is one worker's own, so a reconnecting tab is brought up to date by the snapshot, never by `Last-Event-ID`, which the route no longer reads.
+- **Several workers need Redis.** With `WEB_CONCURRENCY` above 1 and no Redis, a worker's frames would reach only the tabs on that worker, so the stream answers 503 with a sentence, the page reads its figures every minute instead (`GET /api/dashboards/{id}/data`), each read keeps the dashboard counted as open on that worker for 90 seconds, and the server says so once in its log at start.
+- **A datasource change is pushed.** Disabling, changing or deleting a datasource clears its feeds' rows; once the change is stored, each open dashboard that reads it gets one frame per such feed with its state as stored now (`telemetry/purge_push.py`), so its tiles stop showing the old figures.
+- **A stop signal ends the open streams first.** On SIGTERM or SIGINT every open stream of the worker is ended before the server's own handler runs (`telemetry/stream_snapshot.install_stream_drain`), so a deploy does not wait on open tabs; each tab reconnects, to the next server, with a snapshot.
 
 ## Who may make, change and open one
 
@@ -337,6 +349,12 @@ A dashboard's versions are rows of `page_documents` with `owner_kind` `dashboard
 | `DASHBOARD_FEEDS_TICK_SECONDS` | 60 | How often the timer looks for feeds that are due |
 | `DASHBOARD_FEED_MIN_SECONDS` | 300 | The shortest `every` a feed may ask for |
 | `DASHBOARD_FEED_TIMEOUT_SECONDS` | 30 | The longest one run may take |
+| `DASHBOARD_FEEDS_AT_ONCE` | 10 | How many tool feeds a tick runs at once, across workspaces; a tick claims twice as many |
+| `DASHBOARD_FEEDS_AT_ONCE_PER_WORKSPACE` | 5 | How many of one workspace's tool feeds a tick, or a draft, runs at once |
+| `DASHBOARD_FEED_STOP_AFTER_FAILURES` | 8 | After how many failures in a row a tool feed stops until a refresh |
+| `DASHBOARD_FEED_MAX_ANSWER_BYTES` | 5 MiB | The largest answer of an app a tool feed shapes, as JSON; past it the run has failed |
+| `DASHBOARD_LIVE_FEED_DEADLINE_SECONDS` | 15 | The longest one live (telemetry) feed's run may take in a tick |
+| `WEB_CONCURRENCY` | 1 | How many workers the API runs; above 1, live updates need Redis |
 | `DASHBOARD_TOOL_FEEDS_PER_WORKSPACE` | 50 | The most tool feeds a workspace's shown dashboards may hold |
 | `DASHBOARD_FEED_TRIES_PER_HOUR` | 60 | The most trial runs a workspace may make in an hour, from the API and Auto together |
 
