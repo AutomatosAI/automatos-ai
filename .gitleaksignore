@@ -100,3 +100,5 @@ f23f6827768ef7f068e0aeefa821697305568a5f:orchestrator/tests/test_prd313_w1_captu
 # 2026-12-22, PRD-313: the same planted, made-up test constant, in two more test files. Renamed later in the same pull request.
 684a625388648679d2a22be2fe3e6bded4c071a9:orchestrator/tests/test_prd313_w1_connections.py:generic-api-key:28
 940abf453d2146d95963404b4d84cdcb532f5ffd:orchestrator/tests/test_prd313_w1_agent_actions.py:generic-api-key:22
+# 2026-12-22, PRD-313: the name of a kind of problem the audit check reports ("seal_key_unknown"), not a secret.
+537716bc93df84dff0d57b8757d2fcb4e410ec4e:orchestrator/services/audit_check.py:generic-api-key:231
