@@ -1,7 +1,8 @@
 """PRD-313: what an admin can ask of their workspace's audit log beside reading it (``api.governance``).
 
 ``POST /verify`` says whether it is what was written, and ``GET /anchor`` gives the list to keep elsewhere, which
-shows later that nothing was cut off. ``POST /export`` gives evidence to hand over. Admins only, and the workspace is the caller's own, never a parameter.
+shows later that nothing was cut off. ``POST /export`` gives evidence to hand over, and ``GET /state`` says how the log
+is doing. Admins only, and the workspace is the caller's own, never a parameter.
 """
 from __future__ import annotations
 
@@ -21,14 +22,23 @@ from core.auth.workspace_admin import require_workspace_admin
 from core.database.database import get_db
 from core.workspaces.audit import AuditService
 from services.audit_anchor import NotAnAnchor, make_anchor
-from services.audit_check import CheckRunning, check_chain, snapshot
+from services.audit_check import CheckRunning, snapshot
 from services.audit_export import TooManyRows, write_export
+from services.audit_state import AUDIT_LOG, EXPORTED, check, state
 from services.audit_view import in_utc
 
 _IN_MEMORY = 10 * 1024 * 1024  # a longer export goes to a temporary file
 _CHUNK = 256 * 1024
 
 router = APIRouter(prefix="/api/v1/governance/audit", tags=["governance"], dependencies=[Depends(require_workspace_admin)])
+
+
+@router.get("/state")
+def get_audit_state(
+    ctx: RequestContext = Depends(require_workspace_admin), db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """When the workspace's log was last sealed and checked, what could not be written, its holds and its window."""
+    return state(db, ctx.workspace_id)
 
 
 @router.post("/verify")
@@ -41,17 +51,11 @@ def verify_audit_log(
     off since. Repairs nothing."""
     db.rollback()  # reading a long log must not hold the request's connection in a transaction
     try:
-        with snapshot() as log:
-            report = check_chain(log, ctx.workspace_id, anchor).as_dict()
+        return check(db, ctx.workspace_id, anchor)
     except NotAnAnchor as error:
         raise HTTPException(status_code=422, detail=str(error)) from error
     except CheckRunning as error:
         raise HTTPException(status_code=409, detail=str(error)) from error
-    AuditService(db).log(
-        ctx.workspace_id, None, "audit:checked", resource_type="audit_log",
-        details={"intact": report["intact"], "problems": report["problem_counts"], "rows": report["rows"]["checked"],
-                 "last_seal": (report["last_seal"] or {}).get("number"), "with_anchor": anchor is not None})
-    return report
 
 
 @router.get("/anchor")
@@ -87,7 +91,7 @@ def export_audit_log(
         with snapshot() as log:
             made = write_export(log, ctx.workspace_id, since, until, file)
         kept = AuditService(db).save(
-            ctx.workspace_id, None, "audit:exported", resource_type="audit_log",
+            ctx.workspace_id, None, EXPORTED, resource_type=AUDIT_LOG,
             details={"since": made["since"], "until": made["until"], "rows": made["rows"], "intact": made["intact"]})
     except TooManyRows as error:
         file.close()

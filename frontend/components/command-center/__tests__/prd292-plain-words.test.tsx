@@ -44,6 +44,7 @@ vi.mock('@/hooks/use-watches-api', () => ({
   useCancelWatch: () => ({ isLoading: false, mutateAsync: vi.fn() }),
 }))
 // Reference-stable data: PolicyPane seeds its state from these in effects (see governance-policy-pane.test.tsx).
+vi.mock('@/components/command-center/governance/audit-state', () => ({ AuditStateLine: () => null }))
 vi.mock('@/hooks/use-governance', () => ({
   usePolicy: () => ({ data: stable.policy }),
   useBudget: () => ({ data: stable.budget }),

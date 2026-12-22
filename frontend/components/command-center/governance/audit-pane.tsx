@@ -15,6 +15,7 @@ import { AuditExport } from './audit-export'
 import { AuditFilters } from './audit-filters'
 import type { AuditChoice } from './audit-filters'
 import { auditHref, thingOfAddress } from './audit-history'
+import { AuditStateLine } from './audit-state'
 import { AuditTable } from './audit-table'
 import { dayEdge, erasedBesideLine, hasMore, kindWords, resourceWords, totalWords } from './audit-words'
 
@@ -85,6 +86,7 @@ export function AuditPane() {
 
   return (
     <div className="flex flex-col gap-3">
+      <AuditStateLine />
       <div className="flex flex-wrap items-center gap-2">
         <AuditFilters choice={choice} onChange={change} history={named && resourceWords(named)}
           onEverything={() => router.push(auditHref(null))} />

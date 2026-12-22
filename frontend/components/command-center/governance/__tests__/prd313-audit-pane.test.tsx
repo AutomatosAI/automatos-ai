@@ -38,6 +38,8 @@ beforeEach(() => {
 })
 afterEach(cleanup)
 
+vi.mock('../audit-state', () => ({ AuditStateLine: () => null }))
+
 describe('the audit log', () => {
   it('follows the address to one thing, and leaves it by the address, so that Back works', () => {
     world.query = auditHistoryHref('agent', 13).split('?')[1]

@@ -60,12 +60,24 @@ function fieldList(value: unknown): string[] {
   return Array.isArray(value) ? value.filter((each): each is string => typeof each === 'string') : []
 }
 
+/** Somebody read the log (services/audit_state.py). */
+const READ = 'audit:read'
+
+/** What they looked for in it: one thing's history, or the filters they used. */
+function lookedFor(filters: unknown): string {
+  const { thing, ...others } = (filters ?? {}) as Record<string, unknown>
+  const names = Object.keys(others).map((name) => name.replace(/_/g, ' '))
+  return [typeof thing === 'string' && `History of ${thing.replace(/_/g, ' ')}`, names.length > 0 && `Filtered by ${names.join(', ')}`]
+    .filter(Boolean).join('. ')
+}
+
 /** Why, or which fields changed. */
 export function detailSummary(row: AuditLogRow): string {
   if (row.content_erased) return ERASED
   const d = row.details || {}
   const said = d.reason ?? d.verdict ?? d.scope ?? d.status
   if (said !== undefined && said !== null) return String(said)
+  if (row.action === READ) return lookedFor(d.filters)
   const changed = fieldList(d.changed)
   return changed.length > 0 ? `Changed ${changed.map((name) => name.replace(/_/g, ' ')).join(', ')}` : ''
 }

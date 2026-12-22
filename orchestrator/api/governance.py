@@ -24,11 +24,11 @@ from core.auth.dependencies import RequestContext
 from core.auth.workspace_admin import require_workspace_admin
 from core.database.database import get_db
 from core.models.approval_grants import ApprovalGrant
-from core.workspaces import audit_failures
 from core.workspaces.audit import AuditLog
 from modules.policy.budget import load_budget, set_budget
 from modules.policy.flag import policy_plane_enabled
 from modules.policy.policy_document import load_policy_document, set_policy_document
+from services.audit_state import record_read, rows_lost
 from services.audit_view import Filters, erased_beside, in_utc, page, who
 
 logger = logging.getLogger(__name__)
@@ -119,13 +119,15 @@ def get_audit_log(
     rows. ``person`` and ``agent`` are who did it; ``resource_type`` and
     ``resource_id`` are what it was done to, so the two together are one thing's
     history. ``total`` stops counting at ``MAX_COUNTED`` + 1. ``erased_beside`` is
-    how many rows about that kind of thing no longer say which one it was.
+    how many rows about that kind of thing no longer say which one it was. The log
+    keeps who read it and what they looked for (PRD-313 US-305).
     """
     filters = Filters(
         action_prefix=action_prefix, actor_type=actor_type, person=person, agent=agent, resource_type=resource_type,
         resource_id=resource_id, since=_parse_dt(since, "since"), until=_parse_dt(until, "until"),
     )
     rows, total = page(db, ctx.workspace_id, filters, limit, offset)
+    record_read(db, ctx.workspace_id, filters)
     return {"rows": rows, "total": total, "limit": limit, "offset": offset,
             "erased_beside": erased_beside(db, ctx.workspace_id, filters)}
 
@@ -137,22 +139,6 @@ def get_audit_log_who(
 ) -> Dict[str, Any]:
     """The people and agents of this workspace, to filter its audit log by."""
     return who(db, ctx.workspace_id)
-
-
-def _rows_lost(db: Session, workspace_id: Any, since: datetime) -> int:
-    """How many audit rows of the workspace could not be written since ``since`` (PRD-313 US-101): those
-    its ``audit:write_failed`` rows count, and those this worker has not recorded yet."""
-    rows = (
-        db.query(AuditLog.details)
-        .filter(
-            AuditLog.workspace_id == workspace_id,
-            AuditLog.action == audit_failures.WRITE_FAILED,
-            AuditLog.created_at >= since,
-        )
-        .all()
-    )
-    recorded = sum(int((details or {}).get("rows_lost") or 0) for (details,) in rows)
-    return recorded + audit_failures.held(str(workspace_id))
 
 
 @router.get("/status")
@@ -196,7 +182,7 @@ def get_status(
         "audit": {
             "policy_verdicts": {"total": sum(by_action.values()), "by_action": by_action},
             "window_days": _STATUS_WINDOW_DAYS,
-            "rows_lost": _rows_lost(db, ctx.workspace_id, since),
+            "rows_lost": rows_lost(db, ctx.workspace_id, since),
         },
         "retention": _retention_status(),
     }

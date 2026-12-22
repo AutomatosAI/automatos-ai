@@ -50,6 +50,7 @@ _JOBS: Tuple[Tuple[str, str, str, Optional[str]], ...] = (
     ("memory_graphify_archival", "memory.archival", "_run_archival", "MEMORY_ARCHIVAL_ENABLED"),
     ("audit_retention_sweep", "audit.retention_sweep", "_run_audit_retention", None),  # PRD-196 S5
     ("other_logs_retention", "audit.other_logs_sweep", "_run_other_logs_retention", None),  # PRD-313 US-304
+    ("audit_check", "audit.check", "_run_audit_check", None),  # PRD-313 US-305
     ("audit_sealing", "audit.seal", "_run_audit_sealing", None),  # PRD-313 US-205
     ("memory_qdrant_snapshot", "memory.snapshot", "_run_snapshot", "MEMORY_SNAPSHOT_ENABLED"),  # PRD-197 S3
     ("substrate_metrics_prune", "substrate.metrics_prune", "_run_substrate_prune", None),  # PRD-197 S4
@@ -78,6 +79,7 @@ def _trigger(kind: str, config: Any) -> Any:
                                                timezone=timezone.utc),
         "audit.retention_sweep": lambda: interval(seconds=setting("AUDIT_RETENTION_SWEEP_INTERVAL_SECONDS", 86400)),
         "audit.other_logs_sweep": lambda: interval(seconds=setting("AUDIT_RETENTION_SWEEP_INTERVAL_SECONDS", 86400)),
+        "audit.check": lambda: interval(seconds=setting("AUDIT_RETENTION_SWEEP_INTERVAL_SECONDS", 86400)),
         "audit.seal": lambda: interval(seconds=setting("AUDIT_SEAL_INTERVAL_SECONDS", 60)),
         "memory.snapshot": lambda: CronTrigger(hour=setting("MEMORY_SNAPSHOT_CRON_HOUR_UTC", 4), minute=0,
                                                timezone=timezone.utc),
@@ -365,6 +367,13 @@ class MemoryJobScheduler:
         )
         if not_sealed is not None:
             raise not_sealed
+
+    async def _run_audit_check(self):
+        """PRD-313 US-305: check each audit log that nobody checked for a week."""
+        from services.audit_state import check_those_due
+
+        done = await asyncio.to_thread(_on_own_session, check_those_due)
+        logger.info("[MemoryJobs] Audit logs: %d checked, %d not as written", done["checked"], done["not_intact"])
 
     async def _run_other_logs_retention(self):
         """PRD-313 US-304: delete expired rows of the tool, database and credential logs, and clear their text sooner."""

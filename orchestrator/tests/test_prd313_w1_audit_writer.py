@@ -125,13 +125,13 @@ def test_lost_rows_are_counted_and_recorded_with_the_next_row(engine, db, worksp
 
 
 def test_governance_counts_lost_rows(db, workspace):
-    from api.governance import _rows_lost
+    from services.audit_state import rows_lost
 
     service = AuditService(db)
     service.log(workspace, NOBODY, ACTION)
     service.log(workspace, None, ACTION)
     service.log(workspace, NOBODY, ACTION)
-    assert _rows_lost(db, workspace, datetime(2020, 1, 1)) == 2
+    assert rows_lost(db, workspace, datetime(2020, 1, 1)) == 2
 
 
 def test_a_long_name_or_an_odd_value_does_not_stop_a_change(engine, db, workspace):
