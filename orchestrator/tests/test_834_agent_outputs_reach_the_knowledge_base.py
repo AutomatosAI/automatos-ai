@@ -14,6 +14,8 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import re
+import uuid
+from datetime import datetime
 from types import SimpleNamespace as NS
 
 import pytest
@@ -53,6 +55,8 @@ def test_every_documents_column_the_upload_names_is_on_the_model(monkeypatch, tm
             statements.append(" ".join(sql.split()))
 
         def fetchone(self):
+            if "FROM workspaces" in statements[-1]:  # the audit row's look at its workspace, and at the clock
+                return (True, datetime.now())
             return (7,) if statements[-1].startswith("INSERT INTO documents") else None
 
         def close(self):
@@ -71,7 +75,7 @@ def test_every_documents_column_the_upload_names_is_on_the_model(monkeypatch, tm
     monkeypatch.setattr(mgr.psycopg2, "connect", lambda **_kw: Conn())
     path = tmp_path / "report.md"
     path.write_text("# Weekly report\n\nRevenue rose.\n")
-    assert _upload(_manager(mgr, "ws-1", []), path) == 7
+    assert _upload(_manager(mgr, str(uuid.uuid4()), []), path) == 7
 
     model_columns = set(Document.__table__.columns.keys())
     on_documents = [sql for sql in statements if re.search(r"\b(FROM|INTO|UPDATE) documents\b", sql)]
