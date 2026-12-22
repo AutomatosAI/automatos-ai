@@ -2,9 +2,9 @@
 
 * A tick runs only the feeds that are due, of shown versions: a feed due later is not run, and a row whose
   definition is not the shown version's is brought in line (pending, due at once) and not run.
-* A tick claims at most ``FEEDS_PER_TICK`` feeds, the oldest first, and at most ``FEEDS_PER_WORKSPACE_PER_TICK`` of
-  one workspace (its oldest), so another workspace's due feed is claimed in the same tick; it moves each one's next
-  run on by its interval before any runs: claiming twice at the same moment claims nothing the second time.
+* A tick claims at most ``feeds_per_tick()`` feeds, the oldest first, and at most ``FEEDS_PER_WORKSPACE_PER_TICK`` of
+  one workspace (its oldest), so another workspace's due feed is claimed in the same tick; it gives each one a short
+  lease before any runs: claiming twice at the same moment claims nothing the second time.
 * A workspace where background work is paused is not run: its feeds say so, and keep their data.
 * With ``DASHBOARDS_ENABLED`` off a tick, and the job's handler, do nothing.
 * The kind ``dashboards.feeds`` is registered (one at a time, a backlog run once), every worker loads it, its
@@ -134,10 +134,10 @@ def test_a_tick_claims_at_most_its_cap_oldest_first(db, owner, shop, monkeypatch
 
     claimed = feed_claims.claim_due(db, MOMENT)
 
-    assert len(claimed) == feed_claims.FEEDS_PER_TICK == 20
+    assert len(claimed) == feed_claims.feeds_per_tick() == 20
     assert sum(1 for item in claimed if str(item.dashboard_id) == first) == ELEVEN
     left = [row for row in r.rows(db, second).values() if row.next_run_at <= MOMENT]
-    assert len(left) == 2 * ELEVEN - feed_claims.FEEDS_PER_TICK
+    assert len(left) == 2 * ELEVEN - feed_claims.feeds_per_tick()
 
 
 def _many_due(db, owner, shop, minutes_ago):
@@ -188,7 +188,7 @@ def test_a_paused_or_deleted_workspaces_due_feed_is_not_claimed(db, ws, owner, s
     assert feed_claims.claim_due(db, MOMENT) == ()
     assert r.rows(db, dashboard_id)["orders"].next_run_at <= MOMENT
 
-def test_a_claimed_feed_is_not_claimed_again_and_its_next_run_moves_on_by_its_interval(db, owner, shop):
+def test_a_claimed_feed_is_not_claimed_again_and_its_next_run_is_a_short_lease(db, owner, shop):
     dashboard_id = _due(db, owner, shop, every=900)
 
     first = feed_claims.claim_due(db, MOMENT)
@@ -196,7 +196,8 @@ def test_a_claimed_feed_is_not_claimed_again_and_its_next_run_moves_on_by_its_in
 
     assert [(str(item.dashboard_id), item.feed.key) for item in first] == [(dashboard_id, "orders")]
     assert second == ()
-    assert r.rows(db, dashboard_id)["orders"].next_run_at == MOMENT + timedelta(seconds=900)
+    lease = MOMENT + timedelta(seconds=feed_claims.claim_lease_seconds())
+    assert r.rows(db, dashboard_id)["orders"].next_run_at == lease < MOMENT + timedelta(seconds=900)
 
 
 def test_a_workspace_with_background_work_paused_is_not_run_and_keeps_its_data(db, owner, shop, monkeypatch):

@@ -14,6 +14,11 @@ Guarantees:
   (PRD-278 TLS compliant) with a pooled publisher, viewer leases (``dash:viewers:{ws}:{dash}``), and
   auto-reconnecting Redis Pub/Sub (``dash:stream:{ws}:{dash}``); falls back cleanly to in-process
   fan-out on single-worker local / ``:lite`` installs.
+* With several workers (``config.WEB_CONCURRENCY``) and no Redis, a viewer would get only the frames of the worker
+  it is connected to, so live streaming is refused (``live_push_refused``, ``LIVE_PUSH_REFUSED``) and the page
+  reads its figures on its timer instead. Each such read keeps the dashboard viewed on the worker that served it
+  for ``POLLED_VIEW_SECONDS`` (``note_polled``), longer than the page's minute between reads, so that worker's
+  ticker keeps its live feeds running.
 """
 from __future__ import annotations
 
@@ -36,6 +41,10 @@ VIEWER_LEASE_PREFIX = "dash:viewers:"
 STREAM_CHANNEL_PREFIX = "dash:stream:"
 REDIS_RECONNECT_BASE_SECONDS = 1.0
 REDIS_RECONNECT_MAX_SECONDS = 15.0
+POLLED_VIEW_SECONDS = 90.0
+LIVE_PUSH_REFUSED = ("Live updates need Redis when the API runs more than one worker, and this install runs {workers} "
+                     "without it, so this dashboard reads its figures every minute instead. Set REDIS_URL, or run "
+                     "one worker, to turn live updates on.")
 
 
 class StreamCapacityExceeded(RuntimeError):
@@ -90,6 +99,16 @@ def _redis_target():
 
 def _redis_configured() -> bool:
     return _redis_target() is not None
+
+
+def live_push_refused() -> bool:
+    """Whether live streaming is refused here: more than one worker (``config.WEB_CONCURRENCY``) and no Redis."""
+    return int(config.WEB_CONCURRENCY) > 1 and not _redis_configured()
+
+
+def live_push_refused_sentence() -> str:
+    """The sentence a refused stream answers with (``LIVE_PUSH_REFUSED``)."""
+    return LIVE_PUSH_REFUSED.format(workers=int(config.WEB_CONCURRENCY))
 
 
 def _new_async_redis():
@@ -201,6 +220,17 @@ class DashboardStreamHub:
 
         self._ensure_redis_subscriber(key)
         return sub
+
+    def note_polled(self, workspace_id: Any, dashboard_id: Any, *, now_monotonic: Optional[float] = None) -> None:
+        """Keep a dashboard viewed on this worker for ``POLLED_VIEW_SECONDS`` after a read of its figures, for a
+        page that reads them on its timer because live streaming is refused (module docstring)."""
+        ws, dash = str(workspace_id), str(dashboard_id)
+        channel = self._channels.get((ws, dash))
+        if channel is None:
+            channel = _DashboardChannel(workspace_id=ws, dashboard_id=dash)
+            self._channels[(ws, dash)] = channel
+        mono = time.monotonic() if now_monotonic is None else now_monotonic
+        channel.grace_until = max(channel.grace_until, mono + POLLED_VIEW_SECONDS)
 
     def unsubscribe(self, sub: _Subscriber, *, now_monotonic: Optional[float] = None) -> None:
         key = (sub.workspace_id, sub.dashboard_id)
@@ -424,11 +454,16 @@ class DashboardStreamHub:
             if self._redis_tasks.get(key) is asyncio.current_task():
                 self._redis_tasks.pop(key, None)
 
-    async def shutdown_all(self) -> None:
-        """Signal all SSE subscribers to exit cleanly, cancel Redis tasks, and close pooled clients."""
+    def end_streams(self) -> None:
+        """End every open stream of this worker: each subscriber's generator stops at its next frame, so its
+        response completes (``stream_snapshot.install_stream_drain`` calls it on a stop signal)."""
         for ch in list(self._channels.values()):
             for sub in list(ch.subscribers):
                 _push_drop_oldest(sub.queue, None)
+
+    async def shutdown_all(self) -> None:
+        """Signal all SSE subscribers to exit cleanly, cancel Redis tasks, and close pooled clients."""
+        self.end_streams()
         tasks = list(self._redis_tasks.values())
         self._redis_tasks.clear()
         self._redis_ready.clear()
@@ -459,6 +494,7 @@ def reset_dashboard_stream_hub() -> None:
 
 
 __all__ = [
-    "REPLAY_HISTORY_MAX", "SUBSCRIBER_QUEUE_MAX", "DashboardStreamHub", "StreamCapacityExceeded",
-    "StreamFrame", "get_dashboard_stream_hub", "reset_dashboard_stream_hub",
+    "LIVE_PUSH_REFUSED", "POLLED_VIEW_SECONDS", "REPLAY_HISTORY_MAX", "SUBSCRIBER_QUEUE_MAX", "DashboardStreamHub",
+    "StreamCapacityExceeded", "StreamFrame", "get_dashboard_stream_hub", "live_push_refused",
+    "live_push_refused_sentence", "reset_dashboard_stream_hub",
 ]

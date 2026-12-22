@@ -154,10 +154,12 @@ New Alembic migration (single head, expand-only, mirrored in `orchestrator/scrip
 - **Broadcast transport & `:lite` compatibility:**
   - When `redis_configured` is `True` (`services/capability_report.py`, not raw `REDIS_URL == ""`): viewer leases live in Redis (`dash:viewers:{ws}:{dash}`, TTL = `30s`, refreshed on SSE heartbeat) and frames fan out via Redis Pub/Sub (`dash:stream:{ws}:{dash}`), with automatic resync snapshot on transient Redis reconnect.
   - When `redis_configured` is `False` (local/`:lite`, `PRD-305`): in-process `ViewerGatedDashboardHub` when `WEB_CONCURRENCY == 1`, or Postgres `LISTEN/NOTIFY` (`board_event_stream` pattern) if multi-worker without Redis.
+  - *Changed 22 Dec 2026 (the dashboards review, package 4):* the Postgres fallback was not built. With `WEB_CONCURRENCY` above 1 and no Redis the stream answers 503 with a sentence, the page polls `/data` every minute, each read keeps the dashboard counted as open on that worker for 90 seconds, and the server logs it once at start.
 - **SSE Endpoint & Frontend Auth (`GET /api/dashboards/{dashboard_id}/stream`):**
   - Enforces `DASHBOARDS_ENABLED`, `NO_KEY`, `members:read`, and dashboard `audience` (returning 404 on unauthorized/foreign dashboard).
   - **Re-checks membership and `audience` every 60s** on open streams (closing with `403` / `event: revoked` if user is removed or demoted from manager on a manager-only dashboard).
   - Supports `Last-Event-ID` replay + 20s `: keepalive` heartbeats (`Cache-Control: no-cache`, `X-Accel-Buffering: no`).
+  - *Changed 22 Dec 2026 (the dashboards review, package 4):* the stream no longer reads `Last-Event-ID`, since a frame's number is one worker's own; it starts with a snapshot of every live feed's stored state at `/feeds`, sent with no `id`. A stop signal ends every open stream before the server stops, and each tab reconnects with a snapshot.
   - **Frontend (`frontend/hooks/use-dashboard-stream.ts`):** Uses **`fetch` + `ReadableStream`** with `await apiClient.getAuthHeaders()` (`Authorization` + `X-Workspace-Id`, reusing `use-board-event-stream.ts` and extending `parseSSEFrames` in Wave 2 to extract `id:` lines for `Last-Event-ID`) — **never** native `EventSource` or query-string JWTs. Refreshes auth headers on reconnect, halts backoff on `403`/`404`, falls back to `/api/dashboards/{id}/data` polling if streaming is blocked, and feeds incoming `updateDataModel` frames straight into `<PageSurface data={data} />`.
 
 ### 5.4 Threshold Evaluation, Workspace-Scoped `infrastructure_alerts` & Closed-Loop Handoff **[I]**
