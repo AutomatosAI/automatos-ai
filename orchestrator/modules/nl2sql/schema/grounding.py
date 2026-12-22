@@ -29,6 +29,7 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from ..connection import build_guarded_db_connection
+from ..query_audit import VALUES, recorded_query
 
 logger = logging.getLogger(__name__)
 
@@ -136,7 +137,8 @@ def read_facts(service: Any, source: Any, credentials: Dict[str, Any]) -> Facts:
     conn_spec = build_guarded_db_connection(credentials, source.dialect)
     engine = create_engine(conn_spec.url, connect_args=conn_spec.connect_args, pool_pre_ping=True)
     try:
-        with engine.connect() as conn:
+        with recorded_query(source, VALUES) as query, engine.connect() as conn:
+            query.done = True
             timeout_sql = service._statement_timeout_sql(source.dialect, PROBE_TIMEOUT_SECONDS)
             if timeout_sql:
                 conn.execute(text(timeout_sql))

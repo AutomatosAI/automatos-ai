@@ -32,7 +32,7 @@ from modules.search.services.context_engineering_service import ContextEngineeri
 
 # Module-internal imports
 from .connection import BlockedDatabaseHostError, build_guarded_db_connection
-from .query_audit import leaves_an_audit_row
+from .query_audit import QUESTION, TEMPLATE, VALUES, recorded_query
 from .query.nl2sql_service import NaturalLanguageToSQLService
 from .query.validator import SQLValidator
 from .primitive_heartbeat import _emit_nl2sql_primitive
@@ -236,7 +236,6 @@ class DatabaseKnowledgeService:
             return f"SET max_execution_time = {ms}"
         return None
 
-    @leaves_an_audit_row  # PRD-313 US-107
     def _run_sql_with_guards(
         self, source, credentials: Dict[str, Any], sql: str,
         params: Optional[Dict[str, Any]] = None,
@@ -256,9 +255,10 @@ class DatabaseKnowledgeService:
         conn_spec = build_guarded_db_connection(credentials, source.dialect)
         timeout_s = getattr(source, "query_timeout_seconds", None) or 30
         binds = params or {}
+        came_from = QUESTION if params is None else TEMPLATE
         engine = create_engine(conn_spec.url, connect_args=conn_spec.connect_args, pool_pre_ping=True)
         try:
-            with engine.connect() as conn:
+            with recorded_query(source, came_from) as query, engine.connect() as conn:
                 timeout_sql = self._statement_timeout_sql(source.dialect, timeout_s)
                 if timeout_sql:
                     conn.execute(text(timeout_sql))
@@ -266,6 +266,7 @@ class DatabaseKnowledgeService:
                 result = conn.execute(text(sql), binds)
                 columns = list(result.keys())
                 rows = [dict(zip(columns, row)) for row in result.fetchall()]
+                query.rows = len(rows)
                 return columns, rows
         finally:
             engine.dispose()
@@ -315,7 +316,8 @@ class DatabaseKnowledgeService:
         engine = create_engine(conn_spec.url, connect_args=conn_spec.connect_args, pool_pre_ping=True)
         sampled = 0
         try:
-            with engine.connect() as conn:
+            with recorded_query(source, VALUES) as query, engine.connect() as conn:
+                query.done = True
                 to = self._statement_timeout_sql(source.dialect, 5)
                 if to:
                     conn.execute(text(to))
