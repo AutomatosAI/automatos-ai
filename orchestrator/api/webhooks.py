@@ -34,6 +34,7 @@ from core.routing.cache import get_routing_cache
 from core.routing.engine import UniversalRouter
 from core.routing.ingestors.webhook import WebhookIngestor, extract_inbound_text
 from services import webhook_dedup
+from services.budgets.errors import VISITOR_MESSAGE, stopped_by_limit
 from config import config
 
 logger = logging.getLogger(__name__)
@@ -742,8 +743,19 @@ async def _deliver_reply(
 # Extract agent response text from result dict
 # =============================================================================
 
+def _how_it_ended(result: Any) -> Dict[str, Any]:
+    """The ``status`` a webhook's caller is answered with. PRD-307: a run the workspace's spending limit stopped is an
+    error with its code and sentence, never completed."""
+    if not stopped_by_limit(result):
+        return {"status": "completed"}
+    logger.warning("[webhook/ws] not done: %s", result.get("error"))
+    return {"status": "error", "error": result.get("error"), "error_code": result.get("error_code")}
+
+
 def _extract_response_text(result: Any) -> str:
     """Extract a human-readable text response from the agent result."""
+    if stopped_by_limit(result):  # the reply goes to whoever wrote on the channel
+        return VISITOR_MESSAGE
     if isinstance(result, str):
         return result
     if isinstance(result, dict):
@@ -1053,7 +1065,7 @@ async def general_workspace_webhook(
                     task.add_done_callback(_background_tasks.discard)
 
                 return {
-                    "status": "completed",
+                    **_how_it_ended(result),
                     "routed": True,
                     "route_type": "platform_tool",
                     "tool": platform_tool,
@@ -1114,7 +1126,7 @@ async def general_workspace_webhook(
                 task.add_done_callback(_background_tasks.discard)
 
             return {
-                "status": "completed",
+                **_how_it_ended(result),
                 "routed": True,
                 "route_type": "agent",
                 "agent_id": decision.agent_id,
@@ -1203,7 +1215,7 @@ async def general_workspace_webhook(
                 task.add_done_callback(_background_tasks.discard)
 
             return {
-                "status": "completed",
+                **_how_it_ended(result),
                 "routed": True,
                 "route_type": "orchestrate",
                 "agent_id": default_agent_id,

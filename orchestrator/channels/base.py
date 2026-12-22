@@ -165,6 +165,7 @@ class BaseChannelAdapter(ABC):
                 return
 
             # Lazy imports to avoid circular dependency at module load
+            from services.budgets.errors import SpendingStop
             from core.routing.engine import UniversalRouter
             from core.database.database import SessionLocal
 
@@ -188,10 +189,14 @@ class BaseChannelAdapter(ABC):
                     return
 
                 # ── Execute ──
-                response_text = await self._run_agent(
-                    db, decision.agent_id, envelope, platform_message,
-                    workspace_id=str(envelope.workspace_id),
-                )
+                try:
+                    response_text = await self._run_agent(
+                        db, decision.agent_id, envelope, platform_message,
+                        workspace_id=str(envelope.workspace_id),
+                    )
+                except SpendingStop as stop:
+                    await self._stopped_by_the_limit(db, platform_message, envelope, stop)
+                    return
 
                 # ── Respond ──
                 await self._send_reply(db, platform_message, response_text, inbound_text=envelope.content)
@@ -211,6 +216,16 @@ class BaseChannelAdapter(ABC):
                 e,
             )
             self._emit_channel_heartbeat(success=False, detail=f"{type(e).__name__}: {e}")
+
+    async def _stopped_by_the_limit(self, db, platform_message: Dict[str, Any], envelope: Any, stop: Exception) -> None:
+        """PRD-307: the workspace's spending limit stopped the answer. The person hears that there is none, without
+        the workspace's figures, and the channel's record says why, never that the message was answered."""
+        from services.budgets.errors import VISITOR_MESSAGE
+
+        logger.warning("[Channel:%s] A message was not answered: %s", self.connection_id, stop)
+        await self._send_reply(db, platform_message, VISITOR_MESSAGE, inbound_text=envelope.content)
+        await self._update_activity_stats(db)
+        self._emit_channel_heartbeat(success=False, detail=f"spending_limit: {stop}")
 
     async def _run_agent(
         self,
@@ -242,6 +257,7 @@ class BaseChannelAdapter(ABC):
             return queued_line(ticket)
 
         from modules.agents.factory.agent_factory import AgentFactory
+        from services.budgets.errors import BudgetExceededError, stopped_by_limit
 
         # PRD-127: attachment_ids from platform_message reach the factory.
         attachment_ids: List[str] = platform_message.get("attachment_ids", [])
@@ -253,6 +269,8 @@ class BaseChannelAdapter(ABC):
             attachment_ids=attachment_ids if attachment_ids else None,  # PRD-127
             conversation=True,  # F182: a person's message recalls as a chat turn does
         )
+        if stopped_by_limit(result):  # PRD-307: not an answer; handle_message replies and records it
+            raise BudgetExceededError(str(result.get("error") or ""))
         return (result or {}).get("result") or (result or {}).get("response") or (result or {}).get("content") or ""
 
     async def _send_reply(

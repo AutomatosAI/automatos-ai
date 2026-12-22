@@ -14,6 +14,8 @@ BUDGET_EXCEEDED_CODE = "budget_exceeded"
 BUDGET_UNAVAILABLE_CODE = "budget_check_unavailable"
 SPENDING_STOP_CODES = frozenset({BUDGET_EXCEEDED_CODE, BUDGET_UNAVAILABLE_CODE})
 WHERE_TO_CHANGE = "Settings → Limits"
+# For someone who is not of the workspace (a channel's or a website's visitor): no figures, nothing to change.
+VISITOR_MESSAGE = "I can't answer right now. Please try again later."
 UNAVAILABLE_MESSAGE = ("This workspace has a spending limit and it could not be checked just now, so the model was "
                        "not called. Try again in a minute. An owner or admin can change the limit in "
                        f"{WHERE_TO_CHANGE}.")

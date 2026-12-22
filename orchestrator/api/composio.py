@@ -585,6 +585,10 @@ async def _dispatch_agent(
                 prompt=content,
                 context=metadata,
             )
+            from services.budgets.errors import stopped_by_limit
+            if stopped_by_limit(result):  # PRD-307
+                logger.warning("[webhook] Agent %s did not do the trigger's work: %s", agent_id, result.get("error"))
+                return
             status = result.get("status", "unknown")
             logger.info(
                 f"[webhook] Agent {agent_id} execution completed: status={status}"
