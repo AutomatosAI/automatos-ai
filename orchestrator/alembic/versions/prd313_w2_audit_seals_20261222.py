@@ -115,6 +115,8 @@ def _create_tables() -> None:
     op.execute("CREATE UNIQUE INDEX ux_audit_seals_place ON audit_seals "
                "(coalesce(workspace_id, '00000000-0000-0000-0000-000000000000'::uuid), number)")
     op.create_index("ix_audit_seals_created", "audit_seals", ["created_at"])
+    op.create_index("ix_audit_seals_not_signed", "audit_seals", ["workspace_id"],
+                    postgresql_where=sa.text("signature IS NULL"))
     op.create_table(
         "audit_seal_rows",
         sa.Column("seal_id", sa.BigInteger(), sa.ForeignKey("audit_seals.id"), primary_key=True),

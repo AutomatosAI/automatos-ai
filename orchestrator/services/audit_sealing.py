@@ -8,25 +8,30 @@ the run then ends as failed.
 
 A row from before rows had digests gets them here, once, just before its first seal. It is not signed, and
 nothing is claimed about its life until then.
+
+**When a key is first set**, each chain gets a signed seal at once, and its receipts and the marks of its erasures are
+signed too (``_begin_signing``). From then on nothing unsigned is accepted in that chain: what was there before is
+held by that seal. So a chain that has a signed seal is not sealed without a key.
 """
 from __future__ import annotations
 
 import logging
 import secrets
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from itertools import groupby
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Set
+from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
 from sqlalchemy import insert, text
 from sqlalchemy.orm import Session
 
 from core.workspaces.audit_canonical import part_digest, row_hash, rows_hash, seal_hash
 from core.workspaces.audit_guard import DIGESTS
-from core.workspaces.audit_maintenance import RETENTION, SEALING, maintenance
-from core.workspaces.audit_receipts import ROWS_EXPIRED, SEALS_EXPIRED, give_receipt
+from core.workspaces.audit_maintenance import ERASURE, RETENTION, SEALING, maintenance
+from core.workspaces.audit_receipts import ROWS_EXPIRED, SEALS_EXPIRED, give_receipt, sign_receipts
 from core.workspaces.audit_seals import NO_WORKSPACE, AuditSeal, AuditSealRow
-from core.workspaces.audit_signing import PARTS, mark, signature, signing_key
+from core.workspaces.audit_signing import PARTS, NoKey, mark, signature, signing_key
 
 logger = logging.getLogger(__name__)
 
@@ -54,35 +59,49 @@ _GIVE_DIGESTS = text("""
         actor_mark = :actor_mark, content_salt = :content_salt, content_digest = :content_digest, content_mark = :content_mark
     WHERE id = :id
 """)
-_LAST_SEAL = text("SELECT number, hash FROM audit_seals WHERE workspace_id IS NOT DISTINCT FROM CAST(:ws AS uuid) "
+# These say "in this chain" as the unique index does, so that it is used.
+_LAST_SEAL = text("SELECT number, hash, last_row_id, signature IS NOT NULL AS signed FROM audit_seals WHERE coalesce(workspace_id, CAST(:none AS uuid)) = CAST(:ws AS uuid) "
                   "ORDER BY number DESC LIMIT 1")
 
 # A seal is made after its rows. So a row that is gone from a seal inside the window did not
 # expire, and that seal stays, for a check to say so.
 _FIRST_TO_KEEP = text("""
-    SELECT number FROM audit_seals s WHERE workspace_id IS NOT DISTINCT FROM CAST(:ws AS uuid)
+    SELECT number FROM audit_seals s WHERE coalesce(workspace_id, CAST(:none AS uuid)) = CAST(:ws AS uuid)
       AND (created_at >= :cutoff OR EXISTS (
         SELECT 1 FROM audit_seal_rows r JOIN audit_logs a ON a.id = r.row_id WHERE r.seal_id = s.id))
     ORDER BY number LIMIT 1
 """)
 _THROUGH = text("""
-    SELECT number, hash FROM audit_seals WHERE workspace_id IS NOT DISTINCT FROM CAST(:ws AS uuid) AND number < :before
+    SELECT number, hash FROM audit_seals WHERE coalesce(workspace_id, CAST(:none AS uuid)) = CAST(:ws AS uuid) AND number < :before
     ORDER BY number DESC LIMIT 1
 """)
 _DROP_LISTS = text("""
     DELETE FROM audit_seal_rows WHERE seal_id IN (
-        SELECT id FROM audit_seals WHERE workspace_id IS NOT DISTINCT FROM CAST(:ws AS uuid) AND number <= :through)
+        SELECT id FROM audit_seals WHERE coalesce(workspace_id, CAST(:none AS uuid)) = CAST(:ws AS uuid) AND number <= :through)
 """)
 _DROP_SEALS = text("""
-    DELETE FROM audit_seals WHERE workspace_id IS NOT DISTINCT FROM CAST(:ws AS uuid) AND number <= :through
+    DELETE FROM audit_seals WHERE coalesce(workspace_id, CAST(:none AS uuid)) = CAST(:ws AS uuid) AND number <= :through
 """)
 # A receipt for expired rows is needed while a seal still lists one of them; of those for seals, only the newest is.
 _DROP_RECEIPTS = text("""
-    DELETE FROM audit_receipts c WHERE workspace_id IS NOT DISTINCT FROM CAST(:ws AS uuid)
+    DELETE FROM audit_receipts c WHERE (workspace_id = CAST(:workspace AS uuid)
+        OR (CAST(:workspace AS uuid) IS NULL AND workspace_id IS NULL))
       AND (kind = :seals OR (kind = :rows AND NOT EXISTS (
         SELECT 1 FROM jsonb_array_elements(c.body->'ids') i JOIN audit_seal_rows r
         ON r.row_id BETWEEN CAST(i->>0 AS integer) AND CAST(i->>1 AS integer))))
 """)
+
+_NEVER_SIGNED = text("""
+    SELECT DISTINCT workspace_id FROM audit_seals s WHERE signature IS NULL AND NOT EXISTS (
+        SELECT 1 FROM audit_seals t WHERE t.signature IS NOT NULL
+        AND coalesce(t.workspace_id, CAST(:none AS uuid)) = coalesce(s.workspace_id, CAST(:none AS uuid)))
+""")
+_ERASED_WITHOUT_A_MARK = text("""
+    SELECT * FROM audit_logs WHERE (workspace_id = CAST(:workspace AS uuid)
+        OR (CAST(:workspace AS uuid) IS NULL AND workspace_id IS NULL)) AND event_id IS NOT NULL
+      AND ((actor_erased AND actor_mark IS NULL) OR (content_erased AND content_mark IS NULL)) FOR UPDATE NOWAIT
+""")
+_GIVE_MARKS = text("UPDATE audit_logs SET actor_mark = :actor_mark, content_mark = :content_mark WHERE id = :id")
 
 
 class NotAllSealed(RuntimeError):
@@ -93,7 +112,7 @@ def seal_new_rows(db: Session, *, every_row: bool = False, now: Optional[datetim
     """Seal what has no seal yet, a batch at a time. ``every_row`` looks at the whole log."""
     now = now or datetime.now(timezone.utc)
     after, done = 0 if every_row else _sealed_by(db, now - _LATE), {"seals": 0, "rows": 0}
-    failed: Set[Any] = set()
+    failed = _begin_signing_everywhere(db, now)
     while found := db.execute(_UNSEALED, {"after": after, "size": BATCH}).all():
         db.rollback()  # each seal starts its own transaction, and sees what is saved by then
         after = found[-1].id
@@ -101,20 +120,56 @@ def seal_new_rows(db: Session, *, every_row: bool = False, now: Optional[datetim
         for workspace_id, rows in groupby(by_chain, key=lambda row: row.workspace_id):
             if workspace_id in failed:
                 continue
-            try:
+            with _alone(db, workspace_id, failed):
                 sealed = _seal(db, workspace_id, [row.id for row in rows], now)
                 db.commit()
-            except Exception:
-                db.rollback()
-                logger.error("[audit] the chain of workspace %s could not be sealed", workspace_id, exc_info=True)
-                failed.add(workspace_id)
-                continue
-            done["seals"] += 1 if sealed else 0
-            done["rows"] += sealed
+                done["seals"] += 1 if sealed else 0
+                done["rows"] += sealed
     db.rollback()
     if failed:
         raise NotAllSealed(f"{len(failed)} chain(s) could not be sealed; {done['rows']} row(s) of others were")
     return done
+
+
+@contextmanager
+def _alone(db: Session, workspace_id: Any, failed: Set[Any]) -> Iterator[None]:
+    """What goes wrong with one chain is logged, and does not stop the others."""
+    try:
+        yield
+    except Exception as error:
+        db.rollback()
+        logger.error("[audit] the chain of workspace %s could not be sealed: %s", workspace_id, error,
+                     exc_info=not isinstance(error, NoKey))
+        failed.add(workspace_id)
+
+
+def _begin_signing_everywhere(db: Session, now: datetime) -> Set[Any]:
+    """Begin to sign each chain that never was, once there is a key. The chains where that failed."""
+    failed: Set[Any] = set()
+    if signing_key() is None:
+        return failed
+    for workspace_id in db.execute(_NEVER_SIGNED, {"none": NO_WORKSPACE}).scalars().all():
+        with _alone(db, workspace_id, failed):
+            _begin_signing(db, workspace_id, now)
+            db.commit()
+    return failed
+
+
+def _begin_signing(db: Session, workspace_id: Any, now: datetime) -> None:
+    lock_chain(db, workspace_id)
+    before = last_seal(db, workspace_id)
+    if before is None or before["signed"]:  # it went, or another worker did it
+        return
+    unmarked = db.execute(_ERASED_WITHOUT_A_MARK, {"workspace": _said(workspace_id)}).mappings().all()
+    if unmarked:
+        with maintenance(db, ERASURE):
+            db.execute(_GIVE_MARKS, [{"id": row["id"], **_marks(row)} for row in unmarked])
+    sign_receipts(db, workspace_id)
+    _add_seal(db, workspace_id, [], now)
+
+
+def _marks(row: Mapping[str, Any]) -> Dict[str, Optional[str]]:
+    return {f"{part}_mark": mark(row, part) if row[f"{part}_erased"] else None for part in PARTS}
 
 
 def lock_chain(db: Session, workspace_id: Any) -> None:
@@ -124,7 +179,11 @@ def lock_chain(db: Session, workspace_id: Any) -> None:
 
 
 def last_seal(db: Session, workspace_id: Any) -> Optional[Mapping[str, Any]]:
-    return db.execute(_LAST_SEAL, {"ws": _said(workspace_id)}).mappings().first()
+    return db.execute(_LAST_SEAL, _chain(workspace_id)).mappings().first()
+
+
+def _chain(workspace_id: Any) -> Dict[str, str]:
+    return {"ws": _said(workspace_id) or NO_WORKSPACE, "none": NO_WORKSPACE}
 
 
 def _said(workspace_id: Any) -> Optional[str]:
@@ -141,24 +200,32 @@ def _sealed_by(db: Session, moment: datetime) -> int:
 def _seal(db: Session, workspace_id: Any, ids: Sequence[int], now: datetime) -> int:
     """One seal over those of ``ids`` that still have none. How many rows it has."""
     lock_chain(db, workspace_id)
+    before = last_seal(db, workspace_id)
+    if before and before["signed"] and signing_key() is None:
+        raise NoKey("the chain is signed, so to seal its new rows AUDIT_SIGNING_KEY needs to be set")
     _give_digests(db, ids)
     rows = db.execute(_TO_SEAL, {"ids": list(ids)}).mappings().all()
-    if not rows:
-        return 0
-    listed = [(row["id"], row_hash(row), row["signature"] is not None) for row in rows]
+    if rows:
+        _add_seal(db, workspace_id, [(row["id"], row_hash(row), row["signature"] is not None) for row in rows], now)
+    return len(rows)
+
+
+def _add_seal(db: Session, workspace_id: Any, listed: Sequence[Tuple[int, str, bool]], now: datetime) -> None:
+    """The next seal of a chain that is locked. ``listed`` is empty in the one that begins signing."""
     before, key = last_seal(db, workspace_id), signing_key()
+    last_row = listed[-1][0] if listed else before["last_row_id"] if before else 0
     seal: Dict[str, Any] = {
         "workspace_id": workspace_id, "number": before["number"] + 1 if before else 1, "created_at": now,
-        "rows": len(listed), "last_row_id": listed[-1][0], "before_signing": bool(key) and _signing_is_new(db, now),
+        "rows": len(listed), "last_row_id": last_row, "before_signing": bool(key) and _signing_is_new(db, now),
         "rows_hash": rows_hash(listed), "previous_hash": before["hash"] if before else None,
     }
     seal["hash"] = seal_hash(seal)
     if key:
         seal.update(key_id=key.name, signature=signature(key, seal["hash"]))
     seal_id = db.execute(insert(AuditSeal).values(**seal).returning(AuditSeal.id)).scalar_one()
-    db.execute(insert(AuditSealRow), [{"seal_id": seal_id, "row_id": row_id, "row_hash": said, "signed": signed}
-                                      for row_id, said, signed in listed])
-    return len(listed)
+    if listed:
+        db.execute(insert(AuditSealRow), [{"seal_id": seal_id, "row_id": row_id, "row_hash": said, "signed": signed}
+                                          for row_id, said, signed in listed])
 
 
 def drop_expired_seals(db: Session, cutoff: datetime) -> int:
@@ -179,7 +246,7 @@ def _drop_from_chain(db: Session, workspace_id: Any, cutoff: datetime) -> int:
     last = last_seal(db, workspace_id)
     if last is None:
         return 0
-    chain: Dict[str, Any] = {"ws": _said(workspace_id)}
+    chain: Dict[str, Any] = _chain(workspace_id)
     first_kept = db.execute(_FIRST_TO_KEEP, {**chain, "cutoff": cutoff}).scalar() or last["number"]
     through = db.execute(_THROUGH, {**chain, "before": first_kept}).mappings().first()
     if through is None:
@@ -188,7 +255,7 @@ def _drop_from_chain(db: Session, workspace_id: Any, cutoff: datetime) -> int:
     with maintenance(db, RETENTION):
         db.execute(_DROP_LISTS, chain)
         dropped = db.execute(_DROP_SEALS, chain).rowcount
-        db.execute(_DROP_RECEIPTS, {**chain, "seals": SEALS_EXPIRED, "rows": ROWS_EXPIRED})
+        db.execute(_DROP_RECEIPTS, {"workspace": _said(workspace_id), "seals": SEALS_EXPIRED, "rows": ROWS_EXPIRED})
     give_receipt(db, SEALS_EXPIRED, workspace_id, through=through["number"], hash=through["hash"])
     return dropped
 

@@ -26,7 +26,7 @@ class AuditSeal(Base):
     workspace_id = Column(UUID(as_uuid=True), nullable=True)
     number = Column(Integer, nullable=False)  # its place in the workspace's chain, from 1
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
-    rows = Column(Integer, nullable=False)
+    rows = Column(Integer, nullable=False)  # none in the seal that began signing
     last_row_id = Column(Integer, nullable=False)
     # Made while signing was new here, so a row in it may be from before that and have no signature.
     before_signing = Column(Boolean, nullable=False)
@@ -40,6 +40,8 @@ class AuditSeal(Base):
         # One chain for each workspace, and it cannot fork.
         Index("ux_audit_seals_place", text(f"coalesce(workspace_id, '{NO_WORKSPACE}'::uuid)"), "number", unique=True),
         Index("ix_audit_seals_created", "created_at"),
+        # To find the chains that were never signed, once there is a key.
+        Index("ix_audit_seals_not_signed", "workspace_id", postgresql_where=text("signature IS NULL")),
     )
 
 

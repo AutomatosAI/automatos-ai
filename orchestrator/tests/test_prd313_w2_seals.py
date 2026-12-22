@@ -16,7 +16,7 @@ from core.database.database import engine
 from core.workspaces.audit import AuditLog, AuditService
 from core.workspaces.audit_canonical import row_hash, rows_hash, seal_hash
 from core.workspaces.audit_maintenance import ERASURE, SEALING, maintenance
-from core.workspaces.audit_receipts import AuditReceipt
+from core.workspaces.audit_receipts import AuditReceipt, is_genuine
 from core.workspaces.audit_seals import AuditSeal, AuditSealRow
 from core.workspaces.audit_signing import NOT_SIGNED, check, is_signed_by, known_keys
 from services import audit_sealing
@@ -330,6 +330,54 @@ def test_the_newest_seal_stays_for_the_next_to_follow(db, world):
     db.commit()
     audit_sealing.drop_expired_seals(db, datetime.now(timezone.utc))
     assert [seal.number for seal in _chain(db, world.workspace)] == [1]
+
+
+def test_the_first_key_signs_what_was_there(db, world, monkeypatch):
+    """A seal, a receipt and an erased part from before there was a key; and a workspace with nothing new to seal."""
+    monkeypatch.setattr(config, "AUDIT_SIGNING_KEY", "")
+    db.add(AuditLog(workspace_id=world.workspace, action="agent:updated", created_at=datetime(2020, 1, 1)))
+    db.commit()
+    AuditService(db).save(world.workspace, world.person, "agent:updated")
+    seal_new_rows(db)
+    erase_person(db, world.person)
+    db.commit()
+    audit_retention_receipt = sweep_expired_audit_logs(db)
+    assert audit_retention_receipt["total_deleted"] >= 1
+    monkeypatch.setattr(config, "AUDIT_SIGNING_KEY", "seal-" + "k" * 32)
+    seal_new_rows(db)
+    first, *_, last = _chain(db, world.workspace)
+    assert first.signature is None and _holds(db, last, _chain(db, world.workspace)[-2])
+    began = next(seal for seal in _chain(db, world.workspace) if seal.signature)
+    assert began.rows == 0 and began.previous_hash == _chain(db, world.workspace)[began.number - 2].hash
+    receipts = db.query(AuditReceipt).filter_by(workspace_id=world.workspace).all()
+    assert {r.kind for r in receipts} == {"rows_expired", "person_erased"} and all(is_genuine(r, known_keys()) for r in receipts)
+    erased = db.execute(text("SELECT * FROM audit_logs WHERE workspace_id = :ws AND actor_erased"), {"ws": world.workspace}).mappings().one()
+    assert erased["actor_mark"] and check(erased, known_keys()) == NOT_SIGNED
+    count = len(_chain(db, world.workspace))
+    seal_new_rows(db)
+    assert len(_chain(db, world.workspace)) == count  # it begins once
+
+
+def test_a_signed_chain_is_not_sealed_without_a_key(db, world, monkeypatch):
+    _rows(db, world)
+    seal_new_rows(db)
+    _rows(db, world)
+    monkeypatch.setattr(config, "AUDIT_SIGNING_KEY", "")
+    with pytest.raises(audit_sealing.NotAllSealed):
+        seal_new_rows(db)
+    assert len(_chain(db, world.workspace)) == 1
+    monkeypatch.setattr(config, "AUDIT_SIGNING_KEY", "seal-" + "k" * 32)
+    seal_new_rows(db)
+    assert len(_chain(db, world.workspace)) == 2
+
+
+def test_the_seals_of_one_chain_are_found_by_their_index(db, world):
+    db.execute(text("SET LOCAL enable_seqscan = off"))
+    for statement in (audit_sealing._LAST_SEAL, audit_sealing._FIRST_TO_KEEP):
+        for workspace in (world.workspace, None):
+            values = {**audit_sealing._chain(workspace), "cutoff": datetime.now(timezone.utc)}
+            plan = "\n".join(db.execute(text(f"EXPLAIN {statement.text}"), {k: v for k, v in values.items() if f":{k}" in statement.text}).scalars())
+            assert "ux_audit_seals_place" in plan and "Sort" not in plan, plan
 
 
 def test_without_a_key_a_seal_has_no_signature(db, world, monkeypatch):
