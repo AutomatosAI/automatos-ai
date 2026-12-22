@@ -45,7 +45,14 @@ export function DocumentManagement() {
   const { workspace, canEdit } = useWorkspace()
   // PRD-158 S3: page-level team filter (also the agent-eye-view scope). Kept across the sections' addresses.
   const [teamFilter, setTeamFilter] = useKeptTeamFilter(workspace?.id)
-  const { data: documents = [], refetch: refreshDocuments } = useDocuments(teamFilter ?? undefined)
+  const {
+    data: documents = [],
+    isLoading: documentsLoading,
+    // isLoadingError, not isError: a failed background poll keeps the loaded list on screen.
+    isLoadingError: documentsError,
+    error: documentsErrorDetail,
+    refetch: refreshDocuments,
+  } = useDocuments(teamFilter ?? undefined)
   const typedDocuments = documents as BackendDocument[]
   const upload = useDocumentUpload()
   const [showUploadModal, setShowUploadModal] = useState(false)
@@ -98,6 +105,9 @@ export function DocumentManagement() {
         <KnowledgeSectionBody
           section={section}
           documents={typedDocuments}
+          isLoading={documentsLoading}
+          isError={documentsError}
+          error={documentsErrorDetail}
           teamFilterBar={isStudio ? teamFilterBar : null}
           upload={upload}
           onOpenUpload={openUpload}

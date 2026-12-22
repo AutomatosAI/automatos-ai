@@ -71,6 +71,17 @@ def _build_version(raw):
     return (raw or "").strip() or UNVERSIONED_BUILD
 
 
+def _image_profile(raw):
+    """Normalized image build profile ('full' default, 'lite' for Dockerfile.lite)."""
+    value = (raw or "full").strip().lower()
+    if value in ("full", "lite"):
+        return value
+    logging.getLogger(__name__).warning(
+        "Unrecognized AUTOMATOS_IMAGE_PROFILE=%r; falling back to 'full'", raw,
+    )
+    return "full"
+
+
 def _whole_number_setting(name: str, default: int):
     """``name`` as an int; ``default`` when unset; the text as it was when it is not a number.
 
@@ -144,6 +155,7 @@ class Config:
     POSTGRES_HOST: str = os.getenv("POSTGRES_HOST")
     POSTGRES_PORT: str = os.getenv("POSTGRES_PORT")
     DATABASE_URL: str = os.getenv("DATABASE_URL")  # If set, overrides individual params
+    ALEMBIC_LOCK_TIMEOUT_MS: str = os.getenv("ALEMBIC_LOCK_TIMEOUT_MS", "10000")
     # PRD-278 W3: TLS on every connection to this database (core/database/tls.py). libpq's
     # sslmode, and the CA file verify-ca or verify-full checks against. Unset: as before.
     DATABASE_SSLMODE: str = os.getenv("DATABASE_SSLMODE")
@@ -160,6 +172,11 @@ class Config:
     # PRD-278: TLS (rediss://, certificate checked) for an address built from the parts
     # above. A REDIS_URL that is set says it itself. See core/redis/connection.py.
     REDIS_TLS: bool = os.getenv("REDIS_TLS", "false").lower() == "true"
+
+    @staticmethod
+    def env_is_set(name: str) -> bool:
+        """Return True when the named environment variable is explicitly set and non-empty."""
+        return bool((os.getenv(name) or "").strip())
 
     @staticmethod
     def redis_url_as_set():
@@ -307,6 +324,8 @@ class Config:
     # PRD-279 US-303: the version this API reports (/, /health, /api/system/health, OpenAPI):
     # the tag's version on a release, the commit id on any other images.yml build.
     AUTOMATOS_VERSION: str = _build_version(os.getenv("AUTOMATOS_VERSION"))
+    # PRD-305: image build profile ("full" default, "lite" for Dockerfile.lite).
+    AUTOMATOS_IMAGE_PROFILE: str = _image_profile(os.getenv("AUTOMATOS_IMAGE_PROFILE"))
 
     # The `local` edition *implies* the no-login posture: REQUIRE_AUTH is forced
     # false so operators set ONE flag, not three that can silently contradict
@@ -786,6 +805,17 @@ class Config:
     #   (2) Run credentials.reencrypt until credentials.key_report reports previous == 0
     #   (3) Remove <old> from CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS
     CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS: str = os.getenv("CREDENTIAL_ENCRYPTION_KEYS_PREVIOUS", "")
+    # PRD-309 / ENT-021: External secret source guardrails (comma-separated deny lists & cache TTL).
+    # Names intentionally avoid SECRET_WORD ("credential") in Enterprise core_values.py.
+    EXTERNAL_VAULT_DENY_AWS_PREFIXES: str = (os.getenv("EXTERNAL_VAULT_DENY_AWS_PREFIXES") or "").strip()
+    EXTERNAL_VAULT_DENY_AZURE_VAULTS: str = (os.getenv("EXTERNAL_VAULT_DENY_AZURE_VAULTS") or "").strip()
+    EXTERNAL_VAULT_AZURE_WORKSPACE_ALLOWLIST: str = (
+        os.getenv("EXTERNAL_VAULT_AZURE_WORKSPACE_ALLOWLIST") or ""
+    ).strip()
+    AWS_ROLE_ARN: str = (os.getenv("AWS_ROLE_ARN") or "").strip()
+    CREDENTIAL_EXTERNAL_CACHE_TTL_SECONDS: int = max(
+        1, int(os.getenv("CREDENTIAL_EXTERNAL_CACHE_TTL_SECONDS", "60"))
+    )
     # Where the auto-generated Fernet key is persisted when CREDENTIAL_ENCRYPTION_KEY
     # is unset. Default = the historical location (core/.credential_key, inside the
     # image's writable layer — lost on container recreate). The local edition
@@ -1376,6 +1406,17 @@ class Config:
     # Where the export file is written before it goes to object storage; empty = the
     # system's temporary directory. Point it at a volume with room for a large workspace.
     WORKSPACE_EXPORT_TEMP_DIR: str = os.getenv("WORKSPACE_EXPORT_TEMP_DIR", "")
+    # PRD-273 Wave 2 — Move a workspace: the import (services/workspace_move/).
+    # Browser upload size limit (MB); larger files use ``python -m scripts.workspace_move import`` (§8-Q6).
+    WORKSPACE_IMPORT_MAX_UPLOAD_MB: int = max(1, int(os.getenv("WORKSPACE_IMPORT_MAX_UPLOAD_MB", "512")))
+    # Maximum total uncompressed data (MB) accepted from one workspace file (§5.4 step 1).
+    WORKSPACE_IMPORT_MAX_TOTAL_MB: int = max(1, int(os.getenv("WORKSPACE_IMPORT_MAX_TOTAL_MB", "20480")))
+    # Maximum uncompressed size (MB) of any single entry in a workspace file.
+    WORKSPACE_IMPORT_MAX_PART_MB: int = max(1, int(os.getenv("WORKSPACE_IMPORT_MAX_PART_MB", "2048")))
+    # Maximum rows imported from any single SQL table in one file (§5.4 step 1).
+    WORKSPACE_IMPORT_MAX_ROWS_PER_TABLE: int = max(1, int(os.getenv("WORKSPACE_IMPORT_MAX_ROWS_PER_TABLE", "250000")))
+    # A queued or running import older than this is taken as dead (its server restarted).
+    WORKSPACE_IMPORT_JOB_TIMEOUT_MINUTES: int = max(1, int(os.getenv("WORKSPACE_IMPORT_JOB_TIMEOUT_MINUTES", "180")))
 
     # PRD-185 S2 — per-lane telemetry canary. The type-poison outage S1 repaired
     # went unseen for ~2 months because nothing alarmed on "organic tool-execution
@@ -2170,6 +2211,8 @@ class Config:
     AUTOMATOS_WORKSPACE: str = os.getenv("AUTOMATOS_WORKSPACE", "/tmp/automatos_workspace")
     AUTOMATOS_DOCUMENTS_DIRS: str = os.getenv("AUTOMATOS_DOCUMENTS_DIRS") or os.getenv("AUTOMATOS_DOCUMENTS_DIR") or os.getenv("DOCUMENTS_DIR")
     DOCUMENT_STORAGE_DIR: str = os.getenv("DOCUMENT_STORAGE_DIR", "documents")
+    # Shared by POST /upload, platform_upload_document, and workspace import staging / purge.
+    DOCUMENT_UPLOAD_DIR: str = os.getenv("DOCUMENT_UPLOAD_DIR", "/tmp/automotas_uploads")
     # F353: draw a document Deliverable's first page for its card, after it is made.
     DOCUMENT_THUMBNAILS_ENABLED: bool = os.getenv("DOCUMENT_THUMBNAILS_ENABLED", "true").lower() == "true"
 
@@ -2355,6 +2398,9 @@ class Config:
     # Platform-wide daily ceiling on trial credits spent; new grants PAUSE once
     # today's trial spend reaches it. Grants already made keep working.
     TRIAL_GLOBAL_DAILY_CREDITS: int = int(os.getenv("TRIAL_GLOBAL_DAILY_CREDITS", "2500"))
+    # PRD-304 D2: opt-in trial abuse controls (disposable-domain block + custom-domain daily cap).
+    TRIAL_ABUSE_CONTROLS_ENABLED: bool = os.getenv("TRIAL_ABUSE_CONTROLS_ENABLED", "false").lower() == "true"
+    TRIAL_MAX_GRANTS_PER_DOMAIN_PER_DAY: int = int(os.getenv("TRIAL_MAX_GRANTS_PER_DOMAIN_PER_DAY", "5"))
     # Paid plans are on sale. False (the beta): checkout is open to platform admins
     # only (test mode, live card tests), and plan prices carry the "beta" label
     # (facts sheet §4). Credits are granted only by a verified Stripe payment,
@@ -2578,6 +2624,9 @@ class Config:
     # A lean turn's app context (POST /api/chat appContext): what the host app knows, in the system
     # prompt for that turn only, never stored. Longer than this many characters is refused (422).
     APP_CONTEXT_MAX_CHARS: int = int(os.getenv("APP_CONTEXT_MAX_CHARS", "8000"))
+    # PRD-310: the one picture a server key's chat turn or a product room's post may carry, as base64 in the
+    # request; at most this many bytes once decoded (413 past it). Never stored: it reaches the model for that turn.
+    PICTURE_MAX_BYTES: int = int(os.getenv("PICTURE_MAX_BYTES", str(2 * 1024 * 1024)))
     # Memory profiles (Wave 4): an agent's or workspace's memory_profile says what distillation
     # keeps as a fact in its domain (modules/memory/memory_profiles.py). Off by default: until it
     # is on, every distillation is the general one, as before.
@@ -2599,6 +2648,10 @@ class Config:
     # A2UI 1.0, filled by feeds (services/a2ui_pages, services/dashboards). Off by default: until it is on,
     # every dashboard route answers 404 and the feeds job does nothing.
     DASHBOARDS_ENABLED: bool = os.getenv("DASHBOARDS_ENABLED", "false").strip().lower() == "true"
+    # Interview cards (PRD-306): Auto asks several decisions at once as a card in a chat or a room, and one person's
+    # submit locks the answers. Off by default: until it is on, the tool is not offered and the submit route answers
+    # 404; a card saved before it was switched off still shows.
+    GRILL_ME_CARDS_ENABLED: bool = os.getenv("GRILL_ME_CARDS_ENABLED", "false").strip().lower() == "true"
     # How often, in seconds, the feeds job looks for tool feeds that are due.
     DASHBOARD_FEEDS_TICK_SECONDS: int = int(os.getenv("DASHBOARD_FEEDS_TICK_SECONDS", "60"))
     # The shortest interval, in seconds, a tool feed may ask to be run at.
@@ -2609,6 +2662,38 @@ class Config:
     DASHBOARD_TOOL_FEEDS_PER_WORKSPACE: int = int(os.getenv("DASHBOARD_TOOL_FEEDS_PER_WORKSPACE", "50"))
     # The most trial runs of a feed one workspace may make in an hour.
     DASHBOARD_FEED_TRIES_PER_HOUR: int = int(os.getenv("DASHBOARD_FEED_TRIES_PER_HOUR", "60"))
+    # Live Telemetry Dashboards (PRD-308): workspace-scoped TSDB/log datasource feeds, fast SSE streaming,
+    # and threshold-driven alerts. Off by default (D12) until explicitly enabled alongside DASHBOARDS_ENABLED.
+    DASHBOARD_TELEMETRY_ENABLED: bool = os.getenv("DASHBOARD_TELEMETRY_ENABLED", "false").strip().lower() == "true"
+    # Timeout (seconds) for one outbound telemetry datasource query or metadata probe.
+    DASHBOARD_TELEMETRY_TIMEOUT_SECONDS: int = int(os.getenv("DASHBOARD_TELEMETRY_TIMEOUT_SECONDS", "10"))
+    # Hard response-size cap (bytes) for one outbound telemetry response (default 5 MiB).
+    DASHBOARD_TELEMETRY_MAX_RESPONSE_BYTES: int = int(
+        os.getenv("DASHBOARD_TELEMETRY_MAX_RESPONSE_BYTES", str(5 * 1024 * 1024))
+    )
+    # Shortest allowed refresh interval (seconds) for datasource feeds on self-hosted / Enterprise / local installs.
+    DASHBOARD_TELEMETRY_MIN_SECONDS_LOCAL: int = int(os.getenv("DASHBOARD_TELEMETRY_MIN_SECONDS_LOCAL", "10"))
+    # Shortest allowed refresh interval (seconds) for datasource feeds on SaaS installs.
+    DASHBOARD_TELEMETRY_MIN_SECONDS_SAAS: int = int(os.getenv("DASHBOARD_TELEMETRY_MIN_SECONDS_SAAS", "60"))
+    # Maximum datasource feeds across shown dashboards in one workspace.
+    DASHBOARD_LIVE_FEEDS_PER_WORKSPACE: int = int(os.getenv("DASHBOARD_LIVE_FEEDS_PER_WORKSPACE", "25"))
+    # Optional external PromQL/LogQL AST validation sidecar base URL (PRD-308 D2).
+    DASHBOARD_TELEMETRY_AST_SIDECAR_URL: str = os.getenv("DASHBOARD_TELEMETRY_AST_SIDECAR_URL", "").strip()
+    # How often (seconds) the dedicated telemetry ticker claims due datasource feeds (PRD-308 D3).
+    DASHBOARD_TELEMETRY_TICK_SECONDS: int = int(os.getenv("DASHBOARD_TELEMETRY_TICK_SECONDS", "5"))
+    # Grace window (seconds) after the last SSE viewer disconnects before stopping live polls (PRD-308 D3).
+    DASHBOARD_STREAM_GRACE_SECONDS: int = int(os.getenv("DASHBOARD_STREAM_GRACE_SECONDS", "30"))
+    # Maximum concurrent dashboard SSE streams per authenticated user (PRD-308 §5.3).
+    DASHBOARD_SSE_MAX_PER_USER: int = int(os.getenv("DASHBOARD_SSE_MAX_PER_USER", "10"))
+    # Maximum concurrent dashboard SSE streams per workspace (PRD-308 §5.3).
+    DASHBOARD_SSE_MAX_PER_WORKSPACE: int = int(os.getenv("DASHBOARD_SSE_MAX_PER_WORKSPACE", "50"))
+    # PRD-309 Wave 2 / ENT-021 D-193: Locked Enterprise cluster telemetry proxy settings.
+    # Base URL of the in-cluster automatos-telemetry-proxy (when set alongside TELEMETRY_PROXY_AUTH_FILE,
+    # enables server-locked auth_mode="cluster_proxy" and 1-click cluster Prometheus onboarding).
+    TELEMETRY_PROXY_URL: str = (os.getenv("TELEMETRY_PROXY_URL") or "").strip().rstrip("/")
+    TELEMETRY_PROXY_AUTH_FILE: str = (os.getenv("TELEMETRY_PROXY_AUTH_FILE") or "").strip()
+    TELEMETRY_PROXY_TENANT_LABEL: str = (os.getenv("TELEMETRY_PROXY_TENANT_LABEL") or "namespace").strip() or "namespace"
+    TELEMETRY_PROXY_ALLOWED_WORKSPACES: str = (os.getenv("TELEMETRY_PROXY_ALLOWED_WORKSPACES") or "").strip()
     # The last day (UTC, an ISO date) a module package whose files arrive may ship a page in the old page format,
     # automatos-page/v1 (PRD-300 Wave 2, D19): it is converted to A2UI then. After it such a package is refused at
     # install or update; a package stored before is still converted when it is read (services/module_host/page_format).
@@ -2670,6 +2755,8 @@ class Config:
     MODULE_RECORD_WAIT_MAX_SECONDS: int = int(os.getenv("MODULE_RECORD_WAIT_MAX_SECONDS", "60"))
     # PRD-297 §5.1, §5.9 (US-101): the most modules one agent may be set to work with in its configuration.
     AGENT_MAX_MODULES: int = int(os.getenv("AGENT_MAX_MODULES", "10"))
+    # PRD-311 D1: the most workspace telemetry datasources one agent may be granted in its configuration.
+    AGENT_MAX_TELEMETRY_DATASOURCES: int = int(os.getenv("AGENT_MAX_TELEMETRY_DATASOURCES", "10"))
     # PRD-297 §5.4, §5.9 (US-201): the most tools one built-in module may register.
     MODULE_MAX_TOOLS: int = int(os.getenv("MODULE_MAX_TOOLS", "20"))
     # Who a workspace asks for a module it may not use, shown on the Modules screen under "Ask for it"

@@ -53,6 +53,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from core import editions
+from config import config as app_config
 from core.auth.dependencies import RequestContext
 from core.auth.roles import caller_is_admin
 from core.auth.workspace_permission import require_workspace_permission, workspace_permission_granted
@@ -78,8 +79,9 @@ _MEMBER = require_workspace_permission(MEMBER_PERMISSION)
 def edition_facts() -> Dict[str, Any]:
     """What this install's edition offers, from ``editions.current()`` alone.
 
-    ``developer`` is the Developer group (API keys, Webhooks, Widget): the editions several people
-    share, where a product's server signs in with a server key (D20: hosted and enterprise, not local).
+    ``developer`` is Webhooks and Widget, the Developer group's sections but API keys: the editions several
+    people share (D20: hosted and enterprise, not local). API keys is on every edition (22 Dec 2026, the
+    maintainer's decision): a self-hosted install's CLI, MCP client or product server signs in with a server key.
     ``profile_editable`` is false where the sign-in provider owns a person's profile (``sign_in``
     names it: ``clerk`` shows its account panel, ``oidc`` is the organisation's own).
     """
@@ -93,6 +95,7 @@ def edition_facts() -> Dict[str, Any]:
         "profile_editable": capabilities.profile_editable,
         "multi_person": capabilities.multi_person,
         "developer": capabilities.multi_person,
+        "image_profile": app_config.AUTOMATOS_IMAGE_PROFILE,
     }
 
 
@@ -117,11 +120,11 @@ _OPERATOR = SectionRule(OPERATOR)
 
 # §4.1, in the list's order (the section ids of frontend/lib/settings/sections.ts).
 SECTION_RULES: Mapping[str, SectionRule] = MappingProxyType({
-    "profile": _ALL, "notifications": _ALL, "phones-devices": _ALL, "theme": _ALL,
-    "auto": _ALL, "models": _ALL, "modules": _ALL, "themes": _ALL,
+    "profile": _ALL, "notifications": _ALL, "phones-devices": _ALL, "theme": _ALL, "look": _ALL,
+    "auto": _ALL, "models": _ALL, "modules": _ALL, "themes": _ALL, "workspace-look": _ALL,
     "billing": SectionRule(MANAGER, "billing"),
     "channels": _ALL, "credentials": _MANAGERS, "voice": _ALL, "socials": _ALL,
-    "api-keys": SectionRule(MANAGER, "developer"),
+    "api-keys": _MANAGERS,
     "webhooks": SectionRule(MANAGER, "developer"),
     "widget": SectionRule(MANAGER, "developer"),
     "prompts": _OPERATOR, "limits": _OPERATOR, "logging": _OPERATOR, "blocked-actions": _OPERATOR,

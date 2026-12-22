@@ -275,7 +275,7 @@ def test_an_ask_with_no_chat_tells_no_chat(monkeypatch):
 
 def test_the_approval_route_tells_the_chat_after_the_click_is_committed():
     tree = ast.parse((ORCH / "api" / "approval_grants.py").read_text(encoding="utf-8"))
-    route = next(node for node in tree.body if isinstance(node, ast.AsyncFunctionDef) and node.name == "grant_approval")
+    route = next(node for node in tree.body if isinstance(node, ast.AsyncFunctionDef) and node.name == "give_the_approval")
     calls = sorted((call.lineno, getattr(call.func, "id", None) or getattr(call.func, "attr", None))
                    for call in ast.walk(route) if isinstance(call, ast.Call))
     names = [name for _, name in calls]

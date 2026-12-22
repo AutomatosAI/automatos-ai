@@ -3,10 +3,11 @@
 /**
  * PRD-293 US-405 — the fields a provider's key carries beside itself, drawn under the key: Azure's endpoint or
  * your own server's address, and the workspace an organization-level key bills. Each is sent with the key when
- * it is saved, never with the section's Save. Your own server's address may be saved alone, its key empty.
+ * it is saved, never with the section's Save. Your own server's address has its own Save address, for a server
+ * that needs no key; a key typed above it goes with it.
  */
 import {
-  endpointLabel, endpointNote, endpointPlaceholder, workspaceIdPlaceholder,
+  endpointInputType, endpointIsOptional, endpointLabel, endpointNote, endpointPlaceholder, workspaceIdPlaceholder,
 } from '@/hooks/use-provider-registry'
 import type { ProviderRegistry } from '@/hooks/use-provider-registry'
 import { WORKSPACE_ID_HELP, WORKSPACE_ID_LABEL } from './copy'
@@ -35,7 +36,7 @@ export interface CarriedFieldsProps extends Typed {
   readonly lockedReason: string | null
   readonly onAddress: (next: string) => void
   readonly onWorkspaceId: (next: string) => void
-  readonly onSaveAddressAlone?: () => Promise<void>
+  readonly onSaveAddress?: () => Promise<void>
 }
 
 export function CarriedFields(props: CarriedFieldsProps) {
@@ -47,8 +48,9 @@ export function CarriedFields(props: CarriedFieldsProps) {
       {addressPlaceholder !== null && (
         <KeyFieldRow
           label={endpointLabel(registry, provider)} help={endpointNote(registry, provider)} placeholder={addressPlaceholder}
+          inputType={endpointInputType(registry, provider)} optional={endpointIsOptional(registry, provider)}
           value={props.address} onChange={props.onAddress} lockedReason={lockedReason}
-          onSaveAlone={props.onSaveAddressAlone} testId="key-address-field"
+          onSave={props.onSaveAddress} testId="key-address-field"
         />
       )}
       {workspacePlaceholder !== null && (

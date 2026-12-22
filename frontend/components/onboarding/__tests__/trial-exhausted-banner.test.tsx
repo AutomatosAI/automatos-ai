@@ -26,6 +26,7 @@ const { requestMock, postMock, useWorkspaceMock } = vi.hoisted(() => ({
 vi.mock('@/lib/api-client', () => ({ apiClient: { request: requestMock, post: postMock } }))
 vi.mock('@/components/workspace-provider', () => ({
   useWorkspace: () => useWorkspaceMock(),
+  useWorkspaceOptional: () => useWorkspaceMock(),
 }))
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: Record<string, unknown>) => (
@@ -89,7 +90,10 @@ describe('TrialExhaustedBanner — the paused state (PRD-265 US-008)', () => {
     requestMock.mockReset()
     postMock.mockReset()
     useWorkspaceMock.mockReset()
-    useWorkspaceMock.mockReturnValue({ workspace: { onboarding: { stage: 'completed' } }, refreshWorkspace: vi.fn() })
+    useWorkspaceMock.mockReturnValue({
+      workspace: { role: 'owner', onboarding: { stage: 'completed' } },
+      refreshWorkspace: vi.fn(),
+    })
   })
   afterEach(() => vi.restoreAllMocks())
 

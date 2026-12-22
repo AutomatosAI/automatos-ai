@@ -25,6 +25,8 @@ export interface AutoForm {
   edit(path: AutoSettingPath, value: AutoValue): void
   /** Auto's model picked: its provider and model together. */
   pickModel(provider: string, modelId: string): void
+  /** The model for dashboards picked: its provider and model together (PRD-300). */
+  pickDashboardsModel(provider: string, modelId: string): void
   /** Takes the row back to its default and drops its edit; rejects when refused. */
   reset(path: AutoSettingPath): Promise<void>
 }

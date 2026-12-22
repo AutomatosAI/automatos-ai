@@ -179,11 +179,11 @@ export function GenerateDocumentDialog({
                 <Input value={title} onChange={(e) => setTitle(e.target.value)} />
               </div>
               <div>
-                <Label className="flex items-center text-xs">
+                <Label htmlFor="generate-document-format" className="flex items-center text-xs">
                   Format <FieldHelp id="deliverables.templates.editor.format" />
                 </Label>
                 <Select value={format} onValueChange={setFormat}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectTrigger id="generate-document-format"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     {FORMATS.map((f) => (
                       <SelectItem key={f} value={f}>{f.toUpperCase()}</SelectItem>

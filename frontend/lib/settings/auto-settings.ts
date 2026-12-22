@@ -7,7 +7,9 @@
  * value is stored for, such as `heartbeat.interval_minutes` or `llm.temperature`; a stored value equal to its
  * default is still stored), `reset_paths` (the settings a reset can take back to their default) and
  * `weekly_review` (when the last weekly review was filed and its address; both null before the first; the whole
- * field null when it could not be read).
+ * field null when it could not be read). PRD-300: `dashboards_model` defaults to null ("Same as Auto"); once one is
+ * saved, `stored` names `dashboards_model.provider` and `dashboards_model.model_id`, and a reset of either takes it
+ * back to null.
  *
  * `POST /api/workspaces/current/orchestrator/reset` removes the value stored for one path, so its default applies
  * again, and answers the read. Owners and admins, as a save; a path not in `reset_paths` is refused.
@@ -37,6 +39,8 @@ export interface AutoSettingsDefaults {
   readonly heartbeat: Readonly<Record<string, string | number | boolean>>
   readonly harness: Readonly<Record<string, string>>
   readonly llm: Readonly<Record<string, string | number | null>> | null
+  /** PRD-300: null, "Same as Auto"; absent from a server that predates it. */
+  readonly dashboards_model?: null
 }
 
 /** What the read says beside the values. */

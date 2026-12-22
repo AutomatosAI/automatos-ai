@@ -36,6 +36,8 @@ and the platform executor reads the mark, never a parameter the model can write:
   on a board ticket, set or cancelled for the room runs in the live turn, as the room allows (``room_schedules``,
   ``room_watches``), and is refused in a later run, which starts no more work. So is an agent's ask of another
   agent of the room, and its answer (PRD-289 Wave 2, ``handlers_room_asks``).
+* **A turn an end user asked for reads and reports too** (PRD-303 D4, ``READS_ONLY_FOR_AN_END_USER``): no message in a
+  room causes an action in the workspace, so it runs only what a later run may, whatever the agent was granted.
 * **A later run reads and reports** (``LATER_READS_ONLY``): in a room's later run an allowed action runs only when
   it is on ``READ_IN_A_LATER_RUN``, by the action's name: reads of the workspace's own rows and stores that ask no
   service outside the install but the model provider and wait for nothing. Every other action, a registry read
@@ -65,7 +67,9 @@ from modules.tools.discovery import room_route_actions as wave4
 from modules.tools.discovery.room_schedules import kept_to_this_rooms_work
 from modules.tools.discovery.room_ticket_rule import ticket_call_refused
 
-from core.security.room_turn import current_room_turn, in_a_later_room_run, in_a_room_turn
+from core.security.room_turn import (
+    asked_by_an_end_user, current_room_turn, in_a_room_turn, nobodys_authority,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -119,7 +123,7 @@ ALLOWED_IN_A_ROOM = frozenset({
     # one-off writes done now: a document, a notification, reply chips, a blog post (published now: with the
     # volume closed its words are kept on the post's row, which the post reads), its cover (kept in the image store)
     "platform_upload_document", "platform_delete_document", "platform_send_notification",
-    "platform_offer_replies", "platform_publish_blog_post",
+    "platform_offer_replies", "platform_ask_interview", "platform_publish_blog_post",
     "platform_generate_cover_image", "platform_list_blog_posts", "platform_get_blog_post",
     "platform_link_report_to_task",
     # the web, connected data, intake status
@@ -216,8 +220,10 @@ KEPT_FOR_LATER_RUNS = frozenset({
     "platform_configure_channel", "platform_update_widget_config",
     "platform_change_module_page",
     # a dashboard made or changed: its tool feeds run on a timer later (PRD-300 US-113); its draft, refused as
-    # the save is (US-206)
-    "platform_save_dashboard", "platform_draft_dashboard",
+    # the save is (US-206), and a change handed over as a draft, refused as the draft is (13 Dec); a tile drawn in
+    # the reply, refused as the draft is: a room's members would see a manager's figures (13 Dec)
+    "platform_save_dashboard", "platform_draft_dashboard", "platform_compose_dashboard", "platform_change_dashboard",
+    "platform_show_dashboard_tile",
     # Playbooks and templates made or removed; apps, skills, plugins, models and an agent's tools; the
     # autonomy dial, power mode, channels, workspace, system and reporting settings; a Mission stopped
     "platform_create_playbook", "platform_delete_playbook", "platform_delete_playbook_step",
@@ -258,9 +264,16 @@ NOT_ON_THE_WORKSPACE = ("The workspace's files and commands are not used in a ro
 NOT_FROM_A_LATER_RUN = ("Work that runs later from a room cannot set or cancel more work. Nothing ran. Ask me in "
                         "the room.")
 NOT_CLEARED = "That has not been cleared for use in a room yet. Nothing ran. Ask me in your own chat."
+# PRD-303: a turn a product's end user asked for sets no work that runs later, asks no other agent and starts no
+# Watch: each runs for a person of the workspace, and none is there.
+NOT_FOR_AN_END_USER = "That needs a person of this workspace, and none asked here. Nothing ran."
 # A room's later run reads what the room may read and posts its one reply: any action not on
 # ``READ_IN_A_LATER_RUN`` is refused with this sentence.
 LATER_READS_ONLY = "A schedule can read and report. It cannot change anything. Ask me in the room."
+# PRD-303 D4: no message in a room causes an action in the workspace. A turn a product's end user asked for runs
+# only what a later run may (``READ_IN_A_LATER_RUN``), and any other action is refused with this sentence.
+READS_ONLY_FOR_AN_END_USER = ("A member of the app asked here, so I can read and report but not change anything. "
+                              "Nothing ran.")
 READ_LEVEL = "read"  # an ActionDefinition's permission_level for a read
 # The only actions a room's later run calls. Each is a read by its registry and allowed in a room, and its handler
 # reads this workspace's own rows and stores (database, vector store, graphs), asks no service outside the install
@@ -349,7 +362,7 @@ def allowed_in_a_room(action_name: str) -> bool:
     started from a live turn only in the live turn, never in a later run. Built-in module tools (PRD-297 §5.4)
     are taken by their registration rather than listed by name here."""
     if action_name in STARTED_FROM_A_LIVE_TURN:
-        return not in_a_later_room_run()
+        return not nobodys_authority()  # not in a later run, nor in a turn an end user asked for (PRD-303)
     if action_name in ALLOWED_IN_A_ROOM or action_name in NARROWED_IN_A_ROOM:
         return True
     from services.module_host.built_in.tools import built_in_tool_for
@@ -381,10 +394,12 @@ def read_by_its_registry(action_name: str) -> bool:
 
 
 def writes_in_a_later_run(action_name: str) -> bool:
-    """Whether this is a room's later run and ``action_name`` is not permitted there: refused with
-    ``LATER_READS_ONLY``. Platform actions must be on ``READ_IN_A_LATER_RUN``; built-in module tools
-    (PRD-297 §5.4) run in a later run only when their declared permission is ``read``. On any other turn, False."""
-    if not in_a_later_room_run():
+    """Whether this is a room turn that runs reads only, and ``action_name`` is not permitted there: refused with
+    ``reads_only_said``. A turn runs reads only when it runs with nobody's authority (``nobodys_authority``): a
+    room's later run, a product's agent post, and a turn a product's end user asked for (PRD-303 D4). Platform
+    actions must be on ``READ_IN_A_LATER_RUN``; built-in module tools (PRD-297 §5.4) run there only when their
+    declared permission is ``read``. On any other turn, False."""
+    if not nobodys_authority():
         return False
     from services.module_host.built_in.tools import built_in_tool_for
 
@@ -394,8 +409,16 @@ def writes_in_a_later_run(action_name: str) -> bool:
     return action_name not in READ_IN_A_LATER_RUN
 
 
+def reads_only_said() -> str:
+    """The sentence an action refused on a turn that runs reads only answers with: an end user's turn's own, or a
+    later run's (``LATER_READS_ONLY``)."""
+    return READS_ONLY_FOR_AN_END_USER if asked_by_an_end_user() else LATER_READS_ONLY
+
+
 def _said_for(action_name: str) -> str:
     """The sentence a refused call answers with."""
+    if action_name in STARTED_FROM_A_LIVE_TURN and asked_by_an_end_user():
+        return NOT_FOR_AN_END_USER
     return next((said for names, said in _SAID if action_name in names), NOT_CLEARED)
 
 
@@ -472,8 +495,9 @@ def kept_to_the_room(execute: Execute) -> Execute:
 
 def room_refusal(action_name: str, params: Any) -> Optional[Dict[str, Any]]:
     """In a room's turn, the refusal a platform call answers with before anything runs: ``params`` that are not
-    an object (``NOT_READABLE``), an action ``refused_in_a_room``, or in a later run one not on
-    ``READ_IN_A_LATER_RUN`` (``LATER_READS_ONLY``); None when it runs, and on any other turn."""
+    an object (``NOT_READABLE``), an action ``refused_in_a_room``, or on a turn that runs reads only (a later run,
+    an end user's turn) one not on ``READ_IN_A_LATER_RUN`` (``reads_only_said``); None when it runs, and on any
+    other turn."""
     if not in_a_room_turn():
         return None
     from modules.tools.execution.owner_reasons import refused
@@ -483,7 +507,7 @@ def room_refusal(action_name: str, params: Any) -> Optional[Dict[str, Any]]:
     if refused_in_a_room(action_name):
         return refused(_said_for(action_name), NOT_IN_A_ROOM_REASON)
     if writes_in_a_later_run(action_name):
-        return refused(LATER_READS_ONLY, NOT_IN_A_ROOM_REASON)
+        return refused(reads_only_said(), NOT_IN_A_ROOM_REASON)
     return None
 
 
@@ -504,7 +528,7 @@ def asker_is_an_admin(db: Any, workspace_id: Any, caller_context: Any) -> bool:
     full-autonomy dial makes no one an admin in a room. False on any other turn, and in a room's later run: nobody
     is there, so no one's authority is lent to it."""
     turn = current_room_turn()
-    if turn is None or turn.later:
+    if turn is None or nobodys_authority() or not turn.asker_id:  # PRD-303: an end user is no one's admin
         return False
     from core.security.driving_user import driver_is_workspace_admin
 
@@ -529,7 +553,7 @@ def asker_has_workspace_permission(
     (``modules.policy.roles.workspace_has_permission``). Fails closed on missing asker, missing db,
     later runs, or lookup errors; the full-autonomy dial never satisfies it."""
     turn = current_room_turn()
-    if turn is None or turn.later or not turn.asker_id or workspace_id is None:
+    if turn is None or nobodys_authority() or not turn.asker_id or workspace_id is None:
         return False
     from core.security.driving_user import SUPER_ADMIN
     from modules.policy.roles import WorkspaceRole, workspace_has_permission
@@ -579,10 +603,11 @@ def room_permission_denial(
 
 def read_as_the_room(action_name: str, params: Any) -> Any:
     """``params`` for the handler: in a room's turn, a call in ``READ_AS_NO_ONE`` carries no person; in a room's
-    later run no call does (no person drives it, so a person key it carries was not set by the server)."""
+    later run, and in a turn a product's end user asked for (PRD-303), no call does (no person drives it, so a
+    person key it carries was not set by the server)."""
     if not (in_a_room_turn() and isinstance(params, dict)):
         return params
-    if action_name not in READ_AS_NO_ONE and not in_a_later_room_run():
+    if action_name not in READ_AS_NO_ONE and not nobodys_authority():
         return params
     return {key: value for key, value in params.items() if key not in PERSON_PARAMS}
 
@@ -592,14 +617,15 @@ def the_askers_words(chat_id: Any) -> Tuple[Any, ...]:
     words of the person the call is made for. In the room's own turn: the asker's messages alone, never another
     member's. Anywhere else, a room's messages are no one's words (none is read): a personal chat reads as
     before."""
-    from sqlalchemy import exists
+    from sqlalchemy import exists, false
 
     from core.models.core import Chat, Message
     from core.models.rooms import CHAT_KIND_ROOM
 
     turn = current_room_turn()
     if turn is not None and str(turn.room_id) == str(chat_id):
-        return (Message.author_user_id == turn.asker_id,)
+        # No person asked (an end user's turn, PRD-303; a mark naming no one): no message is anyone's words.
+        return (Message.author_user_id == turn.asker_id,) if turn.asker_id else (false(),)
     return (~exists().where(Chat.id == Message.chat_id, Chat.kind == CHAT_KIND_ROOM),)
 
 
@@ -625,6 +651,7 @@ __all__ = ["LATER_READS_ONLY", "READ_IN_A_LATER_RUN", "ROOM_WORKSPACE_PERMISSION
            "writes_in_a_later_run", "asker_has_workspace_permission", "asker_is_an_admin",
            "no_instruction_is_approval", "room_permission_denial", "room_task_work_refusal", "the_dial_skips_no_card", "ALLOWED_IN_A_ROOM",
            "KEPT_FOR_LATER_RUNS", "KEPT_IN_THE_ROOMS_FIELD", "KEPT_OUT_OF_A_ROOM", "NARROWED_IN_A_ROOM", "NOT_CLEARED",
+           "NOT_FOR_AN_END_USER", "READS_ONLY_FOR_AN_END_USER", "reads_only_said",
            "NOT_KEPT_FOR_LATER", "NOT_READABLE", "ROOM_CLASSES", "allowed_in_a_room", "decoded_in_a_room",
            "room_refusal", "NOT_IN_A_ROOM", "NOT_ON_THE_WORKSPACE", "NOT_READ_ACROSS", "NOT_READ_HERE",
            "NOT_READ_IN_A_ROOM", "NOT_STARTED_HERE", "READS_ACROSS_THE_ROOM", "READ_AS_NO_ONE", "RUNS_ON_THE_WORKSPACE",

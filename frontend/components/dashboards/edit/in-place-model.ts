@@ -6,7 +6,9 @@
  * - `dropMove`: the move a drop makes, as Data's `moveTo` (lib/dashboards/width-edit.ts): before or after a part among
  *   its own place's parts (beside the row, for a part of a row the editor kept), or at the end of a section;
  * - `titleEditOf`: what clicking a part's title changes (a tile's label, a section's title, a heading's words);
- * - `bandLines`: how many lines a frame's controls take at its width, so the part under them is never covered.
+ * - `bandLines`: how many lines a frame's controls take at its width, so the part under them is never covered;
+ * - `takesBarColours`, `barColouringOf`: whether a part has a bar chart's colour chips (bars, one series), and which
+ *   is pressed.
  */
 import { HEADING_TEXT_MAX, LABEL_MAX, SECTION_TITLE_MAX } from '@/lib/a2ui/limits'
 import { childrenOf, componentOf, isTile, parentOf } from '@/lib/dashboards/document'
@@ -41,6 +43,8 @@ export interface Point {
 
 const COLUMNS = 'Columns'
 const HEADING = 'Heading'
+const CHART = 'Chart'
+const BARS = 'bar'
 const HALF = 0.5
 /** How far into a section's top or bottom edge a drop still lands before or after it, not in it (px). */
 export const SECTION_EDGE_PX = 24
@@ -97,15 +101,35 @@ export function titleEditOf(component: PageComponent): TitleEdit | null {
 export const FRAME_PADDING_PX = 12
 export const LEFT_TOOLS_PX = 112
 export const WIDTH_CHIPS_PX = 176
-export const KIND_CHIPS_PX = 184
+/** The kind chooser (./kind-select.tsx): one select of fixed width, in place of fifteen chips. */
+export const KIND_SELECT_PX = 132
+export const BAR_COLOUR_CHIPS_PX = 152
 export const BAND_GAP_PX = 8
 const MIN_ROOM_PX = 96
 const MAX_BAND_LINES = 3
 
-/** The chip groups a part's frame draws on its right: its widths (not in a row), and a chart's kinds. */
+/** The two ways a bar chart's bars are coloured, as its chips offer them: one colour, or each bar its own. */
+export const BAR_COLOURINGS = ['one', 'each'] as const
+export type BarColouring = (typeof BAR_COLOURINGS)[number]
+
+/** True for a chart of bars with one series: the one chart `colourEachBar` colours, so the one with its chips. */
+export function takesBarColours(component: PageComponent): boolean {
+  const { series } = component
+  return component.component === CHART && component.kind === BARS && Array.isArray(series) && series.length === 1
+}
+
+/** How a chart's bars are coloured, as written. */
+export function barColouringOf(component: PageComponent): BarColouring {
+  return component.colourEachBar === true ? 'each' : 'one'
+}
+
+/** The chip groups a part's frame draws on its right: its widths (not in a row), a chart's kind chooser, and a bar
+ * chart's colours. */
 export function chipGroups(component: PageComponent, inRow: boolean): readonly number[] {
   const widths = inRow ? [] : [WIDTH_CHIPS_PX]
-  return component.component === 'Chart' ? [...widths, KIND_CHIPS_PX] : widths
+  const kinds = component.component === CHART ? [KIND_SELECT_PX] : []
+  const colours = takesBarColours(component) ? [BAR_COLOUR_CHIPS_PX] : []
+  return [...widths, ...kinds, ...colours]
 }
 
 /** How many lines the controls of a frame `width` px wide take (one until it is measured). */

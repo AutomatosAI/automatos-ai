@@ -1,0 +1,13 @@
+# Release build, verification, and test tooling for clients/automatos-cli (PRD-302 US-302-15).
+# Regenerate requirements-release.lock via:
+#   uv pip compile --generate-hashes --python-version 3.11 \
+#     --python-platform x86_64-unknown-linux-gnu \
+#     clients/automatos-cli/requirements-release.in \
+#     --output-file clients/automatos-cli/requirements-release.lock
+build
+twine
+setuptools>=77.0.3
+wheel
+pytest>=8.0
+click>=8.2,<9.0
+httpx>=0.27,<1.0

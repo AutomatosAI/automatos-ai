@@ -42,8 +42,12 @@ export interface SettingsForm {
   readonly assigned_tools: readonly number[]
   /** PRD-297 US-101: the module ids this agent works with (`configuration.modules`). */
   readonly modules: readonly string[]
+  /** PRD-311 Wave 1: the telemetry datasource UUIDs this agent can access (`configuration.telemetry_datasources`). */
+  readonly telemetry_datasources: readonly string[]
   /** Runtime and every session field (`components/agents/runtime-section.tsx`). */
   readonly runtime_fields: RuntimeFields
+  /** PRD-293 D26 as amended 18 Dec 2026: the agent's own thinking level (`configuration.thinking_level`), 'off' when none is stored. */
+  readonly thinking_level: string
 }
 
 export type SettingsField = keyof SettingsForm
@@ -57,13 +61,16 @@ export const SETTINGS_FIELD_TABS: Readonly<Record<SettingsField, AgentPageTab>> 
   agent_type: 'general',
   model_config: 'model',
   runtime_fields: 'model',
+  thinking_level: 'model',
   assigned_tools: 'tools',
   modules: 'tools',
+  telemetry_datasources: 'tools',
 }
 
 const SETTINGS_FIELDS = Object.keys(SETTINGS_FIELD_TABS) as SettingsField[]
 const SETTINGS_TABS: readonly AgentPageTab[] = ['general', 'model', 'tools']
 const DEFAULT_CATEGORY = 'custom'
+const DEFAULT_THINKING_LEVEL = 'off'
 
 /**
  * The body of `PUT /api/agents/{id}`: only what changed. Every field of the route's `AgentUpdate` is
@@ -109,6 +116,25 @@ export function modulesOf(configuration: PageAgent['configuration']): string[] {
   return Array.from(new Set(raw.filter((id): id is string => typeof id === 'string' && id.trim().length > 0)))
 }
 
+/** The telemetry datasource ids from `agent.configuration.telemetry_datasources`, canonicalized and deduplicated in order. */
+export function telemetryDatasourcesOf(configuration: PageAgent['configuration']): string[] {
+  const raw = configuration?.telemetry_datasources
+  if (!Array.isArray(raw)) return []
+  return Array.from(
+    new Set(
+      raw
+        .filter((id): id is string => typeof id === 'string' && id.trim().length > 0)
+        .map((id) => id.trim().toLowerCase()),
+    ),
+  )
+}
+
+/** The agent's stored thinking level, or 'off' when it has none (`configuration.thinking_level`). */
+export function thinkingLevelOf(configuration: PageAgent['configuration']): string {
+  const stored = configuration?.thinking_level
+  return typeof stored === 'string' && stored ? stored : DEFAULT_THINKING_LEVEL
+}
+
 /** The form for an agent as loaded: `modelRead` is `GET /api/agents/{id}/model-config`'s answer. */
 export function settingsFormOf(agent: PageAgent, modelRead: unknown): SettingsForm {
   return {
@@ -120,7 +146,9 @@ export function settingsFormOf(agent: PageAgent, modelRead: unknown): SettingsFo
     model_config: modelConfigOf(modelRead),
     assigned_tools: assignedToolIds(agent.raw),
     modules: modulesOf(agent.configuration),
+    telemetry_datasources: telemetryDatasourcesOf(agent.configuration),
     runtime_fields: runtimeFieldsFromConfiguration(agent.configuration),
+    thinking_level: thinkingLevelOf(agent.configuration),
   }
 }
 
@@ -131,18 +159,18 @@ function canonical(value: unknown): unknown {
   return Object.fromEntries(entries.sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => [k, canonical(v)]))
 }
 
-/** Plain-data equality: key order and undefined keys do not count; tool ids and module ids compare as sets. */
+/** Plain-data equality: key order and undefined keys do not count; tool, module and datasource ids compare as sets. */
 function sameField(field: SettingsField, a: unknown, b: unknown): boolean {
   const left =
     field === 'assigned_tools'
       ? [...(a as number[])].sort((x, y) => x - y)
-      : field === 'modules'
+      : field === 'modules' || field === 'telemetry_datasources'
         ? [...(a as string[])].sort()
         : a
   const right =
     field === 'assigned_tools'
       ? [...(b as number[])].sort((x, y) => x - y)
-      : field === 'modules'
+      : field === 'modules' || field === 'telemetry_datasources'
         ? [...(b as string[])].sort()
         : b
   return JSON.stringify(canonical(left)) === JSON.stringify(canonical(right))
@@ -195,12 +223,14 @@ function identityPart(form: SettingsForm, dirty: Dirty): AgentUpdatePayload {
   }
 }
 
-/** The configuration keys that changed: category, runtime keys, and modules; null when none did. */
+/** The configuration keys that changed: category, runtime keys, modules, telemetry datasources and the thinking level; null when none did. */
 function configurationPart(form: SettingsForm, dirty: Dirty, category: string): Record<string, unknown> | null {
   const configuration = {
     ...when(dirty.has('agent_type'), () => ({ category })),
     ...when(dirty.has('runtime_fields'), () => runtimeConfiguration(normalizeRuntimeFields(form.runtime_fields))),
     ...when(dirty.has('modules'), () => ({ modules: [...form.modules] })),
+    ...when(dirty.has('telemetry_datasources'), () => ({ telemetry_datasources: [...form.telemetry_datasources] })),
+    ...when(dirty.has('thinking_level'), () => ({ thinking_level: form.thinking_level })),
   }
   return Object.keys(configuration).length > 0 ? configuration : null
 }

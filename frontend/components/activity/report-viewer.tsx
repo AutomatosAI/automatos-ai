@@ -116,8 +116,11 @@ export function ReportViewer({ reportId, onClose }: ReportViewerProps) {
   return (
     <>
       {/* Backdrop */}
-      <div
-        className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm"
+      <button
+        type="button"
+        tabIndex={-1}
+        aria-label="Close report viewer"
+        className="fixed inset-0 z-40 bg-black/50 backdrop-blur-sm cursor-default"
         onClick={onClose}
       />
 
@@ -128,7 +131,7 @@ export function ReportViewer({ reportId, onClose }: ReportViewerProps) {
         role="dialog"
         aria-modal="true"
         aria-label={report?.title || 'Report details'}
-        className="fixed inset-y-0 right-0 z-50 w-full sm:w-[60%] md:w-[55%] lg:w-[50%] max-w-[800px] glass-panel border-l border-border/50 shadow-2xl overflow-y-auto focus:outline-none"
+        className="fixed inset-y-0 right-0 z-50 w-full sm:w-[60%] md:w-[55%] lg:w-[50%] max-w-[800px] glass-panel border-l border-border/50 shadow-2xl overflow-y-auto focus:outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-[-2px]"
       >
         <ReportViewerHeader report={report} onClose={onClose} onDownload={handleDownload} />
 

@@ -5,7 +5,7 @@
 * A viewer is listed core's six reads that are not a manager's.
 * An app's actions hold only the reads off the deny list (an action the provider marks as a change, or whose name
   does not begin with a read word, is neither listed nor counted), in name order, at most ``ACTIONS_MAX``, each with its
-  input and output schemas and its description cut at 300 characters.
+  parameters, the paths of what it answers and its description cut at 300 characters.
 * Another workspace's apps are never listed, and asking for an app the workspace has not connected is refused.
 * With Composio off on the install, ``tools`` says so in a sentence.
 
@@ -104,7 +104,7 @@ def test_a_module_that_is_off_is_not_listed(db, ws):
     assert list_sources(db, ws, "owner")["modules"] == []
 
 
-def test_an_apps_actions_hold_only_its_reads_off_the_deny_list_with_both_schemas(db, ws, shop):
+def test_an_apps_actions_hold_only_its_reads_off_the_deny_list_with_what_each_takes_and_answers(db, ws, shop):
     answer = list_sources(db, ws, "owner", app=shop.lower())
 
     listed = answer["app"]
@@ -112,7 +112,8 @@ def test_an_apps_actions_hold_only_its_reads_off_the_deny_list_with_both_schemas
     assert [action["action"] for action in listed["actions"]] == [f"{shop}_GET_ORDER", f"{shop}_LIST_ORDERS"]
     orders = listed["actions"][1]
     assert sorted(orders) == ["action", "input", "label", "output", "what"]
-    assert (orders["input"], orders["output"]) == (f.ORDERS_SCHEMA, f.ORDERS_OUTPUT)
+    assert orders["input"] == {"limit": {"type": "number"}, "created_at_min": {"type": "text"}}
+    assert orders["output"] == {"rows": {"/orders": {}}}          # the schema does not say what an order holds
     assert orders["what"] == ("Lists orders. " + "x" * 400)[:300] and len(orders["what"]) == 300
     assert listed["actions"][0]["output"] == {}
 

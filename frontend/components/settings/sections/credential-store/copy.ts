@@ -99,7 +99,7 @@ export const DELETE_TICK = 'I understand that this credential is deleted for goo
 export const DELETE_CONFIRM = 'Delete credential'
 
 export function usedByChange(names: readonly string[]): string {
-  return `It is used by ${names.join(', ')}, which stop working.`
+  return `It is used by ${names.join(', ')}, which will stop working.`
 }
 
 // ===== Add =====

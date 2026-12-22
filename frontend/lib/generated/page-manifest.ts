@@ -95,7 +95,14 @@ export const PAGE_MANIFEST: PageManifestEntry[] = [
       "platform_list_dashboard_sources",
       "platform_try_dashboard_feed",
       "platform_draft_dashboard",
-      "platform_save_dashboard"
+      "platform_compose_dashboard",
+      "platform_change_dashboard",
+      "platform_save_dashboard",
+      "platform_update_dashboard",
+      "platform_read_dashboard_history",
+      "platform_restore_dashboard_version",
+      "platform_refresh_dashboard",
+      "platform_delete_dashboard"
     ],
     "entities": [
       "dashboards",

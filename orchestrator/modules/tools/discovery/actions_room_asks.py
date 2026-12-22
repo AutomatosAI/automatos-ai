@@ -13,7 +13,7 @@ not every provider reads ``maxLength``, and the handler enforces them.
 from __future__ import annotations
 
 from config import config
-from core.security.room_turn import in_a_later_room_run, in_a_room_turn
+from core.security.room_turn import in_a_room_turn, nobodys_authority
 
 from .action_registry import ActionDefinition, ActionRegistry
 
@@ -22,8 +22,9 @@ TAGS = ["rooms", "agents", "ask"]
 
 
 def in_a_live_room_turn() -> bool:
-    """Whether the turn running now is a room's live turn (not a later run): the only place these run."""
-    return in_a_room_turn() and not in_a_later_room_run()
+    """Whether the turn running now is a room's live turn asked for by a person (not a later run, nor a turn a
+    product's end user asked for, PRD-303): the only place these run."""
+    return in_a_room_turn() and not nobodys_authority()
 
 
 _FIND = {

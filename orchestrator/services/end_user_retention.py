@@ -6,7 +6,10 @@ A product records, with an end user's consent, how many days their memories are 
 - deletes their facts made before the cutoff (``DurableMemoryStore.prune_older_than`` on
   ``mem:{ws}:end_user:{id}``), retired ones too;
 - deletes their messages sent before the cutoff, in their own conversations (``chats.end_user_id``), and
-  then each of their conversations left empty that was itself opened before the cutoff.
+  then each of their conversations left empty that was itself opened before the cutoff;
+- removes the words of their messages sent before the cutoff in a product's rooms (PRD-303 D8: one promise
+  covers everything they wrote): each becomes the "removed" line, as an erase leaves it, and the room's
+  history keeps its place (``services.rooms.product_erasure.remove_words_older_than``).
 
 It runs once a day, queued at ``RETENTION_HOUR_UTC`` by a platform schedule (``schedules_the_retention_sweep``
 on ``UnifiedScheduler.start``; PRD-276 Wave 2c). A run missed while no scheduler ran is queued when one
@@ -72,6 +75,20 @@ def _prune_their_conversations(workspace_id: str, end_user_id: str, cutoff: date
         db.close()
 
 
+def _prune_their_room_words(workspace_id: str, end_user_id: str, cutoff: datetime) -> int:
+    """Removes the words of their product-room messages sent before ``cutoff`` (D8); how many messages."""
+    from core.database.database import SessionLocal
+    from core.models.end_users import consent_record_id
+    from services.rooms.product_erasure import remove_words_older_than
+
+    before = cutoff.astimezone(timezone.utc).replace(tzinfo=None)  # the column is naive UTC
+    db = SessionLocal()
+    try:
+        return remove_words_older_than(db, consent_record_id(db, workspace_id, end_user_id), before)
+    finally:
+        db.close()
+
+
 async def sweep_end_user_retention(now: Optional[datetime] = None) -> Dict[str, Any]:
     """Deletes, for each end user with a retention, what is older than it; the counts of the run."""
     from modules.memory.unified_memory_service import MemoryNamespace, get_unified_memory_service
@@ -79,18 +96,18 @@ async def sweep_end_user_retention(now: Optional[datetime] = None) -> Dict[str, 
     now = now or datetime.now(timezone.utc)
     kept = await asyncio.to_thread(_with_retention)
     durable = get_unified_memory_service()._durable
-    totals = {"end_users": len(kept), "memories": 0, "messages": 0, "chats": 0, "failed": 0}
+    totals = {"end_users": len(kept), "memories": 0, "messages": 0, "chats": 0, "room_messages": 0, "failed": 0}
     for workspace_id, end_user_id, days in kept:
         cutoff = now - timedelta(days=days)
-        try:
+        try:  # each step commits on its own, so each count is added as soon as its step is done
             totals["memories"] += await durable.prune_older_than(MemoryNamespace(workspace_id).end_user(end_user_id), cutoff)
             messages, chats = await asyncio.to_thread(_prune_their_conversations, workspace_id, end_user_id, cutoff)
+            totals["messages"] += messages
+            totals["chats"] += chats
+            totals["room_messages"] += await asyncio.to_thread(_prune_their_room_words, workspace_id, end_user_id, cutoff)
         except Exception:
             logger.exception("[end_user_retention] end user %s of workspace %s not swept", end_user_id, workspace_id)
             totals["failed"] += 1
-            continue
-        totals["messages"] += messages
-        totals["chats"] += chats
     logger.info("[end_user_retention] swept %s", totals)
     return totals
 

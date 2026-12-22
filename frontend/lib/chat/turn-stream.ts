@@ -17,7 +17,18 @@
 import { apiClient } from '@/lib/api-client'
 import { withoutNarration } from '@/lib/chat/narration'
 import { parseChatLine, type ChatFrame } from '@/lib/chat/turn-frames'
+import type { PageMessage } from '@/lib/dashboards/types'
 import type { PageContext } from '@/lib/page-context'
+
+/**
+ * PRD-300: the change waiting unsaved for the open dashboard, sent beside a sentence of the dashboards' Tell Auto bar
+ * (chat_models.py ChatRequest.heldDashboard): the dashboard's id and the document as the page holds it. During the
+ * turn, Auto's read of that dashboard answers this document, marked unsaved. Nothing stores it.
+ */
+export interface HeldDashboard {
+  readonly id: string
+  readonly document: PageMessage
+}
 
 export interface ChatTurnRequest {
   /** The conversation; null starts a new one, whose id arrives through onChatId. */
@@ -29,6 +40,8 @@ export interface ChatTurnRequest {
   readonly locale?: string | null
   /** PRD-300: where the person is (lib/page-context.ts), as useChat sends it; left out when not given. */
   readonly context?: PageContext
+  /** PRD-300: the change waiting for the open dashboard; left out of the body when not given (plain chat never gives it). */
+  readonly heldDashboard?: HeldDashboard
 }
 
 export interface ChatTurnHandlers {
@@ -72,7 +85,8 @@ const LOG_PREFIX = '[chat-turn]'
 const FINISHED: ChatTurnOutcome = Object.freeze({ kind: 'finished' })
 const ABORTED: ChatTurnOutcome = Object.freeze({ kind: 'aborted' })
 
-/** The JSON body of POST /api/chat for one text turn, as useChat sends it, with spokenMode, locale and context. */
+/** The JSON body of POST /api/chat for one text turn, as useChat sends it, with spokenMode, locale, context and the
+ * dashboard change waiting, each only when given. */
 export function chatTurnBody(request: ChatTurnRequest): Readonly<Record<string, unknown>> {
   return Object.freeze({
     id: request.chatId ?? '',
@@ -81,6 +95,7 @@ export function chatTurnBody(request: ChatTurnRequest): Readonly<Record<string, 
     ...(request.spokenMode ? { spokenMode: true } : {}),
     ...(request.locale ? { locale: request.locale } : {}),
     ...(request.context ? { context: request.context } : {}),
+    ...(request.heldDashboard ? { heldDashboard: request.heldDashboard } : {}),
   })
 }
 

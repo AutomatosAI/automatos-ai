@@ -107,12 +107,12 @@ def test_a_definition_is_never_changed_by_its_check():
 
 def test_an_unknown_source_kind_is_refused_by_name():
     assert _refusal("orders", _with(ORDERS, ("source", "kind"), "sql")) == (
-        "The source of the feed 'orders' has the kind \"sql\": use automatos, module or tool.")
+        "The source of the feed 'orders' has the kind \"sql\": use automatos, module, tool or datasource.")
 
 
 def test_an_unknown_key_in_the_definition_is_refused():
     assert _refusal("orders", _with(ORDERS, ("title",), "Orders")) == (
-        "The feed 'orders' has the key \"title\", which a feed does not have: use source, shape and every.")
+        "The feed 'orders' has the key \"title\", which a feed does not have: use source, shape, every, thresholds and alert.")
 
 
 def test_a_key_another_kind_of_source_has_is_refused():
@@ -184,9 +184,14 @@ def test_a_key_that_is_not_a_feed_key_is_refused(key):
     assert refused.value.message.startswith("A feed's key ")
 
 
-def test_a_definition_that_is_not_an_object_is_refused():
-    assert _refusal("orders", ["source"]) == (
-        "The feed 'orders' is not an object: write it as {\"source\": ..., \"shape\": ...}.")
+@pytest.mark.parametrize("sent, words", [
+    (["source"], "a list"), ('{"source": {}}', "text"), (None, "nothing"), (7, "a number"), (True, "true or false"),
+])
+def test_a_definition_that_is_not_an_object_is_refused_saying_what_it_arrived_as(sent, words):
+    # Seen on a real model (12 Dec 2026): the refusal named no form, and Auto retried the same call and gave up.
+    assert _refusal("orders", sent) == (
+        f"The feed 'orders' arrived as {words}, not an object: write it as {{\"source\": ..., \"shape\": ...}}, "
+        "an object in the call itself, never JSON text.")
 
 
 # --------------------------------------------------------------------------- the digest

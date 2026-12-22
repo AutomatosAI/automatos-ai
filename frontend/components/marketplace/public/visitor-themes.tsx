@@ -25,6 +25,7 @@ import type { ListingSource } from '../themes/listing-source'
 import { Storefront } from '../themes/storefront/storefront'
 import { useStorefrontSelection } from '../themes/storefront/use-storefront-selection'
 import { VisitorThemeAdd } from './visitor-add'
+import { VisitorCatalogError } from './visitor-catalog-error'
 
 const VISITOR_LISTING_SOURCE: ListingSource = {
   useDetail: usePublicThemeDetail,
@@ -64,14 +65,22 @@ export function VisitorThemesTab({ searchQuery = '', link = null }: VisitorTheme
   return (
     <ListingSourceProvider source={VISITOR_LISTING_SOURCE}>
       <div className="space-y-10" data-testid="visitor-themes-tab">
-        <Storefront
-          listings={listings}
-          shown={shown}
-          selection={selection}
-          canManage={false}
-          onDetails={setOpenListing}
-          stageRef={stage}
-        />
+        {listings.isError ? (
+          <VisitorCatalogError
+            subject="themes"
+            retrying={listings.isFetching}
+            onRetry={() => void listings.refetch()}
+          />
+        ) : (
+          <Storefront
+            listings={listings}
+            shown={shown}
+            selection={selection}
+            canManage={false}
+            onDetails={setOpenListing}
+            stageRef={stage}
+          />
+        )}
         <DetailDialog listingId={openListing} canManage={false} onClose={() => setOpenListing(null)} />
       </div>
     </ListingSourceProvider>

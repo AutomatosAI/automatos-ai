@@ -118,9 +118,9 @@ export function FileList({
               size="icon"
               className="h-7 w-7"
               onClick={handleNavigateUp}
-              title="Go up"
+              title="Go up" aria-label="Go up"
             >
-              <ChevronUp className="h-4 w-4" />
+              <ChevronUp className="h-4 w-4" aria-hidden="true" />
             </Button>
           )}
           <code className="text-xs text-muted-foreground truncate flex-1">
@@ -177,7 +177,7 @@ export function FileList({
                   key={file.path}
                   className={cn(
                     'w-full text-left px-3 py-2 hover:bg-muted/50 transition-colors',
-                    'focus:outline-none focus:bg-muted/50',
+                    'focus:outline-none focus:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
                     'flex items-center gap-3'
                   )}
                   onClick={() => handleItemClick(file)}

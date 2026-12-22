@@ -193,9 +193,11 @@ from modules.tools.discovery.handlers_connections import connect_app, disconnect
 from modules.tools.discovery.admin_refusals import admin_refusal  # PRD-286 Wave 4
 from modules.tools.discovery.handlers_module_pages import change_module_page, read_module_page  # PRD-288 Wave 3
 from modules.tools.discovery.handlers_dashboards import (  # PRD-300 US-113
-    draft_dashboard_tool, read_dashboard_tool, save_dashboard_tool, try_dashboard_feed_tool,
+    change_dashboard_tool, compose_dashboard_tool, draft_dashboard_tool, read_dashboard_tool, save_dashboard_tool,
+    show_dashboard_tile_tool, try_dashboard_feed_tool,
 )
 from modules.tools.discovery.handlers_dashboard_sources import list_dashboard_sources_tool  # PRD-300 US-113
+from modules.tools.discovery.dashboard_standing import maker_for_the_call  # PRD-300: the waiting change, the maker
 from modules.tools.discovery.handlers_module_records import (  # PRD-290 US-104
     change_module_record, create_module_record, list_module_records,
 )
@@ -232,6 +234,7 @@ from modules.tools.discovery.handlers_brief import carries_the_brief_caller, get
 from modules.tools.discovery.handlers_follow_ups import cancel_follow_up, list_follow_ups, schedule_follow_up  # US-C11c
 from modules.tools.discovery.follow_up_context import carries_the_follow_up  # PRD-268 US-C11c
 from modules.tools.discovery.handlers_replies import offer_replies  # PRD-268 US-C12a
+from modules.tools.discovery.handlers_interview import ask_interview  # PRD-306
 from services.board_consent import OPERATOR_CONSENT_ACTIONS  # PRD-234 D16, moved (K3)
 from modules.tools.discovery.super_admin_caller import caller_is_super_admin as _caller_is_super_admin  # moved (K3)
 from modules.tools.discovery.handlers_missions import (
@@ -463,7 +466,7 @@ def _human_directed_admin(db, workspace_id, caller_context) -> bool:
 # These actions ask on every lane nobody is instructing (a ticket, a mission, a playbook) even with the
 # dial on, because what they do cannot be taken back: a public link, once shared, stays shared. An
 # owner's or admin's own chat turn still runs them (PRD-256 US-004's owner-only list asks there too).
-ASKS_EVEN_UNDER_FULL_AUTONOMY = frozenset({"workspace_get_public_url"})
+ASKS_EVEN_UNDER_FULL_AUTONOMY = frozenset({"workspace_get_public_url", "platform_delete_dashboard"})  # PRD-300
 
 
 def _dial_skips_the_card(action_def: Any, full_autonomy: bool) -> bool:
@@ -1049,6 +1052,7 @@ class PlatformActionExecutor:
         params = _kept_with_the_memory(action_name, params, caller_context)
         params = self._listed_for_the_caller(action_name, params, caller_context, full_autonomy)
         params = agent_of_the_call(action_name, params, caller_context)  # PRD-290: a record's agent, the server's
+        params = maker_for_the_call(action_name, params, caller_context)  # PRD-300: the waiting change, and the maker
         return read_as_the_room(action_name, params)  # PRD-289 §5.6: a room's turn reads these as no one
 
     def _bound_to_the_run(
@@ -1489,9 +1493,10 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     "platform_change_module_page": change_module_page,
     # PRD-300 US-113: Auto composes a dashboard (offered only while DASHBOARDS_ENABLED is on)
     "platform_list_dashboard_sources": list_dashboard_sources_tool,
-    "platform_try_dashboard_feed": try_dashboard_feed_tool,
-    "platform_read_dashboard": read_dashboard_tool,
+    "platform_try_dashboard_feed": try_dashboard_feed_tool, "platform_show_dashboard_tile": show_dashboard_tile_tool,  # 13 Dec
+    "platform_read_dashboard": read_dashboard_tool, "platform_change_dashboard": change_dashboard_tool,  # 13 Dec
     "platform_save_dashboard": save_dashboard_tool, "platform_draft_dashboard": draft_dashboard_tool,  # W2 US-206
+    "platform_compose_dashboard": compose_dashboard_tool,  # PRD-311 W4 D5
     # PRD-290 US-104: an agent's record tools, as the person who asked
     "platform_list_module_records": list_module_records,
     "platform_get_module_record": get_module_record,
@@ -1564,6 +1569,7 @@ PLATFORM_HANDLERS: Dict[str, Callable] = {
     "platform_list_follow_ups": list_follow_ups,  # PRD-268 US-C11c
     "platform_cancel_follow_up": cancel_follow_up,  # PRD-268 US-C11c
     "platform_offer_replies": offer_replies,  # PRD-268 US-C12a: reply chips, chat only
+    "platform_ask_interview": ask_interview,  # PRD-306: several decisions at once, as a card
     # PRD-163 S1: mission lifecycle control
     "platform_approve_mission": approve_mission,
     "platform_reject_mission": reject_mission,

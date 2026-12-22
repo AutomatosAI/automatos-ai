@@ -523,7 +523,7 @@ def import_mission_plan(
 
 
 class ApprovalPolicyRequest(BaseModel):
-    policy: Optional[str] = Field(None, description="always_ask | auto_below_budget | full_auto")
+    policy: Optional[str] = Field(None, description="always_ask | auto_below_budget | full_auto; a person's own ticket is not held")
     approval_dollar_ceiling: Optional[float] = Field(None, ge=0)
     auto_proceed_after_seconds: Optional[int] = Field(None, ge=1)
 
@@ -899,7 +899,7 @@ async def query_mission_field(
         # field without reinforcing (mutating) the patterns it reports on.
         hits = await field.query(
             context_id=field_id, query=body.query, agent_id=0, top_k=body.top_k,
-            record_access=False,
+            record_access=False, workspace_id=str(ctx.workspace_id),
         )
     except Exception as exc:
         logger.error("Field trace query failed for %s: %s", mission_id, exc, exc_info=True)
@@ -990,9 +990,9 @@ async def get_mission_field(
         if scope == "workspace" and hasattr(inner, "get_workspace_patterns"):
             patterns = await inner.get_workspace_patterns(str(run.workspace_id))
         elif hasattr(inner, "get_patterns"):
-            patterns = await inner.get_patterns(field_id)
+            patterns = await inner.get_patterns(field_id, workspace_id=str(run.workspace_id))
         if hasattr(inner, "measure_stability"):
-            stability = await inner.measure_stability(field_id)
+            stability = await inner.measure_stability(field_id, workspace_id=str(run.workspace_id))
 
         # measure_stability marks {"missing": True} on collection 404.
         if stability.get("missing"):

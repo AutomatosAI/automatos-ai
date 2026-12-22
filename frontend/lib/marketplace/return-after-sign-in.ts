@@ -15,6 +15,8 @@
  * never a throw: the person signs in and lands where Clerk sends them.
  */
 
+import { isEnterprise } from '@/lib/auth-edition'
+
 export const MARKETPLACE_PATH = '/marketplace'
 export const SIGN_IN_PATH = '/sign-in'
 /**
@@ -42,6 +44,7 @@ const KEPT_PARAMS = [TAB_PARAM, ITEM_PARAM, ADD_PARAM] as const
 /** A tab or item longer than this is dropped: no tab value, listing id or item key comes close. */
 export const MAX_PARAM_LENGTH = 256
 const REDIRECT_PARAM = 'redirect_url'
+const RETURN_TO_PARAM = 'return_to'
 const LOG_PREFIX = '[marketplace]'
 
 /** '/marketplace' alone or with a query: no further path, fragment, backslash or whitespace. */
@@ -94,10 +97,11 @@ export function marketplaceItemPath(tab: string, item: string): string {
 
 function withRedirect(page: string, returnPath: string): string {
   const redirect = safeReturnPath(returnPath) ?? MARKETPLACE_PATH
-  return `${page}?${new URLSearchParams({ [REDIRECT_PARAM]: redirect })}`
+  const param = isEnterprise ? RETURN_TO_PARAM : REDIRECT_PARAM
+  return `${page}?${new URLSearchParams({ [param]: redirect })}`
 }
 
-/** `/sign-in?redirect_url=<the encoded return path>`. */
+/** `/sign-in?redirect_url=<encoded>` on SaaS, `/sign-in?return_to=<encoded>` on Enterprise. */
 export function signInUrl(returnPath: string): string {
   return withRedirect(SIGN_IN_PATH, returnPath)
 }

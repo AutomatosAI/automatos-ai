@@ -116,6 +116,7 @@ RULE_HOMES: Mapping[str, str] = {
     "platform_codegraph_delete_project": "modules.tools.discovery.codegraph_delete_key_writes",
     "platform_create_site": "modules.tools.discovery.site_key_writes",
     "platform_create_social_plan": "modules.tools.discovery.social_plan_key_writes",
+    "platform_delete_dashboard": "modules.tools.discovery.dashboard_key_writes",  # PRD-300
     "platform_delete_deliverable": "modules.tools.discovery.deliverable_key_writes",
     "platform_delete_end_user_memory": "modules.tools.discovery.end_user_key_writes",
     "platform_delete_knowledge_graph": "modules.tools.discovery.graph_key_writes",

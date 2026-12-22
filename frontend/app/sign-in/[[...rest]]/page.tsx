@@ -24,10 +24,9 @@ export default function SignInPage() {
           appearance={{
             elements: {
               rootBox: 'mx-auto',
-              card: 'bg-card border border-border',
             },
           }}
-          redirectUrl="/"
+          fallbackRedirectUrl="/"
         />
       </div>
     </div>

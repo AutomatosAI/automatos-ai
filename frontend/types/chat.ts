@@ -1,7 +1,7 @@
 // Type definitions for PRD-27 AI Chatbot Upgrade
 
 import type { UIMessage } from '@ai-sdk/react'
-import type { DashboardDraft } from '@/lib/dashboards/types'
+import type { DashboardDraft, PageMessage } from '@/lib/dashboards/types'
 
 /**
  * Artifact types supported by the system
@@ -226,9 +226,75 @@ export type ChatMessage = UIMessage<MessageMetadata> & {
   connectApps?: TurnConnectApp[]
   /** PRD-287 D12: the providers Auto asked for a key for, live from the same frame (saved as `model_key@1` parts). */
   modelKeys?: TurnModelKey[]
+  /** PRD-304 Wave 1: Deliverables generated in this turn, live from `turn_parts` or reloaded from `deliverable_card@1`. */
+  deliverableCards?: TurnDeliverableCard[]
   /** PRD-300 US-213: the dashboard Auto drafted in this turn, live from its `tool-data` frame (not saved); the reply
    * offers it as a card that opens it (lib/chat/dashboard-draft.ts). */
   dashboardDraft?: ChatDashboardDraft
+  /** PRD-300 (owner's decision of 13 Dec 2026): the one dashboard tile Auto drew under this reply, live from its
+   * `turn_parts` frame (saved as a `dashboard_card@1` part); drawn with its figures read when it is shown
+   * (lib/chat/dashboard-card-part.ts). */
+  dashboardCard?: TurnDashboardCard
+  /** PRD-306: the interview Auto asked under this reply, live from its `turn_parts` frame (saved as a `grill_me_card@1`
+   * part); one submit locks it (lib/chat/grill-me-card-part.ts). */
+  grillMeCard?: TurnGrillMeCard
+}
+
+/** PRD-306: one answer a question of an interview card offers. Plain text throughout. */
+export interface GrillMeOption {
+  readonly id: string
+  readonly label: string
+  readonly rationale: string | null
+  readonly recommended: boolean
+}
+
+export interface GrillMeQuestion {
+  readonly id: string
+  readonly prompt: string
+  readonly multiSelect: boolean
+  /** The person may answer in their own words. */
+  readonly allowOther: boolean
+  readonly options: readonly GrillMeOption[]
+}
+
+export interface GrillMeAnswer {
+  readonly questionId: string
+  readonly selectedOptionIds: readonly string[]
+  readonly otherText: string | null
+  readonly skipped: boolean
+}
+
+/** PRD-306: several decisions asked at once (`platform_ask_interview`), as a reply's `grill_me_card@1` part holds them. */
+export interface TurnGrillMeCard {
+  readonly cardId: string
+  /** The saved message that holds the card: where its answers are sent. */
+  readonly messageId: string
+  readonly title: string
+  readonly context: string | null
+  readonly questions: readonly GrillMeQuestion[]
+  /** The choices are also added to a ticket's notes, or saved as a decision log for a Deliverable: its name; null when
+   * linked to none. */
+  readonly linkedTicket: string | null
+  readonly linkedDeliverable: string | null
+  readonly locked: boolean
+  /** One for each question once locked; empty before. */
+  readonly answers: readonly GrillMeAnswer[]
+  /** `user:<id>`; null before, and once that person is erased. */
+  readonly answeredBy: string | null
+  readonly answeredAt: string | null
+}
+
+/**
+ * PRD-300: a dashboard tile Auto drew in a reply (`platform_show_dashboard_tile`), as its `dashboard_card@1` part holds
+ * it: layout and feed definitions only, never figures. The card reads the figures through the draft route.
+ */
+export interface TurnDashboardCard {
+  /** The tile's label, which also titles a new dashboard made from the card: 1 to 120 characters. */
+  readonly title: string
+  /** The person's own sentence, or null. */
+  readonly describedAs: string | null
+  /** One root Stack holding one tile, and the tile's one feed. */
+  readonly document: PageMessage
 }
 
 /**
@@ -253,6 +319,13 @@ export interface TurnModelKey {
   needsAddress: boolean
   /** Why Auto asks, in one line; null when the part gives none. */
   reason: string | null
+}
+
+/** PRD-304 Wave 1: a Deliverable generated in a chat turn (`deliverable_card@1`), persisted in Message.parts. */
+export interface TurnDeliverableCard {
+  id: string
+  title: string
+  kind: 'document' | 'image' | 'video'
 }
 
 /**

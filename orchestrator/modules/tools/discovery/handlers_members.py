@@ -88,14 +88,46 @@ async def list_members(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
         return {"success": False, "error": str(exc)}
 
 
+def _driving_actor_role(
+    db: Session,
+    workspace_id: UUID,
+    params: Dict[str, Any],
+    inviter_internal_id: int,
+) -> str:
+    """Resolve the role driving an invitation; fails closed (never returns None)."""
+    from modules.policy.roles import WorkspaceRole
+
+    if params.get("_driving_super_admin") is True:
+        return "super_admin"
+    if params.get("_driving_user_id") is None:
+        # Autonomous / non-human runs may invite editors/viewers, never escalate to admin.
+        return WorkspaceRole.ADMIN.value
+    from core.workspaces.models import WorkspaceMember
+
+    row = (
+        db.query(WorkspaceMember.role)
+        .filter(
+            WorkspaceMember.workspace_id == workspace_id,
+            WorkspaceMember.user_id == inviter_internal_id,
+            WorkspaceMember.is_active == True,  # noqa: E712
+        )
+        .first()
+    )
+    if row and row[0]:
+        return str(row[0])
+    if owner_member_user_id(db, workspace_id) == inviter_internal_id:
+        return WorkspaceRole.OWNER.value
+    return ""
+
+
 async def invite_member(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Invite a new member — delegates to the canonical router-extracted flow."""
+    from core.workspaces.invitations import DEFAULT_INVITE_ROLE, INVITATIONS_OFF, invitations_available
+
     email = (params.get("email") or "").strip()
-    role = params.get("role") or "viewer"
+    role = params.get("role") or DEFAULT_INVITE_ROLE
     if not email:
         return {"success": False, "error": "email is required"}
-
-    from core.workspaces.invitations import INVITATIONS_OFF, invitations_available
 
     if not invitations_available():  # PRD-277 §4: nothing is stored, nothing is sent to Clerk
         return {"success": False, "error": INVITATIONS_OFF}
@@ -103,7 +135,8 @@ async def invite_member(db: Session, workspace_id: UUID, params: Dict[str, Any])
     try:
         # F148: the person the call is made for sends the invitation (as REST
         # records its caller); the owner only when a lane names nobody.
-        inviter_internal_id = params.get("_driving_user_id") or owner_member_user_id(db, workspace_id)
+        driver = params.get("_driving_user_id")
+        inviter_internal_id = driver if driver is not None else owner_member_user_id(db, workspace_id)
         if inviter_internal_id is None:
             return {
                 "success": False,
@@ -118,6 +151,7 @@ async def invite_member(db: Session, workspace_id: UUID, params: Dict[str, Any])
             email=email,
             role=role,
             inviter_internal_id=inviter_internal_id,
+            actor_role=_driving_actor_role(db, workspace_id, params, inviter_internal_id),
         )
 
         # The token is the invite secret (embedded in the Clerk email link) —

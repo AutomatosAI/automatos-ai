@@ -391,7 +391,7 @@ def route(monkeypatch):
             yield
 
     async def _the_lane(db, ctx, request, *args, **kwargs):
-        return NS(agent_id=request.agentId or AUTO, assessment=None, session_agent=None,
+        return NS(agent_id=request.agentId or AUTO, assessment=None, dashboards_model=None, session_agent=None,
                   suggest_mission=False, skip_composio=lane.skips)
 
     async def _inline(*, chat_id, produce, on_complete=None):

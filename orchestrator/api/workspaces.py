@@ -24,10 +24,11 @@ from services.harness_mode import harness_settings_view, merge_harness_update, v
 from services.auto_settings_values import (
     NO_RESET, ROUTE_PATHS, ResetRequest, install_default_llm, read_facts, reset_auto_row, reset_paths, reset_settings,
 )
+from services.dashboards_model_setting import DASHBOARDS_MODEL, stored_pair, with_dashboards_model
 from services.harness_last_review import WEEKLY_REVIEW, weekly_review_or_none
 from services.memory_stats_view import memory_stats_breakdown, recent_memories
 from services.heartbeats.orchestrator_schedule import apply_saved_heartbeat
-from api.orchestrator_model_check import validate_orchestrator_model
+from api.orchestrator_model_check import validate_orchestrator_model, validate_saved_models
 from services.orchestrator_auto_agent import (
     AUTO_CONFIG_FIELDS,
     auto_llm_view,
@@ -75,6 +76,73 @@ _ALLOWED_INTEGRATION_KEYS = {
 
 # Integration keys whose value is a trust trigger_mode, validated on save.
 _TRIGGER_MODE_INTEGRATION_KEYS = {"telegram_trigger_mode", "slack_trigger_mode"}
+
+
+def _workspace_list_person(db: Session, ctx: RequestContext):
+    """Resolve the signed-in caller across Clerk and OIDC session lanes.
+
+    Paired device tokens (``DEVICE_AUTH_TYPE``) are strictly bound to a single
+    workspace (``core/auth/device.py``) and must NOT enumerate other workspaces.
+    """
+    from core.auth.device import DEVICE_AUTH_TYPE
+    from core.auth.person import by_clerk_id, by_user_pk
+    from core.auth.principal import claimed_user_pk
+    from core.auth.session_lane import SESSION_AUTH_TYPE
+
+    if ctx.auth_type == DEVICE_AUTH_TYPE:
+        return None
+    if ctx.auth_type == SESSION_AUTH_TYPE:
+        user_pk = claimed_user_pk(ctx)
+        return by_user_pk(user_pk) if user_pk is not None else None
+    clerk_uid = getattr(ctx.user, "clerk_user_id", None) if ctx.user else None
+    if clerk_uid:
+        return by_clerk_id(str(clerk_uid))
+    return None
+
+
+@router.get("")
+def list_my_workspaces(
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+):
+    """Return every active workspace the signed-in caller may open (PRD-304 Wave 1)."""
+    from core.auth.person import workspaces_of
+
+    current_id = str(ctx.workspace_id)
+    person = _workspace_list_person(db, ctx)
+    if person is not None:
+        held = workspaces_of(db, person)
+        return {
+            "workspaces": [
+                {
+                    "id": ws.id,
+                    "name": ws.name,
+                    "role": ws.role or "viewer",
+                    "is_personal": ws.is_personal,
+                    "current": ws.id == current_id,
+                }
+                for ws in held
+            ]
+        }
+
+    # Single-workspace lane (paired device token, API key, or anonymous/local mode): return active workspace only.
+    from core.auth.workspace_permission import resolve_workspace_role
+
+    workspace = db.query(Workspace).get(ctx.workspace_id)
+    if not workspace or workspace.deleted_at is not None or workspace.is_active is False:
+        return {"workspaces": []}
+    role = "owner" if ctx.auth_type == "anonymous" else (resolve_workspace_role(db, ctx) or "viewer")
+    return {
+        "workspaces": [
+            {
+                "id": str(workspace.id),
+                "name": workspace.name or "",
+                "role": role,
+                "is_personal": bool(getattr(workspace, "is_personal", False)),
+                "current": True,
+            }
+        ]
+    }
 
 
 @router.get("/current")
@@ -267,6 +335,7 @@ def get_current_onboarding_checklist(
     stored tick); only the dismissal flags live in ``onboarding.checklist``. The
     invite item is omitted on single-seat plans.
     """
+    from core import editions
     from services.onboarding_state import build_checklist, get_onboarding
 
     workspace = db.query(Workspace).get(ctx.workspace_id)
@@ -276,7 +345,7 @@ def get_current_onboarding_checklist(
     counts = _workspace_checklist_counts(db, workspace)
     onboarding = get_onboarding(workspace)
     plan_limits = workspace.plan_limits or {}
-    plan_seats = int(plan_limits.get("max_members") or 1)
+    plan_seats = int(plan_limits.get("max_members") or 1) if editions.current().multi_person else 1
     return build_checklist(
         connections_count=counts["connections_count"],
         missions_count=counts["missions_count"],
@@ -606,6 +675,7 @@ _ORCHESTRATOR_DEFAULTS = {
     "proactive_level": "notify",
     "thinking_level": "off",  # PRD-293 D23: thinking raises spend, so nobody gets it without choosing it
     "preferred_channel": "in_app",
+    DASHBOARDS_MODEL: None,  # PRD-300: "Same as Auto" (services.dashboards_model_setting)
     "heartbeat": {
         "enabled": False,
         "interval_minutes": 30,
@@ -808,7 +878,7 @@ def save_orchestrator_settings(
     if not workspace:
         raise HTTPException(status_code=404, detail="Workspace not found")
     _validate_orchestrator_payload(payload)
-    validate_orchestrator_model(db, ctx.workspace_id, payload.get("llm"))
+    validate_saved_models(db, ctx.workspace_id, payload)  # Auto's model, and the model for dashboards (PRD-300)
 
     # Merge into workspace settings
     settings = dict(workspace.settings or {})
@@ -852,13 +922,16 @@ def save_orchestrator_settings(
 
 def _orchestrator_view(settings: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """The orchestrator block GET and PUT return: the stored fields over the defaults,
-    heartbeat merged key by key, and HARNESS as services.harness_mode returns it (PRD-263 US-016)."""
+    heartbeat merged key by key, and HARNESS as services.harness_mode returns it (PRD-263 US-016).
+    The model for dashboards is the stored pair, or null when none is stored or what is stored is not
+    one, as ``stored`` and the turn read it (PRD-300)."""
     orchestrator = (settings or {}).get("orchestrator", {})
     return {
         **_ORCHESTRATOR_DEFAULTS,
         **orchestrator,
         "heartbeat": {**_ORCHESTRATOR_DEFAULTS["heartbeat"], **orchestrator.get("heartbeat", {})},
         "harness": harness_settings_view(settings),
+        DASHBOARDS_MODEL: stored_pair(orchestrator),
     }
 
 
@@ -916,6 +989,7 @@ def _merge_orchestrator(existing: Dict[str, Any], payload: Dict[str, Any]) -> Di
     """The stored orchestrator block with the payload's fields over it. Heartbeat and HARNESS
     merge key by key rather than replace (HARNESS through services.harness_mode, PRD-263 US-016)."""
     merged = {**existing, **{key: payload[key] for key in _ORCHESTRATOR_FIELDS if key in payload}}
+    merged = with_dashboards_model(merged, payload)  # PRD-300: stored, or removed when sent as null
     hb = payload.get("heartbeat")
     if hb and isinstance(hb, dict):
         merged["heartbeat"] = {**existing.get("heartbeat", {}), **hb}

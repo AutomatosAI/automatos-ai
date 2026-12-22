@@ -100,6 +100,7 @@ import type {
   Starter,
   VersionDetail,
   VersionRow,
+  WorkspaceAlertsAnswer,
 } from './dashboards/types'
 import { apiBaseUrl } from './api-base-url'
 import { reportUnauthorized } from './api-unauthorized'
@@ -107,6 +108,7 @@ import { cloudInstallGate } from './marketplace/cloud-install-gate'
 // PRD-277 US-302: the enterprise session's cookie and cross-site header, added here and nowhere else.
 import { sessionHeadersForAnyMethod, withSession } from './enterprise/session-transport'
 import type { AuthEdition } from './edition-name'
+import type { PutMyStudioLook, PutWorkspaceStudioLook, ResolvedStudioLook, StudioLookState } from './studio-look/contract'
 
 interface ApiResponse<T = any> {
   data: T
@@ -1466,13 +1468,21 @@ function themeIdPath(themeId: string): string {
 
 /** The error `request` throws for a non-2xx response. */
 export interface ApiHttpError extends Error {
-  /** The HTTP status (absent on a 401, whose message names the sign-in instead). */
+  /** The HTTP status code returned by the API. */
   status?: number
   /** PRD-261 §2.2: the parsed JSON body, when the response had one (step-up's top-level `clerk_error`). */
   body?: unknown
   /** The response's headers, such as a 429's `Retry-After`. */
   headers?: Headers
+  /** True when the failure is a transient client-side auth error that may be retried. */
+  retryable?: boolean
+  /** Machine-readable error code for client-side auth errors. */
+  code?: string
 }
+
+export const SESSION_EXPIRED_MESSAGE = 'Your session has expired. Sign in again to continue.'
+export const CLERK_TOKEN_TIMEOUT_MS = 8_000
+const TOKEN_TIMEOUT = Symbol('clerk-token-timeout')
 
 /**
  * The error for a non-2xx response: the message is the body's `detail` (a string, or the JSON of a structured
@@ -1499,10 +1509,7 @@ async function httpErrorOf(response: Response): Promise<ApiHttpError> {
   const attached = { headers: response.headers, ...(errorBody === undefined ? {} : { body: errorBody }) }
   if (response.status === 401) {
     reportUnauthorized(errorBody)
-    return Object.assign(new Error(
-      'HTTP 401: Unauthorized (missing/invalid Clerk token). ' +
-      'Make sure you are signed in and the API client is configured with Clerk.'
-    ), attached)
+    return Object.assign(new Error(SESSION_EXPIRED_MESSAGE), { status: 401, ...attached })
   }
   return Object.assign(new Error(detail || `HTTP ${response.status}`), { status: response.status, ...attached })
 }
@@ -1531,8 +1538,11 @@ class ApiClient {
    * Call this from a React component that has access to useAuth()
    */
   public setClerkTokenGetter(getter: () => Promise<string | null>) {
+    const firstInstall = !this.getClerkToken
     this.getClerkToken = getter
-    if (process.env.NODE_ENV !== 'production') console.log('✅ Clerk token getter configured')
+    if (firstInstall && process.env.NODE_ENV !== 'production') {
+      console.log('✅ Clerk token getter configured')
+    }
   }
 
   // PRD-168 S3: the mock config/control system is removed — dev uses the real
@@ -1563,21 +1573,34 @@ class ApiClient {
     return headers
   }
 
-  /** The Clerk token, or null when there is no getter, it fails, or it takes over 2 s. */
+  /**
+   * The Clerk token, or null when there is no getter or it returns null (e.g. local/enterprise or
+   * signed-out public routes). If the getter exceeds `CLERK_TOKEN_TIMEOUT_MS`, abort with a
+   * retryable auth error rather than sending an unauthenticated request.
+   */
   private async clerkTokenOrNull(): Promise<string | null> {
     if (!this.getClerkToken) return null
+    let timerId: ReturnType<typeof setTimeout> | undefined
     try {
-      // Add 2 second timeout to prevent hanging indefinitely
       const tokenPromise = this.getClerkToken()
-      const timeoutPromise = new Promise<null>((resolve) => setTimeout(() => resolve(null), 2000))
-      const token = await Promise.race([tokenPromise, timeoutPromise])
-      if (!token) {
-        console.warn('⚠️ Clerk token fetch timed out after 2s - proceeding without auth')
+      const timeoutPromise = new Promise<typeof TOKEN_TIMEOUT>((resolve) => {
+        timerId = setTimeout(() => resolve(TOKEN_TIMEOUT), CLERK_TOKEN_TIMEOUT_MS)
+      })
+      const result = await Promise.race([tokenPromise, timeoutPromise])
+      if (result === TOKEN_TIMEOUT) {
+        console.warn(`⚠️ Clerk token fetch timed out after ${CLERK_TOKEN_TIMEOUT_MS}ms — aborting request`)
+        throw Object.assign(new Error('Authentication timed out. Please try again.'), {
+          retryable: true,
+          code: 'auth_token_timeout',
+        })
       }
-      return token
+      return result
     } catch (error) {
+      if ((error as ApiHttpError | null)?.code === 'auth_token_timeout') throw error
       console.warn('⚠️ Failed to get Clerk token:', error)
       return null
+    } finally {
+      if (timerId !== undefined) clearTimeout(timerId)
     }
   }
 
@@ -3976,6 +3999,26 @@ class ApiClient {
     })
   }
 
+  /** GET /api/themes/studio-look (PRD-301): the workspace look and locks, the caller's own, the presets, the fonts, the resolved look. */
+  async getStudioLook(): Promise<StudioLookState> {
+    return this.request<StudioLookState>('/api/themes/studio-look')
+  }
+
+  /** GET /api/themes/studio-look/resolved (PRD-301): the look the caller sees, with its tokens; the first paint and the phone read it. */
+  async getResolvedStudioLook(): Promise<ResolvedStudioLook> {
+    return this.request<ResolvedStudioLook>('/api/themes/studio-look/resolved')
+  }
+
+  /** PUT /api/themes/studio-look/mine (PRD-301): replace the caller's changes and saved looks; 422 names a failing field. */
+  async putMyStudioLook(body: PutMyStudioLook): Promise<StudioLookState> {
+    return this.request<StudioLookState>('/api/themes/studio-look/mine', { method: 'PUT', body: JSON.stringify(body) })
+  }
+
+  /** PUT /api/themes/studio-look/workspace (PRD-301, workspace:manage): replace the workspace look and its locks. */
+  async putWorkspaceStudioLook(body: PutWorkspaceStudioLook): Promise<StudioLookState> {
+    return this.request<StudioLookState>('/api/themes/studio-look/workspace', { method: 'PUT', body: JSON.stringify(body) })
+  }
+
   /**
    * GET /api/themes/mobile/{installId}: the install's theme as data for the phone (colours, font and
    * mascot file URLs, never code). Authorised by membership of the install's workspace; 404 otherwise.
@@ -4433,12 +4476,35 @@ class ApiClient {
     return readAnswer(answer, dashboardAnswers.parseCatalogue, dashboardWords.UNREADABLE_CATALOGUE)
   }
 
-  /** GET /api/dashboards/sources[?app=]: what a feed can read; with `app`, that app's read-only actions (manager). */
-  async getDashboardSources(app?: string): Promise<SourcesAnswer> {
-    const answer = app === undefined
-      ? await this.request<unknown>('/api/dashboards/sources')
-      : await this.request<unknown>(`/api/dashboards/sources?app=${encodeURIComponent(app)}`)
+  /** GET /api/dashboards/sources[?app=&datasource=]: what a feed can read, including telemetry datasources (manager). */
+  async getDashboardSources(
+    appOrParams?: string | { readonly app?: string; readonly datasource?: string },
+  ): Promise<SourcesAnswer> {
+    const query = new URLSearchParams()
+    if (typeof appOrParams === 'string') {
+      query.set('app', appOrParams)
+    } else if (appOrParams) {
+      if (appOrParams.app) query.set('app', appOrParams.app)
+      if (appOrParams.datasource) query.set('datasource', appOrParams.datasource)
+    }
+    const qs = query.toString()
+    const answer = await this.request<unknown>(`/api/dashboards/sources${qs ? `?${qs}` : ''}`)
     return readAnswer(answer, dashboardAnswers.parseSources, dashboardWords.UNREADABLE_SOURCES)
+  }
+
+  /** GET /api/workspaces/current/alerts: workspace-scoped threshold & infrastructure alert history (manager). */
+  async listWorkspaceAlerts(params?: {
+    readonly status?: 'firing' | 'resolved'
+    readonly severity?: string
+    readonly limit?: number
+  }): Promise<WorkspaceAlertsAnswer> {
+    const query = new URLSearchParams()
+    if (params?.status) query.set('status', params.status)
+    if (params?.severity) query.set('severity', params.severity)
+    if (params?.limit !== undefined) query.set('limit', String(params.limit))
+    const qs = query.toString()
+    const answer = await this.request<unknown>(`/api/workspaces/current/alerts${qs ? `?${qs}` : ''}`)
+    return readAnswer(answer, dashboardAnswers.parseWorkspaceAlerts, dashboardWords.UNREADABLE_ALERTS)
   }
 
   /** POST /api/dashboards/feeds/try: runs one feed definition once and stores nothing (manager). */

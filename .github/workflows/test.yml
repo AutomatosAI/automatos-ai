@@ -63,6 +63,7 @@ jobs:
       prod_images: ${{ steps.match.outputs.prod_images }}
       frontend: ${{ steps.match.outputs.frontend }}
       cli_host: ${{ steps.match.outputs.cli_host }}
+      automatos_cli: ${{ steps.match.outputs.automatos_cli }}
       sim: ${{ steps.match.outputs.sim }}
       references: ${{ steps.match.outputs.references }}
       backend_mode: ${{ steps.match.outputs.backend_mode }}
@@ -112,8 +113,9 @@ jobs:
           # CLI presets and the e2e theme fixtures. Keep it on one line:
           # frontend/scripts/__tests__/frontend-ci-lane-paths.test.ts reads it, and fails when a
           # frontend test names a theme module it leaves out.
-          FRONTEND_PATHS: ^frontend/|^orchestrator/reports/route-manifest\.json$|^orchestrator/contracts/(page-manifest|a2ui-pages-catalogue)\.json$|^orchestrator/tests/fixtures/themes/|^orchestrator/services/themes/(audio_capture|contract|css_value|listings|look_schema|manifest|optin|review|review_package|review_stage|revocation_admin|revocation_pull|scan|signature_verify|signing|updates)\.py$|^orchestrator/core/(auth/step_up|cli_presets)\.py$|^e2e/browser/fixtures/hello-a(04d|09b)/|^\.github/workflows/test\.yml$
+          FRONTEND_PATHS: ^frontend/|^orchestrator/reports/route-manifest\.json$|^orchestrator/contracts/(page-manifest|a2ui-pages-catalogue)\.json$|^orchestrator/tests/fixtures/themes/|^orchestrator/services/themes/(audio_capture|contract|css_value|listings|look_schema|manifest|optin|review|review_package|review_stage|revocation_admin|revocation_pull|scan|signature_verify|signing|updates)\.py$|^orchestrator/services/themes/data/studio_[a-z_]+\.json$|^orchestrator/core/(auth/step_up|cli_presets)\.py$|^e2e/browser/fixtures/hello-a(04d|09b)/|^\.github/workflows/test\.yml$
           CLI_HOST_PATHS: ^services/cli-host/|^\.github/workflows/test\.yml$
+          AUTOMATOS_CLI_PATHS: ^clients/automatos-cli/|^docs/runbooks/automatos-cli\.md$|^ruff\.toml$|^\.github/workflows/test\.yml$
           SIM_PATHS: ^tests/sim/|^\.github/workflows/test\.yml$
           # PRD-262 W3: the goldens each code swap is judged against, the fixtures they
           # are recorded from, and the pinned libraries that record them.
@@ -127,7 +129,7 @@ jobs:
             echo "backend_shard_count=$BACKEND_SHARDS"
           }
           all() {
-            { printf '%s=true\n' prod_images frontend cli_host sim references; full_backend; } | tee -a "$GITHUB_OUTPUT"
+            { printf '%s=true\n' prod_images frontend cli_host automatos_cli sim references; full_backend; } | tee -a "$GITHUB_OUTPUT"
             echo "every lane runs: $1"
           }
           if [ "$EVENT" != "pull_request" ]; then all "$EVENT"; exit 0; fi
@@ -141,6 +143,7 @@ jobs:
             lane prod_images "$PROD_IMAGE_PATHS"
             lane frontend "$FRONTEND_PATHS"
             lane cli_host "$CLI_HOST_PATHS"
+            lane automatos_cli "$AUTOMATOS_CLI_PATHS"
             lane sim "$SIM_PATHS"
             lane references "$REFERENCE_PATHS"
           } | tee -a "$GITHUB_OUTPUT"
@@ -1394,7 +1397,7 @@ jobs:
           from executor import WorkspaceToolExecutor
           from workspace_manager import WorkspaceManager
 
-          ARGS = ["--no-sandbox", "--disable-dev-shm-usage", "--allow-file-access-from-files", "--disable-web-security"]
+          ARGS = ["--no-sandbox", "--disable-dev-shm-usage", "--allow-file-access-from-files"]
           PNG = b"\x89PNG\r\n\x1a\n"
           FIXTURES = {
               "latin": "<p id='text' style='font: 32px sans-serif'>Automatos render check</p>",
@@ -1731,7 +1734,7 @@ jobs:
         run: rm -rf orchestrator/ee frontend/ee
 
       - name: Set up Node
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           cache: npm
@@ -1922,6 +1925,38 @@ jobs:
           pytest -q tests/test_ptyproc.py tests/test_filelock.py tests/test_lifecycle.py
           tests/test_winservice.py tests/test_hook_pipe.py tests/test_platform_guard.py
           tests/test_session_on_windows.py
+
+  # PRD-302 US-302-15: Automatos CLI unit, runbook, and lint checks across Linux and Windows.
+  # In-process ASGI contract tests and backend verb-parity tests run inside orchestrator-tests-shard.
+  automatos-cli-tests:
+    name: Automatos CLI (PRD-302) — ${{ matrix.os }} (non-required)
+    needs: changes
+    if: needs.changes.outputs.automatos_cli == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Upgrade pip
+        run: python -m pip install --upgrade pip
+      - name: Install Automatos CLI and pytest
+        run: python -m pip install -e ./clients/automatos-cli pytest
+      - name: Run Automatos CLI unit and runbook tests
+        run: python -m pytest -q clients/automatos-cli/tests
+      - name: Install pinned Ruff (Linux)
+        if: runner.os == 'Linux'
+        run: python -m pip install ruff==0.16.9
+      - name: Lint Automatos CLI with Ruff (Linux)
+        if: runner.os == 'Linux'
+        run: ruff check --config ruff.toml clients/automatos-cli
 
   # PRD-247: the simulation harness's own unit tests (tests/sim/tests). Pure
   # standard library, no database, no platform — parsers, pack validation,

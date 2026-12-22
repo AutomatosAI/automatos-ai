@@ -1,7 +1,7 @@
 /**
- * PRD-299 US-204 — the create form's "Connect an AI client", as pure functions of the scope route's answer
- * (`GET /api/api-keys/scopes`): which scopes the form offers a server key beyond the common ones, which the
- * connect section shows by category, a preset's scopes, and what the client is given once the key is made.
+ * PRD-299 US-204 / PRD-302 US-302-12 — the create form's "Connect an AI client or CLI", as pure functions of the
+ * scope route's answer (`GET /api/api-keys/scopes`): which scopes the form offers a server key beyond the common ones,
+ * which the connect section shows by category, a preset's scopes, and what the client/CLI is given once the key is made.
  */
 import {
   COMMON_PERMISSIONS,
@@ -17,7 +17,7 @@ import { apiClient } from "@/lib/api-client";
 
 const COMMON_SCOPES: ReadonlySet<Permission> = new Set(COMMON_PERMISSIONS.map((option) => option.value));
 
-/** The name a client lists this server under, in both paste blocks. */
+/** The name a client lists this server under, in the MCP paste blocks. */
 export const MCP_SERVER_NAME = "automatos";
 /** Spaces per level in the JSON paste block. */
 const JSON_INDENT = 2;
@@ -113,14 +113,22 @@ export function connectTargetOf(
   return address ? { address, enabled: mcp.enabled } : null;
 }
 
-/** What a client that sends the key in an `Authorization: Bearer` header is given: a JSON block and one command. */
+/** What a client or CLI is given: a JSON block and Claude Code command (with key), plus a shell-history-safe CLI login command (without key). */
 export interface ConnectLines {
   readonly json: string;
   readonly command: string;
+  readonly cliCommand: string;
+}
+
+/** Escape characters that have special meaning inside shell double quotes, stripping CR/LF. */
+function shellDoubleQuoteValue(value: string): string {
+  return value.replace(/[\r\n]/g, "").replace(/([\\"$`])/g, "\\$1");
 }
 
 export function connectLines(address: string, key: string): ConnectLines {
   const authorization = `Bearer ${key}`;
+  const safeAddress = shellDoubleQuoteValue(address);
+  const safeAuthorization = shellDoubleQuoteValue(authorization);
   const config = {
     mcpServers: {
       [MCP_SERVER_NAME]: { type: "http", url: address, headers: { Authorization: authorization } },
@@ -129,6 +137,8 @@ export function connectLines(address: string, key: string): ConnectLines {
   return {
     json: JSON.stringify(config, null, JSON_INDENT),
     // The address is quoted as the header is, so a shell reads it as one word whatever the install's address holds.
-    command: `claude mcp add --transport http ${MCP_SERVER_NAME} "${address}" --header "Authorization: ${authorization}"`,
+    command: `claude mcp add --transport http ${MCP_SERVER_NAME} "${safeAddress}" --header "Authorization: ${safeAuthorization}"`,
+    // PRD-302 D5 / US-302-12: never put the server key into shell history; login prompts with hidden input.
+    cliCommand: `automatos auth login --url "${safeAddress}"`,
   };
 }

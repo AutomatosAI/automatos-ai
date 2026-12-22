@@ -53,7 +53,7 @@ logger = logging.getLogger(__name__)
 Execute = Callable[..., Awaitable[Dict[str, Any]]]
 
 # Prefixes the executor routes itself; a pack cannot be named for one (pack.RESERVED_PACK_NAMES).
-EXECUTOR_PREFIXES = ("platform_", "workspace_", "composio_")
+EXECUTOR_PREFIXES = ("platform_", "workspace_", "composio_", "telemetry_")
 OK, AFTER_OK = 200, 300
 KEY_REFUSED_STATUSES = (401, 403)
 NOT_FOUND_STATUS = 404

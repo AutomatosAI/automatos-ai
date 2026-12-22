@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey, Index
+from sqlalchemy import CheckConstraint, Column, Integer, String, DateTime, ForeignKey, Index
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.sql import func
 from core.database.base import Base
@@ -22,7 +22,10 @@ class AuditLog(Base):
     __tablename__ = "audit_logs"
 
     id = Column(Integer, primary_key=True)
-    workspace_id = Column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=False)
+    # Nullable so post-erasure governance receipts (e.g. ``gdpr:erasure``) and
+    # retention sweeps persist with workspace_id=NULL after hard delete while
+    # ON DELETE CASCADE still cascades workspace-scoped rows cleanly.
+    workspace_id = Column(UUID(as_uuid=True), ForeignKey("workspaces.id", ondelete="CASCADE"), nullable=True)
     # Nullable (PRD-181 S1): a non-human actor (agent / system / scheduled) has
     # no user row. SET NULL on user deletion so a GDPR user-erasure never
     # orphans an audit row via a dangling FK (the row survives with actor
@@ -52,6 +55,12 @@ class AuditLog(Base):
         # columns. Migration prd196_audit_logs_ws_created_idx creates the same
         # index in prod; declared here so create_all-based test DBs match.
         Index("ix_audit_logs_workspace_created", "workspace_id", "created_at"),
+        # Only post-erasure governance receipts and NULL-workspace retention sweep
+        # summaries may omit workspace_id; all other audit writers stay fail-closed.
+        CheckConstraint(
+            "workspace_id IS NOT NULL OR action IN ('gdpr:erasure', 'audit:retention_sweep')",
+            name="ck_audit_logs_workspace_or_governance",
+        ),
     )
 
 class AuditService:
@@ -62,7 +71,7 @@ class AuditService:
 
     @staticmethod
     def _entry(
-        workspace_id: str,
+        workspace_id: Optional[str],
         user_id: Optional[int],
         action: str,
         *,
@@ -88,7 +97,7 @@ class AuditService:
             user_agent=user_agent,
         )
 
-    def add(self, workspace_id: str, user_id: Optional[int], action: str, **fields: Any) -> AuditLog:
+    def add(self, workspace_id: Optional[str], user_id: Optional[int], action: str, **fields: Any) -> AuditLog:
         """Add an audit row to the caller's transaction, without committing: the caller's commit writes
         it together with the change it records, and a failure to write it is the caller's to handle.
         ``fields`` are ``log``'s keyword arguments."""
@@ -98,7 +107,7 @@ class AuditService:
 
     def log(
         self,
-        workspace_id: str,
+        workspace_id: Optional[str],
         user_id: Optional[int],
         action: str,
         resource_type: Optional[str] = None,

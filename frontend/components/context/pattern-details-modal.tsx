@@ -168,8 +168,8 @@ export function PatternDetailsModal({ isOpen, onClose, pattern }: PatternDetails
                 Edit
               </Button>
             )}
-            <Button variant="ghost" size="sm" onClick={onClose}>
-              <X className="w-4 h-4" />
+            <Button aria-label="Close" variant="ghost" size="sm" onClick={onClose}>
+              <X className="w-4 h-4" aria-hidden="true" />
             </Button>
           </div>
         </div>
@@ -367,7 +367,7 @@ export function PatternDetailsModal({ isOpen, onClose, pattern }: PatternDetails
                           value={editedPattern.status || 'active'}
                           onValueChange={(value) => setEditedPattern({...editedPattern, status: value})}
                         >
-                          <SelectTrigger className="mt-1">
+                          <SelectTrigger aria-label="Pattern status" className="mt-1">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>

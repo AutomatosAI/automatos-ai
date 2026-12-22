@@ -549,61 +549,96 @@ export function AnalyticsComposio({ days }: Props) {
             <table className="w-full">
               <thead className="sticky top-0 bg-card z-10">
                 <tr className="border-b border-border/50">
-                  <th className="text-left p-4 text-xs font-medium text-muted-foreground w-8"></th>
+                  <th className="text-left p-4 text-xs font-medium text-muted-foreground w-8"><span className="sr-only">Expand</span></th>
                   <th className="text-left p-4 text-xs font-medium text-muted-foreground">Agent</th>
                   <th className="text-left p-4 text-xs font-medium text-muted-foreground">Tools</th>
                   <th className="text-left p-4 text-xs font-medium text-muted-foreground">Total Usage</th>
                 </tr>
               </thead>
               <tbody>
-                {agentTools.map((agent) => {
-                  const isExpanded = expandedAgents.has(agent.agent_id)
-                  const totalUsage = agent.tools.reduce((sum, t) => sum + t.usage_count, 0)
-                  return (
-                    <Fragment key={agent.agent_id}>
-                      <tr
-                        className="border-b border-border/30 hover:bg-secondary/20 transition-colors cursor-pointer"
-                        onClick={() => toggleAgent(agent.agent_id)}
-                      >
-                        <td className="p-4">
-                          {isExpanded
-                            ? <ChevronDown className="w-4 h-4 text-muted-foreground" />
-                            : <ChevronRight className="w-4 h-4 text-muted-foreground" />
-                          }
-                        </td>
-                        <td className="p-4 font-medium text-sm">{agent.agent_name}</td>
-                        <td className="p-4 text-sm">{agent.tools.length} tool{agent.tools.length !== 1 ? 's' : ''}</td>
-                        <td className="p-4 text-sm font-medium">{totalUsage}</td>
-                      </tr>
-                      {isExpanded && agent.tools.map((tool) => (
-                        <tr
-                          key={`${agent.agent_id}-${tool.tool_name}`}
-                          className="border-b border-border/20 bg-secondary/10"
-                        >
-                          <td className="p-4"></td>
-                          <td className="p-4 pl-8">
-                            <div className="flex items-center gap-2">
-                              <FileText className="w-3.5 h-3.5 text-muted-foreground" />
-                              <Badge variant="secondary" className="font-mono text-xs">{tool.tool_name}</Badge>
-                            </div>
-                          </td>
-                          <td className="p-4 text-sm text-muted-foreground">{formatAppName(tool.app_name)}</td>
-                          <td className="p-4 text-sm">
-                            {tool.usage_count}
-                            {!tool.enabled && (
-                              <Badge variant="outline" className="ml-2 text-[10px] px-1.5 py-0">disabled</Badge>
-                            )}
-                          </td>
-                        </tr>
-                      ))}
-                    </Fragment>
-                  )
-                })}
+                {agentTools.map((agent) => (
+                  <AgentToolRows
+                    key={agent.agent_id}
+                    agent={agent}
+                    isExpanded={expandedAgents.has(agent.agent_id)}
+                    onToggle={() => toggleAgent(agent.agent_id)}
+                  />
+                ))}
               </tbody>
             </table>
           )}
         </div>
       </Card>
     </div>
+  )
+}
+
+type AgentToolEntry = NonNullable<ReturnType<typeof useComposioAgentTools>['data']>[number]
+
+function AgentToolRows({
+  agent,
+  isExpanded,
+  onToggle,
+}: {
+  agent: AgentToolEntry
+  isExpanded: boolean
+  onToggle: () => void
+}) {
+  const totalUsage = agent.tools.reduce((sum, t) => sum + t.usage_count, 0)
+  return (
+    <Fragment>
+      <tr
+        className="border-b border-border/30 hover:bg-secondary/20 transition-colors cursor-pointer"
+        onClick={(e) => {
+          if (
+            (e.target as HTMLElement).closest('button, a, input, select, textarea, [role="button"], [role="menuitem"]') ||
+            window.getSelection()?.toString()
+          ) {
+            return
+          }
+          onToggle()
+        }}
+      >
+        <td className="p-4">
+          {isExpanded
+            ? <ChevronDown className="w-4 h-4 text-muted-foreground" aria-hidden="true" />
+            : <ChevronRight className="w-4 h-4 text-muted-foreground" aria-hidden="true" />
+          }
+        </td>
+        <td className="p-4 font-medium text-sm">
+          <button
+            type="button"
+            aria-expanded={isExpanded}
+            onClick={onToggle}
+            className="text-left font-medium text-sm rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+          >
+            {agent.agent_name}
+          </button>
+        </td>
+        <td className="p-4 text-sm">{agent.tools.length} tool{agent.tools.length !== 1 ? 's' : ''}</td>
+        <td className="p-4 text-sm font-medium">{totalUsage}</td>
+      </tr>
+      {isExpanded && agent.tools.map((tool) => (
+        <tr
+          key={`${agent.agent_id}-${tool.tool_name}`}
+          className="border-b border-border/20 bg-secondary/10"
+        >
+          <td className="p-4"></td>
+          <td className="p-4 pl-8">
+            <div className="flex items-center gap-2">
+              <FileText className="w-3.5 h-3.5 text-muted-foreground" />
+              <Badge variant="secondary" className="font-mono text-xs">{tool.tool_name}</Badge>
+            </div>
+          </td>
+          <td className="p-4 text-sm text-muted-foreground">{formatAppName(tool.app_name)}</td>
+          <td className="p-4 text-sm">
+            {tool.usage_count}
+            {!tool.enabled && (
+              <Badge variant="outline" className="ml-2 text-[10px] px-1.5 py-0">disabled</Badge>
+            )}
+          </td>
+        </tr>
+      ))}
+    </Fragment>
   )
 }

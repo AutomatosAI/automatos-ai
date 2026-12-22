@@ -35,7 +35,9 @@ from core.auth.dependencies import RequestContext
 from core.auth.server_key_gate import API_KEY_FILER
 from core.models import Agent
 from core.models.core import BoardTask
-from services.board_consent import WHY_CREATED_AND_ASSIGNED, actor_ref, consent_for_created_ticket
+from services.board_consent import (
+    WHY_CREATED_AND_ASSIGNED, actor_ref, consent_for_created_ticket, filed_by_a_person,
+)
 from services.board_dispatcher import notify_task_available
 from services.board_events import notify_board_event
 from services.board_sla import PRIORITY_SLA_HOURS
@@ -75,9 +77,14 @@ def new_ticket_columns(db: Session, workspace_id: Any, body: Dict[str, Any]) -> 
     planning_data = _planning_data(body)
     _no_finished_start(body.get("status"), planning_data)
     attachment_ids = _attachments(body)
+    first_status = _first_status(planning_data, agent_id)
+    if first_status != "inbox" or agent_id is not None:
+        from api.board_task_patch import EVER_LEFT_INBOX_KEY
+
+        planning_data = {**(planning_data or {}), EVER_LEFT_INBOX_KEY: True}
     return {
         "title": title, "description": body.get("description"), "raw_prompt": body.get("raw_prompt"),
-        "status": _first_status(planning_data, agent_id), "priority": priority, "review_mode": review_mode,
+        "status": first_status, "priority": priority, "review_mode": review_mode,
         "assigned_agent_id": agent_id, "parent_task_id": parent_id,
         "source_type": _source_type(body), "source_id": body.get("source_id"), "tags": body.get("tags", []),
         "planning_data": planning_data, "attachment_ids": attachment_ids,
@@ -124,6 +131,10 @@ def file_ticket(db: Session, ctx: RequestContext, columns: Dict[str, Any],
         sla_deadline=datetime.now(timezone.utc) + timedelta(hours=PRIORITY_SLA_HOURS.get(columns["priority"], 24)),
         **with_module_tag(ctx, columns),
     )
+    if task.status != "inbox" or task.assigned_agent_id is not None:
+        from api.board_task_patch import mark_left_inbox
+
+        mark_left_inbox(task)
     db.add(task)
     db.flush()  # the id the consent and the notice carry
     if attach is not None:
@@ -132,11 +143,13 @@ def file_ticket(db: Session, ctx: RequestContext, columns: Dict[str, Any],
     # PRD-234 D16: the operator created AND assigned it — on the local edition that
     # is the approval, staged here so it commits with the ticket: committed after it,
     # the dispatcher could claim the row first and park it. PRD-274 W1: a server key
-    # is not the operator; its ticket meets the workspace's approval policy.
+    # is not the operator; its ticket meets the workspace's approval policy. 2026-12-18: on every
+    # edition a person's own ticket is their approval (board_consent.filed_by_a_person).
     if dispatched and task.created_by_type != API_KEY_FILER:
         consent_for_created_ticket(
             db, workspace_id=ctx.workspace_id, task=task,
             actor=actor_ref(ctx), why=WHY_CREATED_AND_ASSIGNED, commit=False,
+            by_a_person=filed_by_a_person(ctx),
         )
 
     # PRD-180 S1 (F090): push the new card to subscribed Command Centres.
@@ -220,12 +233,16 @@ def _named(body: Dict[str, Any], field: str, allowed: Any, default: str) -> str:
 
 def _planning_data(body: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """The ticket's planning data: an object (stripped of server-only keys), or none."""
+    from api.board_task_patch import EVER_LEFT_INBOX_KEY
     from services.rooms.ticket_handoff import strip_room_handoff
 
     planning_data = body.get("planning_data")
     if planning_data is not None and not isinstance(planning_data, dict):
         raise HTTPException(status_code=422, detail="planning_data must be an object, or null")
-    return strip_room_handoff(planning_data)
+    cleaned = strip_room_handoff(planning_data)
+    if isinstance(cleaned, dict) and EVER_LEFT_INBOX_KEY in cleaned:
+        cleaned = {k: v for k, v in cleaned.items() if k != EVER_LEFT_INBOX_KEY}
+    return cleaned
 
 
 def _no_finished_start(requested: Any, planning_data: Optional[Dict[str, Any]]) -> None:

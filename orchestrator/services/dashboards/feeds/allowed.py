@@ -21,11 +21,12 @@ from typing import Any, Callable, Mapping, Optional, Sequence
 
 from sqlalchemy.orm import Session
 
-from services.dashboards.feeds.definition import KIND_AUTOMATOS, KIND_MODULE, KIND_TOOL, Feed
+from services.dashboards.feeds.definition import KIND_AUTOMATOS, KIND_DATASOURCE, KIND_MODULE, KIND_TOOL, Feed
 from services.dashboards.feeds.errors import FeedRefused
 from services.dashboards.feeds.problem import STATUS_FAILED, STATUS_UNAVAILABLE, FeedProblem
 from services.dashboards.feeds.reads import NAMED_READS
 from services.dashboards.feeds.tool_allowed import tool_problem
+from services.dashboards.telemetry.datasources import datasource_feed_problem
 from services.module_host.errors import shown
 from services.module_host.packages import package_of
 from services.module_host.records.access import is_on_here
@@ -92,23 +93,48 @@ _CHECKS: Mapping[str, Callable[[Session, Any, Feed], Optional[FeedProblem]]] = {
     KIND_TOOL: tool_problem,
     KIND_MODULE: module_problem,
     KIND_AUTOMATOS: lambda _db, _workspace_id, feed: automatos_problem(feed),
+    KIND_DATASOURCE: datasource_feed_problem,
 }
 
 
-def feed_problem(db: Session, workspace_id: Any, feed: Feed) -> Optional[FeedProblem]:
+def feed_problem(
+    db: Session,
+    workspace_id: Any,
+    feed: Feed,
+    *,
+    agent_id: Optional[int] = None,
+) -> Optional[FeedProblem]:
     """Why this feed may not run in this workspace now, or None. For a tool feed: Composio is off on the install,
     the app is not connected, the action is denied, is not in the action cache, does not only read, or its
     parameters do not pass the action's cached input schema. For a module feed: the module or the type is not
     there, or ``where`` does not fit. For an automatos feed: the read is not one of ``NAMED_READS`` or a parameter
-    is not one it takes."""
+    is not one it takes. For a datasource feed on an agent turn: the agent must be authorized for that datasource."""
+    if feed.kind == KIND_DATASOURCE and agent_id is not None:
+        from config import config
+        from services.dashboards.telemetry.agent_datasources import (
+            AGENT_DATASOURCE_DENIED_GENERIC,
+            agent_id_can_use_datasource,
+        )
+        from services.dashboards.telemetry.datasources import TELEMETRY_OFF
+
+        if not config.DASHBOARD_TELEMETRY_ENABLED:
+            return FeedProblem(STATUS_UNAVAILABLE, TELEMETRY_OFF)
+        if not agent_id_can_use_datasource(db, workspace_id, agent_id, feed.source.get("connection_id")):
+            return FeedProblem(STATUS_UNAVAILABLE, AGENT_DATASOURCE_DENIED_GENERIC)
     return _CHECKS[feed.kind](db, workspace_id, feed)
 
 
-def check_allowed(db: Session, workspace_id: Any, feeds: Sequence[Feed]) -> None:
+def check_allowed(
+    db: Session,
+    workspace_id: Any,
+    feeds: Sequence[Feed],
+    *,
+    agent_id: Optional[int] = None,
+) -> None:
     """``FeedRefused``, with its sentence, for the first of ``feeds`` that has a problem in this workspace now.
     Called when a version is saved."""
     for feed in feeds:
-        problem = feed_problem(db, workspace_id, feed)
+        problem = feed_problem(db, workspace_id, feed, agent_id=agent_id)
         if problem is not None:
             raise FeedRefused(problem.message)
 

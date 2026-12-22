@@ -56,6 +56,7 @@ export type FeedSource =
   | { readonly kind: 'tool'; readonly app: string; readonly name: string }
   | { readonly kind: 'automatos'; readonly read: string; readonly name: string }
   | { readonly kind: 'module'; readonly module: string; readonly name: string }
+  | { readonly kind: 'datasource'; readonly connection_id: string; readonly engine: string | null; readonly name: string }
   /** A stored definition that no longer passes its check: the server names no source (§5.8). */
   | { readonly kind: 'unchecked' }
 
@@ -68,7 +69,17 @@ export interface FeedDescription {
 /** A feed's shaped data, as the server sent it: `{value…}`, `{points}`, `{rows}` or `{rows, total}`. */
 export type FeedData = Readonly<Record<string, unknown>>
 
-/** One feed's state at `/feeds/<key>` (§5.8, §5.13). */
+/** Optional visual threshold levels on a telemetry datasource feed (PRD-308 §5.4). */
+export interface FeedThresholds {
+  readonly warn?: number
+  readonly critical?: number
+}
+
+export type AlertStatus = 'ok' | 'pending' | 'firing' | 'resolved'
+export type AlertOp = 'gt' | 'gte' | 'lt' | 'lte'
+export type AlertSeverity = 'warn' | 'critical'
+
+/** One feed's state at `/feeds/<key>` (§5.8, §5.13, PRD-308 §5.4). */
 export interface FeedState {
   readonly status: FeedStatus
   readonly source: FeedSource
@@ -79,6 +90,10 @@ export interface FeedState {
   readonly took_ms: number | null
   readonly tried_at: string | null
   readonly describe: FeedDescription
+  readonly thresholds?: FeedThresholds | null
+  readonly alert_status?: AlertStatus | null
+  readonly alert_op?: AlertOp | null
+  readonly alert_severity?: AlertSeverity | null
 }
 
 export type FeedStates = Readonly<Record<string, FeedState>>
@@ -274,12 +289,45 @@ export interface AppAction {
   readonly output: Readonly<Record<string, unknown>>
 }
 
+export interface DatasourceSource {
+  readonly connection_id: string
+  readonly name: string
+  readonly engine: string
+  readonly name_label: string
+}
+
 export interface SourcesAnswer {
   readonly automatos: readonly NamedReadSource[]
   readonly modules: readonly ModuleSource[]
   readonly apps: readonly AppSource[]
   readonly tools: { readonly available: boolean; readonly reason: string | null }
   readonly app: { readonly app: string; readonly label: string; readonly actions: readonly AppAction[] } | null
+  readonly datasources: readonly DatasourceSource[]
+  readonly telemetry_enabled: boolean
+  readonly datasource?: unknown
+}
+
+export interface WorkspaceAlert {
+  readonly id: number
+  readonly fingerprint: string
+  readonly alertname: string
+  readonly severity: string
+  readonly status: string
+  readonly service: string | null
+  readonly instance: string | null
+  readonly labels: Readonly<Record<string, unknown>>
+  readonly annotations: Readonly<Record<string, unknown>>
+  readonly starts_at: string | null
+  readonly ends_at: string | null
+  readonly generator_url: string | null
+  readonly created_at: string | null
+  readonly updated_at: string | null
+  readonly resolved_at: string | null
+}
+
+export interface WorkspaceAlertsAnswer {
+  readonly alerts: readonly WorkspaceAlert[]
+  readonly count: number
 }
 
 /** `POST /api/dashboards/feeds/try`: one run of a feed, nothing stored. */

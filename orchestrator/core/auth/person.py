@@ -98,7 +98,8 @@ _DEFAULT_WORKSPACE_SQL = (
 # In the default workspace's order: owned or owner-role first, then the most recent join, then the
 # newest workspace.
 _WORKSPACES_OF_SQL = (
-    "SELECT w.id, w.name, CASE WHEN wm.id IS NULL THEN 'owner' ELSE wm.role END AS role FROM users u "
+    "SELECT w.id, w.name, CASE WHEN wm.id IS NULL THEN 'owner' ELSE wm.role END AS role, "
+    "COALESCE(w.is_personal, false) AS is_personal FROM users u "
     "JOIN workspaces w "
     "  ON w.owner_id = u.id "
     "  OR EXISTS ("
@@ -126,6 +127,7 @@ class HeldWorkspace:
     id: str
     name: str
     role: Optional[str]
+    is_personal: bool = False
 
 
 @dataclass(frozen=True)
@@ -207,7 +209,15 @@ def default_workspace(db: Any, person: Person) -> Optional[Any]:
 def workspaces_of(db: Any, person: Person, limit: int = WORKSPACES_LISTED_MAX) -> Tuple[HeldWorkspace, ...]:
     """Every usable workspace the person can open, with their role in each (see ``_WORKSPACES_OF_SQL``)."""
     rows = db.execute(*person_statement(_WORKSPACES_OF_SQL, person, limit=limit)).fetchall()
-    return tuple(HeldWorkspace(id=str(row[0]), name=row[1] or "", role=row[2]) for row in rows)
+    return tuple(
+        HeldWorkspace(
+            id=str(row[0]),
+            name=row[1] or "",
+            role=row[2],
+            is_personal=bool(row[3]) if len(row) > 3 else False,
+        )
+        for row in rows
+    )
 
 
 __all__ = [

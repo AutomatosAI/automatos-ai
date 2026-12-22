@@ -17,6 +17,7 @@ ROUTE_ALLOWED: FrozenSet[str] = frozenset({
     "platform_analyze_playbook_execution", "platform_browse_marketplace_items",
     "platform_browse_marketplace_playbooks", "platform_browse_widget_marketplace",
     "platform_codegraph_delete_project", "platform_delete_deliverable", "platform_delete_social_post",
+    "platform_read_dashboard_history",
     "platform_generate_document", "platform_get_agent_heartbeat_history", "platform_get_agent_mission_history",
     "platform_get_agent_org_chart", "platform_get_agent_usage", "platform_get_cost_projections",
     "platform_get_cost_recommendations", "platform_get_llm_summary", "platform_get_marketplace_item",
@@ -65,7 +66,9 @@ ROUTE_STARTS_ELSEWHERE: FrozenSet[str] = frozenset({
 # joins room_reads.KEPT_FOR_LATER_RUNS
 ROUTE_KEPT_FOR_LATER: FrozenSet[str] = frozenset({
     "platform_cancel_playbook_execution", "platform_create_persona", "platform_create_site",
-    "platform_create_social_campaign", "platform_delete_knowledge_graph", "platform_delete_mission",
+    "platform_create_social_campaign", "platform_delete_dashboard", "platform_delete_knowledge_graph",
+    "platform_delete_mission", "platform_refresh_dashboard", "platform_restore_dashboard_version",
+    "platform_update_dashboard",
     "platform_delete_persona", "platform_delete_social_plan", "platform_delete_social_topic",
     "platform_delete_task", "platform_import_knowledge_graph",
     "platform_install_marketplace_playbook", "platform_move_social_plan_slot",

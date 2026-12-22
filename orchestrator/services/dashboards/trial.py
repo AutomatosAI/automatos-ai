@@ -7,17 +7,20 @@
    hour under ``config.DASHBOARD_FEED_TRIES_PER_HOUR`` (429, counted from the "feed tried" audit rows, under the
    workspace's trial lock, ``locks.hold_workspace``, held until the audit row is committed, so two trials at once
    never both pass the last place); the
-   definition checked as a save checks it (``checked_feed``, then ``feed_problem``: 422 with the sentence); then
+   definition checked as a save checks it (``checked_feed``, then ``feed_problem``, then for a server key or an
+   agent its shape's list positions, ``checks.check_makers_positions``: 422 with the sentence); then
    the audit row "feed tried", naming the source (the app and the action, the read, or the module and the type),
    never a parameter's value or the answer. The caller's ``db_work`` commits it before anything runs.
 2. The run, in the caller's workspace and no other: a tool feed through ``feed_run.run_tool_feed``; a module feed
    and an automatos feed read now as the caller (``view_reads``). **With no request context** (Auto's tool has
    none), an automatos feed is not run: the answer is its read's declared outline, with no data.
 
-The answer is ``{"status", "data", "outline", "error", "took_ms", "keys_hidden"}``: the shaped data for a person,
+The answer is ``{"status", "data", "outline", "error", "took_ms", "keys_hidden", "note"}``: the shaped data for a person,
 and apart from it the outline of the raw answer (``outline_of``: its structure, never a value, showing only the keys
 core knows from outside the answer), so a caller that may show only structure (Auto) takes ``outline`` and leaves
-``data``. ``keys_hidden`` is true when a tool action's stored output schema names nothing, so no key is shown. The
+``data``. ``keys_hidden`` is true when a tool action's stored output schema names nothing, so no key is shown.
+``note`` says which field of the shape nothing was read from (``feeds.unread_said``), or is nothing; a server key and
+an agent get the one written from the source's own description alone (``note_for``). The
 route answers the same outline as Auto's tool: one behaviour. Problems raise ``PageProblem`` with a status and a sentence.
 """
 from __future__ import annotations
@@ -31,31 +34,49 @@ from config import config
 from core.auth.dependencies import RequestContext
 from services.dashboards.access import check_manager
 from services.dashboards.audit import FEED_TRIED, acts_since, audit_workspace
+from services.dashboards.checks import check_makers_positions
 from services.dashboards.feed_rows import utc_now
-from services.dashboards.feed_run import STATUS_OK, DbWork, FeedOutcome, run_tool_feed
+from services.dashboards.feed_run import DbWork, FeedOutcome, run_tool_feed
 from services.dashboards.feeds.allowed import feed_problem
-from services.dashboards.feeds.definition import KIND_AUTOMATOS, KIND_MODULE, KIND_TOOL, Feed, checked_feed
+from services.dashboards.feeds.definition import KIND_AUTOMATOS, KIND_DATASOURCE, KIND_MODULE, KIND_TOOL, Feed, checked_feed
 from services.dashboards.feeds.errors import FeedRefused
 from services.dashboards.feeds.sources import list_sources
 from services.dashboards.locks import TRIALS_LOCK_NAMESPACE, hold_workspace
-from services.dashboards.view_reads import automatos_outcome, module_outcome, outline_only
+from services.dashboards.makers import maker_of
+from services.dashboards.telemetry.runner import run_datasource_feed
+from services.dashboards.view_reads import automatos_outcome, module_outcome, not_run_outcome
 from services.module_host.module_pages import UNFIT, PageCaller, PageProblem
 
 TRIAL_KEY = "trial"
 TRIES_WINDOW_SECONDS = 3600
 TOO_MANY_REQUESTS = 429
-SOURCE_NAMES = {KIND_TOOL: ("app", "action"), KIND_AUTOMATOS: ("read",), KIND_MODULE: ("module", "type")}
+SOURCE_NAMES = {
+    KIND_TOOL: ("app", "action"),
+    KIND_AUTOMATOS: ("read",),
+    KIND_MODULE: ("module", "type"),
+    KIND_DATASOURCE: ("connection_id", "engine"),
+}
 
 TOO_MANY_TRIES = ("This workspace has tried {limit} feeds in the last hour, the most an hour allows. Try again "
                   "later, or save the dashboard and let its feeds run.")
 
 
-def dashboard_sources(db: Session, caller: PageCaller, app: Optional[str] = None) -> Dict[str, Any]:
+def dashboard_sources(db: Session, caller: PageCaller, app: Optional[str] = None,
+                      datasource: Optional[str] = None) -> Dict[str, Any]:
     """What a dashboard can read, for a manager (403 otherwise): ``feeds.sources.list_sources`` for the caller's
-    workspace and role; with ``app``, its read-only actions. 422 with a sentence for an app not connected."""
+    workspace and role; with ``app``, its read-only actions; with ``datasource``, its D7 metadata outline."""
+    from services.dashboards.telemetry.agent_datasources import calling_agent_id_of
+
     check_manager(caller)
     try:
-        return list_sources(db, caller.workspace_id, caller.role, app)
+        return list_sources(
+            db,
+            caller.workspace_id,
+            caller.role,
+            app,
+            datasource=datasource,
+            agent_id=calling_agent_id_of(caller),
+        )
     except FeedRefused as refused:
         raise PageProblem(UNFIT, refused.message) from None
 
@@ -93,17 +114,27 @@ def admit_trial(db: Session, caller: PageCaller, definition: Any) -> Feed:
         feed = checked_feed(TRIAL_KEY, definition)
     except FeedRefused as refused:
         raise PageProblem(UNFIT, refused.message) from None
-    problem = feed_problem(db, caller.workspace_id, feed)
+    from services.dashboards.telemetry.agent_datasources import calling_agent_id_of
+
+    problem = feed_problem(db, caller.workspace_id, feed, agent_id=calling_agent_id_of(caller))
     if problem is not None:
         raise PageProblem(UNFIT, problem.message)
+    if maker_of(caller) is not None:
+        check_makers_positions((feed,))
     record_trial(db, caller, feed)
     return feed
 
 
-def answer_of(outcome: FeedOutcome) -> Dict[str, Any]:
-    """A trial's answer: ``{"status", "data", "outline", "error", "took_ms", "keys_hidden"}``."""
+def note_for(caller: PageCaller, outcome: FeedOutcome) -> Optional[str]:
+    """What ``caller`` is told of the fields the shape names: a server key or an agent, only what the source's own
+    description says, since what was or was not in the answer can tell how long a list is."""
+    return outcome.note if maker_of(caller) is None else outcome.declared_note
+
+
+def answer_of(caller: PageCaller, outcome: FeedOutcome) -> Dict[str, Any]:
+    """A trial's answer: ``{"status", "data", "outline", "error", "took_ms", "keys_hidden", "note"}``."""
     return {"status": outcome.status, "data": outcome.data, "outline": outcome.outline, "error": outcome.error,
-            "took_ms": outcome.took_ms, "keys_hidden": outcome.keys_hidden}
+            "took_ms": outcome.took_ms, "keys_hidden": outcome.keys_hidden, "note": note_for(caller, outcome)}
 
 
 async def _outcome(feed: Feed, caller: PageCaller, db_work: DbWork, ctx: Optional[RequestContext],
@@ -112,10 +143,12 @@ async def _outcome(feed: Feed, caller: PageCaller, db_work: DbWork, ctx: Optiona
     if feed.kind == KIND_TOOL:
         return await run_tool_feed(feed, caller.workspace_id, db_work=db_work, executor=executor, now=now,
                                    with_outline=True)
+    if feed.kind == KIND_DATASOURCE:
+        return await run_datasource_feed(feed, caller.workspace_id, db_work=db_work, now=now, with_outline=True)
     if feed.kind == KIND_MODULE:
         return await db_work(module_outcome, caller, feed, now, True)
     if ctx is None:
-        return FeedOutcome(STATUS_OK, None, None, 0, outline_only(feed))
+        return not_run_outcome(feed, 0, with_outline=True)
     return await db_work(automatos_outcome, ctx, caller, feed, now, True)
 
 
@@ -129,10 +162,10 @@ async def try_feed(caller: PageCaller, definition: Any, *, db_work: DbWork, ctx:
     (``feed_run.default_executor()`` when None). Raises ``PageProblem`` (403, 422 or 429)."""
     feed = await db_work(admit_trial, caller, definition)
     outcome = await _outcome(feed, caller, db_work, ctx, executor, now or utc_now())
-    return answer_of(outcome)
+    return answer_of(caller, outcome)
 
 
 __all__ = [
-    "TOO_MANY_TRIES", "TRIAL_KEY", "admit_trial", "answer_of", "dashboard_sources", "record_trial", "too_many_tries",
-    "trial_left", "tried_details", "try_feed",
+    "TOO_MANY_TRIES", "TRIAL_KEY", "admit_trial", "answer_of", "dashboard_sources", "note_for", "record_trial",
+    "too_many_tries", "trial_left", "tried_details", "try_feed",
 ]

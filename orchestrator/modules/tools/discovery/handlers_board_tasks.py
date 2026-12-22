@@ -14,7 +14,7 @@ from modules.tools.discovery.ticket_edits import briefs_like_the_board, notes_sa
 from services import ticket_redo
 from modules.tools.discovery.card_files import with_its_files
 from services.ticket_refs import by_ticket_number
-from services.mission_card_key_view import stop_texts_this_turn_reads
+from services.mission_card_key_view import stop_fields_this_turn_reads
 from services.ticket_numbers import NOT_A_CARD_ID, card_id
 from services.module_host.module_keys import without_host_tags
 from modules.tools.discovery.ticket_id_reads import moved_ticket_or_refusal, ticket_id_or_refusal
@@ -420,7 +420,7 @@ async def get_board_task(db: Session, workspace_id: UUID, params: Dict[str, Any]
             "assigned_agent": agent_name or "unassigned",
             "tags": task.tags or [],
             "result": str(task.result)[:2000] if task.result else None,
-            "error_message": stop_texts_this_turn_reads(db, workspace_id, [task])[task.id],  # a key: one sentence
+            **stop_fields_this_turn_reads(db, workspace_id, [task])[task.id],  # error_message; blocked_reason if it has one
             "created_at": str(task.created_at) if task.created_at else None,
             "started_at": str(task.started_at) if task.started_at else None,
             "completed_at": str(task.completed_at) if task.completed_at else None,
@@ -470,6 +470,9 @@ async def assign_board_task(db: Session, workspace_id: UUID, params: Dict[str, A
     task.assigned_agent_id = agent.id
     if task.status == "inbox":
         task.status = "assigned"
+    from api.board_task_patch import mark_left_inbox
+
+    mark_left_inbox(task)
 
     # PRD-227 US-001: push the assignment to Command Centres, mirroring the human
     # assign path (api/board_tasks.py update_task notify_board_event, event="task_updated").
@@ -761,6 +764,10 @@ async def update_board_task_status(db: Session, workspace_id: UUID, params: Dict
     # Every other transition is a plain ORM write with no launch and no dispatcher
     # race (in_progress without an agent was refused above).
     task.status = new_status
+    if old_status != "inbox" or new_status != "inbox":
+        from api.board_task_patch import mark_left_inbox
+
+        mark_left_inbox(task)
     if new_status in ("done", "review") and not task.completed_at:
         task.completed_at = datetime.now(timezone.utc)
     # Mirror the HTTP path's blocked transitions (api/board_tasks.py:548-553, 898-902).

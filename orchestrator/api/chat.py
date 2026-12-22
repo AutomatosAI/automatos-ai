@@ -24,7 +24,10 @@ from consumers.chatbot import ChatService, StreamingChatService
 from consumers.chatbot.chat_history import ChatCursorNotFound, history_row, search_messages, title_taken
 from consumers.chatbot.turn_errors import CODE_SESSION_AGENT_TERMINAL, TurnError
 from consumers.chatbot.turn_notes import note_an_unanswered_turn, save_turn_note
-from api.chat_dispatch import TurnLane, apps_skipped, auto_lane, chosen_agent_lane, response_headers, said_before
+from api.chat_dispatch import (
+    TurnLane, apps_skipped, auto_lane, chosen_agent_lane, on_the_dashboards_model, response_headers, said_before,
+)
+from api.chat_dashboards_model import dashboards_page_turn  # PRD-300: a turn from the Dashboards page skips the apps search
 from api.chat_models import ChatMessageRequest, ChatRequest, MessagePart
 from api.chat_turn_history import spoken_window, turn_history
 from core.auth.hybrid import get_request_context_hybrid
@@ -45,6 +48,7 @@ from services.chat_agent_switch import record_agent_switch
 from services.chat_answered_by import answered_by
 from services.chat_turns import get_turn_registry, run_detached_turn
 from services.page_context import sanitize_page_context
+from services.dashboards.held import held_dashboard_of  # PRD-300: the change waiting on the open dashboard
 from services.rooms.access import personal_chat, personal_chat_or_none
 from modules.voice.spoken_stream import spoken_text_frames
 
@@ -296,7 +300,7 @@ async def _turn_lane(db: Session, ctx: RequestContext, request: ChatRequest, mes
     return await auto_lane(
         db, ctx.workspace_id, auto_agent_id=get_default_agent_id(db, ctx.workspace_id),
         message_text=message_text, history_length=history_length, before=before,
-        spoken=bool(getattr(request, "spokenMode", False)),  # voice latency C-1 (a caller's request may have none)
+        spoken=bool(getattr(request, "spokenMode", False)), dashboards_page=dashboards_page_turn(request),  # C-1; PRD-300
     )
 
 
@@ -320,6 +324,7 @@ class _Turn:
     locale: Optional[str] = None  # the person's checked BCP 47 tag (pt-BR); None: none named
     lean_request: Any = None  # a lean agent's model and app context (consumers.chatbot.lean_request)
     agent_chosen: bool = False  # the person chose the agent (agentId): no app-name check (C-3)
+    held_dashboard: Any = None  # PRD-300: the change waiting unsaved on the open dashboard, for Auto's read only
 
 
 async def _turn_chunks(service: StreamingChatService, task_db: Session, turn: _Turn, messages: List[Dict[str, Any]]):
@@ -350,7 +355,9 @@ async def _turn_chunks(service: StreamingChatService, task_db: Session, turn: _T
         # PRD-221 S3/S4: the sanitized reference set rides into the turn's context_trace and the page-prior action exposure.
         page_context=turn.page_context,
         # PRD-266 US-007a (D32): the reply is heard (the app's quick-ask voice); Auto is told so.
-        spoken_mode=turn.spoken_mode, lean_request=turn.lean_request,
+        spoken_mode=turn.spoken_mode, lean_request=turn.lean_request, held_dashboard=turn.held_dashboard,
+        # PRD-300: sent from the Dashboards page by an owner or admin, the model for dashboards (api.chat_dashboards_model).
+        dashboards_model=lane.dashboards_model,
     )
     if turn.spoken_mode:
         # The prompt alone is no guarantee (modules.voice.spoken_style): the text is speechified too.
@@ -438,6 +445,7 @@ async def _chat_turn(request: ChatRequest, ctx: RequestContext, db: Session, ide
     turn_clock.mark(turn_clock.MARK_HISTORY)
     message_text = _message_text(parts)
     lane = await _turn_lane(db, ctx, request, message_text, len(history), said_before(history))
+    lane = on_the_dashboards_model(db, ctx, request, page_ctx, lane)  # PRD-300: from the Dashboards page, its model
     turn_clock.mark(turn_clock.MARK_ROUTED)
     turn_clock.note(ref=request.turnRef)
     logger.info("[chat] agent_id=%s answers the turn", lane.agent_id)
@@ -449,6 +457,7 @@ async def _chat_turn(request: ChatRequest, ctx: RequestContext, db: Session, ide
         message_text=message_text, mission_mode=bool(request.missionMode), plan_mode=bool(request.planMode),
         is_super_admin=_is_super_admin(ctx), page_context=page_ctx, spoken_mode=request.spokenMode,
         lean_request=lean_request, agent_chosen=bool(request.agentId),
+        held_dashboard=held_dashboard_of(request.heldDashboard),
     )
     # F105 (4 Nov): and it is done with here. Ending its transaction gives the pooled
     # connection back now (as api/voice_speech.py's speak does), instead of it sitting idle

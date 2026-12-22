@@ -515,8 +515,8 @@ before any of the release's ordinary resources exist.
 {{- $required := list "DATABASE_URL" "REDIS_URL" "API_KEY" "CREDENTIAL_ENCRYPTION_KEY" }}
 {{- /* OWN_MODEL_API_KEY, OWN_MODEL_EMBEDDING_API_KEY (PRD-285 US-302) and AZURE_OPENAI_API_KEY (ENT-016): optional keys of existingSecret. */}}
 {{- $optional := list "WORKER_INTERNAL_TOKEN" "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" "OWN_MODEL_API_KEY" "OWN_MODEL_EMBEDDING_API_KEY" "AZURE_OPENAI_API_KEY" }}
-{{- if and .Values.worker.enabled .Values.worker.existingSecret }}
-{{- /* The worker's own Secret must hold the token (PRD-280 US-202), so the API's must too. */}}
+{{- if .Values.worker.enabled }}
+{{- /* The worker fails closed without WORKER_INTERNAL_TOKEN, so the API Secret must carry it whenever the worker is enabled. */}}
 {{- $required = append $required "WORKER_INTERNAL_TOKEN" }}
 {{- $optional = without $optional "WORKER_INTERNAL_TOKEN" }}
 {{- end }}
@@ -596,4 +596,19 @@ Nothing when otel.enabled is false.
   value: {{ printf "k8s.pod.name=$(OTEL_POD_NAME),k8s.namespace.name=$(OTEL_POD_NAMESPACE)%s" $extra | quote }}
 {{- end }}
 {{- end }}
+{{- end }}
+
+{{/*
+The worker's command isolation (sandboxRunner): "true" when on and the worker is on. Values
+written before the key existed have none, so a missing key reads as off.
+*/}}
+{{- define "automatos.sandboxRunnerEnabled" -}}
+{{- if and .Values.worker.enabled (.Values.sandboxRunner | default dict).enabled -}}
+true
+{{- end -}}
+{{- end }}
+
+{{/* The address the worker reaches the sandbox runner at: its Service in the release's namespace. */}}
+{{- define "automatos.sandboxRunnerUrl" -}}
+{{- printf "http://%s-sandbox-runner.%s.svc:8090" (include "automatos.fullname" .) .Release.Namespace -}}
 {{- end }}

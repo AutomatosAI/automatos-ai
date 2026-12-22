@@ -125,6 +125,13 @@ describe('saveParts', () => {
     expect(outcome.message).toBe('General was not saved: Agent with this name already exists. Persona was not saved.')
   })
 
+  it('fails a part that says why it cannot be saved, with its reason, without calling it (PRD-301)', async () => {
+    const blocked = part('Look', { blocked: 'one colour pair does not read' })
+    const outcome = await saveParts([blocked, part('Persona')])
+    expect(blocked.save).not.toHaveBeenCalled()
+    expect(outcome).toEqual({ failed: ['Look'], message: 'Look was not saved: one colour pair does not read. Everything else was saved.' })
+  })
+
   it('reports nothing when everything saved', async () => {
     expect(await saveParts([part('General')])).toEqual({ failed: [], message: null })
   })

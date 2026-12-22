@@ -61,7 +61,7 @@ from .actions_power import register_power_actions  # PRD-142 Wave 4 (W4-S5)
 from .actions_autonomy import register_autonomy_actions
 from .actions_module_pages import register_module_page_actions  # PRD-288 Wave 3: Auto reads and changes a module's page
 from .actions_module_records import register_module_record_actions  # PRD-290 US-104: records an agent can use
-from .actions_dashboards import register_dashboard_actions  # PRD-300 US-113: Auto composes a dashboard
+from .actions_dashboard_manage import register_every_dashboard_action  # PRD-300: making a dashboard, and the rest
 from .actions_deliverables import register_deliverables_actions  # PRD-164 S3
 from .actions_watches import register_watch_actions  # PRD-204 S9
 from .actions_fleet import register_fleet_actions  # PRD-228: platform_fleet_status
@@ -76,6 +76,7 @@ from .actions_proactive import register_proactive_actions  # PRD-268 US-C03b: a 
 from .actions_brief import register_brief_actions  # PRD-268 US-C19d: the person's brief, in any chat
 from .actions_follow_ups import register_follow_up_actions  # PRD-268 US-C11c: Auto's follow-ups, chat only
 from .actions_replies import register_replies_actions  # PRD-268 US-C12a: reply chips, chat only
+from .actions_interview import register_interview_actions  # PRD-306: several decisions at once, as a card
 from .actions_room_asks import register_room_ask_actions  # PRD-289 Wave 2: agents ask agents, in a room
 from .actions_for_routes import register_route_actions  # PRD-299 Wave 4: so every route has an action or a reason
 
@@ -119,14 +120,15 @@ def _register_marketplace_actions(registry: ActionRegistry) -> None:
 def _register_asking_actions(registry: ActionRegistry) -> None:
     """A run reaching a person: asking the owner (PRD-225), asking Auto mid-run (PRD-229), a
     check-in's suggestion (PRD-268 US-C03b), the person's brief (PRD-268 US-C19d), Auto's
-    follow-ups (PRD-268 US-C11c), the answers Auto offers as taps (PRD-268 US-C12a), and an agent
-    asking another agent of its room (PRD-289 Wave 2)."""
+    follow-ups (PRD-268 US-C11c), the answers Auto offers as taps (PRD-268 US-C12a), several
+    decisions asked as a card (PRD-306), and an agent asking another agent of its room (PRD-289 Wave 2)."""
     register_asks_actions(registry)
     register_clarify_actions(registry)
     register_proactive_actions(registry)
     register_brief_actions(registry)
     register_follow_up_actions(registry)
     register_replies_actions(registry)
+    register_interview_actions(registry)
     register_room_ask_actions(registry)
 
 
@@ -197,7 +199,7 @@ def register_all_actions(registry: ActionRegistry) -> None:
     register_power_actions(registry)  # PRD-142 Wave 4 (W4-S5): power-mode tool
     register_autonomy_actions(registry)
     _register_module_actions(registry)  # PRD-288 W3 pages (D43), PRD-290 US-104 records
-    register_dashboard_actions(registry)  # PRD-300 US-113: offered only while DASHBOARDS_ENABLED is on
+    register_every_dashboard_action(registry)  # PRD-300 US-113: offered only while DASHBOARDS_ENABLED is on
     register_deliverables_actions(registry)  # PRD-164 S3: deliverable list/get tools
     register_watch_actions(registry)  # PRD-204 S9: watch create/list/get/cancel
     register_fleet_actions(registry)  # PRD-228: platform_fleet_status (live floor read)

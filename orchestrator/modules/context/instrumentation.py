@@ -172,10 +172,14 @@ class InstrumentedSharedContext(SharedContextPort):
         agent_id: int,
         top_k: int = 10,
         record_access: bool = True,
+        workspace_id: Optional[str] = None,
     ) -> list[dict[str, Any]]:
         start = time.monotonic()
+        kwargs: dict[str, Any] = {"record_access": record_access}
+        if workspace_id is not None:
+            kwargs["workspace_id"] = workspace_id
         results = await self._inner.query(
-            context_id, query, agent_id, top_k, record_access=record_access,
+            context_id, query, agent_id, top_k, **kwargs,
         )
         elapsed_ms = (time.monotonic() - start) * 1000
 

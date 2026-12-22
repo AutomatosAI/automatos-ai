@@ -61,7 +61,7 @@ export function WidgetWrapper({ widget, isActive }: WidgetWrapperProps) {
   // Handle unknown widget type
   if (!definition) {
     return (
-      <div onClick={handleClick} className="h-full">
+      <div onPointerDown={handleClick} onFocusCapture={handleClick} className="h-full">
         <WidgetBase
           title="Unknown Widget"
           icon={<AlertCircle className="h-4 w-4 text-destructive" />}
@@ -88,7 +88,8 @@ export function WidgetWrapper({ widget, isActive }: WidgetWrapperProps) {
   // Single render path — CSS-based fullscreen so the component never unmounts
   return (
     <div
-      onClick={!isFullscreen ? handleClick : undefined}
+      onPointerDown={!isFullscreen ? handleClick : undefined}
+      onFocusCapture={!isFullscreen ? handleClick : undefined}
       className={cn(
         "h-full",
         isFullscreen && "fixed inset-0 z-[100] bg-background flex flex-col"
@@ -103,18 +104,18 @@ export function WidgetWrapper({ widget, isActive }: WidgetWrapperProps) {
               size="icon"
               className="h-8 w-8"
               onClick={handleMinimize}
-              title="Exit fullscreen"
+              title="Exit fullscreen" aria-label="Exit fullscreen"
             >
-              <Minimize2 className="h-4 w-4" />
+              <Minimize2 className="h-4 w-4" aria-hidden="true" />
             </Button>
             <Button
               variant="ghost"
               size="icon"
               className="h-8 w-8 hover:bg-destructive/10 hover:text-destructive"
               onClick={handleClose}
-              title="Close"
+              title="Close" aria-label="Close"
             >
-              <X className="h-4 w-4" />
+              <X className="h-4 w-4" aria-hidden="true" />
             </Button>
           </div>
         </div>

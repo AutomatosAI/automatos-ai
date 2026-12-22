@@ -279,7 +279,7 @@ def _check_rights(db: Session, ctx: Any, workspace_id: UUID, changes: Mapping[st
         raise ThemeInstallError(CONFLICT, PLATFORM_OFF)
 
 
-def _writable_row(db: Session, workspace_id: UUID, user_pk: Optional[int]) -> ThemeWorkspaceSettings:
+def writable_settings_row(db: Session, workspace_id: UUID, user_pk: Optional[int]) -> ThemeWorkspaceSettings:
     """The settings row, created on the first change (a concurrent first change updates it)."""
     row = settings_row(db, workspace_id)
     if row is not None:
@@ -327,7 +327,7 @@ def apply_settings(
     """
     _check_change_shape(changes)
     _check_rights(db, ctx, workspace_id, changes)
-    row = _writable_row(db, workspace_id, user_pk)
+    row = writable_settings_row(db, workspace_id, user_pk)
     _apply_fields(row, changes)
     for install_id, version in changes.get(CHANGE_PINS) or ():
         _apply_pin(db, workspace_id, install_id, version)
@@ -349,4 +349,5 @@ __all__ = [
     "require_install_role",
     "settings_row",
     "workspace_theme_settings",
+    "writable_settings_row",
 ]

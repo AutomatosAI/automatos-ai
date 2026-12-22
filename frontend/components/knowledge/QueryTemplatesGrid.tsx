@@ -168,8 +168,8 @@ export function QueryTemplatesGrid({ templates: initialTemplates, selectedSource
                 className="pl-10"
               />
             </div>
-            <Button variant="outline" size="icon">
-              <Filter className="h-4 w-4" />
+            <Button aria-label="Filter templates" variant="outline" size="icon">
+              <Filter className="h-4 w-4" aria-hidden="true" />
             </Button>
           </div>
 
@@ -236,7 +236,7 @@ export function QueryTemplatesGrid({ templates: initialTemplates, selectedSource
                 <div className="flex items-center justify-between text-sm text-muted-foreground">
                   <span>Used {template.usage_count} times</span>
                   <div className="flex gap-1">
-                    <Button
+                    <Button aria-label="Copy SQL template"
                       variant="ghost"
                       size="sm"
                       onClick={(e) => {
@@ -245,9 +245,9 @@ export function QueryTemplatesGrid({ templates: initialTemplates, selectedSource
                         toast.success('SQL copied!')
                       }}
                     >
-                      <Copy className="h-3 w-3" />
+                      <Copy className="h-3 w-3" aria-hidden="true" />
                     </Button>
-                    <Button
+                    <Button aria-label="Run query template"
                       variant="ghost"
                       size="sm"
                       onClick={(e) => {
@@ -255,7 +255,7 @@ export function QueryTemplatesGrid({ templates: initialTemplates, selectedSource
                         setSelectedTemplate(template)
                       }}
                     >
-                      <Play className="h-3 w-3" />
+                      <Play className="h-3 w-3" aria-hidden="true" />
                     </Button>
                   </div>
                 </div>

@@ -203,11 +203,15 @@ describe('/settings (US-301)', () => {
     expect(world.replace).not.toHaveBeenCalled()
   })
 
-  it('shows the list first on a phone, with no section open', async () => {
+  it('shows the list first on a phone, with no section open, scrollable inside fullBleed', async () => {
     world.phone = true
     show(<SettingsPage />)
 
-    expect(await screen.findByTestId('settings-phone-list')).toBeInTheDocument()
+    const phoneList = await screen.findByTestId('settings-phone-list')
+    expect(phoneList).toBeInTheDocument()
+    expect(phoneList.className).toContain('flex-1')
+    expect(phoneList.className).toContain('min-h-0')
+    expect(phoneList.className).toContain('overflow-y-auto')
     expect(screen.queryByTestId('settings-section')).toBeNull()
     expect(rows().some((row) => row.hasAttribute('aria-current'))).toBe(false)
     expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument()
@@ -249,15 +253,17 @@ describe('the edition, from the server (US-213)', () => {
     expect(await screen.findByTestId('body-profile')).toBeInTheDocument()
   })
 
-  it('draws the groups the edition read gives: a local operator has Platform and Session mode, no Billing or Developer', async () => {
+  it('draws the groups the edition read gives: a local operator has Platform, Session mode and API keys, no Billing', async () => {
     world.edition = LOCAL_ANSWER
     world.isAdmin = true
     show(<SettingsPage />)
 
     await screen.findByTestId('body-profile')
     expect(screen.getAllByTestId('settings-group').map((group) => group.getAttribute('data-group')))
-      .toEqual(['you', 'workspace', 'connections', 'platform'])
+      .toEqual(['you', 'workspace', 'connections', 'developer', 'platform'])
     expect(rowOf('session-mode')).toBeDefined()
+    expect(rowOf('api-keys')).toBeDefined()
+    expect(rowOf('webhooks')).toBeUndefined()
     expect(rowOf('billing')).toBeUndefined()
   })
 })

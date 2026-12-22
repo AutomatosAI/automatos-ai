@@ -27,6 +27,7 @@ from services.dashboards.audit import (
     DASHBOARD_CHANGED, DASHBOARD_DELETED, DASHBOARD_MADE, audit, versions_named,
 )
 from services.dashboards.checks import checked_version
+from services.dashboards.makers import maker_of
 from services.dashboards.versions import store_version
 from services.module_host.module_pages import UNFIT, PageCaller, PageProblem
 
@@ -87,7 +88,17 @@ def make_dashboard(db: Session, caller: PageCaller, new: NewDashboard) -> Dict[s
     title, audience = checked_title(new.title), checked_audience(new.audience)
     described_as = checked_described_as(new.described_as)
     dashboard_id = uuid.uuid4()
-    checked = checked_version(db, caller.workspace_id, dashboard_id, new.document, new.note)
+    from services.dashboards.telemetry.agent_datasources import calling_agent_id_of
+
+    checked = checked_version(
+        db,
+        caller.workspace_id,
+        dashboard_id,
+        new.document,
+        new.note,
+        agent_id=calling_agent_id_of(caller),
+        maker=maker_of(caller) is not None,
+    )
     made = now()
     dashboard = Dashboard(id=dashboard_id, workspace_id=caller.workspace_id, title=title, described_as=described_as,
                           audience=audience, made_by_auto=bool(new.made_by_auto), created_by=caller.user_id,
@@ -124,8 +135,25 @@ def change_dashboard(db: Session, caller: PageCaller, dashboard_id: Any, title: 
 def delete_dashboard(db: Session, caller: PageCaller, dashboard_id: Any) -> Dict[str, Any]:
     """Delete the dashboard, all its versions and its stored feed values, a manager's act. Answers
     ``{"deleted": <its id>, "versions": <how many versions went>}``."""
+    from services.dashboards.feed_rows import utc_now
+    from services.dashboards.telemetry.threshold_alerts import resolve_firing_alert_row
+
     dashboard = dashboard_to_change(db, caller, dashboard_id)
     check_author_known(caller)
+    now = utc_now()
+    locked_rows = (
+        db.query(DashboardFeedValue)
+        .filter(
+            DashboardFeedValue.workspace_id == dashboard.workspace_id,
+            DashboardFeedValue.dashboard_id == dashboard.id,
+        )
+        .order_by(DashboardFeedValue.feed_key)
+        .with_for_update()
+        .all()
+    )
+    for fv in locked_rows:
+        if fv.alert_status == "firing":
+            resolve_firing_alert_row(db, fv, now, reason="Dashboard deleted.")
     versions = (db.query(PageDocument)
                 .filter(PageDocument.workspace_id == dashboard.workspace_id,
                         PageDocument.owner_kind == PAGE_OWNER_DASHBOARD,

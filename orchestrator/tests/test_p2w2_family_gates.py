@@ -62,8 +62,9 @@ REPRESENTATIVES = [
     ("S4", "api/missions.py", r'"/approval-policy"', "workspace:manage", "admin"),
     # ---- S5 · content plane (documents, knowledge, deliverables) ----------
     ("S5", "api/documents.py", r'"/upload"', "documents:create", "editor"),
-    # C.2's marquee consequence dies here: deliverable delete is owner/admin.
-    ("S5", "api/deliverables.py", r'"/\{deliverable_id\}"', "documents:delete", "admin"),
+    # PRD-304 Wave 2: route-level check enforces documents:delete (owner/admin) OR
+    # editor deleting their own unshared draft deliverable; viewer stays 403 at gate.
+    ("S5", "api/deliverables.py", r'"/\{deliverable_id\}"', "documents:create", "editor"),
     ("S5", "api/documents.py", r'"/\{document_id\}"', "documents:delete", "admin"),
     ("S5", "api/knowledge_graph.py", r'"/graph/build"', "knowledge:create", "editor"),
     ("S5", "api/knowledge_graph.py", r'"/graph"', "knowledge:delete", "admin"),

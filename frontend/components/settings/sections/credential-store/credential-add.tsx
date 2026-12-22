@@ -23,6 +23,7 @@ import { ADD_LINE, ADD_TITLE, CREATE, CREATING, DONE, NO_TYPES, RETRY, TYPES_FAI
 import { bridgeNoteOf, type BridgeNote } from './credential-commands'
 import { AddMeta } from './add-meta'
 import { openCredentialHref } from './credential-list-row'
+import { ExternalSourceFields, SourceKindSelector } from './external-source-fields'
 import { useAddForm } from './use-add-form'
 import { useCredentialTypes, useRefreshCredentials } from './use-credentials'
 
@@ -52,7 +53,20 @@ function AddForm({ types }: { readonly types: readonly CredentialType[] }) {
     <form onSubmit={(event) => { event.preventDefault(); void form.create() }} className="flex flex-col gap-4" data-testid="credential-add-form">
       <SettingsCard alwaysOpen title={ADD_TITLE} description={ADD_LINE} testId="credential-add">
         <AddMeta form={form} types={types} />
-        {form.type && <AddFields type={form.type} data={form.values.data} onChange={form.setField} />}
+        <SourceKindSelector value={form.values.sourceKind} onChange={(sourceKind) => form.set({ sourceKind })} />
+        {form.type && form.values.sourceKind === 'internal_encrypted' && (
+          <AddFields type={form.type} data={form.values.data} onChange={form.setField} />
+        )}
+        {form.values.sourceKind !== 'internal_encrypted' && (
+          <ExternalSourceFields
+            sourceKind={form.values.sourceKind}
+            type={form.type}
+            external={form.values.external}
+            plainData={form.values.data}
+            onChangeExternal={form.setExternal}
+            onChangePlain={(name, val) => form.setField(name, val)}
+          />
+        )}
       </SettingsCard>
       <RefusedLine save={form.save} />
       <div><Button type="submit" className={PART_BUTTON} disabled={form.save.phase === 'saving'}>{form.save.phase === 'saving' ? CREATING : CREATE}</Button></div>

@@ -42,6 +42,7 @@ from __future__ import annotations
 from typing import Any, Dict, Tuple
 
 from services.session_data_tools import DATA_TOOL_SPECS, project_answer
+from services.session_dashboard_tools import DASHBOARD_TOOL_SPECS
 from services.session_socials_tools import SOCIAL_TOOL_SPECS
 from services.session_tool_scope import forward, object_schema as _schema
 
@@ -378,5 +379,7 @@ WORK_TOOL_SPECS: Tuple[Dict[str, Any], ...] = (
     LIST_MISSIONS_SPEC, GET_MISSION_SPEC, SEARCH_MISSION_FINDINGS_SPEC,
 )
 # Every grouped tool, in the catalogue's order (data, graph, documents, playbooks,
-# reports, missions, socials): ``session_tools`` appends these after its core tools.
-GROUP_TOOL_SPECS: Tuple[Dict[str, Any], ...] = DATA_TOOL_SPECS + WORK_TOOL_SPECS + SOCIAL_TOOL_SPECS
+# reports, missions, socials, then the opt-in dashboards): ``session_tools`` appends these after its core tools.
+GROUP_TOOL_SPECS: Tuple[Dict[str, Any], ...] = (
+    DATA_TOOL_SPECS + WORK_TOOL_SPECS + SOCIAL_TOOL_SPECS + DASHBOARD_TOOL_SPECS
+)

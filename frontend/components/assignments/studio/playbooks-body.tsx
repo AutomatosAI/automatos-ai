@@ -445,13 +445,13 @@ function ListView({
       <table className="act-table">
         <thead>
           <tr>
-            <th style={{ width: 38 }}></th>
+            <th style={{ width: 38 }}><span className="sr-only">Icon</span></th>
             <th>Playbook</th>
             <th style={{ width: 160 }}>Trigger</th>
             <th style={{ width: 70, textAlign: 'right' }}>Steps</th>
             <th style={{ width: 80, textAlign: 'right' }}>Runs</th>
             <th style={{ width: 90, textAlign: 'right' }}>Success</th>
-            <th style={{ width: 250 }}></th>
+            <th style={{ width: 250 }}><span className="sr-only">Actions</span></th>
           </tr>
         </thead>
         <tbody>
@@ -464,7 +464,15 @@ function ListView({
             return (
               <tr
                 key={String(p.template_id || p.id)}
-                onClick={() => onRun(p)}
+                onClick={(e) => {
+                  if (
+                    (e.target as HTMLElement).closest('button, a, input, select, textarea, [role="button"], [role="menuitem"]') ||
+                    window.getSelection()?.toString()
+                  ) {
+                    return
+                  }
+                  onRun(p)
+                }}
               >
                 <td>
                   <span
@@ -483,7 +491,13 @@ function ListView({
                   </span>
                 </td>
                 <td>
-                  <div className="nm">{p.name || 'Untitled'}</div>
+                  <button
+                    type="button"
+                    onClick={() => onRun(p)}
+                    className="nm block text-left rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+                  >
+                    {p.name || 'Untitled'}
+                  </button>
                   {p.description && (
                     <div
                       style={{

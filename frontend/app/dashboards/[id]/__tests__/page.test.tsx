@@ -3,8 +3,8 @@
  * it is the app's normal not-found, as /dashboards is. It opens the dashboard its address names.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
-import type { ReactNode } from 'react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { useState, type ReactNode } from 'react'
 
 import { LOADING_DASHBOARD } from '@/lib/dashboards/labels'
 
@@ -21,7 +21,17 @@ const notFound = vi.hoisted(() => vi.fn(() => {
 vi.mock('next/navigation', () => ({ notFound, useParams: () => state.params }))
 vi.mock('@/components/layout/main-layout', () => ({ MainLayout: ({ children }: { children: ReactNode }) => <main>{children}</main> }))
 vi.mock('@/components/dashboards/open/open-dashboard', () => ({
-  OpenDashboard: ({ id }: { id: string }) => <p>dashboard {id}</p>,
+  OpenDashboard: function OpenDashboard({ id }: { id: string }) {
+    // Stands in for the page's own state (editing, a held change, attached tiles).
+    const [editing, setEditing] = useState(false)
+    return (
+      <div>
+        <p>dashboard {id}</p>
+        <button type="button" onClick={() => setEditing(true)}>Edit</button>
+        {editing && <p>editing</p>}
+      </div>
+    )
+  },
 }))
 vi.mock('@/components/workspace-provider', () => ({
   useWorkspace: () => ({ workspace: state.workspace, isLoading: state.isLoading, error: state.error, refreshWorkspace: vi.fn() }),
@@ -58,5 +68,16 @@ describe('a dashboard’s page', () => {
     state.error = new Error('boom')
     render(<DashboardPage />)
     expect(screen.getByRole('alert')).toBeInTheDocument()
+  })
+
+  it('starts the next dashboard afresh when the address names another one, so editing never carries over', () => {
+    state.workspace = { id: 'w1', name: 'Acme', role: 'owner', dashboards: true }
+    const { rerender } = render(<DashboardPage />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(screen.getByText('editing')).toBeInTheDocument()
+    state.params = { id: 'd-2' }
+    rerender(<DashboardPage />)
+    expect(screen.getByText('dashboard d-2')).toBeInTheDocument()
+    expect(screen.queryByText('editing')).toBeNull()
   })
 })

@@ -78,7 +78,7 @@ export function AnalyticsPage() {
             {isSuperAdmin && <AdminWorkspaceSwitcher onWorkspaceChange={handleWorkspaceChange} />}
 
             <Select value={timeRange} onValueChange={setTimeRange}>
-              <SelectTrigger className="w-28 bg-secondary/50">
+              <SelectTrigger aria-label="Time range" className="w-28 bg-secondary/50">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>

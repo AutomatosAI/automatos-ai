@@ -39,6 +39,10 @@ ROOM_ASK_REFUSED = "room:ask_refused"
 ROOM_ASK_TIMED_OUT = "room:ask_timed_out"
 ACTOR_AGENT = "agent"
 ACTOR_SYSTEM = "system"
+# PRD-303: a product's server key changes its rooms; the row names the key, never a person
+# (``modules.tools.discovery.team_key_writes``' shape: ``actor_type`` api_key, ``asked_by`` sdk:<key id>).
+ACTOR_KEY = "api_key"
+KEY_PRINCIPAL = "sdk:{key_id}"
 ROOM_RESOURCE = "room"
 NOT_SAVED = "That change to the room could not be saved. Try again."
 
@@ -60,6 +64,19 @@ def commit_audited(db: Any, room: Any, *, actor_user_id: Optional[int], action: 
     entry = AuditService(db).log(
         workspace_id=str(room.workspace_id), user_id=actor_user_id, action=action,
         resource_type=ROOM_RESOURCE, resource_id=str(room.id), resource_name=room.title, details=dict(details),
+    )
+    if entry is None:
+        raise RoomNotSaved(NOT_SAVED)
+
+
+def commit_key_audited(db: Any, room: Any, *, api_key_id: Any, action: str, details: Mapping[str, Any]) -> None:
+    """Write a product room change's audit row, made by a server key (PRD-303), and commit it with the change;
+    ``RoomNotSaved`` when it failed (the change is rolled back with it). ``details`` hold ids only, never a
+    display name or a message's text."""
+    entry = AuditService(db).log(
+        workspace_id=str(room.workspace_id), user_id=None, action=action, resource_type=ROOM_RESOURCE,
+        resource_id=str(room.id), resource_name=room.title,
+        details={**dict(details), "asked_by": KEY_PRINCIPAL.format(key_id=api_key_id)}, actor_type=ACTOR_KEY,
     )
     if entry is None:
         raise RoomNotSaved(NOT_SAVED)
@@ -105,6 +122,7 @@ def commit_crew_audited(
 
 __all__ = [
     "ACTOR_AGENT",
+    "ACTOR_KEY",
     "ACTOR_SYSTEM",
     "NOT_SAVED",
     "ROOM_AGENT_ASKED",
@@ -131,5 +149,6 @@ __all__ = [
     "ROOM_WATCH_SET",
     "RoomNotSaved",
     "commit_audited",
+    "commit_key_audited",
     "member_detail",
 ]

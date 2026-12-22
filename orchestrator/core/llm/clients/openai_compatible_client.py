@@ -36,6 +36,7 @@ from core.llm.web_citations import citations_from_annotations, sources_markdown 
 from core.llm.clients.search_recovery import SearchRecoveringClient  # F264
 from core.llm.no_key import no_key_sentence
 from core.llm import own_server_errors
+from core.llm.own_server_messages import system_first
 
 logger = logging.getLogger(__name__)
 
@@ -456,7 +457,10 @@ class OpenAICompatibleProvider(BaseLLMProvider):
 
     def _base_kwargs(self, messages: List[Dict[str, str]]) -> Dict[str, Any]:
         """PRD-256 US-008: the shared chat request, sampling only for a model that
-        takes it (``accepts_sampling_params``: no temperature to a Claude 4.6+ id)."""
+        takes it (``accepts_sampling_params``: no temperature to a Claude 4.6+ id). Your own model server
+        gets its system text only at the start (``own_server_messages.system_first``)."""
+        if getattr(getattr(self, "spec", None), "kind", None) == registry.KIND_OWN:
+            messages = system_first(messages)
         return chat_kwargs(self.config, messages, sampling=accepts_sampling_params(self.config.model),
                            completion_tokens=False)
 

@@ -9,11 +9,11 @@ In this order, the first that fails answers:
 4. The action is not in the action cache for that app: ``failed``.
 5. It does not only read by the read rule (``read_rule.read_only_problem``: the provider's change mark on the
    cached row's ``tags``, a change verb in its name, or a name that does not begin with a read word after its
-   app's name): ``failed``.
+   app's name and carries no read mark in those ``tags``): ``failed``.
 6. Its parameters, with every time word resolved at this moment (Shapes' ``resolved_params``), do not pass the
    action's cached input schema: ``failed``, naming the parameter.
 
-The cached input schema (``composio_actions_cache.parameters``) is the JSON Schema of the action's arguments that
+The cached input schema (``ComposioActionCache.input_schema``) is the JSON Schema of the action's arguments that
 Composio gives with each tool, in OpenAI's function-calling form: ``{"type": "object", "properties": {...},
 "required": [...]}``, or ``{}`` when the sync had none for it. It is checked with ``jsonschema``'s Draft 2020-12
 validator, as partner packs' arguments are (``modules/tools/partner/request.py``). ``{}`` takes anything. A stored
@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timezone
-from typing import Any, Mapping, Optional
+from typing import Any, Dict, Mapping, Optional
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError, ValidationError, best_match
@@ -76,7 +76,16 @@ def _validator(app: str, action: str, schema: Any) -> Optional[Draft202012Valida
         logger.warning("[dashboards] the cached input schema of %s %s is not a schema; its feed is let through",
                        app, action, exc_info=True)
         return None
-    return Draft202012Validator(schema)
+    return Draft202012Validator(_asking_only_what_has_no_default(schema))
+
+
+def _asking_only_what_has_no_default(schema: Mapping[str, Any]) -> Dict[str, Any]:
+    """``schema`` without the required parameters that have a default: the provider fills those in itself."""
+    required, known = schema.get(REQUIRED), schema.get("properties")
+    if not isinstance(required, list) or not isinstance(known, Mapping):
+        return dict(schema)
+    filled = {name for name, node in known.items() if isinstance(node, Mapping) and node.get("default") is not None}
+    return {**schema, REQUIRED: [name for name in required if name not in filled]}
 
 
 def _first_error(validator: Draft202012Validator, app: str, action: str,
@@ -148,7 +157,7 @@ def tool_problem(db: Session, workspace_id: Any, feed: Feed, now: Optional[datet
     not_a_read = read_only_problem(action, app, row.tags)
     if not_a_read is not None:
         return _problem(STATUS_FAILED, NOT_A_READ, problem=not_a_read, **named)
-    return params_problem(feed, row.parameters, now or datetime.now(timezone.utc))
+    return params_problem(feed, row.input_schema, now or datetime.now(timezone.utc))
 
 
 __all__ = ["params_problem", "tool_problem"]

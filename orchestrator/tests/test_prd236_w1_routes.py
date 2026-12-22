@@ -586,7 +586,19 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # 2026-12-11 (PRD-300 W2 US-220): prd300_w2_module_pages_a2ui_20261211 chains onto that revision — converts a module's stored page versions from automatos-page/v1 to A2UI 1.0 messages; the guard follows it.
     prd300_w2_module_pages_a2ui = (versions / "prd300_w2_module_pages_a2ui_20261211.py").read_text()
     assert 'down_revision = "prd300_w2_feed_tried_at_20261211"' in prd300_w2_module_pages_a2ui
-    assert 'EXPECTED_HEAD = "prd300_w2_module_pages_a2ui_20261211"' in guard
+    # 2026-12-12 (PRD-273 Wave 2): prd273_w2_workspace_import_sources chains onto that revision — workspace_import_sources idempotency map.
+    prd273_w2_import = (versions / "prd273_w2_workspace_import_sources.py").read_text()
+    assert 'down_revision = "prd300_w2_module_pages_a2ui_20261211"' in prd273_w2_import
+    # 2026-12-12 (PRD-301 US-104): prd301_studio_look_20261212 chains onto prd273_w2_workspace_import_sources — theme_workspace_settings.studio_look and studio_look_locks, a workspace's Studio look and its locks; the guard follows it.
+    prd301_studio_look = (versions / "prd301_studio_look_20261212.py").read_text()
+    assert 'down_revision = "prd273_w2_workspace_import_sources"' in prd301_studio_look
+    # 2026-12-13 (GDPR erasure audit persistence): gdpr_audit_logs_ws_nullable_20261213 chains onto prd301_studio_look_20261212 — audit_logs.workspace_id nullable with governance CHECK.
+    gdpr_audit_ws = (versions / "gdpr_audit_logs_ws_nullable_20261213.py").read_text()
+    assert 'down_revision = "prd301_studio_look_20261212"' in gdpr_audit_ws
+    # 2026-12-13 (PRD-303 US-C1): prd303_end_users_in_rooms_20261213 chains onto gdpr_audit_logs_ws_nullable_20261213 — a product's end user as a room member (chat_members.end_user_record_id, display_name) and as a message's author (messages.author_end_user_record_id), ck_chat_members_one_member widened to one of three; the guard follows it.
+    prd303_end_users_in_rooms = (versions / "prd303_end_users_in_rooms_20261213.py").read_text()
+    assert 'down_revision = "gdpr_audit_logs_ws_nullable_20261213"' in prd303_end_users_in_rooms
+    assert 'EXPECTED_HEAD = "prd311_w1_allow_agent_read_20261216"' in guard
 
 
 def test_orm_row_is_keyed_by_route():

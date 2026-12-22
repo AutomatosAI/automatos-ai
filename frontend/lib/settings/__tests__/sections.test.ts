@@ -36,13 +36,13 @@ const accessList = (who: SettingsPerson) => settingsSectionsFor(who).map(({ sect
 const groupsOf = (who: SettingsPerson) => settingsGroupsFor(who).map((group) => group.label)
 const idsOf = (who: SettingsPerson) => settingsSectionsFor(who).map(({ section }) => section.id)
 
-const YOU_EDIT = ['profile:edit', 'notifications:edit', 'phones-devices:edit', 'theme:edit']
+const YOU_EDIT = ['profile:edit', 'notifications:edit', 'phones-devices:edit', 'theme:edit', 'look:edit']
 const PLATFORM = ['prompts', 'limits', 'logging', 'blocked-actions', 'icons']
 
 describe('the sections (§4.1)', () => {
-  it('lists the 24 sections in the five groups, in order', () => {
+  it('lists the 27 sections in the five groups, in order', () => {
     expect(SETTINGS_SECTIONS.map((section) => section.id)).toEqual([...SETTINGS_SECTION_IDS])
-    expect(SETTINGS_SECTION_IDS).toHaveLength(24)
+    expect(SETTINGS_SECTION_IDS).toHaveLength(27)
     const groups = SETTINGS_SECTIONS.map((section) => section.group)
     expect([...new Set(groups)]).toEqual([...SETTINGS_GROUP_IDS])
   })
@@ -62,7 +62,7 @@ describe('who has which section (§4.1, D20, D29)', () => {
     (role) => {
       expect(accessList(person(role))).toEqual([
         ...YOU_EDIT,
-        'auto:read', 'models:read', 'modules:read', 'themes:read',
+        'auto:read', 'models:read', 'modules:read', 'themes:read', 'workspace-look:read',
         'channels:read', 'voice:read', 'socials:read',
       ])
       expect(groupsOf(person(role))).toEqual(['You', 'Workspace', 'Connections'])
@@ -72,16 +72,19 @@ describe('who has which section (§4.1, D20, D29)', () => {
   it.each(['owner', 'admin'] as const)('a hosted %s has You, Workspace, Connections and Developer, all to change', (role) => {
     expect(accessList(person(role))).toEqual([
       ...YOU_EDIT,
-      'auto:edit', 'models:edit', 'modules:edit', 'themes:edit', 'billing:edit',
+      'auto:edit', 'models:edit', 'modules:edit', 'themes:edit', 'workspace-look:edit', 'billing:edit',
+      'move-workspace:edit',
       'channels:edit', 'credentials:edit', 'voice:edit', 'socials:edit',
       'api-keys:edit', 'webhooks:edit', 'widget:edit',
     ])
     expect(groupsOf(person(role))).toEqual(['You', 'Workspace', 'Connections', 'Developer'])
   })
 
-  it('the operator of a local install has every group but Developer, no Billing, and Session mode', () => {
-    expect(groupsOf(LOCAL_OPERATOR)).toEqual(['You', 'Workspace', 'Connections', 'Platform'])
+  it('a local install’s operator has every group, Developer with API keys alone, no Billing, and Session mode', () => {
+    expect(groupsOf(LOCAL_OPERATOR)).toEqual(['You', 'Workspace', 'Connections', 'Developer', 'Platform'])
     expect(idsOf(LOCAL_OPERATOR)).not.toContain('billing')
+    const developer = settingsSectionsFor(LOCAL_OPERATOR).filter(({ section }) => section.group === 'developer')
+    expect(developer.map(({ section }) => section.id)).toEqual(['api-keys'])
     const platform = settingsSectionsFor(LOCAL_OPERATOR).filter(({ section }) => section.group === 'platform')
     expect(platform.map(({ section }) => section.id)).toEqual([...PLATFORM, 'session-mode', 'about'])
     expect(accessList(LOCAL_OPERATOR).every((entry) => entry.endsWith(':edit'))).toBe(true)
@@ -114,11 +117,12 @@ describe('who has which section (§4.1, D20, D29)', () => {
       ...LOCAL_OPERATOR, hosted: { cloudSyncOn: true },
       edition: { billing: false, sessionMode: false, cloudSync: false, developer: false, multiPerson: false, profileEditable: false, ...fact },
     })
-    const gated = ['billing', 'api-keys', 'webhooks', 'widget', 'session-mode', 'cloud-sync']
+    const gated = ['billing', 'webhooks', 'widget', 'session-mode', 'cloud-sync']
     const gatedIn = (who: SettingsPerson) => idsOf(who).filter((id) => gated.includes(id))
     expect(gatedIn(only({}))).toEqual([])
     expect(gatedIn(only({ billing: true }))).toEqual(['billing'])
-    expect(gatedIn(only({ developer: true }))).toEqual(['api-keys', 'webhooks', 'widget'])
+    expect(gatedIn(only({ developer: true }))).toEqual(['webhooks', 'widget'])
+    expect(idsOf(only({}))).toContain('api-keys')
     expect(gatedIn(only({ sessionMode: true }))).toEqual(['session-mode'])
     expect(gatedIn(only({ cloudSync: true }))).toEqual(['cloud-sync'])
   })
@@ -132,6 +136,7 @@ describe('who has which section (§4.1, D20, D29)', () => {
     const everything = { ...HOSTED, sessionMode: true, cloudSync: true }
     const viewer = person('viewer', { edition: everything, hosted: { cloudSyncOn: true } })
     expect(idsOf(viewer)).not.toContain('billing')
+    expect(idsOf(viewer)).not.toContain('move-workspace')
     expect(idsOf(viewer)).not.toContain('api-keys')
     expect(idsOf(viewer)).not.toContain('session-mode')
   })

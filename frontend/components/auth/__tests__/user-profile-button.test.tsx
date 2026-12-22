@@ -80,7 +80,8 @@ describe('UserProfileButton (PRD-233 S6)', () => {
     const { UserProfileButton } = await loadButton('local')
     render(<UserProfileButton />)
 
-    const link = await screen.findByRole('link', { name: /your profile/i })
+    const link = await screen.findByRole('link', { name: /^Local Operator, your profile$/i })
+    expect(link).toHaveAccessibleName('Local Operator, your profile')
     expect(link).toHaveAttribute('href', '/settings/profile')
     expect(await screen.findByText('Local Operator')).toBeInTheDocument()
     expect(link).toHaveTextContent('LO')
@@ -88,12 +89,35 @@ describe('UserProfileButton (PRD-233 S6)', () => {
     expect(clerkUseUserMock).not.toHaveBeenCalled()
   })
 
+  it('local: marks avatar image decorative while keeping operator label first in accessible name', async () => {
+    getProfileMock.mockResolvedValue({
+      edition: 'local',
+      editable: true,
+      id: 1,
+      email: 'local@automatos.local',
+      name: 'Local Operator',
+      username: 'local',
+      avatar_url: 'https://example.test/avatar.png',
+      system_role: 'super_admin',
+      email_note: '',
+    })
+    const { UserProfileButton } = await loadButton('local')
+    const { container } = render(<UserProfileButton />)
+
+    const link = await screen.findByRole('link', { name: /^Local Operator, your profile$/i })
+    expect(link).toHaveAccessibleName('Local Operator, your profile')
+    const img = container.querySelector('img')
+    expect(img).not.toBeNull()
+    expect(img).toHaveAttribute('alt', '')
+  })
+
   it('local: still links to the profile when the API fails (no name yet)', async () => {
     getProfileMock.mockRejectedValue(new Error('offline'))
     const { UserProfileButton } = await loadButton('local')
     render(<UserProfileButton />)
 
-    const link = await screen.findByRole('link', { name: /your profile/i })
+    const link = await screen.findByRole('link', { name: /^Operator, your profile$/i })
+    expect(link).toHaveAccessibleName('Operator, your profile')
     expect(link).toHaveAttribute('href', '/settings/profile')
     expect(link).toHaveTextContent('Operator')
   })

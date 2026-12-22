@@ -77,8 +77,8 @@ export function AgentConfirmDeleteModal({
               <Trash2 className="w-5 h-5 text-[hsl(var(--destructive))]" />
               <span>Confirm Delete</span>
             </CardTitle>
-            <Button variant="ghost" size="icon" onClick={onClose}>
-              <X className="w-5 h-5" />
+            <Button aria-label="Close" variant="ghost" size="icon" onClick={onClose}>
+              <X className="w-5 h-5" aria-hidden="true" />
             </Button>
           </CardHeader>
           

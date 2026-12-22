@@ -13,8 +13,8 @@
 * The output budget is enlarged once: by the catalogue's own allowance for a model it already treats
   as thinking, never a second time.
 * A failover clone keeps the level, and the rule is asked again for the model it calls.
-* Only a workspace's own Auto row gives activation a level: no other agent gets one, on the
-  orchestrator seat or off it.
+* Every agent's own level reaches activation, Auto's and any other's, on the orchestrator seat or off
+  it (D26 as the owner amended it on 18 Dec 2026); an agent with no level stored gets none.
 
 No database: the catalogue read is replaced, and each provider's SDK client is a stub that keeps what
 it was sent.
@@ -278,7 +278,7 @@ def test_a_failover_clone_keeps_the_level_and_asks_again_for_its_model():
     assert reasoning_request.effort_for(dataclasses.replace(leveled, model=MARKED)) == "high"
 
 
-# ── only Auto ────────────────────────────────────────────────────────────────
+# ── every agent ──────────────────────────────────────────────────────────────
 
 
 def _agent(*, auto: bool, level="high", name="Auto"):
@@ -303,14 +303,20 @@ def test_a_workspaces_own_auto_carries_its_level(factory):
 
 
 @pytest.mark.parametrize("seat", [{"use_orchestrator_llm": True}, {"force_llm_tier": "orchestrator_llm"}, {}])
-def test_no_other_agent_gets_a_level_on_the_seat_or_off_it(factory, seat):
-    other = _agent(auto=False, name="Planner")
+def test_every_other_agent_carries_its_own_level_on_the_seat_or_off_it(factory, seat):
+    other = _agent(auto=False, name="Planner", level="low")
     built = factory._activation_llm_config(other, 2, seat.get("use_orchestrator_llm", False),
                                            seat.get("force_llm_tier"), workspace_id=WS)
-    assert built.get("thinking_level") is None
+    assert built["thinking_level"] == "low"
 
 
-def test_activation_puts_autos_level_on_its_managers_config(factory, monkeypatch):
+@pytest.mark.parametrize("configuration", [{}, None, {"thinking_level": None}])
+def test_an_agent_with_no_level_stored_carries_none(factory, configuration):
+    other = NS(name="Planner", is_system_agent=False, slug="planner", workspace_id=WS, configuration=configuration)
+    assert factory._activation_llm_config(other, 2, False, None, workspace_id=WS)["thinking_level"] is None
+
+
+def test_activation_puts_each_agents_level_on_its_managers_config(factory, monkeypatch):
     from core.llm.key_resolver import ResolvedKey
 
     key = ResolvedKey(api_key="sk-or-test", source="platform", is_byok=False, provider="openrouter")
@@ -324,8 +330,14 @@ def test_activation_puts_autos_level_on_its_managers_config(factory, monkeypatch
     manager, _, _ = asyncio.run(factory._activation_llm_manager(built, _agent(auto=True), 1, WS))
     assert manager.config.reasoning_effort == "high" and manager.config.max_tokens > 4000
 
-    other = factory._activation_llm_config(_agent(auto=False, name="Planner"), 2, True, None, workspace_id=WS)
-    manager, _, _ = asyncio.run(factory._activation_llm_manager(other, _agent(auto=False), 2, WS))
+    planner = _agent(auto=False, name="Planner", level="medium")
+    other = factory._activation_llm_config(planner, 2, False, None, workspace_id=WS)
+    manager, _, _ = asyncio.run(factory._activation_llm_manager(other, planner, 2, WS))
+    assert manager.config.reasoning_effort == "medium" and manager.config.max_tokens > 4000
+
+    plain = _agent(auto=False, name="Scribe", level=None)
+    unset = factory._activation_llm_config(plain, 3, False, None, workspace_id=WS)
+    manager, _, _ = asyncio.run(factory._activation_llm_manager(unset, plain, 3, WS))
     assert manager.config.reasoning_effort is None and manager.config.max_tokens == 4000
 
 

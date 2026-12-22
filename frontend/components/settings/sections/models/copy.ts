@@ -61,6 +61,19 @@ export function newKeyRefused(message: string): string {
   return `The new key did not work, so the old key stays: ${message}`
 }
 
+/** Save address, with a key saved and none typed: a saved key is never sent to an address it was not saved with. */
+export const ADDRESS_NEEDS_THE_KEY =
+  'This address has a saved key. To change the address, choose Replace, type the key again and save both. For a server that needs no key, remove the saved key first.'
+
+/** Your own server's address saved with no key, when its check failed: no key was sent, so none is blamed. */
+export function addressSavedButFailed(message: string): string {
+  return `The address was saved with no key but did not pass its check, so it is not used: ${message}`
+}
+
+export function newAddressRefused(message: string): string {
+  return `The address was sent with no key and did not work, so nothing was changed: ${message}`
+}
+
 export function addressLine(label: string, address: string): string {
   return `${label}: ${address}`
 }

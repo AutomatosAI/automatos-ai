@@ -29,7 +29,7 @@ export function McpConnectorsSection() {
         </div>
         <button
           type="button"
-          onClick={() => state.setShowForm((v) => !v)}
+          onClick={state.toggleAddForm}
           className="inline-flex items-center gap-1.5 rounded-md bg-primary px-3 py-1.5 text-xs font-medium text-primary-foreground hover:opacity-90"
         >
           <Plus className="h-3.5 w-3.5" />
@@ -48,23 +48,32 @@ export function McpConnectorsSection() {
           slug={state.slug}
           displayName={state.displayName}
           endpointUrl={state.endpointUrl}
+          credentialId={state.credentialId}
+          credentials={state.credentials}
+          agents={state.agents}
           allowToolsInput={state.allowToolsInput}
           agentsInput={state.agentsInput}
           trustHints={state.trustHints}
+          readOnlyTools={state.readOnlyTools}
+          editing={state.editing !== null}
           busy={state.busy}
           onSlugChange={state.setSlug}
           onDisplayNameChange={state.setDisplayName}
           onEndpointUrlChange={state.setEndpointUrl}
+          onCredentialIdChange={state.setCredentialId}
           onAllowToolsChange={state.setAllowToolsInput}
           onAgentsChange={state.setAgentsInput}
           onTrustHintsChange={state.setTrustHints}
+          onReadOnlyToolsChange={state.setReadOnlyTools}
           onSave={() => void state.handleSave()}
+          onCancel={state.resetForm}
         />
       )}
 
       <McpServerList
         servers={state.servers}
         busy={state.busy}
+        onEdit={state.startEdit}
         onRefreshTools={(name) => void state.handleRefreshTools(name)}
         onRemove={(name) => void state.handleRemove(name)}
       />

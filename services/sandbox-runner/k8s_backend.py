@@ -19,6 +19,13 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
 import httpx
+from workspace_masks import (
+    WORKSPACE_MOUNT_PATH,
+    is_canonical_workspace_id,
+    masked_dir_paths,
+    masked_file_paths,
+    spec_fingerprint,
+)
 
 _SAFE_SESSION_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9_.-]{1,80}$")
 _SAFE_IMAGE_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:/@-]{1,240}$")
@@ -26,6 +33,10 @@ _FORBIDDEN_NAMESPACES = frozenset({"default", "kube-system", "kube-public", "kub
 _ALLOWED_EGRESS_MODES = frozenset({"proxy_only", "mirror_allowlist"})
 _SA_TOKEN_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/token"
 _SA_CA_PATH = "/var/run/secrets/kubernetes.io/serviceaccount/ca.crt"
+_SPEC_LABEL = "automatos.ai/sandbox-spec"
+# An empty read-only file for each masked file: a one-item downwardAPI volume
+# mounted by subPath (allowed under ``restricted`` PodSecurity, holds no secret).
+_MASK_FILE_ITEM = "masked"
 
 
 class K8sRunnerConfigError(ValueError):
@@ -46,6 +57,7 @@ class K8sRunnerConfig:
     ca_bundle_configmap: Optional[str] = "automatos-git-proxy-ca"
     pod_ready_timeout_s: float = 60.0
     pod_poll_interval_s: float = 0.5
+    workspaces_pvc_name: Optional[str] = None
 
     @classmethod
     def from_env(cls) -> "K8sRunnerConfig":
@@ -56,12 +68,14 @@ class K8sRunnerConfig:
         host = (os.getenv("KUBERNETES_SERVICE_HOST") or "kubernetes.default.svc").strip()
         port = (os.getenv("KUBERNETES_SERVICE_PORT") or "443").strip()
         ca_cm = (os.getenv("SANDBOX_GIT_PROXY_CA_CONFIGMAP") or "automatos-git-proxy-ca").strip() or None
+        ws_pvc = (os.getenv("SANDBOX_WORKSPACES_PVC_NAME") or "").strip() or None
         return cls(
             namespace=ns,
             allowed_images=allowed,
             require_pinned_digest=require_digest,
             api_base_url=f"https://{host}:{port}",
             ca_bundle_configmap=ca_cm,
+            workspaces_pvc_name=ws_pvc,
         )
 
 
@@ -105,15 +119,57 @@ def _validate_rel_path(path: str, *, allow_dot: bool = False) -> str:
     return norm
 
 
-def _pod_volumes_and_mounts(cfg: K8sRunnerConfig) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, str]]]:
-    volumes: List[Dict[str, Any]] = [
-        {"name": "workspace", "emptyDir": {"sizeLimit": f"{cfg.ephemeral_storage_mb}Mi"}},
-        {"name": "tmp", "emptyDir": {"sizeLimit": "256Mi"}},
-    ]
-    mounts: List[Dict[str, Any]] = [
-        {"name": "workspace", "mountPath": "/workspace"},
-        {"name": "tmp", "mountPath": "/tmp"},
-    ]
+def _validate_workspace_id(workspace_id: str) -> str:
+    clean = str(workspace_id or "").strip()
+    if not is_canonical_workspace_id(clean):
+        raise K8sRunnerConfigError("workspace_id must be a canonical lowercase UUID.")
+    return clean
+
+
+def _workspace_mask_volumes() -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Mask the worker's own state with the list the Docker backend uses too."""
+    volumes: List[Dict[str, Any]] = []
+    mounts: List[Dict[str, Any]] = []
+    for idx, path in enumerate(masked_dir_paths()):
+        volumes.append({"name": f"mask-dir-{idx}", "emptyDir": {"sizeLimit": "1Mi"}})
+        mounts.append({"name": f"mask-dir-{idx}", "mountPath": path, "readOnly": True})
+    for idx, path in enumerate(masked_file_paths()):
+        item = {"path": _MASK_FILE_ITEM, "fieldRef": {"fieldPath": "metadata.namespace"}}
+        volumes.append({"name": f"mask-file-{idx}", "downwardAPI": {"items": [item]}})
+        mounts.append({"name": f"mask-file-{idx}", "mountPath": path, "subPath": _MASK_FILE_ITEM, "readOnly": True})
+    return volumes, mounts
+
+
+def _pod_volumes_and_mounts(
+    cfg: K8sRunnerConfig,
+    *,
+    mount_workspace: bool = False,
+    workspace_id: str = "",
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, str]]]:
+    if mount_workspace:
+        if not cfg.workspaces_pvc_name:
+            raise K8sRunnerConfigError("SANDBOX_WORKSPACES_PVC_NAME must be configured to mount a workspace.")
+        ws_id = _validate_workspace_id(workspace_id)
+        mask_volumes, mask_mounts = _workspace_mask_volumes()
+        volumes: List[Dict[str, Any]] = [
+            {"name": "workspace", "persistentVolumeClaim": {"claimName": cfg.workspaces_pvc_name}},
+            {"name": "tmp", "emptyDir": {"sizeLimit": "256Mi"}},
+            *mask_volumes,
+        ]
+        mounts: List[Dict[str, Any]] = [
+            {"name": "workspace", "mountPath": WORKSPACE_MOUNT_PATH, "subPath": ws_id},
+            {"name": "tmp", "mountPath": "/tmp"},
+            *mask_mounts,
+        ]
+    else:
+        volumes = [
+            {"name": "workspace", "emptyDir": {"sizeLimit": f"{cfg.ephemeral_storage_mb}Mi"}},
+            {"name": "tmp", "emptyDir": {"sizeLimit": "256Mi"}},
+        ]
+        mounts = [
+            {"name": "workspace", "mountPath": "/workspace"},
+            {"name": "tmp", "mountPath": "/tmp"},
+        ]
     env: List[Dict[str, str]] = [{"name": "HOME", "value": "/tmp"}]
     if cfg.ca_bundle_configmap:
         volumes.append({"name": "git-proxy-ca", "configMap": {"name": cfg.ca_bundle_configmap}})
@@ -158,6 +214,31 @@ def _sandbox_container_spec(
     }
 
 
+def _pod_metadata(pod_name: str, namespace: str, spec: Mapping[str, Any], egress_mode: str) -> Dict[str, Any]:
+    session_id = str(spec.get("session_id") or "")
+    return {
+        "name": pod_name,
+        "namespace": namespace,
+        "labels": {
+            "app.kubernetes.io/component": "coding-sandbox",
+            "app.kubernetes.io/managed-by": "automatos-sandbox-runner",
+            "automatos.ai/sandbox-session": session_id[:63],
+            "automatos.ai/egress-mode": egress_mode,
+            _SPEC_LABEL: spec_fingerprint(spec),
+        },
+    }
+
+
+def _pod_security_context() -> Dict[str, Any]:
+    return {
+        "runAsNonRoot": True,
+        "runAsUser": 1000,
+        "runAsGroup": 1000,
+        "fsGroup": 1000,
+        "seccompProfile": {"type": "RuntimeDefault"},
+    }
+
+
 def build_k8s_pod_manifest(spec: Mapping[str, Any], cfg: K8sRunnerConfig) -> Dict[str, Any]:
     """Build a Kubernetes Pod manifest conforming strictly to ``restricted`` PodSecurity."""
     namespace = _validate_namespace(cfg.namespace)
@@ -170,7 +251,11 @@ def build_k8s_pod_manifest(spec: Mapping[str, Any], cfg: K8sRunnerConfig) -> Dic
     cpu_limit = max(0.25, min(float(spec.get("cpu_limit") or 2.0), 8.0))
     memory_mb = max(256, min(int(spec.get("memory_mb") or 2048), 16384))
     ttl_s = max(60, min(int(spec.get("ttl_seconds") or 3600), 14400))
-    volumes, mounts, env = _pod_volumes_and_mounts(cfg)
+    volumes, mounts, env = _pod_volumes_and_mounts(
+        cfg,
+        mount_workspace=bool(spec.get("mount_workspace")),
+        workspace_id=str(spec.get("workspace_id") or ""),
+    )
     container = _sandbox_container_spec(
         image_ref=image_ref, ttl_s=ttl_s, cpu_limit=cpu_limit,
         memory_mb=memory_mb, ephemeral_storage_mb=cfg.ephemeral_storage_mb, mounts=mounts, env=env,
@@ -178,16 +263,7 @@ def build_k8s_pod_manifest(spec: Mapping[str, Any], cfg: K8sRunnerConfig) -> Dic
     return {
         "apiVersion": "v1",
         "kind": "Pod",
-        "metadata": {
-            "name": pod_name,
-            "namespace": namespace,
-            "labels": {
-                "app.kubernetes.io/component": "coding-sandbox",
-                "app.kubernetes.io/managed-by": "automatos-sandbox-runner",
-                "automatos.ai/sandbox-session": session_id[:63],
-                "automatos.ai/egress-mode": egress_mode,
-            },
-        },
+        "metadata": _pod_metadata(pod_name, namespace, spec, egress_mode),
         "spec": {
             "restartPolicy": "Never",
             "activeDeadlineSeconds": ttl_s,
@@ -195,13 +271,7 @@ def build_k8s_pod_manifest(spec: Mapping[str, Any], cfg: K8sRunnerConfig) -> Dic
             "hostNetwork": False,
             "hostPID": False,
             "hostIPC": False,
-            "securityContext": {
-                "runAsNonRoot": True,
-                "runAsUser": 1000,
-                "runAsGroup": 1000,
-                "fsGroup": 1000,
-                "seccompProfile": {"type": "RuntimeDefault"},
-            },
+            "securityContext": _pod_security_context(),
             "containers": [container],
             "volumes": volumes,
         },
@@ -280,16 +350,58 @@ class K8sRunnerBackend:
             await asyncio.sleep(self._cfg.pod_poll_interval_s)
         raise K8sRunnerApiError("Timed out waiting for sandbox pod to reach Running with podIP.")
 
+    async def _wait_until_deleted(self, client: httpx.AsyncClient, ns: str, pod_name: str) -> None:
+        deadline = time.monotonic() + max(1.0, self._cfg.pod_ready_timeout_s)
+        while time.monotonic() < deadline:
+            resp = await client.get(f"/api/v1/namespaces/{ns}/pods/{pod_name}")
+            if resp.status_code == 404:
+                return
+            await asyncio.sleep(self._cfg.pod_poll_interval_s)
+        raise K8sRunnerApiError("Timed out waiting for a stale sandbox pod to be deleted.")
+
+    async def _reuse_or_replace(
+        self, client: httpx.AsyncClient, manifest: Mapping[str, Any],
+    ) -> Optional[str]:
+        """Handle a create that hit an existing pod of the same name.
+
+        The pod is reused (its IP returned) only when it was built from this exact
+        spec and is running; otherwise it is deleted and None tells the caller to
+        create the pod again. A pod from an older spec is never reused.
+        """
+        ns, pod_name = manifest["metadata"]["namespace"], manifest["metadata"]["name"]
+        resp = await client.get(f"/api/v1/namespaces/{ns}/pods/{pod_name}")
+        if resp.status_code < 400:
+            pod = resp.json() or {}
+            labels = (pod.get("metadata") or {}).get("labels") or {}
+            status = pod.get("status") or {}
+            pod_ip = str(status.get("podIP") or "").strip()
+            wanted = manifest["metadata"]["labels"][_SPEC_LABEL]
+            if labels.get(_SPEC_LABEL) == wanted and status.get("phase") == "Running" and pod_ip:
+                return pod_ip
+        await client.delete(f"/api/v1/namespaces/{ns}/pods/{pod_name}", params={"gracePeriodSeconds": "0"})
+        await self._wait_until_deleted(client, ns, pod_name)
+        return None
+
+    async def _post_pod(self, client: httpx.AsyncClient, manifest: Mapping[str, Any]) -> str:
+        """Create the pod and return its IP once it runs ("" while still pending)."""
+        ns = manifest["metadata"]["namespace"]
+        resp = await client.post(f"/api/v1/namespaces/{ns}/pods", json=manifest)
+        if resp.status_code == 409:
+            reused_ip = await self._reuse_or_replace(client, manifest)
+            if reused_ip:
+                return reused_ip
+            resp = await client.post(f"/api/v1/namespaces/{ns}/pods", json=manifest)
+        if resp.status_code >= 400:
+            raise K8sRunnerApiError(f"K8s pod create failed ({resp.status_code}): {_scrub_gtok(resp.text[:300])}")
+        status = (resp.json() if resp.content else {}).get("status") or {}
+        return str(status.get("podIP") or "").strip() if status.get("phase") == "Running" else ""
+
     async def create_session(self, spec: Mapping[str, Any]) -> Dict[str, Any]:
         manifest = build_k8s_pod_manifest(spec, self._cfg)
         ns = manifest["metadata"]["namespace"]
         pod_name = manifest["metadata"]["name"]
         async with httpx.AsyncClient(**self._client_kwargs(60.0)) as client:
-            resp = await client.post(f"/api/v1/namespaces/{ns}/pods", json=manifest)
-            if resp.status_code >= 400:
-                raise K8sRunnerApiError(f"K8s pod create failed ({resp.status_code}): {_scrub_gtok(resp.text[:300])}")
-            status = (resp.json() if resp.content else {}).get("status") or {}
-            pod_ip = str(status.get("podIP") or "").strip() if status.get("phase") == "Running" else ""
+            pod_ip = await self._post_pod(client, manifest)
             if not pod_ip:
                 try:
                     pod_ip = await self._poll_pod_running_ip(client, ns, pod_name)
@@ -303,7 +415,9 @@ class K8sRunnerBackend:
             "driver": self.backend_name,
             "external_ref": f"{ns}/{pod_name}",
             "source_ip": pod_ip,
-            "workdir": "/workspace/repo",
+            "workdir": WORKSPACE_MOUNT_PATH if spec.get("mount_workspace") else "/workspace/repo",
+            "workspace_id": str(spec.get("workspace_id") or ""),
+            "workspace_mounted": bool(spec.get("mount_workspace")),
         }
 
     async def sync_repo(

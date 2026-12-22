@@ -11,7 +11,8 @@
 * a person's message is saved with ``author_user_id`` and role ``user``, an agent's with
   ``author_agent_id`` and role ``assistant``, with its mentions, the message it answers, its source and
   a preset id, through ``ChatService.save_message`` (the room's ``updated_at`` moves);
-* it refuses, writing nothing, a chat that is not a room, both or neither author, malformed mentions and
+* it refuses, writing nothing, a chat that is not a room, more or fewer than one author (of three since
+  PRD-303), malformed mentions and
   a reply to a message of another chat;
 * a personal chat's messages, written before and after, keep every room column NULL.
 
@@ -57,7 +58,9 @@ def world(db_session, seed_workspace):
     personal = Chat(user_id=owner, workspace_id=workspace, title=f"personal-{uuid.uuid4().hex[:8]}")
     db.add_all([room, personal])
     db.flush()
-    return NS(db=db, workspace=workspace, owner=owner, colleague=colleague, agent=agent, room=room, personal=personal)
+    # end_user: a consent record id; the authors test refuses before anything is written, so no row is needed.
+    return NS(db=db, workspace=workspace, owner=owner, colleague=colleague, agent=agent, room=room, personal=personal,
+              end_user=uuid.uuid4())
 
 
 def _room_columns(db, message_id):
@@ -155,8 +158,13 @@ def test_an_agents_reply_names_the_message_it_answers_under_a_preset_id(world):
     assert (str(row.reply_to_message_id), row.mentions, row.source) == (str(asked.id), None, source)
 
 
-@pytest.mark.parametrize("authors", [{}, {"author_user_id": "owner", "author_agent_id": "agent"}],
-                         ids=["no author", "two authors"])
+# PRD-303 US-C1 changed this rule on purpose: one author of three (a person, an agent, an end user).
+@pytest.mark.parametrize("authors", [
+    {}, {"author_user_id": "owner", "author_agent_id": "agent"},
+    {"author_user_id": "owner", "author_end_user_record_id": "end_user"},
+    {"author_agent_id": "agent", "author_end_user_record_id": "end_user"},
+    {"author_user_id": "owner", "author_agent_id": "agent", "author_end_user_record_id": "end_user"},
+], ids=["no author", "a person and an agent", "a person and an end user", "an agent and an end user", "all three"])
 def test_one_author_exactly(world, authors):
     named = {key: getattr(world, value) for key, value in authors.items()}
     with pytest.raises(RoomMessageRefused):
@@ -167,6 +175,7 @@ def test_one_author_exactly(world, authors):
 @pytest.mark.parametrize("mentions", [
     "@scout", {"type": "agent", "id": 1}, [{"type": "team", "id": 1}], [{"type": "agent", "id": "1"}],
     [{"type": "agent", "id": True}], [{"type": "user", "id": 0}], ["agent:1"],
+    [{"type": "end_user", "id": 7}], [{"type": "end_user", "id": "sam"}],
 ])
 def test_malformed_mentions_are_refused_and_nothing_is_written(world, mentions):
     with pytest.raises(RoomMessageRefused):

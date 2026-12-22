@@ -42,14 +42,59 @@ function Head({ row }: { readonly row: CredentialRow }) {
   )
 }
 
+function ExternalSourceCard({ detail }: { readonly detail: CredentialDetail }) {
+  const cfg = detail.externalSourceConfig ?? {}
+  const entries: readonly [string, unknown][] = detail.sourceKind === 'aws_secrets_manager'
+    ? [
+        ['Provider', 'AWS Secrets Manager'],
+        ['Secret ARN', cfg.secret_arn],
+        ['IAM Role ARN', cfg.role_arn],
+        ['Region', cfg.region],
+        ['Version Stage', cfg.version_stage],
+        ['JSON Key', cfg.json_key],
+      ]
+    : [
+        ['Provider', 'Azure Key Vault'],
+        ['Key Vault URL', cfg.vault_url],
+        ['Secret Name', cfg.secret_name],
+        ['Version ID', cfg.secret_version],
+        ['JSON Key', cfg.json_key],
+      ]
+  const visible = entries.filter(([, value]) => value !== undefined && value !== null && String(value).trim() !== '')
+  return (
+    <section
+      className="flex flex-col gap-3 rounded-lg border border-border bg-card p-5"
+      data-testid="credential-external-source-card"
+    >
+      <div className="flex flex-col gap-1">
+        <h3 className="m-0 text-[15px] font-medium text-foreground">External secret source</h3>
+        <p className="m-0 text-[13px] text-muted-foreground">
+          Secrets are fetched just-in-time at runtime; zero secret values are stored in Automatos Postgres.
+        </p>
+      </div>
+      <dl className="m-0 grid gap-2 text-[13px]">
+        {visible.map(([label, value]) => (
+          <div key={label} className="grid gap-1 sm:grid-cols-[140px_1fr]">
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="m-0 break-all font-mono text-[12px] text-foreground">{String(value)}</dd>
+          </div>
+        ))}
+      </dl>
+    </section>
+  )
+}
+
 function OpenReady({ row, detail, readOnly }: CredentialOpenProps & { readonly detail: CredentialDetail }) {
   const edits = useCredentialEdits(row, detail)
   const [secretNote, setSecretNote] = useState<BridgeNote | null>(null)
   const note = secretNote ?? edits.note
+  const isExternal = detail.sourceKind !== 'internal_encrypted'
   return (
     <>
       <CredentialDetailsCard row={row} detail={detail} edits={edits} readOnly={readOnly} />
-      <CredentialSecretsCard row={row} detail={detail} readOnly={readOnly} onNote={setSecretNote} />
+      {isExternal
+        ? <ExternalSourceCard detail={detail} />
+        : <CredentialSecretsCard row={row} detail={detail} readOnly={readOnly} onNote={setSecretNote} />}
       {note && <BridgeNoteView note={note} />}
     </>
   )

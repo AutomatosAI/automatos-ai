@@ -110,12 +110,12 @@ export function AttachmentBar({ files }: { files: TaskAttachments }) {
                 <FileText className="w-3 h-3 text-warning" />
               )}
               <span className="max-w-[120px] truncate">{att.filename}</span>
-              <button
+              <button aria-label={`Remove ${att.filename}`}
                 type="button"
                 onClick={() => files.remove(att.attachment_id)}
                 className="text-muted-foreground hover:text-destructive"
               >
-                <X className="w-3 h-3" />
+                <X className="w-3 h-3" aria-hidden="true" />
               </button>
             </div>
           ))}

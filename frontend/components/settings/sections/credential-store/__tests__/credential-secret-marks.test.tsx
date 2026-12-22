@@ -22,6 +22,8 @@ vi.mock('@/lib/api/credentials', () => ({
   updateCredential: api.update, deleteCredential: api.del, testCredential: api.test, createCredential: api.create,
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+// The page's changes go through useStepUp (`useCredentialRequests`); credential-step-up.test.tsx proves the prompt.
+vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetcher }))
 vi.mock('@/hooks/use-workspace', () => ({ useWorkspace: () => ({ workspaceId: 'ws-a', loading: false, error: null }) }))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: nav.push, replace: nav.replace }),
@@ -120,7 +122,7 @@ describe.each(MARKS)('a field marked %s', (_mark, secret) => {
     await act(async () => { fireEvent.click(card.getByRole('button', { name: 'Save key' })) })
 
     await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1))
-    expect(api.update).toHaveBeenCalledWith(1, { credential_data: { host: 'db.example', token: 'fake-new-value' } })
+    expect(api.update).toHaveBeenCalledWith(1, { credential_data: { token: 'fake-new-value' } })
   })
 
   it('has a masked box in the add form', async () => {

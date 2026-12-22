@@ -1,14 +1,15 @@
 /**
- * PRD-299 US-204 — "Connect an AI client" on Settings › API keys.
+ * PRD-299 US-204 / PRD-302 US-302-12 — "Connect an AI client or CLI" on Settings › API keys.
  *
  * - The create box reads what a server key may be given from `GET /api/api-keys/scopes` through `apiClient`, and
  *   draws the scopes from that answer (no list of its own).
- * - Ticking "Connect an AI client" gives the key mcp:connect and shows the scopes by category, each with what it
+ * - Ticking "Connect an AI client or CLI" gives the key mcp:connect and shows the scopes by category, each with what it
  *   opens over MCP: a count, the list on demand, an action that waits for a person saying so.
  * - "Read everything" and "Read and write" tick their scopes and mcp:connect, and Create Key sends exactly them.
  * - While the install has the MCP route off the box says so in one sentence, and the key is still made.
  * - Once a key with mcp:connect is made, the box that shows it once also shows the address of this install's MCP
- *   route and the two paste blocks, each with the key in it; a key without mcp:connect gets neither.
+ *   route, two MCP paste blocks with the key, and a shell-history-safe CLI login command without the key; a key without
+ *   mcp:connect gets none of them.
  *
  * `apiClient` is a double; step-up is a pass-through (its flow is api-keys-step-up.test.tsx's). The Radix
  * `<Select>` is a native `<select>`.
@@ -44,9 +45,10 @@ vi.mock('@/components/ui/select', () => ({
 import type { KeyScopeChoices } from '@/components/settings/api-keys/api-key-types'
 import { COPY_REFUSED } from '@/components/settings/api-keys/copy-button'
 import { ApiKeysHeadAction } from '../api-keys-head-action'
+import { connectLines } from '../connect-client-model'
 import {
-  CONNECT_SERVER_OFF, CONNECT_TITLE, CREATE_KEY, PRESET_READ_AND_WRITE, PRESET_READ_EVERYTHING, WAITS_FOR_A_PERSON,
-  connectScopeLabel, opensLine,
+  CLIENT_CLI_LABEL, CLIENT_CLI_NOTE, CONNECT_SERVER_OFF, CONNECT_TITLE, CREATE_KEY, PRESET_READ_AND_WRITE,
+  PRESET_READ_EVERYTHING, WAITS_FOR_A_PERSON, connectScopeLabel, copyLabel, opensLine,
 } from '../copy'
 import { KEY_SCOPES_URL, scopeChoices } from './key-scopes-fixture'
 
@@ -203,14 +205,17 @@ describe('the MCP route switched off on this install', () => {
 })
 
 describe('once a key with mcp:connect is made', () => {
-  it('shows the address and both paste blocks, each with the key in it', async () => {
+  it('shows the address, MCP paste blocks with key, and shell-history-safe CLI login command without key', async () => {
     created(READ_EVERYTHING)
     await openCreate()
+    expect(CONNECT_TITLE).toBe('Connect an AI client or CLI')
     fireEvent.click(box(CONNECT_TITLE))
     fireEvent.click(screen.getByRole('button', { name: PRESET_READ_EVERYTHING }))
     createKey()
 
     const lines = await screen.findByTestId('connect-client-lines')
+    expect(lines).toHaveAttribute('aria-label', 'Connect an AI client or CLI')
+    expect(within(lines).getByText('Connect an AI client or CLI')).toBeInTheDocument()
     expect(screen.getByDisplayValue(SECRET)).toBeInTheDocument()
     expect(within(lines).getByDisplayValue(ADDRESS)).toBeInTheDocument()
     expect(JSON.parse(within(lines).getByTestId('mcp-json').textContent ?? '')).toEqual({
@@ -219,8 +224,38 @@ describe('once a key with mcp:connect is made', () => {
     expect(within(lines).getByTestId('mcp-command')).toHaveTextContent(
       `claude mcp add --transport http automatos "${ADDRESS}" --header "Authorization: Bearer ${SECRET}"`,
     )
-    expect(within(lines).getAllByRole('button', { name: /^Copy: / })).toHaveLength(3)
+    const cliCommand = within(lines).getByTestId('cli-command').textContent ?? ''
+    expect(cliCommand).toBe(`automatos auth login --url "${ADDRESS}"`)
+    expect(cliCommand).not.toContain(SECRET)
+    expect(within(lines).getByTestId('cli-command-note')).toHaveTextContent(CLIENT_CLI_NOTE)
+    expect(within(lines).getByTestId('cli-command-note')).toHaveTextContent('brew install automatosai/tap/automatos')
+    expect(within(lines).getByTestId('cli-command-note')).toHaveTextContent('AUTOMATOS_URL')
+    expect(within(lines).getByTestId('cli-command-note')).toHaveTextContent('AUTOMATOS_API_KEY')
+    expect(within(lines).getAllByRole('button', { name: /^Copy: / })).toHaveLength(4)
     expect(screen.queryByTestId('mcp-server-off')).toBeNull()
+  })
+
+  it('copies the keyless CLI login command via its copy button and escapes shell metacharacters', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } })
+    try {
+      created(READ_EVERYTHING)
+      await openCreate()
+      fireEvent.click(box(CONNECT_TITLE))
+      createKey()
+
+      const lines = await screen.findByTestId('connect-client-lines')
+      fireEvent.click(within(lines).getByRole('button', { name: copyLabel(CLIENT_CLI_LABEL) }))
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith(`automatos auth login --url "${ADDRESS}"`))
+      expect(writeText.mock.calls[0][0]).not.toContain(SECRET)
+    } finally {
+      Reflect.deleteProperty(navigator, 'clipboard')
+    }
+
+    const escaped = connectLines('https://api.example.test/$(id)`echo`"x"\n', SECRET)
+    expect(escaped.cliCommand).toBe('automatos auth login --url "https://api.example.test/\\$(id)\\`echo\\`\\"x\\""')
+    expect(escaped.cliCommand).not.toContain(SECRET)
+    expect(escaped.cliCommand).not.toContain('\n')
   })
 
   it('a copy the browser refuses says so', async () => {

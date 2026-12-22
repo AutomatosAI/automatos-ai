@@ -26,6 +26,7 @@ import type { FeedSource, FeedState, FeedStatus } from '@/lib/dashboards/types'
 export function sourceName(source: FeedSource): string {
   if (source.kind === 'tool') return source.app
   if (source.kind === 'module') return source.module
+  if (source.kind === 'datasource') return source.name
   if (source.kind === 'unchecked') return UNCHECKED_SOURCE
   return AUTOMATOS_SOURCE
 }
@@ -33,6 +34,7 @@ export function sourceName(source: FeedSource): string {
 /** "Shopify · List orders": the source and what it asks, as the sheet's Source line says it. */
 export function sourceWhat(source: FeedSource): string {
   if (source.kind === 'unchecked') return UNCHECKED_SOURCE
+  if (source.kind === 'datasource') return source.engine ? sourceLine([source.name, source.engine]) : source.name
   return sourceLine([sourceName(source), source.name])
 }
 
@@ -65,6 +67,10 @@ export function sourceLineOf(state: FeedState, now: Date, writing: WritingOption
   if (state.source.kind === 'unchecked') return UNCHECKED_SOURCE
   const app = sourceName(state.source)
   if (state.status === 'not_connected') return sourceLine([app, NOT_CONNECTED_WORDS])
+  if (state.source.kind === 'datasource') {
+    const when = state.status === 'ok' ? LIVE : TOOL_WHEN[state.status](state, now, writing)
+    return sourceLine([app, when])
+  }
   if (state.source.kind !== 'tool') return sourceLine([app, state.source.name, LIVE])
   return sourceLine([app, state.source.name, TOOL_WHEN[state.status](state, now, writing)])
 }

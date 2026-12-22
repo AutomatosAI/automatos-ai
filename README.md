@@ -36,6 +36,8 @@ Automatos is an operating system for AI work. You talk to one assistant, **Auto*
   make up                # writes .env with three random secrets, then → http://localhost:3000, no login
   ```
 
+- **Lightweight tryout (`:lite`, 3 containers).** Want a smaller local footprint (`postgres` + slim `backend` built locally from `orchestrator/Dockerfile.lite` + `frontend`, `<500 MB` combined compressed image footprint and `<30 s` cold container boot once built, MCP-In on by default, omitting Redis/Qdrant/MinIO/workspace-worker)? See the [Personal `:lite` section](docs/getting-started/self-hosting.md#personal-lite-profile-3-containers) and run `make env && docker compose -f docker-compose.lite.yml up -d`.
+
 - **Step by step.** New to Docker, or on Windows? [SETUP.md](SETUP.md) walks through every step for macOS, Linux and Windows (WSL2).
 - **Hosted.** Automatos Studio is the same code run as a service. The hosted beta opens November 2026: [join the waitlist](https://studio.automatos.app/#waitlist).
 

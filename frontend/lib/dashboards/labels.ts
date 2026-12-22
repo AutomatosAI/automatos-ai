@@ -3,8 +3,9 @@
  * brief's, word for word; a sentence the page family already has is imported from it (re-exported here, so a
  * screen imports every dashboard sentence from this one file). A sentence with a name in it is a function.
  * Plain words, British spelling, no exclamation marks. Never "widget", "feed", "query", "document" or "component".
- * Two later blocks live beside it and are imported from where they are: the editor in place (./labels-in-place.ts)
- * and the "Tell Auto" bar (./labels-tell-auto.ts).
+ * Later blocks live beside it and are imported from where they are: the editor in place (./labels-in-place.ts), the
+ * "Tell Auto" bar (./labels-tell-auto.ts), choosing a chart's kind and a tile's new options (./labels-charts.ts) and
+ * what a chart draws (./labels-chart-view.ts).
  */
 import type { ChartKind, DashboardComponentName, GoodDirection, StatusTone } from '@/lib/a2ui/limits'
 import type { VersionStatus } from './types'
@@ -63,8 +64,6 @@ export const START_FROM_CONNECTED = 'Start from what is connected'
 export const CONNECT_AN_APP = 'Connect an app to see its numbers here'
 export const OPEN_TOOLS = 'Open Tools'
 export const NOTHING_SHARED = 'No dashboards have been shared with everyone yet.'
-export const CHANGE_WAITING = 'A change is waiting for approval'
-export const WAITING_FOR_APPROVAL = 'Waiting for approval'
 export const LOADING_DASHBOARDS = 'Loading dashboards…'
 export const LOADING_DASHBOARD = 'Loading the dashboard…'
 /** A starting point whose app is not connected: "Support queue. Connect Zendesk to add it." */
@@ -104,7 +103,6 @@ export function askToChangeTile(title: string, id: string, label: string, senten
 export const REFRESH = 'Refresh'
 export const REFRESHING = 'Refreshing'
 export const REFRESHED_JUST_NOW = 'Refreshed just now'
-export const CHANGE_THIS_DASHBOARD = 'Change this dashboard'
 export const HISTORY = 'History'
 export const DELETE = 'Delete'
 export const DELETED_WITH_IT = 'Its versions and stored figures are deleted with it.'
@@ -199,7 +197,18 @@ export const CHART_KIND_WORDS: Readonly<Record<ChartKind, string>> = {
   bar: 'Bars',
   line: 'Lines',
   area: 'Area',
-  parts: 'Parts of a whole',
+  parts: 'Divided bar',
+  'bar-horizontal': 'Bars across',
+  'bar-stacked': 'Stacked bars',
+  'bar-line': 'Bars and a line',
+  'area-stacked': 'Stacked areas',
+  pie: 'Pie',
+  donut: 'Donut',
+  treemap: 'Treemap',
+  funnel: 'Funnel',
+  radar: 'Radar',
+  scatter: 'Scatter',
+  heatmap: 'Heatmap',
 }
 export const GOOD_WORDS: Readonly<Record<GoodDirection, string>> = {
   up: 'Up',
@@ -295,9 +304,12 @@ export const UNREADABLE_DRAFT = 'The draft could not be read. Try again.'
 export const UNREADABLE_CATALOGUE = 'The list of parts a dashboard can hold could not be read. Try again.'
 export const UNREADABLE_SOURCES = 'What a dashboard can read could not be read. Try again.'
 export const UNREADABLE_TRIAL = 'The answer to the trial could not be read. Try again.'
+export const UNREADABLE_ALERTS = 'Workspace alerts could not be read. Try again.'
 
 // ===== Drawing a page (components/a2ui/page-surface.tsx) =====
-export const SURFACE_REFUSED = 'This dashboard cannot be shown: this version of Automatos cannot draw how it is laid out.'
+/** Most often the page was opened before Automatos was updated, so it does not know a part the server does (15 Dec 2026). */
+export const SURFACE_REFUSED =
+  'This dashboard cannot be drawn here. Automatos may have been updated since you opened this page: reload the page.'
 export const FIGURES_REFUSED = 'This dashboard cannot be shown: its latest figures could not be read. Try again.'
 
 // ===== A list, a target and a section, drawn (components/dashboards/tiles/) =====
@@ -397,20 +409,24 @@ export function withAsk(line: string, ask: string): string {
 export function showing(count: number, total: number | null): string {
   return total === null ? `Showing ${count}` : `Showing ${count} of ${total}`
 }
-/** What a chart is, for a screen reader, by its kind. */
+/** What a chart is, for a screen reader, by its kind (the renderers add its parts, points or cells; their phrases are
+ * ./labels-chart-view.ts). */
 export const CHART_KIND_ALT: Readonly<Record<ChartKind, string>> = {
   bar: 'bar chart',
   line: 'line chart',
   area: 'area chart',
   parts: 'parts of a whole',
-}
-/** A chart's text alternative: "Orders by day, 27 Nov to 10 Dec: bar chart", or without the span. */
-export function chartAlt(label: string, kind: string, span: readonly [string, string] | null): string {
-  return span === null ? `${label}: ${kind}` : `${label}, ${span[0]} to ${span[1]}: ${kind}`
-}
-/** One part of a whole for a screen reader: "Coffee 42%". */
-export function partAlt(label: string, share: string): string {
-  return `${label} ${share}`
+  'bar-horizontal': 'bar chart across',
+  'bar-stacked': 'stacked bar chart',
+  'bar-line': 'bar chart with a line',
+  'area-stacked': 'stacked area chart',
+  pie: 'pie chart',
+  donut: 'donut chart',
+  treemap: 'treemap',
+  funnel: 'funnel',
+  radar: 'radar chart',
+  scatter: 'scatter chart',
+  heatmap: 'heatmap',
 }
 
 // ===== How a tile is made, drawn (components/dashboards/tiles/how-made-sheet.tsx) =====
@@ -453,10 +469,10 @@ export const COMPONENTS_WORKSPACE_FAILED = 'Your workspace could not be loaded.'
 export const COMPONENTS_FAILED_TITLE = 'The components failed to load'
 export const COMPONENT_NOTES: Readonly<Record<DashboardComponentName, string>> = {
   List: 'title 13.5/500 · second line: muted-foreground · status: a chip in words, in the ink of its tone (success, warn-ink, destructive) when the list colours its word, else plain · time: mono 11 at the end · footer: Showing n of total',
-  Progress: 'figure: mono 32/500, the target beside it in muted-foreground · bar: primary on secondary, the share in words and figures',
+  Progress: 'figure: mono 32/500, the target beside it in muted-foreground · bar: primary on secondary, the share in words and figures · or a ring, chosen per tile, in the same tokens',
   Section: 'a rule on top · its title as a heading · its parts under it, gap 16 · never inside another Section',
-  Stat: 'value: mono 32/500 · change: success or destructive only when good is set',
-  Chart: 'series: chart-1 to chart-5, in order · axes and grid: border · labels: mono 10.5, muted-foreground',
+  Stat: 'value: mono 32/500 · change: success or destructive only when good is set · trend line: muted-foreground, its last point chart-1',
+  Chart: 'series and parts: chart-1 to chart-5, in order, never repeated; past five, Other in muted-foreground · gaps between slices and stacks: card · a heatmap: chart-1 at five strengths · axes and grid: border · labels: mono 10.5, muted-foreground; inside a mark, foreground',
   Table: 'header: mono 10.5 capitals · rules: border · figures right-aligned in mono · footer: Showing n of total',
   Heading: 'heading role 20/500 · no frame, no source',
   Text: 'text role 14/1.55, at most 72 characters a line · no frame, no source',
@@ -467,8 +483,8 @@ export const COMPONENT_TOKENS: Readonly<Record<DashboardComponentName, readonly 
   List: ['border', 'foreground', 'muted-foreground', 'success', 'warn-ink', 'destructive'],
   Progress: ['primary', 'secondary', 'muted-foreground'],
   Section: ['border', 'foreground'],
-  Stat: ['card', 'border', 'radius', 'success', 'destructive'],
-  Chart: ['chart-1', 'chart-2', 'chart-3', 'chart-4', 'chart-5', 'border', 'muted-foreground'],
+  Stat: ['card', 'border', 'radius', 'success', 'destructive', 'muted-foreground', 'chart-1'],
+  Chart: ['chart-1', 'chart-2', 'chart-3', 'chart-4', 'chart-5', 'card', 'border', 'foreground', 'muted-foreground'],
   Table: ['border', 'muted-foreground'],
   Heading: ['foreground'],
   Text: ['foreground'],
@@ -505,24 +521,7 @@ export function managerLede(workspace: string): string {
 export function memberLede(workspace: string): string {
   return `Dashboards shared with everyone in ${workspace}.`
 }
-/** The heading over a manager's cards: "Acme's dashboards". */
-export function workspaceDashboards(workspace: string): string {
-  return `${workspace}'s dashboards`
-}
 export const NOTHING_SHARED_LINE = 'An owner or admin makes them.'
-export const NEVER_APPROVED_LINE = 'Listed to managers only until another manager approves it. Nobody else can open it.'
-/** Who will see a dashboard never shown yet: "Everyone in Acme, once approved". */
-export function onceApproved(who: string): string {
-  return `${who}, once approved`
-}
-/** "Changed today at 14:02", "Changed 9 Dec". */
-export function changedWhen(when: string): string {
-  return `Changed ${when}`
-}
-/** "Saved by Ana today at 16:20", or "Saved today at 16:20" with no name. */
-export function savedByWhen(who: string | null, when: string): string {
-  return who === null ? `Saved ${when}` : `Saved by ${who} ${when}`
-}
 export const COMPONENTS_LINK = 'Dashboard components'
 export const LIST_FAILED_TITLE = 'The dashboards failed to load'
 export const DASHBOARD_FAILED_TITLE = 'This dashboard failed to load'
@@ -570,6 +569,9 @@ export function connectedLine(apps: readonly string[]): string {
 }
 export const NOTHING_CONNECTED_LINE =
   'Nothing is connected yet. Auto can build from what Automatos itself knows: the agents, the board and what waits for you.'
+export const CONNECT_TELEMETRY_CTA = 'Connect Prometheus or Loki in Tools & Integrations'
+export const DRAFTED_WITH_AUTO = 'Drafted with Auto'
+export const AI_ASSISTED_TRIAGE = 'AI-assisted alert triage'
 export const DRAFT = 'Draft'
 export const YOU_SEE_FIGURES = 'You see the figures. Auto does not.'
 export const NO_DRAFT_MADE = 'No draft was made, so there is nothing to save or discard.'
@@ -733,6 +735,9 @@ export const SETTING_WORDS: Readonly<Record<string, string>> = {
   tones: 'status colours',
   width: 'width',
   place: 'place on the dashboard',
+  colourEachBar: 'colours of its bars',
+  ring: 'ring or bar',
+  trend: 'trend line',
 }
 export const OTHER_SETTINGS = 'how it shows its figures'
 export const NOTHING_BEFORE = 'Nothing was shown before.'

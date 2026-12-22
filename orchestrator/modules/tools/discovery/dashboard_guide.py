@@ -12,7 +12,11 @@ column is a ``datetime``.
 the sources list gives a connected app's: an example, never a real connection.
 
 ``feed_rules()`` reads ``config.DASHBOARD_FEED_MIN_SECONDS`` and ``reads.NAMED_READS`` when it is called, so a
-changed setting, or a read added to the list, is what Auto reads. Every word list in it comes from the code that
+changed setting, or a read added to the list, is what Auto reads. While ``config.DASHBOARD_TELEMETRY_ENABLED`` is on
+it also names the fourth form of a source, a telemetry datasource's query, in one sentence whose bindings are the
+charts part's (``dashboard_guide_telemetry.source_rule``, 15 Dec 2026), and says a tool or datasource feed has
+``every`` (``EVERY_TOOL_OR_DATASOURCE``); with it off the rules read as before. With it on the part measured 1,868 of
+the 1,900 tokens one answer keeps: add nothing more to it. Every word list in it comes from the code that
 applies it. It tells Auto that time words are UTC with a week from Monday (G12), and which of core's reads show
 their figures only to a workspace owner or admin, to say so when a draft holds one (G13).
 
@@ -23,6 +27,15 @@ the dashboard's title as a ``Heading``; a ``date`` or ``datetime`` format on a c
 or a ``Table``, a ``Progress`` only with a target the person or a feed gives, a ``Section`` in place of a ``Heading``
 above a group; and which of a ``List``'s status words to give a tone (D22, the owner's decision of 11 Dec 2026). What
 each component takes is the catalogue's own words, from its table.
+
+When a tile cannot be made, the rules say to draft the tiles that work and say which was left out and why, never to
+stop and ask, and that an app's actions are known only from the sources list (14 Dec 2026, ``DRAFT_WHAT_WORKS``,
+``ACTIONS_FROM_THE_LIST``, said in the draft tool's description too).
+
+The rules also say when no document is written (13 Dec 2026, ``CHANGE_RULE``): a change to tiles already on a
+dashboard goes through ``platform_change_dashboard``; a whole document is written only to add a tile or make a new
+dashboard. One figure, chart or table asked for in the chat is one tile under the reply (``TILE_RULE``, the owner's
+decision of 13 Dec 2026): ``platform_show_dashboard_tile`` with the feed, and no document.
 """
 from __future__ import annotations
 
@@ -31,16 +44,28 @@ from types import MappingProxyType
 from typing import Any, Dict, List, Mapping
 
 from config import config
+from modules.tools.discovery import dashboard_guide_telemetry as telemetry
+from modules.tools.discovery.actions_dashboards import ACTIONS_FROM_THE_LIST, DRAFT_WHAT_WORKS
 from services.a2ui_pages.catalogue import A2UI_VERSION, CATALOG_ID, FEEDS_EXTENSION, FEEDS_MAX, FEEDS_ROOT
 from services.dashboards.feeds import reads
 from services.dashboards.feeds.definition import EVERY_DEFAULT_SECONDS, EVERY_MAX_SECONDS
-from services.dashboards.feeds.read_rule import CHANGE_VERBS, READ_FORMS, READ_WORDS
+from services.dashboards.feeds.read_rule import CHANGE_VERBS, MARK_READ_WORDS, READ_FORMS, READ_WORDS
 from services.dashboards.shapes.buckets import BUCKETS
 from services.dashboards.shapes.check import SHAPE_KINDS
 from services.dashboards.shapes.check_parts import AGGREGATES, LIMIT_MAX, LIMIT_MIN
 from services.dashboards.shapes.check_where import WHERE_MAX
 from services.dashboards.shapes.times import TIME_FORMATS, TIME_WORDS
 
+# When no document is written (13 Dec 2026): the change tool makes a change to tiles already there.
+CHANGE_RULE = ("To change tiles already on a dashboard (a chart's kind, a width, a label, colours, a place, a removal), "
+               "call platform_change_dashboard with the tile and the change, never a document. Write a whole document "
+               "only to add a tile or make a new dashboard.")
+# One tile in the chat (13 Dec 2026): the server lays it out from the feed; kept short, as the rules part must fit.
+TILE_RULE = ("To answer in the chat with one figure, chart or table, call platform_show_dashboard_tile with a label and "
+             "the feed, never a document: it tries the feed itself and draws a series as a chart.")
+# Which feeds have every: a telemetry datasource's too, said only while live telemetry is on (15 Dec 2026).
+EVERY_TOOL_ONLY = "Only a tool feed has every."
+EVERY_TOOL_OR_DATASOURCE = "Only a tool or datasource feed has every."
 EXAMPLE_APP = "SHOP"
 EXAMPLE_ACTION = "SHOP_LIST_ORDERS"
 TIME_WORDS_RULE = ("It is worked out at each run, in UTC, and a week starts on Monday at 00:00 UTC, so a label says "
@@ -138,13 +163,17 @@ def _source_rules() -> List[str]:
         "A source is one of three kinds. {\"kind\": \"automatos\", \"read\", \"params\"?}: one of core's named reads, "
         "its params text values from the read's own list. {\"kind\": \"module\", \"module\", \"type\", \"where\"?}: "
         "the records of a module's record type. {\"kind\": \"tool\", \"app\", \"action\", \"params\"?}: a read "
-        "action of a connected app. Name only what platform_list_dashboard_sources lists.",
+        "action of a connected app. Name only what platform_list_dashboard_sources lists. " + ACTIONS_FROM_THE_LIST,
+        *([telemetry.source_rule()] if telemetry.telemetry_on() else []),
         "Core's reads and a module's records are read when the page is opened, as the person who opens it. A tool "
         f"feed runs on a timer: every is its interval in seconds, {int(config.DASHBOARD_FEED_MIN_SECONDS)} to "
-        f"{EVERY_MAX_SECONDS}, {EVERY_DEFAULT_SECONDS} when left out. Only a tool feed has every.",
+        f"{EVERY_MAX_SECONDS}, {EVERY_DEFAULT_SECONDS} when left out. "
+        + (EVERY_TOOL_OR_DATASOURCE if telemetry.telemetry_on() else EVERY_TOOL_ONLY),
         "A tool feed's action only reads: after its app's name, its name begins with a read word "
-        f"({_words(READ_WORDS | READ_FORMS)}) and holds none of these: {_words(CHANGE_VERBS)}; and the app does not "
-        "mark it as an action that creates, changes or deletes. Its params fit the action's input schema.",
+        f"({_words(READ_WORDS | READ_FORMS)}), or the app marks it read-only and its name ends with one or "
+        f"{_words(MARK_READ_WORDS)}; it never holds a word that changes, sends or does something "
+        f"({_words(CHANGE_VERBS)} and more), and the app never marks it as one that creates, changes or deletes. Its "
+        "params fit the action's input.",
         f"A parameter may be a time word: {{\"time\": one of {_words(TIME_WORDS)}, \"offset_days\"?: a whole "
         f"number, \"as\"?: one of {_words(TIME_FORMATS)}}}. {TIME_WORDS_RULE}",
         managers_only_rule(),
@@ -154,8 +183,10 @@ def _source_rules() -> List[str]:
 def _shape_rules() -> List[str]:
     """The sentences on shapes and on binding a tile to a feed's data."""
     return [
-        f"A shape turns the answer into the small data a tile binds to. Its kind is one of {_words(SHAPE_KINDS)}. "
-        "rows is a JSON Pointer to a list in the answer; field, by and x.field are JSON Pointers inside one row.",
+        f"A shape turns the answer into the small data a tile binds to. Its kind is one of {_words(SHAPE_KINDS)} "
+        "(pairs, grid and a trend: the charts part). "
+        "rows is a JSON Pointer to a list in the answer; field, by and x.field are JSON Pointers inside one row. For an "
+        "app's action, copy them from its output in the sources list.",
         "value {field} gives {value}. count {rows, where?, compare?} gives {value}. sum, avg, min and max {rows, "
         "field, where?, compare?} give {value}. With compare {field, bucket}, they give {value, previous, change}: "
         "this bucket against the one before.",
@@ -175,14 +206,15 @@ def _shape_rules() -> List[str]:
         "tile's feed to the same key.",
         "Try each feed with platform_try_dashboard_feed before saving: it answers the outline of what came back and "
         "of the shaped data, never a value. Change the shape until the shaped data has what the tile binds to.",
-        "When every feed fits, hand the whole document to the person with platform_draft_dashboard: their screen "
-        "draws it with the feeds' real figures and nothing is saved, so they can look before they keep it. Save "
-        "with platform_save_dashboard only when the person says to save it, or where their screen cannot show a "
-        "draft (a call or a channel).",
-        "An outline shows only the keys core knows from outside the answer: for a tool feed, the fields the action's "
-        "output schema names (as the sources list gives it); for a module, the type's fields. Other keys are only "
-        "counted. When an action's output schema names no field, no key is shown: do not guess a field's name, "
-        "choose an action whose output names its fields.",
+        "When the feeds fit, hand the whole document to the person with platform_draft_dashboard: their screen "
+        "draws it with real figures and saves nothing. Save with platform_save_dashboard only when the person says "
+        "to save it, or where their screen cannot show a draft (a call or a channel).",
+        DRAFT_WHAT_WORKS,
+        CHANGE_RULE,
+        TILE_RULE,
+        "An outline shows only the keys core knows from outside the answer (a tool feed: the fields its action's "
+        "output lists; a module: the type's fields); other keys are only counted. Never guess a "
+        "field's name: when an output lists none, choose another action. A field the app does not have fails the feed.",
     ]
 
 
@@ -204,7 +236,7 @@ def feed_rules() -> List[str]:
 
 
 __all__ = [
-    "DATES_RULE", "EXAMPLE_ACTION", "EXAMPLE_APP", "LIST_RULE", "MANAGERS_ONLY_RULE", "PROGRESS_RULE", "SECTION_RULE",
+    "CHANGE_RULE", "DATES_RULE", "EVERY_TOOL_ONLY", "EVERY_TOOL_OR_DATASOURCE", "TILE_RULE", "EXAMPLE_ACTION", "EXAMPLE_APP", "LIST_RULE", "MANAGERS_ONLY_RULE", "PROGRESS_RULE", "SECTION_RULE",
     "TIME_WORDS_RULE", "TITLE_RULE", "TONES_RULE", "WIDTH_RULE", "choice_rules", "feed_rules", "layout_rules",
     "managers_only_rule", "worked_example",
 ]

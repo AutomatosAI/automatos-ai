@@ -144,6 +144,30 @@ ALLOW_LIST: Set[str] = {
     # anyone but a workspace owner or admin (access.check_manager), and a dashboard named is one of the caller's
     # workspace; no agent, ticket or member to scope.
     "platform_draft_dashboard",
+    # PRD-311 Wave 4 (D5): synthesizes a multi-tile dashboard draft on the server and hands it over; the dashboards
+    # service refuses anyone but a workspace owner or admin (access.check_manager) and checks per-agent grants.
+    "platform_compose_dashboard",
+    # PRD-300 (13 Dec 2026): makes a small change to a dashboard's tile and hands it over as a draft, storing nothing
+    # and running no feed; the dashboards service refuses anyone but a workspace owner or admin
+    # (access.check_manager) and a dashboard not of the caller's workspace; no agent, ticket or member to scope.
+    "platform_change_dashboard",
+    # PRD-300 (13 Dec 2026): lays one tile out and hands it to the reply as a card, storing nothing but the one
+    # trial's audit row (capped an hour, as the trial tool's); the dashboards service refuses anyone but a workspace
+    # owner or admin (access.check_manager), and the read rule and the deny list hold; no agent, ticket or member to
+    # scope.
+    "platform_show_dashboard_tile",
+    # PRD-300 (15 Dec 2026): a save is no longer admin_only, because a server key with dashboards:write and an agent on
+    # the workspace's own work save too; anyone else's is refused before a card unless an owner or admin drives it
+    # (dashboard_standing.refused_before_a_card), and again by the dashboards service (access.check_manager).
+    "platform_save_dashboard",
+    # PRD-300 (15 Dec 2026): the rest of what the dashboard routes do (a title or audience, an older version brought
+    # back, the feeds run again, a delete, which asks a person). The dashboards service refuses anyone but a workspace
+    # owner or admin, a server key with dashboards:write and an agent on the workspace's own work, and a dashboard not
+    # of the caller's workspace; no agent, ticket or member to scope.
+    "platform_update_dashboard",
+    "platform_restore_dashboard_version",
+    "platform_refresh_dashboard",
+    "platform_delete_dashboard",
     # F151: the workspace's own watches.
     "platform_create_watch",
     "platform_cancel_watch",

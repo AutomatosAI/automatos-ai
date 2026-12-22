@@ -60,6 +60,13 @@ describe('chatTurnBody', () => {
     expect(chatTurnBody({ ...SPOKEN, locale: 'pt-BR' })).toMatchObject({ spokenMode: true, locale: 'pt-BR' })
   })
 
+  it('carries the change waiting for an open dashboard only when the turn gives one (PRD-300)', () => {
+    const document = { version: '1.0' as const, createSurface: { surfaceId: 'dashboard', catalogId: 'c', components: [] } }
+    const heldDashboard = { id: '00000000-0000-4000-8000-000000000001', document }
+    expect(chatTurnBody({ ...SPOKEN, heldDashboard })).toMatchObject({ heldDashboard })
+    expect('heldDashboard' in chatTurnBody(SPOKEN)).toBe(false)
+  })
+
   it('leaves locale out when it is unknown', () => {
     expect('locale' in chatTurnBody(SPOKEN)).toBe(false)
     expect('locale' in chatTurnBody({ ...SPOKEN, locale: null })).toBe(false)

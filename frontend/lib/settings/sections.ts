@@ -31,8 +31,8 @@ export const SETTINGS_GROUP_LABELS: Readonly<Record<SettingsGroupId, string>> = 
 
 /** Every section's address segment, in the order the list draws them (§4.1). */
 export const SETTINGS_SECTION_IDS = [
-  'profile', 'notifications', 'phones-devices', 'theme',
-  'auto', 'models', 'modules', 'themes', 'billing',
+  'profile', 'notifications', 'phones-devices', 'theme', 'look',
+  'auto', 'models', 'modules', 'themes', 'workspace-look', 'billing', 'move-workspace',
   'channels', 'credentials', 'voice', 'socials',
   'api-keys', 'webhooks', 'widget',
   'prompts', 'limits', 'logging', 'blocked-actions', 'icons', 'session-mode', 'cloud-sync', 'about',
@@ -48,8 +48,9 @@ export type SettingsEditionGate = 'all' | 'billing' | 'developer' | 'session-mod
 /** The icon a section's row draws, by name (components/settings/shell/settings-icons.ts maps it to Lucide). */
 export type SettingsIconName =
   | 'user' | 'bell' | 'smartphone' | 'palette' | 'sparkles' | 'brain' | 'package' | 'layout' | 'credit-card'
+  | 'arrow-left-right'
   | 'radio' | 'key' | 'mic' | 'share' | 'key-square' | 'webhook' | 'puzzle' | 'file-text' | 'gauge'
-  | 'scroll-text' | 'shield-ban' | 'image' | 'terminal' | 'cloud' | 'info'
+  | 'scroll-text' | 'shield-ban' | 'image' | 'terminal' | 'cloud' | 'info' | 'paintbrush'
 
 export interface SettingsSection {
   readonly id: SettingsSectionId
@@ -81,6 +82,8 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = Object.freeze([
     line: 'The phones and browsers that use Automatos as you.' },
   { id: 'theme', group: 'you', label: 'Theme', icon: 'palette', ...YOURS, edition: 'all',
     line: 'How Automatos looks for you in this workspace.' },
+  { id: 'look', group: 'you', label: 'Look', icon: 'paintbrush', ...YOURS, edition: 'all',
+    line: 'How Studio looks for you: colours, fonts, shape, density and motion.' },
   { id: 'auto', group: 'workspace', label: 'Auto', icon: 'sparkles', ...MANAGED, edition: 'all',
     line: 'The lead agent of this workspace: its model, how it writes, and what it may do on its own.' },
   { id: 'models', group: 'workspace', label: 'Models', icon: 'brain', ...MANAGED, edition: 'all',
@@ -89,8 +92,12 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = Object.freeze([
     line: 'The modules this install offers, switched on or off for this workspace.' },
   { id: 'themes', group: 'workspace', label: 'Themes', icon: 'layout', ...MANAGED, edition: 'all',
     line: 'The themes installed in this workspace, their updates and the default.' },
+  { id: 'workspace-look', group: 'workspace', label: 'Workspace look', icon: 'paintbrush', ...MANAGED, edition: 'all',
+    line: 'The look every member starts from, and what they may change.' },
   { id: 'billing', group: 'workspace', label: 'Billing', icon: 'credit-card', ...MANAGERS_ONLY, edition: 'billing',
     line: 'The plan, the credits, the payment method and the invoices.' },
+  { id: 'move-workspace', group: 'workspace', label: 'Move workspace', icon: 'arrow-left-right', ...MANAGERS_ONLY,
+    edition: 'all', line: 'Export this workspace to one file, or import one into a self-hosted install.' },
   { id: 'channels', group: 'connections', label: 'Channels', icon: 'radio', ...MANAGED, edition: 'all',
     line: 'Where people reach Auto and where Auto reports: chat apps connected to this workspace.' },
   { id: 'credentials', group: 'connections', label: 'Credentials', icon: 'key', ...MANAGERS_ONLY, edition: 'all',
@@ -99,7 +106,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = Object.freeze([
     line: 'Talking to Auto out loud.' },
   { id: 'socials', group: 'connections', label: 'Socials', icon: 'share', ...MANAGED, edition: 'all',
     line: 'Posting to social networks from this workspace.' },
-  { id: 'api-keys', group: 'developer', label: 'API keys', icon: 'key-square', ...MANAGERS_ONLY, edition: 'developer',
+  { id: 'api-keys', group: 'developer', label: 'API keys', icon: 'key-square', ...MANAGERS_ONLY, edition: 'all',
     line: 'Keys for the widget and for your own product’s backend.' },
   { id: 'webhooks', group: 'developer', label: 'Webhooks', icon: 'webhook', ...MANAGERS_ONLY, edition: 'developer',
     line: 'The address other services send this workspace’s events to.' },
@@ -148,7 +155,7 @@ export interface SettingsEdition {
   readonly sessionMode: boolean
   /** The install calls Automatos Cloud's Sync; whether the Sync is on is `SettingsHostedServices`. */
   readonly cloudSync: boolean
-  /** The Developer group: API keys, Webhooks, Widget (D20). */
+  /** Webhooks and Widget (D20). API keys is on every edition (22 Dec 2026). */
   readonly developer: boolean
   readonly multiPerson: boolean
   readonly profileEditable: boolean

@@ -24,9 +24,12 @@ import { CredentialStoreHeadAction } from '@/components/settings/sections/creden
 import { CredentialStoreSection } from '@/components/settings/sections/credential-store/credential-store-section'
 import { IconsSection } from '@/components/settings/sections/icons/icons-section'
 import { LimitsSection } from '@/components/settings/sections/limits/limits-section'
+import { LookSection } from '@/components/settings/sections/look/look-section'
+import { WorkspaceLookSection } from '@/components/settings/sections/look/workspace-look-section'
 import { LoggingSection } from '@/components/settings/sections/logging/logging-section'
 import { ModelsSection } from '@/components/settings/sections/models/models-section'
 import { ModulesSection } from '@/components/settings/sections/modules/modules-section'
+import { MoveWorkspaceSection } from '@/components/settings/sections/move-workspace/move-workspace-section'
 import { NotificationsSection } from '@/components/settings/sections/notifications/notifications-section'
 import { PhonesDevicesSection } from '@/components/settings/sections/phones-devices/phones-devices-section'
 import { ProfileSection } from '@/components/settings/sections/profile/profile-section'
@@ -52,11 +55,14 @@ const BODIES: Readonly<Record<SettingsSectionId, ComponentType<SectionBodyProps>
   notifications: NotificationsSection,
   'phones-devices': PhonesDevicesSection,
   theme: ThemeSection,
+  look: LookSection,
   auto: AutoSection,
   models: ModelsSection,
   modules: ModulesSection,
   themes: ThemesSection,
+  'workspace-look': WorkspaceLookSection,
   billing: BillingSection,
+  'move-workspace': MoveWorkspaceSection,
   channels: ChannelsSection,
   credentials: CredentialStoreSection,
   voice: VoiceSection,

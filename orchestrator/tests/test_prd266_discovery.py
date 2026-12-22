@@ -82,7 +82,9 @@ KNOWN_CAPABILITIES = {"push", "spoken_mode", "voice_live", "mobile_theme", "repo
                       # PRD-288 §11.8: a module's records and its described pages.
                       "module_records", "module_pages",
                       # PRD-289 W4 US-401: rooms, while ROOMS_ENABLED is on.
-                      "rooms"}
+                      "rooms",
+                      # PRD-301 US-401: the Studio look the person sees, in every edition.
+                      "studio_look"}
 SECRET_MARKERS = ("KEY", "SECRET", "TOKEN", "PASSWORD", "PRIVATE", "DSN")
 PUBLIC_KEY_SETTING = "CLERK_PUBLISHABLE_KEY"
 
@@ -478,6 +480,16 @@ def test_module_records_and_pages_are_listed_in_every_edition(monkeypatch, editi
     assert {"menu", "modules", "module_records", "module_pages"} <= set(discovery.offered_capabilities())
     assert discovery.CAPABILITY_ROUTES["module_records"] == ("GET", "/api/modules/{module_id}/records")
     assert discovery.CAPABILITY_ROUTES["module_pages"] == ("GET", "/api/modules/{module_id}/pages/{page_id}")
+
+
+@pytest.mark.parametrize("edition", ["saas", "local", "enterprise"])
+def test_studio_look_is_listed_on_the_resolved_route_in_every_edition(monkeypatch, edition):
+    """PRD-301 US-401: a phone paints the person's Studio look only when this install lists it; a paired phone
+    reads it on the member route the web's first paint uses."""
+    monkeypatch.setattr(config, "AUTH_EDITION", edition)
+
+    assert "studio_look" in discovery.offered_capabilities()
+    assert discovery.CAPABILITY_ROUTES["studio_look"] == ("GET", "/api/themes/studio-look/resolved")
 
 
 @pytest.mark.parametrize("edition", ["saas", "local"])

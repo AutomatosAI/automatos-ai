@@ -111,6 +111,11 @@
           "binds": false
         },
         {
+          "name": "trend",
+          "required": false,
+          "binds": true
+        },
+        {
           "name": "format",
           "required": false,
           "binds": false
@@ -157,6 +162,11 @@
           "binds": false
         },
         {
+          "name": "colourEachBar",
+          "required": false,
+          "binds": false
+        },
+        {
           "name": "width",
           "required": false,
           "binds": false
@@ -189,6 +199,11 @@
         },
         {
           "name": "feed",
+          "required": false,
+          "binds": false
+        },
+        {
+          "name": "presentation",
           "required": false,
           "binds": false
         },
@@ -256,6 +271,11 @@
         },
         {
           "name": "unit",
+          "required": false,
+          "binds": false
+        },
+        {
+          "name": "ring",
           "required": false,
           "binds": false
         },

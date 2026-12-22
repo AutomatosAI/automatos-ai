@@ -157,5 +157,7 @@ def test_a_widget_visitor_or_another_question_reads_nothing(board):
 def test_the_chat_runs_retrieval_first_through_it():
     from consumers.chatbot.service import StreamingChatService
 
-    inner = StreamingChatService._retrieval_first.__wrapped__.__wrapped__  # under PRD-256's receipts, F241's note
+    inner = StreamingChatService._retrieval_first
+    for _ in range(3):                            # under PRD-256's receipts, the lean guard, F241's note
+        inner = inner.__wrapped__
     assert inner.__code__ is answers_what_needs_you(lambda: None).__code__

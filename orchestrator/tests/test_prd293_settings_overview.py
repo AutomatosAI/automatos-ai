@@ -55,10 +55,11 @@ ATTENTION_URL = "/api/settings/attention"
 WS = uuid.uuid4()
 OTHER_WS = uuid.uuid4()
 
-YOU = {"profile", "notifications", "phones-devices", "theme"}
-READ_BY_EVERYONE = YOU | {"auto", "models", "modules", "themes", "channels", "voice", "socials"}
+YOU = {"profile", "notifications", "phones-devices", "theme", "look"}
+READ_BY_EVERYONE = YOU | {"auto", "models", "modules", "themes", "workspace-look", "channels", "voice", "socials"}
 MANAGERS_ONLY = {"credentials", "billing"}
 DEVELOPER = {"api-keys", "webhooks", "widget"}
+EDITION_DEVELOPER = DEVELOPER - {"api-keys"}
 PLATFORM = {"prompts", "limits", "logging", "blocked-actions", "icons", "session-mode", "cloud-sync", "about"}
 
 NO_KEY = readiness.Finding(readiness.NEEDS_SETUP, readiness.MODEL_NO_KEY, fix=readiness.ADD_KEY)
@@ -165,11 +166,12 @@ def test_a_server_key_is_refused(findings, url):
 
 EXPECTED_EDITIONS = {
     "local": {"edition": "local", "sign_in": "none", "billing": False, "session_mode": True, "cloud_sync": True,
-              "profile_editable": True, "multi_person": False, "developer": False},
+              "profile_editable": True, "multi_person": False, "developer": False, "image_profile": "full"},
     "saas": {"edition": "saas", "sign_in": "clerk", "billing": True, "session_mode": False, "cloud_sync": False,
-             "profile_editable": False, "multi_person": True, "developer": True},
+             "profile_editable": False, "multi_person": True, "developer": True, "image_profile": "full"},
     "enterprise": {"edition": "enterprise", "sign_in": "oidc", "billing": False, "session_mode": False,
-                   "cloud_sync": False, "profile_editable": False, "multi_person": True, "developer": True},
+                   "cloud_sync": False, "profile_editable": False, "multi_person": True, "developer": True,
+                   "image_profile": "full"},
 }
 
 
@@ -297,8 +299,9 @@ def test_only_the_operator_gets_platform_entries(every_section_marked, monkeypat
 
     seen = set(_sections(_get(ATTENTION_URL, operator, _db(), auth_type="anonymous")))
 
-    # The local edition has no billing and no Developer group; its operator has every Platform section.
-    assert seen == READ_BY_EVERYONE | {"credentials"} | PLATFORM
+    # The local edition has no billing, and of the Developer group only API keys; its operator has every Platform
+    # section.
+    assert seen == READ_BY_EVERYONE | {"credentials", "api-keys"} | PLATFORM
 
 
 def test_the_edition_decides_billing_developer_and_session_mode():
@@ -308,7 +311,8 @@ def test_the_edition_decides_billing_developer_and_session_mode():
 
     local = dict(EXPECTED_EDITIONS["local"])
     operator = overview.sections_for(local, manager=True, operator=True)
-    assert "session-mode" in operator and "billing" not in operator and not operator & DEVELOPER
+    assert "session-mode" in operator and "billing" not in operator and operator & DEVELOPER == {"api-keys"}
+    assert not operator & EDITION_DEVELOPER
 
     enterprise = dict(EXPECTED_EDITIONS["enterprise"])
     assert DEVELOPER <= overview.sections_for(enterprise, manager=True, operator=False)

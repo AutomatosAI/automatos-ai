@@ -8,10 +8,13 @@ kind                                shaped data
 ==================================  ======================================================================
 value                               ``{"value"}``: the value at ``field`` (text, a number, a boolean or nothing)
 count, sum, avg, min, max           ``{"value"}`` (``aggregate.py``), or with ``compare``
-                                    ``{"value", "previous", "change"}``
+                                    ``{"value", "previous", "change"}``; with ``trend`` also ``"trend"``
+                                    (``trend.py``)
 series                              ``{"points": [{"x", "y"}]}`` (``groups.py``)
 top                                 ``{"rows": [{"key", "value"}]}`` (``groups.py``)
 table                               ``{"rows": [...], "total"}`` (``table.py``)
+pairs                               ``{"points": [{"x", "y", "label"?}], "total"}`` (``pairs.py``)
+grid                                ``{"points": [{"x", "group", "y"}], "total"}`` (``grid.py``)
 ==================================  ======================================================================
 
 The shaped data, as canonical JSON (sorted keys, no spaces, UTF-8), is at most ``SHAPED_MAX_BYTES``. Nothing here
@@ -20,26 +23,29 @@ reads a clock.
 """
 from __future__ import annotations
 
-import json
 from datetime import datetime
-from typing import Any, Dict, FrozenSet, List, Mapping, Optional
+from typing import Any, Callable, Dict, FrozenSet, List, Mapping, Optional
 
+from services.a2ui_pages.chart_kinds import POINT_GROUP, POINT_LABEL
 from services.dashboards.shapes import aggregate as aggregate_keys
 from services.dashboards.shapes import groups as group_keys
 from services.dashboards.shapes import table as table_keys
 from services.dashboards.shapes.aggregate import aggregate, compared
 from services.dashboards.shapes.check import (
-    BY, COLUMNS, COMPARE, FIELD, KIND, LIMIT, NUMBER_KINDS, ROWS, SERIES, SORT, TOP, VALUE, WHERE, X, Y,
-    checked_shape,
+    BY, COLUMNS, COMPARE, FIELD, GRID, GROUP, KIND, LABEL, LIMIT, NUMBER_KINDS, PAIRS, ROWS, SERIES, SORT, TABLE,
+    TOP, TREND, VALUE, WHERE, X, Y, checked_shape,
 )
 from services.dashboards.shapes.errors import ShapeRefused, shown
 from services.dashboards.shapes.filters import passing_rows
+from services.dashboards.shapes.grid import grid_points
 from services.dashboards.shapes.groups import series_points, top_rows
+from services.dashboards.shapes.pairs import pairs_points
 from services.dashboards.shapes.pointers import MISSING, read_pointer
+from services.dashboards.shapes.size import SHAPED_MAX_BYTES, shaped_size
 from services.dashboards.shapes.table import table_data
+from services.dashboards.shapes.trend import trend_points
 from services.dashboards.shapes.values import NOTHING, OBJECT, OTHER, TEXT, as_utc, cell_of, type_name
 
-SHAPED_MAX_BYTES = 64 * 1024
 SHAPE_WHERE = "the shape"
 COUNT = "count"
 
@@ -49,7 +55,6 @@ VALUE_NOT_ONE = ("The answer has {found} at {pointer}: a value shape shows one t
                  "point its \"field\" at one.")
 TOO_LARGE = (f"The shaped data is over {SHAPED_MAX_BYTES // 1024} KiB: lower the shape's \"limit\" or narrow the "
              "feed with \"where\" or the action's own parameters.")
-NOT_JSON = "The shaped data holds a value that JSON cannot carry: point the shape at plain text and numbers."
 NOTHING_THERE = "nothing"
 TYPE_WORDS = {OBJECT: "an object", TEXT: "text", NOTHING: "nothing (null)", OTHER: "a value of another kind"}
 
@@ -76,22 +81,38 @@ def apply_shape(shape: Mapping[str, Any], answer: Any, *, now: datetime) -> Dict
     return data
 
 
+def _number_data(shape: Mapping[str, Any], rows: List[Any], now: datetime) -> Dict[str, Any]:
+    """A count, sum, avg, min or max: the figure, compared when it has ``compare``, with its course when it has
+    ``trend``."""
+    kind = shape[KIND]
+    field = None if kind == COUNT else shape[FIELD]
+    if COMPARE in shape:
+        data = dict(compared(rows, kind, field, shape[COMPARE], now))
+    else:
+        data = {VALUE: aggregate(rows, kind, field)}
+    if TREND in shape:
+        return {**data, TREND: trend_points(rows, kind, field, shape[TREND], now)}
+    return data
+
+
+RowsData = Callable[[Mapping[str, Any], List[Any], datetime], Dict[str, Any]]
+# The data of each kind that reads rows, from the rows that passed ``where``.
+_FROM_ROWS: Mapping[str, RowsData] = {
+    **{kind: _number_data for kind in NUMBER_KINDS},
+    SERIES: lambda shape, rows, now: series_points(rows, shape[X], shape[Y]),
+    TOP: lambda shape, rows, now: top_rows(rows, shape[BY], shape[Y], shape[LIMIT]),
+    TABLE: lambda shape, rows, now: table_data(rows, shape[COLUMNS], shape.get(SORT), shape[LIMIT]),
+    PAIRS: lambda shape, rows, now: pairs_points(rows, shape[X], shape[Y], shape.get(LABEL)),
+    GRID: lambda shape, rows, now: grid_points(rows, shape[X], shape[GROUP], shape[Y]),
+}
+
+
 def _shaped(shape: Mapping[str, Any], answer: Any, now: datetime) -> Dict[str, Any]:
     """The kind's data, before the size check."""
-    kind = shape[KIND]
-    if kind == VALUE:
+    if shape[KIND] == VALUE:
         return _value_data(answer, shape[FIELD])
     rows = passing_rows(rows_of(shape, answer) or [], shape.get(WHERE, ()), now)
-    if kind in NUMBER_KINDS:
-        field = None if kind == COUNT else shape[FIELD]
-        if COMPARE in shape:
-            return compared(rows, kind, field, shape[COMPARE], now)
-        return {VALUE: aggregate(rows, kind, field)}
-    if kind == SERIES:
-        return series_points(rows, shape[X], shape[Y])
-    if kind == TOP:
-        return top_rows(rows, shape[BY], shape[Y], shape[LIMIT])
-    return table_data(rows, shape[COLUMNS], shape.get(SORT), shape[LIMIT])
+    return _FROM_ROWS[shape[KIND]](shape, rows, now)
 
 
 def _value_data(answer: Any, field: str) -> Dict[str, Any]:
@@ -108,12 +129,7 @@ def _value_data(answer: Any, field: str) -> Dict[str, Any]:
 
 def _check_size(data: Mapping[str, Any]) -> None:
     """The shaped data, as canonical JSON, is at most ``SHAPED_MAX_BYTES``."""
-    try:
-        text = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
-        size = len(text.encode("utf-8"))
-    except (TypeError, ValueError) as error:
-        raise ShapeRefused(NOT_JSON) from error
-    if size > SHAPED_MAX_BYTES:
+    if shaped_size(data) > SHAPED_MAX_BYTES:
         raise ShapeRefused(TOO_LARGE)
 
 
@@ -131,19 +147,51 @@ def _pointer_named(pointer: str) -> str:
 SHAPED_DATA_KEYS = frozenset({
     aggregate_keys.VALUE, aggregate_keys.PREVIOUS, aggregate_keys.CHANGE, group_keys.POINTS, group_keys.X,
     group_keys.Y, group_keys.ROWS, group_keys.KEY, group_keys.VALUE, table_keys.ROWS, table_keys.TOTAL,
+    TREND, POINT_GROUP, POINT_LABEL,
 })
 
 
-def shaped_keys(shape: Any) -> FrozenSet[str]:
-    """Every key the shaped data of ``shape`` can hold: the keys the shapes write (``SHAPED_DATA_KEYS``) and a
-    table's column keys, which its definition gives. Core knows them from the shape, never from the answer, so an
-    outline of shaped data may show them (``outline.outline_of``). Anything that is not a shape gives the fixed
-    keys alone."""
+def _column_keys(shape: Any) -> FrozenSet[str]:
+    """A table's column keys, which its definition gives; none for anything else."""
     columns = shape.get(COLUMNS) if isinstance(shape, Mapping) else None
-    if not isinstance(columns, list):
+    named = [column.get(table_keys.KEY) for column in columns if isinstance(column, Mapping)] if isinstance(
+        columns, list) else []
+    return frozenset(key for key in named if isinstance(key, str))
+
+
+# The keys each kind writes besides those its own parts add (``_added_keys``).
+_KIND_KEYS: Mapping[str, FrozenSet[str]] = {
+    **{kind: frozenset({VALUE}) for kind in (VALUE, *NUMBER_KINDS)},
+    SERIES: frozenset({group_keys.POINTS, X, Y}),
+    TOP: frozenset({group_keys.ROWS, group_keys.KEY, group_keys.VALUE}),
+    TABLE: frozenset({table_keys.ROWS, table_keys.TOTAL}),
+    PAIRS: frozenset({group_keys.POINTS, X, Y, table_keys.TOTAL}),
+    GRID: frozenset({group_keys.POINTS, X, POINT_GROUP, Y, table_keys.TOTAL}),
+}
+
+
+def _added_keys(shape: Mapping[str, Any]) -> FrozenSet[str]:
+    """The keys a shape's own parts add: a comparison's, a trend's, a point's label and a table's columns."""
+    return frozenset({
+        *((aggregate_keys.PREVIOUS, aggregate_keys.CHANGE) if COMPARE in shape else ()),
+        *((TREND, X, Y) if TREND in shape else ()), *((POINT_LABEL,) if LABEL in shape else ()),
+        *_column_keys(shape),
+    })
+
+
+def shaped_keys(shape: Any) -> FrozenSet[str]:
+    """Every key an outline of shaped data may show: the keys the shapes write (``SHAPED_DATA_KEYS``) and a table's
+    column keys. Core knows them from the shape, never from the answer (``outline.outline_of``)."""
+    return SHAPED_DATA_KEYS | _column_keys(shape)
+
+
+def written_keys(shape: Any) -> FrozenSet[str]:
+    """The keys this one ``shape`` writes, its kind's and its own parts', for a caller who is told the keys in place
+    of the data. Anything that is not a shape gives every key the shapes write (``SHAPED_DATA_KEYS``)."""
+    kind = shape.get(KIND) if isinstance(shape, Mapping) else None
+    if not isinstance(kind, str) or kind not in _KIND_KEYS:
         return SHAPED_DATA_KEYS
-    named = {column.get(table_keys.KEY) for column in columns if isinstance(column, Mapping)}
-    return SHAPED_DATA_KEYS | {key for key in named if isinstance(key, str)}
+    return _KIND_KEYS[kind] | _added_keys(shape)
 
 
-__all__ = ["SHAPED_DATA_KEYS", "SHAPED_MAX_BYTES", "apply_shape", "rows_of", "shaped_keys"]
+__all__ = ["SHAPED_DATA_KEYS", "SHAPED_MAX_BYTES", "apply_shape", "rows_of", "shaped_keys", "written_keys"]

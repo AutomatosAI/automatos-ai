@@ -14,8 +14,10 @@
  * - The source line is always there while the feed has a state: `App · What it asks · when`.
  * - PRD-300 D24: while the dashboard is edited (./part-editing.tsx), the label is the editor's, a title changed by
  *   clicking it, in the same look.
+ * - More chart kinds (14 Dec 2026): the frame holds whether a chart shows its figures as a table ("Show the figures"
+ *   in the menu, ./tile-figures.tsx) and hands the feed's shaped data down with it.
  */
-import { Loader2 } from 'lucide-react'
+import { AlertTriangle, Loader2 } from 'lucide-react'
 import type { ReactNode } from 'react'
 
 import { REFRESHING } from '@/lib/dashboards/labels'
@@ -30,6 +32,7 @@ import { useTileContext } from './tile-context'
 import { MarkTags, Sheen, frameClass, marksOf, pickProps } from './tile-marks'
 import { TileMenu } from './tile-menu'
 import { TileStateLine } from './tile-state-line'
+import { FiguresProvider, useFiguresState } from './tile-figures'
 import { useFeedState } from './use-feed-state'
 
 /** What a tile's content is told by its frame. */
@@ -84,6 +87,7 @@ export function TileFrame({ componentId, label, feedKey, children }: TileFramePr
   const refreshing = page.refreshing && feed?.source.kind === 'tool'
   const marks = marksOf(page, componentId)
   const pick = pickProps(page, componentId)
+  const figures = useFiguresState(feed?.data)
   return (
     <section
       aria-label={label}
@@ -103,11 +107,35 @@ export function TileFrame({ componentId, label, feedKey, children }: TileFramePr
       <div className="flex min-h-[22px] items-center gap-2">
         <TileTitle componentId={componentId} label={label} />
         {refreshing && <RefreshingMark />}
-        <TileMenu componentId={componentId} label={label} />
+        {feed?.source.kind === 'datasource' && feedKey !== null && page.onInvestigateSpike && !page.onPickTile && (
+          <button
+            type="button"
+            disabled={page.investigatingFeed === feedKey}
+            data-investigate-spike={feed.alert_status === 'firing' ? 'firing' : 'idle'}
+            onClick={(e) => {
+              e.stopPropagation()
+              page.onInvestigateSpike?.(feedKey)
+            }}
+            className={cn(
+              'inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-60',
+              feed.alert_status === 'firing'
+                ? 'border-destructive/50 bg-destructive/10 text-destructive hover:bg-destructive/15'
+                : 'border-border bg-background text-muted-foreground hover:text-foreground',
+            )}
+          >
+            {page.investigatingFeed === feedKey ? (
+              <Loader2 aria-hidden className="h-3 w-3 animate-spin" />
+            ) : (
+              feed.alert_status === 'firing' && <AlertTriangle aria-hidden className="h-3 w-3" />
+            )}
+            Investigate spike
+          </button>
+        )}
+        <TileMenu componentId={componentId} label={label} figures={figures.item} />
       </div>
       <div className="flex min-h-0 flex-1 flex-col gap-1.5">
         <div className={cn('flex min-w-0 flex-col gap-1.5', showsFigures && QUIET_KINDS.has(state.kind) && 'opacity-50')}>
-          {children({ feed, showsFigures })}
+          <FiguresProvider value={figures.value}>{children({ feed, showsFigures })}</FiguresProvider>
         </div>
         {state.since && <p className="font-mono text-[10.5px] leading-[1.5] text-muted-foreground">{state.since}</p>}
       </div>

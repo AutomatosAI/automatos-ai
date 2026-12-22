@@ -637,13 +637,22 @@ def _actor(ctx: RequestContext, request: Request) -> _Actor:
                   ip_address=request.client.host if request.client else None)
 
 
-def _audit_install_key(db: Session, credential_id: int, action: str, actor: _Actor, slug: str) -> None:
+def _audit_install_key(
+    db: Session,
+    credential_id: int,
+    action: str,
+    actor: _Actor,
+    slug: str,
+    workspace_id: Any = None,
+) -> None:
     """One ``CredentialAuditLog`` row, with the fields the credential store writes for its own changes: who
     did ``action`` to which of the install's credentials, for which provider. Never the key."""
+    from core.credentials.external_sources import compute_actor_hash
     from core.models.credentials import CredentialAuditLog
 
     db.add(CredentialAuditLog(
-        credential_id=credential_id, action=action, user_id=actor.user_id, ip_address=actor.ip_address,
+        credential_id=credential_id, workspace_id=workspace_id, action=action, user_id=actor.user_id,
+        actor_hash=compute_actor_hash(actor.user_id), ip_address=actor.ip_address,
         success=True, error_message=None, audit_metadata={"provider": slug, "source": AUDIT_SOURCE},
         created_at=datetime.utcnow(),
     ))
@@ -663,7 +672,7 @@ def _store_install_key(db: Session, actor: _Actor, slug: str, encrypted_data: st
         existing.expires_at = None  # a key saved again is usable again
         existing.test_status = "not_tested"
         existing.updated_at = now
-        _audit_install_key(db, existing.id, AUDIT_UPDATED, actor, slug)
+        _audit_install_key(db, existing.id, AUDIT_UPDATED, actor, slug, workspace_id=workspace_id)
         db.commit()
         return "updated"
     row = Credential(
@@ -673,7 +682,7 @@ def _store_install_key(db: Session, actor: _Actor, slug: str, encrypted_data: st
     )
     db.add(row)
     db.flush()  # the row's id, for its audit row
-    _audit_install_key(db, row.id, AUDIT_CREATED, actor, slug)
+    _audit_install_key(db, row.id, AUDIT_CREATED, actor, slug, workspace_id=workspace_id)
     db.commit()
     return "created"
 
@@ -737,7 +746,7 @@ def remove_platform_key(
     for row in rows:
         row.is_active = False
         row.updated_at = now
-        _audit_install_key(db, row.id, AUDIT_REMOVED, actor, slug)
+        _audit_install_key(db, row.id, AUDIT_REMOVED, actor, slug, workspace_id=row.workspace_id or workspace_id)
     db.commit()
     install_credentials.forget()
     logger.info("The install's key removed for provider=%s (%d credential(s))", slug, len(rows))

@@ -11,22 +11,26 @@
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { render, screen, cleanup, waitFor, act } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import React from 'react'
 
 // Each case dynamically imports a page (and its tree) after stubbing the
 // edition; the first transform can exceed vitest's 5s default under load.
 vi.setConfig({ testTimeout: 30_000 })
 
-const redirectMock = vi.hoisted(() =>
-  vi.fn((to: string) => {
+const { redirectMock, searchParamsState, ssoCallbackPropsMock, ssoCallbackThrowState } = vi.hoisted(() => ({
+  redirectMock: vi.fn((to: string) => {
     throw new Error(`NEXT_REDIRECT:${to}`)
   }),
-)
+  searchParamsState: { params: new URLSearchParams('') },
+  ssoCallbackPropsMock: vi.fn(),
+  ssoCallbackThrowState: { error: null as Error | null },
+}))
 
 vi.mock('next/navigation', () => ({
   redirect: redirectMock,
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
-  useSearchParams: () => new URLSearchParams(''),
+  useSearchParams: () => searchParamsState.params,
   usePathname: () => '/',
 }))
 vi.mock('next/image', () => ({
@@ -51,6 +55,7 @@ vi.mock('@/lib/api-client', () => ({
 }))
 vi.mock('@/components/workspace-provider', () => ({
   useWorkspace: () => ({ workspace: null, refreshWorkspace: vi.fn(), isLoading: false }),
+  resetNonQueryWorkspaceStores: vi.fn(),
 }))
 vi.mock('@clerk/nextjs', () => ({
   useAuth: () => ({ isLoaded: true, isSignedIn: false }),
@@ -58,7 +63,13 @@ vi.mock('@clerk/nextjs', () => ({
   useSignIn: () => ({ isLoaded: false, signIn: null, setActive: null }),
   SignIn: () => <div data-testid="clerk-sign-in" />,
   SignUp: () => <div data-testid="clerk-sign-up" />,
-  AuthenticateWithRedirectCallback: () => <div data-testid="clerk-sso-callback" />,
+  AuthenticateWithRedirectCallback: (props: Record<string, unknown>) => {
+    ssoCallbackPropsMock(props)
+    if (ssoCallbackThrowState.error) {
+      throw ssoCallbackThrowState.error
+    }
+    return <div data-testid="clerk-sso-callback" />
+  },
 }))
 
 const NOTICE = 'This area is part of the hosted edition; the local edition has no accounts, teams or plans.'
@@ -73,13 +84,16 @@ const pages = {
   devReset: () => import('@/app/dev/reset-onboarding/page'),
 }
 
-async function load(edition: 'local' | 'saas', key: keyof typeof pages) {
+async function load(edition: 'local' | 'saas' | 'enterprise', key: keyof typeof pages) {
   vi.stubEnv('NEXT_PUBLIC_AUTH_EDITION', edition)
   const mod = await pages[key]()
   return mod.default
 }
 
 beforeEach(() => {
+  searchParamsState.params = new URLSearchParams('')
+  ssoCallbackPropsMock.mockClear()
+  ssoCallbackThrowState.error = null
   // accept-invitation looks its token up on mount; keep it off the network.
   vi.stubGlobal('fetch', vi.fn(async () => ({ ok: false, json: async () => ({}) })))
 })
@@ -153,9 +167,25 @@ describe('/accept-invitation', () => {
     expect(globalThis.fetch).not.toHaveBeenCalled()
   })
 
+  it('enterprise: renders Enterprise-specific notice copy instead of local copy; no Clerk hook runs', async () => {
+    const AcceptInvitationPage = await load('enterprise', 'invitation')
+    render(<AcceptInvitationPage />)
+
+    expect(screen.getByTestId('saas-only-notice')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { name: 'Invitations' })).toBeInTheDocument()
+    expect(screen.getByText(/identity provider/i)).toBeInTheDocument()
+    expect(screen.queryByText(NOTICE)).toBeNull()
+    expect(globalThis.fetch).not.toHaveBeenCalled()
+  })
+
   it('saas: renders the invitation flow exactly as today', async () => {
     const AcceptInvitationPage = await load('saas', 'invitation')
-    render(<AcceptInvitationPage />)
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    render(
+      <QueryClientProvider client={client}>
+        <AcceptInvitationPage />
+      </QueryClientProvider>,
+    )
 
     expect(screen.queryByTestId('saas-only-notice')).toBeNull()
     // No token in the URL ⇒ the flow's own error state.
@@ -191,11 +221,66 @@ describe('Clerk sign-in sub-flows', () => {
     expect(redirectMock).toHaveBeenCalledWith('/')
   })
 
-  it('/sso-callback saas: mounts Clerk\'s callback exactly as today', async () => {
+  it('/sso-callback saas: mounts Clerk\'s callback inside a loading shell', async () => {
     const SSOCallbackPage = await load('saas', 'sso')
     render(<SSOCallbackPage />)
     expect(redirectMock).not.toHaveBeenCalled()
     expect(screen.getByTestId('clerk-sso-callback')).toBeInTheDocument()
+    expect(screen.getByText('Completing sign-in...')).toBeInTheDocument()
+    expect(ssoCallbackPropsMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        signInFallbackRedirectUrl: '/',
+        signUpFallbackRedirectUrl: '/',
+      }),
+    )
+  })
+
+  it('/sso-callback saas: preserves safe internal redirect_url', async () => {
+    searchParamsState.params = new URLSearchParams('redirect_url=/marketplace?tab=agents')
+    const SSOCallbackPage = await load('saas', 'sso')
+    render(<SSOCallbackPage />)
+    expect(ssoCallbackPropsMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        signInFallbackRedirectUrl: '/marketplace?tab=agents',
+        signUpFallbackRedirectUrl: '/marketplace?tab=agents',
+      }),
+    )
+  })
+
+  it.each(['//evil.example', 'https://evil.example/phish'])(
+    '/sso-callback saas: falls back to "/" for unsafe redirect_url %s',
+    async (unsafeUrl) => {
+      searchParamsState.params = new URLSearchParams({ redirect_url: unsafeUrl })
+      const SSOCallbackPage = await load('saas', 'sso')
+      render(<SSOCallbackPage />)
+      expect(ssoCallbackPropsMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          signInFallbackRedirectUrl: '/',
+          signUpFallbackRedirectUrl: '/',
+        }),
+      )
+    },
+  )
+
+  it('/sso-callback saas: renders error recovery links to /sign-in and /sign-up on callback error query', async () => {
+    searchParamsState.params = new URLSearchParams('error_description=Access+denied+by+provider')
+    const SSOCallbackPage = await load('saas', 'sso')
+    render(<SSOCallbackPage />)
+    expect(screen.getByText('Authentication failed')).toBeInTheDocument()
+    expect(screen.getByText('Access denied by provider')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /back to sign in/i })).toHaveAttribute('href', '/sign-in')
+    expect(screen.getByRole('link', { name: /create an account/i })).toHaveAttribute('href', '/sign-up')
+    expect(screen.queryByTestId('clerk-sso-callback')).toBeNull()
+  })
+
+  it('/sso-callback saas: catches callback render errors and offers links to /sign-in and /sign-up', async () => {
+    ssoCallbackThrowState.error = new Error('Session handshake failed')
+    const SSOCallbackPage = await load('saas', 'sso')
+    render(<SSOCallbackPage />)
+    expect(screen.getByText('Authentication failed')).toBeInTheDocument()
+    expect(screen.getByText('Session handshake failed')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: /back to sign in/i })).toHaveAttribute('href', '/sign-in')
+    expect(screen.getByRole('link', { name: /create an account/i })).toHaveAttribute('href', '/sign-up')
   })
 })
 

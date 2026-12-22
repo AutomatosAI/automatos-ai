@@ -166,6 +166,8 @@ Even if a binary is whitelisted, commands matching any blocked pattern are rejec
 
 The executor automatically selects between shell mode and exec mode based on command syntax. This balances security (exec mode is safer) with functionality (shell mode supports pipes and redirects).
 
+Both modes below run in the worker's own container, which is the default in every edition and the only behaviour on hosted. When an operator sets `SANDBOX_RUNNER_URL` on the worker, a command that passes validation runs instead as `sh -c <command>` in its workspace's own container, started by the sandbox runner, with the same result fields; a runner that is configured but unavailable answers 503 with `sandbox_unavailable: true` rather than falling back to the worker. See [Optional Command Isolation](security-sandboxing.md#optional-command-isolation-sandbox-runner) for what that container can see and every setting.
+
 ### Mode Selection Logic
 
 ```mermaid

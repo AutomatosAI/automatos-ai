@@ -208,7 +208,7 @@ def test_pr_builds_push_to_the_jobs_own_registry():
     assert BUILD["services"]["registry"]["ports"] == ["5000:5000"]
     assert PICK["env"]["LOCAL_REGISTRY"].startswith("registry:2@sha256:")
     buildx = next(step for step in BUILD["steps"] if step.get("uses", "").startswith("docker/setup-buildx-action"))
-    assert buildx["with"]["driver-opts"] == "network=host"
+    assert "network=host" in buildx["with"]["driver-opts"].splitlines()
     outputs = BUILD_STEP["with"]["outputs"]
     assert "name=${{ matrix.image }}" in outputs and "push-by-digest=true" in outputs and "push=true" in outputs
 

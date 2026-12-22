@@ -133,7 +133,7 @@ RUN scipy=/install/stable/lib/python3.11/site-packages/scipy && \
 # other client raises UnknownServiceError: test_prd262_botocore_services.py fails when
 # code in orchestrator/ names one, and CI builds each kept client inside the image
 # (scripts/ci/image_botocore.py). botocore is in the second half of the lock.
-RUN keep="s3 s3vectors bedrock-runtime bedrock sts sso sso-oidc" && \
+RUN keep="s3 s3vectors bedrock-runtime bedrock sts sso sso-oidc secretsmanager" && \
     data=/install/rest/lib/python3.11/site-packages/botocore/data && \
     for service in $keep; do \
         test -d "$data/$service" || { echo "botocore/data has no $service" >&2; exit 1; }; \

@@ -2,6 +2,8 @@
 
 * ``rooms_enabled``: the routers' first dependency. Every route answers 404 while ``ROOMS_ENABLED`` is off,
   before anything else is read (``api/products.py``'s pattern for ``PRODUCTS_ENABLED``).
+* ``product_rooms_enabled``: the same for ``/api/product-rooms`` (PRD-303), on while ``ROOMS_ENABLED`` and
+  ``PRODUCTS_ENABLED`` are both on.
 * The permission each route is gated by, for ``require_workspace_permission``.
 * ``the_person``: the caller's ``users.id``; 403 for a caller that is no person (a server key, a widget key
   or a widget turn). The routes that open a room by id refuse those through ``services.rooms.access``.
@@ -29,6 +31,13 @@ PEOPLE_ONLY = "Rooms are for people signed in to this workspace."
 def rooms_enabled() -> None:
     """404 while rooms are switched off."""
     if not config.ROOMS_ENABLED:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=NOT_FOUND)
+
+
+def product_rooms_enabled() -> None:
+    """404 unless rooms and products are both switched on: the first dependency of the product rooms' routers
+    (PRD-303 §5.3)."""
+    if not (config.ROOMS_ENABLED and config.PRODUCTS_ENABLED):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=NOT_FOUND)
 
 
@@ -62,6 +71,7 @@ __all__ = [
     "POST_IN_ROOMS",
     "READ_ROOMS",
     "my_membership",
+    "product_rooms_enabled",
     "refusal",
     "rooms_enabled",
     "the_person",

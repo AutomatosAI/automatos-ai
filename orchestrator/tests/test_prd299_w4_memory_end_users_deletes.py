@@ -220,7 +220,7 @@ def test_the_granted_erase_deletes_their_memory_conversations_and_record_and_no_
 
     answer = run_handler(world.new_session, erase_end_user, world.ws, {"end_user_id": "shopper-7"}, key=A_KEY)
     assert answer == {"success": True, "end_user_id": "shopper-7", "erased": True, "memories_deleted": 4,
-                      "chats_deleted": 2}
+                      "chats_deleted": 2, "rooms_left": 0, "room_messages_erased": 0}
     assert world.store.of("erase") == [("erase", f"mem:{world.ws}:end_user:shopper-7")]
     assert _left(world) == (["shopper-8"], ["shopper-8"])
 
@@ -250,7 +250,7 @@ def test_the_granted_erase_on_an_install_with_no_durable_memory_erases_the_rest(
     monkeypatch.setattr("modules.memory.unified_memory_service.get_unified_memory_service", lambda: unified)
     answer = run_handler(world.new_session, erase_end_user, world.ws, {"end_user_id": "shopper-7"}, key=A_KEY)
     assert answer == {"success": True, "end_user_id": "shopper-7", "erased": True, "memories_deleted": 0,
-                      "chats_deleted": 2}
+                      "chats_deleted": 2, "rooms_left": 0, "room_messages_erased": 0}
     assert world.store.of("erase") == [] and _left(world) == (["shopper-8"], ["shopper-8"])
 
 

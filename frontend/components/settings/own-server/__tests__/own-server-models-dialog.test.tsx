@@ -211,6 +211,7 @@ describe('OwnServerModelsDialog: adding a model', () => {
       context_window: 32767,
       supports_functions: true,
       supports_vision: false,
+      supports_reasoning: false,
     })
     await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith('gemma-4-26b-it added'))
   })
@@ -291,6 +292,7 @@ describe('OwnServerModelsDialog: an added model', () => {
       context_window: 65536,
       supports_functions: false,
       supports_vision: false,
+      supports_reasoning: false,
     })
   })
 
@@ -310,7 +312,19 @@ describe('OwnServerModelsDialog: an added model', () => {
       max_output_tokens: null,
       supports_functions: true,
       supports_vision: false,
+      supports_reasoning: false,
     })
+  })
+
+  it('marks it as one that thinks through PATCH', async () => {
+    api.patch.mockResolvedValue({ ...ADDED_ROW, supports_reasoning: true })
+    renderDialog()
+    fireEvent.click(await screen.findByTitle('Edit llama-local'))
+    fireEvent.click(screen.getByRole('switch', { name: 'Thinks before it answers' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(api.patch).toHaveBeenCalled())
+    expect(api.patch).toHaveBeenCalledWith(`${MODELS_PATH}/42`, expect.objectContaining({ supports_reasoning: true }))
   })
 
   it('removes it through DELETE, and shows a 409 naming the agents exactly as sent', async () => {

@@ -9,7 +9,7 @@ from typing import Any, Dict, Optional
 from sqlalchemy import and_, or_
 from sqlalchemy.orm import Session
 
-from core.jobs.registry import job_handler
+from core.jobs.registry import CATCH_UP_LATEST, job_handler
 from core.models.sandbox_sessions import (
     STATUS_ACTIVE,
     STATUS_DESTROYING,
@@ -62,7 +62,33 @@ async def reap_expired_sessions(
     return {"checked": len(candidates), "reaped": reaped}
 
 
-@job_handler(REAP_JOB_KIND)
+class SandboxReaperScheduler:
+    """Declares the periodic sandbox reaper timer on the shared scheduler."""
+
+    def __init__(self) -> None:
+        self._scheduler: Any = None
+
+    async def start(self, scheduler: Any) -> None:
+        """Declare the anchored interval on the platform schedule (PRD-276 Wave 2c pattern)."""
+        from core.jobs.schedules import PLATFORM, interval, schedule
+
+        self._scheduler = scheduler
+        schedule(scheduler, REAP_JOB_KIND, PLATFORM, interval(seconds=REAP_INTERVAL_SECONDS))
+        logger.info("[sandbox] expired-session reaper scheduled every %ds", REAP_INTERVAL_SECONDS)
+
+
+_reaper_scheduler: Optional[SandboxReaperScheduler] = None
+
+
+def get_sandbox_reaper_scheduler() -> SandboxReaperScheduler:
+    """The process's one sandbox reaper scheduler service."""
+    global _reaper_scheduler
+    if _reaper_scheduler is None:
+        _reaper_scheduler = SandboxReaperScheduler()
+    return _reaper_scheduler
+
+
+@job_handler(REAP_JOB_KIND, concurrency=1, catch_up=CATCH_UP_LATEST)
 async def handle_reap_expired_job(_job: Any) -> Dict[str, int]:
     """Async PRD-276 job handler executed directly inside ``JobWorker._run``."""
     from core.database.database import SessionLocal

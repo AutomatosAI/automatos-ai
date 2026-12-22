@@ -111,3 +111,49 @@ describe('SaveBar on a page of its own', () => {
     expect(screen.queryByTestId('save-button')).toBeNull()
   })
 })
+
+/** A part that cannot be saved as it stands (PRD-301: a look that does not read). */
+function BlockedCard({ save }: { readonly save: () => Promise<void> }) {
+  const [value, setValue] = useState('a')
+  useDraftPart({
+    id: 'look', area: 'model', label: 'Look', dirty: value !== 'a',
+    blocked: value === 'unreadable' ? 'Save is off: one colour pair does not read.' : null,
+    save, discard: () => setValue('a'),
+  })
+  return (
+    <>
+      <button type="button" onClick={() => setValue('unreadable')}>make it unreadable</button>
+      <button type="button" onClick={() => setValue('readable')}>make it readable</button>
+    </>
+  )
+}
+
+describe('a part that says why it cannot be saved (PRD-301)', () => {
+  function renderBlocked(save: () => Promise<void>) {
+    render(
+      <DraftProvider areas={CARDS}>
+        <BlockedCard save={save} />
+        <SaveButton canEdit />
+        <SaveBar canEdit />
+      </DraftProvider>,
+    )
+  }
+
+  it('turns Save off on the bar and in the head, and the bar says why', () => {
+    const save = vi.fn(async () => undefined)
+    renderBlocked(save)
+    fireEvent.click(screen.getByText('make it unreadable'))
+    const bar = screen.getByTestId('save-bar')
+    expect(bar).toHaveTextContent('Save is off: one colour pair does not read.')
+    expect(screen.getAllByRole('button', { name: 'Save' }).every((button) => (button as HTMLButtonElement).disabled)).toBe(true)
+    expect(screen.getByRole('button', { name: 'Discard' })).toBeEnabled()
+  })
+
+  it('turns Save back on once the reason goes', () => {
+    renderBlocked(vi.fn(async () => undefined))
+    fireEvent.click(screen.getByText('make it unreadable'))
+    fireEvent.click(screen.getByText('make it readable'))
+    expect(screen.queryByTestId('save-bar-blocked')).toBeNull()
+    expect(screen.getByTestId('save-button')).toBeEnabled()
+  })
+})

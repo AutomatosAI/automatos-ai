@@ -5,13 +5,14 @@ import { usePathname } from 'next/navigation';
 import { ExternalLink, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { activeMenuIds, type ActiveMenuIds } from '@/lib/menu/active';
 import { menuIcon } from '@/lib/menu/icons';
-import { useMenuState } from '@/lib/menu/store';
+import { useNavMenuState } from './nav-sub-entries/use-nav-menu';
 import type { MenuEntry, MenuSection } from '@/lib/menu/types';
 import { StudioMenuUnavailable } from './menu-unavailable';
 import { NO_ACTIVE_IDS, navEntryViews, type NavEntryView, type OpenChoices } from './nav-sub-entries/model';
 import { RailSubMenu } from './nav-sub-entries/rail-sub-menu';
 import { CurrentSectionNote, SubEntryGroup, type SubEntryLook } from './nav-sub-entries/sub-entry-group';
 import { useOpenChoices, type SetGroupOpen } from './nav-sub-entries/use-open-choices';
+import { WorkspaceSwitcher } from './workspace-switcher';
 
 /**
  * StudioSidebar — SIDE-B (labelled rail, 232px) per CD's shell delivery.
@@ -41,6 +42,8 @@ export interface StudioSidebarProps {
   collapsed?: boolean;
   /** Toggle handler. If absent, the toggle button is hidden. */
   onToggle?: () => void;
+  /** Called when a navigation or footer link is followed (e.g. to close a mobile sheet). */
+  onNavigate?: () => void;
 }
 
 /** PRD-291 §4.10: Studio's look for a group's chevron and sub-entries (the `.sh-*` rules in globals.css). */
@@ -95,11 +98,12 @@ interface StudioNavEntryProps {
   collapsed: boolean;
   alert: Alert;
   onOpenChange: SetGroupOpen;
+  onNavigate?: () => void;
 }
 
 /** One entry: a plain link, a group with its sub-entries, or (collapsed) an icon opening their menu. */
-function StudioNavEntry({ view, collapsed, alert, onOpenChange }: StudioNavEntryProps) {
-  if (!view.hasSubEntries) return <StudioEntryLink view={view} collapsed={collapsed} alert={alert} />;
+function StudioNavEntry({ view, collapsed, alert, onOpenChange, onNavigate }: StudioNavEntryProps) {
+  if (!view.hasSubEntries) return <StudioEntryLink view={view} collapsed={collapsed} alert={alert} onClick={onNavigate} />;
   if (collapsed) {
     const Icon = menuIcon(view.entry.icon);
     const lit = view.isPage || view.holdsPage;
@@ -111,12 +115,16 @@ function StudioNavEntry({ view, collapsed, alert, onOpenChange }: StudioNavEntry
       />
     );
   }
-  const openGroup = () => onOpenChange(view.entry.id, true);
+  const openGroup = () => {
+    onOpenChange(view.entry.id, true);
+    onNavigate?.();
+  };
   return (
     <SubEntryGroup
       view={view}
       look={STUDIO_SUB_ENTRY_LOOK}
       onOpenChange={onOpenChange}
+      onNavigate={onNavigate}
       name={<StudioEntryLink view={view} collapsed={false} alert={alert} onClick={openGroup} />}
     />
   );
@@ -129,10 +137,11 @@ interface StudioNavGroupProps {
   choices: OpenChoices;
   alerts: Record<string, string | number>;
   onOpenChange: SetGroupOpen;
+  onNavigate?: () => void;
 }
 
 /** One served section: its heading (a rule when collapsed), then its entries. */
-function StudioNavGroup({ section, collapsed, ids, choices, alerts, onOpenChange }: StudioNavGroupProps) {
+function StudioNavGroup({ section, collapsed, ids, choices, alerts, onOpenChange, onNavigate }: StudioNavGroupProps) {
   return (
     <div>
       {!collapsed && <div className="sh-group">{section.label}</div>}
@@ -144,6 +153,7 @@ function StudioNavGroup({ section, collapsed, ids, choices, alerts, onOpenChange
           collapsed={collapsed}
           alert={alerts[view.entry.id]}
           onOpenChange={onOpenChange}
+          onNavigate={onNavigate}
         />
       ))}
     </div>
@@ -151,7 +161,17 @@ function StudioNavGroup({ section, collapsed, ids, choices, alerts, onOpenChange
 }
 
 /** One footer entry: Docs opens in a new tab with the external-link mark; Settings is a menu item. */
-function StudioFooterItem({ m, collapsed, isActive }: { m: MenuEntry; collapsed: boolean; isActive: boolean }) {
+function StudioFooterItem({
+  m,
+  collapsed,
+  isActive,
+  onNavigate,
+}: {
+  m: MenuEntry;
+  collapsed: boolean;
+  isActive: boolean;
+  onNavigate?: () => void;
+}) {
   const Icon = menuIcon(m.icon);
   const title = collapsed ? m.label : m.description ?? undefined;
   if (m.external) {
@@ -162,6 +182,7 @@ function StudioFooterItem({ m, collapsed, isActive }: { m: MenuEntry; collapsed:
         rel="noopener noreferrer"
         className="sh-item"
         title={title}
+        onClick={onNavigate}
       >
         <Icon className="sh-ic" strokeWidth={1.6} />
         {!collapsed && (
@@ -186,6 +207,7 @@ function StudioFooterItem({ m, collapsed, isActive }: { m: MenuEntry; collapsed:
       className={`sh-item${isActive ? ' active' : ''}`}
       aria-current={isActive ? 'page' : undefined}
       title={title}
+      onClick={onNavigate}
     >
       <Icon className="sh-ic" strokeWidth={1.6} />
       {!collapsed && <span>{m.label}</span>}
@@ -193,18 +215,18 @@ function StudioFooterItem({ m, collapsed, isActive }: { m: MenuEntry; collapsed:
   );
 }
 
-// NOTE: Multi-workspace switching is OOS for the Studio rebrand (one
-// workspace per user). The workspace pill is intentionally non-interactive
-// — kept as a static identity card showing the current workspace.
+// PRD-304 Wave 1: renders the static workspace card when solo and opens
+// WorkspaceSwitcher when GET /api/workspaces returns 2+ active workspaces.
 export function StudioSidebar({
   workspaceName = 'Automatos AI',
   workspaceMark,
   alerts = {},
   collapsed = false,
   onToggle,
+  onNavigate,
 }: StudioSidebarProps) {
   const pathname = usePathname();
-  const { status, menu } = useMenuState();
+  const { status, menu } = useNavMenuState();
   const ids = pathname && menu ? activeMenuIds(menu, pathname) : NO_ACTIVE_IDS;
   const [choices, setGroupOpen] = useOpenChoices(ids.entryId);
   const mark = workspaceMark ?? workspaceName.slice(0, 1).toUpperCase();
@@ -220,6 +242,7 @@ export function StudioSidebar({
           className="sh-brand"
           style={{ fontSize: 17 }}
           aria-label="Automatos home"
+          onClick={onNavigate}
         >
           <span className="sh-glyph" />
           {!collapsed && <span>automatos</span>}
@@ -244,15 +267,8 @@ export function StudioSidebar({
         )}
       </div>
 
-      {/* Workspace identity (static — multi-workspace OOS for the rebrand) */}
-      <div className="sh-ws-card" role="group" aria-label="Current workspace">
-        <span className="sh-mk">{mark}</span>
-        {!collapsed && (
-          <div style={{ flex: 1, minWidth: 0, textAlign: 'left' }}>
-            <div className="sh-nm">{workspaceName}</div>
-          </div>
-        )}
-      </div>
+      {/* Workspace identity & switcher (PRD-304 Wave 1) */}
+      <WorkspaceSwitcher workspaceName={workspaceName} workspaceMark={mark} collapsed={collapsed} />
 
       {/* Primary menu — the served sections, grouped */}
       <nav style={{ flex: 1, overflow: 'hidden auto' }} aria-label="Main">
@@ -265,6 +281,7 @@ export function StudioSidebar({
             choices={choices}
             alerts={alerts}
             onOpenChange={setGroupOpen}
+            onNavigate={onNavigate}
           />
         ))}
         {status === 'failed' && <StudioMenuUnavailable collapsed={collapsed} />}
@@ -273,7 +290,7 @@ export function StudioSidebar({
       {/* Footer — the served footer (Docs external + Settings) */}
       <div className="sh-footer">
         {menu?.footer.map((m) => (
-          <StudioFooterItem key={m.id} m={m} collapsed={collapsed} isActive={ids.entryId === m.id} />
+          <StudioFooterItem key={m.id} m={m} collapsed={collapsed} isActive={ids.entryId === m.id} onNavigate={onNavigate} />
         ))}
         {/* PRD-180 S2 (F038): removed the fabricated mini-stats block
             (tick 5s / $/dec $0.0027 / cache 68%). Those numbers were hardcoded

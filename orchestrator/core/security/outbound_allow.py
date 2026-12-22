@@ -22,10 +22,10 @@ from typing import FrozenSet, Optional, Tuple
 logger = logging.getLogger(__name__)
 
 OUTBOUND_PURPOSES: FrozenSet[str] = frozenset({
-    "partner", "identity", "model", "callback", "fetch", "mcp", "git_proxy",
+    "partner", "identity", "model", "callback", "fetch", "mcp", "git_proxy", "telemetry", "vault",
 })
 ALLOWABLE_PRIVATE_PURPOSES: FrozenSet[str] = frozenset({
-    "partner", "model", "mcp", "git_proxy",
+    "partner", "model", "mcp", "git_proxy", "telemetry", "vault",
 })
 
 # Only true private networks (RFC1918 + IPv6 ULA, excluding AWS IPv6 IMDS).

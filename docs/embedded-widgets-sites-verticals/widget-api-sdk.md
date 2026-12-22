@@ -252,6 +252,8 @@ Sources: `orchestrator/api/api_keys.py:37-57`, `orchestrator/api/widgets/auth.py
 | Missions | `missions:read`, `missions:execute` | Accepted key permission values, but do not authorize starting mission work that continues after the widget turn. [orchestrator/api/api_keys.py:50-51](), [orchestrator/tests/test_f155_widget_scopes.py:101-110]() |
 | Playbooks | `playbooks:read`, `playbooks:execute` | Accepted key permission values, but do not authorize starting playbook work that continues after the widget turn. [orchestrator/api/api_keys.py:52-53](), [orchestrator/tests/test_f155_widget_scopes.py:101-110]() |
 | Tasks | `TASKS_READ` | Included in the key permission vocabulary; its concrete value and widget route behavior are not shown in the supplied excerpts. [orchestrator/api/api_keys.py:54-57]() |
+| Rooms | `rooms:read`, `rooms:post`, `rooms:manage` | A server key's product rooms only (PRD-303), never a room of the workspace's people; an agent in a room answers in front of everyone, so app context for a room turn holds only what every member of that room may see. See [Product Rooms API](../chat-interface/product-rooms-api.md). |
+| Dashboards | `dashboards:read`, `dashboards:write` | A server key reads and builds the workspace's dashboards (PRD-300). A save is shown at once, unless the install holds page changes for approval; a delete waits for a person. No key reads a figure. See [Dashboards](../dashboards/_index.md#keys-and-agents). |
 
 Sources: `orchestrator/api/api_keys.py:37-57`, `orchestrator/tests/test_f155_widget_scopes.py:43-119`
 

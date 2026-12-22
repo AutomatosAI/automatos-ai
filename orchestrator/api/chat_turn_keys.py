@@ -20,6 +20,11 @@ one ``chat_turn_keys`` row for ``KEY_WINDOW_HOURS``:
   its hash (``request_hash``); the row holds no words of the turn.
 * **Past the window** the key runs as new: each keyed claim first deletes the key's rows older than it.
 
+A product's agent post in one of its rooms (PRD-303 §5.6, ``api.product_rooms_posts``) keeps its key in the same
+rows: claimed by ``claim`` with the hash of its room and body (``fields_hash``), marked done with the agent's
+saved message (``record_answer``), and answered again from that message (``done_answer_id``). The unique index is
+per server key, so a key used for a chat turn and then for an agent post is "used for a different request".
+
 Every step commits on a session of its own; the callers run them off the event loop.
 """
 from __future__ import annotations
@@ -30,7 +35,7 @@ import logging
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, AsyncIterator, Iterable, Mapping, Optional, Tuple, Union
+from typing import Any, AsyncIterator, Callable, Iterable, Mapping, Optional, Tuple, Union
 
 from fastapi import HTTPException, status
 from fastapi.responses import StreamingResponse
@@ -66,20 +71,26 @@ def request_hash(request: Any) -> str:
     """A sha256 of what defines the turn: the request's body without ``NOT_THE_TURN``. Its message, agent,
     model, app context, end user, chat id and locale are all in it, so a change to any one of them is a
     different request."""
-    fields = request.model_dump(mode="json", exclude=set(NOT_THE_TURN))
+    return fields_hash(request.model_dump(mode="json", exclude=set(NOT_THE_TURN)))
+
+
+def fields_hash(fields: Mapping[str, Any]) -> str:
+    """A sha256 of a request's defining fields, as canonical JSON: the one hash every keyed request is kept as."""
     canonical = json.dumps(fields, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
-def claim(db: Session, ctx: Any, key: str, wanted: str) -> Union[Replay, uuid.UUID]:
+def claim(db: Session, ctx: Any, key: str, wanted: str, *,
+          done: Optional[Callable[[Session, Any], Optional[Replay]]] = None) -> Union[Replay, uuid.UUID]:
     """The turn ``key`` names for the server key ``ctx`` carries: a ``Replay`` of its saved answer, or the
     id of the row this request now holds, when it is to run the turn. 409 while another request runs it,
-    or when ``key`` was used for a request whose hash is not ``wanted``. Commits."""
+    or when ``key`` was used for a request whose hash is not ``wanted``. ``done`` says what a done row
+    answers: ``saved_answer`` unless the caller gives its own (``posted_once``). Commits."""
     workspace_id, key_id = ctx.workspace_id, _as_uuid(ctx.api_key_id)
     forget_expired(db, workspace_id, key_id)
     for _ in range(CLAIM_ATTEMPTS):
         earlier = _row(db, workspace_id, key_id, key)
-        replay = _decided(db, earlier, wanted) if earlier is not None else None
+        replay = _decided(db, earlier, wanted, done or saved_answer) if earlier is not None else None
         if replay is not None:
             return replay
         mine = ChatTurnKey(id=uuid.uuid4(), workspace_id=workspace_id, api_key_id=key_id, idempotency_key=key,
@@ -109,14 +120,15 @@ def _row(db: Session, workspace_id: Any, key_id: uuid.UUID, key: str) -> Optiona
             .first())
 
 
-def _decided(db: Session, earlier: ChatTurnKey, wanted: str) -> Optional[Replay]:
+def _decided(db: Session, earlier: ChatTurnKey, wanted: str,
+             done: Callable[[Session, Any], Optional[Replay]]) -> Optional[Replay]:
     """What an earlier request's row answers this one: its saved answer, a 409, or None when this request
     runs the turn again (the earlier one failed or died, or its answer is no longer kept)."""
     if earlier.request_hash != wanted:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=USED_FOR_ANOTHER)
     if earlier.state == RUNNING and not _presumed_dead(earlier):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=STILL_RUNNING)
-    return saved_answer(db, earlier) if earlier.state == DONE else None
+    return done(db, earlier) if earlier.state == DONE else None
 
 
 def _presumed_dead(row: ChatTurnKey) -> bool:
@@ -172,6 +184,13 @@ def saved_answer(db: Session, row: Any) -> Optional[Replay]:
     return Replay(chat_id=str(row.chat_id), texts=answer_texts(parts))
 
 
+def posted_once(db: Session, row: Any) -> Replay:
+    """What a done agent post answers (PRD-303 §5.6): always a replay, whether or not its message is still
+    kept, so a post is never made a second time under one key. The route answers 404 for a message that is gone.
+    ``db`` is unused: this is the shape ``claim`` calls ``done`` with."""
+    return Replay(chat_id=str(row.chat_id), texts=())
+
+
 def answer_texts(parts: Any) -> Tuple[str, ...]:
     """A saved reply's answer: its ``text`` parts, in order. Its receipts, reasoning and narration are
     parts of other types (``consumers.chatbot.narration.reply_parts``)."""
@@ -202,6 +221,26 @@ def record_end(db: Session, row_id: Any, chat_id: str, message_id: Any, complete
     db.commit()
     logger.info("[chat_turn_keys] keyed turn %s ended %s", row_id, state)
     return state
+
+
+def record_answer(db: Session, row_id: Any, chat_id: Any, answer_message_id: Any) -> str:
+    """Marks a keyed request whose one answer is already known (PRD-303: a product's agent post) done with it,
+    or failed when there is none. Commits; the state written."""
+    state = DONE if answer_message_id is not None else FAILED
+    (db.query(ChatTurnKey)
+     .filter(ChatTurnKey.id == row_id, ChatTurnKey.state == RUNNING)
+     .update({"state": state, "chat_id": _as_uuid(chat_id),
+              "answer_message_id": _as_uuid(answer_message_id) if answer_message_id is not None else None},
+             synchronize_session=False))
+    db.commit()
+    logger.info("[chat_turn_keys] keyed request %s ended %s", row_id, state)
+    return state
+
+
+def done_answer_id(db: Session, ctx: Any, key: str) -> Optional[uuid.UUID]:
+    """The answer's message id of the done request ``key`` names for the server key ``ctx`` carries, or None."""
+    row = _row(db, ctx.workspace_id, _as_uuid(ctx.api_key_id), key)
+    return row.answer_message_id if row is not None and row.state == DONE else None
 
 
 def answer_after(db: Session, chat_id: str, message_id: Any) -> Optional[Any]:

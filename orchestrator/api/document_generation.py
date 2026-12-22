@@ -26,6 +26,7 @@ from core.database.database import get_db
 from core.media_render_client import NOT_CONFIGURED, WORKSPACE_BUSY, MediaRenderError, MediaRenderUnavailable
 from core.media_render_quota import RenderQuotaExceeded
 from core.social_templates import InvalidVariableValues, SocialTemplateError
+from core.utils.optional_deps import OptionalCapabilityUnavailable
 from config import config
 from modules.documents.models import UnresolvedDeliverableError
 from modules.documents.template_formats import UnsupportedTemplateFormat
@@ -367,6 +368,8 @@ async def preview_template(
         raise _social_render_error(e)
     except UnsupportedTemplateFormat as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
+    except OptionalCapabilityUnavailable:
+        raise
     except Exception as e:
         logger.error(f"Document preview failed: {e}", exc_info=True)
         raise HTTPException(status_code=400, detail="Document preview failed")
@@ -483,6 +486,8 @@ async def generate_document(
     except (ValueError, FileNotFoundError) as e:
         logger.warning(f"Document generation validation error: {e}")
         raise HTTPException(status_code=400, detail="Invalid document generation request")
+    except OptionalCapabilityUnavailable:
+        raise
     except ImportError as e:
         logger.error(f"Document generation import error: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")

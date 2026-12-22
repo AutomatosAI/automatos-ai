@@ -10,7 +10,11 @@ const mockCreateCredential = vi.fn()
 vi.mock('@/lib/api/credentials', () => ({
   getCredentialTypeByName: (...args: unknown[]) => mockGetByName(...args),
   createCredential: (...args: unknown[]) => mockCreateCredential(...args),
+  updateCredential: vi.fn(),
+  deleteCredential: vi.fn(),
 }))
+// Saving goes through useStepUp (`useCredentialRequests`); credential-create-step-up.test.tsx proves the prompt.
+vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetcher }))
 
 afterEach(() => {
   cleanup()

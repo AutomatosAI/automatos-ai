@@ -61,11 +61,19 @@ export interface ChatSessionStore {
 
 let serverTimer: ReturnType<typeof setTimeout> | null = null
 
-function scheduleServerSave(session: ChatSession): void {
+export function cancelPendingChatSessionSave(): void {
+  if (serverTimer) {
+    clearTimeout(serverTimer)
+    serverTimer = null
+  }
+}
+
+function scheduleServerSave(originKey: string | null, session: ChatSession, getKey: () => string | null): void {
   if (!isSaaS) return
-  if (serverTimer) clearTimeout(serverTimer)
+  cancelPendingChatSessionSave()
   serverTimer = setTimeout(() => {
     serverTimer = null
+    if (getKey() !== originKey) return
     void import('@/lib/chat/api')
       .then(({ putChatSession }) => putChatSession(toServerSession(session)))
       .catch(() => {
@@ -98,7 +106,7 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => {
     if (next === session) return
     set({ session: next })
     if (key) saveChatSession(key, next)
-    if (server) scheduleServerSave(next)
+    if (server) scheduleServerSave(key, next, () => get().key)
   }
 
   return {
@@ -108,6 +116,7 @@ export const useChatSessionStore = create<ChatSessionStore>((set, get) => {
 
     hydrate: async (key) => {
       if (get().key === key && get().hydrated) return
+      cancelPendingChatSessionSave()
       set({ key, session: loadChatSession(key), hydrated: !isSaaS })
       if (isSaaS) await loadServerCopy(key, get, set)
     },

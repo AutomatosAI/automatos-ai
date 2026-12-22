@@ -29,7 +29,7 @@ Turning it on gives no existing key anything: a key reaches the route only when 
 ## 2. Make the key
 
 In Studio: **Settings → API keys → Create API key**, choose the key type **Server**, and tick **Connect an AI
-client**.
+client or CLI**.
 
 - The tick gives the key `mcp:connect`. On its own that opens nothing: the client may call only the actions the
   key's other scopes open.
@@ -123,6 +123,15 @@ Every action the key may call is reachable through `find_action` and `run_action
 parameter's allowed values and an array's items.
 The route answers at most 40,000 characters. When the matches do not fit, `find_action` leaves out the
 lowest-ranked ones and its note says how many: narrow the query, or ask for fewer with `limit`.
+Any other answer that is too long is still answered whole: its longest list ends early, and `shortened` in the
+answer says, list by list, how many rows are listed and of how many. To read the rest, ask again with a narrower
+filter or for the next page, where the action takes an `offset`. A page of tickets that ends early gives
+`returned` and `next_offset` for the rows it lists, so reading on from `next_offset` misses none. Any other count
+beside a shortened list may be of the whole list. An answer with no list to shorten (one long
+text) is answered as an error that says how long it was; the call itself ran. `platform_board_snapshot` lists a
+key its 50 most recently updated open tickets unless `limit` asks for more (at most 200), and `open_task_total`
+counts every open one. The snapshot takes no filter or offset: read the other open tickets with
+`platform_list_tasks`, a page at a time.
 A category the workspace itself is not shown (Socials while it is off, for example) is neither listed nor found.
 
 **A call that waits for a person.** What deletes, publishes, installs, spends with nobody asking, or sets work
@@ -130,6 +139,17 @@ running on a timer does not run on a key's call. The call answers `waiting_on_a_
 and a person approves or denies it in Studio, where the card names the key that asked. Granted, it runs once,
 under the key's scopes as they stand then. The client reads the outcome with `get_approval`. No tool approves,
 denies or revokes: that stays a person's. A key holds at most 20 pending approvals.
+
+**Dashboards.** A key holding `dashboards:write` (and `dashboards:read`) builds a dashboard: it lists what a feed
+can read, reads the guide, tries a feed, checks a draft and saves. What it saves is shown at once, unless the install
+holds page changes for approval; a delete waits for a person. It reads how each feed goes and the outline of its
+data, never a figure.
+
+**A ticket that waits.** A ticket a key assigns to an agent can turn Blocked: where the workspace approves each
+ticket before an agent runs it, that approval is the board's own, not one the key asked for, so `list_approvals`
+does not show it to the key. `platform_get_task` and `platform_list_tasks` say why a ticket waits in
+`blocked_reason`, on a ticket that has a reason (for an approval it gives the approval's number). A person
+approves it in Studio.
 
 **Chat with an agent.** `chat_with_agent` sends one message to one agent and answers with the reply the turn
 saved. It waits at most 90 seconds; after that it answers that the turn is still running, and the turn goes on.
@@ -178,4 +198,5 @@ the sizes of our own lists, measured on 11 Dec 2026 with every category shown to
 | 413 | The request's body is past 1 MiB |
 | An empty tool list | The key holds `mcp:connect` and no scope that opens an action |
 | "waiting on a person" | The action waits for a person's approval in Studio (section 5) |
+| "Memory search error: the memory service failed." | The memory store could not make the search (its embedding provider refused the call, for example). It is not an empty memory: the cause is in the server log |
 | A refusal that names a limit | The key is over its requests or tokens a minute |

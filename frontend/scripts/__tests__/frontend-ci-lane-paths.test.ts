@@ -38,6 +38,9 @@ const OTHER_SERVER_FILES = [
   'orchestrator/contracts/a2ui-pages-catalogue.json', // lib/a2ui/__tests__/catalogue-contract.test.ts
   'orchestrator/tests/fixtures/themes/cases.json', // validator-parity.test.ts, contrast-parity.test.ts
   'orchestrator/tests/fixtures/themes/look-storage.json', // lib/theme-host/looks/__tests__/hello-looks.ts
+  'orchestrator/services/themes/data/studio_presets.json', // lib/studio-look/__tests__/contract-data.test.ts
+  'orchestrator/services/themes/data/studio_fonts.json', // lib/studio-look/__tests__/contract-data.test.ts
+  'orchestrator/services/themes/data/studio_look_limits.json', // lib/studio-look/__tests__/contract-data.test.ts
   'orchestrator/core/auth/step_up.py', // lib/theme-host/__tests__/api-hint.test.ts
   'orchestrator/core/cli_presets.py', // lib/__tests__/session-clis.test.ts
   'e2e/browser/fixtures/hello-a09b/boot.json', // boot-server.test.ts, hello-looks.ts

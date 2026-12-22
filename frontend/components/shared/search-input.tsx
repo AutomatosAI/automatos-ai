@@ -19,7 +19,10 @@ const SearchInput = forwardRef<HTMLInputElement, SearchInputProps>(
   ({ value, onChange, placeholder = 'Search...', loading = false, className, ariaLabel }, ref) => {
     return (
       <div className={cn('relative w-full', className)}>
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground w-4 h-4" />
+        <Search
+          aria-hidden="true"
+          className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground w-4 h-4"
+        />
         <Input
           ref={ref}
           value={value}

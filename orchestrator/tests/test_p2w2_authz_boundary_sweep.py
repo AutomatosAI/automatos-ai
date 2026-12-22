@@ -80,6 +80,11 @@ PUBLIC_BY_DESIGN = {
     # credential. 404 unless the edition signs in with OIDC; rate-limited per IP in its own
     # bucket (phone_sign_in_exchange_ip) before the code is read (api/mobile_devices.py).
     ("POST", "/api/v1/mobile/sign-in/exchange"),
+    # PRD-309 Wave 4 (D9, api/auth_cli.py): Automatos CLI PKCE S256 token exchange. The CLI has no
+    # session token yet, so the 120s single-use authorization code + PKCE verifier bound to its
+    # loopback redirect_uri is its only credential. 404 unless the edition issues sessions;
+    # rate-limited per IP before the code is consumed.
+    ("POST", "/api/v1/auth/cli/exchange"),
 }
 
 # (d) Own non-hybrid auth. Structurally enforced below: none of these may
@@ -180,6 +185,16 @@ OWN_AUTH_ROUTES = {
     # server key holding mcp:connect (core/auth/server_key_gate.server_key_only), never a
     # person and never the shared hybrid dependency; 404 unless MCP_SERVER_ENABLED.
     ("POST", "/api/v1/mcp"),
+    # PRD-303 §5.3 — a product's rooms, for its end users. Their own credential: a server key holding
+    # rooms:manage or rooms:post (core/auth/server_key_gate.server_key_only), never a person and never the
+    # shared hybrid dependency; 404 unless ROOMS_ENABLED and PRODUCTS_ENABLED.
+    ("POST", "/api/product-rooms"),
+    ("DELETE", "/api/product-rooms/{room_id}"),
+    ("POST", "/api/product-rooms/{room_id}/members"),
+    ("DELETE", "/api/product-rooms/{room_id}/members"),
+    ("PATCH", "/api/product-rooms/{room_id}/members"),
+    ("POST", "/api/product-rooms/{room_id}/messages"),
+    ("POST", "/api/product-rooms/{room_id}/agent-posts"),
 }
 
 # PRD-274 §5.1: the product's own routes that only read. The sweep above classifies mutating routes only,
@@ -304,9 +319,6 @@ ADMIN_GATED_IN_HANDLER = {
 
 # (g) Own explicit in-handler gate.
 OWN_GATE_IN_HANDLER = {
-    # Returns DECRYPTED secrets: admin / env-API-key only, gated in the
-    # handler; the NULL-workspace BOLA on its lookups is S7's fix.
-    ("POST", "/api/credentials/resolve"),
     # PRD-207 S1: the voice mint gates in the handler body — platform toggle,
     # armed creds, workspace toggle, cap, and a strict signed-in-user resolve
     # (403 "Live voice requires a signed-in user"); not a shared dependency.
@@ -333,6 +345,11 @@ OWN_GATE_IN_HANDLER = {
     # caller or the person isn't a current member (services.mobile.digest.belongs, the
     # scheduled digest's own read); the body names nobody. One per person per interval.
     ("POST", "/api/v1/mobile/digest/now"),
+    # PRD-309 Wave 4 (D9, api/auth_cli.py): Enterprise browser confirmation for CLI PKCE login.
+    # Mints a 120s code for the CALLER's own identity only: gated by _require_enterprise_sessions
+    # (404 outside Enterprise), HUMAN_ONLY (403 for sdk_key/api_key), STEP_UP (fresh auth_time),
+    # same-origin CSRF check on cookie requests, and explicit SESSION_AUTH_TYPE check in handler.
+    ("POST", "/api/v1/auth/cli/authorize"),
 }
 
 # The agent-tool RBAC fossil (api/permissions.py, vocabulary #5) — unmounted

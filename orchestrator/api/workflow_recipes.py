@@ -13,7 +13,7 @@ from datetime import datetime
 from typing import List, Dict, Any, Optional
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Body, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Body, Request
 from sqlalchemy.orm import Session
 from sqlalchemy import or_
 from core.database.database import get_db
@@ -540,12 +540,44 @@ def _update_workflow_recipe_trigger(recipe: WorkflowRecipe, db: Session, ctx: Re
     db.commit()
 
 
+def _lock_workflow_recipe(
+    db: Session,
+    ctx: RequestContext,
+    recipe_id: str,
+    recipe_data: Dict[str, Any],
+    if_match: Optional[str],
+) -> WorkflowRecipe:
+    from services.optimistic_lock import assert_lock_version, first_for_update, parse_expected_version
+
+    recipe = first_for_update(
+        db.query(WorkflowRecipe).filter(
+            WorkflowRecipe.owner_type == 'workspace',
+            WorkflowRecipe.workspace_id == ctx.workspace_id,
+            WorkflowRecipe.template_id == recipe_id,
+        )
+    )
+    if not recipe:
+        raise HTTPException(status_code=404, detail=f"Recipe '{recipe_id}' not found")
+    if recipe.is_system:
+        raise HTTPException(status_code=403, detail="System recipes cannot be modified")
+    expected_version = parse_expected_version(recipe_data.get("expected_version"), if_match)
+    assert_lock_version(
+        recipe.lock_version,
+        expected_version,
+        resource=f"Playbook '{recipe_id}'",
+        updated_by=None,
+        updated_at=recipe.updated_at,
+    )
+    return recipe
+
+
 @router.put("/{recipe_id}", dependencies=[Depends(require_workspace_permission("playbooks:update"))])
 @edits_it_by_number_too  # F292: by the number the list shows, steps as the read gives them
 def update_workflow_recipe(
     recipe_id: str,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     recipe_data: Dict[str, Any] = Body(...),
+    if_match: Optional[str] = Header(None, alias="If-Match"),
     db: Session = Depends(get_db)
 ):
     """
@@ -554,24 +586,11 @@ def update_workflow_recipe(
     """
     try:
         logger.info(f"[update_recipe] PUT {recipe_id} - fields: {list(recipe_data.keys())}")
-
-        recipe = db.query(WorkflowRecipe).filter(
-            WorkflowRecipe.owner_type == 'workspace',
-            WorkflowRecipe.workspace_id == ctx.workspace_id,
-            WorkflowRecipe.template_id == recipe_id
-        ).first()
-
-        if not recipe:
-            raise HTTPException(status_code=404, detail=f"Recipe '{recipe_id}' not found")
-
-        if recipe.is_system:
-            raise HTTPException(
-                status_code=403,
-                detail="System recipes cannot be modified"
-            )
+        recipe = _lock_workflow_recipe(db, ctx, recipe_id, recipe_data, if_match)
 
         _update_workflow_recipe_fields(recipe, recipe_id, recipe_data, db, ctx)
 
+        recipe.lock_version = int(recipe.lock_version or 1) + 1
         recipe.updated_at = datetime.now()
         db.commit()
         db.refresh(recipe)

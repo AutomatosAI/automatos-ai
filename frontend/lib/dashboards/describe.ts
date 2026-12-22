@@ -5,13 +5,18 @@
  * names the open dashboard, by its title and id, and the tiles attached to the "Tell Auto" bar by their labels, in the
  * words of the turn itself.
  *
+ * When a change is waiting unsaved for the open dashboard (Auto's draft or a change made by hand), the turn carries it
+ * beside the sentence (`heldDashboard: {id, document}`, the document as it waited before the sentence), so Auto's read
+ * of that dashboard during the turn starts from what is on the screen and not from the saved version. It is never in
+ * the turn's words or its page context; a new dashboard and the saved version alone send none.
+ *
  * As the turn streams, the handlers hear what Auto is doing (its progress and narration lines), its words, the chat's
  * id, and the draft when a `tool-data` frame carries `dashboard_draft` (read by ./parse.ts). The outcome says how the
  * turn ended: a draft, an answer with none, a draft that could not be read, a failure, or Stop. A failure says why, for
  * the screen's own words: Auto was never reached, the AI provider refused the request (the turn's error code
  * `provider_failed`, orchestrator/consumers/chatbot/turn_errors.py), or the turn's own sentence. Never throws.
  */
-import { streamChatTurn, type ChatTurnOutcome, type ChatTurnSender } from '@/lib/chat/turn-stream'
+import { streamChatTurn, type ChatTurnOutcome, type ChatTurnSender, type HeldDashboard } from '@/lib/chat/turn-stream'
 import type { PageContext } from '@/lib/page-context'
 import {
   DESCRIBE_FAILED,
@@ -24,7 +29,7 @@ import {
 } from './labels'
 import { askToChangeTiles } from './labels-tell-auto'
 import { parseDashboardDraft } from './parse'
-import type { DashboardDraft } from './types'
+import type { DashboardDraft, PageMessage } from './types'
 
 const DASHBOARDS_ROUTE = '/dashboards'
 const DRAFT_KEY = 'dashboard_draft'
@@ -47,6 +52,8 @@ export interface DescribeRequest {
   readonly locale?: string | null
   /** For a change: the open dashboard. */
   readonly dashboard?: DescribedDashboard
+  /** For a change: the document waiting unsaved for the open dashboard before the sentence; left out when none is. */
+  readonly heldDocument?: PageMessage
 }
 
 export interface DescribeHandlers {
@@ -78,6 +85,13 @@ export function describeText(request: DescribeRequest): string {
   return labels.length === 1
     ? askToChangeTile(dashboard.title, dashboard.id, labels[0], request.sentence)
     : askToChangeTiles(dashboard.title, dashboard.id, labels, request.sentence)
+}
+
+/** The change waiting for the open dashboard, as the turn carries it: only for a change, and only when one waits. */
+export function describeHeld(request: DescribeRequest): HeldDashboard | undefined {
+  const { dashboard, heldDocument } = request
+  if (dashboard === undefined || heldDocument === undefined) return undefined
+  return { id: dashboard.id, document: heldDocument }
 }
 
 /** Where the person is: the Dashboards page, and the open dashboard for a change. */
@@ -124,6 +138,7 @@ export async function describeDashboard(
     seen = draft === null ? { ...seen, unreadable: true } : { draft, unreadable: false }
     if (draft !== null) handlers.onDraft(draft)
   }
+  const held = describeHeld(request)
   const turn = await send(
     {
       chatId: request.chatId,
@@ -131,6 +146,7 @@ export async function describeDashboard(
       spokenMode: false,
       locale: request.locale,
       context: describeContext(request),
+      ...(held === undefined ? {} : { heldDashboard: held }),
     },
     {
       onChatId: handlers.onChatId,

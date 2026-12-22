@@ -1,0 +1,148 @@
+# =============================================================================
+# Automatos Personal :lite Stack (PRD-305) — 3 Containers, <500 MB Footprint, <30 s Cold Boot Once Built
+# =============================================================================
+# Standalone 3-container local profile:
+#   - postgres (pgvector/pgvector:pg16) — core data + pgvector document RAG
+#   - backend  (orchestrator/Dockerfile.lite) — Core API, Playbooks, A2UI, MCP-In
+#   - frontend (automatos-frontend) — Studio UI
+#
+# Intentionally omitted (switch to docker-compose.yml for the full 7-container stack):
+#   Redis, Qdrant (L3/field memory), MinIO/S3 (local volume storage is used),
+#   and workspace-worker (isolated Code Canvas sandboxes).
+#
+# Usage:
+#   make env                                      # generates .env with fresh secrets
+#   docker compose -f docker-compose.lite.yml up -d
+# =============================================================================
+services:
+  postgres:
+    image: pgvector/pgvector:pg16@sha256:e6d8e5e37ceb25639628e11ca011b90ff6f2b7beb9c2698b2575f3b0038a4c30
+    container_name: automatos_lite_postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-orchestrator_db}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required - set in .env file}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${POSTGRES_PORT:-5432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-postgres}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
+      start_interval: 1s
+    networks:
+      - automatos
+
+  backend:
+    build:
+      context: ./orchestrator
+      dockerfile: Dockerfile.lite
+      target: production
+    container_name: automatos_lite_backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    env_file:
+      - path: ./envs/api.defaults
+        required: true
+      - path: ./envs/api.local
+        required: false
+    environment:
+      AUTH_EDITION: local
+      API_PUBLISH_ADDRESS: ${API_PUBLISH_ADDRESS:-${BIND_ADDRESS:-127.0.0.1}}
+      WEB_PUBLISH_ADDRESS: ${WEB_PUBLISH_ADDRESS:-${BIND_ADDRESS:-127.0.0.1}}
+      LOCAL_REMOTE_ACCESS: ${LOCAL_REMOTE_ACCESS:-off}
+      AUTOMATOS_IMAGE_PROFILE: lite
+      # Keep explicitly at 1 (never 0, which resolves to multi-worker in docker-entrypoint.sh).
+      WEB_CONCURRENCY: "1"
+      MCP_SERVER_ENABLED: "true"
+      TASK_RUNNER_BACKEND: local
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: "5432"
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required - set in .env file}
+      POSTGRES_DB: ${POSTGRES_DB:-orchestrator_db}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required - set in .env file}@postgres:5432/${POSTGRES_DB:-orchestrator_db}
+      API_KEY: ${API_KEY:?API_KEY is required - set in .env file}
+      CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:-}
+      # Optional .env LLM provider keys (matching docker-compose.yml).
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      # Explicitly clear optional sidecar defaults from envs/api.defaults.
+      REDIS_URL: ""
+      REDIS_HOST: ""
+      REDIS_PORT: ""
+      QDRANT_URL: ""
+      S3_ENDPOINT_URL: ""
+      S3_PUBLIC_ENDPOINT_URL: ""
+      S3_USE_PATH_STYLE: "false"
+      DOCUMENT_UPLOAD_DIR: /app/data/uploads
+      DOCUMENT_STORAGE_DIR: /app/data/documents
+    volumes:
+      - backend_data:/app/data
+      - workspaces_data:/workspaces
+      - ${AUTOMATOS_WORKSPACE_DIR:-./workspaces}:/workspaces/${DEFAULT_WORKSPACE_ID:-00000000-0000-0000-0000-0000000000c1}:ro
+    ports:
+      - "${API_PUBLISH_ADDRESS:-${BIND_ADDRESS:-127.0.0.1}}:${API_PORT:-8000}:8000"
+    healthcheck:
+      test: ["CMD", "docker-healthcheck.sh"]
+      interval: 10s
+      timeout: 10s
+      retries: 10
+      start_period: 300s
+      start_interval: 1s
+    deploy:
+      resources:
+        limits:
+          memory: 1536M
+    networks:
+      - automatos
+
+  frontend:
+    image: ghcr.io/automatosai/automatos-frontend:${AUTOMATOS_IMAGE_TAG:-edge}
+    build:
+      context: ./frontend
+      target: production
+      args:
+        NEXT_PUBLIC_AUTH_EDITION: local
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+        NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:-ws://localhost:8000/ws}
+    container_name: automatos_lite_frontend
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    env_file:
+      - path: ./envs/frontend.defaults
+        required: true
+      - path: ./envs/frontend.local
+        required: false
+    environment:
+      NODE_ENV: production
+      NEXT_PUBLIC_AUTH_EDITION: local
+      NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+      NEXT_PUBLIC_WS_URL: ${NEXT_PUBLIC_WS_URL:-ws://localhost:8000/ws}
+    ports:
+      - "${WEB_PUBLISH_ADDRESS:-${BIND_ADDRESS:-127.0.0.1}}:${FRONTEND_PORT:-3000}:3000"
+    networks:
+      - automatos
+
+volumes:
+  backend_data:
+  postgres_data:
+    driver: local
+    name: automatos_postgres_data
+  workspaces_data:
+    driver: local
+    name: automatos_workspaces_data
+
+networks:
+  automatos:
+    driver: bridge
+    name: automatos_network

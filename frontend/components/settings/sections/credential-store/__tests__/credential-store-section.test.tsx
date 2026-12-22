@@ -23,6 +23,8 @@ vi.mock('@/lib/api/credentials', () => ({
   updateCredential: api.update, deleteCredential: api.del, testCredential: api.test, createCredential: api.create,
 }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+// The page's changes go through useStepUp (`useCredentialRequests`); credential-step-up.test.tsx proves the prompt.
+vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetcher }))
 vi.mock('@/hooks/use-workspace', () => ({ useWorkspace: () => ({ workspaceId: 'ws-a', loading: false, error: null }) }))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: nav.push, replace: nav.replace }),
@@ -188,7 +190,7 @@ describe('a credential opened in place', () => {
     fireEvent.change(secret.getByPlaceholderText('Paste the new value'), { target: { value: '   ' } })
     expect(secret.getByRole('button', { name: 'Save key' })).toBeDisabled()
     expect(api.update).not.toHaveBeenCalled()
-    await expect(saveSecret(1, 'password', '  ')).rejects.toThrow('An empty value is never saved')
+    await expect(saveSecret(api.update, 1, 'password', '  ')).rejects.toThrow('An empty value is never saved')
     expect(api.update).not.toHaveBeenCalled()
   })
 
@@ -202,7 +204,7 @@ describe('a credential opened in place', () => {
     await act(async () => { fireEvent.click(secret.getByRole('button', { name: 'Save key' })) })
 
     await waitFor(() => expect(api.update).toHaveBeenCalledTimes(1))
-    expect(api.update).toHaveBeenCalledWith(1, { credential_data: { host: 'db.example', password: 'fresh-value-1' } })
+    expect(api.update).toHaveBeenCalledWith(1, { credential_data: { password: 'fresh-value-1' } })
     expect(screen.queryByTestId(SECTION_SAVE_BAR_TEST_ID)).not.toBeInTheDocument()
   })
 
@@ -257,13 +259,41 @@ describe('Delete and Test', () => {
 
     const box = within(await screen.findByTestId('confirm-with-tick'))
     expect(api.del).not.toHaveBeenCalled()
-    expect(box.getByText('It is used by Billing Playbook, which stop working.')).toBeInTheDocument()
+    expect(box.getByText('It is used by Billing Playbook, which will stop working.')).toBeInTheDocument()
     expect(box.getByRole('button', { name: 'Delete credential' })).toBeDisabled()
 
     fireEvent.click(box.getByRole('checkbox'))
     api.del.mockResolvedValue(undefined)
     await act(async () => { fireEvent.click(box.getByRole('button', { name: 'Delete credential' })) })
     await waitFor(() => expect(api.del).toHaveBeenCalledWith(1))
+  })
+
+  it('Delete surfaces 409 used_by conflict and confirms force=true detach on second submit', async () => {
+    serve([row()])
+    renderSection()
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Prod DB' }))
+
+    const box = within(await screen.findByTestId('confirm-with-tick'))
+    fireEvent.click(box.getByRole('checkbox'))
+
+    const conflictErr = Object.assign(new Error('Conflict'), {
+      status: 409,
+      body: {
+        detail: {
+          message: 'Credential is currently referenced by active resources. Pass ?force=true to detach and delete.',
+          used_by: [{ kind: 'telemetry_datasource', id: 'ds-1', name: 'Prod Prom (prometheus)', href: '/tools#telemetry-datasources' }],
+        },
+      },
+    })
+    api.del.mockRejectedValueOnce(conflictErr)
+    await act(async () => { fireEvent.click(box.getByRole('button', { name: 'Delete credential' })) })
+
+    expect(await box.findByText(/It is used by Prod Prom/)).toBeInTheDocument()
+    expect(box.getByRole('button', { name: 'Detach and delete' })).toBeEnabled()
+
+    api.del.mockResolvedValueOnce(undefined)
+    await act(async () => { fireEvent.click(box.getByRole('button', { name: 'Detach and delete' })) })
+    await waitFor(() => expect(api.del).toHaveBeenCalledWith(1, { force: true }))
   })
 
   it('Test says its result in words', async () => {

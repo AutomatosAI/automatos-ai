@@ -42,6 +42,16 @@ vi.mock('@/components/settings/sections/limits/limits-section', () => ({
     <div data-testid="drawn-limits" data-operator={String(isOperator)} data-read-only={String(readOnly)} />
   ),
 }))
+vi.mock('@/components/settings/sections/look/look-section', () => ({
+  LookSection: ({ isOperator, readOnly }: StubProps) => (
+    <div data-testid="drawn-look" data-operator={String(isOperator)} data-read-only={String(readOnly)} />
+  ),
+}))
+vi.mock('@/components/settings/sections/look/workspace-look-section', () => ({
+  WorkspaceLookSection: ({ isOperator, readOnly }: StubProps) => (
+    <div data-testid="drawn-workspace-look" data-operator={String(isOperator)} data-read-only={String(readOnly)} />
+  ),
+}))
 vi.mock('@/components/settings/sections/logging/logging-section', () => ({
   LoggingSection: ({ isOperator, readOnly }: StubProps) => (
     <div data-testid="drawn-logging" data-operator={String(isOperator)} data-read-only={String(readOnly)} />
@@ -53,6 +63,7 @@ vi.mock('@/components/settings/sections/models/models-section', () => ({
   ),
 }))
 vi.mock('@/components/settings/sections/modules/modules-section', () => ({ ModulesSection: () => null }))
+vi.mock('@/components/settings/sections/move-workspace/move-workspace-section', () => ({ MoveWorkspaceSection: () => null }))
 vi.mock('@/components/settings/sections/notifications/notifications-section', () => ({ NotificationsSection: () => null }))
 vi.mock('@/components/settings/sections/phones-devices/phones-devices-section', () => ({ PhonesDevicesSection: () => null }))
 vi.mock('@/components/settings/sections/profile/profile-section', () => ({ ProfileSection: () => null }))
@@ -80,6 +91,8 @@ const JOINED: readonly (readonly [SettingsSectionId, string])[] = [
   ['limits', 'drawn-limits'],
   ['logging', 'drawn-logging'],
   ['prompts', 'drawn-prompts'],
+  ['look', 'drawn-look'],
+  ['workspace-look', 'drawn-workspace-look'],
 ]
 
 afterEach(cleanup)

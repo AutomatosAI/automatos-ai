@@ -2,10 +2,14 @@
 
 * ``dashboards_enabled``: the router's first dependency. Every route answers 404 while ``DASHBOARDS_ENABLED`` is
   off, before anything else is read (``api/rooms_common.rooms_enabled``'s pattern).
-* ``refuse_server_key``: the second, on every route: a dashboard is made and read by a person (403 with a
-  sentence), before the workspace permission is asked.
+* ``READS``, ``MANAGER_READS`` and ``WRITES``: the gates of the routes a server key may call too (the owner's decision
+  of 15 Dec 2026): a member whose role holds the workspace permission, or a server key holding ``dashboards:read``
+  (the reads) or ``dashboards:write`` (what makes, changes and tries).
+* ``refuse_server_key``: on the routes that stay a person's (a delete, deciding a version that waits, and the
+  telemetry routes beside these): 403 with a sentence, before the workspace permission is asked.
 * ``MEMBER`` and ``MANAGE``: the workspace permissions the routes are served with (``require_workspace_permission``).
-* ``caller_of``: the caller as the dashboard services take them (``PageCaller``: workspace, ``users.id``, role).
+* ``caller_of``: the caller as the dashboard services take them (``PageCaller``: workspace, ``users.id``, role; for a
+  server key, ``makers.MakerCaller``, named as its key).
 * ``answered`` and ``committed``: a read's answer, and a change committed once; a ``PageProblem`` is the answer's
   status with its sentence (and its headers, when it carries some), and a change is rolled back then
   (``api/module_pages.py``'s pattern).
@@ -18,20 +22,29 @@ from __future__ import annotations
 import asyncio
 from typing import Any, Awaitable, Callable, Dict
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from config import config
+from core.auth.bearer_registry import bearer_token
 from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.principal import resolve_user_pk
+from core.auth.scopes import DASHBOARDS_READ, DASHBOARDS_WRITE
+from core.auth.server_key_gate import SERVER_KEY_PREFIX, is_server_key, require_workspace_permission_or_server_key
+from services.dashboards.makers import MAKER_KEY, Maker, maker_caller
 from services.module_host.module_pages import PageCaller, PageProblem
-from services.module_host.visible import SERVER_KEY_LANE, caller_role
+from services.module_host.visible import caller_role
 
 MEMBER = "members:read"
 MANAGE = "workspace:manage"
 NOT_FOUND = "Not found"
-SERVER_KEY_REFUSED = "A server key can't read or change a dashboard. A person in the workspace can."
+SERVER_KEY_REFUSED = "A server key can't do this. A person in the workspace can, on the Dashboards page."
+DELETE_OVER_MCP = ("A server key can't delete a dashboard on this route. Ask for it with platform_delete_dashboard, over "
+                   "MCP or the command line tool: a person in the workspace approves it first.")
+READS = require_workspace_permission_or_server_key(MEMBER, DASHBOARDS_READ)
+MANAGER_READS = require_workspace_permission_or_server_key(MANAGE, DASHBOARDS_READ)
+WRITES = require_workspace_permission_or_server_key(MANAGE, DASHBOARDS_WRITE)
 
 
 def dashboards_enabled() -> None:
@@ -42,16 +55,35 @@ def dashboards_enabled() -> None:
 
 def refuse_server_key(ctx: RequestContext = Depends(get_request_context_hybrid)) -> RequestContext:
     """403 with a sentence for a request made with a server key, before the workspace permission is asked."""
-    if getattr(ctx, "auth_type", None) == SERVER_KEY_LANE:
+    if is_server_key(ctx):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=SERVER_KEY_REFUSED)
     return ctx
 
 
+def refuse_key_credential(sentence: str) -> Callable[[Request], None]:
+    """A dependency answering 403 with ``sentence`` to a request that carries a server key, read from the credential
+    itself: signing in would answer a key "not signed in" first, and it would not learn where its way is."""
+
+    def refuse(request: Request) -> None:
+        if (bearer_token(request) or "").startswith(SERVER_KEY_PREFIX):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=sentence)
+
+    return refuse
+
+
 NO_KEY = Depends(refuse_server_key)
+NO_KEY_DECIDES = Depends(refuse_key_credential(SERVER_KEY_REFUSED))
+NO_KEY_DELETES = Depends(refuse_key_credential(DELETE_OVER_MCP))
 
 
 def caller_of(db: Session, ctx: RequestContext) -> PageCaller:
-    """The caller as the dashboard services take them: workspace, ``users.id`` and workspace role."""
+    """The caller as the dashboard services take them: workspace, ``users.id`` and workspace role; a server key is
+    itself, with no person."""
+    if is_server_key(ctx):
+        from modules.tools.execution.key_asks import key_name
+
+        key = str(ctx.user.id)
+        return maker_caller(ctx.workspace_id, Maker(MAKER_KEY, key, key_name(db, ctx.workspace_id, key)))
     return PageCaller(workspace_id=ctx.workspace_id, user_id=resolve_user_pk(db, ctx), role=caller_role(db, ctx))
 
 
@@ -102,6 +134,7 @@ def committed(db: Session, change: Callable[[], Dict[str, Any]]) -> Dict[str, An
 
 
 __all__ = [
-    "MANAGE", "MEMBER", "NO_KEY", "SERVER_KEY_REFUSED", "answered", "caller_of", "committed", "committing_work",
-    "dashboards_enabled", "refuse_server_key",
+    "DELETE_OVER_MCP", "MANAGE", "MANAGER_READS", "MEMBER", "NO_KEY", "NO_KEY_DECIDES", "NO_KEY_DELETES", "READS",
+    "SERVER_KEY_REFUSED", "WRITES", "answered", "caller_of", "committed", "committing_work",
+    "dashboards_enabled", "refuse_key_credential", "refuse_server_key",
 ]

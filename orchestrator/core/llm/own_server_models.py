@@ -354,11 +354,14 @@ def _cache_key(serving: Optional[UUID], model_id: str) -> Tuple[str, str]:
 
 def forget(serving: Any, model_id: str) -> None:
     """Drop what this process remembers about ``model_id`` on ``serving`` (a change or a removal):
-    that it was found, and its window (``core.context_guard``)."""
+    that it was found, its window (``core.context_guard``) and whether it thinks (``reasoning_request``),
+    so a changed mark reaches the next call."""
     from core.context_guard import forget_own_server_window
+    from core.llm import reasoning_request
 
     _found.pop(_cache_key(as_uuid(serving), model_id), None)
     forget_own_server_window(as_uuid(serving), model_id)
+    reasoning_request.forget()
 
 
 def _found_recently(key: Tuple[str, str]) -> bool:
@@ -621,9 +624,12 @@ def name_taken_sentence(db: Any, model_id: str, workspace_id: Any, provider: str
 
 
 def row_fields(model_id: str, context_window: int, max_output_tokens: int, *, supports_functions: bool,
-               supports_vision: bool, display_name: Optional[str], workspace_id: Optional[UUID]) -> Dict[str, Any]:
+               supports_vision: bool, display_name: Optional[str], supports_reasoning: bool = False,
+               workspace_id: Optional[UUID]) -> Dict[str, Any]:
     """The columns of an ``own_server`` row: free (both prices an explicit 0), active, ``sourcing`` the
-    registry kind, its name the server's own."""
+    registry kind, its name the server's own. ``supports_reasoning`` is the person's word that the model
+    thinks before it answers: the catalogue's mark a thinking level needs to reach it
+    (``core.llm.reasoning_request.takes_level``); no source fills it for a server of your own."""
     return {
         "provider": OWN_SERVER,
         "serving_provider": OWN_SERVER,
@@ -634,6 +640,7 @@ def row_fields(model_id: str, context_window: int, max_output_tokens: int, *, su
         "max_output_tokens": max_output_tokens,
         "supports_functions": supports_functions,
         "supports_vision": supports_vision,
+        "supports_reasoning": supports_reasoning,
         "supports_streaming": True,
         "input_cost_per_1k_tokens": 0.0,
         "output_cost_per_1k_tokens": 0.0,

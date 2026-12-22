@@ -53,8 +53,10 @@ from canvas_events import (
     serialize_sdk_message,
     session_status_event,
 )
-from workspace_manager import WorkspaceManager
-from worker_config import agent_environment, model_auth_env
+from canvas_sandbox_bash import run_bash_in_sandbox
+from sandbox_client import WorkspaceSandboxClient
+from workspace_manager import CANVAS_STATE_DIR, WorkspaceManager
+from worker_config import agent_environment, model_auth_env, sandbox_runner_enabled
 
 logger = logging.getLogger("workspace-worker.canvas")
 
@@ -63,7 +65,7 @@ logger = logging.getLogger("workspace-worker.canvas")
 # failures are logged and swallowed: a dropped UI event must never kill the pump.
 EventSink = Callable[[Dict[str, Any]], Awaitable[None]]
 
-STATE_DIR_NAME = ".canvas"
+STATE_DIR_NAME = CANVAS_STATE_DIR
 STATE_FILE_NAME = "session.json"
 CLAUDE_CONFIG_DIR_NAME = "claude"
 
@@ -154,8 +156,11 @@ class CanvasSessionManager:
         sdk_client_factory: Optional[Callable[[Dict[str, Any]], Any]] = None,
         init_timeout: float = 10.0,
         event_sink: Optional[EventSink] = None,
+        sandbox_client: Optional[WorkspaceSandboxClient] = None,
     ) -> None:
         self.volume_path = volume_path
+        # Set only by tests; in service the runner comes from SANDBOX_RUNNER_URL.
+        self._sandbox_client = sandbox_client
         self._factory = sdk_client_factory or _default_sdk_client_factory
         self._init_timeout = init_timeout
         # No sink -> events are simply not bridged (still fully functional as a
@@ -222,6 +227,14 @@ class CanvasSessionManager:
                 )
                 if not approved:
                     return PermissionResultDeny(message=DENY_BY_USER)
+
+            # Gate 3 — with a sandbox runner configured (opt-in), an approved Bash
+            # command runs in the workspace's container, never on this host.
+            if tool_name == "Bash" and (self._sandbox_client is not None or sandbox_runner_enabled()):
+                return await run_bash_in_sandbox(
+                    WorkspaceManager(workspace_id, self.volume_path), effective_input,
+                    self._sandbox_client, PermissionResultAllow, PermissionResultDeny,
+                )
 
             if verdict.updated_input is not None:
                 return PermissionResultAllow(updated_input=verdict.updated_input)

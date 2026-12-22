@@ -21,7 +21,11 @@ DRIVER_AWARE_ACTIONS: Tuple[str, ...] = (
     "platform_read_module_page", "platform_change_module_page",   # PRD-288 W3 (D43): the page service judges the person
     "platform_list_dashboard_sources", "platform_try_dashboard_feed",   # PRD-300 US-113: the dashboards service
     "platform_read_dashboard", "platform_save_dashboard",               # judges the person, as the page service does
-    "platform_draft_dashboard",                                         # US-206: a draft is checked for that person
+    "platform_draft_dashboard", "platform_compose_dashboard",           # US-206 & PRD-311 W4: draft checked for person
+    "platform_change_dashboard",                                        # 13 Dec: a change, checked as a draft is
+    "platform_show_dashboard_tile",                                     # 13 Dec: a tile in the chat, as a draft is
+    "platform_update_dashboard", "platform_delete_dashboard",           # 15 Dec: the rest of what the routes do,
+    "platform_read_dashboard_history", "platform_refresh_dashboard", "platform_restore_dashboard_version",  # as it
     "platform_list_module_records", "platform_get_module_record",   # PRD-290 US-104: records as the person who asked
     "platform_create_module_record", "platform_change_module_record", "platform_update_system_setting",  # PRD-293 US-109: who set it
     "platform_get_activity_feed",   # PRD-291 D27: the feed's chats are the asker's own and the visitor conversations
@@ -31,10 +35,12 @@ DRIVER_AWARE_ACTIONS: Tuple[str, ...] = (
     "platform_browse_end_user_memories", "platform_resume_end_user", "platform_store_end_user_memory",
     "platform_record_end_user_consent", "platform_delete_end_user_memory", "platform_erase_end_user",
     "platform_list_modules", "platform_get_module",   # a module's row as the person's role sees it
+    "platform_list_datasources",                      # PRD-311 W2: role & agent-scoped telemetry datasources
     "platform_save_mission_as_playbook",              # the Playbook's creator
     "platform_delete_social_post",                    # held to the person's documents:delete, as the route is
     "platform_set_agent_persona",                     # Auto's own row only for a person
     "platform_submit_marketplace_agent",              # a trusted person's submission is published at once
+    "platform_ask_interview",                         # PRD-306: an interview needs a person to answer it
     "platform_update_widget_config",                  # REST asks workspace:manage of the person who asked
 )
 

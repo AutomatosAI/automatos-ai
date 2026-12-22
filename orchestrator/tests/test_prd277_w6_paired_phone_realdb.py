@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
 
@@ -276,6 +276,9 @@ async def test_a_signed_in_person_pairs_their_own_phone_and_each_step_is_recorde
 
     paired = _pair_with(client, minted.json()["code"])
     assert paired.status_code == 200
+    paired_row = db_session.get(MobileDevice, uuid.UUID(paired.json()["device_id"]))
+    assert datetime.fromisoformat(paired.json()["expires_at"]) == paired_row.paired_at.astimezone(
+        timezone.utc) + timedelta(days=config.ENTERPRISE_DEVICE_TOKEN_MAX_AGE_DAYS)
     assert claimed_user_pk(await _resolve(paired.json()["token"])) == install.person
 
     assert client.delete(f"/api/v1/mobile/devices/{paired.json()['device_id']}").status_code == 200

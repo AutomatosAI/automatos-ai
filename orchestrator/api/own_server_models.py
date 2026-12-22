@@ -58,6 +58,7 @@ class OwnServerModelCreate(BaseModel):
     max_output_tokens: Optional[int] = None
     supports_functions: bool = True
     supports_vision: bool = False
+    supports_reasoning: bool = False  # it thinks before it answers: a thinking level can reach it
     display_name: Optional[str] = Field(None, max_length=MAX_NAME_LENGTH)
 
 
@@ -70,6 +71,7 @@ class OwnServerModelChanges(BaseModel):
     max_output_tokens: Optional[int] = None
     supports_functions: Optional[bool] = None
     supports_vision: Optional[bool] = None
+    supports_reasoning: Optional[bool] = None
     display_name: Optional[str] = Field(None, max_length=MAX_NAME_LENGTH)
 
 
@@ -186,7 +188,8 @@ def add_model(
     if taken:
         raise HTTPException(status.HTTP_409_CONFLICT, taken)
     fields = own.row_fields(model_id, body.context_window, max_output, supports_functions=body.supports_functions,
-                            supports_vision=body.supports_vision, display_name=body.display_name,
+                            supports_vision=body.supports_vision, supports_reasoning=body.supports_reasoning,
+                            display_name=body.display_name,
                             workspace_id=own.as_uuid(workspace_id))
     try:
         row = own.add_row(db, workspace_id, fields)
@@ -230,6 +233,8 @@ def change_model(
         row.supports_functions = body.supports_functions
     if body.supports_vision is not None:
         row.supports_vision = body.supports_vision
+    if body.supports_reasoning is not None:
+        row.supports_reasoning = body.supports_reasoning
     if "display_name" in body.model_fields_set:
         row.display_name = (body.display_name or "").strip() or row.model_id
     db.commit()

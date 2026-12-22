@@ -334,11 +334,15 @@ class ImageProcessor:
 
     def _page_images(self, page: Any, page_num: int) -> List[ImageExtraction]:
         """The images on one pdfplumber page. One that fails to extract is logged and skipped."""
+        from core.utils.optional_deps import OptionalCapabilityUnavailable
+
         extracted = []
         for i, img_info in enumerate(getattr(page, 'images', [])):
             try:
                 extracted.append(self._process_pdf_image(page, img_info, page_num, i))
                 logger.info(f"Extracted image from page {page_num+1}, index {i}")
+            except OptionalCapabilityUnavailable:
+                raise
             except Exception:
                 logger.exception(f"Failed to extract image {i} from page {page_num+1}")
         return extracted
@@ -351,7 +355,12 @@ class ImageProcessor:
         index: int
     ) -> ImageExtraction:
         """Process a single PDF image"""
-        from PIL import Image
+        from core.utils.optional_deps import OptionalCapabilityUnavailable
+
+        try:
+            from PIL import Image
+        except ImportError as exc:
+            raise OptionalCapabilityUnavailable("PDF image extraction", package="pillow") from exc
 
         # Get image object from page
         # Note: This is simplified - actual implementation depends on PDF structure
@@ -408,7 +417,12 @@ class ImageProcessor:
     
     def _extract_text_with_ocr(self, image: Image.Image) -> Optional[str]:
         """Extract text from image using OCR"""
-        import pytesseract
+        from core.utils.optional_deps import OptionalCapabilityUnavailable
+
+        try:
+            import pytesseract
+        except ImportError as exc:
+            raise OptionalCapabilityUnavailable("Image OCR", package="pytesseract") from exc
 
         try:
             text = pytesseract.image_to_string(image)
@@ -437,28 +451,34 @@ class ImageProcessor:
             image.save(buffer, format='PNG')
             img_base64 = base64.b64encode(buffer.getvalue()).decode()
             
+            from core.observability.genai import traced_direct_llm_call
+
             # Call vision-capable model
-            response = self.openai_client.chat.completions.create(
-                model=config.LLM_MODEL,
-                messages=[
-                    {
-                        "role": "user",
-                        "content": [
-                            {
-                                "type": "text",
-                                "text": "Describe this image in 2-3 sentences. Focus on what's important for understanding the document context."
-                            },
-                            {
-                                "type": "image_url",
-                                "image_url": {
-                                    "url": f"data:image/png;base64,{img_base64}"
+            with traced_direct_llm_call(
+                "openai", config.LLM_MODEL, request_type="image_description",
+            ) as outcome:
+                response = self.openai_client.chat.completions.create(
+                    model=config.LLM_MODEL,
+                    messages=[
+                        {
+                            "role": "user",
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": "Describe this image in 2-3 sentences. Focus on what's important for understanding the document context."
+                                },
+                                {
+                                    "type": "image_url",
+                                    "image_url": {
+                                        "url": f"data:image/png;base64,{img_base64}"
+                                    }
                                 }
-                            }
-                        ]
-                    }
-                ],
-                max_tokens=200
-            )
+                            ]
+                        }
+                    ],
+                    max_tokens=200
+                )
+                outcome["response"] = response
             
             return response.choices[0].message.content
             

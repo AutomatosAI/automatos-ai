@@ -5,8 +5,8 @@
  * the Command Center's Customize: a dashed edge, and the controls placed over its top edge, not laid out with the
  * part (the part sits under them, the frame keeping room for as many lines as they take at its width):
  * - on the left, the drag handle, Ask Auto, More (./part-more.tsx) and Remove (a section after asking);
- * - on the right, its width (Quarter, Third, Half, 2/3, Full) and, on a chart, its kind; they wrap under each other
- *   where the part is narrow. A part of a row the editor kept has no width: the row gives each the same.
+ * - on the right, its width (Quarter, Third, Half, 2/3, Full), on a chart its kind (./kind-select.tsx, a select of
+ *   fifteen kinds in four groups), and on a chart of bars with one series its colours (One colour, Colour each bar); they wrap under each other where the part is narrow. A part of a row the editor kept has no width: the row gives each the same.
  *
  * Dragging is the browser's own (HTML5), as the Command Center's: the handle drags the frame; over another part, a
  * line shows where it would land (before or after it), and over a section's body the section is marked, to drop it
@@ -19,11 +19,11 @@ import { useRef, type DragEvent, type ReactNode, type RefObject } from 'react'
 import { ALL_FALL_TO_ONE } from '@/components/dashboards/tiles/columns-rule'
 import { useSurfaceFacts } from '@/components/dashboards/tiles/surface-context'
 import { useElementWidth } from '@/components/dashboards/tiles/use-element-width'
-import { CHART_KINDS, PART_WIDTHS, type ChartKind } from '@/lib/a2ui/limits'
+import { PART_WIDTHS } from '@/lib/a2ui/limits'
+import { chartKindOf, setChartKind } from '@/lib/dashboards/chart-edit'
 import { componentOf, parentOf } from '@/lib/dashboards/document'
-import { setChartKind } from '@/lib/dashboards/edit'
-import { CHART_KIND_WORDS } from '@/lib/dashboards/labels'
-import { WIDTH_WORDS, partKinds, partWidths } from '@/lib/dashboards/labels-in-place'
+import { setColourEachBar } from '@/lib/dashboards/edit'
+import { BAR_COLOUR_WORDS, WIDTH_WORDS, partBarColours, partWidths } from '@/lib/dashboards/labels-in-place'
 import { isSection } from '@/lib/dashboards/section-edit'
 import type { PageComponent } from '@/lib/dashboards/types'
 import { setWidth, widthOf } from '@/lib/dashboards/width-edit'
@@ -32,7 +32,8 @@ import { cn } from '@/lib/utils'
 import { partName } from './editor-model'
 import { AskAutoButton, Chips, DragHandle, RemoveButton } from './frame-controls'
 import { useInPlace, type InPlace } from './in-place-context'
-import { bandLines, chipGroups, dropPlace } from './in-place-model'
+import { KindSelect } from './kind-select'
+import { BAR_COLOURINGS, bandLines, barColouringOf, chipGroups, dropPlace, takesBarColours } from './in-place-model'
 import { MoreButton } from './part-more'
 import { RefusedNote } from './refused-note'
 
@@ -46,10 +47,6 @@ const DROP_LINES = {
   x: { before: 'inset-y-1 -left-2 w-0.5', after: 'inset-y-1 -right-2 w-0.5' },
   y: { before: 'inset-x-1 -top-2 h-0.5', after: 'inset-x-1 -bottom-2 h-0.5' },
 } as const
-
-function chartKindOf(component: PageComponent): ChartKind {
-  return CHART_KINDS.find((kind) => kind === component.kind) ?? 'bar'
-}
 
 /** The frame's answers to a drag over it. */
 function dropHandlers(editing: InPlace, id: string, section: boolean) {
@@ -99,8 +96,12 @@ function Band({ component, name, inRow, dragOn, editing, frame }: BandProps) {
             onPick={(width) => editing.apply((doc) => setWidth(doc, id, width), id)} />
         )}
         {component.component === CHART && (
-          <Chips label={partKinds(name)} choices={CHART_KINDS} words={CHART_KIND_WORDS} value={chartKindOf(component)}
+          <KindSelect name={name} value={chartKindOf(component)}
             onPick={(kind) => editing.apply((doc) => setChartKind(doc, id, kind), id)} />
+        )}
+        {takesBarColours(component) && (
+          <Chips label={partBarColours(name)} choices={BAR_COLOURINGS} words={BAR_COLOUR_WORDS} value={barColouringOf(component)}
+            onPick={(colouring) => editing.apply((doc) => setColourEachBar(doc, id, colouring === 'each'), id)} />
         )}
       </div>
     </div>

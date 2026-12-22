@@ -296,7 +296,7 @@ class ToolsSection(BaseSection):
                     # self-awareness queries (PRD-64).
                     platform_tools = [
                         t for t in all_tools
-                        if t.get("function", {}).get("name", "").startswith("platform_")
+                        if t.get("function", {}).get("name", "").startswith(("platform_", "telemetry_"))
                     ]
                     if platform_tools:
                         return platform_tools, "auto"

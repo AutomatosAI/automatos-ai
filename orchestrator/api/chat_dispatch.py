@@ -41,11 +41,31 @@ class TurnLane:
     assessment: Optional[ComplexityAssessment] = None
     suggest_mission: bool = False
     session_agent: bool = False
+    # PRD-300: the model for dashboards this turn answers on (api.chat_dashboards_model); None: the agent's own.
+    dashboards_model: Optional[Any] = None
+    # PRD-300: a typed turn Auto answers, sent from the Dashboards page (api.chat_dashboards_model.dashboards_page_turn).
+    dashboards_page: bool = False
 
     @property
     def skip_composio(self) -> bool:
-        """Whether the turn may skip the workspace's connected apps (Composio)."""
-        return needs_no_apps(self.assessment)
+        """Whether the turn may skip the workspace's connected apps (Composio): a turn from the Dashboards page
+        always does (Auto finds a dashboard's sources with platform_list_dashboard_sources, from the action cache);
+        any other as AutoBrain's verdict says."""
+        return self.dashboards_page or needs_no_apps(self.assessment)
+
+
+def on_the_dashboards_model(db: Session, ctx: Any, request: Any, page_context: Any, lane: TurnLane) -> TurnLane:
+    """PRD-300: ``lane`` naming the model for dashboards when this turn answers on it (``api.chat_dashboards_model``:
+    sent from the Dashboards page to Auto by an owner or admin, with one stored); ``lane`` itself otherwise. A setting
+    that cannot be read is logged and leaves the turn on the agent's model."""
+    from api.chat_dashboards_model import dashboards_turn_model
+
+    try:
+        model = dashboards_turn_model(db, ctx, request, page_context)
+    except Exception:  # logged; the turn keeps the agent's model
+        logger.exception("[dashboards] the model for dashboards could not be read; the turn answers on the agent's")
+        return lane
+    return lane if model is None else dataclasses.replace(lane, dashboards_model=model)
 
 
 def chosen_agent_lane(db: Session, agent_id: int) -> TurnLane:
@@ -95,29 +115,43 @@ def lane_for(auto_agent_id: int, assessment: ComplexityAssessment, message_text:
     return TurnLane(agent_id=auto_agent_id, assessment=assessment)
 
 
+def _from_the_page(lane: TurnLane, dashboards_page: bool) -> TurnLane:
+    """``lane`` marked as a turn from the Dashboards page (a new lane), or ``lane`` itself."""
+    return dataclasses.replace(lane, dashboards_page=True) if dashboards_page else lane
+
+
 async def auto_lane(
     db: Session, workspace_id: Any, *, auto_agent_id: int, message_text: str, history_length: int,
-    before: str = "", spoken: bool = False,
+    before: str = "", spoken: bool = False, dashboards_page: bool = False,
 ) -> TurnLane:
     """No agent chosen: AutoBrain classifies the message and Auto answers on its lane.
 
     Voice latency C-1: a ``spoken`` turn, while ``SPOKEN_MODE_SKIP_CLASSIFIER`` is true, runs only
     the tiers that cost no model call. One no tier matched carries no assessment (the shape Auto
     Live and ``agentId`` turns run), unless the lane rewrote it (a named teammate's ticket, "answer
-    it here"): that verdict is kept, with memory left to the turn's intent."""
-    unclassifiable = skips_the_classifier(spoken)
+    it here"): that verdict is kept, with memory left to the turn's intent.
+
+    PRD-300: a typed turn from the Dashboards page (``dashboards_page``,
+    ``api.chat_dashboards_model.dashboards_page_turn``) runs the same tiers, with no switch: Auto answers it with
+    its platform tools, so the classifier's model call decides nothing it needs. Its lane skips the
+    connected-apps search (``TurnLane.skip_composio``); one info line says so."""
+    unclassifiable = skips_the_classifier(spoken) or dashboards_page
+    if dashboards_page:
+        logger.info("[Auto] turn from the Dashboards page: no classifier model call and no connected-apps search "
+                    "(Auto finds sources with platform_list_dashboard_sources)")
     brain = (SpokenAutoBrain if unclassifiable else AutoBrain)(db, str(workspace_id))
     assessment = await brain.assess(message_text, history_length)
     if unclassifiable and is_unclassified(assessment):
         if assessment.action == Action.RESPOND and not assessment.context_directive:
-            logger.info("[Auto] spoken turn, no tier matched: Auto answers unclassified: agent_id=%s", auto_agent_id)
-            return TurnLane(agent_id=auto_agent_id)
+            logger.info("[Auto] %s turn, no tier matched: Auto answers unclassified: agent_id=%s",
+                        "dashboards" if dashboards_page else "spoken", auto_agent_id)
+            return _from_the_page(TurnLane(agent_id=auto_agent_id), dashboards_page)
         assessment = dataclasses.replace(assessment, needs_memory=True)  # no verdict said to skip memory
     logger.info(
         "[Auto] Complexity=%s action=%s tool_hints=%s reasoning=%s",
         assessment.complexity.value, assessment.action.value, assessment.tool_hints, assessment.reasoning,
     )
-    return lane_for(auto_agent_id, assessment, message_text, before)
+    return _from_the_page(lane_for(auto_agent_id, assessment, message_text, before), dashboards_page)
 
 
 def response_headers(assessment: Optional[ComplexityAssessment]) -> Dict[str, str]:

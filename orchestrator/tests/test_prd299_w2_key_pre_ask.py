@@ -102,6 +102,7 @@ def _waits(place, action, params):
 def test_every_waiting_action_a_key_is_offered_is_checked_before_anything_is_asked():
     """A waiting action offered later without its rule fails here, not in front of a person."""
     from core.security.server_key_actions import OFFERED, WAITS_FOR_A_PERSON, WAITS_WHEN_ITS_CALL_SAYS
+    from core.security.server_key_route_actions import LIVE_ON_A_KEYS_CALL
     from modules.tools.discovery.action_registry import ActionRegistry
     from modules.tools.discovery.platform_actions import register_all_actions
 
@@ -111,7 +112,9 @@ def test_every_waiting_action_a_key_is_offered_is_checked_before_anything_is_ask
     waits = {action.name for action in registry.get_all()
              if action.name in OFFERED and (action.requires_confirmation or action.name in WAITS_FOR_A_PERSON
                                             or action.name in WAITS_WHEN_ITS_CALL_SAYS)}
-    assert waits == set(RULES) | ASKED_BY_ITS_TARGET
+    # PRD-300 (15 Dec 2026): what the owner lets a key's call run though a chat asks about it is asked of nobody.
+    assert waits - LIVE_ON_A_KEYS_CALL == set(RULES) | ASKED_BY_ITS_TARGET
+    assert LIVE_ON_A_KEYS_CALL <= waits
     assert not set(RULES) & ASKED_BY_ITS_TARGET
 
 

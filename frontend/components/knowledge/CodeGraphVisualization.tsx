@@ -497,9 +497,9 @@ export function CodeGraphVisualization({ project, projectId }: CodeGraphVisualiz
           <button
             onClick={() => setFileTreeOpen(true)}
             className="absolute left-2 top-2 bg-secondary/80 border border-border/50 p-1.5 rounded hover:bg-secondary transition-colors z-10"
-            title="Show file tree"
+            title="Show file tree" aria-label="Show file tree"
           >
-            <ChevronRight className="w-4 h-4 text-muted-foreground" />
+            <ChevronRight className="w-4 h-4 text-muted-foreground" aria-hidden="true" />
           </button>
         )}
         {/* Graph Area */}
@@ -592,11 +592,11 @@ export function CodeGraphVisualization({ project, projectId }: CodeGraphVisualiz
                 <Code className="w-4 h-4" />
                 <span className="font-medium">Symbol Details</span>
               </div>
-              <button
+              <button aria-label="Close symbol details"
                 onClick={() => setCodePanelOpen(false)}
                 className="text-muted-foreground hover:text-white p-1"
               >
-                <ChevronRight className="w-4 h-4" />
+                <ChevronRight className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
 
@@ -650,9 +650,9 @@ export function CodeGraphVisualization({ project, projectId }: CodeGraphVisualiz
           <button
             onClick={() => setCodePanelOpen(true)}
             className="absolute right-2 top-2 bg-secondary/80 border border-border/50 p-1.5 rounded hover:bg-secondary transition-colors z-10"
-            title="Show code panel"
+            title="Show code panel" aria-label="Show code panel"
           >
-            <ChevronLeft className="w-4 h-4 text-muted-foreground" />
+            <ChevronLeft className="w-4 h-4 text-muted-foreground" aria-hidden="true" />
           </button>
         )}
       </div>

@@ -13,11 +13,14 @@
  *   - ENTERPRISE_CALLS_CLOUD_SYNC (PRD-277 D-12): whether the policy allows Automatos Cloud's
  *     screenshots (cloud-sync-setting.ts). Unset or blank is off; anything but the API's switch
  *     forms is refused.
+ *   - ENTERPRISE_CALLS_COMPOSIO: whether the policy allows Composio app logos (composio-setting.ts).
+ *     Unset or blank is off; anything but the API's switch forms is refused.
  *
  * The answer names the setting, never its value. instrumentation.ts runs this through
  * start-up-node.ts once, when the Node server starts, in the enterprise build only.
  */
 import { parseCloudSync } from './cloud-sync-setting'
+import { parseComposio } from './composio-setting'
 import { HOST_NAME, isValidPort, parseMediaOrigins } from './media-origins'
 
 export const BACKEND_INTERNAL_URL_SETTING = 'BACKEND_INTERNAL_URL'
@@ -29,11 +32,12 @@ export const BACKEND_INTERNAL_URL_REFUSED =
 /** http or https, a host name (a cluster service name has one label), an optional port; nothing after it. */
 const SERVER_ORIGIN = new RegExp(`^https?://${HOST_NAME}(?::(\\d{1,5}))?$`, 'i')
 
-/** What start-up reads: the three settings, as the environment holds them. */
+/** What start-up reads: the four settings, as the environment holds them. */
 export interface StartUpSettings {
   readonly MEDIA_ORIGINS?: string
   readonly BACKEND_INTERNAL_URL?: string
   readonly ENTERPRISE_CALLS_CLOUD_SYNC?: string
+  readonly ENTERPRISE_CALLS_COMPOSIO?: string
 }
 
 function isServerOrigin(raw: string | undefined): boolean {
@@ -48,5 +52,7 @@ export function enterpriseStartUpProblem(settings: StartUpSettings): string | nu
   if (!isServerOrigin(settings.BACKEND_INTERNAL_URL)) return BACKEND_INTERNAL_URL_REFUSED
   const cloudSync = parseCloudSync(settings.ENTERPRISE_CALLS_CLOUD_SYNC)
   if (!cloudSync.ok) return cloudSync.error
+  const composio = parseComposio(settings.ENTERPRISE_CALLS_COMPOSIO)
+  if (!composio.ok) return composio.error
   return null
 }

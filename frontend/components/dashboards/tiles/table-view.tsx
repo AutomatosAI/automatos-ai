@@ -1,10 +1,11 @@
 'use client'
 
 /**
- * PRD-300 §5.2 (US-210) — a `Table`'s content: a plain table with mono capitals for headers, a rule under each row
- * but the last, figures right-aligned in mono by their column's format, and the footer "Showing n of total" (or
- * "Showing n"). Wider than its tile, it scrolls inside the tile. Every cell is text: no link, no markup.
+ * PRD-300 §5.2 (US-210) + PRD-308 D5 — a `Table`'s content: default tabular view or
+ * compact monospace log-row presentation (`presentation="log"`) with severity pills.
+ * Every cell is plain text: no link, no arbitrary markup.
  */
+import type { TablePresentation } from '@/lib/a2ui/limits'
 import type { FeedData } from '@/lib/dashboards/types'
 import { cn } from '@/lib/utils'
 
@@ -15,18 +16,35 @@ export interface TableViewProps {
   readonly rows: unknown
   readonly limit?: number
   readonly data: FeedData | null | undefined
+  readonly presentation?: TablePresentation
   readonly showsFigures: boolean
 }
 
 const HEAD = 'border-b border-border pb-1.5 pr-2 font-mono text-[10.5px] font-medium uppercase tracking-[0.04em] text-muted-foreground'
 
-export function TableView({ columns, rows, limit, data, showsFigures }: TableViewProps) {
+function logLevelClass(raw: string): string {
+  const norm = raw.trim().toLowerCase()
+  if (norm === 'error' || norm === 'fatal' || norm === 'critical' || norm === 'err') {
+    return 'bg-destructive/15 text-destructive'
+  }
+  if (norm === 'warn' || norm === 'warning') {
+    return 'bg-warning/15 text-warning-ink'
+  }
+  if (norm === 'debug' || norm === 'trace') {
+    return 'bg-muted text-muted-foreground'
+  }
+  return 'bg-success/15 text-success'
+}
+
+export function TableView({ columns, rows, limit, data, presentation = 'default', showsFigures }: TableViewProps) {
   if (!showsFigures) return null
   const shown = rowsToShow(rows, limit)
+  const isLog = presentation === 'log'
+
   return (
     <>
-      <div className="min-w-0 overflow-x-auto">
-        <table className="w-full border-separate border-spacing-0 text-[13px]">
+      <div className="min-w-0 overflow-x-auto" data-presentation={presentation}>
+        <table className={cn('w-full border-separate border-spacing-0', isLog ? 'font-mono text-[11.5px] leading-snug' : 'text-[13px]')}>
           <thead>
             <tr>
               {columns.map((column) => (
@@ -39,18 +57,29 @@ export function TableView({ columns, rows, limit, data, showsFigures }: TableVie
           <tbody>
             {shown.map((row, index) => (
               <tr key={index}>
-                {columns.map((column) => (
-                  <td
-                    key={column.key}
-                    className={cn(
-                      'py-[7px] pr-2 align-top',
-                      index < shown.length - 1 && 'border-b border-border',
-                      isFigureColumn(column) && 'text-right font-mono tabular-nums',
-                    )}
-                  >
-                    {cellText(row, column)}
-                  </td>
-                ))}
+                {columns.map((column) => {
+                  const text = cellText(row, column)
+                  const isLevelCell = isLog && (column.key === 'level' || column.key === 'severity')
+                  return (
+                    <td
+                      key={column.key}
+                      className={cn(
+                        isLog ? 'py-1 pr-2 align-top' : 'py-[7px] pr-2 align-top',
+                        index < shown.length - 1 && 'border-b border-border',
+                        isFigureColumn(column) && 'text-right font-mono tabular-nums',
+                        isLog && column.key === 'timestamp' && 'whitespace-nowrap text-muted-foreground',
+                      )}
+                    >
+                      {isLevelCell && text ? (
+                        <span className={cn('inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase', logLevelClass(text))}>
+                          {text}
+                        </span>
+                      ) : (
+                        text
+                      )}
+                    </td>
+                  )
+                })}
               </tr>
             ))}
           </tbody>

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { normalizeCodeRoot } from '@/components/widgets/CodingCanvasWidget/code-root'
 import { AnimatePresence, motion } from 'framer-motion'
 import { useSearchParams, useRouter } from 'next/navigation'
-import { ArrowLeft } from 'lucide-react'
+import { ArrowLeft, History } from 'lucide-react'
 import { toast } from 'sonner'
 import { MainLayout } from '@/components/layout/main-layout'
 import { Chat } from '@/components/chatbot/chat'
@@ -22,6 +22,7 @@ import { usePageAPI } from '@/hooks/use-page-api'
 import { useIsMobile } from '@/hooks/use-mobile'
 import { useIsStudio } from '@/hooks/use-studio-theme'
 import { useChatSessionHydration } from '@/hooks/use-chat-session'
+import { useWorkspaceOptional } from '@/components/workspace-provider'
 import { useMissionStore } from '@/stores/mission-store'
 import { useChatSessionStore } from '@/stores/chat-session-store'
 import { getChat, getChatHistory, getChatMessages } from '@/lib/chat/api'
@@ -104,6 +105,19 @@ export default function ChatPage() {
   const loadSeqRef = useRef(0)
   const coldStartRef = useRef(false)
   const deepLinkRef = useRef<string | null>(null)
+  const workspaceId = useWorkspaceOptional()?.workspace?.id
+  const prevWorkspaceIdRef = useRef<string | undefined>(workspaceId)
+
+  // Clear active conversation view and cold-start flag immediately on workspace switch
+  // so Workspace A's mounted <Chat> cannot send requests against Workspace B.
+  useEffect(() => {
+    if (prevWorkspaceIdRef.current && workspaceId && prevWorkspaceIdRef.current !== workspaceId) {
+      loadSeqRef.current += 1
+      coldStartRef.current = false
+      setView(null)
+    }
+    prevWorkspaceIdRef.current = workspaceId
+  }, [workspaceId])
 
   // A deep link wins over the stored pointer, once per value. The param is then
   // dropped from the URL so New Chat + reload does not re-open it.
@@ -329,12 +343,31 @@ export default function ChatPage() {
   return (
     <MainLayout>
       <div className="relative flex h-[calc(100dvh-5rem)] flex-col md:h-[calc(100vh-8rem)]">
-        <ChatTabs tabs={tabs} onSelect={handleTabSelect} onClose={handleTabClose} onNew={handleNewChat} />
+        {isMobile ? (
+          <div className="flex shrink-0 items-center gap-1 border-b border-border/40 px-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              onClick={() => setIsHistoryOpen((open) => !open)}
+              aria-expanded={isHistoryOpen}
+              className="h-8 shrink-0 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground"
+            >
+              <History className="h-4 w-4" />
+              <span>History</span>
+            </Button>
+            <div className="min-w-0 flex-1 [&>[role=tablist]]:border-b-0 [&>[role=tablist]]:px-0">
+              <ChatTabs tabs={tabs} onSelect={handleTabSelect} onClose={handleTabClose} onNew={handleNewChat} />
+            </div>
+          </div>
+        ) : (
+          <ChatTabs tabs={tabs} onSelect={handleTabSelect} onClose={handleTabClose} onNew={handleNewChat} />
+        )}
         <div className="relative min-h-0 flex-1">
           {backToAssignments}
           {isMobile ? (
             <Sheet open={isHistoryOpen} onOpenChange={setIsHistoryOpen}>
-              <SheetContent side="left" className="w-[300px] p-0 bg-background/95 backdrop-blur-lg">
+              <SheetContent side="left" className="w-[300px] p-0 bg-background/95 backdrop-blur-lg safe-bottom">
                 {historyPanel}
               </SheetContent>
             </Sheet>

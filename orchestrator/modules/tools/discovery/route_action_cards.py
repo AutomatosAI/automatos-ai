@@ -36,6 +36,7 @@ def _guarded(namer: Callable[..., Targets], db: Any, workspace_id: Any, params: 
 def named_before_the_ids(db: Any, workspace_id: Any, params: Any, action: Optional[str]) -> Targets:
     """``(found, missing)`` for the card of ``action``'s call, from the categories whose subject no id names."""
     from modules.tools.discovery.blog_status_key_writes import card_targets as post_status_card
+    from modules.tools.discovery.dashboard_key_writes import card_targets as dashboard_card
     from modules.tools.discovery.end_user_key_writes import card_targets as end_user_card
     from modules.tools.discovery.intake_scrape_key_writes import card_targets as site_pages_card
     from modules.tools.discovery.knowledge_key_cards import knowledge_card_targets
@@ -52,6 +53,7 @@ def named_before_the_ids(db: Any, workspace_id: Any, params: Any, action: Option
         plan_card_targets(db, workspace_id, action, params),            # a Socials plan or topic
         social_post_card(db, workspace_id, params, action),             # a Socials post's delete
         knowledge_card_targets(db, workspace_id, params, action),       # a code project, the Knowledge Graph
+        _guarded(dashboard_card, db, workspace_id, params, action),     # a dashboard deleted or changed
         _guarded(post_status_card, db, workspace_id, params, action),   # a blog post's status change
         _guarded(site_pages_card, db, workspace_id, params, action),    # a key's read of a site's pages
     ):

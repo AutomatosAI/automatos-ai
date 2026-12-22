@@ -11,6 +11,7 @@ import remarkGfm from 'remark-gfm'
 import { Bot, ChevronRight, CornerDownRight, ListChecks, Loader2, User } from 'lucide-react'
 import { chatMarkdownComponents } from '@/components/chatbot/markdown-components'
 import { ReasoningBlock } from '@/components/chatbot/reasoning-block'
+import { GrillMeCard } from '@/components/chatbot/grill-me-card'
 import { ReceiptsBlock } from '@/components/chatbot/receipts-block'
 import { formatAbsoluteDate, formatRelative } from '@/lib/format-relative'
 import { initialsFor } from '@/lib/initials'
@@ -129,17 +130,48 @@ export function MessageBody({ view }: { view: RoomMessageView }) {
   )
 }
 
-export function RoomMessageItem({ view }: { view: RoomMessageView }) {
+/** PRD-306: what a room gives an interview card: a name for `user:<id>`, and, for a member who may post, the way to
+ * send the answers on as their own message (false when nothing was sent). */
+export interface RoomInterviews {
+  readonly nameOf: (answeredBy: string) => string
+  readonly send?: (view: RoomMessageView, followUp: string) => Promise<boolean>
+  /** Another person answered first: the room's messages are read again. */
+  readonly onStale: () => void
+}
+
+/** The interview a message carries, on a message drawn whole and on an ask's or an answer's line. */
+export function RoomInterviewCard({ view, interviews }: { view: RoomMessageView; interviews?: RoomInterviews }) {
+  if (!view.grillMe || !interviews) return null
+  const { nameOf, onStale, send } = interviews
+  return (
+    <GrillMeCard
+      card={view.grillMe}
+      nameOf={nameOf}
+      onStale={onStale}
+      send={send ? (followUp) => send(view, followUp) : undefined}
+    />
+  )
+}
+
+export interface RoomMessageItemProps {
+  readonly view: RoomMessageView
+  readonly interviews?: RoomInterviews
+  readonly canPost?: boolean
+  readonly onReply?: (view: RoomMessageView) => void
+}
+
+export function RoomMessageItem({ view, interviews, canPost = false, onReply }: RoomMessageItemProps) {
   if (view.removed) {
     return <li className="px-2 py-1 text-sm italic text-muted-foreground">{view.text}</li>
   }
   const kind = view.authorKind ?? 'former'
   const name = view.authorName ?? ''
+  const showReply = canPost && Boolean(onReply) && !view.pending
   return (
     <li className={cn('flex gap-3 rounded-xl px-2 py-2', view.pending && 'opacity-80')} aria-busy={view.pending || undefined}>
       <AuthorMark kind={kind} name={name} />
       <div className="min-w-0 flex-1 space-y-1">
-        <div className="flex flex-wrap items-baseline gap-x-2">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
           <span className="text-sm font-semibold text-foreground">{view.mine ? `${name} (you)` : name}</span>
           {kind !== 'former' && (
             <span className={cn('text-xs', kind === 'agent' ? 'text-agent' : 'text-muted-foreground')}>{KIND_LABELS[kind]}</span>
@@ -149,9 +181,25 @@ export function RoomMessageItem({ view }: { view: RoomMessageView }) {
           ) : (
             <MessageTime at={view.createdAt} />
           )}
+          {showReply && onReply && (
+            <button
+              type="button"
+              aria-label={`Reply to ${name || FORMER_MEMBER}`}
+              onClick={() => onReply(view)}
+              className={cn(
+                'rounded px-1.5 py-0.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                kind === 'agent'
+                  ? 'bg-agent/10 text-agent hover:bg-agent/20'
+                  : 'text-muted-foreground hover:bg-muted hover:text-foreground',
+              )}
+            >
+              Reply
+            </button>
+          )}
         </div>
         {view.replyTo && <ReplyLine reply={view.replyTo} />}
         <MessageBody view={view} />
+        <RoomInterviewCard view={view} interviews={interviews} />
       </div>
     </li>
   )

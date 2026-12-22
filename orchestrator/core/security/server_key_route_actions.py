@@ -9,7 +9,9 @@ key, as ``core.security.server_key_actions`` holds the earlier ones, and that fi
 - ``ROUTE_WAITS_FOR_A_PERSON``: those that wait for a person on a key's turn though the registry asks no
   confirmation of an agent (section 5.5: what installs, deletes, publishes, spends or sets work running);
 - ``ROUTE_WAITS_WHEN_ITS_CALL_SAYS``: those that wait only for what a person must see first, judged per call
-  by the category's own module (``modules/tools/execution/key_waits.py``).
+  by the category's own module (``modules/tools/execution/key_waits.py``);
+- ``LIVE_ON_A_KEYS_CALL``: those that ask a person in a chat and run on a key's call all the same. A closed list,
+  each the owner's own decision (PRD-300, 15 Dec 2026: a key's save of a dashboard is shown at once).
 
 Pure data and one pure function: this file imports nothing from the app.
 """
@@ -47,6 +49,20 @@ ROUTE_SCOPE_OF: Mapping[str, str] = MappingProxyType({
     "platform_set_blog_post_status": "blog:write",
     # codegraph:write
     "platform_codegraph_delete_project": "codegraph:write",
+    # dashboards:read (PRD-300, 15 Dec 2026)
+    "platform_list_dashboard_sources": "dashboards:read",
+    "platform_read_dashboard": "dashboards:read",
+    "platform_read_dashboard_history": "dashboards:read",
+    # dashboards:write
+    "platform_change_dashboard": "dashboards:write",
+    "platform_compose_dashboard": "dashboards:write",
+    "platform_delete_dashboard": "dashboards:write",
+    "platform_draft_dashboard": "dashboards:write",
+    "platform_refresh_dashboard": "dashboards:write",
+    "platform_restore_dashboard_version": "dashboards:write",
+    "platform_save_dashboard": "dashboards:write",
+    "platform_try_dashboard_feed": "dashboards:write",
+    "platform_update_dashboard": "dashboards:write",
     # deliverables:write
     "platform_delete_deliverable": "deliverables:write",
     # documents:write
@@ -165,6 +181,10 @@ ROUTE_WAITS_WHEN_ITS_CALL_SAYS: FrozenSet[str] = frozenset({
     "platform_update_site", "platform_update_social_plan",
 })
 
+LIVE_ON_A_KEYS_CALL: FrozenSet[str] = frozenset({
+    "platform_restore_dashboard_version", "platform_save_dashboard", "platform_update_dashboard",
+})
+
 
 def with_route_actions(offered_by_scope: Mapping[str, Tuple[str, ...]]) -> Dict[str, Tuple[str, ...]]:
     """Each scope's offered tuple with wave 4's actions of that scope added, sorted by name. A scope that
@@ -175,4 +195,5 @@ def with_route_actions(offered_by_scope: Mapping[str, Tuple[str, ...]]) -> Dict[
     return {scope: tuple(sorted(names)) for scope, names in merged.items()}
 
 
-__all__ = ["ROUTE_SCOPE_OF", "ROUTE_WAITS_FOR_A_PERSON", "ROUTE_WAITS_WHEN_ITS_CALL_SAYS", "with_route_actions"]
+__all__ = ["LIVE_ON_A_KEYS_CALL", "ROUTE_SCOPE_OF", "ROUTE_WAITS_FOR_A_PERSON", "ROUTE_WAITS_WHEN_ITS_CALL_SAYS",
+           "with_route_actions"]

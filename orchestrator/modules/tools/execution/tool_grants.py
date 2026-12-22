@@ -114,7 +114,8 @@ def asked_in_a_room() -> list:
     turn = current_room_turn()
     if turn is None:
         return []
-    return [f"room:{turn.room_id}", f"asker:{turn.asker_id}", *(["later"] if turn.later else [])]
+    asker = f"asker:eu:{turn.end_user_record_id}" if turn.end_user_record_id is not None else f"asker:{turn.asker_id}"
+    return [f"room:{turn.room_id}", asker, *(["later"] if turn.later else [])]
 
 
 def asked_by_a_key() -> list:
@@ -129,12 +130,13 @@ def asked_by_a_key() -> list:
 
 
 def no_one_to_ask() -> bool:
-    """PRD-289 §5.11: whether this is a room's later run (``core.security.room_turn``'s ``later``). Nobody is
-    there to answer a card or a question, so no call is parked on one: every card for a tool call is raised
-    through ``attach_ask_grant`` or ``issue_tool_grant``, and both refuse here."""
-    from core.security.room_turn import in_a_later_room_run
+    """PRD-289 §5.11: whether this is a room's later run (``core.security.room_turn``'s ``later``), or (PRD-303) a
+    room turn a product's end user asked for. Nobody of the workspace is there to answer a card or a question, so
+    no call is parked on one: every card for a tool call is raised through ``attach_ask_grant`` or
+    ``issue_tool_grant``, and both refuse here."""
+    from core.security.room_turn import nobodys_authority
 
-    return in_a_later_room_run()
+    return nobodys_authority()
 
 
 def refused_with_no_one_to_ask(action: str) -> Dict[str, Any]:
@@ -276,6 +278,15 @@ def _agent_id_of(params: Any) -> Optional[int]:
         return None
 
 
+def _run_of_a_dashboard_call(action: str, ctx: Dict[str, Any]) -> Dict[str, str]:
+    """PRD-300: the kind of the workspace's own work an agent asked to delete a dashboard on, so the call a person
+    approves runs as that agent; empty for a person's call, a key's and every other action's."""
+    from modules.tools.discovery.dashboard_standing import MAKER_ACTIONS, RUN_KEY, unattended_run
+
+    run = unattended_run(ctx) if action in MAKER_ACTIONS else None
+    return {RUN_KEY: run} if run is not None else {}
+
+
 def _grant_details(action: str, params: Any, description: Optional[str], ctx: Dict[str, Any],
                    lane: str) -> Dict[str, Any]:
     """The grant's ``details``: the exact call, its hash, the lane and the caller
@@ -285,6 +296,7 @@ def _grant_details(action: str, params: Any, description: Optional[str], ctx: Di
     caller_snapshot = {
         k: ctx.get(k) for k in _CALLER_SNAPSHOT_KEYS if ctx.get(k) is not None
     }
+    caller_snapshot = {**caller_snapshot, **_run_of_a_dashboard_call(action, ctx)}
     details: Dict[str, Any] = {
         "action": action,
         "params": canonical_params(params),

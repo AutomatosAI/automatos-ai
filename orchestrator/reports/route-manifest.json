@@ -1,5 +1,5 @@
 {
-  "route_count": 1159,
+  "route_count": 1190,
   "routes": [
     {
       "method": "GET",
@@ -818,6 +818,10 @@
       "path": "/api/chat/history"
     },
     {
+      "method": "PATCH",
+      "path": "/api/chat/messages/{message_id}/interviews/{card_id}"
+    },
+    {
       "method": "GET",
       "path": "/api/chat/search"
     },
@@ -1106,10 +1110,6 @@
       "path": "/api/credentials/health"
     },
     {
-      "method": "POST",
-      "path": "/api/credentials/resolve"
-    },
-    {
       "method": "GET",
       "path": "/api/credentials/stats"
     },
@@ -1158,6 +1158,30 @@
       "path": "/api/dashboards/catalogue"
     },
     {
+      "method": "GET",
+      "path": "/api/dashboards/datasources"
+    },
+    {
+      "method": "POST",
+      "path": "/api/dashboards/datasources"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dashboards/datasources/cluster-defaults"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/dashboards/datasources/{datasource_id}"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/dashboards/datasources/{datasource_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/dashboards/datasources/{datasource_id}/test"
+    },
+    {
       "method": "POST",
       "path": "/api/dashboards/draft"
     },
@@ -1196,6 +1220,14 @@
     {
       "method": "POST",
       "path": "/api/dashboards/{dashboard_id}/refresh"
+    },
+    {
+      "method": "GET",
+      "path": "/api/dashboards/{dashboard_id}/stream"
+    },
+    {
+      "method": "POST",
+      "path": "/api/dashboards/{dashboard_id}/tiles/{feed_key}/investigate"
     },
     {
       "method": "PUT",
@@ -2542,6 +2574,42 @@
       "path": "/api/proactive/suggestions/{suggestion_id}/start"
     },
     {
+      "method": "POST",
+      "path": "/api/product-rooms"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/product-rooms/{room_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/product-rooms/{room_id}"
+    },
+    {
+      "method": "POST",
+      "path": "/api/product-rooms/{room_id}/agent-posts"
+    },
+    {
+      "method": "DELETE",
+      "path": "/api/product-rooms/{room_id}/members"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/product-rooms/{room_id}/members"
+    },
+    {
+      "method": "POST",
+      "path": "/api/product-rooms/{room_id}/members"
+    },
+    {
+      "method": "GET",
+      "path": "/api/product-rooms/{room_id}/messages"
+    },
+    {
+      "method": "POST",
+      "path": "/api/product-rooms/{room_id}/messages"
+    },
+    {
       "method": "GET",
       "path": "/api/products/{product_id}/workspaces"
     },
@@ -3343,6 +3411,22 @@
     },
     {
       "method": "GET",
+      "path": "/api/themes/studio-look"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/themes/studio-look/mine"
+    },
+    {
+      "method": "GET",
+      "path": "/api/themes/studio-look/resolved"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/themes/studio-look/workspace"
+    },
+    {
+      "method": "GET",
       "path": "/api/tools"
     },
     {
@@ -3424,6 +3508,22 @@
     {
       "method": "GET",
       "path": "/api/v1/approval-grants/{grant_id}/view"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/cli/authorize"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/cli/config"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/auth/cli/exchange"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/auth/cli/whoami"
     },
     {
       "method": "GET",
@@ -4358,6 +4458,10 @@
       "path": "/api/workflows/{workflow_id}/status"
     },
     {
+      "method": "GET",
+      "path": "/api/workspace-move/capabilities"
+    },
+    {
       "method": "POST",
       "path": "/api/workspace-move/export"
     },
@@ -4370,8 +4474,28 @@
       "path": "/api/workspace-move/export/{job_id}/file"
     },
     {
+      "method": "POST",
+      "path": "/api/workspace-move/import"
+    },
+    {
+      "method": "POST",
+      "path": "/api/workspace-move/import/preview"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspace-move/import/{job_id}"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces"
+    },
+    {
       "method": "GET",
       "path": "/api/workspaces/current"
+    },
+    {
+      "method": "GET",
+      "path": "/api/workspaces/current/alerts"
     },
     {
       "method": "GET",

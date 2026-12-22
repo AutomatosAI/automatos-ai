@@ -4,7 +4,8 @@
  * key's check with Test; which key the calls go out on; each lock on its own control (a switch that is on stays
  * free to go off, Test locked with the workspace keys, the install's lock on your own server or Bedrock, and the
  * lock's own sentence when the server sends no facts); the fields a key carries (Azure's endpoint kept or edited
- * on Replace, an organization key's workspace, your own server's address saved alone); Azure's deployments; and
+ * on Replace, an organization key's workspace, your own server's address saved alone, or with the key typed
+ * above it, never in place of a saved key); Azure's deployments; and
  * what a key write said (a first key failing its check, a replace or a removal that half worked) staying on screen
  * once the keys are read again.
  */
@@ -75,7 +76,9 @@ import { OWN_SERVER_LABEL } from '@/components/settings/own-server/own-server-ty
 import type { ProviderRegistry } from '@/hooks/use-provider-registry'
 import { UNLOCKED_MODEL_POLICY, modelPolicyNoticeText } from '@/lib/api/model-policy'
 import type { ModelPolicy } from '@/lib/api/model-policy'
-import { KEY_STATE_WORDS, TESTING_KEY, TEST_KEY, USING_WORDS, addressLine, regionLine } from '../copy'
+import {
+  ADDRESS_NEEDS_THE_KEY, KEY_STATE_WORDS, TESTING_KEY, TEST_KEY, USING_WORDS, addressLine, newAddressRefused, regionLine,
+} from '../copy'
 import { factsLine } from '../provider-facts'
 import { KEPT_REASON, policy, refusal, renderModels, routeReads, savedKey, spec } from './models-world'
 import type { World } from './models-world'
@@ -93,7 +96,7 @@ const PROVIDERS: ProviderRegistry = {
     spec('anthropic', 'Anthropic', { workspace_id_placeholder: 'wrkspc_…' }),
     spec('azure', 'Azure OpenAI', { endpoint_placeholder: 'https://your-resource.openai.azure.com', endpoint_note: GUARDED }),
     spec('own_server', OWN_SERVER_LABEL, { kind: 'own', key_optional: true, endpoint_placeholder: 'http://host:port/v1' }),
-    spec('bedrock', 'Amazon Bedrock'),
+    spec('bedrock', 'Amazon Bedrock', { endpoint_placeholder: 'eu-west-1', endpoint_form: 'aws_region' }),
   ],
 }
 
@@ -148,6 +151,17 @@ describe('a provider’s card, the line under its name', () => {
     expect((await providerCard('azure')).getByTestId('key-address')).toHaveTextContent(addressLine('Endpoint', ENDPOINT))
     expect((await providerCard('bedrock')).getByTestId('bedrock-region')).toHaveTextContent(regionLine('eu-west-1'))
     expect((await providerCard('openai')).queryByTestId('bedrock-region')).toBeNull()
+  })
+
+  it('shows only the saved Bedrock key region when both key and server regions exist, as optional text', async () => {
+    const bedrock = group({ provider: 'bedrock', label: 'Amazon Bedrock', region: 'us-east-1' })
+    setWorld({ keys: [keyWith(11, 'bedrock', { base_url: 'eu-west-1' })] }, [bedrock])
+    renderModels(false)
+    const card = await providerCard('bedrock')
+    expect(card.getByTestId('key-address')).toHaveTextContent(addressLine('Region', 'eu-west-1'))
+    expect(card.queryByTestId('bedrock-region')).toBeNull()
+    const input = card.getByLabelText('Region (optional)')
+    expect(input).toHaveAttribute('type', 'text')
   })
 })
 
@@ -320,6 +334,72 @@ describe('a provider’s card, the fields a key carries', () => {
     fireEvent.change(card.getByLabelText('Address'), { target: { value: SERVER } })
     await act(async () => { fireEvent.click(card.getByRole('button', { name: 'Save address' })) })
     expect(api.post).toHaveBeenCalledWith('/api/keys', { provider: 'own_server', api_key: '', base_url: SERVER })
+  })
+})
+
+describe('your own server’s Save address never loses a key', () => {
+  const TYPED = 'typed-server-value'
+  const REFUSED = { validation: { valid: false, message: 'The model server refused the key (HTTP 401).' } }
+  const keyed = (id: number) => keyWith(id, 'own_server', { masked_key: 'typed...alue', base_url: SERVER })
+  const typeKey = (card: Awaited<ReturnType<typeof providerCard>>) =>
+    fireEvent.change(card.getByLabelText('New value for API key'), { target: { value: TYPED } })
+  const saveAddress = (card: Awaited<ReturnType<typeof providerCard>>) =>
+    act(async () => { fireEvent.click(card.getByRole('button', { name: 'Save address' })) })
+
+  it('sends the key typed above it with the address', async () => {
+    setWorld()
+    api.post.mockResolvedValue({ ...keyed(9), validation: { valid: true, message: 'ok' } })
+    renderModels(false)
+    const card = await providerCard('own_server')
+    typeKey(card)
+    fireEvent.change(card.getByLabelText('Address'), { target: { value: SERVER } })
+    await saveAddress(card)
+    expect(api.post).toHaveBeenCalledOnce()
+    expect(api.post).toHaveBeenCalledWith('/api/keys', { provider: 'own_server', api_key: TYPED, base_url: SERVER })
+  })
+
+  it('sends the key typed in Replace, then closes its field', async () => {
+    setWorld({ keys: [keyed(7)] })
+    api.post.mockResolvedValue({ ...keyed(9), validation: { valid: true, message: 'ok' } })
+    api.delete.mockResolvedValue({})
+    renderModels(false)
+    const card = await providerCard('own_server')
+    fireEvent.click(card.getByRole('button', { name: 'Replace' }))
+    typeKey(card)
+    await saveAddress(card)
+    expect(api.post).toHaveBeenCalledWith('/api/keys', { provider: 'own_server', api_key: TYPED, base_url: SERVER })
+    expect(api.delete).toHaveBeenCalledWith('/api/keys/7')
+    expect(card.queryByTestId('new-secret-form')).toBeNull()
+  })
+
+  it.each([
+    ['nothing typed', false],
+    ['a typed key cancelled', true],
+  ])('with a key saved and %s, sends nothing and says to type the key again', async (_, cancelled) => {
+    setWorld({ keys: [keyed(7)] })
+    renderModels(false)
+    const card = await providerCard('own_server')
+    if (cancelled) {
+      fireEvent.click(card.getByRole('button', { name: 'Replace' }))
+      typeKey(card)
+      fireEvent.click(card.getByRole('button', { name: 'Cancel' }))
+    }
+    await saveAddress(card)
+    expect(api.post).not.toHaveBeenCalled()
+    expect(api.delete).not.toHaveBeenCalled()
+    expect(within(card.getByTestId('key-address-field')).getByRole('alert')).toHaveTextContent(ADDRESS_NEEDS_THE_KEY)
+  })
+
+  it('an address saved with no key can still be changed alone, and a refusal says no key was sent', async () => {
+    setWorld({ keys: [keyWith(7, 'own_server', { base_url: SERVER })] })
+    api.post.mockResolvedValue({ ...keyWith(9, 'own_server', {}), ...REFUSED })
+    api.delete.mockResolvedValue({})
+    renderModels(false)
+    const card = await providerCard('own_server')
+    await saveAddress(card)
+    expect(api.post).toHaveBeenCalledWith('/api/keys', { provider: 'own_server', api_key: '', base_url: SERVER })
+    expect(within(card.getByTestId('key-address-field')).getByRole('alert'))
+      .toHaveTextContent(newAddressRefused(REFUSED.validation.message))
   })
 })
 

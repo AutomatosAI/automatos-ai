@@ -13,6 +13,7 @@ import { ViewPlaybookModal } from '@/components/workflows/view-playbook-modal'
 import { useMarketplaceAccess } from './access/marketplace-access'
 import { PLAYBOOK_TYPE } from './access/public-shapes'
 import { MarketplaceItemModal } from './marketplace-item-modal'
+import { VisitorCatalogError } from './public/visitor-catalog-error'
 import { PlaybookGridCard, PlaybookListRow, PlaybookTypeFilter } from './marketplace-playbook-cards'
 
 interface MarketplacePlaybooksTabProps {
@@ -40,9 +41,10 @@ export function MarketplacePlaybooksTab({ searchQuery }: MarketplacePlaybooksTab
   // fresh local install sees Import from GitHub; a Clerk email domain never did.
   const { isAdmin } = useSystemRole()
 
-  const { data: recipes = [], isLoading } = useQuery({
+  const { data: recipes = [], isLoading, isError, isFetching, refetch } = useQuery({
     queryKey: ['marketplacePlaybooks', selectedType, searchQuery, source.kind],
     queryFn: () => source.items({ type: PLAYBOOK_TYPE, search: searchQuery || undefined, limit: PLAYBOOKS_LIMIT }),
+    retry: signedIn ? undefined : false,
   })
 
   const handleViewPlaybook = (recipe: any) => {
@@ -96,6 +98,8 @@ export function MarketplacePlaybooksTab({ searchQuery }: MarketplacePlaybooksTab
             ))}
           </div>
         )
+      ) : !signedIn && isError ? (
+        <VisitorCatalogError subject="Playbooks" retrying={isFetching} onRetry={() => void refetch()} />
       ) : recipes.length === 0 ? (
         <div className="text-center py-12 text-muted-foreground">
           <FileText className="w-12 h-12 mx-auto mb-4 opacity-50" />

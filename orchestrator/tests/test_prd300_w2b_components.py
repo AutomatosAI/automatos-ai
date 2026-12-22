@@ -199,7 +199,7 @@ CAP_REFUSALS: Dict[str, Tuple[Dict[str, Any], str]] = {
                                             "listed once, whatever its capitals or the spaces around it."),
     "a progress with a tone": (_with("Progress", tone="good"),
                                f'{WHERE}: the component "goal" has the key "tone", which a Progress does not take: '
-                               "it takes id, component, label, value, of, unit, format, feed, width."),
+                               "it takes id, component, label, value, of, unit, ring, format, feed, width."),
     "a title over 60": (_with("Section", title="T" * 61), f"title {GROUP} is longer than 60 characters."),
     "a title that binds": (_with("Section", title={"@path": "/feeds/done/data/value"}),
                            f"title {GROUP} has the wrong type: it is text."),

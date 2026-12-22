@@ -18,7 +18,7 @@ import { useSystemIcons } from '@/hooks/use-system-config-api'
 import { activeMenuIds } from '@/lib/menu/active'
 import { SETTINGS_LINK_DESCRIPTION, isSettingsPath } from '@/lib/menu/settings-link'
 import { SETTINGS_HREF } from '@/lib/settings/sections'
-import { useMenuState } from '@/lib/menu/store'
+import { useNavMenuState } from './nav-sub-entries/use-nav-menu'
 import type { MenuEntry } from '@/lib/menu/types'
 import { classicNavEntries, classicNavLook } from './classic-nav-items'
 import { RailMenuUnavailable } from './menu-unavailable'
@@ -231,7 +231,7 @@ interface ClassicRailFooterProps {
 /** Docs + Settings at the bottom: the rail's own links, shown to everyone; Settings is lit on every section. */
 function ClassicRailFooter({ collapsed, pathname, iconMappings }: ClassicRailFooterProps) {
   return (
-    <div className="absolute bottom-4 left-3 right-3 space-y-0.5">
+    <div className="shrink-0 px-3 py-3 border-t border-border/50 space-y-0.5">
       {/* Documentation link */}
       <a
         href="https://docs.automatos.app"
@@ -295,21 +295,21 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
   const pathname = usePathname()
   const isChatPage = pathname?.startsWith('/chat') ?? false
   const { data: iconMappings = {} } = useSystemIcons()
-  const { status, menu } = useMenuState()
+  const { status, menu } = useNavMenuState()
   const ids = pathname && menu ? activeMenuIds(menu, pathname) : NO_ACTIVE_IDS
   const [choices, setGroupOpen] = useOpenChoices(ids.entryId)
 
   return (
     <motion.div
       className={cn(
-        'fixed left-0 top-0 z-40 h-screen glass-card border-r border-primary/15 bg-background/25 backdrop-blur-xl shadow-[0_0_80px_hsla(var(--primary)/0.06)] transition-all duration-300',
+        'fixed left-0 top-0 z-40 h-screen flex flex-col glass-card border-r border-primary/15 bg-background/25 backdrop-blur-xl shadow-[0_0_80px_hsla(var(--primary)/0.06)] transition-all duration-300',
         collapsed ? 'w-16' : 'w-64'
       )}
       initial={false}
       animate={{ width: collapsed ? 64 : 256 }}
     >
       {/* Header */}
-      <div className="flex items-center justify-between p-4 border-b border-border/50">
+      <div className="shrink-0 flex items-center justify-between p-4 border-b border-border/50">
         {/* Keep header minimal (branding is in top banner/header) */}
         {!collapsed && (
           <motion.div
@@ -324,7 +324,7 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
           </motion.div>
         )}
 
-        <button
+        <button aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
           onClick={() => onToggle(!collapsed)}
           className="p-1 rounded-full hover:bg-secondary/50 transition-colors"
         >
@@ -333,12 +333,17 @@ export function Sidebar({ collapsed, onToggle }: SidebarProps) {
               'w-5 h-5 transition-transform duration-300',
               collapsed && 'rotate-180'
             )}
-          />
+          aria-hidden="true" />
         </button>
       </div>
 
       {/* Navigation */}
-      <nav className="px-3 py-3 space-y-0.5">
+      <nav
+        className={cn(
+          'flex-1 min-h-0 px-3 py-3 space-y-0.5',
+          collapsed ? 'overflow-visible' : 'overflow-y-auto'
+        )}
+      >
         {isChatPage && <ChatHistoryToggle collapsed={collapsed} />}
 
         {navEntryViews(classicNavEntries(menu), ids, choices).map((view, index) => (

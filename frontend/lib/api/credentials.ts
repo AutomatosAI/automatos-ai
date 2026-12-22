@@ -36,12 +36,23 @@ export interface CredentialFieldDefinition {
   displayOptions?: Record<string, any>
 }
 
+export type CredentialSourceKind = 'internal_encrypted' | 'aws_secrets_manager' | 'azure_key_vault'
+
+export interface CredentialUse {
+  kind: string
+  id: string
+  name: string
+  href?: string | null
+}
+
 export interface Credential {
   id: number
   name: string
   credential_type_id: number
   credential_type_name: string
   credential_type_display_name: string
+  source_kind?: CredentialSourceKind
+  external_source_config?: Record<string, any> | null
   environment: string
   description: string | null
   tags: string[]
@@ -55,6 +66,9 @@ export interface Credential {
   updated_at: string
   has_credentials: boolean
   field_names: string[]
+  plain_fields?: Record<string, any>
+  secrets_set?: string[]
+  used_by?: CredentialUse[]
   // Integration-bridge result (populated when the credential type has a backend
   // bridge — e.g. Shopify→Composio). Surfaces on POST/PUT only; list endpoints
   // omit these.
@@ -69,7 +83,9 @@ export interface Credential {
 export interface CredentialCreateRequest {
   name: string
   credential_type_id: number
-  credential_data: Record<string, any>
+  source_kind?: CredentialSourceKind
+  credential_data?: Record<string, any>
+  external_source_config?: Record<string, any>
   environment?: string
   description?: string
   tags?: string[]
@@ -79,6 +95,8 @@ export interface CredentialCreateRequest {
 export interface CredentialUpdateRequest {
   name?: string
   credential_data?: Record<string, any>
+  clear_secrets?: string[]
+  external_source_config?: Record<string, any>
   description?: string
   tags?: string[]
   is_active?: boolean
@@ -94,16 +112,19 @@ export interface CredentialTestResponse {
 
 export interface CredentialAuditLog {
   id: number
-  credential_id: string
+  credential_id: string | null
+  workspace_id?: string | null
   tool_id: string | null
   action: string
   user_id: string | null
+  actor_hash?: string | null
   ip_address: string | null
   success: boolean | null
   error_message: string | null
   metadata: Record<string, any> | null
-  timestamp: string
-  created_at?: string // Backward compatibility
+  details?: Record<string, any> | null
+  created_at: string
+  timestamp?: string // Backward compatibility
 }
 
 export interface CredentialStats {
@@ -222,9 +243,15 @@ export async function updateCredential(
 /**
  * Delete a credential
  */
-export async function deleteCredential(credentialId: number): Promise<void> {
-  await apiClient.request(`/api/credentials/${credentialId}`, {
-    method: 'DELETE'
+export async function deleteCredential(
+  credentialId: number,
+  options?: { force?: boolean }
+): Promise<void> {
+  const path = options?.force
+    ? `/api/credentials/${credentialId}?force=true`
+    : `/api/credentials/${credentialId}`
+  await apiClient.request(path, {
+    method: 'DELETE',
   })
 }
 

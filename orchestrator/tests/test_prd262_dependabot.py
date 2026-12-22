@@ -110,6 +110,13 @@ LOCKS_DEPENDABOT_CANNOT_UPDATE = {
         "venv to re-record the partitions the graspologic-native adapter is judged against. "
         "A bump would change the reference, not fix anything that ships; no image installs it."
     ),
+    # PRD-302 US-302-15: hash-pinned build/check/test tooling for release-cli.yml (--no-isolation).
+    "clients/automatos-cli/requirements-release.lock": (
+        "Dependabot's pip and uv updaters read only *.txt and *.in files "
+        "(dependabot-core python/shared_file_fetcher.rb, read 18 Oct 2026), so they "
+        "cannot regenerate a hashed requirements-release.lock from requirements-release.in. "
+        "Maintainers refresh it using the uv pip compile command at the top of the lock."
+    ),
 }
 
 _CONTINUATION = re.compile(r"\\[ \t]*\n")
@@ -249,13 +256,15 @@ def test_every_third_party_compose_image_is_pinned_as_tag_at_digest():
 
 
 def test_this_repositorys_own_compose_images_are_its_published_and_dev_names():
-    """docker-compose.yml names the three published images, docker-compose.dev.yml their dev builds."""
+    """docker-compose.yml names the three published images, docker-compose.lite.yml reuses the
+    published frontend, and docker-compose.dev.yml names their dev builds."""
     own = {where: image for where, image in _compose_images().items() if FIRST_PARTY.match(image)}
     # The registry is the reference's host, the part before its first slash.
     published = {where for where, image in own.items() if urlparse(f"//{image}").netloc == "ghcr.io"}
     dev = {where for where, image in own.items() if image.endswith(":dev")}
     services = ("backend", "frontend", "workspace-worker")
-    assert published == {f"docker-compose.yml:{service}" for service in services}
+    expected_published = {f"docker-compose.yml:{service}" for service in services} | {"docker-compose.lite.yml:frontend"}
+    assert published == expected_published
     assert dev == {f"docker-compose.dev.yml:{service}" for service in services}
 
 

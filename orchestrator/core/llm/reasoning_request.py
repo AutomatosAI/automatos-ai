@@ -1,9 +1,9 @@
-"""PRD-293 US-204: Auto's thinking level, sent to the model in the shape its provider asks for.
+"""PRD-293 US-204: an agent's thinking level, sent to the model in the shape its provider asks for.
 
-Auto's dial (Settings → Auto, ``thinking_level``: off, low, medium or high) is saved on the workspace's
-Auto row (``services.orchestrator_auto_agent``). Agent activation puts it on Auto's config as
-``LLMConfig.reasoning_effort`` (``with_thinking_level_async``, off the event loop), for Auto only: no
-other agent has a dial (PRD-293 D26). Off is the default (D23).
+The level (``thinking_level``: off, low, medium or high) is saved on the agent's row
+(``core.thinking_level``): Auto's by Settings → Auto, any other agent's by its Model tab (D26 as the owner
+amended it on 18 Dec 2026). Agent activation puts it on the agent's config as
+``LLMConfig.reasoning_effort`` (``with_thinking_level_async``, off the event loop). Off is the default (D23).
 
 * ``takes_level`` is the one rule for whether a route and model take a level at all: OpenRouter,
   OpenAI, Azure and your own model server for a model the catalogue (``llm_models.supports_reasoning``)
@@ -50,12 +50,10 @@ from core.llm.clients.anthropic_limits import nonstreaming_max_tokens
 from core.llm.clients.base import LLMConfig, LLMProvider, run_blocking
 from core.llm.reasoning_claude import THINKING_BUDGETS, thinking_mode
 from core.llm.reasoning_retry import forget_refusals, refusal_remembered, refuses_thinking, remember_refusal
+from core.thinking_level import OFF, THINKING_LEVELS
 
 logger = logging.getLogger(__name__)
 
-OFF = "off"
-# The dial's levels, in order (Settings → Auto and the save route's vocabulary).
-THINKING_LEVELS = (OFF, "low", "medium", "high")
 # The effort each stored level asks for; ``minimal`` was offered before the dial reached a model.
 _EFFORTS: Mapping[str, str] = {"minimal": "low", "low": "low", "medium": "medium", "high": "high"}
 

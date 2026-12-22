@@ -10,10 +10,10 @@
  *
  * Wave 2b (US-230, US-231): a list's number of items shown, as a table's rows; a target typed for a figure against its
  * target, kept in the page as the number `of` (D21). A section's own edits are ./section-edit.ts, built on the ones
- * exported here.
+ * exported here. A chart colours each bar or not (`setColourEachBar`, 12 Dec). A chart's kind, a target's ring and a
+ * figure's trend line are ./chart-edit.ts (14 Dec).
  */
 import {
-  CHART_KINDS,
   COLUMNS_CHILDREN,
   COMPONENTS_MAX,
   EVERY,
@@ -29,7 +29,6 @@ import {
   STACK_CHILDREN,
   TABLE_LIMIT,
   TEXT_MAX,
-  type ChartKind,
   type GoodDirection,
 } from '@/lib/a2ui/limits'
 import { isRecord } from '@/lib/described-pages/guards'
@@ -45,6 +44,7 @@ import {
   usesFeed,
   type FeedDefinition,
 } from './document'
+import { NOT_A_CHART_COLOURS } from './labels-in-place'
 import {
   ALREADY_FIRST,
   ALREADY_LAST,
@@ -58,7 +58,6 @@ import {
   LIST_LIMIT_RANGE,
   NEW_HEADING_TEXT,
   NEW_TEXT_TEXT,
-  NOT_A_CHART,
   NOT_A_FIGURE,
   NOT_A_LIST,
   NOT_A_PROGRESS,
@@ -177,7 +176,8 @@ export function moveDown(message: PageMessage, id: string, words: PartWords = DA
   return moveBy(message, id, 1, words)
 }
 
-function withFeeds(message: PageMessage, feeds: Readonly<Record<string, FeedDefinition>>): PageMessage {
+/** `message` with `feeds` in place of its feeds' definitions. */
+export function withFeeds(message: PageMessage, feeds: Readonly<Record<string, FeedDefinition>>): PageMessage {
   const metadata: Readonly<Record<string, unknown>> = message.createSurface.metadata ?? {}
   const extensions = isRecord(metadata.extensions) ? metadata.extensions : {}
   return {
@@ -318,13 +318,20 @@ export function setText(message: PageMessage, id: string, text: string): Edited 
   )
 }
 
-/** A chart's kind. */
-export function setChartKind(message: PageMessage, id: string, kind: ChartKind): Edited {
+/**
+ * Whether a chart colours each bar (12 Dec). On is written `colourEachBar: true`; off is written by leaving it out, as
+ * a chart without it draws in one colour, so turning it off again changes nothing a comparison would name. The kind is
+ * not checked: on a kind other than bars the setting is kept and ignored, so switching back to bars restores it.
+ */
+export function setColourEachBar(message: PageMessage, id: string, on: boolean): Edited {
   return changePart(
     message,
     id,
-    (component) => (component.component === 'Chart' && CHART_KINDS.includes(kind) ? null : NOT_A_CHART),
-    (component) => ({ ...component, kind }),
+    (component) => (component.component === 'Chart' ? null : NOT_A_CHART_COLOURS),
+    (component) => {
+      const { colourEachBar: _colourEachBar, ...rest } = component
+      return on ? { ...rest, colourEachBar: true } : rest
+    },
   )
 }
 

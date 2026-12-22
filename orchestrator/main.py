@@ -90,6 +90,8 @@ from api.products import router as products_router  # PRD-274 W5b: a product's o
 from api.rooms import ROOM_HEADERS, router as rooms_router  # PRD-289 W1: rooms, chats with people and agents in them; ROOM_HEADERS, the headers a browser reads
 from api.room_crews import router as room_crews_router  # PRD-297 W3: a room kind's crew per workspace
 from api.rooms_members import router as rooms_members_router  # PRD-289 W1: a room's members, rename, delete
+from api.product_rooms import router as product_rooms_router  # PRD-303: a product's rooms and their members
+from api.product_rooms_posts import router as product_rooms_posts_router  # PRD-303: reading, posting, agent posts
 from api.billing import router as billing_router  # PRD-265 US-008: balance, status, ledger
 from api.billing_manage import router as billing_manage_router  # PRD-265 W2: card, invoices, plan changes in-app
 from api.billing_webhooks import STRIPE_WEBHOOK_MAX_BYTES, STRIPE_WEBHOOK_ROUTE  # PRD-265: its body cap
@@ -113,8 +115,11 @@ from api.themes_files import router as themes_files_router
 from api.themes_mobile import router as mobile_theme_router
 from api.themes_looks import router as themes_looks_router
 from api.themes_settings import router as themes_settings_router
+# PRD-301: Studio's own look (not named themes_*: B2-wire pins its five routers).
+from api.themes_studio_look import router as studio_look_router
 from core.auth.step_up import install_step_up_handler  # PRD-261 A-07c: the reverification 403 body
 from core.auth.session_cookie import install_cookie_session_ended_handler  # PRD-277 Wave 3
+from core.security.picture_errors import install_picture_safe_validation  # PRD-310: a 422 never repeats a picture
 from services.themes.package import THEME_IMPORT_ROUTE, cap_bytes as theme_cap_bytes
 # PRD-261 W-C1: the theme Marketplace (submit, the Themes tab listings, the admin review queue).
 from api.marketplace_themes_submit import router as marketplace_themes_submit_router
@@ -155,6 +160,7 @@ from api.query import router as query_router
 from api.recommendations import router as recommendations_router
 # WebSocket removed - using AI SDK SSE streaming instead
 from api.chat import router as chat_router  # PRD-27: New streaming chat with history
+from api.chat_interviews import router as chat_interviews_router  # PRD-306: an interview card's answers
 # document_processing removed - use api/documents.py instead
 from api.agent_endpoints import router as agent_endpoints_router
 # redis_websocket removed - using AI SDK SSE streaming instead
@@ -194,6 +200,7 @@ setup_logging(service="automatos-backend")
 logger = logging.getLogger(__name__)
 
 # API Tracking (in-memory, last 100 calls per endpoint)
+KNOWN_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
 api_call_stats = defaultdict(lambda: {
     "call_count": 0,
     "total_time": 0,
@@ -439,6 +446,14 @@ async def _boot_phase_2_extensions(app_instance: "FastAPI") -> "DeferredInitResu
         result.scheduler_started = True
     except Exception:
         logger.exception("Unified scheduler failed to start (non-fatal)")
+
+    # PRD-308 W2: fast telemetry dashboard ticker (only active when both flags are enabled)
+    try:
+        from services.dashboards.telemetry.ticker import get_dashboard_telemetry_scheduler
+
+        get_dashboard_telemetry_scheduler().start()
+    except Exception:
+        logger.exception("DashboardTelemetryScheduler failed to start (non-fatal)")
 
     # Mark remaining flags that don't have dedicated init yet
     result.skills_loaded = True
@@ -741,6 +756,13 @@ async def lifespan(app: FastAPI):
 
     await _stop_board_dispatch(app)
 
+    try:
+        from services.dashboards.telemetry.ticker import get_dashboard_telemetry_scheduler
+
+        await get_dashboard_telemetry_scheduler().stop()
+    except Exception:
+        logger.exception("DashboardTelemetryScheduler shutdown failed (non-fatal)")
+
     # PRD-55: stop this worker's channel pollers (only the polling worker runs any)
     if config.CHANNELS_ENABLED:
         from channels.polling import stop_channel_polling
@@ -897,6 +919,15 @@ app = FastAPI(
     }
 )
 
+from core.utils.optional_deps import OptionalCapabilityUnavailable  # noqa: E402
+
+
+@app.exception_handler(OptionalCapabilityUnavailable)
+async def _optional_capability_handler(_request: Request, exc: OptionalCapabilityUnavailable):
+    """PRD-305: return HTTP 501 with capability name and upgrade hint on slim image profiles."""
+    return JSONResponse(status_code=exc.status_code, content=exc.to_payload())
+
+
 # Pilot fallback health log — platform OpenRouter key kicks in when a user has no BYOK.
 # If this is missing, new users without a key cannot run agents/chat.
 _platform_or_key = bool((config.OPENROUTER_API_KEY or "").strip())
@@ -950,6 +981,7 @@ limiter = install_app_rate_limit(app)
 install_step_up_handler(app)
 # PRD-277 Wave 3: a 401 for an ended session the cookie held also clears the cookie.
 install_cookie_session_ended_handler(app)
+install_picture_safe_validation(app)  # PRD-310: no validation error repeats a picture's data
 
 # Request body size limit middleware (10MB default, 50MB for uploads)
 MAX_BODY_SIZE = 10 * 1024 * 1024  # 10MB
@@ -981,6 +1013,9 @@ PATH_BODY_LIMITS = {
     "/api/connectors/webhook": 1_000_000,
     # PRD-296 S1.1: Zero-Token Git Branch-Guard Proxy, stream-capped to 50 MiB packfiles.
     "/api/git-proxy/": 50 * 1024 * 1024,
+    # PRD-273 Wave 2: .automatos-workspace browser uploads up to WORKSPACE_IMPORT_MAX_UPLOAD_MB + multipart overhead.
+    "/api/workspace-move/import/preview": int(config.WORKSPACE_IMPORT_MAX_UPLOAD_MB) * 1024 * 1024 + 2 * 1024 * 1024,
+    "/api/workspace-move/import": int(config.WORKSPACE_IMPORT_MAX_UPLOAD_MB) * 1024 * 1024 + 2 * 1024 * 1024,
 }
 
 
@@ -1076,11 +1111,12 @@ async def api_tracking_middleware(request, call_next):
     finally:
         # Calculate response time
         response_time = (time.time() - start_time) * 1000  # in ms
-        # Use route template (e.g. /api/agents/{agent_id}) instead of raw path
-        # to avoid unbounded memory growth from path parameters
+        # Use route template (e.g. /api/agents/{agent_id}) instead of raw path,
+        # and collapse unmatched paths so scanner 404s cannot exhaust the cap.
         try:
             route_path = route_template(request.scope)  # with include prefixes (PRD-262 US-008)
-            endpoint = f"{request.method} {route_path or request.url.path}"
+            method = request.method if request.method in KNOWN_METHODS else "OTHER"
+            endpoint = f"{method} {route_path or 'unmatched'}"
 
             # Cap stats dict size to prevent unbounded memory growth
             if endpoint not in api_call_stats and len(api_call_stats) > 500:
@@ -1160,6 +1196,7 @@ app.include_router(query_router)
 app.include_router(recommendations_router)
 # WebSocket routers removed - using AI SDK SSE streaming
 app.include_router(chat_router)  # PRD-27: New streaming chat with SSE, history, and artifacts
+app.include_router(chat_interviews_router)  # PRD-306: an interview card's answers
 # document_processing_router removed - api/documents.py handles all document processing
 app.include_router(agent_endpoints_router)
 app.include_router(database_knowledge_router)  # PRD-21: Database Knowledge
@@ -1178,6 +1215,8 @@ app.include_router(products_router)  # PRD-274 W5b: a product finds or creates i
 app.include_router(room_crews_router)  # PRD-297 W3: /api/rooms/kinds/{module_id}/{kind_name}/crew
 app.include_router(rooms_router)  # PRD-289 W1: /api/rooms (404 while ROOMS_ENABLED is off)
 app.include_router(rooms_members_router)  # PRD-289 W1: /api/rooms/{room_id} members, leave, rename, delete
+app.include_router(product_rooms_router)  # PRD-303: /api/product-rooms, server keys only (404 unless rooms and products are on)
+app.include_router(product_rooms_posts_router)  # PRD-303: /api/product-rooms/{room_id} messages and agent posts
 app.include_router(billing_router)  # PRD-265 US-008: balance, status, ledger
 app.include_router(billing_webhooks_router)  # PRD-265 US-010: Stripe webhook (signature-checked, no auth)
 app.include_router(billing_manage_router)  # PRD-265 W2: card, invoices, cancel, plan change — all in Studio
@@ -1203,6 +1242,7 @@ app.include_router(themes_files_router)  # PRD-261 A-08a: files by digest + boot
 app.include_router(mobile_theme_router)  # PRD-261 M-04: GET /api/themes/mobile/{install_id} (membership, like boot)
 app.include_router(themes_looks_router)  # PRD-261 A-09a: a member's own looks per theme
 app.include_router(themes_settings_router)  # PRD-261 A-07e: workspace theme settings
+app.include_router(studio_look_router)  # PRD-301: Studio's own look, the workspace's and each person's
 app.include_router(marketplace_themes_submit_router)  # PRD-261 C-01a: POST /api/marketplace/themes/submit
 app.include_router(marketplace_themes_publish_router)  # PRD-261: POST /api/marketplace/themes/publish (publish key)
 app.include_router(marketplace_themes_router)  # PRD-261 C-04a: the Themes tab listings + install by reference

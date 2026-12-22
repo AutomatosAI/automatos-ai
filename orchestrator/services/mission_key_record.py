@@ -28,12 +28,13 @@ Stdlib at import; the rest is imported where it is used.
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, FrozenSet, Mapping, Optional
 
 STARTED_BY = "started_by"
 PLAN_BY_A_KEY = "plan_by_a_key"
 RECORD_KEYS = frozenset({STARTED_BY, PLAN_BY_A_KEY})
 KIND, BY, CHANGE, AT = "kind", "id", "change", "at"
+EARLIER = "earlier"  # in plan_by_a_key: the other keys that made or changed the plan before this one
 CREATED, PLAN_UPDATED, REPLANNED = "created", "plan_updated", "replanned"
 # The policy's countdown, which approves a waiting plan when it runs out (check_approval_countdowns).
 COUNTDOWN_KEYS = frozenset({"approval_deadline_at", "approval_countdown_seconds"})
@@ -100,7 +101,18 @@ def with_the_keys_plan(config: Optional[Mapping[str, Any]], principal: str, chan
     """A Mission's config once a key changed its plan (``change``): the plan waits for a person, so the
     policy's countdown is taken off (a new dict)."""
     kept = {key: value for key, value in dict(config or {}).items() if key not in COUNTDOWN_KEYS}
-    return {**kept, PLAN_BY_A_KEY: _keys_change(principal, change)}
+    earlier = sorted(keys_behind_plan(config) - {principal})
+    record = _keys_change(principal, change)
+    return {**kept, PLAN_BY_A_KEY: {**record, EARLIER: earlier} if earlier else record}
+
+
+def keys_behind_plan(config: Optional[Mapping[str, Any]]) -> FrozenSet[str]:
+    """Every server key that made or changed the Mission's plan (PRD-300 §5.9); empty when none did. A record that
+    names no key counts as ``UNNAMED_KEY``."""
+    record = (config or {}).get(PLAN_BY_A_KEY)
+    if not isinstance(record, dict):
+        return frozenset()
+    return frozenset({str(record.get(BY) or UNNAMED_KEY), *(str(key) for key in record.get(EARLIER) or [])})
 
 
 def _keys_change(principal: str, change: str) -> Dict[str, str]:
@@ -161,6 +173,7 @@ __all__ = [
     "CREATED", "KEY_HELD_MISSION_CONFIG", "KEYS_GOAL_WORDS", "KEYS_MISSION_MEMORY", "OWNERS_GOAL_WORDS",
     "PLAN_BY_A_KEY", "PLAN_UPDATED", "RECORD_KEYS", "REPLANNED", "STARTED_BY", "UNNAMED_KEY",
     "WIDGET_HELD_MISSION_CONFIG", "as_its_creator_may_set", "key_principal", "as_the_missions_record",
+    "keys_behind_plan",
     "memory_written_by", "plan_approval", "started_by_a_key", "steps_closed_by", "waits_for_a_person",
     "with_the_keys_plan", "with_the_keys_record",
 ]

@@ -6,13 +6,13 @@ Triggered from the admin "Delete" action on /admin/workspaces.
 
 Sequence:
 1. Validate the workspace row is soft-deleted (`deleted_at IS NOT NULL`).
-2. Wipe all S3 objects under `s3://{S3_DOCUMENTS_BUCKET}/workspaces/{id}/`.
-3. Delete the owning Clerk user (workspaces are per-user; Automatos is the only
-   Clerk org and is never touched here).
-4. DELETE every row referencing `workspace_id` (explicit list — covers both
-   CASCADE and non-CASCADE foreign keys + orphan tables that store workspace_id
-   without a FK constraint).
-5. DELETE the workspace row itself.
+2. Wipe workspace objects across configured S3 buckets, S3 Vectors, and local
+   document/staging storage; hold purge on any error so retries are safe.
+3. DELETE every row referencing `workspace_id` inside one transaction (hold and
+   roll back if any table fails), DELETE the workspace row, key-service users,
+   and leaving owner person record, then commit.
+4. Post-commit best-effort cleanups: delete the owning Clerk user (if leaving)
+   and evict Redis/graph workspace caches.
 
 Designed to run from FastAPI `BackgroundTasks` for admin-triggered, low-volume
 deletion. Safe to retry: idempotent at every step (404/empty results = ok).
@@ -21,12 +21,12 @@ deletion. Safe to retry: idempotent at every step (404/empty results = ok).
 from __future__ import annotations
 
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 import logging
 from dataclasses import dataclass, field
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from uuid import UUID
 
-from botocore.exceptions import BotoCoreError, ClientError
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -39,6 +39,13 @@ from core.database.database import SessionLocal
 from core.storage import get_s3_client, is_storage_configured
 from core.jobs.erasure import jobs_stop_first
 from services.products import refused_while_it_owns_a_product
+from services.workspace_purge_stores import (
+    erase_workspace_s3_vectors as _erase_workspace_s3_vectors,
+    invalidate_workspace_caches as _invalidate_workspace_caches,
+    purge_s3_prefix as _purge_s3_prefix,
+    purge_workspace_local_files as _purge_workspace_local_files,
+    purge_workspace_s3 as _purge_workspace_s3_impl,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -46,10 +53,9 @@ logger = logging.getLogger(__name__)
 # Tables ignored even if they have a `workspace_id` column. Reserved for
 # audit / billing tables that should outlive a workspace deletion.
 #
-# Currently empty — every other workspace-scoped table is purged. Add a
-# table name here only if you have a concrete reason (e.g. retain audit
-# logs for compliance after the workspace is gone).
-_PURGE_SKIP_TABLES: frozenset[str] = frozenset()
+# PRD-309 D8: `credential_audit_logs` is retained across workspace deletion and
+# scrubbed in place (`_scrub_credential_audit_logs`) to pseudonymous `actor_hash`.
+_PURGE_SKIP_TABLES: frozenset[str] = frozenset({"credential_audit_logs"})
 
 
 def _discover_scoped_tables(db: Session, *, skip: frozenset[str] = frozenset()) -> list[str]:
@@ -87,23 +93,37 @@ class PurgeResult:
     clerk_user_deleted: bool = False
     clerk_user_id: Optional[str] = None
     rows_deleted: Dict[str, int] = field(default_factory=dict)
+    failed_tables: List[str] = field(default_factory=list)
     workspace_row_deleted: bool = False
     skipped_reason: Optional[str] = None
     durable_memory_deleted: int = 0
     field_memory_deleted: int = 0
     memory_erase_errors: int = 0
+    s3_vectors_deleted: int = 0
+    s3_vectors_errors: int = 0
+    local_files_deleted: int = 0
+    local_file_errors: int = 0
+    cache_keys_deleted: int = 0
+    cache_errors: int = 0
 
     def to_dict(self) -> dict:
         return {
             "workspace_id": self.workspace_id,
             "s3_objects_deleted": self.s3_objects_deleted,
             "s3_errors": self.s3_errors,
+            "s3_vectors_deleted": self.s3_vectors_deleted,
+            "s3_vectors_errors": self.s3_vectors_errors,
+            "local_files_deleted": self.local_files_deleted,
+            "local_file_errors": self.local_file_errors,
+            "cache_keys_deleted": self.cache_keys_deleted,
+            "cache_errors": self.cache_errors,
             "durable_memory_deleted": self.durable_memory_deleted,
             "field_memory_deleted": self.field_memory_deleted,
             "memory_erase_errors": self.memory_erase_errors,
             "clerk_user_deleted": self.clerk_user_deleted,
             "clerk_user_id": self.clerk_user_id,
             "rows_deleted": self.rows_deleted,
+            "failed_tables": self.failed_tables,
             "workspace_row_deleted": self.workspace_row_deleted,
             "skipped_reason": self.skipped_reason,
         }
@@ -121,46 +141,9 @@ def _build_s3_client():
     return get_s3_client()
 
 
-def _purge_s3_prefix(client, bucket: str, prefix: str) -> tuple[int, int]:
-    """Delete all objects under prefix. Returns (deleted_count, error_count)."""
-    deleted = 0
-    errors = 0
-    paginator = client.get_paginator("list_objects_v2")
-    try:
-        for page in paginator.paginate(Bucket=bucket, Prefix=prefix):
-            keys = [{"Key": obj["Key"]} for obj in page.get("Contents", [])]
-            if not keys:
-                continue
-            # delete_objects supports up to 1000 keys per call; paginator
-            # delivers ≤1000 by default so a single call per page is safe.
-            resp = client.delete_objects(Bucket=bucket, Delete={"Objects": keys, "Quiet": True})
-            deleted += len(keys) - len(resp.get("Errors", []))
-            errors += len(resp.get("Errors", []))
-            for err in resp.get("Errors", []):
-                logger.error(
-                    "S3 delete error for %s: code=%s message=%s",
-                    err.get("Key"), err.get("Code"), err.get("Message"),
-                )
-    except (BotoCoreError, ClientError) as exc:
-        logger.exception("S3 purge failed for prefix=%s: %s", prefix, exc)
-        errors += 1
-    return deleted, errors
-
-
 def _purge_workspace_s3(workspace_id: UUID, result: "PurgeResult") -> None:
-    """Delete the workspace's S3 prefix, counting into ``result``; skipped without storage."""
-    s3 = _build_s3_client()
-    # Match the fallback used elsewhere (see modules/documents/generation_service.py)
-    bucket = getattr(config, "S3_DOCUMENTS_BUCKET", None) or "automatos-ai"
-    if not (s3 and bucket):
-        logger.info("S3 purge skipped — no AWS creds or bucket configured")
-        return
-    prefix = f"workspaces/{workspace_id}/"
-    result.s3_objects_deleted, result.s3_errors = _purge_s3_prefix(s3, bucket, prefix)
-    logger.info(
-        "S3 purge for ws=%s: deleted=%d errors=%d (s3://%s/%s)",
-        workspace_id, result.s3_objects_deleted, result.s3_errors, bucket, prefix,
-    )
+    """Delete all workspace S3 prefixes across configured buckets, counting into ``result``."""
+    _purge_workspace_s3_impl(workspace_id, result, client_factory=_build_s3_client)
 
 
 # Why a purge stopped (``PurgeResult.skipped_reason``). The erase routes pass on all but
@@ -173,6 +156,8 @@ MEMORY_ERASE_FAILED = "memory_erase_failed"
 PURGE_RAISED = "exception"
 # Some of the workspace's S3 objects could not be deleted: nothing past S3 ran.
 S3_DELETE_FAILED = "s3_delete_failed"
+# One or more SQL tables failed to purge; transaction rolled back so rerun finishes it.
+SQL_DELETE_FAILED = "sql_delete_failed"
 
 
 @refused_while_it_owns_a_product  # PRD-274 W5: a product's owner workspace stays while it owns one
@@ -482,78 +467,198 @@ def _delete_person(db: Session, user_id: int, result: "PurgeResult") -> None:
         result.rows_deleted["chat_members (theirs)"] = erased.memberships_deleted
 
 
+def _run_async(coro: Any) -> Any:
+    """Run ``coro`` safely whether or not the current thread already runs an event loop."""
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        return asyncio.run(coro)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        return pool.submit(asyncio.run, coro).result()
+
+
+def _purge_external_stores(db: Session, workspace_id: UUID, result: "PurgeResult") -> bool:
+    """Erase S3, S3 Vectors, Qdrant memories, and local files before touching SQL."""
+    return (
+        _s3_purged(workspace_id, result)
+        and _erase_workspace_s3_vectors(db, workspace_id, result)
+        and _erase_workspace_memories(workspace_id, result)
+        and _purge_workspace_local_files(workspace_id, result, db=db)
+    )
+
+
+_PURGE_LOCK_NS = 0x50555247  # "PURG" — 2-arg advisory lock namespace
+
+
+def _lock_workspace_for_purge(db: Session, workspace_id: UUID) -> Any:
+    """Serialize concurrent purges and re-lock the workspace row ``FOR UPDATE``."""
+    try:
+        with db.begin_nested():
+            db.execute(
+                text("SELECT pg_advisory_xact_lock(:ns, hashtext(:wid))"),
+                {"ns": _PURGE_LOCK_NS, "wid": str(workspace_id)},
+            )
+    except Exception:  # noqa: BLE001 — lightweight test sessions may not support advisory locks
+        pass
+    return db.execute(
+        text("SELECT id, owner_id, deleted_at FROM workspaces WHERE id = CAST(:id AS uuid) FOR UPDATE"),
+        {"id": str(workspace_id)},
+    ).fetchone()
+
+
+def _purge_sql_and_commit(
+    db: Session,
+    workspace_id: UUID,
+    result: "PurgeResult",
+) -> tuple[bool, Optional[str]]:
+    """Lock workspace, re-verify soft-delete, delete scoped rows + workspace + leaving owner, commit."""
+    ws = _lock_workspace_for_purge(db, workspace_id)
+    if not ws:
+        db.rollback()
+        result.skipped_reason = WORKSPACE_NOT_FOUND
+        return False, None
+    if ws.deleted_at is None:
+        db.rollback()
+        result.skipped_reason = NOT_SOFT_DELETED
+        logger.error("Purge aborted — workspace %s was restored before SQL commit", workspace_id)
+        return False, None
+
+    owner_leaves = _owner_has_nothing_left(db, ws.owner_id, workspace_id)
+    clerk_uid = _resolve_owner_clerk_id(db, ws.owner_id) if owner_leaves else None
+    service_users = _key_service_users(db, workspace_id)
+    _scrub_credential_audit_logs(db, workspace_id)
+    result.rows_deleted = _delete_rows(db, workspace_id)
+    failed_tables = sorted(
+        tbl for tbl, count in result.rows_deleted.items()
+        if isinstance(count, int) and count < 0
+    )
+    if failed_tables:
+        result.failed_tables = failed_tables
+        db.rollback()
+        result.skipped_reason = SQL_DELETE_FAILED
+        logger.error(
+            "Purge of %s held: %d SQL table(s) failed (%s); rerun it to finish",
+            workspace_id, len(failed_tables), ", ".join(failed_tables),
+        )
+        return False, None
+
+    wd = db.execute(
+        text("DELETE FROM workspaces WHERE id = CAST(:id AS uuid) AND deleted_at IS NOT NULL"),
+        {"id": str(workspace_id)},
+    )
+    if not wd.rowcount:
+        db.rollback()
+        result.skipped_reason = WORKSPACE_NOT_FOUND
+        return False, None
+    _delete_key_service_users(db, service_users, result)
+    if owner_leaves and ws.owner_id is not None:
+        _delete_person(db, ws.owner_id, result)
+    db.commit()
+    result.workspace_row_deleted = True
+    return True, clerk_uid
+
+
+def _scrub_credential_audit_logs(db: Session, workspace_id: UUID) -> None:
+    """GDPR Art. 17: retain pseudonymous credential audit entries while scrubbing PII.
+
+    Runs BEFORE ``_delete_rows`` deletes ``credentials`` so legacy rows with ``workspace_id IS NULL``
+    that still reference this workspace's credentials are also scrubbed in the same transaction.
+    """
+    from sqlalchemy import inspect as sa_inspect, or_
+    from sqlalchemy.exc import NoInspectionAvailable
+    from core.credentials.external_sources import scrub_audit_metadata
+    from core.models.credentials import Credential, CredentialAuditLog
+
+    if not hasattr(db, "connection") and not hasattr(db, "get_bind"):
+        return
+    try:
+        conn = db.connection() if hasattr(db, "connection") else db.get_bind()
+        insp = sa_inspect(conn)
+    except NoInspectionAvailable:
+        return
+    if not insp.has_table("credential_audit_logs"):
+        return
+    cols = {c["name"] for c in insp.get_columns("credential_audit_logs")}
+    if "workspace_id" not in cols:
+        return
+    cred_ids = []
+    if insp.has_table("credentials"):
+        cred_ids = [
+            r[0]
+            for r in db.query(Credential.id).filter(Credential.workspace_id == workspace_id).all()
+        ]
+    with db.begin_nested():
+        pred = (
+            or_(
+                CredentialAuditLog.workspace_id == workspace_id,
+                CredentialAuditLog.credential_id.in_(cred_ids),
+            )
+            if cred_ids
+            else (CredentialAuditLog.workspace_id == workspace_id)
+        )
+        rows = db.query(CredentialAuditLog).filter(pred).all()
+        for row in rows:
+            row.user_id = None
+            row.ip_address = None
+            row.credential_id = None
+            row.audit_metadata = scrub_audit_metadata(row.audit_metadata)
+
+
 def purge_workspace_sync(workspace_id: UUID) -> PurgeResult:
     """Synchronous purge entry point — used by `BackgroundTasks` callers.
 
-    Internally runs the async Clerk call via asyncio.run since BackgroundTasks
-    invokes plain callables on a thread.
+    Runs irreversible Clerk sign-in deletion only AFTER ``db.commit()`` so a held
+    SQL failure leaves the owner able to authenticate and retry erasure.
     """
+    workspace_id = UUID(str(workspace_id))
     result = PurgeResult(workspace_id=str(workspace_id))
-
     db: Session = SessionLocal()
+    clerk_uid: Optional[str] = None
     try:
         ws = db.execute(
-            text("SELECT id, owner_id, deleted_at FROM workspaces WHERE id = :id"),
+            text("SELECT id, owner_id, deleted_at FROM workspaces WHERE id = CAST(:id AS uuid)"),
             {"id": str(workspace_id)},
         ).fetchone()
-
         if not ws:
             result.skipped_reason = WORKSPACE_NOT_FOUND
             logger.info("Purge skipped — workspace %s not found", workspace_id)
             return result
-
         if ws.deleted_at is None:
-            # Defensive: callers MUST soft-delete first. Refuse to purge a live
-            # workspace even if a buggy admin path tries to call us directly.
             result.skipped_reason = NOT_SOFT_DELETED
             logger.error("Purge refused — workspace %s is not soft-deleted", workspace_id)
             return result
-
-        owner_id = ws.owner_id
-        # #1431: the owner's account goes only when they have nothing left: decided once,
-        # before the Clerk step, so the sign-in and the users row share one answer.
-        owner_leaves = _owner_has_nothing_left(db, owner_id, workspace_id)
-        clerk_uid = _resolve_owner_clerk_id(db, owner_id) if owner_leaves else None
-
-        # 1) S3, and the workspace's memories in Qdrant (#1432)
-        if not (_s3_purged(workspace_id, result) and _erase_workspace_memories(workspace_id, result)):
-            return result  # held: the row stays, soft-deleted, so a rerun erases what is left
-
-        # 2) Clerk (best-effort, never blocks DB cleanup)
-        if clerk_uid:
-            result.clerk_user_id = clerk_uid
-            result.clerk_user_deleted = asyncio.run(_delete_clerk_user(clerk_uid))
-
-        # 3) DB cascade — explicit per-table deletes (its keys go here: note their service users first)
-        service_users = _key_service_users(db, workspace_id)
-        result.rows_deleted = _delete_rows(db, workspace_id)
-
-        # 4) The workspace row itself — must come BEFORE the users row,
-        # because workspaces.owner_id has a FK to users.id with NO ACTION.
-        # Deleting users first violates that constraint.
-        wd = db.execute(text("DELETE FROM workspaces WHERE id = :id"), {"id": str(workspace_id)})
-        result.workspace_row_deleted = bool(wd.rowcount)
-
-        _delete_key_service_users(db, service_users, result)  # PRD-274 W1: never a login, nothing of theirs left
-
-        # 5) Owner user row, only when they have nothing left (see _owner_has_nothing_left).
-        if owner_leaves:
-            _delete_person(db, owner_id, result)
-
-        db.commit()
-        logger.warning(
-            "Workspace purged: id=%s clerk_user=%s s3_deleted=%d rows=%s",
-            workspace_id, clerk_uid, result.s3_objects_deleted, result.rows_deleted,
-        )
-        return result
-
+        # Release the read transaction before slow external I/O (S3/Qdrant/disk).
+        db.rollback()
+        if not _purge_external_stores(db, workspace_id, result):
+            return result
+        db.rollback()
+        committed, clerk_uid = _purge_sql_and_commit(db, workspace_id, result)
+        if not committed:
+            return result
     except Exception as exc:  # noqa: BLE001
         db.rollback()
+        result.workspace_row_deleted = False
         logger.exception("Workspace purge failed for %s: %s", workspace_id, exc)
-        result.skipped_reason = PURGE_RAISED  # the detail is in the log above, never in the result (CodeQL)
+        result.skipped_reason = PURGE_RAISED
         return result
     finally:
         db.close()
+
+    # Post-commit best-effort cleanups: NEVER roll back or mark an already-committed deletion failed.
+    if clerk_uid:
+        result.clerk_user_id = clerk_uid
+        try:
+            result.clerk_user_deleted = bool(_run_async(_delete_clerk_user(clerk_uid)))
+        except Exception as exc:  # noqa: BLE001
+            logger.exception("Post-commit Clerk delete raised for %s: %s", workspace_id, exc)
+            result.clerk_user_deleted = False
+    _invalidate_workspace_caches(workspace_id, result)
+    logger.warning(
+        "Workspace purged: id=%s clerk_user=%s clerk_deleted=%s s3_deleted=%d local_deleted=%d rows=%s",
+        workspace_id, clerk_uid, result.clerk_user_deleted, result.s3_objects_deleted,
+        result.local_files_deleted, result.rows_deleted,
+    )
+    return result
 
 
 # =========================================================================== #
@@ -576,8 +681,8 @@ _RESET_ACCESS_SURVIVOR_TABLES: frozenset[str] = frozenset({"workspace_members"})
 
 # The workspace's credential stores. Onboarding does NOT "build" these, so the
 # built-artifact wipe always spares them; ``wipe_credentials`` deletes them on
-# its own, separate path. ``credential_audit_logs`` is NOT listed: it has no
-# ``workspace_id`` and CASCADEs from ``credentials`` automatically.
+# its own, separate path. ``credential_audit_logs`` is retained across deletions
+# (FK ``ON DELETE SET NULL``, scrubbed on GDPR Art. 17 workspace purge).
 _CREDENTIAL_TABLES: frozenset[str] = frozenset({"user_api_keys", "credentials"})
 
 # The record of files Automatos marked as AI-generated (PRD-264 EUAI-10). Those files
@@ -652,10 +757,11 @@ def purge_built_artifacts(db: Session, workspace_id: UUID, *, wipe_s3: bool = Tr
 def purge_workspace_credentials(db: Session, workspace_id: UUID) -> Dict[str, int]:
     """Delete ONLY this workspace's credential rows (BYOK keys + generic
     credentials), REUSING the scoped-delete machinery restricted to the credential
-    tables. ``credential_audit_logs`` CASCADEs from ``credentials`` on its own, so
-    no pre-cascade is needed. Scoped to ``workspace_id`` — another workspace's
-    rows (including the platform-key workspace) are never in range. Does NOT
-    commit — the caller owns the transaction.
+    tables. ``credential_audit_logs`` rows are preserved with ``credential_id``
+    set to NULL via ``ON DELETE SET NULL`` (PRD-309 D8). Scoped to
+    ``workspace_id`` — another workspace's rows (including the platform-key
+    workspace) are never in range. Does NOT commit — the caller owns the
+    transaction.
     """
     return _delete_rows(
         db,

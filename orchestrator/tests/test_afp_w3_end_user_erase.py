@@ -145,7 +145,8 @@ def test_erasing_an_end_user_deletes_their_conversations_and_sessions(new_sessio
     erased = _service(monkeypatch, redis)
     key, theirs, kept = _setup(new_session, ws, person)
     done = _erase(new_session, key, "shopper-7")
-    assert done == {"end_user_id": "shopper-7", "erased": True, "memories_deleted": 2, "chats_deleted": 2}
+    assert done == {"end_user_id": "shopper-7", "erased": True, "memories_deleted": 2, "chats_deleted": 2,
+                    "rooms_left": 0, "room_messages_erased": 0}  # PRD-303: in no product room
     assert erased == [f"mem:{ws}:end_user:shopper-7"]
     assert sorted(redis.deleted) == sorted(f"mem:session:{ws}:{c}" for c in theirs)
     chats, messages, records = _left(new_session, ws)
@@ -312,7 +313,8 @@ def test_with_no_durable_memory_their_conversations_sessions_and_record_are_stil
     erased = _no_service_for_the_routes(monkeypatch, redis)
     key, theirs, kept = _setup(new_session, ws, person)
     done = _erase(new_session, key, "shopper-7")
-    assert done == {"end_user_id": "shopper-7", "erased": True, "memories_deleted": 0, "chats_deleted": 2}
+    assert done == {"end_user_id": "shopper-7", "erased": True, "memories_deleted": 0, "chats_deleted": 2,
+                    "rooms_left": 0, "room_messages_erased": 0}
     assert erased == []  # no store is configured, so none is asked
     assert sorted(redis.deleted) == sorted(f"mem:session:{ws}:{c}" for c in theirs)
     chats, messages, records = _left(new_session, ws)

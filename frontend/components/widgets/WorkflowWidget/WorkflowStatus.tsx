@@ -175,12 +175,12 @@ export function WorkflowStatus({
             className="h-7 w-7"
             disabled={isBusy}
             onClick={onPause}
-            title="Pause workflow"
+            title="Pause workflow" aria-label="Pause workflow"
           >
             {actionInProgress === 'pause' ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
             ) : (
-              <Pause className="h-4 w-4" />
+              <Pause className="h-4 w-4" aria-hidden="true" />
             )}
           </Button>
         )}
@@ -193,12 +193,12 @@ export function WorkflowStatus({
             className="h-7 w-7"
             disabled={isBusy}
             onClick={onResume}
-            title="Resume workflow"
+            title="Resume workflow" aria-label="Resume workflow"
           >
             {actionInProgress === 'resume' ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
             ) : (
-              <Play className="h-4 w-4" />
+              <Play className="h-4 w-4" aria-hidden="true" />
             )}
           </Button>
         )}
@@ -211,12 +211,12 @@ export function WorkflowStatus({
             className="h-7 w-7 hover:text-destructive"
             disabled={isBusy}
             onClick={onCancel}
-            title="Cancel workflow"
+            title="Cancel workflow" aria-label="Cancel workflow"
           >
             {actionInProgress === 'cancel' ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
             ) : (
-              <Square className="h-4 w-4" />
+              <Square className="h-4 w-4" aria-hidden="true" />
             )}
           </Button>
         )}

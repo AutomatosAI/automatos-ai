@@ -1,116 +1,85 @@
 /**
- * Clerk production readiness ("Automatos billing options", 19 Oct 2026, section 4, bug 3): in
- * waitlist mode Clerk refuses the sign-up with `sign_up_restricted_waitlist`, and the app's own
- * sign-up form showed "You're on the list" without ever joining the waitlist, so the email was
- * lost. The form now joins Clerk's waitlist with the email it was given (clerk.joinWaitlist, the
- * call Studio's waitlist form makes) and only says "on the list" once Clerk has accepted it.
+ * Tests for the `/sign-up` route wrapper using Clerk's prebuilt `<SignUp />` component.
  *
- * Clerk, Next's router, image and link, and framer-motion are stubbed; the form and its parts
- * are real.
+ * Verifies:
+ * - SaaS edition renders Clerk `<SignUp />` inside the centered `bg-background` container with
+ *   `signInUrl="/sign-in"`, `fallbackRedirectUrl="/"`, no `forceRedirectUrl`, and semantic theme tokens.
+ * - Privacy and Terms links (`https://automatos.app/privacy`, `https://automatos.app/terms`) remain
+ *   accessible below the card on every step.
+ * - Local and enterprise editions redirect to `"/"` without mounting `<SignUp />`.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, render, screen } from '@testing-library/react'
 import React from 'react'
 
-const { createMock, prepareMock, joinWaitlistMock } = vi.hoisted(() => ({
-  createMock: vi.fn(),
-  prepareMock: vi.fn(),
-  joinWaitlistMock: vi.fn(),
+type CapturedSignUpProps = Record<string, unknown>
+
+const { redirectMock, signUpPropsMock } = vi.hoisted(() => ({
+  redirectMock: vi.fn((to: string) => {
+    throw new Error(`NEXT_REDIRECT:${to}`)
+  }),
+  signUpPropsMock: vi.fn<(props: CapturedSignUpProps) => void>(),
+}))
+
+vi.mock('next/navigation', () => ({
+  redirect: redirectMock,
 }))
 
 vi.mock('@clerk/nextjs', () => ({
-  useSignUp: () => ({
-    isLoaded: true,
-    signUp: {
-      create: createMock,
-      prepareEmailAddressVerification: prepareMock,
-      attemptEmailAddressVerification: vi.fn(),
-      authenticateWithRedirect: vi.fn(),
-    },
-    setActive: vi.fn(),
-  }),
-  useClerk: () => ({ joinWaitlist: joinWaitlistMock }),
-}))
-vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }) }))
-vi.mock('next/image', () => ({
-  default: (props: { alt?: string; src?: unknown }) =>
-    React.createElement('img', { alt: props.alt ?? '', src: typeof props.src === 'string' ? props.src : '' }),
-}))
-vi.mock('next/link', () => ({
-  default: ({ href, children }: { href: string; children: React.ReactNode }) => <a href={href}>{children}</a>,
-}))
-vi.mock('framer-motion', () => ({
-  motion: { div: ({ children, className }: { children?: React.ReactNode; className?: string }) => <div className={className}>{children}</div> },
-  AnimatePresence: ({ children }: { children?: React.ReactNode }) => <>{children}</>,
+  SignUp: (props: CapturedSignUpProps) => {
+    signUpPropsMock(props)
+    return <div data-testid="clerk-sign-up" />
+  },
 }))
 
-import { SignUpForm } from '../sign-up-form'
-
-const EMAIL = 'person@example.test'
-const ON_THE_LIST = "You're on the list"
-const WAITLIST_MODE = { errors: [{ code: 'sign_up_restricted_waitlist', message: 'Sign-ups are currently unavailable.' }] }
-
-function submitSignUp(email = EMAIL) {
-  fireEvent.change(screen.getByLabelText('Email'), { target: { value: email } })
-  fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'correct-horse-battery' } })
-  const form = screen.getByRole('button', { name: /join waitlist/i }).closest('form')
-  if (!form) throw new Error('the sign-up form is not rendered')
-  fireEvent.submit(form)
+async function loadSignUpPage(edition: 'saas' | 'local' | 'enterprise') {
+  vi.stubEnv('NEXT_PUBLIC_AUTH_EDITION', edition)
+  const mod = await import('@/app/sign-up/[[...rest]]/page')
+  return mod.default
 }
 
 beforeEach(() => {
-  createMock.mockReset()
-  prepareMock.mockReset()
-  joinWaitlistMock.mockReset()
-  vi.spyOn(console, 'error').mockImplementation(() => {})
+  redirectMock.mockClear()
+  signUpPropsMock.mockClear()
 })
 
 afterEach(() => {
   cleanup()
+  vi.unstubAllEnvs()
+  vi.resetModules()
   vi.restoreAllMocks()
 })
 
-describe('SignUpForm in waitlist mode', () => {
-  it("joins Clerk's waitlist with the email it was given, then says so", async () => {
-    createMock.mockRejectedValue(WAITLIST_MODE)
-    joinWaitlistMock.mockResolvedValue({ id: 'wle_test' })
-    render(<SignUpForm />)
+describe('/sign-up page with Clerk SignUp', () => {
+  it('renders Clerk SignUp inside the centered bg-background container in SaaS mode', async () => {
+    const SignUpPage = await loadSignUpPage('saas')
+    const { container } = render(<SignUpPage />)
 
-    submitSignUp()
+    expect(redirectMock).not.toHaveBeenCalled()
+    expect(screen.getByTestId('clerk-sign-up')).toBeInTheDocument()
+    expect(container.firstChild).toHaveClass('min-h-screen', 'bg-background')
 
-    expect(await screen.findByRole('heading', { name: ON_THE_LIST })).toBeInTheDocument()
-    expect(joinWaitlistMock).toHaveBeenCalledTimes(1)
-    expect(joinWaitlistMock).toHaveBeenCalledWith({ emailAddress: EMAIL })
-    expect(screen.getByText(`We'll notify you at ${EMAIL} when your spot is ready`)).toBeInTheDocument()
-    expect(prepareMock).not.toHaveBeenCalled()
+    expect(signUpPropsMock).toHaveBeenCalledTimes(1)
+    const props = signUpPropsMock.mock.calls[0][0]
+    expect(props.signInUrl).toBe('/sign-in')
+    expect(props.fallbackRedirectUrl).toBe('/')
+    expect(props).not.toHaveProperty('forceRedirectUrl')
+
+    const appearance = props.appearance as {
+      elements: Record<string, string>
+      layout: Record<string, string>
+    }
+    expect(appearance.elements.rootBox).toBe('mx-auto')
+    expect(appearance.elements.card).toContain('bg-card')
+    expect(appearance.elements.card).toContain('border-border')
+    expect(appearance.elements.formFieldInput).toContain('text-foreground')
+    expect(appearance.layout.privacyPageUrl).toBe('https://automatos.app/privacy')
+    expect(appearance.layout.termsPageUrl).toBe('https://automatos.app/terms')
   })
 
-  it("shows Clerk's message, and never says 'on the list', when the join fails", async () => {
-    createMock.mockRejectedValue(WAITLIST_MODE)
-    joinWaitlistMock.mockRejectedValue({ errors: [{ longMessage: 'Too many requests. Try again in a minute.' }] })
-    render(<SignUpForm />)
-
-    submitSignUp()
-
-    expect(await screen.findByText('Too many requests. Try again in a minute.')).toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: ON_THE_LIST })).toBeNull()
-  })
-
-  it('falls back to a plain message when the join fails without one', async () => {
-    createMock.mockRejectedValue(WAITLIST_MODE)
-    joinWaitlistMock.mockRejectedValue(new Error('network down'))
-    render(<SignUpForm />)
-
-    submitSignUp()
-
-    expect(await screen.findByText('Could not add you to the waitlist. Please try again.')).toBeInTheDocument()
-    expect(screen.queryByRole('heading', { name: ON_THE_LIST })).toBeNull()
-  })
-})
-
-describe('SignUpForm legal links', () => {
-  it("links the company site's Privacy and Terms pages, in a new tab", () => {
-    render(<SignUpForm />)
+  it("renders accessible Privacy and Terms links to the company site in a new tab", async () => {
+    const SignUpPage = await loadSignUpPage('saas')
+    render(<SignUpPage />)
 
     const privacy = screen.getByRole('link', { name: 'Privacy' })
     const terms = screen.getByRole('link', { name: 'Terms' })
@@ -122,40 +91,15 @@ describe('SignUpForm legal links', () => {
     }
   })
 
-  it('keeps them once the visitor is on the waitlist', async () => {
-    createMock.mockRejectedValue(WAITLIST_MODE)
-    joinWaitlistMock.mockResolvedValue({ id: 'wle_test' })
-    render(<SignUpForm />)
+  it.each(['local', 'enterprise'] as const)(
+    'redirects to "/" in %s edition without mounting Clerk SignUp',
+    async (edition) => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const SignUpPage = await loadSignUpPage(edition)
 
-    submitSignUp()
-
-    expect(await screen.findByRole('heading', { name: ON_THE_LIST })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Privacy' })).toHaveAttribute('href', 'https://automatos.app/privacy')
-    expect(screen.getByRole('link', { name: 'Terms' })).toHaveAttribute('href', 'https://automatos.app/terms')
-  })
-})
-
-describe('SignUpForm outside waitlist mode', () => {
-  it('goes on to email verification and never touches the waitlist', async () => {
-    createMock.mockResolvedValue({})
-    prepareMock.mockResolvedValue({})
-    render(<SignUpForm />)
-
-    submitSignUp()
-
-    expect(await screen.findByRole('heading', { name: 'Verify Email' })).toBeInTheDocument()
-    expect(createMock).toHaveBeenCalledWith({ emailAddress: EMAIL, password: 'correct-horse-battery' })
-    expect(joinWaitlistMock).not.toHaveBeenCalled()
-  })
-
-  it('shows any other sign-up error without joining the waitlist', async () => {
-    createMock.mockRejectedValue({ errors: [{ code: 'form_identifier_exists', longMessage: 'That email address is taken.' }] })
-    render(<SignUpForm />)
-
-    submitSignUp()
-
-    expect(await screen.findByText('That email address is taken.')).toBeInTheDocument()
-    expect(joinWaitlistMock).not.toHaveBeenCalled()
-    expect(screen.queryByRole('heading', { name: ON_THE_LIST })).toBeNull()
-  })
+      expect(() => render(<SignUpPage />)).toThrow('NEXT_REDIRECT:/')
+      expect(redirectMock).toHaveBeenCalledWith('/')
+      expect(signUpPropsMock).not.toHaveBeenCalled()
+    },
+  )
 })

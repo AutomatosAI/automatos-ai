@@ -123,25 +123,25 @@ export function TerminalOutput({
               <span className="text-xs text-muted-foreground">
                 {searchIndex + 1}/{searchMatches.length}
               </span>
-              <Button
+              <Button aria-label="Previous match"
                 variant="ghost"
                 size="icon"
                 className="h-6 w-6"
                 onClick={() => navigateSearch('prev')}
               >
-                <ChevronUp className="h-4 w-4" />
+                <ChevronUp className="h-4 w-4" aria-hidden="true" />
               </Button>
-              <Button
+              <Button aria-label="Next match"
                 variant="ghost"
                 size="icon"
                 className="h-6 w-6"
                 onClick={() => navigateSearch('next')}
               >
-                <ChevronDown className="h-4 w-4" />
+                <ChevronDown className="h-4 w-4" aria-hidden="true" />
               </Button>
             </>
           )}
-          <Button
+          <Button aria-label="Close search"
             variant="ghost"
             size="icon"
             className="h-6 w-6"
@@ -150,7 +150,7 @@ export function TerminalOutput({
               setSearchQuery('')
             }}
           >
-            <X className="h-4 w-4" />
+            <X className="h-4 w-4" aria-hidden="true" />
           </Button>
         </div>
       )}

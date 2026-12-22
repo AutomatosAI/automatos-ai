@@ -67,6 +67,9 @@ spec:
             # Qdrant sends usage statistics to its makers unless this is set; the store calls out to nothing.
             - name: QDRANT__TELEMETRY_DISABLED
               value: "true"
+            # Disables Qdrant's built-in web dashboard; the API talks to the REST port directly.
+            - name: QDRANT__SERVICE__ENABLE_STATIC_CONTENT
+              value: "false"
             # The file the image's entrypoint reads after a crash, on a scratch volume, not the root.
             - name: QDRANT_INIT_FILE_PATH
               value: /qdrant/init/.qdrant-initialized

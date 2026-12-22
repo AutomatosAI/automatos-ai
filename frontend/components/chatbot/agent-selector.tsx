@@ -121,22 +121,26 @@ export function AgentSelector({ selectedAgentId, onAgentChange, onAgentData }: A
         <Button
           variant="ghost"
           size="sm"
+          aria-label={isLoading ? 'Loading agents' : 'Select agent'}
           className="h-9 px-3 rounded-full border-2 border-primary/20 bg-black/20 hover:bg-primary/5 hover:border-primary/40 text-foreground/90 text-xs gap-2"
         >
           {isLoading ? (
-            <Loader2 className="w-3 h-3 animate-spin" />
+            <>
+              <Loader2 className="w-3 h-3 animate-spin" aria-hidden="true" />
+              <span className="sr-only">Loading agents</span>
+            </>
           ) : (
             <>
               {selectedAgent?.slug === 'auto-cto' ? (
                 <>
-                  <Bot className="w-3 h-3 text-success" />
+                  <Bot className="w-3 h-3 text-success" aria-hidden="true" />
                   <span className="truncate max-w-[120px] font-medium text-success">
                     Auto CTO
                   </span>
                 </>
               ) : selectedAgent ? (
                 <>
-                  <Bot className="w-3 h-3 text-primary" />
+                  <Bot className="w-3 h-3 text-primary" aria-hidden="true" />
                   <span className="truncate max-w-[120px] font-medium">
                     {selectedAgent.name}
                   </span>
@@ -148,7 +152,7 @@ export function AgentSelector({ selectedAgentId, onAgentChange, onAgentData }: A
                 </>
               ) : (
                 <>
-                  <Bot className="w-3 h-3 text-primary" />
+                  <Bot className="w-3 h-3 text-primary" aria-hidden="true" />
                   <span className="truncate max-w-[160px]">
                     Auto
                   </span>
@@ -156,7 +160,7 @@ export function AgentSelector({ selectedAgentId, onAgentChange, onAgentData }: A
               )}
             </>
           )}
-          <ChevronDown className="w-3 h-3 text-primary opacity-50" />
+          <ChevronDown className="w-3 h-3 text-primary opacity-50" aria-hidden="true" />
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent

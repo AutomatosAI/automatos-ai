@@ -1,7 +1,16 @@
-"""PRD-300 §5.5 (D6, US-109): an action a feed runs must only read, by its name and the provider's mark. Pure.
+"""PRD-300 §5.5 (D6, US-109): an action a feed runs must only read, by its name and the provider's marks. Pure.
 
-* The lead's table: each name with no change mark (tags None, [], ["readOnlyHint"] or ["important"]: all four give
-  the same answer, so no tag lets anything through), and each with each of the three change marks.
+* The lead's table: each name with no change mark (tags None, [], ["readOnlyHint"] or ["important"]: a name that
+  begins with a read word or holds a change verb gets the same answer with each), and each with each of the three
+  change marks. A name that does not begin with a read word is refused with no read mark.
+* The read mark (14 Dec 2026, the maintainer's decision): a name whose read word is not first is let through with
+  the provider's read mark, read without regard to case or spaces, and refused without it; a read mark never
+  outweighs a change mark or a change verb in the name; tags that are not a list or tuple of texts hold no mark.
+* On the mark's path only, an act word among the action's own words (``ACT_WORDS``, a versioned form included)
+  refuses it with its own sentence, and so does a name whose last own word is no read word (``query`` and
+  ``report`` count): the mark alone is never enough. A name that begins with a read word is judged as before.
+* A report (16 Dec 2026, the maintainer's decision): with the read mark, a name that ends with ``report`` or
+  ``reports`` reads, and ``run`` does not refuse it. Nothing else about a report's name is let through.
 * The marks on their own: only a list or tuple of texts is read, without regard to case and surrounding spaces.
 * The version rule: a change verb with ``v`` and digits written onto it counts as that verb.
 * The app's own words are taken off the front once, and only when the name starts with all of them.
@@ -15,15 +24,31 @@ from __future__ import annotations
 import pytest
 
 from services.dashboards.feeds.read_rule import (
-    CHANGE_VERBS, READ_FORMS, READ_WORDS, change_mark, change_verb, own_words, read_only_problem,
+    ACT_WORDS, CHANGE_VERBS, MARK_READ_WORDS, NAMED_READS, READ_FORMS, READ_MARK, READ_WORDS, REPORT_ACT_WORDS,
+    REPORT_WORDS,
+    act_word, change_mark, change_verb, own_words, read_mark, read_only_problem,
 )
 
 MARKED = "{action} is marked as an action that {does} something: a feed runs only an action that reads."
 CHANGES = "{action} holds the word {word}, so it may change or send something: a feed runs only an action that reads."
-NO_READ_WORD = ("{action} does not begin with a word that says it reads: a feed runs only an action whose name, after "
-                "its app's name, begins with one of get, list, fetch, search, find, retrieve, read, lookup or count.")
+MARK_NOT_ENOUGH = ("{action} is marked read-only by the provider, but the mark alone is not enough: a feed runs a marked "
+                   "action only when its name, after its app's name, begins with one of get, list, fetch, search, "
+                   "find, retrieve, read, lookup or count, or ends with one of them, query or report.")
+ACTS = ("{action} holds the word {word}, so it may do something: the provider's read-only mark alone lets through only "
+        "a name with no such word.")
+NO_READ_WORD = ("{action} does not begin with a word that says it reads, and the provider does not mark it as "
+                "read-only either: a feed runs only an action whose name, after its app's name, begins with one of "
+                "get, list, fetch, search, find, retrieve, read, lookup or count, or one the provider marks as "
+                "read-only whose name ends with one of them, query or report.")
 
 NO_CHANGE_MARK = [None, [], ["readOnlyHint"], ["important"]]
+NO_READ_MARK = [None, [], ["important"], ["idempotentHint"]]
+READ_MARKS = [["readOnlyHint"], ["READONLYHINT"], [" readOnlyHint "], ("readOnlyHint",), ["important", "readonlyhint"],
+              [7, "readOnlyHint"]]
+NOT_TAGS = ["readOnlyHint", {"readOnlyHint": True}, 7, [1, None, {"readOnlyHint": True}]]
+# Made up: reads whose read word is not first, of the shapes a calendar app's catalogue holds.
+READ_WORD_LATER = [("ACME_EVENTS_LIST", "ACME"), ("ACME_EVENTS_GET", "ACME"), ("ACME_FREE_BUSY_QUERY", "ACME"),
+                   ("ACME_CALENDAR_LIST_LIST", "ACME")]
 CHANGE_MARK = [(["createHint"], "creates"), (["updateHint"], "changes"), (["destructiveHint"], "deletes")]
 
 READS = [
@@ -63,9 +88,9 @@ def test_a_name_that_begins_with_a_read_word_reads_whatever_tag_that_is_not_a_ch
     assert read_only_problem(action, app, tags) is None
 
 
-@pytest.mark.parametrize("tags", NO_CHANGE_MARK)
-@pytest.mark.parametrize("action, app", DOES_NOT_BEGIN)
-def test_a_name_that_does_not_begin_with_a_read_word_is_refused(action, app, tags):
+@pytest.mark.parametrize("tags", NO_READ_MARK)
+@pytest.mark.parametrize("action, app", DOES_NOT_BEGIN + READ_WORD_LATER)
+def test_a_name_that_does_not_begin_with_a_read_word_is_refused_without_the_read_mark(action, app, tags):
     assert read_only_problem(action, app, tags) == NO_READ_WORD.format(action=action)
 
 
@@ -84,9 +109,143 @@ def test_every_row_with_a_change_mark_is_refused_by_the_mark(action, app, tags, 
     assert read_only_problem(action, app, tags) == MARKED.format(action=action, does=does)
 
 
+# --------------------------------------------------------------------------- the read mark (14 Dec 2026)
+
+
+@pytest.mark.parametrize("tags", READ_MARKS)
+@pytest.mark.parametrize("action, app", READ_WORD_LATER)
+def test_a_name_whose_read_word_is_not_first_reads_with_the_providers_read_mark(action, app, tags):
+    assert read_mark(tags) is True
+    assert read_only_problem(action, app, tags) is None
+
+
+@pytest.mark.parametrize("tags", NOT_TAGS)
+@pytest.mark.parametrize("action, app", READ_WORD_LATER)
+def test_tags_that_are_not_a_list_of_texts_hold_no_read_mark(action, app, tags):
+    assert read_mark(tags) is False
+    assert read_only_problem(action, app, tags) == NO_READ_WORD.format(action=action)
+
+
+@pytest.mark.parametrize("tags, does", CHANGE_MARK)
+@pytest.mark.parametrize("action, app", READ_WORD_LATER)
+def test_a_read_mark_beside_a_change_mark_is_refused_by_the_change_mark(action, app, tags, does):
+    assert read_only_problem(action, app, ["readOnlyHint", *tags]) == MARKED.format(action=action, does=does)
+
+
+@pytest.mark.parametrize("action, word", [
+    ("ACME_EVENTS_UPDATE", "update"), ("ACME_EVENTS_LIST_AND_DELETE", "delete"), ("ACME_CALENDAR_SENDV2", "send"),
+    ("ACME_EVENTS_MARK_SEEN", "mark"),
+])
+def test_a_read_mark_never_lets_through_a_name_with_a_change_verb(action, word):
+    assert read_only_problem(action, "ACME", ["readOnlyHint"]) == CHANGES.format(action=action, word=word)
+
+
+@pytest.mark.parametrize("tags", NO_READ_MARK + READ_MARKS)
+def test_a_name_that_begins_with_a_read_word_reads_as_before_with_or_without_the_read_mark(tags):
+    assert read_only_problem("ACME_LIST_EVENTS", "ACME", tags) is None
+    assert read_only_problem("ACME_FIND_EVENT", "ACME", tags) is None
+
+
+@pytest.mark.parametrize("action", ["ACME_ORDERS_LIST", "ACME_FREE_BUSY_QUERY"])
+def test_a_marked_name_with_no_act_word_is_let_through(action):
+    assert read_only_problem(action, "ACME", ["readOnlyHint"]) is None
+
+
+@pytest.mark.parametrize("action, word", [
+    ("ACME_REPORT_EXPORT", "export"), ("ACME_JOB_RUN", "run"), ("ACME_EVENTS_SYNC", "sync"),
+    ("ACME_WEBHOOK_TESTV2", "test"),
+])
+def test_a_marked_name_with_an_act_word_is_refused_naming_it(action, word):
+    assert act_word(word) == word
+    assert read_only_problem(action, "ACME", ["readOnlyHint"]) == ACTS.format(action=action, word=word)
+
+
+@pytest.mark.parametrize("tags", NO_READ_MARK + READ_MARKS)
+@pytest.mark.parametrize("action", ["ACME_LIST_POSTS", "ACME_GET_RUN", "ACME_LIST_SHARES", "ACME_FIND_TEST_RUNS"])
+def test_an_act_word_never_refuses_a_name_that_begins_with_a_read_word(action, tags):
+    assert read_only_problem(action, "ACME", tags) is None
+
+
+def test_an_act_word_in_the_apps_own_words_does_not_refuse():
+    assert read_only_problem("SYNC_ORDERS_QUERY", "SYNC", ["readOnlyHint"]) is None
+
+
+def test_without_the_read_mark_an_act_word_name_keeps_the_old_sentence():
+    assert read_only_problem("ACME_REPORT_EXPORT", "ACME", None) == NO_READ_WORD.format(action="ACME_REPORT_EXPORT")
+
+
+@pytest.mark.parametrize("action", ["ACME_ORDERS_LIST", "ACME_ORDER_GET", "ACME_FREE_BUSY_QUERY", "ACME_ORDER_LIST_GET"])
+def test_a_marked_name_that_ends_with_a_read_word_is_let_through(action):
+    assert read_only_problem(action, "ACME", ["readOnlyHint"]) is None
+
+
+@pytest.mark.parametrize("action", [
+    "ACME_DELETEUSER",            # a change verb glued to a thing: on no list
+    "ACME_USER_DELETE1",          # a digit, not a version: on no list
+    "ACME_ORDER_FULFILL",         # a verb on neither list
+    "ACME_ORDERS_LIST_ALL",       # a read word, but not last
+    "ACME_USERS_LIST_DELETEALL",
+])
+def test_a_marked_name_that_does_not_end_with_a_read_word_is_refused(action):
+    assert read_only_problem(action, "ACME", ["readOnlyHint"]) == MARK_NOT_ENOUGH.format(action=action)
+
+
+def test_an_act_word_refuses_a_marked_name_that_ends_with_a_read_word():
+    assert read_only_problem("ACME_EXPORT_LIST", "ACME", ["readOnlyHint"]) == ACTS.format(action="ACME_EXPORT_LIST",
+                                                                                          word="export")
+
+
+def test_without_the_mark_a_name_that_ends_with_a_read_word_keeps_the_old_sentence():
+    assert read_only_problem("ACME_ORDERS_LIST", "ACME", None) == NO_READ_WORD.format(action="ACME_ORDERS_LIST")
+
+
 def test_a_change_mark_beside_a_read_mark_still_refuses():
     assert read_only_problem("SHOPIFY_LIST_ORDERS", "SHOPIFY", ["readOnlyHint", "destructiveHint"]) == (
         MARKED.format(action="SHOPIFY_LIST_ORDERS", does="deletes"))
+
+
+# --------------------------------------------------------------------------- reports (16 Dec 2026)
+
+REPORTS = ["ACME_RUN_REPORT", "ACME_BATCH_RUN_REPORTS", "ACME_RUN_PIVOT_REPORT", "ACME_RUN_REALTIME_REPORT",
+           "ACME_SALES_REPORT"]
+
+
+@pytest.mark.parametrize("tags", READ_MARKS)
+@pytest.mark.parametrize("action", REPORTS)
+def test_a_report_the_provider_marks_read_only_is_a_read(action, tags):
+    assert read_only_problem(action, "ACME", tags) is None
+
+
+@pytest.mark.parametrize("tags", NO_READ_MARK)
+@pytest.mark.parametrize("action", REPORTS)
+def test_a_report_without_the_read_mark_is_refused(action, tags):
+    assert read_only_problem(action, "ACME", tags) == NO_READ_WORD.format(action=action)
+
+
+@pytest.mark.parametrize("tags, does", CHANGE_MARK)
+@pytest.mark.parametrize("action", REPORTS)
+def test_a_report_marked_as_a_change_is_refused_even_beside_the_read_mark(action, tags, does):
+    assert read_only_problem(action, "ACME", ["readOnlyHint", *tags]) == MARKED.format(action=action, does=does)
+
+
+@pytest.mark.parametrize("action, word", [
+    ("ACME_GENERATE_REPORT", "generate"), ("ACME_EXPORT_REPORT", "export"), ("ACME_DOWNLOAD_REPORT", "download"),
+    ("ACME_EMAIL_REPORT", "email"), ("ACME_SAVE_REPORT", "save"), ("ACME_REQUEST_REPORT", "request"),
+    ("ACME_QUEUE2_REPORT", "queue"), ("ACME_DELETE1_REPORT", "delete"), ("ACME_EXPORT2_REPORT", "export"),
+    ("ACME_SCHEDULE_RUN_REPORT", "schedule"), ("ACME_RUN_AND_SHARE_REPORT", "share"),
+])
+def test_a_report_that_does_more_than_run_is_refused_naming_the_word(action, word):
+    assert read_only_problem(action, "ACME", ["readOnlyHint"]) == ACTS.format(action=action, word=word)
+
+
+@pytest.mark.parametrize("action, word", [("ACME_CREATE_REPORT", "create"), ("ACME_RUN_UPDATE_REPORT", "update")])
+def test_a_report_with_a_change_verb_is_refused(action, word):
+    assert read_only_problem(action, "ACME", ["readOnlyHint"]) == CHANGES.format(action=action, word=word)
+
+
+@pytest.mark.parametrize("action", ["ACME_RUN_REPORT_TASK", "ACME_REPORT_RUN", "ACME_RUN_WORKFLOW", "ACME_RUN_QUERY"])
+def test_run_is_let_through_only_in_a_name_that_ends_with_a_report(action):
+    assert read_only_problem(action, "ACME", ["readOnlyHint"]) == ACTS.format(action=action, word="run")
 
 
 # --------------------------------------------------------------------------- the marks on their own
@@ -162,6 +321,27 @@ def test_a_lower_case_name_is_judged_and_named_in_upper_case():
         action="SHOPIFY_DELETE_ORDER", word="delete")
 
 
+# --------------------------------------------------------------------------- named reads (22 Dec 2026)
+
+
+@pytest.mark.parametrize("tags", [None, [], ["readOnlyHint"]])
+def test_the_x_profile_lookup_reads_by_its_name_with_or_without_the_read_mark(tags):
+    assert read_only_problem("TWITTER_USER_LOOKUP_ME", "TWITTER", tags) is None
+    assert read_only_problem("twitter_user_lookup_me", "TWITTER", tags) is None
+
+
+def test_a_named_read_is_still_refused_by_a_change_mark():
+    assert read_only_problem("TWITTER_USER_LOOKUP_ME", "TWITTER", ["createHint"]) == MARKED.format(
+        action="TWITTER_USER_LOOKUP_ME", does="creates")
+
+
+def test_a_name_beside_a_named_read_is_judged_as_before():
+    assert read_only_problem("TWITTER_USER_LOOKUP_ME_AND_FOLLOW", "TWITTER", ["readOnlyHint"]) == ACTS.format(
+        action="TWITTER_USER_LOOKUP_ME_AND_FOLLOW", word="follow")
+    assert read_only_problem("TWITTER_USER_LOOKUP_YOU", "TWITTER", None) == NO_READ_WORD.format(
+        action="TWITTER_USER_LOOKUP_YOU")
+
+
 # --------------------------------------------------------------------------- the lists
 
 
@@ -172,3 +352,9 @@ def test_the_lists_are_pinned():
                             "modify", "edit", "patch", "cancel", "archive", "merge", "upload", "invite", "approve",
                             "publish", "purchase", "buy", "pay", "add", "set", "mark", "move", "rename"}
     assert "download" not in READ_WORDS | READ_FORMS
+    assert READ_MARK == "readonlyhint"
+    assert {"execute", "run", "export", "sync", "test", "download", "generate", "process"} <= ACT_WORDS
+    assert ACT_WORDS.isdisjoint(CHANGE_VERBS) and ACT_WORDS.isdisjoint(READ_WORDS | READ_FORMS)
+    assert MARK_READ_WORDS == {"query", "report", "reports"}
+    assert REPORT_WORDS == {"report", "reports"} and REPORT_ACT_WORDS == {"run"}
+    assert NAMED_READS == {"TWITTER_USER_LOOKUP_ME"}

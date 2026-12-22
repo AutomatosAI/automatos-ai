@@ -25,6 +25,15 @@
  * Editing in place (D23): every component that can sit under the root `Stack` or a `Section` takes an optional
  * `width`, one of five names (catalogue.py WIDTH_PROP), never a binding. `Stack` and the record components take none.
  *
+ * A `Chart` takes an optional `colourEachBar` (12 Dec), a plain boolean, never a binding: left out is off, so every
+ * saved page draws as before. It is honoured on `bar` with one series (each bar the next of the theme's chart colours,
+ * as the parts of a whole are) and ignored on any other kind, so switching the kind away and back keeps it.
+ *
+ * More chart kinds (14 Dec 2026): a Chart's `kind` is one of fifteen (./chart-kinds.ts says what each takes); a point
+ * may carry `group` and `label`; a `Stat` takes an optional `trend`, its recent course as up to 31 points or a binding
+ * to its own feed's `/data/trend`; a `Progress` takes an optional `ring`, a plain boolean, never a binding, that draws
+ * the share as a ring. All three are optional, so every saved page reads as before.
+ *
  * A module's six record components (US-221) bind nothing. A `Button`'s `action` is A2UI's own `Action` in its event
  * form only (actions.py): one of four names, each with its closed context. Each form is an object whose one key is
  * `event`, so the library's binder hands the implementation a function that raises the event to the page's host.
@@ -65,10 +74,12 @@ import {
   STATUS_TONES,
   TABLE_COLUMNS,
   TABLE_LIMIT,
+  TABLE_PRESENTATIONS,
   TABLE_ROWS_MAX,
   TEXT_MAX,
   TILES,
   TONES_MAX,
+  TREND_POINTS_MAX,
   UNIT_MAX,
   WHERE_MAX,
   WHERE_TEXT_MAX,
@@ -113,7 +124,12 @@ export const FormatSchema = z
   .strict()
   .refine((format) => (format.style === CURRENCY_STYLE) === (format.currency !== undefined))
 
-const PointSchema = z.object({ x: z.union([text(0, POINT_X_MAX), number]), y: number }).strict()
+/**
+ * A point (catalogue.py POINT): `x` and `y`, and two optional keys every kind but these ignores: `group`, a
+ * heatmap's row or a stack's segment, and `label`, a scatter point's name. `y` is a number for every kind.
+ */
+const pointKey = z.union([text(0, POINT_X_MAX), number])
+const PointSchema = z.object({ x: pointKey, y: number, group: pointKey.optional(), label: pointKey.optional() }).strict()
 const SeriesSchema = z.object({ label, points: bindable(z.array(PointSchema).max(POINTS_MAX)) }).strict()
 const TableColumnSchema = z.object({ key: name, label, format: FormatSchema.optional() }).strict()
 const CellSchema = z.union([text(0, CELL_TEXT_MAX), number, z.boolean()])
@@ -162,6 +178,7 @@ export const StatApi = {
       change: bindable(number).optional(),
       changeLabel: label.optional(),
       good: z.enum(GOOD_DIRECTIONS).optional(),
+      trend: bindable(z.array(PointSchema).max(TREND_POINTS_MAX)).optional(),
       format: FormatSchema.optional(),
       feed: name.optional(),
       width,
@@ -178,6 +195,7 @@ export const ChartApi = {
       series: z.array(SeriesSchema).min(SERIES.min).max(SERIES.max),
       format: FormatSchema.optional(),
       feed: name.optional(),
+      colourEachBar: z.boolean().optional(),
       width,
     })
     .strict(),
@@ -192,6 +210,7 @@ export const TableApi = {
       rows: bindable(z.array(RowSchema).max(TABLE_ROWS_MAX)),
       limit: z.number().int().min(TABLE_LIMIT.min).max(TABLE_LIMIT.max).optional(),
       feed: name.optional(),
+      presentation: z.enum(TABLE_PRESENTATIONS).optional(),
       width,
     })
     .strict(),
@@ -219,6 +238,7 @@ export const ProgressApi = {
       value: bindable(number),
       of: bindable(number),
       unit: text(1, UNIT_MAX).optional(),
+      ring: z.boolean().optional(),
       format: FormatSchema.optional(),
       feed: name.optional(),
       width,

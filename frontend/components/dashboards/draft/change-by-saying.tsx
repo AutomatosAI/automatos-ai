@@ -47,7 +47,7 @@ import { tileLabelOf } from './exchanges'
 import { HeldElsewhere } from './held-elsewhere'
 import { TellAutoDock } from './tell-auto-dock'
 import { SaveRow, useSaveVersion } from './unsaved-change'
-import { useConnectedSources } from './use-connected-apps'
+import { useConnectedDatasources, useConnectedSources } from './use-connected-apps'
 import { useDraftFigures, type DraftFigures } from './use-draft-figures'
 import type { TellAuto } from './use-tell-auto'
 import { WorkingSurface } from './working-surface'
@@ -111,6 +111,7 @@ function SaveDock({ answer, tell, figures, kept }: { answer: DashboardAnswer; te
         saving={document === null || saving.saving}
         discardTitle={DISCARD_CHANGES_TITLE}
         discardLine={DISCARD_CHANGES_LINE}
+        aiDrafted={tell.held.chatId !== null}
         onDiscard={tell.discard}
         onSave={() => {
           tell.sentences.keep(false)
@@ -162,6 +163,7 @@ export function ChangeBySaying(props: ChangeBySayingProps) {
   }, [document, retain])
   const value = useBarTile(tile, tell, view)
   const apps = useConnectedSources().data ?? []
+  const datasources = useConnectedDatasources().data ?? []
   return (
     <div className="flex flex-col gap-4" data-testid="change-by-saying">
       {tell.outcome !== null && <Said>{tell.outcome}</Said>}
@@ -178,7 +180,7 @@ export function ChangeBySaying(props: ChangeBySayingProps) {
         sentences={sentences}
         attached={attached}
         labelOf={(id) => tileLabelOf(document, id)}
-        chips={exampleChips(document, attached.ids, apps)}
+        chips={exampleChips(document, attached.ids, apps, datasources)}
         legend={view.legend}
         canAttach={editing === null && document !== null && document.createSurface.components.some(isTile)}
         onSend={sendOf(tell, editing)}

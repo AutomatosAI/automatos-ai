@@ -19,7 +19,8 @@
 * ``theme_looks``: a member's saved looks for one theme in one workspace.
 * ``theme_opt_ins``: a member's opt-in to run one private package version.
 * ``theme_workspace_settings``: one row per workspace (the PRD §5 admin controls).
-  ``private_uploads`` NULL means the edition default.
+  ``private_uploads`` NULL means the edition default. ``studio_look`` and ``studio_look_locks``
+  (PRD-301) hold the workspace's Studio look and its locks, NULL for plain Studio and no lock.
 * ``theme_revocations``: a digest, or a theme id with an optional version range,
   marked ``warn`` or ``disable``. ``origin`` is ``local`` (written here) or ``feed``
   (pulled from the hosted revocation feed under the hosted row's id). At most one live
@@ -33,7 +34,8 @@ JSON columns are ``JSON().with_variant(JSONB(), "postgresql")`` and id columns t
 portable ``Uuid``, so the tables also build under SQLite in the unit tests. The
 ``prd261_themes`` migration creates the first nine, ``prd261_revocation_feed`` adds
 ``theme_revocations.origin``, its live-local unique index and ``theme_revocation_sync``,
-``prd270_w1_cloud_sync`` adds ``theme_packages.source`` and its CHECK, and
+``prd270_w1_cloud_sync`` adds ``theme_packages.source`` and its CHECK,
+``prd301_studio_look_20261212`` adds ``theme_workspace_settings.studio_look`` and ``studio_look_locks``, and
 ``tests/test_prd261_theme_models.py`` holds the migrations and the models together.
 """
 
@@ -346,7 +348,7 @@ class ThemeOptIn(Base):
 
 
 class ThemeWorkspaceSettings(Base):
-    """One workspace's theme settings: private uploads, member choice, who may install."""
+    """One workspace's theme settings: private uploads, member choice, who may install, its Studio look."""
 
     __tablename__ = "theme_workspace_settings"
     __table_args__ = (
@@ -364,6 +366,9 @@ class ThemeWorkspaceSettings(Base):
         String(THEME_ROLE_LENGTH), nullable=False,
         default=THEME_INSTALL_ROLE_DEFAULT, server_default=THEME_INSTALL_ROLE_DEFAULT,
     )
+    # PRD-301 (prd301_studio_look): the workspace's Studio look (NULL: plain Studio) and the groups it locks.
+    studio_look = Column(_json_type())
+    studio_look_locks = Column(_json_type())
     updated_by = _user_column("SET NULL")
     created_at = _created_at()
     updated_at = _updated_at()

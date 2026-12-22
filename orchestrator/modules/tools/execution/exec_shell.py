@@ -293,8 +293,11 @@ def _run_ssh_command(
     }
 
     logger.info(
-        f"[ssh_execute] {username}@{host} exit_code={exit_code} "
-        f"in {duration_ms}ms stdout_len={len(stdout_text)} stderr_len={len(stderr_text)}"
+        "[ssh_execute] exit_code=%s in %sms stdout_len=%s stderr_len=%s",
+        exit_code,
+        duration_ms,
+        len(stdout_text),
+        len(stderr_text),
     )
     return result
 
@@ -395,8 +398,10 @@ async def execute_ssh(
         }
 
     logger.info(
-        f"[ssh_execute] {username}@{host}:{port} command='{command[:80]}...' "
-        f"agent={agent_id} timeout={timeout}s"
+        "[ssh_execute] agent=%s timeout=%ss credential_id=%s",
+        agent_id,
+        timeout,
+        credential_id,
     )
 
     t0 = time.time()

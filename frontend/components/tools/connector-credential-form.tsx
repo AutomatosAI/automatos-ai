@@ -5,12 +5,14 @@
  *
  * Lets workspace admins create direct-auth credentials (GitHub App, GitHub PAT,
  * Generic API key, HTTP Basic, mTLS client cert, AWS IAM workload identity)
- * directly inside Tools & Integrations without leaving the page.
+ * directly inside Tools & Integrations without leaving the page. Saving goes through step-up
+ * (`useCredentialRequests`): a hosted person whose sign-in is old confirms it's them.
  */
 import { useState, type CSSProperties, type FormEvent } from 'react'
 import { KeyRound } from 'lucide-react'
 
-import { createCredential, getCredentialTypeByName } from '@/lib/api/credentials'
+import { useCredentialRequests } from '@/components/shared/credentials/use-credential-requests'
+import { getCredentialTypeByName } from '@/lib/api/credentials'
 
 interface FieldSpec {
   readonly key: string
@@ -202,6 +204,7 @@ export function ConnectorCredentialForm({ onCreated, onCancel }: Props) {
   const [values, setValues] = useState<Record<string, string>>(() => defaultsFor(DIRECT_AUTH_DRIVERS[0]))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const { create } = useCredentialRequests()
 
   const spec = DIRECT_AUTH_DRIVERS.find((d) => d.typeName === driverName) ?? DIRECT_AUTH_DRIVERS[0]
 
@@ -223,7 +226,7 @@ export function ConnectorCredentialForm({ onCreated, onCancel }: Props) {
     setError(null)
     try {
       const credType = await getCredentialTypeByName(spec.typeName)
-      await createCredential({
+      await create({
         name: trimmedName,
         credential_type_id: credType.id,
         credential_data: built.payload,

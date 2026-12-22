@@ -18,6 +18,8 @@
  * - `from`: the draft the screen has just put in the store (a change made by hand, kept as the unsaved change before
  *   the sentence is sent). The sentence starts from it: Undo, Stop and a failure put it back, and the marks compare
  *   with it. The store's change is not read back until the next render, so it is handed over here.
+ * - The request is told the document waiting unsaved before the sentence (`from`, or the draft held for this screen),
+ *   or null when only the shown version is drawn, so an open dashboard can send it with the sentence.
  */
 import { useRef, useState } from 'react'
 
@@ -39,8 +41,17 @@ export interface SentencesInput {
   readonly held: HeldDraft | null
   /** The document drawn when nothing is held here: the shown version, or null for a new dashboard. */
   readonly base: PageMessage | null
-  /** The request for a sentence, the tiles attached to it, the chat it continues and the document it starts from. */
-  readonly request: (sentence: string, tileIds: readonly string[], chatId: string | null, document: PageMessage | null) => DescribeRequest
+  /**
+   * The request for a sentence, the tiles attached to it, the chat it continues, the document it starts from, and the
+   * document waiting unsaved before it (the held draft's, or null when only the shown version is drawn).
+   */
+  readonly request: (
+    sentence: string,
+    tileIds: readonly string[],
+    chatId: string | null,
+    document: PageMessage | null,
+    waiting: PageMessage | null,
+  ) => DescribeRequest
 }
 
 export interface Sentences {
@@ -95,7 +106,8 @@ export function useSentences(input: SentencesInput): Sentences {
     setExchanges((list) => [...keptOpen(list), startedExchange(started, tileIds)])
     field.setText('')
     const since = holding.mark()
-    const end = await turn.start(input.request(sentence, tileIds, held?.chatId ?? chatId, started.beforeDocument), holding.put)
+    const waiting = held === null ? null : started.beforeDocument
+    const end = await turn.start(input.request(sentence, tileIds, held?.chatId ?? chatId, started.beforeDocument, waiting), holding.put)
     if (holding.mark() !== since) return null
     setChatId(end.chatId)
     // "Nothing was added" where there was something to add to: a draft held, or the shown version.

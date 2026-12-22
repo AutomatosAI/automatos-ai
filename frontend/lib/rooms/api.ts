@@ -15,6 +15,7 @@ import type {
   Room,
   RoomKindCrewDetail,
   RoomKindOption,
+  RoomMessagePart,
   RoomMessagesPage,
   RoomSearchResult,
   RoomSummary,
@@ -182,6 +183,8 @@ export interface AgentReply {
   readonly createdAt: string | null
   /** The start of the reply's text, as the room previews it. */
   readonly excerpt: string
+  /** Sanitized message parts (text, reasoning, narration, receipts) for inline expansion. */
+  readonly parts?: readonly RoomMessagePart[]
 }
 
 /** One page of an agent's replies; `nextBefore` pages further back while `hasMore`. */

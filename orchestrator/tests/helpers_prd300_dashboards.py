@@ -5,19 +5,24 @@
   board numbers (no database needed to allow it), ``tool_feed`` a feed of a connected app's read action.
 * ``with_feeds`` gives the feed definitions a stored document declares.
 * ``client_factory`` is a small app with the dashboard routes, ``ctx`` standing in for the request context.
+  ``stand_in_gates`` does the same for the routes a server key may call too (15 Dec 2026), whose gate reads the
+  request itself: a person meets the real workspace permission, a key the scopes it is given.
 * ``url`` builds a dashboard route's address; ``audit_rows`` reads the dashboard audit rows of a workspace;
   ``make_one`` makes a dashboard through the route.
 """
 from __future__ import annotations
 
-from typing import Any, Callable, Dict, List, Mapping, Optional
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from api import dashboards as dashboards_api
+from api import dashboards_common as common
 from core.auth.hybrid import get_request_context_hybrid
+from core.auth.server_key_gate import KEY_SCOPE_MARKER_ATTR, is_server_key
+from core.auth.workspace_permission import PERMISSION_MARKER_ATTR, require_workspace_permission
 from core.database.database import get_db
 
 CATALOG_ID = "https://automatos.app/a2ui/catalogs/pages/v1/catalog.json"
@@ -79,14 +84,36 @@ def audit_rows(db, ws) -> List[tuple]:
         "WHERE workspace_id = CAST(:ws AS uuid) AND resource_type = 'dashboard' ORDER BY id"), {"ws": str(ws)})]
 
 
-def client_factory(db) -> Callable[[Any], TestClient]:
-    """``make(ctx)``: a client on the dashboard routes, ``ctx`` standing in for the request context."""
+def _stand_in(gate: Callable, ctx: Any, key_scopes: Tuple[str, ...]) -> Callable:
+    """``gate`` with ``ctx`` as the caller it would sign in: the real member gate for a person, the scope for a key."""
+    member_gate, scope = require_workspace_permission(getattr(gate, PERMISSION_MARKER_ATTR)), getattr(
+        gate, KEY_SCOPE_MARKER_ATTR)
 
-    def make(ctx) -> TestClient:
+    def allowed(request: Request, db: Any = Depends(get_db)) -> Any:
+        if not is_server_key(ctx):
+            return member_gate(request, ctx=ctx, db=db)
+        if scope not in key_scopes:
+            raise HTTPException(status_code=403, detail=f"The key does not hold {scope}")
+        return ctx
+
+    return allowed
+
+
+def stand_in_gates(app: FastAPI, ctx: Any, key_scopes: Tuple[str, ...] = ()) -> None:
+    """Let ``ctx`` stand in for the caller on the routes a member or a server key may call."""
+    for gate in (common.READS, common.MANAGER_READS, common.WRITES):
+        app.dependency_overrides[gate] = _stand_in(gate, ctx, key_scopes)
+
+
+def client_factory(db) -> Callable[..., TestClient]:
+    """``make(ctx, key_scopes=())``: a client on the dashboard routes, ``ctx`` standing in for the request context."""
+
+    def make(ctx, key_scopes: Tuple[str, ...] = ()) -> TestClient:
         app = FastAPI()
         app.include_router(dashboards_api.router)
         app.dependency_overrides[get_db] = lambda: db
         app.dependency_overrides[get_request_context_hybrid] = lambda: ctx
+        stand_in_gates(app, ctx, key_scopes)
         return TestClient(app)
 
     return make

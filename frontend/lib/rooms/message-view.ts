@@ -10,11 +10,12 @@
  * ("replied to" when the ask was refused or timed out). Everything else is an ordinary message (`kind: 'message'`,
  * `line: null`), as in Wave 1: a person's message, an agent's reply to a person, and a reply whose ask is not loaded.
  */
-import type { ChatMessage, Receipt } from '@/types'
+import type { ChatMessage, Receipt, TurnGrillMeCard } from '@/types'
+import { grillMeCardOfParts } from '@/lib/chat/grill-me-card-part'
 import { receiptsOf } from '@/lib/chat/receipts'
 import { ANSWERED, ASKED, REPLIED_TO, UNANSWERED_STATES, askReason, askStateLabel } from './ask-copy'
 import { FORMER_MEMBER, REMOVED_MESSAGE } from './constants'
-import type { RoomAuthor, RoomMessage, RoomMessagePart } from './types'
+import type { MemberType, RoomAuthor, RoomMessage, RoomMessagePart } from './types'
 
 export type AuthorKind = 'person' | 'agent' | 'former'
 
@@ -46,6 +47,9 @@ export interface ReplyView {
 export interface RoomMessageView {
   readonly id: string
   readonly removed: boolean
+  /** Null on a removed message or former member. */
+  readonly authorId: number | null
+  readonly authorType: MemberType | null
   /** Null on a removed message. */
   readonly authorName: string | null
   readonly authorKind: AuthorKind | null
@@ -59,6 +63,8 @@ export interface RoomMessageView {
   readonly receipts?: readonly Receipt[]
   /** Live receipts warning lines shown above the reply text. */
   readonly receiptsAbove?: readonly string[]
+  /** PRD-306: the interview an agent's saved message asked; none on a reply still being written. */
+  readonly grillMe?: TurnGrillMeCard
   readonly createdAt: string | null
   readonly replyTo: ReplyView | null
   readonly pending: boolean
@@ -118,6 +124,11 @@ export function messageReceipts(parts: readonly RoomMessagePart[]): readonly Rec
 function cut(text: string, limit: number): string {
   const flat = text.replace(/\s+/g, ' ').trim()
   return flat.length <= limit ? flat : `${flat.slice(0, limit - 1)}${ELLIPSIS}`
+}
+
+/** Single-line truncated preview for a reply banner. */
+export function replyPreview(text: string): string {
+  return cut(text, REPLY_PREVIEW_MAX)
 }
 
 function replyView(replyTo: string | null, byId: ReadonlyMap<string, ShownMessage>): ReplyView | null {
@@ -180,6 +191,8 @@ export function toMessageView(
     return {
       ...base,
       removed: true,
+      authorId: null,
+      authorType: null,
       authorName: null,
       authorKind: null,
       mine: false,
@@ -194,9 +207,12 @@ export function toMessageView(
   const author = authorOf(message)
   const mine = me !== null && message.author?.type === 'user' && message.author.id === me
   const receipts = messageReceipts(message.parts)
+  const grillMe = author.kind === 'agent' && !base.pending ? grillMeCardOfParts(message.parts, message.id) : undefined
   return {
     ...base,
     removed: false,
+    authorId: message.author?.id ?? null,
+    authorType: message.author?.type ?? null,
     authorName: author.name,
     authorKind: author.kind,
     mine,
@@ -204,6 +220,7 @@ export function toMessageView(
     reasoning: messageReasoning(message.parts),
     narration: messageNarration(message.parts),
     ...(receipts !== undefined ? { receipts } : {}),
+    ...(grillMe ? { grillMe } : {}),
     ...(message.receiptsAbove ? { receiptsAbove: message.receiptsAbove } : {}),
     replyTo: replyView(message.replyTo, byId),
     ...lineOf(message, byId),

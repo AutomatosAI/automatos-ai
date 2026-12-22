@@ -192,12 +192,12 @@ export function HumanInteractionChat({ workflowId, isExecuting }: HumanInteracti
             className="flex-1"
             disabled={!isExecuting}
           />
-          <Button
+          <Button aria-label="Send message"
             onClick={handleSendMessage}
             disabled={!inputValue.trim() || !isExecuting}
             size="icon"
           >
-            <Send className="w-4 h-4" />
+            <Send className="w-4 h-4" aria-hidden="true" />
           </Button>
         </div>
         {messages.filter(m => m.status === 'pending').length > 0 && (

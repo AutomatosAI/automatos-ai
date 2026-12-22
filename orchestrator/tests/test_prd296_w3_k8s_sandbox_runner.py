@@ -2,9 +2,7 @@
 
 from __future__ import annotations
 
-import importlib.util
 import json
-import sys
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from uuid import UUID, uuid4
@@ -16,6 +14,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from config import config
+from tests.helpers_sandbox_runner import load_runner_module
 from core.models.credentials import CredentialAuditLog
 from core.models.sandbox_git_grants import SandboxGitGrant
 from core.models.sandbox_sessions import STATUS_ACTIVE, STATUS_DESTROYED, SandboxSession
@@ -30,14 +29,7 @@ _PINNED_IMG = "ghcr.io/automatosai/sandbox-python@sha256:" + "a" * 64
 
 
 def _load_runner_module(name: str):
-    path = _RUNNER_DIR / f"{name}.py"
-    mod_name = f"sandbox_runner_{name}"
-    spec = importlib.util.spec_from_file_location(mod_name, path)
-    assert spec is not None and spec.loader is not None
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[mod_name] = mod
-    spec.loader.exec_module(mod)
-    return mod
+    return load_runner_module(name)
 
 
 class _FakeK8sExecBridge:

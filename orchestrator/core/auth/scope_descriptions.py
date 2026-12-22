@@ -32,6 +32,8 @@ from core.auth.scopes import (
     CODING_SANDBOX_READ,
     CODING_SANDBOX_WRITE,
     CONFIGURATION_READ,
+    DASHBOARDS_READ,
+    DASHBOARDS_WRITE,
     DELIVERABLES_READ,
     DELIVERABLES_WRITE,
     DISCOVERY_READ,
@@ -58,6 +60,9 @@ from core.auth.scopes import (
     RECORDS_READ,
     RECORDS_WRITE,
     REPORTS_WRITE,
+    ROOMS_MANAGE,
+    ROOMS_POST,
+    ROOMS_READ,
     ROUTING_READ,
     SCHEDULING_READ,
     SCHEDULING_WRITE,
@@ -313,6 +318,26 @@ SCOPE_WORDS: Mapping[str, ScopeWords] = MappingProxyType({
         "Routing: Read",
         "Read the workspace's active routing rules: what each matches and the agent or Playbook it sends messages "
         "to.", False),
+    ROOMS_READ: ScopeWords(
+        "Rooms: Read",
+        "Read a product room, its members and its messages, for an end user who is a member of it. Never a room "
+        "of the workspace's people.", False),
+    ROOMS_POST: ScopeWords(
+        "Rooms: Post",
+        "Post an end user's message in a product room they are a member of, and ask an agent member to post once. "
+        "The agents answer in front of every member.", True),
+    ROOMS_MANAGE: ScopeWords(
+        "Rooms: Manage",
+        "Make, change and delete product rooms: add and remove end users and lean agents, and rename an end user "
+        "in a room.", True),
+    DASHBOARDS_READ: ScopeWords(
+        "Dashboards: Read",
+        "Read the workspace's dashboards, their history, how each feed is doing and what a feed can read. Field "
+        "names and types, never a figure.", False),
+    DASHBOARDS_WRITE: ScopeWords(
+        "Dashboards: Write",
+        "Make and change dashboards, and try a feed, which reads a connected app. A save is shown at once, unless "
+        "the install holds page changes for approval. Deleting one waits for a person's approval.", True),
 })
 
 

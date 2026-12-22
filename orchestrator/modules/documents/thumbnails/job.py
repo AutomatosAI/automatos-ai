@@ -111,8 +111,13 @@ def _draw(output: Output, render: Callable[[bytes, str], bytes]) -> Dict[str, An
     if data is None:
         logger.info("[F353] no thumbnail for %s: its file %s was not found", output.id, output.file_path)
         return {}
+    from core.utils.optional_deps import OptionalCapabilityUnavailable
+
     try:
         png = render(data, output.ext)
+    except OptionalCapabilityUnavailable as e:
+        logger.info("[F353] thumbnail render skipped for %s (%s): %s", output.id, output.file_path, e)
+        return {"failed": str(e)[:MAX_FAILURE_CHARS], "at": _now()}
     except ThumbnailError as e:
         logger.warning("[F353] thumbnail render failed for %s (%s): %s", output.id, output.file_path, e)
         return {"failed": str(e)[:MAX_FAILURE_CHARS], "at": _now()}

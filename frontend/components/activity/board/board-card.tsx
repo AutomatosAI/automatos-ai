@@ -93,7 +93,7 @@ function BoardCardFace({ task, provided, isDragging, onOpen, onDelete, canAct }:
         'group glass-card card-glow rounded-lg p-3 mb-2 transition-shadow',
         canAct ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer',
         'border-l-2',
-        isDragging && 'shadow-lg shadow-primary/10 ring-1 ring-primary/20',
+        isDragging && 'shadow-[0_10px_15px_-3px_hsl(var(--primary)/0.1),0_4px_6px_-4px_hsl(var(--primary)/0.1)] ring-1 ring-primary/20',
         isBlocked && 'border-l-destructive bg-destructive/5',
         isFailed && !isBlocked && 'border-l-destructive',
         !isFailed && !isBlocked && `border-l-[${priorityConf.color}]`,
@@ -183,9 +183,9 @@ function CardTopRow({ task, onDelete }: Pick<BoardCardProps, 'task' | 'onDelete'
               onDelete(task.id)
             }}
             className="opacity-0 group-hover:opacity-100 transition-opacity p-0.5 rounded hover:bg-destructive/10"
-            title="Delete task"
+            title="Delete task" aria-label="Delete task"
           >
-            <Trash2 className="w-3 h-3 text-muted-foreground hover:text-destructive" />
+            <Trash2 className="w-3 h-3 text-muted-foreground hover:text-destructive" aria-hidden="true" />
           </button>
         )}
       </div>

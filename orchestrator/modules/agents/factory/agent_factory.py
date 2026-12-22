@@ -226,6 +226,57 @@ class AgentRuntime:
 # AgentFactory
 # ---------------------------------------------------------------------------
 
+def _build_field_caller_context(context: Optional[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """Derive server-trusted caller_context from an AgentFactory ``context`` dict (PRD-229/193/297/311)."""
+    out = {"field_context": context} if context and (context.get("field_id") or context.get("run_id")) else None
+    if context and context.get("source") == "board_task" and context.get("task_id") is not None:
+        out = {**(out or {}), "board_task_id": context.get("task_id")}
+    if context and isinstance(context.get("caller_context"), dict):
+        out = {**(out or {}), **context["caller_context"]}
+    return out
+
+
+def _format_agent_tool_result(name: str, raw: Any) -> Dict[str, Any]:
+    """Fence external tool outputs (telemetry/partner/MCP/Composio) on unattended runs (PRD-295/311).
+
+    - Telemetry, Partner, and MCP results route through ``ToolResultFormatter.format_for_llm`` (which preserves
+      their full bounded payloads and applies ``@fences_external_tool_output``).
+    - Upstream Composio responses (carrying ``EXTERNAL_SOURCE_KEY`` / ``composio_action`` / ``composio_direct``)
+      serialize their full JSON payload and wrap with ``fence_external_tool_output`` so per-action SDK tools
+      (e.g. ``TAVILY_SEARCH``) never lose ``raw["data"]`` or suffer preview truncation.
+    - Internal tools and local pre-egress refusals/confirmations (no external-origin marker) stay unfenced JSON.
+    """
+    from modules.tools.formatting.result_formatter import ToolResultFormatter
+    from modules.tools.partner.answer import PARTNER_KEY
+    from modules.tools.telemetry.actions import TELEMETRY_TOOL_NAMES
+    from modules.tools.untrusted_output import (
+        EXTERNAL_SOURCE_KEY,
+        MCP_KEY,
+        external_source_for_result,
+        fence_external_tool_output,
+    )
+
+    if isinstance(raw, dict) and (name in TELEMETRY_TOOL_NAMES or PARTNER_KEY in raw or MCP_KEY in raw):
+        if external_source_for_result(raw, name) is not None:
+            return {
+                "success": bool(raw.get("success", True)),
+                "llm_context": ToolResultFormatter.format_for_llm(raw, name),
+                "raw_result": raw,
+            }
+    if isinstance(raw, dict) and (
+        raw.get(EXTERNAL_SOURCE_KEY) or raw.get("composio_action") or raw.get("composio_direct")
+    ):
+        payload = {k: v for k, v in raw.items() if k != EXTERNAL_SOURCE_KEY}
+        body = json.dumps(payload, default=str, ensure_ascii=False)
+        source = str(raw.get(EXTERNAL_SOURCE_KEY) or "composio")
+        return {
+            "success": bool(raw.get("success", raw.get("successful", True))),
+            "llm_context": fence_external_tool_output(body, source=source, tool_name=name),
+            "raw_result": raw,
+        }
+    return {"success": True, "llm_context": json.dumps(raw), "raw_result": raw}
+
+
 class AgentFactory:
     """
     Creates and manages user-defined agents.
@@ -552,10 +603,12 @@ class AgentFactory:
             workload_identity=is_workload_identity(resolved),
         )
 
-        # Bedrock uses IAM auth. On the pod's role (PRD-278) the server holds no secret to give.
+        # Bedrock uses IAM auth for platform credentials. A workspace's own key carries no server
+        # secret and keeps its saved region (#1173); on the pod's role (PRD-278) there is no secret.
         if effective_provider in ("aws_bedrock", "bedrock"):
-            llm_config.secret_key = None if config.AWS_USE_WORKLOAD_IDENTITY else config.AWS_SECRET_ACCESS_KEY
-            llm_config.base_url = config.AWS_REGION or "us-east-1"
+            no_server_secret = resolved.is_byok or config.AWS_USE_WORKLOAD_IDENTITY
+            llm_config.secret_key = None if no_server_secret else config.AWS_SECRET_ACCESS_KEY
+            llm_config.base_url = getattr(resolved, "base_url", None) or config.AWS_REGION or "us-east-1"
 
         self.logger.info(
             f"Creating LLM manager for {agent_name or 'agent'}: "
@@ -755,17 +808,16 @@ class AgentFactory:
     ) -> Dict[str, Any]:
         """The agent's LLM config: its own model_config → the forced or
         orchestrator tier from settings, then the orchestrator-seat policy. Sized for
-        ``workspace_id``'s calls (PRD-285 §5.4). On the orchestrator seat it carries Auto's
-        thinking level, which only a workspace's own Auto row has (PRD-293 US-204, D26)."""
+        ``workspace_id``'s calls (PRD-285 §5.4). It carries the agent's own thinking level, on
+        the seat or off it: Auto's and every other agent's (PRD-293 US-204, D26 as amended 18 Dec 2026)."""
+        from core.thinking_level import stored_thinking_level
+
         llm_config_dict = self._tier_llm_config(
             db_agent, agent_id, use_orchestrator_llm, force_llm_tier, workspace_id=workspace_id)
         is_auto = getattr(db_agent, "name", "") == "Auto" and bool(getattr(db_agent, "is_system_agent", False))
-        if not (use_orchestrator_llm or force_llm_tier == "orchestrator_llm" or is_auto):
-            return llm_config_dict
-        from services.orchestrator_auto_agent import auto_thinking_level
-
-        seated = self._seat_policy_config(db_agent, agent_id, llm_config_dict)
-        return {**seated, "thinking_level": auto_thinking_level(db_agent)}
+        if use_orchestrator_llm or force_llm_tier == "orchestrator_llm" or is_auto:
+            llm_config_dict = self._seat_policy_config(db_agent, agent_id, llm_config_dict)
+        return {**llm_config_dict, "thinking_level": stored_thinking_level(db_agent)}
 
     def _settings_tier_config(self, tier_config: Dict[str, Any], agent_llm_config: Dict[str, Any]) -> Dict[str, Any]:
         """An agent on the orchestrator tier from settings (its own temperature wins)."""
@@ -927,7 +979,7 @@ class AgentFactory:
         provider_str, model_id_str, resolved = await self._activation_key(
             llm_config_dict, db_agent.name, effective_ws_id,
         )
-        llm_config = await with_thinking_level_async(LLMConfig(  # Auto's level, off the loop (PRD-293 US-204)
+        llm_config = await with_thinking_level_async(LLMConfig(  # the agent's level, off the loop (PRD-293 US-204)
             provider=stored_provider_enum(provider_str),
             model=model_id_str,
             base_url=workload_identity_region(
@@ -1131,25 +1183,44 @@ class AgentFactory:
         the run is one ask unless it runs inside one already (a sub-agent of a
         chat turn); its calls are metered at their real cost.
         """
+        from core.llm.task_token_budget import (
+            TaskTokenBudgetExceededError,
+            prior_execution_tokens_own_session,
+            token_budget_scope,
+        )
         from core.llm.usage_context import execution_ref_for_context, lane_for_context, usage_scope
         from services.credits.asks import LANE_AGENT_RUN, ask_scope, is_background_lane
         from services.credits.routing import is_credit_stop
 
         lane = lane_for_context(context)
+        exec_ref = execution_ref_for_context(context)
+        raw_cap = context.get("token_budget_cap") if isinstance(context, dict) else None
+        cap = raw_cap if isinstance(raw_cap, int) and not isinstance(raw_cap, bool) and raw_cap > 0 else None
+        initial_used = 0
+        if cap is not None:
+            raw_prior = context.get("token_budget_initial_used") if isinstance(context, dict) else None
+            if isinstance(raw_prior, int) and not isinstance(raw_prior, bool) and raw_prior >= 0:
+                initial_used = raw_prior
+            else:
+                ws_id = agent_runtime.workspace_id or (context.get("workspace_id") if isinstance(context, dict) else None)
+                if ws_id is not None and exec_ref:
+                    initial_used = await asyncio.to_thread(prior_execution_tokens_own_session, ws_id, exec_ref)
         with usage_scope(
             request_type=lane,
-            execution_id=execution_ref_for_context(context),
+            execution_id=exec_ref,
             agent_id=agent_runtime.agent_id,
             workspace_id=agent_runtime.workspace_id,
         ), ask_scope(lane or LANE_AGENT_RUN, workspace_id=agent_runtime.workspace_id,
-                     background=is_background_lane(lane)):
+                     background=is_background_lane(lane)), token_budget_scope(cap, initial_used=initial_used):
             try:
                 agent_runtime = await self._runtime_for_funding(agent, agent_runtime, workspace_dir)
+                return await run(agent_runtime)
+            except TaskTokenBudgetExceededError as exc:
+                return {"status": "error", "error": str(exc), "error_code": exc.error_code}
             except Exception as exc:
                 if not is_credit_stop(exc):
                     raise
                 return {"status": "error", "error": str(exc), "error_code": exc.error_code}
-            return await run(agent_runtime)
 
     async def _runtime_for_funding(self, agent, agent_runtime: AgentRuntime, workspace_dir) -> AgentRuntime:
         """PRD-265: a cached runtime keeps the key it was activated with. When that
@@ -1189,6 +1260,8 @@ class AgentFactory:
 
             # System prompt: explicit OR ContextService
             context_result = None  # Populated when ContextService builds the prompt
+            _field_caller_context = _build_field_caller_context(context)
+            from modules.tools.telemetry.offer import telemetry_offer_context
 
             if system_prompt:
                 messages.append({"role": "system", "content": system_prompt})
@@ -1206,17 +1279,18 @@ class AgentFactory:
                     # into context_result.messages would be discarded. Resolution happens
                     # below after the user prompt is appended — single chokepoint for
                     # both system_prompt-bypass and ContextService paths.
-                    context_result = await ContextService(self.db_session).build_context(
-                        mode=mode,
-                        agent=db_agent,
-                        workspace_id=agent_runtime.workspace_id,
-                        task_description=prompt,
-                        # Narrow the dispatcher enum to task-relevant actions —
-                        # without a query this lane shipped all 137 every run.
-                        query=prompt,
-                        conversation=conversation,
-                        llm_manager=agent_runtime.llm_manager,  # PRD-285 §5.5: sized to its own model
-                    )
+                    with telemetry_offer_context(_field_caller_context):
+                        context_result = await ContextService(self.db_session).build_context(
+                            mode=mode,
+                            agent=db_agent,
+                            workspace_id=agent_runtime.workspace_id,
+                            task_description=prompt,
+                            # Narrow the dispatcher enum to task-relevant actions —
+                            # without a query this lane shipped all 137 every run.
+                            query=prompt,
+                            conversation=conversation,
+                            llm_manager=agent_runtime.llm_manager,  # PRD-285 §5.5: sized to its own model
+                        )
                     # PRD-201 S4: carry the assembler's cache-stable prefix on the
                     # system message so the Anthropic client can place its
                     # cache_control breakpoint there. Non-Anthropic providers
@@ -1254,12 +1328,13 @@ class AgentFactory:
                 # back to the full enum if SEMANTIC_TOOL_ROUTING is off,
                 # the prompt is empty, or ranking fails. Awaited on this
                 # loop — never bridged through a helper thread.
-                tool_schemas = await get_tools_for_agent_async(
-                    agent_id=agent_runtime.agent_id,
-                    db_session=self.db_session,
-                    workspace_id=agent_runtime.workspace_id,
-                    query=prompt,
-                )
+                with telemetry_offer_context(_field_caller_context):
+                    tool_schemas = await get_tools_for_agent_async(
+                        agent_id=agent_runtime.agent_id,
+                        db_session=self.db_session,
+                        workspace_id=agent_runtime.workspace_id,
+                        query=prompt,
+                    )
 
             # F155: a task run under the widget mark (a widget-born mission's) is
             # offered only what the widget key's scopes allow and none of the
@@ -1378,35 +1453,7 @@ class AgentFactory:
                     # PRD-178 S1 (F020): thread the calling task's field context
                     # so PlatformActionExecutor binds field tools to THIS run's
                     # field_id — never a `.first()` guess over concurrent missions.
-                    # PRD-229: also thread it when the context carries the calling
-                    # task/run identity (run_id) even without a field, so
-                    # ask_orchestrator can resolve its subject from server context.
-                    _field_caller_context = (
-                        {"field_context": context}
-                        if context and (context.get("field_id") or context.get("run_id"))
-                        else None
-                    )
-                    # PRD-193 S1/S4 (P2-12): a confirmation ask fired on a
-                    # board-task run must link its grant back to the task
-                    # (details.board_task_id), so the grant API's existing
-                    # board re-queue resumes the run into the now-active
-                    # grant. api/board_tasks passes source/task_id in context.
-                    if (
-                        context
-                        and context.get("source") == "board_task"
-                        and context.get("task_id") is not None
-                    ):
-                        _field_caller_context = {
-                            **(_field_caller_context or {}),
-                            "board_task_id": context.get("task_id"),
-                        }
-                    # PRD-297 US-401: carry the confirming person's server-built caller_context
-                    # through board-task runs so every tool runs with that person's permissions.
-                    if context and isinstance(context.get("caller_context"), dict):
-                        _field_caller_context = {
-                            **(_field_caller_context or {}),
-                            **context["caller_context"],
-                        }
+                    # _field_caller_context built above before tool loading (PRD-229/193/297/311)
 
                     async def _agent_tool_cb(name, args, call_id, ws_id):
                         # PRD-201 S5: the Anthropic memory tool is client-executed —
@@ -1458,11 +1505,7 @@ class AgentFactory:
                                 workspace_id=ws_id,
                                 caller_context=_cb_caller_context,
                             )
-                            return {
-                                "success": True,
-                                "llm_context": json.dumps(raw),
-                                "raw_result": raw,
-                            }
+                            return _format_agent_tool_result(name, raw)
                         except Exception as tool_err:
                             self.logger.error(f"    [TRACE] {name} failed: {tool_err}")
                             return {
@@ -1624,6 +1667,12 @@ class AgentFactory:
                         last_error = "Empty response from LLM"
 
                 except Exception as e:
+                    from core.llm.task_token_budget import TaskTokenBudgetExceededError
+                    from services.credits.routing import is_credit_stop
+
+                    if isinstance(e, TaskTokenBudgetExceededError) or is_credit_stop(e):
+                        agent_runtime.lifecycle_state = AgentLifecycle.ACTIVE
+                        raise
                     last_error = str(e)
                     self.logger.warning(f"Attempt {attempt + 1} failed: {last_error}")
                     if attempt < max_retries - 1:
@@ -1649,6 +1698,11 @@ class AgentFactory:
 
         except Exception as e:
             agent_runtime.lifecycle_state = AgentLifecycle.ACTIVE
+            from core.llm.task_token_budget import TaskTokenBudgetExceededError
+            from services.credits.routing import is_credit_stop
+
+            if isinstance(e, TaskTokenBudgetExceededError) or is_credit_stop(e):
+                raise
             self.logger.error(f"Task execution error: {e}")
             from core.llm.credit import plain_failure
 

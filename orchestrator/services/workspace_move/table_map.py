@@ -67,7 +67,6 @@ _MOVED = (
     moved("kb_images", KNOWLEDGE, "Images extracted into knowledge items.", derived_columns=("visual_embedding",)),
     moved("kb_tables", KNOWLEDGE, "Tables extracted into knowledge items."),
     moved("kb_entities", KNOWLEDGE, "Knowledge Graph entities (Automatos Cloud's schema)."),
-    moved("kb_types", KNOWLEDGE, "Knowledge item types (Automatos Cloud's schema)."),
     moved("entity_relationships", KNOWLEDGE, "Knowledge Graph relationships (Automatos Cloud's schema)."),
     moved("workspace_graphs", KNOWLEDGE, "The workspace's Knowledge Graph files."),
     # ── Memory ──────────────────────────────────────────────────────────────
@@ -113,6 +112,7 @@ _REBUILT = "Rebuilt on the target when it re-indexes the documents from their fi
 
 _NOT_MOVED = (
     not_moved("credentials", _CONNECTION, secret_table=True, secret_columns=("encrypted_data",)),
+    not_moved("kb_types", "Seeded install-wide knowledge item types; referenced by type_name in refs/."),
     not_moved("connector_webhook_events", _CONNECTION),
     not_moved("sandbox_git_grants", _CONNECTION, secret_table=True, secret_columns=("token_hash",)),
     not_moved("sandbox_sessions", _TELEMETRY, secret_columns=_CREDENTIAL_LINK),
@@ -151,6 +151,10 @@ _NOT_MOVED = (
               "their versions, as it leaves a module's pages: their tool feeds run on this install's connections."),
     not_moved("dashboard_feed_values", "What a dashboard's tool feeds last read (PRD-300 D15). A workspace move leaves "
               "them behind with their dashboards: each was read through a connection of this install."),
+    not_moved("telemetry_datasources", "Workspace-scoped TSDB and log datasources hold install-encrypted credentials "
+              "and private endpoints (PRD-308/PRD-309). Operators configure them per install.",
+              secret_columns=("credential_encrypted", "credential_id")),
+    not_moved("infrastructure_alerts", _TELEMETRY),
     # In its own schema since PRD-276 §10-7, so the public-schema probe no longer sees it; the rule
     # stays so that the table is still classified wherever it sits.
     not_moved("jobs", "Work queued on this install finishes here; the new install rebuilds its schedules "
@@ -211,11 +215,12 @@ _NOT_MOVED = (
     not_moved("theme_workspace_settings", _THEMES),
     not_moved("widget_installations", "Widgets installed for this install's people."),
     not_moved("workspace_move_jobs", "This install's own export and import jobs."),
+    not_moved("workspace_import_sources", "This install's own record of which imported rows came from which export."),
     not_moved("v_workspace_outputs", "A view over blog_posts, agent_reports and deliverables, which move themselves."),
     # Children of tables that stay behind, or history of ones that move.
     child("composio_connections", "composio_entities", "entity_id", None, _CONNECTION),
     child("trigger_subscriptions", "composio_entities", "entity_id", None, _CONNECTION),
-    child("credential_audit_logs", "credentials", "credential_id", None, _TELEMETRY, secret_columns=_CREDENTIAL_LINK),
+    not_moved("credential_audit_logs", _TELEMETRY, secret_columns=_CREDENTIAL_LINK),
     child("tenant_tool_config", "credentials", "credential_id", None, _CONNECTION, secret_columns=_CREDENTIAL_LINK),
     child("database_query_audit", "database_knowledge_sources", "source_id", None, _TELEMETRY),
     child("database_query_templates", "database_knowledge_sources", "source_id", None, _CONNECTION),

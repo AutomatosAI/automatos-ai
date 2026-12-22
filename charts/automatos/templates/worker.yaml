@@ -2,17 +2,12 @@
 {{- include "automatos.validateWorker" . }}
 {{- include "automatos.validateLogFormat" . }}
 {{- /*
-The worker's own Secret (worker.existingSecret, PRD-280 US-202) holds only what it needs, and
-the token it shares with the API is a key it must hold. With the chart's one Secret, as
-before, that key stays optional.
+WORKER_INTERNAL_TOKEN is always required whenever the worker is enabled: the worker
+fails closed (401) without a shared secret outside explicit local development.
 */}}
 {{- $secret := include "automatos.workerSecretName" . }}
-{{- $required := list "DATABASE_URL" "REDIS_URL" }}
-{{- $optional := list "WORKER_INTERNAL_TOKEN" "ANTHROPIC_API_KEY" "CLAUDE_CODE_OAUTH_TOKEN" }}
-{{- if .Values.worker.existingSecret }}
-{{- $required = append $required "WORKER_INTERNAL_TOKEN" }}
-{{- $optional = without $optional "WORKER_INTERNAL_TOKEN" }}
-{{- end }}
+{{- $required := list "DATABASE_URL" "REDIS_URL" "WORKER_INTERNAL_TOKEN" }}
+{{- $optional := list "ANTHROPIC_API_KEY" "CLAUDE_CODE_OAUTH_TOKEN" }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -67,6 +62,19 @@ spec:
               value: workspace-worker
             - name: LOG_RELAY_ENABLED
               value: "false"
+            {{- if include "automatos.sandboxRunnerEnabled" . }}
+            # Command isolation (sandboxRunner in values.yaml): off, none of these is set and
+            # the worker runs commands in its own container.
+            - name: SANDBOX_RUNNER_URL
+              value: {{ include "automatos.sandboxRunnerUrl" . | quote }}
+            - name: SANDBOX_WORKSPACE_IMAGE
+              value: {{ .Values.sandboxRunner.workspaceImage | quote }}
+            - name: SANDBOX_RUNNER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $secret }}
+                  key: SANDBOX_RUNNER_TOKEN
+            {{- end }}
             {{- with include "automatos.workerLogFormatEnv" . | trim }}
             {{- . | nindent 12 }}
             {{- end }}

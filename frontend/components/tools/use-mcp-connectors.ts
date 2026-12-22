@@ -3,15 +3,24 @@
 import { useCallback, useEffect, useState } from 'react'
 
 import { apiClient } from '@/lib/api-client'
-import type { McpServerView } from './mcp-connector-types'
+import { listCredentials, type Credential } from '@/lib/api/credentials'
+import {
+  formatAgentIdsError,
+  parseAgentIdsInput,
+  pinnedToolsOf,
+  type McpServerView,
+  type McpWorkspaceAgent,
+} from './mcp-connector-types'
 
 interface SaveServerInput {
   slug: string
   displayName: string
   endpointUrl: string
+  credentialId: number | null
   allowToolsInput: string
   agentsInput: string
   trustHints: boolean
+  readOnlyTools: readonly string[]
   servers: McpServerView[]
 }
 
@@ -21,18 +30,25 @@ async function submitMcpServer(input: SaveServerInput): Promise<{ ok: boolean; m
     return { ok: false, message: 'Provide a lowercase slug and an https:// endpoint URL.' }
   }
   const existing = input.servers.find((s) => s.name === name)
-  const allow_tools = input.allowToolsInput.split(',').map((s) => s.trim()).filter(Boolean)
-  const agents = input.agentsInput.split(',').map((s) => Number(s.trim())).filter((n) => Number.isInteger(n) && n > 0)
+  const allow_tools = pinnedToolsOf(input.allowToolsInput)
+  // Only pinned tools can be marked: a tick left on a tool that was since unpinned is dropped.
+  const read_only_tools = input.readOnlyTools.filter((tool) => allow_tools.includes(tool))
+  const { ids: agents, invalidTokens } = parseAgentIdsInput(input.agentsInput)
+  if (invalidTokens.length > 0) {
+    return { ok: false, message: formatAgentIdsError(invalidTokens) }
+  }
   await apiClient.put(`/api/mcp-connectors/${encodeURIComponent(name)}`, {
     display_name: input.displayName.trim() || name,
     endpoint_url: input.endpointUrl.trim(),
-    credential_id: existing?.credential_id ?? null,
+    credential_id: input.credentialId,
     allow_tools,
     max_tools: existing?.max_tools ?? 30,
     trust_read_only_hints: input.trustHints,
+    read_only_tools,
     agents,
   })
-  return { ok: true, message: `Registered MCP server "${name}".` }
+  const done = existing ? 'Saved' : 'Registered'
+  return { ok: true, message: `${done} MCP server "${name}".` }
 }
 
 async function refreshMcpServerTools(name: string): Promise<string> {
@@ -52,37 +68,129 @@ function useBusyAction(setBusy: (b: boolean) => void) {
   }
 }
 
-export function useMcpConnectors() {
-  const [available, setAvailable] = useState<boolean | null>(null)
-  const [servers, setServers] = useState<McpServerView[]>([])
-  const [showForm, setShowForm] = useState(false)
+async function fetchActiveCredentials(): Promise<Credential[]> {
+  try {
+    const raw = await listCredentials({ active_only: true })
+    return Array.isArray(raw) ? raw : raw?.items ?? []
+  } catch {
+    return []
+  }
+}
+
+interface RawWorkspaceAgent {
+  id?: number | string
+  name?: string | null
+}
+
+function normalizeWorkspaceAgents(raw: unknown): McpWorkspaceAgent[] {
+  const rows = Array.isArray(raw)
+    ? raw
+    : Array.isArray((raw as { items?: unknown } | null)?.items)
+      ? ((raw as { items: unknown[] }).items)
+      : []
+  const agents: McpWorkspaceAgent[] = []
+  for (const row of rows as RawWorkspaceAgent[]) {
+    const id = typeof row?.id === 'number' ? row.id : Number(row?.id)
+    if (!Number.isInteger(id) || id <= 0) continue
+    const name = row?.name?.trim() || `Agent #${id}`
+    agents.push({ id, name })
+  }
+  return agents
+}
+
+async function fetchWorkspaceAgents(): Promise<McpWorkspaceAgent[]> {
+  try {
+    const raw = await apiClient.getAgents()
+    return normalizeWorkspaceAgents(raw)
+  } catch {
+    return []
+  }
+}
+
+/** The register form's fields, their setters, and `resetFields`. */
+function useMcpServerFields() {
   const [slug, setSlug] = useState('')
   const [displayName, setDisplayName] = useState('')
   const [endpointUrl, setEndpointUrl] = useState('')
+  const [credentialId, setCredentialId] = useState<number | null>(null)
   const [allowToolsInput, setAllowToolsInput] = useState('')
   const [agentsInput, setAgentsInput] = useState('')
   const [trustHints, setTrustHints] = useState(false)
-  const [statusMsg, setStatusMsg] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const withBusy = useBusyAction(setBusy)
+  const [readOnlyTools, setReadOnlyTools] = useState<string[]>([])
+  const resetFields = () => {
+    setSlug(''); setDisplayName(''); setEndpointUrl(''); setCredentialId(null)
+    setAllowToolsInput(''); setAgentsInput(''); setTrustHints(false); setReadOnlyTools([])
+  }
+  /** Fill the form with a saved server's values, so a save keeps what is not changed. */
+  const fillFrom = (srv: McpServerView) => {
+    setSlug(srv.name); setDisplayName(srv.display_name); setEndpointUrl(srv.endpoint_url)
+    setCredentialId(srv.credential_id); setAllowToolsInput(srv.allow_tools.join(', '))
+    setAgentsInput(srv.agents.join(', ')); setTrustHints(srv.trust_read_only_hints)
+    setReadOnlyTools([...srv.read_only_tools])
+  }
+  return {
+    slug, setSlug, displayName, setDisplayName, endpointUrl, setEndpointUrl, credentialId, setCredentialId,
+    allowToolsInput, setAllowToolsInput, agentsInput, setAgentsInput, trustHints, setTrustHints,
+    readOnlyTools, setReadOnlyTools, resetFields, fillFrom,
+  }
+}
+
+function useMcpConnectorData() {
+  const [available, setAvailable] = useState<boolean | null>(null)
+  const [servers, setServers] = useState<McpServerView[]>([])
+  const [credentials, setCredentials] = useState<Credential[]>([])
+  const [agents, setAgents] = useState<McpWorkspaceAgent[]>([])
 
   const refresh = useCallback(async () => {
     try {
       const res = await apiClient.get<{ servers: McpServerView[] }>('/api/mcp-connectors')
-      setServers(res?.servers ?? []); setAvailable(true)
-    } catch { setAvailable(false) }
+      setServers(res?.servers ?? [])
+      setAvailable(true)
+      const [creds, workspaceAgents] = await Promise.all([
+        fetchActiveCredentials(),
+        fetchWorkspaceAgents(),
+      ])
+      setCredentials(creds)
+      setAgents(workspaceAgents)
+    } catch {
+      setAvailable(false)
+    }
   }, [])
 
-  useEffect(() => { void refresh() }, [refresh])
+  useEffect(() => {
+    void refresh()
+  }, [refresh])
+
+  return { available, servers, credentials, agents, refresh }
+}
+
+export function useMcpConnectors() {
+  const { available, servers, credentials, agents, refresh } = useMcpConnectorData()
+  const [showForm, setShowForm] = useState(false)
+  const fields = useMcpServerFields()
+  const [statusMsg, setStatusMsg] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [editing, setEditing] = useState<string | null>(null)
+  const withBusy = useBusyAction(setBusy)
+
+  const resetForm = () => { setShowForm(false); setEditing(null); fields.resetFields() }
+
+  /** The section's Add/Close button: Close drops the form; Add opens it empty. */
+  const toggleAddForm = () => {
+    if (showForm) { resetForm(); return }
+    fields.resetFields(); setEditing(null); setShowForm(true)
+  }
+
+  /** A card's Edit: the form opens holding that server's saved values. */
+  const startEdit = (srv: McpServerView) => {
+    fields.fillFrom(srv); setEditing(srv.name); setShowForm(true); setStatusMsg(null)
+  }
 
   const handleSave = () => withBusy(async () => {
     setStatusMsg(null)
     try {
-      const res = await submitMcpServer({ slug, displayName, endpointUrl, allowToolsInput, agentsInput, trustHints, servers })
-      if (res.ok) {
-        setShowForm(false); setSlug(''); setDisplayName(''); setEndpointUrl('')
-        setAllowToolsInput(''); setAgentsInput(''); setTrustHints(false); await refresh()
-      }
+      const res = await submitMcpServer({ ...fields, servers })
+      if (res.ok) { resetForm(); await refresh() }
       setStatusMsg(res.message)
     } catch (err: unknown) { setStatusMsg(err instanceof Error ? err.message : 'Failed to save MCP server') }
   })
@@ -99,8 +207,7 @@ export function useMcpConnectors() {
   })
 
   return {
-    available, servers, showForm, setShowForm, slug, setSlug, displayName, setDisplayName,
-    endpointUrl, setEndpointUrl, allowToolsInput, setAllowToolsInput, agentsInput, setAgentsInput,
-    trustHints, setTrustHints, statusMsg, busy, handleSave, handleRefreshTools, handleRemove,
+    ...fields, available, servers, credentials, agents, showForm, toggleAddForm, resetForm, editing, startEdit,
+    statusMsg, busy, handleSave, handleRefreshTools, handleRemove,
   }
 }

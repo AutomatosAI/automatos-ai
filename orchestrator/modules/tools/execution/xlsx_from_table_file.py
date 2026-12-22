@@ -105,7 +105,11 @@ _READERS: Mapping[str, Callable[[str], Table]] = {".csv": read_csv_table, ".json
 
 def create_xlsx(source_file: str, output_file: str, parameters: Dict[str, Any]) -> Dict[str, Any]:
     """The tool's result for ``source_file`` (CSV or JSON) written to ``output_file`` as one sheet."""
-    from xlsxwriter.exceptions import XlsxWriterException
+    from core.utils.optional_deps import require_optional_module
+
+    XlsxWriterException = require_optional_module(
+        "xlsxwriter.exceptions", capability="XLSX conversion", package="xlsxwriter"
+    ).XlsxWriterException
 
     from modules.documents.xlsx_render import write_xlsx
 

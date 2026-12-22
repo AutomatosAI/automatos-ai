@@ -34,8 +34,14 @@ import json
 from typing import Any, Dict, Hashable, Iterable, List, Tuple
 
 import graphify.cluster as graphify_cluster
-import graspologic_native
 import networkx as nx
+
+from core.utils.optional_deps import require_optional_module
+
+try:
+    import graspologic_native  # type: ignore[import-not-found]
+except ImportError:  # pragma: no cover - absent on :lite image profile
+    graspologic_native = None  # type: ignore[assignment]
 
 # graphify.cluster._partition passes these to graspologic.partition.leiden.
 RANDOM_SEED = 42
@@ -96,7 +102,14 @@ def partition(graph: nx.Graph, resolution: float = 1.0) -> Dict[Hashable, int]:
         raise ValueError("resolution must be a positive float")
     stable = stable_graph(graph)
     labels = node_labels(stable)
-    _quality, communities = graspologic_native.leiden(
+    native = graspologic_native
+    if native is None:
+        native = require_optional_module(
+            "graspologic_native",
+            capability="Knowledge Graph Leiden partitioning",
+            package="graspologic-native",
+        )
+    _quality, communities = native.leiden(
         edges=native_edges(stable),
         starting_communities=None,
         resolution=resolution,

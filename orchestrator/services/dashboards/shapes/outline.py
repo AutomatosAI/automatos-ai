@@ -162,7 +162,26 @@ def outline_names(outline: Any) -> FrozenSet[str]:
     return frozenset(names)
 
 
+def sample_of(outline: Any) -> Any:
+    """An empty answer of an outline core wrote itself: its objects and lists, one item in each list, and nothing in
+    place of every value. A shape can be held against it when the read itself is not run."""
+    if not isinstance(outline, dict):
+        return None
+    if LIST_KEY in outline and set(outline) <= {LIST_KEY, FIRST_KEY}:
+        return [sample_of(outline[FIRST_KEY])] if FIRST_KEY in outline else []
+    return {key: sample_of(item) for key, item in outline.items() if key != CUT}
+
+
+def to_depth(outline: Any, levels: int) -> Any:
+    """An outline cut to ``levels`` levels of objects and lists, ``CUT`` in place of what lies deeper; a new value."""
+    if not isinstance(outline, dict):
+        return outline
+    if levels <= 0:
+        return CUT
+    return {key: to_depth(item, levels - 1) for key, item in outline.items()}
+
+
 __all__ = [
     "OUTLINE_MAX_DEPTH", "OUTLINE_MAX_KEYS", "OUTLINE_MAX_NODES", "is_name_key", "outline_names", "outline_of",
-    "outline_of_core_structure", "schema_names",
+    "outline_of_core_structure", "sample_of", "schema_names", "to_depth",
 ]

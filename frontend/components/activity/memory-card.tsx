@@ -126,13 +126,13 @@ export function MemoryCard({ memory, selected, onSelect, onDelete }: MemoryCardP
             )}
           </Button>
           {onDelete && (
-            <Button
+            <Button aria-label="Delete memory"
               variant="ghost"
               size="sm"
               className="h-6 w-6 p-0 text-destructive hover:text-destructive"
               onClick={() => onDelete(memory.id)}
             >
-              <Trash2 className="w-3 h-3" />
+              <Trash2 className="w-3 h-3" aria-hidden="true" />
             </Button>
           )}
         </div>

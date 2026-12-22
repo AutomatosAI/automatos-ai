@@ -336,6 +336,33 @@ def test_a_person_in_no_room_changes_nothing(world):
     assert erase_person_from_rooms(world.db, nobody).counts() == {}
 
 
+# --------------------------------------------------------------------------- PRD-303: an end user's erase
+
+
+def test_an_end_users_erase_leaves_the_same_removed_line_and_never_touches_a_persons_words(world, monkeypatch):
+    """The full end-user erase is ``tests/test_prd303_end_user_erasure.py``; here, its line is a person's line, and
+    neither erase reaches what is the other's."""
+    from core.models.rooms import ROOM_KIND_PRODUCT
+    from services.rooms import product_erasure
+
+    monkeypatch.setattr(product_erasure, "clear_fields", lambda marked: 0)
+    records = [uuid.UUID(str(world.db.execute(text(
+        "INSERT INTO end_users (id, workspace_id, end_user_id) VALUES (gen_random_uuid(), CAST(:w AS uuid), :e) "
+        "RETURNING id"), {"w": str(world.workspace), "e": end_user_id}).scalar_one())) for end_user_id in ("p-7", "p-8")]
+    product = _room(world.db, world.workspace, world.ben, ROOM_KIND_PRODUCT)
+    for record, name in zip(records, ("Ana", "Bo")):
+        members.add_member(world.db, product, end_user_record_id=record, display_name=name)
+    theirs = save_room_message(world.db, product, _say("my salary is in the doc"), author_end_user_record_id=records[0])
+    world.db.flush()
+
+    erased = product_erasure.erase_end_user_from_product_rooms(world.db, records[0])
+
+    assert _message(world.db, theirs.id).parts == REMOVED  # the same line a person's erase leaves
+    assert (erased.messages_erased, erased.rooms_deleted) == (1, 0)  # Bo is still in the room: it stays
+    assert _message(world.db, world.hers.id).parts == _say("my salary is in the doc")  # a person's words: kept
+    assert erase_person_from_rooms(world.db, world.ana).messages_removed == 2  # hers, in her rooms only
+
+
 # --------------------------------------------------------------------------- end to end, through the purge
 
 

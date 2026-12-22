@@ -339,7 +339,15 @@ def test_the_app_carries_step_up_on_the_w_b2_account_w_c1_and_w_c3_routes_only(l
     expected = (B2_STEP_UP_ROUTES | ACCOUNT_STEP_UP_ROUTES | C1_STEP_UP_ROUTES | C3_STEP_UP_ROUTES
                 | SESSION_STEP_UP_ROUTES | WAITING_STEP_UP_ROUTES | CLOUD_SYNC_STEP_UP_ROUTES
                 | PUSH_CONSENT_STEP_UP_ROUTES | MODULE_STEP_UP_ROUTES | RECORDS_STEP_UP_ROUTES
-                | WEBHOOK_ADDRESS_STEP_UP_ROUTES | CREDENTIAL_ROTATION_STEP_UP_ROUTES)
+                | WEBHOOK_ADDRESS_STEP_UP_ROUTES | CREDENTIAL_ROTATION_STEP_UP_ROUTES
+                | {("POST", "/api/dashboards/datasources"),
+                   ("PATCH", "/api/dashboards/datasources/{datasource_id}"),
+                   ("DELETE", "/api/dashboards/datasources/{datasource_id}"),
+                   ("POST", "/api/credentials/"),
+                   ("PUT", "/api/credentials/{credential_id}"),
+                   ("DELETE", "/api/credentials/{credential_id}"),
+                   ("POST", "/api/credentials/cache/clear"),
+                   ("POST", "/api/v1/auth/cli/authorize")})
     assert {_key(name) for name in live_app["step_up"]} == expected
 
 

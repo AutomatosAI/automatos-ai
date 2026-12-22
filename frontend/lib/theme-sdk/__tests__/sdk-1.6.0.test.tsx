@@ -9,6 +9,9 @@
  *   card, in Studio's order: brief and suggestions, connect cards, calibration, follow-up lines, chips.
  * - PRD-287 D12: a reply that asked for a key draws the host's key card (its saved `model_key@1` part) right after the
  *   connect cards, with no release of the theme. Who may add a key and the providers block are stubbed at their hooks.
+ * - PRD-300: a reply that drew a dashboard tile draws the host's card (its saved `dashboard_card@1` part) right after
+ *   the key cards, with the theme's class. This page's workspace has dashboards off, so the card is its one-line notice
+ *   and nothing is asked of the server (the card itself is tested in components/dashboards/chat-card).
  * - `skip` leaves each named kind out; a name the host doesn't know changes nothing; a `skip` that is no list throws.
  * - Chips draw only with `onReply`, and a tap hands it the chip's text; a false answer gives the chips back. Something's
  *   off goes through `onReply` too.
@@ -131,6 +134,8 @@ import { ThreadConnectApps } from '@/components/proactive/thread-connect-apps'
 import { useChatApprovalsStore } from '@/lib/chat-controller/approvals'
 import { threadPartsOf } from '@/lib/proactive/thread-parts'
 import { satisfiesSdkRange } from '@/lib/theme-host/engines'
+import { BOARD_PART } from '@/lib/dashboards/__tests__/card-fixtures'
+import { CHAT_CARD_NOTICE } from '@/lib/dashboards/labels-chat-card'
 
 import * as cardsArea from '../cards'
 import { forgetPage, message, on, renderPage, seen, serve, setSession, shownChat } from './support/hello-chat-page'
@@ -306,6 +311,17 @@ describe('SDK 1.6.0 — ReplyExtras draws what the reply carries', () => {
     expect(within(card).getByTestId('model-key-key-input')).toHaveAttribute('type', 'password')
     expect(groupsOf(extras)).toEqual(['thread-connect-apps', 'thread-model-keys'])
     expect(within(extras).getByTestId('thread-model-keys')).toHaveClass(THEME_CLASS)
+  })
+
+  it('draws the dashboard tile for a reloaded reply, from its saved dashboard_card@1 part, after the key cards', async () => {
+    const keyPart = { type: 'model_key@1', provider: 'openai', label: 'OpenAI', needs_address: false, reason: null }
+    await renderChat([QUESTION, autoReply([GMAIL_PART, keyPart, BOARD_PART])])
+    const extras = extrasOf('m2')
+    expect(groupsOf(extras)).toEqual(['thread-connect-apps', 'thread-model-keys', 'thread-dashboard-card'])
+    const card = within(extras).getByTestId('thread-dashboard-card')
+    expect(card).toHaveClass(THEME_CLASS)
+    expect(card.className).not.toMatch(/pl-11|max-w-\[92%\]/)
+    expect(within(card).getByTestId('dashboard-card-notice')).toHaveTextContent(CHAT_CARD_NOTICE)
   })
 
   it("draws a follow_up@1 part's line, from the caller's own list for the reply's chat", async () => {

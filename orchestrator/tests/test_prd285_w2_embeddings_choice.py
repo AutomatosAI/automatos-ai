@@ -25,6 +25,7 @@ import core.llm.embedding_manager as em
 import core.llm.manager as llm_manager
 from config import config
 from core.llm.clients import huggingface_embedding
+from core.llm.clients.azure_embedding import AzureEmbeddingProvider
 from core.llm.clients.base import EmbeddingConfig, EmbeddingProvider, EmbeddingUnavailableError
 from core.llm.clients.bedrock_embedding import BedrockEmbeddingProvider, DEFAULT_BEDROCK_EMBEDDING_MODEL
 from core.llm.clients.openai_embedding import OpenAIEmbeddingProvider
@@ -34,7 +35,7 @@ from core.models.system_settings import SystemSettingResponse
 OWN = "own_server"
 LOCAL = "huggingface_local"
 STORED_KEY = "stored-" + "key-example"
-OPTIONS = ["openrouter", "openai", "google", "cohere", "bedrock", OWN, LOCAL, "huggingface_api", "disabled"]
+OPTIONS = ["openrouter", "openai", "azure", "google", "cohere", "bedrock", OWN, LOCAL, "huggingface_api", "disabled"]
 
 
 @pytest.fixture(autouse=True)
@@ -233,6 +234,7 @@ def test_each_provider_keeps_its_client():
     classes = em._provider_classes()
 
     assert classes[EmbeddingProvider.OPENAI] is OpenAIEmbeddingProvider
+    assert classes[EmbeddingProvider.AZURE] is AzureEmbeddingProvider
     assert classes[EmbeddingProvider.OPENROUTER] is OpenRouterEmbeddingProvider
     assert classes[EmbeddingProvider.BEDROCK] is BedrockEmbeddingProvider
     assert classes[EmbeddingProvider.OWN_SERVER] is OpenAIEmbeddingProvider

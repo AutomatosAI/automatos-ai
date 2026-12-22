@@ -29,6 +29,10 @@ import { ORDER_TONES } from '../components-page/sample-groups'
 import { TONE_INK } from '../list-view'
 import { fixClock } from './tile-fixtures'
 
+// The page draws every component and, since the fifteen chart kinds, about twice the samples: each test renders the
+// whole page, and the first render (a cold one) passed the default five seconds on a CI runner.
+vi.setConfig({ testTimeout: 30_000 })
+
 vi.mock('next/dynamic', async () => {
   const live = await import('../live-surface')
   return { default: () => live.LiveSurface }

@@ -82,6 +82,12 @@ export function ServerModelForm({ target, busy, onSave, onCancel }: ServerModelF
         checked={values.supports_vision}
         onChange={(on) => set({ supports_vision: on })}
       />
+      <SwitchRow
+        id="own-model-reasoning"
+        label="Thinks before it answers"
+        checked={values.supports_reasoning}
+        onChange={(on) => set({ supports_reasoning: on })}
+      />
 
       {formError && (
         <p role="alert" className="text-sm text-destructive">

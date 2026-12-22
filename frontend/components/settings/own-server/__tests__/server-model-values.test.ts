@@ -8,19 +8,22 @@ import {
   NAME_REQUIRED,
   OUTPUT_INVALID,
   SIZE_REQUIRED,
+  addedModelValues,
   changesOf,
   newModelValues,
   readModelValues,
 } from '../server-model-values'
+import type { CatalogModel } from '@/components/models/model-types'
 
 describe('newModelValues', () => {
-  it('starts with tools on, images off, and the size only when the server reported one', () => {
+  it('starts with tools on, images and thinking off, and the size only when the server reported one', () => {
     expect(newModelValues('gemma-4-26b-it', 32767)).toEqual({
       model_id: 'gemma-4-26b-it',
       context_window: '32767',
       max_output_tokens: '',
       supports_functions: true,
       supports_vision: false,
+      supports_reasoning: false,
     })
     expect(newModelValues('qwen-small', null).context_window).toBe('')
     expect(newModelValues().model_id).toBe('')
@@ -55,7 +58,7 @@ describe('readModelValues', () => {
   it('sends the size as a number and leaves out an empty most-it-may-write', () => {
     expect(readModelValues({ ...filled, model_id: ' gemma-4-26b-it ' })).toEqual({
       ok: true,
-      body: { model_id: 'gemma-4-26b-it', context_window: 32767, supports_functions: true, supports_vision: false },
+      body: { model_id: 'gemma-4-26b-it', context_window: 32767, supports_functions: true, supports_vision: false, supports_reasoning: false },
     })
     const withOutput = readModelValues({ ...filled, max_output_tokens: '2048' })
     expect(withOutput.ok && withOutput.body.max_output_tokens).toBe(2048)
@@ -67,7 +70,7 @@ describe('changesOf', () => {
   const withOutput = { ...newModelValues('llama-local', 8192), max_output_tokens: '2048' }
   /** An added model on the default (the backend reports no number of its own). */
   const onDefault = newModelValues('llama-local', 8192)
-  const body = { model_id: 'llama-local', context_window: 8192, supports_functions: false, supports_vision: false }
+  const body = { model_id: 'llama-local', context_window: 8192, supports_functions: false, supports_vision: false, supports_reasoning: false }
 
   it('drops the name, which an added model keeps', () => {
     const changes = changesOf(body, onDefault)
@@ -87,6 +90,18 @@ describe('changesOf', () => {
   it('sends a new number when it changed', () => {
     expect(changesOf({ ...body, max_output_tokens: 1024 }, withOutput)).toHaveProperty('max_output_tokens', 1024)
     expect(changesOf({ ...body, max_output_tokens: 1024 }, onDefault)).toHaveProperty('max_output_tokens', 1024)
+  })
+})
+
+describe('the thinking mark', () => {
+  it('reads an added model\'s mark, an unset mark as off, and sends it on add and change', () => {
+    const row = { model_id: 'qwen-thinking', context_window: 65536, max_output_tokens: 0, supports_functions: true, supports_vision: false }
+    expect(addedModelValues({ ...row, supports_reasoning: true } as CatalogModel).supports_reasoning).toBe(true)
+    expect(addedModelValues({ ...row, supports_reasoning: null } as CatalogModel).supports_reasoning).toBe(false)
+    const read = readModelValues({ ...newModelValues('qwen-thinking', 65536), supports_reasoning: true })
+    expect(read.ok && read.body.supports_reasoning).toBe(true)
+    const body = { model_id: 'qwen-thinking', context_window: 65536, supports_functions: true, supports_vision: false, supports_reasoning: true }
+    expect(changesOf(body, newModelValues('qwen-thinking', 65536))).toHaveProperty('supports_reasoning', true)
   })
 })
 

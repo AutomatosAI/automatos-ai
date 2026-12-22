@@ -8,7 +8,12 @@ the owner set. A person who reads the board keeps it. A server key reading the
 ticket list or one ticket gets one sentence per kind of stop instead, chosen from
 the Mission's run state and stop reason, never from the text: through the REST
 routes (``as_the_caller_reads``) and through the ticket tools a key calls
-(``stop_texts_this_turn_reads``) alike.
+(``stop_fields_this_turn_reads``) alike.
+
+The ticket tools answer ``blocked_reason`` too (14 Dec 2026), as the REST routes always
+have: a card that waits says what it waits for (an approval and its grant number, a host
+that is offline). Without it a key that assigned a ticket saw it turn Blocked and could
+not read why.
 """
 from __future__ import annotations
 
@@ -24,7 +29,8 @@ from core.models.orchestration_enums import RunState, StopReason
 MISSION_CARD_SOURCE = "orchestration"
 STEP_CARD_SOURCE = "orchestration_task"
 SENTENCE_CARD_SOURCES = (MISSION_CARD_SOURCE, STEP_CARD_SOURCE)
-STOP_TEXT_FIELDS = ("error_message", "blocked_reason")
+ERROR_MESSAGE, BLOCKED_REASON = "error_message", "blocked_reason"
+STOP_TEXT_FIELDS = (ERROR_MESSAGE, BLOCKED_REASON)
 
 CANCELLED = "The Mission was cancelled."
 PLAN_NOT_APPROVED = "The Mission's plan was not approved, so it did not run."
@@ -32,10 +38,17 @@ PAUSED_AT_BUDGET = "The Mission paused at its budget."
 PAUSED = "The Mission is paused."
 FAILED = "The Mission failed."
 STOPPED = "The Mission stopped."
+# A card can carry a text while its Mission goes on: a step waits for a host, or failed and is being replanned.
+WAITING_FOR_A_PERSON = "The Mission is waiting for a person."
+NOT_STOPPED = "The Mission has not stopped; this card is waiting."
+_WAITS_FOR_A_PERSON = frozenset({RunState.AWAITING_APPROVAL.value, RunState.AWAITING_HUMAN.value})
+_GOES_ON = frozenset({RunState.PENDING.value, RunState.PLANNING.value, RunState.RUNNING.value,
+                      RunState.REPLANNING.value, RunState.VERIFYING.value})
 
 
 def stop_sentence(run: Optional[OrchestrationRun]) -> str:
-    """The fixed sentence for why a Mission's run stopped or waits, from its state alone."""
+    """The fixed sentence for why a Mission's run stopped or waits, from its state alone. A run that
+    goes on is never said to have stopped: its card's text is why the card waits."""
     state = getattr(run, "state", None)
     if state == RunState.FAILED.value:
         return FAILED
@@ -45,7 +58,9 @@ def stop_sentence(run: Optional[OrchestrationRun]) -> str:
     if state == RunState.PAUSED.value:
         at_budget = getattr(run, "stop_reason", None) == StopReason.BUDGET_EXHAUSTED.value
         return PAUSED_AT_BUDGET if at_budget else PAUSED
-    return STOPPED
+    if state in _WAITS_FOR_A_PERSON:
+        return WAITING_FOR_A_PERSON
+    return NOT_STOPPED if state in _GOES_ON else STOPPED
 
 
 def as_the_caller_reads(db: Session, ctx: Any, served: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -63,19 +78,42 @@ def as_the_caller_reads(db: Session, ctx: Any, served: List[Dict[str, Any]]) -> 
             if t.get("source_type") in SENTENCE_CARD_SOURCES else t for t in served]
 
 
-def stop_texts_this_turn_reads(db: Session, workspace_id: Any, cards: Iterable[Any]) -> Dict[Any, Optional[str]]:
-    """By card id, the ``error_message`` the ticket tools answer on this turn for ``cards`` (board rows): the
-    stored text, except on a server key's turn, where a Mission's card or step card that has one reads its
-    run's fixed sentence, as the key reads it through the REST routes."""
+def stop_fields_this_turn_reads(db: Session, workspace_id: Any, cards: Iterable[Any]) -> Dict[Any, Dict[str, Any]]:
+    """By card id, the stop fields the ticket tools answer on this turn for ``cards`` (board rows):
+    ``error_message`` always (None when the card has none), and ``blocked_reason`` only when the card
+    has one. Each is the stored text, except on a server key's turn, where a Mission's card or step
+    card reads its run's fixed sentence for either, as the key reads it through the REST routes."""
     from core.security.surface import server_key_turn
 
     cards = list(cards)
-    stored = {card.id: card.error_message for card in cards}
-    if not server_key_turn():
-        return stored
     told = [_as_served(card) for card in cards
-            if card.error_message and card.source_type in SENTENCE_CARD_SOURCES]
-    return {**stored, **_sentences(db, workspace_id, told)} if told else stored
+            if card.source_type in SENTENCE_CARD_SOURCES and (card.error_message or _blocked_reason(card))
+            ] if server_key_turn() else []
+    sentences = _sentences(db, workspace_id, told) if told else {}
+    return {card.id: _stop_fields(card, sentences.get(card.id)) for card in cards}
+
+
+def stop_texts_this_turn_reads(db: Session, workspace_id: Any, cards: Iterable[Any]) -> Dict[Any, Optional[str]]:
+    """By card id, the ``error_message`` alone of ``stop_fields_this_turn_reads``."""
+    fields = stop_fields_this_turn_reads(db, workspace_id, cards)
+    return {card_id: read[ERROR_MESSAGE] for card_id, read in fields.items()}
+
+
+def _blocked_reason(card: Any) -> Optional[str]:
+    """A board row's ``blocked_reason``; None on a partial row that carries none."""
+    return getattr(card, BLOCKED_REASON, None)
+
+
+def _as_read(stored: Optional[str], sentence: Optional[str]) -> Optional[str]:
+    """A stored stop text as the turn reads it: ``sentence`` when the turn reads one for the card and
+    there is a text for it to stand in for, else the text as stored."""
+    return sentence if stored and sentence else stored
+
+
+def _stop_fields(card: Any, sentence: Optional[str]) -> Dict[str, Any]:
+    """One card's stop fields as the turn reads them; ``blocked_reason`` is left out when the card has none."""
+    reason = _as_read(_blocked_reason(card), sentence)
+    return {ERROR_MESSAGE: _as_read(card.error_message, sentence), **({BLOCKED_REASON: reason} if reason else {})}
 
 
 def _as_served(card: Any) -> Dict[str, Any]:

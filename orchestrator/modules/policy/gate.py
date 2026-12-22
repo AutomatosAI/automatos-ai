@@ -41,7 +41,7 @@ import logging
 from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
-from core.security.room_turn import NO_ONE_TO_ASK, current_room_turn, in_a_later_room_run, in_a_room_turn
+from core.security.room_turn import NO_ONE_TO_ASK, current_room_turn, in_a_room_turn, nobodys_authority
 from modules.policy import budget as _budget
 from modules.policy import policy_document as _policy_doc
 from modules.policy import pricing as _pricing
@@ -67,8 +67,9 @@ def _as_the_asker(caller_context: Optional[Dict[str, Any]]) -> Optional[Dict[str
 
 def _system_role(caller_context: Optional[Dict[str, Any]]) -> Optional[str]:
     """The caller's server-side system role, as the super-admin gate reads it: none in a room's later run, which
-    runs with nobody's authority (PRD-289: a later run reads and reports)."""
-    if in_a_later_room_run():
+    runs with nobody's authority (PRD-289: a later run reads and reports), nor in a turn a product's end user asked
+    for (PRD-303 D4)."""
+    if nobodys_authority():
         return None
     return (caller_context or {}).get("system_role")
 
@@ -83,8 +84,9 @@ def _no_admin_in_a_later_run(tool_name: str) -> Verdict:
 
 
 def _no_one_to_ask_later(verdict: Verdict) -> Verdict:
-    """In a room's later run an ask is a refusal: no card is waited on, nobody is there to answer it."""
-    if verdict.decision is not Decision.ASK or not in_a_later_room_run():
+    """In a room's later run, and in a turn an end user asked for (PRD-303), an ask is a refusal: no card is waited
+    on, nobody of the workspace is there to answer it."""
+    if verdict.decision is not Decision.ASK or not nobodys_authority():
         return verdict
     return Verdict.deny(PolicyError(code=NO_ONE_TO_ASK_CODE, message_for_model=NO_ONE_TO_ASK,
                                     remediation="Ask in the room, where a person can say yes.", retryable=False))
@@ -176,7 +178,7 @@ class PolicyGate:
     # -- gate stages -------------------------------------------------------
 
     def _admin_gate(self, call: ToolCall, doc: _policy_doc.PolicyDocument) -> Verdict:
-        if in_a_later_room_run():
+        if nobodys_authority():  # a later run, or a turn an end user asked for (PRD-303): no one is an admin
             return _no_admin_in_a_later_run(call.tool_name)
         ctx = _as_the_asker(call.caller_context)
         # Full autonomy: Auto runs as admin (the existing dial). Kept here so the

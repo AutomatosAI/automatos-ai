@@ -11,20 +11,43 @@ import path from 'path'
 import { createPathMatcher } from '@clerk/shared/pathMatcher'
 import { describe, expect, it } from 'vitest'
 
-import { PUBLIC_ROUTES, isPublicPath } from '@/lib/public-routes'
+import { PUBLIC_ROUTES, STATELESS_PUBLIC_ROUTES, isPublicPath, isStatelessPublicPath } from '@/lib/public-routes'
 
 const PATHS = [
-  '/', '/chat', '/agents', '/sign-in', '/sign-in/factor-one', '/sign-inx', '/sign-up', '/reset-password',
+  '/', '/chat', '/agents', '/sign-in', '/sign-in/factor-one', '/sign-inx', '/sign-up',
+  '/auth', '/auth/signin', '/auth/signin/factor-one', '/auth/signin-extra',
+  '/auth/signup', '/auth/signup/verify', '/auth/signups',
+  '/reset-password',
   '/sso-callback', '/accept-invitation/abc', '/api/webhooks', '/api/webhooks/clerk', '/api/themes/files/a/b.js',
   '/api/themes/files', '/api/chat', '/verify', '/verify/abc', '/verify-email', '/verification',
   '/.well-known/apple-app-site-association', '/.well-known/assetlinks.json', '/.well-known/other',
   '/go/pair', '/go/pairing', '/go', '/marketplace', '/marketplace/publish', '/marketplaces', '/team',
+  '/safe-mode', '/safe-mode/test', '/safe-mode/extra', '/safe-mode-other', '/safe-mode-debug',
 ]
 
 describe('the public routes', () => {
   it("are read by isPublicPath exactly as Clerk's matcher reads them", () => {
     const clerk = createPathMatcher([...PUBLIC_ROUTES])
     expect(PATHS.map((each) => [each, isPublicPath(each)])).toEqual(PATHS.map((each) => [each, clerk(each)]))
+  })
+
+  it('matches /safe-mode as an exact path while keeping sibling paths protected', () => {
+    const clerk = createPathMatcher([...PUBLIC_ROUTES])
+    expect(isPublicPath('/safe-mode')).toBe(true)
+    expect(clerk('/safe-mode')).toBe(true)
+    for (const protectedPath of ['/safe-mode/test', '/safe-mode/extra', '/safe-mode-other', '/safe-mode-debug']) {
+      expect(isPublicPath(protectedPath), protectedPath).toBe(false)
+      expect(clerk(protectedPath), protectedPath).toBe(false)
+    }
+  })
+
+  it('allow legacy auth routes without exposing /auth or near-miss prefixes', () => {
+    for (const allowed of ['/auth/signin', '/auth/signin/factor-one', '/auth/signup', '/auth/signup/verify']) {
+      expect(isPublicPath(allowed), allowed).toBe(true)
+    }
+    for (const protectedPath of ['/auth', '/auth/signin-extra', '/auth/signups']) {
+      expect(isPublicPath(protectedPath), protectedPath).toBe(false)
+    }
   })
 
   it('use only the two shapes isPublicPath reads: an exact path, or a prefix and (.*)', () => {
@@ -39,5 +62,17 @@ describe('the public routes', () => {
     expect(middleware).toContain('createRouteMatcher([...PUBLIC_ROUTES])')
     expect(middleware).toContain('isPublicPath(request.nextUrl.pathname)')
     expect(isPublicPath(null)).toBe(false)
+  })
+
+  it('splits stateless public routes (/verify, /verify/(.*), /go/pair, /safe-mode) from session-aware public routes', () => {
+    expect(STATELESS_PUBLIC_ROUTES).toEqual(['/verify', '/verify/(.*)', '/go/pair', '/safe-mode'])
+    expect(['/go/pair', '/verify', '/verify/abc', '/safe-mode'].map(isStatelessPublicPath)).toEqual([
+      true, true, true, true,
+    ])
+    expect([
+      '/marketplace', '/verify-email', '/go/pairing', '/safe-mode/test', '/safe-mode-other', '/agents', null,
+    ].map(isStatelessPublicPath)).toEqual([
+      false, false, false, false, false, false, false,
+    ])
   })
 })

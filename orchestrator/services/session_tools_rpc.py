@@ -168,16 +168,22 @@ def _text_content(text: str, *, is_error: bool = False) -> Dict[str, Any]:
     return {"content": [{"type": "text", "text": body}], "isError": bool(is_error)}
 
 
+def written_text(result: Dict[str, Any]) -> str:
+    """The text ``render_result`` writes for a successful ``result``, before its bound is applied: what
+    a caller measures to know its answer is written whole (``services/mcp_server/answer_fit.py``)."""
+    from modules.tools.formatting.tickets_by_number import by_number_only
+
+    # 7 Oct: a session reads each ticket by its board number only
+    payload = by_number_only({k: v for k, v in result.items() if k not in ("success", "tool")})
+    body = payload.get("result", payload) if isinstance(payload, dict) else payload
+    return json.dumps(body, indent=2, default=str) if not isinstance(body, str) else body
+
+
 def render_result(result: Dict[str, Any]) -> Dict[str, Any]:
     """One executor result as MCP tool output. A refusal or failure is content
     with ``isError``, so the model reads WHY and can choose differently."""
-    from modules.tools.formatting.tickets_by_number import by_number_only
-
-    ok = bool(result.get("success"))
-    if ok:  # 7 Oct: a session reads each ticket by its board number only
-        payload = by_number_only({k: v for k, v in result.items() if k not in ("success", "tool")})
-        body = payload.get("result", payload) if isinstance(payload, dict) else payload
-        return _text_content(json.dumps(body, indent=2, default=str) if not isinstance(body, str) else body)
+    if result.get("success"):
+        return _text_content(written_text(result))
     message = _safe_error(result.get("error"))
     hint = result.get("hint") or result.get("detail")
     return _text_content(f"{message}\n{hint}" if hint else message, is_error=True)

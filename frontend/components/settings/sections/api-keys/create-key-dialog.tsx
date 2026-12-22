@@ -3,7 +3,7 @@
 /**
  * The "Create API key" dialog, opened from the head of Settings → API keys. It owns the form; closing it from the dialog itself (Escape, the
  * overlay, the close button) clears the form, while Cancel only closes it. PRD-299 US-204: it reads what a server
- * key may be given (`GET /api/api-keys/scopes`) while it is open, for the server-key scopes and "Connect an AI client".
+ * key may be given (`GET /api/api-keys/scopes`) while it is open, for the server-key scopes and "Connect an AI client or CLI".
  */
 import { Button } from "@/components/ui/button";
 import {
@@ -75,7 +75,7 @@ export function CreateKeyDialog({ open, setOpen, onCreated, refresh }: CreateKey
           {/* Permissions */}
           <KeyPermissionsField form={form} scopes={scopes} />
 
-          {/* Connect an AI client (server keys only; PRD-299 US-204) */}
+          {/* Connect an AI client or CLI (server keys only; PRD-299 US-204 / PRD-302 US-302-12) */}
           {form.formKeyType === "server" && <ConnectClientField form={form} scopes={scopes} />}
 
           {/* Allowed Domains (public keys only) */}

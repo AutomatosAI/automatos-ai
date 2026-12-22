@@ -128,6 +128,20 @@ describe('agentUpdatePayload', () => {
     })
   })
 
+  it('sends configuration.telemetry_datasources when grants change and treats ids as a canonicalized set (PRD-311)', () => {
+    const saved = formOf({
+      configuration: { runtime: 'api', telemetry_datasources: ['  DS-A  ', 'ds-b', 'ds-a'] },
+    })
+    expect(saved.telemetry_datasources).toEqual(['ds-a', 'ds-b'])
+    expect(dirtyFieldsOf({ ...saved, telemetry_datasources: ['ds-b', 'ds-a'] }, saved)).toEqual([])
+    const updated = { ...saved, telemetry_datasources: ['ds-a'] }
+    expect(dirtyFieldsOf(updated, saved)).toEqual(['telemetry_datasources'])
+    expect(dirtySettingsTabs(updated, saved)).toEqual(['tools'])
+    expect(agentUpdatePayload(updated, saved, 'security_expert')).toEqual({
+      configuration: { telemetry_datasources: ['ds-a'] },
+    })
+  })
+
   it('carries the type, the Marketplace category and the configuration category when the category changes, without the runtime keys', () => {
     const saved = formOf()
     const payload = agentUpdatePayload({ ...saved, agent_type: 'analytics' }, saved, 'security_expert')
@@ -165,5 +179,28 @@ describe('storedAgentType', () => {
   it("takes the category's own type otherwise", () => {
     expect(storedAgentType('analytics', 'security_expert')).toBe('data_analyst')
     expect(storedAgentType('marketing', 'security_expert')).toBe('custom')
+  })
+})
+
+describe("the agent's thinking level (PRD-293 D26 as amended 18 Dec 2026)", () => {
+  it('reads the stored level, and off when none is stored', () => {
+    expect(formOf().thinking_level).toBe('off')
+    expect(formOf({ configuration: { runtime: 'api', thinking_level: 'medium' } }).thinking_level).toBe('medium')
+  })
+
+  it('marks the Model tab when it changes', () => {
+    const saved = formOf()
+    expect(dirtySettingsTabs({ ...saved, thinking_level: 'low' }, saved)).toEqual(['model'])
+  })
+
+  it('saves a changed level as configuration.thinking_level, and nothing else', () => {
+    const saved = formOf()
+    expect(agentUpdatePayload({ ...saved, thinking_level: 'low' }, saved, 'security_expert'))
+      .toEqual({ configuration: { thinking_level: 'low' } })
+  })
+
+  it('sends no level when it did not change', () => {
+    const saved = formOf({ configuration: { runtime: 'api', thinking_level: 'high' } })
+    expect(agentUpdatePayload({ ...saved, name: 'Invoices' }, saved, 'security_expert')).toEqual({ name: 'Invoices' })
   })
 })

@@ -176,7 +176,7 @@ export function ActivityReports({ period = '30d', agentId }: ActivityReportsProp
           value={filters.report_type || 'all'}
           onValueChange={(v) => handleFilterChange('report_type', v)}
         >
-          <SelectTrigger className="w-32 h-8 text-xs bg-secondary/40">
+          <SelectTrigger aria-label="Filter by report type" className="w-32 h-8 text-xs bg-secondary/40">
             <SelectValue placeholder="All Types" />
           </SelectTrigger>
           <SelectContent>
@@ -194,7 +194,7 @@ export function ActivityReports({ period = '30d', agentId }: ActivityReportsProp
           value={filters.status || 'all'}
           onValueChange={(v) => handleFilterChange('status', v)}
         >
-          <SelectTrigger className="w-28 h-8 text-xs bg-secondary/40">
+          <SelectTrigger aria-label="Filter by report status" className="w-28 h-8 text-xs bg-secondary/40">
             <SelectValue placeholder="All Status" />
           </SelectTrigger>
           <SelectContent>

@@ -18,8 +18,8 @@ const HOSTED: SettingsEdition = { billing: true, sessionMode: false, cloudSync: 
 const LOCAL: SettingsEdition = { billing: false, sessionMode: true, cloudSync: true, developer: false, multiPerson: false, profileEditable: true }
 const ENTERPRISE: SettingsEdition = { billing: false, sessionMode: false, cloudSync: false, developer: true, multiPerson: true, profileEditable: false }
 
-const YOU = ['profile:edit', 'notifications:edit', 'phones-devices:edit', 'theme:edit']
-const WORKSPACE_READ = ['auto:read', 'models:read', 'modules:read', 'themes:read']
+const YOU = ['profile:edit', 'notifications:edit', 'phones-devices:edit', 'theme:edit', 'look:edit']
+const WORKSPACE_READ = ['auto:read', 'models:read', 'modules:read', 'themes:read', 'workspace-look:read']
 const CONNECTIONS_READ = ['channels:read', 'voice:read', 'socials:read']
 const PLATFORM_EDIT = ['prompts:edit', 'limits:edit', 'logging:edit', 'blocked-actions:edit', 'icons:edit']
 
@@ -72,9 +72,11 @@ describe('editors and viewers on each edition', () => {
   it('a local owner who is not the operator changes the workspace, without Platform or Session mode', () => {
     const ids = settingsSectionsFor(person('owner', LOCAL, false)).map(({ section }) => section.id)
     expect(ids).toContain('credentials')
+    expect(ids).toContain('api-keys')
     expect(ids).not.toContain('prompts')
     expect(ids).not.toContain('session-mode')
     expect(ids).not.toContain('billing')
+    expect(ids).not.toContain('webhooks')
   })
 
   it('an enterprise owner who is not the operator has Developer, without Platform or Billing', () => {
@@ -102,7 +104,7 @@ describe('every section’s address (§4.3)', () => {
     }
   })
 
-  it('across these people, every one of the 24 sections opens at its address for someone', () => {
+  it('across these people, every one of the 27 sections opens at its address for someone', () => {
     const opened = new Set(EVERYONE.flatMap(([, who]) =>
       SETTINGS_SECTION_IDS.filter((id) => settingsAddressOf({ pathname: `/settings/${id}` }, who).kind === 'section')))
     expect([...opened].sort()).toEqual([...SETTINGS_SECTION_IDS].sort())
