@@ -372,8 +372,6 @@ FAMILIES: Tuple[Tuple[FrozenSet[str], Backs], ...] = (
     (frozenset({"connected"}), _any(_connected, _starts("link_", "install_", "update_"))),
     # PRD-312 US-312-02: "linked" is backed by task-linked room creation without widening "connected".
     (frozenset({"linked"}), _any(_connected, _starts("link_", "install_", "update_"), _says(ROOM_LINKED_SAID))),
-    # PRD-312 US-312-02: opening a room (scoped to room sentences by _ROOM_OPENED) backs "I've opened ... room".
-    (frozenset({"opened"}), _any(_room_opened, _opens)),
     # PRD-286 Wave 4: an app disconnected is said only by a disconnect (platform_disconnect_app).
     (frozenset({"disconnected"}), _starts("disconnect_")),
 )
@@ -407,8 +405,10 @@ def _said_as(verb: str) -> str:
 # P256-FIX-RVW-25: the families' verbs, for the shapes that read no other ("I sent the email."); a
 # "<Noun> <participle>." has no auxiliary ("Rosa has ordered." is hers, "is paused" a state).
 _AUXILIARY = r"(?:is|are|was|were|be|been|being|has|have|had)\b"
-_DID = "(?:" + "|".join(sorted({_said_as(verb) for verbs, _ in FAMILIES for verb in verbs} | {_said_as(_MADE)},
-                               reverse=True)) + ")"
+_DID = "(?:" + "|".join(sorted(
+    {_said_as(verb) for verbs, _ in FAMILIES for verb in verbs} | {_said_as(_MADE), _said_as(_OPENED)},
+    reverse=True,
+)) + ")"
 # P256-FIX-RVW-35: a looking verb before the done verb ("I've reviewed and approved the card.", "I've checked
 # the board and approved #0931."): the done verb, a family's, is the claim.
 _LOOKED_AND = rf"(?:{_LOOKING})\b[^:;—–]*?\b(?:and|then)\s+(?:(?:then|also|just|now)\s+)?"
@@ -471,8 +471,8 @@ def _family(verb: str, sentence: str) -> Optional[Backs]:
     if verb == _MADE:
         said = next((family for pattern, family in _MADE_AS if pattern.search(sentence)), None)
         return _of(said) if said else None
-    if verb == _OPENED and not _ROOM_OPENED.search(sentence):
-        return None
+    if verb == _OPENED:
+        return _any(_room_opened, _opens) if _ROOM_OPENED.search(sentence) else None
     return kinds.document_backs(verb, sentence) or _of(verb)       # RVW-37 (F351): a document needs one made
 
 
