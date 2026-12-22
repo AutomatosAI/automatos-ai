@@ -19,7 +19,7 @@ import logging
 import textwrap
 import uuid
 from dataclasses import dataclass
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Annotated, Any, Awaitable, Dict, List, Mapping, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import JSONResponse
@@ -56,6 +56,7 @@ KEY_REFUSED = "A server key can't answer an interview. A person in the chat can.
 OTHER_TEXT_RAW_MAX = 8000              # as sent, before it is trimmed and held to OTHER_TEXT_MAX
 ONE_PERSON = "you"                     # as the board names its operator on an edition with one person
 NOTE_CHARS = 1000                      # api.board_tasks.MAX_TASK_NOTE_CHARS
+NOTE_STARTS = "Decisions: "
 NO_PERMISSION, TARGET_GONE, WRITE_FAILED = "insufficient_permission", "not_found", "write_failed"
 
 
@@ -65,7 +66,7 @@ class InterviewAnswer(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     question_id: str = Field(..., pattern=ID_PATTERN)
-    selected_option_ids: List[str] = Field(default_factory=list, max_length=OPTIONS_MAX)
+    selected_option_ids: List[Annotated[str, Field(pattern=ID_PATTERN)]] = Field(default_factory=list, max_length=OPTIONS_MAX)
     other_text: Optional[str] = Field(None, max_length=OTHER_TEXT_RAW_MAX)
     skipped: bool = False
 
@@ -130,14 +131,14 @@ def _submit(db: Session, ctx: RequestContext, message_id: uuid.UUID, card_id: st
 
 
 def _notes(card: Mapping[str, Any]) -> List[str]:
-    """The decisions as ticket notes, each within a note's length and none cut short."""
-    lines = [f"Decisions: {card['title']}", *decision_lines(card)]
-    pieces = [piece for line in lines for piece in textwrap.wrap(line, NOTE_CHARS)]
+    """The decisions as ticket notes, each within a note's length, none cut short, and each saying what it is."""
+    room = NOTE_CHARS - len(NOTE_STARTS)
+    lines = [card["title"], *decision_lines(card)]
     notes: List[str] = []
-    for piece in pieces:
+    for piece in (piece for line in lines for piece in textwrap.wrap(line, room)):
         joined = f"{notes[-1]}\n{piece}" if notes else piece
-        notes = [*notes[:-1], joined] if notes and len(joined) <= NOTE_CHARS else [*notes, piece]
-    return notes
+        notes = [*notes[:-1], joined] if notes and len(joined) <= room else [*notes, piece]
+    return [f"{NOTE_STARTS}{note}" for note in notes]
 
 
 def _write_to_the_ticket(db: Session, ctx: RequestContext, card: Mapping[str, Any]) -> Optional[str]:
@@ -180,15 +181,27 @@ async def _write_to_the_deliverable(db: Session, ctx: RequestContext, submitted:
     return None if listed else WRITE_FAILED
 
 
+async def _attempted(write: Awaitable[Optional[str]], target: str, card: Mapping[str, Any]) -> Optional[str]:
+    """``write``'s outcome; a failure of any kind is logged and answered, since the lock is already committed and the
+    person must still get the words to send."""
+    try:
+        return await write
+    except Exception:
+        logger.exception("[interviews] the linked %s of %s was not written", target, card["card_id"])
+        return WRITE_FAILED
+
+
 async def _linked_writes(db: Session, ctx: RequestContext, submitted: Submitted,
                          message_id: uuid.UUID) -> Dict[str, Any]:
     """What was written to the card's linked ticket and Deliverable, and why one was not."""
     card = submitted.card
     outcomes: Dict[str, Optional[str]] = {}
     if card.get("target_task_id") is not None:
-        outcomes = {**outcomes, "task": await asyncio.to_thread(_write_to_the_ticket, db, ctx, card)}
+        outcomes = {**outcomes, "task": await _attempted(
+            asyncio.to_thread(_write_to_the_ticket, db, ctx, card), "ticket", card)}
     if card.get("target_deliverable_id") is not None:
-        outcomes = {**outcomes, "deliverable": await _write_to_the_deliverable(db, ctx, submitted, message_id)}
+        outcomes = {**outcomes, "deliverable": await _attempted(
+            _write_to_the_deliverable(db, ctx, submitted, message_id), "Deliverable", card)}
     return {
         "linked_writes": [target for target, why in outcomes.items() if why is None],
         "linked_write_skipped": next((why for why in outcomes.values() if why is not None), None),

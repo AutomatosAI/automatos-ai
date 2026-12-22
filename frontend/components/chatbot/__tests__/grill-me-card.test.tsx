@@ -63,6 +63,14 @@ describe('filling it in', () => {
     expect(screen.getByRole('radio', { name: /Hard stop.*Recommended.*Prevents runaway spend/ })).not.toBeChecked()
   })
 
+  it('says before anything is chosen where the choices also go', () => {
+    show({ ...PART, target_task_id: 42, target_task_label: '#0042 Rollout' })
+    expect(screen.getByText(/also saved to the notes of #0042 Rollout, where the workspace can read them/)).toBeTruthy()
+    cleanup()
+    show()
+    expect(screen.queryByText(/also saved to/)).toBeNull()
+  })
+
   it('takes one answer where one is asked, and several where several are', () => {
     show()
     pick('radio', /Hard stop/)

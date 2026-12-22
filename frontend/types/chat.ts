@@ -272,6 +272,10 @@ export interface TurnGrillMeCard {
   readonly title: string
   readonly context: string | null
   readonly questions: readonly GrillMeQuestion[]
+  /** The choices are also added to a ticket's notes, or saved as a decision log for a Deliverable: its name; null when
+   * linked to none. */
+  readonly linkedTicket: string | null
+  readonly linkedDeliverable: string | null
   readonly locked: boolean
   /** One for each question once locked; empty before. */
   readonly answers: readonly GrillMeAnswer[]

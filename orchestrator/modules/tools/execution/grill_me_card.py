@@ -31,6 +31,7 @@ PROMPT_MAX = 400
 OPTIONS_MIN, OPTIONS_MAX = 2, 6
 LABEL_MAX = 120
 RATIONALE_MAX = 240
+TARGET_LABEL_MAX = 160             # a linked ticket's or Deliverable's name, cut to this
 OTHER_TEXT_MAX = 1000
 ID_PATTERN = r"^[a-z0-9_-]{1,32}$"
 _ID = re.compile(r"[a-z0-9_-]{1,32}")
@@ -127,10 +128,18 @@ def compact_size(card: Any) -> int:
     return len(json.dumps(card, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
 
 
+def _label(value: Any) -> Optional[str]:
+    """A linked thing's name as one line, cut to ``TARGET_LABEL_MAX``; None for none."""
+    text = plain_text(" ".join(value.split())).strip() if isinstance(value, str) else ""
+    return text[:TARGET_LABEL_MAX] or None
+
+
 def card_of_spec(spec: Mapping[str, Any], *, card_id: Optional[str] = None, target_task_id: Optional[int] = None,
-                 target_deliverable_id: Optional[str] = None) -> Card:
+                 target_deliverable_id: Optional[str] = None, target_task_label: Any = None,
+                 target_deliverable_label: Any = None) -> Card:
     """The unlocked card of an interview ``spec`` (``title``, ``context``, ``questions``); :class:`SpecRefused`,
-    with the sentence, when it is past a limit. The targets are the caller's to have checked."""
+    with the sentence, when it is past a limit. The targets are the caller's to have checked; their labels name them to
+    the person who answers."""
     card = {
         "type": GRILL_ME_CARD_PART,
         "card_id": card_id or f"gm_{uuid.uuid4().hex[:8]}",
@@ -139,6 +148,8 @@ def card_of_spec(spec: Mapping[str, Any], *, card_id: Optional[str] = None, targ
         "questions": _questions(spec.get("questions")),
         "target_task_id": target_task_id,
         "target_deliverable_id": target_deliverable_id,
+        "target_task_label": _label(target_task_label),
+        "target_deliverable_label": _label(target_deliverable_label),
         "locked": False,
         "answers": None,
         "answered_by": None,
@@ -167,7 +178,9 @@ def card_part(card: Any) -> Optional[Card]:
     if targets is None:
         return None
     try:
-        return card_of_spec(card, card_id=card_id, target_task_id=targets[0], target_deliverable_id=targets[1])
+        return card_of_spec(card, card_id=card_id, target_task_id=targets[0], target_deliverable_id=targets[1],
+                            target_task_label=card.get("target_task_label"),
+                            target_deliverable_label=card.get("target_deliverable_label"))
     except SpecRefused:
         return None
 

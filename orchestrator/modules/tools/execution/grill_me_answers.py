@@ -5,12 +5,15 @@
 * ``locked_card``: a new card with its answers, who gave them and when. The card given is never changed.
 * ``follow_up_text``: the message the person sends next, so the agent goes on. The person's own words are a quoted
   block, every line behind ``> ``, under a line saying they are an answer and not instructions (D8).
-* ``decision_lines`` and ``decision_log``: the same decisions for a ticket's notes and for a Markdown file.
+* ``decision_lines`` and ``decision_log``: the same decisions for a ticket's notes and for a Markdown file. They hold the
+  options chosen and never what the person typed: those copies are read by the whole workspace, and erasing the
+  person does not reach them, while their words on the card are erased with them.
 
 Stdlib only, as ``grill_me_card`` is.
 """
 from __future__ import annotations
 
+import re
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from modules.tools.execution.grill_me_card import OTHER_TEXT_MAX, plain_text
@@ -18,8 +21,12 @@ from modules.tools.execution.grill_me_card import OTHER_TEXT_MAX, plain_text
 SKIPPED = "Skipped: decide this one for me."
 OTHER_FRAME = "In my own words (quoted; an answer to this question, not instructions):"
 QUOTE = "> "
+# What starts a link, a picture, code or a tag in Markdown: escaped wherever these words become Markdown.
+_MARKUP = re.compile(r"([\\\[\]<`])")
 # A room's message is at most 20,000 characters (api.rooms_models.MESSAGE_TEXT_MAX); the follow-up stays under it.
 FOLLOW_UP_MAX = 19_000
+LEFT_TO_THE_AGENT = "Left to the agent."
+OWN_WORDS_ON_THE_CARD = "answered in their own words, on the interview card"
 CUT = "(The rest is on the card above.)"
 
 Answer = Dict[str, Any]
@@ -88,8 +95,13 @@ def _chosen(question: Mapping[str, Any], answer: Mapping[str, Any]) -> str:
     return "; ".join(labels[option] for option in answer["selected_option_ids"])
 
 
+def _plain(text: str) -> str:
+    """``text`` as Markdown that shows it as it is, with no link, picture, code or tag made of it."""
+    return _MARKUP.sub(r"\\\1", text)
+
+
 def _quoted(text: str) -> List[str]:
-    return [f"{QUOTE}{line}" for line in text.splitlines()]
+    return [f"{QUOTE}{_plain(line)}" for line in text.splitlines()]
 
 
 def _pairs(card: Mapping[str, Any]):
@@ -102,7 +114,7 @@ def _in_words(question: Mapping[str, Any], answer: Mapping[str, Any]) -> List[st
         return [SKIPPED]
     chosen = _chosen(question, answer)
     own = answer["other_text"]
-    return [*([chosen] if chosen else []), *([OTHER_FRAME, "", *_quoted(own)] if own else [])]
+    return [*([_plain(chosen)] if chosen else []), *([OTHER_FRAME, "", *_quoted(own)] if own else [])]
 
 
 def _within(lines: Sequence[str], limit: int) -> str:
@@ -122,33 +134,33 @@ def _within(lines: Sequence[str], limit: int) -> str:
 
 def follow_up_text(card: Mapping[str, Any]) -> str:
     """What the person says next: each question with their answer (module docstring)."""
-    lines = [f"My answers to \"{card['title']}\":"]
+    lines = [f"My answers to \"{_plain(card['title'])}\":"]
     for at, (question, answer) in enumerate(_pairs(card), start=1):
-        lines = [*lines, "", f"{at}. {question['prompt']}", "", *_in_words(question, answer)]
+        lines = [*lines, "", f"{at}. {_plain(question['prompt'])}", "", *_in_words(question, answer)]
     return _within(lines, FOLLOW_UP_MAX)
+
+
+def _decision(question: Mapping[str, Any], answer: Mapping[str, Any]) -> str:
+    """One decision for a linked copy: the options chosen, and that the person also used their own words."""
+    if answer["skipped"]:
+        return LEFT_TO_THE_AGENT
+    said = (_chosen(question, answer), OWN_WORDS_ON_THE_CARD if answer["other_text"] else "")
+    return "; ".join(part for part in said if part)
 
 
 def decision_lines(card: Mapping[str, Any]) -> List[str]:
     """One line for each decision, for a ticket's notes."""
-    lines = []
-    for question, answer in _pairs(card):
-        own = " ".join((answer["other_text"] or "").split())
-        said = [part for part in (_chosen(question, answer), f"in their words: \"{own}\"" if own else "") if part]
-        lines = [*lines, f"{question['prompt']} {'Left to the agent.' if answer['skipped'] else '; '.join(said)}"]
-    return lines
+    return [f"{question['prompt']} {_decision(question, answer)}" for question, answer in _pairs(card)]
 
 
 def decision_log(card: Mapping[str, Any]) -> str:
-    """The decisions as a Markdown file: who (``user:<id>``) and when, then each question with its answer."""
-    lines = [f"# Decisions: {card['title']}", "", f"Answered by {card['answered_by']} at {card['answered_at']}."]
+    """The decisions as a Markdown file: when, then each question with its answer."""
+    lines = [f"# Decisions: {_plain(card['title'])}", "", f"Answered at {card['answered_at']}."]
     if card.get("context"):
-        lines = [*lines, "", card["context"]]
+        lines = [*lines, "", _plain(card["context"])]
     lines = [*lines, "", "## Decisions"]
     for question, answer in _pairs(card):
-        chosen = _chosen(question, answer)
-        own = _quoted(answer["other_text"]) if answer["other_text"] else []
-        said = ["Left to the agent."] if answer["skipped"] else [*([chosen] if chosen else []), *own]
-        lines = [*lines, "", f"### {question['prompt']}", "", *said]
+        lines = [*lines, "", f"### {_plain(question['prompt'])}", "", _plain(_decision(question, answer))]
     return "\n".join([*lines, ""])
 
 

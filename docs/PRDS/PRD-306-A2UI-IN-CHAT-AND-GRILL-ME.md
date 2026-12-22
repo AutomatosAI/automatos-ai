@@ -202,5 +202,6 @@ These are strictly optional future extensions to `#1932` (`dashboard_card@1`) â€
 - **A live card carries its message's id** (`message_id` on its `turn_parts` frame): a reply being streamed has no saved id on the page until the chat is read again.
 - **D7's plain text** is the model's own sentence or two; the tool tells it to say what needs deciding and stop. It is not a copy of the questions.
 - **A Deliverable link** always saves a new decision log that names the Deliverable; the Deliverable itself is never changed.
+- **Linked copies hold the options chosen, never what the person typed.** A ticket's note or a decision log is read by the workspace and is not reached when a person is erased, so it says only that they answered in their own words, on the card. The card names the ticket or Deliverable (`target_task_label`, `target_deliverable_label`) before it is answered.
 - **While the flag is off** the submit route answers 404. A saved card still shows; an open one can't be answered.
 - **Erasing a person in a room** did not reach a card they had answered, since the card is on the agent's message. `services/rooms/erasure.py` now removes their name and their own words from it; the options chosen stay.

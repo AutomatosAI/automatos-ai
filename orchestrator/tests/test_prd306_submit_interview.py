@@ -244,16 +244,48 @@ def test_a_linked_ticket_gets_the_decisions_as_the_persons_note(world):
     assert note["by"] == f"user:{world.ed.pk}" and "Hard stop" in note["note"] and "Email; Chat" in note["note"]
 
 
-def test_long_decisions_are_split_over_notes_and_not_cut(world):
+def test_what_the_person_typed_stays_on_the_card(world):
     task = _ticket(world)
     message = _reply(world.db, world.room, target_task_id=task.id)
-    typed = " ".join(["word"] * 199)
 
-    _submit(world, "ed", message, {"answers": [_answer("overrun", other=typed), ANSWERS[1]]})
+    _submit(world, "ed", message, {"answers": [_answer("overrun", other="Call me on 555"), ANSWERS[1]]})
 
-    notes = _notes(world, task)
-    assert len(notes) > 1 and all(len(note["note"]) <= 1000 for note in notes)
-    assert " ".join(note["note"] for note in notes).count("word") >= 199
+    assert "555" in json.dumps(_saved(world, message)) and "555" not in json.dumps(_notes(world, task))
+
+
+def test_the_card_names_the_ticket_its_choices_go_to_and_none_of_another_workspace(world):
+    from services.ticket_numbers import TicketId
+    from tests.test_prd306_grill_me_card import _ask_in
+
+    task, theirs = _ticket(world), _ticket(world, world.away)
+
+    asked = _ask_in(world.db, world.home, target_task_id=TicketId(task.id))["frontend_data"]["grill_me_card"]
+    assert asked["target_task_id"] == task.id and asked["target_task_label"].endswith("Rollout")
+    assert _ask_in(world.db, world.home, target_task_id=TicketId(theirs.id))["error_code"] == "target_not_found"
+
+
+def test_a_linked_write_that_breaks_still_answers_the_words_to_send(world, monkeypatch):
+    from api import chat_interviews as route
+
+    def breaks(*_args):
+        raise RuntimeError("unexpected")
+
+    monkeypatch.setattr(route, "_write_to_the_ticket", breaks)
+    answer = _submit(world, "ed", _reply(world.db, world.room, target_task_id=1))
+
+    assert answer.status_code == 200 and answer.json()["follow_up"]
+    assert answer.json()["linked_write_skipped"] == "write_failed"
+
+
+def test_long_decisions_are_split_over_notes_and_not_cut():
+    from api.chat_interviews import NOTE_CHARS, _notes as notes_of
+
+    asked = [{**SPEC["questions"][0], "id": f"q{at}", "prompt": f"{at} " + "word " * 70} for at in range(10)]
+    card = {**card_of_spec({**SPEC, "questions": asked}), "answers": [_answer(f"q{at}", "hard_stop") for at in range(10)]}
+
+    notes = notes_of(card)
+    assert len(notes) > 1 and all(len(note) <= NOTE_CHARS and note.startswith("Decisions: ") for note in notes)
+    assert "\n".join(notes).count("word") == 700
 
 
 def test_someone_who_may_not_write_the_ticket_still_locks_the_card(world):

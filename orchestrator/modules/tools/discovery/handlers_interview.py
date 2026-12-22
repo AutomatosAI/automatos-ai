@@ -8,7 +8,7 @@ nobody is there to answer.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict
 
 from sqlalchemy import text
 
@@ -20,11 +20,12 @@ SPEC_REFUSED, NO_PERSON, NO_TARGET, SWITCHED_OFF = (
     "interview_refused", "no_person", "target_not_found", "interviews_off")
 NOBODY_TO_ASK = "Nobody is here to answer an interview. Ask one only in a person's own chat or room."
 OFF = "Interview cards are switched off on this install. Ask your questions in words."
+NO_SUCH_TICKET = "No ticket {ref} in this workspace. Leave target_task_id out, or give one that exists."
 NO_SUCH_DELIVERABLE = "No Deliverable {ref} in this workspace. Leave target_deliverable_id out, or give one that exists."
 ASKED = ("The interview is under your reply. End your turn now: say in one or two sentences what needs deciding, and "
          "stop. Do not answer the questions yourself. The answers come back as the person's next message.")
 _DELIVERABLE_IN_WORKSPACE = text(
-    "SELECT 1 FROM v_workspace_outputs WHERE CAST(id AS text) = :id "
+    "SELECT title FROM v_workspace_outputs WHERE CAST(id AS text) = :id "
     "AND CAST(workspace_id AS text) = :workspace_id AND deleted_at IS NULL LIMIT 1")
 
 
@@ -37,26 +38,32 @@ def _named(value: Any) -> Any:
     return None if value is None or (isinstance(value, str) and not value.strip()) else value
 
 
-def _task_id(db: Any, workspace_id: Any, ref: Any) -> Optional[int]:
-    """The id of the ticket ``ref`` names, by its number as the ticket tools read it; ``SpecRefused`` for none."""
+def _linked_ticket(db: Any, workspace_id: Any, ref: Any) -> Dict[str, Any]:
+    """The ticket ``ref`` names, by its number as the ticket tools read it, and its name; ``SpecRefused`` for none."""
     if _named(ref) is None:
-        return None
+        return {}
+    from core.models.core import BoardTask
+    from services.ticket_numbers import ticket_number
     from services.ticket_refs import ticket_id_named
 
     task_id, why = ticket_id_named(db, workspace_id, ref)
     if task_id is None:
         raise SpecRefused(why)
-    return task_id
+    task = db.query(BoardTask).filter(BoardTask.id == task_id, BoardTask.workspace_id == workspace_id).first()
+    if task is None:
+        raise SpecRefused(NO_SUCH_TICKET.format(ref=str(ref)[:64]))
+    return {"target_task_id": task_id, "target_task_label": f"{ticket_number(db, task) or ''} {task.title}"}
 
 
-def _deliverable_id(db: Any, workspace_id: Any, ref: Any) -> Optional[str]:
-    """The Deliverable's id when this workspace holds it; ``SpecRefused`` when it does not."""
+def _linked_deliverable(db: Any, workspace_id: Any, ref: Any) -> Dict[str, Any]:
+    """The Deliverable and its title when this workspace holds it; ``SpecRefused`` when it does not."""
     if _named(ref) is None:
-        return None
+        return {}
     wanted = str(ref).strip()
-    if db.execute(_DELIVERABLE_IN_WORKSPACE, {"id": wanted, "workspace_id": str(workspace_id)}).first() is None:
+    row = db.execute(_DELIVERABLE_IN_WORKSPACE, {"id": wanted, "workspace_id": str(workspace_id)}).first()
+    if row is None:
         raise SpecRefused(NO_SUCH_DELIVERABLE.format(ref=wanted[:64]))
-    return wanted
+    return {"target_deliverable_id": wanted, "target_deliverable_label": row[0]}
 
 
 async def ask_interview(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
@@ -70,17 +77,17 @@ async def ask_interview(db: Any, workspace_id: Any, params: Dict[str, Any]) -> D
         return _refused(NOBODY_TO_ASK, NO_PERSON)
     spec = {**{key: params.get(key) for key in SPEC_PARAMS}, "questions": json_container(params.get("questions"))}
     try:
-        card = card_of_spec(spec)
-    except SpecRefused as refused:
-        return _refused(str(refused), SPEC_REFUSED)
-    try:
-        linked = {"target_task_id": _task_id(db, workspace_id, params.get("target_task_id")),
-                  "target_deliverable_id": _deliverable_id(db, workspace_id, params.get("target_deliverable_id"))}
+        linked = {**_linked_ticket(db, workspace_id, params.get("target_task_id")),
+                  **_linked_deliverable(db, workspace_id, params.get("target_deliverable_id"))}
     except SpecRefused as refused:
         return _refused(str(refused), NO_TARGET)
+    try:
+        card = card_of_spec(spec, **linked)
+    except SpecRefused as refused:
+        return _refused(str(refused), SPEC_REFUSED)
     return {
         "success": True, "card_id": card["card_id"], "question_count": len(card["questions"]),
-        "awaiting_user_answers": True, "message": ASKED, "frontend_data": {CARD_KEY: {**card, **linked}},
+        "awaiting_user_answers": True, "message": ASKED, "frontend_data": {CARD_KEY: card},
     }
 
 

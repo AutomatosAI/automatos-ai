@@ -164,6 +164,16 @@ def test_the_follow_up_quotes_every_line_the_person_typed():
     assert words.SKIPPED in said
 
 
+def test_no_link_picture_or_tag_is_made_of_anyones_words():
+    card = card_of_spec(_spec(title="[Pay](https://x.test)"))
+    given = [_answer("overrun", other="![p](https://x.test) <b>"), _answer("channels", "email")]
+    locked = words.locked_card(card, words.checked_answers(card, given), answered_by="user:7", answered_at="now")
+
+    said = words.follow_up_text(locked)
+    assert "\\[Pay\\](" in said and "> !\\[p\\](" in said and "\\<b>" in said
+    assert "\\[Pay\\](" in words.decision_log(locked)
+
+
 def test_the_follow_up_always_fits_a_rooms_message():
     from api.rooms_models import MESSAGE_TEXT_MAX
 
@@ -176,13 +186,14 @@ def test_the_follow_up_always_fits_a_rooms_message():
     assert len(said) <= words.FOLLOW_UP_MAX < MESSAGE_TEXT_MAX
 
 
-def test_the_log_and_the_ticket_lines_say_each_decision():
-    locked = _locked(_answer("overrun", "hard_stop", other="# at 80%"), _answer("channels", skipped=True))
+def test_the_log_and_the_ticket_lines_say_each_choice_and_never_what_was_typed():
+    locked = _locked(_answer("overrun", "hard_stop", other="Call me on 555"), _answer("channels", skipped=True))
 
     assert words.decision_lines(locked) == [
-        'How should budget overruns behave? Hard stop; in their words: "# at 80%"', "Who is told? Left to the agent."]
+        f"How should budget overruns behave? Hard stop; {words.OWN_WORDS_ON_THE_CARD}", "Who is told? Left to the agent."]
     log = words.decision_log(locked)
-    assert "Answered by user:7" in log and "## Decisions" in log and "\n> # at 80%" in log
+    assert "## Decisions" in log and "Hard stop" in log
+    assert "555" not in log and "user:7" not in log
 
 
 # ── the tool ──────────────────────────────────────────────────────────────────
@@ -197,6 +208,12 @@ def _ask(params, db=None):
     from modules.tools.discovery.handlers_interview import ask_interview
 
     return asyncio.run(ask_interview(db or MagicMock(spec=Session), uuid.uuid4(), {"_driving_user_id": 7, **params}))
+
+
+def _ask_in(db, workspace_id, **linked):
+    from modules.tools.discovery.handlers_interview import ask_interview
+
+    return asyncio.run(ask_interview(db, workspace_id, {**_spec(**linked), "_driving_user_id": 7}))
 
 
 def test_an_asked_interview_hands_over_its_card_and_writes_nothing(cards_on):
@@ -215,6 +232,15 @@ def test_a_refusal_says_why(cards_on, params, code):
     answer = _ask(params)
 
     assert (answer["success"], answer["error_code"]) == (False, code) and answer["error"]
+
+
+def test_a_linked_deliverable_is_named_on_the_card(cards_on):
+    db = MagicMock(spec=Session)
+    db.execute.return_value.first.return_value = ("Rollout\nplan",)
+
+    card = _ask(_spec(target_deliverable_id="abc"), db)["frontend_data"]["grill_me_card"]
+    assert (card["target_deliverable_id"], card["target_deliverable_label"]) == ("abc", "Rollout plan")
+    assert card_part(card) == card
 
 
 def test_a_deliverable_of_another_workspace_is_refused(cards_on):

@@ -19,6 +19,16 @@ export const SUBMIT_LABEL = 'Submit answers'
 export const UNSENT = 'Your answers are saved, but the message was not sent.'
 export const SEND_AGAIN = 'Send it now'
 
+/** Where the choices also go, said before the person answers; null for a card linked to nothing. */
+export function linkedNotice(card: Pick<TurnGrillMeCard, 'linkedTicket' | 'linkedDeliverable'>): string | null {
+  const places = [
+    card.linkedTicket === null ? '' : `the notes of ${card.linkedTicket}`,
+    card.linkedDeliverable === null ? '' : `a decision log for ${card.linkedDeliverable}`,
+  ]
+  const named = places.filter(Boolean).join(' and ')
+  return named ? `The options you choose are also saved to ${named}, where the workspace can read them. What you type is not.` : null
+}
+
 export interface GrillMeCardProps {
   readonly card: TurnGrillMeCard
   /** A name for `user:<id>`. */
@@ -68,6 +78,7 @@ function StepButtons({ interview }: { readonly interview: Interview }) {
 function OpenInterview({ interview }: { readonly interview: Interview }) {
   const { card, step, draft, busy, error, change } = interview
   const question = card.questions[step]
+  const linked = linkedNotice(card)
   return (
     <section aria-label={card.title} className="space-y-3 rounded-xl border border-border bg-card p-4 shadow-sm" data-testid="grill-me-card">
       <header className="space-y-1">
@@ -79,6 +90,7 @@ function OpenInterview({ interview }: { readonly interview: Interview }) {
           </span>
         </div>
         {card.context && <p className="break-words text-xs text-muted-foreground">{card.context}</p>}
+        {linked && <p className="text-xs text-muted-foreground">{linked}</p>}
       </header>
       <GrillMeQuestionFields
         key={question.id}

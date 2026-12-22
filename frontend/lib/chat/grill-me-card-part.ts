@@ -18,6 +18,7 @@ const CONTEXT_MAX = 500
 const PROMPT_MAX = 400
 const LABEL_MAX = 120
 const RATIONALE_MAX = 240
+const TARGET_LABEL_MAX = 160
 const QUESTIONS_MAX = 10
 const OPTIONS_MIN = 2
 const OPTIONS_MAX = 6
@@ -35,6 +36,11 @@ function textOf(value: unknown, max: number): string | undefined {
 /** The text, or null for none; undefined for a value that is neither. */
 function textOrNull(value: unknown, max: number): string | null | undefined {
   return value === null || value === undefined ? null : textOf(value, max)
+}
+
+/** A linked thing's name, or what it is when the card doesn't say. */
+function nameOf(value: unknown, otherwise: string): string {
+  return textOf(value, TARGET_LABEL_MAX) ?? otherwise
 }
 
 /** Every item read, or undefined when one is not what it says, two share an id, or there are too few or too many. */
@@ -88,6 +94,8 @@ export function grillMeCardOfPart(value: unknown, messageId: unknown): TurnGrill
   if (!answers.every((answer): answer is GrillMeAnswer => answer !== undefined)) return undefined
   return Object.freeze({
     cardId: part.card_id, messageId, title, context, questions, locked, answers,
+    linkedTicket: typeof part.target_task_id === 'number' ? nameOf(part.target_task_label, 'a ticket') : null,
+    linkedDeliverable: typeof part.target_deliverable_id === 'string' ? nameOf(part.target_deliverable_label, 'a Deliverable') : null,
     answeredBy: locked && typeof part.answered_by === 'string' ? part.answered_by : null,
     answeredAt: locked && typeof part.answered_at === 'string' ? part.answered_at : null,
   })
