@@ -24,7 +24,7 @@ ANCHOR_VERSION = "automatos-audit-anchor-1"
 # What has become of a seal that an anchor names.
 HERE, EXPIRED, CLOSED, GONE, REPLACED = "here", "expired", "workspace_closed", "gone", "replaced"
 _NEWEST = text("""
-    SELECT DISTINCT ON (coalesce(workspace_id, CAST(:none AS uuid))) workspace_id, number, hash, created_at
+    SELECT DISTINCT ON (coalesce(workspace_id, CAST(:none AS uuid))) workspace_id, number, hash, created_at, signature
     FROM audit_seals ORDER BY coalesce(workspace_id, CAST(:none AS uuid)), number DESC
 """)
 _MOST_CHAINS = 1_000_000
@@ -39,12 +39,12 @@ def make_anchor(db: Session, workspace_id: Optional[Any] = None, *, every: bool 
     """The newest seal of the workspace's chain or, for the install's operator, of ``every`` chain."""
     rows = [seal._mapping for seal in (
         db.execute(_NEWEST, {"none": NO_WORKSPACE}) if every else
-        db.query(AuditSeal.workspace_id, AuditSeal.number, AuditSeal.hash, AuditSeal.created_at)
+        db.query(AuditSeal.workspace_id, AuditSeal.number, AuditSeal.hash, AuditSeal.created_at, AuditSeal.signature)
         .filter(in_chain(workspace_id)).order_by(AuditSeal.number.desc()).limit(1))]
     anchor: Dict[str, Any] = {
         "version": ANCHOR_VERSION, "made_at": datetime.now(timezone.utc).isoformat(),
         "chains": [{"workspace_id": _said(row["workspace_id"]), "number": row["number"], "hash": row["hash"],
-                    "sealed_at": row["created_at"].astimezone(timezone.utc).isoformat()} for row in rows],
+                    "signed": row["signature"] is not None, "sealed_at": row["created_at"].astimezone(timezone.utc).isoformat()} for row in rows],
     }
     key = signing_key()
     return {**anchor, "key_id": key.name if key else None,
@@ -69,13 +69,15 @@ def read_anchor(given: Any, keys: Mapping[str, Key]) -> str:
 
 
 def against(db: Session, chain: Mapping[str, Any], keys: Mapping[str, Key], *, anchor_is_signed: bool) -> str:
-    """What has become of the seal that an anchor names. An install with no key has receipts with no signature: one
+    """What has become of the seal that an anchor names. One that was signed and is not any more is not the same: with
+    its signature gone, a log can be made to look like one from before there was a key. An install with no key has receipts with no signature: one
     is taken for the app's own only while neither the anchor nor the chain says that there was a key."""
     workspace_id, number = chain["workspace_id"], chain["number"]
     seals = db.query(AuditSeal).filter(in_chain(workspace_id))
-    found = seals.filter(AuditSeal.number == number).with_entities(AuditSeal.hash).scalar()
+    found = seals.filter(AuditSeal.number == number).with_entities(AuditSeal.hash, AuditSeal.signature).first()
     if found is not None:
-        return HERE if found == chain["hash"] else REPLACED
+        lost_its_signature = chain.get("signed") and found.signature is None
+        return HERE if found.hash == chain["hash"] and not lost_its_signature else REPLACED
     unsigned_too = not anchor_is_signed and seals.filter(AuditSeal.signature.isnot(None)).first() is None
     for kind, answer in ((SEALS_EXPIRED, EXPIRED), (WORKSPACE_CLOSED, CLOSED)):
         if any(_accounts_for(receipt, chain) for receipt in _receipts(db, workspace_id, kind)

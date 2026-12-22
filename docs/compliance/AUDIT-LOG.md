@@ -10,7 +10,10 @@ for the person who runs an install or answers for one. The design is PRD-313.
 | A bug or a stray script changes or deletes a row | It is refused by the database |
 | Somebody with the database's password edits a row, or adds one | Yes, by the check |
 | They delete a row, or pretend that an erasure emptied it | Yes, by the check |
-| They cut off the newest part of the log, or put back an old copy of the database | Only with an anchor that was saved somewhere else |
+| They change a row's date so that retention deletes it, or make the log look older than the key | Yes, by the check. The app's own jobs do not sign for either |
+| They cut off the newest part of the log or take all of its seals, or put back an old copy of the database | Only with an anchor that was saved somewhere else |
+| They make the whole install look as if it never had a key | Only with an anchor |
+| They delete a person's account from the database | The app takes it for a true deletion, and within a day erases who made that person's rows |
 | They delete a row within about a minute of its being written | No |
 | They control the running application, or have the signing key | Not for new rows. For older ones, only with an anchor |
 
@@ -25,6 +28,10 @@ within about a minute. The check shows a change made to those rows after that, a
 3. **Keep a copy where you keep your other keys, and not in the database or its backups.** Without the key, the rows it
    signed cannot be checked.
 
+**The first day counts.** A log from before the key is taken over within a minute of the key being set, and only in the
+first day after the first signature. A log without signatures that turns up later is not signed, and the check reports
+it: it could have been made by anybody. So give the key to everything that runs the backend at the same time.
+
 Without a key, rows are still kept and sealed. The seals then show a careless change, and not one by somebody who knows
 how they are made.
 
@@ -32,10 +39,12 @@ To replace a key, set the new one as `AUDIT_SIGNING_KEY` and add the old one to 
 (separated by commas). Old keys check and never sign. **Keep every old key there.** The newest seal of a quiet
 workspace and some receipts outlive the rows, and a workspace that was closed keeps its receipt for good.
 
-An erasure in signed rows needs a key, because it leaves a signed mark. If none is set, the erasure is refused, and it
-can be run again once one is. For the same reason a log that has signed seals is not sealed while no key is set: its
-new rows wait, and the job says so. Rows that expire meanwhile leave a receipt without a signature, and the check then
-reports them as missing. So do not leave an install without its key.
+**Do not leave an install without its key.** An erasure in a signed log leaves a signed mark, and retention and the
+deletion of a workspace leave a signed receipt. With no key set, each of these is refused, and can be run again once it
+is. New rows are still written. They wait to be sealed, and the job says so.
+
+If a key is lost, its rows can no longer be checked one by one. They still expire: each seal holds the hash of the one
+before, so a seal made with a new key vouches for those before it.
 
 ## Check it
 
@@ -60,11 +69,13 @@ The answer is `intact`, or what does not agree:
 | `not_signed` | The row was written without the key, more than a day after signing began. A pod without the key does this too |
 | `key_unknown`, `seal_key_unknown`, `receipt_key_unknown` | Signed with a key that is not set here. Add it to `AUDIT_SIGNING_KEYS_PREVIOUS` |
 | `seal_altered`, `seal_missing`, `seal_not_signed` | The same, for a seal |
-| `anchored_seal_gone` | The log no longer reaches as far as the anchor says it did, or is not the same log |
+| `workspace_closed_but_here` | The workspace was gone from the database for a time, and its log was removed as if it had been deleted |
+| `anchored_seal_gone` | The log no longer reaches as far as the anchor says it did, is not the same log, or has lost its signatures |
 | `anchor_altered` | The anchor itself was changed, so it proves nothing |
 
 It also counts the rows that an erasure emptied and those that expired. Those are not problems: each has a signed
-word of its own. A check repairs nothing. Each check by an admin leaves a row, `audit:checked`.
+word of its own. A check repairs nothing. Rows and seals that do not agree are not deleted by retention either: they stay
+as evidence until somebody has looked. Each check by an admin leaves a row, `audit:checked`.
 
 ## Keep an anchor
 
