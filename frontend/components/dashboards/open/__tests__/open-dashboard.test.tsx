@@ -246,6 +246,24 @@ describe('a dashboard at rest, for a manager', () => {
     expect(client.getQueryData(dashboardKeys.list('ws-1'))).toEqual([])
   })
 
+  it('Cancel deletes nothing, and a refused delete is said once with the question kept open', async () => {
+    api.deleteDashboard.mockRejectedValue(new Error('down'))
+    renderOpen()
+    const ask = async () => {
+      fireEvent.click(within(await openMenu(MORE_FOR_DASHBOARD)).getByRole('menuitem', { name: DELETE_THIS_DASHBOARD }))
+      return within(await screen.findByRole('alertdialog', { name: deleteTitle(RECORD.title) }))
+    }
+    fireEvent.click((await ask()).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(api.deleteDashboard).not.toHaveBeenCalled()
+
+    const question = await ask()
+    fireEvent.click(question.getByRole('button', { name: DELETE }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(question.getByRole('button', { name: DELETE })).toBeEnabled())
+    expect(router.push).not.toHaveBeenCalled()
+  })
+
   it('says nothing is shown yet for a dashboard whose first version waits, with no Refresh and no refresh time', async () => {
     api.getDashboard.mockResolvedValue(
       readOf({

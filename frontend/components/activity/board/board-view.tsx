@@ -9,10 +9,10 @@ import { BoardFiltersBar } from './board-filters'
 import { BoardTaskViewer } from './board-task-viewer'
 import { useTicketMoves } from './cancel-ticket'
 import { CreateTaskDialog } from './create-task-dialog'
+import { useTicketDelete } from './delete-ticket'
 import { HostOfflineBanner } from './host-offline-banner'
 import { useBoardTasks, type BoardFilters } from '@/hooks/use-board-tasks'
 import { useTicketDeepLink } from '@/hooks/use-ticket-deep-link'
-import { useDeleteTask } from '@/hooks/use-board-tasks-api'
 import type { BoardTask, BoardStatus } from '@/types/board'
 import { cn } from '@/lib/utils'
 import { useCanAct } from '@/components/command-center/use-can-act'
@@ -35,13 +35,9 @@ export function BoardView({ period, className }: BoardViewProps) {
   const allTasks = useMemo(() => columns.flatMap((column) => column.tasks), [columns])
   // PRD-315 7.4: a card dropped on Cancelled asks first; every other drop moves at once.
   const { move, question } = useTicketMoves(allTasks)
-  const deleteTask = useDeleteTask()
+  const { ask: askToDelete, question: deleteQuestion } = useTicketDelete(allTasks)
   // PRD-292 §4.10 (D11): a viewer reads the board; Create Task is not drawn and a card does not drag (board-card.tsx).
   const canAct = useCanAct()
-
-  const handleDeleteTask = useCallback((taskId: string) => {
-    deleteTask.mutate(taskId)
-  }, [deleteTask])
 
   const totalTasks = data?.total ?? 0
 
@@ -126,7 +122,7 @@ export function BoardView({ period, className }: BoardViewProps) {
                   key={column.status}
                   column={column}
                   onOpenTask={handleOpenTask}
-                  onDeleteTask={handleDeleteTask}
+                  onDeleteTask={askToDelete}
                 />
               ))
             )}
@@ -134,6 +130,7 @@ export function BoardView({ period, className }: BoardViewProps) {
         </DragDropContext>
       </div>
       {question}
+      {deleteQuestion}
 
       {/* Task viewer modal */}
       <BoardTaskViewer task={openTask} open={taskViewerOpen} focusQuestionId={focusQuestion} onOpenChange={handleTaskViewerChange} />

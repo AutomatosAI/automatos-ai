@@ -15,7 +15,8 @@
  *   owner; a viewer reads them only;
  * * PRD-315 6.7: the cards start closed and say their values in one line, Open all and Close all
  *   are remembered, the kit has one Save that names the cards with a change, and a closed card
- *   keeps what was typed in it.
+ *   keeps what was typed in it;
+ * * PRD-315 8.5: Remove on a font file, a logo, a style reference and a voice example asks first.
  */
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest'
 import { render, screen, cleanup, fireEvent, within, waitFor } from '@testing-library/react'
@@ -191,6 +192,15 @@ async function kitCards() {
   return cards
 }
 
+/** The question Remove asks (PRD-315 8.5). */
+const removeQuestion = (title: string) => screen.getByRole('alertdialog', { name: title })
+
+/** Says yes to it, and waits for it to close. */
+async function sayRemove(title: string) {
+  fireEvent.click(within(removeQuestion(title)).getByRole('button', { name: 'Remove' }))
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+}
+
 beforeEach(() => {
   localStorage.clear()
   server.role = 'owner'
@@ -289,6 +299,7 @@ describe("the kit's own cards", () => {
     expect(path).toBe('/api/documents/brand-kit/fonts')
     expect([form.get('family'), form.get('weight'), form.get('style')]).toEqual(['Brand Serif', '400', 'italic'])
     fireEvent.click(within(fonts).getByRole('button', { name: 'Remove Brand Serif Regular italic' }))
+    await sayRemove('Remove Brand Serif Regular italic?')
     await waitFor(() => expect(within(fonts).queryByText('Brand Serif Regular italic')).toBeNull())
     expect(api.delete).toHaveBeenCalledWith(`/api/documents/brand-kit/fonts/${NEW_FONT_ID}`)
   })
@@ -327,7 +338,8 @@ describe('the style references and what Auto takes from them', () => {
     await waitFor(() => expect(api.updateBrandReference).toHaveBeenCalledWith('r1', { note: 'Soft morning light' }))
 
     fireEvent.click(within(section).getByRole('button', { name: 'Remove Reference 2' }))
-    await waitFor(() => expect(api.deleteBrandReference).toHaveBeenCalledWith('r2'))
+    await sayRemove('Remove Reference 2?')
+    expect(api.deleteBrandReference).toHaveBeenCalledWith('r2')
   })
 
   it('a full kit takes no more', async () => {
@@ -391,7 +403,9 @@ describe('the voice examples (PRD-251C US-C406)', () => {
     const first = await within(card).findByRole('listitem', { name: 'Web Summit, stand B12.' })
     expect(first).toHaveTextContent('Auto wrote: We are at Web Summit!!!')
     fireEvent.click(within(first).getByRole('button', { name: 'Remove' }))
-    await waitFor(() => expect(api.deleteSocialVoiceExample).toHaveBeenCalledWith('v2'))
+    expect(removeQuestion('Remove this voice example?')).toHaveTextContent('Web Summit, stand B12.')
+    await sayRemove('Remove this voice example?')
+    expect(api.deleteSocialVoiceExample).toHaveBeenCalledWith('v2')
     await waitFor(() => expect(within(card).queryByRole('listitem', { name: 'Web Summit, stand B12.' })).toBeNull())
   })
 
@@ -401,6 +415,52 @@ describe('the voice examples (PRD-251C US-C406)', () => {
     const card = await screen.findByRole('region', { name: 'Voice examples' })
     await within(card).findByRole('listitem', { name: 'Monday: the local edition.' })
     expect(within(card).queryByRole('button', { name: 'Remove' })).toBeNull()
+  })
+})
+
+describe('Remove asks first (PRD-315 8.5)', () => {
+  const inCards = (name: string) => async () => within(await kitCards()).getByRole('button', { name })
+  const inRegion = (region: string, name: string) => async () =>
+    (await within(await screen.findByRole('region', { name: region })).findAllByRole('button', { name }))[0]
+
+  // What is removed, its Remove button, the question it asks, and the call that a yes makes.
+  const THINGS: [string, () => Promise<HTMLElement>, string, string][] = [
+    ['a font file', inCards('Remove Brand Display Bold'), 'Remove Brand Display Bold?', 'delete'],
+    ['the logo', inCards('Remove'), 'Remove the logo?', 'delete'],
+    ['a style reference', inRegion('Style references', 'Remove Reference 1'), 'Remove Reference 1?', 'deleteBrandReference'],
+    ['a voice example', inRegion('Voice examples', 'Remove'), 'Remove this voice example?', 'deleteSocialVoiceExample'],
+  ]
+
+  beforeEach(() => { server.kit = { ...startingKit(), logo_path: 'w1/brand/logo.png' } })
+
+  it.each(THINGS)('%s: Cancel removes nothing', async (_what, button, title, call) => {
+    renderOpenTab()
+    fireEvent.click(await button())
+    fireEvent.click(within(removeQuestion(title)).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(api[call]).not.toHaveBeenCalled()
+  })
+
+  it.each(THINGS)('%s: stays open and says why when the server refuses', async (_what, button, title, call) => {
+    api[call].mockRejectedValueOnce(new Error('Only an owner or admin can do that'))
+    renderOpenTab()
+    fireEvent.click(await button())
+    fireEvent.click(within(removeQuestion(title)).getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
+    expect(api[call]).toHaveBeenCalledTimes(1)
+    expect(removeQuestion(title)).toBeInTheDocument()
+  })
+
+  it('the logo goes on yes, from its own route', async () => {
+    api.delete.mockImplementationOnce(async () => {
+      server.kit = { ...server.kit, logo_path: '' }
+      return server.kit
+    })
+    renderOpenTab()
+    fireEvent.click(await inCards('Remove')())
+    await sayRemove('Remove the logo?')
+    expect(api.delete).toHaveBeenCalledWith('/api/documents/brand-kit/logo')
+    expect(within(await kitCards()).queryByRole('button', { name: 'Remove' })).toBeNull()
   })
 })
 
@@ -543,6 +603,7 @@ describe('one Save for the kit (PRD-315 6.7)', () => {
     renderOpenTab()
     const fonts = within(await kitCards()).getByTestId('brand-kit-fonts')
     fireEvent.click(within(fonts).getByRole('button', { name: /^Remove Brand Display/ }))
+    await sayRemove('Remove Brand Display Bold?')
     await waitFor(() => expect(within(fonts).queryByText('Brand Display Bold')).toBeNull())
     expect(head('Fonts')).not.toHaveTextContent('Unsaved')
   })

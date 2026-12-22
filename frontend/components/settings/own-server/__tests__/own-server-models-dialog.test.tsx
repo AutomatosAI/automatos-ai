@@ -327,13 +327,37 @@ describe('OwnServerModelsDialog: an added model', () => {
     expect(api.patch).toHaveBeenCalledWith(`${MODELS_PATH}/42`, expect.objectContaining({ supports_reasoning: true }))
   })
 
-  it('removes it through DELETE, and shows a 409 naming the agents exactly as sent', async () => {
-    const detail = 'llama-local is used by these agents: Research Bot, Support Desk.'
-    api.delete.mockRejectedValue(refusal(409, detail))
+  /** Presses Remove on the added model, and hands back the question (PRD-315 8.5). */
+  async function askToRemove(): Promise<HTMLElement> {
     renderDialog()
     fireEvent.click(await screen.findByTitle('Remove llama-local'))
+    return screen.getByRole('alertdialog', { name: 'Remove llama-local?' })
+  }
+
+  it('asks before it is removed, and Cancel removes nothing', async () => {
+    const question = await askToRemove()
+    expect(question).toHaveTextContent('The model stays on your server')
+    fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(api.delete).not.toHaveBeenCalled()
+  })
+
+  it('removes it through DELETE once Remove is pressed', async () => {
+    api.delete.mockResolvedValue(undefined)
+    fireEvent.click(within(await askToRemove()).getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(toastSuccess).toHaveBeenCalledWith('llama-local removed'))
+    expect(api.delete).toHaveBeenCalledWith(`${MODELS_PATH}/42`)
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  })
+
+  it('stays open on a 409, and shows the agents it names exactly as sent', async () => {
+    const detail = 'llama-local is used by these agents: Research Bot, Support Desk.'
+    api.delete.mockRejectedValue(refusal(409, detail))
+    const question = await askToRemove()
+    fireEvent.click(within(question).getByRole('button', { name: 'Remove' }))
 
     await waitFor(() => expect(api.delete).toHaveBeenCalledWith(`${MODELS_PATH}/42`))
-    expect((await screen.findByTestId('own-server-refusal')).textContent).toBe(detail)
+    expect((await within(question).findByTestId('own-server-refusal')).textContent).toBe(detail)
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
   })
 })

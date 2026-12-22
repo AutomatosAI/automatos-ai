@@ -146,11 +146,30 @@ describe('a row', () => {
     await waitFor(() => expect(rows()).toHaveLength(1))
     const menu = await openMenuOf('Skill 7')
     fireEvent.click(within(menu).getByRole('menuitem', { name: 'Remove from workspace' }))
-    const question = await screen.findByRole('alertdialog', { name: 'Remove from workspace?' })
+    const question = await screen.findByRole('alertdialog', { name: 'Remove the skill Skill 7 from this workspace?' })
     expect(api.disableWorkspaceSkill).not.toHaveBeenCalled()
     fireEvent.click(within(question).getByRole('button', { name: 'Remove' }))
     await waitFor(() => expect(api.disableWorkspaceSkill).toHaveBeenCalledWith('w1', 7))
     expect(api.deleteWorkspaceSkill).not.toHaveBeenCalled()
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  })
+
+  it('Cancel removes nothing, and a refused removal keeps the question open', async () => {
+    workspaceHas([skill(7)])
+    api.disableWorkspaceSkill.mockResolvedValue(false)
+    render(<WorkspaceSkillsTab />)
+    await waitFor(() => expect(rows()).toHaveLength(1))
+    fireEvent.click(within(await openMenuOf('Skill 7')).getByRole('menuitem', { name: 'Remove from workspace' }))
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(api.disableWorkspaceSkill).not.toHaveBeenCalled()
+
+    fireEvent.click(within(await openMenuOf('Skill 7')).getByRole('menuitem', { name: 'Remove from workspace' }))
+    const question = await screen.findByRole('alertdialog')
+    fireEvent.click(within(question).getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(api.disableWorkspaceSkill).toHaveBeenCalledTimes(1))
+    await waitFor(() => expect(within(question).getByRole('button', { name: 'Remove' })).toBeEnabled())
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
   })
 
   it("deletes the workspace's own skill, and offers no removal while an agent uses one", async () => {
@@ -164,7 +183,7 @@ describe('a row', () => {
 
     const own = await openMenuOf('Skill 7')
     fireEvent.click(within(own).getByRole('menuitem', { name: 'Delete from workspace' }))
-    const question = await screen.findByRole('alertdialog', { name: 'Delete from workspace?' })
+    const question = await screen.findByRole('alertdialog', { name: 'Delete the skill Skill 7 from this workspace?' })
     fireEvent.click(within(question).getByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(api.deleteWorkspaceSkill).toHaveBeenCalledWith('w1', 7))
   })

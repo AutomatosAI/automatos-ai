@@ -4,10 +4,12 @@
 // it provides (family, weight, style) and stored like the logo; the same face
 // uploaded again replaces it. A social render inlines every file, so a template's
 // var(--brand-heading-font) can name an uploaded family. The uploaded faces are
-// also registered in the browser, so the dialog's preview is set in them.
+// also registered in the browser, so the dialog's preview is set in them. Removing
+// one asks first (PRD-315 8.5).
 import { useEffect, useRef, useState } from 'react'
 import { Loader2, Trash2, Upload } from 'lucide-react'
 import { toast } from 'sonner'
+import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -83,6 +85,7 @@ export function BrandKitFonts({ fonts, onChange }: BrandKitFontsProps) {
   const [weight, setWeight] = useState(400)
   const [style, setStyle] = useState<BrandFontFile['style']>('normal')
   const [busy, setBusy] = useState(false)
+  const [asked, setAsked] = useState<BrandFontFile | null>(null)
   const fileInput = useRef<HTMLInputElement | null>(null)
   const familyOk = FONT_FAMILY.test(family.trim())
   const full = fonts.length >= MAX_FONT_FILES
@@ -111,6 +114,7 @@ export function BrandKitFonts({ fonts, onChange }: BrandKitFontsProps) {
       toast.success(`${faceName(font)} removed`)
     } catch (e: any) {
       toast.error(e?.message || 'Could not remove the font')
+      throw e  // the question stays open, so the person can try again
     } finally {
       setBusy(false)
     }
@@ -135,7 +139,7 @@ export function BrandKitFonts({ fonts, onChange }: BrandKitFontsProps) {
                 variant="ghost"
                 className="h-7 gap-1 text-destructive"
                 disabled={busy}
-                onClick={() => remove(font)}
+                onClick={() => setAsked(font)}
                 aria-label={`Remove ${faceName(font)}`}
               >
                 <Trash2 className="h-3.5 w-3.5" />
@@ -194,6 +198,16 @@ export function BrandKitFonts({ fonts, onChange }: BrandKitFontsProps) {
             Upload woff2 ({MAX_FONT_MB} MB max)
           </Button>
         </div>
+      )}
+      {asked && (
+        <DeleteConfirmation
+          open
+          onOpenChange={(next) => !next && setAsked(null)}
+          title={`Remove ${faceName(asked)}?`}
+          description="What is set in it uses another font from now on. To have it back, upload the file again."
+          confirmLabel="Remove"
+          onConfirm={() => remove(asked)}
+        />
       )}
     </div>
   )

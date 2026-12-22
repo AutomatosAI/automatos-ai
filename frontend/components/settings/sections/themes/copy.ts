@@ -17,7 +17,6 @@ export const CLEAR_DEFAULT = 'Clear default'
 export const REVIEW_UPDATE = 'Review update'
 export const ROLL_BACK = 'Roll back'
 export const UNINSTALL = 'Remove'
-export const CONFIRM_UNINSTALL = 'Confirm remove'
 
 export const SETTINGS_TITLE = 'Theme settings'
 export const SETTINGS_LINE = 'Whether private code may be uploaded, whether members choose their own theme, and who adds themes.'

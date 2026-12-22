@@ -18,6 +18,7 @@ import {
   ChevronDown,
   ChevronUp,
 } from 'lucide-react'
+import { RejectPluginsQuestion } from '@/components/admin/plugins/reject-plugins-question'
 import { MainLayout } from '@/components/layout/main-layout'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Button } from '@/components/ui/button'
@@ -192,6 +193,7 @@ export default function AdminPluginUploadPage() {
 
   // Approve/Reject
   const [actionLoading, setActionLoading] = useState(false)
+  const [askingReject, setAskingReject] = useState(false)
   const [actionDone, setActionDone] = useState<'approved' | 'rejected' | null>(null)
 
   // Expand findings
@@ -308,26 +310,6 @@ export default function AdminPluginUploadPage() {
       setActionDone('approved')
     } catch (err: any) {
       setErrorMessage(err?.message || 'Failed to approve plugin')
-    } finally {
-      setActionLoading(false)
-    }
-  }
-
-  // Reject
-  async function handleReject() {
-    if (!uploadResult) return
-    const reason = window.prompt('Enter rejection reason:')
-    if (!reason) return
-
-    setActionLoading(true)
-    try {
-      await apiClient.request(`/api/admin/plugins/${uploadResult.plugin_id}/reject`, {
-        method: 'POST',
-        body: { reason },
-      })
-      setActionDone('rejected')
-    } catch (err: any) {
-      setErrorMessage(err?.message || 'Failed to reject plugin')
     } finally {
       setActionLoading(false)
     }
@@ -792,7 +774,7 @@ export default function AdminPluginUploadPage() {
                     <Button
                       variant="destructive"
                       className="flex-1"
-                      onClick={handleReject}
+                      onClick={() => setAskingReject(true)}
                       disabled={actionLoading}
                     >
                       {actionLoading ? (
@@ -849,6 +831,9 @@ export default function AdminPluginUploadPage() {
           </div>
         </div>
       </div>
+      {askingReject && uploadResult && (
+        <RejectPluginsQuestion ids={[uploadResult.plugin_id]} onClose={() => setAskingReject(false)} onRejected={() => setActionDone('rejected')} />
+      )}
     </MainLayout>
   )
 }

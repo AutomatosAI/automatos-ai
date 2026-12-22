@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { buttonVariants } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+import { useReturnFocus } from './use-return-focus'
 
 export interface DeleteConfirmationProps {
   open: boolean
@@ -30,6 +31,11 @@ export interface DeleteConfirmationProps {
   loading?: boolean
   /** Destructive (red) confirm styling. Default true — this is a delete primitive. */
   destructive?: boolean
+  /** Under the description: what depends on the thing, a box to tick, why it was refused. */
+  children?: React.ReactNode
+  /** Holds the confirm button off, for a question that `children` asks first. */
+  confirmDisabled?: boolean
+  testId?: string
 }
 
 /**
@@ -48,9 +54,13 @@ export function DeleteConfirmation({
   onConfirm,
   loading,
   destructive = true,
+  children,
+  confirmDisabled = false,
+  testId,
 }: DeleteConfirmationProps) {
   const [pending, setPending] = React.useState(false)
   const busy = loading ?? pending
+  const returnFocus = useReturnFocus(open)
 
   const body =
     description ??
@@ -74,15 +84,16 @@ export function DeleteConfirmation({
 
   return (
     <AlertDialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
-      <AlertDialogContent>
+      <AlertDialogContent data-testid={testId} onCloseAutoFocus={returnFocus}>
         <AlertDialogHeader>
           <AlertDialogTitle>{title}</AlertDialogTitle>
           <AlertDialogDescription>{body}</AlertDialogDescription>
         </AlertDialogHeader>
+        {children}
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>{cancelLabel}</AlertDialogCancel>
           <AlertDialogAction
-            disabled={busy}
+            disabled={busy || confirmDisabled}
             onClick={(e) => {
               e.preventDefault()
               void handleConfirm()

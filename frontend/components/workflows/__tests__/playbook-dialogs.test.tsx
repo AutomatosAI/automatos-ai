@@ -6,7 +6,7 @@
  * their handlers; the delete confirmation is the real dialog.
  */
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest'
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
+import { render, screen, cleanup, fireEvent, waitFor, within } from '@testing-library/react'
 
 const hooks = vi.hoisted(() => ({
   deleteAsync: vi.fn(),
@@ -202,18 +202,32 @@ describe('the editor', () => {
 })
 
 describe('the delete confirmation', () => {
+  const question = () => screen.getByRole('alertdialog', { name: 'Delete the Playbook Weekly digest?' })
+
   it("confirming deletes the Playbook by its address, then refreshes the library and closes", async () => {
     hooks.deleteAsync.mockResolvedValue(undefined)
     const handlers = renderDialogs()
     fireEvent.click(screen.getByText('open delete'))
-    expect(screen.getByRole('dialog')).toHaveTextContent('Weekly digest')
+    expect(question()).toHaveTextContent('its past runs and what it learned from them are deleted')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Playbook' }))
+    fireEvent.click(within(question()).getByRole('button', { name: 'Delete' }))
 
     await waitFor(() => expect(handlers.onChanged).toHaveBeenCalledTimes(1))
     expect(hooks.deleteAsync).toHaveBeenCalledWith('weekly-digest-1')
     expect(hooks.deleteAsync.mock.invocationCallOrder[0]).toBeLessThan(handlers.onChanged.mock.invocationCallOrder[0])
-    stateIs('closed')
+    await waitFor(() => stateIs('closed'))
+  })
+
+  it('a refused delete says why, and keeps the question open', async () => {
+    hooks.deleteAsync.mockRejectedValue(new Error('System recipes cannot be deleted'))
+    const handlers = renderDialogs()
+    fireEvent.click(screen.getByText('open delete'))
+    fireEvent.click(within(question()).getByRole('button', { name: 'Delete' }))
+
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith('The Playbook was not deleted', { description: 'System recipes cannot be deleted' }))
+    await waitFor(() => expect(within(question()).getByRole('button', { name: 'Delete' })).toBeEnabled())
+    expect(handlers.onChanged).not.toHaveBeenCalled()
+    stateIs('delete')
   })
 
   it('Cancel deletes nothing', () => {

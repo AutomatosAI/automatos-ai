@@ -8,18 +8,17 @@
  * PRD-315 4.3, 4.4: a folding card. Closed, it says how many it holds. The page's Add menu opens the form; the block
  * has its own button for it only while it is empty, and only for someone who may add one (every member sees the list).
  */
+import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import { SettingsCard } from '@/components/shared/fold/settings-card'
 import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { DEVELOPER_BLOCKS } from './developer-block-ids'
-import { ADD_DATASOURCE, DATASOURCES_LINE, DATASOURCES_TITLE, NO_DATASOURCES, datasourcesSummary } from './developer-copy'
+import {
+  ADD_DATASOURCE, DATASOURCES_LINE, DATASOURCES_TITLE, DATASOURCE_USED_LINE, DELETE_DATASOURCE_LINE, NO_DATASOURCES,
+  datasourcesSummary, deleteDatasourceTitle, deleteUsedDatasourceTitle,
+} from './developer-copy'
 import { BlockBody, FormFrame, NoneYet, StatusLine } from './developer-parts'
 import { TelemetryDatasourceForm } from './telemetry-datasource-form'
-import {
-  ClusterQuickConnectCard,
-  ConfirmDeleteBanner,
-  DeleteConflictBanner,
-  TelemetryDatasourceRow,
-} from './telemetry-datasource-cards'
+import { ClusterQuickConnectCard, DependentDashboards, TelemetryDatasourceRow } from './telemetry-datasource-cards'
 import { ADD_FORMS } from './use-show-form'
 import type { TelemetryDatasourcesState } from './use-telemetry-datasources'
 
@@ -32,33 +31,28 @@ interface TelemetryDatasourcesSectionProps {
 
 type StateOnly = Pick<TelemetryDatasourcesSectionProps, 'state'>
 
-/** Delete asks first, and asks again when dashboards read the datasource. */
+/**
+ * Delete asks first, and asks again when dashboards read the datasource, with their names. One dialog for both
+ * questions: the second takes the place of the first, and closing it leaves the focus where the Delete was.
+ */
 function DeleteQuestions({ state: s }: StateOnly) {
-  const pending = s.pendingDeleteId ? s.datasources.find((d) => d.id === s.pendingDeleteId) ?? null : null
-  if (s.deleteConflict) {
-    return (
-      <DeleteConflictBanner
-        conflict={s.deleteConflict}
-        busy={s.busy}
-        onCancel={() => s.setDeleteConflict(null)}
-        onConfirm={() => {
-          const target = s.datasources.find((d) => d.id === s.deleteConflict?.datasourceId)
-          if (target) void s.handleDelete(target, true)
-        }}
-      />
-    )
+  const conflict = s.deleteConflict
+  const target = conflict?.datasource ?? s.datasources.find((d) => d.id === s.pendingDeleteId)
+  if (!target) return null
+  const close = () => {
+    s.setPendingDeleteId(null)
+    if (conflict) s.setDeleteConflict(null)
   }
-  if (!pending) return null
   return (
-    <ConfirmDeleteBanner
-      datasource={pending}
-      busy={s.busy}
-      onCancel={() => s.setPendingDeleteId(null)}
-      onConfirm={() => {
-        s.setPendingDeleteId(null)
-        void s.handleDelete(pending)
-      }}
-    />
+    <DeleteConfirmation
+      open
+      onOpenChange={(next) => !next && close()}
+      title={conflict ? deleteUsedDatasourceTitle(target.name, conflict.dependentDashboards.length) : deleteDatasourceTitle(target.name)}
+      description={conflict ? DATASOURCE_USED_LINE : DELETE_DATASOURCE_LINE}
+      onConfirm={() => s.handleDelete(target, conflict !== null)}
+    >
+      {conflict && <DependentDashboards dashboards={conflict.dependentDashboards} />}
+    </DeleteConfirmation>
   )
 }
 

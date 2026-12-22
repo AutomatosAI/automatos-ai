@@ -211,7 +211,7 @@ export function renameLine(name: string): string {
 export function deleteTitle(name: string): string {
   return `Delete ${name}?`
 }
-export const DELETE_LINE = 'The saved look goes from your list. Your look itself does not change.'
+export const DELETE_LINE = 'The saved look goes from your list. Your look itself does not change. This cannot be undone.'
 export const SAVED_LOOK_NOT_CHANGED = 'Your saved looks were not changed. Try again in a moment.'
 /** After applying a saved look while the workspace locks some groups. */
 export function lockedNotApplied(groups: readonly string[]): string {

@@ -37,7 +37,7 @@ vi.mock('@/hooks/use-board-tasks', () => ({
 vi.mock('@/hooks/use-board-tasks-api', () => ({
   useUpdateTask: () => ({ mutate: vi.fn(), isLoading: false }),
   useCancelTask: () => ({ mutateAsync: calls.cancel, isLoading: false }),
-  useDeleteTask: () => ({ mutate: vi.fn(), isLoading: false }),
+  useDeleteTask: () => ({ mutateAsync: vi.fn(), isLoading: false }),
 }))
 vi.mock('@/hooks/use-agent-api', () => ({ useAssignableAgents: () => ({ data: [] }) }))
 vi.mock('@/hooks/use-ticket-deep-link', () => ({ useTicketDeepLink: () => () => {} }))

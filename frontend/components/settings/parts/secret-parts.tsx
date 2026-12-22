@@ -3,22 +3,23 @@
 /**
  * PRD-293 §4.7, D32 — the pieces of a secret's row: its state in words, the empty field a new value is typed
  * into (with its own Save key, and Cancel while replacing), and the one question before Remove, with the caller's
- * own warning line where removing it costs more than its own row (an install key: who loses the provider).
+ * own warning line where removing it costs more than its own row (an install key: who loses the provider). A refusal
+ * is said in the question, which stays open.
  *
  * The field starts empty and is never given a value; it is emptied once the new value is saved.
  */
 import { useEffect, useState } from 'react'
 
-import {
-  AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
+import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
-import { FOCUS_RING, OUTLINE_BUTTON, PART_BUTTON, TOUCH_TARGET } from '@/components/shared/fold/chips'
+import { FOCUS_RING, PART_BUTTON, TOUCH_TARGET } from '@/components/shared/fold/chips'
 import {
-  CANCEL, NEW_VALUE_PLACEHOLDER, OLD_KEY_STAYS, REMOVE, REMOVE_SECRET_BODY, SECRET_NOT_SET, SECRET_SET, newValueLabel,
-  removeSecretTitle,
+  CANCEL, NEW_VALUE_PLACEHOLDER, NOT_SAVED_FALLBACK, OLD_KEY_STAYS, REMOVE, REMOVE_SECRET_BODY, SECRET_NOT_SET, SECRET_SET,
+  newValueLabel, removeSecretTitle,
 } from './parts-copy'
+import { RefusedLine } from './save-status'
+import { useInstantSave } from './use-instant-save'
 
 /** "Set" or "Not set", a dot beside the word. */
 export function SecretState({ isSet }: { readonly isSet: boolean }) {
@@ -84,28 +85,30 @@ export function NewSecretForm({ label, saveLabel, onSave, onCancel, onTyped, bus
 export interface RemoveSecretConfirmProps {
   readonly label: string
   readonly open: boolean
-  readonly busy: boolean
   /** A line under the question saying what else removing it takes away; none where left out. */
   readonly warning?: string
-  readonly onConfirm: () => void
-  readonly onCancel: () => void
+  /** Removes it; rejects when refused, which keeps the question open and says why in it. */
+  readonly onRemove: () => Promise<void>
+  readonly onClose: () => void
 }
 
 /** The one question before a secret is removed. Esc cancels. */
-export function RemoveSecretConfirm({ label, open, busy, warning, onConfirm, onCancel }: RemoveSecretConfirmProps) {
+export function RemoveSecretConfirm({ label, open, warning, onRemove, onClose }: RemoveSecretConfirmProps) {
+  const removing = useInstantSave()
+  const close = () => {
+    removing.reset()
+    onClose()
+  }
+  const confirm = async () => {
+    if (!(await removing.run(onRemove))) throw new Error(NOT_SAVED_FALLBACK)
+  }
   return (
-    <AlertDialog open={open} onOpenChange={(next) => { if (!next) onCancel() }}>
-      <AlertDialogContent data-testid="remove-secret-confirm">
-        <AlertDialogHeader>
-          <AlertDialogTitle className="font-serif text-[21px] font-medium leading-tight">{removeSecretTitle(label)}</AlertDialogTitle>
-          <AlertDialogDescription>{REMOVE_SECRET_BODY}</AlertDialogDescription>
-          {warning && <p data-testid="remove-secret-warning" className="m-0 text-sm font-medium text-foreground">{warning}</p>}
-        </AlertDialogHeader>
-        <AlertDialogFooter className="gap-2">
-          <Button type="button" variant="outline" className={OUTLINE_BUTTON} onClick={onCancel}>{CANCEL}</Button>
-          <Button type="button" variant="destructive" className={PART_BUTTON} disabled={busy} onClick={onConfirm}>{REMOVE}</Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <DeleteConfirmation
+      open={open} onOpenChange={(next) => { if (!next) close() }} title={removeSecretTitle(label)} description={REMOVE_SECRET_BODY}
+      confirmLabel={REMOVE} testId="remove-secret-confirm" onConfirm={confirm}
+    >
+      {warning && <p data-testid="remove-secret-warning" className="m-0 text-sm font-medium text-foreground">{warning}</p>}
+      <RefusedLine save={removing} />
+    </DeleteConfirmation>
   )
 }

@@ -148,7 +148,7 @@ back twice brings you back. You see "Theme rolled back."
 
 ## Remove a theme
 
-Click **Remove**, then **Confirm remove**. You see "Theme removed."
+Click **Remove**. Automatos asks, by the theme's name; click **Remove** again. You see "Theme removed."
 
 - Members who chose the theme now see the workspace default, or Studio. Their choice of it is dropped.
 - It stops being the workspace default.

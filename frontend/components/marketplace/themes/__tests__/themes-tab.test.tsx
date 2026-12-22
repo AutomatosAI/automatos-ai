@@ -249,7 +249,9 @@ describe('who sees what', () => {
 
     const row = await screen.findByTestId(`installed-theme-${LISTING_INSTALL_ID}`)
     fireEvent.click(within(row).getByRole('button', { name: 'Remove' }))
-    fireEvent.click(within(row).getByRole('button', { name: 'Confirm remove' }))
+    const question = await screen.findByRole('alertdialog', { name: 'Remove the theme Aurora?' })
+    expect(api.uninstallTheme).not.toHaveBeenCalled()
+    fireEvent.click(within(question).getByRole('button', { name: 'Remove' }))
 
     await waitFor(() => expect(api.uninstallTheme).toHaveBeenCalledWith(LISTING_INSTALL_ID))
     await waitFor(() => expect(within(screen.getByTestId(`theme-listing-${LISTING_ID}`)).queryByText('In this workspace')).not.toBeInTheDocument())

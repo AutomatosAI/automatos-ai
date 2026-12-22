@@ -2,11 +2,13 @@
  * PRD-196 S7 (P2-15, governance I.4) — GDPR self-service, honesty in front.
  *
  * The erase-subject report renders exactly what was and was NOT deleted (the
- * gaps + untagged-history are the point, not a footnote); the erase-workspace
- * button refuses to submit until the exact workspace-id echo is typed.
+ * gaps + untagged-history are the point, not a footnote); erasing a subject asks
+ * first (PRD-315 8.5); the erase-workspace button refuses to submit until the exact
+ * workspace-id echo is typed.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen, fireEvent } from '@testing-library/react'
+import { render, screen, fireEvent, waitFor, within } from '@testing-library/react'
+import { toast } from 'sonner'
 import type { GdprSubjectErasureResult } from '@/lib/api-client'
 
 const { eraseSubjectMutate, eraseWorkspaceMutate, subjectHook } = vi.hoisted(() => ({
@@ -21,7 +23,7 @@ vi.mock('@/hooks/use-gdpr', () => ({
 }))
 
 vi.mock('../governance/legal-holds', () => ({ LegalHolds: () => null }))
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+vi.mock('sonner', () => ({ toast: { success: vi.fn(), warning: vi.fn(), error: vi.fn() } }))
 vi.mock('@/lib/api-client', () => ({ apiClient: { getGdprExport: vi.fn() } }))
 
 import { CompliancePane } from '../governance/compliance-pane'
@@ -69,6 +71,42 @@ describe('CompliancePane — PRD-196 S7', () => {
     expect(screen.getByText(/Nothing was erased for user:42/)).toBeInTheDocument()
     expect(screen.getByText('ref-1')).toBeInTheDocument()
     expect(screen.queryByText(/Field memory deleted/)).toBeNull()
+  })
+
+  /** Types a subject id, presses Erase subject, and hands back the question. */
+  function askToErase(): HTMLElement {
+    render(<CompliancePane />)
+    fireEvent.change(screen.getByLabelText('Subject id'), { target: { value: ' user:42 ' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Erase subject' }))
+    return screen.getByRole('alertdialog', { name: 'Erase user:42?' })
+  }
+
+  it('asks before a subject is erased, and Cancel erases nothing', () => {
+    const question = askToErase()
+    expect(question).toHaveTextContent('This cannot be undone.')
+    fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(eraseSubjectMutate).not.toHaveBeenCalled()
+  })
+
+  it('erases the subject on yes, and the question closes', async () => {
+    fireEvent.click(within(askToErase()).getByRole('button', { name: 'Erase subject' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(eraseSubjectMutate).toHaveBeenCalledWith('user:42')
+  })
+
+  it('keeps the question open when the erase fails', async () => {
+    eraseSubjectMutate.mockRejectedValueOnce(new Error('HTTP 500'))
+    fireEvent.click(within(askToErase()).getByRole('button', { name: 'Erase subject' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Subject erase failed'))
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+  })
+
+  it('closes the question and says so when a legal hold keeps the subject', async () => {
+    eraseSubjectMutate.mockResolvedValueOnce({ held: true })
+    fireEvent.click(within(askToErase()).getByRole('button', { name: 'Erase subject' }))
+    await waitFor(() => expect(toast.warning).toHaveBeenCalledWith('Nothing was erased: a legal hold keeps them'))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
   })
 
   it('disables workspace erase until the exact id echo is typed', () => {

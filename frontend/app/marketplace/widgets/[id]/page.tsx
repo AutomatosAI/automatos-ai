@@ -21,7 +21,8 @@ import {
   History,
 } from 'lucide-react'
 import { MainLayout } from '@/components/layout/main-layout'
-import { ADD_LABEL, REMOVE_LABEL, addedTimes, addedToast, removedToast } from '@/components/marketplace/words'
+import { ADD_LABEL, REMOVE_LABEL, addedTimes, addedToast, removeNamed, removedToast } from '@/components/marketplace/words'
+import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
@@ -62,9 +63,10 @@ interface WidgetDetail {
 
 interface Review {
   id: string
-  user_name: string
+  /** Only on the reader's own review: the server names no one else. */
+  user_id: string | null
   rating: number
-  comment: string
+  body: string | null
   created_at: string
 }
 
@@ -194,7 +196,7 @@ function ReviewItem({ review }: { review: Review }) {
             <User className="h-4 w-4 text-muted-foreground" />
           </div>
           <div>
-            <p className="text-sm font-medium text-foreground">{review.user_name}</p>
+            <p className="text-sm font-medium text-foreground">{review.user_id ? 'You' : 'Another person'}</p>
             <p className="text-xs text-muted-foreground">{formatDate(review.created_at)}</p>
           </div>
         </div>
@@ -211,7 +213,7 @@ function ReviewItem({ review }: { review: Review }) {
           ))}
         </div>
       </div>
-      <p className="text-sm text-muted-foreground leading-relaxed">{review.comment}</p>
+      <p className="text-sm text-muted-foreground leading-relaxed">{review.body}</p>
     </div>
   )
 }
@@ -236,7 +238,7 @@ function ReviewForm({ widgetId, onSubmitted }: { widgetId: string; onSubmitted: 
       setSubmitting(true)
       await apiClient.post(`/api/widget-marketplace/widgets/${widgetId}/reviews`, {
         rating,
-        comment: comment.trim(),
+        body: comment.trim(),
       })
       toast('Review submitted')
       setRating(0)
@@ -316,6 +318,7 @@ export default function WidgetDetailPage() {
   const [installed, setInstalled] = useState(false)
   const [loading, setLoading] = useState(true)
   const [installing, setInstalling] = useState(false)
+  const [askingRemove, setAskingRemove] = useState(false)
   const [activeTab, setActiveTab] = useState('overview')
 
   // ------- Data fetching -------
@@ -336,10 +339,10 @@ export default function WidgetDetailPage() {
 
   const fetchReviews = useCallback(async () => {
     try {
-      const data = await apiClient.get<Review[]>(
+      const data = await apiClient.get<{ reviews: Review[] }>(
         `/api/widget-marketplace/widgets/${widgetId}/reviews`
       )
-      setReviews(Array.isArray(data) ? data : [])
+      setReviews(data?.reviews ?? [])
     } catch {
       // Reviews are non-critical; fail silently
       setReviews([])
@@ -348,12 +351,8 @@ export default function WidgetDetailPage() {
 
   const checkInstallStatus = useCallback(async () => {
     try {
-      const data = await apiClient.get<{ widget_ids: string[] }>(
-        '/api/widget-marketplace/installed'
-      )
-      if (data?.widget_ids) {
-        setInstalled(data.widget_ids.includes(widgetId))
-      }
+      const added = await apiClient.get<{ widget_id: string }[]>('/api/widget-marketplace/installed')
+      setInstalled(added.some((installation) => installation.widget_id === widgetId))
     } catch {
       // Fall back: assume not installed
     }
@@ -368,8 +367,9 @@ export default function WidgetDetailPage() {
 
   // ------- Actions -------
 
-  const handleInstallToggle = async () => {
-    if (!widget) return
+  /** Adds the widget, or removes an added one. Says how it went, and answers whether it worked. */
+  const toggleInstall = async (): Promise<boolean> => {
+    if (!widget) return false
     const added = addedToast('Widget', widget.display_name)
     const removed = removedToast('Widget', widget.display_name)
     try {
@@ -383,11 +383,18 @@ export default function WidgetDetailPage() {
         toast(added.title, { description: added.description })
         setInstalled(true)
       }
+      return true
     } catch {
       toast.error(`${widget.display_name} was not ${installed ? 'removed' : 'added'}`, { description: 'Try again in a moment.' })
+      return false
     } finally {
       setInstalling(false)
     }
+  }
+
+  // PRD-315 8.5: removing asks first; the question stays open when the server refuses.
+  const removeWidget = async () => {
+    if (!(await toggleInstall())) throw new Error('The widget was not removed')
   }
 
   // ------- Loading state -------
@@ -496,7 +503,7 @@ export default function WidgetDetailPage() {
                 {/* Add and remove */}
                 <div className="flex-shrink-0 self-start">
                   <Button
-                    onClick={handleInstallToggle}
+                    onClick={() => (installed ? setAskingRemove(true) : void toggleInstall())}
                     disabled={installing}
                     variant={installed ? 'outline' : 'default'}
                     size="lg"
@@ -766,6 +773,14 @@ export default function WidgetDetailPage() {
           </motion.div>
         </div>
       </div>
+      <DeleteConfirmation
+        open={askingRemove}
+        onOpenChange={setAskingRemove}
+        title={`${removeNamed(widget.display_name)} from this workspace?`}
+        description="Nobody here can use it any more. You can add it again from the Marketplace."
+        confirmLabel="Remove"
+        onConfirm={removeWidget}
+      />
     </MainLayout>
   )
 }

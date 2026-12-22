@@ -35,7 +35,6 @@ export const REVOKE_EFFECT: Readonly<Record<string, string>> = {
 }
 export const REVOKE_EFFECT_OTHER = 'It is cut off from this workspace.'
 export const REVOKE_FAILED = 'Revoking didn’t go through. Try again in a moment.'
-export const THIS_DEVICE = 'this device'
 export function revokeLabel(name: string): string {
   return `Revoke ${name}`
 }

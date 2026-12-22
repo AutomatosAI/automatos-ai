@@ -19,9 +19,10 @@ import type { ReactNode } from 'react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { useRollbackTheme, useSetDefaultTheme, useUninstallTheme } from '@/hooks/use-installed-themes'
+import { useRollbackTheme, useSetDefaultTheme } from '@/hooks/use-installed-themes'
 import type { InstalledTheme } from '@/lib/api-client'
 
+import { RemoveThemeQuestion } from './remove-theme-question'
 import {
   DEFAULT_BADGE,
   IN_USE,
@@ -99,9 +100,8 @@ function MakeDefault({ install, busy, onMake }: { install: InstalledTheme; busy:
 function ManageActions({ install, onReviewUpdate }: { install: InstalledTheme; onReviewUpdate: () => void }) {
   const setDefault = useSetDefaultTheme()
   const rollback = useRollbackTheme()
-  const uninstall = useUninstallTheme()
-  const [confirmingUninstall, setConfirmingUninstall] = useState(false)
-  const busy = setDefault.isLoading || rollback.isLoading || uninstall.isLoading
+  const [removing, setRemoving] = useState(false)
+  const busy = setDefault.isLoading || rollback.isLoading
 
   return (
     <div className="flex flex-wrap gap-2" data-testid="theme-manage-actions">
@@ -122,14 +122,10 @@ function ManageActions({ install, onReviewUpdate }: { install: InstalledTheme; o
           Roll back
         </Button>
       )}
-      <Button
-        size="sm"
-        variant={confirmingUninstall ? 'destructive' : 'ghost'}
-        disabled={busy}
-        onClick={() => (confirmingUninstall ? uninstall.mutate(install.installId) : setConfirmingUninstall(true))}
-      >
-        {confirmingUninstall ? 'Confirm remove' : 'Remove'}
+      <Button size="sm" variant="ghost" disabled={busy} onClick={() => setRemoving(true)}>
+        Remove
       </Button>
+      <RemoveThemeQuestion install={install} open={removing} onOpenChange={setRemoving} />
     </div>
   )
 }

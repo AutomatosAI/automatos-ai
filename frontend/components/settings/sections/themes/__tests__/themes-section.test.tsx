@@ -374,14 +374,42 @@ describe('update, rollback, uninstall and the default', () => {
     await waitFor(() => expect(api.rollbackTheme).toHaveBeenCalledWith(INSTALL_ID))
   })
 
-  it('uninstalls only after a second, confirming click', async () => {
-    api.uninstallTheme.mockResolvedValue({ uninstalled: INSTALL_ID })
+  /** The question Remove asks, by the theme's name. */
+  async function askToRemove(): Promise<HTMLElement> {
     const row = await renderSection()
     fireEvent.click(within(row).getByRole('button', { name: 'Remove' }))
+    return screen.findByRole('alertdialog', { name: 'Remove the theme Hello theme?' })
+  }
+
+  it('Remove asks first, by name, and says what members see and what is kept; Cancel changes nothing', async () => {
+    const question = await askToRemove()
+    expect(question).toHaveTextContent('Members who use it go back to the workspace default, or to Studio when there is none.')
+    expect(question).toHaveTextContent('The looks saved for it are kept, and come back when the theme is added again.')
+
+    fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     expect(api.uninstallTheme).not.toHaveBeenCalled()
-    fireEvent.click(within(row).getByRole('button', { name: 'Confirm remove' }))
+  })
+
+  it('Remove uninstalls the theme once it is confirmed, and closes', async () => {
+    api.uninstallTheme.mockResolvedValue({ uninstalled: INSTALL_ID })
+    const question = await askToRemove()
+    fireEvent.click(within(question).getByRole('button', { name: 'Remove' }))
 
     await waitFor(() => expect(api.uninstallTheme).toHaveBeenCalledWith(INSTALL_ID))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  })
+
+  it('a refused removal says why once and keeps the question open', async () => {
+    api.uninstallTheme.mockRejectedValue(Object.assign(new Error('refused'), { status: 403, body: { detail: 'Not allowed here.' } }))
+    vi.mocked(toast.error).mockClear()
+    const question = await askToRemove()
+    fireEvent.click(within(question).getByRole('button', { name: 'Remove' }))
+
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
+    expect(toast.error).toHaveBeenCalledWith('Not allowed here.')
+    await waitFor(() => expect(within(question).getByRole('button', { name: 'Remove' })).toBeEnabled())
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
   })
 
   it('makes a reviewed theme the workspace default', async () => {

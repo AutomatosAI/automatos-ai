@@ -11,21 +11,20 @@
  *
  * A reader sees the looks and changes none. Closed, the card says how many there are.
  */
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 
+import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import { DESTRUCTIVE_OUTLINE_BUTTON, OUTLINE_BUTTON } from '@/components/shared/fold/chips'
 import { SettingsCard } from '@/components/shared/fold/settings-card'
 import type { CardOpening } from '@/components/shared/fold/use-card-state'
+import { RefusedLine } from '@/components/settings/parts/save-status'
 import { useInstantSave } from '@/components/settings/parts/use-instant-save'
-import {
-  AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import type { SavedStudioLook } from '@/lib/studio-look/contract'
 import { applyLook, lockedGroups } from '@/lib/studio-look/draft'
 import { renamedSavedLook, withoutSavedLook } from '@/lib/studio-look/saved-looks'
 import {
-  APPLY, CANCEL, DELETE, DELETE_LINE, GROUP_TITLES, RENAME, RENAME_CONFIRM, RENAME_TITLE, SAVED_EMPTY, SAVED_LINE,
+  APPLY, DELETE, DELETE_LINE, GROUP_TITLES, RENAME, RENAME_CONFIRM, RENAME_TITLE, SAVED_EMPTY, SAVED_LINE,
   SAVED_LOOK_NOT_CHANGED, SAVED_TITLE, applyLabel, deleteLabel, deleteTitle, lockedNotApplied, renameLabel, renameLine,
   savedCount,
 } from './copy'
@@ -80,35 +79,23 @@ function DeleteDialog({ pending, onClose }: { readonly pending: Pending | null; 
   const { state } = useLookEditor()
   const saveSaved = useSaveSavedLooks()
   const action = useInstantSave()
-  const target = pending?.kind === 'delete' ? pending.saved : null
-  const targetId = target?.id ?? null
-  const { reset } = action
-  useEffect(() => {
-    if (targetId !== null) reset()
-  }, [targetId, reset])
+  if (pending?.kind !== 'delete') return null
+  const target = pending.saved
+  const close = () => {
+    action.reset()
+    onClose()
+  }
   const confirm = async () => {
-    if (target === null) return
-    if (await action.run(() => saveSaved(withoutSavedLook(state.mine.saved, target.id)), SAVED_LOOK_NOT_CHANGED)) onClose()
+    const saved = await action.run(() => saveSaved(withoutSavedLook(state.mine.saved, target.id)), SAVED_LOOK_NOT_CHANGED)
+    if (!saved) throw new Error(SAVED_LOOK_NOT_CHANGED)
   }
   return (
-    <AlertDialog open={target !== null} onOpenChange={(next) => { if (!next) onClose() }}>
-      <AlertDialogContent data-testid="saved-look-delete-dialog">
-        <AlertDialogHeader>
-          <AlertDialogTitle className="text-[19px] font-medium leading-tight">{deleteTitle(target?.name ?? '')}</AlertDialogTitle>
-          <AlertDialogDescription className="text-sm text-foreground">{DELETE_LINE}</AlertDialogDescription>
-        </AlertDialogHeader>
-        {action.refused && <p role="alert" className="m-0 text-[12.5px] text-destructive">{action.refused}</p>}
-        <AlertDialogFooter className="gap-2">
-          <Button type="button" variant="outline" className={OUTLINE_BUTTON} onClick={onClose}>{CANCEL}</Button>
-          <Button
-            type="button" variant="outline" className={DESTRUCTIVE_OUTLINE_BUTTON} disabled={action.phase === 'saving'}
-            onClick={() => { void confirm() }}
-          >
-            {DELETE}
-          </Button>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
+    <DeleteConfirmation
+      open onOpenChange={(next) => { if (!next) close() }} title={deleteTitle(target.name)} description={DELETE_LINE}
+      confirmLabel={DELETE} testId="saved-look-delete-dialog" onConfirm={confirm}
+    >
+      <RefusedLine save={action} />
+    </DeleteConfirmation>
   )
 }
 

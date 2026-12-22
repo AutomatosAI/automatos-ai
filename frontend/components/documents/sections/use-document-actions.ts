@@ -20,6 +20,7 @@ export interface DocumentActions {
   readonly closeDetails: () => void
   readonly askDelete: (documentId: number, filename: string) => void
   readonly closeDelete: () => void
+  /** Rejects when it was refused, after the mutation hook has shown the person why. The dialog closes itself. */
   readonly confirmDelete: (documentId: number) => Promise<void>
 }
 
@@ -42,13 +43,7 @@ export function useDocumentActions(): DocumentActions {
     setToDelete(null)
   }
   const confirmDelete = async (documentId: number) => {
-    try {
-      await deleteDocumentMutation.mutateAsync(documentId.toString())
-      closeDelete()
-    } catch (error) {
-      // The mutation hook shows the person the failure; the detail goes to the console.
-      console.error('Error deleting document:', error)
-    }
+    await deleteDocumentMutation.mutateAsync(documentId.toString())
   }
 
   return {

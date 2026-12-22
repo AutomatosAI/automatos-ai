@@ -35,7 +35,7 @@ vi.mock('@/hooks/use-deliverables-api', () => ({
     isLoading: false,
     isError: false,
   }),
-  useDeleteDeliverable: () => ({ mutate: vi.fn(), isLoading: false }),
+  useDeleteDeliverable: () => ({ mutateAsync: vi.fn(), isLoading: false }),
 }))
 vi.mock('../deliverable-knowledge-button', () => ({ DeliverableKnowledgeButton: () => null }))
 

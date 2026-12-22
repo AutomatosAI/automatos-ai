@@ -5,7 +5,8 @@
  *   server has them: the unsaved draft is not saved by it. With 100 saved it says the list is full.
  * - Apply puts a saved look in the draft, but a group the workspace locked stays the workspace's, with a note;
  *   Save then sends it as the person's fields.
- * - Rename stores the new name at once; Delete asks first, and Cancel stores nothing.
+ * - Rename stores the new name at once; Delete asks first, and Cancel stores nothing. A refused delete keeps the
+ *   question open.
  * - Workspace look has neither.
  *
  * The derivation, the check and the paint are stood in (another story's modules).
@@ -162,6 +163,19 @@ describe('renaming and deleting a saved look', () => {
     await click(dialog.getByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(api.putMyStudioLook).toHaveBeenCalledTimes(1))
     expect(api.putMyStudioLook).toHaveBeenCalledWith({ fields: {}, saved: [COOL] })
+    await waitFor(() => expect(screen.queryByTestId('saved-look-delete-dialog')).toBeNull())
+  })
+
+  it('a refused delete keeps the question open and says why in it', async () => {
+    serveLook(api, lookState({ saved: [WARM, COOL] }))
+    api.putMyStudioLook.mockRejectedValue(new Error('down'))
+    renderSection(AppearanceSection)
+    await ready()
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Warm' }))
+    const dialog = within(await screen.findByTestId('saved-look-delete-dialog'))
+    await click(dialog.getByRole('button', { name: 'Delete' }))
+    expect(await dialog.findByRole('alert')).toHaveTextContent('Your saved looks were not changed.')
+    expect(dialog.getByRole('button', { name: 'Delete' })).toBeEnabled()
   })
 })
 

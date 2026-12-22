@@ -14,16 +14,6 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
-import {
   Star,
   Trash2,
   Upload,
@@ -36,6 +26,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { FigureLine } from '@/components/shared/figure-line'
+import { DeleteExampleQuestion } from './delete-questions'
 import { exampleFigures } from './section-figures'
 
 interface TrainingExample {
@@ -128,6 +119,7 @@ export function TrainingExamplesManager({ sourceId }: TrainingExamplesManagerPro
     }
   }
 
+  /** Rejects when it was refused, after saying so, which keeps the question open to try again. */
   const handleDelete = async () => {
     if (!deleteId) return
     try {
@@ -135,14 +127,13 @@ export function TrainingExamplesManager({ sourceId }: TrainingExamplesManagerPro
         `/api/knowledge/sources/database/${sourceId}/examples/${deleteId}`,
         { method: 'DELETE' }
       )
-      if (res.ok) {
-        toast.success('Example deleted')
-        setDeleteId(null)
-        fetchExamples()
-        fetchStats()
-      }
+      if (!res.ok) throw new Error(`The delete was refused (${res.status})`)
+      toast.success('Example deleted')
+      fetchExamples()
+      fetchStats()
     } catch (err) {
       toast.error('Failed to delete example')
+      throw err
     }
   }
 
@@ -374,25 +365,11 @@ export function TrainingExamplesManager({ sourceId }: TrainingExamplesManagerPro
         </div>
       )}
 
-      {/* Delete Confirmation */}
-      <AlertDialog
-        open={deleteId !== null}
-        onOpenChange={() => setDeleteId(null)}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete Training Example?</AlertDialogTitle>
-            <AlertDialogDescription>
-              This will permanently remove this training example. This cannot be
-              undone.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleDelete}>Delete</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <DeleteExampleQuestion
+        target={examples.find((ex) => ex.id === deleteId) ?? null}
+        onClose={() => setDeleteId(null)}
+        onDelete={handleDelete}
+      />
     </div>
   )
 }

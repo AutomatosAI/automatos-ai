@@ -3,10 +3,13 @@
 /**
  * PRD-251C (C8, US-C406) — Brand kit, Voice: how the owner rewrites Auto. When a person
  * approves a post whose copy they changed from Auto's draft, the pair is kept, and Auto's
- * composer writes like the approved versions. Owners and admins remove any example; a removed
- * one is never used again. Hidden when Socials is off (the list answers 404 then).
+ * composer writes like the approved versions. Owners and admins remove any example, which asks first
+ * (PRD-315 8.5): a removed one is never used again. Hidden when Socials is off (the list answers 404 then).
  * PRD-315 6.7: a card that opens and closes; closed, it says how many there are.
  */
+import { useState } from 'react'
+
+import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import { SettingsCard } from '@/components/shared/fold/settings-card'
 import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { Button } from '@/components/ui/button'
@@ -23,7 +26,7 @@ export const NO_VOICE_EXAMPLES = "None yet: approve a post whose copy you change
 interface ExampleRowProps {
   example: SocialVoiceExample
   /** Null for a person who only reads them. */
-  onRemove: ((id: string) => void) | null
+  onRemove: ((example: SocialVoiceExample) => void) | null
   removing: boolean
 }
 
@@ -33,7 +36,7 @@ function ExampleRow({ example, onRemove, removing }: ExampleRowProps) {
       <p className="m-0 text-[13px] text-muted-foreground"><span className="font-medium">Auto wrote:</span> {example.draft}</p>
       <p className="m-0 text-[13px] text-foreground"><span className="font-medium">You approved:</span> {example.approved}</p>
       {onRemove && (
-        <Button type="button" size="sm" variant="ghost" className="self-end" disabled={removing} onClick={() => onRemove(example.id)}>
+        <Button type="button" size="sm" variant="ghost" className="self-end" disabled={removing} onClick={() => onRemove(example)}>
           Remove
         </Button>
       )}
@@ -41,9 +44,32 @@ function ExampleRow({ example, onRemove, removing }: ExampleRowProps) {
   )
 }
 
+interface RemoveExampleProps {
+  example: SocialVoiceExample
+  /** Says why itself when the server refuses, then throws. */
+  onRemove: () => Promise<unknown>
+  onClose: () => void
+}
+
+function RemoveExampleQuestion({ example, onRemove, onClose }: RemoveExampleProps) {
+  return (
+    <DeleteConfirmation
+      open
+      onOpenChange={(next) => !next && onClose()}
+      title="Remove this voice example?"
+      description="Auto no longer writes like it. The post itself stays. This cannot be undone."
+      confirmLabel="Remove"
+      onConfirm={async () => { await onRemove() }}
+    >
+      <p className="m-0 line-clamp-3 text-sm text-foreground">“{example.approved}”</p>
+    </DeleteConfirmation>
+  )
+}
+
 export function BrandVoiceExamples({ canEdit, opening }: { canEdit: boolean; opening: CardOpening }) {
   const examples = useVoiceExamples()
   const remove = useRemoveVoiceExample()
+  const [asked, setAsked] = useState<SocialVoiceExample | null>(null)
   if (examples.isError) return null
   const rows = examples.data?.examples ?? []
   const count = rows.length > 0 ? counted(rows.length, 'example') : 'None yet'
@@ -58,11 +84,12 @@ export function BrandVoiceExamples({ canEdit, opening }: { canEdit: boolean; ope
         ) : (
           <ul className="m-0 flex list-none flex-col gap-2.5 p-0">
             {rows.map((example) => (
-              <ExampleRow key={example.id} example={example} removing={remove.isLoading} onRemove={canEdit ? remove.mutate : null} />
+              <ExampleRow key={example.id} example={example} removing={remove.isLoading} onRemove={canEdit ? setAsked : null} />
             ))}
           </ul>
         )}
       </section>
+      {asked && <RemoveExampleQuestion example={asked} onRemove={() => remove.mutateAsync(asked.id)} onClose={() => setAsked(null)} />}
     </SettingsCard>
   )
 }

@@ -8,7 +8,7 @@
  *   adds one through the bank (the server refuses with its reason), and says when research
  *   cannot run (PRD-251C US-C101). A topic close to one the workspace has is added with the
  *   server's warning, and the plan saves its repeat window (US-C104); a topic close to a post
- *   says so, linked to the post (US-C106).
+ *   says so, linked to the post (US-C106). Deleting one asks first (PRD-315 8.5).
  * * A cadence row may set its own visual and the AI tool that makes it, shows its AI spend over
  *   a month, and the plan saves it (PRD-251C US-C302).
  * * A saved plan shows its health, each item with its action, and Auto's proposals; Apply sends
@@ -47,6 +47,7 @@ vi.mock('@/lib/api-client', () => {
     listSocialTemplates: vi.fn(async () => []),
     listSocialPlanTopics: vi.fn(async () => ({ topics: state.topics, total: state.topics.length, unused: state.topics.length, research_note: state.researchNote, research_last_run_at: state.lastRun })),
     addSocialPlanTopic: vi.fn(async (_id: string, input: any) => ({ ...input, id: 't-new' })),
+    deleteSocialPlanTopic: vi.fn(async () => undefined),
     researchSocialPlan: vi.fn(async () => ({ execution_id: 'research-1' })),
     deleteSocialPlan: vi.fn(async () => undefined),
     listSocialMusic: vi.fn(async () => ({ available: true, tracks: [{ id: 'spring-of-2026', title: 'Spring of 2026', artist: 'S', style: 'tropical house', duration: 120, licence: 'CC BY 4.0', credit_required: true }] })),
@@ -197,6 +198,35 @@ describe('a saved plan', () => {
     expect(screen.queryByRole('status', { name: 'Research' })).not.toBeInTheDocument()  // research can run: nothing to say
   })
 
+  /** Opens the bank with one unused topic, presses its Delete, and hands back the question (PRD-315 8.5). */
+  async function askToDeleteTopic(): Promise<HTMLElement> {
+    state.topics = [{ id: 't1', plan_id: 'p1', title: 'Three weeks to Lisbon', angle: null, facts: [], formats: [], pinned_on: null, used_at: null, used_post_id: null, origin: 'person' }]
+    renderWithClient(<SocialsPlansView role="owner" posts={[]} planId="p1" go={state.go} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Content bank' }))
+    const topic = await screen.findByRole('article', { name: 'Three weeks to Lisbon' })
+    fireEvent.click(within(topic).getByRole('button', { name: 'Delete' }))
+    return screen.getByRole('alertdialog', { name: 'Delete the topic “Three weeks to Lisbon”?' })
+  }
+
+  it('asks before a topic is deleted: Cancel deletes nothing, Delete deletes it', async () => {
+    fireEvent.click(within(await askToDeleteTopic()).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(api.deleteSocialPlanTopic).not.toHaveBeenCalled()
+    cleanup()
+
+    fireEvent.click(within(await askToDeleteTopic()).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+    expect(api.deleteSocialPlanTopic).toHaveBeenCalledWith('p1', 't1')
+  })
+
+  it('keeps the question open and says why when the bank refuses to delete a topic', async () => {
+    vi.mocked(toast.error).mockClear()
+    api.deleteSocialPlanTopic.mockRejectedValueOnce(new Error('This plan has ended'))
+    fireEvent.click(within(await askToDeleteTopic()).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledTimes(1))
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+  })
+
   it('a topic close to one the workspace has is added, with the server\'s warning', async () => {
     api.addSocialPlanTopic.mockResolvedValueOnce({ id: 't-new', title: 'What is a mission', warning: 'Posted 5 Oct 2026 as "What is a Mission?".' })
     renderWithClient(<SocialsPlansView role="owner" posts={[]} planId="p1" go={state.go} />)
@@ -270,10 +300,10 @@ describe('deleting a plan', () => {
   it('an owner deletes it from its page after one question, then the plans list opens', async () => {
     renderWithClient(<SocialsPlansView role="owner" posts={[]} planId="p1" go={state.go} />)
     fireEvent.click(await screen.findByRole('button', { name: 'Delete' }))
-    const ask = screen.getByRole('alertdialog', { name: 'Delete plan' })
+    const ask = screen.getByRole('alertdialog', { name: 'Delete this plan?' })
     expect(ask).toHaveTextContent(PLAN_DELETE_CONFIRM)
     expect(api.deleteSocialPlan).not.toHaveBeenCalled()
-    fireEvent.click(within(ask).getByRole('button', { name: 'Delete plan' }))
+    fireEvent.click(within(ask).getByRole('button', { name: 'Delete' }))
     await waitFor(() => expect(api.deleteSocialPlan).toHaveBeenCalledWith('p1'))
     await waitFor(() => expect(state.go).toHaveBeenCalledWith({ view: 'plans', plan: null, post: null }))
   })

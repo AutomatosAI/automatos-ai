@@ -11,7 +11,7 @@ import { useDeleteSocialPost } from '@/hooks/use-socials-api'
 import { canDeletePost } from '../socials-status'
 import { DeleteAskedFirst } from './delete-asked-first'
 
-export const DELETE_CONFIRM = 'Delete this post? Its files go with it, and it cannot be undone.'
+export const DELETE_CONFIRM = 'Its files go with it, and it cannot be undone.'
 
 interface DeletePostButtonProps {
   post: SocialPost
@@ -22,8 +22,9 @@ interface DeletePostButtonProps {
 export function DeletePostButton({ post, role, onDeleted }: DeletePostButtonProps) {
   const remove = useDeleteSocialPost()
   if (!canDeletePost(role, post)) return null
-  return (
-    <DeleteAskedFirst noun="post" question={DELETE_CONFIRM} busy={remove.isLoading}
-      onConfirm={() => remove.mutate({ postId: post.id }, { onSuccess: onDeleted })} />
-  )
+  const deleteIt = async () => {
+    await remove.mutateAsync({ postId: post.id })
+    onDeleted()
+  }
+  return <DeleteAskedFirst noun="post" line={DELETE_CONFIRM} onConfirm={deleteIt} />
 }

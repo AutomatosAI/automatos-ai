@@ -223,6 +223,23 @@ describe('a provider’s card under a lock', () => {
     expect(card.getByTestId('locked-key-remove')).toBeInTheDocument()
   })
 
+  it('a locked key is removed only after asking: Cancel keeps it, Remove deletes it', async () => {
+    setWorld({ keys: [savedKey(7, 'anthropic')], policy: policy({ workspace_keys: KEPT_REASON }) })
+    api.delete.mockResolvedValue({})
+    await openModels(false)
+    const row = within((await providerCard('anthropic')).getByTestId('locked-key-remove'))
+    const ask = () => {
+      fireEvent.click(row.getByRole('button', { name: 'Remove' }))
+      return within(screen.getByTestId('remove-secret-confirm'))
+    }
+    fireEvent.click(ask().getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByTestId('remove-secret-confirm')).toBeNull()
+    expect(api.delete).not.toHaveBeenCalled()
+    await act(async () => { fireEvent.click(ask().getByRole('button', { name: 'Remove' })) })
+    expect(api.delete).toHaveBeenCalledWith('/api/keys/7')
+    expect(screen.queryByTestId('remove-secret-confirm')).toBeNull()
+  })
+
   it.each([
     ['with its host', SERVER],
     ['without its host', null],
@@ -470,7 +487,7 @@ describe('a provider’s card keeps what a key write said when the keys are read
       .toHaveTextContent('The new key works and is saved, but the old key could not be deleted: Service unavailable')
   })
 
-  it('a removal that deleted one key of two: the refusal stays once the other key is read back', async () => {
+  it('a removal that deleted one key of two: the question stays with the refusal once the other key is read back', async () => {
     setWorld({ keys: [savedKey(7, 'anthropic'), keyWith(8, 'anthropic', { set_by_name: 'Second Setter' })] })
     await openModels(false)
     const card = await providerCard('anthropic')
@@ -482,6 +499,6 @@ describe('a provider’s card keeps what a key write said when the keys are read
     expect(await card.findByText(/Second Setter/)).toBeInTheDocument()
     expect(api.delete).toHaveBeenCalledWith('/api/keys/7')
     expect(api.delete).toHaveBeenCalledWith('/api/keys/8')
-    expect(within(card.getByTestId('workspace-key')).getByRole('alert')).toHaveTextContent('Key not found')
+    expect(within(screen.getByRole('alertdialog')).getByRole('alert')).toHaveTextContent('Key not found')
   })
 })

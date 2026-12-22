@@ -105,7 +105,7 @@ export const REFRESHING = 'Refreshing'
 export const REFRESHED_JUST_NOW = 'Refreshed just now'
 export const HISTORY = 'History'
 export const DELETE = 'Delete'
-export const DELETED_WITH_IT = 'Its versions and stored figures are deleted with it.'
+export const DELETED_WITH_IT = 'Its versions and stored figures are deleted with it. This cannot be undone.'
 export const HOW_THIS_IS_MADE = 'How this is made'
 /** "Refreshed 2 min ago". */
 export function refreshedAgo(when: string): string {

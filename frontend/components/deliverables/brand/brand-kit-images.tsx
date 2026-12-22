@@ -2,17 +2,20 @@
 
 /**
  * PRD-251B US-B301 — the logo and the logo mark on the Brand kit tab: upload (PNG or JPEG,
- * checked on the server), replace, remove, or a public image URL while none is stored.
+ * checked on the server), replace, remove (which asks first, PRD-315 8.5), or a public image URL while none is stored.
  * PRD-255: the logo's dark and mono variants use it too, uploads only (no URL field).
  */
-import { useRef, type ChangeEvent } from 'react'
+import { useRef, useState, type ChangeEvent } from 'react'
 import { ImagePlus, Loader2, Trash2 } from 'lucide-react'
 
+import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { FieldHelp } from '@/components/ui/help-tooltip'
 import type { BrandImage } from '@/components/documents/blocks/useBrandImage'
+
+const REMOVE_LINE = 'The file is deleted, and what is made from now on goes without it. To have it back, upload it again.'
 
 interface BrandImageFieldProps {
   title: string
@@ -34,6 +37,7 @@ interface BrandImageFieldProps {
 export function BrandImageField(props: BrandImageFieldProps) {
   const { title, help, image, stored, url, uploadLabel, replaceLabel, fileLabel, urlId, urlPlaceholder, disabled, onUrl } = props
   const input = useRef<HTMLInputElement | null>(null)
+  const [asking, setAsking] = useState(false)
   const pick = (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0]
     event.target.value = ''
@@ -51,7 +55,7 @@ export function BrandImageField(props: BrandImageFieldProps) {
           {stored ? replaceLabel : uploadLabel}
         </Button>
         {stored && (
-          <Button type="button" size="sm" variant="ghost" className="gap-1.5 text-destructive" disabled={disabled || image.busy} onClick={image.remove}>
+          <Button type="button" size="sm" variant="ghost" className="gap-1.5 text-destructive" disabled={disabled || image.busy} onClick={() => setAsking(true)}>
             <Trash2 className="h-3.5 w-3.5" aria-hidden /> Remove
           </Button>
         )}
@@ -62,6 +66,10 @@ export function BrandImageField(props: BrandImageFieldProps) {
           <Input id={urlId} value={url ?? ''} disabled={disabled} onChange={(e) => onUrl(e.target.value)} placeholder={urlPlaceholder} />
         </div>
       )}
+      <DeleteConfirmation
+        open={asking} onOpenChange={setAsking} title={`Remove the ${title.toLowerCase()}?`} description={REMOVE_LINE}
+        confirmLabel="Remove" onConfirm={image.remove}
+      />
     </div>
   )
 }

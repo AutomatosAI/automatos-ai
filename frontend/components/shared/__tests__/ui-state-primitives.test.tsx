@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { ErrorState } from '../error-state'
 import { LoadingState } from '../loading-state'
@@ -78,6 +78,27 @@ describe('DeleteConfirmation', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(onConfirm).not.toHaveBeenCalled()
     expect(onOpenChange).toHaveBeenCalledWith(false)
+  })
+
+  it('draws what the question has to show under its description', () => {
+    render(
+      <DeleteConfirmation open onOpenChange={() => {}} onConfirm={() => {}} testId="the-question">
+        <ul><li>Cluster health</li></ul>
+      </DeleteConfirmation>,
+    )
+    expect(within(screen.getByTestId('the-question')).getByText('Cluster health')).toBeInTheDocument()
+  })
+
+  it('holds the confirm button off until the question under it is answered', async () => {
+    const onConfirm = vi.fn()
+    const question = { open: true, onOpenChange: vi.fn(), onConfirm }
+    const { rerender } = render(<DeleteConfirmation {...question} confirmDisabled />)
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled()
+
+    rerender(<DeleteConfirmation {...question} />)
+    await userEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(1))
   })
 
   it('stays open, ready to try again, when the confirm throws, and leaves no unhandled rejection', async () => {

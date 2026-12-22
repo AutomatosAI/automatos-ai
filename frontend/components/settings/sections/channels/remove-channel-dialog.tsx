@@ -8,12 +8,8 @@
  */
 import { toast } from 'sonner'
 
-import { Button } from '@/components/ui/button'
-import {
-  Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle,
-} from '@/components/ui/dialog'
-import { OUTLINE_BUTTON, PART_BUTTON } from '@/components/shared/fold/chips'
-import { CANCEL } from '@/components/settings/parts/parts-copy'
+import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
+import { NOT_SAVED_FALLBACK } from '@/components/settings/parts/parts-copy'
 import { RefusedLine } from '@/components/settings/parts/save-status'
 import { useInstantSave } from '@/components/settings/parts/use-instant-save'
 
@@ -43,26 +39,16 @@ export function RemoveChannelDialog({ open, channelId, name, served, actions, on
       const answer = await actions.remove.mutateAsync(channelId)
       if (answer?.notice) toast.warning(answer.notice, { duration: Infinity, closeButton: true })
     })
-    if (!removed) return
-    close()
+    if (!removed) throw new Error(NOT_SAVED_FALLBACK)
     onRemoved?.()
   }
-  const word = served ? DISCONNECT : REMOVE
   return (
-    <Dialog open={open} onOpenChange={(next) => { if (!next) close() }}>
-      <DialogContent className="sm:max-w-sm" data-testid="remove-channel-dialog">
-        <DialogHeader>
-          <DialogTitle>{served ? disconnectTitle(name) : removeTitle(name)}</DialogTitle>
-          <DialogDescription>{served ? DISCONNECT_BODY : REMOVE_BODY}</DialogDescription>
-        </DialogHeader>
-        <RefusedLine save={save} />
-        <DialogFooter className="gap-2">
-          <Button type="button" variant="outline" className={OUTLINE_BUTTON} onClick={close}>{CANCEL}</Button>
-          <Button type="button" variant="destructive" className={PART_BUTTON} disabled={save.phase === 'saving'} onClick={() => { void confirm() }}>
-            {word}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+    <DeleteConfirmation
+      open={open} onOpenChange={(next) => { if (!next) close() }} title={served ? disconnectTitle(name) : removeTitle(name)}
+      description={served ? DISCONNECT_BODY : REMOVE_BODY} confirmLabel={served ? DISCONNECT : REMOVE}
+      testId="remove-channel-dialog" onConfirm={confirm}
+    >
+      <RefusedLine save={save} />
+    </DeleteConfirmation>
   )
 }

@@ -46,7 +46,7 @@ vi.mock('@/components/ui/sheet', () => ({
 }))
 vi.mock('@/hooks/use-deliverables-api', () => ({
   useDeliverable: (id: string | null) => ({ data: id ? { success: true, deliverable: detail } : undefined, isLoading: false, isError: false }),
-  useDeleteDeliverable: () => ({ mutate: vi.fn(), isLoading: false }),
+  useDeleteDeliverable: () => ({ mutateAsync: vi.fn(), isLoading: false }),
 }))
 
 // F354's Add to Knowledge button sits in the same action row; its own test covers it.

@@ -70,21 +70,16 @@ function SecretStatus({ isSet, when, actions }: StatusProps) {
 export function SecretField(props: SecretFieldProps) {
   const { label, isSet, onSave, onRemove, readOnly, lockedReason, saveLabel = SAVE_KEY } = props
   const saving = useInstantSave()
-  const removing = useInstantSave()
   const [replacing, setReplacing] = useState(false)
   const [asking, setAsking] = useState(false)
   const editable = !readOnly && !lockedReason
   const showForm = editable && (!isSet || replacing)
-  const busy = saving.phase === 'saving' || removing.phase === 'saving'
+  const busy = saving.phase === 'saving'
 
   const saveNew = async (value: string) => {
     const made = await saving.run(() => onSave(value))
     if (made) setReplacing(false)
     return made
-  }
-  const remove = async () => {
-    setAsking(false)
-    if (onRemove) await removing.run(onRemove)
   }
 
   const actions = editable && isSet && !replacing && (
@@ -115,12 +110,8 @@ export function SecretField(props: SecretFieldProps) {
         />
       )}
       <RefusedLine save={saving} />
-      <RefusedLine save={removing} />
       {onRemove && (
-        <RemoveSecretConfirm
-          label={label} open={asking} busy={busy} warning={props.removeWarning}
-          onConfirm={() => { void remove() }} onCancel={() => setAsking(false)}
-        />
+        <RemoveSecretConfirm label={label} open={asking} warning={props.removeWarning} onRemove={onRemove} onClose={() => setAsking(false)} />
       )}
     </SettingRow>
   )

@@ -6,6 +6,7 @@
  * knows whether the block is shown and what it holds while it is closed.
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { toast } from 'sonner'
 
 import { apiClient } from '@/lib/api-client'
 import { isSandboxStatus } from './sandbox-types'
@@ -23,12 +24,8 @@ async function readStatus(withInactive: boolean): Promise<SandboxStatusView | nu
 }
 
 async function destroySession(sessionId: string): Promise<string> {
-  try {
-    await apiClient.delete(`/api/sandboxes/${encodeURIComponent(sessionId)}`)
-    return `Destroyed sandbox session ${sessionId.slice(0, 8)} and revoked its Git Proxy grants.`
-  } catch (err: unknown) {
-    return err instanceof Error ? err.message : 'Failed to destroy sandbox session.'
-  }
+  await apiClient.delete(`/api/sandboxes/${encodeURIComponent(sessionId)}`)
+  return `Destroyed sandbox session ${sessionId.slice(0, 8)} and revoked its Git Proxy grants.`
 }
 
 export function useCodingSandboxes() {
@@ -37,7 +34,7 @@ export function useCodingSandboxes() {
   const [settled, setSettled] = useState(false)
   const [includeInactive, setIncludeInactive] = useState(false)
   const [loading, setLoading] = useState(false)
-  const [destroyingId, setDestroyingId] = useState<string | null>(null)
+  /** The session whose Destroy waits for a yes. */
   const [confirmingId, setConfirmingId] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const reqSeq = useRef(0)
@@ -56,17 +53,21 @@ export function useCodingSandboxes() {
     void read(includeInactive)
   }, [includeInactive, read])
 
+  /** Rejects when it was refused, after saying so in a toast: the question that asked lies over the notice. */
   const handleDestroy = async (sessionId: string) => {
-    setDestroyingId(sessionId)
-    setConfirmingId(null)
     setNotice(null)
-    setNotice(await destroySession(sessionId))
-    setDestroyingId(null)
-    await read(includeInactive, true)
+    try {
+      setNotice(await destroySession(sessionId))
+    } catch (err: unknown) {
+      toast.error(err instanceof Error ? err.message : 'Failed to destroy sandbox session.')
+      throw err
+    } finally {
+      await read(includeInactive, true)
+    }
   }
 
   return {
-    status, settled, includeInactive, setIncludeInactive, loading, destroyingId, confirmingId, setConfirmingId, notice,
+    status, settled, includeInactive, setIncludeInactive, loading, confirmingId, setConfirmingId, notice,
     refresh: () => read(includeInactive, true), handleDestroy,
   }
 }

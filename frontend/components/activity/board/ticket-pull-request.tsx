@@ -99,6 +99,7 @@ function RemovePullRequest({ taskId }: { taskId: string }) {
       toast.success(PULL_REQUEST_REMOVED)
     } catch (err) {  // the server's words (a person only; none to remove), or ours
       toast.error(err instanceof Error && err.message ? err.message : PULL_REQUEST_NOT_REMOVED)
+      throw err  // the question stays open: the pull request is still on the ticket
     }
   }
   return (

@@ -4,12 +4,13 @@
  * PRD-251B US-B302 — the brand kit's style references: images the brand likes, or wants
  * to avoid, each with a note on why. Up to the kit's limit, PNG, JPEG or WebP (the server
  * reads the type from the file and checks its size). A new one is liked; its stance and
- * note change in place, and it can be removed. Every change has Auto read them again: what
+ * note change in place, and it can be removed, which asks first (PRD-315 8.5). Every change has Auto read them again: what
  * Auto took from them is in the same card (PRD-315 6.7), under the images.
  */
 import { useRef, useState, type ChangeEvent } from 'react'
 import { ImagePlus, Loader2, Trash2 } from 'lucide-react'
 
+import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import { SettingsCard } from '@/components/shared/fold/settings-card'
 import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { Button } from '@/components/ui/button'
@@ -23,6 +24,7 @@ import { BrandStyleProfileCard } from './brand-style-profile'
 
 export const REFERENCE_TYPES = 'image/png,image/jpeg,image/webp'
 const STYLE_REFERENCES = 'Style references'
+const REMOVE_LINE = 'The image and its note leave the brand kit, and Auto reads the rest again. To have it back, add the image again.'
 const REFERENCES_FAILED = 'The references could not be loaded.'
 const STANCES: ReadonlyArray<{ value: BrandReferenceStance; label: string }> = [
   { value: 'like', label: 'Like' },
@@ -41,6 +43,7 @@ interface ReferenceCardProps {
 function ReferenceCard({ reference, index, canEdit, style }: ReferenceCardProps) {
   const image = useAuthedImage(reference.url)
   const [note, setNote] = useState(reference.note)
+  const [asking, setAsking] = useState(false)
   const name = `Reference ${index + 1}`
   const saveNote = () => {
     if (note.trim() !== reference.note) style.update.mutate({ id: reference.id, changes: { note: note.trim() } })
@@ -70,9 +73,13 @@ function ReferenceCard({ reference, index, canEdit, style }: ReferenceCardProps)
             ))}
           </div>
           <Input aria-label={`${name} note`} value={note} maxLength={300} placeholder="Why: the light, the framing…" onChange={(e) => setNote(e.target.value)} onBlur={saveNote} className="h-8 text-xs" />
-          <Button type="button" size="sm" variant="ghost" className="h-7 gap-1 text-xs text-destructive" aria-label={`Remove ${name}`} onClick={() => style.remove.mutate(reference.id)}>
+          <Button type="button" size="sm" variant="ghost" className="h-7 gap-1 text-xs text-destructive" aria-label={`Remove ${name}`} onClick={() => setAsking(true)}>
             <Trash2 className="h-3.5 w-3.5" aria-hidden /> Remove
           </Button>
+          <DeleteConfirmation
+            open={asking} onOpenChange={setAsking} title={`Remove ${name}?`} description={REMOVE_LINE} confirmLabel="Remove"
+            onConfirm={async () => { await style.remove.mutateAsync(reference.id) }}
+          />
         </>
       ) : (
         reference.note && <p className="text-xs text-muted-foreground">{reference.note}</p>
