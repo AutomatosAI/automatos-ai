@@ -29,7 +29,6 @@ from core.credentials.resolver import CredentialResolver
 from core.llm import LLMProvider
 from modules.rag import RAGService
 from modules.search.services.context_engineering_service import ContextEngineeringService
-from core.services.audit_service import AuditService
 
 # Module-internal imports
 from .connection import BlockedDatabaseHostError, build_guarded_db_connection
@@ -70,13 +69,11 @@ class DatabaseKnowledgeService:
         llm_provider: LLMProvider,
         rag_service: RAGService,
         context_engineering: ContextEngineeringService,
-        audit_service: AuditService
     ):
         self.credential_resolver = credential_resolver
         self.llm_provider = llm_provider
         self.rag_service = rag_service
         self.context_engineering = context_engineering
-        self.audit_service = audit_service
         self.schema_cache = {}
         self.analytics_engine = get_pandasai_service()
     
@@ -1088,6 +1085,5 @@ def get_database_knowledge_service() -> "DatabaseKnowledgeService":
             llm_provider=create_llm_manager(service_name="orchestrator"),
             rag_service=RAGService(),
             context_engineering=ContextEngineeringService(),
-            audit_service=AuditService(),
         )
     return _db_knowledge_service_singleton

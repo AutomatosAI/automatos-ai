@@ -1,6 +1,6 @@
 """PRD-277 §5.12, US-304: sign-ins, refusals, sign-outs and ended sessions in ``audit_logs``.
 
-Every event is one row through ``AuditService.log``, with the person's ``users.id`` where one is
+Every event is one row through ``AuditService.save``, with the person's ``users.id`` where one is
 known, the browser's address and agent, and never a token, a hash, a code or a secret: a refusal
 records only its reason, one of ``REFUSAL_REASONS``, and anything else is a ``ValueError``.
 
@@ -27,7 +27,7 @@ oversized header can never make a row fail.
 
 What happens when a row cannot be written:
 
-* **Granting access** (a sign-in) is rolled back with it: ``AuditService.log`` commits the session
+* **Granting access** (a sign-in) is rolled back with it: ``AuditService.save`` commits the session
   and its row together, or rolls both back, and ``SessionAuditFailed`` is raised. Nobody gets in
   unrecorded.
 * **Taking access away** (sign-out, an ended session, a deactivation) always lands: when the row
@@ -145,7 +145,7 @@ def _write(db, *, action: str, workspace_id: Union[UUID, str, None], user_id: Op
         db.rollback()
         logger.error("Audit %s not written: %s", action, NO_WORKSPACE_MESSAGE)
         return None
-    return AuditService(db).log(
+    return AuditService(db).save(
         workspace_id=workspace, user_id=user_id, action=action, resource_type=resource_type,
         resource_id=str(resource_id) if resource_id is not None else None, details=details,
         ip_address=ip_address, user_agent=user_agent,
@@ -268,7 +268,7 @@ def record_step_up(db, *, user_id: Optional[int], session_id: UUID, reason: Opti
 def commit_removal(db, remove: Callable[[], T], record: Callable[[T], Optional[object]], action: str) -> T:
     """Apply ``remove``, then ``record`` its audit row, committing both; the removal always lands.
 
-    ``record`` returns the row, or None when ``AuditService.log`` failed and rolled the removal
+    ``record`` returns the row, or None when ``AuditService.save`` failed and rolled the removal
     back with it. Then ``remove`` runs again on its own and is committed, and an ERROR names the
     action. ``remove`` must be safe to repeat (it ends only what has not ended). When it ended
     nothing (``False`` or ``0``) there is no event: nothing is recorded, and the transaction is

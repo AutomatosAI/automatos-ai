@@ -30,7 +30,7 @@ The following files were used as context for generating this wiki page:
 - [orchestrator/core/monitoring/automatos_alerts.py](orchestrator/core/monitoring/automatos_alerts.py)
 - [orchestrator/core/monitoring/automatos_logs_api.py](orchestrator/core/monitoring/automatos_logs_api.py)
 - [orchestrator/core/seeds/seed_system_settings.py](orchestrator/core/seeds/seed_system_settings.py)
-- [orchestrator/core/services/audit_service.py](orchestrator/core/services/audit_service.py)
+- [orchestrator/core/workspaces/audit.py](orchestrator/core/workspaces/audit.py)
 - [orchestrator/core/services/plugin_cache.py](orchestrator/core/services/plugin_cache.py)
 - [orchestrator/main.py](orchestrator/main.py)
 - [orchestrator/modules/socials/__init__.py](orchestrator/modules/socials/__init__.py)

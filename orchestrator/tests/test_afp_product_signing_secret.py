@@ -159,7 +159,7 @@ def test_each_read_is_in_the_owner_workspaces_audit_log_without_the_secret(clien
 def test_a_read_the_audit_log_cannot_record_is_503_without_the_secret(client, world, new_session, monkeypatch):
     product = world.product()
     made = _open(client, product)
-    monkeypatch.setattr("core.workspaces.audit.AuditService.log", lambda self, *args, **fields: None)
+    monkeypatch.setattr("core.workspaces.audit.AuditService.save", lambda self, *args, **fields: None)
     refused = _secret(client, product, made["workspace_id"])
     assert (refused.status_code, refused.json()) == (503, {"detail": NOT_RECORDED})
     s = new_session()

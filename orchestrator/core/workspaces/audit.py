@@ -1,11 +1,23 @@
-from sqlalchemy import CheckConstraint, Column, Integer, String, DateTime, ForeignKey, Index
-from sqlalchemy.dialects.postgresql import UUID, JSONB
-from sqlalchemy.sql import func
-from core.database.base import Base
-from typing import Optional, Any
+"""The workspace's audit log: its table and its one writer (PRD-181 S1, PRD-313 §4.1)."""
 import logging
+from contextlib import contextmanager
+from typing import Any, Iterator, Mapping, Optional
+
+from sqlalchemy import CheckConstraint, Column, DateTime, ForeignKey, Index, Integer, String, event, text
+from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.orm import Session
+from sqlalchemy.sql import func
+
+from core.database.base import Base
+from core.workspaces import audit_failures
+from core.workspaces.audit_clean import clean_details, fit
 
 logger = logging.getLogger(__name__)
+
+# How long a row written after the fact waits for a lock before it is counted as lost.
+LOCK_TIMEOUT_MS = 3000
+_TEXT_COLUMNS = ("actor_type", "action", "resource_type", "resource_id", "resource_name", "ip_address", "user_agent")
+
 
 class AuditLog(Base):
     """Track all important actions within a workspace.
@@ -63,82 +75,112 @@ class AuditLog(Base):
         ),
     )
 
-class AuditService:
-    """Service for creating audit log entries."""
+@event.listens_for(AuditLog, "before_insert")
+def _storable(_mapper: Any, _connection: Any, row: AuditLog) -> None:
+    """Every row, whoever built it, is cut and cleaned to what its columns hold (PRD-313 US-101)."""
+    for name in _TEXT_COLUMNS:
+        setattr(row, name, fit(getattr(row, name), AuditLog.__table__.columns[name].type.length))
+    row.details = clean_details(row.details)
 
-    def __init__(self, db):
+
+class AuditService:
+    """The one writer of ``audit_logs`` rows (PRD-313 §4.1).
+
+    * ``add``: the row joins the caller's transaction, and the caller commits.
+    * ``save``: the row and the caller's change are committed here, or neither is.
+    * ``log``: for something that already happened. Its own session: the caller's is left alone.
+    """
+
+    def __init__(self, db: Any) -> None:
         self.db = db
 
     @staticmethod
     def _entry(
-        workspace_id: Optional[str],
+        workspace_id: Any,
         user_id: Optional[int],
         action: str,
         *,
         resource_type: Optional[str] = None,
-        resource_id: Optional[str] = None,
+        resource_id: Any = None,
         resource_name: Optional[str] = None,
-        details: Optional[dict] = None,
+        details: Optional[Mapping[str, Any]] = None,
         ip_address: Optional[str] = None,
         user_agent: Optional[str] = None,
         actor_type: str = "user",
     ) -> AuditLog:
-        """The audit row ``log`` and ``add`` write."""
+        """The audit row all three methods write."""
         return AuditLog(
             workspace_id=workspace_id,
             user_id=user_id,
             actor_type=actor_type,
             action=action,
             resource_type=resource_type,
-            resource_id=str(resource_id) if resource_id else None,
+            resource_id=str(resource_id) if resource_id is not None else None,
             resource_name=resource_name,
             details=details or {},
             ip_address=ip_address,
             user_agent=user_agent,
         )
 
-    def add(self, workspace_id: Optional[str], user_id: Optional[int], action: str, **fields: Any) -> AuditLog:
+    def add(self, workspace_id: Any, user_id: Optional[int], action: str, **fields: Any) -> AuditLog:
         """Add an audit row to the caller's transaction, without committing: the caller's commit writes
         it together with the change it records, and a failure to write it is the caller's to handle.
-        ``fields`` are ``log``'s keyword arguments."""
+        ``fields`` are ``_entry``'s keyword arguments."""
         entry = self._entry(workspace_id, user_id, action, **fields)
         self.db.add(entry)
         return entry
 
-    def log(
-        self,
-        workspace_id: Optional[str],
-        user_id: Optional[int],
-        action: str,
-        resource_type: Optional[str] = None,
-        resource_id: Optional[str] = None,
-        resource_name: Optional[str] = None,
-        details: Optional[dict] = None,
-        ip_address: Optional[str] = None,
-        user_agent: Optional[str] = None,
-        actor_type: str = "user",
-    ):
-        """Create an audit log entry (sync).
+    def save(self, workspace_id: Any, user_id: Optional[int], action: str, **fields: Any) -> Optional[AuditLog]:
+        """Commit the caller's change and its audit row together, or neither.
 
-        ``user_id`` may be ``None`` for a non-human actor (agent / system /
-        scheduled). ``actor_type`` records which — the fine-grained identity
-        (agent id, tool trace) belongs in ``details``. Caller does NOT skip the
-        write when there is no human principal (PRD-181 S1 / Art.12).
-        """
+        None when it could not be done: the whole transaction has been rolled back and the reason
+        logged, and the caller must say the change was not made."""
         try:
-            entry = self._entry(
-                workspace_id, user_id, action,
-                resource_type=resource_type, resource_id=resource_id, resource_name=resource_name,
-                details=details, ip_address=ip_address, user_agent=user_agent, actor_type=actor_type,
-            )
-            self.db.add(entry)
+            entry = self.add(workspace_id, user_id, action, **fields)
             self.db.commit()
-            logger.info(
-                "Audit: %s by %s=%s in workspace %s",
-                action, actor_type, user_id, workspace_id,
-            )
             return entry
         except Exception:
             self.db.rollback()
-            logger.exception("Failed to create audit log")
+            logger.exception("Audit %s: the change was rolled back, its row could not be written", action)
             return None
+
+    def log(self, workspace_id: Any, user_id: Optional[int], action: str, **fields: Any) -> Optional[AuditLog]:
+        """Record something that already happened, in a session of its own.
+
+        The caller's transaction is neither committed nor rolled back, so call this only after the
+        change is committed: what the caller still holds stays the caller's. A failure is logged and
+        counted (``audit_failures``) and answers None. ``user_id`` is None for an agent or the system;
+        ``actor_type`` says which, and the row is written all the same (PRD-181 S1 / Art.12)."""
+        scope = str(workspace_id) if workspace_id is not None else None
+        lost = audit_failures.take(scope) if scope is not None else None
+        try:
+            with own_session(self.db) as session:
+                entry = self._entry(workspace_id, user_id, action, **fields)
+                session.add(entry)
+                if lost is not None:
+                    session.add(self._entry(workspace_id, None, audit_failures.WRITE_FAILED,
+                                            actor_type="system", details=lost.details()))
+                session.commit()
+            return entry
+        except Exception:
+            logger.exception("Audit %s could not be written", action)
+            if lost is not None:
+                audit_failures.restore(scope, lost)
+            audit_failures.note(scope, action)
+            return None
+
+
+@contextmanager
+def own_session(db: Any) -> Iterator[Session]:
+    """A new session on ``db``'s database. It gives up on a lock the caller may be holding, rather than
+    wait for it for ever."""
+    session = Session(bind=db.get_bind(), expire_on_commit=False)
+    try:
+        if session.get_bind().dialect.name == "postgresql":
+            session.execute(text(f"SET LOCAL lock_timeout = '{LOCK_TIMEOUT_MS}ms'"))
+        yield session
+    except BaseException:
+        session.rollback()
+        raise
+    finally:
+        session.close()

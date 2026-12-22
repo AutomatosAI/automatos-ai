@@ -24,6 +24,7 @@ from core.auth.dependencies import RequestContext
 from core.auth.workspace_admin import require_workspace_admin
 from core.database.database import get_db
 from core.models.approval_grants import ApprovalGrant
+from core.workspaces import audit_failures
 from core.workspaces.audit import AuditLog
 from modules.policy.budget import load_budget, set_budget
 from modules.policy.flag import policy_plane_enabled
@@ -154,6 +155,22 @@ def get_audit_log(
     }
 
 
+def _rows_lost(db: Session, workspace_id: Any, since: datetime) -> int:
+    """How many audit rows of the workspace could not be written since ``since`` (PRD-313 US-101): those
+    its ``audit:write_failed`` rows count, and those this worker has not recorded yet."""
+    rows = (
+        db.query(AuditLog.details)
+        .filter(
+            AuditLog.workspace_id == workspace_id,
+            AuditLog.action == audit_failures.WRITE_FAILED,
+            AuditLog.created_at >= since,
+        )
+        .all()
+    )
+    recorded = sum(int((details or {}).get("rows_lost") or 0) for (details,) in rows)
+    return recorded + audit_failures.held(str(workspace_id))
+
+
 @router.get("/status")
 def get_status(
     ctx: RequestContext = Depends(require_workspace_admin),
@@ -195,6 +212,7 @@ def get_status(
         "audit": {
             "policy_verdicts": {"total": sum(by_action.values()), "by_action": by_action},
             "window_days": _STATUS_WINDOW_DAYS,
+            "rows_lost": _rows_lost(db, ctx.workspace_id, since),
         },
         "retention": _retention_status(),
     }

@@ -103,10 +103,10 @@ def test_a_refused_change_and_a_post_write_no_row_and_no_row_holds_a_messages_te
 ], ids=["create", "add", "leave", "rename", "delete"])
 def test_a_change_whose_row_cannot_be_written_is_rolled_back_whole(world, monkeypatch, change):
     def _failed(self, *args, **kwargs):
-        self.db.rollback()  # what AuditService.log does when its write fails
+        self.db.rollback()  # what AuditService.save does when its write fails
         return None
 
-    monkeypatch.setattr(AuditService, "log", _failed)
+    monkeypatch.setattr(AuditService, "save", _failed)
     before = _shown_state(world)
 
     answer = change(world)

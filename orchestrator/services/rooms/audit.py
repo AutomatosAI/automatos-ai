@@ -5,7 +5,7 @@ Making a room, adding a member, removing one, a member leaving, renaming and del
 the room as the resource (``room``, its id and title), and in ``details`` who or which agent joined or
 went. Never the text of a message.
 
-``AuditService.log`` commits, so ``commit_audited`` is the change's own commit: the change and its row
+``AuditService.save`` commits, so ``commit_audited`` is the change's own commit: the change and its row
 are saved together or neither is. When the log could not be written it has rolled the change back, and
 ``RoomNotSaved`` says so.
 """
@@ -61,7 +61,7 @@ def commit_audited(db: Any, room: Any, *, actor_user_id: Optional[int], action: 
                    details: Mapping[str, Any]) -> None:
     """Write the room change's audit row and commit it with the change; ``RoomNotSaved`` when it failed
     (the change is rolled back with it)."""
-    entry = AuditService(db).log(
+    entry = AuditService(db).save(
         workspace_id=str(room.workspace_id), user_id=actor_user_id, action=action,
         resource_type=ROOM_RESOURCE, resource_id=str(room.id), resource_name=room.title, details=dict(details),
     )
@@ -73,7 +73,7 @@ def commit_key_audited(db: Any, room: Any, *, api_key_id: Any, action: str, deta
     """Write a product room change's audit row, made by a server key (PRD-303), and commit it with the change;
     ``RoomNotSaved`` when it failed (the change is rolled back with it). ``details`` hold ids only, never a
     display name or a message's text."""
-    entry = AuditService(db).log(
+    entry = AuditService(db).save(
         workspace_id=str(room.workspace_id), user_id=None, action=action, resource_type=ROOM_RESOURCE,
         resource_id=str(room.id), resource_name=room.title,
         details={**dict(details), "asked_by": KEY_PRINCIPAL.format(key_id=api_key_id)}, actor_type=ACTOR_KEY,
@@ -88,7 +88,7 @@ def audited_unsaved(db: Any, room: Any, *, actor_type: str, action: str, details
     could not be written (the caller's transaction is rolled back with it). ``details`` hold ids only."""
     from services.rooms.one_transaction import HeldOpen
 
-    entry = AuditService(HeldOpen(db)).log(
+    entry = AuditService(HeldOpen(db)).save(
         workspace_id=str(room.workspace_id), user_id=None, action=action, resource_type=ROOM_RESOURCE,
         resource_id=str(room.id), resource_name=room.title, details=dict(details), actor_type=actor_type,
     )
@@ -107,7 +107,7 @@ def commit_crew_audited(
     details: Mapping[str, Any],
 ) -> None:
     """Write a room-kind crew change's audit row and commit atomically; ``RoomNotSaved`` on failure."""
-    entry = AuditService(db).log(
+    entry = AuditService(db).save(
         workspace_id=str(workspace_id),
         user_id=actor_user_id,
         action=action,
