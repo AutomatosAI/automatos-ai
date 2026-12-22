@@ -16,11 +16,16 @@ from core.security.surface import visitor_view
 from services.llm_usage.work_cost import work_cost
 
 PLAYBOOK_NAMING_FIELD = "name"
+PLAN_NOTE = ("plan_tokens, finished_on_plan and plan_runs are work a subscription paid for (such as a Claude Code "
+             "session): there is no dollar figure for it, and it is in no average. Never call it free.")
 
 
 def work_cost_answer(db: Session, workspace_id: Any, since: datetime) -> Dict[str, Any]:
-    """The work's cost since ``since`` as a dict, its Playbooks named only where this turn may read their names."""
+    """The work's cost since ``since`` as a dict, its Playbooks named only where this turn may read their names, with
+    a note on the work a subscription paid for when there is any."""
     answer = work_cost(db, workspace_id, since).model_dump()
+    if any(line["plan_tokens"] for line in answer["outcomes"]):
+        answer = {**answer, "note": PLAN_NOTE}
     if not visitor_view(PLAYBOOKS_READ):
         return answer
     unnamed = [{field: value for field, value in line.items() if field != PLAYBOOK_NAMING_FIELD}

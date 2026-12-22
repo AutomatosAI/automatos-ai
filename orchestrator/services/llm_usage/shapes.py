@@ -143,6 +143,7 @@ class PlaybookCost(BaseModel):
     total_cost_usd: float
     cost_per_success_usd: Optional[float] = None
     failed_cost_usd: float
+    failed_plan_runs: int  # the failed runs that ran on a subscription alone
     tokens: int
 
 

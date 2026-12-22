@@ -35,6 +35,7 @@ export interface PlaybookCost {
   total_cost_usd: number
   cost_per_success_usd: number | null
   failed_cost_usd: number
+  failed_plan_runs: number
   tokens: number
 }
 

@@ -174,9 +174,8 @@ async def get_cost_breakdown(db: Session, workspace_id: UUID, params: Dict[str, 
         return {"success": True, "period_days": days, "group_by": group_by,
                 **daily_cost_by_route(db, workspace_id, since)}
     if group_by == WORK:
-        answer = {"success": True, "period_days": days, "group_by": group_by,
-                  **work_cost_answer(db, workspace_id, since)}
-        return {**answer, "note": PLAN_NOTE} if any(line["plan_tokens"] for line in answer["outcomes"]) else answer
+        return {"success": True, "period_days": days, "group_by": group_by,
+                **work_cost_answer(db, workspace_id, since)}
 
     rows = _cost_rows(db, workspace_id, since, group_by)
     breakdown = [_breakdown_row(row, group_by) for row in rows]

@@ -57,6 +57,13 @@ def test_a_status_is_read_as_its_outcome(kind, status, outcome):
     assert wc._spend(row).outcome == outcome
 
 
+def test_a_playbooks_failed_runs_say_which_ones_a_plan_paid_for():
+    [line] = wc.summed_up([_spend(wc.PLAYBOOK, wc.FAILED, 0.0, pieces=2, api=0, recipe_id=4, name="Stock"),
+                           _spend(wc.PLAYBOOK, wc.FAILED, 0.5, recipe_id=4, name="Stock")]).playbooks
+
+    assert (line.runs, line.failed_runs, line.failed_plan_runs, line.failed_cost_usd) == (3, 3, 2, 0.5)
+
+
 def test_the_costliest_playbooks_come_first_and_the_rest_are_counted():
     many = wc.PLAYBOOKS_SHOWN + 5
     summary = wc.summed_up([_spend(wc.PLAYBOOK, usd=float(number), recipe_id=number) for number in range(1, many + 1)])

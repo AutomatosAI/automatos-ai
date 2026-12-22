@@ -184,7 +184,7 @@ def test_a_playbook_gives_its_runs_what_they_cost_and_what_failed(work):
     assert (weekly.runs, weekly.success_runs, weekly.failed_runs, weekly.plan_runs) == (3, 2, 1, 1)
     assert weekly.total_cost_usd == pytest.approx(PLAYBOOK_USD)
     assert weekly.cost_per_success_usd == pytest.approx(PLAYBOOK_USD)
-    assert weekly.failed_cost_usd == pytest.approx(0.15)
+    assert (weekly.failed_cost_usd, weekly.failed_plan_runs) == (pytest.approx(0.15), 0)
 
 
 def test_a_period_and_a_workspace_read_only_their_own_calls(work):
@@ -217,7 +217,7 @@ def test_the_cost_breakdown_by_work_is_the_routes_and_names_a_playbook_by_scope(
     route = _route(work, kpi_api.get_roi_summary).model_dump(exclude={"period"})
     named = read(*ANALYTICS, "playbooks:read")
     assert {field: named[field] for field in route} == route
-    assert "plan" in named["note"]
+    assert "finished_on_plan" in named["note"] and "Never call it free" in named["note"]
     unnamed = read(*ANALYTICS)
     assert WEEKLY not in str(unnamed) and unnamed["playbooks"][0]["recipe_id"] == work.weekly
 

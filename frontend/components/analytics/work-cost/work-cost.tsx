@@ -10,8 +10,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useWorkCost, type WorkCostData } from '@/hooks/use-work-cost'
 import {
-  OUTCOME_LABELS, eachText, failedNote, finishedNote, outcomeCostText, playbookCostText, spentText, tokensText,
-  usedAPlan, usedNothing,
+  OUTCOME_LABELS, eachText, failedNote, finishedNote, outcomeCostText, playbookCostText, playbookFailedText, spentText,
+  tokensText, usedAPlan, usedNothing,
 } from '@/lib/work-cost'
 import { CostTable, type CostColumn } from './cost-table'
 
@@ -74,7 +74,7 @@ function Playbooks({ cost }: { readonly cost: WorkCostData }) {
   const rows = cost.playbooks.map((line) => ({
     id: line.recipe_id,
     cells: [line.name, line.runs, line.success_runs, playbookCostText(line), eachText(line.cost_per_success_usd),
-      spentText(line.failed_cost_usd)],
+      playbookFailedText(line)],
   }))
   return (
     <div>

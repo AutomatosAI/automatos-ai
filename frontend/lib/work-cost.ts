@@ -57,7 +57,7 @@ export const OUTCOME_LABELS: Record<WorkOutcome, string> = {
   failed: 'Failed',
   stopped: 'Cancelled or closed',
   open: 'Still open, or waiting for a review',
-  other: 'Everything else: chats, check-ins, sessions and deleted work',
+  other: 'Everything else: chats, check-ins, sessions, planning Missions and deleted work',
 }
 
 /** An outcome's cost, or "plan" when a subscription paid for all of it. */
@@ -68,6 +68,12 @@ export function outcomeCostText(line: WorkSpend): string {
 /** A Playbook's cost, or "plan" when every run was on a subscription. */
 export function playbookCostText(line: PlaybookCost): string {
   return line.plan_runs === line.runs ? ON_PLAN : spentText(line.total_cost_usd)
+}
+
+/** What a Playbook's failed runs cost, or "plan" when a subscription paid for every one of them. */
+export function playbookFailedText(line: PlaybookCost): string {
+  const allOnPlan = line.failed_runs > 0 && line.failed_plan_runs === line.failed_runs
+  return allOnPlan ? ON_PLAN : spentText(line.failed_cost_usd)
 }
 
 export function usedAPlan(cost: WorkCostData): boolean {

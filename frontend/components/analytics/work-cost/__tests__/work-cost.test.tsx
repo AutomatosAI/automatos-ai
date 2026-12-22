@@ -16,7 +16,7 @@ vi.mock('@/lib/api-client', () => ({
 }))
 
 import { workCostKey, workCostPeriod, type FinishedWorkCost, type WorkCostData } from '@/hooks/use-work-cost'
-import { eachText, failedNote, finishedNote, spentText } from '@/lib/work-cost'
+import { eachText, failedNote, finishedNote, playbookFailedText, spentText } from '@/lib/work-cost'
 import { WorkCost } from '../work-cost'
 
 const work = (over: Partial<FinishedWorkCost> = {}): FinishedWorkCost => ({
@@ -41,9 +41,9 @@ const COST: WorkCostData = {
   ],
   playbooks: [
     { recipe_id: 7, name: 'Weekly menu', runs: 4, success_runs: 3, failed_runs: 1, plan_runs: 0, total_cost_usd: 1.6,
-      cost_per_success_usd: 0.5333, failed_cost_usd: 0.4, tokens: 9000 },
+      cost_per_success_usd: 0.5333, failed_cost_usd: 0.4, failed_plan_runs: 0, tokens: 9000 },
     { recipe_id: 8, name: 'Stock count', runs: 2, success_runs: 2, failed_runs: 0, plan_runs: 2, total_cost_usd: 0,
-      cost_per_success_usd: null, failed_cost_usd: 0, tokens: 700 },
+      cost_per_success_usd: null, failed_cost_usd: 0, failed_plan_runs: 0, tokens: 700 },
   ],
   playbooks_total: 2,
 }
@@ -146,6 +146,13 @@ describe('the read and the wording', () => {
     expect(failedNote({ ...COST, wasted_spend_pct: 0.3 })).toBe('Under 1% of all spend')
     expect(failedNote({ ...COST, failed_cost_usd: 0, wasted_spend_pct: 0 })).toBe('5.2K tokens, with no dollar cost')
     expect(failedNote({ ...COST, failed_cost_usd: 0, failed_tokens: 0 })).toBe('Nothing failed')
+  })
+
+  it('says "plan" for failed runs only when a subscription paid for all of them', () => {
+    const [menu, stock] = COST.playbooks
+    expect(playbookFailedText({ ...stock, failed_runs: 1, failed_plan_runs: 1 })).toBe('plan')
+    expect(playbookFailedText({ ...menu, failed_runs: 2, failed_plan_runs: 1 })).toBe('$0.40')
+    expect(playbookFailedText(stock)).toBe('$0.00')
   })
 
   it('says why an average is exactly zero', () => {

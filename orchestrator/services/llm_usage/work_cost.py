@@ -8,7 +8,9 @@ add up to that page's total:
 - ``failed``: work that failed, so its spend gave nothing back;
 - ``stopped``: work that was cancelled, or a ticket closed without being done;
 - ``open``: work still going, waiting for a review or not started again yet;
-- ``other``: every call tied to no such work: chats, agents' check-ins, sessions, embeddings, and work deleted since.
+- ``other``: every call booked to no such work: chats, agents' check-ins, sessions opened in a terminal, planning a
+  Mission (booked to its workspace alone, so its Mission's own budget does not count it), embeddings, and work deleted
+  since.
 
 A Mission's steps belong to their Mission and a Playbook step's ticket to its run, so nothing is counted twice.
 
@@ -171,6 +173,7 @@ def _playbook_line(recipe_id: int, spends: Sequence[Spend]) -> PlaybookCost:
         success_runs=_pieces(_with(spends, (FINISHED,))), failed_runs=_pieces(failed),
         plan_runs=sum(spend.pieces - spend.api_pieces for spend in spends), total_cost_usd=_usd(spends),
         cost_per_success_usd=_cost_per_finished(spends), failed_cost_usd=_usd(failed),
+        failed_plan_runs=sum(spend.pieces - spend.api_pieces for spend in failed),
         tokens=sum(spend.tokens for spend in spends))
 
 
