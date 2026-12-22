@@ -149,7 +149,7 @@ export function AnalyticsWorkflows({ days }: Props) {
       <MissionStats data={data} days={days} />
 
       {/* Execution Trend Chart */}
-      {data?.stats && (data.stats as any)?.recent_executions?.length > 0 && (
+      {(data.stats as any)?.recent_executions?.length > 0 && (
         <Card className="glass-card">
           <CardHeader>
             <CardTitle className="flex items-center gap-2">

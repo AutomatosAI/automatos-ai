@@ -33,10 +33,30 @@ function followsNow(following: boolean, lastTop: number, node: HTMLElement): boo
   return following
 }
 
+/** A list that left the page or is hidden has no position to read. */
+const onScreen = (node: HTMLElement | null): HTMLElement | null => (node?.isConnected && node.clientHeight > 0 ? node : null)
+
+function scrollToEnd(node: HTMLElement, behavior: ScrollBehavior): void {
+  if (behavior === 'smooth') node.scrollTo({ top: node.scrollHeight, behavior })
+  else node.scrollTop = node.scrollHeight
+}
+
+/** Hears the list scroll and grow, until the function it returns is called. */
+function listen(node: HTMLElement, onScroll: () => void, onGrow: () => void): () => void {
+  node.addEventListener('scroll', onScroll, { passive: true })
+  const watcher = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(onGrow)
+  watcher?.observe(node)
+  if (node.firstElementChild) watcher?.observe(node.firstElementChild)
+  return () => {
+    node.removeEventListener('scroll', onScroll)
+    watcher?.disconnect()
+  }
+}
+
 /** `onAtLatest` hears whether the end is on screen (or about to be): when it is not, the arrow shows. */
 export function createLatestFollower(onAtLatest: (atLatest: boolean) => void): LatestFollower {
   let list: HTMLElement | null = null
-  let watcher: ResizeObserver | null = null
+  let stopListening: (() => void) | null = null
   let following = true
   let lastTop = 0
   let lastFromEnd = 0
@@ -50,25 +70,22 @@ export function createLatestFollower(onAtLatest: (atLatest: boolean) => void): L
     node.scrollTop = top
     remember(node)
   }
-  /** A list that left the page or is hidden has no position to read. */
-  const shown = (): HTMLElement | null => (list?.isConnected && list.clientHeight > 0 ? list : null)
 
   const read = () => {
-    const node = shown()
+    const node = onScreen(list)
     if (!node) return
     following = followsNow(following, lastTop, node)
     remember(node)
   }
   const settle = () => {
     read() // first: a scroll the browser has not told us of yet still counts
-    const node = shown()
+    const node = onScreen(list)
     if (node && following) place(node, node.scrollHeight)
   }
   const detach = () => {
-    list?.removeEventListener('scroll', read)
-    watcher?.disconnect()
+    stopListening?.()
+    stopListening = null
     list = null
-    watcher = null
   }
 
   return {
@@ -77,18 +94,13 @@ export function createLatestFollower(onAtLatest: (atLatest: boolean) => void): L
       detach()
       list = node
       place(node, following ? node.scrollHeight : node.scrollHeight - node.clientHeight - lastFromEnd)
-      node.addEventListener('scroll', read, { passive: true })
-      if (typeof ResizeObserver === 'undefined') return
-      watcher = new ResizeObserver(settle)
-      watcher.observe(node)
-      if (node.firstElementChild) watcher.observe(node.firstElementChild)
+      stopListening = listen(node, read, settle)
     },
     settle,
     goToLatest(behavior) {
       following = true
       if (!list) return
-      if (behavior === 'smooth') list.scrollTo({ top: list.scrollHeight, behavior })
-      else list.scrollTop = list.scrollHeight
+      scrollToEnd(list, behavior)
       remember(list)
     },
     detach,
