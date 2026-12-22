@@ -20,11 +20,12 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 from sqlalchemy import insert, text
 from sqlalchemy.orm import Session
 
-from core.workspaces.audit_canonical import ACTOR, CONTENT, part_digest, row_hash, rows_hash, seal_hash
+from core.workspaces.audit_canonical import part_digest, row_hash, rows_hash, seal_hash
+from core.workspaces.audit_guard import DIGESTS
 from core.workspaces.audit_maintenance import RETENTION, SEALING, maintenance
 from core.workspaces.audit_receipts import ROWS_EXPIRED, SEALS_EXPIRED, give_receipt
 from core.workspaces.audit_seals import NO_WORKSPACE, AuditSeal, AuditSealRow
-from core.workspaces.audit_signing import signature, signing_key
+from core.workspaces.audit_signing import PARTS, mark, signature, signing_key
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +49,7 @@ _TO_SEAL = text("""
 _FROM_BEFORE = text("SELECT * FROM audit_logs WHERE id = ANY(CAST(:ids AS integer[])) AND event_id IS NULL FOR UPDATE")
 _GIVE_DIGESTS = text("""
     UPDATE audit_logs SET event_id = CAST(:event_id AS uuid), actor_salt = :actor_salt, actor_digest = :actor_digest,
-        content_salt = :content_salt, content_digest = :content_digest
+        actor_mark = :actor_mark, content_salt = :content_salt, content_digest = :content_digest, content_mark = :content_mark
     WHERE id = :id
 """)
 _LAST_SEAL = text("SELECT number, hash FROM audit_seals WHERE workspace_id IS NOT DISTINCT FROM CAST(:ws AS uuid) "
@@ -186,13 +187,14 @@ def _give_digests(db: Session, ids: Sequence[int]) -> None:
 
 
 def _digests(row: Mapping[str, Any]) -> Dict[str, Any]:
-    """An erased part gets a digest of nothing, whose salt is not kept."""
-    given: Dict[str, Any] = {"id": row["id"], "event_id": str(uuid.uuid4())}
-    for part, names in (("actor", ACTOR), ("content", CONTENT)):
+    """An erased part gets a digest of nothing, whose salt is not kept, and the mark its erasure could not leave."""
+    given: Dict[str, Any] = {**row, "event_id": str(uuid.uuid4())}
+    for part, names in PARTS.items():
         salt = secrets.token_hex(32)
         given[f"{part}_digest"] = part_digest(row, names, salt)
         given[f"{part}_salt"] = None if row[f"{part}_erased"] else salt
-    return given
+        given[f"{part}_mark"] = mark(given, part) if row[f"{part}_erased"] else None
+    return {name: given[name] for name in ("id", *DIGESTS)}
 
 
 __all__ = ["BATCH", "drop_expired_seals", "last_seal", "lock_chain", "seal_new_rows"]

@@ -23,7 +23,7 @@ _REFUSE = """
 CREATE OR REPLACE FUNCTION audit_rows_are_written_once() RETURNS trigger LANGUAGE plpgsql AS $guard$
 DECLARE
     purpose text := coalesce(current_setting('automatos.audit_maintenance', true), '');
-    digests text[] := ARRAY['event_id', 'actor_salt', 'actor_digest', 'content_salt', 'content_digest'];
+    digests text[] := ARRAY['event_id', 'actor_salt', 'actor_digest', 'actor_mark', 'content_salt', 'content_digest', 'content_mark'];
     was jsonb := to_jsonb(OLD);
     will jsonb := to_jsonb(NEW);
     part text;
