@@ -139,7 +139,8 @@ has left the install: keep a note of who has one.
 
 The tool, database and credential logs hold more detail than the audit log, and are not sealed or signed. Their rows are
 deleted after `AUDIT_RETENTION_DAYS` too. What people asked, the SQL and the error messages in them are cleared sooner:
-after `LOG_TEXT_RETENTION_DAYS`, 90 by default and never fewer than 30. This includes the credential log's rows of a
+after `LOG_TEXT_RETENTION_DAYS`, 90 by default and never fewer than 35. Who it was and
+from which address stays for as long as the row. This includes the credential log's rows of a
 workspace that was deleted, which stay without a name until then. While any legal hold is in force in a workspace, all of
 this stays as it is, for the whole workspace. A longer window of a workspace's own is for its audit log only.
 

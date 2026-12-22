@@ -1395,7 +1395,7 @@ class Config:
     # reason, and never for less (PRD-313 US-303, services/audit_retention.Windows).
     AUDIT_RETENTION_DAYS: int = int(os.getenv("AUDIT_RETENTION_DAYS", "365"))
     # PRD-313 US-304: the tool, database and credential logs keep their rows as long as the audit log does. What people
-    # wrote in them, the SQL and the error messages are cleared after this many days, never fewer than 30.
+    # wrote in them, the SQL and the error messages are cleared after this many days, never fewer than 35.
     LOG_TEXT_RETENTION_DAYS: int = int(os.getenv("LOG_TEXT_RETENTION_DAYS", "90"))
     # How often the retention sweeps run (default daily).
     AUDIT_RETENTION_SWEEP_INTERVAL_SECONDS: int = int(
