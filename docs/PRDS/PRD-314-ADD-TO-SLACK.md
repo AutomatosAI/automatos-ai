@@ -57,7 +57,7 @@ A Slack team is connected to one Automatos workspace at a time, held by a unique
 
 ### 4.5 Disconnecting
 - Disconnecting in Automatos revokes the token at Slack (`auth.revoke`) and removes the row. If Slack cannot be reached, the row is still removed and the person is told how to remove the app in Slack.
-- When someone removes the app in Slack (`app_uninstalled` or `tokens_revoked`), the channel shows as disconnected, with Add to Slack offered again.
+- When someone removes the app in Slack (`app_uninstalled` or `tokens_revoked`), the channel shows as disconnected, with Add to Slack offered again. A removal from before the last connect or reconnect is ignored; a Test or a settings change does not count as one.
 
 ## 5. Security rules
 

@@ -22,6 +22,7 @@ from sqlalchemy.orm import Session
 from channels.slack_app.audit import record_removed_in_slack
 from channels.slack_app.connections import (
     INACTIVE,
+    INSTALLED_AT_KEY,
     SLACK,
     connection_for_team,
     connection_in_workspace,
@@ -71,8 +72,11 @@ def accept_event(db: Session, body: Mapping[str, Any]) -> str:
 
 
 def _is_older_than_the_connection(row: ChannelConnection, event: SlackEvent) -> bool:
-    """Slack does not order its events: one about a token replaced since then says nothing about this one."""
-    return row.last_verified is not None and 0 < event.event_time < int(row.last_verified.timestamp())
+    """Slack does not order its events: one from before this install is about a token replaced since then. A row
+    with no install time (connected before it was kept) takes the removal: reconnecting mends a wrong one,
+    nothing mends a missed one."""
+    installed_at = _metadata(row).get(INSTALLED_AT_KEY)
+    return installed_at is not None and 0 < event.event_time < installed_at
 
 
 def _disconnect(db: Session, row: ChannelConnection, event: SlackEvent) -> str:

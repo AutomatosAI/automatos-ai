@@ -36,6 +36,9 @@ SLACK = "slack"
 ACTIVE = "active"
 INACTIVE = "inactive"
 WEBHOOK_MODE = "webhook"
+# metadata: when the token was issued to this row (epoch seconds). Only a connect or a reconnect writes it:
+# ``last_verified`` moves on a Test too, and ``set_at`` on a change of the default channel.
+INSTALLED_AT_KEY = "installed_at"
 # Held until the transaction ends: one workspace's saves take turns, a save that makes a new row included.
 _SAVE_TURN = text("SELECT pg_advisory_xact_lock(hashtext('slack:connect:' || :ws))")
 TEAM_TAKEN = (
@@ -107,13 +110,14 @@ def save_connection(db: Session, workspace_id: Any, install: SlackInstall, set_b
     kept_config = {k: v for k, v in _mapping(row.config).items() if k in EDITABLE_KEYS} if same_team else {}
     kept_metadata = _mapping(row.metadata_) if same_team else {}
 
+    now = datetime.now(timezone.utc)
     row.slack_team_id = install.team_id
     row.config = {**kept_config, **sealed_config(install.token)}
     row.metadata_ = {**kept_metadata, "team_id": install.team_id, "team": install.team_name,
-                     "app_id": install.app_id, "user_id": install.bot_user_id,
+                     "app_id": install.app_id, "user_id": install.bot_user_id, INSTALLED_AT_KEY: int(now.timestamp()),
                      DEFAULT_TARGET_KEY: install.installer_id or kept_metadata.get(DEFAULT_TARGET_KEY)}
     row.status, row.mode, row.webhook_url = ACTIVE, WEBHOOK_MODE, None
-    row.last_error, row.last_verified = None, datetime.now(timezone.utc)
+    row.last_error, row.last_verified = None, now
     stamp = secret_set_values(set_by)
     row.set_at, row.set_by = stamp["set_at"], stamp["set_by"]
     if found is None:
@@ -166,6 +170,6 @@ def release(row: ChannelConnection) -> None:
 
 
 __all__ = [
-    "SLACK", "INACTIVE", "SavedConnection", "SlackTeamTaken", "TEAM_TAKEN", "connection_for_team",
+    "SLACK", "INACTIVE", "INSTALLED_AT_KEY", "SavedConnection", "SlackTeamTaken", "TEAM_TAKEN", "connection_for_team",
     "connection_in_workspace", "lock_for_removal", "release", "save_connection",
 ]
