@@ -298,7 +298,7 @@ def test_a_deleted_workspace_leaves_a_receipt_and_no_rows(db, world, purge):
     (receipt,) = _receipts(db, world.workspace)
     assert receipt.kind == "workspace_closed" and receipt.body["rows"] == 2
     assert receipt.body["first_row_at"] <= receipt.body["last_row_at"]
-    assert str(world.person) not in json.dumps(receipt.body) and world.email not in json.dumps(receipt.body)
+    assert set(receipt.body) <= {"rows", "first_row_at", "last_row_at", "last_seal"}  # nothing about anybody
 
 
 def test_a_purge_that_fails_keeps_the_rows(db, world, purge, monkeypatch):
