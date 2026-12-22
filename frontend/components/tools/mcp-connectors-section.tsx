@@ -50,6 +50,7 @@ export function McpConnectorsSection() {
           endpointUrl={state.endpointUrl}
           credentialId={state.credentialId}
           credentials={state.credentials}
+          agents={state.agents}
           allowToolsInput={state.allowToolsInput}
           agentsInput={state.agentsInput}
           trustHints={state.trustHints}
@@ -65,6 +66,7 @@ export function McpConnectorsSection() {
           onTrustHintsChange={state.setTrustHints}
           onReadOnlyToolsChange={state.setReadOnlyTools}
           onSave={() => void state.handleSave()}
+          onCancel={state.resetForm}
         />
       )}
 
