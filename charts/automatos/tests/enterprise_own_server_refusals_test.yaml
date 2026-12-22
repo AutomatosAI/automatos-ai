@@ -487,3 +487,17 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: 'config.OWN_MODEL_API_KEY: a secret is never a chart value'
+  - it: refuses config.AUDIT_SIGNING_KEY
+    set:
+      config:
+        AUDIT_SIGNING_KEY: not-a-real-key
+    asserts:
+      - failedTemplate:
+          errorPattern: 'config.AUDIT_SIGNING_KEY: a secret is never a chart value. Put it in the Secret existingSecret names, under the key AUDIT_SIGNING_KEY, and remove it from config'
+  - it: refuses config.AUDIT_SIGNING_KEYS_PREVIOUS
+    set:
+      config:
+        AUDIT_SIGNING_KEYS_PREVIOUS: not-a-real-key
+    asserts:
+      - failedTemplate:
+          errorPattern: 'config.AUDIT_SIGNING_KEYS_PREVIOUS: a secret is never a chart value. Put it in the Secret existingSecret names, under the key AUDIT_SIGNING_KEYS_PREVIOUS, and remove it from config'

@@ -18,6 +18,8 @@ suite: With no new value set, the chart renders what chart 0.9.0 rendered, but f
 #    (your own model server's keys: a pod starts without them).
 # 5. ENT-016: the API and the migration Job read AZURE_OPENAI_API_KEY from the Secret as an
 #    optional key, after OWN_MODEL_EMBEDDING_API_KEY (keyless AKS Workload Identity pods start without it).
+# 6. PRD-313 US-204: both read AUDIT_SIGNING_KEY and AUDIT_SIGNING_KEYS_PREVIOUS from the Secret as optional
+#    keys, last (without them the audit log's rows are kept and not signed).
 # Nothing else differs: WORKER_INTERNAL_TOKEN is required whenever the worker is enabled, and US-203's
 # placement values render nothing while empty.
 # The memory store (US-601) is off by default: its template renders nothing, and the API's
@@ -320,6 +322,8 @@ tests:
                       - {name: OWN_MODEL_API_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: OWN_MODEL_API_KEY, optional: true}}}
                       - {name: OWN_MODEL_EMBEDDING_API_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: OWN_MODEL_EMBEDDING_API_KEY, optional: true}}}
                       - {name: AZURE_OPENAI_API_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: AZURE_OPENAI_API_KEY, optional: true}}}
+                      - {name: AUDIT_SIGNING_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: AUDIT_SIGNING_KEY, optional: true}}}
+                      - {name: AUDIT_SIGNING_KEYS_PREVIOUS, valueFrom: {secretKeyRef: {name: automatos-secrets, key: AUDIT_SIGNING_KEYS_PREVIOUS, optional: true}}}
                       - {name: DOCUMENT_UPLOAD_DIR, value: /app/data/uploads}
                       - {name: DOCUMENT_STORAGE_DIR, value: /app/data/documents}
                       - {name: HOME, value: /home/automatos}
@@ -416,6 +420,8 @@ tests:
                       - {name: OWN_MODEL_API_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: OWN_MODEL_API_KEY, optional: true}}}
                       - {name: OWN_MODEL_EMBEDDING_API_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: OWN_MODEL_EMBEDDING_API_KEY, optional: true}}}
                       - {name: AZURE_OPENAI_API_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: AZURE_OPENAI_API_KEY, optional: true}}}
+                      - {name: AUDIT_SIGNING_KEY, valueFrom: {secretKeyRef: {name: automatos-secrets, key: AUDIT_SIGNING_KEY, optional: true}}}
+                      - {name: AUDIT_SIGNING_KEYS_PREVIOUS, valueFrom: {secretKeyRef: {name: automatos-secrets, key: AUDIT_SIGNING_KEYS_PREVIOUS, optional: true}}}
                     volumeMounts:
                       - {name: tmp, mountPath: /tmp}
                     securityContext:

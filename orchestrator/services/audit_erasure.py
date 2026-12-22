@@ -35,8 +35,8 @@ _PEOPLE_A_DAY = 100  # each is one read of the whole log
 
 # The first look: rows that may name them. ``Named.is_in`` decides.
 _MAY_NAME = text(r"""
-    SELECT id, workspace_id, action, resource_type, resource_id, resource_name, details, event_id, content_digest
-    FROM audit_logs
+    SELECT id, workspace_id, action, resource_type, resource_id, resource_name, details, event_id, signature,
+        content_digest FROM audit_logs
     WHERE (CAST(:ws AS uuid) IS NULL OR workspace_id = CAST(:ws AS uuid)) AND NOT content_erased
       AND (lower(resource_id) = ANY(CAST(:ids AS text[]))
            OR EXISTS (SELECT 1 FROM unnest(CAST(:said AS text[])) word
@@ -45,7 +45,7 @@ _MAY_NAME = text(r"""
                       WHERE details::text ~ ('\m' || regexp_replace(number, '\W', '\\\&', 'g') || '\M')))
 """)
 _MADE_BY = text("""
-    SELECT id, event_id, actor_digest FROM audit_logs
+    SELECT id, event_id, signature, actor_digest FROM audit_logs
     WHERE user_id = :person AND (CAST(:ws AS uuid) IS NULL OR workspace_id = CAST(:ws AS uuid))
 """)
 # Each part goes with its salt, without which its digest points to nobody, and a signed mark says an erasure did it.
