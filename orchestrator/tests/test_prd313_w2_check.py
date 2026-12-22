@@ -514,7 +514,7 @@ def test_an_admin_checks_their_own_log_and_leaves_a_row(world, sealed):
         anchor["chains"][0]["workspace_id"] = other.workspace
         assert client.post("/api/v1/governance/audit/verify", json={"anchor": anchor}).status_code == 422
     first, second = rows(world.workspace, "audit:checked")
-    assert first.details == {"intact": True, "problems": {}, "rows": 6, "last_seal": 3, "with_anchor": True}
+    assert first.details == {"intact": True, "problems": {}, "rows": 6, "last_seal": 3, "with_anchor": True, "signing": True}
     assert first.user_id == world.person and second.details["with_anchor"] is False
 
 
