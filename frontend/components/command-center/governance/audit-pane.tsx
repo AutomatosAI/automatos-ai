@@ -11,6 +11,7 @@ import { useRouter, useSearchParams } from 'next/navigation'
 
 import { useGovernanceAuditLog } from '@/hooks/use-governance'
 import { adminOnlyLine } from './admin-only'
+import { AuditExport } from './audit-export'
 import { AuditFilters } from './audit-filters'
 import type { AuditChoice } from './audit-filters'
 import { auditHref, thingOfAddress } from './audit-history'
@@ -88,6 +89,7 @@ export function AuditPane() {
         <AuditFilters choice={choice} onChange={change} history={named && resourceWords(named)}
           onEverything={() => router.push(auditHref(null))} />
         <span className="ml-auto text-xs text-muted-foreground">{totalWords(total)} total</span>
+        <AuditExport from={choice.from} to={choice.to} />
       </div>
 
       {isLoading ? (

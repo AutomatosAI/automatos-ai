@@ -3370,6 +3370,11 @@ class ApiClient {
     return this.request<AuditWho>('/api/v1/governance/audit-log/who')
   }
 
+  /** PRD-313 US-302: evidence to hand over, a zip file with the rows of these dates, their seals and a check. */
+  async exportAuditLog(dates: { since?: string; until?: string }): Promise<Blob> {
+    return this.requestBlob('/api/v1/governance/audit/export', { method: 'POST', body: JSON.stringify(dates) })
+  }
+
   // ===== PRD-196 S4 governance: policy posture + budget editors =====
   async getGovernancePolicy(): Promise<PolicyDocument> {
     return this.request<PolicyDocument>('/api/v1/governance/policy')

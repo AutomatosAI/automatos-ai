@@ -6,7 +6,7 @@ The workspace is always the caller's own, given apart from the filters, so that 
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from sqlalchemy.orm import Query, Session
@@ -30,6 +30,13 @@ class Filters:
     resource_id: Optional[str] = None  # what it was done to
     since: Optional[datetime] = None
     until: Optional[datetime] = None
+    before: Optional[datetime] = None  # as ``until``, without the moment itself
+
+
+def in_utc(given: datetime) -> datetime:
+    """In UTC and with no time zone, as the column has it: the database would compare another in the time zone of its
+    session. Raises ``OverflowError`` for a moment that no calendar has."""
+    return given.astimezone(timezone.utc).replace(tzinfo=None) if given.tzinfo else given
 
 
 def matching(db: Session, workspace_id: Any, filters: Filters) -> Query:
@@ -49,6 +56,8 @@ def matching(db: Session, workspace_id: Any, filters: Filters) -> Query:
         rows = rows.filter(AuditLog.created_at >= filters.since)
     if filters.until is not None:
         rows = rows.filter(AuditLog.created_at <= filters.until)
+    if filters.before is not None:
+        rows = rows.filter(AuditLog.created_at < filters.before)
     return rows.order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
 
 
@@ -123,4 +132,4 @@ def _agents(db: Session, workspace_id: Any, ids: Iterable[Optional[int]]) -> Dic
     return dict(row._tuple() for row in found)
 
 
-__all__ = ["MAX_COUNTED", "Filters", "erased_beside", "matching", "page", "shown", "who"]
+__all__ = ["MAX_COUNTED", "Filters", "erased_beside", "in_utc", "matching", "page", "shown", "who"]

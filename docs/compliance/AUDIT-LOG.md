@@ -86,6 +86,29 @@ python -m scripts.check_audit_log --anchor anchor-2027-01-04.json
 An anchor shows changes to what was there when it was saved. The older it is, the less it covers. One from an install
 without a key has no signature: it is worth as much as the place it is kept in.
 
+## Hand over evidence
+
+An admin exports their workspace's log from Governance, Audit, or with:
+
+```
+POST /api/v1/governance/audit/export
+{"since": "2027-01-01T00:00:00Z", "until": "2027-02-01T00:00:00Z"}
+```
+
+The answer is a zip file, of at most 200,000 rows: the rows as a spreadsheet and as they are kept, the seals that list
+them, the install's own check, an anchor, and a script that checks it all. Whoever gets it unpacks it and runs
+`python3 check_audit_export.py` in that folder. It needs Python 3.8 or later, and no account, network or key.
+
+The script finds a row that was changed, taken out or put in. Somebody who makes every hash anew can only be found out
+with an anchor, or by the install that made the export, which signed it:
+
+```bash
+python -m scripts.check_audit_log --export audit-log.zip
+```
+
+Each export leaves a row, `audit:exported`. An export holds personal data, and an erasure does not reach a file that
+has left the install: keep a note of who has one.
+
 ## Erasure and retention
 
 - When a person is erased, the parts of rows that could point to them are emptied, with the salt that would let

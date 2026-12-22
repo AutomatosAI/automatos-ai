@@ -77,6 +77,14 @@ export function dayEdge(day: string, edge: 'start' | 'end'): string | undefined 
   return Number.isNaN(moment.getTime()) ? undefined : moment.toISOString()
 }
 
+/** The day after one picked in a date field, as the field says it. */
+export function nextDay(day: string): string {
+  const next = new Date(`${day}T12:00:00Z`)
+  if (Number.isNaN(next.getTime())) return ''
+  next.setUTCDate(next.getUTCDate() + 1)
+  return next.toISOString().slice(0, 10)
+}
+
 /** The server stops counting a long log after this many rows. */
 const MAX_COUNTED = 10_000
 

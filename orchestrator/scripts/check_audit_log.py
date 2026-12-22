@@ -5,6 +5,7 @@
     python -m scripts.check_audit_log --workspace <uuid>           # one
     python -m scripts.check_audit_log --anchor last-week.json      # and that nothing was cut off since
     python -m scripts.check_audit_log --save-anchor today.json     # keep the file somewhere else
+    python -m scripts.check_audit_log --export export.zip          # whether this install made an export, as it is
 
 Prints one line for each log with a problem, or everything as JSON with ``--json``. Changes nothing. Exits with 0
 when every log is intact, 1 when one is not, and 2 when a log could not be checked or the anchor could not be saved.
@@ -50,6 +51,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--workspace", type=lambda given: str(uuid.UUID(given)), help="only this workspace's log")
     parser.add_argument("--anchor", type=Path, help="an anchor saved earlier")
     parser.add_argument("--save-anchor", type=Path, help="write the newest seal of every log to this new file")
+    parser.add_argument("--export", type=Path, help="only say whether this install made this export")
     parser.add_argument("--json", action="store_true", help="print every report as JSON")
     given = parser.parse_args(argv)
     try:
@@ -60,6 +62,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
 
 def _run(given: argparse.Namespace) -> int:
+    if given.export:
+        return _check_export(given.export)
     from services.audit_anchor import read_anchor
 
     anchor = None
@@ -79,6 +83,16 @@ def _run(given: argparse.Namespace) -> int:
         if not intact:
             print("the anchor was saved, and it holds logs with the problems above", file=sys.stderr)
     return NOT_INTACT if not intact else NOT_CHECKED if not_checked else INTACT
+
+
+def _check_export(path: Path) -> int:
+    from core.workspaces.audit_signing import INTACT as GOOD
+    from core.workspaces.audit_signing import known_keys
+    from services.audit_export import read_manifest
+
+    signature, wrong = read_manifest(path, known_keys())
+    print(f"signature: {signature}" + "".join(f"\nnot as exported: {name}" for name in wrong))
+    return INTACT if signature == GOOD and not wrong else NOT_INTACT
 
 
 def _save(path: Path) -> None:

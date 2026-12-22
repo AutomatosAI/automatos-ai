@@ -29,7 +29,7 @@ from core.workspaces.audit import AuditLog
 from modules.policy.budget import load_budget, set_budget
 from modules.policy.flag import policy_plane_enabled
 from modules.policy.policy_document import load_policy_document, set_policy_document
-from services.audit_view import Filters, erased_beside, page, who
+from services.audit_view import Filters, erased_beside, in_utc, page, who
 
 logger = logging.getLogger(__name__)
 
@@ -69,13 +69,11 @@ def _audit_governance(db: Session, ctx: RequestContext, action: str, details: Di
 
 
 def _parse_dt(value: Optional[str], field: str) -> Optional[datetime]:
-    """Parse an ISO-8601 datetime filter, surfacing a bad value as 422. The answer is in UTC and says no time zone, as
-    the column does: the database would compare another in the time zone of its session."""
+    """Parse an ISO-8601 datetime filter, surfacing a bad value as 422."""
     if not value:
         return None
     try:
-        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
-        return moment.astimezone(timezone.utc).replace(tzinfo=None) if moment.tzinfo else moment
+        return in_utc(datetime.fromisoformat(value.replace("Z", "+00:00")))
     except (ValueError, AttributeError, TypeError, OverflowError):
         raise HTTPException(status_code=422, detail=f"invalid {field} datetime: {value!r}")
 

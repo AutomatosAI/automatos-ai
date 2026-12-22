@@ -1136,6 +1136,9 @@
     "POST /api/v1/gdpr/erase-subject": [
       "gdpr:erasure"
     ],
+    "POST /api/v1/governance/audit/export": [
+      "audit:exported"
+    ],
     "POST /api/v1/governance/audit/verify": [
       "audit:checked"
     ],
