@@ -246,11 +246,24 @@ def test_what_is_wrong_with_the_key_is_said_once(monkeypatch, caplog):
     assert len(caplog.records) == 1 and short not in caplog.text
 
 
-@pytest.mark.parametrize("change", [{"signature": "é"}, {"actor_erased": True, "actor_mark": "x:é"}])
-def test_a_signature_that_is_no_signature_is_only_wrong(db, world, tamper, change):
+def test_a_signature_that_is_no_signature_is_only_wrong(db, world, tamper):
     row_id = _written(db, world)
-    tamper(row_id, **change)
-    assert _checked(db, row_id) == ALTERED
+    erase_person(db, world.person)
+    db.commit()
+    name = _read(db, row_id)["key_id"]
+    for change in ({"actor_mark": f"{name}:é"}, {"signature": "é"}):
+        tamper(row_id, **change)
+        assert _checked(db, row_id) == ALTERED
+
+
+def test_a_mark_by_a_key_that_is_gone_cannot_be_checked(db, world, monkeypatch):
+    """The row's own key is still here. It is not called altered."""
+    row_id = _written(db, world)
+    monkeypatch.setattr(config, "AUDIT_SIGNING_KEY", SECOND)
+    erase_person(db, world.person)
+    db.commit()
+    monkeypatch.setattr(config, "AUDIT_SIGNING_KEY", FIRST)
+    assert _checked(db, row_id) == KEY_UNKNOWN
 
 
 @pytest.mark.parametrize("zone", ["UTC", "Asia/Tokyo"])
