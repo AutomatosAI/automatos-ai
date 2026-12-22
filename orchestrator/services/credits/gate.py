@@ -34,7 +34,6 @@ from services.credits.routing import (
     FUNDED_BY_CREDITS,
     CreditsExhaustedError,
     WorkspaceCapReachedError,
-    credits_for,
     paused_error,
     workspace_funding,
 )
@@ -54,7 +53,7 @@ def exempt_from_credits(workspace_id: Any, is_byok: bool, purpose: Optional[str]
 def _within_budget(state: asks.AskState) -> None:
     if state.funded_by != FUNDED_BY_CREDITS:
         return
-    if credits_for(state.cost_usd) >= state.budget_credits:
+    if state.spent_credits >= state.budget_credits:
         logger.info("[credits] ask %s reached its workspace's %s (%d credits)",
                     state.ask_id, "cap" if state.capped else "balance", state.budget_credits)
         if state.capped:

@@ -15,7 +15,9 @@ calendar month (UTC), so one customer can't spend the owner's whole balance and 
   cap is a monthly limit, not a hard real-time one.
 - **The notices** (``check_cap_notices``): the owner is told once a month when a workspace reaches 80% of its cap,
   and once when it reaches it, on its ``credits_low`` / ``credits_exhausted`` destinations, naming the workspace
-  by its external id. A changed cap starts them again (``cap_changed``).
+  by its external id. A changed cap, the workspace's own or its product's default, starts them again and is
+  checked at once (``cap_changed``, ``default_changed``): a cap set below the month's spend stops the work, so no
+  later debit would tell the owner.
 
 Calls on a workspace's own keys are never metered, so never capped.
 """
@@ -23,7 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any, Optional
+from typing import Any, List, Mapping, Optional
 
 from sqlalchemy import text
 
@@ -45,6 +47,10 @@ _NOTIFIED = text(f"UPDATE product_workspace_spend SET notified_level = :level " 
 # A changed cap starts the month's notices again, so the owner hears when the workspace reaches the new one.
 _RENOTIFY = text(f"UPDATE product_workspace_spend SET notified_level = 0 "  # noqa: S608 — a constant
                  f"WHERE workspace_id = CAST(:ws AS uuid) AND month = {_MONTH}")
+_RENOTIFY_DEFAULT = text(  # the same for every workspace on its product's default: it has no cap of its own
+    f"UPDATE product_workspace_spend s SET notified_level = 0 FROM workspaces w "  # noqa: S608 — a constant
+    f"WHERE w.id = s.workspace_id AND s.month = {_MONTH} AND w.settings->>'product_id' = :product "
+    f"AND w.settings->>'{SETTING}' IS NULL RETURNING s.workspace_id")
 
 
 def _cap_value(value: Any) -> Optional[int]:
@@ -55,6 +61,12 @@ def _cap_value(value: Any) -> Optional[int]:
     return cap if cap >= 1 else None
 
 
+def cap_in_force(settings: Optional[Mapping[str, Any]], product_cap: Any) -> Optional[int]:
+    """Pure: the workspace's own cap in its ``settings``, else its product's; None: no cap."""
+    own = _cap_value((settings or {}).get(SETTING))
+    return own if own is not None else _cap_value(product_cap)
+
+
 def monthly_cap(db: Any, workspace: Any) -> Optional[int]:
     """The credits ``workspace`` (a loaded row) may spend this month; None: no cap (or no product's workspace)."""
     from services.credits.payer import _uuid
@@ -63,7 +75,7 @@ def monthly_cap(db: Any, workspace: Any) -> Optional[int]:
     product_id = _uuid(settings.get("product_id"))
     if product_id is None:
         return None
-    own = _cap_value(settings.get(SETTING))
+    own = cap_in_force(settings, None)
     if own is not None:
         return own
     return _cap_value(db.execute(_PRODUCT_CAP, {"product": product_id}).scalar())
@@ -97,6 +109,12 @@ def under_cap(db: Any, workspace_id: Any, funding: Any) -> bool:
 def cap_changed(db: Any, workspace_id: Any) -> None:
     """A workspace's cap changed: this month's notices start again (no commit)."""
     db.execute(_RENOTIFY, {"ws": str(workspace_id)})
+
+
+def default_changed(db: Any, product_id: Any) -> List[str]:
+    """A product's default cap changed: this month's notices start again for each workspace on it (no commit).
+    Returns those with spend this month, for the caller to check once it has committed."""
+    return [str(row[0]) for row in db.execute(_RENOTIFY_DEFAULT, {"product": str(product_id)})]
 
 
 def count_spend(db: Any, workspace_id: Any, credits: int) -> None:
@@ -150,5 +168,6 @@ def _notify_owner(db: Any, workspace: Any, level: int, spent: int, cap: int) -> 
     try:
         asyncio.run(NotificationDispatcher(db, payer_of(db, workspace)).dispatch(
             event_type=event, title=title, message=message, status="warning"))
+        db.commit()  # the dispatcher leaves the in-app notice to its caller's commit
     except Exception:  # noqa: BLE001 — a notice that can't be sent never stops the meter
         logger.exception("[credits] cap notice for workspace %s not sent", workspace.id)

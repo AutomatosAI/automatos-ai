@@ -43,6 +43,7 @@ CREDITS_REFUSAL_MESSAGE = (
     "Auto Live is paid from your credits, and this workspace has none left. "
     "Top up on Settings → Billing, then call again."
 )
+MONTH_CAP_REFUSAL_MESSAGE = "This workspace has reached its monthly limit, so Auto Live is paused until next month."
 _SECONDS_PER_MINUTE = 60
 _CENTS_PER_DOLLAR = 100.0
 
@@ -65,12 +66,16 @@ def estimate_usd(duration_seconds: Optional[int]) -> float:
 
 
 def has_credits(db: Session, workspace_id: Any) -> bool:
-    """Whether a call may start: a workspace paying in credits needs some left, and a product's workspace credits
-    left under its month's cap (``services.credits.caps``); any other pays nothing."""
+    """Whether a call can be paid for: a workspace paying in credits needs some left; any other pays nothing."""
+    return can_pay(workspace_funding(db, workspace_id), 1)
+
+
+def under_month_cap(db: Session, workspace_id: Any) -> bool:
+    """Whether a product's workspace has credits left under its month's cap (``services.credits.caps``); any other
+    workspace, and one not paying in credits, has no such cap. Its own refusal: a top-up doesn't lift it."""
     from services.credits.caps import under_cap
 
-    funding = workspace_funding(db, workspace_id)
-    return can_pay(funding, 1) and under_cap(db, workspace_id, funding)
+    return under_cap(db, workspace_id, workspace_funding(db, workspace_id))
 
 
 def _cost_of(row: Any, call: Any) -> Optional[float]:

@@ -34,6 +34,7 @@ from core.auth.scopes import AUDIT_READ
 from core.database.database import get_db
 from core.models.products import PRODUCT_NAME_MAX, PRODUCT_SLUG_MAX, Product
 from core.utils.timestamps import utc_iso
+from services.credits.caps import check_cap_notices, default_changed
 
 logger = logging.getLogger(__name__)
 
@@ -223,12 +224,17 @@ def update_product(product_id: UUID, body: _Editable, ctx: RequestContext = Depe
     if "agent_slugs" in changes or "ops_manager_slug" in changes:
         _check_roster(db, changes.get("agent_slugs", list(product.agent_slugs or [])),
                       changes.get("ops_manager_slug", product.ops_manager_slug))
+    new_cap = "workspace_monthly_credit_cap" in changes and (
+        changes["workspace_monthly_credit_cap"] != product.workspace_monthly_credit_cap)
     for field, value in changes.items():
         setattr(product, field, value)
+    recheck = default_changed(db, product.id) if new_cap else []
     db.commit()
     db.refresh(product)
     view = _view(product)
     _audit(db, ctx, view, "updated", {"changed": sorted(changes)})
+    for workspace_id in recheck:  # a lower cap may already be reached
+        check_cap_notices(db, workspace_id)
     return view
 
 
