@@ -504,12 +504,15 @@ def pair(body: PairRequest, request: Request, response: Response, db: Session = 
     if paired is None:
         raise HTTPException(status_code=401, detail={"code": INVALID_PAIRING_CODE})
     response.headers.update(NO_STORE_HEADERS)
-    return {
+    payload = {
         "device_id": str(paired.device_id),
         "workspace_id": str(paired.workspace_id),
         "token": paired.token,
         "rotate_after": paired.rotate_after.isoformat(),
     }
+    if paired.expires_at is not None:
+        payload["expires_at"] = paired.expires_at.isoformat()
+    return payload
 
 
 @router.post("/sign-in/exchange",
@@ -540,12 +543,15 @@ def exchange_sign_in_code(body: SignInExchangeRequest, request: Request, respons
     if done is None:
         raise HTTPException(status_code=401, detail={"code": INVALID_SIGN_IN_CODE}, headers=dict(NO_STORE_HEADERS))
     response.headers.update(NO_STORE_HEADERS)
-    return {
+    payload = {
         "device_id": str(done.device.device_id),
         "workspace_id": str(done.device.workspace_id),
         "token": done.device.token,
         "rotate_after": done.device.rotate_after.isoformat(),
     }
+    if done.device.expires_at is not None:
+        payload["expires_at"] = done.device.expires_at.isoformat()
+    return payload
 
 
 @router.post("/devices", dependencies=[Depends(limit_device_registrations_per_ip)])
@@ -625,9 +631,12 @@ def rotate_device_token(
     presented = bearer_token(request)
     rotated = _found(_write(db, lambda: devices.rotate_token(db, caller, device_id, presented)))
     response.headers.update(NO_STORE_HEADERS)
-    return {
+    payload = {
         "device_id": str(rotated.device_id),
         "token": rotated.token,
         "rotate_after": rotated.rotate_after.isoformat(),
         "previous_token_valid_until": rotated.previous_valid_until.isoformat(),
     }
+    if rotated.expires_at is not None:
+        payload["expires_at"] = rotated.expires_at.isoformat()
+    return payload

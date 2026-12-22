@@ -44,7 +44,7 @@ pytestmark = pytest.mark.usefixtures("ask_tables")  # the read looks in ``agent_
 
 FIRST_SAID = datetime(2026, 12, 1, 9, 0)  # naive UTC, as ``messages.created_at`` is
 EMPTY = {"replies": [], "hasMore": False, "nextBefore": None}
-ROW_KEYS = {"id", "room", "createdAt", "excerpt"}
+ROW_KEYS = {"id", "room", "createdAt", "excerpt", "parts"}
 
 
 def said(world, words: str = "The survey says ten euros.", *, by=None, room=None, minute: int = 0,
@@ -179,6 +179,11 @@ def test_non_text_parts_never_bleed_into_reply_excerpts_or_no_answer_filter(worl
 
     rows = _page(world)["replies"]
     assert [(r["id"], r["excerpt"]) for r in rows] == [(reply, "All systems nominal.")]
+    assert rows[0]["parts"] == [
+        {"type": "reasoning", "reasoning": NOTHING_SAID},
+        {"type": "narration", "narration": "Looking up the status..."},
+        {"type": "text", "text": "All systems nominal."},
+    ]
 
 
 def test_an_asks_own_message_is_not_a_reply_and_the_answer_to_it_is(world):

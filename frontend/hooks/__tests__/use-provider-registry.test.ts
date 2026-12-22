@@ -16,6 +16,8 @@ import {
   type ProviderRegistry,
   STATIC_PROVIDER_FALLBACK,
   chatProviders,
+  endpointInputType,
+  endpointIsOptional,
   endpointLabel,
   endpointNote,
   endpointPlaceholder,
@@ -186,5 +188,18 @@ describe('your own model server on a shared install (PRD-285 Wave 4)', () => {
     expect(endpointNote(guardedRegistry, 'own_server')).toBe(note)
     expect(endpointNote(guardedRegistry, 'azure')).toBe(note)
     expect(endpointNote(guardedRegistry, 'openai')).toBeNull()
+  })
+})
+
+describe('AWS Bedrock region (#1173)', () => {
+  it('labels Bedrock as Region, uses text input, marks it optional, and carries no URL note', () => {
+    expect(endpointLabel(STATIC_PROVIDER_FALLBACK, 'bedrock')).toBe('Region')
+    expect(endpointPlaceholder(STATIC_PROVIDER_FALLBACK, 'bedrock')).toBe('eu-west-1')
+    expect(endpointInputType(STATIC_PROVIDER_FALLBACK, 'bedrock')).toBe('text')
+    expect(endpointIsOptional(STATIC_PROVIDER_FALLBACK, 'bedrock')).toBe(true)
+    expect(endpointNote(STATIC_PROVIDER_FALLBACK, 'bedrock')).toBeNull()
+
+    expect(endpointInputType(STATIC_PROVIDER_FALLBACK, 'azure')).toBe('url')
+    expect(endpointIsOptional(STATIC_PROVIDER_FALLBACK, 'azure')).toBe(false)
   })
 })

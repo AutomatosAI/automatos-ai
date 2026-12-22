@@ -10,7 +10,8 @@
  * ("replied to" when the ask was refused or timed out). Everything else is an ordinary message (`kind: 'message'`,
  * `line: null`), as in Wave 1: a person's message, an agent's reply to a person, and a reply whose ask is not loaded.
  */
-import type { ChatMessage, Receipt } from '@/types'
+import type { ChatMessage, Receipt, TurnGrillMeCard } from '@/types'
+import { grillMeCardOfParts } from '@/lib/chat/grill-me-card-part'
 import { receiptsOf } from '@/lib/chat/receipts'
 import { ANSWERED, ASKED, REPLIED_TO, UNANSWERED_STATES, askReason, askStateLabel } from './ask-copy'
 import { FORMER_MEMBER, REMOVED_MESSAGE } from './constants'
@@ -62,6 +63,8 @@ export interface RoomMessageView {
   readonly receipts?: readonly Receipt[]
   /** Live receipts warning lines shown above the reply text. */
   readonly receiptsAbove?: readonly string[]
+  /** PRD-306: the interview an agent's saved message asked; none on a reply still being written. */
+  readonly grillMe?: TurnGrillMeCard
   readonly createdAt: string | null
   readonly replyTo: ReplyView | null
   readonly pending: boolean
@@ -204,6 +207,7 @@ export function toMessageView(
   const author = authorOf(message)
   const mine = me !== null && message.author?.type === 'user' && message.author.id === me
   const receipts = messageReceipts(message.parts)
+  const grillMe = author.kind === 'agent' && !base.pending ? grillMeCardOfParts(message.parts, message.id) : undefined
   return {
     ...base,
     removed: false,
@@ -216,6 +220,7 @@ export function toMessageView(
     reasoning: messageReasoning(message.parts),
     narration: messageNarration(message.parts),
     ...(receipts !== undefined ? { receipts } : {}),
+    ...(grillMe ? { grillMe } : {}),
     ...(message.receiptsAbove ? { receiptsAbove: message.receiptsAbove } : {}),
     replyTo: replyView(message.replyTo, byId),
     ...lineOf(message, byId),

@@ -7,7 +7,8 @@
    hour under ``config.DASHBOARD_FEED_TRIES_PER_HOUR`` (429, counted from the "feed tried" audit rows, under the
    workspace's trial lock, ``locks.hold_workspace``, held until the audit row is committed, so two trials at once
    never both pass the last place); the
-   definition checked as a save checks it (``checked_feed``, then ``feed_problem``: 422 with the sentence); then
+   definition checked as a save checks it (``checked_feed``, then ``feed_problem``, then for a server key or an
+   agent its shape's list positions, ``checks.check_makers_positions``: 422 with the sentence); then
    the audit row "feed tried", naming the source (the app and the action, the read, or the module and the type),
    never a parameter's value or the answer. The caller's ``db_work`` commits it before anything runs.
 2. The run, in the caller's workspace and no other: a tool feed through ``feed_run.run_tool_feed``; a module feed
@@ -33,6 +34,7 @@ from config import config
 from core.auth.dependencies import RequestContext
 from services.dashboards.access import check_manager
 from services.dashboards.audit import FEED_TRIED, acts_since, audit_workspace
+from services.dashboards.checks import check_makers_positions
 from services.dashboards.feed_rows import utc_now
 from services.dashboards.feed_run import DbWork, FeedOutcome, run_tool_feed
 from services.dashboards.feeds.allowed import feed_problem
@@ -117,6 +119,8 @@ def admit_trial(db: Session, caller: PageCaller, definition: Any) -> Feed:
     problem = feed_problem(db, caller.workspace_id, feed, agent_id=calling_agent_id_of(caller))
     if problem is not None:
         raise PageProblem(UNFIT, problem.message)
+    if maker_of(caller) is not None:
+        check_makers_positions((feed,))
     record_trial(db, caller, feed)
     return feed
 

@@ -324,6 +324,67 @@ describe('Replies in rooms (US-307)', () => {
     await waitFor(() => expect(within(section('asks')).getAllByTestId('ask-row')).toHaveLength(4))
     expect(within(section('summary')).getByText('96.4%')).toBeTruthy()
   })
+
+  it('expands a reply inline to show full markdown, thinking and receipts, and collapses back to the excerpt', async () => {
+    world.rooms = true
+    const fullReply = {
+      id: 'm-full',
+      room: { id: 'room-full', title: 'Launch' },
+      createdAt: NOW,
+      excerpt: 'Summary excerpt...',
+      parts: [
+        { type: 'reasoning', reasoning: 'Checked all metrics first.' },
+        {
+          type: 'receipts',
+          receipts: [
+            {
+              action: 'tasks.update',
+              kind: 'write',
+              status: 'done',
+              subject: '#0422',
+              effect: 'moved to Done',
+              link: '/command-center/board?task_id=422',
+              reason: null,
+            },
+          ],
+        },
+        { type: 'text', text: '**Full answer** with details.' },
+      ],
+    }
+    answerRepliesWith(() => Promise.resolve({ replies: [fullReply], hasMore: false, nextBefore: null }))
+    renderTab()
+    const row = await waitFor(() => within(section('replies')).getByTestId('reply-row'))
+    const toggle = within(row).getByRole('button', { name: 'Show reply' })
+    expect(toggle.getAttribute('aria-expanded')).toBe('false')
+    expect(toggle.getAttribute('aria-controls')).toBeNull()
+    expect(within(row).getByTestId('reply-excerpt').textContent).toBe('Summary excerpt...')
+    expect(within(row).queryByTestId('reply-expanded-body')).toBeNull()
+
+    fireEvent.click(toggle)
+    const hideToggle = within(row).getByRole('button', { name: 'Hide reply' })
+    expect(hideToggle.getAttribute('aria-expanded')).toBe('true')
+    expect(hideToggle.getAttribute('aria-controls')).toBe('reply-body-m-full')
+    const expanded = within(row).getByTestId('reply-expanded-body')
+    expect(expanded.querySelector('strong')?.textContent).toBe('Full answer')
+    expect(within(expanded).getByTestId('reasoning-block')).toBeTruthy()
+    expect(within(expanded).getByText('Thought process')).toBeTruthy()
+    expect(within(expanded).getByTestId('receipts-block')).toBeTruthy()
+    expect(within(expanded).getByText('#0422: moved to Done')).toBeTruthy()
+
+    fireEvent.click(within(row).getByRole('button', { name: 'Hide reply' }))
+    expect(within(row).getByRole('button', { name: 'Show reply' }).getAttribute('aria-expanded')).toBe('false')
+    expect(within(row).queryByTestId('reply-expanded-body')).toBeNull()
+    expect(within(row).getByTestId('reply-excerpt').textContent).toBe('Summary excerpt...')
+  })
+
+  it('falls back to the excerpt when parts are absent on expansion', async () => {
+    world.rooms = true
+    answerRepliesWith(() => Promise.resolve({ replies: [reply('m-no-parts', 'Launch', 'Plain excerpt.')], hasMore: false, nextBefore: null }))
+    renderTab()
+    const row = await waitFor(() => within(section('replies')).getByTestId('reply-row'))
+    fireEvent.click(within(row).getByRole('button', { name: 'Show reply' }))
+    expect(within(row).getByTestId('reply-expanded-body').textContent).toContain('Plain excerpt.')
+  })
 })
 
 describe('the tab as a whole', () => {

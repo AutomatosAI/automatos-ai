@@ -68,17 +68,26 @@ function ToolsSections({
   model,
   variant,
   editionDisabled,
+  composioDisabled,
   partnerToolsEnabled,
 }: {
   model: ToolsPageModel
   variant: ToolsVariant
   editionDisabled: boolean
+  composioDisabled: boolean
   partnerToolsEnabled?: boolean | null
 }) {
   const { controls, lists, dialogs, permission, connecting, onConnect } = model
   const connect = { permission, connecting, onConnect }
+  const hideEmptyCatalogue =
+    composioDisabled &&
+    !lists.catalogueLoading &&
+    controls.search.trim() === '' &&
+    controls.category === null &&
+    (lists.catalogueTotal ?? 0) === 0 &&
+    lists.catalogue.length === 0
   return (
-    <div className="space-y-8">
+    <div className="space-y-8 pb-24">
       {!editionDisabled && (
         <>
           <NeedsConnectingSection apps={lists.needed} viewMode={controls.viewMode} onOpen={dialogs.openDetails} {...connect} />
@@ -96,7 +105,7 @@ function ToolsSections({
       <McpConnectorsSection />
       <TelemetryDatasourcesSection />
       <CodingSandboxesSection />
-      {!editionDisabled && (
+      {!editionDisabled && !hideEmptyCatalogue && (
         <CatalogueSection
           apps={lists.catalogue}
           total={lists.catalogueTotal}
@@ -153,12 +162,14 @@ export function ToolsDashboard({ variant = 'classic' }: ToolsDashboardProps = {}
   const integrationsQuery = useIntegrationsStatus()
   const integrationsStatus = integrationsQuery.data
   const editionDisabled = integrationsStatus?.edition_disabled === true
+  const composioDisabled = integrationsStatus?.available === false
   const partnerToolsEnabled = integrationsQuery.isLoading ? null : integrationsStatus?.partner_tools_enabled
   const body = (
     <ToolsSections
       model={model}
       variant={variant}
       editionDisabled={editionDisabled}
+      composioDisabled={composioDisabled}
       partnerToolsEnabled={partnerToolsEnabled}
     />
   )

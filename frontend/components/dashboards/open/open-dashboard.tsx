@@ -13,6 +13,8 @@
  * about this tile") turns on editing: the tile frames and the Tell Auto bar (../edit/managed-dashboard.tsx, with the
  * notices of a waiting change, the history and a comparison); Done, a save or Discard end it.
  */
+import type { Route } from 'next'
+import Link from 'next/link'
 import { useCallback, useMemo, useRef, useState } from 'react'
 import { notFound, useRouter } from 'next/navigation'
 
@@ -47,8 +49,23 @@ const NOT_FOUND = 404
 const NOTHING_CHANGED: ReadonlySet<string> = new Set<string>()
 
 type OpenDialog = 'audience' | 'delete' | null
-/** While editing, room under the last tiles so they scroll clear of the Tell Auto bar docked at the bottom. */
-const EDITING_PAD = 'pb-24'
+/** While editing, room under the last tiles & Add-to-dashboard control so they scroll clear of the Tell Auto dock. */
+const EDITING_PAD = 'pb-44'
+/** At rest, room under the bottom tiles so the floating Ask Auto launcher never overlaps card footers. */
+const RESTING_PAD = 'pb-24'
+
+function safeRelativeTarget(raw: unknown): Route | null {
+  if (typeof raw !== 'string' || !raw.startsWith('/') || raw.startsWith('//') || /[\x00-\x1f\x7f\\]/.test(raw)) return null
+  try {
+    const parsed = new URL(raw, window.location.origin)
+    if (parsed.origin !== window.location.origin || !parsed.pathname.startsWith('/') || parsed.pathname.startsWith('//')) {
+      return null
+    }
+    return `${parsed.pathname}${parsed.search}${parsed.hash}` as Route
+  } catch {
+    return null
+  }
+}
 
 /** The app's not-found for a dashboard the server does not answer. */
 function Missing(): null {
@@ -75,6 +92,7 @@ function OpenBody({ id, answer, onDeleted }: { id: string; answer: DashboardAnsw
   const [howMadeId, setHowMadeId] = useState<string | null>(null)
   const [investigatingFeed, setInvestigatingFeed] = useState<string | null>(null)
   const [investigateError, setInvestigateError] = useState<string | null>(null)
+  const [investigateTarget, setInvestigateTarget] = useState<Route | null>(null)
   const investigatingRef = useRef(false)
   const shownMessage = answer.messages[0]
   const stored = shownMessage !== undefined && hasToolFeed(shownMessage)
@@ -92,6 +110,7 @@ function OpenBody({ id, answer, onDeleted }: { id: string; answer: DashboardAnsw
       investigatingRef.current = true
       setInvestigatingFeed(feedKey)
       setInvestigateError(null)
+      setInvestigateTarget(null)
       try {
         const headers = await apiClient.getAuthHeaders()
         const url = `${apiClient.getBaseUrl()}/api/dashboards/${encodeURIComponent(id)}/tiles/${encodeURIComponent(feedKey)}/investigate`
@@ -108,13 +127,10 @@ function OpenBody({ id, answer, onDeleted }: { id: string; answer: DashboardAnsw
           return
         }
         const payload = (await resp.json()) as { url?: string }
-        if (
-          typeof payload.url === 'string' &&
-          payload.url.startsWith('/') &&
-          !payload.url.startsWith('//') &&
-          !payload.url.startsWith('/\\')
-        ) {
-          router.push(payload.url)
+        const target = safeRelativeTarget(payload.url)
+        if (target !== null) {
+          setInvestigateTarget(target)
+          router.push(target)
         }
       } catch {
         setInvestigateError('Could not start investigation. Check your connection and try again.')
@@ -163,11 +179,19 @@ function OpenBody({ id, answer, onDeleted }: { id: string; answer: DashboardAnsw
   )
 
   return (
-    <div className={cn('flex w-full flex-col gap-4', manager && edit.on && EDITING_PAD)} data-testid="open-dashboard">
+    <div className={cn('flex w-full flex-col gap-4', manager && edit.on ? EDITING_PAD : RESTING_PAD)} data-testid="open-dashboard">
       <PageHeader title={answer.dashboard.title} titleAccent="" actions={actions} />
       {investigateError && (
         <div role="alert" className="rounded-lg border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive">
           {investigateError}
+        </div>
+      )}
+      {investigateTarget && (
+        <div role="status" data-testid="investigate-started-banner" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-success/40 bg-success/10 px-3 py-2 text-xs text-foreground">
+          <span>Investigation started.</span>
+          <Link href={investigateTarget} className="font-medium underline underline-offset-2">
+            Open investigation
+          </Link>
         </div>
       )}
       {manager ? (
