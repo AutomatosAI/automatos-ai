@@ -40,6 +40,14 @@ describe('useDocumentTotals', () => {
     await waitFor(() => expect(sales.result.current.data).toEqual(scope))
     expect(request).toHaveBeenLastCalledWith('/api/documents/team-counts?team=sales+%26+ops')
   })
+
+  it('counts only what is kept in Automatos storage, apart from the count of everything (PRD-315 4.11)', async () => {
+    request.mockImplementation(async (path: string) => ({ scope: { total: path.includes('synced=false') ? 3 : 5, chunks: 0, statuses: {} } }))
+    const { result } = renderHook(() => ({ all: useDocumentTotals(null), kept: useDocumentTotals(null, false) }), { wrapper: wrapper() })
+    await waitFor(() => expect(result.current.kept.data?.total).toBe(3))
+    await waitFor(() => expect(result.current.all.data?.total).toBe(5))
+    expect(request.mock.calls.map(([path]) => path).sort()).toEqual(['/api/documents/team-counts', '/api/documents/team-counts?synced=false'])
+  })
 })
 
 describe('useDocumentPages', () => {
@@ -56,6 +64,13 @@ describe('useDocumentPages', () => {
     expect(request).toHaveBeenLastCalledWith('/api/documents/?team=sales&status=processed%2Ccompleted&skip=2&limit=2')
     await waitFor(() => expect(result.current.documents.map(({ id }) => id)).toEqual([1, 2, 3, 4]))
     expect(result.current.hasMore).toBe(false)
+  })
+
+  it('asks for only what is kept in Automatos storage (PRD-315 4.11)', async () => {
+    request.mockResolvedValueOnce(documents(1, 1))
+    const { result } = renderHook(() => useDocumentPages({ team: 'sales', synced: false, pageSize: 2 }), { wrapper: wrapper() })
+    await waitFor(() => expect(result.current.documents).toHaveLength(1))
+    expect(request.mock.calls).toEqual([['/api/documents/?team=sales&synced=false&skip=0&limit=2']])
   })
 
   it('goes on from the page already loaded without reading it again', async () => {

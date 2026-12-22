@@ -10,6 +10,7 @@ import { useSubEntriesDrawn } from '@/components/theme-host/use-sub-entries-draw
 import { useAreaEntrance } from '@/hooks/use-area-entrance'
 import { useDocuments } from '@/hooks/use-document-api'
 import { useIsStudio } from '@/hooks/use-studio-theme'
+import type { KbSection } from '@/lib/documents/sections'
 
 import { DocumentsTeamFilter } from './sections/documents-team-filter'
 import { KnowledgeHeadActions } from './sections/knowledge-head-actions'
@@ -30,9 +31,10 @@ const KNOWLEDGE_AREA = 'knowledge-base'
  * Knowledge Graph and Memory is navigation. The row of the five sections is drawn only where the chrome on screen
  * does not draw the menu's sub-entries (O2, US-206); where it is drawn, each is a link to its address.
  *
- * This shell draws the head, the documents' team filter (Classic above the sections, Studio inside Documents, PRD-244),
- * the optional row and the section. Each section's body is its own file under `./sections/`. The page has no number
- * cards (PRD-291 §4.11, D1): the Documents section's Processing tab carries the count of unfinished documents.
+ * This shell draws the head with the section's one main button (PRD-315 4.13), the documents' team filter (Classic
+ * above the sections, Studio inside Documents, PRD-244), the optional row and the section. Each section's body is its
+ * own file under `./sections/`. The page has no number cards (PRD-291 §4.11, D1): the Documents section's Processing
+ * tab carries the count of unfinished documents.
  * The page mounts again on every move between sections, so the chosen team, the open tab inside Documents and inside
  * Database, and the chosen database source are kept per workspace for as long as the app is open
  * (`./sections/use-kept-choice.ts`), as they were while the page stayed mounted; and the sections' entrance plays on
@@ -55,8 +57,11 @@ export function DocumentManagement() {
   } = useDocuments(teamFilter ?? undefined)
   const typedDocuments = documents as BackendDocument[]
   const upload = useDocumentUpload()
-  const [showUploadModal, setShowUploadModal] = useState(false)
-  const openUpload = () => setShowUploadModal(true)
+  // The section whose dialog (upload, add a database, index a repository) is open: the head's button and the section
+  // itself both open it. A move to another section leaves it closed.
+  const [addingIn, setAddingIn] = useState<KbSection | null>(null)
+  const adding = addingIn === section
+  const changeAdding = (open: boolean) => setAddingIn(open ? section : null)
 
   const [ref, inView] = useInView({
     triggerOnce: true,
@@ -71,16 +76,6 @@ export function DocumentManagement() {
 
   return (
     <div className="space-y-8">
-      {/* Hidden file input */}
-      <input
-        ref={upload.fileInputRef} data-testid="file-input"
-        hidden
-        type="file"
-        multiple
-        accept=".pdf,.docx,.txt,.md,.xlsx,.csv,.json,.xml"
-        onChange={upload.onFileInputChange}
-        className="hidden"
-      />
       {/* Header */}
       <div ref={ref}>
         <PageHeader
@@ -88,7 +83,7 @@ export function DocumentManagement() {
           titleAccent="Bases"
           eyebrow="Workforce · what they know"
           lede="Documents, code repositories, and references your agents can read. Add a source, scope who sees it, and your workforce becomes more accurate with every search."
-          actions={<KnowledgeHeadActions uploading={upload.uploading} onUpload={openUpload} />}
+          actions={<KnowledgeHeadActions section={section} uploading={upload.uploading} canEdit={canEdit} onAdd={() => changeAdding(true)} />}
         />
       </div>
 
@@ -104,21 +99,20 @@ export function DocumentManagement() {
         {rowShown && <KnowledgeSectionRow current={section} />}
         <KnowledgeSectionBody
           section={section}
+          adding={adding}
+          onAddingChange={changeAdding}
           team={teamFilter}
           documents={typedDocuments}
           isLoading={documentsLoading}
           isError={documentsError}
           error={documentsErrorDetail}
           teamFilterBar={isStudio ? teamFilterBar : null}
-          upload={upload}
-          onOpenUpload={openUpload}
           canEdit={canEdit}
           onRefreshDocuments={refreshDocuments}
         />
       </motion.div>
 
-      {/* Upload Provider Modal */}
-      <KnowledgeUploadModal open={showUploadModal} onClose={() => setShowUploadModal(false)} onUpload={upload.uploadFromProvider} />
+      <KnowledgeUploadModal open={section === 'documents' && adding} onClose={() => changeAdding(false)} onUpload={upload.uploadFiles} />
     </div>
   )
 }

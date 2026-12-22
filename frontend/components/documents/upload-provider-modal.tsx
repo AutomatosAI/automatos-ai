@@ -64,21 +64,13 @@ export function UploadProviderModal({
     setUploading(true)
     setUploadProgress(0)
 
+    // Simulate progress for better UX
+    const progressInterval = setInterval(() => {
+      setUploadProgress(prev => Math.min(prev + 10, 90))
+    }, 200)
     try {
-      // Simulate progress for better UX
-      const progressInterval = setInterval(() => {
-        setUploadProgress(prev => {
-          if (prev >= 90) {
-            clearInterval(progressInterval)
-            return 90
-          }
-          return prev + 10
-        })
-      }, 200)
-
       await onUpload(files, selectedProvider.id, selectedProvider.connectionId, teamAccess.length > 0 ? teamAccess : undefined)
 
-      clearInterval(progressInterval)
       setUploadProgress(100)
       setUploadComplete(true)
 
@@ -87,9 +79,12 @@ export function UploadProviderModal({
         handleClose()
       }, 1500)
     } catch (error) {
+      // The caller tells the person what failed; the dialog goes back to its form, with nothing said to be done.
       console.error('Upload error:', error)
       setUploading(false)
       setUploadProgress(0)
+    } finally {
+      clearInterval(progressInterval)
     }
   }
 

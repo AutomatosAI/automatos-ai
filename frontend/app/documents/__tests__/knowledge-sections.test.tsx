@@ -3,13 +3,16 @@
  * app/documents/page.tsx) and `/documents/<section>` (app/documents/[...section]/page.tsx). The section on screen
  * comes from the address; an unknown one ends on Documents. The in-page row of the sections is drawn only when the
  * chrome on screen does not draw the menu's sub-entries, and then as five links with the current one marked. The
- * Documents and Database sections keep their own six tabs.
+ * Documents section has three tabs of its own (PRD-315 4.12) and the Database section keeps its six.
  *
  * PRD-291 §4.11 (US-302, D1) — the page draws no number cards, in either style, on any section. The Documents
  * section's Processing tab says what is not finished: with failures "12 failed", else how many are on their way in,
  * drawn as the tab strip draws a count (PRD-315 2.16). The server counts them, over every document (PRD-315 3.3).
+ *
+ * PRD-315 4.13 — the head has the section's one main button, which opens that section's dialog.
  */
 import type { ReactNode } from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
 
@@ -27,7 +30,11 @@ const docs = vi.hoisted(() => ({
   lastTeam: undefined as string | undefined,
   list: [] as ListedDocument[],
   statuses: null as Record<string, number> | null | undefined,
+  refreshLists: vi.fn(),
+  refetch: vi.fn(),
 }))
+/** The workspace's cloud drives. */
+const cloud = vi.hoisted(() => ({ drives: [] as Array<Record<string, unknown>> }))
 /** The workspace's connected database sources, as useDatabaseKnowledge answers them. */
 const db = vi.hoisted(() => ({ sources: [] as Array<{ id: number; name: string }> }))
 /** A workspace of each case's own: the page keeps its tabs and source per workspace for as long as the app is open. */
@@ -73,7 +80,7 @@ vi.mock('@/components/shared/stats-bar', () => ({
 vi.mock('@/hooks/use-document-api', () => ({
   useDocuments: (team?: string) => {
     docs.lastTeam = team
-    return { data: docs.list }
+    return { data: docs.list, refetch: docs.refetch }
   },
   useUploadDocument: () => ({ mutateAsync: vi.fn(), isLoading: false }),
   useDeleteDocument: () => ({ mutateAsync: vi.fn() }),
@@ -86,10 +93,14 @@ vi.mock('@/hooks/use-document-lists', () => ({
     )
     return { data: { total: Object.values(counted).reduce((sum, count) => sum + count, 0), chunks: 0, statuses: counted } }
   },
+  useDocumentPages: ({ firstPage = [] }: { firstPage?: ListedDocument[] }) => ({
+    documents: firstPage, loading: false, error: null, hasMore: false, loadingMore: false, showMore: vi.fn(), retry: vi.fn(),
+  }),
+  useRefreshDocumentLists: () => docs.refreshLists,
 }))
 vi.mock('@/hooks/use-teams', () => ({ useTeams: () => ({ data: [] }), useDocumentTeamCounts: () => ({ data: undefined }) }))
 vi.mock('@/hooks/use-cloud-storage', () => ({
-  useCloudConnections: () => ({ data: [], isLoading: false, error: null }),
+  useCloudConnections: () => ({ data: cloud.drives, isLoading: false, error: null, refetch: vi.fn() }),
   useTriggerSync: () => ({ mutateAsync: vi.fn() }),
   useSelectRootFolder: () => ({ mutateAsync: vi.fn() }),
 }))
@@ -101,7 +112,9 @@ vi.mock('@/hooks/use-database-knowledge', () => ({
 }))
 vi.mock('@/components/workspace-provider', () => ({ useWorkspace: () => ({ canEdit: true, workspace: { id: docs.workspaceId } }) }))
 // The section bodies, as markers: this test is about which one the address draws, not what they draw.
-vi.mock('@/components/knowledge/CodeGraphPanel', () => ({ CodeGraphPanel: () => <div data-testid="body-codegraph" /> }))
+vi.mock('@/components/knowledge/CodeGraphPanel', () => ({
+  CodeGraphPanel: ({ indexOpen }: { indexOpen: boolean }) => <div data-testid="body-codegraph">{indexOpen && <div role="dialog" aria-label="Index a repository" />}</div>,
+}))
 vi.mock('@/components/knowledge/BusinessGraphPanel', () => ({ BusinessGraphPanel: () => <div data-testid="body-knowledge-graph" /> }))
 vi.mock('@/components/knowledge/GraphDiffBanner', () => ({ GraphDiffBanner: () => null }))
 vi.mock('@/components/knowledge/memory-tab', () => ({ MemoryTab: () => <div data-testid="body-memory" /> }))
@@ -114,17 +127,20 @@ vi.mock('@/components/knowledge/DatabaseQueryExplorer', () => ({
 vi.mock('@/components/knowledge/QueryTemplatesGrid', () => ({ QueryTemplatesGrid: () => <div data-testid="tab-templates" /> }))
 vi.mock('@/components/knowledge/SemanticLayerBuilder', () => ({ SemanticLayerBuilder: () => <div data-testid="tab-semantic" /> }))
 vi.mock('@/components/knowledge/TrainingExamplesManager', () => ({ TrainingExamplesManager: () => <div data-testid="tab-training" /> }))
-vi.mock('@/components/knowledge/AddDatabaseModal', () => ({ AddDatabaseModal: () => null }))
+vi.mock('@/components/knowledge/AddDatabaseModal', () => ({
+  AddDatabaseModal: ({ isOpen }: { isOpen: boolean }) => (isOpen ? <div role="dialog" aria-label="Add a database" /> : null),
+}))
 vi.mock('@/components/shared/delete-confirmation', () => ({ DeleteConfirmation: () => null }))
 vi.mock('@/components/context/rag-context-builder', () => ({ RAGContextBuilder: () => <div data-testid="tab-rag" /> }))
 vi.mock('@/components/documents/document-processing', () => ({ DocumentProcessing: () => <div data-testid="tab-processing" /> }))
-vi.mock('@/components/documents/provider-cards', () => ({ ProviderCards: () => <div data-testid="tab-library" /> }))
-vi.mock('@/components/documents/provider-browser', () => ({ ProviderBrowser: () => null }))
-vi.mock('@/components/documents/local-storage-browser', () => ({ LocalStorageBrowser: () => null }))
+vi.mock('@/components/documents/library/document-list', () => ({ DocumentList: () => <div data-testid="tab-library" /> }))
+vi.mock('@/components/documents/provider-browser', () => ({ ProviderBrowser: () => <div data-testid="drive-folders" /> }))
 vi.mock('@/components/documents/semantic-search', () => ({ SemanticSearch: () => <div data-testid="tab-search" /> }))
 vi.mock('@/components/documents/document-details-modal', () => ({ DocumentDetailsModal: () => null }))
 vi.mock('@/components/documents/delete-confirmation-modal', () => ({ DeleteConfirmationModal: () => null }))
-vi.mock('@/components/documents/upload-provider-modal', () => ({ UploadProviderModal: () => null }))
+vi.mock('@/components/documents/upload-provider-modal', () => ({
+  UploadProviderModal: ({ open }: { open: boolean }) => (open ? <div role="dialog" aria-label="Upload" /> : null),
+}))
 
 import DocumentsSectionPage from '@/app/documents/[...section]/page'
 import DocumentsPage from '@/app/documents/page'
@@ -156,7 +172,9 @@ const THREE_UNFINISHED = [
 /** The page at `address`, as Next routes it: /documents to page.tsx, anything under it to the catch-all. */
 function openAt(address: string) {
   nav.pathname = address
-  return render(address === '/documents' ? <DocumentsPage /> : <DocumentsSectionPage />)
+  const client = new QueryClient()
+  const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  return render(address === '/documents' ? <DocumentsPage /> : <DocumentsSectionPage />, { wrapper })
 }
 
 const drawnMarkers = () => MARKERS.filter((marker) => screen.queryByTestId(marker) !== null)
@@ -170,7 +188,11 @@ beforeEach(() => {
   Object.assign(view, { studio: true, subEntriesDrawn: true })
   workspaces.next += 1
   Object.assign(docs, { workspaceId: `ws-case-${workspaces.next}`, lastTeam: undefined, list: ONE_FINISHED, statuses: null })
+  docs.refreshLists.mockClear()
+  docs.refetch.mockClear()
   db.sources = []
+  cloud.drives = []
+  localStorage.clear()
 })
 afterEach(cleanup)
 
@@ -225,15 +247,46 @@ describe('the in-page row of the five sections (O2, US-206)', () => {
   })
 })
 
-describe('Documents and Database keep their own six tabs', () => {
-  it('Documents: Library to Upload, the Processing tab with its count, held in the section (Studio)', () => {
+describe('the tabs inside Documents and Database', () => {
+  it('Documents: Library, Search and Processing with its count, held in the section (Studio)', () => {
     docs.list = [...ONE_FINISHED, listed(2, 'uploaded')]
     const { container } = openAt('/documents')
-    expect(ownTabs(container)).toEqual(['Library', 'Processing1', 'Multimodal', 'Search', 'RAG Test', 'Upload'])
+    expect(ownTabs(container)).toEqual(['Library', 'Search', 'Processing1'])
     fireEvent.click(screen.getByRole('button', { name: 'Search' }))
     expect(screen.getByTestId('tab-search')).toBeInTheDocument()
     expect(screen.queryByTestId('tab-library')).toBeNull()
     expect(nav.router.replace).not.toHaveBeenCalled()
+  })
+
+  it.each(STYLES)('Documents: what had tabs of its own is folded under the search, and is no tab (%s)', (_style, studio) => {
+    view.studio = studio
+    openAt('/documents')
+    const search = screen.getByRole(studio ? 'button' : 'tab', { name: 'Search' })
+    if (studio) fireEvent.click(search)
+    else fireEvent.mouseDown(search)
+    expect(screen.queryByTestId('tab-rag')).toBeNull()
+    expect(screen.queryByTestId('tab-multimodal')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }))
+    expect(screen.getByTestId('tab-rag')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Tables, images and formulas' }))
+    expect(screen.getByTestId('tab-multimodal')).toBeInTheDocument()
+  })
+
+  it('Documents: the storage chosen in Library holds across its tabs, and leaving a drive reads the documents again', () => {
+    cloud.drives = [{ id: 7, app_name: 'DROPBOX', status: 'active', sync_enabled: true, total_documents_synced: 0 }]
+    openAt('/documents')
+    fireEvent.click(screen.getByRole('button', { name: 'Dropbox' }))
+    expect(screen.getByTestId('drive-folders')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Library' }))
+    expect(screen.getByTestId('drive-folders')).toBeInTheDocument()
+    expect(docs.refreshLists).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'All documents' }))
+    expect(screen.getByTestId('tab-library')).toBeInTheDocument()
+    expect(docs.refreshLists).toHaveBeenCalledTimes(1)
+    expect(docs.refetch).toHaveBeenCalledTimes(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Automatos storage' }))
+    expect(docs.refreshLists).toHaveBeenCalledTimes(1)
   })
 
   it('Database: SQL Explorer to Audit History, held in the section (Studio)', () => {
@@ -258,6 +311,30 @@ describe('Documents and Database keep their own six tabs', () => {
   })
 })
 
+describe("the head's one main button opens the section's dialog (PRD-315 4.13)", () => {
+  const headButtons = () => within(screen.getByRole('banner')).queryAllByRole('button')
+
+  it.each([
+    ['/documents', 'Upload documents', 'Upload'],
+    ['/documents/database', 'Add database', 'Add a database'],
+    ['/documents/codegraph', 'Index repo', 'Index a repository'],
+  ])('%s: %s', (address, button, dialog) => {
+    openAt(address)
+    expect(headButtons().map((one) => one.textContent)).toEqual([button])
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.click(headButtons()[0])
+    expect(screen.getAllByRole('dialog').map((one) => one.getAttribute('aria-label'))).toEqual([dialog])
+  })
+
+  it('Knowledge Graph imports a graph, and Memory has none', () => {
+    openAt('/documents/knowledge-graph')
+    expect(headButtons().map((one) => one.textContent)).toEqual(['Import graph'])
+    cleanup()
+    openAt('/documents/memory')
+    expect(headButtons()).toEqual([])
+  })
+})
+
 describe('the page draws no number cards (PRD-291 §4.11, D1)', () => {
   it.each(STYLES)('%s draws none, on any section, whatever the documents', (_style, studio) => {
     view.studio = studio
@@ -272,7 +349,7 @@ describe('the page draws no number cards (PRD-291 §4.11, D1)', () => {
 })
 
 describe("the Processing tab's label says what is not finished (PRD-291 §4.11, PRD-315 2.16)", () => {
-  const processingLabel = (container: HTMLElement) => ownTabs(container)[1]
+  const processingLabel = (container: HTMLElement) => ownTabs(container)[2]
 
   it('Studio: one waiting and two processing give 3; the finished ones are not counted', () => {
     docs.list = [listed(1, 'uploaded'), listed(2, 'processing'), listed(3, 'processing'), listed(4, 'completed'), listed(5, 'processed')]
@@ -286,14 +363,14 @@ describe("the Processing tab's label says what is not finished (PRD-291 §4.11, 
     view.studio = false
     docs.list = [listed(1, 'uploaded'), listed(2, 'processing'), listed(3, 'processing')]
     openAt('/documents')
-    expect(classicTabs()).toEqual(['Library', 'Processing(3)', 'Multimodal', 'Search', 'RAG Test', 'Upload'])
+    expect(classicTabs()).toEqual(['Library', 'Search', 'Processing(3)'])
   })
 
   it.each(STYLES)('%s: with failures it says how many failed, which is what the tab opens on', (_style, studio) => {
     view.studio = studio
     docs.list = THREE_UNFINISHED
     const { container } = openAt('/documents')
-    expect(studio ? processingLabel(container) : classicTabs()[1]).toBe('Processing: 1 failed')
+    expect(studio ? processingLabel(container) : classicTabs()[2]).toBe('Processing: 1 failed')
     // Classic hides a label that has an icon on a phone, so the words must stand without one.
     expect(screen.getByText('Processing: 1 failed')).not.toHaveClass('hidden')
   })
@@ -310,7 +387,7 @@ describe("the Processing tab's label says what is not finished (PRD-291 §4.11, 
     docs.list = [listed(1, 'processing')]
     docs.statuses = undefined
     const { container } = openAt('/documents')
-    expect(studio ? processingLabel(container) : classicTabs()[1]).toBe('Processing')
+    expect(studio ? processingLabel(container) : classicTabs()[2]).toBe('Processing')
   })
 
   it('counts an upload the backend has only stored (uploaded), which the old cards missed', () => {
@@ -326,7 +403,7 @@ describe("the Processing tab's label says what is not finished (PRD-291 §4.11, 
     view.studio = studio
     docs.list = [listed(1, 'completed'), listed(2, 'processed')]
     const { container } = openAt('/documents')
-    expect(studio ? processingLabel(container) : classicTabs()[1]).toBe(label)
+    expect(studio ? processingLabel(container) : classicTabs()[2]).toBe(label)
   })
 
   it('follows the documents as they change', () => {

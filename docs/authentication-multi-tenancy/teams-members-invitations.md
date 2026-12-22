@@ -11,7 +11,7 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/analytics/performance-analytics.tsx](frontend/components/analytics/performance-analytics.tsx)
 - [frontend/components/context/DatabaseQueryAnalytics.tsx](frontend/components/context/DatabaseQueryAnalytics.tsx)
 - [frontend/components/context/context-engineering.tsx](frontend/components/context/context-engineering.tsx)
-- [frontend/components/documents/local-storage-browser.tsx](frontend/components/documents/local-storage-browser.tsx)
+- [frontend/components/documents/library/document-list.tsx](frontend/components/documents/library/document-list.tsx)
 - [frontend/components/documents/provider-browser.tsx](frontend/components/documents/provider-browser.tsx)
 - [frontend/components/knowledge/QueryTemplatesGrid.tsx](frontend/components/knowledge/QueryTemplatesGrid.tsx)
 - [frontend/components/knowledge/SemanticLayerBuilder.tsx](frontend/components/knowledge/SemanticLayerBuilder.tsx)
@@ -271,42 +271,30 @@ Documents within Automatos AI can be scoped to specific teams, controlling their
 
 ### Implementation
 
-The `LocalStorageBrowser` component [frontend/components/documents/local-storage-browser.tsx:42-43]() demonstrates how documents can have a `team_access` array. The `TeamMultiSelect` component [frontend/components/documents/local-storage-browser.tsx:23-24]() is used to assign teams to documents, and the `useBulkUpdateTeamAccess` hook [frontend/components/documents/local-storage-browser.tsx:79-79]() handles updating this access for multiple documents.
+The rows of the document list show each document's `team_access` array [frontend/components/documents/library/library-rows.tsx:111-118](). Ticking documents opens `BulkTeamBar` [frontend/components/documents/library/bulk-team-bar.tsx:16-49](): `TeamMultiSelect` picks the teams, and the `useBulkUpdateTeamAccess` hook saves them for every ticked document.
 
 ```typescript
-// frontend/components/documents/local-storage-browser.tsx
-interface LocalDocument {
-  id: number
-  filename: string
-  file_type?: string
-  file_size?: number
-  status?: string
-  chunk_count?: number
-  upload_date?: string
-  team_access?: string[] // Key field for team scoping
-}
+// frontend/components/documents/library/bulk-team-bar.tsx
+export function BulkTeamBar({ selectedIds, onClear }: BulkTeamBarProps) {
+  const [teams, setTeams] = useState<string[]>([])
+  const update = useBulkUpdateTeamAccess()
 
-// ... inside LocalStorageBrowser component ...
-  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set())
-  const [bulkTeams, setBulkTeams] = useState<string[]>([])
-  const bulkUpdate = useBulkUpdateTeamAccess()
-
-  const applyBulkTeams = async () => {
-    if (selectedIds.size === 0) return
+  const apply = async () => {
     try {
-      await bulkUpdate.mutateAsync({ ids: Array.from(selectedIds), teamAccess: bulkTeams })
-      setSelectedIds(new Set())
-      setBulkTeams([])
+      await update.mutateAsync({ ids: Array.from(selectedIds), teamAccess: teams })
     } catch {
-      /* toast handled in the hook */
+      // The hook tells the person; the selection stays, to try again.
+      return
     }
+    setTeams([])
+    onClear()
   }
+  // ...
+}
 ```
 Sources:
-- [frontend/components/documents/local-storage-browser.tsx:42-43]()
-- [frontend/components/documents/local-storage-browser.tsx:77-79]()
-- [frontend/components/documents/local-storage-browser.tsx:100-109]()
-- [frontend/components/documents/local-storage-browser.tsx:23-24]()
+- [frontend/components/documents/library/bulk-team-bar.tsx:16-49]()
+- [frontend/components/documents/library/library-rows.tsx:111-118]()
 
 This allows for fine-grained control over which teams can access specific knowledge base documents, ensuring data privacy and relevance.
 

@@ -1,6 +1,6 @@
 'use client'
 
-import { Database, Plus, Trash2 } from 'lucide-react'
+import { Database, Trash2 } from 'lucide-react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -17,31 +17,22 @@ interface DatabaseSourcesCardProps {
   readonly activeId: number | undefined
   readonly onSelect: (sourceId: number) => void
   readonly onSync: (sourceId: number) => void
+  /** Opens the dialog that adds the first one; the page's head adds the rest (PRD-315 4.13). */
   readonly onAdd: () => void
   readonly onDelete: (source: { id: number; name: string }) => void
 }
 
 /**
- * The Database section's head card: the connected sources, the one chosen, and Add Database. When a source was last
+ * The Database section's head card: the connected sources and the one chosen. When a source was last
  * read is written as "25 Feb, 16:02" by the formatter the dashboards use (PRD-315 2.10).
  */
 export function DatabaseSourcesCard({ sources, loading, activeId, onSelect, onSync, onAdd, onDelete }: DatabaseSourcesCardProps) {
   return (
     <Card className="glass-card">
       <CardHeader>
-        <CardTitle className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Database className="w-5 h-5 text-info" />
-            Database Knowledge Sources
-          </div>
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={onAdd}
-          >
-            <Plus className="w-4 h-4 mr-2" />
-            Add Database
-          </Button>
+        <CardTitle className="flex items-center gap-2">
+          <Database className="w-5 h-5 text-info" />
+          Database Knowledge Sources
         </CardTitle>
       </CardHeader>
       <CardContent>

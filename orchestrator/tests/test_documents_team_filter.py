@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import types
 import uuid
+from pathlib import Path
 
 for _k in ("POSTGRES_USER", "POSTGRES_PASSWORD", "POSTGRES_DB"):
     os.environ.setdefault(_k, "test")
@@ -160,3 +161,48 @@ async def test_the_queue_counts_a_document_finished_under_either_name(db_session
 
     queue = get_queue_status(ctx=types.SimpleNamespace(workspace_id=uuid.UUID(ws)), db=db_session)
     assert queue["success_rate"] == 75.0
+
+
+def _seed_makers(db, ws, makers):
+    """One document per maker, as its ``created_by`` holds it (None: never written)."""
+    from sqlalchemy import text
+
+    for number, maker in enumerate(makers):
+        db.execute(
+            text(
+                "INSERT INTO documents (filename, workspace_id, team_access, status, chunk_count, created_by, upload_date) "
+                "VALUES (:name, CAST(:ws AS uuid), '{}', 'processed', 2, :maker, NOW())"
+            ),
+            {"name": f"maker-{number}", "ws": ws, "maker": maker},
+        )
+    db.flush()
+
+
+@pytest.mark.integration
+@pytest.mark.asyncio
+async def test_the_list_and_its_count_tell_synced_documents_from_the_others(db_session, seed_workspace):
+    """PRD-315 4.11: the Library shows every document, or only those kept in Automatos storage."""
+    from api.documents import document_team_counts, list_documents
+
+    ws = seed_workspace()
+    # The last one only looks like a synced one: the underscores are letters, not wildcards.
+    _seed_makers(db_session, ws, ["cloud_sync_DROPBOX", "user_1", None, "cloud_sync_BOX", "cloudXsyncX"])
+    ctx = types.SimpleNamespace(workspace_id=uuid.UUID(ws))
+
+    def listed(**scope):
+        return sorted(row.filename for row in list_documents(ctx=ctx, skip=0, limit=1000, team=None, db=db_session, **scope))
+
+    assert listed() == ["maker-0", "maker-1", "maker-2", "maker-3", "maker-4"]
+    assert listed(synced=False) == ["maker-1", "maker-2", "maker-4"]
+    assert listed(synced=True) == ["maker-0", "maker-3"]
+    assert document_team_counts(ctx=ctx, db=db_session)["scope"]["total"] == 5
+    assert document_team_counts(ctx=ctx, db=db_session, synced=False)["scope"]["total"] == 3
+    assert document_team_counts(ctx=ctx, db=db_session, synced=True)["scope"]["total"] == 2
+
+
+def test_the_sync_writes_the_maker_the_filter_reads():
+    """The filter knows a synced document by its maker, so the sync keeps writing it."""
+    from api.document_counts import SYNCED_BY_PREFIX
+
+    sync = Path(__file__).resolve().parents[1] / "modules" / "rag" / "services" / "cloud_sync_service.py"
+    assert f'created_by=f"{SYNCED_BY_PREFIX}{{app_name}}"' in sync.read_text(encoding="utf-8")

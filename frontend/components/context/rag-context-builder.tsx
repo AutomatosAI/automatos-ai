@@ -84,8 +84,8 @@ export function RAGContextBuilder() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0 flex-1 basis-56">
           <h2 className="text-2xl font-bold flex items-center gap-2">
             <Brain className="w-6 h-6 text-agent" />
             RAG Context Builder
@@ -107,13 +107,13 @@ export function RAGContextBuilder() {
       {/* Query Input */}
       <Card className="glass-card">
         <CardContent className="p-6">
-          <div className="flex gap-3">
+          <div className="flex flex-wrap gap-3">
             <Input
               placeholder="Enter your query (e.g., 'How to optimize database queries')"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => e.key === 'Enter' && handleSearch()}
-              className="flex-1"
+              className="flex-1 basis-56"
               disabled={ragMutation.isLoading}
             />
             <Button
@@ -287,13 +287,13 @@ export function RAGContextBuilder() {
                   transition={{ delay: index * 0.05 }}
                   className="p-4 rounded-lg border border-border/50 bg-secondary/20"
                 >
-                  <div className="flex items-start justify-between mb-3">
-                    <div className="flex items-center gap-3">
+                  <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
+                    <div className="flex min-w-0 flex-1 basis-40 items-center gap-3">
                       <Badge variant="outline" className="bg-info/10 text-info">
                         #{index + 1}
                       </Badge>
-                      <div>
-                        <p className="font-medium">{chunk.source.filename}</p>
+                      <div className="min-w-0">
+                        <p className="break-words font-medium">{chunk.source.filename}</p>
                         <p className="text-xs text-muted-foreground">
                           Chunk {chunk.source.chunk_index} • {chunk.tokens} tokens
                           {chunk.truncated && ' • Truncated'}
@@ -315,7 +315,7 @@ export function RAGContextBuilder() {
           {/* Formatted Context */}
           <Card className="glass-card">
             <CardHeader>
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-3">
                 <CardTitle>Formatted Context (Ready for LLM)</CardTitle>
                 <Button
                   size="sm"

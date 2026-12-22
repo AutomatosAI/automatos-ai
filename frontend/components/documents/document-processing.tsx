@@ -23,7 +23,7 @@ interface DocumentProcessingProps {
   /** Reads the page's documents again: the one read the Knowledge Base page makes (useDocuments' refetch). */
   readonly onRefreshDocuments?: () => Promise<unknown>
   readonly onOpenUpload: () => void
-  /** False for a viewer: Upload is disabled, as on the Upload tab. */
+  /** False for a viewer: Upload is disabled, as in the page's head. */
   readonly canEdit: boolean
 }
 
