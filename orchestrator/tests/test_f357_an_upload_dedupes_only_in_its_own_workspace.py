@@ -16,6 +16,7 @@ import ast
 import asyncio
 import hashlib
 import warnings
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace as NS
 
@@ -23,6 +24,7 @@ import pytest
 
 ORCHESTRATOR = Path(__file__).resolve().parents[1]
 SKIPPED_DIRS = {"tests", "__pycache__", "node_modules", "venv"}
+WS_B = "00000000-0000-0000-0000-00000000000b"
 CONTENT = b"# Price list\n\nWidgets are 4 euro each.\n"
 
 
@@ -70,6 +72,8 @@ def test_the_duplicate_lookup_binds_the_callers_workspace(monkeypatch, tmp_path)
                 lookups.append((self._sql, params))
 
         def fetchone(self):
+            if "FROM workspaces" in self._sql:  # the audit writer asks: the workspace is there
+                return (True, datetime.now())
             return (11,) if self._sql.startswith("INSERT INTO documents") else None
 
     class Conn:
@@ -85,11 +89,11 @@ def test_the_duplicate_lookup_binds_the_callers_workspace(monkeypatch, tmp_path)
     monkeypatch.setattr(mgr.psycopg2, "connect", lambda **_kw: Conn())
     path = tmp_path / "prices.md"
     path.write_bytes(CONTENT)
-    assert _upload(_manager(mgr, "ws-b"), path) == 11
+    assert _upload(_manager(mgr, WS_B), path) == 11
 
     (sql, params), = lookups
     assert "content_hash = %s AND workspace_id = %s" in sql
-    assert params[:2] == (hashlib.sha256(CONTENT).hexdigest(), "ws-b")
+    assert params[:2] == (hashlib.sha256(CONTENT).hexdigest(), WS_B)
 
 
 def _calls_named(tree, name):
