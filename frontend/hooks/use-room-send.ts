@@ -88,6 +88,8 @@ export function useRoomSend(roomId: string, onSettled: () => Promise<void>, held
   }, [roomId])
 
   const send = useCallback(async (input: PostRoomMessageInput): Promise<SendResult> => {
+    // One at a time, asked now: a caller may hold this function from before another message began (PRD-306).
+    if (controller.current && !controller.current.signal.aborted) return { sent: false, error: null }
     const key = `${Date.now()}`
     setOwn({ key, text: input.text, savedId: null, sentAt: new Date().toISOString(), replyTo: input.replyTo ?? null, heldIds: held.current() })
     setTurns([])

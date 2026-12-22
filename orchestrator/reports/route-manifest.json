@@ -1,5 +1,5 @@
 {
-  "route_count": 1200,
+  "route_count": 1201,
   "routes": [
     {
       "method": "GET",
@@ -828,6 +828,10 @@
     {
       "method": "GET",
       "path": "/api/chat/history"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/chat/messages/{message_id}/interviews/{card_id}"
     },
     {
       "method": "GET",

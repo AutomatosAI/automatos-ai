@@ -11,7 +11,8 @@ import { isEnterprise } from '@/lib/edition-name'
 import { forwardedSession } from '@/lib/enterprise/server-session'
 import { executionIdPath } from '@/lib/workflow-execution-id'
 
-export const runtime = 'edge' // Edge runtime for true streaming
+export const runtime = 'nodejs'
+export const dynamic = 'force-dynamic'
 
 
 function getAuthHeaders(request: NextRequest): Record<string, string> {

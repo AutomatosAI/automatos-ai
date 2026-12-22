@@ -32,9 +32,10 @@ from services.a2ui_pages.document import PageRefused, checked_page, components_o
 from services.dashboards.access import DASHBOARD_PAGE
 from services.dashboards.chart_fit import check_chart_fits
 from services.dashboards.feeds.allowed import check_allowed
-from services.dashboards.feeds.definition import KIND_DATASOURCE, KIND_TOOL, Feed, checked_feeds
+from services.dashboards.feeds.definition import KIND_DATASOURCE, KIND_TOOL, Feed, checked_feeds, where_of
 from services.dashboards.feeds.errors import FeedRefused
 from services.dashboards.locks import TOOL_FEEDS_LOCK_NAMESPACE, hold_workspace
+from services.dashboards.shapes.positions import makers_position_problem
 from services.module_host.module_pages import NOTE_MAX, UNFIT, PageProblem
 
 DOCUMENT_WHERE = "the document"
@@ -100,6 +101,15 @@ def check_tool_feed_limit(db: Session, workspace_id: Any, dashboard_id: Any, fee
         raise PageProblem(UNFIT, OVER_THE_LIMIT.format(this=this, others=others, total=this + others, limit=limit))
 
 
+def check_makers_positions(feeds: Sequence[Feed]) -> None:
+    """422 with the sentence when a feed's shape names a list position past the start, for a version a server key
+    or an agent writes (``shapes.positions``)."""
+    for feed in feeds:
+        problem = makers_position_problem(feed.shape, where_of(feed.key))
+        if problem is not None:
+            raise PageProblem(UNFIT, problem)
+
+
 def checked_document(
     db: Session,
     workspace_id: Any,
@@ -107,9 +117,11 @@ def checked_document(
     surface_id: str,
     *,
     agent_id: Optional[int] = None,
+    maker: bool = False,
 ) -> CheckedVersion:
     """Steps 2 to 4 of the module docstring: ``document`` as a dashboard page on ``surface_id`` whose feeds have
-    a feed's structure and that the workspace may have now; 422 with the sentence of the first that fails."""
+    a feed's structure and that the workspace may have now; 422 with the sentence of the first that fails. With
+    ``maker`` (a server key's or an agent's version), its shapes' list positions too (``check_makers_positions``)."""
     try:
         page = checked_page(document, kind=DASHBOARD, surface_id=surface_id, where=DOCUMENT_WHERE)
     except PageRefused as refused:
@@ -120,6 +132,8 @@ def checked_document(
         check_allowed(db, workspace_id, feeds, agent_id=agent_id)
     except FeedRefused as refused:
         raise PageProblem(UNFIT, refused.message) from None
+    if maker:
+        check_makers_positions(feeds)
     return CheckedVersion(document=page.document, feeds=feeds)
 
 
@@ -164,18 +178,20 @@ def checked_version(
     note: Optional[str] = None,
     *,
     agent_id: Optional[int] = None,
+    maker: bool = False,
 ) -> CheckedVersion:
     """``document`` as a version of the dashboard ``dashboard_id`` that passed every check, in the module
-    docstring's order; 422 with the sentence of the first that fails."""
+    docstring's order; 422 with the sentence of the first that fails. ``maker``: as ``checked_document``."""
     check_note(note)
-    checked = checked_document(db, workspace_id, document, dashboard_surface_id(dashboard_id), agent_id=agent_id)
+    checked = checked_document(db, workspace_id, document, dashboard_surface_id(dashboard_id), agent_id=agent_id,
+                               maker=maker)
     check_tool_feed_limit(db, workspace_id, dashboard_id, checked.feeds)
     check_datasource_feed_limit(db, workspace_id, dashboard_id, checked.feeds)
     return checked
 
 
 __all__ = [
-    "CheckedVersion", "NOTE_TOO_LONG", "OVER_THE_LIMIT", "check_note", "check_tool_feed_limit", "checked_document",
+    "CheckedVersion", "NOTE_TOO_LONG", "OVER_THE_LIMIT", "check_makers_positions", "check_note", "check_tool_feed_limit", "checked_document",
     "checked_version",
     "shown_tool_feeds_elsewhere", "tool_feeds_in",
 ]

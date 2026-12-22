@@ -27,6 +27,7 @@ from services.dashboards.audit import (
     DASHBOARD_CHANGED, DASHBOARD_DELETED, DASHBOARD_MADE, audit, versions_named,
 )
 from services.dashboards.checks import checked_version
+from services.dashboards.makers import maker_of
 from services.dashboards.versions import store_version
 from services.module_host.module_pages import UNFIT, PageCaller, PageProblem
 
@@ -96,6 +97,7 @@ def make_dashboard(db: Session, caller: PageCaller, new: NewDashboard) -> Dict[s
         new.document,
         new.note,
         agent_id=calling_agent_id_of(caller),
+        maker=maker_of(caller) is not None,
     )
     made = now()
     dashboard = Dashboard(id=dashboard_id, workspace_id=caller.workspace_id, title=title, described_as=described_as,

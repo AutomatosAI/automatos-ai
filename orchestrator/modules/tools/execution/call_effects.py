@@ -35,7 +35,7 @@ Stdlib only.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Sequence, Tuple
 
 STATUS_MOVE = "update_task_status"
 CARD_EDIT = "update_task"
@@ -119,6 +119,7 @@ NOT_A_STANDING_RULE = "not_a_standing_rule"
 # turn's parts all import it): a link was handed over and nothing is connected yet, so the call
 # backs no "connected" (claims_backed) and its receipt says so (receipts).
 CONNECT_APP = "platform_connect_app"
+SANDBOX_EXEC = "sandbox_exec"
 SIGN_IN_NEEDED = "sign_in_needed"
 SIGN_IN_LINK_ONLY = "sign-in link given, not connected yet"
 # The connect card is also drawn for an assignment of an app the workspace has not connected
@@ -138,6 +139,32 @@ def answers_in(result: Any) -> List[Dict[str, Any]]:
         found += layer
         layer = [answer.get(key) for answer in layer for key in _ENVELOPES]
     return found
+
+
+def is_sandbox_exec(action: Any) -> bool:
+    """Whether ``action`` is ``sandbox_exec`` (direct or ``platform_sandbox_exec``, never a slug)."""
+    raw = str(action or "").strip()
+    if raw != raw.lower():
+        return False
+    return raw.removeprefix("platform_") == SANDBOX_EXEC
+
+
+def command_failed(action: Any, result: Any) -> bool:
+    """Whether a ``sandbox_exec`` result reports a non-zero command exit (direct or wrapped)."""
+    if not is_sandbox_exec(action) or not isinstance(result, dict):
+        return False
+    return any(answer.get("command_succeeded") is False for answer in answers_in(result))
+
+
+def command_exit_reason(action: Any, answers: Sequence[Dict[str, Any]]) -> str:
+    """Exit-code failure text for a refused ``sandbox_exec`` answer, else ''."""
+    if not is_sandbox_exec(action):
+        return ""
+    for answer in answers:
+        code = answer.get("exit_code")
+        if answer.get("command_succeeded") is False and isinstance(code, int) and not isinstance(code, bool):
+            return f"command exited with code {code}"
+    return ""
 
 
 def what_it_said(result: Any) -> str:
@@ -209,6 +236,6 @@ def call_params(tool_name: str, tool_args: Dict[str, Any]) -> Dict[str, Any]:
     return {k: v for k, v in tool_args.items() if k not in ("action", "name", "params")}
 
 
-__all__ = ["APP_CONNECTED", "ASSIGN_APP", "CONNECT_APP", "DOCUMENT_MAKES", "GIVEN_AGAIN", "MAKE_REFUSED", "NOT_A_STANDING_RULE", "REVIEWED_BY_YOU", "RUNS_AGAIN_SAID",
+__all__ = ["APP_CONNECTED", "ASSIGN_APP", "CONNECT_APP", "DOCUMENT_MAKES", "GIVEN_AGAIN", "MAKE_REFUSED", "NOT_A_STANDING_RULE", "REVIEWED_BY_YOU", "RUNS_AGAIN_SAID", "SANDBOX_EXEC",
            "SENT_BACK_SAID", "SIGN_IN_LINK_ONLY", "SIGN_IN_NEEDED", "STATUS_IGNORED_SAID", "STATUS_WORDS", "STEPS_CHECKED", "STEPS_UNCHECKED", "answers_in", "call_effects",
-           "call_params", "done_effects", "refused_effects", "result_effects", "what_it_said"]
+           "call_params", "command_exit_reason", "command_failed", "done_effects", "is_sandbox_exec", "refused_effects", "result_effects", "what_it_said"]

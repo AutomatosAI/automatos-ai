@@ -63,8 +63,11 @@ def _payload(result: Any) -> Dict[str, Any]:
     return raw if isinstance(raw, dict) else result
 
 
-def _failed(result: Any) -> bool:
-    return isinstance(result, dict) and (result.get("success") is False or result.get("successful") is False)
+def _failed(result: Any, action: str = "") -> bool:
+    from .call_effects import command_failed
+
+    return (isinstance(result, dict) and (result.get("success") is False or result.get("successful") is False)) \
+        or command_failed(action, result)
 
 
 def _registered_level(action: str) -> Optional[str]:
@@ -140,8 +143,8 @@ def account_of(outcomes: Sequence[Outcome]) -> str:
     asks = [line for line in asked if line]
     settled = [outcome for outcome, line in zip(outcomes, asked) if line is None]
     changes = [_line(action, _payload(result)) for action, _params, result in settled
-               if not _failed(result) and not is_read(action)]
-    failed = sum(1 for _action, _params, result in settled if _failed(result))
+               if not _failed(result, action) and not is_read(action)]
+    failed = sum(1 for action, _params, result in settled if _failed(result, action))
     if not changes and asks:
         return _waiting(asks, failed)
     if not changes:
