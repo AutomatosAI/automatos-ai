@@ -166,7 +166,7 @@ describe('the audit log in words', () => {
     render(<AuditPane />)
     const rows = screen.getAllByRole('row').slice(1)
     expect(within(rows[0]).getByText('Agent')).toBeInTheDocument()
-    expect(within(rows[0]).getByText('Board task 42')).toBeInTheDocument()
+    expect(within(rows[0]).getByText('Ticket 42')).toBeInTheDocument()
     expect(within(rows[1]).getByText('User')).toBeInTheDocument()
     expect(within(rows[1]).getByText('Scout')).toBeInTheDocument()
     expect(screen.queryByText(/board_task:42/)).not.toBeInTheDocument()
