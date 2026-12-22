@@ -106,6 +106,10 @@ on:
       - "frontend/components/settings/sections/themes/**"
       - "frontend/components/settings/sections/modules/**"
       - "frontend/components/settings/sections/cloud-sync/**"
+      - "frontend/components/changes/**"
+      - "frontend/lib/changes/**"
+      - "frontend/lib/api/changes.ts"
+      - "frontend/components/settings/sections/phones-devices/**"
       - "frontend/components/ui/theme-toggle.tsx"
       - "frontend/components/shared/**"
       - "frontend/lib/theme-host/**"
@@ -148,6 +152,9 @@ on:
       - "orchestrator/api/module_records.py"
       - "orchestrator/api/module_pages.py"
       - "orchestrator/api/menu.py"
+      - "orchestrator/api/changes*.py"
+      - "orchestrator/api/approver_keys.py"
+      - "orchestrator/services/changes/**"
       - "orchestrator/services/themes/**"
       - "orchestrator/services/module_host/**"
       - "orchestrator/services/described_pages/**"
@@ -198,6 +205,10 @@ on:
       - "frontend/components/settings/sections/themes/**"
       - "frontend/components/settings/sections/modules/**"
       - "frontend/components/settings/sections/cloud-sync/**"
+      - "frontend/components/changes/**"
+      - "frontend/lib/changes/**"
+      - "frontend/lib/api/changes.ts"
+      - "frontend/components/settings/sections/phones-devices/**"
       - "frontend/components/ui/theme-toggle.tsx"
       - "frontend/components/shared/**"
       - "frontend/lib/theme-host/**"
@@ -240,6 +251,9 @@ on:
       - "orchestrator/api/module_records.py"
       - "orchestrator/api/module_pages.py"
       - "orchestrator/api/menu.py"
+      - "orchestrator/api/changes*.py"
+      - "orchestrator/api/approver_keys.py"
+      - "orchestrator/services/changes/**"
       - "orchestrator/services/themes/**"
       - "orchestrator/services/module_host/**"
       - "orchestrator/services/described_pages/**"
@@ -565,13 +579,16 @@ jobs:
       # page (specs/module-page.spec.ts). It adds a module's package to the lane's one backend and switches it
       # on, which changes the menu every other spec's tab reads, so it runs after the specs above, one test at
       # a time on one browser, with its own output folders. It runs when the specs above failed too.
-      - name: Run the module page spec
+      #
+      # PRD-316: a change signed with a passkey (specs/signed-change.spec.ts) runs here too. It adds an Executor
+      # to the lane's one workspace, and only Chromium can stand in for a person's passkey.
+      - name: Run the module page and signed change specs
         if: ${{ !cancelled() && steps.specs.outcome != 'skipped' }}
         working-directory: e2e/browser
         env:
           E2E_APP_URL: http://localhost:3000
           PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report-modules
-        run: npx playwright test --grep "@modules" --project=chromium --workers=1 --output=test-results-modules
+        run: npx playwright test --grep "@modules|@changes" --project=chromium --workers=1 --output=test-results-modules
 
       # PRD-261 B-03h: the kit, for its CLI, at the ref the package job packs from, installed as the
       # package job installs it (npm at the kit's version, its lockfile, no install scripts); nothing
