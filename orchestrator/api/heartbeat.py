@@ -27,6 +27,7 @@ from core.security.web_access import resolve_outbound_async
 from core.models import Agent
 from modules.proactive.heartbeats import HEARTBEAT_MODES, MODE_KEY, heartbeat_mode, stated_mode
 from services.heartbeat_history import RUN_NOW_LIMIT, RUN_NOW_LIMITER_LABEL  # noqa: F401 (the route's names)
+from services.mission_owner_names import DELETED_AGENT
 
 logger = logging.getLogger(__name__)
 
@@ -361,14 +362,19 @@ def _get_heartbeat_analytics_today(db, ws_id, today_start):
 
 
 def _get_heartbeat_analytics_recent(db, ws_id, yesterday_start):
-    """Latest 20 heartbeat results since `yesterday_start`."""
+    """Latest 20 heartbeat results since `yesterday_start`, each with the name of its agent or of the workspace."""
     # Recent events (last 24h)
     recent = db.execute(
         text("""
-            SELECT id, source_type, source_id, status, tokens_used, created_at
-            FROM heartbeat_results
-            WHERE workspace_id = :ws_id AND created_at >= :start
-            ORDER BY created_at DESC
+            SELECT hr.id, hr.source_type, hr.source_id, hr.status, hr.tokens_used, hr.created_at,
+                   CASE WHEN hr.source_type = 'agent' THEN a.name ELSE w.name END AS source_name
+            FROM heartbeat_results hr
+            LEFT JOIN workspaces w ON w.id = hr.workspace_id
+            LEFT JOIN agents a ON hr.source_type = 'agent'
+                AND CAST(a.id AS text) = hr.source_id
+                AND (a.workspace_id = hr.workspace_id OR a.workspace_id IS NULL)
+            WHERE hr.workspace_id = :ws_id AND hr.created_at >= :start
+            ORDER BY hr.created_at DESC
             LIMIT 20
         """),
         {"ws_id": ws_id, "start": yesterday_start}
@@ -405,6 +411,8 @@ def get_heartbeat_analytics(
                     "id": r.id,
                     "source_type": r.source_type,
                     "source_id": r.source_id,
+                    # PRD-315 2.7: what the page shows; an agent that is gone has no name to read.
+                    "source_name": r.source_name or (DELETED_AGENT if r.source_type == "agent" else None),
                     "status": r.status,
                     "tokens_used": r.tokens_used,
                     "created_at": r.created_at.isoformat() if r.created_at else None,
@@ -413,8 +421,9 @@ def get_heartbeat_analytics(
             ],
         }
     except Exception as e:
-        logger.error("Failed to get heartbeat analytics: %s", e)
-        return {"today": {"total_heartbeats": 0, "total_tokens": 0}, "recent_events": []}
+        # PRD-315 3.5: a failed read is an error, never zero heartbeats.
+        logger.exception("Failed to get heartbeat analytics")
+        raise HTTPException(500, "Heartbeat figures could not be read") from e
 
 
 # ── PRD-72: Activity Command Centre Endpoints ─────────────────────

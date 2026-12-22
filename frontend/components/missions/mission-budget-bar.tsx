@@ -48,6 +48,10 @@ const STATUS_STYLES: Record<BudgetStatus, { bar: string; text: string; bg: strin
   },
 }
 
+/** A finished mission spends nothing more: its bar is a record, in no warning colour (PRD-315 2.17). */
+const FINISHED_STATES: ReadonlySet<string> = new Set(['completed', 'cancelled', 'failed'])
+const FINISHED_STYLES = { bar: 'bg-muted-foreground/50', text: 'text-foreground', bg: '' }
+
 /** What the banner says. F153: a paused mission says why. F247: a failed one says
  *  why too, and that Retry runs its failed steps again with the same plan. */
 function bannerText(missionState: string | undefined, status: BudgetStatus, stopDetail?: string | null): string {
@@ -69,18 +73,20 @@ export function MissionBudgetBar({
   isResuming,
   className,
 }: MissionBudgetBarProps) {
+  const finished = FINISHED_STATES.has(missionState ?? '')
   const { percentage, status, styles } = useMemo(() => {
     const pct = tokenBudgetEstimate > 0
       ? Math.round((tokensUsed / tokenBudgetEstimate) * 100)
       : 0
     const s = getBudgetStatus(pct)
-    return { percentage: pct, status: s, styles: STATUS_STYLES[s] }
-  }, [tokensUsed, tokenBudgetEstimate])
+    return { percentage: pct, status: s, styles: finished ? FINISHED_STYLES : STATUS_STYLES[s] }
+  }, [tokensUsed, tokenBudgetEstimate, finished])
 
   const isPaused = missionState === 'paused'
   // F247: a failed mission is retried from here, through the same Resume.
   const isFailed = missionState === 'failed'
   const stopped = isPaused || isFailed
+  const warns = !finished && status !== 'healthy'
 
   return (
     <div className={cn('space-y-2', styles.bg && `rounded-lg border p-3 ${styles.bg}`, className)}>
@@ -88,10 +94,10 @@ export function MissionBudgetBar({
       <div className="flex items-center justify-between text-xs">
         <div className="flex items-center gap-1.5">
           <Coins className={cn('w-3.5 h-3.5', styles.text)} />
-          <span className="text-muted-foreground">Token Budget</span>
+          <span className="text-muted-foreground">{finished ? 'Tokens used' : 'Token Budget'}</span>
         </div>
         <span className={cn('font-mono font-medium', styles.text)}>
-          {tokensUsed.toLocaleString()} / {tokenBudgetEstimate.toLocaleString()} ({percentage}%)
+          {tokensUsed.toLocaleString()} {finished ? 'of an estimated' : '/'} {tokenBudgetEstimate.toLocaleString()} ({percentage}%)
           <span className="ml-2 text-muted-foreground">
             ~${((tokensUsed / 1_000_000) * 4).toFixed(2)}
           </span>
@@ -109,7 +115,7 @@ export function MissionBudgetBar({
       {/* Warning banner + resume button. F153: a paused mission says why. The
           budget is spend in dollars (a Claude Code session's tokens cost
           nothing), so a budget pause can come at any token percentage. */}
-      {(stopped || status === 'warning' || status === 'critical' || status === 'exceeded') && (
+      {(stopped || warns) && (
         <div className="flex items-center justify-between gap-2">
           <div className={cn('flex items-center gap-1.5 text-[11px]', stopped ? 'text-warning' : styles.text)}>
             <AlertTriangle className="w-3 h-3 shrink-0" />

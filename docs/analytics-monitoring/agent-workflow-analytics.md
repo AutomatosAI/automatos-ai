@@ -282,7 +282,7 @@ Sources: [frontend/hooks/use-unified-analytics.ts:12-14](), [frontend/hooks/use-
 | `/api/heartbeat/analytics` | GET | Today's heartbeat successes, errors, and token counts [frontend/components/analytics/analytics-overview.tsx:34]() |
 | `/api/channels/analytics` | GET | Message volume per platform (Slack, Telegram, etc.) [frontend/components/analytics/analytics-overview.tsx:46]() |
 | `/api/analytics/chart/generate` | POST | NL-to-Chart generation using Pandas/AI [frontend/components/analytics/analytics-pandas-chart.tsx:37]() |
-| `/api/analytics/dashboard/success-rate` | GET | Get agent success rate percentage with trend (UNION: workflows + missions) [orchestrator/api/analytics_real.py:76]() |
+| `/api/analytics/dashboard/success-rate` | GET | Mission success rate (completed out of finished) with a 7-day trend [orchestrator/api/analytics_real.py:76]() |
 | `/api/analytics/slos` | GET | The three tracked SLOs for this workspace: tool-call success rate, board-dispatch p95 latency, and board-event freshness [orchestrator/api/analytics_real.py:135]() |
 | `/api/analytics/substrate-health` | GET | Get the health status of core platform primitives [orchestrator/api/analytics_real.py:160]() |
 | `/api/kpi/cost-tracker` | GET | Period spend, daily trend, top 3 agents by cost [orchestrator/api/kpi_api.py:44]() |

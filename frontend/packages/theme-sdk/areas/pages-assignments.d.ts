@@ -16,6 +16,7 @@ import type { DisplayState, Retry } from './proactive'
 export type MissionRunState =
   | 'pending'
   | 'planning'
+  | 'replanning'
   | 'awaiting_approval'
   | 'running'
   | 'paused'
