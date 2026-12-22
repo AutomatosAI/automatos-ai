@@ -496,6 +496,13 @@ def _account_waits(db: Session, user_id: int) -> bool:
     return True
 
 
+def _owner_leaves(db: Session, owner_id: Optional[int], workspace_id: UUID) -> tuple[bool, Optional[str]]:
+    """Whether the owner's account goes with the workspace, and then its sign-in id."""
+    if owner_id is None or not _owner_has_nothing_left(db, owner_id, workspace_id) or _account_waits(db, owner_id):
+        return False, None
+    return True, _resolve_owner_clerk_id(db, owner_id)
+
+
 def delete_account_with_nothing_left(user_id: int) -> bool:
     """The account of somebody whose last workspace was purged while a legal hold kept them. Whether nothing is left
     to do: one who is in a workspace again keeps their account."""
@@ -572,8 +579,7 @@ def _purge_sql_and_commit(
     if purge_waits(db, workspace_id, result):  # a hold that was placed since the first step asked
         return False, None
 
-    owner_leaves = _owner_has_nothing_left(db, ws.owner_id, workspace_id) and not _account_waits(db, ws.owner_id)
-    clerk_uid = _resolve_owner_clerk_id(db, ws.owner_id) if owner_leaves else None
+    owner_leaves, clerk_uid = _owner_leaves(db, ws.owner_id, workspace_id)
     service_users = _key_service_users(db, workspace_id)
     _scrub_credential_audit_logs(db, workspace_id)
     result.rows_deleted = _delete_rows(db, workspace_id)
@@ -600,7 +606,7 @@ def _purge_sql_and_commit(
         result.skipped_reason = WORKSPACE_NOT_FOUND
         return False, None
     _delete_key_service_users(db, service_users, result)
-    if owner_leaves and ws.owner_id is not None:
+    if owner_leaves:
         _delete_person(db, ws.owner_id, result)
     if audit_rows := close_workspace(db, workspace_id):  # last: the steps above may write a row
         result.rows_deleted["audit_logs"] = audit_rows
