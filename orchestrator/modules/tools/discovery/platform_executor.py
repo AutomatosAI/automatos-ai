@@ -10,7 +10,7 @@ All queries are workspace-scoped for multi-tenant isolation.
 
 import json
 import logging
-from typing import Any, Callable, Dict, NamedTuple, Optional, Union
+from typing import Any, Callable, Dict, List, NamedTuple, Optional, Union
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -336,7 +336,7 @@ logger = logging.getLogger(__name__)
 # tool assignment / heartbeat. The CI audit-grep gate enforces this.
 # ---------------------------------------------------------------------------
 
-from core.security.bypass_audit import record_bypass  # noqa: E402
+from core.security.bypass_audit import record_bypasses  # noqa: E402
 from modules.tools.execution.action_rows import records_a_direct_call  # noqa: E402
 from core.security.hierarchy_permissions import (  # noqa: E402
     can_actor_modify,
@@ -874,6 +874,7 @@ class PlatformActionExecutor:
         time); the rate limit and the handler run on the loop. Every step decides as before, in
         the same order."""
         action_def, full_autonomy = cleared.action_def, cleared.full_autonomy
+        passed_over: List[Any] = []  # the hierarchy's rules this call may pass over, recorded once it runs
 
         # PRD-140 Phase 1 — hierarchy permission check. Runs before the
         # rate limiter so denied calls don't spend rate-limit budget.
@@ -885,7 +886,7 @@ class PlatformActionExecutor:
             target_spec = _HIERARCHY_TARGETS.get(action_name)
             if target_spec is not None:
                 denied = await run_in_threadpool(
-                    self._hierarchy_denial, action_name, params, caller_context, action_def, target_spec,
+                    self._hierarchy_denial, action_name, params, caller_context, action_def, target_spec, passed_over,
                 )
                 if denied is not None:
                     return denied
@@ -900,6 +901,8 @@ class PlatformActionExecutor:
 
         params = await run_in_threadpool(self._server_params, action_name, params, caller_context, full_autonomy)
         params = _with_room_handoff_grant(action_name, params, caller_context, cleared.approved_via_grant_id)
+        if passed_over:
+            await run_in_threadpool(record_bypasses, self.db, passed_over, workspace_id=self.workspace_id, tool=action_name)
         return await self._run_handler(action_name, params, cleared, handler)
 
     def _hierarchy_denial(
@@ -909,9 +912,11 @@ class PlatformActionExecutor:
         caller_context: Optional[Dict[str, Any]],
         action_def: Any,
         target_spec: tuple,
+        passed_over: List[Any],
     ) -> Optional[Dict[str, Any]]:
         """PRD-140 Phase 1: the hierarchy check over every target the call names, in the
-        threadpool (F105). The refusal for the first target the actor may not change, else None."""
+        threadpool (F105). The refusal for the first target the actor may not change, else None.
+        Each decision that passes a rule over is put in ``passed_over``."""
         target_type, target_param = target_spec
         actor_id_raw = params.get("_agent_id") if isinstance(params, dict) else None
         # A bulk call carries its targets as ``<target_param>s`` (e.g.
@@ -940,6 +945,7 @@ class PlatformActionExecutor:
         for idx, target_id_raw in enumerate(target_ids_raw, 1):
             denied = self._hierarchy_check(
                 action_name, action_def, caller_context, target_type, actor_id, target_id_raw, (idx, n_targets),
+                passed_over,
             )
             if denied is not None:
                 return denied
@@ -954,6 +960,7 @@ class PlatformActionExecutor:
         actor_id: Optional[int],
         target_id_raw: Any,
         place: tuple,
+        passed_over: List[Any],
     ) -> Optional[Dict[str, Any]]:
         """One target's hierarchy decision: the refusal, or None when the actor may change it.
         ``place``: (this target's number, how many the call names), for the log."""
@@ -1001,7 +1008,8 @@ class PlatformActionExecutor:
             }
         if not decision.allowed:
             return _hierarchy_refusal(action_name, actor_id, target_type, place, decision)
-        record_bypass(self.db, decision=decision, workspace_id=self.workspace_id, tool=action_name)
+        if decision.bypass:
+            passed_over.append(decision)
         return None
 
     async def _rate_limited(

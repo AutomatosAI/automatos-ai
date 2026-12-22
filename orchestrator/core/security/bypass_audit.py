@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 from uuid import UUID
 
 from core.security.hierarchy_permissions import PermissionDecision
@@ -32,20 +32,19 @@ def _target(decision: PermissionDecision) -> Optional[str]:
     return named if _ID.fullmatch(named) else None
 
 
-def record_bypass(db: Any, *, decision: PermissionDecision, workspace_id: UUID | str, tool: str) -> None:
-    """Record one allowed bypass by ``tool``. Nothing when the hierarchy itself allowed the call. The caller
-    commits. A savepoint keeps a failure here from undoing the caller's work."""
-    if not decision.bypass:
-        return
+def record_bypasses(db: Any, decisions: Sequence[PermissionDecision], *, workspace_id: UUID | str, tool: str) -> None:
+    """Record what ``tool`` is about to do past the hierarchy, once every other check has let it through. The
+    caller commits. A savepoint keeps a failure here from undoing the caller's work."""
     try:
         with db.begin_nested():
-            AuditService(db).add(
-                workspace_id, None, BYPASSED, resource_type=decision.target_type, resource_id=_target(decision),
-                details={"change_type": decision.change_type, "reason": decision.reason, "tool": tool,
-                         "agent_id": decision.actor_agent_id})
+            for decision in decisions:
+                AuditService(db).add(
+                    workspace_id, None, BYPASSED, resource_type=decision.target_type, resource_id=_target(decision),
+                    details={"change_type": decision.change_type, "reason": decision.reason, "tool": tool,
+                             "agent_id": decision.actor_agent_id})
     except Exception:
-        logger.exception("[bypass_audit] a bypass by agent %s was not recorded", decision.actor_agent_id)
+        logger.exception("[bypass_audit] what %s did past the hierarchy was not recorded", tool)
         audit_failures.note(str(workspace_id), BYPASSED)
 
 
-__all__ = ["BYPASSED", "record_bypass"]
+__all__ = ["BYPASSED", "record_bypasses"]
