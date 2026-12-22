@@ -121,26 +121,30 @@ def check(row: Mapping[str, Any], keys: Mapping[str, Key]) -> str:
     """What the row's own values say about it. Whether it is one of the rows there should be is the seals' work."""
     if row["event_id"] is None or row["actor_digest"] is None or row["content_digest"] is None:
         return NOT_SIGNED if row["signature"] is None else ALTERED
-    if not all(_part_holds(row, part, keys) for part in PARTS):
+    parts = {_part(row, part, keys) for part in PARTS}
+    if ALTERED in parts:
         return ALTERED
     if row["signature"] is None:
-        return NOT_SIGNED
-    if row["key_id"] not in keys:
+        return NOT_SIGNED if KEY_UNKNOWN not in parts else KEY_UNKNOWN
+    if row["key_id"] not in keys or KEY_UNKNOWN in parts:
         return KEY_UNKNOWN
     return INTACT if is_signed_by(keys, row["key_id"], row_hash(row), row["signature"]) else ALTERED
 
 
-def _part_holds(row: Mapping[str, Any], part: str, keys: Mapping[str, Key]) -> bool:
-    """The part is what its digest says, or it was emptied by an erasure that signed for it."""
+def _part(row: Mapping[str, Any], part: str, keys: Mapping[str, Key]) -> str:
+    """Whether the part is what its digest says, or was emptied by an erasure that signed for it."""
     salt = row[f"{part}_salt"]
     if not row[f"{part}_erased"]:
-        return salt is not None and part_digest(row, PARTS[part], salt) == row[f"{part}_digest"]
+        holds = salt is not None and part_digest(row, PARTS[part], salt) == row[f"{part}_digest"]
+        return INTACT if holds else ALTERED
     if salt is not None or any(row[name] not in (None, {}) for name in PARTS[part]):
-        return False
-    if row["signature"] is None and row[f"{part}_mark"] is None:
-        return True  # an install with no key can sign neither
-    name, _, given = (row[f"{part}_mark"] or "").partition(":")
-    return is_signed_by(keys, name, _erased(row, part), given)
+        return ALTERED
+    if row[f"{part}_mark"] is None:  # an install with no key can sign neither the row nor the mark
+        return INTACT if row["signature"] is None else ALTERED
+    name, _, given = row[f"{part}_mark"].partition(":")
+    if name not in keys:
+        return KEY_UNKNOWN
+    return INTACT if is_signed_by(keys, name, _erased(row, part), given) else ALTERED
 
 
 __all__ = [

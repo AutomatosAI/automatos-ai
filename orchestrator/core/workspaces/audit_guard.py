@@ -26,7 +26,7 @@ ERASABLE = (
     "user_id", "ip_address", "user_agent", "actor_erased", "actor_salt", "actor_mark",
     "resource_id", "resource_name", "details", "content_erased", "content_salt", "content_mark",
 )
-DIGESTS = ("event_id", "actor_salt", "actor_digest", "content_salt", "content_digest")
+DIGESTS = ("event_id", "actor_salt", "actor_digest", "actor_mark", "content_salt", "content_digest", "content_mark")
 
 REFUSE = f"""
 CREATE OR REPLACE FUNCTION {FUNCTION}() RETURNS trigger LANGUAGE plpgsql AS $guard$
