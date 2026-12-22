@@ -22,6 +22,8 @@ import { Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { DialogFooter } from '@/components/ui/dialog'
 import {
+  endpointInputType,
+  endpointIsOptional,
   endpointLabel,
   endpointNote,
   endpointPlaceholder,
@@ -109,6 +111,8 @@ export function ApiKeyForm({ fixedProvider: provider, header, onSaved, onCancel 
           workspaceIdId={`${ids}-workspace-id`}
           endpointHint={endpointHint}
           endpointLabel={endpointLabel(registry, provider)}
+          endpointType={endpointInputType(registry, provider)}
+          endpointOptional={endpointIsOptional(registry, provider)}
           endpointNote={endpointNote(registry, provider)}
           endpoint={endpoint}
           onEndpointChange={setEndpoint}

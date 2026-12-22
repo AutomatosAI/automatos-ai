@@ -171,8 +171,15 @@ export function TelemetryDatasourceRow({
               {ds.credential_name ?? `Credential #${ds.credential_id}`} ({sourceKindBadge(ds.credential_source_kind)})
             </Link>
           ) : (
-            <span className="rounded bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground">{ds.auth_mode}</span>
+            <span className="rounded bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
+              {ds.auth_mode === 'none'
+                ? 'Auth: None (Local)'
+                : `Auth: ${ds.auth_mode}`}
+            </span>
           )}
+          <span className="rounded bg-muted px-1.5 py-0.5 text-[10.5px] text-muted-foreground">
+            Read-only
+          </span>
           {!ds.is_enabled && (
             <span className="rounded bg-secondary px-1.5 py-0.5 text-[10.5px] text-warning-ink">
               Disabled

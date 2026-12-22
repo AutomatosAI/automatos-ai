@@ -75,6 +75,8 @@ class SmartChatIntegration:
         attachment_ids: Optional[List[str]] = None,
         model_id: Optional[str] = None,
         viewer_subject_id: Optional[str] = None,
+        driving_user_id: Optional[int] = None,
+        is_super_admin: bool = False,
         llm_manager: Any = None,
     ) -> OrchestratedRequest:
         """
@@ -94,6 +96,9 @@ class SmartChatIntegration:
             model_id: PRD-127 model identifier for vision capability check
             viewer_subject_id: PRD-206 S7 — the driving human
                 (``user:{users.id}``) for the Q7 private-scope recall guard
+            driving_user_id: PRD-312 US-312-01 — driving human's internal user id
+                for workspace-role module visibility filtering
+            is_super_admin: PRD-312 US-312-01 — True only when driving principal is super_admin
             llm_manager: PRD-285 §5.5 — the turn's manager; the prompt is sized to
                 its model's window, output budget and tools
 
@@ -108,6 +113,8 @@ class SmartChatIntegration:
             attachment_ids=attachment_ids,
             model_id=model_id,
             viewer_subject_id=viewer_subject_id,
+            driving_user_id=driving_user_id,
+            is_super_admin=is_super_admin,
             llm_manager=llm_manager,
         )
 

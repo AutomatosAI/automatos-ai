@@ -53,6 +53,21 @@ describe('useRoomSend', () => {
     expect(result).toEqual({ sent: false, error: 'Only members can write here.' })
   })
 
+  it('sends nothing while a message is going out, also through a function held from before it', async () => {
+    const { hook } = await sendWith({ kind: 'refused', status: 403, message: 'No.' })
+    postRoomMessage.mockClear()
+    postRoomMessage.mockReturnValueOnce(new Promise(() => undefined))
+    const heldFromBefore = hook.result.current.send
+    act(() => {
+      void hook.result.current.send(INPUT)
+    })
+    await act(async () => {
+      expect(await heldFromBefore({ text: 'My answers', mentions: [] })).toEqual({ sent: false, error: null })
+    })
+    expect(postRoomMessage).toHaveBeenCalledTimes(1)
+    expect(hook.result.current.own?.text).toBe(INPUT.text)
+  })
+
   it('shows the pending message at once, remembering the messages held', () => {
     postRoomMessage.mockReturnValueOnce(new Promise(() => undefined))
     const hook = renderHook(() => useRoomSend('room-1', async () => undefined, HELD))

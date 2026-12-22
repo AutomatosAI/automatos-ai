@@ -38,6 +38,7 @@ from services.dashboards.feed_states import (
 from services.dashboards.feeds.definition import KIND_AUTOMATOS, KIND_DATASOURCE, KIND_TOOL, Feed
 from services.dashboards.feeds.describe import describe
 from services.dashboards.feeds.problem import STATUS_UNAVAILABLE
+from services.dashboards.makers import maker_of
 from services.dashboards.telemetry.runner import run_datasource_feed
 from services.dashboards.trial import note_for, record_trial, too_many_tries, trial_left
 from services.dashboards.view_reads import automatos_outcome, module_outcome
@@ -59,7 +60,8 @@ def check_draft(db: Session, caller: PageCaller, document: Any, dashboard_id: Op
     surface_id = DRAFT_SURFACE_ID
     if dashboard_id is not None:
         surface_id = dashboard_surface_id(managed_dashboard(db, caller, dashboard_id).id)
-    return checked_document(db, caller.workspace_id, document, surface_id, agent_id=calling_agent_id_of(caller))
+    return checked_document(db, caller.workspace_id, document, surface_id, agent_id=calling_agent_id_of(caller),
+                            maker=maker_of(caller) is not None)
 
 
 def admit_draft_feed(db: Session, caller: PageCaller, feed: Feed) -> bool:

@@ -201,9 +201,10 @@ on:
         default: false
 
 concurrency:
-  # A media-assets run has its own group: GitHub keeps one pending run per group,
-  # so sharing main's would let it replace a queued publish, or be replaced by one.
-  group: ${{ github.workflow }}-${{ github.ref }}${{ inputs.media_assets && '-media-assets' || '' }}
+  # Media-assets and weekly schedule runs each have their own group: GitHub keeps one
+  # pending run per group, so sharing main's would let a push replace a queued publish
+  # or uncached OS rebuild, or be replaced by one.
+  group: ${{ github.workflow }}-${{ github.ref }}${{ inputs.media_assets && '-media-assets' || '' }}${{ github.event_name == 'schedule' && '-schedule' || '' }}
   # Supersede stale PR builds; never cancel a publish half-way.
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
