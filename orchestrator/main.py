@@ -200,6 +200,7 @@ setup_logging(service="automatos-backend")
 logger = logging.getLogger(__name__)
 
 # API Tracking (in-memory, last 100 calls per endpoint)
+KNOWN_METHODS = frozenset({"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"})
 api_call_stats = defaultdict(lambda: {
     "call_count": 0,
     "total_time": 0,
@@ -1110,11 +1111,12 @@ async def api_tracking_middleware(request, call_next):
     finally:
         # Calculate response time
         response_time = (time.time() - start_time) * 1000  # in ms
-        # Use route template (e.g. /api/agents/{agent_id}) instead of raw path
-        # to avoid unbounded memory growth from path parameters
+        # Use route template (e.g. /api/agents/{agent_id}) instead of raw path,
+        # and collapse unmatched paths so scanner 404s cannot exhaust the cap.
         try:
             route_path = route_template(request.scope)  # with include prefixes (PRD-262 US-008)
-            endpoint = f"{request.method} {route_path or request.url.path}"
+            method = request.method if request.method in KNOWN_METHODS else "OTHER"
+            endpoint = f"{method} {route_path or 'unmatched'}"
 
             # Cap stats dict size to prevent unbounded memory growth
             if endpoint not in api_call_stats and len(api_call_stats) > 500:
