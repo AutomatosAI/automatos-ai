@@ -36,6 +36,11 @@ function numberOf(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) ? value : null
 }
 
+function positiveNumberOf(value: unknown): number | null {
+  const n = numberOf(value)
+  return n !== null && n > 0 ? n : null
+}
+
 function recordOf(raw: unknown): Readonly<Record<string, unknown>> {
   return raw !== null && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}
 }
@@ -47,12 +52,12 @@ export function readPerformance(raw: unknown): PerformanceNumbers {
   return {
     successRate: ranNothing ? null : numberOf(body.success_rate),
     tasksDone: numberOf(body.completed_tasks),
-    averageResponseSeconds: ranNothing ? null : numberOf(body.average_response_time),
+    averageResponseSeconds: ranNothing ? null : positiveNumberOf(body.average_response_time),
     completed: numberOf(body.completed_tasks),
     failed: numberOf(body.failed_tasks),
     totalTokens: numberOf(body.total_tokens_used),
     totalCost: numberOf(body.total_cost),
-    averageTokensPerTask: numberOf(body.average_tokens_per_task),
+    averageTokensPerTask: ranNothing ? null : positiveNumberOf(body.average_tokens_per_task),
     totalRequests: numberOf(body.total_requests),
   }
 }
