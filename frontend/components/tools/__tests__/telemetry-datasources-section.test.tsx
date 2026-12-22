@@ -43,7 +43,16 @@ vi.mock('@/hooks/use-workspace', () => ({
 }))
 
 import { TelemetryDatasourcesSection } from '../telemetry-datasources-section'
+import { ADD_DATASOURCE } from '../developer-copy'
 import { McpServerForm } from '../mcp-server-form'
+import { useTelemetryDatasources } from '../use-telemetry-datasources'
+import { OPEN } from './open-block'
+
+/** The block, open, with its state from the hook the page uses, for someone who may add a datasource. */
+function DatasourcesBlock() {
+  const state = useTelemetryDatasources()
+  return <TelemetryDatasourcesSection state={state} opening={OPEN} onAdd={state.openAddForm} />
+}
 
 describe('TelemetryDatasourcesSection (PRD-309 Wave 2)', () => {
   beforeEach(() => {
@@ -79,7 +88,7 @@ describe('TelemetryDatasourcesSection (PRD-309 Wave 2)', () => {
     })
     dsApi.create.mockResolvedValue({ id: 'ds-cluster' })
 
-    render(<TelemetryDatasourcesSection />)
+    render(<DatasourcesBlock />)
 
     const quickCard = await screen.findByTestId('cluster-prometheus-quick-connect')
     expect(quickCard).toBeInTheDocument()
@@ -134,8 +143,8 @@ describe('TelemetryDatasourcesSection (PRD-309 Wave 2)', () => {
       error: null,
     })
 
-    render(<TelemetryDatasourcesSection />)
-    fireEvent.click(await screen.findByRole('button', { name: /Add Datasource/i }))
+    render(<DatasourcesBlock />)
+    fireEvent.click(await screen.findByRole('button', { name: ADD_DATASOURCE }))
 
     fireEvent.change(screen.getByPlaceholderText('e.g. Prod Prometheus'), { target: { value: 'Prod Prom' } })
     fireEvent.change(screen.getByPlaceholderText('https://prometheus.internal.corp'), {
@@ -202,7 +211,7 @@ describe('TelemetryDatasourcesSection (PRD-309 Wave 2)', () => {
     })
     dsApi.del.mockRejectedValueOnce(conflictErr).mockResolvedValueOnce({ deleted: true, id: 'ds-9', affected_feeds: 1 })
 
-    render(<TelemetryDatasourcesSection />)
+    render(<DatasourcesBlock />)
     const deleteBtn = await screen.findByRole('button', { name: 'Delete Cluster Prom' })
     await act(async () => {
       fireEvent.click(deleteBtn)
@@ -244,8 +253,8 @@ describe('TelemetryDatasourcesSection (PRD-309 Wave 2)', () => {
       },
     ])
 
-    render(<TelemetryDatasourcesSection />)
-    fireEvent.click(await screen.findByRole('button', { name: /Add Datasource/i }))
+    render(<DatasourcesBlock />)
+    fireEvent.click(await screen.findByRole('button', { name: ADD_DATASOURCE }))
 
     const select = screen.getByLabelText('Credential')
     const groups = Array.from(select.querySelectorAll('optgroup')).map((g) => g.getAttribute('label'))
@@ -277,7 +286,7 @@ describe('TelemetryDatasourcesSection (PRD-309 Wave 2)', () => {
     ])
     dsApi.update.mockResolvedValue({ id: 'ds-d7', allow_agent_read: true })
 
-    render(<TelemetryDatasourcesSection />)
+    render(<DatasourcesBlock />)
     expect(await screen.findByText('Dashboards & alerts only (D7)')).toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Edit Enterprise Prom' }))

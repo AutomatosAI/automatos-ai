@@ -8,7 +8,7 @@
  */
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({
@@ -19,7 +19,6 @@ const ws = vi.hoisted(() => ({ role: 'owner', loading: false }))
 const sys = vi.hoisted(() => ({ isAdmin: false }))
 const nav = vi.hoisted(() => ({ params: new URLSearchParams() }))
 const toast = vi.hoisted(() => Object.assign(vi.fn(), { error: vi.fn(), success: vi.fn() }))
-const observers = vi.hoisted(() => [] as Array<(entries: Array<{ isIntersecting: boolean }>) => void>)
 
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
 vi.mock('@/lib/auth-hooks', () => ({ useAuth: () => ({ isLoaded: true, isSignedIn: true }) }))
@@ -33,6 +32,8 @@ vi.mock('@/contexts/role-context', () => {
 vi.mock('next/navigation', () => ({ useSearchParams: () => nav.params }))
 vi.mock('sonner', () => ({ toast }))
 
+import { SHOW_MORE, shownOf } from '@/components/shared/fold/fold-copy'
+import { CATALOGUE_FIRST } from '../catalogue-section'
 import { ToolsDashboard } from '../tools-dashboard'
 import { connectPermission } from '../use-tools-connect'
 import {
@@ -48,6 +49,7 @@ import {
 const CONNECTED_PATH = '/api/tools/connected'
 const FIRST_PAGE = '/api/tools/marketplace?limit=60&offset=0&exclude_connected=true'
 const SECOND_PAGE = '/api/tools/marketplace?limit=60&offset=60&exclude_connected=true'
+const PAGE_SIZE = 60
 const CATALOGUE_SIZE = 70
 
 const GMAIL = {
@@ -127,11 +129,11 @@ async function catalogueCards() {
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
   ws.role = 'owner'
   ws.loading = false
   sys.isAdmin = false
   nav.params = new URLSearchParams()
-  observers.length = 0
   workspaceApps = { apps: [GMAIL], total: 1, needs_connecting: [SLACK_NEEDED] }
   mailMatches = null
   api.get.mockImplementation(async (path: string) => answer(path))
@@ -142,9 +144,6 @@ beforeEach(() => {
   popup = { closed: false, close: () => { popup.closed = true }, location: { href: 'about:blank' } }
   vi.spyOn(window, 'open').mockImplementation(() => popup as unknown as Window)
   vi.stubGlobal('IntersectionObserver', class {
-    constructor(callback: (entries: Array<{ isIntersecting: boolean }>) => void) {
-      observers.push(callback)
-    }
     observe() {}
     unobserve() {}
     disconnect() {}
@@ -214,18 +213,27 @@ describe('the page, top to bottom', () => {
 })
 
 describe('All apps, the catalogue', () => {
-  it('asks the server for 60 at a time without the connected apps, in its order, and the next 60 on scroll', async () => {
-    renderPage()
+  it.each(['studio', 'classic'] as const)(
+    '%s: asks the server for 60 at a time without the connected apps, in its order; Show more draws them, then asks for the next 60',
+    async (variant) => {
+      renderPage(variant)
+      const showMore = () => within(screen.getByTestId('all-apps-more')).getByRole('button', { name: SHOW_MORE })
 
-    expect(await catalogueCards()).toHaveLength(60)
-    expect(getCalls()).toContain(FIRST_PAGE)
-    expect((await catalogueCards())[0]).toHaveAttribute('data-app', 'NOTION')
+      expect(await catalogueCards()).toHaveLength(CATALOGUE_FIRST.grid)
+      expect((await catalogueCards())[0]).toHaveAttribute('data-app', 'NOTION')
+      expect(getCalls()).toContain(FIRST_PAGE)
+      expect(screen.getByTestId('all-apps-more')).toHaveTextContent(shownOf(CATALOGUE_FIRST.grid, CATALOGUE_SIZE))
 
-    act(() => observers[observers.length - 1]([{ isIntersecting: true }]))
+      fireEvent.click(showMore())
+      expect(await catalogueCards()).toHaveLength(PAGE_SIZE)
+      expect(getCalls()).not.toContain(SECOND_PAGE)
 
-    await waitFor(async () => expect(await catalogueCards()).toHaveLength(CATALOGUE_SIZE))
-    expect(getCalls()).toContain(SECOND_PAGE)
-  })
+      fireEvent.click(showMore())
+      await waitFor(async () => expect(await catalogueCards()).toHaveLength(CATALOGUE_SIZE))
+      expect(getCalls()).toContain(SECOND_PAGE)
+      expect(screen.queryByTestId('all-apps-more')).not.toBeInTheDocument()
+    },
+  )
 
   it('draws the top categories as pills and asks the server for the one picked', async () => {
     renderPage()
@@ -575,7 +583,7 @@ describe('the Classic frame', () => {
 
     expect(await screen.findByTestId('your-apps')).toBeInTheDocument()
     expect(await screen.findByTestId('needs-connecting')).toBeInTheDocument()
-    expect(await catalogueCards()).toHaveLength(60)
+    expect(await catalogueCards()).toHaveLength(CATALOGUE_FIRST.grid)
   })
 })
 

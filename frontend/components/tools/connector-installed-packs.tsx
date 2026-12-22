@@ -4,6 +4,8 @@ import { useState } from 'react'
 import { Play, Trash2 } from 'lucide-react'
 
 import type { InstalledPackView } from './connector-types'
+import { ADD_CONNECTOR, NO_CONNECTORS } from './developer-copy'
+import { NoneYet } from './developer-parts'
 
 interface Props {
   packs: InstalledPackView[]
@@ -12,6 +14,8 @@ interface Props {
   onDryRunArgsChange: (value: string) => void
   onDryRun: (pack: InstalledPackView) => void
   onRemove: (name: string) => void
+  /** Opens the form that adds one; null while it is open. */
+  onAdd: (() => void) | null
 }
 
 export function ConnectorInstalledPacks({
@@ -21,6 +25,7 @@ export function ConnectorInstalledPacks({
   onDryRunArgsChange,
   onDryRun,
   onRemove,
+  onAdd,
 }: Props) {
   const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
 
@@ -37,7 +42,7 @@ export function ConnectorInstalledPacks({
     <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
-          Installed Packs ({packs.length})
+          Connectors ({packs.length})
         </h3>
         {packs.length > 0 && (
           <input
@@ -46,12 +51,12 @@ export function ConnectorInstalledPacks({
             value={dryRunArgs}
             onChange={(e) => onDryRunArgsChange(e.target.value)}
             placeholder='Dry-run args JSON e.g. {"owner":"org","repo":"app"}'
-            className="w-72 rounded-md border border-border bg-background px-2 py-1 font-mono text-[11px]"
+            className="w-full rounded-md border border-border bg-background px-2 py-1 font-mono text-[11px] sm:w-72"
           />
         )}
       </div>
       {packs.length === 0 ? (
-        <p className="text-xs text-muted-foreground">No custom connector packs installed yet.</p>
+        <NoneYet text={NO_CONNECTORS} action={ADD_CONNECTOR} onAdd={onAdd} />
       ) : (
         <div className="space-y-2">
           {packs.map((pack) => (

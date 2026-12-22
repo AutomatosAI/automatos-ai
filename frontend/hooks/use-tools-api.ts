@@ -96,7 +96,7 @@ export function nextCatalogueOffset(last: CataloguePage, pages: readonly Catalog
   return last.apps.length === CATALOGUE_PAGE_SIZE && loaded < last.total_apps ? loaded : undefined
 }
 
-/** The catalogue, 60 apps at a time; the page asks for the next 60 as the person scrolls. */
+/** The catalogue, 60 apps at a time; the page asks for the next 60 on Show more. */
 export function useToolsCatalogue(query: CatalogueQuery) {
   const { isLoaded, isSignedIn } = useAuth()
   return useInfiniteQuery({
