@@ -121,7 +121,8 @@ def close_workspace(db: Session, workspace_id: Any) -> int:
         db.execute(text("DELETE FROM audit_receipts WHERE workspace_id = CAST(:ws AS uuid) AND kind <> :closed"),
                    {**ws, "closed": WORKSPACE_CLOSED})
     give_receipt(db, WORKSPACE_CLOSED, workspace_id, first_row_at=first.isoformat() if first else None,
-                 last_row_at=last.isoformat() if last else None, rows=count, last_seal={name: seal[name] for name in ("number", "hash")} if seal else None)
+                 last_row_at=last.isoformat() if last else None, rows=count,
+                 last_seal={name: seal[name] for name in ("number", "hash")} if seal else None)
     return count
 
 
