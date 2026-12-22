@@ -17,6 +17,9 @@ from services.changes.keys import (
 from services.changes.passkeys import NOT_THE_PERSON, WRONG_SITE
 from tests.helpers_prd316 import EXECUTOR, KEYS, PRESENT_ONLY, SITE, SYNCED, Passkey, board, db_session  # noqa: F401
 
+# tests/test_prd261_c1_wire.py holds every route that asks for a recent sign-in.
+APPROVER_KEY_STEP_UP_ROUTES = {("POST", KEYS), ("DELETE", f"{KEYS}/{{key_id}}")}
+
 
 def _body(board, person, key, *, name="Work laptop", seconds=0, workspace=None, subject=None, signed_name=None, **wrong):
     """What the browser sends for a new passkey; each argument is one thing to get wrong."""
@@ -91,9 +94,10 @@ def test_adding_and_removing_a_key_need_a_recent_sign_in_and_reading_does_not():
     from api import approver_keys
     from core.auth.step_up import STEP_UP_MARKER_ATTR
 
-    stepped = {next(iter(route.methods)): any(getattr(d.dependency, STEP_UP_MARKER_ATTR, None) for d in route.dependencies)
-               for route in approver_keys.router.routes}
-    assert stepped == {"GET": False, "POST": True, "DELETE": True}
+    stepped = {(method, route.path) for route in approver_keys.router.routes for method in route.methods
+               if any(getattr(d.dependency, STEP_UP_MARKER_ATTR, None) for d in route.dependencies)}
+    assert stepped == APPROVER_KEY_STEP_UP_ROUTES
+    assert {method for route in approver_keys.router.routes for method in route.methods} == {"GET", "POST", "DELETE"}
 
 
 def test_a_stranger_reads_no_keys(board):

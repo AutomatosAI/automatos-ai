@@ -22,7 +22,7 @@ CODE = ("api", "channels", "consumers", "core", "modules", "services")
 WRITES_A_YES = re.compile(r"""(?:status["']?\s*[:=]\s*|\.status\s*=\s*)(?:GrantStatus\.GRANTED|["']granted["'])""")
 # Each of these was read for PRD-316. None of them can approve a change.
 KNOWN = {
-    "core/services/approval_grants.py": "approval_values refuses a change, and answer_pending_grant never matches one",
+    "core/services/approval_grants.py": "approval_values refuses a change, and answer_pending_grant leaves its card alone",
     "api/approval_grants.py": "an answered question's row, kept in step with answer_pending_grant's statement",
     "modules/tools/execution/tool_grants.py": "gives back a tool call's grant that its own run had used up",
     "services/rooms/approval_followup.py": "reads the cards that were granted; it writes none",

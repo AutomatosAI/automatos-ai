@@ -37,12 +37,12 @@ TICKET, MISSION, PLAYBOOK_RUN, SCHEDULE = "ticket", "mission", "playbook_run", "
 
 
 def _who_let_it_run(db: Session, ticket: BoardTask) -> Optional[int]:
-    granted_by = (db.query(ApprovalGrant.granted_by)
-                  .filter(ApprovalGrant.workspace_id == ticket.workspace_id, ApprovalGrant.kind == KIND_APPROVAL,
-                          ApprovalGrant.subject_type == SUBJECT_BOARD_TASK, ApprovalGrant.subject_id == str(ticket.id),
-                          ApprovalGrant.granted_by.isnot(None), ApprovalGrant.revoked_at.is_(None))
-                  .order_by(ApprovalGrant.id.desc()).limit(1).scalar())
-    actor = str(granted_by or "")
+    said_yes = (db.query(ApprovalGrant.granted_by)
+                .filter(ApprovalGrant.workspace_id == ticket.workspace_id, ApprovalGrant.kind == KIND_APPROVAL,
+                        ApprovalGrant.subject_type == SUBJECT_BOARD_TASK, ApprovalGrant.subject_id == str(ticket.id),
+                        ApprovalGrant.granted_by.isnot(None), ApprovalGrant.revoked_at.is_(None))
+                .order_by(ApprovalGrant.id.desc()).limit(1).scalar())
+    actor = str(said_yes or "")
     return person_behind(db, actor[len(ACTOR_PREFIX):]) if actor.startswith(ACTOR_PREFIX) else None
 
 

@@ -252,6 +252,12 @@ def revoke_grant(grant: ApprovalGrant, *, revoked_by: str, now: Optional[datetim
     return grant
 
 
+def _is_a_changes_card(db: Any, grant_id: int) -> bool:
+    """Whether the grant is a change's approval card (PRD-316). What a card is about never changes."""
+    return db.query(ApprovalGrant).filter(
+        ApprovalGrant.id == grant_id, ApprovalGrant.subject_type == SUBJECT_CHANGE_PROPOSAL).first() is not None
+
+
 def answer_pending_grant(
     db: Any, grant_id: int, *, answer_text: str, answered_by: str, now: Optional[datetime] = None,
 ) -> bool:
@@ -261,14 +267,15 @@ def answer_pending_grant(
     that lets two concurrent answers apply exactly once (P225-RVW-14): the loser
     matches 0 rows and this returns ``False``. ``synchronize_session=False`` —
     the caller syncs its in-memory row when it won. Caller owns the txn. No words
-    approve a change either (PRD-316): its row never matches.
+    approve a change either (PRD-316): its card is left as it is, and this returns ``False``.
     """
+    if _is_a_changes_card(db, grant_id):
+        return False
     flipped = (
         db.query(ApprovalGrant)
         .filter(
             ApprovalGrant.id == grant_id,
             ApprovalGrant.status == GrantStatus.PENDING.value,
-            ApprovalGrant.subject_type != SUBJECT_CHANGE_PROPOSAL,
         )
         .update(
             {

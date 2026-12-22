@@ -359,7 +359,9 @@ def test_a_numbered_click_is_a_users_id_and_never_another_persons_clerk_id(db_se
 def test_who_granted_a_card_is_written_only_behind_the_gate():
     """D19 is enforced where ``granted_by`` is written: the approve route, behind ``require_grant_answerer``.
     The apply trusts that name. A new writer of ``granted_by`` has to take the same gate, so the files that
-    write it are pinned here: board consent grants board tickets only, never a card."""
+    write it are pinned here: board consent grants board tickets only, never a card. PRD-316's signing writes it on
+    a change's own card alone (``services.changes.records.grant_of``), behind ``require_workspace_answerer`` and once
+    the person's signature has been checked."""
     import re
     from pathlib import Path
 
@@ -370,7 +372,7 @@ def test_who_granted_a_card_is_written_only_behind_the_gate():
                    and writes.search(path.read_text(encoding="utf-8")))
 
     assert found == ["api/approval_grants.py", "core/models/approval_grants.py", "core/services/approval_grants.py",
-                     "services/board_consent.py"]
+                     "services/board_consent.py", "services/changes/signing.py"]
 
 
 def _elsewhere(db, home, monkeypatch, where: str) -> None:

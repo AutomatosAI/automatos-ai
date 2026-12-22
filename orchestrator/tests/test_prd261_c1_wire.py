@@ -78,6 +78,7 @@ from tests.test_prd293_us409_webhook_address_routes import WEBHOOK_ADDRESS_STEP_
 from tests.test_prd314_slack_connect_routes import SLACK_STEP_UP_ROUTES  # noqa: E402
 from tests.test_prd295_w0_s02_credential_rotation import CREDENTIAL_ROTATION_STEP_UP_ROUTES  # noqa: E402
 from tests.test_prd307_w1_budget_routes import SPENDING_LIMIT_STEP_UP_ROUTES  # noqa: E402
+from tests.test_prd316_w1_approver_keys import APPROVER_KEY_STEP_UP_ROUTES  # noqa: E402
 
 C1_MODULES = {
     "marketplace_themes_submit_router": submit_api, "marketplace_themes_router": listings_api,
@@ -338,12 +339,14 @@ def test_the_app_carries_step_up_on_the_w_b2_account_w_c1_and_w_c3_routes_only(l
     # mints its key (test_prd288_w1_routes.py), and deleting a module's records (test_prd288_w3_records_routes.py),
     # and PRD-293 US-409's replacing of a workspace's webhook address, after which the old address stops
     # working for every channel (test_prd293_us409_webhook_address_routes.py),
-    # and PRD-307's change of a workspace's spending limit (test_prd307_w1_budget_routes.py).
+    # and PRD-307's change of a workspace's spending limit (test_prd307_w1_budget_routes.py),
+    # and PRD-316's adding and removing of a person's own approval key (test_prd316_w1_approver_keys.py).
     expected = (B2_STEP_UP_ROUTES | ACCOUNT_STEP_UP_ROUTES | C1_STEP_UP_ROUTES | C3_STEP_UP_ROUTES
                 | SESSION_STEP_UP_ROUTES | WAITING_STEP_UP_ROUTES | CLOUD_SYNC_STEP_UP_ROUTES
                 | PUSH_CONSENT_STEP_UP_ROUTES | MODULE_STEP_UP_ROUTES | RECORDS_STEP_UP_ROUTES
                 | SLACK_STEP_UP_ROUTES
                 | WEBHOOK_ADDRESS_STEP_UP_ROUTES | CREDENTIAL_ROTATION_STEP_UP_ROUTES | SPENDING_LIMIT_STEP_UP_ROUTES
+                | APPROVER_KEY_STEP_UP_ROUTES
                 | {("POST", "/api/dashboards/datasources"),
                    ("PATCH", "/api/dashboards/datasources/{datasource_id}"),
                    ("DELETE", "/api/dashboards/datasources/{datasource_id}"),

@@ -98,19 +98,16 @@ def test_a_playbook_run_goes_back_to_who_pressed_run_or_to_its_maker_on_a_schedu
 
 
 @pytest.mark.parametrize("set_by, who", [("owner", "owner"), ("sdk:1", None)])
-def test_a_schedule_goes_back_to_the_person_who_set_it(board, test_engine, set_by, who):
-    from tests.helpers_prd299_w3_scheduling import add_task, drop_scheduled_tasks_table, scheduled_tasks_table
+def test_a_schedule_goes_back_to_the_person_who_set_it(board, set_by, who):
+    from tests.helpers_prd289_rooms import scheduled_tasks_table
+    from tests.helpers_prd299_w3_scheduling import add_task
 
-    made = scheduled_tasks_table(test_engine)
-    try:
-        person = getattr(board, set_by, None)
-        set_by = str(person.pk) if person else set_by
-        task_id = add_task(board.db, str(board.ws), "Check the errors", created_by_user_id=set_by)
-        expected = getattr(board, who).pk if who else None
-        assert behind_work(board.db, board.ws, {SCHEDULE: str(task_id)}) == expected
-    finally:
-        board.db.rollback()
-        drop_scheduled_tasks_table(test_engine, made)
+    scheduled_tasks_table(board.db)
+    person = getattr(board, set_by, None)
+    set_by = str(person.pk) if person else set_by
+    task_id = add_task(board.db, str(board.ws), "Check the errors", created_by_user_id=set_by)
+    expected = getattr(board, who).pk if who else None
+    assert behind_work(board.db, board.ws, {SCHEDULE: str(task_id)}) == expected
 
 
 def test_a_ticket_from_outside_was_asked_for_by_nobody_here_whoever_let_it_run(board):

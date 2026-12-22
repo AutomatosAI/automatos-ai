@@ -15,7 +15,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from core.models.approval_grants import ApprovalGrant, GrantStatus
+from core.models.approval_grants import SUBJECT_CHANGE_PROPOSAL, ApprovalGrant, GrantStatus
 from core.models.change_proposals import ChangeProposal
 from core.services.approval_grants import expire_pending_grants, is_lapsed
 from core.workspaces.audit import AuditService
@@ -81,7 +81,8 @@ def grant_of(db: Session, change: ChangeProposal) -> Optional[ApprovalGrant]:
     if change.approval_grant_id is None:
         return None
     return (db.query(ApprovalGrant).populate_existing()
-            .filter(ApprovalGrant.id == change.approval_grant_id, ApprovalGrant.workspace_id == change.workspace_id)
+            .filter(ApprovalGrant.id == change.approval_grant_id, ApprovalGrant.workspace_id == change.workspace_id,
+                    ApprovalGrant.subject_type == SUBJECT_CHANGE_PROPOSAL)
             .first())
 
 

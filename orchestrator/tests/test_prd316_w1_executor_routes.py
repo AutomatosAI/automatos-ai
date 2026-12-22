@@ -19,6 +19,7 @@ from tests.helpers_prd299 import drop_workspace, make_workspace, mint_server_key
 from tests.helpers_prd316 import CHANGES, EXECUTOR, board, db_session, draft_of, hello_of, template  # noqa: F401
 
 EXECUTES, ANOTHER_SCOPE = "changes:execute", "tasks:write"
+JSON_BODY = {"content-type": "application/json"}  # as the Executor sends it
 
 
 # ── the hello and the work ────────────────────────────────────────────────────
@@ -194,9 +195,9 @@ def test_only_a_server_key_that_may_execute_changes_reaches_the_four_routes(new_
                  ("POST", f"{change}/draft"), ("POST", f"{change}/report"))
         for method, path in calls:
             for key in others:
-                headers = {"authorization": f"Bearer {key}"} if key else {}
+                headers = {**JSON_BODY, "authorization": f"Bearer {key}"} if key else JSON_BODY
                 assert client.request(method, path, content=body, headers=headers).status_code in (401, 403), (path, key)
-        ours = {"authorization": f"Bearer {good}"}
+        ours = {**JSON_BODY, "authorization": f"Bearer {good}"}
         said = client.post(f"{CHANGES}/hello", content=body, headers=ours)
         assert said.status_code == 200, said.text
         asks = client.get(f"{CHANGES}/work", params={"executor_id": EXECUTOR, "hello": said.json()["hello"]}, headers=ours)
