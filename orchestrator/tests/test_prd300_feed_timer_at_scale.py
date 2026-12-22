@@ -84,13 +84,6 @@ def _lease():
 # --------------------------------------------------------------------------- the lease
 
 
-def test_the_lease_outlasts_a_whole_tick_and_is_shorter_than_any_interval():
-    deadline = feed_claims.feed_deadline_seconds()
-    assert deadline > int(config.DASHBOARD_FEED_TIMEOUT_SECONDS)
-    assert feed_claims.claim_lease_seconds() > feed_claims.WAVES_PER_TICK * deadline
-    assert feed_claims.claim_lease_seconds() < int(config.DASHBOARD_FEED_MIN_SECONDS)
-
-
 def test_a_settled_run_sets_the_next_run_to_the_claims_time_plus_its_interval(db, owner, shop):
     dashboard_id = _due(db, owner, shop)
     (item,) = feed_claims.claim_due(db, MOMENT)

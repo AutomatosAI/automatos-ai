@@ -13,8 +13,8 @@
    go to the first feeds, and the states are kept in that order. The pieces of database work run one at a time
    (``one_at_a_time``): the request's session is one session, never used by two threads at once. A tool feed
    goes through the trial path: it counts as a trial (``trial.trial_left``, ``trial.record_trial``: the "feed
-   tried" audit row, committed before the app is called) and runs through ``feed_run.run_tool_feed``; past ``config.DASHBOARD_FEED_TRIES_PER_HOUR`` its state
-   is ``unavailable`` with the trial's sentence, and the draft still answers. An automatos or a module feed is
+   tried" audit row, committed before the app is called) and runs through ``feed_run.run_tool_feed``; past
+   ``config.DASHBOARD_FEED_TRIES_PER_HOUR`` its state is ``unavailable`` with the trial's sentence, and the draft still answers. An automatos or a module feed is
    read now as the caller (``view_reads``).
 
 The answer is ``{"document", "messages"}``: the checked document, and one message, the document with the data

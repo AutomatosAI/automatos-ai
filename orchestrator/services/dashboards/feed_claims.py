@@ -12,9 +12,9 @@ commits what it did: they are the job's own steps.
   claim's time plus the feed's interval; a process that stops mid-tick leaves the lease, so its feeds run again
   when it ends, not an interval later. Two ticks that overlap, or two workers, still never run one feed twice for
   one due time: the claim moves ``next_run_at`` past now and commits before any run, a locked row is skipped, and
-  the lease outlasts the longest a tick's run can take (``WAVES_PER_TICK`` runs of ``feed_deadline_seconds()``
-  each, one after another at worst), so a run has settled before its row can be due again. ``settle`` moves
-  ``next_run_at`` only while it still holds the claim's lease: a refresh asked meanwhile (due now) is kept. A row
+  the lease outlasts the longest a tick's runs can take, however its feeds are split among workspaces
+  (``slots_at_most``, in slots of ``slot_seconds()``), so a run has settled before its row can be due again.
+  ``settle`` moves ``next_run_at`` only while it still holds the claim's lease: a refresh asked meanwhile (due now) is kept. A row
   whose definition is not the shown version's any
   more (or whose dashboard shows nothing) is not run: once the claim has committed, its dashboard is brought in
   line in a transaction of its own (``feed_realign.realign_all``: the page rows locked, then the feed rows, the
@@ -36,8 +36,8 @@ commits what it did: they are the job's own steps.
   provider's ``Retry-After`` when the run saw one (``FeedOutcome.retry_after``). A tool feed that has failed
   ``config.DASHBOARD_FEED_STOP_AFTER_FAILURES`` times in a row is stopped (``stop``): ``unavailable`` with
   ``STOPPED``, its data kept, and no next run, so the timer no longer calls it; the timer tells the dashboard's
-  managers once (``feed_stopped``), on ``settle_run``'s word that this run stopped a feed that did not show a stop. A refresh of the dashboard (``live.refresh_dashboard``) makes it due again, and
-  a new definition resets its row; a good run sets failures back to 0. A datasource feed is never stopped (its
+  managers once (``feed_stopped``), on ``settle_run``'s word that this run stopped a feed that did not show a
+  stop. A refresh of the dashboard (``live.refresh_dashboard``) makes it due again, and a new definition resets its row; a good run sets failures back to 0. A datasource feed is never stopped (its
   alert rules must keep running): it backs off alone, and one an alert rule watches (``has_alert_rule``) waits at
   most ``WATCHED_BACKOFF_MAX_INTERVALS`` intervals and ``WATCHED_BACKOFF_MAX_SECONDS`` (``longest_wait_seconds``),
   Retry-After included, so a failing source never leaves its rule unevaluated for long. A row whose definition
@@ -45,6 +45,7 @@ commits what it did: they are the job's own steps.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
@@ -63,12 +64,10 @@ from services.dashboards.feeds.definition import EVERY_DEFAULT_SECONDS, EVERY_MA
 from services.dashboards.feeds.problem import STATUS_UNAVAILABLE
 from services.dashboards.shown import feeds_by_key, shown_documents
 
-# A tick claims as many feeds as it can run in two waves of ``config.DASHBOARD_FEEDS_AT_ONCE`` (20 at the default
-# 10): at worst, when every run takes its whole deadline, a tick ends within two deadlines (2 x 35 s), about one
-# 60 s tick. The job runs one tick at a time and a backlog of ticks runs once, so a slow tick delays the next one
-# and never stacks. Of one workspace, its 10 run 5 at a time (``DASHBOARD_FEEDS_AT_ONCE_PER_WORKSPACE``), the same
-# two waves.
-WAVES_PER_TICK = 2
+# A tick claims twice as many feeds as it runs at once (``config.DASHBOARD_FEEDS_AT_ONCE``: 20 at the default 10).
+# The job runs one tick at a time and a backlog of ticks runs once, so a slow tick delays the next one and never
+# stacks; how long one can take at worst is ``slots_at_most``.
+CLAIMS_PER_RUN_AT_ONCE = 2
 # A run's deadline is the app's own timeout (``config.DASHBOARD_FEED_TIMEOUT_SECONDS``) and this much more for its
 # reads before and after the call, so the call's own timeout, and its sentence, comes first.
 FEED_DEADLINE_MARGIN_SECONDS = 5
@@ -108,13 +107,44 @@ def feed_deadline_seconds() -> int:
 
 
 def feeds_per_tick() -> int:
-    """The most feeds one tick claims: ``WAVES_PER_TICK`` waves of ``config.DASHBOARD_FEEDS_AT_ONCE``."""
-    return WAVES_PER_TICK * max(1, int(config.DASHBOARD_FEEDS_AT_ONCE))
+    """The most feeds one tick claims: ``CLAIMS_PER_RUN_AT_ONCE`` for each run ``config.DASHBOARD_FEEDS_AT_ONCE``
+    lets go at once."""
+    return CLAIMS_PER_RUN_AT_ONCE * max(1, int(config.DASHBOARD_FEEDS_AT_ONCE))
+
+
+def slot_seconds() -> int:
+    """How long one run holds its place in a tick at most: its deadline, and a margin for storing its outcome and
+    telling its managers, which it does before it lets its place go."""
+    return feed_deadline_seconds() + FEED_DEADLINE_MARGIN_SECONDS
+
+
+def slots_at_most(claimed: int, at_once: int, of_one: int = 1, of_one_at_once: Optional[int] = None) -> float:
+    """How many slots' time a tick of ``claimed`` runs takes at most, when at most ``at_once`` run at once and, with
+    ``of_one_at_once``, at most that many of one workspace's ``of_one``; each run holds its places for at most one
+    slot, and a run waiting for a place takes one as soon as one is free (``asyncio.Semaphore``).
+
+    Why it holds for any split among workspaces and any order: take the run that ends last, and the time it waited
+    for its places. While it waited, either every place of the tick was taken (``at_once`` other runs were going),
+    or its workspace's were: its holders ran, or waited for a tick place, which means every tick place was taken.
+    The others are at most ``claimed - 1`` runs of one slot each, so the first holds for at most
+    ``(claimed - 1) / at_once`` slots; its workspace's others are at most ``of_one - 1``, so the second for at most
+    ``(of_one - 1) / of_one_at_once``. Then it runs for one slot."""
+    waits = (max(1, claimed) - 1) / max(1, at_once)
+    if of_one_at_once is not None:
+        waits += (max(1, of_one) - 1) / max(1, of_one_at_once)
+    return waits + 1
 
 
 def claim_lease_seconds() -> int:
-    """How long a claim holds its row: one deadline more than the longest a tick's runs can take."""
-    return (WAVES_PER_TICK + 1) * feed_deadline_seconds()
+    """How long a claim holds its row: the longest a tick's runs can take (``slots_at_most`` with the tick's own
+    bounds, ``slot_seconds()`` each), and a margin for the reads before them. 193 s at the defaults (4.7 slots of
+    40 s, and 5); it grows past an interval only when the bounds are set very low, which costs a process that stops
+    mid-tick a longer wait, never a second run."""
+    claimed = feeds_per_tick()
+    slots = slots_at_most(claimed, int(config.DASHBOARD_FEEDS_AT_ONCE),
+                          min(FEEDS_PER_WORKSPACE_PER_TICK, claimed),
+                          int(config.DASHBOARD_FEEDS_AT_ONCE_PER_WORKSPACE))
+    return math.ceil(slots * slot_seconds()) + FEED_DEADLINE_MARGIN_SECONDS
 
 
 def next_due(item: Claimed, now: datetime) -> datetime:
@@ -338,8 +368,9 @@ def settle(db: Session, item: Claimed, outcome: FeedOutcome, now: datetime) -> b
 
 __all__ = [
     "BACKOFF_MAX_FACTOR", "FEEDS_PER_WORKSPACE_PER_TICK", "FEED_DEADLINE_MARGIN_SECONDS", "PAUSED", "STOPPED",
-    "WATCHED_BACKOFF_MAX_INTERVALS", "WATCHED_BACKOFF_MAX_SECONDS", "WAVES_PER_TICK", "Claimed", "background_ok",
+    "WATCHED_BACKOFF_MAX_INTERVALS", "WATCHED_BACKOFF_MAX_SECONDS", "CLAIMS_PER_RUN_AT_ONCE", "Claimed", "background_ok",
     "backoff_seconds", "by_workspace", "claim_due", "claim_lease_seconds", "feed_deadline_seconds", "feeds_per_tick",
+    "slot_seconds", "slots_at_most",
     "Settled", "is_stopped", "longest_wait_seconds", "next_after", "next_due", "pause", "reschedule", "schedule_after",
     "settle", "settle_run", "shows_stop", "stop", "stop_after", "store_outcome", "stored_error",
 ]

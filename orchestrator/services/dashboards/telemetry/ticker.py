@@ -6,7 +6,9 @@ Claims ONLY ``dashboard_feed_values`` rows where:
 * ``has_alert_rule = True`` OR ``dashboard_id IN active_viewer_dashboard_ids`` (viewer-gated so
   idle dashboards with no alert rules trigger 0 upstream TSDB/log queries).
 
-Each claimed feed's ``next_run_at`` moves on by its interval at the claim; a failed run backs off from there
+Each claimed feed's ``next_run_at`` moves on at the claim by its interval, or by the longest a tick's runs can take
+when that is longer (``telemetry_lease_seconds``), so no tick claims it again while it runs; a good run is then due
+its interval after the claim, and a failed run backs off from there
 (``feed_claims.schedule_after``: twice as long each time, at most ``BACKOFF_MAX_FACTOR`` intervals, never sooner than
 a 429's ``Retry-After``), and is never stopped. A feed an alert rule watches waits at most a few of its intervals and
 five minutes (``feed_claims.longest_wait_seconds``), so its rule is evaluated again soon after its source answers.
@@ -24,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
@@ -37,7 +40,9 @@ from core.models.dashboards import DashboardFeedValue, TelemetryDatasource
 from core.models.workspaces import Workspace
 from services.a2ui_pages.catalogue import FEEDS_ROOT
 from services.a2ui_pages.document import dashboard_surface_id, data_model_update
-from services.dashboards.feed_claims import Claimed, by_workspace, schedule_after, store_outcome
+from services.dashboards.feed_claims import (
+    FEED_DEADLINE_MARGIN_SECONDS, Claimed, by_workspace, schedule_after, slots_at_most, store_outcome,
+)
 from services.dashboards.feed_realign import DashboardRef, realign_all
 from services.dashboards.feed_rows import utc_now
 from services.dashboards.feed_run import DbWork, FeedOutcome, took_since
@@ -115,6 +120,19 @@ def _due_telemetry_rows(
     )
 
 
+def telemetry_lease_seconds(every: int) -> int:
+    """How long a telemetry claim holds its row: its interval, or the longest a tick's runs can take when that is
+    longer (``feed_claims.slots_at_most`` of ``TELEMETRY_FEEDS_PER_TICK`` runs, ``TELEMETRY_MAX_CONCURRENCY`` at
+    once, each holding its place for ``config.DASHBOARD_LIVE_FEED_DEADLINE_SECONDS`` and a margin for storing and
+    pushing its outcome), and a margin for the reads before them: 85 s at the defaults. So a slow source is never
+    claimed again, by this worker's next tick or another's, while its run is still going, and a failed run's
+    backoff is set by the run, never overtaken by a second claim. A good run then sets the claim's time plus the
+    interval, as before."""
+    slot = float(config.DASHBOARD_LIVE_FEED_DEADLINE_SECONDS) + FEED_DEADLINE_MARGIN_SECONDS
+    tick = slots_at_most(TELEMETRY_FEEDS_PER_TICK, TELEMETRY_MAX_CONCURRENCY) * slot + FEED_DEADLINE_MARGIN_SECONDS
+    return max(int(every), math.ceil(tick))
+
+
 def claim_due_telemetry(
     db: Session,
     now: datetime,
@@ -139,10 +157,10 @@ def claim_due_telemetry(
         if feed is None or feed.kind != KIND_DATASOURCE or feed.digest != row.definition_digest:
             out_of_line.add((row.workspace_id, row.dashboard_id))
             continue
-        due_next = now + timedelta(seconds=int(feed.every))
-        row.next_run_at = due_next
+        lease_until = now + timedelta(seconds=telemetry_lease_seconds(int(feed.every)))
+        row.next_run_at = lease_until
         claimed.append(Claimed(dashboard_id=row.dashboard_id, workspace_id=row.workspace_id, feed=feed,
-                               claimed_at=now, lease_until=due_next))
+                               claimed_at=now, lease_until=lease_until))
     db.commit()  # the claim holds no row while a dashboard is realigned (feed_realign: one lock order)
     realign_all(db, out_of_line, now)
     return by_workspace(claimed)
@@ -477,5 +495,6 @@ def get_dashboard_telemetry_scheduler() -> DashboardTelemetryScheduler:
 __all__ = [
     "TELEMETRY_FEEDS_PER_TICK", "TELEMETRY_FEEDS_PER_WORKSPACE_PER_TICK",
     "TELEMETRY_MAX_CONCURRENCY", "DashboardTelemetryScheduler", "build_feed_updates", "claim_due_telemetry",
+    "telemetry_lease_seconds",
     "get_dashboard_telemetry_scheduler", "run_telemetry_tick", "warn_if_live_push_refused",
 ]

@@ -130,6 +130,19 @@ def test_a_slow_live_feed_fails_at_its_deadline_and_the_others_are_pushed_first(
     assert _row(db, dash, FAST).status == "ok"
 
 
+def test_a_live_claim_holds_its_row_while_its_run_may_still_go_and_a_good_run_is_due_its_interval_after(db):
+    _ws, dash, _caller, _ds = live_dashboard(db, keys=(FAST,))
+    now = datetime.now(timezone.utc) + timedelta(seconds=1)
+    lease = ticker.telemetry_lease_seconds(10)
+
+    (item,) = ticker.claim_due_telemetry(db, now, {dash.id})
+
+    assert _row(db, dash, FAST).next_run_at == now + timedelta(seconds=lease) and lease > 10
+    assert ticker.claim_due_telemetry(db, now + timedelta(seconds=10), {dash.id}) == ()  # still running: not again
+    settled, _transition = ticker._settle_if_current(db, item, FeedOutcome(STATUS_OK, ROWS, None, 3), now, None)
+    assert settled and _row(db, dash, FAST).next_run_at == now + timedelta(seconds=10)
+
+
 # --------------------------------------------------------------------------- several workers and no Redis
 
 
