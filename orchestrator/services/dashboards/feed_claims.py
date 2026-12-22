@@ -35,7 +35,9 @@ commits what it did: they are the job's own steps.
   ``STOPPED``, its data kept, and no next run, so the timer no longer calls it; the timer tells the dashboard's
   managers once (``feed_stopped``). A refresh of the dashboard (``live.refresh_dashboard``) makes it due again, and
   a new definition resets its row; a good run sets failures back to 0. A datasource feed is never stopped (its
-  alert rules must keep running): it backs off alone. A row whose definition changed while it ran is left alone.
+  alert rules must keep running): it backs off alone, and one an alert rule watches (``has_alert_rule``) waits at
+  most ``WATCHED_BACKOFF_MAX_INTERVALS`` intervals and ``WATCHED_BACKOFF_MAX_SECONDS`` (``longest_wait_seconds``),
+  Retry-After included, so a failing source never leaves its rule unevaluated for long. A row whose definition changed while it ran is left alone.
 """
 from __future__ import annotations
 
@@ -71,6 +73,11 @@ FEEDS_PER_WORKSPACE_PER_TICK = 10
 GOOD_STATUSES = (STATUS_OK, STATUS_PARTIAL)
 # A failed feed waits at most this many of its intervals before it runs again (2^5: the sixth failure in a row).
 BACKOFF_MAX_FACTOR = 32
+# A datasource feed an alert rule watches backs off far less, so a failing source never holds its rule unevaluated
+# for long: at most this many of its intervals, and at most this many seconds (never less than one interval), for
+# the backoff and for a Retry-After alike.
+WATCHED_BACKOFF_MAX_INTERVALS = 3
+WATCHED_BACKOFF_MAX_SECONDS = 300
 STOPPED = ("This feed failed {failures} times in a row, so it is no longer run on its timer. It shows the last data "
            "it had. Refresh the dashboard to run it again, or change what it reads.")
 PAUSED = ("Background work is paused for this workspace, so this feed is not refreshed now. It shows the data it "
@@ -117,14 +124,25 @@ def backoff_seconds(every: int, failures: int) -> int:
     return min(int(every) * factor, EVERY_MAX_SECONDS)
 
 
+def longest_wait_seconds(row: DashboardFeedValue, every: int) -> int:
+    """The longest a failed feed waits before it runs again: ``EVERY_MAX_SECONDS``, or for a feed an alert rule
+    watches (``has_alert_rule``) ``WATCHED_BACKOFF_MAX_INTERVALS`` intervals and at most
+    ``WATCHED_BACKOFF_MAX_SECONDS``, never less than one interval."""
+    if not row.has_alert_rule:
+        return EVERY_MAX_SECONDS
+    return max(int(every), min(int(every) * WATCHED_BACKOFF_MAX_INTERVALS, WATCHED_BACKOFF_MAX_SECONDS))
+
+
 def next_after(item: Claimed, row: DashboardFeedValue, outcome: FeedOutcome, now: datetime) -> datetime:
-    """When a claimed feed runs next after this run (module docstring, ``settle``)."""
+    """When a claimed feed runs next after this run (module docstring, ``settle``): the backoff, or the provider's
+    Retry-After when longer, both at most ``longest_wait_seconds``."""
     if outcome.status in GOOD_STATUSES:
         return next_due(item, now)
-    wait = backoff_seconds(int(item.feed.every), int(row.failures or 0))
+    every = int(item.feed.every)
+    wait = backoff_seconds(every, int(row.failures or 0))
     if outcome.retry_after:
-        wait = max(wait, min(int(outcome.retry_after), EVERY_MAX_SECONDS))
-    return (item.claimed_at or now) + timedelta(seconds=wait)
+        wait = max(wait, int(outcome.retry_after))
+    return (item.claimed_at or now) + timedelta(seconds=min(wait, longest_wait_seconds(row, every)))
 
 
 def stop_after() -> int:
@@ -285,7 +303,10 @@ def settle(db: Session, item: Claimed, outcome: FeedOutcome, now: datetime) -> b
     return True
 
 
-__all__ = ["BACKOFF_MAX_FACTOR", "FEEDS_PER_WORKSPACE_PER_TICK", "FEED_DEADLINE_MARGIN_SECONDS", "PAUSED", "STOPPED",
-           "WAVES_PER_TICK", "Claimed", "background_ok", "backoff_seconds", "by_workspace", "claim_due",
-           "claim_lease_seconds", "feed_deadline_seconds", "feeds_per_tick", "is_stopped", "next_after", "next_due",
-           "pause", "reschedule", "schedule_after", "settle", "stop", "stop_after", "store_outcome", "stored_error"]
+__all__ = [
+    "BACKOFF_MAX_FACTOR", "FEEDS_PER_WORKSPACE_PER_TICK", "FEED_DEADLINE_MARGIN_SECONDS", "PAUSED", "STOPPED",
+    "WATCHED_BACKOFF_MAX_INTERVALS", "WATCHED_BACKOFF_MAX_SECONDS", "WAVES_PER_TICK", "Claimed", "background_ok",
+    "backoff_seconds", "by_workspace", "claim_due", "claim_lease_seconds", "feed_deadline_seconds", "feeds_per_tick",
+    "is_stopped", "longest_wait_seconds", "next_after", "next_due", "pause", "reschedule", "schedule_after", "settle",
+    "stop", "stop_after", "store_outcome", "stored_error",
+]

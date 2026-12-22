@@ -59,6 +59,10 @@ _FORBIDDEN_AUTH_HEADERS = frozenset({
 
 TOO_MANY_REQUESTS = 429
 RETRY_AFTER_HEADER = "Retry-After"
+# A Retry-After is read only as a short number of seconds (at most this many digits), and at most a day, the longest
+# a feed's interval may be (``feeds.definition.EVERY_MAX_SECONDS``); anything else is treated as absent.
+RETRY_AFTER_MAX_DIGITS = 6
+RETRY_AFTER_MAX_SECONDS = 86400
 
 
 class TelemetryHttpError(RuntimeError):
@@ -71,12 +75,14 @@ class TelemetryHttpError(RuntimeError):
 
 
 def retry_after_of(response: httpx.Response) -> Optional[int]:
-    """The whole seconds of a 429 answer's ``Retry-After`` header, or None (no header, a date, or another
-    status)."""
+    """The whole seconds of a 429 answer's ``Retry-After`` header, at most ``RETRY_AFTER_MAX_SECONDS``; None for no
+    header, a date, anything but a short run of ASCII digits (``RETRY_AFTER_MAX_DIGITS``), or another status."""
     raw = (response.headers.get(RETRY_AFTER_HEADER) or "").strip()
-    if response.status_code != TOO_MANY_REQUESTS or not raw.isdigit():
+    if response.status_code != TOO_MANY_REQUESTS:
         return None
-    return int(raw)
+    if not (raw.isascii() and raw.isdigit() and len(raw) <= RETRY_AFTER_MAX_DIGITS):
+        return None
+    return min(int(raw), RETRY_AFTER_MAX_SECONDS)
 
 
 class TelemetryUrlRefused(TelemetryHttpError):

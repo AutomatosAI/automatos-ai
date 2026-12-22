@@ -8,7 +8,8 @@ Claims ONLY ``dashboard_feed_values`` rows where:
 
 Each claimed feed's ``next_run_at`` moves on by its interval at the claim; a failed run backs off from there
 (``feed_claims.schedule_after``: twice as long each time, at most ``BACKOFF_MAX_FACTOR`` intervals, never sooner than
-a 429's ``Retry-After``), and is never stopped, so its alert rule keeps running. Each claimed feed executes with
+a 429's ``Retry-After``), and is never stopped. A feed an alert rule watches waits at most a few of its intervals and
+five minutes (``feed_claims.longest_wait_seconds``), so its rule is evaluated again soon after its source answers. Each claimed feed executes with
 bounded concurrency and error isolation, snapshots the datasource
 revision before outbound HTTP so deleted/disabled/modified datasources never have stale outcomes
 written back, gives each run ``config.DASHBOARD_LIVE_FEED_DEADLINE_SECONDS`` (past it the run has failed with

@@ -279,3 +279,47 @@ def test_a_run_past_its_deadline_has_failed_and_the_tick_goes_on(db, owner, shop
     assert counts == {"ran": 1, "paused": 0, "not_stored": 0}
     assert (row.status, row.error, row.failures) == ("failed", timer.RUN_TOO_LONG.format(seconds="0.1"), 1)
     assert row.next_run_at == MOMENT + timedelta(seconds=EVERY)
+
+
+# --------------------------------------------------------------------------- a watched feed never waits long
+
+
+def _waited(every, failures, watched, retry_after=None):
+    """How many seconds after its claim a failed run is due again, for a row with ``failures`` and an alert rule
+    when ``watched``."""
+    from types import SimpleNamespace
+
+    item = feed_claims.Claimed(dashboard_id="d", workspace_id="ws", feed=SimpleNamespace(every=every),
+                               claimed_at=MOMENT, lease_until=MOMENT)
+    row = SimpleNamespace(failures=failures, has_alert_rule=watched)
+    failed = FeedOutcome(STATUS_FAILED, None, "No answer.", 5, retry_after=retry_after)
+    return int((feed_claims.next_after(item, row, failed, MOMENT) - MOMENT).total_seconds())
+
+
+def test_a_feed_an_alert_rule_watches_backs_off_a_few_intervals_and_five_minutes_at_most():
+    assert _waited(10, 9, watched=False) == 320
+    assert _waited(10, 9, watched=True) == 10 * feed_claims.WATCHED_BACKOFF_MAX_INTERVALS == 30
+    assert _waited(120, 9, watched=True) == feed_claims.WATCHED_BACKOFF_MAX_SECONDS == 300
+    assert _waited(600, 3, watched=True) == 600  # never less than one interval
+
+
+def test_a_retry_after_is_held_to_the_same_ceilings():
+    from services.dashboards.feeds.definition import EVERY_MAX_SECONDS
+
+    assert _waited(10, 1, watched=True, retry_after=5000) == 30
+    assert _waited(10, 1, watched=False, retry_after=999999) == EVERY_MAX_SECONDS
+    assert _waited(10, 1, watched=False, retry_after=120) == 120
+
+
+def test_a_retry_after_is_read_only_as_a_short_run_of_ascii_digits():
+    import httpx
+
+    from services.dashboards.feeds.definition import EVERY_MAX_SECONDS
+    from services.dashboards.telemetry import http_client
+
+    def said(value):
+        return http_client.retry_after_of(httpx.Response(429, headers={"Retry-After": value}))
+
+    assert said("\u0661\u0662\u0660") is None  # digits, but not ASCII ones
+    assert said("1234567") is None and said("12a") is None and said("-5") is None
+    assert said("999999") == http_client.RETRY_AFTER_MAX_SECONDS == EVERY_MAX_SECONDS
