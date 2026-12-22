@@ -251,9 +251,14 @@ class ArmVoiceRequest(BaseModel):
     api_key: Optional[str] = Field(default=None, description="Retell API key (first arm)")
     voice_id: Optional[str] = Field(default=None, description="Voice for the created agent")
 
+    @property
+    def replaces_key(self) -> bool:
+        """What the audit row says about the key: that there was one."""
+        return bool(self.api_key)
+
 
 @router.post("/api/voice/arm")
-@records("voice:live_set", "voice", details=["body.enabled"], attempts=True)
+@records("voice:live_set", "voice", details=["body.enabled", "body.replaces_key"], attempts=True)
 async def arm_voice_live(
     body: ArmVoiceRequest,
     ctx: RequestContext = Depends(get_request_context_hybrid),

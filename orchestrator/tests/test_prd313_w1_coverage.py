@@ -14,7 +14,7 @@ import json
 import re
 from collections import Counter
 from pathlib import Path
-from typing import Dict, Iterator, Set
+from typing import Dict, Iterator, Set, Tuple
 
 import pytest
 
@@ -88,6 +88,25 @@ def test_every_action_named_is_one_the_product_writes(written):
                 unknown.setdefault(action, []).append(route)
 
     assert not unknown, f"nothing writes these actions: {unknown}"
+
+
+def _recorded_routes() -> Iterator[Tuple[str, str, str]]:
+    """(method, the end of the path, action) of each route with ``@records(action, …)`` on it."""
+    for file in (ORCHESTRATOR / "api").rglob("*.py"):
+        for node in ast.walk(ast.parse(file.read_text())):
+            calls = [d for d in getattr(node, "decorator_list", ()) if isinstance(d, ast.Call) and d.args]
+            actions = [c.args[0].value for c in calls if isinstance(c.func, ast.Name) and c.func.id == "records"]
+            for call in calls:
+                method = call.func.attr.upper() if isinstance(call.func, ast.Attribute) else ""
+                if method in CHANGING:
+                    yield from ((method, call.args[0].value, action) for action in actions)
+
+
+def test_a_route_that_records_an_action_is_listed_with_it():
+    recorded = list(_recorded_routes())
+    unlisted = [each for each in recorded if not any(
+        route.startswith(f"{each[0]} ") and route.endswith(each[1]) and each[2] in leaves for route, leaves in ROUTES.items())]
+    assert len(recorded) > 30 and unlisted == []
 
 
 def _made_where_written(action: str, written: Set[str]) -> bool:

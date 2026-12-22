@@ -68,7 +68,6 @@ UNRECORDED: Dict[Tuple[str, str], str] = {
     ("services/cli_host_service.py", "board_tasks"): "a note in the ticket's session",
     ("services/daily_spend_guard.py", "board_tasks"): "the system letting tickets go on once there is money again",
     ("services/deliverable_service.py", "deliverables"): "the two upserts, compared where they run",
-    ("services/deliverable_service.py", "agent_reports"): "compared where it runs",
     ("services/gdpr_service.py", "workspaces"): "closing a workspace that is being erased, which leaves a receipt",
     ("services/module_host/records/export.py", "workspace_modules"): "when it was last exported; the export has its own row",
     ("services/module_host/switching.py", "workspace_modules"): "switching a module has its own row",

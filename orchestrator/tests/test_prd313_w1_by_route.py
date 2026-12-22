@@ -11,11 +11,12 @@ import uuid
 from typing import Any, List, Tuple
 
 import pytest
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from api import (
-    blog, board_tasks, context_policy, document_generation, missions, personas, rooms,
-    socials, teams, workflows, workspace_files, workspace_skills,
+    blog, board_tasks, context_policy, document_generation, missions, personas, rooms, shopify,
+    socials, team, teams, workflows, workspace_files, workspace_skills,
     workspaces,
 )
 from config import config
@@ -24,7 +25,8 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import engine
 from core.models.core import Agent
 from modules.tools.execution.unified_executor import UnifiedToolExecutor
-from tests.helpers_prd313 import as_person, committed_world, signed_in_api
+from services.deliverable_service import DeliverableService
+from tests.helpers_prd313 import as_key, as_person, committed_world, signed_in_api
 
 PLANTED = "sk-prd313-never-in-a-row"
 Step = Tuple[str, str, Any, List[str]]
@@ -177,3 +179,58 @@ async def test_what_an_agents_tool_did_is_the_agents(world, tool):
         for row in rows:
             assert (row.actor_type, row.user_id, row.details["agent_id"]) == ("agent", world.person, ada.id), row.action
             assert PLANTED not in json.dumps([row.details, row.resource_name]), row.action
+
+
+def test_a_store_that_connects_leaves_a_row_without_its_token(monkeypatch):
+    """The store's own system calls it, with the install's key and nobody signed in."""
+    monkeypatch.setattr(shopify, "_encrypt_secret", lambda _token: "encrypted")
+    monkeypatch.setattr("services.sites.ensure_shopify_site_for_workspace", lambda *_: None)
+    with committed_world() as world, Session(bind=engine) as db:
+        shopify.connect_shopify_store(shopify.ConnectRequest(
+            workspace_id=world.workspace, shop_domain="acme.myshopify.com", access_token=PLANTED), db, None)
+        (row,) = world.rows("workspace:store_connected")
+        assert (row.actor_type, row.details) == ("system", {"shop": "acme.myshopify.com"})
+
+
+def test_an_onboarding_reset_leaves_a_row(monkeypatch):
+    monkeypatch.setattr(config, "ONBOARDING_RESET_ENABLED", True)
+    with committed_world() as world:
+        api = signed_in_api(as_person(world), workspaces.router, sign_in=get_request_context_hybrid)
+        answer = api.post("/api/workspaces/current/onboarding/reset", json={"wipe_built": True})
+        assert answer.status_code == 200, answer.text
+        (row,) = world.rows("workspace:onboarding_reset")
+        assert (row.user_id, row.details["wipe_built"]) == (world.person, True)
+
+
+def test_a_key_that_removes_a_member_is_named(monkeypatch):
+    with committed_world() as world, Session(bind=engine) as db:
+        member = db.execute(text("INSERT INTO users (email, username) VALUES (:e, :e) RETURNING id"),
+                            {"e": f"gone-{uuid.uuid4().hex[:8]}@example.com"}).scalar_one()
+        membership = db.execute(text("INSERT INTO workspace_members (workspace_id, user_id, role, is_active) "
+                                     "VALUES (:w, :u, 'editor', true) RETURNING id"), {"w": world.workspace, "u": member}).scalar_one()
+        db.commit()
+        api = signed_in_api(as_key(world), team.router, sign_in=get_request_context_hybrid)
+        api.app.dependency_overrides.update({gate.dependency: lambda: None for route in team.router.routes
+                                             for gate in route.dependencies})
+        answer = api.delete(f"{team.router.prefix}/members/{membership}".replace("{workspace_id}", world.workspace))
+        assert answer.status_code == 200, answer.text
+        (row,) = world.rows("member:removed")
+        assert (row.actor_type, row.user_id, row.details["removed_user_id"]) == ("api_key", None, member)
+        db.execute(text("DELETE FROM workspace_members WHERE id = :m"), {"m": membership})
+        db.execute(text("DELETE FROM users WHERE id = :u"), {"u": member})
+        db.commit()
+
+
+def test_old_deliverables_are_pruned_with_a_row_each():
+    with committed_world() as world, Session(bind=engine) as db:
+        for n in range(3):
+            db.execute(text("INSERT INTO deliverables (id, workspace_id, source_type, artifact_type, title, file_path, created_at) VALUES "
+                            "(gen_random_uuid(), :w, 'heartbeat', 'report', :t, :t, now() - make_interval(days => :n))"),
+                       {"w": world.workspace, "t": f"report {n}", "n": n})
+        db.commit()
+        gone = DeliverableService(db, world.workspace)._prune_old_deliverables("heartbeat", 1)
+        db.commit()
+        rows = world.rows("output:updated")
+        assert sorted(row.resource_id for row in rows) == sorted(gone) and len(gone) == 2
+        db.execute(text("DELETE FROM deliverables WHERE workspace_id = :w"), {"w": world.workspace})
+        db.commit()
