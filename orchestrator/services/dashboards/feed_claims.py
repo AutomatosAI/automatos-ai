@@ -36,7 +36,7 @@ commits what it did: they are the job's own steps.
   provider's ``Retry-After`` when the run saw one (``FeedOutcome.retry_after``). A tool feed that has failed
   ``config.DASHBOARD_FEED_STOP_AFTER_FAILURES`` times in a row is stopped (``stop``): ``unavailable`` with
   ``STOPPED``, its data kept, and no next run, so the timer no longer calls it; the timer tells the dashboard's
-  managers once (``feed_stopped``). A refresh of the dashboard (``live.refresh_dashboard``) makes it due again, and
+  managers once (``feed_stopped``), on ``settle_run``'s word that this run stopped a feed that did not show a stop. A refresh of the dashboard (``live.refresh_dashboard``) makes it due again, and
   a new definition resets its row; a good run sets failures back to 0. A datasource feed is never stopped (its
   alert rules must keep running): it backs off alone, and one an alert rule watches (``has_alert_rule``) waits at
   most ``WATCHED_BACKOFF_MAX_INTERVALS`` intervals and ``WATCHED_BACKOFF_MAX_SECONDS`` (``longest_wait_seconds``),
@@ -298,22 +298,48 @@ def store_outcome(row: DashboardFeedValue, outcome: FeedOutcome, now: datetime) 
     row.status, row.duration_ms, row.tried_at = outcome.status, outcome.took_ms, now
 
 
-def settle(db: Session, item: Claimed, outcome: FeedOutcome, now: datetime) -> bool:
-    """Store a run's outcome on its row (module docstring) and commit; False when the row was left alone."""
+@dataclass(frozen=True)
+class Settled:
+    """What storing a run did: whether its outcome was stored, and whether this run stopped a tool feed that was
+    not stopped before it (the timer tells the managers then, and only then)."""
+
+    stored: bool
+    stopped: bool = False
+
+
+def shows_stop(row: DashboardFeedValue) -> bool:
+    """Whether the row shows a stop already: ``unavailable`` with ``STOPPED`` for its failures. A refresh of a
+    stopped feed leaves this until its run is stored, so a run after a refresh that stops it again says nothing."""
+    said = STOPPED.format(failures=int(row.failures or 0))[:FEED_ERROR_MAX]
+    return row.status == STATUS_UNAVAILABLE and (row.error or "") == said
+
+
+def settle_run(db: Session, item: Claimed, outcome: FeedOutcome, now: datetime) -> Settled:
+    """Store a run's outcome on its row (module docstring) and commit; ``stored`` False when the row was left
+    alone. ``stopped`` is read from the row before and after: this run stopped it, and it did not show a stop
+    before. So a stop is told whatever brought the failures to the limit (a refresh during the run, a lower
+    limit, a run whose outcome is stored as ``NOT_STORED_SENTENCE``)."""
     row = _row_of(db, item)
     if row is None:
         db.commit()
-        return False
+        return Settled(stored=False)
+    stopped_before = shows_stop(row)
     store_outcome(row, outcome, now)
     schedule_after(row, item, outcome, now)
+    stopped = is_stopped(row) and not stopped_before
     db.commit()
-    return True
+    return Settled(stored=True, stopped=stopped)
+
+
+def settle(db: Session, item: Claimed, outcome: FeedOutcome, now: datetime) -> bool:
+    """``settle_run``, answering only whether the outcome was stored."""
+    return settle_run(db, item, outcome, now).stored
 
 
 __all__ = [
     "BACKOFF_MAX_FACTOR", "FEEDS_PER_WORKSPACE_PER_TICK", "FEED_DEADLINE_MARGIN_SECONDS", "PAUSED", "STOPPED",
     "WATCHED_BACKOFF_MAX_INTERVALS", "WATCHED_BACKOFF_MAX_SECONDS", "WAVES_PER_TICK", "Claimed", "background_ok",
     "backoff_seconds", "by_workspace", "claim_due", "claim_lease_seconds", "feed_deadline_seconds", "feeds_per_tick",
-    "is_stopped", "longest_wait_seconds", "next_after", "next_due", "pause", "reschedule", "schedule_after", "settle",
-    "stop", "stop_after", "store_outcome", "stored_error",
+    "Settled", "is_stopped", "longest_wait_seconds", "next_after", "next_due", "pause", "reschedule", "schedule_after",
+    "settle", "settle_run", "shows_stop", "stop", "stop_after", "store_outcome", "stored_error",
 ]

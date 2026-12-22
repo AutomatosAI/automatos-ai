@@ -1,10 +1,12 @@
 """PRD-300 dashboards review (LV-9): a tool feed the timer stopped after its failures, told to the managers once.
 
 ``feed_claims.schedule_after`` stops a tool feed whose runs failed ``config.DASHBOARD_FEED_STOP_AFTER_FAILURES``
-times in a row. After a failed run is stored, the timer asks ``stop_notice``: a notice when this very run stopped
-it (the row is stopped and its failures are exactly the limit), else None, so the managers hear of a stop once. A
-refresh that runs it again and fails again stops it with one failure more, and says nothing again; a good run sets
-failures back to 0, so a later stop is told again.
+times in a row (or more, when a refresh came during the run that reached the limit, or the limit was lowered).
+``feed_claims.settle_run`` says when the run it stored stopped a feed that did not show a stop before, and only
+then the timer asks ``stop_notice`` for the notice and sends it, whether the run was stored as it was or as
+``NOT_STORED_SENTENCE``. So the managers hear of a stop once: a refresh that runs a stopped feed again and fails
+again stops it with one failure more and says nothing; a good run sets failures back to 0, so a later stop is told
+again.
 
 The notice goes the way a dashboard's alert goes (``telemetry.alert_handoff``): to each active member who may
 manage the workspace, through the ``NotificationDispatcher``, as ``FEED_STOPPED_EVENT``, linked to the dashboard.
@@ -19,7 +21,7 @@ from typing import Any, Optional, Tuple
 from sqlalchemy.orm import Session
 
 from core.models.dashboards import Dashboard, DashboardFeedValue
-from services.dashboards.feed_claims import Claimed, is_stopped, stop_after
+from services.dashboards.feed_claims import Claimed, is_stopped
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +46,9 @@ class StopNotice:
 
 
 def stop_notice(db: Session, item: Claimed) -> Optional[StopNotice]:
-    """The notice when the run just stored stopped the feed (module docstring), else None. Writes nothing."""
+    """The notice that the feed stopped, when its row is still stopped and for the same definition, else None.
+    Asked only when ``feed_claims.settle_run`` said the run just stored stopped it (module docstring). Writes
+    nothing."""
     from services.dashboards.telemetry.alert_handoff import active_workspace_managers
 
     row = (db.query(DashboardFeedValue)
@@ -53,8 +57,6 @@ def stop_notice(db: Session, item: Claimed) -> Optional[StopNotice]:
                    DashboardFeedValue.feed_key == item.feed.key)
            .first())
     if row is None or row.definition_digest != item.feed.digest or not is_stopped(row):
-        return None
-    if int(row.failures or 0) != stop_after():
         return None
     dashboard = db.get(Dashboard, item.dashboard_id)
     title = dashboard.title if dashboard is not None else str(item.dashboard_id)

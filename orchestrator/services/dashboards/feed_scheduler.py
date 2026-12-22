@@ -9,7 +9,7 @@ missed ticks runs once (catch-up ``latest``), not once for each. A worker runs i
    ``FEEDS_PER_WORKSPACE_PER_TICK`` of one workspace, each given a short lease and committed before any runs;
 3. the workspaces at once: where background work is not allowed (``background_ok``), its feeds are not run and
    say so (``pause``); otherwise each runs once (``feed_run.run_tool_feed``) and its outcome is stored
-   (``settle``). At most ``config.DASHBOARD_FEEDS_AT_ONCE`` feeds run at once in a tick, and at most
+   (``settle_run``). At most ``config.DASHBOARD_FEEDS_AT_ONCE`` feeds run at once in a tick, and at most
    ``config.DASHBOARD_FEEDS_AT_ONCE_PER_WORKSPACE`` of one workspace, so one workspace's slow apps never hold
    every slot and a tick's wall time is bounded (``feed_claims``: two waves of runs).
 
@@ -17,7 +17,8 @@ Database work is synchronous and runs off the event loop, each step on a session
 (``own_session_work``). Each feed is guarded on its own: one that fails is logged and the rest still run, and
 each run has a deadline (``run_within_deadline``: the app's timeout and a margin), past which it has failed. A run
 that fails backs off, and one that has failed too often in a row is stopped (``feed_claims``); the run that stops
-it tells the dashboard's managers once (``tell_if_stopped``). A run whose outcome cannot be stored (its data
+it tells the dashboard's managers once (``tell_stopped``, on ``feed_claims.settle_run``'s word, from either way
+a run is stored). A run whose outcome cannot be stored (its data
 refused by the database) is logged and stored as ``failed`` with
 ``NOT_STORED_SENTENCE`` and no data (``settle_failed``), so its tile says so rather than waiting for ever; its last
 good data is kept. A failure to claim is raised, so the queue retries the tick.
@@ -36,7 +37,7 @@ from typing import Any, Dict, Optional, Tuple
 from config import config
 from core.jobs.registry import CATCH_UP_LATEST, job_handler
 from services.dashboards.feed_claims import (
-    GOOD_STATUSES, Claimed, background_ok, claim_due, feed_deadline_seconds, pause, settle,
+    Claimed, Settled, background_ok, claim_due, feed_deadline_seconds, pause, settle_run,
 )
 from services.dashboards.feed_rows import utc_now
 from services.dashboards.feed_run import DbWork, FeedOutcome, run_tool_feed, took_since
@@ -74,9 +75,9 @@ async def run_within_deadline(item: Claimed, now: datetime, db_work: DbWork, exe
         return FeedOutcome(STATUS_FAILED, None, RUN_TOO_LONG.format(seconds=f"{seconds:g}"), took_since(started))
 
 
-async def tell_if_stopped(item: Claimed, db_work: DbWork) -> None:
-    """Tell the dashboard's managers, once, when the run just stored stopped the feed (``feed_stopped``); a notice
-    that cannot be sent is logged, and the tick goes on."""
+async def tell_stopped(item: Claimed, db_work: DbWork) -> None:
+    """Tell the dashboard's managers that the run just stored stopped the feed (``feed_stopped``); a notice that
+    cannot be sent is logged, and the tick goes on."""
     try:
         notice = await db_work(stop_notice, item)
         if notice is not None:
@@ -88,30 +89,33 @@ async def tell_if_stopped(item: Claimed, db_work: DbWork) -> None:
 
 async def _run_one(item: Claimed, now: datetime, db_work: DbWork, executor: Optional[Any]) -> bool:
     """Run one claimed feed and store its outcome; False (logged, and stored as failed) when its outcome could not
-    be stored. A failed run that stopped the feed is told to the managers (``tell_if_stopped``)."""
+    be stored. A run that stopped the feed, stored either way, is told to the managers (``tell_stopped``)."""
     outcome = await run_within_deadline(item, now, db_work, executor)
     try:
-        stored = bool(await db_work(settle, item, outcome, now))
+        settled = await db_work(settle_run, item, outcome, now)
     except Exception:  # one feed's failure is logged, and the rest still run
         logger.exception("[dashboards] the outcome of the feed %s of dashboard %s could not be stored",
                          item.feed.key, item.dashboard_id)
-        await settle_failed(item, outcome, now, db_work, settle)
-        return False
-    if stored and outcome.status not in GOOD_STATUSES:
-        await tell_if_stopped(item, db_work)
+        settled = await settle_failed(item, outcome, now, db_work, settle_run)
+        stored = False
+    else:
+        stored = settled.stored
+    if isinstance(settled, Settled) and settled.stopped:
+        await tell_stopped(item, db_work)
     return stored
 
 
-async def settle_failed(item: Claimed, outcome: FeedOutcome, now: datetime, db_work: DbWork, store: Any) -> None:
+async def settle_failed(item: Claimed, outcome: FeedOutcome, now: datetime, db_work: DbWork, store: Any) -> Any:
     """Store a run whose outcome could not be stored as ``failed`` with ``NOT_STORED_SENTENCE`` and no data, on a
-    step of its own, through ``store`` (this timer's ``settle`` or the telemetry ticker's); logged when even that
-    cannot be stored."""
+    step of its own, through ``store`` (this timer's ``settle_run`` or the telemetry ticker's), and answer what
+    ``store`` answered; None, logged, when even that cannot be stored."""
     failed = FeedOutcome(STATUS_FAILED, None, NOT_STORED_SENTENCE, outcome.took_ms)
     try:
-        await db_work(store, item, failed, now)
+        return await db_work(store, item, failed, now)
     except Exception:  # logged: the tick goes on with the next feed
         logger.exception("[dashboards] the feed %s of dashboard %s could not be marked failed either",
                          item.feed.key, item.dashboard_id)
+        return None
 
 
 async def _run_bounded(item: Claimed, now: datetime, db_work: DbWork, executor: Optional[Any],
@@ -201,5 +205,5 @@ async def run_dashboard_feeds(job: Any) -> None:
 
 __all__ = [
     "DASHBOARD_FEEDS_KIND", "DashboardFeedsScheduler", "NOT_STORED_SENTENCE", "RUN_TOO_LONG", "get_dashboard_feeds_scheduler",
-    "own_session_work", "run_dashboard_feeds", "run_tick", "run_within_deadline", "settle_failed", "tell_if_stopped",
+    "own_session_work", "run_dashboard_feeds", "run_tick", "run_within_deadline", "settle_failed", "tell_stopped",
 ]
