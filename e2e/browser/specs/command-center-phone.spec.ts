@@ -7,6 +7,7 @@ import { chooseCoreStyle, STUDIO_STYLE } from '../support/hello-theme'
 
 const APP_URL = process.env.E2E_APP_URL ?? 'http://localhost:3000'
 const PHONE = { width: 375, height: 812 }
+const WORKSPACE_PATH = '/api/workspaces/current'
 const SECTION_BODY = '.cc-page .cc-work > .cc-body'
 /** The low end of --cc-panel-floor-min in frontend/app/globals.css. */
 const PANEL_FLOOR_PX = 280
@@ -16,7 +17,10 @@ const ROUNDING_PX = 1
 async function openSection(page: Page, section: string): Promise<void> {
   await page.setViewportSize(PHONE)
   await chooseCoreStyle(page, STUDIO_STYLE, APP_URL)
+  // The page asks for its workspace once it is live. Before that its buttons are drawn and a press does nothing.
+  const live = page.waitForRequest((request) => new URL(request.url()).pathname === WORKSPACE_PATH)
   await page.goto(`/command-center/${section}`)
+  await live
   // PRD-315 4.9: the numbers start folded to one line; this is about the page with all of them on it.
   await page.getByRole('button', { name: 'Show the numbers' }).click()
   await expect(page.getByRole('button', { name: 'Hide the numbers' })).toBeVisible()

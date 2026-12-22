@@ -101,6 +101,24 @@ describe('the numbers fold', () => {
     expect(screen.getByRole('button', { name: HIDE_NUMBERS })).toBeInTheDocument()
   })
 
+  it('a press before the workspace is known holds once it is, and is kept for it', () => {
+    ws.value = { workspace: null }
+    const page = render(<CommandCenterNumbers period="1d" />)
+    press(SHOW_NUMBERS)
+    ws.value = workspace('w1')
+    page.rerender(<CommandCenterNumbers period="1d" />)
+    expect(screen.getByRole('button', { name: HIDE_NUMBERS })).toBeInTheDocument()
+    expect(window.localStorage.getItem(numbersFoldedKey('w1'))).toBe('false')
+
+    // It was that workspace's choice only: the next one starts folded, and folding works as before.
+    press(HIDE_NUMBERS)
+    expect(window.localStorage.getItem(numbersFoldedKey('w1'))).toBe('true')
+    ws.value = workspace('w2')
+    page.rerender(<CommandCenterNumbers period="1d" />)
+    expect(screen.getByRole('button', { name: SHOW_NUMBERS })).toBeInTheDocument()
+    expect(window.localStorage.getItem(numbersFoldedKey('w2'))).toBeNull()
+  })
+
   it('keeps nothing when no workspace is known', () => {
     ws.value = null
     const first = render(<CommandCenterNumbers period="1d" />)
