@@ -49,14 +49,17 @@ def release(scope: MutableMapping[str, Any]) -> None:
 
 def request_actor(db: Any) -> Optional[Actor]:
     """The caller of the request being served, or None outside a signed-in request. ``db`` looks up the
-    person's ``users.id`` once per request; a caller with none is a key, or the system."""
+    person's ``users.id``, once it is found; a caller with none is a key, or the system."""
     scope = http_scope_var.get()
     held = scope.get(_PRINCIPAL) if scope is not None else None
     if held is None:
         return None
-    if "actor" not in held:
-        held["actor"] = _actor_of(db, held["ctx"], scope)
-    return held["actor"]
+    if "actor" in held:
+        return held["actor"]
+    actor = _actor_of(db, held["ctx"], scope)
+    if actor.user_id is not None:  # a first sign-in may add their row later in the same request
+        held["actor"] = actor
+    return actor
 
 
 def _actor_of(db: Any, ctx: Any, scope: MutableMapping[str, Any]) -> Actor:

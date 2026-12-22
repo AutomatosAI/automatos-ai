@@ -26,6 +26,7 @@ from core.auth.dependencies import RequestContext, clerk_user
 from core.auth.hybrid import _get_workspace_id_from_request, get_request_context_hybrid
 from core.auth.workspace_admin import require_workspace_admin
 from core.database.database import get_db
+from core.workspaces.audit_actor import hold_principal
 
 logger = logging.getLogger(__name__)
 
@@ -69,6 +70,7 @@ async def require_workspace_eraser(request: Request, db=Depends(get_db)) -> Requ
     workspace admin, exactly as ``require_workspace_admin`` decides it."""
     owner = await run_in_threadpool(closed_workspace_owner_context, request, db)
     if owner is not None:
+        hold_principal(owner)
         return owner
     ctx = await get_request_context_hybrid(request)
     return await run_in_threadpool(require_workspace_admin, ctx, db)

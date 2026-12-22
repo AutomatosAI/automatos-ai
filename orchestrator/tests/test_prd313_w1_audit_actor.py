@@ -91,7 +91,7 @@ def test_work_a_request_leaves_behind_is_not_recorded_as_the_person_who_made_it(
         assert api.post("/start").status_code == 200
         assert api.post("/finish").status_code == 200
     (row,) = world.rows("prd313:later")
-    assert (row.user_id, row.ip_address) == (None, None)
+    assert (row.user_id, row.actor_type, row.ip_address) == (None, "system", None)
 
 
 def _receipts(workspace_id):
