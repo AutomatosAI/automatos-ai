@@ -1604,7 +1604,7 @@ class DocumentManager:
             self._s3_backend.delete_documents(str(document_id))
         return removed
 
-    # What a deleted document's audit row may say about it (PRD-313).
+    # What the DELETE below returns, for the deleted document's audit row (PRD-313).
     _RECORDED = ("id", "workspace_id", "filename", "file_type", "file_size", "source_type")
 
     def delete_document(self, document_id: int) -> bool:
@@ -1628,7 +1628,8 @@ class DocumentManager:
 
             # Delete document
             cursor.execute(
-                f"DELETE FROM documents WHERE id = %s RETURNING {', '.join(self._RECORDED)}", (document_id,))
+                "DELETE FROM documents WHERE id = %s RETURNING id, workspace_id, filename, file_type, file_size, source_type",
+                (document_id,))
 
             deleted = cursor.rowcount > 0
             gone = cursor.fetchone()
