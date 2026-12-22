@@ -67,7 +67,7 @@ The fourth row is the honest limit of signing in a web page. Signing in the phon
 
 ### 4.2 The approver's key
 
-- An approver adds an **approval key** in Settings, after a fresh sign-in check. It is a passkey, separate from any passkey they sign in with. Core stores its public half, its id, a name and the date.
+- An approver adds an **approval key** in Settings, under Phones & devices, after a fresh sign-in check. It is a passkey, separate from any passkey they sign in with. Core stores its public half, its id, a name and the date.
 - **Core cannot make a key count.** The page shows the lines to add to the Executor's configuration, and someone on the customer's side adds them through their own review. Until then the Executor refuses that signature, and the card says "this key is not registered yet".
 - What a person may approve (their highest risk, and which templates) is set in the Executor's configuration only. **[X]**
 - A removed key stops working in core at once. The page says to remove it from the Executor's configuration too.
@@ -114,7 +114,7 @@ The fourth row is the honest limit of signing in a web page. Signing in the phon
 ## 6. The Executor's side
 
 - **`draft` becomes part of the running program.** Today it sits with the code that can sign, which the running Executor must never load. It moves to a module of its own.
-- **`sync`,** a new command run after `tick`: collect requests and draft them, collect signed approvals and apply them, then send every result, `tick`'s included. A result that cannot be sent is kept and sent next time.
+- **`sync`,** a new command run after `tick`: collect signed approvals and apply them, collect requests and draft them, then send every result, `tick`'s included. It applies first, so a draft never describes a target that the same pass has just changed. A result that cannot be sent is kept and sent next time.
 - **It accepts a passkey signature** beside today's Ed25519 one. It checks the challenge, the site's address, that the person was present and verified, and the signature. No new library: `cryptography` already does this.
 - **Configuration:** Automatos's address, the file that holds its key, the site address passkeys are made for, and a key type on each approver.
 - **The timer.** A change waits for two passes, one to draft and one to apply. At today's five minutes that is up to ten. The recommended setting is one minute.
@@ -190,6 +190,8 @@ Both repositories build to this section. All routes sit under `/api/v1/changes` 
 - `digest` is `domain_hash("automatos.executor-hello.v1", <the hello body>)`. When core does not hold that digest it answers `hello_wanted: true` with both lists empty, and the Executor sends its hello and asks again. A hello is a write and leaves an audit row, so it is sent only when it has changed.
 - At most 10 requests and 3 approved changes come in one answer. An item comes back in every answer until its draft or its first report arrives.
 - The Executor asks in every pass, even while paused, because asking is how core knows it is there. While paused it drafts and applies nothing.
+- In one pass it applies what is approved before it drafts what is asked for.
+- An approved change whose target cannot be read stays as it is, and the next pass tries again. The approval's own time limit ends it: nobody has to sign again because a Git host was away for a minute.
 
 `POST /hello`:
 
@@ -212,6 +214,8 @@ Both repositories build to this section. All routes sit under `/api/v1/changes` 
 
 A template that leaves its patch or rollback to be written by hand cannot be drafted for Automatos and is left out. The patches and the queries of the others are not sent.
 
+At most 200 keys, 200 templates and 200 entries in any list; ids of 1 to 256 characters; names, patterns and list entries of at most 512; 1 to 8 people for a high-risk change. A hello past any of them is refused with 422. The answer is `{"hello": "<digest>"}`.
+
 ### 11.2 Draft
 
 `POST /{change_id}/draft` with either `{"executor_id", "document"}` or `{"executor_id", "refused": {"code", "detail"}}`.
@@ -219,6 +223,7 @@ A template that leaves its patch or rollback to be written by hand cannot be dra
 - `document` is the text of an `automatos.fix-proposal.v1`. Core checks it, refuses one that does not match what was asked, and stores its canonical form.
 - `code` is one of the Executor's refusal codes, and `detail` is a sentence of at most 500 characters.
 - A target that cannot be reached is not a refusal. The request stays, and the next pass tries again.
+- The answer is `{"state"}`.
 
 ### 11.3 Report
 
