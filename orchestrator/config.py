@@ -2712,6 +2712,12 @@ class Config:
     # so, and the dashboard's managers are told once; a refresh of the dashboard runs it again. Before it, each
     # failure waits twice as long as the one before (feed_claims.backoff_seconds).
     DASHBOARD_FEED_STOP_AFTER_FAILURES: int = int(os.getenv("DASHBOARD_FEED_STOP_AFTER_FAILURES", "8"))
+    # After this many failed runs in a row of a live feed an alert rule watches, the rule cannot be checked: a "no
+    # data" alert fires on the alerts page and the dashboard's managers are told once, until a good run clears it.
+    # 3: a watched feed backs off at most 3 intervals and 5 minutes (feed_claims.longest_wait_seconds), so three
+    # failures come within four intervals of its last good run (one, one, then two), and one failed run alone, often
+    # a blip, tells nobody.
+    DASHBOARD_ALERT_NO_DATA_AFTER_FAILURES: int = int(os.getenv("DASHBOARD_ALERT_NO_DATA_AFTER_FAILURES", "3"))
     # Live Telemetry Dashboards (PRD-308): workspace-scoped TSDB/log datasource feeds, fast SSE streaming,
     # and threshold-driven alerts. Off by default (D12) until explicitly enabled alongside DASHBOARDS_ENABLED.
     DASHBOARD_TELEMETRY_ENABLED: bool = os.getenv("DASHBOARD_TELEMETRY_ENABLED", "false").strip().lower() == "true"

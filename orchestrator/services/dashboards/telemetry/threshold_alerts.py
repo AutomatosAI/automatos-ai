@@ -25,7 +25,8 @@ State transitions persisted on ``dashboard_feed_values``:
   the evaluator is a strict no-op (never fires, never increments ``alert_clean_ticks``): a failed run is neither a
   breach nor clean. ``telemetry.no_data`` tells the managers when the source stays down.
 * Delete / edit safety: removing a firing alert rule, deleting a dashboard, or force-deleting a
-  datasource emits a ``resolved`` upsert carrying the preserved ``alert_active_fired_at``.
+  datasource emits a ``resolved`` upsert carrying the preserved ``alert_active_fired_at``, and resolves the feed's
+  "no data" alert (``telemetry.no_data``) if one fires.
 """
 from __future__ import annotations
 
@@ -409,11 +410,15 @@ def resolve_firing_alert_row(
     *,
     reason: str = "Alert rule removed or dashboard deleted.",
 ) -> bool:
-    """Resolve any firing ``infrastructure_alerts`` row linked to ``row`` when deleted/reset."""
+    """Resolve any firing ``infrastructure_alerts`` row linked to ``row`` when deleted/reset, its "no data" alert
+    too (``no_data.resolve_no_data``), whatever the rule's state; True when a threshold alert was resolved."""
+    from services.dashboards.telemetry.no_data import resolve_no_data
+
+    moment = _as_utc(now) or datetime.now(timezone.utc)
+    resolve_no_data(db, row.workspace_id, row.dashboard_id, row.feed_key, moment, reason)
     if row.alert_status != ALERT_STATUS_FIRING or row.alert_active_fired_at is None:
         return False
     starts_at = _as_utc(row.alert_active_fired_at)
-    moment = _as_utc(now) or datetime.now(timezone.utc)
     existing = _find_firing_alert(db, row, starts_at)
     if existing is not None:
         annotations = dict(existing.annotations) if isinstance(existing.annotations, dict) else {}

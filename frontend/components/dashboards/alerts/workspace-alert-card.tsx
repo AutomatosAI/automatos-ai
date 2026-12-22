@@ -3,17 +3,23 @@
 /**
  * PRD-309 Wave 3 — Single alert row card for `/dashboards/alerts` with observed vs threshold
  * readout, query summary, safe deep links, and EU AI Act Art. 50 provenance pill.
+ *
+ * PRD-300 dashboards review (LV-7): a "no data" alert (label `alert_kind: no_data`, raised when a watched feed's
+ * source failed too many times in a row to check its rule) fires like any alert, and its pill says ALERT_NO_DATA,
+ * not "firing", with its own mark.
  */
 import Link from 'next/link'
-import { AlertTriangle, CheckCircle2, ExternalLink, Sparkles } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, ExternalLink, Sparkles, WifiOff } from 'lucide-react'
 
 import { dashboardHref } from '@/components/dashboards/page/hrefs'
-import { AI_ASSISTED_TRIAGE } from '@/lib/dashboards/labels'
+import { AI_ASSISTED_TRIAGE, ALERT_NO_DATA } from '@/lib/dashboards/labels'
 import type { WorkspaceAlert } from '@/lib/dashboards/types'
 
 const SAFE_DASHBOARD_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/
 const RESERVED_DASHBOARD_SLUGS = new Set(['new', 'alerts', 'components'])
 const OP_SYMBOLS: Readonly<Record<string, string>> = { gt: '>', gte: '>=', lt: '<', lte: '<=' }
+const NO_DATA_KIND = 'no_data'
+const FIRING = 'firing'
 
 function readMeta(alert: WorkspaceAlert, key: string): string | null {
   const fromAnnotations = alert.annotations[key]
@@ -43,6 +49,17 @@ function formatIso(iso: string | null): string | null {
   return Number.isNaN(parsed.getTime()) ? iso : parsed.toLocaleString()
 }
 
+function StatusMark({ status, noData }: { readonly status: string; readonly noData: boolean }) {
+  if (noData) return <WifiOff className="h-4 w-4 text-warning-ink" aria-hidden />
+  if (status === FIRING) return <AlertTriangle className="h-4 w-4 text-destructive" aria-hidden />
+  return <CheckCircle2 className="h-4 w-4 text-success" aria-hidden />
+}
+
+function statusPillClass(status: string, noData: boolean): string {
+  if (noData) return 'bg-secondary text-warning-ink'
+  return status === FIRING ? 'bg-destructive/15 text-destructive' : 'bg-secondary text-success'
+}
+
 function formatThresholdLine(alert: WorkspaceAlert): string | null {
   const observed = readMeta(alert, 'observed_value')
   const threshold = readMeta(alert, 'threshold')
@@ -66,6 +83,7 @@ export function WorkspaceAlertCard({ alert }: { readonly alert: WorkspaceAlert }
   const isAiTriaged = Boolean(taskId || roomId || onFire === 'create_task' || onFire === 'open_war_room')
   const startedLabel = formatIso(alert.starts_at || alert.created_at)
   const resolvedLabel = formatIso(alert.resolved_at)
+  const noData = alert.status === FIRING && readMeta(alert, 'alert_kind') === NO_DATA_KIND
 
   return (
     <li
@@ -74,14 +92,13 @@ export function WorkspaceAlertCard({ alert }: { readonly alert: WorkspaceAlert }
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2">
-          {alert.status === 'firing' ? (
-            <AlertTriangle className="h-4 w-4 text-destructive" aria-hidden />
-          ) : (
-            <CheckCircle2 className="h-4 w-4 text-success" aria-hidden />
-          )}
+          <StatusMark status={alert.status} noData={noData} />
           <span className="text-sm font-semibold text-foreground">{alert.alertname}</span>
-          <span className={`rounded px-1.5 py-0.5 font-mono text-[10.5px] uppercase ${alert.status === 'firing' ? 'bg-destructive/15 text-destructive' : 'bg-secondary text-success'}`}>
-            {alert.status}
+          <span
+            data-testid="alert-status-pill"
+            className={`rounded px-1.5 py-0.5 font-mono text-[10.5px] uppercase ${statusPillClass(alert.status, noData)}`}
+          >
+            {noData ? ALERT_NO_DATA : alert.status}
           </span>
           <span className={`rounded px-1.5 py-0.5 font-mono text-[10.5px] uppercase ${severityClasses(alert.severity)}`}>
             {alert.severity}

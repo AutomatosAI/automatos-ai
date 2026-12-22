@@ -8,6 +8,9 @@
 * **LV-4, a failed handoff is told and owed**: when the task or room cannot be made, the managers are told once,
   the handoff is tried again at the next good runs while the alert fires, at most ``HANDOFF_MAX_ATTEMPTS`` times,
   and a retry that works opens one task or one room only.
+* **LV-7, no data when the source is down**: after ``DASHBOARD_ALERT_NO_DATA_AFTER_FAILURES`` failed runs in a row
+  of a watched feed a "no data" alert fires and the managers are told once; the next good run clears it; a second
+  outage is told again; a firing alert stays firing meanwhile; deleting the dashboard clears it.
 * **LV-8, a later incident posts into its room**: an alert that fires again after it resolved posts the new
   incident's opening message into the room it already has, once per incident; a person's own investigation posts
   nothing.
@@ -28,7 +31,9 @@ from services.dashboards.feed_run import STATUS_OK, FeedOutcome
 from services.dashboards.feeds.problem import STATUS_FAILED
 from services.dashboards.telemetry import adapters, alert_handoff
 from services.dashboards.telemetry.alert_owed import HANDOFF_ATTEMPTS, HANDOFF_MAX_ATTEMPTS, HANDOFF_OWED, ROOM_ID, TASK_ID
-from services.dashboards.telemetry.alert_tick import OWED_NOTE
+from services.dashboards.records import delete_dashboard
+from services.dashboards.telemetry.alert_tick import NO_DATA_TITLE, OWED_NOTE
+from services.dashboards.telemetry.no_data import KIND_LABEL, NO_DATA_KIND
 from services.dashboards.telemetry.threshold_alerts import (
     ALERT_STATUS_FIRING, ALERT_STATUS_OK, ALERT_STATUS_PENDING, ALERT_STATUS_RESOLVED, PENDING_GAP_INTERVALS,
     evaluate_threshold_tick, extract_observed_value,
@@ -438,3 +443,80 @@ def test_an_incident_is_posted_once_and_a_persons_own_investigation_posts_nothin
 
     assert (first.reused, again.reused, mine.reused) == (False, True, True)
     assert len(made) == 1 and len(_opening_messages(db, made[0])) == 1
+
+
+# --------------------------------------------------------------------------- LV-7: no data when the source is down
+
+
+async def _down(_feed, _ws, **_kw):
+    return DOWN
+
+
+def _no_data_rows(db, ws):
+    return [r for r in a.alert_rows(db, ws) if (r.labels or {}).get(KIND_LABEL) == NO_DATA_KIND]
+
+
+def _no_data_notices(sent):
+    no_data_title = NO_DATA_TITLE.format(key=a.FEED_KEY)
+    return [spec for spec in sent if spec.title == no_data_title]
+
+
+@pytest.fixture
+def three(monkeypatch):
+    monkeypatch.setattr(config, "DASHBOARD_ALERT_NO_DATA_AFTER_FAILURES", 3)
+
+
+def test_a_watched_source_down_raises_no_data_once_per_outage_and_a_good_run_clears_it(db, three):
+    ws = h.workspace(db)
+    a.seed(db, ws, a.caller(db, ws), for_seconds=0)
+    sent = []
+
+    async def notifier(spec):
+        sent.append(spec)
+
+    start = _ticks(db, 2, notifier, runner=_down)
+    assert sent == [] and _no_data_rows(db, ws) == []          # two failures: a blip, nobody told
+
+    _ticks(db, 3, notifier, runner=_down, start=start + timedelta(minutes=2))
+    assert len(_no_data_notices(sent)) == 1 and len(sent) == 1  # the third failure tells; the fourth and fifth do not
+    (raised,) = _no_data_rows(db, ws)
+    assert raised.status == "firing" and raised.alertname == f"dashboard_feed_{a.FEED_KEY}_no_data"
+
+    _ticks(db, 1, notifier, runner=_clean, start=start + timedelta(minutes=5))
+    assert [r.status for r in _no_data_rows(db, ws)] == ["resolved"] and len(sent) == 1
+
+    _ticks(db, 3, notifier, runner=_down, start=start + timedelta(minutes=6))
+    assert [r.status for r in _no_data_rows(db, ws)] == ["resolved", "firing"]
+    assert len(_no_data_notices(sent)) == 2                     # a second outage is told again, once
+
+
+def test_a_firing_alert_stays_firing_while_its_source_has_no_data(db, three):
+    ws = h.workspace(db)
+    _dash, _feed, row = a.seed(db, ws, a.caller(db, ws), for_seconds=0)
+
+    async def notifier(_spec):
+        return None
+
+    start = _ticks(db, 1, notifier)
+    _ticks(db, 3, notifier, runner=_down, start=start + timedelta(minutes=1))
+
+    db.refresh(row)
+    assert row.alert_status == ALERT_STATUS_FIRING
+    statuses = {r.alertname: r.status for r in a.alert_rows(db, ws)}
+    assert statuses == {f"dashboard_feed_{a.FEED_KEY}": "firing", f"dashboard_feed_{a.FEED_KEY}_no_data": "firing"}
+
+
+def test_deleting_the_dashboard_clears_its_no_data_alert(db, three):
+    ws = h.workspace(db)
+    owner = a.caller(db, ws)
+    dash, _feed, _row = a.seed(db, ws, owner, for_seconds=0)
+
+    async def notifier(_spec):
+        return None
+
+    _ticks(db, 3, notifier, runner=_down)
+    assert [r.status for r in _no_data_rows(db, ws)] == ["firing"]
+
+    delete_dashboard(db, owner, dash.id)
+
+    assert [r.status for r in _no_data_rows(db, ws)] == ["resolved"]
