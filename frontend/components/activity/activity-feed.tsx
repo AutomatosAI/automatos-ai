@@ -95,12 +95,11 @@ export function ActivityFeed({ period = '1d' }: ActivityFeedProps) {
 
   const items = data?.items ?? []
   const total = data?.total ?? 0
-  const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
 
   const newItemIds = useNewItemIds(items)
   // PRD-315 4.1: a day's runs of one routine or Playbook, on this page, are one row. The page and its total count runs.
   const groups = useOpenGroups()
-  const cut = { newer: page > 0, older: page + 1 < totalPages }
+  const cut = { newer: page > 0, older: total > page * PAGE_SIZE + items.length }
   const entries = groupRuns(items, cut)
 
   const toggleType = useCallback((type: string) => {
@@ -201,7 +200,7 @@ export function ActivityFeed({ period = '1d' }: ActivityFeedProps) {
 
       <FeedList entries={entries} groups={groups} newIds={newItemIds} onView={handleViewItem} />
 
-      {total > PAGE_SIZE && <FeedPager page={page} totalPages={totalPages} total={total} onPage={setPage} />}
+      {(cut.newer || cut.older) && <FeedPager page={page} shown={items.length} more={cut.older} onPage={setPage} />}
     </div>
   )
 }
@@ -210,17 +209,19 @@ export function ActivityFeed({ period = '1d' }: ActivityFeedProps) {
 
 interface FeedPagerProps {
   page: number
-  totalPages: number
-  total: number
+  /** How many rows this page holds. */
+  shown: number
+  /** There are older rows than these. */
+  more: boolean
   onPage: (update: (page: number) => number) => void
 }
 
-function FeedPager({ page, totalPages, total, onPage }: FeedPagerProps) {
+/** Which rows these are, never how many there are in all: the feed says only whether there are more. */
+function FeedPager({ page, shown, more, onPage }: FeedPagerProps) {
+  const before = page * PAGE_SIZE
   return (
     <div className="flex items-center justify-between text-xs text-muted-foreground">
-      <span>
-        {total} {total === 1 ? 'run' : 'runs'} total
-      </span>
+      <span>{`${before + 1} to ${before + shown}, newest first`}</span>
       <div className="flex items-center gap-2">
         <Button
           variant="outline"
@@ -232,13 +233,11 @@ function FeedPager({ page, totalPages, total, onPage }: FeedPagerProps) {
         >
           <ChevronLeft className="w-4 h-4" />
         </Button>
-        <span>
-          Page {page + 1} of {totalPages}
-        </span>
+        <span>Page {page + 1}</span>
         <Button
           variant="outline"
           size="sm"
-          disabled={page + 1 >= totalPages}
+          disabled={!more}
           onClick={() => onPage((p) => p + 1)}
           className="h-7 w-7 p-0"
           aria-label="Next page"

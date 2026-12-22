@@ -36,6 +36,8 @@ export interface RunGroup {
   readonly failed: readonly ActivityFeedItem[]
   /** The list was cut in this day, so it may have more runs than the ones here. */
   readonly partial: boolean
+  /** The day began on a page before this one, so its newest run may be there. */
+  readonly startsBefore: boolean
 }
 
 export type FeedEntry = SingleRun | RunGroup
@@ -69,24 +71,28 @@ function runsByKey(items: readonly ActivityFeedItem[]): ReadonlyMap<string, read
   return byKey
 }
 
-/** The days the list may hold only part of: the one it starts in, the one it ends in. */
-function cutDays(items: readonly ActivityFeedItem[], cut: ListCut): ReadonlySet<string | null> {
-  const first = cut.newer && items.length > 0 ? [dayOf(items[0])] : []
-  const last = cut.older && items.length > 0 ? [dayOf(items[items.length - 1])] : []
-  return new Set([...first, ...last])
+/** The days the list may hold only part of: the one it starts in and the one it ends in, where it was cut there. */
+function cutDays(items: readonly ActivityFeedItem[], cut: ListCut): { readonly first?: string | null; readonly last?: string | null } {
+  if (items.length === 0) return {}
+  return {
+    first: cut.newer ? dayOf(items[0]) : undefined,
+    last: cut.older ? dayOf(items[items.length - 1]) : undefined,
+  }
 }
 
 /** The feed's rows with each day's repeats as one group, in the feed's order. */
 export function groupRuns(items: readonly ActivityFeedItem[], cut: ListCut = NOT_CUT): readonly FeedEntry[] {
   const byKey = runsByKey(items)
-  const partialDays = cutDays(items, cut)
+  const cutIn = cutDays(items, cut)
   return items.flatMap((item): FeedEntry[] => {
     const key = groupKey(item)
     const runs = key === null ? [] : byKey.get(key) ?? []
     if (key === null || runs.length < 2) return [{ kind: 'single', key: item.id, item }]
     if (runs[0] !== item) return []
     const failed = runs.filter((run) => run.status === FAILED)
-    return [{ kind: 'group', key, runs, latest: item, failed, partial: partialDays.has(dayOf(item)) }]
+    const day = dayOf(item)
+    const startsBefore = day === cutIn.first
+    return [{ kind: 'group', key, runs, latest: item, failed, partial: startsBefore || day === cutIn.last, startsBefore }]
   })
 }
 
@@ -106,14 +112,15 @@ function dayWords(at: Date): string {
   return `on ${format(at, 'EEE d MMM')}`
 }
 
-/** "12 runs today, latest 12:27"; "12+" when the list was cut in that day. */
+/** "12 runs today, latest 12:27"; "12+" when the list was cut in that day, with no latest when that is not here. */
 export function runsWords(group: RunGroup): string {
   const count = `${group.runs.length}${group.partial ? '+' : ''} runs`
   const at = group.latest.started_at ? new Date(group.latest.started_at) : null
-  return at ? `${count} ${dayWords(at)}, latest ${format(at, 'HH:mm')}` : count
+  if (!at) return count
+  return group.startsBefore ? `${count} ${dayWords(at)}` : `${count} ${dayWords(at)}, latest ${format(at, 'HH:mm')}`
 }
 
-/** "2 failed", or null when none did. */
+/** "2 failed", or null when none did; "2+" when the list was cut in that day. */
 export function failedWords(group: RunGroup): string | null {
-  return group.failed.length > 0 ? `${group.failed.length} failed` : null
+  return group.failed.length > 0 ? `${group.failed.length}${group.partial ? '+' : ''} failed` : null
 }

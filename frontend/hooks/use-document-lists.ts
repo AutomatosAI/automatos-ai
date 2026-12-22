@@ -10,6 +10,7 @@ import { toast } from 'sonner'
 import type { BackendDocument } from '@/components/documents/sections/types'
 import { apiClient } from '@/lib/api-client'
 import { withoutRepeats } from '@/lib/without-repeats'
+import { documentQueryKeys } from './use-document-api'
 
 const STALE_MS = 30_000
 const RETRIES = 2
@@ -32,7 +33,7 @@ interface DocumentPagesQuery {
   readonly pageSize: number
   /** How many the list holds in all, once the server has counted. */
   readonly total?: number
-  /** The first page, where the page on screen has loaded it already. */
+  /** The first page, where the page on screen has loaded it already (`useDocuments`). An old one shows and is read again. */
   readonly firstPage?: readonly BackendDocument[]
 }
 
@@ -79,6 +80,7 @@ export function useDocumentTotals(team: string | null, synced?: boolean) {
 
 /** The documents, newest first, a page at a time. `showMore` brings the next page and tells the person if it fails. */
 export function useDocumentPages({ team, statuses, synced, pageSize, total, firstPage }: DocumentPagesQuery): DocumentPages {
+  const queryClient = useQueryClient()
   const status = statuses?.join(',')
   const query = useInfiniteQuery({
     queryKey: [...documentListKeys.pages, team, status ?? null, synced ?? null, pageSize],
@@ -86,6 +88,7 @@ export function useDocumentPages({ team, statuses, synced, pageSize, total, firs
       apiClient.request<BackendDocument[]>(withQuery('/api/documents/', { team, status, synced, skip: Number(pageParam), limit: pageSize })),
     getNextPageParam: (last, pages) => (last.length === pageSize ? pages.length * pageSize : undefined),
     initialData: firstPage === undefined ? undefined : { pages: [[...firstPage]], pageParams: [undefined] },
+    initialDataUpdatedAt: () => queryClient.getQueryState([...documentQueryKeys.documents, team])?.dataUpdatedAt,
     keepPreviousData: true,
     retry: RETRIES,
     staleTime: STALE_MS,

@@ -102,6 +102,14 @@ describe('the words', () => {
     expect(words({ newer: false, older: false })).toEqual(['2', '2'])
   })
 
+  it('leave out the latest time on a page the day did not begin on, and count its failures as at least', () => {
+    const items = [run('a', at(12, 27)), run('b', at(11), { status: 'failed' })]
+    const before = onlyGroup(items, { newer: true, older: false })
+    expect(runsWords(before)).toBe('2+ runs today')
+    expect(failedWords(before)).toBe('1+ failed')
+    expect(runsWords(onlyGroup(items, { newer: false, older: true }))).toBe('2+ runs today, latest 12:27')
+  })
+
   it("lead a run with its time, where its group's runs share a name", () => {
     expect(runTitle(run('a', at(12, 27)))).toBe('12:27 · Morning check')
   })

@@ -2,7 +2,7 @@
  * PRD-315 5.2 — the agent picker: pinned agents are its first group and are pinned and unpinned there, a pinned agent
  * is listed once, and the picked agent's tools are in the menu, not in the message box's row.
  */
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import React from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -77,6 +77,15 @@ describe('the agent picker', () => {
     expect(within(within(menu).getByRole('group', { name: 'Pinned' })).getByRole('menuitemradio', { name: /^Writer/ })).toBeInTheDocument()
     expect(within(menu).getAllByRole('menuitemradio', { name: /^Writer/ })).toHaveLength(1)
     expect(JSON.parse(window.localStorage.getItem(PINS_KEY) ?? '[]')).toEqual([WRITER.id])
+  })
+
+  it("keeps the keyboard on an agent's pin when its row moves to the other group", async () => {
+    draw()
+    const menu = await openPicker()
+    const pin = within(menu).getByRole('menuitem', { name: 'Pin Writer' })
+    act(() => pin.focus())
+    choose(pin)
+    await waitFor(() => expect(within(menu).getByRole('menuitem', { name: 'Unpin Writer' })).toHaveFocus())
   })
 
   it('unpins an agent, which goes back to its own group', async () => {

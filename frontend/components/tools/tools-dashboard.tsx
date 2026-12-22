@@ -13,8 +13,7 @@
  * and the cc-toolbar. State, sections and popups are shared. Each section is its own file
  * in this folder; this file only puts the page together.
  */
-import { Suspense, useCallback, useRef } from 'react'
-import type { Ref } from 'react'
+import { Suspense, useCallback } from 'react'
 import { motion } from 'framer-motion'
 import { Grid3X3, List } from 'lucide-react'
 
@@ -60,7 +59,6 @@ interface ToolsPageModel {
   readonly appsShown: boolean
   readonly catalogueShown: boolean
   readonly developer: DeveloperBlocksState
-  readonly search: Ref<HTMLInputElement>
   readonly addItems: readonly AddItem[]
 }
 
@@ -70,10 +68,11 @@ function catalogueIsEmpty({ search, category }: ToolsControls, lists: AppLists):
   return unfiltered && !lists.catalogueLoading && (lists.catalogueTotal ?? 0) === 0 && lists.catalogue.length === 0
 }
 
-/** "Connect an app": to All apps, with the cursor in the search box, which filters it. */
-function goToAllApps(search: HTMLInputElement | null) {
-  document.getElementById(ALL_APPS_ID)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
-  search?.focus({ preventScroll: true })
+/** "Connect an app": to All apps, and the keyboard with it. The search box is above it, out of view by then. */
+function goToAllApps() {
+  const allApps = document.getElementById(ALL_APPS_ID)
+  allApps?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+  allApps?.focus({ preventScroll: true })
 }
 
 function useToolsPageModel(): ToolsPageModel {
@@ -88,12 +87,11 @@ function useToolsPageModel(): ToolsPageModel {
   const appsShown = integrations?.edition_disabled !== true
   const catalogueShown = appsShown && !(integrations?.available === false && catalogueIsEmpty(controls, lists))
   const developer = useDeveloperBlocks(integrationsQuery.isLoading ? null : integrations?.partner_tools_enabled)
-  const search = useRef<HTMLInputElement>(null)
   const canManage = permission === 'yes'
   const addItems = addItemsOf({
-    canConnect: canManage && catalogueShown, canManage, developer, onConnectApp: () => goToAllApps(search.current),
+    canConnect: canManage && catalogueShown, canManage, developer, onConnectApp: goToAllApps,
   })
-  return { controls, lists, dialogs, permission, connecting, onConnect, integrations, appsShown, catalogueShown, developer, search, addItems }
+  return { controls, lists, dialogs, permission, connecting, onConnect, integrations, appsShown, catalogueShown, developer, addItems }
 }
 
 /** The row of what waits for a sign-in, Your apps, All apps and the developer blocks: the same in both styles. */
@@ -159,10 +157,10 @@ function ToolsModals({ model }: { model: ToolsPageModel }) {
   )
 }
 
-function ClassicToolbar({ controls, fetching, search }: { controls: ToolsControls; fetching: boolean; search: Ref<HTMLInputElement> }) {
+function ClassicToolbar({ controls, fetching }: { controls: ToolsControls; fetching: boolean }) {
   return (
     <div className="w-full grid grid-cols-1 lg:grid-cols-[minmax(0,1fr),auto] gap-3 items-center">
-      <SearchInput ref={search} value={controls.search} onChange={controls.setSearch} placeholder={SEARCH_APPS} loading={fetching} />
+      <SearchInput value={controls.search} onChange={controls.setSearch} placeholder={SEARCH_APPS} loading={fetching} />
       <ViewToggle value={controls.viewMode} onChange={controls.setViewMode} className="justify-self-end" />
     </div>
   )
@@ -170,7 +168,7 @@ function ClassicToolbar({ controls, fetching, search }: { controls: ToolsControl
 
 export function ToolsDashboard({ variant = 'classic' }: ToolsDashboardProps = {}) {
   const model = useToolsPageModel()
-  const { controls, lists, integrations, appsShown, search } = model
+  const { controls, lists, integrations, appsShown } = model
   const add = <AddMenu items={model.addItems} />
   const body = <ToolsSections model={model} variant={variant} />
   const modals = <ToolsModals model={model} />
@@ -183,7 +181,7 @@ export function ToolsDashboard({ variant = 'classic' }: ToolsDashboardProps = {}
         <IntegrationsDisabledCard status={integrations} />
         {appsShown && (
           <div className="cc-toolbar">
-            <SearchInput ref={search} value={controls.search} onChange={controls.setSearch} placeholder={SEARCH_APPS} loading={lists.catalogueFetching} className="flex-1 cc-search" />
+            <SearchInput value={controls.search} onChange={controls.setSearch} placeholder={SEARCH_APPS} loading={lists.catalogueFetching} className="flex-1 cc-search" />
             <div className="cc-seg" role="group" aria-label="View">
               <button type="button" className={controls.viewMode === 'grid' ? 'on' : ''} onClick={() => controls.setViewMode('grid')} aria-label="Grid view">
                 <Grid3X3 style={{ width: 11, height: 11 }} /> Grid
@@ -206,7 +204,7 @@ export function ToolsDashboard({ variant = 'classic' }: ToolsDashboardProps = {}
       {/* PRD-233 S2: no Composio key ⇒ say so instead of an empty grid */}
       <IntegrationsDisabledCard status={integrations} />
       <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.6, delay: 0.2 }} className="space-y-6">
-        {appsShown && <ClassicToolbar controls={controls} fetching={lists.catalogueFetching} search={search} />}
+        {appsShown && <ClassicToolbar controls={controls} fetching={lists.catalogueFetching} />}
         {body}
       </motion.div>
       {modals}

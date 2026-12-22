@@ -10,9 +10,16 @@ const GRAPH_FILE_SUFFIX = '.json'
 /** What the Knowledge Graph section reads (components/knowledge/BusinessGraphPanel.tsx). */
 const GRAPH_QUERIES = ['business-graph']
 
+/** Why the server refused the file ("File too large (max 50MB)"), in its own words; ours when it gave none. */
+async function refusalOf(res: Response): Promise<string> {
+  const answer: unknown = await res.json().catch(() => null)
+  const detail = answer !== null && typeof answer === 'object' ? (answer as { detail?: unknown }).detail : null
+  return typeof detail === 'string' && detail !== '' ? detail : GRAPH_IMPORT_FAILED
+}
+
 /**
  * Import graph in the Knowledge Base head: sends a chosen `.json` graph to the Knowledge Graph import, then reads the
- * graph on screen again. A failure is shown to the person; its detail goes to the console.
+ * graph on screen again. A failure is shown to the person with the server's reason.
  */
 export function useGraphImport(graphFileRef: RefObject<HTMLInputElement>) {
   const [importing, setImporting] = useState(false)
@@ -36,7 +43,12 @@ export function useGraphImport(graphFileRef: RefObject<HTMLInputElement>) {
         headers,
         body: formData,
       })
-      if (!res.ok) throw new Error(await res.text())
+      if (!res.ok) {
+        const refusal = await refusalOf(res)
+        console.error('[GraphImport]', res.status, refusal)
+        toast.error(refusal)
+        return
+      }
       await queryClient.invalidateQueries({ queryKey: GRAPH_QUERIES })
     } catch (err) {
       console.error('[GraphImport]', err instanceof Error ? err.message : err)

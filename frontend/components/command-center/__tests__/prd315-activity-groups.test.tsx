@@ -132,13 +132,20 @@ describe('the counts and the pages are of runs', () => {
     expect(screen.getByRole('button', { name: /^All/ })).toHaveTextContent('All5')
     expect(screen.getByRole('button', { name: /^Playbooks/ })).toHaveTextContent('Playbooks4')
     expect(screen.getByTitle('Toggle errors-only filter')).toHaveTextContent('Errors1')
-    expect(screen.getByText(/5 shown of 5/)).toBeInTheDocument()
+    expect(screen.getByText(/5 shown/)).toBeInTheDocument()
   })
 
-  it("Classic's pages are asked for as before, and the total is of runs", () => {
+  it("Studio's line and its row say the list was cut", () => {
+    feed.total = RUNS.length + 1
+    render(<ActivityTab />)
+    expect(screen.getByText(new RegExp(`the newest ${RUNS.length}`))).toBeInTheDocument()
+    expect(group()).toHaveTextContent(/3\+ runs/)
+  })
+
+  it("Classic's pages are asked for as before, and say which rows they hold", () => {
     feed.total = 45
     render(<ActivityFeed />)
-    expect(screen.getByText('45 runs total')).toBeInTheDocument()
+    expect(screen.getByText(/^1 to \d+, newest first$/)).toBeInTheDocument()
     expect(group()).toHaveTextContent(/3\+ runs/)
     fireEvent.click(screen.getByRole('button', { name: 'Next page' }))
     expect(feed.asked[feed.asked.length - 1]).toMatchObject({ limit: 20, offset: 20 })

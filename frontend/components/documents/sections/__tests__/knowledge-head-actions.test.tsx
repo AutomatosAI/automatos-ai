@@ -78,11 +78,14 @@ describe('Import graph', () => {
     expect(toastError).not.toHaveBeenCalled()
   })
 
-  it('tells the person when it fails', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, text: async () => 'not a graph' }))
+  it.each([
+    ["the server's reason", { detail: 'File too large (max 50MB)' }, 'File too large (max 50MB)'],
+    ['words of ours when it gave none', null, 'Could not import the graph. Check the file and try again.'],
+  ])('tells the person when it fails, with %s', async (_why, answer, said) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue({ ok: false, status: 400, json: async () => answer }))
     const { reread } = renderHead({ section: 'knowledge-graph' })
     await chooseGraph('graph.json')
-    expect(toastError).toHaveBeenCalledWith('Could not import the graph. Check the file and try again.')
+    expect(toastError.mock.calls).toEqual([[said]])
     expect(reread).not.toHaveBeenCalled()
   })
 })

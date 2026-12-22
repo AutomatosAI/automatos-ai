@@ -75,6 +75,11 @@ interface PinItemProps {
   readonly pins: AgentPins
 }
 
+/** Puts the keyboard on an agent's pin once its row has been drawn in the group it moved to. */
+function followPin(menu: Element | null, agentId: number): void {
+  window.setTimeout(() => menu?.querySelector<HTMLElement>(`[data-agent-pin="${agentId}"]`)?.focus(), 0)
+}
+
 function PinItem({ agent, pins }: PinItemProps) {
   const pinned = pins.isPinned(agent.id)
   const Icon = pinned ? PinOff : Pin
@@ -85,10 +90,13 @@ function PinItem({ agent, pins }: PinItemProps) {
       title={name}
       // Typing a letter jumps between agents, never to a pin.
       textValue=""
+      data-agent-pin={agent.id}
       disabled={!pinned && pins.full}
       onSelect={(event) => {
         event.preventDefault()
+        const menu = event.target instanceof Element ? event.target.closest('[role="menu"]') : null
         pins.toggle(agent.id)
+        followPin(menu, agent.id)
       }}
       className="w-9 shrink-0 cursor-pointer justify-center px-0 text-muted-foreground [@media(pointer:coarse)]:w-11"
     >

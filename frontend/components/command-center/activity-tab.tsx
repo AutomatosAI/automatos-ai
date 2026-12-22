@@ -145,7 +145,7 @@ export function ActivityTab({ period = '1d' }: { period?: string } = {}) {
         <div className="cc-panel-head">
           <span className="t">Live stream</span>
           <span className="meta">
-            · {totalShown} shown of {data?.total ?? totalShown} · updates every minute
+            · {cut ? `the newest ${totalShown}` : `${totalShown} shown`} · updates every minute
           </span>
           <span
             style={{

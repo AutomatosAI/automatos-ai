@@ -8,7 +8,7 @@ export const ADD_DATABASE = 'Add database'
 export const INDEX_REPO = 'Index repo'
 export const IMPORT_GRAPH = 'Import graph'
 
-/** Shown when Import graph fails; the detail goes to the console. */
+/** Shown when Import graph fails and the server gave no reason. */
 export const GRAPH_IMPORT_FAILED = 'Could not import the graph. Check the file and try again.'
 
 /** Shown when a download fails. */

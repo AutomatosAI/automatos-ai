@@ -26,7 +26,6 @@ vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetch
 
 import { OPEN_ALL, UNSAVED } from '@/components/shared/fold/fold-copy'
 import { ALL_APPS_ID } from '../catalogue-section'
-import { SEARCH_APPS } from '../copy'
 import { ADD_CONNECTION, ADD_CONNECTOR, ADD_DATASOURCE, ADD_SERVER, CONNECT_AN_APP, NO_DATASOURCES } from '../developer-copy'
 import { ADD_FORMS } from '../use-show-form'
 import { STYLES, blockOf, blocksDrawn, chooseFromAdd, drawTools, headerOf, isOpen, openAddMenu, openBlocks } from './draw-tools'
@@ -131,14 +130,15 @@ describe.each(STYLES)('%s: what an item does', (variant) => {
     expect(scrollIntoView.mock.contexts).toEqual([frame])
   })
 
-  it('Connect an app goes to All apps, with the cursor in the search that filters it', async () => {
+  it('Connect an app goes to All apps, and the keyboard goes with it', async () => {
     drawTools(variant)
     await blocksDrawn()
 
     await chooseFromAdd(CONNECT_AN_APP)
 
-    await waitFor(() => expect(screen.getByPlaceholderText(SEARCH_APPS)).toHaveFocus())
-    expect(scrollIntoView.mock.contexts).toEqual([document.getElementById(ALL_APPS_ID)])
+    const allApps = document.getElementById(ALL_APPS_ID)
+    await waitFor(() => expect(allApps).toHaveFocus())
+    expect(scrollIntoView.mock.contexts).toEqual([allApps])
     expect(openBlocks()).toEqual([])
   })
 

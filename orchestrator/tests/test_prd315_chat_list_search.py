@@ -25,6 +25,7 @@ import api.chat as chat_api
 from api.chat_models import TITLE_MAX_CHARS, MessagePart, UpdateTitleRequest
 from core.models.core import Chat, Message
 from core.models.rooms import CHAT_KIND_ROOM, ROOM_KIND_CHANNEL
+from modules.voice.call_binding import _voice_chat_title
 
 BASE_TIME = datetime(2026, 1, 5, 9, 0, 0)  # long before any search window
 WORD = "marmalade"
@@ -163,7 +164,19 @@ def test_an_automatic_title_replaces_the_one_the_chat_started_with(world):
     assert _rename(world, untitled, "About a file", automatic=True)["title"] == "About a file"
 
 
-@pytest.mark.parametrize("named", ["Suppliers", "Suppliers (2)", "New Chat about suppliers"])
+@pytest.mark.parametrize("attempt", [0, 1])
+def test_an_automatic_title_replaces_the_time_of_a_voice_call(world, attempt):
+    chat = _chat(world, _voice_chat_title("", attempt), said=FIRST_MESSAGE)
+    assert _rename(world, chat, "Compare the two suppliers", automatic=True)["title"] == "Compare the two suppliers"
+
+
+@pytest.mark.parametrize("started", [f"{FIRST_MESSAGE[:40]} [0a1b2c3d]", "Widget Chat [0a1b2c3d]"])
+def test_an_automatic_title_replaces_the_code_of_a_visitors_chat(world, started):
+    chat = _chat(world, started, said=FIRST_MESSAGE)
+    assert _rename(world, chat, "Compare the two suppliers", automatic=True)["title"] == "Compare the two suppliers"
+
+
+@pytest.mark.parametrize("named", ["Suppliers", "Suppliers (2)", "New Chat about suppliers", "Voice call with Sam", "Suppliers [draft]"])
 def test_an_automatic_title_never_undoes_a_rename(world, named):
     chat = _started(world)
     _rename(world, chat, named)

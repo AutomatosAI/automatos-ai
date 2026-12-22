@@ -126,6 +126,18 @@ describe('an installed theme', () => {
   })
 })
 
+describe('a page with room of its own for a theme', () => {
+  it('keeps it in a theme, and adds none to the room the shell gives', () => {
+    const OWN_ROOM = /pb-24[\s\S]*data-own-room=/
+    for (const page of ['open/open-dashboard.tsx', 'alerts/workspace-alerts-panel.tsx']) {
+      expect(source(`components/dashboards/${page}`)).toMatch(OWN_ROOM)
+    }
+    show({ page: <div data-testid="own" data-own-room="" /> })
+    const cleared = selectorsOf(/padding-bottom:\s*0/).flatMap((selector) => Array.from(document.querySelectorAll(selector)))
+    expect(cleared).toEqual([screen.getByTestId('own')])
+  })
+})
+
 describe('a bar pinned to the foot of a page', () => {
   it('ends beside the button, and the page gets no room that would lift the bar', () => {
     show({ page: <div data-testid="bar" className="sticky bottom-0">Save</div> })

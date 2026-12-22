@@ -30,6 +30,12 @@
   padding-bottom: 0;
 }
 
+/* An open dashboard and its alerts keep room of their own (`pb-24`) for an installed theme's frame, which gives none.
+   Here the shell gives it, so theirs is not added to it. */
+[data-ask-auto-room] [data-own-room] {
+  padding-bottom: 0;
+}
+
 [data-ask-auto-room] [data-bleed] > div > .overflow-y-auto {
   padding-bottom: var(--ask-auto-room);
 }

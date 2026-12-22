@@ -12,8 +12,10 @@ import { Loader2 } from 'lucide-react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { FOCUS_RING } from '@/components/shared/fold/chips'
 import { ShowMore } from '@/components/shared/fold/show-more'
 import type { ViewMode } from '@/hooks/use-view-mode'
+import { cn } from '@/lib/utils'
 import { AppGrid, SectionHeading } from './app-grid'
 import type { AppView } from './app-view'
 import { CatalogueCard } from './catalogue-card'
@@ -104,7 +106,13 @@ export function CatalogueSection(props: CatalogueSectionProps) {
   const rows = useCatalogueRows(props)
   const nextPageLoading = fetching && hasMore && rows.shown.length === apps.length
   return (
-    <section id={ALL_APPS_ID} className="scroll-mt-20 space-y-4" data-testid="all-apps">
+    <section
+      id={ALL_APPS_ID}
+      tabIndex={-1} // "Connect an app" puts the keyboard here
+      aria-label={ALL_APPS_TITLE}
+      className={cn('scroll-mt-20 space-y-4 rounded-md', FOCUS_RING)}
+      data-testid="all-apps"
+    >
       <SectionHeading title={ALL_APPS_TITLE} count={total} />
       <CategoryPills categories={categories} selected={category} onSelect={onCategory} />
       {!loading && apps.length === 0 ? (

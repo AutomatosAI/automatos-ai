@@ -12,6 +12,7 @@ const toastError = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/api-client', () => ({ apiClient: { request } }))
 vi.mock('sonner', () => ({ toast: { error: toastError, success: vi.fn() } }))
 
+import { documentQueryKeys } from '../use-document-api'
 import { useDocumentPages, useDocumentTotals, useRefreshDocumentLists } from '../use-document-lists'
 
 const documents = (from: number, count: number) =>
@@ -83,6 +84,18 @@ describe('useDocumentPages', () => {
     expect(request.mock.calls).toEqual([['/api/documents/?skip=2&limit=2']])
     await waitFor(() => expect(result.current.documents).toHaveLength(3))
     expect(result.current.hasMore).toBe(false)
+  })
+
+  it('shows a first page read a while ago at once, and reads it again', async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    client.setQueryData([...documentQueryKeys.documents, 'sales'], documents(1, 2), { updatedAt: Date.now() - 5 * 60_000 })
+    request.mockResolvedValueOnce(documents(1, 1))
+    const { result } = renderHook(() => useDocumentPages({ team: 'sales', pageSize: 2, firstPage: documents(1, 2) }), {
+      wrapper: ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>,
+    })
+    expect(result.current.documents).toHaveLength(2)
+    await waitFor(() => expect(result.current.documents).toHaveLength(1))
+    expect(request.mock.calls).toEqual([['/api/documents/?team=sales&skip=0&limit=2']])
   })
 
   it('tells the person when the next page cannot be read, and keeps what is on screen', async () => {
