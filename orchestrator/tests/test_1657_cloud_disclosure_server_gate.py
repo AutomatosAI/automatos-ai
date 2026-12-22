@@ -238,6 +238,7 @@ def api(monkeypatch, secret):
     monkeypatch.setattr(marketplace_api, "_approved_marketplace_agent",
                         lambda _db, item_id: SimpleNamespace(id=item_id, name="Ledger Helper", install_count=0))
     monkeypatch.setattr(marketplace_api, "_installing_user_id", lambda _db, _ctx: OPERATOR_PK)
+    monkeypatch.setattr(recipes_api, "_submit_recipe_user_id", lambda _db, _ctx: OPERATOR_PK)
     monkeypatch.setattr(marketplace_api, "_record_agent_install", lambda *_args: None)
     import modules.tools.discovery.cascade_installer as cascade_mod
     import modules.tools.discovery.handlers_packages as packages_mod
