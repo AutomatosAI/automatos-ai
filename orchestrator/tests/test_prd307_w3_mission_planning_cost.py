@@ -2,8 +2,9 @@
 
 Planned from chat, a Mission's planning was booked to the chat; planned on the coordinator's tick, to its workspace
 alone. Neither named the Mission, so its cost and its own budget left the planning out. Now both planner calls run
-in the Mission's scope, in the planner's lane, wherever they start; the ask they belong to, which credits are charged
-by, stays the turn's. The budget's side is in ``test_f153_a_budget_pause_says_why.py``.
+in the Mission's scope wherever they start, in the planner's lane. The ask they belong to stays the turn's, and a run
+nobody waits for keeps its lane, so the credit meter still never charges the trial for it. The budget's side is in
+``test_f153_a_budget_pause_says_why.py``.
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ import pytest
 from core.llm.usage_context import LANE_CHAT, LANE_PLANNER, current_usage_scope, usage_scope
 from core.models.orchestration_enums import RunState
 from modules.coordination.planner import MissionPlanner, PlanValidationError
+from services.credits.asks import BACKGROUND_LANES, is_background_lane
 
 ASK = "ask-of-the-chat-turn"
 
@@ -76,3 +78,18 @@ def test_the_planners_calls_are_the_missions_on_the_tick_and_in_a_chat(db_sessio
         assert (scope["request_type"], scope["execution_id"], scope["workspace_id"]) == (
             LANE_PLANNER, f"mission:{run.id}", ws)
     assert [scope.get("ask_id") for scope in booked] == [None, ASK]
+
+
+@pytest.mark.parametrize("lane", sorted(BACKGROUND_LANES))
+def test_a_plan_made_in_the_background_keeps_the_lane_the_trial_never_pays_for(db_session, seed_workspace, booked,
+                                                                               lane):
+    ws = UUID(seed_workspace())
+    run = _mission(db_session, ws, RunState.PLANNING.value)
+
+    with usage_scope(request_type=lane, execution_id="heartbeat:7", workspace_id=ws), \
+            pytest.raises(PlanValidationError):
+        asyncio.run(_plan_it(db_session, run))
+
+    [scope] = booked
+    assert scope["execution_id"] == f"mission:{run.id}"
+    assert is_background_lane(scope["request_type"])

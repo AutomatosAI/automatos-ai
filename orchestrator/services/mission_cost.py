@@ -19,17 +19,25 @@ from typing import Any, ContextManager, Dict, Optional
 from sqlalchemy import text as sa_text
 from sqlalchemy.orm import Session
 
-from core.llm.usage_context import LANE_PLANNER, usage_scope
+from core.llm.usage_context import LANE_PLANNER, current_usage_scope, usage_scope
 from core.models.orchestration import OrchestrationTask
+from services.credits.asks import BACKGROUND_LANES, is_background_lane
 
 logger = logging.getLogger(__name__)
 
+# The lanes a Mission's planning is booked in (``planning_booked_to``).
+PLANNING_LANES = (LANE_PLANNER, *sorted(BACKGROUND_LANES))
+
 
 def planning_booked_to(run: Any) -> ContextManager[Any]:
-    """A block in which every model call is the Mission ``run``'s spend, in the planner's lane: its cost, its page and
-    its budget count it. On the coordinator's tick nothing else names the Mission, and in a chat turn the calls were
-    booked to the chat. The ask they belong to, which credits are charged by, stays the turn's."""
-    return usage_scope(request_type=LANE_PLANNER, execution_id=f"mission:{run.id}", workspace_id=run.workspace_id)
+    """A block in which every model call is the Mission ``run``'s spend: its cost, its page and its budget count it. On
+    the coordinator's tick nothing else names the Mission, and in a chat turn the calls were booked to the chat.
+
+    The lane is the planner's, except in a run nobody waits for (a heartbeat, a schedule, a check-in): the credit meter
+    knows by that lane alone that the trial never pays for it. The ask the calls belong to stays the turn's."""
+    in_the_background = is_background_lane(current_usage_scope().get("request_type"))
+    return usage_scope(request_type=None if in_the_background else LANE_PLANNER, execution_id=f"mission:{run.id}",
+                       workspace_id=run.workspace_id)
 
 
 def mission_tokens_from_ledger(db: Session, run_id: Any) -> Optional[int]:
