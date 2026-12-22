@@ -10,6 +10,9 @@ import asyncio
 from types import SimpleNamespace as NS
 from unittest.mock import AsyncMock
 
+import pytest
+
+from consumers.chatbot.turn_errors import TurnFailed
 from services.budgets.errors import BUDGET_EXCEEDED_CODE, BudgetExceededError
 from tests.test_prd256_fix_one_answer_on_screen import TOOLS, WS, _call, _chat_budgets, _service  # noqa: F401
 
@@ -18,7 +21,7 @@ MODEL_ERROR = "the prompt is too long"
 
 
 def _reply_after(monkeypatch, *outcomes):
-    """The turn's last word when its first answer asks for a tool and the calls after it end as ``outcomes``."""
+    """What the failed turn says when its first answer asks for a tool and the calls after it end as ``outcomes``."""
     import consumers.chatbot.service as chat
 
     monkeypatch.setattr(chat, "guard_the_retry", AsyncMock(side_effect=lambda messages, tools, *_a, **_k: (
@@ -32,10 +35,11 @@ def _reply_after(monkeypatch, *outcomes):
 
     async def turn():
         said = None
-        async for chunk in service._stream_tool_loop(first, [{"role": "user", "content": "How is mission 41?"}],
-                                                     runtime, {}, TOOLS, streamed_rounds=[], reasoning_log=[]):
-            if isinstance(chunk, dict) and chunk.get("_final_response"):
-                said = chunk["_final_response"].content
+        with pytest.raises(TurnFailed):  # a turn that did not answer is a failed one, never a reply
+            async for chunk in service._stream_tool_loop(first, [{"role": "user", "content": "How is mission 41?"}],
+                                                         runtime, {}, TOOLS, streamed_rounds=[], reasoning_log=[]):
+                if isinstance(chunk, dict) and chunk.get("_final_response"):
+                    said = chunk["_final_response"].content
         return said
 
     return asyncio.run(turn()), model.generate_response.await_count
