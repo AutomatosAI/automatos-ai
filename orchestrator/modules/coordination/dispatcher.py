@@ -435,6 +435,7 @@ class MissionDispatcher:
         if match_result is None:
             return MissionDispatcher._no_agent_fits(db, task, agents, semantic_signals)
         stop_waiting(task)
+        db.flush()  # the claim below expires the step, and the app's sessions don't autoflush
 
         # --- Authority check (blueprint enforcement) ---
         refused = MissionDispatcher._refused_by_blueprint(db, run, task, match_result.agent_id)

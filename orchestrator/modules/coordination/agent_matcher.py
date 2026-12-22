@@ -613,7 +613,8 @@ def _score_when_free(result: MatchResult) -> float:
         weight_sum += WEIGHT_SEMANTIC
     if result.field_signal is not None:
         weight_sum += WEIGHT_FIELD_SIGNAL
-    return result.total_score + WEIGHT_AVAILABILITY * (1.0 - result.availability) / weight_sum
+    # rounded as total_score is, so an agent exactly at the threshold still fits while busy
+    return round(result.total_score + WEIGHT_AVAILABILITY * (1.0 - result.availability) / weight_sum, 4)
 
 
 def _score_agent(

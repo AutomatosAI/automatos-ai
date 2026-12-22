@@ -37,6 +37,7 @@ def mission(db_session, seed_workspace, monkeypatch):
     from core.models.orchestration import OrchestrationRun, OrchestrationTask
 
     monkeypatch.setattr(dispatcher_module.AgentMatcher, "compute_semantic_signals_sync", lambda **_: None)
+    monkeypatch.setattr(db_session, "autoflush", False)  # as the app's sessions are
     run = OrchestrationRun(workspace_id=UUID(seed_workspace()), goal="Fix the shop page", state=RunState.RUNNING.value,
                            created_by="user_test", config={}, max_concurrent=1)
     db_session.add(run)
@@ -103,14 +104,15 @@ def test_nothing_more_starts_in_a_mission_a_step_has_ended(mission, monkeypatch)
     assert asked == ["Change the page"] and mission.steps[1].state == TaskState.PENDING.value
 
 
-def test_a_busy_agent_that_fits_still_fits(monkeypatch):
+@pytest.mark.parametrize("skill", [0.45, 0.4375])  # over the threshold when free, and exactly at it
+def test_a_busy_agent_that_fits_still_fits(monkeypatch, skill):
     """Its score is over the threshold when it is free and under it while it is busy."""
     agent = NS(id=7, name="WRITER", description="", status="active", tags=["writer"], slug="writer")
     monkeypatch.setattr(agent_matcher, "_build_tool_map", lambda db, ids: {})
     monkeypatch.setattr(agent_matcher, "_build_history_map", lambda db, ids, **kw: {})
     monkeypatch.setattr(agent_matcher, "_get_busy_agent_ids", lambda db, ids: frozenset({agent.id}))
     monkeypatch.setattr(agent_matcher, "shadow_assignment", lambda *a, **kw: None)
-    monkeypatch.setattr(agent_matcher, "_compute_skill_match", lambda *a: 0.45)
+    monkeypatch.setattr(agent_matcher, "_compute_skill_match", lambda *a: skill)
     monkeypatch.setattr(agent_matcher, "_compute_model_fit", lambda **kw: 0.5)
     task = NS(id=1, agent_role="writer", input_context={})
 
@@ -140,16 +142,21 @@ def test_a_step_matched_without_the_agents_cards_waits_then_fails(mission, monke
 
 
 def test_a_step_that_waited_is_matched_and_forgets_its_wait(mission, monkeypatch):
+    from core.models.core import Agent
+
     step = mission.steps[0]
+    writer = Agent(name="Engineer", agent_type="custom", description="Engineer", status="active", tags=["engineer"],
+                   workspace_id=mission.run.workspace_id)
+    mission.db.add(writer)
     step.input_context = {"kept": 1, WAITING_SINCE_KEY: datetime.now(timezone.utc).isoformat()}
     mission.db.flush()
-    _matching(monkeypatch, NS(agent_id=7))
-    _blueprint(monkeypatch, lambda db, workspace_id, agent_id: (True, []))
-    monkeypatch.setattr(MissionDispatcher, "claim_task", staticmethod(lambda *a: False))
 
-    MissionDispatcher._dispatch_single(mission.db, mission.run, step, [CARDED])
+    result = MissionDispatcher._dispatch_single(mission.db, mission.run, step, [writer])  # the real match and claim
+    mission.db.flush()
+    mission.db.refresh(step)
 
-    assert step.input_context == {"kept": 1}
+    assert result.dispatched and step.input_context["kept"] == 1
+    assert WAITING_SINCE_KEY not in step.input_context
 
 
 def test_a_step_compared_with_the_cards_fails_at_once(mission, monkeypatch):
