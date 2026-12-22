@@ -106,6 +106,7 @@ _MOVED = (
 _TELEMETRY = "Telemetry or history the new install rebuilds or does not need (§3)."
 _CONNECTION = "A connection or credential of this install; the owner reconnects on the new one (§3)."
 _BILLING = "Billing and credits stay with the install that holds the payment (§3)."
+_SPENDING = "Spending limits and the spend counted against them are this install's; an owner sets them on the new one (PRD-307)."
 _PEOPLE = "People and access of this install; the importing person owns what arrives."
 _THEMES = "Installed themes are signed packages of this install; the owner installs the theme on the new one."
 _REBUILT = "Rebuilt on the target when it re-indexes the documents from their files."
@@ -165,6 +166,10 @@ _NOT_MOVED = (
     not_moved("credit_balances", _BILLING),
     not_moved("billing_accounts", _BILLING),
     not_moved("billing_events", _BILLING),
+    not_moved("workspace_budgets", _SPENDING),
+    not_moved("workspace_budget_spend", _SPENDING),
+    not_moved("budget_reservations", _SPENDING),
+    not_moved("budget_alert_events", _SPENDING),
     not_moved("workspace_members", _PEOPLE),
     not_moved("workspace_invitations", _PEOPLE, secret_columns=("token",)),
     not_moved("workspace_shares", _PEOPLE),

@@ -37,6 +37,7 @@ from core.database.database import get_db
 from core.models.workspaces import Workspace
 from core.routing.ingestors.webhook import WebhookIngestor, extract_inbound_text
 from services import webhook_dedup
+from services.budgets.errors import VISITOR_MESSAGE, stopped_by_limit
 from config import config
 
 logger = logging.getLogger(__name__)
@@ -700,6 +701,8 @@ async def _deliver_reply(
 
 def _extract_response_text(result: Any) -> str:
     """Extract a human-readable text response from the agent result."""
+    if stopped_by_limit(result):  # the reply goes to whoever wrote on the channel
+        return VISITOR_MESSAGE
     if isinstance(result, str):
         return result
     if isinstance(result, dict):

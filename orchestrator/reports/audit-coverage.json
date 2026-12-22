@@ -1593,6 +1593,9 @@
     "PUT /api/workflows/{workflow_id}": [
       "workflow:updated"
     ],
+    "PUT /api/workspaces/current/budget": [
+      "workspace.spending_limit.changed"
+    ],
     "PUT /api/workspaces/current/byok-preferences": [
       "workspace:updated"
     ],

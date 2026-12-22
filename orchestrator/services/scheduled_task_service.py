@@ -27,10 +27,11 @@ from config import config
 from core.security.room_turn import in_a_later_room_run
 from core.security.surface import as_the_workspaces_own
 from core.workspaces.audit_capture import changes_to, record_new
+from services.budgets.errors import stopped_by_limit
 from services.schedule_util import next_run as _util_next_run
 from services.scheduled_task_steps import (  # noqa: F401 — DELIVER_* and DELIVERY_MODES are imported from here
     DELIVER_BOARD_TASK, DELIVER_CHAT, DELIVER_FOLLOW_UP, DELIVERY_MODES, RUN_FAILED, count_the_run,
-    made_by_a_key, one_shot_time,
+    made_by_a_key, not_done_at_the_limit, one_shot_time,
     request_error, schedule_error, scheduled_message, skipped_for_credits, skipped_while_paused, tell_the_chat,
     ticket_for,
 )
@@ -617,10 +618,13 @@ class ScheduledTaskService:
                     or result.get("output")
                     or ""
                 )
-            logger.info(
-                "[ScheduledTask] Agent %d completed task: %s",
-                agent_id, str(llm_text)[:200],
-            )
+            if stopped_by_limit(result):  # PRD-307: not done, and the conversation hears why
+                llm_text = not_done_at_the_limit(db, task_id, result)
+            else:
+                logger.info(
+                    "[ScheduledTask] Agent %d completed task: %s",
+                    agent_id, str(llm_text)[:200],
+                )
 
             # PRD-205 S6: the output is DELIVERED, not discarded (the PRD-77
             # defect: this used to be a 200-char logger.info and nothing

@@ -591,7 +591,11 @@ def _execute_validated_sql_validate(
 ):
     """Validate and rewrite the SQL; audit and raise 400 on validation failure."""
     from modules.nl2sql import SQLValidator, SQLValidationError
-    validator = SQLValidator(max_limit=min(int(payload.get("max_rows", 1000)), source.max_rows_limit or 1000))
+    from modules.nl2sql.query.validator import parser_dialect
+    validator = SQLValidator(
+        max_limit=min(int(payload.get("max_rows", 1000)), source.max_rows_limit or 1000),
+        dialect=parser_dialect(source.dialect),
+    )
     try:
         validated_sql, reasons = validator.validate_and_rewrite(sql, schema_metadata=source.schema_metadata)
     except SQLValidationError as e:
@@ -670,6 +674,8 @@ def _execute_validated_sql_run(
             if dialect.startswith("postgres") and (source.query_timeout_seconds or 0) > 0:
                 timeout_ms = int((source.query_timeout_seconds or 30) * 1000)
                 conn.execute(text("SET LOCAL statement_timeout = :timeout_ms"), {"timeout_ms": timeout_ms})
+            if dialect.startswith("mysql"):
+                conn.execute(text(DatabaseKnowledgeService._statement_timeout_sql(dialect, source.query_timeout_seconds or 30)))
             import time
             start = time.time()
             result = conn.execute(text(validated_sql))

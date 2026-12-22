@@ -1,4 +1,10 @@
-"""PRD-308: async execution of one datasource feed returning ``FeedOutcome``."""
+"""PRD-308: async execution of one datasource feed returning ``FeedOutcome``.
+
+A LogQL log query with a ``value`` shape counts the lines it answered, and the adapter stops reading at the feed's
+limit (``adapters.clamp_query_bounds``: 50 unless the feed sets one, 200 at most). A count that reaches the limit is
+only a floor, so the outcome is ``partial`` with ``partial_said.CAPPED`` ("At least 50: the count stops at 50"),
+and its tile says so. An alert rule cannot be set on such a feed (``feeds.definition``).
+"""
 from __future__ import annotations
 
 import time
@@ -7,10 +13,12 @@ from typing import Any, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
-from services.dashboards.feed_run import STATUS_OK, DbWork, FeedOutcome
+from services.dashboards.feed_run import STATUS_OK, STATUS_PARTIAL, DbWork, FeedOutcome
 from services.dashboards.feeds.definition import Feed
 from services.dashboards.feeds.problem import STATUS_FAILED, STATUS_NOT_CONNECTED, STATUS_UNAVAILABLE, FeedProblem
+from services.dashboards.partial_said import CAPPED
 from services.dashboards.telemetry.adapters import (
+    clamp_query_bounds,
     datasource_shape_outline,
     query_datasource_async,
 )
@@ -26,6 +34,27 @@ from services.dashboards.telemetry.label_enforcer import QueryScopeRefused
 from services.dashboards.telemetry.series_labels import short_labels
 from services.dashboards.telemetry.shaped import is_log_query
 from services.module_host.module_pages import PageProblem
+
+
+VALUE_SHAPE, VALUE_KEY = "value", "value"
+
+
+def capped_count(feed: Feed, data: Any) -> Optional[int]:
+    """The limit a log query's count stopped at, when its ``value`` reached it (module docstring); else None."""
+    if feed.shape.get("kind") != VALUE_SHAPE or not is_log_query(feed.source) or not isinstance(data, dict):
+        return None
+    _range, _step, limit = clamp_query_bounds(feed.source.get("range_seconds"), feed.source.get("step_seconds"),
+                                              feed.source.get("limit"))
+    value = data.get(VALUE_KEY)
+    return limit if isinstance(value, (int, float)) and value >= limit else None
+
+
+def _good_outcome(feed: Feed, data: Any, took_ms: int, outline: Any) -> FeedOutcome:
+    """A query that answered: ``ok``, or ``partial`` with its sentence when a log count stopped at its limit."""
+    limit = capped_count(feed, data)
+    if limit is None:
+        return FeedOutcome(STATUS_OK, data, None, took_ms, outline=outline, keys_hidden=False)
+    return FeedOutcome(STATUS_PARTIAL, data, CAPPED.format(limit=limit), took_ms, outline=outline, keys_hidden=False)
 
 
 def _load_for_run(db: Session, workspace_id: Any, feed: Feed) -> Tuple[Optional[FeedProblem], Optional[DatasourceSnapshot]]:
@@ -73,7 +102,7 @@ async def run_datasource_feed(
         )
         took_ms = int((time.monotonic() - started) * 1000)
         outline = datasource_shape_outline(shape_kind, is_log=is_log_query(feed.source)) if with_outline else None
-        return FeedOutcome(STATUS_OK, data, None, took_ms, outline=outline, keys_hidden=False)
+        return _good_outcome(feed, data, took_ms, outline)
     except QueryScopeRefused as exc:
         took_ms = int((time.monotonic() - started) * 1000)
         return FeedOutcome(STATUS_FAILED, None, str(exc), took_ms)
@@ -82,4 +111,4 @@ async def run_datasource_feed(
         return FeedOutcome(STATUS_UNAVAILABLE, None, str(exc), took_ms)
 
 
-__all__ = ["run_datasource_feed"]
+__all__ = ["capped_count", "run_datasource_feed"]

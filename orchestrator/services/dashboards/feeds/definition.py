@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, FrozenSet, Mapping, Optional, Sequence, Tuple
 
 from config import config
 from core import editions
@@ -147,6 +147,11 @@ BAD_EVERY = "The every of the feed '{key}' is not a whole number of seconds from
 BAD_THRESHOLDS = "The thresholds of the feed '{key}' must be an object with numeric warn and/or critical values."
 BAD_ALERT = "The alert rule of the feed '{key}' is invalid: {reason}"
 ALERT_DATASOURCE_ONLY = "The feed '{key}' has {field}, which is only supported on telemetry datasource feeds."
+ALERT_ON_A_TABLE = ("The feed '{key}' has an alert rule on a table shape, and a table gives rows, never one number "
+                    "to watch: give the feed a value or series shape, or remove the alert rule.")
+ALERT_ON_A_LOG_COUNT = ("The feed '{key}' has an alert rule on a LogQL log query's count of lines, and that count "
+                        "stops at the feed's limit, so it cannot say how many lines there were past it: make it a "
+                        "metric query such as sum(count_over_time(...)) for the alert, or remove the alert rule.")
 NOT_JSON = "The feed '{key}' holds a value that cannot be written as JSON."
 
 
@@ -453,6 +458,21 @@ def _checked_alert(key: str, kind: str, definition: Mapping[str, Any]) -> Option
     return cleaned
 
 
+def check_new_alerts(feeds: Sequence[Feed], kept: FrozenSet[str] = frozenset()) -> None:
+    """``FeedRefused`` for a new or changed feed whose alert rule watches a LogQL log query's count of lines, which
+    stops at the feed's limit and so is never an exact number. ``kept`` holds the digests of the feeds the version
+    shown now already has: those are left as they are, so a dashboard saved before keeps its tile and its alert (the
+    tile saying the count is "at least" its limit) and a change elsewhere on it is still saved. Run where a
+    definition is saved, drafted, tried or laid out, never on a stored one."""
+    from services.dashboards.telemetry.shaped import is_log_query  # it reads this module's KIND_DATASOURCE
+
+    for feed in feeds:
+        if feed.digest in kept:
+            continue
+        if feed.alert is not None and feed.shape.get("kind") == "value" and is_log_query(feed.source):
+            raise _refused(ALERT_ON_A_LOG_COUNT, feed.key)
+
+
 def _digest(key: str, definition: Mapping[str, Any]) -> str:
     try:
         return revision_of(definition)
@@ -480,7 +500,7 @@ def checked_feed(key: str, definition: Any) -> Feed:
     thresholds = _checked_thresholds(key, source["kind"], definition)
     alert = _checked_alert(key, source["kind"], definition)
     if alert is not None and shape.get("kind") == "table":
-        raise _refused(BAD_ALERT, key, reason="alert rules require a numeric value or series shape, not table.")
+        raise _refused(ALERT_ON_A_TABLE, key)
     plain: Dict[str, Any] = {"source": source, "shape": shape}
     if every is not None:
         plain["every"] = every
@@ -502,5 +522,5 @@ def checked_feeds(definitions: Mapping[str, Any]) -> Tuple[Feed, ...]:
 
 __all__ = [
     "EVERY_DEFAULT_SECONDS", "EVERY_MAX_SECONDS", "KINDS", "KIND_AUTOMATOS", "KIND_DATASOURCE",
-    "KIND_MODULE", "KIND_TOOL", "Feed", "checked_feed", "checked_feeds", "where_of",
+    "KIND_MODULE", "KIND_TOOL", "Feed", "check_new_alerts", "checked_feed", "checked_feeds", "where_of",
 ]

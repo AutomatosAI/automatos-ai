@@ -754,6 +754,12 @@ _RESET_RECORD_SURVIVOR_TABLES: frozenset[str] = frozenset({"content_provenance"}
 # erasure deletes them.
 _RESET_BILLING_SURVIVOR_TABLES: frozenset[str] = frozenset({"credit_ledger", "credit_balances"})
 
+# The workspace's spending limits, its spend against them and what its owners were told (PRD-307): a
+# limit is a person's own setting, and a reset that forgot the spend would allow the period's money twice.
+# ``budget_reservations`` may go: they only stand for calls under way. Only full erasure deletes the rest.
+_RESET_LIMIT_SURVIVOR_TABLES: frozenset[str] = frozenset(
+    {"workspace_budgets", "workspace_budget_spend", "budget_alert_events"})
+
 # Row-level survivor filter for the ``agents`` table: onboarding builds the
 # workspace's ordinary agents, but the platform's system agents and the hidden
 # onboarding-role agents (VOYAGER/BLUEPRINT/SCRIBE/FORGE) are seeded, not built —
@@ -797,8 +803,8 @@ def purge_built_artifacts(db: Session, workspace_id: UUID, *, wipe_s3: bool = Tr
     """Delete what onboarding BUILT in one workspace, sparing survivors.
 
     Reuses :func:`_delete_rows` (dynamic discovery + FK-safe multi-pass) with:
-      * the identity/access, credential, provenance-record and credit-ledger
-        tables excluded (survivors), and
+      * the identity/access, credential, provenance-record, credit-ledger and
+        spending-limit tables excluded (survivors), and
       * the ``agents`` table filtered to non-system, non-onboarding rows.
     Then wipes the workspace's S3 document prefix via :func:`_purge_s3_prefix`.
     Never touches the workspace row, users, membership, or Clerk. Does NOT commit
@@ -809,7 +815,7 @@ def purge_built_artifacts(db: Session, workspace_id: UUID, *, wipe_s3: bool = Tr
         db,
         workspace_id,
         skip_tables=(_RESET_ACCESS_SURVIVOR_TABLES | _CREDENTIAL_TABLES | _RESET_RECORD_SURVIVOR_TABLES
-                     | _RESET_BILLING_SURVIVOR_TABLES),
+                     | _RESET_BILLING_SURVIVOR_TABLES | _RESET_LIMIT_SURVIVOR_TABLES),
         row_predicates={"agents": _AGENT_SURVIVOR_SQL},
         ref_predicates={"agents": _AGENT_SURVIVOR_SQL},
     )

@@ -1,11 +1,11 @@
 'use client'
 
 /**
- * PRD-293 US-410 — the Limits card: the daily spend limit (with the spend bar) and the two request limits. The
+ * PRD-293 US-410 — the install's Limits card, the operator's: the daily spend limit (with the spend bar) and the two request limits. The
  * card is one part of the section's draft: a typed change marks it "Unsaved", Save sends only the rows that
  * changed and a refusal (a request limit under 30, say) shows the server's sentence and keeps the change.
  */
-import { SettingsCard } from '@/components/settings/parts/settings-card'
+import { InstallCard } from '@/components/settings/parts/settings-card'
 import { useDraftPart } from '@/components/shared/page/draft/draft-registry'
 import type { BulkUpdateRequest, SystemSetting } from '@/lib/api/system-settings'
 import {
@@ -33,12 +33,11 @@ export function limitLabel(row: SystemSetting): string {
 export interface LimitsCardProps {
   readonly rows: readonly SystemSetting[]
   readonly spend: SpendRead
-  readonly readOnly: boolean
   readonly onSave: (updates: readonly BulkUpdateRequest[]) => Promise<void>
   readonly onReset: (rows: readonly SystemSetting[]) => Promise<void>
 }
 
-export function LimitsCard({ rows, spend, readOnly, onSave, onReset }: LimitsCardProps) {
+export function LimitsCard({ rows, spend, onSave, onReset }: LimitsCardProps) {
   const edits = useRowEdits(rows, RULES)
   const reset = useRowReset(onReset)
   useDraftPart({
@@ -47,21 +46,21 @@ export function LimitsCard({ rows, spend, readOnly, onSave, onReset }: LimitsCar
     discard: edits.clear,
   })
   return (
-    <SettingsCard alwaysOpen title={LIMITS_CARD_TITLE} description={LIMITS_CARD_LINE} unsaved={edits.dirty} testId="limits-card">
+    <InstallCard alwaysOpen title={LIMITS_CARD_TITLE} description={LIMITS_CARD_LINE} unsaved={edits.dirty} testId="limits-card">
       {LIMIT_SPECS.map((spec) => {
         const row = findRow(rows, spec)
         if (!row) return null
         return (
           <LimitRow
-            key={rowName(spec)} spec={spec} row={row} text={edits.textOf(row)} readOnly={readOnly}
+            key={rowName(spec)} spec={spec} row={row} text={edits.textOf(row)}
             onChange={(text) => edits.change(row, text)} cleared={edits.isCleared(row)}
-            onReset={!readOnly && isResettable(row) ? () => reset.ask(row) : undefined}
+            onReset={isResettable(row) ? () => reset.ask(row) : undefined}
           >
             {spec === SPEND_SPEC && <SpendBar read={spend} />}
           </LimitRow>
         )
       })}
       <RowResetDialog reset={reset} labelOf={limitLabel} />
-    </SettingsCard>
+    </InstallCard>
   )
 }

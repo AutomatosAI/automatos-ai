@@ -1189,6 +1189,7 @@ class AgentFactory:
             token_budget_scope,
         )
         from core.llm.usage_context import execution_ref_for_context, lane_for_context, usage_scope
+        from services.budgets.stopped_work import CALLS_KEY, noting_calls
         from services.credits.asks import LANE_AGENT_RUN, ask_scope, is_background_lane
         from services.credits.routing import is_credit_stop
 
@@ -1211,7 +1212,8 @@ class AgentFactory:
             agent_id=agent_runtime.agent_id,
             workspace_id=agent_runtime.workspace_id,
         ), ask_scope(lane or LANE_AGENT_RUN, workspace_id=agent_runtime.workspace_id,
-                     background=is_background_lane(lane)), token_budget_scope(cap, initial_used=initial_used):
+                     background=is_background_lane(lane)), token_budget_scope(
+                         cap, initial_used=initial_used), noting_calls() as calls:
             try:
                 agent_runtime = await self._runtime_for_funding(agent, agent_runtime, workspace_dir)
                 return await run(agent_runtime)
@@ -1220,7 +1222,8 @@ class AgentFactory:
             except Exception as exc:
                 if not is_credit_stop(exc):
                     raise
-                return {"status": "error", "error": str(exc), "error_code": exc.error_code}
+                # PRD-307: what it called decides whether the work may start again by itself
+                return {"status": "error", "error": str(exc), "error_code": exc.error_code, CALLS_KEY: list(calls)}
 
     async def _runtime_for_funding(self, agent, agent_runtime: AgentRuntime, workspace_dir) -> AgentRuntime:
         """PRD-265: a cached runtime keeps the key it was activated with. When that
@@ -1443,6 +1446,7 @@ class AgentFactory:
 
                     # --- Converged tool loop (PRD-142 W3-S4 / G6): same executor as chat ---
                     from modules.tools.execution.tool_loop import ToolLoopExecutor
+                    from services.budgets.stopped_work import OUTCOME_UNKNOWN, noted
 
                     async def _agent_llm_cb(msgs, tls):
                         # PRD-201 S5: keep the headless scope across the tool loop's
@@ -1511,11 +1515,12 @@ class AgentFactory:
                             return {
                                 "success": False,
                                 "llm_context": json.dumps({"error": str(tool_err)}),
+                                OUTCOME_UNKNOWN: True,
                             }
 
                     loop_executor = ToolLoopExecutor(
                         llm_callback=_agent_llm_cb,
-                        tool_callback=_agent_tool_cb,
+                        tool_callback=noted(_agent_tool_cb),  # PRD-307: a stop says what the run had done
                         max_iterations=max_tool_iterations,
                         content_truncate_tokens=0,  # agent path historically did not truncate
                     )

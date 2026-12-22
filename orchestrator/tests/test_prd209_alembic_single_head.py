@@ -289,8 +289,10 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # gdpr_audit_logs_ws_nullable_20261213 — a product's end user as a room member and as a message's author.
 # 2026-12-22 (PRD-314): prd314_slack_team_id_20261222 chains onto
 # prd311_w1_allow_agent_read_20261216 — channel_connections.slack_team_id, and one connection per Slack team.
+# 2026-12-22 (PRD-307 Wave 1): prd307_w1_workspace_budgets_20261222 chains onto
+# prd314_slack_team_id_20261222 — the tables of a workspace's spending limits, spend, reservations and alerts.
 # 2026-12-22 (PRD-313 US-201): prd313_w2_audit_erasure_20261222 chains onto
-# prd314_slack_team_id_20261222 — audit_logs loses its foreign keys and gains the erased marks; audit_receipts
+# prd307_w1_workspace_budgets_20261222 — audit_logs loses its foreign keys and gains the erased marks; audit_receipts
 # 2026-12-22 (PRD-313 US-203): prd313_w2_audit_guard_20261222 chains onto
 # prd313_w2_audit_erasure_20261222 — a trigger refuses to change or delete an audit row, outside erasure and retention
 # 2026-12-22 (PRD-313 US-204): prd313_w2_audit_signed_rows_20261222 chains onto

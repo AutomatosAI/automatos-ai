@@ -37,7 +37,7 @@ const groupsOf = (who: SettingsPerson) => settingsGroupsFor(who).map((group) => 
 const idsOf = (who: SettingsPerson) => settingsSectionsFor(who).map(({ section }) => section.id)
 
 const YOU_EDIT = ['profile:edit', 'notifications:edit', 'phones-devices:edit', 'theme:edit', 'look:edit']
-const PLATFORM = ['prompts', 'limits', 'logging', 'blocked-actions', 'icons']
+const PLATFORM = ['prompts', 'logging', 'blocked-actions', 'icons']
 
 describe('the sections (§4.1)', () => {
   it('lists the 27 sections in the five groups, in order', () => {
@@ -62,7 +62,7 @@ describe('who has which section (§4.1, D20, D29)', () => {
     (role) => {
       expect(accessList(person(role))).toEqual([
         ...YOU_EDIT,
-        'auto:read', 'models:read', 'modules:read', 'themes:read', 'workspace-look:read',
+        'auto:read', 'models:read', 'modules:read', 'themes:read', 'workspace-look:read', 'limits:read',
         'channels:read', 'voice:read', 'socials:read',
       ])
       expect(groupsOf(person(role))).toEqual(['You', 'Workspace', 'Connections'])
@@ -72,8 +72,8 @@ describe('who has which section (§4.1, D20, D29)', () => {
   it.each(['owner', 'admin'] as const)('a hosted %s has You, Workspace, Connections and Developer, all to change', (role) => {
     expect(accessList(person(role))).toEqual([
       ...YOU_EDIT,
-      'auto:edit', 'models:edit', 'modules:edit', 'themes:edit', 'workspace-look:edit', 'billing:edit',
-      'move-workspace:edit',
+      'auto:edit', 'models:edit', 'modules:edit', 'themes:edit', 'workspace-look:edit', 'limits:edit',
+      'billing:edit', 'move-workspace:edit',
       'channels:edit', 'credentials:edit', 'voice:edit', 'socials:edit',
       'api-keys:edit', 'webhooks:edit', 'widget:edit',
     ])

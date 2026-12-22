@@ -39,7 +39,8 @@ from services.dashboards.feeds.definition import Feed
 from services.dashboards.feeds.problem import STATUS_FAILED
 from services.dashboards.feeds.reads import NAMED_READS, may_use
 from services.dashboards.feeds.unread_said import declared_note, fields_said
-from services.dashboards.shapes.apply import apply_shape, rows_of
+from services.dashboards.partial_said import partial_sentence, shaped_reasons
+from services.dashboards.shapes.apply import rows_of, shaped_answer
 from services.dashboards.shapes.errors import ShapeRefused
 from services.dashboards.shapes.outline import outline_names, outline_of, sample_of
 from services.module_host.module_pages import PageCaller
@@ -73,15 +74,19 @@ def in_savepoint(db: Session, work: Callable[[], Any]) -> Any:
 
 def _shaped(feed: Feed, answer: Any, partial: bool, now: datetime, started: float,
             known: Optional[FrozenSet[str]], schema: Any = None) -> FeedOutcome:
-    """The feed's shape applied to an answer read now, with the answer's outline showing only the ``known`` keys
-    and what was said of the shape's fields when asked (None: neither): from the answer, and from the source's own ``schema`` alone."""
+    """The feed's shape applied to an answer read now, ``partial`` (with its sentence, ``partial_said``) when the
+    records were cut or the shape left rows out, with the answer's outline showing only the ``known`` keys and what
+    was said of the shape's fields when asked (None: neither): from the answer, and from the source's own
+    ``schema`` alone."""
     outline = outline_of(answer, known) if known is not None else None
     try:
-        data = apply_shape(feed.shape, answer, now=now)
+        shaped = shaped_answer(feed.shape, answer, now=now)
     except ShapeRefused as refused:
         return FeedOutcome(STATUS_FAILED, None, refused.message, took_since(started), outline)
     asked = known is not None
-    return FeedOutcome(STATUS_PARTIAL if partial else STATUS_OK, data, None, took_since(started), outline,
+    reasons = shaped_reasons(shaped)
+    status = STATUS_PARTIAL if partial or reasons else STATUS_OK
+    return FeedOutcome(status, shaped.data, partial_sentence(partial, reasons), took_since(started), outline,
                        note=fields_said(feed.shape, answer).note if asked else None,
                        declared_note=declared_note(feed.shape, schema) if asked else None)
 

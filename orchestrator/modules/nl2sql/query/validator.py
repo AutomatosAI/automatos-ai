@@ -66,8 +66,82 @@ _FORBIDDEN_FUNCTIONS = frozenset({
 })
 
 
+# MySQL functions that hold the connection, or a server-side lock that outlives the
+# statement. Matched on unrecognised calls only, which is how sqlglot reads them, so a
+# column or a literal of the same name (``CAST(sleep AS SIGNED)``) is not refused.
+_FORBIDDEN_MYSQL_FUNCTIONS = frozenset({
+    "sleep", "benchmark", "get_lock", "release_lock", "release_all_locks",
+})
+
+
 class SQLValidationError(Exception):
     pass
+
+
+def parser_dialect(source_dialect: Optional[str]) -> Optional[str]:
+    """The sqlglot dialect a source's SQL is read and written in: MySQL's own, for its
+    backticks and functions, and sqlglot's generic one (None) for every other source."""
+    return "mysql" if (source_dialect or "").strip().lower().startswith("mysql") else None
+
+
+def _folded(identifier: Any, dialect: Optional[str]) -> str:
+    """An identifier as the server compares it. MySQL compares a CTE's name as it is written;
+    everywhere else an unquoted name folds to lower case, in ASCII only, and a quoted one doesn't."""
+    name = getattr(identifier, "name", "") or ""
+    if dialect == "mysql" or getattr(identifier, "args", {}).get("quoted"):
+        return name
+    return "".join(c.lower() if c.isascii() else c for c in name)
+
+
+def _names_a_cte(table: "exp.Table", dialect: Optional[str]) -> bool:
+    """True when ``table`` refers to a CTE it can see: an unqualified name that a WITH around it
+    defines, before the definition the table sits in (or in that one, when it is recursive)."""
+    if table.args.get("db") or table.args.get("catalog"):
+        return False
+    name, path, node = _folded(table.this, dialect), [], table.parent
+    while node is not None:
+        path.append(node)
+        node = node.parent
+    around = {id(n) for n in path}
+    # sqlglot keeps a query's WITH under "with_"; older releases called it "with".
+    blocks = [n.args.get("with_") or n.args.get("with") for n in path]
+    return any(b is not None and _defines(b, name, around, dialect) for b in blocks)
+
+
+def _defines(block: "exp.With", name: str, around: Set[int], dialect: Optional[str]) -> bool:
+    """Whether ``block`` defines ``name`` for a table whose enclosing nodes are ``around``."""
+    for cte in block.expressions:
+        alias = cte.args.get("alias")
+        same = _folded(alias.this if alias else None, dialect) == name
+        if id(cte) in around:  # the table sits in this definition: later ones are out of its sight
+            return same and bool(block.args.get("recursive"))
+        if same:
+            return True
+    return False
+
+
+def _own_schemas(dialect: Optional[str], schema_metadata: Dict[str, Any]) -> Set[str]:
+    """The qualifiers a table may carry. MySQL's are databases, where ``public`` or ``main`` is
+    someone's own, so a MySQL source may name only the database it was introspected from."""
+    if dialect != "mysql":
+        return _DEFAULT_SCHEMAS
+    return {(t.get("schema") or "").lower() for t in (schema_metadata.get("tables") or [])}
+
+
+def _refuse_locking_reads(tree: "exp.Expression") -> None:
+    """``FOR UPDATE`` and ``FOR SHARE`` hold row locks that make the owner's writers wait."""
+    if any(node.args.get("locks") for node in tree.find_all(exp.Query)):
+        raise SQLValidationError("Locking reads (FOR UPDATE, FOR SHARE) are not allowed")
+
+
+def _drop_optimizer_hints(tree: "exp.Expression", reasons: List[str]) -> None:
+    """Remove ``/*+ ... */`` hints: MySQL's MAX_EXECUTION_TIME and SET_VAR hints override
+    the statement timeout the query runs under."""
+    hinted = [node for node in tree.find_all(exp.Select) if node.args.get("hint")]
+    for node in hinted:
+        node.set("hint", None)
+    if hinted:
+        reasons.append("optimizer hints removed")
 
 
 def _function_names(node: "exp.Expression") -> Set[str]:
@@ -100,6 +174,8 @@ def _forbidden_function_in(tree: "exp.Expression") -> Optional[str]:
     for node in tree.walk():
         if isinstance(node, (exp.Func, exp.Anonymous)):
             hit = _FORBIDDEN_FUNCTIONS & _function_names(node)
+            if isinstance(node, exp.Anonymous):
+                hit = hit | (_FORBIDDEN_MYSQL_FUNCTIONS & _function_names(node))
             if hit:
                 return sorted(hit)[0]
     return None
@@ -133,10 +209,6 @@ class SQLValidator:
             column_map[name] = {c for c in cols if c}
         return column_map
 
-    @staticmethod
-    def _cte_names(tree: exp.Expression) -> Set[str]:
-        return {(c.alias_or_name or "").lower() for c in tree.find_all(exp.CTE)}
-
     def _check_tables(
         self,
         tree: exp.Expression,
@@ -146,19 +218,19 @@ class SQLValidator:
         allowed = {
             (t.get("name") or "").lower() for t in (schema_metadata.get("tables") or [])
         }
-        cte_names = self._cte_names(tree)
+        own_schemas = _own_schemas(self.dialect, schema_metadata)
 
         for tbl in tree.find_all(exp.Table):
             name = (tbl.name or "").lower()
             schema_qual = (tbl.db or "").lower()
-            if not name or name in cte_names:
+            if not name or _names_a_cte(tbl, self.dialect):
                 continue  # CTE reference, not a base table
             if name not in allowed:
                 raise SQLValidationError(
                     f"Reference to unknown table: '{name}'. "
                     f"Available tables: {', '.join(sorted(list(allowed))[:10])}"
                 )
-            if schema_qual and schema_qual not in _DEFAULT_SCHEMAS:
+            if schema_qual and schema_qual not in own_schemas:
                 raise SQLValidationError(
                     f"Cross-schema reference not allowed: '{schema_qual}.{name}'"
                 )
@@ -294,5 +366,8 @@ class SQLValidator:
             if self.strict_column_validation:
                 self._check_columns(tree, schema_metadata)
 
+        if self.dialect == "mysql":
+            _refuse_locking_reads(tree)
+            _drop_optimizer_hints(tree, reasons)
         safe_sql = self._apply_limit(tree, reasons)
         return safe_sql, reasons

@@ -122,12 +122,13 @@ _OPERATOR = SectionRule(OPERATOR)
 SECTION_RULES: Mapping[str, SectionRule] = MappingProxyType({
     "profile": _ALL, "notifications": _ALL, "phones-devices": _ALL, "theme": _ALL, "look": _ALL,
     "auto": _ALL, "models": _ALL, "modules": _ALL, "themes": _ALL, "workspace-look": _ALL,
+    "limits": _ALL,  # PRD-307: the workspace's own; the install's part of it is its operator's
     "billing": SectionRule(MANAGER, "billing"),
     "channels": _ALL, "credentials": _MANAGERS, "voice": _ALL, "socials": _ALL,
     "api-keys": _MANAGERS,
     "webhooks": SectionRule(MANAGER, "developer"),
     "widget": SectionRule(MANAGER, "developer"),
-    "prompts": _OPERATOR, "limits": _OPERATOR, "logging": _OPERATOR, "blocked-actions": _OPERATOR,
+    "prompts": _OPERATOR, "logging": _OPERATOR, "blocked-actions": _OPERATOR,
     "icons": _OPERATOR,
     "session-mode": SectionRule(OPERATOR, "session_mode"),
     "cloud-sync": SectionRule(OPERATOR, "cloud_sync"),

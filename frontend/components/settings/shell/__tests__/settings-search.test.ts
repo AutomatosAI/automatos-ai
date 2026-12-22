@@ -41,7 +41,7 @@ describe('the setting entries (US-413)', () => {
     expect(settingsOf(operator).find((entry) => entry.label === 'Requests a minute')).toEqual({
       kind: 'setting',
       label: 'Requests a minute',
-      where: 'Limits · Platform',
+      where: 'Limits · Workspace',
       href: '/settings/limits#setting-api_rate_limiting.requests_per_minute',
       icon: 'gauge',
     })
@@ -57,9 +57,17 @@ describe('the setting entries (US-413)', () => {
     expect(entries.find((entry) => entry.label === 'Daily spend limit')).toBeUndefined()
   })
 
+  it('gives the install’s settings to the operator only, in a section everyone has (PRD-307)', () => {
+    const inLimits = (who: SettingsPerson) => settingsOf(who).filter((entry) => entry.where === 'Limits · Workspace')
+    expect(inLimits(operator).length).toBeGreaterThan(0)
+    expect(inLimits(viewer)).toEqual([])
+    expect(inLimits({ ...viewer, role: 'owner' })).toEqual([])
+    expect(inLimits({ ...viewer, isOperator: true }).length).toBeGreaterThan(0)
+  })
+
   it('follows the list’s order of sections', () => {
     const sections = settingsOf(operator).map((entry) => entry.where)
-    expect(sections.indexOf('Limits · Platform')).toBeGreaterThan(sections.lastIndexOf('Auto · Workspace'))
+    expect(sections.indexOf('Limits · Workspace')).toBeGreaterThan(sections.lastIndexOf('Auto · Workspace'))
   })
 })
 
@@ -100,7 +108,7 @@ describe('searching', () => {
 
   it('lists sections first, then settings', () => {
     const setting: SettingsSearchEntry = {
-      kind: 'setting', label: 'Requests a minute', where: 'Limits · Platform', href: '/settings/limits', icon: 'gauge',
+      kind: 'setting', label: 'Requests a minute', where: 'Limits · Workspace', href: '/settings/limits', icon: 'gauge',
     }
     const results = searchSettings([setting, ...entriesOf(operator)], 'minute limit')
     expect(results.ordered.map((hit) => hit.entry.kind)).toEqual(['section', 'setting'])

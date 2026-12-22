@@ -14,7 +14,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision = "prd313_w2_audit_erasure_20261222"
-down_revision = "prd314_slack_team_id_20261222"
+down_revision = "prd307_w1_workspace_budgets_20261222"
 branch_labels = None
 depends_on = None
 

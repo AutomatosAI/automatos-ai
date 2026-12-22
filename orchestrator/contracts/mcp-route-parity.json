@@ -798,6 +798,8 @@
     {"match": "GET /api/workspaces", "reason": "a-person-only"},
     {"match": "GET /api/workspaces/current", "reason": "another-action"},
     {"match": "GET /api/workspaces/current/alerts", "reason": "a-person-only"},
+    {"match": "GET /api/workspaces/current/budget", "reason": "money"},
+    {"match": "PUT /api/workspaces/current/budget", "reason": "money"},
     {"match": "GET /api/workspaces/current/byok-preferences", "reason": "keys-and-secrets"},
     {"match": "PUT /api/workspaces/current/byok-preferences", "reason": "keys-and-secrets"},
     {"match": "GET /api/workspaces/current/integrations", "reason": "keys-and-secrets"},
