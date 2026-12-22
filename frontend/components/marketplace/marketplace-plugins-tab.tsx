@@ -339,57 +339,17 @@ export function MarketplacePluginsTab({ searchQuery, workspaceId }: MarketplaceP
         </div>
       ) : viewMode === 'list' ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {filteredPlugins.map((plugin) => {
-            const isEnabled = enabledPluginIds.has(plugin.id)
-            return (
-              <Card
-                key={plugin.id}
-                className="glass-card card-glow hover:border-primary/20 transition-all cursor-pointer"
-                onClick={() => setSelectedPluginId(plugin.id)}
-              >
-                <CardContent className="p-3">
-                  <div className="flex items-center gap-3">
-                    {globalPluginIcon ? (
-                      <PremiumIcon name={globalPluginIcon} size={36} className="shrink-0" />
-                    ) : (
-                      <Sparkles className="w-8 h-8 text-primary shrink-0" />
-                    )}
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="font-semibold text-sm truncate">{plugin.name}</span>
-                        {plugin.is_featured && <FeaturedMark />}
-                        {plugin.category_name && (
-                          <Badge variant="outline" className="text-[10px] shrink-0">{plugin.category_name}</Badge>
-                        )}
-                      </div>
-                      <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
-                        {plugin.skills_count > 0 && <span>{plugin.skills_count} skills</span>}
-                        {plugin.skills_count > 0 && plugin.enable_count > 0 && <span>&middot;</span>}
-                        <span>{addedTimes(plugin.enable_count)}</span>
-                      </div>
-                    </div>
-                    {isEnabled ? (
-                      <Badge variant="secondary" className="text-xs shrink-0">
-                        <CheckCircle className="w-3 h-3 mr-1" />
-                        {ADDED_LABEL}
-                      </Badge>
-                    ) : (
-                      <Button
-                        aria-label={addNamed(plugin.name)}
-                        variant="ghost"
-                        size="sm"
-                        className="h-8 w-8 p-0 shrink-0"
-                        onClick={(e) => { e.stopPropagation(); handleEnable(plugin.id, plugin.name) }}
-                        disabled={enablingId === plugin.id}
-                      >
-                        {enablingId === plugin.id ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Download className="w-4 h-4" aria-hidden="true" />}
-                      </Button>
-                    )}
-                  </div>
-                </CardContent>
-              </Card>
-            )
-          })}
+          {filteredPlugins.map((plugin) => (
+            <PluginListRow
+              key={plugin.id}
+              plugin={plugin}
+              icon={globalPluginIcon}
+              added={enabledPluginIds.has(plugin.id)}
+              adding={enablingId === plugin.id}
+              onOpen={() => setSelectedPluginId(plugin.id)}
+              onAdd={() => handleEnable(plugin.id, plugin.name)}
+            />
+          ))}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
@@ -456,6 +416,66 @@ function FeaturedMark() {
 // ===================================================================
 // Plugin Card (Grid item)
 // ===================================================================
+
+interface PluginListRowProps {
+  readonly plugin: PluginSummary
+  readonly icon: string | null
+  readonly added: boolean
+  readonly adding: boolean
+  readonly onOpen: () => void
+  readonly onAdd: () => void
+}
+
+/** A plugin as a row: what it is, and Add when it is not in the workspace yet. */
+function PluginListRow({ plugin, icon, added, adding, onOpen, onAdd }: PluginListRowProps) {
+  return (
+    <Card
+      className="glass-card card-glow hover:border-primary/20 transition-all cursor-pointer"
+      onClick={onOpen}
+    >
+      <CardContent className="p-3">
+        <div className="flex items-center gap-3">
+          {icon ? (
+            <PremiumIcon name={icon} size={36} className="shrink-0" />
+          ) : (
+            <Sparkles className="w-8 h-8 text-primary shrink-0" />
+          )}
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-2">
+              <span className="font-semibold text-sm truncate">{plugin.name}</span>
+              {plugin.is_featured && <FeaturedMark />}
+              {plugin.category_name && (
+                <Badge variant="outline" className="text-[10px] shrink-0">{plugin.category_name}</Badge>
+              )}
+            </div>
+            <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
+              {plugin.skills_count > 0 && <span>{plugin.skills_count} skills</span>}
+              {plugin.skills_count > 0 && <span>&middot;</span>}
+              <span>{addedTimes(plugin.enable_count)}</span>
+            </div>
+          </div>
+          {added ? (
+            <Badge variant="secondary" className="text-xs shrink-0">
+              <CheckCircle className="w-3 h-3 mr-1" />
+              {ADDED_LABEL}
+            </Badge>
+          ) : (
+            <Button
+              aria-label={addNamed(plugin.name)}
+              variant="ghost"
+              size="sm"
+              className="h-8 w-8 p-0 shrink-0"
+              onClick={(e) => { e.stopPropagation(); onAdd() }}
+              disabled={adding}
+            >
+              {adding ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Download className="w-4 h-4" aria-hidden="true" />}
+            </Button>
+          )}
+        </div>
+      </CardContent>
+    </Card>
+  )
+}
 
 interface PluginCardProps {
   plugin: PluginSummary
