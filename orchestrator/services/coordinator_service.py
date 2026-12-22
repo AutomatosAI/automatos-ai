@@ -55,6 +55,9 @@ from core.models.orchestration_enums import (
 from modules.coordination import progress_ledger
 from modules.coordination.agent_matcher import AgentMatcher, build_match_annotation, resolve_named_agent
 from modules.coordination.dispatcher import MissionDispatcher
+from modules.coordination.limit_pause import (  # PRD-307: at the workspace's spending limit
+    completion_waits_for_the_limit, pauses_at_the_spending_limit, plan_or_wait, replan_stopped, resume_after_limit,
+    waits_to_be_planned)
 from modules.coordination.mission_ends import says_what_it_completed
 from modules.coordination.mission_retry import replaces_what_the_failure_skipped, retries_a_failed_mission
 from modules.coordination.step_inputs import (  # F286 (night 8): a summary's inputs
@@ -90,6 +93,7 @@ from services.orchestration_board_bridge import (
     sync_board_status,
 )
 from services.agent_output_scope import ingests_only_when_opted_in  # F305 (night 9)
+from services.budgets.errors import SpendingStop
 from services.mission_key_record import as_the_missions_record, plan_approval, waits_for_a_person, with_the_keys_record
 from services.orchestration_deps import DependencyResolver
 from services.orchestration_state import (
@@ -1723,6 +1727,8 @@ class CoordinatorService:
                         await asyncio.to_thread(db.rollback)
                         summary["errors"].append(str(run.id))
 
+                await resume_after_limit(db)  # PRD-307: what a spending limit paused, once it allows work again
+
                 # --- PRD-163 S5: async planning — run deferred planners ---
                 try:
                     planned = await self._sweep_async_planning(db)
@@ -1786,6 +1792,7 @@ class CoordinatorService:
 
         return summary
 
+    @pauses_at_the_spending_limit
     async def _process_run(
         self,
         db: Session,
@@ -1970,7 +1977,8 @@ class CoordinatorService:
                             result,
                             exc_info=result,
                         )
-                        result = {"status": "error", "error": str(result)}
+                        result = {"status": "error", "error": str(result),
+                                  "error_code": getattr(result, "error_code", None)}
                     await self._record_task_result(db, run, task, agent_id, result)
 
     # ------------------------------------------------------------------
@@ -2059,6 +2067,8 @@ class CoordinatorService:
                     run.id, exc_info=True,
                 )
                 return
+            except SpendingStop:
+                return  # replan_mission paused it, with the reason
             except Exception as exc:
                 # A hard replan failure may not strand the loop — halt.
                 logger.error(
@@ -2869,7 +2879,7 @@ class CoordinatorService:
             logger.info("Mission %s → async planning (deferred to coordinator tick)", run.id)
             return run
 
-        return await self._run_planning(db, run)
+        return await plan_or_wait(self._run_planning, db, run)
 
     async def _run_planning(self, db: Session, run: OrchestrationRun) -> OrchestrationRun:
         """PRD-163 S5: the planning tail — load agents, decompose, persist, and
@@ -3284,6 +3294,8 @@ class CoordinatorService:
             if not cfg.get("async_planning") or run.plan:
                 continue  # not an async-planning run, or already planned
             try:
+                if await asyncio.to_thread(waits_to_be_planned, db, run):
+                    continue
                 with traced_coordinator_phase("plan", run):
                     await self._run_planning(db, run)
                 await asyncio.to_thread(db.commit)
@@ -3942,6 +3954,7 @@ class CoordinatorService:
                           "staffing": resolve_staffing(staffing, self._active_roster(db, run.workspace_id))}
 
         # Transition failed/running → replanning
+        was = RunState(run.state)
         transition_run(
             db=db,
             run=run,
@@ -4027,6 +4040,9 @@ class CoordinatorService:
                     db=db,  # PRD-164 S1: enables the planning context pack
                     staffing=(run.config or {}).get("staffing"),
                 )
+        except SpendingStop as stop:
+            replan_stopped(db, run, was, stop)
+            raise
         except PlanValidationError:
             # Replan failed — transition back to failed
             transition_run(
@@ -4771,6 +4787,8 @@ class CoordinatorService:
             # PRD-131d Phase 1: persist mission summary to memory (success)
             await _store_mission_memory_safe(db, run.id, outcome="completed")
 
+        except SpendingStop as stop:
+            await asyncio.to_thread(completion_waits_for_the_limit, db, run, stop)
         except Exception:
             logger.error(
                 "Failed to build output summary for run %s",
@@ -4860,6 +4878,8 @@ class CoordinatorService:
 
             return result
 
+        except SpendingStop:
+            raise  # PRD-307: the mission waits for its check (_complete_verified_run)
         except Exception:
             logger.error(
                 "Consistency check failed for run %s — proceeding without",

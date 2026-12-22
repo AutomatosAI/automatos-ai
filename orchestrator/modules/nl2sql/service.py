@@ -34,7 +34,7 @@ from core.services.audit_service import AuditService
 # Module-internal imports
 from .connection import BlockedDatabaseHostError, build_guarded_db_connection
 from .query.nl2sql_service import NaturalLanguageToSQLService
-from .query.validator import SQLValidator
+from .query.validator import SQLValidator, parser_dialect
 from .primitive_heartbeat import _emit_nl2sql_primitive
 from .schema.grounding import grounded
 from modules.tools.services.pandas_ai_service import get_pandasai_service
@@ -279,7 +279,7 @@ class DatabaseKnowledgeService:
         Returns rows as dicts; raises on validation or execution failure
         (the benchmark scores a raise as a non-match)."""
         credentials = self._decrypt_source_credentials(source)
-        validated, _ = SQLValidator().validate_and_rewrite(
+        validated, _ = SQLValidator(dialect=parser_dialect(source.dialect)).validate_and_rewrite(
             sql, schema_metadata=source.schema_metadata or {}
         )
         _columns, rows = await asyncio.to_thread(
@@ -519,7 +519,7 @@ class DatabaseKnowledgeService:
                 }
 
             # Step 5: Validate SQL
-            validator = SQLValidator()
+            validator = SQLValidator(dialect=parser_dialect(source.dialect))
             try:
                 validated_sql, warnings = validator.validate_and_rewrite(
                     sql=generated_sql,
@@ -960,7 +960,8 @@ class DatabaseKnowledgeService:
         credentials = self._decrypt_source_credentials(source)
 
         validator = SQLValidator(
-            max_limit=min(int(max_rows or 1000), source.max_rows_limit or 1000)
+            max_limit=min(int(max_rows or 1000), source.max_rows_limit or 1000),
+            dialect=parser_dialect(source.dialect),
         )
         try:
             validated_sql, _ = validator.validate_and_rewrite(

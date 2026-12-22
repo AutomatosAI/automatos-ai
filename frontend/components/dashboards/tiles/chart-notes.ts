@@ -12,15 +12,19 @@
  * in lib/a2ui/implementations.tsx): a series from another feed, or one written into the page, is not one of the feed's,
  * so the count would be wrong. The server keeps at most `TELEMETRY_SERIES_MOST` series of an answer, so a list that
  * long reads "of 20 or more".
+ *
+ * A part of a whole (parts, pie, donut, treemap) or a funnel draws only values above zero: one that holds values at
+ * zero or below says how many it does not draw and why (`notDrawn`); a funnel past eight stages says both, its cut
+ * first. Its "Show the figures" still lists every value (./chart-figures.ts).
  */
 import type { ChartKind } from '@/lib/a2ui/limits'
 import { showing } from '@/lib/dashboards/labels'
-import { showingColumns, showingSeries } from '@/lib/dashboards/labels-chart-view'
+import { notDrawn, showingColumns, showingSeries } from '@/lib/dashboards/labels-chart-view'
 import type { FeedData } from '@/lib/dashboards/types'
 
 import { HORIZONTAL_MOST } from './chart-cartesian'
 import { hasPoints, xsOf, type ChartSeries } from './chart-data'
-import { FUNNEL_MOST, funnelStages, gridOf } from './chart-folds'
+import { FUNNEL_MOST, funnelStages, gridOf, notDrawnCount } from './chart-folds'
 import { columnFit } from './chart-heatmap-fit'
 import { RADAR_MOST } from './chart-unfit'
 import { totalOf } from './table-data'
@@ -39,12 +43,30 @@ function cutAt(most: number): Note {
   }
 }
 
+/** Between two notes a chart says at once. */
+const NOTE_GAP = ' · '
+
+/** The values at zero or below a whole or a funnel does not draw, or null when it draws them all. */
+const notDrawnNote: Note = (series) => {
+  const count = notDrawnCount(series)
+  return count > 0 ? notDrawn(count) : null
+}
+
+function joined(notes: readonly (string | null)[]): string | null {
+  const said = notes.filter((note): note is string => note !== null)
+  return said.length === 0 ? null : said.join(NOTE_GAP)
+}
+
 const NOTES: Readonly<Partial<Record<ChartKind, Note>>> = {
   'bar-horizontal': cutAt(HORIZONTAL_MOST),
   radar: cutAt(RADAR_MOST),
-  funnel: (series) => {
+  parts: notDrawnNote,
+  pie: notDrawnNote,
+  donut: notDrawnNote,
+  treemap: notDrawnNote,
+  funnel: (series, width, data) => {
     const { inAll } = funnelStages(series)
-    return inAll > FUNNEL_MOST ? showing(FUNNEL_MOST, inAll) : null
+    return joined([inAll > FUNNEL_MOST ? showing(FUNNEL_MOST, inAll) : null, notDrawnNote(series, width, data)])
   },
   scatter: (series, _width, data) => {
     // The feed's `total` is one feed's: it says nothing true of several series, each from its own feed.

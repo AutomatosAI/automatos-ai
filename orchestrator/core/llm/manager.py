@@ -37,6 +37,8 @@ from .list_prices import list_rates
 from core.llm import failover, key_refusals, last_call, output_budget, own_server_errors, tool_use, usage_status
 from core.llm.usage_counts import UsageCounts, usage_counts
 from core.observability.genai import traced_llm_call
+from services.budgets.gate import within_spending_limit, within_spending_limit_sync
+from services.budgets.waiting import pass_the_gate, pass_the_gate_sync
 
 logger = logging.getLogger(__name__)
 
@@ -521,6 +523,7 @@ class LLMManager:
 
     @reprompts_in_the_users_turn  # F295 (8): a re-prompt after the model's reply is the user's turn
     @traced_llm_call  # PRD-256 O3: one GenAI span per call
+    @within_spending_limit  # PRD-307: what the gate reserved is given back however the call ends
     async def generate_response(
         self,
         messages: List[Dict[str, str]],
@@ -537,7 +540,7 @@ class LLMManager:
         """
         # PRD-265: the credit gate may read the database (an ask's first call), so it
         # runs off the event loop (F105); to_thread carries the ask's context with it.
-        await asyncio.to_thread(self._credit_gate)
+        await pass_the_gate(self._credit_gate)  # PRD-307: it may wait for the calls under way
         tools = await tool_use.tools_for_the_call(self, tools)  # PRD-285 §5.7: none to a model that can't use them
         self._ensure_provider_initialized()
         start = time.monotonic()
@@ -575,9 +578,10 @@ class LLMManager:
                              "Please select a different model in Settings.") from exc
 
     @traced_llm_call  # PRD-256 O3: the same span as the async path
+    @within_spending_limit_sync  # PRD-307: as on the async path
     def generate_response_sync(self, messages: List[Dict[str, str]]) -> Any:
         """Generate response using the configured provider (synchronous), with usage tracking."""
-        self._credit_gate()
+        pass_the_gate_sync(self._credit_gate)
         self._ensure_provider_initialized()
         start = time.monotonic()
         budget = self._call_budget()
@@ -623,11 +627,13 @@ class LLMManager:
         running cost has reached the workspace's balance).
 
         First ``call_checks`` refuses a call with no row it may run on, or outside the owner's limit (D21), for
-        ``calling_workspace``; then ``UnpricedModelError`` one the install's key would run at no price (D28)."""
+        ``calling_workspace``; then ``UnpricedModelError`` one the install's key would run at no price (D28).
+        Last, on any key and in any edition, the workspace's own spending limit (PRD-307 ``before_budgeted_call``)."""
         from core.llm.call_checks import refuse_a_call_it_may_not_make
         from core.llm.task_token_budget import before_token_budget_call
         from core.llm.unpriced_call import refuse_an_unpriced_call
         from core.llm.usage_tracker import calling_workspace
+        from services.budgets.gate import before_budgeted_call
         from services.credits.gate import before_platform_call
 
         ctx = getattr(self, "_tracking_ctx", None) or {}
@@ -636,6 +642,7 @@ class LLMManager:
         refuse_a_call_it_may_not_make(getattr(self, "config", None), caller, is_byok, getattr(self, "_from_settings", False))
         refuse_an_unpriced_call(getattr(self, "config", None), workspace, is_byok, self._credit_purpose())
         before_platform_call(workspace_id=workspace, is_byok=is_byok, purpose=self._credit_purpose())
+        before_budgeted_call(self, caller)
 
     def _note_ask_cost(self, counts: UsageCounts) -> None:
         """PRD-265: the call's cost counts against its ask's budget (the balance
@@ -736,6 +743,7 @@ class LLMManager:
         absorbed overhead, ``services.credits.classification``) for the meter."""
         try:
             from core.services.prompt_registry import take_prompt_versions
+            from services.budgets.reservation import handed_over
             from services.credits.classification import call_class
 
             from .usage_context import current_usage_scope, usage_scope
@@ -746,7 +754,8 @@ class LLMManager:
             ws = calling_workspace(self._tracking_ctx.get("workspace_id"))  # the guard's, in _credit_gate
             if not ws:
                 return
-            with usage_scope(charge_class=call_class(self._credit_purpose())):
+            with (usage_scope(charge_class=call_class(self._credit_purpose())),
+                  usage_scope(budget_reservation=handed_over())):
                 UsageTracker.track(
                     workspace_id=ws,
                     model_id=self.config.model or "unknown",

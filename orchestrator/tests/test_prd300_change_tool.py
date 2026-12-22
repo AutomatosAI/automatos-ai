@@ -51,7 +51,8 @@ OTHER_ID = "0b8f5a8e-6d2a-4c3e-9f1a-2b7c4d5e6f70"
 CHECKED_SURFACE = "dashboard_6f1c0d2ab4e84c57a0d39b2f5e7a1c44"
 TITLE, SAID = "Your agents, the last 7 days", "What my agents got done in the last seven days."
 CHART_ID, CHART_LABEL = "by_agent", "Tasks done by each agent"
-DRAFT_KEYS = {"title", "described_as", "document", "dashboard_id"}
+DRAFT_KEYS = {"title", "described_as", "document", "dashboard_id", "base_version"}
+SHOWN_VERSION = "b0c1d2e3-0000-4000-8000-000000000003"
 
 
 def _run(coro):
@@ -109,6 +110,7 @@ def checks(monkeypatch):
         return CheckedVersion(document=_checked(document), feeds=())
 
     monkeypatch.setattr(dashboard_change, "check_draft", check_draft)
+    monkeypatch.setattr(handlers, "draft_base_version", lambda db, caller, dashboard_id: SHOWN_VERSION)
     return seen
 
 
@@ -128,6 +130,7 @@ def test_the_failing_request_hands_over_the_saved_document_with_one_word_changed
 
     assert answer["success"] is True, answer
     assert _handed(answer) == {"title": TITLE, "described_as": SAID, "dashboard_id": DASHBOARD_ID,
+                               "base_version": SHOWN_VERSION,
                                "document": _checked(_with_chart(agents_week_document(), kind="line"))}
     assert checks == [(_with_chart(agents_week_document(), kind="line"), DASHBOARD_ID, "owner")]
     assert saved == [DASHBOARD_ID]
@@ -358,7 +361,7 @@ def test_the_tool_is_registered_with_flat_parameters_only():
 
     assert definition.parameters["required"] == ["dashboard_id", "tile"]
     assert set(properties) == {"dashboard_id", "tile", "kind", "width", "label", "colour_each_bar", "ring", "trend",
-                               "remove", "move_to"}
+                               "remove", "move_to", "base_version"}
     assert all(prop["type"] not in ("object", "array") for prop in properties.values())
     assert properties["kind"]["enum"] == list(CHART_KINDS) and properties["width"]["enum"] == list(PART_WIDTHS)
     assert definition.permission_level == "write" and not definition.admin_only

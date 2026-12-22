@@ -36,7 +36,8 @@ from tests import helpers_prd288_w1_modules as h
 from tests import helpers_prd300_dashboards as d
 
 # PRD-300 W2 (US-201): a read answers can_approve, and the record names who made and last changed it.
-ANSWER_KEYS = ["dashboard", "can_change", "needs_approval", "can_approve", "waiting", "document", "catalogue"]
+ANSWER_KEYS = ["dashboard", "can_change", "needs_approval", "can_approve", "waiting", "document", "shown_version",
+               "catalogue"]
 RECORD_KEYS = ["id", "title", "described_as", "audience", "made_by_auto", "created_at", "updated_at",
                "created_by_name", "updated_by_name"]
 BOARD = {"board": d.board_feed()}

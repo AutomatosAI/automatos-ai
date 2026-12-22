@@ -3,7 +3,8 @@
 At boot (``main._boot_phase_2_extensions``), a process with the ``scheduler`` role
 (``PROCESS_ROLES``) tries the scheduler lock (``core/jobs/leadership.py``). The one that holds it
 starts the unified scheduler and every scheduled service on it; the rest keep trying, and the
-first to get the lock after the holder dies starts them in its place. This replaces the
+first to get the lock after the holder dies starts them in its place. Channel polling goes with
+the lock too (``channels.polling.follow_the_scheduler``). This replaces the
 ``/tmp/automatos_scheduler.lock`` file lock, which held within one container only.
 
 Each service starts on its own: one that fails is logged and the rest still start.
@@ -42,6 +43,7 @@ _BEFORE_SCHEDULED_TASKS: Tuple[_Service, ...] = (
      "get_dashboard_feeds_scheduler"),  # PRD-300 US-111
     (None, "SandboxReaperScheduler", "services.sandbox.reaper",
      "get_sandbox_reaper_scheduler"),  # PRD-296 S2.1
+    (None, "SpendingLimitReleases", "services.budgets.releases", "get_spending_limit_releases"),  # PRD-307
 )
 _AFTER_SCHEDULED_TASKS: Tuple[_Service, ...] = (
     ("COORDINATOR_ENABLED", "CoordinatorService", "services.coordinator_service", "get_coordinator_service"),  # PRD-82A
@@ -64,11 +66,13 @@ async def start_scheduler_leadership() -> bool:
     if not scheduler_wanted():
         logger.info("[scheduler] no scheduled service on, or no scheduler role here; not running one")
         return False
+    from channels.polling import follow_the_scheduler
     from config import config
     from services.scheduler import get_unified_scheduler
 
     check_the_queue_runs()
-    leading = await get_unified_scheduler().lead(start_scheduled_services, float(config.SCHEDULER_LEADER_CHECK_SECONDS))
+    leading = await get_unified_scheduler().lead(
+        start_scheduled_services, float(config.SCHEDULER_LEADER_CHECK_SECONDS), on_change=follow_the_scheduler)
     if not leading:
         logger.info("[scheduler] another process holds the scheduler lock; this one waits to take over")
     return leading

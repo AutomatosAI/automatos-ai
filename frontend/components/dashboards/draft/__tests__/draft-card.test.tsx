@@ -62,6 +62,17 @@ describe('the draft card in a chat', () => {
     expect(screen.getByRole('link', { name: OPEN_THE_DRAFT })).toHaveAttribute('href', `/dashboards/${DASHBOARD_ID}`)
   })
 
+  it('holds a change of its dashboard with the version it was drafted from, which saving it names', () => {
+    render(<DashboardDraftCard draft={{ ...MADE_HERE, dashboard_id: DASHBOARD_ID, base_version: 'v-2' }} chatId="chat-3" />)
+    fireEvent.click(screen.getByRole('link', { name: OPEN_THE_DRAFT }))
+    expect(useDraftStore.getState().held).toEqual({
+      workspaceId: 'ws-1',
+      draft: { ...DRAFT, dashboard_id: DASHBOARD_ID },
+      chatId: 'chat-3',
+      baseVersion: 'v-2',
+    })
+  })
+
   it('draws nothing for anyone who is not a manager', () => {
     workspaceState.workspace.role = 'member'
     render(<DashboardDraftCard draft={MADE_HERE} chatId="chat-3" />)

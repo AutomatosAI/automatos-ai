@@ -4,7 +4,8 @@
   ``created_at``, ``updated_at``, ``created_by_name``, ``updated_by_name``).
 * ``dashboard_answer``: a read's answer: the record, ``can_change``, ``needs_approval``, ``can_approve``, for a
   manager the version that waits (``waiting``, with ``saved_by_name``), the stored ``document`` of the shown
-  version (None while none is shown) and ``catalogue`` (the catalog id). The feeds' data (``messages``) is added
+  version (None while none is shown), its id ``shown_version`` (what a save names as the version its change was
+  made from: ``base_version``) and ``catalogue`` (the catalog id). The feeds' data (``messages``) is added
   by the runtime's read.
 * ``version_of``: one version as the history lists it, with ``saved_by_name`` and ``can_restore`` (true for a
   ``replaced`` version: going back to it saves its document again).
@@ -113,6 +114,7 @@ def dashboard_answer(db: Session, caller: PageCaller, dashboard: Dashboard) -> D
                                                            makers.of_version(waiting.id) is not None),
         "waiting": waiting_view(waiting, caller, names, makers) if manager else None,
         "document": plain(rows.shown.document) if rows.shown is not None else None,
+        "shown_version": str(rows.shown.id) if rows.shown is not None else None,
         "catalogue": CATALOG_ID,
     }
 

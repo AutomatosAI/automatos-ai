@@ -68,11 +68,9 @@ from core.seeds.seed_auto_agent import seed_auto_agent
 
 from modules.documents.seed_templates import seed_starter_templates
 # NOTE: nothing from core.services is imported here on purpose. The seed
-# loader (core/database/load_seed_data.py) puts /app/core at sys.path[0], so
-# under it `core/services/__init__` → analytics_engine → core.redis resolves
-# `import redis` to the app's own core/redis package and dies with
-# "No module named 'redis.asyncio'". Keep this module's import chain to
-# models + the Auto seeder.
+# loader (core/database/load_seed_data.py) runs before the app starts, and
+# `core/services/__init__` loads the analytics engine and Redis with it. Keep
+# this module's import chain to models + the Auto seeder.
 
 logger = logging.getLogger(__name__)
 

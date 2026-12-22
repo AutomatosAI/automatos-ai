@@ -236,11 +236,12 @@ def release_spend_holds(db: Session) -> List[int]:
     """PRD-252 R3: send the tickets a spend hold parked back to Assigned once
     their workspace may start new work again (the ceiling was raised, or the
     window rolled over). The park said they would come back on their own, and
-    nothing brought them back. Called on each dispatch tick; commits only when
+    nothing brought them back. Called on each dispatch tick and by
+    ``services.budgets.releases``, which runs without board dispatch; commits only when
     it released something. Returns the released ticket ids."""
     try:
         return _release_spend_holds(db)
-    except Exception:  # noqa: BLE001 — a release that fails must not stop the dispatch tick
+    except Exception:  # noqa: BLE001 — a release that fails must not stop the caller's tick
         logger.exception("[spend-guard] could not release held tickets")
         db.rollback()
         return []
@@ -249,6 +250,7 @@ def release_spend_holds(db: Session) -> List[int]:
 def _release_spend_holds(db: Session) -> List[int]:
     from core.services.ticket_reasons import SPEND_HOLD_KEY
     from services.board_dispatcher import notify_task_available
+    from services.budgets.holds import stop_reason  # PRD-307: the workspace's own limit parks tickets here too
 
     held = db.execute(sa_text(
         "SELECT id, workspace_id FROM board_tasks WHERE status = 'blocked' AND runtime_ref ? :key"
@@ -258,7 +260,7 @@ def _release_spend_holds(db: Session) -> List[int]:
         by_workspace.setdefault(str(workspace_id), []).append(int(task_id))
     released: List[int] = []
     for workspace_id, ids in by_workspace.items():
-        if spend_state(db, workspace_id).over:
+        if spend_state(db, workspace_id).over or stop_reason(db, workspace_id) is not None:
             continue
         rows = db.execute(sa_text(
             """

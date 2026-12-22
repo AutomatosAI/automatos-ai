@@ -21,7 +21,7 @@ limit is not its. Nothing here writes.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, FrozenSet, Mapping, Optional, Sequence, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -32,10 +32,13 @@ from services.a2ui_pages.document import PageRefused, checked_page, components_o
 from services.dashboards.access import DASHBOARD_PAGE
 from services.dashboards.chart_fit import check_chart_fits
 from services.dashboards.feeds.allowed import check_allowed
-from services.dashboards.feeds.definition import KIND_DATASOURCE, KIND_TOOL, Feed, checked_feeds, where_of
+from services.dashboards.feeds.definition import (
+    KIND_DATASOURCE, KIND_TOOL, Feed, check_new_alerts, checked_feeds, where_of,
+)
 from services.dashboards.feeds.errors import FeedRefused
 from services.dashboards.locks import TOOL_FEEDS_LOCK_NAMESPACE, hold_workspace
 from services.dashboards.shapes.positions import makers_position_problem
+from services.dashboards.shown import shown_digests
 from services.module_host.module_pages import NOTE_MAX, UNFIT, PageProblem
 
 DOCUMENT_WHERE = "the document"
@@ -118,16 +121,19 @@ def checked_document(
     *,
     agent_id: Optional[int] = None,
     maker: bool = False,
+    kept: FrozenSet[str] = frozenset(),
 ) -> CheckedVersion:
     """Steps 2 to 4 of the module docstring: ``document`` as a dashboard page on ``surface_id`` whose feeds have
     a feed's structure and that the workspace may have now; 422 with the sentence of the first that fails. With
-    ``maker`` (a server key's or an agent's version), its shapes' list positions too (``check_makers_positions``)."""
+    ``maker`` (a server key's or an agent's version), its shapes' list positions too (``check_makers_positions``).
+    ``kept``: the digests of the feeds the shown version already holds, which a new alert rule's check leaves alone."""
     try:
         page = checked_page(document, kind=DASHBOARD, surface_id=surface_id, where=DOCUMENT_WHERE)
     except PageRefused as refused:
         raise PageProblem(UNFIT, refused.message) from None
     try:
         feeds = checked_feeds(page.feeds)
+        check_new_alerts(feeds, kept)
         check_chart_fits(components_of(page.document), feeds)
         check_allowed(db, workspace_id, feeds, agent_id=agent_id)
     except FeedRefused as refused:
@@ -184,7 +190,7 @@ def checked_version(
     docstring's order; 422 with the sentence of the first that fails. ``maker``: as ``checked_document``."""
     check_note(note)
     checked = checked_document(db, workspace_id, document, dashboard_surface_id(dashboard_id), agent_id=agent_id,
-                               maker=maker)
+                               maker=maker, kept=shown_digests(db, workspace_id, dashboard_id))
     check_tool_feed_limit(db, workspace_id, dashboard_id, checked.feeds)
     check_datasource_feed_limit(db, workspace_id, dashboard_id, checked.feeds)
     return checked

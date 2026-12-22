@@ -301,9 +301,11 @@ def test_the_keys_core_names_for_telemetry_data_are_the_adapters_own():
     payload = {"data": {"result": [{"metric": {"__name__": "up", "service": "checkout"}, "value": [1, "1"],
                                     "values": [[1, "1"]]}]}}
     logs = {"data": {"resultType": "streams", "result": [{"stream": {"app": "shop"}, "values": [["1", "line"]]}]}}
+    two = {"data": {"result": payload["data"]["result"] * 2}}       # a value of two series keeps both values
     written = set()
     for data in (adapters._shape_prometheus_instant(payload, "table", "tenant"),
                  adapters._shape_prometheus_instant(payload, "value", "tenant"),
+                 adapters._shape_prometheus_instant(two, "value", "tenant"),
                  adapters._shape_prometheus_range(payload, "tenant"),
                  adapters._shape_loki_payload(logs, "table", "tenant", 10)):
         written |= set(data)

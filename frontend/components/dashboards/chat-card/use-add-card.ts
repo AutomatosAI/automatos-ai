@@ -7,7 +7,8 @@
  *
  * - An existing dashboard: the tile is added (lib/dashboards/card-merge.ts) to the draft already held for that
  *   dashboard, else to its shown version (read fresh, `GET /api/dashboards/{id}`). A dashboard with no version shown,
- *   one that cannot be read, or a merge refused says why, and nothing is held.
+ *   one that cannot be read, or a merge refused says why, and nothing is held. The draft keeps the version it was
+ *   made from, so saving it never overwrites a version someone saved meanwhile.
  * - A new dashboard: the card's document as a new draft, with its title and the person's sentence, as the chat's draft
  *   card hands one over; saving it marks it made by Auto, since it comes with its chat.
  * - The store holds one draft. When a draft for another dashboard, or a new one, is waiting, the person is asked first;
@@ -57,10 +58,20 @@ function changeOf(card: TurnDashboardCard, dashboard: DashboardListItem, base: P
   return { title: words.title, described_as: words.described_as, document: merged.message, dashboard_id: dashboard.id }
 }
 
-/** The document the tile is added to: the draft held for that dashboard, else its shown version, read fresh. */
-async function baseOf(held: HeldDraft | null, id: string, read: (id: string) => Promise<DashboardAnswer>): Promise<PageMessage | null> {
-  if (held?.draft.dashboard_id === id) return held.draft.document
-  return (await read(id)).document
+/** What the tile is added to: a document and the shown version it was made from (null when not known). */
+interface Base {
+  readonly document: PageMessage | null
+  readonly version: string | null
+}
+
+/**
+ * The draft held for that dashboard, with the version it was made from, else its shown version, read fresh. Saving
+ * then names that version, so a version someone saves meanwhile is never overwritten (PRD-300 §5.13).
+ */
+async function baseOf(held: HeldDraft | null, id: string, read: (id: string) => Promise<DashboardAnswer>): Promise<Base> {
+  if (held?.draft.dashboard_id === id) return { document: held.draft.document, version: held.baseVersion ?? null }
+  const answer = await read(id)
+  return { document: answer.document, version: answer.shown_version }
 }
 
 export function useAddCard(card: TurnDashboardCard, chatId: string): AddCard {
@@ -73,9 +84,9 @@ export function useAddCard(card: TurnDashboardCard, chatId: string): AddCard {
   const [refused, setRefused] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
-  const put = (draft: DashboardDraft) => {
+  const put = (draft: DashboardDraft, baseVersion: string | null = null) => {
     if (ws === undefined) return
-    hold({ workspaceId: ws, draft, chatId })
+    hold({ workspaceId: ws, draft, chatId, ...(baseVersion !== null ? { baseVersion } : {}) })
     router.push(draftHref(draft.dashboard_id))
   }
 
@@ -85,9 +96,9 @@ export function useAddCard(card: TurnDashboardCard, chatId: string): AddCard {
     setBusy(true)
     try {
       const base = await baseOf(held, dashboard.id, read)
-      const change = base === null ? NO_VERSION_SHOWN : changeOf(card, dashboard, base, held)
+      const change = base.document === null ? NO_VERSION_SHOWN : changeOf(card, dashboard, base.document, held)
       if (typeof change === 'string') setRefused(change)
-      else put(change)
+      else put(change, base.version)
     } catch (error) {
       console.error('[dashboard card] the dashboard a chat tile was added to could not be read', error)
       setRefused(DASHBOARD_NOT_READ)

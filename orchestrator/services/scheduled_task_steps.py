@@ -30,6 +30,8 @@ REVIEW_MODES = ("auto", "human", "llm")
 KEY_MAKER_PREFIX = "sdk:"
 # What a failed run stores in ``last_error`` (the detail is in the log); a later run clears it.
 RUN_FAILED = "The last run failed. The server log has the detail."
+# What the conversation it came from reads when the workspace's spending limit stopped it (PRD-307).
+NOT_DONE = "This scheduled task was not done. {reason}"
 
 
 def request_error(
@@ -146,6 +148,18 @@ def count_the_run(db: Session, task: Any, task_id: int) -> None:
         _unschedule(task_id)
     if task.task_type == "one_shot":
         _complete(db, task_id)
+
+
+def not_done_at_the_limit(db: Session, task_id: Optional[int], result: Dict[str, Any]) -> str:
+    """The workspace's spending limit stopped the run (PRD-307): the row says so in ``last_error``. Returns what the
+    conversation it came from is told."""
+    reason = str(result.get("error") or "")
+    logger.warning("[ScheduledTask] Task %s was not done: %s", task_id, reason)
+    if task_id is not None:
+        db.execute(text("UPDATE agent_scheduled_tasks SET last_error = :error, updated_at = NOW() WHERE id = :id"),
+                   {"id": task_id, "error": reason})
+        db.commit()
+    return NOT_DONE.format(reason=reason)
 
 
 def _complete(db: Session, task_id: int) -> None:

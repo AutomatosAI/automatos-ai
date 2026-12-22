@@ -46,6 +46,7 @@ from core.services.playbook_step_refs import resolve_step_references, step_value
 from services.step_lessons import a_playbook_step_carries_its_lessons
 from services.playbook_usage import books_spend_to_the_run, books_the_step_to_its_agent  # F321
 from services.brand_hooks import a_playbook_step_is_on_brand
+from services.budgets.errors import is_spending_stop  # PRD-307
 from modules.tools.execution.held_context import acts_for_its_run  # P256-FIX-RVW-2
 from api.recipe_step_outcome import (  # P256-FIX-T6: a call waiting on the owner's click
     call_summary, is_waiting, normalize_tool_calls as _normalize_tool_calls, records_the_wait, waiting_on, with_the_wait)
@@ -356,6 +357,7 @@ async def _execute_step(
     total_steps: int = 1,
     recipe_execution_id: Optional[str] = None,
     progress: Optional[Callable[[], None]] = None,
+    calls_made: Optional[List[dict]] = None,
 ) -> dict:
     """
     Execute a single recipe step using the chatbot's exact component path.
@@ -376,6 +378,8 @@ async def _execute_step(
             Configurable per step via step.max_iterations, per agent via
             agent.configuration.max_iterations. If None, falls back to
             system_settings recipe.default_max_iterations.
+        calls_made: The list the step's tool calls are recorded on, so the caller still has
+            them when the step raises (PRD-307).
 
     Returns:
         Dict with status, result, and execution metadata.
@@ -579,7 +583,7 @@ async def _execute_step(
 
     # 7. Generate + tool loop
     tool_router = get_tool_router()
-    all_tool_calls = []
+    all_tool_calls = calls_made if calls_made is not None else []
     _composio_call_cache: Dict[str, str] = {}  # dedup: "ACTION|args_hash" → cached result
     response = None
     owner_ask: Optional[Dict[str, Any]] = None  # F140: the step's question to the owner
@@ -648,6 +652,8 @@ async def _execute_step(
                             fallback_llm._tracking_ctx["execution_id"] = recipe_execution_id
                         response = await fallback_llm.generate_response(messages=messages, tools=tools)
                     except Exception as fallback_exc:
+                        if is_spending_stop(fallback_exc):
+                            raise
                         logger.error(
                             "[recipe_direct] Fallback model %s also failed at step %d iter %d: %s",
                             fallback_model, step_order, iteration, fallback_exc,
@@ -1792,12 +1798,15 @@ async def _execute_recipe_inner(
             last_error = None
             exec_messages = []
             owner_ask = None
+            limit_stop: Optional[str] = None  # PRD-307: the spending limit stopped the step, in its words
+            calls_by_attempt: List[List[dict]] = []
 
             while attempt <= max_retries and not success:
                 if attempt > 0:
                     logger.info(f"[recipe_direct] Retrying step {step_order}, attempt {attempt + 1}")
                     step_result["retries"] = attempt
 
+                calls_by_attempt.append([])
                 try:
                     result = await asyncio.wait_for(
                         _execute_step(
@@ -1815,6 +1824,7 @@ async def _execute_recipe_inner(
                             total_steps=total_steps,
                             recipe_execution_id=recipe_execution_id,
                             progress=_mark_progress,
+                            calls_made=calls_by_attempt[-1],
                         ),
                         timeout=step_deadline,
                     )
@@ -1888,6 +1898,9 @@ async def _execute_recipe_inner(
                     last_error = f"Step timed out after {step_deadline:.0f}s"
                     logger.warning(f"[recipe_direct] Step {step_order} timed out ({step_deadline:.0f}s)")
                 except Exception as e:
+                    if is_spending_stop(e):  # never retried or skipped: the run is held below
+                        limit_stop = str(e)
+                        break
                     last_error = owner_error_text(e)
                     logger.error(f"[recipe_direct] Step {step_order} exception: {e}", exc_info=True)
 
@@ -1896,6 +1909,17 @@ async def _execute_recipe_inner(
             # Finalize step result
             step_result["duration_ms"] = int((time.time() - step_start) * 1000)
             step_result["completed_at"] = datetime.now(timezone.utc).isoformat()
+
+            if limit_stop is not None:
+                from services.budgets.playbook_holds import hold_run
+
+                step_calls = _normalize_tool_calls([call for calls in calls_by_attempt for call in calls])
+                step_result.update(status="failed", error=limit_stop, tool_calls=step_calls)
+                step_results.append(_build_compact_step_result(step_result))
+                _persist_step_results(db, execution, step_results)
+                await hold_run(db, execution=execution, recipe=recipe, step_result=step_result, reason=limit_stop,
+                               step_results=step_results, step_calls=step_calls, fail=_fail_execution)
+                return
 
             if owner_ask is not None:
                 step_result["status"] = "failed"

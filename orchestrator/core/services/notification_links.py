@@ -45,6 +45,7 @@ PAGES: Mapping[str, Tuple[str, str]] = {
     "model_key": ("/settings/models", "/settings/models"),
     "model": ("/settings/models", "/settings/models"),
     "server_key": ("/settings/api-keys", "/settings/api-keys"),
+    "spending_limit": ("/settings/limits", "/settings/limits"),
     "dashboard": (f"/dashboards/{ID}", "/dashboards"),
 }
 

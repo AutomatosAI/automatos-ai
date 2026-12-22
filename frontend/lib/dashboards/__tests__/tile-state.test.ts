@@ -48,6 +48,13 @@ describe('part of the answer', () => {
       line: 'This may not be everything: Shop returned the first part only.',
     })
   })
+
+  it('says the server’s reason when it gave one: rows not counted, rows in the future, a first page', () => {
+    const reason = '3 rows not counted: their figure is not a number.'
+    expect(tileStateOf(state({ status: 'partial', error: reason }), MEMBER)).toMatchObject({
+      kind: 'partial', showsFigures: true, line: reason,
+    })
+  })
 })
 
 describe('out of date', () => {

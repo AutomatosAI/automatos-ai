@@ -67,9 +67,9 @@ export const SERVER_KEY_SPEC: LimitSpec = {
 /** The rows of the card, in the order the frame draws them. */
 export const LIMIT_SPECS: readonly LimitSpec[] = [SPEND_SPEC, REQUESTS_SPEC, SERVER_KEY_SPEC]
 
-export const LIMITS_CARD_TITLE = 'Limits'
+export const LIMITS_CARD_TITLE = 'Install limits'
 export const LIMITS_CARD_LINE = 'What this install may spend and how fast it may be called.'
-export const LIMITS_PART_LABEL = 'Limits'
+export const LIMITS_PART_LABEL = 'Install limits'
 
 /** A row nobody has set (D27, D29): said in words, in the input's place when read-only. */
 export const NO_LIMIT = 'No limit'

@@ -7,7 +7,8 @@ manager's acts.
   back to; any other status answers 409 with a sentence that says why. Its document is saved as a new version
   through the same act as any save (``versions.save_on``: the same checks, the same approval where the edition
   asks), and the audit row of that save names the version it came from (``audit.RESTORED_FROM``). The optional
-  ``note`` goes on the new version.
+  ``note`` goes on the new version; the optional ``base_version`` refuses it when someone saved since
+  (``base_version.check_base``).
 
 A dashboard of another workspace, one the caller may not change, or a version that is not one of the dashboard's
 answers 404 with one sentence. Neither function commits.
@@ -64,14 +65,15 @@ def not_replaced(status: str) -> str:
 
 
 def restore_version(db: Session, caller: PageCaller, dashboard_id: Any, version_id: Any,
-                    note: Optional[str] = None) -> Dict[str, Any]:
+                    note: Optional[str] = None, base_version: Any = None) -> Dict[str, Any]:
     """Save a ``replaced`` version's document again as a new version (module docstring). Answers the dashboard
-    as ``reading.read_dashboard`` does; 404, 409 or 422 with a sentence."""
+    as ``reading.read_dashboard`` does; 404, 409 or 422 with a sentence. ``base_version``, the version shown when the
+    person chose to go back, refuses it when someone saved since."""
     dashboard = dashboard_to_change(db, caller, dashboard_id)
     row = version_row(db, dashboard, version_id)
     if row.status != PAGE_REPLACED:
         raise PageProblem(CONFLICT, not_replaced(row.status))
-    return save_on(db, caller, dashboard, plain(row.document), note, {RESTORED_FROM: str(row.id)})
+    return save_on(db, caller, dashboard, plain(row.document), note, {RESTORED_FROM: str(row.id)}, base_version)
 
 
 __all__ = ["NOT_REPLACED", "NO_VERSION", "WHY_NOT", "not_replaced", "read_version", "restore_version",

@@ -312,7 +312,8 @@ describe('going back', () => {
     expect(api.restoreDashboardVersion).not.toHaveBeenCalled()
     fireEvent.click(within(confirm).getByRole('button', { name: SHOW_VERSION_AGAIN }))
     expect(await screen.findByTestId('saved-outcome')).toHaveTextContent(SHOWN_NOW_OUTCOME)
-    expect(api.restoreDashboardVersion).toHaveBeenCalledWith(DASHBOARD_ID, 'v-1', undefined)
+    // Going back names the version shown when it was chosen: refused (409) when someone saved since.
+    expect(api.restoreDashboardVersion).toHaveBeenCalledWith(DASHBOARD_ID, 'v-1', undefined, 'v-3')
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
   })
 })

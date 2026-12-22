@@ -107,6 +107,7 @@ EVENT_GROUPS: tuple[CatalogueGroup, ...] = (
         _ws("credits_low", "Credits running low", "The workspace's credits are running low."),
         _ws("credits_exhausted", "Credits used up", "The workspace's credits have run out."),
         _ws("credit_restored", "Credit back", "The AI provider's account has credit again."),
+        _own("spending_limit", "Spending limit", "The workspace's spending limit is close, or reached."),
         _ws("billing_payment_failed", "Payment failed", "A subscription payment failed."),
         _ws("billing_subscription_ended", "Plan ended", "A paid plan ended."),
         _ws("billing_business_offered", "Business plan offered", "The workspace was offered the Business plan."),

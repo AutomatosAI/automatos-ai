@@ -32,6 +32,7 @@ vi.mock('@/components/workspace-provider', () => {
 })
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn() }), usePathname: () => '/settings' }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn(), warning: vi.fn() } }))
+vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetcher }))
 vi.mock('@/hooks/use-model-policy', () => ({ useModelPolicy: () => ({ locked: false }) }))
 vi.mock('@/components/models/model-field', () => ({ ModelField: () => null }))
 vi.mock('@/components/settings/what-auto-depends-on', () => import('../../sections/auto/__tests__/depends-on-double'))
@@ -41,6 +42,7 @@ import { autoRead, serve } from '../../sections/auto/__tests__/auto-fixture'
 import { AutoSection } from '../../sections/auto/auto-section'
 import { BlockedActionsSection } from '../../sections/blocked-actions/blocked-actions-section'
 import { category, row } from '../../sections/limits/__tests__/rows-fixture'
+import { budget } from '../../sections/limits/budget/__tests__/budget-fixture'
 import { LimitsSection } from '../../sections/limits/limits-section'
 import { LoggingSection } from '../../sections/logging/logging-section'
 import { SocialsSection } from '../../sections/socials/socials-section'
@@ -86,7 +88,10 @@ const DAILY_SPEND = {
 function draw(section: SettingsSectionId): void {
   const Body = BODIES[section]
   if (!Body) throw new Error(`no body for ${section}`)
-  if (section === 'limits') api.request.mockResolvedValue(DAILY_SPEND)
+  if (section === 'limits') {
+    api.request.mockResolvedValue(DAILY_SPEND)
+    api.get.mockResolvedValue(budget())
+  }
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>

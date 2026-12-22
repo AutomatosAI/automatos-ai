@@ -355,18 +355,19 @@ def test_the_save_with_an_id_saves_a_version(switched_on, monkeypatch, waits, sa
     _member(monkeypatch, "admin")
     seen = {}
 
-    def save_version(db, caller, dashboard_id, document, note):
-        seen.update(dashboard_id=dashboard_id, document=document, note=note)
+    def save_version(db, caller, dashboard_id, document, note, base_version):
+        seen.update(dashboard_id=dashboard_id, document=document, note=note, base=base_version)
         return {"dashboard": RECORD, "waiting": _waiting(waits)}
 
     monkeypatch.setattr(handlers, "save_dashboard_version", save_version)
     monkeypatch.setattr(handlers, "make_dashboard", lambda *a: pytest.fail("an id saves a version"))
-    params = {"dashboard_id": DASHBOARD_ID, "document": DOCUMENT, "note": 5, "_driving_user_id": 7}
+    params = {"dashboard_id": DASHBOARD_ID, "document": DOCUMENT, "note": 5, "_driving_user_id": 7,
+              "base_version": " v-3 "}
 
     answer = _run(handlers.save_dashboard_tool(MagicMock(), WORKSPACE, params))
 
     assert (answer["waiting"], answer["message"]) == (waits, said)
-    assert seen == {"dashboard_id": DASHBOARD_ID, "document": DOCUMENT, "note": None}
+    assert seen == {"dashboard_id": DASHBOARD_ID, "document": DOCUMENT, "note": None, "base": "v-3"}
 
 
 def test_a_refusal_of_the_save_is_the_services_sentence_and_nothing_is_committed(switched_on, monkeypatch):

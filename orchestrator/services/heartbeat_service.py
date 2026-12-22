@@ -20,7 +20,10 @@ from apscheduler.jobstores.memory import MemoryJobStore
 from apscheduler.triggers.cron import CronTrigger
 
 from core.best_effort import off_loop
+from core.cli_runtime import RUNTIME_CLI, runtime_kind_of
 from core.services.notification_once import report_then_notify
+
+from services.budgets.errors import SpendingStop
 from services.credits.asks import runs_as_an_ask
 from services.heartbeat_outcome import failed_check
 from services.module_host.module_paused import agent_pause_refusal
@@ -37,6 +40,17 @@ logger = logging.getLogger(__name__)
 def durable_probe_enabled(app_config: Any) -> bool:
     """PRD-238 S10: the durable-memory probe only makes sense with a Qdrant URL."""
     return bool(getattr(app_config, "QDRANT_URL", ""))
+
+
+SPENDING_LIMIT = "spending_limit"  # PRD-307: a skip's reason, and the check of a tick the limit stopped part-way
+
+
+async def _skip_at_the_limit(workspace_id: str, what: str) -> Optional[Dict[str, Any]]:
+    """A visible skip while the workspace is at its spending limit, or None. The next tick asks again."""
+    from services.budgets.holds import why_not_start
+
+    reason = await asyncio.to_thread(why_not_start, workspace_id, what)
+    return {"status": "skipped", "reason": SPENDING_LIMIT, "detail": reason} if reason else None
 
 
 class _ProbeNotConfigured(Exception):
@@ -690,6 +704,10 @@ class HeartbeatService:
         ):
             return {"status": "skipped", "reason": "already_ran_this_period"}
 
+        at_limit = await _skip_at_the_limit(workspace_id, "the orchestrator heartbeat")
+        if at_limit:
+            return at_limit
+
         self._running_ticks[tick_key] = True
         result: Dict[str, Any] = {
             "source_type": "orchestrator",
@@ -717,6 +735,9 @@ class HeartbeatService:
             # Try LLM-powered tick; fall back to shallow analysis on failure
             try:
                 await self._orchestrator_tick_llm(workspace_id, hb_config, result)
+            except SpendingStop as stop:  # PRD-307: it stopped part-way; never filed as a check that ran
+                result["status"] = "error"
+                result["findings"].append({"check": SPENDING_LIMIT, "detail": str(stop)})
             except Exception as llm_err:
                 logger.warning(
                     "[Heartbeat] LLM tick failed for ws=%s, falling back to shallow: %s",
@@ -1032,6 +1053,10 @@ class HeartbeatService:
                 agent = db.query(Agent).get(agent_id)
                 if _agent_cannot_tick(db, agent, result):
                     return
+                if runtime_kind_of(agent.configuration or {}) != RUNTIME_CLI:  # a session is on the user's own plan
+                    at_limit = await _skip_at_the_limit(workspace_id, f"the heartbeat of agent {agent_id}")
+                    if at_limit:
+                        return at_limit
 
                 heartbeat_prompt = hb_config.get(
                     "prompt",
@@ -1066,7 +1091,6 @@ class HeartbeatService:
                 # paired host runs as the user's own session — never a factory call
                 # (the factory refuses cli agents by design). One open heartbeat
                 # ticket per agent at a time.
-                from core.cli_runtime import RUNTIME_CLI, runtime_kind_of
                 cli_ticket_filed = False
                 if runtime_kind_of(agent.configuration or {}) == RUNTIME_CLI:
                     from services.cli_ticket_lane import file_cli_ticket, queued_line, source_id_for

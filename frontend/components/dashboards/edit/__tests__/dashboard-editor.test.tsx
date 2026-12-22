@@ -68,7 +68,7 @@ vi.mock('@/components/dashboards/tiles/dashboard-surface', async () => {
 import { renderWithQuery } from '@/components/settings/modules/__tests__/modules-fixtures'
 import { draftAnswerOf, holdTurn, refusal, savedChange, settled } from '@/components/dashboards/draft/__tests__/draft-fixtures'
 import { dataOf, readOf } from '@/components/dashboards/open/__tests__/open-fixtures'
-import { DASHBOARD_ID, RECORD, WORKED_DOCUMENT } from '@/lib/dashboards/__tests__/fixtures'
+import { DASHBOARD_ID, RECORD, SHOWN_VERSION, WORKED_DOCUMENT } from '@/lib/dashboards/__tests__/fixtures'
 import { useDraftStore } from '@/lib/dashboards/draft-store'
 import { CHART_KIND_GROUPS } from '@/lib/a2ui/chart-kinds'
 import { setLabel, setTableLimit } from '@/lib/dashboards/edit'
@@ -109,6 +109,7 @@ import {
   partMore,
   partRemove,
   partWidths,
+  NEWER_WHILE_EDITING,
 } from '@/lib/dashboards/labels-in-place'
 import {
   ASK_AUTO_ABOUT_TILE,
@@ -446,7 +447,7 @@ describe('saving and cancelling', () => {
     fireEvent.click(within(save).getByRole('button', { name: SAVE_VERSION }))
     expect(await screen.findByTestId('saved-outcome')).toHaveTextContent(SHOWN_NOW_OUTCOME)
     const document = setLabel(flattenRows(WORKED_DOCUMENT).message, 'orders_count', 'Orders this week').message
-    expect(api.saveDashboardVersion).toHaveBeenCalledWith(DASHBOARD_ID, document, 'A clearer label')
+    expect(api.saveDashboardVersion).toHaveBeenCalledWith(DASHBOARD_ID, document, 'A clearer label', SHOWN_VERSION)
     // Saving ends editing: the editor and the Tell Auto bar go.
     expect(screen.queryByRole('region', { name: EDITOR_TITLE })).toBeNull()
     expect(screen.queryByRole('region', { name: TELL_AUTO_REGION })).toBeNull()
@@ -530,5 +531,51 @@ describe('a tile’s menu on the dashboard at rest', () => {
     expect(await screen.findByRole('region', { name: EDITOR_TITLE })).toBeInTheDocument()
     expect(screen.queryByTestId('frame-latest')).toBeNull()
     expect(screen.getByRole('button', { name: DONE })).toBeInTheDocument()
+  })
+})
+
+describe('a version someone else saves while this one is edited', () => {
+  it('is never shown as the person’s own change, and the editor says at once that it was saved', async () => {
+    const { client } = renderWithQuery(<OpenDashboard id={DASHBOARD_ID} />)
+    fireEvent.click(await screen.findByRole('button', { name: EDIT }))
+    await screen.findByTestId('frame-orders_count')
+    const theirs = setLabel(WORKED_DOCUMENT, 'orders_count', 'Orders, as Ben has them').message
+    api.getDashboard.mockResolvedValue(readOf({ shown_version: 'v-theirs', document: theirs }))
+    await client.invalidateQueries()
+    expect(await screen.findByText(NEWER_WHILE_EDITING)).toBeInTheDocument()
+    expect(screen.queryByRole('region', { name: DRAFT })).toBeNull()
+  })
+})
+
+describe('leaving with a change made by hand', () => {
+  // jsdom does not navigate: the link stops the click itself, after the guard's capture listener has seen it.
+  const stop = (event: { preventDefault: () => void }) => event.preventDefault()
+  it('asks first when the person follows a link to another page', async () => {
+    renderWithQuery(
+      <>
+        <OpenDashboard id={DASHBOARD_ID} />
+        <a href="/dashboards/another" onClick={stop}>Another dashboard</a>
+      </>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: EDIT }))
+    await screen.findByTestId('frame-orders_count')
+    retitle(FIGURES, 'Orders this week', LABEL_FIELD)
+    await screen.findByRole('region', { name: DRAFT })
+    fireEvent.click(screen.getByRole('link', { name: 'Another dashboard' }))
+    expect(await screen.findByTestId('leave-dialog')).toBeInTheDocument()
+    expect(api.saveDashboardVersion).not.toHaveBeenCalled()
+  })
+
+  it('lets the person go without asking while nothing was changed by hand', async () => {
+    renderWithQuery(
+      <>
+        <OpenDashboard id={DASHBOARD_ID} />
+        <a href="/dashboards/another" onClick={stop}>Another dashboard</a>
+      </>,
+    )
+    fireEvent.click(await screen.findByRole('button', { name: EDIT }))
+    await screen.findByTestId('frame-orders_count')
+    fireEvent.click(screen.getByRole('link', { name: 'Another dashboard' }))
+    expect(screen.queryByTestId('leave-dialog')).toBeNull()
   })
 })

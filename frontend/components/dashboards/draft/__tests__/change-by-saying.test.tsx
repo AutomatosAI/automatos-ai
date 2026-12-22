@@ -15,7 +15,12 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 
 import type { DescribeFn } from './draft-fixtures'
 
-const api = vi.hoisted(() => ({ draftDashboard: vi.fn(), saveDashboardVersion: vi.fn(), getDashboardSources: vi.fn() }))
+const api = vi.hoisted(() => ({
+  draftDashboard: vi.fn(),
+  saveDashboardVersion: vi.fn(),
+  getDashboardSources: vi.fn(),
+  getDashboardVersion: vi.fn(),
+}))
 const workspaceState = vi.hoisted(() => ({
   workspace: { id: 'ws-1', name: 'Acme', role: 'admin' as string, dashboards: true },
 }))
@@ -40,7 +45,9 @@ vi.mock('@/components/dashboards/tiles/dashboard-surface', async () => {
 
 import { renderWithQuery } from '@/components/settings/modules/__tests__/modules-fixtures'
 import type { TileContextValue } from '@/components/dashboards/tiles/tile-context'
-import { DASHBOARD_ID, RECORD, WORKED_DOCUMENT, readAnswer } from '@/lib/dashboards/__tests__/fixtures'
+import { DASHBOARD_ID, RECORD, SHOWN_VERSION, WORKED_DOCUMENT, readAnswer } from '@/lib/dashboards/__tests__/fixtures'
+import { KEEP_THE_DRAFT, REPLACE_HELD_TITLE, REPLACE_IT } from '@/lib/dashboards/labels-chat-card'
+import { NEWER_WHILE_EDITING } from '@/lib/dashboards/labels-in-place'
 import { describeText } from '@/lib/dashboards/describe'
 import { useDraftStore } from '@/lib/dashboards/draft-store'
 import { removePart, setLabel } from '@/lib/dashboards/edit'
@@ -360,12 +367,39 @@ describe('the change waiting, sent beside the sentence', () => {
     expect(turn.requests()[0].heldDocument).toEqual(removePart(WORKED_DOCUMENT, TABLE_ID).message)
   })
 
-  it('sends none for a change waiting for another dashboard', async () => {
+  it('sends none for a change waiting for another dashboard, once the person says it may be replaced', async () => {
     useDraftStore.getState().hold({ workspaceId: 'ws-1', draft: { ...CHANGED, dashboard_id: OTHER_DASHBOARD }, chatId: null })
     const turn = holdTurn(describeTurn)
     renderChanges()
     say(SENTENCE)
+    expect(turn.requests()).toHaveLength(0)
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: REPLACE_HELD_TITLE })).getByRole('button', { name: REPLACE_IT }))
+    await waitFor(() => expect(turn.requests()).toHaveLength(1))
     expect('heldDocument' in turn.requests()[0]).toBe(false)
+  })
+
+  it('keeps the other dashboard’s change when the person keeps it: nothing is sent and nothing replaced', async () => {
+    const other = { workspaceId: 'ws-1', draft: { ...CHANGED, dashboard_id: OTHER_DASHBOARD }, chatId: null }
+    useDraftStore.getState().hold(other)
+    const turn = holdTurn(describeTurn)
+    renderChanges()
+    say(SENTENCE)
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: REPLACE_HELD_TITLE })).getByRole('button', { name: KEEP_THE_DRAFT }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(turn.requests()).toHaveLength(0)
+    expect(useDraftStore.getState().held).toEqual(other)
+  })
+
+  it('asks before a tile’s Remove replaces another dashboard’s change', async () => {
+    const other = { workspaceId: 'ws-1', draft: { ...CHANGED, dashboard_id: OTHER_DASHBOARD }, chatId: null }
+    useDraftStore.getState().hold(other)
+    renderChanges()
+    fireEvent.click(within(await openMenu(TABLE_LABEL)).getByRole('menuitem', { name: /Remove/ }))
+    const question = await screen.findByRole('alertdialog', { name: REPLACE_HELD_TITLE })
+    expect(useDraftStore.getState().held).toEqual(other)
+    fireEvent.click(within(question).getByRole('button', { name: REPLACE_IT }))
+    await waitFor(() => expect(useDraftStore.getState().held?.draft.dashboard_id).toBe(DASHBOARD_ID))
+    expect(useDraftStore.getState().held?.baseVersion).toBe(SHOWN_VERSION)
   })
 })
 
@@ -561,6 +595,26 @@ describe('the keyboard', () => {
   })
 })
 
+describe('a change held while someone saved a newer version', () => {
+  const OLDER = 'b0c1d2e3-0000-4000-8000-000000000001'
+
+  it('says so at once, and marks the change against the version it was made from', async () => {
+    api.getDashboardVersion.mockResolvedValue({ version: OLDER, status: 'replaced', document: WORKED_DOCUMENT })
+    useDraftStore.getState().hold({ workspaceId: 'ws-1', draft: CHANGED, chatId: null, baseVersion: OLDER })
+    renderChanges()
+    expect(await screen.findByText(NEWER_WHILE_EDITING)).toBeInTheDocument()
+    await waitFor(() => expect(api.getDashboardVersion).toHaveBeenCalledWith(DASHBOARD_ID, OLDER))
+  })
+
+  it('says nothing, and reads no other version, for a change made from the version shown now', async () => {
+    useDraftStore.getState().hold({ workspaceId: 'ws-1', draft: CHANGED, chatId: null, baseVersion: SHOWN_VERSION })
+    renderChanges()
+    expect(await screen.findByRole('region', { name: DRAFT })).toBeInTheDocument()
+    expect(screen.queryByText(NEWER_WHILE_EDITING)).toBeNull()
+    expect(api.getDashboardVersion).not.toHaveBeenCalled()
+  })
+})
+
 describe('saving, and discarding', () => {
   it('saves the kept change as a version with its note, and the page says it is shown at once', async () => {
     api.saveDashboardVersion.mockResolvedValue(savedChange('workspace', false, DASHBOARD_ID))
@@ -571,7 +625,7 @@ describe('saving, and discarding', () => {
     fireEvent.change(within(row).getByLabelText(NOTE_LABEL), { target: { value: 'By week, not by day' } })
     fireEvent.click(within(row).getByRole('button', { name: SAVE_VERSION }))
     expect(await screen.findByTestId('saved-outcome')).toHaveTextContent(SHOWN_NOW_OUTCOME)
-    expect(api.saveDashboardVersion).toHaveBeenCalledWith(DASHBOARD_ID, BY_WEEK, 'By week, not by day')
+    expect(api.saveDashboardVersion).toHaveBeenCalledWith(DASHBOARD_ID, BY_WEEK, 'By week, not by day', SHOWN_VERSION)
     expect(screen.queryByRole('region', { name: DRAFT })).toBeNull()
     expect(useDraftStore.getState().held).toBeNull()
   })
@@ -586,7 +640,7 @@ describe('saving, and discarding', () => {
     expect(row).toHaveTextContent(NEEDS_APPROVAL_NOTICE)
     fireEvent.click(within(row).getByRole('button', { name: SAVE_VERSION }))
     expect(await screen.findByTestId('saved-outcome')).toHaveTextContent(WAITING_BY_YOU)
-    expect(api.saveDashboardVersion).toHaveBeenCalledWith(DASHBOARD_ID, BY_WEEK, undefined)
+    expect(api.saveDashboardVersion).toHaveBeenCalledWith(DASHBOARD_ID, BY_WEEK, undefined, SHOWN_VERSION)
   })
 
   it('Discard asks first, then returns to the shown version and saves nothing', async () => {

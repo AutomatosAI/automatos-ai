@@ -77,6 +77,16 @@ describe('reading', () => {
 })
 
 describe('writing', () => {
+  it('names the version a save or a going back was made from', async () => {
+    const spy = answering(changeAnswer())
+    await apiClient.saveDashboardVersion(DASHBOARD_ID, WORKED_DOCUMENT, undefined, 'v-3')
+    await apiClient.restoreDashboardVersion(DASHBOARD_ID, 'v1', 'Back', 'v-3')
+    expect(calls(spy)).toEqual([
+      [`${BASE}/version`, 'PUT', JSON.stringify({ document: WORKED_DOCUMENT, base_version: 'v-3' })],
+      [`${BASE}/versions/v1/restore`, 'POST', JSON.stringify({ note: 'Back', base_version: 'v-3' })],
+    ])
+  })
+
   it('makes, changes, saves, restores, decides and deletes with the methods and bodies the routes take', async () => {
     const spy = answering(changeAnswer())
     await apiClient.makeDashboard({ title: 'Orders', document: WORKED_DOCUMENT, made_by_auto: true })

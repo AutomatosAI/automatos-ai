@@ -568,7 +568,9 @@ class CredentialTester:
         return {'success': False, 'message': 'MongoDB credential testing not yet implemented'}
     
     async def _test_mysql(self, data: Dict[str, Any]) -> Dict[str, Any]:
-        return {'success': False, 'message': 'MySQL credential testing not yet implemented'}
+        """Test a MySQL connection, opened the way a MySQL database source opens it."""
+        from modules.nl2sql.connection import mysql_connection_test
+        return await asyncio.to_thread(mysql_connection_test, data)
     
     async def _test_docker(self, data: Dict[str, Any]) -> Dict[str, Any]:
         return {'success': False, 'message': 'Docker credential testing not yet implemented'}

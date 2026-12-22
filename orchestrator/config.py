@@ -2440,6 +2440,12 @@ class Config:
     # renewal hasn't been paid yet (Stripe retries a failed card for days); then
     # the hourly sweep expires them (services/credits/expiry.py).
     BILLING_MONTHLY_EXPIRY_GRACE_HOURS: int = int(os.getenv("BILLING_MONTHLY_EXPIRY_GRACE_HOURS", "24"))
+    # PRD-307 D2: a workspace's spending limit cannot be read and this process never read one for it, so whether
+    # there is a limit is unknown. True refuses the model call (503), false lets it go ahead. Default: true for
+    # Enterprise only. A workspace known to have a limit follows its own setting instead.
+    BUDGET_GATE_FAIL_CLOSED_ON_COLD_ERROR: bool = os.getenv(
+        "BUDGET_GATE_FAIL_CLOSED_ON_COLD_ERROR", "true" if AUTH_EDITION == "enterprise" else "false"
+    ).lower() == "true"
     # A top-up (PRD-265 §3): credits per pack, the display price, and how long they last.
     TOPUP_CREDITS: int = int(os.getenv("TOPUP_CREDITS", "1000"))
     TOPUP_PRICE_USD: int = int(os.getenv("TOPUP_PRICE_USD", "10"))

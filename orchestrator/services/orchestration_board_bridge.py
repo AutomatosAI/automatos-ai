@@ -408,6 +408,9 @@ def sync_mission_board_status(
     new_status = _RUN_STATE_TO_BOARD_STATUS.get(run_state.value, "inbox")
 
     if board_task.status == new_status:
+        if run_state == RunState.PAUSED and new_status == "blocked" and run.stop_detail:
+            board_task.blocked_reason = run.stop_detail  # PRD-307: a paused Mission's reason can change
+            db.flush()
         return
     if board_task.status in CLOSED_CARD_STATUSES:
         return  # F245: a card the owner cancelled stays cancelled (#0098 went Cancelled → Done)

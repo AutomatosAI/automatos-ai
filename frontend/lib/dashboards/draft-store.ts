@@ -10,11 +10,16 @@ import { create } from 'zustand'
 
 import type { DashboardDraft } from './types'
 
-/** A draft as held: the workspace it is for, and the chat it came from (null for a starting point). */
+/**
+ * A draft as held: the workspace it is for, the chat it came from (null for a starting point), and for a change to a
+ * dashboard the shown version it was made from (`baseVersion`; null or left out when not known, as for a draft handed
+ * over in a chat): its save is refused when someone saved since.
+ */
 export interface HeldDraft {
   readonly workspaceId: string
   readonly draft: DashboardDraft
   readonly chatId: string | null
+  readonly baseVersion?: string | null
 }
 
 interface DraftStore {

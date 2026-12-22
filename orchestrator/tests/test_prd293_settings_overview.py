@@ -56,11 +56,11 @@ WS = uuid.uuid4()
 OTHER_WS = uuid.uuid4()
 
 YOU = {"profile", "notifications", "phones-devices", "theme", "look"}
-READ_BY_EVERYONE = YOU | {"auto", "models", "modules", "themes", "workspace-look", "channels", "voice", "socials"}
+READ_BY_EVERYONE = YOU | {"auto", "models", "modules", "themes", "workspace-look", "limits", "channels", "voice", "socials"}
 MANAGERS_ONLY = {"credentials", "billing"}
 DEVELOPER = {"api-keys", "webhooks", "widget"}
 EDITION_DEVELOPER = DEVELOPER - {"api-keys"}
-PLATFORM = {"prompts", "limits", "logging", "blocked-actions", "icons", "session-mode", "cloud-sync", "about"}
+PLATFORM = {"prompts", "logging", "blocked-actions", "icons", "session-mode", "cloud-sync", "about"}
 
 NO_KEY = readiness.Finding(readiness.NEEDS_SETUP, readiness.MODEL_NO_KEY, fix=readiness.ADD_KEY)
 MODEL_READY = readiness.Finding(readiness.READY, readiness.MODEL_READY)

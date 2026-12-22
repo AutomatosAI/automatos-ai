@@ -254,7 +254,9 @@ def _defers_to_the_owner(text: str) -> bool:
 # The question the owner reads
 # ---------------------------------------------------------------------------
 
-def _changes_something(action: str) -> bool:
+def changes_something(action: str) -> bool:
+    """Whether an action that worked changed something outside its run: by the registry's permission level, and by
+    the words of its name when it is not registered."""
     if not action or action in _RUN_OWN:
         return False
     try:
@@ -290,10 +292,10 @@ def changes_so_far(db: Session, step_results: List[dict], step_order: Any,
             sessions.append(step.get("order"))
         for line in step.get("tool_calls_summary") or []:
             found = _SUMMARY.match(str(line))
-            if found and found.group("how") == "success" and _changes_something(found.group("action")):
+            if found and found.group("how") == "success" and changes_something(found.group("action")):
                 changes.append((step.get("order"), found.group("action")))
     for call in step_calls:
-        if call.get("success") is True and _changes_something(str(call.get("action") or "")):
+        if call.get("success") is True and changes_something(str(call.get("action") or "")):
             changes.append((step_order, str(call["action"])))
     return changes, sessions
 

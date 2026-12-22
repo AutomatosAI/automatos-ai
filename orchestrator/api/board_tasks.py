@@ -2001,8 +2001,10 @@ async def _named_file_check(db: Session, task_id: int, workspace_id: str, llm_te
         return None
 
 
-def _park_over_budget(db: Session, task_id: int, reason: str) -> None:
-    """Hold a ticket that would have started over the day's ceiling.
+def _park_over_budget(db: Session, task_id: int, reason: str, *, run_id: Optional[str] = None) -> None:
+    """Hold a ticket that would have started over the day's ceiling, or that the
+    workspace's spending limit stopped (PRD-307). ``run_id``: only while the ticket
+    is still on that run (F209).
 
     ``blocked`` with the reason on it, so the board says why. PRD-252 R3: the
     hold is marked, and the dispatch loop sends the ticket back to Assigned
@@ -2012,6 +2014,8 @@ def _park_over_budget(db: Session, task_id: int, reason: str) -> None:
     try:
         task = db.query(BoardTask).get(task_id)
         if not task or task.status not in ("assigned", "in_progress"):
+            return
+        if run_id is not None and (task.runtime_ref or {}).get(RUN_ID_KEY) != run_id:
             return
         task.status = "blocked"
         task.blocked_at = datetime.now(timezone.utc)
@@ -2080,6 +2084,15 @@ def _launch_task_execution(
                 db.close()
                 return
 
+            # PRD-307: at the workspace's own limit the ticket waits, as at the operator's ceiling above.
+            from services.budgets.errors import stopped_by_limit
+            from services.budgets.holds import why_not_start
+
+            at_limit = await asyncio.to_thread(why_not_start, workspace_id, f"board task {task_id}")
+            if at_limit:
+                _park_over_budget(db, task_id, at_limit, run_id=run_id)
+                return  # the finally below ends the heartbeat and the session
+
             from modules.agents.factory.agent_factory import AgentFactory
             from services.draft_guides import guides_for_draft
             from services.rooms.ticket_handoff import (
@@ -2124,6 +2137,12 @@ def _launch_task_execution(
                 use_memory=False,
                 attachment_ids=attachment_ids,  # PRD-127
             )
+
+            if stopped_by_limit(exec_result):  # PRD-307: it waits, or a person decides; it did not fail
+                from services.budgets.ticket_holds import hold_ticket
+
+                await hold_ticket(db, task_id, exec_result, run_id=run_id, park=_park_over_budget)
+                return
 
             # PRD-234 S1a: ONE completion writer for both runtimes (an API run
             # here, a CLI-host result via api/cli_hosts). Behaviour is the PRD-171

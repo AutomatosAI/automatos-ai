@@ -422,7 +422,7 @@ describe('addresses that are replaced (US-302)', () => {
   })
 
   it('a Platform section is the operator’s only', async () => {
-    at('/settings/limits')
+    at('/settings/logging')
     const { unmount } = show(<SettingsSectionPage />)
     await waitFor(() => expect(world.replace).toHaveBeenCalledWith('/settings'))
     unmount()
@@ -430,7 +430,19 @@ describe('addresses that are replaced (US-302)', () => {
     world.replace.mockReset()
     world.isAdmin = true
     show(<SettingsSectionPage />)
-    expect(await screen.findByTestId('body-limits')).toBeInTheDocument()
+    expect(await screen.findByTestId('body-logging')).toBeInTheDocument()
+    expect(world.replace).not.toHaveBeenCalled()
+  })
+
+  it('Limits opens for a workspace owner who is not the operator, and read-only for a viewer (PRD-307)', async () => {
+    at('/settings/limits')
+    const { unmount } = show(<SettingsSectionPage />)
+    expect(await screen.findByTestId('body-limits')).toHaveAttribute('data-read-only', 'false')
+    unmount()
+
+    world.role = 'viewer'
+    show(<SettingsSectionPage />)
+    expect(await screen.findByTestId('body-limits')).toHaveAttribute('data-read-only', 'true')
     expect(world.replace).not.toHaveBeenCalled()
   })
 })
@@ -467,7 +479,7 @@ describe('Search settings (US-307, US-413)', () => {
     expect(within(results).getByRole('heading', { name: 'Settings' })).toBeInTheDocument()
     const found = resultOf('/settings/limits#setting-api_rate_limiting.requests_per_minute')
     expect(found).toHaveTextContent('Requests a minute')
-    expect(found).toHaveTextContent('Limits · Platform')
+    expect(found).toHaveTextContent('Limits · Workspace')
   })
 
   it('finds only the person’s own sections, and Esc clears the search', async () => {
@@ -488,7 +500,7 @@ describe('Search settings (US-307, US-413)', () => {
     show(<SettingsPage />)
     await screen.findByTestId('body-profile')
 
-    // Only Limits, the operator's, holds a setting whose label has "daily".
+    // Only the operator has the setting whose label has "daily": it is the install's, in Limits.
     fireEvent.change(search(), { target: { value: 'daily' } })
     expect(screen.getByTestId('settings-search-results')).toHaveTextContent('No match')
   })

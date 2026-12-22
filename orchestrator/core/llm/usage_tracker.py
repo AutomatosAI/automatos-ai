@@ -365,9 +365,12 @@ class UsageTracker:
                 return
             from core.database.database import SessionLocal
             from core.models.core import LLMUsage
+            from services.budgets.notices import tell
+            from services.budgets.settle import settle
 
             db = SessionLocal()
             try:
+                unpriced = False
                 model_id = model_id or "unknown"
                 input_tokens = int(input_tokens or 0)
                 output_tokens = int(output_tokens or 0)
@@ -396,6 +399,7 @@ class UsageTracker:
                         input_cost = float(reported_cost) * share
                         output_cost = float(reported_cost) - input_cost
                     elif price["source"] == "none" and (input_tokens or output_tokens) and price["multiplier"] > 0:
+                        unpriced = True
                         logger.info(
                             "usage priced at $0: no price known for %s via %s (request_type=%s)",
                             model_id, provider, request_type,
@@ -429,7 +433,9 @@ class UsageTracker:
                 db.add(row)
                 if agent_id and status == STATUS_SUCCESS:
                     bump_agent_usage_stats(db, agent_id, total_tokens=total_tokens, total_cost=total_cost)
+                standing = settle(db, ws, row.total_cost, unpriced=unpriced)  # PRD-307: in this transaction
                 db.commit()
+                tell(standing)
             finally:
                 db.close()
         except Exception as e:  # noqa: BLE001 — usage tracking never breaks the main flow

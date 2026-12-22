@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 
 from core.auth.dependencies import RequestContext
 from services.a2ui_pages.document import DASHBOARD_SURFACE_PREFIX, dashboard_surface_id, with_data_model
-from services.dashboards.access import check_manager, managed_dashboard
+from services.dashboards.access import check_manager, dashboard_key, managed_dashboard
 from services.dashboards.checks import CheckedVersion, checked_document
 from services.dashboards.feed_rows import utc_now
 from services.dashboards.feed_run import STATUS_OK, STATUS_PARTIAL, DbWork, FeedOutcome, run_tool_feed
@@ -39,10 +39,12 @@ from services.dashboards.feeds.definition import KIND_AUTOMATOS, KIND_DATASOURCE
 from services.dashboards.feeds.describe import describe
 from services.dashboards.feeds.problem import STATUS_UNAVAILABLE
 from services.dashboards.makers import maker_of
+from services.dashboards.shown import shown_digests
 from services.dashboards.telemetry.runner import run_datasource_feed
 from services.dashboards.trial import note_for, record_trial, too_many_tries, trial_left
 from services.dashboards.view_reads import automatos_outcome, module_outcome
 from services.module_host.module_pages import PageCaller
+from services.page_documents import store
 
 DRAFT_SURFACE_ID = DASHBOARD_SURFACE_PREFIX + "draft"
 GOOD_STATUSES = (STATUS_OK, STATUS_PARTIAL)
@@ -57,11 +59,19 @@ def check_draft(db: Session, caller: PageCaller, document: Any, dashboard_id: Op
     from services.dashboards.telemetry.agent_datasources import calling_agent_id_of
 
     check_manager(caller)
-    surface_id = DRAFT_SURFACE_ID
+    surface_id, kept = DRAFT_SURFACE_ID, frozenset()
     if dashboard_id is not None:
-        surface_id = dashboard_surface_id(managed_dashboard(db, caller, dashboard_id).id)
+        dashboard = managed_dashboard(db, caller, dashboard_id)
+        surface_id, kept = dashboard_surface_id(dashboard.id), shown_digests(db, caller.workspace_id, dashboard.id)
     return checked_document(db, caller.workspace_id, document, surface_id, agent_id=calling_agent_id_of(caller),
-                            maker=maker_of(caller) is not None)
+                            maker=maker_of(caller) is not None, kept=kept)
+
+
+def draft_base_version(db: Session, caller: PageCaller, dashboard_id: Any) -> Optional[str]:
+    """The version shown now of the dashboard a draft changes, which saving the draft names as the one it was made
+    from (``base_version``), so a version saved meanwhile is never overwritten; None when none is shown."""
+    shown = store.live_rows(db, dashboard_key(caller.workspace_id, dashboard_id)).shown
+    return str(shown.id) if shown is not None else None
 
 
 def admit_draft_feed(db: Session, caller: PageCaller, feed: Feed) -> bool:
@@ -141,4 +151,4 @@ async def draft_dashboard(caller: PageCaller, document: Any, dashboard_id: Optio
     return {"document": checked.document, "messages": [with_data_model(checked.document, data_model_of(states))]}
 
 
-__all__ = ["DRAFT_SURFACE_ID", "admit_draft_feed", "check_draft", "draft_dashboard", "draft_states", "tool_draft_state"]
+__all__ = ["DRAFT_SURFACE_ID", "admit_draft_feed", "check_draft", "draft_base_version", "draft_dashboard", "draft_states", "tool_draft_state"]
