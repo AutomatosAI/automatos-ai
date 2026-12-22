@@ -231,7 +231,7 @@ This is §4.3 item 1 alone. Where this section and §4.3 differ, this section ho
 - where the spend went: finished, failed, cancelled or closed, still open, and everything else. These add up to the page's total cost;
 - each Playbook's runs, cost, cost for each successful run and spend on failed runs, the 20 costliest first.
 
-A read that fails says so and offers **Try again**. It never shows $0. The Command Center's Cost Tracker and Agent Performance widgets, and a dashboard fed by them, now show a failed read as not loaded too.
+A read that fails says so and offers **Retry**. It never shows $0. The Command Center's Cost Tracker and Agent Performance widgets, and a dashboard fed by them, now show a failed read as not loaded too.
 
 Auto, an agent or a server key asks the same question with `platform_get_cost_breakdown` and `group_by: work`.
 

@@ -5,13 +5,14 @@
  * failed, where the spend went by outcome, and each Playbook's cost. The outcomes add up to the page's total cost.
  * A read that failed says so, with a button to try again: it never shows $0.
  */
-import { ErrorState } from '@/components/shared/error-state'
+import { FiguresFailed } from '@/components/analytics/read-failed'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useWorkCost, type WorkCostData } from '@/hooks/use-work-cost'
+import { formatCount, formatMoney } from '@/lib/analytics-figures'
 import {
-  OUTCOME_LABELS, eachText, failedNote, finishedNote, outcomeCostText, playbookCostText, playbookFailedText, spentText,
-  tokensText, usedAPlan, usedNothing,
+  OUTCOME_LABELS, eachText, failedNote, finishedNote, outcomeCostText, playbookCostText, playbookFailedText, usedAPlan,
+  usedNothing,
 } from '@/lib/work-cost'
 import { CostTable, type CostColumn } from './cost-table'
 
@@ -55,7 +56,7 @@ function Figures({ cost }: { readonly cost: WorkCostData }) {
       {each.map(({ label, work }) => (
         <Figure key={label} label={label} value={eachText(work.cost_per_finished_usd)} note={finishedNote(work)} />
       ))}
-      <Figure label="Spent on failed work" value={spentText(cost.failed_cost_usd)} note={failedNote(cost)} />
+      <Figure label="Spent on failed work" value={formatMoney(cost.failed_cost_usd)} note={failedNote(cost)} />
     </dl>
   )
 }
@@ -63,7 +64,7 @@ function Figures({ cost }: { readonly cost: WorkCostData }) {
 function Outcomes({ cost }: { readonly cost: WorkCostData }) {
   const rows = cost.outcomes.map((line) => ({
     id: line.outcome,
-    cells: [OUTCOME_LABELS[line.outcome], line.pieces ?? '', tokensText(line.tokens), outcomeCostText(line)],
+    cells: [OUTCOME_LABELS[line.outcome], line.pieces ?? '', formatCount(line.tokens), outcomeCostText(line)],
   }))
   return <CostTable caption="Where the spend went" columns={OUTCOME_COLUMNS} rows={rows} />
 }
@@ -111,13 +112,7 @@ export function WorkCost({ days }: { readonly days: number }) {
         <CardTitle>{TITLE}</CardTitle>
       </CardHeader>
       <CardContent>
-        {failed && (
-          <ErrorState
-            title="What the work cost did not load"
-            description="No figure is shown, because none could be read. Try again shortly."
-            onRetry={() => { void refetch() }}
-          />
-        )}
+        {failed && <FiguresFailed what={TITLE} onRetry={() => { void refetch() }} />}
         {!failed && !data && <Skeleton className="h-64 w-full rounded-xl" />}
         {data && <WorkCostBody cost={data} />}
       </CardContent>

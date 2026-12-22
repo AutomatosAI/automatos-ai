@@ -16,7 +16,7 @@ vi.mock('@/lib/api-client', () => ({
 }))
 
 import { workCostKey, workCostPeriod, type FinishedWorkCost, type WorkCostData } from '@/hooks/use-work-cost'
-import { eachText, failedNote, finishedNote, playbookFailedText, spentText } from '@/lib/work-cost'
+import { eachText, failedNote, finishedNote, playbookFailedText } from '@/lib/work-cost'
 import { WorkCost } from '../work-cost'
 
 const work = (over: Partial<FinishedWorkCost> = {}): FinishedWorkCost => ({
@@ -114,7 +114,7 @@ describe('What the work cost', () => {
     expect(alert).toHaveTextContent('What the work cost did not load')
     expect(screen.getByTestId('work-cost')).not.toHaveTextContent('$')
 
-    await userEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
+    await userEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
     expect(await screen.findByText('$0.35')).toBeInTheDocument()
     await waitFor(() => expect(screen.queryByRole('alert')).not.toBeInTheDocument())
   })
@@ -137,7 +137,6 @@ describe('the read and the wording', () => {
   })
 
   it('never rounds a real cost to nothing', () => {
-    expect([spentText(0), spentText(0.004), spentText(1204)]).toEqual(['$0.00', '<$0.01', '$1,204.00'])
     expect([eachText(null), eachText(0.0042), eachText(0.00001), eachText(1.234)]).toEqual(
       ['—', '$0.0042', '<$0.0001', '$1.23'])
   })
