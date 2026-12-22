@@ -9,7 +9,9 @@ Claims ONLY ``dashboard_feed_values`` rows where:
 Each claimed feed's ``next_run_at`` moves on by its interval at the claim; a failed run backs off from there
 (``feed_claims.schedule_after``: twice as long each time, at most ``BACKOFF_MAX_FACTOR`` intervals, never sooner than
 a 429's ``Retry-After``), and is never stopped. A feed an alert rule watches waits at most a few of its intervals and
-five minutes (``feed_claims.longest_wait_seconds``), so its rule is evaluated again soon after its source answers. Each claimed feed executes with
+five minutes (``feed_claims.longest_wait_seconds``), so its rule is evaluated again soon after its source answers.
+A row out of line with the shown version is not run: its dashboard is brought in line after the claim commits
+(``feed_realign.realign_all``, in the lock order a save uses). Each claimed feed executes with
 bounded concurrency and error isolation, snapshots the datasource
 revision before outbound HTTP so deleted/disabled/modified datasources never have stale outcomes
 written back, gives each run ``config.DASHBOARD_LIVE_FEED_DEADLINE_SECONDS`` (past it the run has failed with
@@ -36,13 +38,14 @@ from core.models.workspaces import Workspace
 from services.a2ui_pages.catalogue import FEEDS_ROOT
 from services.a2ui_pages.document import dashboard_surface_id, data_model_update
 from services.dashboards.feed_claims import Claimed, by_workspace, schedule_after, store_outcome
-from services.dashboards.feed_rows import follow_shown, utc_now
+from services.dashboards.feed_realign import DashboardRef, realign_all
+from services.dashboards.feed_rows import utc_now
 from services.dashboards.feed_run import DbWork, FeedOutcome, took_since
 from services.dashboards.feed_scheduler import settle_failed
 from services.dashboards.feed_states import datasource_sources, tool_state
 from services.dashboards.feeds.definition import EVERY_DEFAULT_SECONDS, KIND_DATASOURCE, Feed
 from services.dashboards.feeds.problem import STATUS_FAILED
-from services.dashboards.shown import checked_only, feeds_by_key, shown_documents
+from services.dashboards.shown import feeds_by_key, shown_documents
 from services.dashboards.telemetry.runner import run_datasource_feed
 from services.dashboards.telemetry.stream_snapshot import install_stream_drain
 from services.dashboards.telemetry.stream_hub import (
@@ -126,7 +129,7 @@ def claim_due_telemetry(
     documents = shown_documents(db, {row.dashboard_id for row in rows})
     shown_feeds = {key: feeds_by_key(doc) for key, doc in documents.items()}
     claimed: List[Claimed] = []
-    out_of_line: Dict[Tuple[Any, Any], Dict[str, Any]] = {}
+    out_of_line: Set[DashboardRef] = set()
     for row in rows:
         feeds = shown_feeds.get((row.workspace_id, str(row.dashboard_id)), {})
         feed = feeds.get(row.feed_key)
@@ -134,17 +137,14 @@ def claim_due_telemetry(
             row.next_run_at = now + timedelta(seconds=EVERY_DEFAULT_SECONDS)
             continue
         if feed is None or feed.kind != KIND_DATASOURCE or feed.digest != row.definition_digest:
-            out_of_line[(row.workspace_id, row.dashboard_id)] = feeds
+            out_of_line.add((row.workspace_id, row.dashboard_id))
             continue
         due_next = now + timedelta(seconds=int(feed.every))
         row.next_run_at = due_next
         claimed.append(Claimed(dashboard_id=row.dashboard_id, workspace_id=row.workspace_id, feed=feed,
                                claimed_at=now, lease_until=due_next))
-    db.flush()
-    for (workspace_id, dashboard_id), feeds in out_of_line.items():
-        refused = [k for k, f in feeds.items() if isinstance(f, str)]
-        follow_shown(db, workspace_id, dashboard_id, checked_only(feeds), now, keep=refused)
-    db.commit()
+    db.commit()  # the claim holds no row while a dashboard is realigned (feed_realign: one lock order)
+    realign_all(db, out_of_line, now)
     return by_workspace(claimed)
 
 

@@ -12,12 +12,19 @@ It is called wherever a version becomes shown (``versions.store_version`` when t
 ``versions._approve``), and by the timer for a row whose digest no longer matches. A version that waits never
 has rows, so its feeds never run. A deleted dashboard's rows go with it (``records.delete_dashboard``, and the
 foreign key's ON DELETE CASCADE). Nothing here commits.
+
+Locks. Every writer locks a dashboard's rows in one order: its live ``page_documents`` rows before its feed rows
+(``feed_realign`` says why), a dashboard's feed rows ordered by ``feed_key`` (``rows_of(..., for_update=True)``),
+and the rows of several dashboards in one query ordered by ``(dashboard_id, feed_key)`` (``locked_rows``). The
+order is Postgres's own, never one sorted in Python, whose order of text may differ from the database's.
 """
 from __future__ import annotations
 
+import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, Iterable, Optional, Sequence, Tuple
 
+from sqlalchemy import tuple_
 from sqlalchemy.orm import Session
 
 from core.models.dashboards import DashboardFeedValue
@@ -124,6 +131,23 @@ def _sync_feed_row(
     return False
 
 
+def locked_rows(db: Session, workspace_id: Any,
+                pairs: Iterable[Tuple[Any, str]]) -> Dict[Tuple[str, str], DashboardFeedValue]:
+    """The workspace's feed rows of ``pairs`` (``(dashboard_id, feed_key)``), locked in one query in
+    ``(dashboard_id, feed_key)`` order (module docstring), by ``(dashboard id as text, feed_key)``."""
+    wanted = {(str(dashboard_id), str(key)) for dashboard_id, key in pairs}
+    if not wanted:
+        return {}
+    rows = (db.query(DashboardFeedValue)
+            .filter(DashboardFeedValue.workspace_id == workspace_id,
+                    tuple_(DashboardFeedValue.dashboard_id, DashboardFeedValue.feed_key).in_(
+                        [(uuid.UUID(dashboard_id), key) for dashboard_id, key in wanted]))
+            .order_by(DashboardFeedValue.dashboard_id, DashboardFeedValue.feed_key)
+            .with_for_update()
+            .all())
+    return {(str(row.dashboard_id), row.feed_key): row for row in rows}
+
+
 def follow_shown(db: Session, workspace_id: Any, dashboard_id: Any, feeds: Sequence[Feed],
                  now: Optional[datetime] = None, keep: Iterable[str] = ()) -> Tuple[str, ...]:
     """Bring the dashboard's rows in line with the shown version's ``feeds`` (module docstring). The rows of
@@ -148,6 +172,6 @@ def follow_shown(db: Session, workspace_id: Any, dashboard_id: Any, feeds: Seque
 
 
 __all__ = [
-    "SCHEDULED_KINDS", "STATUS_PENDING", "follow_shown", "new_row", "reset",
+    "SCHEDULED_KINDS", "STATUS_PENDING", "follow_shown", "locked_rows", "new_row", "reset",
     "rows_of", "scheduled_feeds_of", "tool_feeds_of", "utc_now",
 ]

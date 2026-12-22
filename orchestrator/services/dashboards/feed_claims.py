@@ -16,14 +16,17 @@ commits what it did: they are the job's own steps.
   each, one after another at worst), so a run has settled before its row can be due again. ``settle`` moves
   ``next_run_at`` only while it still holds the claim's lease: a refresh asked meanwhile (due now) is kept. A row
   whose definition is not the shown version's any
-  more (or whose dashboard shows nothing) is brought in line (``feed_rows.follow_shown``) and not run. A row whose
+  more (or whose dashboard shows nothing) is not run: once the claim has committed, its dashboard is brought in
+  line in a transaction of its own (``feed_realign.realign_all``: the page rows locked, then the feed rows, the
+  order a save locks them in, so the timer never holds a feed row while it waits for another). A row whose
   stored definition no longer passes its check (a setting changed since it was saved) is kept, with its data, and
   looked at again after ``EVERY_DEFAULT_SECONDS``: the dashboard shows it ``failed`` with the sentence meanwhile,
   and it runs again once the definition passes. The claimed feeds come back one workspace's after another's, in
   the order their first feed was due.
 * ``background_ok``: whether the workspace may spend in the background (``credits.routing.background_allowed``).
 * ``pause``: a workspace where it may not: its claimed feeds are ``unavailable`` with a sentence, their data kept,
-  and due again an interval after the claim.
+  and due again an interval after the claim; their rows are locked in one query in ``(dashboard_id, feed_key)``
+  order (``feed_rows.locked_rows``).
 * ``settle``: the outcome of a run stored on its row: ``ok`` or ``partial`` store the data, the time, the duration,
   failures 0, and the outcome's sentence (a ``partial`` run's says why its figures may not be the whole, and its
   tile shows it); anything else keeps the last data, stores the state and the sentence, and adds one to failures.
@@ -37,13 +40,14 @@ commits what it did: they are the job's own steps.
   a new definition resets its row; a good run sets failures back to 0. A datasource feed is never stopped (its
   alert rules must keep running): it backs off alone, and one an alert rule watches (``has_alert_rule``) waits at
   most ``WATCHED_BACKOFF_MAX_INTERVALS`` intervals and ``WATCHED_BACKOFF_MAX_SECONDS`` (``longest_wait_seconds``),
-  Retry-After included, so a failing source never leaves its rule unevaluated for long. A row whose definition changed while it ran is left alone.
+  Retry-After included, so a failing source never leaves its rule unevaluated for long. A row whose definition
+  changed while it ran is left alone.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 from sqlalchemy import and_, func
 from sqlalchemy.orm import Session
@@ -52,11 +56,12 @@ from config import config
 from core.models.dashboards import FEED_ERROR_MAX, DashboardFeedValue
 from core.models.workspaces import Workspace
 from services.credits.routing import background_allowed
-from services.dashboards.feed_rows import follow_shown
+from services.dashboards.feed_realign import DashboardRef, realign_all
+from services.dashboards.feed_rows import locked_rows
 from services.dashboards.feed_run import STATUS_OK, STATUS_PARTIAL, FeedOutcome
 from services.dashboards.feeds.definition import EVERY_DEFAULT_SECONDS, EVERY_MAX_SECONDS, KIND_TOOL, Feed
 from services.dashboards.feeds.problem import STATUS_UNAVAILABLE
-from services.dashboards.shown import checked_only, feeds_by_key, shown_documents
+from services.dashboards.shown import feeds_by_key, shown_documents
 
 # A tick claims as many feeds as it can run in two waves of ``config.DASHBOARD_FEEDS_AT_ONCE`` (20 at the default
 # 10): at worst, when every run takes its whole deadline, a tick ends within two deadlines (2 x 35 s), about one
@@ -223,7 +228,7 @@ def claim_due(db: Session, now: datetime, limit: Optional[int] = None) -> Tuple[
     documents = shown_documents(db, {row.dashboard_id for row in rows})
     shown_feeds = {key: feeds_by_key(document) for key, document in documents.items()}
     claimed: List[Claimed] = []
-    out_of_line: Dict[Tuple[Any, Any], Dict[str, Any]] = {}
+    out_of_line: Set[DashboardRef] = set()
     for row in rows:
         feeds = shown_feeds.get((row.workspace_id, str(row.dashboard_id)), {})
         feed = feeds.get(row.feed_key)
@@ -231,16 +236,13 @@ def claim_due(db: Session, now: datetime, limit: Optional[int] = None) -> Tuple[
             row.next_run_at = now + timedelta(seconds=EVERY_DEFAULT_SECONDS)
             continue
         if feed is None or feed.digest != row.definition_digest:
-            out_of_line[(row.workspace_id, row.dashboard_id)] = feeds
+            out_of_line.add((row.workspace_id, row.dashboard_id))
             continue
         row.next_run_at = lease_until
         claimed.append(Claimed(dashboard_id=row.dashboard_id, workspace_id=row.workspace_id, feed=feed,
                                claimed_at=now, lease_until=lease_until))
-    db.flush()
-    for (workspace_id, dashboard_id), feeds in out_of_line.items():
-        refused = [key for key, feed in feeds.items() if isinstance(feed, str)]
-        follow_shown(db, workspace_id, dashboard_id, checked_only(feeds), now, keep=refused)
-    db.commit()
+    db.commit()  # the claim holds no row while a dashboard is realigned (feed_realign: one lock order)
+    realign_all(db, out_of_line, now)
     return by_workspace(claimed)
 
 
@@ -262,11 +264,16 @@ def _row_of(db: Session, item: Claimed) -> Any:
 
 def pause(db: Session, items: Sequence[Claimed]) -> int:
     """Mark each claimed feed ``unavailable`` because background work is paused, its data kept, due again an
-    interval after its claim; commit. Answers how many rows were marked."""
+    interval after its claim; commit. Answers how many rows were marked. The rows are locked in one query in
+    ``(dashboard_id, feed_key)`` order (``feed_rows.locked_rows``), the order a save takes them in."""
     marked = 0
+    rows: Dict[Tuple[str, str], DashboardFeedValue] = {}
+    for workspace_id in {item.workspace_id for item in items}:  # one workspace's feeds, as the timer pauses them
+        rows.update(locked_rows(db, workspace_id, [(item.dashboard_id, item.feed.key) for item in items
+                                                   if item.workspace_id == workspace_id]))
     for item in items:
-        row = _row_of(db, item)
-        if row is not None:
+        row = rows.get((str(item.dashboard_id), item.feed.key))
+        if row is not None and row.definition_digest == item.feed.digest:
             row.status, row.error = STATUS_UNAVAILABLE, PAUSED
             if item.claimed_at is not None:
                 reschedule(row, item, next_due(item, item.claimed_at))

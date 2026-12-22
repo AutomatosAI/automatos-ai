@@ -1,0 +1,187 @@
+"""PRD-300 dashboards review, package 4: one lock order between the timers and a save.
+
+* A claim commits before a dashboard out of line with its shown version is realigned, and the realignment locks
+  the dashboard's page rows before its feed rows, as a save does; the row is brought in line and not run.
+* ``pause``, ``refresh_dashboard`` and a datasource purge lock their feed rows in one query each, in Postgres's
+  ``(dashboard_id, feed_key)`` (or ``feed_key``) order, never row by row in an order sorted in Python.
+* ``feed_rows.locked_rows`` reads only the caller's workspace.
+
+Real Postgres, in a transaction rolled back at the end (``savepoint_session``); the executor is a fake.
+"""
+from __future__ import annotations
+
+import asyncio
+from contextlib import contextmanager
+from datetime import datetime, timezone
+
+import pytest
+from sqlalchemy import event
+
+from config import config
+from services.dashboards import feed_claims, feed_realign
+from services.dashboards import feed_scheduler as timer
+from services.dashboards.feed_rows import STATUS_PENDING, locked_rows
+from services.dashboards.live import refresh_dashboard
+from tests import helpers_prd288_w1_modules as h
+from tests import helpers_prd300_feeds as f
+from tests import helpers_prd300_runtime as r
+
+MOMENT = datetime(2026, 12, 10, 15, 30, tzinfo=timezone.utc)
+EVERY = 900
+ORDERED_ACROSS = "ORDER BY dashboard_feed_values.dashboard_id, dashboard_feed_values.feed_key"
+
+
+@pytest.fixture
+def engine(test_engine):
+    return test_engine
+
+
+@pytest.fixture
+def db(test_engine, monkeypatch):
+    monkeypatch.setattr(config, "AUTH_EDITION", "local")
+    monkeypatch.setattr(config, "DASHBOARDS_ENABLED", True)
+    monkeypatch.setattr(feed_claims, "background_allowed", lambda _db, _ws: True)
+    f.deny(monkeypatch)
+    session, finish = h.savepoint_session(test_engine)
+    yield session
+    finish()
+
+
+@pytest.fixture
+def ws(db):
+    return h.workspace(db)
+
+
+@pytest.fixture
+def owner(db, ws):
+    return r.caller_of(ws, h.member(db, ws, "owner")[1])
+
+
+@pytest.fixture
+def shop(db, ws):
+    return r.shop(db, ws)
+
+
+def _due(db, owner, shop, feeds=1):
+    made = r.make(db, owner, {f"orders_{n}": r.orders_feed(*shop, every=EVERY) for n in range(feeds)})
+    dashboard_id = r.dashboard_id_of(made)
+    r.due_now(db, dashboard_id, MOMENT)
+    return dashboard_id
+
+
+@contextmanager
+def _statements(engine):
+    """The SQL sent while the block runs."""
+    seen = []
+
+    def record(_conn, _cursor, statement, *_rest):
+        seen.append(statement)
+
+    event.listen(engine, "before_cursor_execute", record)
+    try:
+        yield seen
+    finally:
+        event.remove(engine, "before_cursor_execute", record)
+
+
+def _feed_row_locks(seen):
+    return [s for s in seen if "FROM dashboard_feed_values" in s and "FOR UPDATE" in s and "SKIP LOCKED" not in s]
+
+
+def test_a_claim_commits_before_it_realigns_a_dashboard_and_locks_its_page_before_its_feed_rows(
+        db, owner, shop, monkeypatch):
+    dashboard_id = _due(db, owner, shop)
+    row = r.rows(db, dashboard_id)["orders_0"]
+    shown_digest, row.definition_digest = row.definition_digest, "an older definition"
+    db.commit()
+    steps = []
+    real_commit, real_page, real_follow = db.commit, feed_realign.store.locked_live_rows, feed_realign.follow_shown
+
+    def commit():
+        steps.append("commit")
+        real_commit()
+
+    def page(*args, **kwargs):
+        steps.append("page rows")
+        return real_page(*args, **kwargs)
+
+    def follow(*args, **kwargs):
+        steps.append("feed rows")
+        return real_follow(*args, **kwargs)
+
+    monkeypatch.setattr(db, "commit", commit)
+    monkeypatch.setattr(feed_realign.store, "locked_live_rows", page)
+    monkeypatch.setattr(feed_realign, "follow_shown", follow)
+
+    assert feed_claims.claim_due(db, MOMENT) == ()
+
+    assert steps == ["commit", "page rows", "feed rows", "commit"]
+    row = r.rows(db, dashboard_id)["orders_0"]
+    assert (row.definition_digest, row.status) == (shown_digest, STATUS_PENDING)
+
+
+def test_a_realignment_that_fails_is_rolled_back_and_the_others_go_on(db, owner, shop, monkeypatch):
+    from sqlalchemy.exc import OperationalError
+
+    first, second = _due(db, owner, shop), _due(db, owner, shop)
+    real = feed_realign.realign
+
+    def realign(db_, workspace_id, dashboard_id, now):
+        if str(dashboard_id) == first:
+            raise OperationalError("SELECT 1", {}, Exception("the database went away"))
+        return real(db_, workspace_id, dashboard_id, now)
+
+    monkeypatch.setattr(feed_realign, "realign", realign)
+
+    failed = feed_realign.realign_all(db, [(owner.workspace_id, first), (owner.workspace_id, second)], MOMENT)
+
+    assert [str(dashboard_id) for _ws, dashboard_id in failed] == [first]
+
+
+def test_a_pause_locks_its_rows_in_one_query_in_the_order_a_save_takes_them(db, owner, shop, engine, monkeypatch):
+    first, second = _due(db, owner, shop, feeds=2), _due(db, owner, shop, feeds=2)
+    monkeypatch.setattr(feed_claims, "background_allowed", lambda _db, _ws: False)
+
+    with _statements(engine) as seen:
+        counts = asyncio.run(timer.run_tick(MOMENT, executor=r.FakeExecutor(), db_work=r.inline_work(db)))
+
+    assert counts["paused"] == 4
+    (lock,) = _feed_row_locks(seen)
+    assert ORDERED_ACROSS in lock
+    assert {row.status for key in (first, second) for row in r.rows(db, key).values()} == {"unavailable"}
+
+
+def test_a_refresh_locks_the_dashboards_feed_rows_in_feed_key_order(db, owner, shop, engine):
+    dashboard_id = _due(db, owner, shop, feeds=3)
+
+    with _statements(engine) as seen:
+        answer = refresh_dashboard(db, owner, dashboard_id)
+
+    (lock,) = _feed_row_locks(seen)
+    assert "ORDER BY dashboard_feed_values.feed_key" in lock
+    assert answer["feeds"] == ["orders_0", "orders_1", "orders_2"]
+
+
+def test_a_datasource_purge_locks_its_rows_in_one_query_in_the_order_a_save_takes_them(
+        db, owner, shop, engine, monkeypatch):
+    from services.dashboards.telemetry import datasources
+
+    first, second = _due(db, owner, shop, feeds=2), _due(db, owner, shop)
+    pairs = [(second, "orders_0"), (first, "orders_1"), (first, "orders_0")]
+    monkeypatch.setattr(datasources, "_dependent_feeds", lambda *_a, **_k: ([], pairs))
+
+    with _statements(engine) as seen:
+        purged = datasources._purge_dependent_cache(db, owner.workspace_id, "any", MOMENT)
+
+    assert purged == 3
+    (lock,) = _feed_row_locks(seen)
+    assert ORDERED_ACROSS in lock
+
+
+def test_locked_rows_reads_only_the_callers_workspace(db, owner, shop):
+    dashboard_id = _due(db, owner, shop)
+    other_ws = h.workspace(db)
+
+    assert list(locked_rows(db, owner.workspace_id, [(dashboard_id, "orders_0")])) == [(dashboard_id, "orders_0")]
+    assert locked_rows(db, other_ws, [(dashboard_id, "orders_0")]) == {}
+    assert locked_rows(db, owner.workspace_id, []) == {}
