@@ -82,8 +82,22 @@ describe('StudioHeader — account slot per edition', () => {
     expect(screen.queryByTestId('profile-menu')).toBeNull()
     expect(screen.getByTestId('theme-toggle')).toBeInTheDocument()
     expect(screen.getByTestId('notification-bell')).toBeInTheDocument()
-    expect(screen.getByLabelText('Open search (⌘K)')).toBeInTheDocument()
+    const searchBtn = screen.getByRole('button', { name: 'Search' })
+    expect(searchBtn).toBeInTheDocument()
+    expect(searchBtn).toHaveAttribute('aria-keyshortcuts', 'Meta+K Control+K')
     expect(screen.queryByTestId('credit-balance-pill')).toBeNull()
+  })
+
+  it('aligns the search button accessible name with its visible label (WCAG 2.5.3)', async () => {
+    const { StudioHeader } = await load('local')
+    render(<StudioHeader />)
+
+    const searchBtn = screen.getByRole('button', { name: 'Search' })
+    expect(searchBtn).not.toHaveAttribute('aria-label')
+    expect(searchBtn).toHaveAttribute('aria-keyshortcuts', 'Meta+K Control+K')
+    expect(searchBtn.querySelector('svg')).toHaveAttribute('aria-hidden', 'true')
+    expect(searchBtn.querySelector('.sh-kbd')).toHaveAttribute('aria-hidden', 'true')
+    expect(searchBtn).toHaveTextContent('Search')
   })
 
   it('saas: ProfileMenu mounts exactly as today, beside the credit balance', async () => {

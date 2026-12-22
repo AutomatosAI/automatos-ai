@@ -103,7 +103,9 @@ def _register_reads(registry: ActionRegistry) -> None:
             "workspace's modules, and the connected apps. Call it first. Then call it again with app to get that "
             "app's read actions, each with the parameters it takes and the paths of the fields it answers, ready "
             "for a shape; give search to narrow a long list, or one action's whole name when a long list leaves "
-            "them out. "
+            "them out. With one action's whole name, a parameter that names one of the workspace's own things (a "
+            "GA4 property) comes with choices, each its id and name as the app lists them: put the id in params, "
+            "never ask the person for it. "
             "Next, try each feed with platform_try_dashboard_feed. " + OR_ONE_TILE + " A refusal comes back as a "
             "sentence."
         ),

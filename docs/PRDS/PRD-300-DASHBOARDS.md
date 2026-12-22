@@ -247,7 +247,7 @@ Four platform tools, in the three-file pattern:
 
 | Tool | Does | Who |
 |---|---|---|
-| `platform_list_dashboard_sources` | Core's named reads, the record types of modules, and the connected apps. With `app`: that app's read actions, each with what it takes and the paths of the fields it answers | A manager |
+| `platform_list_dashboard_sources` | Core's named reads, the record types of modules, and the connected apps. With `app`: that app's read actions, each with what it takes and the paths of the fields it answers With one action named whole, a parameter that names one of the workspace's own things (a GA4 property) comes with its `choices`: ids and names from the app's own listing, read once as a trial (§7 row 14, 22 Dec 2026). | A manager |
 | `platform_try_dashboard_feed` | Runs one feed definition once and answers the **outline** of what came back and of the shaped data: keys, types and lengths, no values | A manager |
 | `platform_read_dashboard` | The dashboards the person may open, or one dashboard's document; and, one part a call (`part`), the guide: the page's rules, the rules of feeds, layout and choice, the components in words and a worked example | The person driving Auto |
 | `platform_save_dashboard` | Makes a dashboard or saves a version, through the same checks as the routes | A manager, after a confirmation; never on a question |
@@ -591,6 +591,7 @@ A native renderer and a chart component in Automatos Go, and the discovery capab
 | 11 | The read rule (§5.5): an action whose name does not begin with a read word is let through when the provider marks it read-only (`readOnlyHint`), its name ends with a read word (or `query`), and it has no change mark, no change verb in its name and no word that says it does something (`ACT_WORDS`). Until then a mark could only refuse | Given by the maintainer, 14 Dec 2026 |
 | 12 | The read rule (§5.5): a report an app marks read-only may feed a tile. On the read mark's path a name may end with `report` or `reports`, and there alone `run` is no act word; a report marked or named as making, changing, exporting or downloading something stays refused | Given by the maintainer, 16 Dec 2026 |
 | 13 | The read rule (§5.5): an action that reads but whose name the rule cannot tell from may be named in `NAMED_READS`. The first is X's `TWITTER_USER_LOOKUP_ME` (the account's own profile and its figures). A change mark or a change verb still refuses a named read first | Given by the maintainer, 22 Dec 2026 |
+| 14 | A parameter's choices (§5.9): for a parameter that names one of the workspace's own things (a GA4 property), the sources answer for one action gives the ids and names the app's own listing action answers now, read once as a trial. The one exception to D7: ids and names, never a figure. Which listing answers which parameter is declared (`CHOICE_SOURCES`) | Given by the maintainer, 22 Dec 2026 |
 
 No permission key is added or changed. No money is spent: a Composio call is not metered in core, and the job runs only where background work is allowed.
 

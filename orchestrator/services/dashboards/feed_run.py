@@ -201,25 +201,44 @@ def shaped_outcome(feed: Feed, answer: Any, params: Mapping[str, Any], now: date
                        hidden, said.note, declared_note(feed.shape, output_schema))
 
 
-async def _called(feed: Feed, workspace_id: Any, call: ToolCall, executor: Any, now: datetime, started: float,
-                  with_outline: bool) -> FeedOutcome:
-    """Call the action as the platform, within the timeout, and shape what it answers."""
-    app, action, label = feed.source["app"], feed.source["action"], call.label
-    params = resolved_params(feed.source.get("params") or {}, now)
+@dataclass(frozen=True)
+class Called:
+    """What an app's action answered (``answer``), or the sentence for a person when it did not (``failed``)."""
+
+    answer: Any = None
+    failed: Optional[str] = None
+
+
+async def call_action(app: str, action: str, params: Mapping[str, Any], workspace_id: Any, label: str,
+                      executor: Any, about: str) -> Called:
+    """Call an app's action as the platform within the feed timeout: its answer, or a sentence when it timed out or
+    failed (the provider's own words go to the server log only, naming ``about``). The one way dashboards call an
+    app."""
     seconds = int(config.DASHBOARD_FEED_TIMEOUT_SECONDS)
     try:
         result = await asyncio.wait_for(
-            executor.execute(action, params, agent_id=PLATFORM_AGENT_ID, workspace_id=workspace_id,
+            executor.execute(action, dict(params), agent_id=PLATFORM_AGENT_ID, workspace_id=workspace_id,
                              app_name=app, skip_validation=True),
             timeout=seconds)
     except asyncio.TimeoutError:
-        logger.warning("[dashboards] %s %s for the feed %s took over %ds", app, action, feed.key, seconds)
-        return FeedOutcome(STATUS_FAILED, None, TIMED_OUT.format(label=label, seconds=seconds), took_since(started))
+        logger.warning("[dashboards] %s %s for %s took over %ds", app, action, about, seconds)
+        return Called(failed=TIMED_OUT.format(label=label, seconds=seconds))
     refusal = refusal_of(result)
     if refusal is not None:
-        logger.warning("[dashboards] %s %s for the feed %s failed: %s", app, action, feed.key, refusal)
-        return FeedOutcome(STATUS_FAILED, None, NO_ANSWER.format(label=label), took_since(started))
-    return shaped_outcome(feed, output_of(result), params, now, started, call.known if with_outline else None,
+        logger.warning("[dashboards] %s %s for %s failed: %s", app, action, about, refusal)
+        return Called(failed=NO_ANSWER.format(label=label))
+    return Called(answer=output_of(result))
+
+
+async def _called(feed: Feed, workspace_id: Any, call: ToolCall, executor: Any, now: datetime, started: float,
+                  with_outline: bool) -> FeedOutcome:
+    """Call the action as the platform, within the timeout, and shape what it answers."""
+    params = resolved_params(feed.source.get("params") or {}, now)
+    called = await call_action(feed.source["app"], feed.source["action"], params, workspace_id, call.label, executor,
+                               f"the feed {feed.key}")
+    if called.failed is not None:
+        return FeedOutcome(STATUS_FAILED, None, called.failed, took_since(started))
+    return shaped_outcome(feed, called.answer, params, now, started, call.known if with_outline else None,
                           call.output_schema)
 
 
@@ -239,7 +258,7 @@ async def run_tool_feed(feed: Feed, workspace_id: Any, *, db_work: DbWork, execu
 
 
 __all__ = [
-    "DbWork", "ENVELOPE_KEYS", "FeedOutcome", "NO_ANSWER", "OwnSessionExecutor", "RUN_FAILED", "STATUS_OK",
+    "Called", "DbWork", "ENVELOPE_KEYS", "FeedOutcome", "NO_ANSWER", "OwnSessionExecutor", "RUN_FAILED", "STATUS_OK",
     "STATUS_PARTIAL", "TIMED_OUT", "ToolCall", "default_executor", "feed_executor_type", "known_keys", "refusal_of",
-    "run_tool_feed", "shaped_outcome", "tool_call_of",
+    "call_action", "run_tool_feed", "shaped_outcome", "tool_call_of",
 ]

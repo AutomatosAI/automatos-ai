@@ -2,11 +2,13 @@ import { describe, expect, it, vi, beforeEach } from 'vitest'
 import { render, screen, waitFor, fireEvent } from '@testing-library/react'
 
 import { McpConnectorsSection, type McpServerView } from '../mcp-connectors-section'
+import { parseAgentIdsInput } from '../mcp-connector-types'
 
 const getMock = vi.fn()
 const putMock = vi.fn()
 const postMock = vi.fn()
 const deleteMock = vi.fn()
+const getAgentsMock = vi.fn()
 
 vi.mock('@/lib/api-client', () => ({
   apiClient: {
@@ -14,12 +16,14 @@ vi.mock('@/lib/api-client', () => ({
     put: (...args: unknown[]) => putMock(...args),
     post: (...args: unknown[]) => postMock(...args),
     delete: (...args: unknown[]) => deleteMock(...args),
+    getAgents: (...args: unknown[]) => getAgentsMock(...args),
   },
 }))
 
 describe('McpConnectorsSection (PRD-295 S2.2)', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    getAgentsMock.mockResolvedValue([])
   })
 
   it('lists registered MCP servers with strict risk labels and refreshes schemas', async () => {
@@ -163,6 +167,124 @@ describe('McpConnectorsSection (PRD-295 S2.2)', () => {
     expect(slug.value).toBe('')
     expect(slug.readOnly).toBe(false)
     expect(screen.getByText('Register MCP Server')).toBeTruthy()
+  })
+
+  it('rejects non-numeric agent tokens with an inline alert and blocks PUT', async () => {
+    getMock.mockResolvedValue({ servers: [savedServer({ agents: [700] })] })
+    getAgentsMock.mockResolvedValue([
+      { id: 700, name: 'Catalogue Runner' },
+      { id: 701, name: 'Ops Triage' },
+    ])
+
+    render(<McpConnectorsSection />)
+    fireEvent.click(await screen.findByLabelText('Edit MCP wgercatalogue'))
+
+    const agentsInput = screen.getByPlaceholderText(/Type agent IDs/) as HTMLInputElement
+    fireEvent.change(agentsInput, { target: { value: '700, planner' } })
+
+    expect(agentsInput.getAttribute('aria-invalid')).toBe('true')
+    const alert = screen.getByRole('alert')
+    expect(alert.textContent).toMatch(/Invalid agent ID: planner/)
+
+    const saveBtn = screen.getByText('Save changes') as HTMLButtonElement
+    expect(saveBtn.disabled).toBe(true)
+    fireEvent.click(saveBtn)
+    expect(putMock).not.toHaveBeenCalled()
+  })
+
+  it('lets admins select workspace agents by name and sends the selected numeric IDs', async () => {
+    getMock.mockResolvedValue({ servers: [savedServer({ agents: [700] })] })
+    getAgentsMock.mockResolvedValue([
+      { id: 700, name: 'Catalogue Runner' },
+      { id: 701, name: 'Ops Triage' },
+      { id: 702, name: 'Release Bot' },
+    ])
+    putMock.mockResolvedValue({})
+
+    render(<McpConnectorsSection />)
+    fireEvent.click(await screen.findByLabelText('Edit MCP wgercatalogue'))
+
+    const runnerBox = screen.getByLabelText('Catalogue Runner (#700)') as HTMLInputElement
+    const triageBox = screen.getByLabelText('Ops Triage (#701)') as HTMLInputElement
+    expect(runnerBox.checked).toBe(true)
+    expect(triageBox.checked).toBe(false)
+
+    fireEvent.click(triageBox)
+    expect(triageBox.checked).toBe(true)
+    expect((screen.getByPlaceholderText(/Type agent IDs/) as HTMLInputElement).value).toBe('700, 701')
+
+    fireEvent.click(runnerBox)
+    expect(runnerBox.checked).toBe(false)
+    expect((screen.getByPlaceholderText(/Type agent IDs/) as HTMLInputElement).value).toBe('701')
+
+    fireEvent.click(screen.getByText('Save changes'))
+    await waitFor(() => {
+      expect(putMock).toHaveBeenCalledWith(
+        '/api/mcp-connectors/wgercatalogue',
+        expect.objectContaining({ agents: [701] }),
+      )
+    })
+  })
+
+  it('falls back to validated numeric text input when getAgents fails', async () => {
+    getMock.mockResolvedValue({ servers: [savedServer({ agents: [] })] })
+    getAgentsMock.mockRejectedValue(new Error('agents unavailable'))
+    putMock.mockResolvedValue({})
+
+    render(<McpConnectorsSection />)
+    fireEvent.click(await screen.findByLabelText('Edit MCP wgercatalogue'))
+
+    const agentsInput = screen.getByPlaceholderText(/Type agent IDs/) as HTMLInputElement
+    fireEvent.change(agentsInput, { target: { value: '0, -2, 700 701' } })
+    expect(screen.getByRole('alert').textContent).toMatch(/0, -2, 700 701/)
+    expect((screen.getByText('Save changes') as HTMLButtonElement).disabled).toBe(true)
+
+    fireEvent.change(agentsInput, { target: { value: '700, 701' } })
+    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.click(screen.getByText('Save changes'))
+
+    await waitFor(() => {
+      expect(putMock).toHaveBeenCalledWith(
+        '/api/mcp-connectors/wgercatalogue',
+        expect.objectContaining({ agents: [700, 701] }),
+      )
+    })
+  })
+
+  it('styles the slug read-only in edit mode and cancels via the inline Cancel button', async () => {
+    getMock.mockResolvedValue({ servers: [savedServer({ agents: [700] })] })
+
+    render(<McpConnectorsSection />)
+    fireEvent.click(await screen.findByLabelText('Edit MCP wgercatalogue'))
+
+    const slug = screen.getByPlaceholderText('e.g. githubmcp') as HTMLInputElement
+    expect(slug.readOnly).toBe(true)
+    expect(slug.getAttribute('aria-readonly')).toBe('true')
+    expect(slug.className).toContain('bg-muted')
+    expect(slug.className).toContain('cursor-not-allowed')
+    expect(screen.getByText('Slug cannot be changed while editing')).toBeTruthy()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByPlaceholderText('e.g. githubmcp')).toBeNull()
+    expect(putMock).not.toHaveBeenCalled()
+
+    // Opening Add afterward starts with an editable, empty slug.
+    fireEvent.click(screen.getByText('Add MCP Server'))
+    const freshSlug = screen.getByPlaceholderText('e.g. githubmcp') as HTMLInputElement
+    expect(freshSlug.value).toBe('')
+    expect(freshSlug.readOnly).toBe(false)
+    expect(freshSlug.getAttribute('aria-readonly')).toBe('false')
+  })
+})
+
+describe('parseAgentIdsInput', () => {
+  it('separates unique positive integers from invalid tokens', () => {
+    expect(parseAgentIdsInput('')).toEqual({ ids: [], invalidTokens: [] })
+    expect(parseAgentIdsInput('700, 701, 700')).toEqual({ ids: [700, 701], invalidTokens: [] })
+    expect(parseAgentIdsInput('700, planner, 0, -5, 1.5, 700 701, planner')).toEqual({
+      ids: [700],
+      invalidTokens: ['planner', '0', '-5', '1.5', '700 701'],
+    })
   })
 })
 

@@ -6,8 +6,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useUser, useClerk } from '@/lib/auth-hooks'
 import { User, Settings, LogOut, ChevronDown } from 'lucide-react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
-import { forgetChatDraft, setDraftOwner } from '@/lib/enterprise/kept-chat-draft'
-import { forgetMenus } from '@/lib/menu/forget'
+import { clearClientSessionState } from '@/lib/auth/clear-client-session'
 import { SETTINGS_HREF, settingsSectionHref } from '@/lib/settings/sections'
 
 /** PRD-293 §4.3: Profile is Settings → Profile; Settings opens the first section the person has. */
@@ -31,16 +30,7 @@ export function ProfileMenu() {
     const [open, setOpen] = useState(false)
 
     const handleSignOut = async () => {
-        try {
-            localStorage.removeItem('last_active_workspace')
-            localStorage.removeItem('last_active_org')
-        } catch (error) {
-            console.warn('[auth] failed to clear workspace storage on sign-out', error)
-        }
-        forgetChatDraft()
-        setDraftOwner(null)
-        forgetMenus(queryClient)
-        queryClient.clear()
+        clearClientSessionState(queryClient)
         await signOut()
         router.push('/')
     }

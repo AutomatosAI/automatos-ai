@@ -6,8 +6,7 @@ import { useAuth, useUser, SignIn, SignUp } from '@clerk/nextjs'
 import { useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '@/lib/api-client'
 import { apiBaseUrl } from '@/lib/api-base-url'
-import { forgetMenus } from '@/lib/menu/forget'
-import { resetNonQueryWorkspaceStores } from '@/components/workspace-provider'
+import { clearClientSessionState } from '@/lib/auth/clear-client-session'
 import { ArrowLeft, CheckCircle2, AlertCircle, Loader2, Mail, RotateCcw } from 'lucide-react'
 import Link from 'next/link'
 import { SaasOnlyNotice } from '@/components/local/saas-only-notice'
@@ -34,14 +33,10 @@ function clearAccountSessionBeforeSignOut(queryClient: ReturnType<typeof useQuer
     let previousWorkspace: string | null = null
     try {
         previousWorkspace = localStorage.getItem('last_active_workspace')
-        localStorage.removeItem('last_active_workspace')
-        localStorage.removeItem('last_active_org')
     } catch {
         // Ignore blocked storage environments.
     }
-    resetNonQueryWorkspaceStores()
-    forgetMenus(queryClient)
-    queryClient.clear()
+    clearClientSessionState(queryClient)
     return previousWorkspace
 }
 

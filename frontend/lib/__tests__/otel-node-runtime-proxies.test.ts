@@ -16,7 +16,6 @@ import { startTracing, stopTracing } from '@/lib/otel/node'
 const STREAM_HEADERS = {
   'content-type': 'text/plain; charset=utf-8',
   'cache-control': 'no-cache, no-store, must-revalidate',
-  connection: 'keep-alive',
   'x-accel-buffering': 'no',
   'x-vercel-ai-data-stream': 'v1',
 }

@@ -177,7 +177,7 @@ export function FileList({
                   key={file.path}
                   className={cn(
                     'w-full text-left px-3 py-2 hover:bg-muted/50 transition-colors',
-                    'focus:outline-none focus:bg-muted/50',
+                    'focus:outline-none focus:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring',
                     'flex items-center gap-3'
                   )}
                   onClick={() => handleItemClick(file)}
