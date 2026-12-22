@@ -28,6 +28,11 @@ parts are built once the tool loop has ended:
   chat reads the figures when it draws the card. It is checked again where it is built
   (``dashboard_card.card_part``: one tile, no data model, at most 16 KiB).
 
+* ``{type: 'grill_me_card@1', card_id, title, context, questions, ...}``: at most one, the last
+  ``platform_ask_interview`` of the turn that succeeded (PRD-306), last of all. It is saved unlocked, with
+  no answers, and checked again where it is built (``grill_me_card.card_part``: at most 16 KiB); one
+  person's submit locks it (``services/chat_interviews.py``).
+
 They are message parts, never ``Message.source``, which is NULL for every in-turn message (K12).
 The receipts decorators carry them (``consumers/chatbot/receipts.py``):
 * the turn starts with none, and the loop's final chunk sets them;
@@ -58,6 +63,8 @@ from modules.tools.execution.call_effects import (  # stdlib only: the seam stay
     APP_CONNECTED, ASSIGN_APP, CONNECT_APP, SIGN_IN_NEEDED,
 )
 from modules.tools.execution.dashboard_card import CARD_KEY, DASHBOARD_CARD_PART, SHOW_TILE, card_part
+from modules.tools.execution.grill_me_card import ASK_INTERVIEW, GRILL_ME_CARD_PART, card_part as interview_part
+from modules.tools.execution.grill_me_card import CARD_KEY as INTERVIEW_KEY
 from modules.tools.execution.key_card import MODEL_KEY_PART, SHOW_KEY_CARD, key_card_part
 from modules.tools.execution.params_text import json_container
 from modules.tools.execution.reply_chips_turn import (
@@ -84,9 +91,10 @@ _VIDEO_FORMATS: FrozenSet[str] = frozenset({"mp4", "webm", "mov"})
 STREAMED = "streamed"
 
 __all__ = ["CANCEL_FOLLOW_UP", "CONNECT_APP_PART", "DASHBOARD_CARD_PART", "DELIVERABLE_CARD_PART",
-           "FOLLOW_UP_PART", "GENERATE_DOCUMENT_ACTIONS", "LIVE_KEY", "MODEL_KEY_PART", "REPLY_CHIPS_PART",
+           "FOLLOW_UP_PART", "GENERATE_DOCUMENT_ACTIONS", "GRILL_ME_CARD_PART", "LIVE_KEY", "MODEL_KEY_PART",
+           "REPLY_CHIPS_PART",
            "SCHEDULE_FOLLOW_UP", "as_streamed", "chips_part", "connect_app_part", "dashboard_card_part",
-           "deliverable_card_part", "follow_up_part", "is_its_round", "model_key_part", "offers_replies",
+           "deliverable_card_part", "follow_up_part", "grill_me_card_part", "is_its_round", "model_key_part", "offers_replies",
            "turn_parts", "turn_parts_frames"]
 
 
@@ -296,6 +304,28 @@ def _dashboard_card(outcomes: Sequence[Any]) -> Tuple[Part, ...]:
     return (cards[-1],) if cards else ()
 
 
+def grill_me_card_part(action: Any, result: Any) -> Optional[Part]:
+    """The ``grill_me_card@1`` part of one call the tracker recorded: a ``platform_ask_interview`` that succeeded,
+    from the card its answer hands over, checked again. None for any other call, a refused one, and an answer
+    whose card is not one (logged)."""
+    if str(action).strip() != ASK_INTERVIEW:
+        return None
+    answer = action_answer(result)
+    if answer is None:
+        return None
+    frontend = answer.get("frontend_data")
+    part = interview_part(frontend.get(INTERVIEW_KEY) if isinstance(frontend, dict) else None)
+    if part is None:
+        logger.warning("[turn-parts] an interview's answer holds no card that fits: the reply is saved without it")
+    return part
+
+
+def _grill_me_card(outcomes: Sequence[Any]) -> Tuple[Part, ...]:
+    """The one ``grill_me_card@1`` part of the turn: the last interview it asked, or none."""
+    cards = [part for part in (grill_me_card_part(action, result) for action, _params, result in outcomes) if part]
+    return (cards[-1],) if cards else ()
+
+
 def _cancelled(outcomes: Sequence[Any]) -> FrozenSet[int]:
     """The follow-ups a ``platform_cancel_follow_up`` of the turn cancelled (its answer's ids)."""
     answers = [action_answer(result) for action, _params, result in outcomes if str(action).strip() == CANCEL_FOLLOW_UP]
@@ -307,9 +337,8 @@ def turn_parts(final: Any, tracker: Any) -> Tuple[Part, ...]:
     """The parts the turn's saved reply carries after its text: its reply chips, then one for each
     follow-up it scheduled and did not cancel, once each, in order, then one connect card for each app
     it asked a sign-in for (PRD-286 Wave 4), once each, then one key card for each provider it showed one
-    for (PRD-287 US-502), once each, then the last dashboard tile it showed (PRD-300), if any. ``final`` is
-    the loop's answer
-    and ``tracker`` its ToolExecutionTracker (None when no loop ran). A turn with neither gets
+    for (PRD-287 US-502), once each, then the last dashboard tile it showed (PRD-300), if any, then the last
+    interview it asked (PRD-306), if any. ``final`` is the loop's answer and ``tracker`` its ToolExecutionTracker (None when no loop ran). A turn with neither gets
     ``()``, so its parts are exactly as before."""
     outcomes = list(getattr(tracker, "outcomes", None) or ())
     chips, gone = chips_part(final, outcomes), _cancelled(outcomes)
@@ -323,6 +352,7 @@ def turn_parts(final: Any, tracker: Any) -> Tuple[Part, ...]:
         *_key_cards(outcomes),
         *_deliverable_cards(outcomes),
         *_dashboard_card(outcomes),
+        *_grill_me_card(outcomes),
     )
 
 

@@ -46,6 +46,9 @@ export function cloudImageSources(apiOrigin) {
   return origins.map((origin) => `${origin}${CLOUD_FILES_PATH}`).join(' ')
 }
 
+/** Origin for Composio app logos; always allowed outside enterprise, opt-in in enterprise. */
+export const COMPOSIO_LOGOS_ORIGIN = 'https://logos.composio.dev'
+
 /** No payment sources: the editions without billing (csp-sources.js stripeCspFor). */
 const NO_PAYMENT_SOURCES = Object.freeze({ script: '', frame: '', connect: '', img: '' })
 
@@ -74,7 +77,7 @@ export function contentSecurityPolicy({ clerkFrontendApi = '', apiOrigin = '', s
     ),
     "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net",
     directive(
-      "img-src 'self' data: blob: https://*.clerk.accounts.dev https://img.clerk.com https://*.googleusercontent.com https://logos.composio.dev",
+      `img-src 'self' data: blob: https://*.clerk.accounts.dev https://img.clerk.com https://*.googleusercontent.com ${COMPOSIO_LOGOS_ORIGIN}`,
       cloudImageSources(apiOrigin),
       stripe.img,
       mediaSources,
@@ -118,23 +121,26 @@ export function contentSecurityPolicy({ clerkFrontendApi = '', apiOrigin = '', s
  * It mounts no Clerk, so it names none of Clerk's hosts, nor Cloudflare's challenge, which Clerk's
  * bot protection loads. Its API is the page's own origin ('self'), so it names no Automatos origin
  * in connect-src. It has no billing, so it names no Stripe host. A Cloud listing's screenshots load
- * from Automatos Cloud's files route (the path cloudImageSources names, not the origin) only while
- * `cloudImages` is true, that is, while the install's operator has switched Cloud sync on. The other
- * sources are the shared policy's: jsDelivr (the code editor loads from it), Composio's app logos,
- * Google-hosted profile pictures, and the WebSocket schemes.
+ * screenshot path `cloudImageSources` names, not the origin) only while `cloudImages` is true, that
+ * is, while the install's operator has switched Cloud sync on. Composio's app logos load only while
+ * `composioLogos` is true, that is, while `ENTERPRISE_CALLS_COMPOSIO` is switched on. The other
+ * sources are the shared policy's: jsDelivr (the code editor loads from it), Google-hosted profile
+ * pictures, and the WebSocket schemes.
  *
  * @param {object} inputs
  * @param {string} [inputs.mediaSources] the media origins, space-separated, or ''
  * @param {boolean} [inputs.cloudImages] whether Cloud sync is switched on
+ * @param {boolean} [inputs.composioLogos] whether Composio is switched on
  * @returns {string}
  */
-export function enterpriseContentSecurityPolicy({ mediaSources = '', cloudImages = false } = {}) {
+export function enterpriseContentSecurityPolicy({ mediaSources = '', cloudImages = false, composioLogos = false } = {}) {
   return [
     "default-src 'self'",
     "script-src 'self' 'unsafe-inline' 'unsafe-eval' https://cdn.jsdelivr.net",
     "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net",
     directive(
-      "img-src 'self' data: blob: https://*.googleusercontent.com https://logos.composio.dev",
+      "img-src 'self' data: blob: https://*.googleusercontent.com",
+      composioLogos ? COMPOSIO_LOGOS_ORIGIN : '',
       cloudImages ? cloudImageSources('') : '',
       mediaSources,
     ),

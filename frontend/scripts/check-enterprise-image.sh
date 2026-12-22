@@ -23,10 +23,11 @@
 #    it, while a static file, which keeps the policy fixed at build time, carries one that names
 #    it in no directive: the origin came from the running server, not from the build, and the
 #    server put it in img-src and media-src only.
-# 5. (PRD-277 D-12) Started with a malformed ENTERPRISE_CALLS_CLOUD_SYNC, it stops the same way.
-#    Started without it, the sign-in page's img-src does not name Automatos Cloud's files path.
-#    Started with it on, it does, in img-src only, while the static file's build-time policy
-#    does not. None of the three names any other Automatos, Clerk or Cloudflare host.
+# 5. (PRD-277 D-12) Started with a malformed ENTERPRISE_CALLS_CLOUD_SYNC or
+#    ENTERPRISE_CALLS_COMPOSIO, it stops the same way. Started without them, the sign-in page's
+#    img-src names neither Automatos Cloud's files path nor Composio's app logo host. Started with
+#    both on, it names both in img-src only, while the static file's build-time policy names
+#    neither. None of the three names any other Automatos, Composio, Clerk or Cloudflare host.
 #
 # Not proved here: that the web app reaches an API (nothing listens at the address given, and
 # the container has no network) or that anyone can sign in (no identity provider). chart.yml's
@@ -47,10 +48,12 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 BACKEND="http://automatos-api:8000"
 MEDIA_ORIGIN="https://media.example.com"
 BAD_MEDIA_ORIGIN="http://media.example.com"
-# Cloud sync's switch (lib/enterprise/cloud-sync-setting.ts), a value that is not one, and the one
-# Automatos source it adds to img-src (csp-policy.mjs cloudImageSources).
+# Cloud sync's and Composio's switches (lib/enterprise/cloud-sync-setting.ts, composio-setting.ts),
+# values that are not valid switches, and the optional sources they add to img-src (csp-policy.mjs).
 BAD_CLOUD_SYNC="sometimes"
 CLOUD_IMAGES="https://api.automatos.app/api/marketplace/catalog/files/"
+BAD_COMPOSIO="sometimes"
+COMPOSIO_LOGOS="https://logos.composio.dev"
 STOP_TIMEOUT_S=60
 READY_TIMEOUT_S=60
 READY_PATH=/favicon.ico
@@ -168,22 +171,31 @@ other_directives_naming() {
     | grep -F -- "$1" | cut -d' ' -f1 | tr '\n' ' ' || true
 }
 
-# PRD-277 D-12: the policy of PATH names no Automatos origin and no sign-in or challenge host,
-# except Automatos Cloud's files path in img-src, which it must name (WANT=yes) or must not (WANT=no).
+# PRD-277 D-12: the policy of PATH names no Automatos, Composio, sign-in or challenge host,
+# except Automatos Cloud's files path / Composio logos in img-src when switched on.
 expect_own_hosts() {
-  local path=$1 want=$2 answer policy img others
+  local path=$1 want_cloud=$2 want_composio=${3:-no} answer policy img img_padded others scrubbed
   answer=$(answer_of "$path")
   policy=${answer#* }
   img=$(directive img-src "$policy")
-  if grep -qF -- " ${CLOUD_IMAGES}" <<< "$img"; then
-    [ "$want" = yes ] || fail "GET ${path}: img-src names ${CLOUD_IMAGES}, which only Cloud sync allows"
+  # Pad with spaces so token checks/stripping match exact CSP entries, not URL prefixes.
+  img_padded=" ${img} "
+  if [[ "$img_padded" == *" ${CLOUD_IMAGES} "* ]]; then
+    [ "$want_cloud" = yes ] || fail "GET ${path}: img-src names ${CLOUD_IMAGES}, which only Cloud sync allows"
   else
-    [ "$want" = no ] || fail "GET ${path}: img-src does not name ${CLOUD_IMAGES} with Cloud sync on"
+    [ "$want_cloud" = no ] || fail "GET ${path}: img-src does not name ${CLOUD_IMAGES} with Cloud sync on"
   fi
-  # The files path is taken out of img-src alone: in any other directive it is a finding too.
+  if [[ "$img_padded" == *" ${COMPOSIO_LOGOS} "* ]]; then
+    [ "$want_composio" = yes ] || fail "GET ${path}: img-src names ${COMPOSIO_LOGOS}, which only ENTERPRISE_CALLS_COMPOSIO allows"
+  else
+    [ "$want_composio" = no ] || fail "GET ${path}: img-src does not name ${COMPOSIO_LOGOS} with ENTERPRISE_CALLS_COMPOSIO on"
+  fi
+  # Optional hosts are taken out of img-src alone: in any other directive they are a finding too.
   others=$(tr ';' '\n' <<< "$policy" | sed 's/^ *//' | grep -v '^img-src ' || true)
-  if grep -qiE 'automatos\.app|clerk|cloudflare' <<< "${others} ${img//" ${CLOUD_IMAGES}"/}"; then
-    fail "GET ${path}: the policy names an Automatos, sign-in or challenge host beyond that path in img-src: ${policy}"
+  scrubbed="${img_padded//" ${CLOUD_IMAGES} "/ }"
+  scrubbed="${scrubbed//" ${COMPOSIO_LOGOS} "/ }"
+  if grep -qiE 'automatos\.app|composio\.dev|clerk|cloudflare' <<< "${others} ${scrubbed}"; then
+    fail "GET ${path}: the policy names an Automatos, Composio, sign-in or challenge host beyond the enabled img-src entries: ${policy}"
   fi
 }
 
@@ -192,22 +204,23 @@ check_running_policy() {
   start -e "BACKEND_INTERNAL_URL=${BACKEND}" -e "MEDIA_ORIGINS=${MEDIA_ORIGIN}"
   wait_until_ready || return
   expect_policy /sign-in 200 yes
-  expect_own_hosts /sign-in no
-  start -e "BACKEND_INTERNAL_URL=${BACKEND}" -e "MEDIA_ORIGINS=${MEDIA_ORIGIN}" -e "ENTERPRISE_CALLS_CLOUD_SYNC=true"
+  expect_own_hosts /sign-in no no
+  start -e "BACKEND_INTERNAL_URL=${BACKEND}" -e "MEDIA_ORIGINS=${MEDIA_ORIGIN}" -e "ENTERPRISE_CALLS_CLOUD_SYNC=true" -e "ENTERPRISE_CALLS_COMPOSIO=true"
   wait_until_ready || return
   expect_policy / 307 yes
   expect_policy /sign-in 200 yes
   expect_policy "$READY_PATH" 200 no
-  expect_own_hosts /sign-in yes
-  expect_own_hosts "$READY_PATH" no
+  expect_own_hosts /sign-in yes yes
+  expect_own_hosts "$READY_PATH" no no
   if [ "$bad" = "$before" ]; then
-    echo "proved: the policy of a page names the media origin given at start-up in img-src and media-src only, and the build-time policy names it nowhere; a page's img-src names Automatos Cloud's files path only when Cloud sync was switched on at start-up, the build-time policy never does, and none names another Automatos, sign-in or challenge host"
+    echo "proved: the policy of a page names the media origin given at start-up in img-src and media-src only, and the build-time policy names it nowhere; a page's img-src names Automatos Cloud's files path and Composio logos only when enabled at start-up, the build-time policy never does, and none names another Automatos, Composio, sign-in or challenge host"
   fi
 }
 
 expect_refused BACKEND_INTERNAL_URL "" -e "MEDIA_ORIGINS=${MEDIA_ORIGIN}"
 expect_refused MEDIA_ORIGINS "$BAD_MEDIA_ORIGIN" -e "BACKEND_INTERNAL_URL=${BACKEND}" -e "MEDIA_ORIGINS=${BAD_MEDIA_ORIGIN}"
 expect_refused ENTERPRISE_CALLS_CLOUD_SYNC "$BAD_CLOUD_SYNC" -e "BACKEND_INTERNAL_URL=${BACKEND}" -e "ENTERPRISE_CALLS_CLOUD_SYNC=${BAD_CLOUD_SYNC}"
+expect_refused ENTERPRISE_CALLS_COMPOSIO "$BAD_COMPOSIO" -e "BACKEND_INTERNAL_URL=${BACKEND}" -e "ENTERPRISE_CALLS_COMPOSIO=${BAD_COMPOSIO}"
 if bash "${HERE}/check-standalone-image.sh" "$IMAGE" /sign-in \
     -e "BACKEND_INTERNAL_URL=${BACKEND}" -e "MEDIA_ORIGINS=${MEDIA_ORIGIN}"; then
   echo "proved: started with both settings, it serves /sign-in and every page with no network, and carries nothing the trimmed build leaves out"

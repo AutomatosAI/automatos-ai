@@ -38,6 +38,7 @@ from services.dashboards.audit import (
 from services.dashboards.authors import makers_for
 from services.dashboards.checks import CheckedVersion, checked_version
 from services.dashboards.feed_rows import follow_shown
+from services.dashboards.makers import maker_of
 from services.page_documents import store
 from services.module_host.module_pages import CONFLICT, FORBIDDEN, NOT_FOUND, PageCaller, PageProblem
 
@@ -87,6 +88,7 @@ def save_on(db: Session, caller: PageCaller, dashboard: Dashboard, document: Any
         document,
         note,
         agent_id=calling_agent_id_of(caller),
+        maker=maker_of(caller) is not None,
     )
     rows = store_version(db, caller, dashboard, checked, note)
     waits = rows[-1].status == PAGE_WAITING

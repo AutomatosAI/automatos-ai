@@ -30,7 +30,7 @@ export function ProviderLine({ view, registry }: { readonly view: ProviderView; 
       {facts && <span>{facts}</span>}
       {why && <span className="text-warning" data-testid="provider-not-callable">{why}</span>}
       {address && <span data-testid="key-address">{addressLine(endpointLabel(registry, view.provider.value), address)}</span>}
-      {region && <span data-testid="bedrock-region">{regionLine(region)}</span>}
+      {!address && region && <span data-testid="bedrock-region">{regionLine(region)}</span>}
     </span>
   )
 }

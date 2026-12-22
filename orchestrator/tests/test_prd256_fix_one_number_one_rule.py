@@ -95,10 +95,16 @@ def test_bare_digits_are_the_board_number_and_a_number_no_card_has_is_refused(bo
     board.db.refresh(board.cafe)
     assert bare["success"] is True and board.cafe.status == "blocked" and bare["subject_id"] == board.number
 
+    from modules.tools.execution.owner_reasons import OWNER_REASON
+
     missing = asyncio.run(ask_human(board.db, board.ws, {"subject_type": "board_task",
                                                           "subject_id": f"#{NEVER_A_NUMBER}", "question": "?"}))
-    assert missing == {"success": False, "error": f"No ticket #{NEVER_A_NUMBER} in this workspace. "
-                                                  "platform_list_tasks shows each ticket's number."}
+    assert missing == {
+        "success": False,
+        "error": f"No ticket #{NEVER_A_NUMBER} in this workspace. "
+                 "platform_list_tasks shows each ticket's number.",
+        OWNER_REASON: "that board task wasn't found in this workspace",
+    }
 
 
 def test_a_question_about_other_work_is_left_as_it_was():

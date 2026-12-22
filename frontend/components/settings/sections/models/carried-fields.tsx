@@ -7,7 +7,7 @@
  * that needs no key; a key typed above it goes with it.
  */
 import {
-  endpointLabel, endpointNote, endpointPlaceholder, workspaceIdPlaceholder,
+  endpointInputType, endpointIsOptional, endpointLabel, endpointNote, endpointPlaceholder, workspaceIdPlaceholder,
 } from '@/hooks/use-provider-registry'
 import type { ProviderRegistry } from '@/hooks/use-provider-registry'
 import { WORKSPACE_ID_HELP, WORKSPACE_ID_LABEL } from './copy'
@@ -48,6 +48,7 @@ export function CarriedFields(props: CarriedFieldsProps) {
       {addressPlaceholder !== null && (
         <KeyFieldRow
           label={endpointLabel(registry, provider)} help={endpointNote(registry, provider)} placeholder={addressPlaceholder}
+          inputType={endpointInputType(registry, provider)} optional={endpointIsOptional(registry, provider)}
           value={props.address} onChange={props.onAddress} lockedReason={lockedReason}
           onSave={props.onSaveAddress} testId="key-address-field"
         />
