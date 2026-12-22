@@ -126,8 +126,8 @@ SIGN_IN_LINK_ONLY = "sign-in link given, not connected yet"
 # call. ``APP_CONNECTED`` is a connect's ``status`` when the app is connected outright.
 ASSIGN_APP = "platform_assign_tool_to_agent"
 APP_CONNECTED = "connected"
-# PRD-312 US-312-02: platform_create_room. Its answer has ``linked_task`` only when a ticket was linked, so a room
-# made alone backs no "linked"; ``already_there`` when the ticket had the room, so nothing was opened.
+# PRD-312 US-312-02: platform_create_room. Its answer has ``linked_task`` only when the room has a ticket, so a room
+# made alone backs no "linked"; ``already_there`` when the ticket had the room, so nothing was opened or linked.
 CREATE_ROOM = "platform_create_room"
 ROOM_LINKED, ROOM_THERE = "room_linked", "room_there"
 ROOM_LINKED_SAID = "room linked to its ticket"
@@ -194,8 +194,9 @@ def _room_effects(action: str, result: Any) -> Tuple[str, ...]:
     if str(action).strip() != CREATE_ROOM:
         return ()
     answers = answers_in(result)
-    there = (ROOM_THERE,) if any(answer.get("already_there") is True for answer in answers) else ()
-    return there + ((ROOM_LINKED,) if any(answer.get("linked_task") for answer in answers) else ())
+    if any(answer.get("already_there") is True for answer in answers):
+        return (ROOM_THERE,)
+    return (ROOM_LINKED,) if any(answer.get("linked_task") for answer in answers) else ()
 
 
 def done_effects(action: str, params: Any, result: Any) -> Tuple[str, ...]:

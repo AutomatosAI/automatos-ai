@@ -18,6 +18,7 @@ It is short on purpose (``BLOCK_CHARS``): a module that would pass the limit is 
 """
 from __future__ import annotations
 
+import asyncio
 import logging
 from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Sequence
@@ -140,4 +141,10 @@ def active_modules(db: Any, workspace_id: Any, person: Optional[TurnPerson]) -> 
         return ""
 
 
-__all__ = ["BLOCK_CHARS", "HEADER", "MODULES_SHOWN", "TurnPerson", "active_modules"]
+async def modules_off_the_loop(db: Any, workspace_id: Any, person: Optional[TurnPerson]) -> str:
+    """``active_modules`` in a worker thread: it reads every module's state. For a caller that uses ``db`` for nothing
+    else meanwhile; the prompt's sections share one session, so the text is read before they are rendered."""
+    return "" if person is None else await asyncio.to_thread(active_modules, db, workspace_id, person)
+
+
+__all__ = ["BLOCK_CHARS", "HEADER", "MODULES_SHOWN", "TurnPerson", "active_modules", "modules_off_the_loop"]

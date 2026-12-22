@@ -92,5 +92,6 @@ def test_every_kind_of_claim_has_its_own_plain_line():
 
     for verbs, _backs in FAMILIES:
         verb = sorted(verbs)[0]
-        assert line(f"I've {verb} it.", "platform_pin_card") == (
+        what = "the room" if verb == "opened" else "it"  # PRD-312: "opened" is a write's claim of a room only
+        assert line(f"I've {verb} {what}.", "platform_pin_card") == (
             f"Just to be clear: I haven't {verb} anything in this reply. Ask me again if you want it done."), verb

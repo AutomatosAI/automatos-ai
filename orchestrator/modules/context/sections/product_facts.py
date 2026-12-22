@@ -33,8 +33,8 @@ from modules.context.sections.workspace_modules import TurnPerson, active_module
 logger = logging.getLogger(__name__)
 
 HELPERS_SHOWN = 40
-# The chat's kwarg to the sections: who the turn is for (PRD-312).
-TURN_PERSON = "turn_person"
+# The chat's kwarg to the sections: the active modules' text, read before the prompt is built (PRD-312).
+ACTIVE_MODULES = "active_modules"
 LOCAL_EDITION = (
     "This is the local edition of Automatos. It runs on the owner's own computer and is used in a browser "
     "there. It has no sign-in, accounts, teams, plans or billing, so there are no logins to give anyone "
@@ -150,17 +150,19 @@ def helpers_sentence(names: List[str]) -> str:
             f"helper: work goes to one of these, by its name, or to you, never to a name that {listed}.")
 
 
-def product_facts(db: Any, workspace_id: Any, person: Optional[TurnPerson] = None) -> str:
+def product_facts(db: Any, workspace_id: Any, person: Optional[TurnPerson] = None,
+                  modules: Optional[str] = None) -> str:
     """The section's text; empty on a public widget turn (F155). ``person`` is who the turn is for: the modules they
-    may see are listed (PRD-312), before the helpers' names, which a cut to the budget takes first."""
+    may see are listed (PRD-312), before the helpers' names, which a cut to the budget takes first.
+    ``modules`` is that list when it was read already."""
     from core.security.surface import keyed_turn
 
     if keyed_turn():
         return ""
     lines = ["## Automatos itself", edition_facts(), UNSURE]
     if db is not None and workspace_id:
-        modules = active_modules(db, workspace_id, person)
-        lines += [*([modules] if modules else []), helpers_sentence(helper_names(db, workspace_id))]
+        listed = active_modules(db, workspace_id, person) if modules is None else modules
+        lines += [*([listed] if listed else []), helpers_sentence(helper_names(db, workspace_id))]
     return "\n".join(lines)
 
 
@@ -175,8 +177,8 @@ class ProductFactsSection(BaseSection):
 
     async def render(self, ctx: SectionContext) -> str:
         try:
-            person = (getattr(ctx, "kwargs", None) or {}).get(TURN_PERSON)
-            return product_facts(ctx.db_session, ctx.workspace_id, person)
+            modules = (getattr(ctx, "kwargs", None) or {}).get(ACTIVE_MODULES) or ""
+            return product_facts(ctx.db_session, ctx.workspace_id, modules=modules)
         except Exception:
             logger.exception("ProductFactsSection.render failed; the prompt goes without it")
             return ""

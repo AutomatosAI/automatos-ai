@@ -294,9 +294,14 @@ def _room_opened(r: Receipt) -> bool:
     return _starts("create_room")(r) and not _says(ROOM_THERE_SAID)(r)
 
 
+def _newly_made(r: Receipt) -> bool:
+    """A call that makes a thing, less a room its ticket already had (PRD-312)."""
+    return _starts("create_", "generate_", "make_", "build_", "sandbox_create")(r) and not _says(ROOM_THERE_SAID)(r)
+
+
 def _opens(r: Receipt) -> bool:
-    """A call one of whose words is "open": a module's own ``m_<module>__open_incident`` too."""
-    return any("open" in stem.split("_") for stem in _stems(r))
+    """A call one of whose words is "open": a module's own ``m_<module>__open_incident`` too, never an app's action."""
+    return not _composio(r) and any("open" in stem.split("_") for stem in _stems(r))
 
 
 # PRD-300 (15 Dec 2026): a dashboard drafted or changed is on the person's screen, unsaved: it backs what was made of it
@@ -309,7 +314,7 @@ _DASHBOARD_MADE = _starts("draft_dashboard", "compose_dashboard", "show_dashboar
 # stem (``_unfamiliar``, P256-FIX-RVW-36).
 FAMILIES: Tuple[Tuple[FrozenSet[str], Backs], ...] = (
     (frozenset({"created", "built", "generated"}),
-     _any(_starts("create_", "generate_", "make_", "build_", "sandbox_create"), _DASHBOARD_MADE)),
+     _any(_newly_made, _DASHBOARD_MADE)),
     (frozenset({"approved", "closed", "completed", "finished"}), _any(_starts("approve_"), _says("moved to done"))),
     (frozenset({"started", "launched", "kicked", "resumed", "initiated", "triggered"}),
      _any(_starts("start_", "launch_", "execute_", "run_", "resume_", "trigger_", "approve_mission",
@@ -369,7 +374,8 @@ _MADE = "made"
 # PRD-312: "opened" is a write's claim when a room is what was opened; "I've opened the report" or "opened an
 # incident in the War Room" is not one of this family.
 _OPENED = "opened"
-_ROOM_OPENED = re.compile(r"\bopened\s+(?:(?!(?:in|on|for|at|to|from)\b)[\w'’-]+\s+){0,4}room\b", re.I)
+_ROOM_OPENED = re.compile(r"\bopened\s+(?:(?!(?:in|on|for|at|to|from|with|and|by|of|about)\b)[\w'’-]+\s+){0,4}room\b"
+                          r"(?!\s+(?:link|page|list)\b)", re.I)
 _MADE_AS = (
     (re.compile(r"\bmade\s+a\s+note\b", re.I), "noted"),
     (re.compile(r"\bmade\s+(?:[\w'’-]+\s+){1,3}(?:the\s+)?(?:owner|assignee)\b", re.I), "assigned"),

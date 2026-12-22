@@ -173,6 +173,9 @@ THERE = {**LINKED, "already_there": True}
     ("I've opened the room.", THERE, False),
     ("I've linked the ticket to the room.", LINKED, True),
     ("I've linked the ticket to the room.", MADE, False),
+    ("I've linked the ticket to the room.", THERE, False),
+    ("I've created the room.", MADE, True),
+    ("I've created the room.", THERE, False),
 ])
 def test_a_reply_says_opened_or_linked_only_when_the_call_did_it(said, answer, backed):
     assert (not unbacked(said, call(ACTION, {}, answer))) is backed
@@ -183,9 +186,14 @@ def test_a_modules_own_open_tool_backs_the_room_it_opened():
 
 
 @pytest.mark.parametrize("said", [
-    "I've opened a ticket for this.", "I've opened the report.", "I've opened an incident in the War Room."])
+    "I've opened a ticket for this.", "I've opened the report.", "I've opened an incident in the War Room.",
+    "I've opened the ticket with a room link."])
 def test_opening_anything_else_is_never_taken_out_of_a_reply(said):
     assert line(said, call("platform_create_task")) is None
+
+
+def test_an_apps_own_open_action_backs_no_room():
+    assert unbacked("I've opened the room.", call("GITHUB_OPEN_PULL_REQUEST"))
 
 
 def test_a_room_nobody_opened_is_taken_out():

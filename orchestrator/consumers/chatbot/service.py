@@ -72,7 +72,7 @@ from core.security.memory_audience import memory_reader, reader_for_agent_id
 # Async-native entries: the chat hot path must never bridge the narrowing
 # embed through a helper thread (freezes the event loop for its duration).
 from modules.tools.tool_router import get_tools_for_agent_async
-from modules.context.sections.workspace_modules import TurnPerson  # PRD-312: whose modules the prompt lists
+from modules.context.sections.workspace_modules import TurnPerson, modules_off_the_loop  # PRD-312
 from services.dashboards.held import HELD_DASHBOARD_KEY  # PRD-300: the change waiting on the open dashboard
 from services.dashboards.turn_drafts import NO_DRAFTS, TURN_DRAFTS_KEY, drafts_after  # PRD-300: drafts this turn
 from services.page_context import (
@@ -995,7 +995,7 @@ class StreamingChatService:
             # PRD-206 S7: viewer for the Q7 private-scope recall guard.
             viewer_subject_id=getattr(self, "_viewer_subject_id", None),
             llm_manager=agent_runtime.llm_manager,  # PRD-285 §5.5: the prompt fits the call's own model
-            turn_person=getattr(self, "_turn_person", None),  # PRD-312: whose modules the prompt lists
+            active_modules=await modules_off_the_loop(self.db, self.workspace_id, getattr(self, "_turn_person", None)),
         )
         llm_messages = apply_orchestration_to_messages(orchestrated)
         use_tools = orchestrated.tools if orchestrated.requires_tools else None

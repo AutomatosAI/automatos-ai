@@ -76,7 +76,7 @@ class SmartChatIntegration:
         model_id: Optional[str] = None,
         viewer_subject_id: Optional[str] = None,
         llm_manager: Any = None,
-        turn_person: Any = None,
+        active_modules: str = "",
     ) -> OrchestratedRequest:
         """
         Prepare a chat request using smart orchestration.
@@ -97,7 +97,7 @@ class SmartChatIntegration:
                 (``user:{users.id}``) for the Q7 private-scope recall guard
             llm_manager: PRD-285 §5.5 — the turn's manager; the prompt is sized to
                 its model's window, output budget and tools
-            turn_person: PRD-312: who the turn is for; the modules they may see are in the prompt
+            active_modules: PRD-312: the modules the person may see, as the prompt lists them
 
         Returns:
             OrchestratedRequest ready for LLM
@@ -111,7 +111,7 @@ class SmartChatIntegration:
             model_id=model_id,
             viewer_subject_id=viewer_subject_id,
             llm_manager=llm_manager,
-            turn_person=turn_person,
+            active_modules=active_modules,
         )
 
     async def store(

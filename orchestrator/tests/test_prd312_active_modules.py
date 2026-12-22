@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+import threading
 from types import SimpleNamespace as NS
 
 import pytest
@@ -18,7 +19,7 @@ from core.security.room_turn import RoomTurn, room_turn
 from core.security.surface import SERVER_KEY, WIDGET, turn_surface
 from modules.context.sections import product_facts as facts_module
 from modules.context.sections import workspace_modules
-from modules.context.sections.product_facts import TURN_PERSON, ProductFactsSection, product_facts
+from modules.context.sections.product_facts import ACTIVE_MODULES, ProductFactsSection, product_facts
 from modules.context.sections.workspace_modules import (
     BLOCK_CHARS, HEADER, MODULES_SHOWN, TurnPerson, active_modules,
 )
@@ -133,8 +134,9 @@ def test_a_failed_read_leaves_the_prompt_without_the_list(db, ws, owner, monkeyp
 
 def test_the_modules_come_before_the_helpers_in_the_product_facts(db, ws, owner):
     module = inc.switched_on(db, ws, inc.incident_module())
-    ctx = NS(db_session=db, workspace_id=ws, kwargs={TURN_PERSON: owner})
+    ctx = NS(db_session=db, workspace_id=ws, kwargs={ACTIVE_MODULES: active_modules(db, ws, owner)})
     said = asyncio.run(ProductFactsSection().render(ctx))
+    assert said == product_facts(db, ws, owner)
     assert 0 < said.index(module.id) < said.index("The helpers in this workspace")
     assert module.id not in product_facts(db, ws)
 
@@ -160,6 +162,19 @@ def test_the_short_reply_path_passes_the_person_the_turn_is_for(monkeypatch):
         lane, [{"role": "user", "content": "hi"}], NS(agent_id=7, metadata=NS(name="Auto", description="", persona=None)),
         NS(orchestrator=None, get_user_name=lambda: None), force_text_only=True))
     assert seen == [TurnPerson(7)]
+
+
+def test_the_full_path_reads_the_modules_off_the_event_loop(monkeypatch):
+    threads = []
+
+    def _read(_db, _ws, person):
+        threads.append(threading.get_ident())
+        return f"modules of {person.user_id}"
+
+    monkeypatch.setattr(workspace_modules, "active_modules", _read)
+    assert asyncio.run(workspace_modules.modules_off_the_loop(None, "ws-1", TurnPerson(7))) == "modules of 7"
+    assert asyncio.run(workspace_modules.modules_off_the_loop(None, "ws-1", None)) == ""
+    assert len(threads) == 1 and threads[0] != threading.get_ident()
 
 
 def test_a_turn_binds_the_person_and_a_visitors_turn_binds_none():

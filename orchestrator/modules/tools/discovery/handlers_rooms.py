@@ -7,8 +7,8 @@ call made for nobody is refused, and so is a person whose workspace role lacks `
 (``ticket_rooms.open_room_from_ticket``): a ticket that has a room already is never linked to another.
 
 A refusal carries the model's text and the owner's reason (``owner_reasons.refused``), never an exception. The answer
-says ``linked_task`` only when a ticket really was linked: a reply's "I linked it" is backed by that
-(``call_effects``). The database work runs in one synchronous function off the event loop.
+says ``linked_task`` only when the room has a ticket, and ``already_there`` when the ticket had the room before the
+call: a reply's "I linked it" is backed by the first without the second (``call_effects``). The database work runs in one synchronous function off the event loop.
 """
 from __future__ import annotations
 
@@ -182,7 +182,9 @@ def _create(db: Any, workspace_id: Any, params: Mapping[str, Any]) -> Dict[str, 
     except (JoinRefused, KindRefused, MemberRefused, RoomNotSaved, TicketAlreadyHasRoom, TicketNotFound) as problem:
         db.rollback()  # a ticket read for its room is held by a row lock until the transaction ends
         return _refusal_of(db, workspace_id, problem, asked.ticket if asked else None)
-    return _answer(db, room, left_out, already)
+    answer = _answer(db, room, left_out, already)
+    db.commit()  # nothing is left to write: this ends the row lock on a ticket that already had its room
+    return answer
 
 
 async def create_room(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
