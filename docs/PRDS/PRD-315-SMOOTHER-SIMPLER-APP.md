@@ -283,7 +283,7 @@ A new spec in the browser lane, `e2e/browser/specs/page-lengths.spec.ts`, opens 
 | Agent, Capabilities | 9.3 | 3.0 | 3 |
 | Brand kit | 6.6 | 3.0 | 3 |
 
-The Before figures are from a real workspace. The spec's own sample data will differ a little, so Wave 1 records the spec's figure on the old code first.
+The Before figures are from a real workspace, on the old code. The spec's figures come from sample data made to be as busy, so the two are close but not the same measurement. The spec does not run on the old code: it waits for the new cards before it measures.
 
 ## 7. What must not break
 
@@ -312,3 +312,18 @@ The Before figures are from a real workspace. The spec's own sample data will di
 ## 10. As built
 
 Filled in with each wave: what was built, what was dropped and why, and the measured lengths.
+
+### Wave 1 (packages 1, 2 and 3)
+
+All 59 fixes are built. Nothing was dropped. Where the result differs from the text above, or a reader would not expect it:
+
+- **1.5, a different link.** Under a caller that has no setting of its own ("Auto's default and the heartbeat"), the line links to the install's platform default card, not to Default model. That card is the one that decides it.
+- **1.8, two settings search no longer offers.** `socials.media_monthly_cap_usd` and `socials.series_approval` have no control on any page, so a search result for them led nowhere. They are listed in `SETTINGS_WITH_NO_ROW`; giving one a control means taking it off that list.
+- **3.1, errors.** The Errors figure is the failed runs and tickets the Activity tab lists for the same period. A failed ticket is now among them, in the figure and in the list. The feed asks each table for its failures, so an old failure is listed even when the newest rows all succeeded.
+- **3.2, Missions.** One count, in `services/mission_stats.py`: success is completed out of finished (completed, failed, cancelled). Assignments, Analytics, the Command Center, Classic's second row and `platform_get_success_rate` read it. Legacy workflow runs are in no total.
+- **A state the app had no name for.** The server can answer `replanning` for a Mission, and the web app's types and tables lacked it, so its badge could not be drawn. It is added, and grouped with Running. The theme SDK's declared type is corrected the same way, with no change of version: no value or name changed.
+- **Governance.** Pending lists approvals only. Questions stay on their own tab, which the page links to. An expired approval can be cleared from the page when it belongs to a ticket; one with no ticket is only listed.
+- **Marketplace.** `GET /api/marketplace/items/count` answers the whole number of items and installs for a filter, so a list can say how many there are. The Playbooks' Simple and Complex filter is gone: no Playbook carries the field it read.
+- **Dashboards.** Dates on a chart's axis are in the reader's time zone, as its tips already were.
+
+**Lengths.** The browser lane opens each page with a full workspace's worth of data and fails when it is longer than its limit (`e2e/browser/specs/page-lengths.spec.ts`; the limits are in `docs/frontend-architecture/page-rules.md`). It was written with the fix, so it holds no figure for the old code: the Before figures in section 6 are from the review. Billing is not measured, because only the hosted build draws it.
