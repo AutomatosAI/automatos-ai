@@ -28,6 +28,7 @@ from core.auth.workspace_admin import require_workspace_admin
 from core.database.database import get_db
 from core.models.cli_hosts import CliHost, CliHostStatus
 from core.security.rate_limiter import check_rate_limit
+from core.workspaces.audit_route import records
 from services import cli_host_service as svc
 from services import session_uploads as uploads
 
@@ -178,6 +179,7 @@ def workspace_check(
 
 
 @router.post("/{host_id}/terminal")
+@records("cli_host:terminal_opened", "cli_host", id="host_id")
 def open_terminal(
     host_id: UUID,
     body: TerminalRequest,

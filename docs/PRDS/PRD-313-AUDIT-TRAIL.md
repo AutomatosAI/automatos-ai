@@ -94,10 +94,13 @@ The other logs in G9 keep their tables, for detail. Each event in them that matt
 
 ### 4.3 Coverage that cannot slip (Wave 1)
 
-A committed file, `orchestrator/reports/audit-coverage.json`, lists every changing route in `route-manifest.json`, wherever its router lives, and every write or destructive platform tool. Each entry names its audit action, or gives a reason that it needs none. CI fails when:
+A committed file, `orchestrator/reports/audit-coverage.json`, lists every changing route in `route-manifest.json`, wherever its router lives. Each entry names its audit actions, or one of a short list of reasons that it needs none. CI fails when:
 
-- a new route or tool has no entry;
-- an entry names an action that no code writes.
+- a new route has no entry, or an entry's route is gone;
+- an entry names an action that no code writes;
+- a reason is not defined, or is not used.
+
+**Tools need no list.** The gate every tool call passes gives each one its two rows (§4.4) unless it is marked as a read. CI fails when a tool marked as a read saves something, because its calls would then leave nothing.
 
 The list alone proves nothing, so each resource family also gets a test that makes the change, both by route and by tool, and reads the row back.
 

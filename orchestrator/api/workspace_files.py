@@ -33,6 +33,7 @@ from core.auth.dependencies import RequestContext
 from core.auth.workspace_permission import require_workspace_permission
 from core.graph_storage import DbWorkspaceClient
 from core.workspace_client import WORKER_UNAVAILABLE, WorkspaceClient
+from core.workspaces.audit_route import records
 
 logger = logging.getLogger(__name__)
 
@@ -156,6 +157,7 @@ class WriteFileRequest(BaseModel):
 
 
 @router.put("/files/content", dependencies=[Depends(require_workspace_permission("documents:update"))])
+@records("file:written", "file", name="body.path")
 async def write_file_content(
     workspace_id: str,
     body: WriteFileRequest,
@@ -185,6 +187,7 @@ class ExecRequest(BaseModel):
 
 
 @router.post("/exec", dependencies=[Depends(require_workspace_permission("agents:execute"))])
+@records("workspace:command_run", "workspace", id="workspace_id", attempts=True)
 async def exec_command(
     workspace_id: str,
     body: ExecRequest,
@@ -218,6 +221,7 @@ async def exec_command(
 
 
 @router.post("/canvas/sessions", dependencies=[Depends(require_workspace_permission("agents:execute"))])
+@records("canvas:session_started", "canvas", id="workspace_id")
 async def start_canvas_session(
     workspace_id: str,
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -258,6 +262,7 @@ async def get_canvas_session_status(
 
 
 @router.delete("/canvas/sessions", dependencies=[Depends(require_workspace_permission("agents:execute"))])
+@records("canvas:session_stopped", "canvas", id="workspace_id")
 async def stop_canvas_session(
     workspace_id: str,
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -300,6 +305,7 @@ class CanvasMessageRequest(BaseModel):
 
 
 @router.post("/canvas/decision", dependencies=[Depends(require_workspace_permission("agents:execute"))])
+@records("canvas:change_decided", "canvas", id="body.request_id", details=["body.approved"])
 async def decide_canvas_permission(
     workspace_id: str,
     body: CanvasDecisionRequest,
@@ -320,6 +326,7 @@ async def decide_canvas_permission(
 
 
 @router.post("/canvas/auto-accept", dependencies=[Depends(require_workspace_permission("agents:execute"))])
+@records("canvas:auto_accept_set", "canvas", id="workspace_id", details=["body.enabled"])
 async def set_canvas_auto_accept(
     workspace_id: str,
     body: CanvasAutoAcceptRequest,
@@ -340,6 +347,7 @@ async def set_canvas_auto_accept(
 
 
 @router.post("/canvas/message", dependencies=[Depends(require_workspace_permission("agents:execute"))])
+@records("canvas:instructed", "canvas", id="workspace_id")
 async def send_canvas_message(
     workspace_id: str,
     body: CanvasMessageRequest,
@@ -503,6 +511,7 @@ async def preview_canvas_commit(
 
 
 @router.post("/canvas/commit", dependencies=[Depends(require_workspace_permission("agents:execute"))])
+@records("canvas:work_pushed", "canvas", id="workspace_id", attempts=True)
 async def commit_canvas_session(
     workspace_id: str,
     body: CanvasCommitRequest,

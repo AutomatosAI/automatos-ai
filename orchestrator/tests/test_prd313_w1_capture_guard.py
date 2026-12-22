@@ -1,8 +1,9 @@
 """PRD-313 US-103 — SQL that writes a watched table must be seen by the audit log.
 
 A session records what it saves by itself. SQL written as text, and an ``insert()`` construct, it cannot
-read, so each must sit inside ``with changes_to(db, "<table>", ...)``, or be named below with the reason
-its change leaves no row. Reads the source; needs no database.
+read, so each must sit inside ``with changes_to(db, "<table>", ...)``, or be an insert whose function then calls
+``record_new(db, "<table>", ...)``, or be named below with the reason its change leaves no row. Reads the
+source; only the columns of the tables that have no model are read from the database.
 
 A table named by a variable is not seen. The one such writer is ``services/workspace_move/import_rows.py``:
 an import brings a whole workspace in, and has a row of its own (``workspace_move:import``).
@@ -10,12 +11,20 @@ an import brings a whole workspace in, and has a row of its own (``workspace_mov
 from __future__ import annotations
 
 import ast
+import importlib.util
 import re
 from pathlib import Path
 from typing import Dict, Iterator, List, Tuple
 
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from sqlalchemy import inspect
+from sqlalchemy.orm import Session
+
 from core.database.base import Base
-from core.workspaces.audit_watched import WATCHED
+from core.database.database import engine
+from core.workspaces.audit_watched import NO_MODEL, WATCHED
+from tests.helpers_prd289_rooms import scheduled_tasks_table
 
 ROOT = Path(__file__).resolve().parent.parent
 PARTS = ("api", "channels", "consumers", "core", "integrations", "modules", "services")
@@ -41,6 +50,39 @@ UNRECORDED: Dict[Tuple[str, str], str] = {
     ("modules/rag/ingestion/manager.py", "documents"): "recorded with record_with_cursor; the rest is processing state",
     ("services/document_reprocess_all.py", "documents"): "processing state",
     ("services/workspace_move/import_files.py", "documents"): "where an imported file landed; the import has its own row",
+    ("api/codegraph.py", "codegraph_projects"): "indexing state",
+    ("api/session_tools.py", "board_tasks"): "the state of the agent's session on the ticket",
+    ("core/auth/first_admin.py", "workspaces"): "_TAKE_OWNERSHIP, compared where it runs",
+    ("core/credentials/usage.py", "nl2sql_training_examples"): "deleted with their source, which has its own row",
+    ("core/credentials/usage.py", "semantic_dimensions"): "deleted with their source, which has its own row",
+    ("core/credentials/usage.py", "semantic_metrics"): "deleted with their source, which has its own row",
+    ("core/credentials/usage.py", "sandbox_git_grants"): "_execute_scoped, which runs it, compares the rows",
+    ("core/models/ticket_numbers.py", "board_tasks"): "prose, not SQL",
+    ("core/seeds/seed_default_workspace.py", "workspaces"): "the install's own first workspace, at start",
+    ("core/seeds/seed_local_first_run.py", "workspaces"): "the install's own first workspace, at start",
+    ("integrations/vertical_products.py", "workspaces"): "which product a workspace came from, as the product is joined",
+    ("modules/codegraph/codegraph_service.py", "codegraph_projects"): "indexing state",
+    ("modules/documents/thumbnails/job.py", "deliverables"): "the picture shown for it",
+    ("modules/tools/discovery/document_generate_key_view.py", "deliverables"): "which key made it, in the call that did",
+    ("services/board_dispatcher.py", "board_tasks"): "the dispatcher moving a run along",
+    ("services/cli_host_service.py", "board_tasks"): "a note in the ticket's session",
+    ("services/daily_spend_guard.py", "board_tasks"): "the system letting tickets go on once there is money again",
+    ("services/deliverable_service.py", "deliverables"): "the two upserts, compared where they run",
+    ("services/deliverable_service.py", "agent_reports"): "compared where it runs",
+    ("services/gdpr_service.py", "workspaces"): "closing a workspace that is being erased, which leaves a receipt",
+    ("services/module_host/records/export.py", "workspace_modules"): "when it was last exported; the export has its own row",
+    ("services/module_host/switching.py", "workspace_modules"): "switching a module has its own row",
+    ("services/proactive/follow_ups.py", "agent_scheduled_tasks"): "a follow-up has its own rows (proactive:follow_up_*)",
+    ("services/rooms/schedules.py", "agent_scheduled_tasks"): "a room's schedule has its own rows (room:schedule_*)",
+    ("services/rooms/ticket_rooms.py", "board_tasks"): "the link to a room, which has its own row",
+    ("services/scheduled_task_service.py", "agent_scheduled_tasks"): "the last error of a run",
+    ("services/scheduled_task_steps.py", "agent_scheduled_tasks"): "the scheduler counting a run",
+    ("services/session_uploads.py", "board_tasks"): "the state of the agent's session on the ticket",
+    ("services/ticket_pr_merge.py", "board_tasks"): "the merge has its own row (task:pull_request_merged)",
+    ("services/ticket_pull_request.py", "board_tasks"): "the agent's own call has a row; taking it off has one (task:pull_request_removed)",
+    ("services/watch_service.py", "watches"): "the watcher taking the ones that are due",
+    ("services/workspace_move/import_files.py", "deliverables"): "where an imported file landed; the import has its own row",
+    ("services/workspace_purge.py", "workspaces"): "the workspace is being erased, which leaves a receipt",
 }
 
 
@@ -71,11 +113,23 @@ def _written(node: ast.AST, models: Dict[str, str]) -> List[str]:
     return [table.lower() for table in WRITES.findall(_text(node)) if table.lower() in WATCHED]
 
 
+def _new_rows(function: ast.AST) -> List[str]:
+    """``new:<table>`` for each table whose new row this function names to ``record_new``."""
+    return [f"new:{_text(call.args[1])}" for call in ast.walk(function)
+            if isinstance(call, ast.Call) and getattr(call.func, "id", "") == "record_new" and len(call.args) > 1]
+
+
+def _inserts(node: ast.AST) -> bool:
+    return bool(re.search(r"\bINSERT\s+INTO\b", _text(node), re.I))
+
+
 def _unseen(node: ast.AST, models: Dict[str, str], covered: Tuple[str, ...] = ()) -> Iterator[Tuple[int, str]]:
     if isinstance(node, (ast.With, ast.AsyncWith)):
         covered = (*covered, *_covered(node))
+    elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        covered = (*covered, *_new_rows(node))
     for table in _written(node, models):
-        if table not in covered:
+        if table not in covered and not (_inserts(node) and f"new:{table}" in covered):
             yield node.lineno, table
     if isinstance(node, ast.JoinedStr):
         return
@@ -90,17 +144,47 @@ def _models() -> Dict[str, str]:
     return {**named, **TABLES}
 
 
+# ``create_all`` does not build agent_reports; its migrations do, and what they made is rolled back.
+REPORTS = ("prd76_agent_reports", "prd76_agent_reports_nullable_agent", "wave1c_report_signals", "observability_evidence")
+
+
+def _columns_without_a_model() -> Dict[str, set]:
+    """Of each NO_MODEL table, from the database."""
+    with Session(bind=engine) as db:
+        scheduled_tasks_table(db)
+        connection = db.connection()
+        if not inspect(connection).has_table("agent_reports"):
+            with Operations.context(MigrationContext.configure(connection)):
+                for revision in REPORTS:
+                    _migration(revision).upgrade()
+        database = inspect(connection)
+        found = {name: {column["name"] for column in database.get_columns(name)} for name in NO_MODEL}
+        db.rollback()
+    return {**found, "agent_reports": found["agent_reports"] | {"deleted_at"}}  # prd133b adds it, with a view
+
+
+def _migration(revision: str):
+    spec = importlib.util.spec_from_file_location(revision, ROOT / "alembic" / "versions" / f"{revision}.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def test_every_watched_table_is_a_model():
     models = set(_models().values())
-    assert set(WATCHED) <= models
+    assert set(WATCHED) - NO_MODEL <= models
+    assert not NO_MODEL & models, "it has a model now: take it off NO_MODEL"
 
 
 def test_the_list_names_real_columns():
     _models()
+    unmodelled = _columns_without_a_model()
     for name, watched in WATCHED.items():
-        columns = set(Base.metadata.tables[name].c.keys())
+        columns = unmodelled[name] if name in NO_MODEL else set(Base.metadata.tables[name].c.keys())
         named = {path.partition(".")[0] for path in watched.values} | watched.sizes | watched.keyed | watched.quiet
         assert named <= columns, f"{name}: {sorted(named - columns)}"
+        assert name in NO_MODEL or name in TABLES.values() or set(watched.key) == {
+            column.name for column in Base.metadata.tables[name].primary_key}, f"{name}: {watched.key} is not its key"
         assert not watched.quiet & ({p.partition(".")[0] for p in watched.values} | watched.sizes), name
 
 
@@ -110,6 +194,8 @@ def test_sql_that_writes_a_watched_table_is_recorded_or_says_why_not():
     for part in PARTS:
         for path in sorted((ROOT / part).rglob("*.py")):
             name = path.relative_to(ROOT).as_posix()
+            if "/tests/" in name:
+                continue
             for line, table in _unseen(ast.parse(path.read_text(encoding="utf-8")), models):
                 found.add((name, table))
                 if (name, table) not in UNRECORDED:

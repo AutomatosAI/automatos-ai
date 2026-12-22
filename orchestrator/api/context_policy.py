@@ -11,6 +11,7 @@ from modules.search.services.context_assembler import ContextAssembler
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
+from core.workspaces.audit_route import records
 
 
 router = APIRouter(prefix="/api/policy", tags=["context-policy"])
@@ -82,6 +83,7 @@ class ABSetRequest(BaseModel):
 
 
 @router.post("/abtest/set", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+@records("context_policy:variant_chosen", "context_policy", id="body.policy_a", details=("body.policy_b", "body.active"))
 def set_abtest(body: ABSetRequest, ctx: RequestContext = Depends(get_request_context_hybrid)):
     if body.active not in ("A", "B"):
         raise HTTPException(status_code=400, detail="active must be 'A' or 'B'")

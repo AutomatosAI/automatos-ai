@@ -37,6 +37,7 @@ from core.auth.server_key_gate import (
 )
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
+from core.workspaces.audit_route import records
 from modules.memory.injection_filter import WRITTEN_BY_KEY, without_server_keys
 from services.memory_reader import caller_user_pk, readable_by_caller
 
@@ -269,6 +270,7 @@ async def search_memories(
 
 
 @router.post("", response_model=MemoryItem, status_code=201)
+@records("memory:added", "memory")
 async def store_memory(
     body: MemoryCreate,
     ctx: RequestContext = Depends(require_workspace_permission_or_server_key("knowledge:create", MEMORY_WRITE)),
@@ -307,6 +309,7 @@ async def store_memory(
 
 
 @router.delete("/{memory_id}", response_model=MemoryDeleteResponse, dependencies=[Depends(require_workspace_permission("knowledge:delete"))])
+@records("memory:deleted", "memory", id="memory_id")
 async def delete_memory(
     memory_id: str,
     ctx: RequestContext = Depends(get_request_context_hybrid),

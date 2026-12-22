@@ -37,6 +37,7 @@ from core.auth.scopes import MEMORY_READ, MEMORY_WRITE
 from core.auth.server_key_gate import is_server_key, require_workspace_permission_or_server_key
 from core.database.database import get_db
 from core.models.end_users import END_USER_ID_PATTERN
+from core.workspaces.audit_route import records
 from services import end_user_memory as service
 from services.end_user_memory import (
     BEING_ERASED, NO_CONSENT, NO_SUCH_END_USER, NOT_THIS_KEYS, RETENTION_MAX_DAYS, EndUserRefused,
@@ -88,6 +89,7 @@ def record_consent(body: EndUserConsent, end_user_id: str = END_USER_ID,
 
 
 @router.post("/{end_user_id}/memories", status_code=201)
+@records("end_user:memory_added", "end_user")
 async def store_end_user_memory(body: MemoryCreate, end_user_id: str = END_USER_ID,
                                 ctx: RequestContext = Depends(require_workspace_permission_or_server_key(
                                     "knowledge:create", MEMORY_WRITE)),
@@ -146,6 +148,7 @@ async def resume_end_user(end_user_id: str = END_USER_ID,
 
 
 @router.delete("/{end_user_id}")
+@records("end_user:erased", "end_user", attempts=True)
 async def erase_end_user(end_user_id: str = END_USER_ID,
                          ctx: RequestContext = Depends(require_workspace_permission_or_server_key(
                              "knowledge:delete", MEMORY_WRITE)),
@@ -161,6 +164,7 @@ async def erase_end_user(end_user_id: str = END_USER_ID,
 
 
 @router.delete("/{end_user_id}/memories/{memory_id}")
+@records("end_user:memory_deleted", "end_user")
 async def delete_end_user_memory(memory_id: str, end_user_id: str = END_USER_ID,
                                  ctx: RequestContext = Depends(require_workspace_permission_or_server_key(
                                      "knowledge:delete", MEMORY_WRITE)),

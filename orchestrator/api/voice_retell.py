@@ -39,6 +39,7 @@ from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import SessionLocal, get_db, get_db_session
 from core.llm.request_scope import LIVE, set_spoken_turn
+from core.workspaces.audit_route import records
 from modules.policy import ai_disclosure
 from modules.voice import (
     arming,
@@ -252,6 +253,7 @@ class ArmVoiceRequest(BaseModel):
 
 
 @router.post("/api/voice/arm")
+@records("voice:live_set", "voice", details=["body.enabled"], attempts=True)
 async def arm_voice_live(
     body: ArmVoiceRequest,
     ctx: RequestContext = Depends(get_request_context_hybrid),

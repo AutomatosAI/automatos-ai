@@ -6,7 +6,8 @@ without its row (D2) and nobody has to remember to write one. Three ways of writ
 * objects saved by a session, seen as the session flushes (:func:`_note_flushed`);
 * an ORM ``update()`` or ``delete()`` of many rows (:func:`_bulk`), compared before and after;
 * SQL written as text, which no event can read. Its caller wraps it in :func:`changes_to`, which compares
-  the rows the same way. ``tests/test_prd313_w1_capture_guard.py`` fails when one is not wrapped.
+  the rows the same way, or names the row it just inserted (:func:`record_new`).
+  ``tests/test_prd313_w1_capture_guard.py`` fails when one does neither.
 
 ``audit_watched`` says what a row may hold. The log is PostgreSQL's, so a session on another database
 (some tests) records nothing.
@@ -15,8 +16,10 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Tuple
+from weakref import WeakKeyDictionary
 
-from sqlalchemy import Table, and_, event, inspect, or_, select, true, tuple_
+from sqlalchemy import MetaData, Table, and_, event, func, inspect, or_, select, true, tuple_
+from sqlalchemy.dialects.postgresql import OID
 from sqlalchemy.orm import ORMExecuteState, Session
 
 from core.database.base import Base
@@ -33,6 +36,8 @@ _NOTED = "prd313_noted_changes"
 _UNREAD = "prd313_unread_values"
 _COMPARING = "prd313_tables_being_compared"
 _MISSING = object()
+# The tables that no model describes, as each database has them.
+_READ_TABLES: "WeakKeyDictionary[Any, Dict[Any, Table]]" = WeakKeyDictionary()
 
 Values = Mapping[str, Any]
 Note = Dict[str, Any]
@@ -189,7 +194,8 @@ def record_with_cursor(cursor: Any, table_name: str, before: Optional[Values], a
 # --- objects saved by a session -------------------------------------------------------------------
 
 
-def _on_postgres(db: Session) -> bool:
+def log_is_here(db: Session) -> bool:
+    """Whether ``db`` is on PostgreSQL, where the log is. Some tests run on another database, which has none."""
     bind = getattr(db, "get_bind", None)  # some callers are handed something that only runs SQL
     return bind is not None and bind().dialect.name == "postgresql"
 
@@ -218,7 +224,7 @@ def _set_unread(obj: Any, watched: Watched) -> List[Any]:
 @event.listens_for(Session, "before_flush")
 def _read_unread(db: Session, _context: Any, _instances: Any) -> None:
     """Such a column's old value is read now, while the database still has it."""
-    if not _on_postgres(db):
+    if not log_is_here(db):
         return
     for obj in db.dirty:
         watched = _watched_of(db, obj)
@@ -275,7 +281,7 @@ def _note_flushed(db: Session, _context: Any) -> None:
             if not deleted:
                 notes.extend(_link_notes(db, obj, watched))
     kept = [note for note in notes if note is not None]
-    if kept and _on_postgres(db):
+    if kept and log_is_here(db):
         db.info.setdefault(_NOTED, []).extend(kept)
 
 
@@ -287,6 +293,26 @@ def _write_noted(db: Session, _context: Any) -> None:
 
 
 # --- many rows at once, and SQL written as text ------------------------------------------------------
+
+
+def _table(db: Session, name: str) -> Table:
+    """``name`` as its model describes it, or as the database does when it has none."""
+    known = Base.metadata.tables.get(name)
+    if known is not None:
+        return known
+    connection = db.connection()
+    read = _READ_TABLES.setdefault(connection.engine, {})
+    itself = connection.execute(select(func.to_regclass(name).cast(OID))).scalar()  # another one once it is remade
+    if itself not in read:
+        read[itself] = Table(name, MetaData(), autoload_with=connection, resolve_fks=False)
+    return read[itself]
+
+
+def _matching(table: Table, match: Mapping[str, Any]) -> Any:
+    if not match:
+        raise ValueError(f"say which rows of {table.name}")
+    return and_(*(table.c[column].in_(value) if isinstance(value, (list, tuple, set)) else table.c[column] == value
+                  for column, value in match.items()))
 
 
 def _rows(db: Session, table: Table, where: Any, *, lock: bool = False) -> Dict[Any, Dict[str, Any]]:
@@ -311,7 +337,7 @@ def _compare(db: Session, watched: Watched, before: Mapping[Any, Values], after:
 def unrecorded(db: Session, table_name: str) -> Iterator[None]:
     """Around a change the system makes to ``table_name`` over and over, that another log already holds: a
     token refreshed every hour. Never around what a person or an agent asked for."""
-    if not _on_postgres(db):
+    if not log_is_here(db):
         yield
         return
     db.flush()
@@ -330,19 +356,15 @@ def changes_to(db: Session, table_name: str, **match: Any) -> Iterator[None]:
     list of them) are compared before and after, and each change is recorded in the same transaction. Only
     what is different at the end counts, so a list cleared and written again says what came and went.
     Commit after it, never inside it."""
-    table = Base.metadata.tables[table_name]
-    if not _on_postgres(db):
+    if not log_is_here(db):
         yield
         return
     comparing = db.info.setdefault(_COMPARING, [])
     if table_name in comparing:  # the caller is comparing it already
         yield
         return
-    parts = [table.c[column].in_(value) if isinstance(value, (list, tuple, set)) else table.c[column] == value
-             for column, value in match.items()]
-    where = and_(*parts)
-    if not parts:
-        raise ValueError(f"changes_to({table_name}) must say which rows")
+    table = _table(db, table_name)
+    where = _matching(table, match)
     db.flush()
     before = _rows(db, table, where, lock=True)
     comparing.append(table_name)
@@ -353,6 +375,15 @@ def changes_to(db: Session, table_name: str, **match: Any) -> Iterator[None]:
         comparing.remove(table_name)
     # A row that no longer matches has changed, not gone.
     _compare(db, WATCHED[table_name], before, _rows(db, table, or_(where, _with_keys(table, before))))
+
+
+def record_new(db: Session, table_name: str, **match: Any) -> None:
+    """The rows that SQL written as text just inserted, named by ``match`` (the ids it returned), recorded in
+    the same transaction. Call it before the commit."""
+    if not log_is_here(db) or table_name in db.info.get(_COMPARING, ()):
+        return
+    table = _table(db, table_name)
+    _compare(db, WATCHED[table_name], {}, _rows(db, table, _matching(table, match)))
 
 
 def _touched(state: ORMExecuteState, table: Table) -> Any:
@@ -371,7 +402,7 @@ def _bulk(state: ORMExecuteState) -> Any:
         return None
     table = getattr(state.statement, "table", None)
     watched = WATCHED.get(getattr(table, "name", ""))
-    if watched is None or table.name in state.session.info.get(_COMPARING, ()) or not _on_postgres(state.session):
+    if watched is None or table.name in state.session.info.get(_COMPARING, ()) or not log_is_here(state.session):
         return None
     before = _rows(state.session, table, _touched(state, table), lock=True)
     result = state.invoke_statement()
@@ -380,4 +411,4 @@ def _bulk(state: ORMExecuteState) -> Any:
     return result
 
 
-__all__ = ["changes_to", "record_with_cursor", "unrecorded"]
+__all__ = ["changes_to", "log_is_here", "record_new", "record_with_cursor", "unrecorded"]

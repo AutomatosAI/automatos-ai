@@ -31,6 +31,7 @@ from core.models import WorkflowTemplate as WorkflowRecipe
 from core.models.workspaces import Workspace
 from core import editions
 from core.llm.providers import describe_usage_provider
+from core.workspaces.audit_route import records
 from config import config
 from services.llm_usage.reads import (
     ACTIVITY_SYNC_REQUEST_TYPE,
@@ -316,6 +317,7 @@ class OpenRouterKeyInfoResponse(BaseModel):
     response_model=OpenRouterSyncResponse,
     summary="Trigger OpenRouter activity sync",
 )
+@records("openrouter:usage_synced", "openrouter")
 async def sync_openrouter_activity(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),

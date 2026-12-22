@@ -41,6 +41,8 @@ from services.host_paths import as_host_path, is_absolute_host_path, relative_to
 from core.models.approval_grants import CLI_PERMISSION_MARKER, SUBJECT_BOARD_TASK
 from core.models.cli_hosts import CliHost, CliHostStatus
 from core.models.core import Agent, BoardTask
+from core.workspaces.audit import AuditService
+from core.workspaces.audit_capture import log_is_here
 from services.board_dispatcher import RUN_ID_KEY, claim_tasks, renew_lease
 from services.board_events import notify_board_event
 from services.cli_ticket_lane import SESSION_MODE_TERMINAL
@@ -2362,6 +2364,9 @@ def decide_session_permission(db: Session, task: BoardTask, request_id: str, app
         raise LookupError(f"no pending permission question {request_id}")
     task.runtime_ref = ref
     _close_hold_question(db, entry.get("grant_id"), approved, actor)
+    if log_is_here(db):
+        AuditService(db).add(task.workspace_id, None, "task:session_permission_answered", resource_type="task",
+                             resource_id=task.id, details={"approved": bool(approved)})
     db.commit()
     publish_canvas_events(task.workspace_id, [
         _canvas_envelope(task.workspace_id, "canvas.session.status", {

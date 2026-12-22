@@ -169,19 +169,20 @@ def _detach_telemetry_datasources(db: Session, cid: int, ws_str: Optional[str]) 
                     "WHERE feed_kind = 'datasource'"
                 ),
             )
-    if ws_str:
-        db.execute(
-            text(
-                "UPDATE telemetry_datasources SET credential_id = NULL "
-                "WHERE credential_id = :cid AND CAST(workspace_id AS TEXT) = :ws"
-            ),
-            {"cid": cid, "ws": ws_str},
-        )
-    else:
-        db.execute(
-            text("UPDATE telemetry_datasources SET credential_id = NULL WHERE credential_id = :cid"),
-            {"cid": cid},
-        )
+    with changes_to(db, "telemetry_datasources", credential_id=cid):
+        if ws_str:
+            db.execute(
+                text(
+                    "UPDATE telemetry_datasources SET credential_id = NULL "
+                    "WHERE credential_id = :cid AND CAST(workspace_id AS TEXT) = :ws"
+                ),
+                {"cid": cid, "ws": ws_str},
+            )
+        else:
+            db.execute(
+                text("UPDATE telemetry_datasources SET credential_id = NULL WHERE credential_id = :cid"),
+                {"cid": cid},
+            )
 
 
 def _delete_db_knowledge_sources_cascade(db: Session, cid: int, ws_str: Optional[str]) -> None:

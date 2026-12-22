@@ -319,7 +319,7 @@ WATCHED: Mapping[str, Watched] = MappingProxyType({
     ),
     # --- modules, models, looks and what else the workspace has switched on ---
     "workspace_modules": Watched(
-        "module", name="module_id", values=frozenset({"module_id", "is_on"}),
+        "module", name="module_id", key=("module_id", "workspace_id"), values=frozenset({"module_id", "is_on"}),
         quiet=frozenset({"records_exported_at", "records_export_started_at", "switched_on_at", "switched_off_at"}),
     ),
     "page_documents": Watched(
@@ -344,6 +344,14 @@ WATCHED: Mapping[str, Watched] = MappingProxyType({
         values=frozenset({"private_uploads", "members_may_choose", "install_role"}),
     ),
     "voice_profiles": Watched("voice", values=frozenset({"name", "provider", "is_default"})),
+    "business_profiles": Watched(
+        "business_profile", name="domain", values=frozenset({"domain", "archetype"}),
+        sizes=frozenset({"voice_notes", "sectors", "brands", "standards", "goals"}),
+        quiet=frozenset({"raw_map_urls", "selected_urls", "quality_findings", "draft_plan", "status"}),
+        progress=frozenset({
+            "archetype", "company_name", "sectors", "brands", "standards", "voice_notes", "goals",
+        }),
+    ),
     "workflows": Watched(
         "workflow", values=frozenset({"name", "status", "is_shared", "priority"}),
         sizes=frozenset({"description", "goal", "context"}),
@@ -361,6 +369,32 @@ WATCHED: Mapping[str, Watched] = MappingProxyType({
         "git_access", name="repo",
         values=frozenset({"repo", "allowed_branch_prefix", "allow_write", "allow_delete", "credential_id",
                           "expires_at", "revoked_at"}),
+    ),
+    # --- written only by SQL, with no model of their own (NO_MODEL) ---
+    "agent_scheduled_tasks": Watched(  # its description is the instruction the agent is given
+        "scheduled_task", name=None,
+        values=frozenset({"task_type", "schedule", "status", "target_agent_id", "deliver_as", "max_runs"}),
+        sizes=frozenset({"description"}),
+        quiet=frozenset({"run_count", "last_run_at", "next_run_at", "last_error"}), progress=frozenset({"status"}),
+    ),
+    "codegraph_projects": Watched(
+        "code_project", values=frozenset({"name", "source_type", "branch", "auto_reindex"}),
+        quiet=frozenset({
+            "status", "total_files", "total_symbols", "total_relationships", "language", "last_indexed",
+            "index_duration_seconds",
+        }),
+    ),
+    "agent_reports": Watched(
+        "report", name="title",
+        values=frozenset({"title", "report_type", "status", "grade", "agent_id", "file_type", "deleted_at"}),
+        sizes=frozenset({"summary", "grade_notes"}),
+        quiet=frozenset({"graded_by", "graded_at", "acknowledged_by", "file_size_bytes", "metrics"}),
+    ),
+    "deliverables": Watched(
+        "output", name="title",
+        values=frozenset({"title", "artifact_type", "source_type", "status", "agent_id", "file_type", "deleted_at"}),
+        sizes=frozenset({"summary"}),
+        quiet=frozenset({"file_size_bytes", "preview_url", "preview_type", "source_id", "agent_name", "extra"}),
     ),
     # --- what the whole install shares ---
     "skill_sources": Watched(
@@ -383,6 +417,7 @@ WATCHED: Mapping[str, Watched] = MappingProxyType({
         "theme_package", name="theme_id", values=frozenset({"theme_id", "version", "status", "reviewed", "source"}),
         quiet=frozenset({"scan_report", "scan_verdict"}),
     ),
+    "theme_review_events": Watched("theme_review", name="event", values=frozenset({"event", "package_id"})),
     "theme_revocations": Watched(
         "theme_revocation", name="theme_id", values=frozenset({"theme_id", "version_range", "level", "lifted_at"}),
         sizes=frozenset({"reason"}),
@@ -399,11 +434,15 @@ WATCHED: Mapping[str, Watched] = MappingProxyType({
     "system_configurations": Watched(
         "system_config", name="config_key", values=frozenset({"config_key", "is_active"}),
     ),
+    "system_prompt_test_cases": Watched(
+        "system_prompt_test", values=frozenset({"name", "deleted_at"}), sizes=frozenset({"expectation"}),
+    ),
     "system_prompt_versions": Watched(
         "system_prompt", name=None, item=Ref("system_prompts", "prompt_id", name="slug"),
         values=frozenset({"version_number", "status"}), sizes=frozenset({"content", "change_note"}),
     ),
 })
+NO_MODEL = frozenset({"agent_reports", "agent_scheduled_tasks", "codegraph_projects", "deliverables"})
 
 
-__all__ = ["STAMPS", "Ref", "WATCHED", "Watched"]
+__all__ = ["NO_MODEL", "STAMPS", "Ref", "WATCHED", "Watched"]

@@ -45,6 +45,7 @@ from core.database.database import get_db
 from core.llm import azure_deployments as azure
 from core.llm import own_server_models as own
 from core.models.core import LLMModel
+from services.model_rows_audit import ADDED, CHANGED, REMOVED, record_model
 from services.provider_access import callable_providers, own_key_slugs
 
 logger = logging.getLogger(__name__)
@@ -209,6 +210,7 @@ def add_deployment(
     values = added_values(db, body, model_id, base_model)
     try:
         row = own.add_row(db, workspace, azure.new_deployment_fields(model_id, values, workspace))
+        record_model(db, workspace, ADDED, row)
         db.commit()
         own.forget_deployment(workspace, azure.AZURE, model_id)  # named now: no "not named" kept
     except IntegrityError as clash:  # another add of this name to this workspace landed first
@@ -233,6 +235,7 @@ def change_deployment(
     _require_own_key(db, workspace)
     row = _named_row_or_404(db, model_row_id, workspace)
     apply_changes(db, row, body)
+    record_model(db, workspace, CHANGED, row)
     db.commit()
     own.forget_deployment(workspace, azure.AZURE, row.model_id)  # its window may have changed
     return _row_out(db, row, workspace)
@@ -253,6 +256,7 @@ def remove_deployment(
     users = own.agents_using(db, workspace, model_id, azure.AZURE)
     if users:
         raise HTTPException(status.HTTP_409_CONFLICT, own.in_use_sentence(model_id, users))
+    record_model(db, workspace, REMOVED, row)
     db.delete(row)
     db.commit()
     own.forget_deployment(workspace, azure.AZURE, model_id)

@@ -27,6 +27,7 @@ from core.models import (
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
+from core.workspaces.audit_capture import changes_to
 from api.agent_session_tools import AgentDetailResponse, agent_detail, reject_unknown_tool_groups, requested_groups, skill_gaps
 from services.dashboards.telemetry.agent_datasources import canonicalize_telemetry_datasources_configuration
 
@@ -1112,14 +1113,16 @@ def _delete_agent_return_tickets(db: Session, agent_id: int, workspace_id: Any) 
         {"agent_id": agent_id, "workspace_id": workspace_id},
     ).fetchall()
     if orphaned:
-        db.execute(
-            text(
-                "UPDATE board_tasks "
-                "SET status = 'inbox', assigned_agent_id = NULL, lease_until = NULL "
-                "WHERE id = ANY(:ids)"
-            ),
-            {"ids": [r.id for r in orphaned]},
-        )
+        ids = [r.id for r in orphaned]
+        with changes_to(db, "board_tasks", id=ids):
+            db.execute(
+                text(
+                    "UPDATE board_tasks "
+                    "SET status = 'inbox', assigned_agent_id = NULL, lease_until = NULL "
+                    "WHERE id = ANY(:ids)"
+                ),
+                {"ids": ids},
+            )
     return orphaned
 
 

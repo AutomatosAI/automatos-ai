@@ -23,6 +23,7 @@ from core.auth.dependencies import RequestContext
 from core.auth.super_admin import require_super_admin
 from api.memory_standing_rules import lists_the_viewers_rules
 from core.security.memory_audience import one_audience_only, shared_audience
+from core.workspaces.audit_route import records
 from services.memory_reader import caller_reads
 
 logger = logging.getLogger(__name__)
@@ -511,6 +512,7 @@ async def browse_memories(
 
 
 @admin_router.delete("/{memory_id}")
+@records("memory:deleted", "memory", id="memory_id")
 async def delete_memory(
     memory_id: str,
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -895,6 +897,7 @@ class ConsolidateRequest(BaseModel):
 
 
 @admin_router.post("/consolidate")
+@records("memory:consolidated", "memory")
 async def consolidate_memories(
     body: ConsolidateRequest,
     ctx: RequestContext = Depends(get_request_context_hybrid),

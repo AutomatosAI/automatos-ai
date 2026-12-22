@@ -370,12 +370,14 @@ async def test_a_code_exchanged_with_another_persons_install_id_leaves_their_row
     assert claimed_user_pk(await _resolve(paired.json()["token"])) == install.person
 
 
-def test_local_pairs_as_before_and_records_nothing(db_session, install, monkeypatch):
+def test_local_records_a_paired_phone_as_enterprise_does(db_session, install, monkeypatch):
+    """PRD-313: a phone can open the workspace in every edition, so its log says so in every edition."""
     _set_edition(monkeypatch, "local")
     client = _client(db_session, _operator_ctx(install))
 
     assert _pair_with(client, client.post(PAIRING_CODES).json()["code"]).status_code == 200
-    assert _audits(db_session, install.workspace_id) == []
+    assert [row.action for row in _audits(db_session, install.workspace_id)] == [
+        "device:pairing_code_created", "device:paired"]
 
 
 # --------------------------------------------------------------------------- the edition change
