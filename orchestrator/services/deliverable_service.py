@@ -900,20 +900,16 @@ class DeliverableService:
                    AND heartbeat_result_id IS NOT NULL
                    AND deleted_at          IS NULL
             )
-            UPDATE agent_reports
-               SET deleted_at = NOW(), updated_at = NOW()
-             WHERE id IN (SELECT id FROM ranked WHERE rn > :keep)
-            RETURNING id
+            SELECT id FROM ranked WHERE rn > :keep
         """)
-        with changes_to(self.db, "agent_reports", workspace_id=str(self.workspace_id), deleted_at=None):
-            result = self.db.execute(
-                rank_sql,
-                {
-                    "workspace_id": str(self.workspace_id),
-                    "keep": keep_per_agent,
-                },
-            )
-        return [str(r.id) for r in result.fetchall()]
+        old = self.db.execute(
+            rank_sql,
+            {
+                "workspace_id": str(self.workspace_id),
+                "keep": keep_per_agent,
+            },
+        ).scalars().all()
+        return self._soft_delete("agent_reports", old)
 
     def _prune_old_deliverables(self, source_type: str, keep_per_agent: int) -> list[str]:
         """Soft-delete deliverables of source_type beyond keep_per_agent per agent.
@@ -932,21 +928,29 @@ class DeliverableService:
                    AND source_type  = :source_type
                    AND deleted_at   IS NULL
             )
-            UPDATE deliverables
-               SET deleted_at = NOW(), updated_at = NOW()
-             WHERE id IN (SELECT id FROM ranked WHERE rn > :keep)
-            RETURNING id
+            SELECT id FROM ranked WHERE rn > :keep
         """)
-        with changes_to(self.db, "deliverables", workspace_id=str(self.workspace_id), deleted_at=None):
-            result = self.db.execute(
-                rank_sql,
-                {
-                    "workspace_id": str(self.workspace_id),
-                    "source_type": source_type,
-                    "keep": keep_per_agent,
-                },
-            )
-        return [str(r.id) for r in result.fetchall()]
+        old = self.db.execute(
+            rank_sql,
+            {
+                "workspace_id": str(self.workspace_id),
+                "source_type": source_type,
+                "keep": keep_per_agent,
+            },
+        ).scalars().all()
+        return self._soft_delete("deliverables", old)
+
+    def _soft_delete(self, table: str, ids: list) -> list[str]:
+        """Mark the rows deleted and record each one; the ids of those that were not already."""
+        if not ids:
+            return []
+        with changes_to(self.db, table, id=ids):
+            gone = self.db.execute(
+                text(f"UPDATE {table} SET deleted_at = NOW(), updated_at = NOW() "  # noqa: S608 — one of two names
+                     "WHERE CAST(id AS text) = ANY(:ids) AND deleted_at IS NULL RETURNING id"),
+                {"ids": [str(each) for each in ids]},
+            ).scalars().all()
+        return [str(each) for each in gone]
 
     # ------------------------------------------------------------------
     # helpers

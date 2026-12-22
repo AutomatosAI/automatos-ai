@@ -29,12 +29,15 @@ from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from core.models.workspaces import Workspace
 from core.utils.background_tasks import on_the_event_loop
+from core.workspaces.audit import AuditService
+from core.workspaces.audit_actor import ACTOR_SYSTEM
 from services.shopify_sync_state import ORDERS_SYNC, PRODUCT_SYNC, stored_sync_state
 from config import config
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/shopify", tags=["Shopify Integration"])
+STORE_CONNECTED = "workspace:store_connected"
 
 
 # ── At-rest secret encryption (F058) ─────────────────────────────────
@@ -216,6 +219,9 @@ def connect_shopify_store(
 
     from sqlalchemy.orm.attributes import flag_modified
     flag_modified(workspace, "settings")
+    # The store's own system calls this, so nobody is signed in and a settings change is taken for one of its steps.
+    AuditService(db).add(workspace.id, None, STORE_CONNECTED, actor_type=ACTOR_SYSTEM, resource_type="workspace",
+                         resource_id=workspace.id, resource_name=workspace.name, details={"shop": request.shop_domain})
     db.commit()
 
     logger.info("Stored Shopify credentials for workspace %s", workspace.id)

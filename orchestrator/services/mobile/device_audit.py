@@ -29,6 +29,7 @@ DEVICE_RESOURCE = "mobile_device"
 PUSH_CONSENT_RESOURCE = "push_consent"
 PAIRING_CODE_CREATED = "device:pairing_code_created"
 DEVICE_PAIRED = "device:paired"
+DEVICE_REGISTERED = "device:registered"
 DEVICE_REVOKED = "device:revoked"
 PUSH_CONSENT_CHANGED = "push:consent_changed"
 # Why a device was revoked: by a person (its own, or a workspace owner or admin); by an install admin
@@ -59,6 +60,7 @@ def stage(db: Session, *, action: str, workspace_id: Any, actor: Optional[int], 
 
 __all__ = [
     "DEVICE_PAIRED",
+    "DEVICE_REGISTERED",
     "DEVICE_RESOURCE",
     "DEVICE_REVOKED",
     "PAIRING_CODE_CREATED",

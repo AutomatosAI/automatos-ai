@@ -43,6 +43,7 @@ from core.auth.workspace_permission import (
     may_see_webhook_address, require_workspace_permission, workspace_permission_granted,
 )
 from core.llm.defaults import get_default_model_config
+from core.workspaces.audit_route import records
 from core.seeds.seed_auto_agent import (
     _PERSONALITY_BASE_VOICES,
     compose_persona_with_doctrine,
@@ -249,6 +250,8 @@ class OnboardingResetRequest(BaseModel):
 
 
 @router.post("/current/onboarding/reset")
+@records("workspace:onboarding_reset", "workspace", id="ctx.workspace_id", attempts=True,
+         details=["payload.reset_trial", "payload.wipe_built", "payload.wipe_credentials"])
 def reset_current_onboarding(
     payload: OnboardingResetRequest = Body(default_factory=OnboardingResetRequest),
     ctx: RequestContext = Depends(get_request_context_hybrid),
