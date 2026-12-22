@@ -10,10 +10,15 @@
  * frame draws no Save bar. Two reads, `GET /api/themes/installed` and `GET /api/themes/settings`: until both answer
  * the loading shape, and when one fails the failed card with Retry, never an empty list. An editor or viewer reads
  * the list and every value as words, with no install, update, remove, default or settings control (D29).
+ *
+ * PRD-315 1.15: the cards of the main column open and close. They start closed, each with a line that says its
+ * values, and come back as they were left.
  */
 import { SectionFrame, SideCard } from '@/components/settings/parts/section-frame'
 import type { LoadingCards } from '@/components/settings/parts/section-frame'
 import { sectionReadOf } from '@/components/settings/parts/section-read'
+import { OpenCloseAll } from '@/components/settings/parts/settings-card'
+import { useCardState } from '@/components/settings/parts/use-card-state'
 import type { SectionBodyProps } from '@/components/settings/shell/section-bodies'
 import { InstallTheme } from '@/components/settings/themes/install-theme'
 import { MEMBERS_SEE_ONLY } from '@/components/settings/themes/theme-labels'
@@ -29,6 +34,12 @@ import { useThemeSettingsSave } from './use-theme-settings-save'
 const LOADING_CARDS: LoadingCards = { main: 2, side: 2 }
 const OWNER_ROLE = 'owner'
 
+const KEPT_AS = 'settings.themes'
+const INSTALLED_CARD = 'installed'
+const SETTINGS_CARD = 'settings'
+const PINS_CARD = 'pins'
+const CARD_IDS: readonly string[] = [INSTALLED_CARD, SETTINGS_CARD, PINS_CARD]
+
 interface ThemesColumnProps {
   readonly installs: readonly InstalledTheme[]
   readonly settings: ThemeSettings
@@ -38,11 +49,15 @@ interface ThemesColumnProps {
 function ThemesMain({ installs, settings, readOnly }: ThemesColumnProps) {
   const save = useThemeSettingsSave()
   const isOwner = useWorkspace().workspace?.role === OWNER_ROLE
+  const cards = useCardState(CARD_IDS, 'closed', KEPT_AS)
   return (
     <>
-      <InstalledCard installs={installs} settings={settings} readOnly={readOnly} />
-      <WorkspaceSettingsCard settings={settings} readOnly={readOnly} isOwner={isOwner} save={save} />
-      <PinsCard settings={settings} installs={installs} readOnly={readOnly} save={save} />
+      <OpenCloseAll cards={cards} />
+      <InstalledCard installs={installs} settings={settings} readOnly={readOnly} opening={cards.bind(INSTALLED_CARD)} />
+      <WorkspaceSettingsCard
+        settings={settings} readOnly={readOnly} isOwner={isOwner} save={save} opening={cards.bind(SETTINGS_CARD)}
+      />
+      <PinsCard settings={settings} installs={installs} readOnly={readOnly} save={save} opening={cards.bind(PINS_CARD)} />
     </>
   )
 }

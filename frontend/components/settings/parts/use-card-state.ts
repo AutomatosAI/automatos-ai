@@ -14,6 +14,8 @@ import useLocalStorageState from 'use-local-storage-state'
 
 /** How a section's cards start. */
 export type CardsStart = 'open' | 'closed'
+/** The same start for every card, or a start per card (a card that needs a person's attention starts open). */
+export type CardsStartOf = CardsStart | ((id: string) => CardsStart)
 
 /** What `SettingsCard` takes to open and close. */
 export interface CardOpening {
@@ -66,14 +68,14 @@ function allSet(previous: Chosen, ids: readonly string[], open: boolean): Chosen
 
 /**
  * @param ids     The cards that open and close; Open all and Close all act on these.
- * @param start   How they start, before the person chooses.
+ * @param start   How they start, before the person chooses. A function given here must keep its identity.
  * @param keptAs  The page's name to keep the choice under in this browser, for example `settings.models`.
  */
-export function useCardState(ids: readonly string[], start: CardsStart, keptAs?: string): CardState {
+export function useCardState(ids: readonly string[], start: CardsStartOf, keptAs?: string): CardState {
   const [chosen, change] = useChosen(keptAs)
-  const startsOpen = start === 'open'
   return useMemo(() => {
-    const isOpen = (id: string) => chosen[id] ?? startsOpen
+    const startsOpen = (id: string) => (typeof start === 'function' ? start(id) : start) === 'open'
+    const isOpen = (id: string) => chosen[id] ?? startsOpen(id)
     const setOpen = (id: string, open: boolean) => change((previous) => ({ ...previous, [id]: open }))
     return {
       isOpen,
@@ -82,5 +84,5 @@ export function useCardState(ids: readonly string[], start: CardsStart, keptAs?:
       closeAll: () => change((previous) => allSet(previous, ids, false)),
       bind: (id: string) => ({ open: isOpen(id), onOpenChange: (open: boolean) => setOpen(id, open) }),
     }
-  }, [chosen, change, startsOpen, ids])
+  }, [chosen, change, start, ids])
 }

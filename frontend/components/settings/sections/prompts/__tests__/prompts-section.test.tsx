@@ -7,7 +7,9 @@
  * - Make live shows the latest run on that version (or says there is none) and needs a reason of at most
  *   REASON_MAX_CHARS; Roll back sends the chosen version; Compare marks removed and added lines;
  * - Test shows the estimate before a run starts; a failed run says its sentence; `?prompt=&run=` opens both;
- * - test cases are added and deleted (Delete asks first); nothing about scoring is drawn.
+ * - test cases are added and deleted (Delete asks first); nothing about scoring is drawn;
+ * - an opened prompt's versions and test cases open and close (PRD-315 1.15), and a long list shows its first prompts,
+ *   then Show more (PRD-315 1.16).
  */
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -36,6 +38,8 @@ vi.mock('next/link', () => ({
 }))
 
 import { SECTION_LEAVE_DIALOG_TEST_ID, SECTION_SAVE_BAR_TEST_ID } from '@/components/settings/parts/section-frame'
+import { LIST_PAGE_SIZE } from '@/components/settings/parts/show-more'
+import { openCardsKey } from '@/components/settings/parts/use-card-state'
 import { PromptsSection } from '../prompts-section'
 import {
   CASE, CHANGES, COMPARISON, DRAFT_TEXT, ESTIMATE, IDENTITY, LIVE_RETEST, OPERATOR_NAME, ROUTER, RUN_DONE, liveRetestRun,
@@ -80,12 +84,19 @@ function renderSection({ search = '', extra }: { search?: string; extra?: ReactN
   )
 }
 
+/** The opened prompt as a person who opened its cards left it: they start closed. */
+function leaveCardsOpen() {
+  window.localStorage.setItem(openCardsKey('settings.prompts'), JSON.stringify({ versions: true, cases: true }))
+}
+
 async function openIdentity(extra?: ReactNode) {
   renderSection({ search: 'prompt=auto-identity', extra })
   return within(await screen.findByTestId('prompt-actions'))
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
+  leaveCardsOpen()
   Object.values(api).forEach((fn) => fn.mockReset())
   nav.replace.mockReset()
   nav.push.mockReset()
@@ -122,6 +133,25 @@ describe('the list', () => {
     api.listPrompts.mockResolvedValue([IDENTITY])
     fireEvent.click(within(failed).getByRole('button', { name: 'Retry' }))
     expect(await screen.findByTestId('prompt-auto-identity')).toBeInTheDocument()
+  })
+
+  it('shows its first prompts, then Show more with how many there are (PRD-315 1.16)', async () => {
+    const total = LIST_PAGE_SIZE + 2
+    api.listPrompts.mockResolvedValue(Array.from({ length: total }, (_, index) => ({ ...ROUTER, id: `n${index}`, slug: `prompt-${index}` })))
+    renderSection()
+    await screen.findByTestId('prompt-prompt-0')
+    expect(screen.queryByTestId(`prompt-prompt-${total - 1}`)).not.toBeInTheDocument()
+    expect(screen.getByTestId('prompts-more')).toHaveTextContent(`${LIST_PAGE_SIZE} of ${total} shown`)
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }))
+    expect(screen.getByTestId(`prompt-prompt-${total - 1}`)).toBeInTheDocument()
+    expect(screen.queryByTestId('prompts-more')).not.toBeInTheDocument()
+  })
+
+  it('opens a prompt past the first ones by its address (PRD-315 1.16)', async () => {
+    const many = Array.from({ length: LIST_PAGE_SIZE }, (_, index) => ({ ...ROUTER, id: `n${index}`, slug: `prompt-${index}` }))
+    api.listPrompts.mockResolvedValue([...many, IDENTITY])
+    renderSection({ search: 'prompt=auto-identity' })
+    expect(await screen.findByTestId('prompt-open-auto-identity')).toBeInTheDocument()
   })
 
   it('says an unknown prompt was not found and shows the list', async () => {
@@ -199,6 +229,48 @@ describe('an opened prompt', () => {
     const link = await runs.findByRole('link', { name: /Version 12, live/ })
     expect(link).toHaveTextContent('by the system')
     expect(link).toHaveAttribute('href', '/settings/prompts?prompt=auto-identity&run=r2')
+  })
+})
+
+describe('an opened prompt, its cards that open and close (PRD-315 1.15)', () => {
+  const header = (card: string) => within(screen.getByTestId(card)).getAllByRole('button')[0]
+  const isOpen = (card: string) => header(card).getAttribute('aria-expanded') === 'true'
+  const summaryOf = (card: string) => within(screen.getByTestId(card)).getByTestId('card-summary')
+
+  beforeEach(() => window.localStorage.clear())
+
+  it('starts with the text open, and the versions and the test cases closed, each saying what it holds', async () => {
+    await openIdentity()
+    expect(screen.getByLabelText('Text')).toBeVisible()
+    expect([isOpen('prompt-versions'), isOpen('prompt-cases')]).toEqual([false, false])
+    expect(summaryOf('prompt-versions')).toHaveTextContent('3 versions, version 12 live')
+    await waitFor(() => expect(summaryOf('prompt-cases')).toHaveTextContent('1 case'))
+  })
+
+  it('draws Compare open when it is asked for', async () => {
+    const actions = await openIdentity()
+    fireEvent.click(actions.getByRole('button', { name: 'Compare' }))
+    expect(await screen.findByTestId('diff-base')).toBeVisible()
+  })
+
+  it('comes back as it was left, for the next prompt too (PRD-315 1.10)', async () => {
+    await openIdentity()
+    fireEvent.click(header('prompt-versions'))
+    cleanup()
+    renderSection({ search: 'prompt=routing-classifier' })
+    await screen.findByTestId('prompt-actions')
+    expect([isOpen('prompt-versions'), isOpen('prompt-cases')]).toEqual([true, false])
+  })
+
+  it('marks the closed test cases while one is being written, and keeps what was typed', async () => {
+    await openIdentity()
+    fireEvent.click(header('prompt-cases'))
+    fireEvent.click(await screen.findByRole('button', { name: 'Add a case' }))
+    fireEvent.change(within(screen.getByTestId('test-case-form')).getByLabelText('Name'), { target: { value: 'Opening hours' } })
+    fireEvent.click(header('prompt-cases'))
+    expect(isOpen('prompt-cases')).toBe(false)
+    expect(within(screen.getByTestId('prompt-cases')).getByText('Unsaved')).toBeInTheDocument()
+    expect(within(screen.getByTestId('test-case-form')).getByLabelText('Name')).toHaveValue('Opening hours')
   })
 })
 

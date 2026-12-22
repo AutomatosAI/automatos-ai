@@ -11,6 +11,8 @@
  * the list says it is checking, and a read that failed (`error`) gets one line in its place. A check over the server's limit is refused with checked_recently and
  * the list says "Checked a moment ago"; any other refusal gets one line. The newest answer is the
  * one shown. Each row reads as one sentence: "Calendar: needs setup. Connect calendar."
+ *
+ * It draws its own frame and title unless `framed` is false, for a caller whose card already has both.
  */
 import Link from 'next/link'
 import { useId } from 'react'
@@ -39,6 +41,8 @@ export interface ReadinessListProps {
   readonly error?: unknown
   /** Rows only the client knows (the browser's microphone and speech), drawn after the server's. */
   readonly clientItems?: readonly ReadinessItem[]
+  /** Draws the card's border and its title; false inside a card that has its own. */
+  readonly framed?: boolean
   readonly className?: string
 }
 
@@ -119,15 +123,15 @@ function CheckAgain({ check }: { readonly check: ReadinessCheck }) {
 }
 
 /** The items Auto depends on, each with its state and fix, and Check again. */
-export function ReadinessList({ readiness, error, clientItems = [], className }: ReadinessListProps) {
+export function ReadinessList({ readiness, error, clientItems = [], framed = true, className }: ReadinessListProps) {
   const check = useCheckReadiness()
   const shown = newestReadiness(readiness, check.data)
   const items = shown ? [...shown.items, ...clientItems] : []
   const failed = shown === null && error ? refusedLine(error) : null
   const checking = (shown === null && failed === null) || check.isLoading
   return (
-    <section aria-label={READINESS_TITLE} aria-busy={checking} className={cn(CARD_CLASS, ENTRANCE_CLASS, 'space-y-3', className)}>
-      <Eyebrow>{READINESS_TITLE}</Eyebrow>
+    <section aria-label={READINESS_TITLE} aria-busy={checking} className={cn(framed && [CARD_CLASS, ENTRANCE_CLASS], 'space-y-3', className)}>
+      {framed ? <Eyebrow>{READINESS_TITLE}</Eyebrow> : null}
       {failed ? (
         <p role="alert" className="text-sm text-[hsl(var(--destructive))]">
           {failed}

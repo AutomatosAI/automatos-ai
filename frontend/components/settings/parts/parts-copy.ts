@@ -17,6 +17,12 @@ export function resetLabel(label: string): string {
 export const OPEN_ALL = 'Open all'
 export const CLOSE_ALL = 'Close all'
 
+/** Under a list that shows its first rows. */
+export const SHOW_MORE = 'Show more'
+export function shownOf(shown: number, total: number): string {
+  return `${shown} of ${total} shown`
+}
+
 /** Where a value comes from (§4.6): one chip per row. */
 export type ValueSource = 'default' | 'set_here' | 'environment'
 

@@ -80,7 +80,9 @@ import { OWN_SERVER_LABEL } from '@/components/settings/own-server/own-server-ty
 import { UNLOCKED_MODEL_POLICY, modelPolicyNoticeText } from '@/lib/api/model-policy'
 import type { ModelPolicy } from '@/lib/api/model-policy'
 import { LIST_NEVER_UPDATED, autoModelsMoved } from '../copy'
-import { INSTALL_ROWS, KEPT_REASON, REGISTRY, policy, renderModels, routeReads, row, savedKey, withRow, withRows } from './models-world'
+import {
+  INSTALL_ROWS, KEPT_REASON, REGISTRY, actionButtons, openModels, policy, routeReads, row, savedKey, withRow, withRows,
+} from './models-world'
 import type { World } from './models-world'
 
 function setWorld(world: World = {}, rows: typeof INSTALL_ROWS = INSTALL_ROWS) {
@@ -100,6 +102,7 @@ function saveBar() {
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
   Object.values(api).forEach((fn) => fn.mockReset())
   Object.values(settingsApi).forEach((fn) => fn.mockReset())
   policyApi.fetchModelPolicyResult.mockReset()
@@ -115,19 +118,19 @@ afterEach(() => {
 describe('Settings → Models, the operator’s cards', () => {
   it('gives an operator who only reads this workspace working install cards, and read-only workspace cards', async () => {
     setWorld()
-    renderModels(true, true)
+    await openModels(true, true)
     const rerank = await part('rerank-switch')
     expect(rerank.getByRole('switch')).not.toBeDisabled()
     const auto = await part('install-card-orchestrator_llm')
     fireEvent.change(auto.getByLabelText('Temperature'), { target: { value: '0.9' } })
     expect(saveBar()).not.toBeNull()
-    expect(within(screen.getByTestId('provider-cards')).queryAllByRole('button')).toHaveLength(0)
+    expect(actionButtons(screen.getByTestId('provider-cards'))).toHaveLength(0)
   })
 
   it('saves a workspace key on its own, and the section’s Save sends the install rows without it', async () => {
     setWorld()
     api.post.mockResolvedValue(savedKey(9, 'openai'))
-    renderModels(true)
+    await openModels(true)
     const auto = await part('install-card-orchestrator_llm')
     fireEvent.change(auto.getByLabelText('Temperature'), { target: { value: '0.9' } })
     const blocks = await screen.findAllByTestId('provider-block')
@@ -145,7 +148,7 @@ describe('Settings → Models, the operator’s cards', () => {
   it('saves the reranking switch at once, alone, and sends the Cohere key to the install’s key route', async () => {
     setWorld({ installStatus: { openai: { configured: true } } })
     api.put.mockResolvedValue({})
-    renderModels(true)
+    await openModels(true)
     const rerank = await part('rerank-switch')
     await act(async () => { fireEvent.click(rerank.getByRole('switch')) })
     expect(settingsApi.bulkUpdateSettings).toHaveBeenCalledWith([{ id: 32, value: 'false', set_here: true }])
@@ -159,7 +162,7 @@ describe('Settings → Models, the operator’s cards', () => {
 
   it('offers Reset on a row set here, and none on a row the environment holds', async () => {
     setWorld()
-    renderModels(true)
+    await openModels(true)
     const here = await part('install-row-orchestrator_llm-max_tokens')
     expect(here.getByTestId('source-chip-set_here')).toBeInTheDocument()
     await act(async () => { fireEvent.click(here.getByRole('button', { name: 'Reset Max tokens' })) })
@@ -172,7 +175,7 @@ describe('Settings → Models, the operator’s cards', () => {
 
   it('asks before leaving the section with an unsaved install row', async () => {
     setWorld()
-    renderModels(true, false, <a href="/settings/socials">Socials</a>)
+    await openModels(true, false, <a href="/settings/socials">Socials</a>)
     const auto = await part('install-card-orchestrator_llm')
     fireEvent.change(auto.getByLabelText('Temperature'), { target: { value: '0.9' } })
     fireEvent.click(screen.getByText('Socials'))
@@ -182,7 +185,7 @@ describe('Settings → Models, the operator’s cards', () => {
   it('a failed read of the install’s rows fails only those cards, with Retry', async () => {
     setWorld()
     settingsApi.getSettingsByCategory.mockRejectedValue(new Error('down'))
-    renderModels(true)
+    await openModels(true)
     const failed = await part('install-rows-failed')
     expect(failed.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
     expect(screen.getByTestId('provider-cards')).toBeInTheDocument()
@@ -195,7 +198,7 @@ describe('Settings → Models, the operator’s cards', () => {
   it('under the install’s lock without the facts, every install key reads the lock’s own sentence', async () => {
     const lock = { ...UNLOCKED_MODEL_POLICY, locked: true, provider: 'own_server', provider_label: OWN_SERVER_LABEL, host: 'http://gpu.example:8000' }
     setWorld({ policy: lock })
-    renderModels(true)
+    await openModels(true)
     for (const slug of ['openai', 'anthropic']) {
       const key = await part(`install-key-${slug}`)
       expect(key.getByTestId('setting-row-locked')).toHaveTextContent(modelPolicyNoticeText(lock))
@@ -206,7 +209,7 @@ describe('Settings → Models, the operator’s cards', () => {
 
   it('draws a locked install key with the server’s reason, and still draws it', async () => {
     setWorld({ policy: policy({ install_keys: KEPT_REASON }) })
-    renderModels(true)
+    await openModels(true)
     const openai = await part('install-key-openai')
     expect(openai.getByTestId('setting-row-locked')).toHaveTextContent(KEPT_REASON)
     expect(openai.queryByRole('button', { name: 'Replace' })).toBeNull()
@@ -220,7 +223,7 @@ async function save() {
 describe('Settings → Models, the install’s rows as Save sends them (D24)', () => {
   it('a row typed back to the value it shows, while it is not set here, is sent as set here; untouched rows are not', async () => {
     setWorld()
-    renderModels(true)
+    await openModels(true)
     const auto = await part('install-card-orchestrator_llm')
     fireEvent.change(auto.getByLabelText('Temperature'), { target: { value: '' } })
     fireEvent.change(auto.getByLabelText('Temperature'), { target: { value: '0.7' } })
@@ -232,7 +235,7 @@ describe('Settings → Models, the install’s rows as Save sends them (D24)', (
 
   it('a tier’s model is picked, not typed, and the pick sends its provider and model rows together', async () => {
     setWorld()
-    renderModels(true)
+    await openModels(true)
     const auto = await part('install-card-orchestrator_llm')
     expect(auto.queryAllByRole('combobox')).toHaveLength(0)
     expect(auto.queryAllByRole('textbox')).toHaveLength(0)
@@ -249,7 +252,7 @@ describe('Settings → Models, the install’s rows as Save sends them (D24)', (
 
   it('says how many Auto agents moved with a new platform default for Auto', async () => {
     setWorld()
-    renderModels(true)
+    await openModels(true)
     settingsApi.bulkUpdateSettings.mockResolvedValue({ message: 'ok', settings: [], auto_models: { moved: 2 } })
     const auto = await part('install-card-orchestrator_llm')
     fireEvent.click(auto.getByRole('button', { name: 'Pick Model' }))
@@ -259,7 +262,7 @@ describe('Settings → Models, the install’s rows as Save sends them (D24)', (
 
   it('Reset on a tier’s model set here resets its model row, then its provider row', async () => {
     setWorld({}, withRow(INSTALL_ROWS, 'orchestrator_llm', 'model', { value: 'model-x', source: 'here' }))
-    renderModels(true)
+    await openModels(true)
     const model = await part('install-row-orchestrator_llm-model')
     await act(async () => { fireEvent.click(model.getByRole('button', { name: 'Reset Model' })) })
     expect(settingsApi.resetSetting.mock.calls).toEqual([['orchestrator_llm', 'model'], ['orchestrator_llm', 'provider']])
@@ -271,7 +274,7 @@ describe('Settings → Models, the install’s rows as Save sends them (D24)', (
       row(25, 'system_llm', 'frequency_penalty', '0.5', '0', { label: 'Frequency penalty', valueType: 'float' }),
     ]
     setWorld({}, withRows(INSTALL_ROWS, 'system_llm', extra))
-    renderModels(true)
+    await openModels(true)
     const system = await part('install-card-system_llm')
     expect(system.queryByText('Top P')).toBeNull()
     expect(system.queryByText('Frequency penalty')).toBeNull()
@@ -293,21 +296,21 @@ describe('Settings → Models, the embeddings provider', () => {
 
   it('offers the server’s choices, your own model server by its name', async () => {
     setWorld({}, withRow(INSTALL_ROWS, 'embeddings', 'provider', { validation_rules: OPTIONS }))
-    renderModels(true)
+    await openModels(true)
     const provider = await part('install-row-embeddings-provider')
     expect(optionTexts(provider.getByRole('combobox'))).toEqual(['openai', 'bedrock', OWN_SERVER_LABEL])
   })
 
   it('keeps a stored choice the list no longer has', async () => {
     setWorld({}, withRow(INSTALL_ROWS, 'embeddings', 'provider', { value: 'cohere', validation_rules: OPTIONS }))
-    renderModels(true)
+    await openModels(true)
     const provider = await part('install-row-embeddings-provider')
     expect(optionTexts(provider.getByRole('combobox'))).toEqual(['cohere', 'openai', 'bedrock', OWN_SERVER_LABEL])
   })
 
   it('reads your own model server by its name when it is the stored choice', async () => {
     setWorld({}, withRow(INSTALL_ROWS, 'embeddings', 'provider', { value: 'own_server', validation_rules: OPTIONS }))
-    renderModels(true)
+    await openModels(true)
     const provider = await part('install-row-embeddings-provider')
     expect(provider.getByRole('combobox')).toHaveValue('own_server')
     expect(provider.getByRole('option', { name: OWN_SERVER_LABEL })).toBeInTheDocument()
@@ -317,7 +320,7 @@ describe('Settings → Models, the embeddings provider', () => {
 describe('Settings → Models, the operator’s other cards', () => {
   it('marks each card as the whole install’s', async () => {
     setWorld()
-    renderModels(true)
+    await openModels(true)
     const embeddings = await part('install-card-embeddings')
     expect(embeddings.getByTestId('install-chip')).toBeInTheDocument()
   })
@@ -326,7 +329,7 @@ describe('Settings → Models, the operator’s other cards', () => {
     summary.current = { ...answer([], null), syncable: ['anthropic'], provider_labels: { anthropic: 'Anthropic' } }
     setWorld()
     api.post.mockResolvedValue({})
-    renderModels(true)
+    await openModels(true)
     const anthropic = await part('model-list-anthropic')
     await act(async () => { fireEvent.click(anthropic.getByRole('button', { name: 'Update the list for Anthropic' })) })
     expect(api.post).toHaveBeenCalledWith('/api/marketplace/llm/sync/anthropic')
@@ -336,7 +339,7 @@ describe('Settings → Models, the operator’s other cards', () => {
 
   it('draws the install’s Azure deployments in their own card', async () => {
     setWorld()
-    renderModels(true)
+    await openModels(true)
     const azure = await part('install-azure-card')
     expect(azure.getByTestId('azure-install')).toBeInTheDocument()
   })
@@ -344,7 +347,7 @@ describe('Settings → Models, the operator’s other cards', () => {
   it('draws every provider that may hold an install key, and saves one to the install’s key route', async () => {
     setWorld()
     api.put.mockResolvedValue({})
-    renderModels(true)
+    await openModels(true)
     expect(await screen.findByTestId('install-key-openai')).toBeInTheDocument()
     const anthropic = await part('install-key-anthropic')
     fireEvent.change(anthropic.getByLabelText('New value for Anthropic'), { target: { value: 'typed-anthropic-value' } })
@@ -356,7 +359,7 @@ describe('Settings → Models, the operator’s other cards', () => {
 describe('Settings → Models, removing an install key', () => {
   it('says beside a set key which workspaces lose the provider when it is removed, and nothing on a key not set', async () => {
     setWorld()
-    renderModels(true)
+    await openModels(true)
     const openai = await part('install-key-openai')
     expect(openai.getByText(/every workspace that has no key of its own for it/)).toBeInTheDocument()
     const anthropic = await part('install-key-anthropic')
@@ -365,7 +368,7 @@ describe('Settings → Models, removing an install key', () => {
 
   it('asks before removing a set key, and the question says which workspaces lose the provider', async () => {
     setWorld()
-    renderModels(true)
+    await openModels(true)
     const openai = await part('install-key-openai')
     fireEvent.click(openai.getByRole('button', { name: 'Remove' }))
     const question = within(screen.getByTestId('remove-secret-confirm'))
@@ -383,7 +386,7 @@ describe('Settings → Models, the tiers under the install’s model lock', () =
 
   it('holds the embeddings provider and model at the lock’s, locked with the reason, and says so on every tier', async () => {
     setWorld({ policy: LOCK }, ROWS)
-    renderModels(true)
+    await openModels(true)
     for (const key of ['provider', 'model']) {
       const locked = await part(`install-row-embeddings-${key}`)
       expect(locked.getByTestId('setting-row-locked')).toHaveTextContent(FIXED)
@@ -399,7 +402,7 @@ describe('Settings → Models, the tiers under the install’s model lock', () =
 
   it('leaves the embeddings provider and model free, with no notice, when the install is not locked', async () => {
     setWorld({}, ROWS)
-    renderModels(true)
+    await openModels(true)
     const model = await part('install-row-embeddings-model')
     expect(model.getByRole('textbox')).toHaveValue('fake-embed-other')
     expect(model.queryByTestId('setting-row-locked')).toBeNull()
@@ -412,7 +415,7 @@ describe('Settings → Models, typing while a save is out', () => {
     setWorld()
     let finish: () => void = () => undefined
     settingsApi.bulkUpdateSettings.mockReturnValue(new Promise((resolve) => { finish = () => resolve({ message: 'ok', settings: [] }) }))
-    renderModels(true)
+    await openModels(true)
     const auto = await part('install-card-orchestrator_llm')
     fireEvent.change(auto.getByLabelText('Temperature'), { target: { value: '0.9' } })
     await save()

@@ -4,7 +4,8 @@
  * PRD-287 US-204 and US-307 — one scope's deployments in the Azure OpenAI block: the list, "Name a
  * deployment", Change and Remove. A refusal (a name already named, no own key, an install that cannot call
  * Azure, a removal while agents use it) is shown in the server's own sentence. Where the list may not be
- * changed (a workspace not on its own Azure key), it is drawn without actions, with `notice` saying why.
+ * changed (a workspace not on its own Azure key), it is drawn without actions, with `notice` saying why. In a card
+ * that already carries its title, it is given none, so nothing is said twice (PRD-315 1.8).
  */
 import { useState } from 'react'
 import { toast } from 'sonner'
@@ -21,11 +22,14 @@ import { useAzureDeployments } from './use-azure-deployments'
 
 export interface AzureDeploymentsProps {
   scope: DeploymentScope
-  title: string
-  description: string
+  /** The list's own heading and line; left out where the card around it carries them. */
+  title?: string
+  description?: string
   writable: boolean
   /** Why the list cannot be changed here, when it cannot. */
   notice?: string | null
+  /** Told whether the form holds something typed and not saved. Pass a stable function. */
+  onTyped?: (typed: boolean) => void
 }
 
 function useDeploymentActions(scope: DeploymentScope) {
@@ -58,15 +62,17 @@ function useDeploymentActions(scope: DeploymentScope) {
   return { api, target, refusal, open, save, remove }
 }
 
-export function AzureDeployments({ scope, title, description, writable, notice = null }: AzureDeploymentsProps) {
+export function AzureDeployments({ scope, title, description, writable, notice = null, onTyped }: AzureDeploymentsProps) {
   const { api, target, refusal, open, save, remove } = useDeploymentActions(scope)
   const { list } = api
   return (
     <section className="space-y-2" data-testid={`azure-deployments-${scope}`}>
-      <div>
-        <h4 className="text-sm font-medium">{title}</h4>
-        <p className="text-xs text-muted-foreground">{description}</p>
-      </div>
+      {title && (
+        <div>
+          <h4 className="text-sm font-medium">{title}</h4>
+          {description && <p className="text-xs text-muted-foreground">{description}</p>}
+        </div>
+      )}
       {notice && <p className="text-xs text-muted-foreground" data-testid="deployments-notice">{notice}</p>}
       {refusal && <p role="alert" className="text-sm text-destructive" data-testid="deployments-refusal">{refusal}</p>}
       {list.isLoading && <p className="text-sm text-muted-foreground">{LOADING_DEPLOYMENTS}</p>}
@@ -82,7 +88,7 @@ export function AzureDeployments({ scope, title, description, writable, notice =
       )}
       {writable && target && (
         <DeploymentForm key={target.mode === 'edit' ? `edit-${target.id}` : 'add'} target={target}
-          busy={api.add.isLoading || api.change.isLoading} onSave={save} onCancel={() => open(null)} />
+          busy={api.add.isLoading || api.change.isLoading} onSave={save} onCancel={() => open(null)} onTyped={onTyped} />
       )}
       {writable && !target && (
         <Button type="button" variant="outline" size="sm" className="rounded-full" onClick={() => open({ mode: 'add', values: EMPTY_DEPLOYMENT })}>

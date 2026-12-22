@@ -1,5 +1,6 @@
 /**
- * PRD-285 US-203: "Where model calls go", a read-only list in Settings -> Models.
+ * PRD-285 US-203, PRD-315 1.4: "Where model calls go", a read-only list in Settings -> Models: one line per caller
+ * with the model it uses now, and a link to the card that changes it, or the server's configuration.
  */
 import React from 'react'
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
@@ -9,7 +10,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 const api = vi.hoisted(() => ({ get: vi.fn() }))
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
 
-import { WhereCallsGoCard } from '../WhereCallsGoCard'
+import { SET_BY_SERVER, SET_FOR_THE_INSTALL, WhereCallsGoCard } from '../WhereCallsGoCard'
 
 const KEYS = ['orchestrator', 'heartbeat', 'chat', 'agents', 'memory', 'embeddings', 'voice', 'tools']
 
@@ -21,6 +22,7 @@ const CALLERS = KEYS.map((key, i) => ({
   model: `model-${i + 1}`,
   on_own_server: false,
   set_by: `the setting ${i + 1}`,
+  setting: { category: 'system_llm', key: 'model' },
   state: 'on',
 }))
 
@@ -34,11 +36,11 @@ function withCaller(index: number, change: Record<string, unknown>) {
   return CALLERS.map((c, i) => (i === index ? { ...c, ...change } : c))
 }
 
-function renderCard() {
+function renderCard(installCards = true) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   const view = render(
     <QueryClientProvider client={client}>
-      <WhereCallsGoCard />
+      <WhereCallsGoCard installCards={installCards} />
     </QueryClientProvider>,
   )
   return { client, view }
@@ -53,7 +55,7 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('WhereCallsGoCard (PRD-285 US-203)', () => {
-  it('shows the eight callers in the order sent, with label and set_by as sent', async () => {
+  it('shows the eight callers in the order sent, each with its label, its model and where to change it', async () => {
     api.get.mockResolvedValue(payload())
     renderCard()
     await screen.findByText('Caller 1 label')
@@ -61,10 +63,48 @@ describe('WhereCallsGoCard (PRD-285 US-203)', () => {
     expect(items).toHaveLength(8)
     items.forEach((item, i) => {
       expect(within(item).getByText(`Caller ${i + 1} label`)).toBeInTheDocument()
-      expect(within(item).getByText(`To change it: the setting ${i + 1}`)).toBeInTheDocument()
+      expect(within(item).getByRole('link', { name: 'Change in System model' })).toBeInTheDocument()
       expect(within(item).getByText(`Anthropic · model-${i + 1}`)).toBeInTheDocument()
     })
     expect(api.get).toHaveBeenCalledWith('/api/models/where-calls-go')
+  })
+
+  it.each([
+    [{ category: 'orchestrator_llm', key: 'model' }, 'Change in Platform default for Auto', '#setting-orchestrator_llm.model'],
+    [{ category: 'embeddings', key: 'model' }, 'Change in Embeddings', '#setting-embeddings.model'],
+    [{ category: 'embeddings', key: 'rerank_model' }, 'Change in Reranking', '#setting-embeddings.rerank_model'],
+    [{ category: 'memory', key: 'distill_model' }, 'Change in Advanced', '#setting-memory.distill_model'],
+  ])('links the setting %o to the card that holds it', async (setting, words, href) => {
+    api.get.mockResolvedValue(payload({ callers: withCaller(0, { setting }) }))
+    renderCard()
+    await screen.findByText('Caller 1 label')
+    const first = within(screen.getByTestId('where-calls-go-orchestrator'))
+    expect(first.getByRole('link', { name: words })).toHaveAttribute('href', href)
+  })
+
+  it('says a caller the server sets has no card to change it in, and never prints the raw name', async () => {
+    api.get.mockResolvedValue(payload({ callers: withCaller(6, { setting: null, set_by: 'SOME_ENV_NAME' }) }))
+    renderCard()
+    const voice = await screen.findByTestId('where-calls-go-voice')
+    expect(voice).toHaveTextContent(SET_BY_SERVER)
+    expect(within(voice).queryByRole('link')).toBeNull()
+    expect(screen.queryByText(/SOME_ENV_NAME/)).toBeNull()
+  })
+
+  it('links to no card a person cannot see: it says the install sets it', async () => {
+    api.get.mockResolvedValue(payload())
+    renderCard(false)
+    expect(await screen.findByTestId('where-calls-go-chat')).toHaveTextContent(SET_FOR_THE_INSTALL)
+    expect(screen.queryByRole('link')).toBeNull()
+  })
+
+  it('a server from before `setting` still lists its callers, with nothing said about changing them', async () => {
+    api.get.mockResolvedValue(payload({ callers: withCaller(0, { setting: undefined }) }))
+    renderCard()
+    const first = await screen.findByTestId('where-calls-go-orchestrator')
+    expect(first).toHaveTextContent('Caller 1 label: Anthropic · model-1.')
+    expect(within(first).queryByRole('link')).toBeNull()
+    expect(first).not.toHaveTextContent(SET_BY_SERVER)
   })
 
   it('marks only the caller on your own server', async () => {
@@ -146,7 +186,7 @@ describe('WhereCallsGoCard (PRD-285 US-203)', () => {
     await screen.findByText('Caller 1 label')
     view.rerender(
       <QueryClientProvider client={client}>
-        <WhereCallsGoCard />
+        <WhereCallsGoCard installCards />
       </QueryClientProvider>,
     )
     await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(8))

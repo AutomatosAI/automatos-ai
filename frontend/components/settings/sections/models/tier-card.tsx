@@ -9,8 +9,13 @@
  * Every row says where its value comes from; a row the environment holds is locked with that reason. Under the
  * install's model lock each card says so, as the old tier card did, and the embeddings card holds its provider and
  * model at the lock's, locked with the reason. Edits wait for the section's Save; the card says Unsaved meanwhile,
- * and Changed while a row is set here.
+ * and Changed while a row is set here. Closed, a card says the provider, the model and one more value (PRD-315 1.1).
+ *
+ * The platform default is a different value from this workspace's Default model, so it is changed here and its line
+ * says so, with a link to the other card (PRD-315 1.5).
  */
+import type { ReactNode } from 'react'
+
 import { ModelField } from '@/components/models/model-field'
 import type { ModelPurpose } from '@/components/models/model-types'
 import { ModelPolicyNotice } from '@/components/settings/ModelPolicyNotice'
@@ -18,16 +23,22 @@ import { LOCKED_BY_ENVIRONMENT } from '@/components/settings/parts/parts-copy'
 import { RefusedLine } from '@/components/settings/parts/save-status'
 import { SettingRow } from '@/components/settings/parts/setting-row'
 import { InstallCard } from '@/components/settings/parts/settings-card'
+import type { CardOpening } from '@/components/settings/parts/use-card-state'
 import { SourceChip } from '@/components/settings/parts/source-chip'
+import { settingAnchor } from '@/components/settings/shell/settings-register'
 import { useInstantSave } from '@/components/settings/parts/use-instant-save'
 import { useDraft } from '@/components/shared/page/draft/draft-registry'
 import type { ModelPolicy } from '@/lib/api/model-policy'
 import type { SystemSetting } from '@/lib/api/system-settings'
-import { INSTALL_AREA_LABELS, INSTALL_ROW_MISSING, TIER_DESCRIPTIONS, TIER_MODEL_LABEL } from './copy'
+import { MODELS_DEFAULT_ANCHOR } from '@/lib/settings/models-links'
+import {
+  DEFAULT_TITLE, INSTALL_AREA_LABELS, INSTALL_ROW_MISSING, NOT_THE_DEFAULT_MODEL, TIER_DESCRIPTIONS, TIER_MODEL_LABEL,
+} from './copy'
 import {
   EMBEDDING_KEYS, MODEL_KEY, PROVIDER_KEY, TIER_VALUE_KEYS, lockedByEnvironment, rowOf, valueSourceOf,
 } from './install-rows'
 import type { ModelCategory, TierCategory } from './install-rows'
+import { tierSummary } from './install-summaries'
 import { InstallValueRow } from './install-value-row'
 import { embeddingRowLocks } from './policy-locks'
 import type { RowLock } from './policy-locks'
@@ -57,21 +68,25 @@ function TierModelRow({ category, rows, draft, install }: TierRowsProps & { read
     await install.resetRow(category, MODEL_KEY)
     await install.resetRow(category, PROVIDER_KEY)
   }
+  // One row for the tier's two settings: a link to its provider lands on the row too.
   return (
-    <SettingRow
-      label={TIER_MODEL_LABEL} help={model.help ?? undefined} keyName={MODEL_KEY} readOnly={locked}
-      value={draft.valueOf(model)} lockedReason={locked ? LOCKED_BY_ENVIRONMENT : undefined}
-      testId={`install-row-${category}-${MODEL_KEY}`}
-      marks={<SourceChip source={valueSourceOf(model)} label={TIER_MODEL_LABEL}
-        onReset={locked ? undefined : () => { void reset.run(resetBoth) }} />}
-      control={(
-        <ModelField label={TIER_MODEL_LABEL} purpose={PURPOSES[category]}
-          value={{ model_id: draft.valueOf(model), provider: draft.valueOf(provider) }}
-          onChange={(modelId, serving) => { draft.set(MODEL_KEY, modelId); draft.set(PROVIDER_KEY, serving) }} />
-      )}
-    >
-      <RefusedLine save={reset} />
-    </SettingRow>
+    <div id={settingAnchor(category, PROVIDER_KEY)}>
+      <SettingRow
+        id={settingAnchor(category, MODEL_KEY)}
+        label={TIER_MODEL_LABEL} help={model.help ?? undefined} keyName={MODEL_KEY} readOnly={locked}
+        value={draft.valueOf(model)} lockedReason={locked ? LOCKED_BY_ENVIRONMENT : undefined}
+        testId={`install-row-${category}-${MODEL_KEY}`}
+        marks={<SourceChip source={valueSourceOf(model)} label={TIER_MODEL_LABEL}
+          onReset={locked ? undefined : () => { void reset.run(resetBoth) }} />}
+        control={(
+          <ModelField label={TIER_MODEL_LABEL} purpose={PURPOSES[category]}
+            value={{ model_id: draft.valueOf(model), provider: draft.valueOf(provider) }}
+            onChange={(modelId, serving) => { draft.set(MODEL_KEY, modelId); draft.set(PROVIDER_KEY, serving) }} />
+        )}
+      >
+        <RefusedLine save={reset} />
+      </SettingRow>
+    </div>
   )
 }
 
@@ -103,6 +118,7 @@ export interface TierCardProps {
   readonly rows: readonly SystemSetting[]
   readonly install: InstallModels
   readonly policy: ModelPolicy
+  readonly opening: CardOpening
 }
 
 const NO_LOCKS: Readonly<Record<string, RowLock>> = {}
@@ -112,15 +128,29 @@ function shownKeys(category: ModelCategory): readonly string[] {
   return category === 'embeddings' ? EMBEDDING_KEYS : [MODEL_KEY, PROVIDER_KEY, ...TIER_VALUE_KEYS]
 }
 
-export function TierCard({ category, rows, install, policy }: TierCardProps) {
+/** The card's line; the platform default's also says where this workspace's own model is changed. */
+function tierLine(category: ModelCategory): ReactNode {
+  if (category !== 'orchestrator_llm') return TIER_DESCRIPTIONS[category]
+  return (
+    <>
+      {TIER_DESCRIPTIONS[category]} {NOT_THE_DEFAULT_MODEL}{' '}
+      {/* Above the header's button, which covers the whole header. */}
+      <a href={`#${MODELS_DEFAULT_ANCHOR}`} className="relative z-10 font-medium text-foreground underline underline-offset-2">{DEFAULT_TITLE}</a>.
+    </>
+  )
+}
+
+export function TierCard({ category, rows, install, policy, opening }: TierCardProps) {
   const label = INSTALL_AREA_LABELS[category]
   const shown = rows.filter((row) => shownKeys(category).includes(row.key))
   const draft = useCardDraft({ area: category, label, rows: shown, saveRows: install.saveRows })
   const { dirtyAreas } = useDraft()
   const locks = category === 'embeddings' ? embeddingRowLocks(policy) : NO_LOCKS
+  const inUse = (row: SystemSetting) => locks[row.key]?.value ?? draft.valueOf(row)
   return (
     <InstallCard
-      alwaysOpen title={label} description={TIER_DESCRIPTIONS[category]} testId={`install-card-${category}`}
+      title={label} description={tierLine(category)} summary={tierSummary(category, shown, inUse)} {...opening}
+      testId={`install-card-${category}`}
       unsaved={dirtyAreas.includes(category)} changed={shown.some((row) => valueSourceOf(row) === 'set_here')}
     >
       <ModelPolicyNotice locked={policy.locked} policy={policy} className="my-3" />

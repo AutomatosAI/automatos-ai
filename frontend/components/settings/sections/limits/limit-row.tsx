@@ -15,6 +15,7 @@ import { SourceChip } from '@/components/settings/parts/source-chip'
 import { LOCKED_BY_ENVIRONMENT } from '@/components/settings/parts/parts-copy'
 import { SettingRow } from '@/components/settings/parts/setting-row'
 import type { RowIds } from '@/components/settings/parts/setting-row'
+import { settingAnchor } from '@/components/settings/shell/settings-register'
 import { Input } from '@/components/ui/input'
 import type { SystemSetting } from '@/lib/api/system-settings'
 import {
@@ -99,6 +100,7 @@ export function LimitRow({ spec, row, text, readOnly, onChange, cleared = false,
       label={spec.label} help={spec.help} keyName={rowName(spec)} testId={spec.testId} readOnly={readOnly}
       value={readOnlyValue(spec, text)} control={control} lockedReason={isLocked(row) ? LOCKED_BY_ENVIRONMENT : undefined}
       marks={<SourceChip source={sourceOf(row)} label={spec.label} onReset={onReset} />}
+      id={settingAnchor(spec.category, spec.key)}
     >
       <StatusLines spec={spec} row={row} text={text} cleared={cleared && !readOnly} />
       {children}

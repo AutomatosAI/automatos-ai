@@ -19,7 +19,7 @@ export interface ModelBrowserViewProps {
 
 export function ModelBrowserView({ browser, mode, permission }: ModelBrowserViewProps) {
   const { view } = browser
-  if (view.kind === 'details') return <ModelDetails model={view.model} mode={mode} onBack={browser.showList} />
+  if (view.kind === 'details') return <ModelDetails model={view.model} mode={mode} permission={permission} onBack={browser.showList} />
   if (view.kind === 'key' && permission === 'yes') {
     return <PopupKeyForm group={view.group} onSaved={browser.keySaved} onCancel={browser.showList} />
   }

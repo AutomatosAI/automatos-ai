@@ -16,6 +16,11 @@ export function lockOf(policy: ModelPolicy, control: ModelPolicyControl): string
   return policy.locked ? modelPolicyNoticeText(policy) : null
 }
 
+/** The provider the install's lock keeps calls to; null when it is not locked. */
+export function lockedProviderOf(policy: ModelPolicy): string | null {
+  return policy.locked ? policy.provider : null
+}
+
 /**
  * "Use my key": switching it on can be refused, switching it off never is, so a switch that is on stays free to
  * be switched off whatever the lock says.

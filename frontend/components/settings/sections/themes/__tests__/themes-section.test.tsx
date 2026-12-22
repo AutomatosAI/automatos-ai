@@ -1,7 +1,8 @@
 /**
  * PRD-293 US-406 — Settings → Themes on the section frame: Install theme with the scan report, update (compare and
  * apply), rollback, uninstall, the workspace default and the workspace's theme settings, as a manager sees them; the
- * read-only view of an editor or viewer (D29); an admin whom "who may install" leaves out (§4.10); a failed read.
+ * read-only view of an editor or viewer (D29); an admin whom "who may install" leaves out (§4.10); a failed read; the
+ * cards that open and close (PRD-315 1.15).
  *
  * `@clerk/nextjs` is a double that does what Clerk's `createReverificationHandler` does
  * (`@clerk/shared` react/index.mjs:1529-1576) when the caller passes no `onNeedsReverification`:
@@ -116,13 +117,23 @@ function chooseFile(): File {
   return file
 }
 
-async function renderSection(role = 'owner', readOnly = false) {
+/** The section once it has read, as it starts: every card of the main column closed. */
+async function renderClosed(role = 'owner', readOnly = false) {
   workspaceState.role = role
-  renderWithQuery(<ThemesSection isOperator={false} readOnly={readOnly} />)
-  return screen.findByTestId(`installed-theme-${INSTALL_ID}`)
+  const view = renderWithQuery(<ThemesSection isOperator={false} readOnly={readOnly} />)
+  await screen.findByTestId(`installed-theme-${INSTALL_ID}`)
+  return view
+}
+
+/** The same with its cards opened, and the theme's row. */
+async function renderSection(role = 'owner', readOnly = false) {
+  await renderClosed(role, readOnly)
+  fireEvent.click(screen.getByRole('button', { name: 'Open all' }))
+  return screen.getByTestId(`installed-theme-${INSTALL_ID}`)
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
   for (const mock of Object.values(api)) mock.mockReset()
   clerk.openReverification.mockReset()
   clerk.openReverification.mockResolvedValue(undefined)
@@ -177,6 +188,46 @@ describe('who sees what', () => {
     const row = await renderSection()
     expect(within(row).getByRole('button', { name: 'Make default' })).toBeDisabled()
     expect(within(row).getByText(UNREVIEWED_NOT_DEFAULT)).toBeVisible()
+  })
+})
+
+describe('the cards of the main column open and close (PRD-315 1.15)', () => {
+  const CARDS = ['themes-installed', 'theme-settings', 'theme-pins']
+  const summaryOf = (card: string) => within(screen.getByTestId(card)).getByTestId('card-summary').textContent
+  const header = (card: string) => within(screen.getByTestId(card)).getAllByRole('button')[0]
+  const openStates = () => CARDS.map((card) => header(card).getAttribute('aria-expanded'))
+
+  beforeEach(() => {
+    api.getThemeSettings.mockResolvedValue(themeSettings({ pins: [PIN, { ...PIN, installId: 'i-2', pinnedVersion: '1.0.0' }] }))
+    api.getInstalledThemes.mockResolvedValue({
+      installs: [
+        installRow({ pendingPackageId: NEXT_PACKAGE_ID }),
+        installRow({ installId: 'i-2' }),
+        installRow({ installId: 'i-3', revoked: { level: 'warn', reason: 'Withdrawn by its author.' } }),
+      ],
+    })
+  })
+
+  it('start closed, each saying its values in one line', async () => {
+    await renderClosed()
+    expect(openStates()).toEqual(['false', 'false', 'false'])
+    expect(CARDS.map(summaryOf)).toEqual(['3 themes, 1 update, 1 with a warning', 'Members may choose, admins install', '1 pinned'])
+    expect(screen.getByRole('button', { name: INSTALL_THEME })).toBeVisible()
+  })
+
+  it('say the other values too', async () => {
+    api.getInstalledThemes.mockResolvedValue({ installs: [installRow()] })
+    api.getThemeSettings.mockResolvedValue(themeSettings({ membersMayChoose: false, installRole: 'owner', pins: [PIN] }))
+    await renderClosed()
+    expect(CARDS.map(summaryOf)).toEqual(['1 theme', 'Members see the workspace default, only the owner installs', 'None pinned'])
+  })
+
+  it('come back as they were left (PRD-315 1.10)', async () => {
+    const { unmount } = await renderClosed()
+    fireEvent.click(header('theme-settings'))
+    unmount()
+    await renderClosed()
+    expect(openStates()).toEqual(['false', 'true', 'false'])
   })
 })
 

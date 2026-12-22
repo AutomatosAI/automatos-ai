@@ -23,9 +23,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 vi.mock('@/components/workspace-provider', () => ({ useWorkspaceOptional: () => ({ workspace: { id: 'ws-1' } }) }))
 vi.mock('@/hooks/use-model-policy', () => ({ useModelPolicy: () => ({ locked: false }) }))
-vi.mock('@/components/settings/what-auto-depends-on', () => ({
-  WhatAutoDependsOn: () => <section data-testid="what-auto-depends-on" />,
-}))
+vi.mock('@/components/settings/what-auto-depends-on', () => import('./depends-on-double'))
 vi.mock('@/components/models/model-field', () => ({
   ModelField: ({ value }: { value: { model_id?: string; provider?: string } }) => (
     <span data-testid="model-value">{`${value.provider}|${value.model_id}`}</span>
@@ -74,6 +72,7 @@ async function pressSave() {
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
   Object.values(api).forEach((mock) => mock.mockReset())
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
 })
@@ -122,6 +121,30 @@ describe('Settings → Auto, who sees what', () => {
     expect(screen.getByTestId('last-review')).toHaveTextContent('Open the review')
     expect(asked(api, 'request')).not.toContain(HISTORY_ROUTE)
     expect(saveBar()).toBeNull()
+  })
+})
+
+describe('Settings → Auto, its cards (PRD-315 1.10)', () => {
+  const cardHeader = (card: string) => within(screen.getByTestId(`auto-card-${card}`)).getAllByRole('button')[0]
+
+  it('comes back with its cards as they were left', async () => {
+    serve(api)
+    const { unmount } = renderAuto(false)
+    await screen.findByTestId('auto-card-model')
+    fireEvent.click(cardHeader('heartbeat'))
+    unmount()
+    renderAuto(false)
+    await screen.findByTestId('auto-card-model')
+    expect(cardHeader('heartbeat')).toHaveAttribute('aria-expanded', 'true')
+    expect(cardHeader('model')).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('draws Open all above every card, what Auto depends on included', async () => {
+    serve(api)
+    renderAuto(false)
+    const dependsOn = await screen.findByTestId('what-auto-depends-on')
+    const openAllButton = screen.getByRole('button', { name: 'Open all' })
+    expect(openAllButton.compareDocumentPosition(dependsOn) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
   })
 })
 

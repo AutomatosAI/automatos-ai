@@ -2,11 +2,10 @@
 
 /**
  * PRD-293 US-405 — the side column of Settings → Models, from facts the section's reads already carry: the model
- * Auto runs on, with a link to Auto's section; how many models this workspace can use and when the lists were
- * last updated (a failed read says so, with Retry); where model calls go; and for the operator, the reset of the install's model settings.
+ * Auto runs on, in one line that links to Default model, the one place to change it here (PRD-315 1.5); how many
+ * models this workspace can use and when the lists were last updated (a failed read says so, with Retry); where model
+ * calls go; and for the operator, the reset of the install's model settings.
  */
-import Link from 'next/link'
-
 import type { ModelsSummary } from '@/components/settings/models/use-models-summary'
 import { lastUpdated, readableTime, usableCount } from '@/components/settings/models/models-summary'
 import type { ConfirmWords } from '@/components/settings/parts/confirm-with-tick'
@@ -14,33 +13,28 @@ import { DangerAction } from '@/components/settings/parts/danger-action'
 import { SideCard } from '@/components/settings/parts/section-frame'
 import { LoadFailed } from '@/components/shared/page/page-parts'
 import { WhereCallsGoCard } from '@/components/settings/WhereCallsGoCard'
-import { settingsSectionHref } from '@/lib/settings/sections'
+import { MODELS_DEFAULT_ANCHOR } from '@/lib/settings/models-links'
 import {
-  AUTO_MODEL_TITLE, CHANGE_ON_AUTO, FOLLOWS_DEFAULT, LIST_NEVER_UPDATED, MODEL_FACT, PROVIDER_FACT, RESET_ACTION,
-  RESET_CONFIRM, RESET_CONFIRM_TITLE, RESET_NOTE, RESET_TICK, RESET_TITLE, SUMMARY_FAILED, USABLE_TITLE, listUpdatedAt,
-  resetIntro, resetLine, usableSummary,
+  AUTO_MODEL_TITLE, DEFAULT_TITLE, FOLLOWS_DEFAULT, LIST_NEVER_UPDATED, RESET_ACTION, RESET_CONFIRM, RESET_CONFIRM_TITLE,
+  RESET_NOTE, RESET_TICK, RESET_TITLE, SUMMARY_FAILED, USABLE_TITLE, changeIn, listUpdatedAt, resetIntro, resetLine,
+  usableSummary,
 } from './copy'
-import { MODEL_CATEGORIES, rowLabel, rowsReset } from './install-rows'
+import { MODEL_CATEGORIES, choiceLabel, rowLabel, rowsReset } from './install-rows'
+import { SIDE_LINE_CLASS, SIDE_LINK_CLASS } from './side-styles'
 import { useAutoModel } from './use-auto-model'
 import type { InstallModels } from './use-install-models'
 
-const LINE_CLASS = 'm-0 text-[13px] leading-normal text-muted-foreground'
 const FACT_CLASS = 'm-0 text-[13.5px] font-medium text-foreground'
 
 function AutoModelFacts() {
-  const model = useAutoModel()
-  const route = model.route
+  const { route, state } = useAutoModel()
+  const value = route ? [choiceLabel(route.provider), route.model_id].filter(Boolean).join(' · ') : FOLLOWS_DEFAULT
   return (
     <SideCard title={AUTO_MODEL_TITLE} testId="models-auto-model">
-      {route ? (
-        <>
-          <p className={LINE_CLASS}>{PROVIDER_FACT}: <span className={FACT_CLASS}>{route.provider}</span></p>
-          <p className={LINE_CLASS}>{MODEL_FACT}: <span className={FACT_CLASS}>{route.model_id}</span></p>
-        </>
-      ) : model.state === 'ready' && <p className={LINE_CLASS}>{FOLLOWS_DEFAULT}</p>}
-      <Link href={settingsSectionHref('auto')} className="text-[13px] font-medium text-primary underline-offset-2 hover:underline">
-        {CHANGE_ON_AUTO}
-      </Link>
+      <p className={SIDE_LINE_CLASS}>
+        {(route || state === 'ready') && <><span className={FACT_CLASS}>{value}</span>. </>}
+        <a href={`#${MODELS_DEFAULT_ANCHOR}`} className={SIDE_LINK_CLASS}>{changeIn(DEFAULT_TITLE)}</a>
+      </p>
     </SideCard>
   )
 }
@@ -55,7 +49,7 @@ function UsableFacts({ summary }: { readonly summary: ModelsSummary }) {
       {count && (
         <>
           <p className={FACT_CLASS}>{usableSummary(count.models, count.providers)}</p>
-          <p className={LINE_CLASS} data-testid="models-last-updated">{when ? listUpdatedAt(readableTime(when)) : LIST_NEVER_UPDATED}</p>
+          <p className={SIDE_LINE_CLASS} data-testid="models-last-updated">{when ? listUpdatedAt(readableTime(when)) : LIST_NEVER_UPDATED}</p>
         </>
       )}
     </SideCard>
@@ -92,7 +86,7 @@ export function ModelsSide({ summary, install }: ModelsSideProps) {
     <>
       <AutoModelFacts />
       <UsableFacts summary={summary} />
-      <WhereCallsGoCard />
+      <WhereCallsGoCard installCards={install !== null} />
       {install && <InstallReset install={install} />}
     </>
   )

@@ -2,12 +2,14 @@
 
 /**
  * PRD-294 §4.4, §4.8 (US-206) — the opened prompt's versions, newest first, each with its reason from the record.
- * The record's own read failing leaves the versions drawn without reasons; it says so with Retry.
+ * The record's own read failing leaves the versions drawn without reasons; it says so with Retry. Closed, the card
+ * says how many versions there are and which is live (PRD-315 1.15).
  */
 import { SettingsCard } from '@/components/settings/parts/settings-card'
+import type { CardOpening } from '@/components/settings/parts/use-card-state'
 import type { PromptVersion } from '@/lib/api/system-prompts'
 
-import { RECORD_FAILED, VERSIONS_LINE, VERSIONS_TITLE } from './copy'
+import { RECORD_FAILED, VERSIONS_LINE, VERSIONS_TITLE, versionsSummary } from './copy'
 import { changeFor } from './prompt-model'
 import { usePromptChanges } from './prompt-queries'
 import { FailedLine } from './status-lines'
@@ -19,14 +21,15 @@ export interface VersionsCardProps {
   readonly slug: string
   readonly versions: readonly PromptVersion[]
   readonly readOnly: boolean
+  readonly opening: CardOpening
   readonly onRollBack: (version: PromptVersion) => void
 }
 
-export function VersionsCard({ promptId, slug, versions, readOnly, onRollBack }: VersionsCardProps) {
+export function VersionsCard({ promptId, slug, versions, readOnly, opening, onRollBack }: VersionsCardProps) {
   const changes = usePromptChanges(promptId)
   const record = changes.data ?? []
   return (
-    <SettingsCard alwaysOpen title={VERSIONS_TITLE} description={VERSIONS_LINE} testId="prompt-versions">
+    <SettingsCard title={VERSIONS_TITLE} description={VERSIONS_LINE} summary={versionsSummary(versions)} testId="prompt-versions" {...opening}>
       {changes.isError && !changes.data && (
         <div className="py-3"><FailedLine text={RECORD_FAILED} onRetry={() => { void changes.refetch() }} testId="prompt-record-failed" /></div>
       )}

@@ -30,6 +30,11 @@ afterEach(() => {
 })
 
 describe('a switch row', () => {
+  it('carries the anchor a link to its setting names (PRD-315 1.11)', () => {
+    render(<SwitchRow id="setting-voice.live" label="Live" checked={false} onSave={vi.fn()} testId="live-row" />)
+    expect(document.getElementById('setting-voice.live')).toBe(screen.getByTestId('live-row'))
+  })
+
   it('saves at once with the new state and says "Saved"', async () => {
     const onSave = vi.fn().mockResolvedValue(undefined)
     renderSwitch(onSave)

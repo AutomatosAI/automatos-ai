@@ -9,6 +9,7 @@
 import { LOCKED_BY_OPERATOR } from '@/components/settings/parts/parts-copy'
 import { SettingsCard } from '@/components/settings/parts/settings-card'
 import { SwitchRow } from '@/components/settings/parts/switch-row'
+import { WORKSPACE_CATEGORY, settingAnchor } from '@/components/settings/shell/settings-register'
 import { LIVE_REASON_SENTENCES } from '@/lib/voice/live/refusal'
 import type { VoiceSettingsRead } from '@/lib/voice/live/settings-read'
 import {
@@ -43,6 +44,7 @@ export function WorkspaceVoiceCard({ voice, readOnly, onSave }: WorkspaceVoiceCa
         readOnly={readOnly}
         lockedReason={lockedReasonOf(voice, planAllows, readOnly)}
         testId="voice-workspace-switch"
+        id={settingAnchor(WORKSPACE_CATEGORY, 'voice_live.enabled')}
       />
     </SettingsCard>
   )

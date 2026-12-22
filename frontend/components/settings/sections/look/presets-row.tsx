@@ -4,20 +4,23 @@
  * PRD-301 §4.2, §4.7 (US-302) — the presets row: a card for each preset, each a small sample of its colours (its
  * Light accent, background, surface and text), its corner and its heading type. Picking one replaces the draft
  * (in You › Look, not a group the workspace locked). In You › Look the first card is *Workspace look*: the look
- * the workspace set, with nothing of the person's. A reader sees the cards and picks none.
+ * the workspace set, with nothing of the person's. A reader sees the cards and picks none. Closed, the card names
+ * the look the draft is based on.
  */
 import type { CSSProperties } from 'react'
 
 import { FOCUS_RING } from '@/components/settings/parts/chips'
 import { SettingsCard } from '@/components/settings/parts/settings-card'
+import type { CardOpening } from '@/components/settings/parts/use-card-state'
 import type { StudioFont, StudioLook, StudioPreset, StudioToneColours } from '@/lib/studio-look/contract'
-import { applyPreset, presetLook, resetMine } from '@/lib/studio-look/draft'
+import { applyPreset, findPreset, presetLook, resetMine } from '@/lib/studio-look/draft'
 import { shownColours } from '@/lib/studio-look/draft-colours'
 import { sameLook } from '@/lib/studio-look/draft-compare'
 import { cn } from '@/lib/utils'
-import { PRESETS_LINE, PRESETS_TITLE, TYPE_SAMPLE, WORKSPACE_LOOK_CARD, WORKSPACE_LOOK_CARD_LINE } from './copy'
+import { PRESETS_LINE, PRESETS_TITLE, TYPE_SAMPLE, WORKSPACE_LOOK_CARD, WORKSPACE_LOOK_CARD_LINE, basedOn } from './copy'
 import { useLookEditor } from './look-editor'
 import type { LookEditor } from './look-editor'
+import { PRESETS_AREA } from './use-look-draft'
 
 /** The sample's tone: a card shows a look's Light colours. */
 const SAMPLE_TONE = 'light'
@@ -109,10 +112,21 @@ function PickablePreset({ preset }: { readonly preset: StudioPreset }) {
   )
 }
 
-export function PresetsRow() {
-  const { layer, state } = useLookEditor()
+/** "Workspace look" while nothing of the person's is on top of it, else "Based on <preset>". */
+function presetsSummary(editor: LookEditor): string {
+  if (isOnWorkspaceLook(editor)) return WORKSPACE_LOOK_CARD
+  const { preset } = editor.draft.look
+  return basedOn(findPreset(editor.state.presets, preset)?.name ?? preset)
+}
+
+export function PresetsRow({ opening }: { readonly opening: CardOpening }) {
+  const editor = useLookEditor()
+  const { layer, state } = editor
   return (
-    <SettingsCard alwaysOpen title={PRESETS_TITLE} description={PRESETS_LINE} testId="look-presets">
+    <SettingsCard
+      title={PRESETS_TITLE} description={PRESETS_LINE} summary={presetsSummary(editor)}
+      unsaved={editor.unsaved.includes(PRESETS_AREA)} testId="look-presets" {...opening}
+    >
       <div className="flex gap-3 overflow-x-auto py-3" role="group" aria-label={PRESETS_TITLE}>
         {layer === 'mine' && <WorkspaceLookCard />}
         {state.presets.map((preset) => <PickablePreset key={preset.id} preset={preset} />)}

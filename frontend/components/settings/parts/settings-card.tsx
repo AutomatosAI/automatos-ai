@@ -95,7 +95,7 @@ interface ToggleHeaderProps extends Omit<CardContent, 'children' | 'testId' | 'i
 }
 
 /** The button covers its whole header, the line under the title included, and shows its focus around all of it. */
-const COVERS_HEADER =
+export const COVERS_HEADER =
   "after:absolute after:inset-0 after:rounded-md after:content-[''] focus-visible:outline-none focus-visible:after:ring-2 focus-visible:after:ring-ring focus-visible:after:ring-offset-2 focus-visible:after:ring-offset-background"
 
 /** The header of a card that opens: a button with the title and the marks, and under it the summary or the line. */

@@ -22,7 +22,7 @@ vi.mock('next/navigation', () => ({
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 vi.mock('@/components/workspace-provider', () => ({ useWorkspaceOptional: () => ({ workspace: { id: 'ws-1' } }) }))
 vi.mock('@/hooks/use-model-policy', () => ({ useModelPolicy: () => ({ locked: false }) }))
-vi.mock('@/components/settings/what-auto-depends-on', () => ({ WhatAutoDependsOn: () => null }))
+vi.mock('@/components/settings/what-auto-depends-on', () => import('./depends-on-double'))
 vi.mock('@/components/models/model-field', () => ({ ModelField: () => null }))
 
 import { SECTION_SAVE_BAR_TEST_ID } from '@/components/settings/parts/section-frame'
@@ -50,6 +50,7 @@ async function pressSave() {
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
   Object.values(api).forEach((mock) => mock.mockReset())
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
 })

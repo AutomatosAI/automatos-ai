@@ -24,7 +24,7 @@ function many(selected: CatalogModel[], max: number | null, onToggle = vi.fn()):
 }
 
 function details(entry: CatalogModel, mode: PickMode) {
-  return render(<ModelDetails model={entry} mode={mode} onBack={vi.fn()} />)
+  return render(<ModelDetails model={entry} mode={mode} permission="yes" onBack={vi.fn()} />)
 }
 
 describe('a model’s details in the several-at-once form', () => {

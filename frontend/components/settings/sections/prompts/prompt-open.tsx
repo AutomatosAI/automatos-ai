@@ -7,9 +7,14 @@
  * hidden, so an unsaved edit is kept and leaving still asks. The versions are read once; when that read fails,
  * nothing is drawn to change, and Retry reads again. After a draft is saved, until the versions read has it, the
  * text shown stays the one saved and Test and Make live wait; when that re-read failed, it says so, with Retry.
+ *
+ * PRD-315 1.15: the versions and the test cases open and close, start closed and come back as they were left, the same
+ * for every prompt. The text stays open; Compare is drawn by its own button, open.
  */
 import { useState } from 'react'
 
+import { OpenCloseAll } from '@/components/settings/parts/settings-card'
+import { useCardState } from '@/components/settings/parts/use-card-state'
 import { SkeletonCard } from '@/components/shared/page/load-states'
 import type { PromptVersion, StoredPrompt } from '@/lib/api/system-prompts'
 import { cn } from '@/lib/utils'
@@ -30,6 +35,11 @@ import { TestStartDialog } from './test-start-dialog'
 import { usePromptText } from './use-prompt-text'
 import type { TestRunState } from './use-test-run'
 import { VersionsCard } from './versions-card'
+
+const KEPT_AS = 'settings.prompts'
+const VERSIONS_CARD = 'versions'
+const CASES_CARD = 'cases'
+const CARD_IDS: readonly string[] = [VERSIONS_CARD, CASES_CARD]
 
 export interface PromptOpenProps {
   readonly prompt: StoredPrompt
@@ -75,6 +85,7 @@ function OpenReady({ prompt, versions, reread, hidden, readOnly }: ReadyProps) {
   const [asking, setAsking] = useState<ReasonTarget | null>(null)
   const [testing, setTesting] = useState<PromptVersion | null>(null)
   const active = runs.data?.find((run) => isRunActive(run.state))
+  const cards = useCardState(CARD_IDS, 'closed', KEPT_AS)
   const actions = (
     <PromptActions
       hasDraft={current !== undefined} waiting={text.behind} dirty={text.dirty} canCompare={versions.length > 1}
@@ -91,11 +102,14 @@ function OpenReady({ prompt, versions, reread, hidden, readOnly }: ReadyProps) {
         <FailedLine text={VERSIONS_REREAD_FAILED} onRetry={reread.retry} testId="prompt-versions-reread-failed" />
       )}
       {comparing && <CompareCard promptId={prompt.id} versions={versions} />}
+      <OpenCloseAll cards={cards} />
       <VersionsCard
-        promptId={prompt.id} slug={prompt.slug} versions={versions} readOnly={readOnly}
+        promptId={prompt.id} slug={prompt.slug} versions={versions} readOnly={readOnly} opening={cards.bind(VERSIONS_CARD)}
         onRollBack={(version) => setAsking({ action: 'roll_back', version })}
       />
-      <TestCasesCard promptId={prompt.id} placeholders={prompt.placeholders} readOnly={readOnly} />
+      <TestCasesCard
+        promptId={prompt.id} placeholders={prompt.placeholders} readOnly={readOnly} opening={cards.bind(CASES_CARD)}
+      />
       <ReasonDialog promptId={prompt.id} target={asking} liveNumber={prompt.active_version_number} onClose={() => setAsking(null)} />
       <TestStartDialog promptId={prompt.id} slug={prompt.slug} version={testing} onClose={() => setTesting(null)} />
     </div>

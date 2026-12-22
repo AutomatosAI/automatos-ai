@@ -11,16 +11,21 @@ import Link from 'next/link'
 import type { CardOpening } from '@/components/settings/parts/use-card-state'
 import { settingsSectionHref } from '@/lib/settings/sections'
 import { AutoCard } from './auto-card'
-import { AutoRow, useAutoForm, useShown } from './auto-form-context'
+import { AutoRow, autoAnchor, useAutoForm, useShown } from './auto-form-context'
 import { AreaControl, SelectControl, TextControl, TimeControl, ToggleControl } from './controls'
 import {
-  CHECKLIST_PLACEHOLDER, HELP, INTERVALS, REPORTS_LABEL, REPORTS_LEAD, REPORTS_LINK, REPORTS_TAIL, TIMEZONE_PLACEHOLDER,
+  CHECKLIST_PLACEHOLDER, HEARTBEAT_OFF_LINE, HELP, INTERVALS, REPORTS_LABEL, REPORTS_LEAD, REPORTS_LINK, REPORTS_TAIL, TIMEZONE_PLACEHOLDER,
   TO, intervalLabel,
 } from './copy'
 import { ON, OFF } from '@/components/settings/parts/parts-copy'
 
 const INTERVAL_OPTIONS = INTERVALS.map((option) => ({ value: String(option.value), label: option.label }))
 const DECIMAL = 10
+/** The rows drawn only while the heartbeat is on. */
+const ROWS_WHILE_ON = [
+  'heartbeat.interval_minutes', 'heartbeat.active_hours_start', 'heartbeat.active_hours_end', 'heartbeat.timezone',
+  'heartbeat.checklist',
+] as const
 
 function text(value: unknown): string {
   return typeof value === 'string' ? value : ''
@@ -56,6 +61,16 @@ function ReportsLine() {
   )
 }
 
+/** While the heartbeat is off: where its other settings are. A search result for one of them lands here. */
+function OffLine() {
+  return (
+    <p className="m-0 py-4 text-[12.5px] leading-normal text-muted-foreground" data-testid="heartbeat-off-line">
+      {ROWS_WHILE_ON.map((path) => <span key={path} id={autoAnchor(path)} />)}
+      {HEARTBEAT_OFF_LINE}
+    </p>
+  )
+}
+
 function heartbeatSummary(enabled: boolean, minutes: number, from: string, until: string): string {
   return enabled ? `${ON} · ${intervalLabel(minutes)}, ${from} ${TO} ${until}` : OFF
 }
@@ -72,6 +87,7 @@ export function HeartbeatCard({ opening }: { readonly opening: CardOpening }) {
         path="heartbeat.enabled" help={HELP.heartbeat} value={enabled ? ON : OFF}
         control={(ids) => <ToggleControl ids={ids} checked={enabled} onChange={(next) => form.edit('heartbeat.enabled', next)} />}
       />
+      {!enabled && <OffLine />}
       {enabled && (
         <>
           <AutoRow

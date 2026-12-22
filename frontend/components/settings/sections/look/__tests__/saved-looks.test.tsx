@@ -32,7 +32,7 @@ import type { SavedStudioLook, StudioLook } from '@/lib/studio-look/contract'
 import { MAX_SAVED_LOOKS } from '@/lib/studio-look/saved-looks'
 import { LookSection } from '../look-section'
 import { WorkspaceLookSection } from '../workspace-look-section'
-import { group, pickPreset, pressSave, renderSection, saveBar, serveLook } from './look-world'
+import { group, openAllCards, pickPreset, pressSave, renderSection, saveBar, serveLook } from './look-world'
 
 const WARM_COLOURS = {
   light: { accent: '#b45309', background: '#fffbeb', surface: '#fef3c7', text: '#1c1917', border: '#e7d8b0' },
@@ -48,6 +48,7 @@ const WARM: SavedStudioLook = { id: 'warm-aaaaaa', name: 'Warm', look: WARM_LOOK
 const COOL: SavedStudioLook = { id: 'cool-bbbbbb', name: 'Cool', look: PLAIN_LOOK }
 
 beforeEach(() => {
+  window.localStorage.clear()
   Object.values(api).forEach((mock) => mock.mockReset())
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
 })
@@ -57,7 +58,9 @@ afterEach(() => {
 })
 
 async function ready() {
-  return screen.findByTestId('look-editor-mine')
+  const editor = await screen.findByTestId('look-editor-mine')
+  openAllCards()
+  return editor
 }
 
 async function click(element: HTMLElement) {
@@ -173,6 +176,7 @@ describe('where saved looks are not', () => {
     serveLook(api, lookState({ mayManage: true, saved: [WARM] }))
     renderSection(WorkspaceLookSection)
     await screen.findByTestId('look-editor-workspace')
+    openAllCards()
     expect(screen.queryByTestId('look-save-as')).toBeNull()
     expect(screen.queryByTestId('look-saved')).toBeNull()
   })

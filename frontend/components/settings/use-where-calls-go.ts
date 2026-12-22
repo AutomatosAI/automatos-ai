@@ -9,6 +9,12 @@ export const WHERE_CALLS_GO_KEY = ['where-calls-go'] as const
 
 export type CallerState = 'on' | 'off' | 'not_set' | 'refused' | 'unreadable'
 
+/** The setting that moves a caller (PRD-315 1.4). */
+export interface CallerSetting {
+  readonly category: string
+  readonly key: string
+}
+
 export interface CallerRow {
   key: string
   label: string
@@ -17,6 +23,8 @@ export interface CallerRow {
   model: string | null
   on_own_server: boolean
   set_by: string
+  /** Null when only the server's configuration moves it; a server from before PRD-315 leaves it out. */
+  setting?: CallerSetting | null
   state: CallerState
 }
 

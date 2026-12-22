@@ -49,6 +49,12 @@ describe('the setting entries (US-413)', () => {
       .toBe('/settings/models#setting-embeddings.rag_recency_prior')
   })
 
+  it('does not offer a setting no page draws, which would land on nothing (PRD-315 1.11)', () => {
+    const found = settingsOf(operator).map((entry) => entry.label)
+    expect(found).not.toContain('Series approval')
+    expect(found).not.toContain('Media spend a month (USD)')
+  })
+
   it('never names a setting of a section the person does not have', () => {
     const viewerSections = new Set(settingsGroupsFor(viewer).flatMap((group) => group.sections.map(({ section }) => section.label)))
     const entries = settingsOf(viewer)

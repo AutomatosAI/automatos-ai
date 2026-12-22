@@ -73,9 +73,14 @@ function cells() {
   return screen.getAllByTestId('key-models').map((cell) => cell.textContent)
 }
 
+/** Opens the key's detail, where its models are (PRD-315 1.16). */
+async function openDetail(name: string) {
+  fireEvent.click(await screen.findByRole('button', { name }))
+}
+
 async function openEdit(name: string) {
   renderSection()
-  await screen.findByText(name)
+  await openDetail(name)
   fireEvent.click(screen.getByRole('button', { name: `${EDIT_KEY_MODELS}: ${name}` }))
   return screen.findByRole('dialog')
 }
@@ -132,14 +137,15 @@ describe('a server key’s allowed models on its row', () => {
 
   it('a reader (the section drawn read-only) sees the count and no control', async () => {
     renderSection(true)
-    await screen.findByText('Backend')
+    await openDetail('Backend')
     expect(cells()).toEqual(['2 models', 'None', 'Not used'])
     expect(screen.queryByRole('button', { name: new RegExp(EDIT_KEY_MODELS) })).toBeNull()
   })
 
   it('a public key has no control, even for an owner', async () => {
     renderSection()
-    await screen.findByText('Widget')
+    await openDetail('Widget')
+    await openDetail('Game')
     expect(screen.queryByRole('button', { name: `${EDIT_KEY_MODELS}: Widget` })).toBeNull()
     expect(screen.getByRole('button', { name: `${EDIT_KEY_MODELS}: Game` })).toBeInTheDocument()
   })
