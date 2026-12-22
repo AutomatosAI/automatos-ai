@@ -92,16 +92,21 @@ def acting_for(agent_id: int, user_id: Optional[int], trace_id: Optional[str]) -
         _AGENT.reset(token)
 
 
+def held_agent() -> Optional[Actor]:
+    """The agent whose tool is running, or None."""
+    held = _AGENT.get()
+    return held[0] if held else None
+
+
 def acting(db: Any) -> Actor:
     """Who is making the change being saved: an agent's tool call, else the request's caller, else the system.
     An agent answering a person in a request carries that request's address and browser."""
-    held = _AGENT.get()
-    asked = request_actor(db)
-    if not held:
+    agent, asked = held_agent(), request_actor(db)
+    if agent is None:
         return asked or Actor()
-    if asked is None or asked.user_id is None or asked.user_id != held[0].user_id:
-        return held[0]
-    return replace(held[0], ip_address=asked.ip_address, user_agent=asked.user_agent)
+    if asked is None or asked.user_id is None or asked.user_id != agent.user_id:
+        return agent
+    return replace(agent, ip_address=asked.ip_address, user_agent=asked.user_agent)
 
 
 def _actor_of(db: Any, ctx: Any, scope: MutableMapping[str, Any]) -> Actor:
@@ -129,4 +134,4 @@ def _browser(scope: MutableMapping[str, Any]) -> Dict[str, Optional[str]]:
 
 
 __all__ = ["ACTOR_AGENT", "ACTOR_KEY", "ACTOR_PERSON", "ACTOR_SYSTEM", "AGENT_ID", "ASKED_BY", "Actor", "TRACE_ID",
-           "acting", "acting_for", "hold_principal", "release", "request_actor", "request_workspace"]
+           "acting", "acting_for", "held_agent", "hold_principal", "release", "request_actor", "request_workspace"]
