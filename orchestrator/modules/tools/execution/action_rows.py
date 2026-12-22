@@ -210,15 +210,16 @@ def records_a_direct_call(execute: Execute) -> Execute:
         run = functools.partial(execute, self, action_name, params, caller_context)
         if _current() is not None:
             return await run()
+        db = getattr(self, "db", None)
 
         async def started() -> Dict[str, Any]:
-            note_start(self.db, action_name, workspace_id=self.workspace_id, risk=_permission_level(action_name),
-                       caller_context=caller_context)
+            note_start(db, action_name, workspace_id=getattr(self, "workspace_id", None),
+                       risk=_permission_level(action_name), caller_context=caller_context)
             return await run()
 
         agent_id = caller_context.get("agent_id") if isinstance(caller_context, Mapping) else None
         with acting_for(agent_id, driving_person(caller_context), None) if agent_id else nullcontext():
-            return await _recorded(self.db, started)
+            return await _recorded(db, started)
     return wrapped
 
 
