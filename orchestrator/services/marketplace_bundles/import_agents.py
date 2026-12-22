@@ -50,6 +50,7 @@ from sqlalchemy.orm import Session
 from core.models.core import Agent, agent_skills
 from core.models.marketplace_cloud import MarketplaceCloudItem
 from core.models.marketplace_plugins import AgentAssignedPlugin
+from core.workspaces.audit_capture import changes_to
 from services.marketplace_bundles.canonical import local_version
 from services.marketplace_bundles.errors import BundleError
 from services.marketplace_bundles.resolve import (
@@ -270,18 +271,19 @@ def _written_row(db: Session, row: Optional[Agent], fields: Dict[str, Any]) -> T
 def replace_links(db: Session, agent_id: int, parts: AgentParts) -> None:
     """The row's tool assignments, skills and plugins, replaced by ``parts``' (the row's own rows only). A module's
     own source row is written this way too (``module_items``, PRD-290 §5.2)."""
-    db.execute(_DELETE_APPS, {"agent_id": agent_id})
-    if parts.apps:
-        db.execute(_INSERT_APP, [{"agent_id": agent_id, "tool_id": app} for app in parts.apps])
-    db.execute(delete(agent_skills).where(agent_skills.c.agent_id == agent_id))
-    if parts.skill_ids:
-        db.execute(insert(agent_skills), _skill_rows(agent_id, parts.skill_ids))
-    db.execute(delete(AgentAssignedPlugin).where(AgentAssignedPlugin.agent_id == agent_id))
-    if parts.plugin_ids:
-        db.execute(insert(AgentAssignedPlugin), [
-            {"agent_id": agent_id, "plugin_id": plugin_id, "priority": index}
-            for index, plugin_id in enumerate(parts.plugin_ids)
-        ])
+    with changes_to(db, "agent_skills", agent_id=agent_id), changes_to(db, "agent_assigned_plugins", agent_id=agent_id):
+        db.execute(_DELETE_APPS, {"agent_id": agent_id})
+        if parts.apps:
+            db.execute(_INSERT_APP, [{"agent_id": agent_id, "tool_id": app} for app in parts.apps])
+        db.execute(delete(agent_skills).where(agent_skills.c.agent_id == agent_id))
+        if parts.skill_ids:
+            db.execute(insert(agent_skills), _skill_rows(agent_id, parts.skill_ids))
+        db.execute(delete(AgentAssignedPlugin).where(AgentAssignedPlugin.agent_id == agent_id))
+        if parts.plugin_ids:
+            db.execute(insert(AgentAssignedPlugin), [
+                {"agent_id": agent_id, "plugin_id": plugin_id, "priority": index}
+                for index, plugin_id in enumerate(parts.plugin_ids)
+            ])
 
 
 def _skill_rows(agent_id: int, skill_ids: Sequence[int]) -> List[Dict[str, int]]:

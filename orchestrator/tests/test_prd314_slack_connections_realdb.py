@@ -31,6 +31,7 @@ from core.models.channels import ChannelConnection
 from core.workspaces.audit import AuditService
 from services import slack_events
 from services import workspace_webhook_address as webhook_address
+from tests.helpers_audit_rows import remove_workspace_audit
 from tests.helpers_prd314_slack import (  # noqa: F401  (fixtures)
     BOT_TOKEN,
     INSTALLER,
@@ -369,8 +370,8 @@ def committed(test_engine, slack_tables, slack_app):  # noqa: F811
         ws = new_workspace(db)
     yield SimpleNamespace(session=lambda: Session(test_engine), ws=ws)
     with Session(test_engine) as db:
-        for table, column in (("channel_connections", "workspace_id"), ("audit_logs", "workspace_id"),
-                              ("workspaces", "id")):
+        remove_workspace_audit(db, ws)
+        for table, column in (("channel_connections", "workspace_id"), ("workspaces", "id")):
             db.execute(text(f"DELETE FROM {table} WHERE {column} = CAST(:w AS uuid)"), {"w": str(ws)})  # noqa: S608
         db.commit()
 

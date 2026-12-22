@@ -24,6 +24,7 @@ from core.auth.scopes import (
     AGENTS_WRITE,
     ANALYTICS_READ,
     APPROVALS_READ,
+    AUDIT_READ,
     BLOG_READ,
     BLOG_WRITE,
     CHANNELS_READ,
@@ -338,6 +339,10 @@ SCOPE_WORDS: Mapping[str, ScopeWords] = MappingProxyType({
         "Dashboards: Write",
         "Make and change dashboards, and try a feed, which reads a connected app. A save is shown at once, unless "
         "the install holds page changes for approval. Deleting one waits for a person's approval.", True),
+    AUDIT_READ: ScopeWords(
+        "Audit log: Read",
+        "Read every entry of the workspace's audit log, for your own monitoring system: who did what, from which "
+        "address. A key with this scope can have no other.", False),
 })
 
 

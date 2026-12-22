@@ -46,6 +46,7 @@ from core.models.system_settings import (
 )
 from core.settings_register import entry_for, resolver
 from core.workspaces.audit import AuditService
+from core.workspaces.audit_capture import log_is_here
 from pydantic import BaseModel, ConfigDict, Field
 from services.mobile.edition_change import RESERVED_SETTING_CATEGORIES
 from services.prompt_route_jobs import queue_check_after_settings_write
@@ -101,7 +102,8 @@ RESERVED_CATEGORIES = RESERVED_SETTING_CATEGORIES
 # The value a removed secret holds, and the answer when ``remove`` names a row that is not a secret.
 REMOVED_SECRET = ""
 REMOVE_NOT_A_SECRET = "Only a secret can be removed. Give this setting a value, or reset its section."
-# What a reset records for each row it changes (core/workspaces/audit.py, read in Governance).
+# What a change and a reset record for each row they change (core/workspaces/audit.py, read in Governance).
+CHANGED_AUDIT_ACTION = "system_setting.changed"
 RESET_AUDIT_ACTION = "system_setting.reset"
 AUDIT_RESOURCE_TYPE = "system_setting"
 AUDIT_ACTOR_PERSON = "user"
@@ -362,6 +364,8 @@ def bulk_update_settings(
         stamps = [auto_model_sync.set_stamp(setting) for setting, _ in changes]  # before the save marks them
         changed = _apply_bulk_changes(changes, resolve_user_pk(db, ctx) if changes else None)
         if changed:
+            if log_is_here(db):
+                _audit_changes(db, ctx, changed, CHANGED_AUDIT_ACTION)
             db.commit()
             resolver.forget()
             for setting, _ in changed:
@@ -410,9 +414,9 @@ def _reset_scope(category: Optional[str], key: Optional[str]) -> None:
     _refuse_write(category, key)
 
 
-def _audit_reset(db: Session, ctx: RequestContext, changed: Changed) -> None:
-    """One audit record per row a reset changed: who, which key, its value before and after, added to the
-    reset's transaction (uncommitted). A reset never changes a secret, so no record carries one."""
+def _audit_changes(db: Session, ctx: RequestContext, changed: Changed, action: str) -> None:
+    """One audit record per row changed: who, which key, its value before and after, added to the change's
+    transaction (uncommitted). A secret's record says only that it changed."""
     if not changed:
         return
     user_pk = resolve_user_pk(db, ctx)
@@ -421,12 +425,12 @@ def _audit_reset(db: Session, ctx: RequestContext, changed: Changed) -> None:
         audit.add(
             workspace_id=str(ctx.workspace_id),
             user_id=user_pk,
-            action=RESET_AUDIT_ACTION,
+            action=action,
             resource_type=AUDIT_RESOURCE_TYPE,
             resource_id=str(setting.id),
             resource_name=f"{setting.category}.{setting.key}",
-            details={"category": setting.category, "key": setting.key,
-                     "old_value": old_value, "new_value": setting.value},
+            details={"category": setting.category, "key": setting.key, **(
+                {"secret": True} if setting.is_sensitive else {"old_value": old_value, "new_value": setting.value})},
             actor_type=AUDIT_ACTOR_PERSON if user_pk is not None else AUDIT_ACTOR_SERVICE,
         )
 
@@ -435,7 +439,7 @@ def _commit_reset(db: Session, ctx: RequestContext, changed: Changed) -> None:
     """The reset and its audit records in one commit: when either cannot be written, neither is, and the
     caller is told the reset was not made."""
     try:
-        _audit_reset(db, ctx, changed)
+        _audit_changes(db, ctx, changed, RESET_AUDIT_ACTION)
         db.commit()
     except Exception as exc:
         db.rollback()

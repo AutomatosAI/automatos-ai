@@ -55,9 +55,9 @@ header its proxy writes. Redis unreachable lets the
 attempt through and logs an ERROR naming this limiter. ``POST /devices`` is limited the same
 way, with ``mobile_devices_ip`` (the W2 review: each registration can add a push target).
 
-In enterprise a code made, a phone paired and a device revoked are each one ``audit_logs`` row
-in the same commit (``services.mobile.device_audit``); revoking a device already revoked writes
-none. There ``POST /pairing-codes`` is also limited per person (``mobile_codes_person``,
+A code made, a phone paired and a device revoked are each one ``audit_logs`` row in the same
+commit (``services.mobile.device_audit``); revoking a device already revoked writes none. In
+enterprise ``POST /pairing-codes`` is also limited per person (``mobile_codes_person``,
 counted the same way), and a person holds one pending code and makes none past the device cap
 (``services.mobile.pairing``). Both pairing routes first ask that no
 device paired under another edition is still live (``edition_change.ensure_confirmed``).
@@ -473,10 +473,9 @@ def create_pairing_code(
 
     def issue() -> pairing.PairingCode:
         made = pairing.create_pairing_code(db, ctx.workspace_id, user_pk, request_base_url=base_url)
-        if device_audit.records_devices():
-            device_audit.stage(db, action=device_audit.PAIRING_CODE_CREATED, workspace_id=ctx.workspace_id,
-                               actor=user_pk, details={"expires_at": made.expires_at.isoformat()},
-                               **_browser(request))
+        device_audit.stage(db, action=device_audit.PAIRING_CODE_CREATED, workspace_id=ctx.workspace_id,
+                           actor=user_pk, details={"expires_at": made.expires_at.isoformat()},
+                           **_browser(request))
         return made
 
     try:
@@ -494,7 +493,7 @@ def pair(body: PairRequest, request: Request, response: Response, db: Session = 
 
     def claim() -> Optional[pairing.PairedDevice]:
         claimed = pairing.pair_device(db, body.code, body.name, body.platform, body.app_version, body.install_id)
-        if claimed is not None and device_audit.records_devices():
+        if claimed is not None:
             person = db.get(MobileDevice, claimed.device_id).user_id
             device_audit.stage(db, action=device_audit.DEVICE_PAIRED, workspace_id=claimed.workspace_id,
                                actor=person, resource_id=claimed.device_id,
@@ -532,7 +531,7 @@ def exchange_sign_in_code(body: SignInExchangeRequest, request: Request, respons
 
     def claim() -> Optional[sign_in_codes.Exchanged]:
         exchanged = sign_in_codes.exchange_code(db, body.code, body.code_verifier, described)
-        if exchanged is not None and device_audit.records_devices():
+        if exchanged is not None:
             details = {"platform": exchanged.platform, "kind": MobileDeviceKind.OIDC.value,
                        **exchanged.re_enrolment}
             device_audit.stage(db, action=device_audit.DEVICE_PAIRED, workspace_id=exchanged.device.workspace_id,
@@ -609,7 +608,7 @@ def revoke_device(
         done = devices.revoke_device(db, caller, device_id)
         if done is None:
             return None
-        if done.changed and device_audit.records_devices():  # a device already revoked: no second row
+        if done.changed:  # a device already revoked: no second row
             device_audit.stage(db, action=device_audit.DEVICE_REVOKED, workspace_id=caller.workspace_id,
                                actor=caller.user_pk, resource_id=done.device.id,
                                details={"reason": device_audit.REVOKED_BY_PERSON, "person": done.device.user_id},

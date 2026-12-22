@@ -36,6 +36,7 @@ from core.llm import providers as registry
 from core.llm.list_prices import list_rates
 from core.llm.reasoning_request import level_reaches
 from core.services.model_facts import facts_out
+from core.workspaces.audit_route import records
 from services import model_catalog_read as catalog_read
 from services.model_choice import PURPOSE_LIST, PURPOSES, ModelChoice
 
@@ -485,6 +486,7 @@ def sync_status(db: Session = Depends(get_db), _ctx: RequestContext = Depends(ge
 
 @router.post("/sync/{provider}", dependencies=[Depends(require_workspace_permission("workspace:manage")),
                                                Depends(require_system_admin)])  # PRD-287: install-wide
+@records("model_catalogue:synced", "model_catalogue", id="provider")
 def sync_provider(
     provider: str,
     ctx: RequestContext = Depends(get_request_context_hybrid),

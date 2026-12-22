@@ -24,6 +24,7 @@ from services.workspace_move import import_files, import_jobs, import_memory, st
 from services.workspace_move.export import write_workspace_file
 from services.workspace_move.importer import import_workspace_file
 from tests.helpers_prd273_workspace import AUTO_SOUL, DOCUMENT_BYTES, OTHER_BYTES, FakeObjects, seed_user, seed_workspace_contents
+from tests.helpers_audit_rows import remove_audit_rows
 
 PASSPHRASE = "a passphrase long enough"
 
@@ -239,9 +240,9 @@ def route_world(route_maker, monkeypatch, tmp_path):
     )
     db.rollback()
     for ws in (src_ws, tgt_ws):
+        remove_audit_rows(db, "workspace_id = CAST(:ws AS uuid)", ws=str(ws))
         for stmt in (
             "DELETE FROM agent_skills WHERE agent_id IN (SELECT id FROM agents WHERE workspace_id = :ws)",
-            "DELETE FROM audit_logs WHERE workspace_id = :ws",
             "DELETE FROM workspace_import_sources WHERE workspace_id = :ws",
             "DELETE FROM workspace_move_jobs WHERE workspace_id = :ws",
             "DELETE FROM agents WHERE workspace_id = :ws",

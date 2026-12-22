@@ -20,6 +20,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from core.security.git_sanitizer import validate_git_url, validate_branch
+from core.workspaces.audit_capture import changes_to, record_new
 from modules.codegraph.project_checks import architecture_files, check_repository, public_source_url
 from dataclasses import dataclass
 import time
@@ -206,6 +207,7 @@ class CodeGraphService:
                 }
             )
             project_id = result.fetchone()[0]
+            record_new(self.db, "codegraph_projects", id=project_id)
 
         # Commit project creation/update before DDL operations
         self.db.commit()
@@ -1463,14 +1465,15 @@ class CodeGraphService:
         setter. The UPDATE is guarded by BOTH the project id and the workspace
         id, so an agent can never flip another tenant's project.
         """
-        result = self.db.execute(
-            text(
-                "UPDATE codegraph_projects "
-                "SET auto_reindex = :val, updated_at = NOW() "
-                "WHERE id = :id AND workspace_id = :ws"
-            ),
-            {"val": bool(enabled), "id": project_id, "ws": workspace_id},
-        )
+        with changes_to(self.db, "codegraph_projects", id=project_id):
+            result = self.db.execute(
+                text(
+                    "UPDATE codegraph_projects "
+                    "SET auto_reindex = :val, updated_at = NOW() "
+                    "WHERE id = :id AND workspace_id = :ws"
+                ),
+                {"val": bool(enabled), "id": project_id, "ws": workspace_id},
+            )
         self.db.commit()
         if getattr(result, "rowcount", 0) == 0:
             return {
@@ -1500,10 +1503,11 @@ class CodeGraphService:
             raise ValueError(f"Project {project_id} not found")
         
         # Delete project (cascades to symbols, relationships, files, logs)
-        self.db.execute(
-            text("DELETE FROM codegraph_projects WHERE id = :id"),
-            {"id": project_id}
-        )
+        with changes_to(self.db, "codegraph_projects", id=project_id):
+            self.db.execute(
+                text("DELETE FROM codegraph_projects WHERE id = :id"),
+                {"id": project_id}
+            )
         self.db.commit()
         
         return {

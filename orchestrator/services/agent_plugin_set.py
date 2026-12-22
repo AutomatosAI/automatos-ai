@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from typing import Any, List, Sequence, Set, Tuple
 
 from sqlalchemy.orm import Session
+from core.workspaces.audit_capture import changes_to
 
 logger = logging.getLogger(__name__)
 
@@ -67,10 +68,11 @@ def _replace(db: Session, agent_id: int, plugin_ids: List[Any]) -> None:
     """The agent's assignments dropped, and the new ones added with the list's order as their priority."""
     from core.models.marketplace_plugins import AgentAssignedPlugin
 
-    db.query(AgentAssignedPlugin).filter(AgentAssignedPlugin.agent_id == agent_id).delete(
-        synchronize_session="fetch")
-    for priority, plugin_id in enumerate(plugin_ids):
-        db.add(AgentAssignedPlugin(agent_id=agent_id, plugin_id=plugin_id, priority=priority))
+    with changes_to(db, "agent_assigned_plugins", agent_id=agent_id):
+        db.query(AgentAssignedPlugin).filter(AgentAssignedPlugin.agent_id == agent_id).delete(
+            synchronize_session="fetch")
+        for priority, plugin_id in enumerate(plugin_ids):
+            db.add(AgentAssignedPlugin(agent_id=agent_id, plugin_id=plugin_id, priority=priority))
 
 
 def _link_skills(db: Session, agent_id: int, workspace_id: Any, valid_skill_ids: Set[int]) -> None:
@@ -81,13 +83,15 @@ def _link_skills(db: Session, agent_id: int, workspace_id: Any, valid_skill_ids:
     from core.models.core import agent_skills
     from core.models.marketplace_plugins import WorkspaceEnabledSkill
 
-    for skill_id in valid_skill_ids:  # composite key (workspace_id, skill_id): ON CONFLICT DO NOTHING
-        db.execute(pg_insert(WorkspaceEnabledSkill).values(workspace_id=workspace_id, skill_id=skill_id)
-                   .on_conflict_do_nothing())
+    with changes_to(db, "workspace_enabled_skills", workspace_id=workspace_id, skill_id=valid_skill_ids):
+        for skill_id in valid_skill_ids:  # composite key (workspace_id, skill_id): ON CONFLICT DO NOTHING
+            db.execute(pg_insert(WorkspaceEnabledSkill).values(workspace_id=workspace_id, skill_id=skill_id)
+                       .on_conflict_do_nothing())
     held = {row[0] for row in db.execute(
         select(agent_skills.c.skill_id).where(agent_skills.c.agent_id == agent_id)).fetchall()}
-    for skill_id in valid_skill_ids - held:  # agent_skills has no unique constraint
-        db.execute(agent_skills.insert().values(agent_id=agent_id, skill_id=skill_id))
+    with changes_to(db, "agent_skills", agent_id=agent_id):
+        for skill_id in valid_skill_ids - held:  # agent_skills has no unique constraint
+            db.execute(agent_skills.insert().values(agent_id=agent_id, skill_id=skill_id))
     logger.info("Auto-assigned %d materialized skill(s) to agent %s", len(valid_skill_ids), agent_id)
 
 

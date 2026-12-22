@@ -15,6 +15,8 @@ from uuid import UUID, uuid4
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+from core.workspaces.audit_capture import record_new
+
 logger = logging.getLogger(__name__)
 
 
@@ -46,6 +48,7 @@ def insert_personal_workspace(
                 },
             )
             db.flush()
+            record_new(db, "workspaces", id=ws_id)
             break
         except IntegrityError:
             db.rollback()

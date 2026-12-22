@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Callable, Dict, Mapping, Optional, Sequence, Tuple
 
-from core.auth.scopes import VALID_PERMISSIONS
+from core.auth.scopes import AUDIT_READ, VALID_PERMISSIONS
 from services.marketplace_bundles.canonical import revision_of
 from services.marketplace_bundles.errors import BundleError
 from services.marketplace_bundles.schema import MODULE_TYPE, is_plain_text
@@ -237,7 +237,7 @@ def _checked_scopes(scopes: Sequence[str]) -> Tuple[str, ...]:
     """The scopes, each one core can give a server key (D15), none twice."""
 
     def check(scope: str, where: str) -> None:
-        if scope not in VALID_PERMISSIONS:
+        if scope not in VALID_PERMISSIONS or scope == AUDIT_READ:  # PRD-313: only an admin gives that one, alone
             raise ManifestRefused("scope", NOT_A_SCOPE.format(field=where, value=shown(scope)))
 
     return _listed_once(scopes, f"{WHERE}.scopes", "scope", check)

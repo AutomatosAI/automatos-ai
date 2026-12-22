@@ -20,6 +20,7 @@ const stable = vi.hoisted(() => ({
 }))
 
 vi.mock('@/components/workspace-provider', () => ({ useWorkspaceOptional: () => null }))
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }), useSearchParams: () => new URLSearchParams() }))
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: unknown; children: ReactNode }) => <a href={String(href)} {...rest}>{children}</a>,
 }))
@@ -43,6 +44,7 @@ vi.mock('@/hooks/use-watches-api', () => ({
   useCancelWatch: () => ({ isLoading: false, mutateAsync: vi.fn() }),
 }))
 // Reference-stable data: PolicyPane seeds its state from these in effects (see governance-policy-pane.test.tsx).
+vi.mock('@/components/command-center/governance/audit-state', () => ({ AuditStateLine: () => null }))
 vi.mock('@/hooks/use-governance', () => ({
   usePolicy: () => ({ data: stable.policy }),
   useBudget: () => ({ data: stable.budget }),
@@ -50,6 +52,7 @@ vi.mock('@/hooks/use-governance', () => ({
   useUpdatePolicy: () => ({ isLoading: false, mutateAsync: vi.fn() }),
   useUpdateBudget: () => ({ isLoading: false, mutateAsync: vi.fn() }),
   useGovernanceAuditLog: () => ({ data: stable.audit, isLoading: false, isError: false, error: null }),
+  useAuditWho: () => ({ data: undefined }),
 }))
 const WATCH: WatchRow = vi.hoisted(() => ({
   id: 'w-1', title: 'Watch: Draft the Q4 memo', watch_type: 'scheduled_playbook', target_type: 'mission', target_id: 'run-42',

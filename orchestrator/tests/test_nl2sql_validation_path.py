@@ -451,7 +451,6 @@ def _load_service_module():
         "modules.search.services.context_engineering_service": {
             "ContextEngineeringService": MagicMock,
         },
-        "core.services.audit_service": {"AuditService": MagicMock},
         "modules.nl2sql.query.nl2sql_service": {
             "NaturalLanguageToSQLService": MagicMock,
         },

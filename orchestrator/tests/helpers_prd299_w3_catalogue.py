@@ -13,6 +13,7 @@ import json
 from typing import Any, Dict, Iterable, Mapping, Tuple
 
 from sqlalchemy import text
+from tests.helpers_audit_rows import remove_audit_rows
 
 Statement = Tuple[str, Mapping[str, Any]]
 
@@ -32,6 +33,7 @@ def sweep(new_session: Any, workspaces: Iterable[str], tables: Iterable[str],
     then ``statements`` (the seeded rows of no workspace)."""
     s = new_session.sweep()
     for ws in workspaces:
+        remove_audit_rows(s, "workspace_id = CAST(:id AS uuid)", id=ws)
         for table in tables:
             s.execute(text(f"DELETE FROM {table} WHERE workspace_id = CAST(:id AS uuid)"), {"id": ws})  # noqa: S608
         s.execute(text("DELETE FROM workspaces WHERE id = CAST(:id AS uuid)"), {"id": ws})

@@ -42,6 +42,7 @@ from core.composio.gmail_attachments import (
     is_gmail_message_id,
 )
 from core.database.database import get_db
+from core.workspaces.audit_route import records
 
 logger = logging.getLogger(__name__)
 
@@ -453,6 +454,7 @@ async def get_email(
 
 
 @router.post("", response_model=SendEmailResponse, dependencies=[Depends(require_workspace_permission("agents:execute"))])
+@records("email:sent", "email", attempts=True)
 async def send_email(
     payload: SendEmailRequest,
     request: Request,
@@ -503,6 +505,7 @@ async def send_email(
 
 
 @router.post("/{email_id}/reply", response_model=ReplyEmailResponse, dependencies=[Depends(require_workspace_permission("agents:execute"))])
+@records("email:replied", "email", id="email_id", attempts=True)
 async def reply_to_email(
     email_id: str,
     payload: ReplyEmailRequest,

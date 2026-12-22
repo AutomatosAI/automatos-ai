@@ -222,10 +222,11 @@ def test_the_exchange_names_the_same_return_address_and_signs_in_with_the_apps_o
 
 def test_connecting_is_audited_without_the_token(world):
     _finish(world, _state(world))
-    [row] = world.db.execute(text("SELECT action, details FROM audit_logs WHERE workspace_id = CAST(:w AS uuid)"),
-                             {"w": str(world.ws)}).fetchall()
-    assert row.action == "channels:slack_connected"
-    assert BOT_TOKEN not in json.dumps(row.details)
+    rows = world.db.execute(text("SELECT action, details FROM audit_logs WHERE workspace_id = CAST(:w AS uuid)"),
+                            {"w": str(world.ws)}).fetchall()
+    # The saved connection leaves a row by itself (PRD-313); the other one says which Slack team it is.
+    assert sorted(row.action for row in rows) == ["channel:created", "channels:slack_connected"]
+    assert not [row.action for row in rows if BOT_TOKEN in json.dumps(row.details)]
 
 
 @pytest.mark.parametrize("answer, said", [

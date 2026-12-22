@@ -22,6 +22,7 @@ from uuid import UUID
 from sqlalchemy.orm import Session
 
 from modules.tools.discovery.skill_key_writes import CREATE, DELETE, UPDATE, a_keys_skill_write
+from core.workspaces.audit_capture import changes_to
 
 logger = logging.getLogger(__name__)
 
@@ -410,17 +411,18 @@ async def update_skill(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
                     )
                 )
             ).fetchall()
-            for row in existing:
-                db.execute(agent_skills_table.delete().where(
-                    and_(
-                        agent_skills_table.c.agent_id == row.agent_id,
-                        agent_skills_table.c.skill_id == target.id,
-                    )
-                ))
-                db.execute(agent_skills_table.insert().values(
-                    agent_id=row.agent_id, skill_id=fork.id,
-                ))
-                migrated += 1
+            with changes_to(db, "agent_skills", agent_id=workspace_agent_ids, skill_id=[target.id, fork.id]):
+                for row in existing:
+                    db.execute(agent_skills_table.delete().where(
+                        and_(
+                            agent_skills_table.c.agent_id == row.agent_id,
+                            agent_skills_table.c.skill_id == target.id,
+                        )
+                    ))
+                    db.execute(agent_skills_table.insert().values(
+                        agent_id=row.agent_id, skill_id=fork.id,
+                    ))
+                    migrated += 1
 
         # Drop the marketplace junction so listing surfaces the fork
         db.query(WorkspaceEnabledSkill).filter(

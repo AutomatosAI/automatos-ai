@@ -39,6 +39,8 @@ from modules.tools.execution.telemetry import fire_telemetry, fire_tool_gap
 from modules.tools.execution.params_text import decodes_nested_params, params_refusal_text
 from modules.tools.execution.direct_contract import missing_on_a_direct_call  # PRD-256 US-006
 from modules.tools.execution.refusal_masking import is_callers, masked, masked_name  # PRD-287 US-502
+from modules.tools.execution.acting_agent import records_as_its_agent  # PRD-313 US-103
+from modules.tools.execution.action_rows import current_call_id, note_start, records_what_it_did
 from modules.tools.execution.refused_calls import says_why_it_refused  # P256-FIX-N17-10 (F449)
 from modules.tools.discovery.owner_only import asks_before_a_send  # PRD-256 US-004
 from modules.tools.discovery.check_in_lane import platform_actions_only_in_a_check_in  # PRD-268 US-C02b
@@ -462,7 +464,7 @@ class UnifiedToolExecutor:
 
         Stage semantics (the ``AUTOMATOS_POLICY_PLANE`` mode dial, ops-flipped):
 
-        - ``off``         — byte-for-byte legacy: no evaluation, no bus fire.
+        - ``off``         — byte-for-byte legacy: no evaluation, no bus fire. The call is recorded.
         - ``shadow``      — evaluate + audit EVERY verdict; never block.
         - ``destructive`` — enforce deny/ask only for the fail-closed risk
           classes (destructive / external_side_effect / publish); shadow-log
@@ -489,16 +491,17 @@ class UnifiedToolExecutor:
                 "[tool-trace %s] policy mode read failed for '%s' — plane "
                 "treated off", trace, tool_name, exc_info=True,
             )
-            return None
-        if mode == "off":
-            return None  # byte-for-byte the legacy per-router gates
-
+            mode = "off"
         effective_name, effective_params, is_composio = self._resolve_effective_call(
             tool_name, parameters
         )
         # Computed ONCE (best-effort): reused for the mode branch, the bus fire,
         # and the fault branch. None ⇒ unclassifiable ⇒ treated destructive.
         risk = self._classify_risk(effective_name, is_composio)
+        if mode == "off":  # nothing is judged or blocked, but what an agent does is recorded (PRD-313 US-105)
+            note_start(self.db, effective_name, workspace_id=workspace_id, risk=risk, is_composio=is_composio,
+                       trace=trace, mode=mode, caller_context=caller_context)
+            return None  # byte-for-byte the legacy per-router gates
 
         try:
             from modules.policy import PolicyGate, ToolCall, Decision
@@ -868,7 +871,11 @@ class UnifiedToolExecutor:
             ctx.data["mode"] = mode
             ctx.data["est_tokens"] = est_tokens
             ctx.data["trace_id"] = trace
+            ctx.data["call_id"] = current_call_id()
             get_policy_bus().fire(Event.PRE_TOOL_USE, ctx)
+            note_start(self.db, effective_name, workspace_id=workspace_id, risk=risk, trace=trace, mode=mode,
+                       is_composio=self._tool_is_composio(effective_name), caller_context=caller_context,
+                       written=bool(ctx.data.get("recorded")))
         except Exception:
             logger.warning(
                 "[tool-trace %s] policy bus fire failed for '%s' — verdict "
@@ -889,6 +896,8 @@ class UnifiedToolExecutor:
     # Main dispatch
     # ------------------------------------------------------------------
 
+    @records_as_its_agent  # PRD-313: what the tool changes is recorded as this agent's doing
+    @records_what_it_did  # PRD-313 US-105: a call that writes, or reaches a connected app, says how it ended
     @reads_only_in_a_later_run  # PRD-289 §5.11: a room's later run runs only tools known to only read, first
     @platform_actions_only_in_a_check_in  # PRD-268 US-C02b: a check-in runs platform actions only
     @decodes_nested_params  # F321 (night 9b): params sent as JSON text run as the object they hold

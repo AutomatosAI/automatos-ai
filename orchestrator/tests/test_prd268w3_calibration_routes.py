@@ -90,6 +90,7 @@ from services.calibration.switch import calibration_enabled  # noqa: E402
 from services.mobile import digest, discovery  # noqa: E402
 from services.notification_events import auto_message  # noqa: E402
 from tests.helpers_calibration_fakes import LINE, FakeMemory, FakeModel  # noqa: E402
+from tests.helpers_audit_rows import remove_audit_rows  # noqa: E402
 
 CALIBRATION = "/api/auto/calibration"
 REJECT = "/api/auto/calibration/{}/lines/{}/reject"
@@ -172,7 +173,8 @@ def _chat(s, ws, user, title, *, widget=False, visibility="private"):
 
 def _sweep(new_session, workspaces, clerks):
     s = new_session.sweep()
-    for table in ("audit_logs", "messages", "proactive_calibrations", "chats", "deliverables", "workspace_members"):
+    remove_audit_rows(s, "CAST(workspace_id AS text) = ANY(:w)", w=workspaces)
+    for table in ("messages", "proactive_calibrations", "chats", "deliverables", "workspace_members"):
         s.execute(text(f"DELETE FROM {table} WHERE CAST(workspace_id AS text) = ANY(:w)"), {"w": workspaces})
     s.execute(text("DELETE FROM workspaces WHERE CAST(id AS text) = ANY(:w)"), {"w": workspaces})
     s.execute(text("DELETE FROM users WHERE clerk_user_id = ANY(:c)"), {"c": clerks})

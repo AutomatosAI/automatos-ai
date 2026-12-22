@@ -19,6 +19,7 @@ from core.models.database_knowledge import (
     QueryTemplateExecute
 )
 from modules.nl2sql import DatabaseKnowledgeService, NaturalLanguageToSQLService
+from modules.nl2sql.query_audit import SQL, recorded_query
 from core.database.database_cache_service import get_database_cache_service
 from modules.tools.services.database_tool_integration import get_database_tool_integration
 from core.credentials.resolver import get_credential_resolver
@@ -668,7 +669,7 @@ def _execute_validated_sql_run(
     columns: List[str] = []
     duration_ms = 0
     try:
-        with engine.connect() as conn:
+        with recorded_query(source, SQL) as query, engine.connect() as conn:
             # Set timeout for Postgres
             if dialect.startswith("postgres") and (source.query_timeout_seconds or 0) > 0:
                 timeout_ms = int((source.query_timeout_seconds or 30) * 1000)
@@ -680,6 +681,7 @@ def _execute_validated_sql_run(
             result = conn.execute(text(validated_sql))
             columns = list(result.keys())
             rows = [dict(zip(columns, r)) for r in result.fetchall()]
+            query.rows = len(rows)
             duration_ms = int((time.time() - start) * 1000)
             # audit success
             _execute_validated_sql_audit(

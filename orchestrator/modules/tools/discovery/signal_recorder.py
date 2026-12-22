@@ -144,6 +144,7 @@ class ToolSignalRecorder:
 
     def __init__(self) -> None:
         self._queue: Optional[asyncio.Queue] = None
+        self._queue_loop: Optional[asyncio.AbstractEventLoop] = None
         self._drain_task: Optional[asyncio.Task] = None
         # PRD-232 US-009: set by stop() so the drain loop exits after flushing
         # its in-flight batch (clean-shutdown flush, no lost queued signals).
@@ -352,11 +353,25 @@ class ToolSignalRecorder:
 
         The drain task is spawned exactly once per loop (guarded), NOT per tool
         call — this is the whole point of the batched design.
+
+        A queue belongs to the loop it first waited on. On another loop every wait raises, and
+        on Python 3.11 ``wait_for`` can raise that in place of a cancel: the drain task then
+        never ends, and neither does the loop's shutdown. So a new loop gets a new queue, with
+        what the old one still held.
         """
-        if self._queue is None:
-            self._queue = asyncio.Queue(maxsize=self._queue_maxsize())
+        if self._queue is None or self._queue_loop not in (None, loop):
+            self._queue, self._drain_task = self._queue_for_a_new_loop(), None
+        self._queue_loop = loop
         if self._drain_task is None or self._drain_task.done():
             self._drain_task = loop.create_task(self._drain_loop())
+
+    def _queue_for_a_new_loop(self) -> asyncio.Queue:
+        old, new = self._queue, asyncio.Queue(maxsize=self._queue_maxsize())
+        while old is not None and not old.empty() and not new.full():
+            item = old.get_nowait()
+            if item is not _STOP_SENTINEL:
+                new.put_nowait(item)
+        return new
 
     # ------------------------------------------------------------------
     # Background drain

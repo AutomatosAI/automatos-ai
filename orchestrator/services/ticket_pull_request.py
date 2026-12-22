@@ -43,6 +43,7 @@ from sqlalchemy.orm import Session
 
 from config import config
 from core.models.kept_runtime_keys import PULL_REQUEST_KEY
+from core.workspaces.audit import AuditService
 
 logger = logging.getLogger(__name__)
 
@@ -344,6 +345,7 @@ _CLEAR_THE_KEY = text(
 )
 CLEARED_NOTE = "Took the pull request off this ticket: {url}"
 CLEARED_BY = "you"
+REMOVED_ACTION = "task:pull_request_removed"  # PRD-313: in the audit log
 
 
 def clear_pull_request(db: Session, *, task_id: Any, workspace_id: Any) -> Optional[str]:
@@ -362,6 +364,7 @@ def clear_pull_request(db: Session, *, task_id: Any, workspace_id: Any) -> Optio
     url = row[1].get("url") if isinstance(row[1].get("url"), str) else ""
     append_session_note(db, task_id=task_id, workspace_id=workspace_id,
                         note=CLEARED_NOTE.format(url=url or "it had no address"), by=CLEARED_BY)
+    AuditService(db).add(workspace_id, None, REMOVED_ACTION, resource_type="task", resource_id=int(task_id))
     return url
 
 

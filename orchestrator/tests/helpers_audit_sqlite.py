@@ -1,7 +1,7 @@
 """``audit_logs`` on the in-memory SQLite the theme and Sync route tests use (#1657).
 
 ``AuditLog`` declares Postgres's UUID and JSONB, which SQLite can't create, so the table is made here
-with the same columns; ``AuditService.log`` writes it through the real model. ``rows`` reads it back
+with the model's columns; ``AuditService.log`` writes it through the real model. ``rows`` reads it back
 as plain dicts, and ``written`` is one row as text, for checking that nothing secret was stored.
 """
 from __future__ import annotations
@@ -13,13 +13,13 @@ import sqlalchemy as sa
 
 from core.workspaces.audit import AuditLog
 
-AUDIT_LOGS_DDL = sa.text(
-    "CREATE TABLE audit_logs (id INTEGER PRIMARY KEY, workspace_id CHAR(32) NOT NULL, user_id INTEGER, "
-    "actor_type VARCHAR(20) NOT NULL DEFAULT 'user', action VARCHAR(100) NOT NULL, resource_type VARCHAR(50), "
-    "resource_id VARCHAR(255), resource_name VARCHAR(255), details JSON, ip_address VARCHAR(45), "
-    "user_agent VARCHAR(500), created_at DATETIME DEFAULT CURRENT_TIMESTAMP)"
-)
+# What SQLite needs said its own way; every other column takes whatever the model writes.
+_OWN_WORDS = {
+    "id": "INTEGER PRIMARY KEY", "workspace_id": "CHAR(32) NOT NULL", "action": "VARCHAR(100) NOT NULL",
+    "actor_type": "VARCHAR(20) NOT NULL DEFAULT 'user'", "created_at": "DATETIME DEFAULT CURRENT_TIMESTAMP",
+}
 COLUMNS = tuple(column.name for column in AuditLog.__table__.columns)
+AUDIT_LOGS_DDL = sa.text(f"CREATE TABLE audit_logs ({', '.join(f'{name} {_OWN_WORDS.get(name, str())}' for name in COLUMNS)})")
 
 
 def create_audit_logs(conn: Any) -> None:

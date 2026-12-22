@@ -83,6 +83,7 @@ INPUT_FILES = (
     "core/monitoring/request_log_guard.py",
     "core/services/anthropic_catalog_sync.py",
     "core/workspaces/audit.py",
+    "core/workspaces/audit_capture.py",
     "modules/documents/presets.py",
     "modules/documents/seed_templates.py",
     "modules/documents/social_starters.py",

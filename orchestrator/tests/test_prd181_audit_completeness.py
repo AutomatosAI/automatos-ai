@@ -49,6 +49,19 @@ class _FakeSession:
         self.committed = False
 
 
+@pytest.fixture(autouse=True)
+def _rows_go_to_the_fake_session(monkeypatch):
+    """``AuditService.log`` opens a session of its own on the caller's database (PRD-313 US-101). The
+    fake has no database, so its own session here is the fake itself."""
+    from contextlib import contextmanager
+
+    @contextmanager
+    def same(db):
+        yield db
+
+    monkeypatch.setattr("core.workspaces.audit.own_session", same)
+
+
 def _ctx(**kw: Any) -> EventContext:
     base: Dict[str, Any] = dict(
         workspace_id=kw.pop("workspace_id", uuid4()),

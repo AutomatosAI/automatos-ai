@@ -41,7 +41,7 @@ READ = ("mcp:connect", "team:read")
 WRITE = ("mcp:connect", "team:write")
 OTHER = ("mcp:connect", "analytics:read")
 LIST, REMOVE = "platform_list_members", "platform_remove_member"
-TABLES = ("approval_grants", "audit_logs", "tool_execution_logs", "workspace_members", "sdk_api_keys")
+TABLES = ("approval_grants", "tool_execution_logs", "workspace_members", "sdk_api_keys")
 GRANTS = "SELECT count(*) FROM approval_grants WHERE workspace_id = CAST(:w AS uuid)"
 AUDITS = "SELECT count(*) FROM audit_logs WHERE workspace_id = CAST(:w AS uuid) AND action = 'member:removed'"
 A_KEY = "sdk:00000000-0000-4000-8000-000000000301"

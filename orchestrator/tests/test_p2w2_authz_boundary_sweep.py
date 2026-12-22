@@ -319,6 +319,10 @@ ADMIN_GATED_IN_HANDLER = {
     # dependencies, and `_require_admin(ctx)` (`caller_is_admin`, 403) first in the handler.
     ("PUT", "/api/modules/{module_id}/package"),
     ("DELETE", "/api/modules/{module_id}/package"),
+    # PRD-313 US-303: the operator's legal holds on any workspace (api/legal_holds.py), a closed one included:
+    # `require_system_admin` on the router, then a fresh step-up. Tested in test_prd313_w3_holds.py.
+    ("POST", "/api/admin/workspaces/{workspace_id}/legal-holds"),
+    ("POST", "/api/admin/workspaces/{workspace_id}/legal-holds/{hold_id}/lift"),
 }
 
 # (g) Own explicit in-handler gate.
