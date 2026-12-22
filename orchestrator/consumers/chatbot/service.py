@@ -1808,6 +1808,8 @@ class StreamingChatService:
                             messages=messages_new, tools=tools_new, on_delta=_on_delta,
                         )))
                     raise
+                except SpendingStop:  # PRD-307: what ended the turn, not the error before it
+                    raise
                 except Exception:
                     logger.error(
                         f"Recovery failed, surfacing error: {llm_err}", exc_info=True
