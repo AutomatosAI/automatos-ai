@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
-from typing import Any, Optional, Tuple
+from typing import Optional, Tuple
 from uuid import UUID, uuid4
 
 from sqlalchemy import text
