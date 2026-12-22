@@ -286,12 +286,16 @@ async def test_a_phone_signs_in_confirms_and_exchanges_its_code_for_a_device_tok
 
     assert exchanged.status_code == 200 and exchanged.headers["cache-control"] == "no-store"
     body = exchanged.json()
-    assert set(body) == {"device_id", "workspace_id", "token", "rotate_after"} and body["token"].startswith("amd_")
+    assert set(body) == {"device_id", "workspace_id", "token", "rotate_after", "expires_at"}
+    assert body["token"].startswith("amd_")
+    assert datetime.fromisoformat(body["expires_at"]).tzinfo is not None
     assert body["workspace_id"] == str(install.workspace_id)
     ctx = await hybrid.get_request_context_hybrid(_request(body["token"]))
     assert ctx.auth_type == device.DEVICE_AUTH_TYPE and claimed_user_pk(ctx) == person
     assert str(ctx.workspace_id) == str(install.workspace_id) and ctx.user.system_role == "user"
     row = _row(install.db, uuid.UUID(body["device_id"]))
+    assert datetime.fromisoformat(body["expires_at"]) == row.paired_at.astimezone(timezone.utc) + timedelta(
+        days=config.ENTERPRISE_DEVICE_TOKEN_MAX_AGE_DAYS)
     assert (row.kind, row.status, row.install_id, row.platform) == ("oidc", "active", phone.install_id, "ios")
     assert (row.pairing_code_hash, row.sign_in_challenge, row.sign_in_install_id) == (None, None, None)
     actions = _audits(install.db, person, install.workspace_id)
@@ -664,10 +668,14 @@ async def test_a_signed_in_phone_rotates_its_token(install):
     signed_in = _signed_in(Phone(install))
     client = install.client()
 
+    before = _row(install.db, signed_in.id)
+    expected_exp = before.paired_at.astimezone(timezone.utc) + timedelta(
+        days=config.ENTERPRISE_DEVICE_TOKEN_MAX_AGE_DAYS)
     rotated = client.post(f"/api/v1/mobile/devices/{signed_in.id}/rotate",
                           headers={"authorization": "Bearer " + signed_in.token})
 
     assert rotated.status_code == 200, rotated.text
+    assert datetime.fromisoformat(rotated.json()["expires_at"]) == expected_exp
     assert claimed_user_pk(await hybrid.get_request_context_hybrid(_request(rotated.json()["token"]))) == _person(
         install.db, "rotates")
 
