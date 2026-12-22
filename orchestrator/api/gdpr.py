@@ -100,6 +100,7 @@ def public_erasure(result: Dict[str, Any]) -> Dict[str, Any]:
     complete; never an exception's text or an internal sign-in id."""
     # A purge's own reasons for stopping pass as they are; any other is "failed" to the caller,
     # the detail being in the server log (workspace_purge logs it).
+    from services.legal_holds import UNDER_LEGAL_HOLD
     from services.products import OWNS_A_PRODUCT
     from services.workspace_purge import (
         MEMORY_ERASE_FAILED,
@@ -126,6 +127,7 @@ def public_erasure(result: Dict[str, Any]) -> Dict[str, Any]:
         LOCAL_DELETE_FAILED,
         SQL_DELETE_FAILED,
         OWNS_A_PRODUCT,
+        UNDER_LEGAL_HOLD,
     )
     public_sql["skipped_reason"] = None if reason is None else (reason if reason in public_reasons else "failed")
     return {
@@ -133,20 +135,24 @@ def public_erasure(result: Dict[str, Any]) -> Dict[str, Any]:
         "requested_by": result.get("requested_by"), "sql": public_sql,
         "derived": dict(result.get("derived") or {}), "failed": list(result.get("failed") or []),
         "complete": bool(result.get("complete")),
+        "held": bool(result.get("held")), "reference": result.get("reference"),
     }
 
 
-def erasure_answer(results: List[Dict[str, Any]]) -> Dict[str, Any]:
+def erasure_answer(results: List[Dict[str, Any]]) -> Any:
     """What an erase route answers (#1442): one workspace's result as it is, several as
     ``{"complete", "workspaces"}``. An erasure that is not complete is a 503 carrying that
     answer, so the caller (Shopify's ``shop/redact`` retries) asks again; the workspace is
-    already closed, and the retry finds it and finishes the job."""
+    already closed, and the retry finds it and finishes the job. One that waits for a legal hold is a 202:
+    asking again would not help, and it is done once the hold is lifted (PRD-313 US-303)."""
     public = [public_erasure(r) for r in results]
     answer = public[0] if len(public) == 1 else {
         "complete": all(r["complete"] for r in public), "workspaces": public,
     }
-    if not answer["complete"]:
+    if any(not (r["complete"] or r["held"]) for r in public):
         raise HTTPException(status_code=503, detail=answer)
+    if not answer["complete"]:
+        return JSONResponse(status_code=202, content=answer)
     return answer
 
 
@@ -155,7 +161,7 @@ def erase_subject(
     body: Dict[str, Any] = Body(...),
     ctx: RequestContext = Depends(require_workspace_admin),
     db: Session = Depends(get_db),
-) -> Dict[str, Any]:
+) -> Any:
     """Erase a single data subject's data within this workspace where a subject
     tag exists (PRD-196 S6 made field + durable real deletes). Stores lacking a
     subject tag (SQL) are reported in ``gaps``; pre-tag rows in ``untagged_history``.
@@ -177,4 +183,4 @@ def erase_subject(
         # CodeQL py/stack-trace-exposure: see erase_my_workspace above.
         logger.exception("[gdpr] erase_data_subject failed for ws=%s", ctx.workspace_id)
         raise HTTPException(status_code=500, detail="Subject erasure failed") from None
-    return result
+    return JSONResponse(status_code=202, content=result) if result["held"] else result

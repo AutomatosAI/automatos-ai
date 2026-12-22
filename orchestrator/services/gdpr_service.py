@@ -44,7 +44,8 @@ from types import MappingProxyType
 from typing import Any, Dict, List, Mapping, Optional
 from uuid import UUID
 
-from services import audit_erasure
+from core.workspaces.legal_holds import A_SUBJECT, A_WORKSPACE
+from services import audit_erasure, legal_holds
 from services.gdpr_audit import audit_gdpr
 from services.workspace_move.rows import redacted as without_redacted_keys
 from services.workspace_move.rules import looks_secret
@@ -312,6 +313,8 @@ def erase_workspace(db: Any, workspace_id: UUID | str, *, requested_by: str) -> 
     objects it could not delete.
     """
     closed = _safe(lambda: _close_workspace(workspace_id), "close")
+    if closed is not None and (reference := _workspace_waits(workspace_id, requested_by)):
+        return _held_workspace(db, workspace_id, requested_by, reference)
     field_deleted, durable_deleted = _erase_memories_once_closed(workspace_id, closed)
     sql_result = _purge_unless_memories_remain(workspace_id, field_deleted, durable_deleted)
     failed = _failed_steps(
@@ -351,6 +354,33 @@ def erase_workspace(db: Any, workspace_id: UUID | str, *, requested_by: str) -> 
         complete=not failed,
     )
     return result
+
+
+def _workspace_waits(workspace_id: UUID | str, requested_by: str) -> Optional[str]:
+    """PRD-313 US-303: the reference of the erasure that waits, when a legal hold keeps anything in the workspace. It
+    is closed all the same, and erased once the hold is lifted."""
+    from core.database.database import SessionLocal
+
+    with SessionLocal() as db:
+        if not legal_holds.keeps_workspace(db, workspace_id):
+            return None
+        reference = legal_holds.ask_again_later(db, A_WORKSPACE, workspace_id, [], requested_by=requested_by)
+        db.commit()
+    return reference
+
+
+def _held_workspace(db: Any, workspace_id: UUID | str, requested_by: str, reference: str) -> Dict[str, Any]:
+    audit_gdpr(db, workspace_id, "gdpr:erasure", requested_by=requested_by, scope="workspace", reference=reference,
+               held=True, complete=False)
+    return {
+        "workspace_id": str(workspace_id),
+        "requested_by": requested_by,
+        "reference": reference,
+        "held": True,
+        "sql": {"skipped_reason": legal_holds.UNDER_LEGAL_HOLD},
+        "failed": [],
+        "complete": False,
+    }
 
 
 def _erase_memories_once_closed(workspace_id: UUID | str, closed: Any) -> tuple:
@@ -405,7 +435,7 @@ def _failed_steps(steps: Mapping[str, Any], sql_result: Mapping[str, Any]) -> Li
 
 
 def erase_data_subject(
-    db: Any, *, workspace_id: UUID | str, subject_id: str, requested_by: str
+    db: Any, *, workspace_id: UUID | str, subject_id: str, requested_by: str, reference: Optional[str] = None
 ) -> Dict[str, Any]:
     """Erase a single data subject's data where a subject tag exists (S4).
 
@@ -413,11 +443,14 @@ def erase_data_subject(
     webhook calls. Cascades to each store's subject eraser; where a store lacks a
     data-subject tag the erasure returns 0 and the gap is reported in ``gaps`` —
     the caller is never told a subject was erased from a store where it was not.
+    Under a legal hold nothing is erased, and it is done once the hold is lifted (``held``).
     """
+    reference = reference or audit_erasure.new_reference()
+    if waits_as := _subject_waits(workspace_id, subject_id, requested_by, reference):
+        return _held_subject(db, workspace_id, subject_id, requested_by, waits_as)
     field_deleted = _safe(lambda: _erase_field_memory(workspace_id, subject_id), "field_memory")
     durable_deleted = _safe(lambda: _erase_durable_memory(workspace_id, subject_id), "durable_memory")
     sql_result = _safe(lambda: _erase_subject_sql(db, workspace_id, subject_id), "sql") or {"deleted": 0}
-    reference = audit_erasure.new_reference()
     audit_log = _safe(lambda: _erase_from_audit(db, workspace_id, subject_id, reference), "audit_log")
     gaps = [*_SUBJECT_GAPS, *([_AUDIT_GAP] if audit_log is None else [])]
 
@@ -435,6 +468,9 @@ def erase_data_subject(
             "durable_memory_deleted": durable_deleted or 0,
         },
         "audit_log": audit_log or {},
+        "held": False,
+        "failed": [name for name, outcome in (("field_memory", field_deleted), ("durable_memory", durable_deleted),
+                                              ("audit_log", audit_log)) if outcome is None],
         "gaps": gaps,
         "untagged_history": dict(_UNTAGGED_HISTORY_CAVEAT),
     }
@@ -449,6 +485,27 @@ def erase_data_subject(
         untagged_history=True,
     )
     return result
+
+
+def _subject_waits(workspace_id: UUID | str, subject_id: str, requested_by: str, reference: str) -> Optional[str]:
+    """The reference of the erasure that waits, when a legal hold keeps them."""
+    from core.database.database import SessionLocal
+
+    with SessionLocal() as db:
+        if not legal_holds.keeps_subject(db, workspace_id, subject_id):
+            return None
+        waits_as = legal_holds.ask_again_later(db, A_SUBJECT, workspace_id, [subject_id], reference=reference,
+                                               requested_by=requested_by)
+        db.commit()
+    return waits_as
+
+
+def _held_subject(db: Any, workspace_id: UUID | str, subject_id: str, requested_by: str, reference: str) -> Dict[str, Any]:
+    audit_gdpr(db, workspace_id, "gdpr:erasure", requested_by=requested_by, scope="subject", reference=reference, held=True)
+    return {"workspace_id": str(workspace_id), "subject_id": subject_id, "reference": reference,
+            "requested_by": requested_by, "sql": {"deleted": 0},
+            "derived": {"field_memory_deleted": 0, "durable_memory_deleted": 0}, "audit_log": {}, "held": True, "failed": [],
+            "gaps": []}
 
 
 def _safe(fn, label: str) -> Any:

@@ -9,7 +9,8 @@ row of ours changes with them, so there is nothing for ``audit_capture`` to see.
 
 The row is written once the route has answered, in a transaction of its own, by whoever the request is
 (``audit_actor``). A refused call leaves none. ``attempts=True`` is for work that may have happened although
-the answer is a failure: a command that ended badly has still run, so it leaves a row that says ``failed``.
+the answer is a failure: a command that ended badly has still run, so it leaves a row that says ``failed``. An erasure that waits for
+a legal hold leaves one that says ``held``.
 
 ``id``, ``name`` and ``details`` name what the route was called with (``"body.plan"`` is the body's plan).
 Name only what may be read in a log for years: never a text somebody wrote, an address or a secret.
@@ -30,7 +31,7 @@ from core.workspaces.audit_actor import request_workspace
 
 logger = logging.getLogger(__name__)
 Route = TypeVar("Route", bound=Callable[..., Any])
-FAILED = "failed"
+FAILED, HELD = "failed", "held"
 
 
 def records(
@@ -40,21 +41,21 @@ def records(
     """Put it under the route's own decorator. ``kind`` is the kind of thing the row is about, and ``workspace``
     where the route was told whose log it is, when that is not the caller's own."""
 
-    def fields(called_with: Mapping[str, Any], worked: bool) -> Dict[str, Any]:
+    def fields(called_with: Mapping[str, Any], outcome: Optional[str]) -> Dict[str, Any]:
         said = {path.rpartition(".")[2]: _at(called_with, path) for path in details}
         return {
             "resource_type": kind, "resource_id": _at(called_with, id), "resource_name": _at(called_with, name),
-            "details": {**{k: v for k, v in said.items() if v is not None}, **({} if worked else {"outcome": FAILED})},
+            "details": {**{k: v for k, v in said.items() if v is not None}, **({"outcome": outcome} if outcome else {})},
         }
 
     def wrap(route: Route) -> Route:
         told = inspect.signature(route).bind_partial
 
-        def row(called_with: Mapping[str, Any], worked: bool) -> Optional[Callable[[], None]]:
-            if not (worked or attempts):
+        def row(called_with: Mapping[str, Any], outcome: Optional[str]) -> Optional[Callable[[], None]]:
+            if outcome == FAILED and not attempts:
                 return None
             whose = _at(called_with, workspace) or request_workspace()
-            return functools.partial(_write, called_with.get("db"), whose, action, fields(called_with, worked))
+            return functools.partial(_write, called_with.get("db"), whose, action, fields(called_with, outcome))
 
         @functools.wraps(route)
         def recorded(*args: Any, **kwargs: Any) -> Any:
@@ -62,9 +63,9 @@ def records(
             try:
                 answer = route(*args, **kwargs)
             except Exception as error:
-                _now(row(called_with, False) if _may_have_happened(error) else None)
+                _now(row(called_with, FAILED) if _may_have_happened(error) else None)
                 raise
-            _now(row(called_with, _worked(answer)))
+            _now(row(called_with, _outcome(answer)))
             return answer
 
         @functools.wraps(route)
@@ -74,9 +75,9 @@ def records(
             try:
                 answer = await route(*args, **kwargs)
             except Exception as error:
-                await _off_the_loop(db, row(called_with, False) if _may_have_happened(error) else None)
+                await _off_the_loop(db, row(called_with, FAILED) if _may_have_happened(error) else None)
                 raise
-            await _off_the_loop(db, row(called_with, _worked(answer)))
+            await _off_the_loop(db, row(called_with, _outcome(answer)))
             return answer
 
         chosen: Any = recorded_async if inspect.iscoroutinefunction(route) else recorded
@@ -95,10 +96,12 @@ def _at(called_with: Mapping[str, Any], path: Optional[str]) -> Any:
     return value
 
 
-def _worked(answer: Any) -> bool:
-    """Several routes answer 200 with ``success: false``."""
+def _outcome(answer: Any) -> Optional[str]:
+    """None when it did what was asked. Several routes answer 200 with ``success: false``."""
+    if isinstance(answer, Mapping) and answer.get("held") is True:
+        return HELD
     said = answer.get("success") if isinstance(answer, Mapping) else getattr(answer, "success", None)
-    return said is not False and getattr(answer, "status_code", 200) < 400
+    return None if said is not False and getattr(answer, "status_code", 200) < 400 else FAILED
 
 
 def _may_have_happened(error: Exception) -> bool:

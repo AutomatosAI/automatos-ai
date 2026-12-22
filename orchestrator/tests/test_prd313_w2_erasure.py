@@ -72,7 +72,7 @@ def test_the_rows_they_made_say_what_happened_and_not_who(db, world, other):
     theirs = _row(db, world, by=ben, resource_id=7, resource_name="Ada", details={"changed": ["name"]},
                   ip_address="203.0.113.9", user_agent="a browser")
     mine = _row(db, world, by=world.person, resource_id=7, resource_name="Ada", ip_address="203.0.113.8")
-    assert erase_person(db, ben, reference=REFERENCE) == {"rows_they_made": 1, "rows_that_named_them": 0}
+    assert erase_person(db, ben, reference=REFERENCE) == {"rows_they_made": 1, "rows_that_named_them": 0, "rows_held": 0}
     db.commit()
     row = _read(db, theirs)
     assert (row.user_id, row.ip_address, row.user_agent, row.actor_erased) == (None, None, None, True)
@@ -229,7 +229,7 @@ def test_every_id_in_a_request_is_looked_for(db, world, other):
     rows = [_row(db, world, by=ben), _row(db, world, details={"customer_id": "customer-9"}), _row(db, world, by=world.person)]
     answer = erase_subject(db, world.workspace, email, "customer-9", world.email, reference=REFERENCE)
     db.commit()
-    assert answer == {"rows_they_made": 1, "rows_that_named_them": 1, "kept": STILL_A_MEMBER}
+    assert answer == {"rows_they_made": 1, "rows_that_named_them": 1, "rows_held": 0, "kept": STILL_A_MEMBER}
     assert [(row.actor_erased, row.content_erased) for row in (_read(db, each) for each in rows)] == [
         (True, False), (False, True), (False, False)]
 

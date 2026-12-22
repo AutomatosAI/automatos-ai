@@ -34,7 +34,7 @@ from config import config
 from core.cache.service import CacheService
 from core.workspaces.audit import AuditLog
 from services import audit_retention, gdpr_audit, gdpr_service, workspace_purge, workspace_purge_stores
-from tests.helpers_audit_rows import remove_audit_rows
+from tests.helpers_audit_rows import no_legal_holds, remove_audit_rows
 
 
 class _FakePaginator:
@@ -155,6 +155,11 @@ def test_purge_holds_rolls_back_and_preserves_clerk_on_sql_failure(monkeypatch):
             cleanup.close()
 
 
+@pytest.fixture(autouse=True)
+def without_holds(monkeypatch):
+    no_legal_holds(monkeypatch)
+
+
 class _FakeRetentionDb:
     """Two expired rows with no workspace, then none."""
 
@@ -168,6 +173,9 @@ class _FakeRetentionDb:
             return [row for row in self.ROWS if row[0] in params["ids"]]
         rows = [{"id": row_id, "workspace_id": ws} for row_id, ws in self.ROWS if row_id > (params or {}).get("after", 999)]
         return NS(mappings=lambda: NS(all=lambda: rows), scalar=lambda: None)
+
+    def query(self, _windows):
+        return []  # no workspace keeps its log for longer
 
     def add(self, row):
         self.added.append(row)

@@ -1391,7 +1391,8 @@ class Config:
     # GDPR data-minimisation forbids forever. Platform-wide default 365 days; a
     # configured value below the 180-day Art.12 floor is CLAMPED UP at read
     # (services/audit_retention.effective_retention_days) — a config can never
-    # dip under the legal floor. No per-workspace override in v1 (Gerard's call).
+    # dip under the legal floor. A workspace's admins may keep theirs for longer, with a
+    # reason, and never for less (PRD-313 US-303, services/audit_retention.Windows).
     AUDIT_RETENTION_DAYS: int = int(os.getenv("AUDIT_RETENTION_DAYS", "365"))
     # How often the retention sweep runs (default daily).
     AUDIT_RETENTION_SWEEP_INTERVAL_SECONDS: int = int(

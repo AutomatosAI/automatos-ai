@@ -18,6 +18,15 @@ def refuse_audit_rows(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("core.workspaces.audit.clean_details", refuse)
 
 
+def no_legal_holds(monkeypatch: pytest.MonkeyPatch) -> None:
+    """For a test whose database is a stand-in that cannot be asked. ``test_prd313_w3_holds.py`` tests the holds."""
+    from services import audit_retention, audit_sealing, legal_holds
+
+    for module in (legal_holds, audit_retention, audit_sealing):
+        monkeypatch.setattr(module, "in_force", lambda *_: legal_holds.InForce())
+        monkeypatch.setattr(module, "no_new_holds", lambda _db: None)
+
+
 def remove_audit_rows(db: Any, where: str, **params: Any) -> None:
     """Delete the rows ``where`` finds, on ``db``'s own transaction: a session, or a connection."""
     with maintenance(db, RETENTION):
@@ -25,7 +34,7 @@ def remove_audit_rows(db: Any, where: str, **params: Any) -> None:
 
 
 def remove_workspace_audit(db: Any, workspace_id: Any) -> None:
-    """The workspace's rows, seals and receipts."""
+    """The workspace's rows, seals, receipts and holds."""
     ws = {"ws": str(workspace_id)}
     remove_audit_rows(db, "workspace_id = CAST(:ws AS uuid)", **ws)
     with maintenance(db, RETENTION):
@@ -33,6 +42,8 @@ def remove_workspace_audit(db: Any, workspace_id: Any) -> None:
                         "(SELECT id FROM audit_seals WHERE workspace_id = CAST(:ws AS uuid))"), ws)
         for table in ("audit_seals", "audit_receipts"):
             db.execute(text(f"DELETE FROM {table} WHERE workspace_id = CAST(:ws AS uuid)"), ws)  # noqa: S608 — two fixed names
+    for table in ("legal_holds", "waiting_erasures", "audit_windows"):
+        db.execute(text(f"DELETE FROM {table} WHERE workspace_id = CAST(:ws AS uuid)"), ws)  # noqa: S608 — three fixed names
 
 
 def forget_every_seal() -> None:

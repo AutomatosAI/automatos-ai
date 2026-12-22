@@ -7,11 +7,14 @@
   workspace.
 * **A workspace** (``close_workspace``): its rows go, and a receipt stays.
 
+Rows that a legal hold keeps stay as they are, and are emptied once it is lifted (``services.legal_holds``).
+
 Each runs in the caller's transaction, with the deletion it belongs to. ``tidy`` is the daily check for a
 workspace or an account that was deleted some other way: nothing in the database ties a row to either.
 """
 from __future__ import annotations
 
+import json
 import logging
 import uuid
 from collections import Counter
@@ -22,9 +25,13 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from core.workspaces.audit_maintenance import ERASURE, maintenance
-from core.workspaces.audit_signing import ACTOR_PART, CONTENT_PART, mark
 from core.workspaces.audit_receipts import PERSON_ERASED, WORKSPACE_CLOSED, give_receipt, refuse_unsigned
+from core.workspaces.audit_signing import ACTOR_PART, CONTENT_PART, mark
+from core.workspaces.legal_holds import AUDIT_ROWS, WaitingErasure
+from services import legal_holds
 from services.audit_names import Named
+from services.audit_people import accounts_of, person, rows_made_by, rows_naming
+from services.audit_retention import as_ranges
 from services.audit_sealing import last_seal, lock_chain
 
 logger = logging.getLogger(__name__)
@@ -32,23 +39,9 @@ logger = logging.getLogger(__name__)
 # A workspace may have rows a moment before it is saved itself.
 _SETTLED = timedelta(days=1)
 STILL_A_MEMBER = "still_a_member"
+_COUNTS = ("rows_they_made", "rows_that_named_them", "rows_held")
 _PEOPLE_A_DAY = 100  # each is one read of the whole log
 
-# The first look: rows that may name them. ``Named.is_in`` decides.
-_MAY_NAME = text(r"""
-    SELECT id, workspace_id, action, resource_type, resource_id, resource_name, details, event_id, signature,
-        content_digest FROM audit_logs
-    WHERE (CAST(:ws AS uuid) IS NULL OR workspace_id = CAST(:ws AS uuid)) AND NOT content_erased
-      AND (lower(resource_id) = ANY(CAST(:ids AS text[]))
-           OR EXISTS (SELECT 1 FROM unnest(CAST(:said AS text[])) word
-                      WHERE strpos(lower(concat_ws(' ', resource_id, resource_name, details::text)), lower(word)) > 0)
-           OR EXISTS (SELECT 1 FROM unnest(CAST(:numbers AS text[])) number
-                      WHERE details::text ~ ('\m' || regexp_replace(number, '\W', '\\\&', 'g') || '\M')))
-""")
-_MADE_BY = text("""
-    SELECT id, event_id, signature, actor_digest FROM audit_logs
-    WHERE user_id = :person AND (CAST(:ws AS uuid) IS NULL OR workspace_id = CAST(:ws AS uuid))
-""")
 # Each part goes with its salt, without which its digest points to nobody, and a signed mark says an erasure did it.
 _FORGET_WHO = text("""
     UPDATE audit_logs a SET user_id = NULL, ip_address = NULL, user_agent = NULL, actor_salt = NULL, actor_erased = true,
@@ -62,6 +55,13 @@ _FORGET_WHAT = text("""
     FROM unnest(CAST(:rows AS integer[]), CAST(:marks AS text[])) m(id, mark)
     WHERE a.id = m.id AND NOT a.content_erased RETURNING a.workspace_id
 """)
+_IN_RANGES = text("""
+    SELECT a.* FROM jsonb_to_recordset(CAST(:ranges AS jsonb)) AS r(first integer, last integer)
+    JOIN audit_logs a ON a.id BETWEEN r.first AND r.last WHERE a.workspace_id = CAST(:ws AS uuid)
+""")
+_Rows = Dict[int, Optional[str]]  # and the mark that says an erasure emptied it
+_CLOSE = tuple(text(f"DELETE FROM {table} WHERE workspace_id = CAST(:ws AS uuid)")  # noqa: S608 — the names are here
+               for table in ("legal_holds", "waiting_erasures", "audit_windows"))
 
 
 def new_reference() -> str:
@@ -72,7 +72,7 @@ def new_reference() -> str:
 def erase_person(db: Session, user_id: int, *, workspace_id: Any = None, reference: Optional[str] = None) -> Dict[str, Any]:
     """Call it before the account is deleted: afterwards nothing says what they were called. Without
     ``workspace_id`` it is every workspace's log."""
-    return _forget(db, _person(db, user_id), workspace_id, reference or new_reference())
+    return _forget(db, person(db, user_id), workspace_id, reference or new_reference())
 
 
 def erase_subject(db: Session, workspace_id: Any, *subject_ids: str, reference: str) -> Dict[str, Any]:
@@ -80,8 +80,8 @@ def erase_subject(db: Session, workspace_id: Any, *subject_ids: str, reference: 
     an account here, the rows they made are theirs too, unless they are still a member: an admin could
     otherwise wipe a colleague's trail, or their own, while the work goes on. The answer says so."""
     given = {subject_id.strip() for subject_id in subject_ids if subject_id.strip()}
-    accounts = _accounts_of(db, {each.lower() for each in given if "@" in each})
-    answer: Dict[str, Any] = {"rows_they_made": 0, "rows_that_named_them": 0}
+    accounts = accounts_of(db, {each.lower() for each in given if "@" in each})
+    answer: Dict[str, Any] = dict.fromkeys(_COUNTS, 0)
     done = []
     for account in accounts.values():
         if _is_member(db, workspace_id, account):
@@ -91,8 +91,7 @@ def erase_subject(db: Session, workspace_id: Any, *subject_ids: str, reference: 
     if others := {each for each in given if each.lower() not in accounts}:
         done.append(erase_ids(db, workspace_id, *others, reference=reference))
     for part in done:
-        answer["rows_they_made"] += part["rows_they_made"]
-        answer["rows_that_named_them"] += part["rows_that_named_them"]
+        answer.update({count: answer[count] + part[count] for count in _COUNTS})
     return answer
 
 
@@ -107,7 +106,11 @@ def close_workspace(db: Session, workspace_id: Any) -> int:
     holds the number and hash of the last seal, so that an anchor saved earlier can still be matched to it. The
     seals go also when every row had expired."""
     ws = {"ws": str(workspace_id)}
+    if legal_holds.keeps_workspace(db, workspace_id):
+        raise legal_holds.UnderLegalHold(f"workspace {workspace_id} is under a legal hold")
     refuse_unsigned(db, workspace_id)
+    for statement in _CLOSE:
+        db.execute(statement, ws)
     lock_chain(db, workspace_id)
     seal = last_seal(db, workspace_id)
     with maintenance(db, ERASURE):
@@ -137,13 +140,16 @@ def tidy(db: Session, *, now: Optional[datetime] = None) -> Dict[str, int]:
         "UNION ALL SELECT workspace_id, created_at FROM audit_seals) a WHERE workspace_id IS NOT NULL "
         "AND created_at < :before AND NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.id = a.workspace_id) "
         "GROUP BY workspace_id"), settled).scalars().all()
+    force = legal_holds.in_force(db)
+    workspaces = [workspace_id for workspace_id in workspaces if not force.any_in(workspace_id)]
     removed = 0
     for workspace_id in workspaces:
         removed += close_workspace(db, workspace_id)
         db.commit()
     people = db.execute(text(
         "SELECT DISTINCT user_id FROM audit_logs a WHERE user_id IS NOT NULL AND created_at < :before "
-        "AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = a.user_id) LIMIT :most"),
+        "AND NOT EXISTS (SELECT 1 FROM users u WHERE u.id = a.user_id) AND NOT EXISTS "
+        "(SELECT 1 FROM legal_holds h WHERE h.workspace_id = a.workspace_id AND h.lifted_at IS NULL) LIMIT :most"),
         {**settled, "most": _PEOPLE_A_DAY}).scalars().all()
     for user_id in people:
         erase_person(db, user_id)
@@ -156,13 +162,30 @@ def tidy(db: Session, *, now: Optional[datetime] = None) -> Dict[str, int]:
 
 
 def _forget(db: Session, who: Named, workspace_id: Any, reference: str) -> Dict[str, Any]:
-    """Empty both parts, with one receipt for each workspace that had such a row."""
-    where = {"ws": str(workspace_id) if workspace_id is not None else None}
-    rows = db.execute(_MAY_NAME, {**where, "ids": [i.lower() for i in who.ids], "said": who.said, "numbers": who.numbers},
-                      execution_options={"stream_results": True, "yield_per": 1000}).mappings()
-    naming = {row["id"]: mark(row, CONTENT_PART) for row in rows if who.is_in(row)}
-    making = {row["id"]: mark(row, ACTOR_PART)
-              for row in db.execute(_MADE_BY, {**where, "person": who.account}).mappings()}
+    """Empty both parts of the rows that no hold keeps. The others wait, by their numbers: nothing keeps who they are
+    about but the rows themselves."""
+    legal_holds.no_new_holds(db)
+    force = legal_holds.in_force(db, workspace_id)
+    making: _Rows = {}
+    naming: _Rows = {}
+    held: Dict[Any, Dict[str, List[int]]] = {}
+    for part, rows, free in ((ACTOR_PART, rows_made_by(db, who.account, workspace_id, whole=bool(force)), making),
+                             (CONTENT_PART, rows_naming(db, who, workspace_id), naming)):
+        for row in rows:
+            if force.covers(row):
+                held.setdefault(row["workspace_id"], {}).setdefault(part, []).append(row["id"])
+            else:
+                free[row["id"]] = mark(row, part)
+    for workspace, parts in held.items():
+        legal_holds.ask_again_later(db, AUDIT_ROWS, workspace, {part: as_ranges(ids) for part, ids in parts.items()},
+                                    reference=reference, requested_by="erasure")
+    legal_holds.forget(db, who, workspace_id)
+    done = _empty_both(db, making, naming, reference)
+    return {**done, "rows_held": len({row_id for parts in held.values() for ids in parts.values() for row_id in ids})}
+
+
+def _empty_both(db: Session, making: _Rows, naming: _Rows, reference: str) -> Dict[str, int]:
+    """With one receipt for each workspace that had such a row."""
     with maintenance(db, ERASURE):
         made, named = _empty(db, _FORGET_WHO, making), _empty(db, _FORGET_WHAT, naming)
     for workspace in {*made, *named}:
@@ -171,46 +194,28 @@ def _forget(db: Session, who: Named, workspace_id: Any, reference: str) -> Dict[
     return {"rows_they_made": made.total(), "rows_that_named_them": named.total()}
 
 
-def _empty(db: Session, statement: Any, marks: Dict[int, Optional[str]]) -> Counter:
+def empty_what_waited(db: Session, request: WaitingErasure) -> bool:
+    """Empty the rows that an erasure had to leave, but for those that another hold keeps. Whether that was all."""
+    legal_holds.no_new_holds(db)
+    force = legal_holds.in_force(db, request.workspace_id)
+    free: Dict[str, _Rows] = {ACTOR_PART: {}, CONTENT_PART: {}}
+    held: Dict[str, List[int]] = {}
+    for part, ranges in request.subjects.items():
+        for row in db.execute(_IN_RANGES, {"ws": str(request.workspace_id), "ranges": json.dumps([{"first": first, "last": last} for first, last in ranges])}).mappings():
+            if force.covers(row):
+                held.setdefault(part, []).append(row["id"])
+            else:
+                free[part][row["id"]] = mark(row, part)
+    _empty_both(db, free[ACTOR_PART], free[CONTENT_PART], request.reference)
+    request.subjects = {part: as_ranges(ids) for part, ids in held.items()}
+    return not held
+
+
+def _empty(db: Session, statement: Any, marks: _Rows) -> Counter:
     """How many rows of each workspace it emptied."""
     if not marks:
         return Counter()
     return Counter(db.execute(statement, {"rows": list(marks), "marks": list(marks.values())}).scalars())
-
-
-def _person(db: Session, user_id: int) -> Named:
-    found = db.execute(text("SELECT * FROM users WHERE id = :id"), {"id": user_id}).mappings().first() or {}
-    written = {column: str(found.get(column) or "").strip() for column in ("email", "clerk_user_id", "username", "name")}
-    called = {column: value.lower() for column, value in written.items()}
-    words = {word for column in ("email", "clerk_user_id") if (word := called[column])}
-    names = {name for name in (called["username"], called["name"]) if name} - words
-    return Named(words=frozenset(words | {name for name in names if "@" in name}), names=frozenset(names),
-                 account=user_id, memberships=frozenset(_memberships(db, user_id)),
-                 workspaces=frozenset(_workspaces(db, user_id)), as_written=frozenset(filter(None, written.values())))
-
-
-def _workspaces(db: Session, user_id: int) -> List[str]:
-    """Those they were part of: a member, now or before, or the owner, or somebody who did something there."""
-    return list(db.execute(text(
-        "SELECT CAST(workspace_id AS text) FROM workspace_members WHERE user_id = :id UNION "
-        "SELECT CAST(id AS text) FROM workspaces WHERE owner_id = :id UNION "
-        "SELECT CAST(workspace_id AS text) FROM audit_logs WHERE workspace_id IS NOT NULL AND (user_id = :id "
-        "OR details->>'removed_user_id' = CAST(:id AS text))"), {"id": user_id}).scalars())
-
-
-def _memberships(db: Session, user_id: int) -> List[str]:
-    """The membership ids that rows know them by, those that have ended included."""
-    return [str(member) for member in db.execute(text(
-        "SELECT CAST(id AS text) FROM workspace_members WHERE user_id = :id UNION "
-        "SELECT resource_id FROM audit_logs WHERE resource_type = 'member' AND resource_id IS NOT NULL "
-        "AND details->>'removed_user_id' = CAST(:id AS text)"), {"id": user_id}).scalars()]
-
-
-def _accounts_of(db: Session, emails: set[str]) -> Dict[str, int]:
-    if not emails:
-        return {}
-    return {email: account for email, account in db.execute(
-        text("SELECT lower(email), id FROM users WHERE lower(email) = ANY(:emails)"), {"emails": sorted(emails)})}
 
 
 def _is_member(db: Session, workspace_id: Any, account: int) -> bool:
@@ -220,4 +225,4 @@ def _is_member(db: Session, workspace_id: Any, account: int) -> bool:
         {"ws": str(workspace_id), "id": account}).scalar() is not None
 
 
-__all__ = ["STILL_A_MEMBER", "close_workspace", "erase_ids", "erase_person", "erase_subject", "new_reference", "tidy"]
+__all__ = ["STILL_A_MEMBER", "close_workspace", "empty_what_waited", "erase_ids", "erase_person", "erase_subject", "new_reference", "tidy"]

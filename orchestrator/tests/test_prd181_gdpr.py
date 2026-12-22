@@ -19,9 +19,16 @@ from uuid import uuid4
 
 import pytest
 
+from tests.helpers_audit_rows import no_legal_holds
+
 _ORCH = Path(__file__).resolve().parents[1]
 if str(_ORCH) not in sys.path:
     sys.path.insert(0, str(_ORCH))
+
+
+@pytest.fixture(autouse=True)
+def without_holds(monkeypatch):
+    no_legal_holds(monkeypatch)
 
 
 class _FakeSession:

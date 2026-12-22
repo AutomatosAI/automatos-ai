@@ -1,5 +1,5 @@
 {
-  "route_count": 1193,
+  "route_count": 1200,
   "routes": [
     {
       "method": "GET",
@@ -288,6 +288,18 @@
     {
       "method": "POST",
       "path": "/api/admin/workspaces/{workspace_id}/credits"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/workspaces/{workspace_id}/legal-holds"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/workspaces/{workspace_id}/legal-holds"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/workspaces/{workspace_id}/legal-holds/{hold_id}/lift"
     },
     {
       "method": "POST",
@@ -3743,11 +3755,27 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/governance/legal-holds"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/governance/legal-holds"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/governance/legal-holds/{hold_id}/lift"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/governance/policy"
     },
     {
       "method": "PUT",
       "path": "/api/v1/governance/policy"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/governance/retention"
     },
     {
       "method": "GET",

@@ -274,15 +274,19 @@ def reset_current_onboarding(
     if not workspace:
         raise HTTPException(status_code=404, detail="Workspace not found")
 
+    from services.legal_holds import UnderLegalHold
     from services.onboarding_state import reset_onboarding
 
-    report = reset_onboarding(
-        db,
-        workspace,
-        reset_trial=payload.reset_trial,
-        wipe_built=payload.wipe_built,
-        wipe_credentials=payload.wipe_credentials,
-    )
+    try:
+        report = reset_onboarding(
+            db,
+            workspace,
+            reset_trial=payload.reset_trial,
+            wipe_built=payload.wipe_built,
+            wipe_credentials=payload.wipe_credentials,
+        )
+    except UnderLegalHold as exc:
+        raise HTTPException(status_code=409, detail="The workspace is under a legal hold, so nothing in it is wiped") from exc
     logger.warning(
         "Onboarding reset: workspace=%s admin=%s flags=reset_trial:%s/wipe_built:%s/wipe_credentials:%s resets=%s",
         ctx.workspace_id, getattr(ctx.user, "id", None),

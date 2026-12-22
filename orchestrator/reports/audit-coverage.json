@@ -456,6 +456,12 @@
     "POST /api/admin/workspaces/{workspace_id}/credits": [
       "workspace.credits_adjusted"
     ],
+    "POST /api/admin/workspaces/{workspace_id}/legal-holds": [
+      "audit:hold_placed"
+    ],
+    "POST /api/admin/workspaces/{workspace_id}/legal-holds/{hold_id}/lift": [
+      "audit:hold_lifted"
+    ],
     "POST /api/admin/workspaces/{workspace_id}/pause": [
       "workspace:updated"
     ],
@@ -1142,6 +1148,12 @@
     "POST /api/v1/governance/audit/verify": [
       "audit:checked"
     ],
+    "POST /api/v1/governance/legal-holds": [
+      "audit:hold_placed"
+    ],
+    "POST /api/v1/governance/legal-holds/{hold_id}/lift": [
+      "audit:hold_lifted"
+    ],
     "POST /api/v1/jobs/{job_id}/retry": [
       "job:retried"
     ],
@@ -1538,6 +1550,9 @@
     ],
     "PUT /api/v1/governance/policy": [
       "governance:policy_updated"
+    ],
+    "PUT /api/v1/governance/retention": [
+      "audit:window_changed"
     ],
     "PUT /api/v1/memory/profiles/{slug}": [
       "memory_profile:updated"

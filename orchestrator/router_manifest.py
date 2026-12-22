@@ -94,6 +94,8 @@ MANIFEST_ROUTERS: tuple[RouterSpec, ...] = (
     # policy posture + budget editors (S4). Ws-admin gated at the router.
     RouterSpec("api.governance"),
     RouterSpec("api.governance_audit"),  # PRD-313: check the audit log, and its anchor
+    RouterSpec("api.legal_holds"),  # PRD-313: legal holds, and how long a workspace keeps its audit log
+    RouterSpec("api.legal_holds", "operator_router"),
     # PRD-204 S11 -- watchlist read/cancel surface over the watch registry.
     RouterSpec("api.watches"),
     # PRD-228 -- the one new fleet-state route (GET /api/v1/fleet).

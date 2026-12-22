@@ -25,7 +25,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from itertools import groupby
-from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
+from typing import Any, Callable, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
 from sqlalchemy import insert, text
 from sqlalchemy.orm import Session
@@ -37,6 +37,7 @@ from core.workspaces.audit_receipts import ROWS_EXPIRED, SEALS_EXPIRED, give_rec
 from core.workspaces.audit_seals import NO_WORKSPACE, AuditSeal, AuditSealRow
 from core.workspaces.audit_signing import PARTS, NoKey, known_keys, mark, signature, signing_key
 from services.audit_vouching import Vouching, is_good
+from services.legal_holds import in_force, no_new_holds
 
 logger = logging.getLogger(__name__)
 
@@ -254,15 +255,18 @@ def _add_seal(db: Session, workspace_id: Any, listed: Sequence[Tuple[int, str, b
                                           for row_id, said, signed in listed])
 
 
-def drop_expired_seals(db: Session, cutoff: datetime) -> int:
-    """Delete the oldest seals of each chain once they are older than ``cutoff`` and every row they list is gone, and
-    leave a receipt that says after which seal the chain now starts. The newest seal always stays, for the next one to
-    follow. Commits each chain."""
+def drop_expired_seals(db: Session, cutoff: datetime, of_workspace: Optional[Callable[[Any], datetime]] = None) -> int:
+    """Delete the oldest seals of each chain once they are older than ``cutoff``, or than ``of_workspace`` says for it,
+    and every row they list is gone, and leave a receipt that says after which seal the chain now starts. The newest
+    seal always stays, for the next one to follow, and so does each one where a legal hold keeps a row. Commits each
+    chain."""
     chains = db.execute(text("SELECT DISTINCT workspace_id FROM audit_seals WHERE created_at < :cutoff"),
                         {"cutoff": cutoff}).scalars().all()
     dropped = 0
     for workspace_id in chains:
-        dropped += _drop_from_chain(db, workspace_id, cutoff)
+        no_new_holds(db)
+        if not in_force(db, workspace_id).any_in(workspace_id):
+            dropped += _drop_from_chain(db, workspace_id, of_workspace(workspace_id) if of_workspace else cutoff)
         db.commit()
     return dropped
 

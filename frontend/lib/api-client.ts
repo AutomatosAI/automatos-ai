@@ -406,16 +406,21 @@ export interface GdprUntaggedHistory {
 export interface GdprSubjectErasureResult {
   workspace_id: string
   subject_id: string
-  erased_at: string
+  erased_at?: string
   sql: { deleted: number }
   derived: { field_memory_deleted: number; durable_memory_deleted: number }
   gaps: GdprErasureGap[]
-  untagged_history: GdprUntaggedHistory
+  untagged_history?: GdprUntaggedHistory
+  /** A legal hold keeps them: nothing was erased, and it is done once the hold is lifted (PRD-313 US-303). */
+  held?: boolean
+  reference?: string
 }
 
 export interface GdprWorkspaceErasureResult {
   workspace_id: string
   complete?: boolean
+  /** A legal hold keeps the workspace: it is closed, and erased once the hold is lifted (PRD-313 US-303). */
+  held?: boolean
   derived?: { field_memory_deleted: number; durable_memory_deleted: number }
   [key: string]: any
 }

@@ -133,6 +133,37 @@ has left the install: keep a note of who has one.
 - When a workspace is deleted, its rows and seals are deleted, and one signed receipt stays: how many rows there were,
   from when to when, and the last seal.
 - Rows older than the retention window (`AUDIT_RETENTION_DAYS`, 365 by default and never less than 180) are deleted
-  each day, with a signed receipt.
+  each day, with a signed receipt. A legal hold or a longer window of the workspace's own keeps them.
+
+## Legal holds
+
+An admin places a hold from Governance, Compliance, on the workspace's whole log or on one person in it, with a reason.
+Placing and lifting one asks a hosted person to confirm that it's them. While it is in force:
+
+- Retention leaves the rows it covers: all of them, or those the person made and those that name them.
+- Erasing a person it covers waits, in every store and not only in the log. The answer says so (`held`, HTTP 202) and
+  gives a reference. So does deleting the workspace: it is closed, and its data is deleted later.
+- When somebody else is erased, the rows that also concern a held person keep what they say until the hold is lifted.
+- An account that a hold covers stays, with its sign-in, also when its last workspace is deleted.
+
+When the hold is lifted, what waited is done right away, and the daily job tries again what failed. The person who asked
+for their erasure must still hear from you within a month, with the reason why it waits (GDPR Art. 12(3) and (4)).
+
+The operator of the install does the same for any workspace, also one that is closed, with
+`GET` and `POST /api/admin/workspaces/{id}/legal-holds` and `POST /api/admin/workspaces/{id}/legal-holds/{hold}/lift`.
+
+Name a person the way an erasure would: by the email address of their account, or by your own id for a customer. A hold
+on an address does not cover rows that know the person only by an id, and the other way round. A hold covers the
+workspace's own log, not the operator's log of the install. It stops retention of the audit log and these erasures;
+other data that people delete in the app, such as a document, is still deleted.
+
+The log says that a hold was placed or lifted, by whom and when, and not on whom or why: that is in the hold, which goes
+with the workspace. Once the person is erased, a hold that was lifted no longer says who it was about.
+
+## Keeping the log for longer
+
+A workspace may keep its log for longer than the install does, up to 3,650 days, with a reason. It can never keep it for
+less. Personal data may not be kept for longer than its purpose needs (GDPR Art. 5(1)(e)), so the reason should name that
+purpose, such as a law that sets a period. The log records each change.
 
 This describes what the product does. It is not legal advice.

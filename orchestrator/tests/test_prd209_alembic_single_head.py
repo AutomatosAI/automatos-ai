@@ -297,7 +297,9 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # prd313_w2_audit_signed_rows_20261222 — audit_seals and audit_seal_rows, and the sealing job's place in the guard
 # 2026-12-22 (PRD-313 US-301): prd313_w3_audit_resource_20261222 chains onto
 # prd313_w2_audit_seals_20261222 — an index for the history of one thing in the audit log
-EXPECTED_HEAD = "prd313_w3_audit_resource_20261222"
+# 2026-12-22 (PRD-313 US-303): prd313_w3_legal_holds_20261222 chains onto
+# prd313_w3_audit_resource_20261222 — legal_holds, waiting_erasures and audit_windows
+EXPECTED_HEAD = "prd313_w3_legal_holds_20261222"
 
 
 def _literal(node: ast.AST):

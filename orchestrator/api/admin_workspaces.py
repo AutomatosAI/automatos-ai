@@ -36,6 +36,7 @@ from core.workspaces.audit import AuditService
 from core.utils.timestamps import utc_iso
 from core.workspaces.models import WorkspaceMember
 from services.plan_tiers import assign_plan, assignable_tiers, exposure_for_plan, get_tier
+from services.legal_holds import keeps_workspace, never_mind
 from services.workspace_purge import purge_workspace_sync
 
 logger = logging.getLogger(__name__)
@@ -688,6 +689,7 @@ def delete_workspace(
         "workspace_id": str(workspace_id),
         "deleted_at": w.deleted_at.isoformat(),
         "purge_queued": True,
+        "held": keeps_workspace(db, workspace_id),  # then the purge waits until the legal hold is lifted
     }
 
 
@@ -721,7 +723,8 @@ def purge_workspace(
     )
 
     background_tasks.add_task(purge_workspace_sync, workspace_id)
-    return {"success": True, "workspace_id": str(workspace_id), "purge_queued": True}
+    return {"success": True, "workspace_id": str(workspace_id), "purge_queued": True,
+            "held": keeps_workspace(db, workspace_id)}
 
 
 @router.post("/{workspace_id}/restore")
@@ -741,6 +744,7 @@ def restore_workspace(
 
     w.deleted_at = None
     w.is_active = True
+    never_mind(db, workspace_id)
     db.commit()
 
     logger.info(
