@@ -12,7 +12,7 @@
 import { ArrowDown, ArrowUp } from 'lucide-react'
 
 import type { GoodDirection } from '@/lib/a2ui/limits'
-import { formatValue, type ValueFormat } from '@/lib/dashboards/format'
+import { formatFor, formatValue, type ValueFormat } from '@/lib/dashboards/format'
 import { NO_FIGURE, NO_VALUE } from '@/lib/dashboards/labels'
 import type { AlertOp, AlertSeverity, AlertStatus, FeedThresholds } from '@/lib/dashboards/types'
 import { cn } from '@/lib/utils'
@@ -105,7 +105,7 @@ export function Figure({ text }: { text: string }) {
 export function StatView({
   value, change, changeLabel, good, format, trend, thresholds, alertStatus, alertOp, alertSeverity, showsFigures,
 }: StatViewProps) {
-  const text = showsFigures ? formatValue(value, format) : ''
+  const text = showsFigures ? formatValue(value, formatFor(value, format)) : ''
   const line = showsFigures ? statChangeOf(change, good, format) : null
   const level = showsFigures ? thresholdLevelOf(value, thresholds, alertStatus, alertOp, alertSeverity) : null
   return (

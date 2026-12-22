@@ -66,7 +66,7 @@ export function DocumentManagement() {
   const entrance = useAreaEntrance(KNOWLEDGE_AREA)
 
   const teamFilterBar = (
-    <DocumentsTeamFilter documents={typedDocuments} teamFilter={teamFilter} onTeamFilterChange={setTeamFilter} />
+    <DocumentsTeamFilter teamFilter={teamFilter} onTeamFilterChange={setTeamFilter} />
   )
 
   return (
@@ -104,6 +104,7 @@ export function DocumentManagement() {
         {rowShown && <KnowledgeSectionRow current={section} />}
         <KnowledgeSectionBody
           section={section}
+          team={teamFilter}
           documents={typedDocuments}
           isLoading={documentsLoading}
           isError={documentsError}

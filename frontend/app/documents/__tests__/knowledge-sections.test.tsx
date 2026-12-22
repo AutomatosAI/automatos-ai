@@ -6,8 +6,8 @@
  * Documents and Database sections keep their own six tabs.
  *
  * PRD-291 §4.11 (US-302, D1) — the page draws no number cards, in either style, on any section. The Documents
- * section's Processing tab carries one count on its label: the documents that are not finished (being processed or
- * failed, by the one rule in components/documents/sections/document-status.ts), drawn as the tab strip draws a count.
+ * section's Processing tab says what is not finished: with failures "12 failed", else how many are on their way in,
+ * drawn as the tab strip draws a count (PRD-315 2.16). The server counts them, over every document (PRD-315 3.3).
  */
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -18,10 +18,16 @@ const view = vi.hoisted(() => ({ studio: true, subEntriesDrawn: true }))
 /** A document as useDocuments answers it, as far as these cases need one. */
 type ListedDocument = { id: number; filename: string; status: string; file_size: number }
 /**
- * The workspace the page is in, the team the page last asked useDocuments for (undefined: all teams), and the
- * documents useDocuments answers with (each case starts with one finished document).
+ * The workspace the page is in, the team the page last asked useDocuments for (undefined: all teams), the documents
+ * useDocuments answers with (each case starts with one finished document), and the server's count of each status when
+ * it is not the count of those documents (null: it is; undefined: not counted yet).
  */
-const docs = vi.hoisted(() => ({ workspaceId: 'ws-1', lastTeam: undefined as string | undefined, list: [] as ListedDocument[] }))
+const docs = vi.hoisted(() => ({
+  workspaceId: 'ws-1',
+  lastTeam: undefined as string | undefined,
+  list: [] as ListedDocument[],
+  statuses: null as Record<string, number> | null | undefined,
+}))
 /** The workspace's connected database sources, as useDatabaseKnowledge answers them. */
 const db = vi.hoisted(() => ({ sources: [] as Array<{ id: number; name: string }> }))
 /** A workspace of each case's own: the page keeps its tabs and source per workspace for as long as the app is open. */
@@ -71,6 +77,15 @@ vi.mock('@/hooks/use-document-api', () => ({
   },
   useUploadDocument: () => ({ mutateAsync: vi.fn(), isLoading: false }),
   useDeleteDocument: () => ({ mutateAsync: vi.fn() }),
+}))
+vi.mock('@/hooks/use-document-lists', () => ({
+  useDocumentTotals: () => {
+    if (docs.statuses === undefined) return { data: undefined }
+    const counted = docs.statuses ?? docs.list.reduce<Record<string, number>>(
+      (counts, { status }) => ({ ...counts, [status]: (counts[status] ?? 0) + 1 }), {},
+    )
+    return { data: { total: Object.values(counted).reduce((sum, count) => sum + count, 0), chunks: 0, statuses: counted } }
+  },
 }))
 vi.mock('@/hooks/use-teams', () => ({ useTeams: () => ({ data: [] }), useDocumentTeamCounts: () => ({ data: undefined }) }))
 vi.mock('@/hooks/use-cloud-storage', () => ({
@@ -133,7 +148,7 @@ const STYLES = [['Studio', true], ['Classic', false]] as const
 /** A listed document with the given status. */
 const listed = (id: number, status: string): ListedDocument => ({ id, filename: `file-${id}.pdf`, status, file_size: 2048 })
 const ONE_FINISHED = [{ id: 1, filename: 'terms.pdf', status: 'completed', file_size: 2048 }]
-/** Two being processed, one failed, and two finished: three are not finished. */
+/** Two being processed, one failed, and two finished. */
 const THREE_UNFINISHED = [
   listed(1, 'processing'), listed(2, 'processing'), listed(3, 'failed'), listed(4, 'completed'), listed(5, 'processed'),
 ]
@@ -154,7 +169,7 @@ beforeEach(() => {
   nav.router.replace.mockClear()
   Object.assign(view, { studio: true, subEntriesDrawn: true })
   workspaces.next += 1
-  Object.assign(docs, { workspaceId: `ws-case-${workspaces.next}`, lastTeam: undefined, list: ONE_FINISHED })
+  Object.assign(docs, { workspaceId: `ws-case-${workspaces.next}`, lastTeam: undefined, list: ONE_FINISHED, statuses: null })
   db.sources = []
 })
 afterEach(cleanup)
@@ -256,11 +271,11 @@ describe('the page draws no number cards (PRD-291 §4.11, D1)', () => {
   })
 })
 
-describe("the Processing tab's label carries the count of unfinished documents (PRD-291 §4.11)", () => {
+describe("the Processing tab's label says what is not finished (PRD-291 §4.11, PRD-315 2.16)", () => {
   const processingLabel = (container: HTMLElement) => ownTabs(container)[1]
 
-  it('Studio: two processing and one failed give 3; the finished ones are not counted', () => {
-    docs.list = THREE_UNFINISHED
+  it('Studio: one waiting and two processing give 3; the finished ones are not counted', () => {
+    docs.list = [listed(1, 'uploaded'), listed(2, 'processing'), listed(3, 'processing'), listed(4, 'completed'), listed(5, 'processed')]
     const { container } = openAt('/documents')
     expect(processingLabel(container)).toBe('Processing3')
     const tab = screen.getByRole('button', { name: /^Processing/ })
@@ -269,9 +284,33 @@ describe("the Processing tab's label carries the count of unfinished documents (
 
   it('Classic: the same count, as its tab strip draws one', () => {
     view.studio = false
-    docs.list = THREE_UNFINISHED
+    docs.list = [listed(1, 'uploaded'), listed(2, 'processing'), listed(3, 'processing')]
     openAt('/documents')
     expect(classicTabs()).toEqual(['Library', 'Processing(3)', 'Multimodal', 'Search', 'RAG Test', 'Upload'])
+  })
+
+  it.each(STYLES)('%s: with failures it says how many failed, which is what the tab opens on', (_style, studio) => {
+    view.studio = studio
+    docs.list = THREE_UNFINISHED
+    const { container } = openAt('/documents')
+    expect(studio ? processingLabel(container) : classicTabs()[1]).toBe('Processing: 1 failed')
+    // Classic hides a label that has an icon on a phone, so the words must stand without one.
+    expect(screen.getByText('Processing: 1 failed')).not.toHaveClass('hidden')
+  })
+
+  it('counts what the server holds, not the documents the page has loaded (PRD-315 3.3)', () => {
+    docs.list = [listed(1, 'completed')]
+    docs.statuses = { completed: 1930, failed: 12 }
+    const { container } = openAt('/documents')
+    expect(processingLabel(container)).toBe('Processing: 12 failed')
+  })
+
+  it.each(STYLES)('%s: draws no count until the server has counted', (_style, studio) => {
+    view.studio = studio
+    docs.list = [listed(1, 'processing')]
+    docs.statuses = undefined
+    const { container } = openAt('/documents')
+    expect(studio ? processingLabel(container) : classicTabs()[1]).toBe('Processing')
   })
 
   it('counts an upload the backend has only stored (uploaded), which the old cards missed', () => {
@@ -291,12 +330,15 @@ describe("the Processing tab's label carries the count of unfinished documents (
   })
 
   it('follows the documents as they change', () => {
-    docs.list = [listed(1, 'processing'), listed(2, 'failed')]
+    docs.list = [listed(1, 'processing'), listed(2, 'uploaded')]
     const { container, rerender } = openAt('/documents')
     expect(processingLabel(container)).toBe('Processing2')
-    docs.list = [listed(1, 'completed'), listed(2, 'failed')]
+    docs.list = [listed(1, 'completed'), listed(2, 'processing')]
     rerender(<DocumentsPage />)
     expect(processingLabel(container)).toBe('Processing1')
+    docs.list = [listed(1, 'completed'), listed(2, 'failed')]
+    rerender(<DocumentsPage />)
+    expect(processingLabel(container)).toBe('Processing: 1 failed')
     docs.list = [listed(1, 'completed'), listed(2, 'completed')]
     rerender(<DocumentsPage />)
     expect(processingLabel(container)).toBe('Processing')

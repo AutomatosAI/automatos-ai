@@ -6,14 +6,15 @@ import { Badge } from '@/components/ui/badge'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { useDocumentTeamCounts, useTeams } from '@/hooks/use-teams'
 
-import type { BackendDocument } from './types'
-
 interface DocumentsTeamFilterProps {
-  /** The documents the page lists, under the team filter: their number stands in for the total until the counts load. */
-  readonly documents: readonly BackendDocument[]
   /** The team the documents are filtered to, or null for all teams. */
   readonly teamFilter: string | null
   readonly onTeamFilterChange: (team: string | null) => void
+}
+
+/** "Sales (40 of its own)": the documents tagged for the team, a part of what it sees, since it sees the public ones too. */
+function teamLabel(name: string, own: number | undefined): string {
+  return own === undefined ? name : `${name} (${own.toLocaleString()} of its own)`
 }
 
 /**
@@ -21,7 +22,7 @@ interface DocumentsTeamFilterProps {
  * agent-eye view. Classic draws it above the sections, Studio inside the Documents section (PRD-244). The number cards
  * that sat above it are gone (PRD-291 §4.11, D1); the Processing tab carries the count of unfinished documents.
  */
-export function DocumentsTeamFilter({ documents, teamFilter, onTeamFilterChange }: DocumentsTeamFilterProps) {
+export function DocumentsTeamFilter({ teamFilter, onTeamFilterChange }: DocumentsTeamFilterProps) {
   const { data: teams = [] } = useTeams()
   const { data: teamCounts } = useDocumentTeamCounts()
 
@@ -38,11 +39,11 @@ export function DocumentsTeamFilter({ documents, teamFilter, onTeamFilterChange 
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">
-              All teams ({teamCounts?.total ?? documents.length})
+              {teamCounts === undefined ? 'All teams' : `All teams (${teamCounts.total.toLocaleString()})`}
             </SelectItem>
             {teams.map((t) => (
               <SelectItem key={t.id} value={t.normalized_name}>
-                {t.name} ({teamCounts?.counts?.[t.normalized_name] ?? 0})
+                {teamLabel(t.name, teamCounts === undefined ? undefined : teamCounts.counts[t.normalized_name] ?? 0)}
               </SelectItem>
             ))}
           </SelectContent>

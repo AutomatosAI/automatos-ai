@@ -376,6 +376,7 @@
     {"match": "GET /api/marketplace/cloud-sync/items", "reason": "platform-admin"},
     {"match": "GET /api/marketplace/cloud-sync/items/{kind}/{key}/disclosure", "reason": "platform-admin"},
     {"match": "GET /api/marketplace/cloud-sync/status", "reason": "platform-admin"},
+    {"match": "GET /api/marketplace/items/count", "action": "platform_browse_marketplace_items"},
     {"match": "GET /api/marketplace/items/pending", "reason": "platform-admin"},
     {"match": "DELETE /api/marketplace/items/{item_id}", "reason": "platform-admin"},
     {"match": "POST /api/marketplace/items/{item_id}/approve", "reason": "platform-admin"},

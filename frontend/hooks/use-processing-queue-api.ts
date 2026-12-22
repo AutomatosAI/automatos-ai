@@ -27,6 +27,11 @@ export interface ProcessingDocument {
   step_name: string
   started_at?: string
   eta_seconds: number
+  // Sent only while a file's tables, formulas and images are being read
+  multimodal_status?: string
+  extracted_tables?: number
+  extracted_formulas?: number
+  extracted_images?: number
 }
 
 export interface FailedDocument {
@@ -46,6 +51,11 @@ export interface QueueStatus {
   processing: ProcessingDocument[]
   failed: FailedDocument[]
   timestamp: string
+  total_processed_today?: number
+  average_processing_time?: number
+  success_rate?: number
+  /** Not sent today. */
+  multimodal_items_extracted?: number
 }
 
 /**

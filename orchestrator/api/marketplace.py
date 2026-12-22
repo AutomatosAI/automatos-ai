@@ -173,6 +173,29 @@ def list_items(
 
 
 # ===================================================================
+# GET /api/marketplace/items/count
+# ===================================================================
+# Declared before /items/{item_id}, as /items/pending below is.
+
+class MarketplaceCountOut(BaseModel):
+    total: int
+    installs: int
+
+
+@router.get("/items/count", response_model=MarketplaceCountOut)
+def count_items(
+    type: Optional[str] = Query(None, description="Filter by type: agent, recipe"),
+    category: Optional[str] = Query(None, description="Filter by category"),
+    search: Optional[str] = Query(None, description="Search by name or description"),
+    ctx: RequestContext = Depends(get_request_context_hybrid),
+    db: Session = Depends(get_db),
+) -> Dict[str, int]:
+    """How many items the list above holds in all for the same filters, and their installs (PRD-315 3.8)."""
+    return marketplace_items.listing_totals(
+        db, include_unapproved=is_admin(ctx), item_type=type, category=category, search=search)
+
+
+# ===================================================================
 # GET /api/marketplace/items/pending (Admin only)
 # ===================================================================
 # Declared before /items/{item_id}: routes match in declaration order, so

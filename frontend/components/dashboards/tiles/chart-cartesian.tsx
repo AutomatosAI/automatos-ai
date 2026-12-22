@@ -85,17 +85,20 @@ export function horizontalHeight(categories: number): number {
   return Math.max(CHART_HEIGHT, Math.min(categories, HORIZONTAL_MOST) * ROW_HEIGHT + HORIZONTAL_AXIS)
 }
 
-/** Shortens verbose ISO-8601 timestamps on the X-axis to HH:MM (or "D Mon HH:MM" across days). */
+/**
+ * Shortens verbose ISO-8601 timestamps on the X-axis to HH:MM (or "D Mon HH:MM" across days), in the reader's own time
+ * zone, as the readout and the table of the same chart write them (PRD-315 2.10).
+ */
 export function formatCategoryTick(value: unknown, multiDay: boolean): string {
   const raw = String(value ?? '')
   if (!ISO_MOMENT_RE.test(raw)) return raw
   const d = new Date(raw)
   if (Number.isNaN(d.getTime())) return raw
-  const hh = String(d.getUTCHours()).padStart(2, '0')
-  const mm = String(d.getUTCMinutes()).padStart(2, '0')
+  const hh = String(d.getHours()).padStart(2, '0')
+  const mm = String(d.getMinutes()).padStart(2, '0')
   if (!multiDay) return `${hh}:${mm}`
   const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
-  return `${d.getUTCDate()} ${months[d.getUTCMonth()]} ${hh}:${mm}`
+  return `${d.getDate()} ${months[d.getMonth()]} ${hh}:${mm}`
 }
 
 function seriesSpansMultipleDays(rows: readonly Record<string, unknown>[]): boolean {

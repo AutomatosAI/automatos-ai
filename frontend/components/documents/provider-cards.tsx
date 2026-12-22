@@ -20,8 +20,9 @@ import { Button } from '@/components/ui/button'
 import { ToolLogo } from '@/components/ui/tool-logo'
 
 interface ProviderStats {
-  documentCount: number
-  chunkCount: number
+  /** Left out until the server has counted: a part is never shown as the total. */
+  documentCount?: number
+  chunkCount?: number
   lastSyncedAt?: string
   syncStatus: 'idle' | 'syncing' | 'error'
   rootFolder?: string
@@ -59,6 +60,10 @@ const providerLogos: Record<string, string | undefined> = {
   box: '/logos/Box.png',
   manual: undefined // Use icon for local storage
 }
+
+const NOT_COUNTED = '…'
+
+const figure = (count: number | undefined) => (count === undefined ? NOT_COUNTED : count.toLocaleString())
 
 export function ProviderCards({ providers, onProviderClick }: ProviderCardsProps) {
   return (
@@ -138,14 +143,14 @@ export function ProviderCards({ providers, onProviderClick }: ProviderCardsProps
                             <FileText className="w-3.5 h-3.5 text-muted-foreground" />
                             <span className="text-xs text-muted-foreground">Documents</span>
                           </div>
-                          <p className="text-lg font-semibold">{stats.documentCount}</p>
+                          <p className="text-lg font-semibold">{figure(stats.documentCount)}</p>
                         </div>
                         <div className="bg-secondary/20 rounded-lg p-3">
                           <div className="flex items-center gap-2 mb-1">
                             <Package className="w-3.5 h-3.5 text-muted-foreground" />
                             <span className="text-xs text-muted-foreground">Chunks</span>
                           </div>
-                          <p className="text-lg font-semibold">{stats.chunkCount}</p>
+                          <p className="text-lg font-semibold">{figure(stats.chunkCount)}</p>
                         </div>
                       </div>
 

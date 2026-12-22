@@ -403,6 +403,8 @@ export interface WatchRow {
   watch_type: string
   target_type: string
   target_id: string
+  /** The Playbook a watched run is of (PRD-315 2.25); null when the run is gone. Only the list sends it. */
+  playbook_id?: number | null
   status: string
   policy: string
   success_criteria: string | null
