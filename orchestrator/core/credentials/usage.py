@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from contextlib import nullcontext
 from typing import Any, List, Optional
 
 from sqlalchemy import inspect as sa_inspect, text
@@ -9,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from core.models.credentials import CredentialUse
 from core.workspaces.audit_capture import changes_to
+from core.workspaces.audit_watched import WATCHED
 
 logger = logging.getLogger(__name__)
 
@@ -236,10 +238,13 @@ def _execute_scoped(
 ) -> None:
     if not _table_has_column(db, table, "credential_id"):
         return
-    if ws_str and _table_has_column(db, table, "workspace_id"):
-        db.execute(text(scoped_sql), {"cid": cid, "ws": ws_str})
-    else:
-        db.execute(text(unscoped_sql), {"cid": cid})
+    scoped = bool(ws_str) and _table_has_column(db, table, "workspace_id")
+    recorded = changes_to(db, table, credential_id=cid) if table in WATCHED else nullcontext()
+    with recorded:
+        if scoped:
+            db.execute(text(scoped_sql), {"cid": cid, "ws": ws_str})
+        else:
+            db.execute(text(unscoped_sql), {"cid": cid})
 
 
 def force_detach_credential_usages(

@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session
 
 from channels.facts import clean_error, credential_set_values
 from modules.tools.discovery.channels_key_view import channels_as_seen
+from core.workspaces.audit_capture import changes_to
 
 logger = logging.getLogger(__name__)
 
@@ -185,10 +186,9 @@ async def configure_channel(db: Session, workspace_id: UUID, params: Dict[str, A
             return {"success": False, "error": "Nothing to update — provide config and/or default_agent_id"}
 
         updates.append("updated_at = NOW()")
-        db.execute(
-            text(f"UPDATE channel_connections SET {', '.join(updates)} WHERE id = :id"),
-            bind,
-        )
+        assignments = ", ".join(updates)
+        with changes_to(db, "channel_connections", id=str(channel_id)):
+            db.execute(text(f"UPDATE channel_connections SET {assignments} WHERE id = :id"), bind)  # noqa: S608 — columns named above
         db.commit()
         return {"success": True, "status": "updated", "channel_id": str(channel_id)}
     except Exception as exc:
@@ -212,10 +212,11 @@ async def start_channel(db: Session, workspace_id: UUID, params: Dict[str, Any])
         if not row:
             return {"success": False, "error": "Channel connection not found"}
 
-        db.execute(
-            text("UPDATE channel_connections SET status = 'active', updated_at = NOW() WHERE id = :id"),
-            {"id": str(channel_id)},
-        )
+        with changes_to(db, "channel_connections", id=str(channel_id)):
+            db.execute(
+                text("UPDATE channel_connections SET status = 'active', updated_at = NOW() WHERE id = :id"),
+                {"id": str(channel_id)},
+            )
         db.commit()
         from channels.polling import apply_polling_change
 
@@ -242,10 +243,11 @@ async def stop_channel(db: Session, workspace_id: UUID, params: Dict[str, Any]) 
         if not row:
             return {"success": False, "error": "Channel connection not found"}
 
-        db.execute(
-            text("UPDATE channel_connections SET status = 'inactive', updated_at = NOW() WHERE id = :id"),
-            {"id": str(channel_id)},
-        )
+        with changes_to(db, "channel_connections", id=str(channel_id)):
+            db.execute(
+                text("UPDATE channel_connections SET status = 'inactive', updated_at = NOW() WHERE id = :id"),
+                {"id": str(channel_id)},
+            )
         db.commit()
         from channels.polling import apply_polling_change
 

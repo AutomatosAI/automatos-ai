@@ -14,21 +14,23 @@ without its row (D2) and nobody has to remember to write one. Three ways of writ
 from __future__ import annotations
 
 from contextlib import contextmanager
-from typing import Any, Dict, Iterator, List, Mapping, Optional, Tuple
+from typing import Any, Dict, Iterable, Iterator, List, Mapping, Optional, Tuple
 
-from sqlalchemy import Table, and_, event, inspect, select
+from sqlalchemy import Table, and_, event, inspect, or_, select, true, tuple_
 from sqlalchemy.orm import ORMExecuteState, Session
 
 from core.database.base import Base
 from core.workspaces.audit import AuditLog, AuditService, write_with_cursor
 from core.workspaces.audit_actor import Actor, acting, request_workspace
-from core.workspaces.audit_watched import STAMPS, WATCHED, Watched
+from core.workspaces.audit_watched import STAMPS, WATCHED, Ref, Watched
 
 CREATED, UPDATED, DELETED = "created", "updated", "deleted"
-CHANGED, BEFORE, AFTER, ADDED, REMOVED = "changed", "before", "after", "added", "removed"
+CHANGED, BEFORE, AFTER = "changed", "before", "after"
+PART_VERBS = {CREATED: "added", UPDATED: "changed", DELETED: "removed"}
 MAX_NAMES = 50
 _NOTED = "prd313_noted_changes"
 _UNREAD = "prd313_unread_values"
+_COMPARING = "prd313_tables_being_compared"
 _MISSING = object()
 
 Values = Mapping[str, Any]
@@ -93,19 +95,50 @@ def _note(watched: Watched, before: Optional[Values], after: Optional[Values]) -
         verb, details = UPDATED, _update_details(watched, before, after)
     if details is None:
         return None
-    return {"action": f"{watched.kind}:{verb}", "resource_type": watched.kind, "resource_id": here.get("id"),
-            "resource_name": here.get(watched.name or ""), "workspace_id": here.get("workspace_id"), "details": details}
+    return {"watched": watched, "verb": verb, "row": here, "details": {k: v for k, v in details.items() if v}}
+
+
+def _referred(db: Session, ref: Optional[Ref], row: Values) -> Values:
+    """The name of the row ``ref`` points at, and its workspace, found through its own owner if need be."""
+    if ref is None or row.get(ref.column) is None:
+        return {}
+    table = Base.metadata.tables[ref.table]
+    found = db.connection().execute(select(table).where(table.c.id == row[ref.column])).mappings().first()
+    if found is None:
+        return {}
+    workspace_id = found.get("workspace_id")
+    if workspace_id is None and ref.table in WATCHED:
+        workspace_id = _referred(db, WATCHED[ref.table].owner, found).get("workspace_id")
+    return {"name": found.get(ref.name), "workspace_id": workspace_id}
+
+
+def _entry(db: Session, note: Note) -> Dict[str, Any]:
+    """The note as an audit row says it: which thing, in which workspace. A part is its owner's row."""
+    watched, row, verb = note["watched"], note["row"], note["verb"]
+    owner, item = _referred(db, watched.owner, row), _referred(db, watched.item, row)
+    name = item.get("name") or row.get(watched.name or "")
+    item_id = row.get(watched.item.column) if watched.item else row.get("id")
+    entry = {"workspace_id": row.get("workspace_id") or owner.get("workspace_id"), "resource_type": watched.kind}
+    if watched.part is None:
+        return {**entry, "action": f"{watched.kind}:{verb}", "resource_id": item_id, "resource_name": name,
+                "details": note["details"]}
+    return {**entry, "action": f"{watched.kind}:{watched.part}_{PART_VERBS[verb]}",
+            "resource_id": row[watched.owner.column], "resource_name": owner.get("name"),
+            "details": {watched.part: name, **note["details"]}}
 
 
 def _entries(db: Session, notes: List[Note]) -> Iterator[Dict[str, Any]]:
     """The notes as the writer's arguments, with who made the change. A shared item with no workspace is
     recorded in the workspace the request is for. With neither there is no log to put it in: that is the
-    install changing its own catalogue."""
+    install changing its own catalogue. A part whose owner went with it is in the owner's row."""
     who: Actor = acting(db)
     for note in notes:
-        workspace_id = note["workspace_id"] or request_workspace()
+        entry = _entry(db, note)
+        if note["watched"].part and entry["resource_name"] is None:
+            continue
+        workspace_id = entry["workspace_id"] or request_workspace()
         if workspace_id is not None:
-            yield {**note, "workspace_id": workspace_id, "details": {**who.details, **note["details"]},
+            yield {**entry, "workspace_id": workspace_id, "details": {**who.details, **entry["details"]},
                    "user_id": who.user_id, "actor_type": who.actor_type, "ip_address": who.ip_address,
                    "user_agent": who.user_agent}
 
@@ -136,8 +169,10 @@ def _on_postgres(db: Session) -> bool:
     return db.get_bind().dialect.name == "postgresql"
 
 
-def _watched_of(obj: Any) -> Optional[Watched]:
-    return WATCHED.get(getattr(type(obj), "__tablename__", ""))
+def _watched_of(db: Session, obj: Any) -> Optional[Watched]:
+    """What to record about ``obj``; nothing while ``changes_to`` is comparing its table."""
+    name = getattr(type(obj), "__tablename__", "")
+    return None if name in db.info.get(_COMPARING, ()) else WATCHED.get(name)
 
 
 def _column_values(obj: Any) -> Dict[str, Any]:
@@ -146,11 +181,13 @@ def _column_values(obj: Any) -> Dict[str, Any]:
     return {attr.columns[0].name: state.dict[attr.key] for attr in state.mapper.column_attrs if attr.key in state.dict}
 
 
-def _set_unread(obj: Any) -> List[Any]:
-    """The columns set, or marked changed in place, without the session holding their old value."""
+def _set_unread(obj: Any, watched: Watched) -> List[Any]:
+    """The columns set, or marked changed in place, without the session holding their old value. Never a
+    quiet one: a key's ``last_used_at`` is set on every request it makes."""
     state = inspect(obj)
     return [attr.columns[0] for attr in state.mapper.column_attrs
-            if (history := state.attrs[attr.key].history).added and not history.deleted]
+            if attr.columns[0].name not in STAMPS | watched.quiet
+            and (history := state.attrs[attr.key].history).added and not history.deleted]
 
 
 @event.listens_for(Session, "before_flush")
@@ -159,10 +196,12 @@ def _read_unread(db: Session, _context: Any, _instances: Any) -> None:
     if not _on_postgres(db):
         return
     for obj in db.dirty:
-        columns = _set_unread(obj) if _watched_of(obj) is not None else []
+        watched = _watched_of(db, obj)
+        columns = _set_unread(obj, watched) if watched is not None else []
         if columns:
-            table = inspect(obj).mapper.local_table
-            row = db.connection().execute(select(*columns).where(table.c.id == inspect(obj).identity[0])).mappings().first()
+            state = inspect(obj)
+            same = and_(*(column == value for column, value in zip(state.mapper.primary_key, state.identity)))
+            row = db.connection().execute(select(*columns).where(same)).mappings().first()
             db.info.setdefault(_UNREAD, {})[id(obj)] = {column.name: row[column] for column in columns} if row else {}
 
 
@@ -176,33 +215,23 @@ def _before_values(obj: Any, after: Values, unread: Values) -> Dict[str, Any]:
     return before
 
 
-def _linked(obj: Any, watched: Watched) -> Dict[str, Dict[str, List[str]]]:
-    """Members added to and removed from the watched relationships, by name."""
-    found = {}
-    for name in sorted(watched.links):
-        history = inspect(obj).attrs[name].history
-        moved = {ADDED: [str(m.name) for m in history.added or ()][:MAX_NAMES],
-                 REMOVED: [str(m.name) for m in history.deleted or ()][:MAX_NAMES]}
-        if any(moved.values()):
-            found[name] = {verb: names for verb, names in moved.items() if names}
-    return found
+def _link_notes(db: Session, obj: Any, watched: Watched) -> Iterator[Optional[Note]]:
+    """The rows a flush adds to and removes from the tables that join ``obj`` to others."""
+    for name, table in watched.links.items():
+        if table in db.info.get(_COMPARING, ()):
+            continue
+        joined, history = WATCHED[table], inspect(obj).attrs[name].history
+        for member in history.added or ():
+            yield _note(joined, None, dict(zip(joined.key, (obj.id, member.id))))
+        for member in history.deleted or ():
+            yield _note(joined, dict(zip(joined.key, (obj.id, member.id))), None)
 
 
 def _object_note(obj: Any, watched: Watched, *, created: bool, deleted: bool, unread: Values) -> Optional[Note]:
     after = _column_values(obj)
     if created or deleted:
-        note = _note(watched, None if created else after, None if deleted else after)
-    else:
-        note = _note(watched, _before_values(obj, after, unread), after)
-    links = {} if deleted else _linked(obj, watched)
-    if not links:
-        return note
-    if note is None:
-        note = {**(_note(watched, None, after) or {}), "action": f"{watched.kind}:{UPDATED}", "details": {CHANGED: []}}
-    if not created:
-        note["details"][CHANGED] = [*note["details"][CHANGED], *links]
-    note["details"].update(links)
-    return note
+        return _note(watched, None if created else after, None if deleted else after)
+    return _note(watched, _before_values(obj, after, unread), after)
 
 
 @event.listens_for(Session, "after_flush")
@@ -212,12 +241,14 @@ def _note_flushed(db: Session, _context: Any) -> None:
     unread = db.info.pop(_UNREAD, {})
     groups: Tuple[Tuple[Any, bool, bool], ...] = (
         (db.new, True, False), (db.dirty, False, False), (db.deleted, False, True))
-    notes = [
-        _object_note(obj, watched, created=created, deleted=deleted, unread=unread.get(id(obj), {}))
-        for objects, created, deleted in groups
-        for obj in objects
-        if (watched := _watched_of(obj)) is not None
-    ]
+    notes: List[Optional[Note]] = []
+    for objects, created, deleted in groups:
+        for obj in objects:
+            if (watched := _watched_of(db, obj)) is None:
+                continue
+            notes.append(_object_note(obj, watched, created=created, deleted=deleted, unread=unread.get(id(obj), {})))
+            if not deleted:
+                notes.extend(_link_notes(db, obj, watched))
     kept = [note for note in notes if note is not None]
     if kept and _on_postgres(db):
         db.info.setdefault(_NOTED, []).extend(kept)
@@ -234,10 +265,14 @@ def _write_noted(db: Session, _context: Any) -> None:
 
 
 def _rows(db: Session, table: Table, where: Any, *, lock: bool = False) -> Dict[Any, Dict[str, Any]]:
-    """The matching rows by id, read from the database as they stand in this transaction."""
-    query = select(table).where(where)
-    connection = db.connection()
-    return {row["id"]: dict(row) for row in connection.execute(query.with_for_update(of=table) if lock else query).mappings()}
+    """The matching rows by key, read from the database as they stand in this transaction."""
+    query, key = select(table).where(where), WATCHED[table.name].key
+    found = db.connection().execute(query.with_for_update(of=table) if lock else query).mappings()
+    return {tuple(row[column] for column in key): dict(row) for row in found}
+
+
+def _with_keys(table: Table, keys: Iterable[Any]) -> Any:
+    return tuple_(*(table.c[column] for column in WATCHED[table.name].key)).in_(list(keys))
 
 
 def _compare(db: Session, watched: Watched, before: Mapping[Any, Values], after: Mapping[Any, Values]) -> None:
@@ -249,16 +284,32 @@ def _compare(db: Session, watched: Watched, before: Mapping[Any, Values], after:
 @contextmanager
 def changes_to(db: Session, table_name: str, **match: Any) -> Iterator[None]:
     """Around SQL written as text: the rows of ``table_name`` that ``match`` picks (a column's value, or a
-    list of them) are compared before and after, and each change is recorded in the same transaction."""
+    list of them) are compared before and after, and each change is recorded in the same transaction. Only
+    what is different at the end counts, so a list cleared and written again says what came and went.
+    Commit after it, never inside it."""
     table = Base.metadata.tables[table_name]
+    if not _on_postgres(db):
+        yield
+        return
+    comparing = db.info.setdefault(_COMPARING, [])
+    if table_name in comparing:  # the caller is comparing it already
+        yield
+        return
     parts = [table.c[column].in_(value) if isinstance(value, (list, tuple, set)) else table.c[column] == value
              for column, value in match.items()]
     where = and_(*parts)
     if not parts:
         raise ValueError(f"changes_to({table_name}) must say which rows")
+    db.flush()
     before = _rows(db, table, where, lock=True)
-    yield
-    _compare(db, WATCHED[table_name], before, _rows(db, table, where))
+    comparing.append(table_name)
+    try:
+        yield
+        db.flush()
+    finally:
+        comparing.remove(table_name)
+    # A row that no longer matches has changed, not gone.
+    _compare(db, WATCHED[table_name], before, _rows(db, table, or_(where, _with_keys(table, before))))
 
 
 @event.listens_for(Session, "do_orm_execute")
@@ -269,12 +320,12 @@ def _bulk(state: ORMExecuteState) -> Any:
         return None
     table = getattr(state.statement, "table", None)
     watched = WATCHED.get(getattr(table, "name", ""))
-    if watched is None or not _on_postgres(state.session):
+    if watched is None or table.name in state.session.info.get(_COMPARING, ()) or not _on_postgres(state.session):
         return None
     where = state.statement.whereclause
-    before = _rows(state.session, table, where if where is not None else table.c.id.isnot(None), lock=True)
+    before = _rows(state.session, table, where if where is not None else true(), lock=True)
     result = state.invoke_statement()
-    after = _rows(state.session, table, table.c.id.in_(list(before))) if before and state.is_update else {}
+    after = _rows(state.session, table, _with_keys(table, before)) if before and state.is_update else {}
     _compare(state.session, watched, before, after)
     return result
 

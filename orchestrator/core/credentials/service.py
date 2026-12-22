@@ -35,6 +35,7 @@ from core.credentials.external_sources import (
 )
 from core.credentials.tester import CredentialTester
 from core.credentials.usage import force_detach_credential_usages, list_credential_usages
+from core.workspaces.audit_capture import changes_to
 
 logger = logging.getLogger(__name__)
 
@@ -492,17 +493,19 @@ class CredentialStore:
         )
         self.db.flush()
 
-        # Secure deletion: overwrite encrypted_data ONLY for internal_encrypted rows
-        # (external vault rows keep encrypted_data NULL per ck_credentials_source_kind_storage).
-        if source_kind == SOURCE_INTERNAL:
-            credential.encrypted_data = self.encryption_service.encrypt('DELETED')
-            self.db.flush()
-
         from sqlalchemy import text
-        self.db.execute(
-            text("DELETE FROM credentials WHERE id = :cred_id"),
-            {"cred_id": credential_id}
-        )
+
+        with changes_to(self.db, "credentials", id=credential_id):
+            # Secure deletion: overwrite encrypted_data ONLY for internal_encrypted rows
+            # (external vault rows keep encrypted_data NULL per ck_credentials_source_kind_storage).
+            if source_kind == SOURCE_INTERNAL:
+                credential.encrypted_data = self.encryption_service.encrypt('DELETED')
+                self.db.flush()
+
+            self.db.execute(
+                text("DELETE FROM credentials WHERE id = :cred_id"),
+                {"cred_id": credential_id}
+            )
         self.db.commit()
 
         from core.credentials.resolver import get_credential_resolver

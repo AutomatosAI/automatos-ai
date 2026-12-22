@@ -9,17 +9,35 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import FrozenSet, Mapping, Optional
+from typing import FrozenSet, Mapping, Optional, Tuple
 
 STAMPS = frozenset({"id", "workspace_id", "created_at", "updated_at"})
 
 
 @dataclass(frozen=True)
+class Ref:
+    """The row of ``table`` whose id a watched row holds in ``column``; ``name`` is what it is called there."""
+
+    table: str
+    column: str
+    name: str = "name"
+
+
+@dataclass(frozen=True)
 class Watched:
-    """One table. ``kind`` is the row's resource type and the first half of its action."""
+    """One table. ``kind`` is the row's resource type and the first half of its action.
+
+    With a ``part`` the table joins something to its owner, and its rows are recorded as the owner's: an
+    app given to an agent is ``agent:app_added`` on that agent, so its whole history is in one place."""
 
     kind: str
     name: Optional[str] = "name"
+    key: Tuple[str, ...] = ("id",)
+    part: Optional[str] = None
+    # The row this one belongs to. It says which workspace, when this table does not.
+    owner: Optional[Ref] = None
+    # What this row switches on or hands over, when its name is in another table.
+    item: Optional[Ref] = None
     # Columns, or ``column.key`` inside a JSON one, whose values a row may hold.
     values: FrozenSet[str] = field(default_factory=frozenset)
     # Columns of text or lists whose length a row may hold, never their content.
@@ -28,8 +46,8 @@ class Watched:
     keyed: FrozenSet[str] = field(default_factory=frozenset)
     # Columns only the system writes. A change to nothing else leaves no row.
     quiet: FrozenSet[str] = field(default_factory=frozenset)
-    # Many-to-many relationships whose members' names are recorded as they come and go.
-    links: FrozenSet[str] = field(default_factory=frozenset)
+    # Many-to-many relationships, each with the watched table that joins it.
+    links: Mapping[str, str] = field(default_factory=dict)
 
 
 WATCHED: Mapping[str, Watched] = MappingProxyType({
@@ -48,7 +66,7 @@ WATCHED: Mapping[str, Watched] = MappingProxyType({
             "emergence_score", "performance", "reliability", "readiness", "coherence", "efficiency", "eci", "validity",
             "discriminatory_power", "install_count",
         }),
-        links=frozenset({"skills"}),
+        links=MappingProxyType({"skills": "agent_skills"}),
     ),
     "agent_blueprints": Watched(
         "blueprint", values=frozenset({"name", "is_default"}), sizes=frozenset({"description"}),
@@ -96,7 +114,86 @@ WATCHED: Mapping[str, Watched] = MappingProxyType({
             "error_message",
         }),
     ),
+    "agent_skills": Watched(
+        "agent", name=None, key=("agent_id", "skill_id"), part="skill", owner=Ref("agents", "agent_id"),
+        item=Ref("skills", "skill_id"), quiet=frozenset({"priority"}),
+    ),
+    "agent_assigned_plugins": Watched(
+        "agent", name=None, key=("agent_id", "plugin_id"), part="plugin", owner=Ref("agents", "agent_id"),
+        item=Ref("marketplace_plugins", "plugin_id"), quiet=frozenset({"priority", "assigned_at"}),
+    ),
+    "agent_app_assignments": Watched(
+        "agent", name="app_name", part="app", owner=Ref("agents", "agent_id"), values=frozenset({"is_active"}),
+        quiet=frozenset({"priority", "assigned_at", "assigned_by"}),
+    ),
+    "workspace_enabled_skills": Watched(
+        "workspace_skill", name=None, key=("workspace_id", "skill_id"), item=Ref("skills", "skill_id"),
+        quiet=frozenset({"enabled_at", "enabled_by"}),
+    ),
+    "workspace_enabled_plugins": Watched(
+        "workspace_plugin", name=None, key=("workspace_id", "plugin_id"), item=Ref("marketplace_plugins", "plugin_id"),
+        quiet=frozenset({"enabled_at", "enabled_by"}),
+    ),
+    "workspace_tool_config": Watched(
+        "tool_config", name="adapter_tool_name", values=frozenset({"tool_id", "enabled", "credential_id"}),
+        quiet=frozenset({"cached_metadata"}),
+    ),
+    "widget_installations": Watched(
+        "widget_installation", name=None, item=Ref("marketplace_widgets", "widget_id", "display_name"),
+        values=frozenset({"uninstalled_at"}), quiet=frozenset({"last_used_at", "use_count", "installed_at"}),
+    ),
+    "composio_connections": Watched(
+        "app_connection", name="app_name", owner=Ref("composio_entities", "entity_id"),
+        values=frozenset({"app_name", "status", "sync_enabled"}),
+        quiet=frozenset({
+            "connected_at", "expires_at", "connection_metadata", "last_synced_at", "total_documents_synced",
+            "last_successful_sync",
+        }),
+    ),
+    "cloud_sync_config": Watched(
+        "cloud_sync", name=None, owner=Ref("composio_connections", "connection_id"),
+        values=frozenset({"sync_enabled", "sync_frequency_minutes", "default_team_access"}),
+        quiet=frozenset({"last_sync_at"}),
+    ),
+    "trigger_subscriptions": Watched(
+        "app_trigger", name="trigger_name", owner=Ref("composio_entities", "entity_id"),
+        values=frozenset({"trigger_name", "is_active", "agent_id", "workflow_id"}),
+    ),
+    # The secret columns of the next four are in no set: a row says that one changed, and nothing of it.
+    "credentials": Watched(
+        "credential",
+        values=frozenset({
+            "name", "credential_type_id", "source_kind", "environment", "is_active", "expires_at", "tags",
+        }),
+        sizes=frozenset({"description"}), quiet=frozenset({"last_tested", "test_status", "test_message"}),
+    ),
+    "channel_connections": Watched(
+        "channel", name="platform", values=frozenset({"platform", "status", "mode", "default_agent_id"}),
+        quiet=frozenset({
+            "webhook_url", "last_verified", "last_error", "metadata", "message_count", "last_activity_at",
+            "last_test_at", "last_test_ok", "set_at", "set_by",
+        }),
+    ),
+    "sdk_api_keys": Watched(
+        "api_key",
+        values=frozenset({
+            "name", "key_prefix", "key_type", "permissions", "rate_limit_requests", "rate_limit_tokens",
+            "default_agent_id", "team", "module_id", "allowed_domains", "is_active", "expires_at",
+        }),
+        quiet=frozenset({"last_used_at", "service_user_id"}),
+    ),
+    "user_api_keys": Watched(
+        "model_key", name="provider", values=frozenset({"provider", "is_active"}),
+        quiet=frozenset({
+            "last_used_at", "usage_count", "key_fingerprint", "check_status", "checked_at", "check_message",
+            "check_tried_at", "set_at", "set_by",
+        }),
+    ),
+    "cli_hosts": Watched(
+        "cli_host", values=frozenset({"name", "status", "paired_at", "revoked_at"}),
+        quiet=frozenset({"last_seen_at"}),
+    ),
 })
 
 
-__all__ = ["STAMPS", "WATCHED", "Watched"]
+__all__ = ["STAMPS", "Ref", "WATCHED", "Watched"]

@@ -18,9 +18,19 @@ ROOT = Path(__file__).resolve().parent.parent
 PARTS = ("api", "channels", "consumers", "core", "integrations", "modules", "services")
 WRITES = re.compile(r"\b(?:INSERT\s+INTO|DELETE\s+FROM|UPDATE(?=\s+\w+\s+(?:AS\s+)?(?:\w+\s+)?SET\b))\s+(\w+)", re.I)
 INSERTS = {"insert", "pg_insert"}
+TABLES = {"agent_skills": "agent_skills", "agent_skills_table": "agent_skills"}  # joined with no class of its own
 
 # (file, table): why the change leaves no audit row of its own.
 UNRECORDED: Dict[Tuple[str, str], str] = {
+    ("api/agents.py", "agent_skills"): "the agent is deleted with them, and has its own row",
+    ("channels/base.py", "channel_connections"): "message counters",
+    ("channels/whatsapp_adapter.py", "channel_connections"): "message counters",
+    ("core/credentials/usage.py", "workspace_tool_config"): "_execute_scoped, which runs it, compares the rows",
+    ("core/llm/key_daily_check.py", "user_api_keys"): "the state of the last check",
+    ("core/llm/key_refusals.py", "user_api_keys"): "the state of the last check",
+    ("core/llm/model_notice.py", "user_api_keys"): "the state of the last check",
+    ("core/seeds/seed_shopify_agents.py", "agent_app_assignments"): "the install's own agents, at start",
+    ("services/workspace_webhook_address.py", "channel_connections"): "the workspace's new address, not the channel's",
     ("core/llm/model_refusals.py", "agents"): "the system notes that a provider refused the agent's model",
     ("core/seeds/seed_shopify_agents.py", "agents"): "the install's own agents, at start",
     ("modules/rag/access_tracking.py", "documents"): "read counters",
@@ -47,6 +57,9 @@ def _covered(node: ast.With | ast.AsyncWith) -> List[str]:
 
 def _written(node: ast.AST, models: Dict[str, str]) -> List[str]:
     """The watched tables this node writes, as text or as an ``insert(Model)``."""
+    if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "insert":
+        table = TABLES.get(getattr(node.func.value, "id", ""))
+        return [table] if table else []
     if isinstance(node, ast.Call) and getattr(node.func, "id", "") in INSERTS and node.args:
         target = node.args[0].value if isinstance(node.args[0], ast.Attribute) else node.args[0]
         return [models[target.id]] if isinstance(target, ast.Name) and target.id in models else []
@@ -68,7 +81,8 @@ def _unseen(node: ast.AST, models: Dict[str, str], covered: Tuple[str, ...] = ()
 def _models() -> Dict[str, str]:
     import main  # noqa: F401  (loads every model)
 
-    return {m.class_.__name__: m.local_table.name for m in Base.registry.mappers if m.local_table.name in WATCHED}
+    named = {m.class_.__name__: m.local_table.name for m in Base.registry.mappers if m.local_table.name in WATCHED}
+    return {**named, **TABLES}
 
 
 def test_every_watched_table_is_a_model():

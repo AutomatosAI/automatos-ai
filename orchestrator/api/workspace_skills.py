@@ -29,6 +29,7 @@ from core.auth.dependencies import RequestContext
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
+from core.workspaces.audit_capture import changes_to
 
 logger = logging.getLogger(__name__)
 
@@ -569,17 +570,18 @@ def _update_workspace_skill_migrate(db: Session, workspace_id: UUID, target_id: 
                 )
             )
         ).fetchall()
-        for row in existing:
-            db.execute(agent_skills_table.delete().where(
-                and_(
-                    agent_skills_table.c.agent_id == row.agent_id,
-                    agent_skills_table.c.skill_id == target_id,
-                )
-            ))
-            db.execute(agent_skills_table.insert().values(
-                agent_id=row.agent_id, skill_id=fork_id,
-            ))
-            migrated += 1
+        with changes_to(db, "agent_skills", agent_id=workspace_agent_ids, skill_id=[target_id, fork_id]):
+            for row in existing:
+                db.execute(agent_skills_table.delete().where(
+                    and_(
+                        agent_skills_table.c.agent_id == row.agent_id,
+                        agent_skills_table.c.skill_id == target_id,
+                    )
+                ))
+                db.execute(agent_skills_table.insert().values(
+                    agent_id=row.agent_id, skill_id=fork_id,
+                ))
+                migrated += 1
     return migrated
 
 

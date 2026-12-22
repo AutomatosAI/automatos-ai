@@ -193,10 +193,10 @@ def test_skills_given_and_taken_are_named(world, db):
     skill = Skill(name="Prd313 skill", skill_type="custom", workspace_id=world.workspace)
     agent.skills = [skill]
     db.commit()
-    assert _only(world, "agent:updated").details["skills"] == {"added": ["Prd313 skill"]}
+    assert _only(world, "agent:skill_added").details == {"skill": "Prd313 skill"}
     agent.skills = []
     db.commit()
-    assert world.rows("agent:updated")[-1].details["skills"] == {"removed": ["Prd313 skill"]}
+    assert _only(world, "agent:skill_removed").details == {"skill": "Prd313 skill"}
 
 
 def test_a_bulk_update_or_delete_leaves_a_row_for_each_thing_it_changed(world, db):
@@ -237,7 +237,7 @@ def test_a_document_and_a_database_source(world, db):
     db.commit()
     db.delete(document)
     db.commit()
-    assert [r.action for r in world.rows()] == [
+    assert [r.action for r in world.rows() if not r.action.startswith("credential:")] == [
         "document:created", "database_source:created", "database_source:updated", "document:deleted"]
     assert world.rows("database_source:updated")[0].details["changed"] == ["max_rows_limit"]
 

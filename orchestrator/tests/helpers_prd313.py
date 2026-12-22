@@ -22,7 +22,10 @@ from core.workspaces.audit import AuditLog
 BROWSER = "prd313-browser/1.0"
 KEY_ID = "4242"
 # What a test may leave in its workspace, children first.
-OWNED = ("workflow_recipes", "database_knowledge_sources", "credentials", "documents", "agents", "skills", "workspace_members")
+OWNED = (
+    "workflow_recipes", "database_knowledge_sources", "workspace_tool_config", "credentials", "channel_connections",
+    "sdk_api_keys", "documents", "agents", "workspace_enabled_skills", "skills", "workspace_members",
+)
 
 
 @contextmanager
@@ -39,6 +42,8 @@ def committed_world() -> Iterator[Any]:
     yield SimpleNamespace(workspace=workspace, person=person, email=email, rows=lambda action=None: rows(workspace, action))
     audit_failures.take(workspace)
     with engine.begin() as conn:
+        conn.execute(text("DELETE FROM agent_skills WHERE agent_id IN (SELECT id FROM agents WHERE workspace_id = :id)"),
+                     {"id": workspace})
         for table in OWNED:
             conn.execute(text(f"DELETE FROM {table} WHERE workspace_id = :id"), {"id": workspace})
         conn.execute(text("DELETE FROM workspaces WHERE id = :id"), {"id": workspace})
