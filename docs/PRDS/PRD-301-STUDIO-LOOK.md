@@ -113,9 +113,9 @@ A Studio look is data, checked by core's own format `automatos-studio-look/v1`:
 | **Density** | `density` | `compact`, `standard`, `roomy` |
 | **Motion** | `motion` | `full`, `reduced`, `off` |
 
-Plus a header: `schema` and `preset` (the preset it started from). *Edited* is worked out by comparing with that preset, never stored.
+Plus a header: `schema`, `preset` (the preset it started from) and `edited` (true once any field differs from that preset).
 
-Everything else is derived: muted text, the secondary fill, hover borders, the ring, the tints and every alias in `globals.css`. The browser derives them with `studio-tokens.ts` and stores them beside the ten colours (`colours.tokens`, per tone), so the server and the phone paint them without a second copy of that code. The server checks them (§4.5). Derivation is `studio-tokens.ts`'s, so a Studio look paints exactly the way a theme's look already paints Studio (§4.4). The consequence colour (`--destructive`, `--accent`) and the status colours stay Studio's own, made readable on the ground, as they are under every theme (PRD-268 K13). A brand colour never paints an error.
+Everything else is derived, never stored: muted text, the secondary fill, hover borders, the ring, the tints and every alias in `globals.css`. Derivation is `studio-tokens.ts`'s, so a Studio look paints exactly the way a theme's look already paints Studio (§4.4). The consequence colour (`--destructive`, `--accent`) and the status colours stay Studio's own, made readable on the ground, as they are under every theme (PRD-268 K13). A brand colour never paints an error.
 
 **Light and Dark.** A look carries both. Which one shows is still the person's Light/Dark choice. Picking colours for one tone offers *Make the other tone from this one*, which derives the other with the runtime's mixing and then checks it like any pick.
 
@@ -125,7 +125,7 @@ Presets are core's contract data (`orchestrator/services/themes/data/studio_pres
 
 | Preset | Character |
 |---|---|
-| **Studio** | Today's Studio: cream paper and ink, Newsreader headings, 8 px corners, hairline borders. The default. Its colours are `null` (Studio's own, painted by `globals.css` as today); changing one starts from Studio's base colours and derives from there. |
+| **Studio** | Today's Studio: cream paper and ink, Newsreader headings, 8 px corners, hairline borders. The default. |
 | **Plain** | White and near-black, one blue accent, Geist throughout, 6 px corners, no shadows. |
 | **Soft** | Low-contrast grounds, pastel accent, rounded body type, 16 px corners, soft raised surfaces. |
 | **Sharp** | High contrast, square corners, 2 px borders, hard offset shadows. |
@@ -140,7 +140,7 @@ The look a person sees is resolved on the server, field by field:
 
 1. **Studio's default**: the *Studio* preset.
 2. **The workspace look**, when a manager set one: a full look.
-3. **The person's look**, when they set one: **only what they changed**, never a full copy. Fonts and shape are kept field by field; colours are kept as one group (all ten with their tokens), because the derived tokens depend on all of them together. When the workspace look changes later, everything the person did not touch follows it.
+3. **The person's look**, when they set one: **only the fields they changed**, never a full copy. When the workspace look changes later, every field the person did not touch follows it.
 
 A manager can **lock** any of three groups: Colours, Fonts, Shape. A locked group ignores the person's fields for it: they are kept, not deleted, and come back if the lock comes off. **Density and Motion are always the person's** and cannot be locked: they are about how a person reads and moves, not the brand (D8).
 
@@ -170,13 +170,12 @@ Who may do what:
 
 ### 4.5 Never unreadable
 
-The editor runs the check in TypeScript as you pick. The server runs it again on every write, in Python, on the tokens it is sent (D7): the base tokens must be the colours they claim to come from (`--background` is the background, `--foreground` the text, `--card` the surface, `--border` the border), only Studio's token names are accepted, and every pair below is measured with `mobile_tokens.py`'s `relative_luminance`. So the server never paints a token it did not check.
+The check runs in TypeScript (the editor) and in Python (the server, on every write), held to the same case file, as the theme validators and `mobile_tokens.py` already are (D7).
 
 For each tone it measures the derived tokens:
 
 - **Text (4.5):** text on background, text on surface, faded text on both, button text on the accent, and every pair in `MOBILE_CONTRAST_PAIRS`.
-- **Seen, not read (3):** the accent on the background (a selected tab, a focus ring) and the ring.
-- **Borders are not measured.** Studio's own hairlines are 1.3:1 (Light) and 1.5:1 (Dark) on their page; a 3:1 rule would refuse Studio itself.
+- **Seen, not read (3):** the accent on the background (a selected tab, a focus ring) and the border on the background when the border width is above 0.
 
 When a pick fails, the editor shows the failing pair with its ratio and offers **Fix**: the nearest colour along the same hue that passes (`readableOn`). The draft can be kept open while it fails, but Save stays off and says why. The server refuses a failing look with 422 naming the field (`light.text`) and the pair. A preset always passes: a test holds every preset to the check.
 
@@ -219,7 +218,7 @@ The editor's copy goes in the section's `copy.ts`. Its components are new files 
 ### 4.8 Storage and routes
 
 - **Workspace look:** two nullable JSON columns on `theme_workspace_settings`: `studio_look` (a full look, or null for default Studio) and `studio_look_locks` (`{"colours": bool, "fonts": bool, "shape": bool}`). One migration, adding columns only (D12).
-- **Personal look:** a `theme_looks` row under the reserved theme id `automatos/studio`. `active` holds the person's changed fields, and `looks` holds their saved named looks (full looks, up to `MAX_SAVED_LOOKS`), so *save this look as…* works as it does for a theme. Only the Studio look routes below read and write that row: `GET/PUT /api/themes/looks/{themeId}` keeps answering 404 for it, so a theme's schema can never write over it. No package can take the id: reading a package refuses `automatos/studio` (`RESERVED_THEME_ID`), which covers import, submit, publish and cloud sync (D13).
+- **Personal look:** a `theme_looks` row under the reserved theme id `automatos/studio`. `active` holds the person's changed fields, and `looks` holds their saved named looks (full looks, up to `MAX_SAVED_LOOKS`), so *save this look as…* works as it does for a theme. `resolve_look_source` answers Studio's format for that id instead of a 404. No package can take the id: the publish checks refuse the `automatos/studio` id (D13).
 
 Routes (all listed in `orchestrator/reports/route-manifest.json`, plain `def`, workspace from the request context):
 
@@ -243,12 +242,12 @@ Every write logs the workspace, the user and the fields changed. Today no theme 
 
 ## 5. User stories and waves
 
-The core work of all four waves is one branch and one pull request, a commit per story (the owner's rule: one PR per piece of work). Go's part is one pull request in its own repository. Each story ships with the tests that prove it.
+Each wave is one pull request (the owner's rule: one PR per piece of work). Each story ships with the tests that prove it.
 
 ### Wave 1 — The look as data (backend and the shared check)
 
 - **US-101** `automatos-studio-look/v1`: the validator in Python (`orchestrator/services/themes/studio_look.py`) and TypeScript (`frontend/lib/look-kit/studio-look-schema.ts`), one case file, a parity test.
-- **US-102** The server's check of a look's tokens (§4.5), and the TypeScript derivation and check the editor runs. *Studio*'s colours are `null`, Studio's own: nothing is painted, so `globals.css` is untouched. A test holds that.
+- **US-102** The derivation and the contrast check, in both languages, from one case file: a look in, tokens per tone and pass/fail per pair out. A test pins *Studio* to today's `globals.css` values token for token.
 - **US-103** Presets and the font list as data files. Every preset passes US-102.
 - **US-104** Storage: the migration (two columns; the two head pins moved), the reserved `automatos/studio` id, the publish refusal.
 - **US-105** The four routes, with the layering of §4.3, the locks, the 422s and the audit line. Tests for tenant isolation, a viewer's refused workspace write, a lock ignoring a person's fields without deleting them, and the resolved check.
@@ -297,14 +296,14 @@ AGENTS.md asks for an issue first on:
 
 - **D5** Studio's look applies only while the style is Studio. An installed theme keeps its own looks.
 - **D6** Studio's look is core's own format, not a theme `looks/schema.json`. That format has no colour knob, and adding one would change the package contract the kit vendors.
-- **D7** The browser derives the tokens (one copy of the derivation, `studio-tokens.ts`); the server checks the tokens it is sent: base tokens bound to the colours, names limited to Studio's, every pair at AA. The server never trusts a client's verdict, and no Python copy of the derivation is needed.
+- **D7** The check runs in TypeScript and Python from one case file, so the server never trusts a client's verdict.
 - **D8** Density and motion are always the person's and cannot be locked (accessibility).
 - **D9** Density changes shared controls and rows only, not page layout, so no page breaks at *compact*.
 - **D10** Six presets, named for their character (§4.2). Names and values may change before Wave 1 merges.
 - **D11** v1 fonts are the families Go already bundles that read as text, plus JetBrains Mono. Display faces stay out.
 - **D12** The workspace look lives on `theme_workspace_settings`, not a new table.
 - **D13** The personal look reuses `theme_looks` under the reserved id `automatos/studio`, keeping the same scope, 100-look cap and saved-looks list.
-- **D14** A personal look stores only what changed, so it follows later workspace changes. Colours are one group (all ten and their tokens); fonts and shape are field by field.
+- **D14** A personal look stores only changed fields, so it follows later workspace changes.
 - **D15** A lock keeps the person's fields, and they return when it lifts.
 - **D16** The workspace look write needs `workspace:manage` without step-up. A look is not a security setting. (Theme installs and the default theme keep their step-up.)
 - **D17** A failing look is never saved: Save is off in the editor and the server answers 422.
@@ -316,7 +315,7 @@ AGENTS.md asks for an issue first on:
 
 ## 8. How we will know it worked
 
-- With no look set, or on the *Studio* preset, no colour token is painted (US-102's test), and the pages in US-205 look as they do today.
+- With no look set, the resolved tokens equal today's `globals.css` values (US-102's test), and the pages in US-205 look as they do today.
 - A manager sets a workspace look. A member signed in on another browser and on Go sees it on the next load, with no flash on the web.
 - A member's change shows only to them. A manager's lock on Colours makes it disappear for them, and lifting the lock brings it back.
 - No preset and no saved look fails the AA check, and the server refuses a crafted failing body.

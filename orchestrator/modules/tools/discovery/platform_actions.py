@@ -78,6 +78,7 @@ from .actions_follow_ups import register_follow_up_actions  # PRD-268 US-C11c: A
 from .actions_replies import register_replies_actions  # PRD-268 US-C12a: reply chips, chat only
 from .actions_interview import register_interview_actions  # PRD-306: several decisions at once, as a card
 from .actions_room_asks import register_room_ask_actions  # PRD-289 Wave 2: agents ask agents, in a room
+from .actions_rooms import register_room_actions  # PRD-312 US-312-02: open a room from /chat
 from .actions_for_routes import register_route_actions  # PRD-299 Wave 4: so every route has an action or a reason
 
 
@@ -130,6 +131,7 @@ def _register_asking_actions(registry: ActionRegistry) -> None:
     register_replies_actions(registry)
     register_interview_actions(registry)
     register_room_ask_actions(registry)
+    register_room_actions(registry)
 
 
 def _register_field_actions(registry: ActionRegistry) -> None:

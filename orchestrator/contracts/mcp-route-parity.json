@@ -190,6 +190,8 @@
     {"match": "GET /api/channels", "action": "platform_list_channels"},
     {"match": "POST /api/channels", "reason": "platform-admin"},
     {"match": "GET /api/channels/platforms", "reason": "plumbing"},
+    {"match": "POST /api/channels/slack/oauth/callback", "reason": "a-person-only"},
+    {"match": "POST /api/channels/slack/oauth/start", "reason": "a-person-only"},
     {"match": "DELETE /api/channels/{channel_id}", "reason": "platform-admin"},
     {"match": "PUT /api/channels/{channel_id}", "reason": "platform-admin"},
     {"match": "POST /api/channels/{channel_id}/start", "reason": "platform-admin"},

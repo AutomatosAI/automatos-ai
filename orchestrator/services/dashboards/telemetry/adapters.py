@@ -23,6 +23,7 @@ from services.dashboards.telemetry.label_enforcer import (
     enforce_promql_tenant,
     tenant_matcher_expr,
 )
+from services.dashboards.telemetry.series_labels import Labeller, full_labels
 
 ENGINE_PROMETHEUS = "prometheus"
 ENGINE_LOKI = "loki"
@@ -33,6 +34,7 @@ MAX_RANGE_SECONDS = 604800  # 7 days
 DEFAULT_RANGE_SECONDS = 300
 MIN_STEP_SECONDS = 5
 MAX_CHART_POINTS = 300
+MAX_SERIES_KEPT = 20
 MAX_LOG_LIMIT = 200
 DEFAULT_LOG_LIMIT = 50
 MAX_METRICS_RETURNED = 200
@@ -127,44 +129,8 @@ def _iso_from_ns(ts_ns: Any) -> str:
         return ""
 
 
-_PREFERRED_LABEL_KEYS = ("service", "pod", "app", "deployment", "container", "job", "instance")
-
-
-def _series_label(metric: Mapping[str, Any], tenant_label: str) -> str:
-    pairs = [
-        f"{k}={v}"
-        for k, v in sorted(metric.items())
-        if k not in ("__name__", tenant_label)
-    ]
-    if pairs:
-        return ", ".join(pairs)
-    return str(metric.get("__name__") or "series")
-
-
-def _batch_series_labels(metrics: Sequence[Mapping[str, Any]], tenant_label: str) -> List[str]:
-    """PRD-312 US-312-07: format concise human-readable series labels across a batch while preserving D7 tenant isolation."""
-    if not metrics:
-        return []
-    # Prefer a single canonical identifying label when it uniquely names every series in the batch.
-    for key in _PREFERRED_LABEL_KEYS:
-        if key == tenant_label:
-            continue
-        values = [str(m.get(key) or "").strip() for m in metrics]
-        if all(values) and len(set(values)) == len(values):
-            return values
-    # Otherwise, only include keys whose values vary across the batch (or fall back to _series_label).
-    if len(metrics) > 1:
-        all_keys = sorted({
-            k for m in metrics for k in m.keys() if k not in ("__name__", tenant_label)
-        })
-        varying = [k for k in all_keys if len({str(m.get(k) or "") for m in metrics}) > 1]
-        if varying:
-            labels = []
-            for m in metrics:
-                parts = [f"{k}={m[k]}" for k in varying if m.get(k) not in (None, "")]
-                labels.append(", ".join(parts) if parts else _series_label(m, tenant_label))
-            return labels
-    return [_series_label(m, tenant_label) for m in metrics]
+def _metrics_of(results: Sequence[Mapping[str, Any]]) -> List[Mapping[str, Any]]:
+    return [item.get("metric") or {} for item in results]
 
 
 def _pair_value(pair: Any) -> Optional[float]:
@@ -173,16 +139,19 @@ def _pair_value(pair: Any) -> Optional[float]:
     return _safe_float(pair[1])
 
 
-def _shape_prometheus_instant(payload: Mapping[str, Any], shape_kind: str, tenant_label: str) -> Dict[str, Any]:
+def _shape_prometheus_instant(
+    payload: Mapping[str, Any], shape_kind: str, tenant_label: str, labeller: Labeller = full_labels,
+) -> Dict[str, Any]:
     data = payload.get("data") or {}
     results = data.get("result") or []
     if shape_kind == "table":
         rows: List[Dict[str, Any]] = []
-        for item in results[:MAX_LOG_LIMIT]:
+        kept = results[:MAX_LOG_LIMIT]
+        for item, label in zip(kept, labeller(_metrics_of(kept), tenant_label)):
             metric = item.get("metric") or {}
             rows.append({
                 "metric": str(metric.get("__name__") or ""),
-                "label": _series_label(metric, tenant_label),
+                "label": label,
                 "value": _pair_value(item.get("value")),
             })
         return {"rows": rows, "total": len(rows)}
@@ -191,12 +160,13 @@ def _shape_prometheus_instant(payload: Mapping[str, Any], shape_kind: str, tenan
     return {"value": _pair_value(results[0].get("value"))}
 
 
-def _shape_prometheus_range(payload: Mapping[str, Any], tenant_label: str) -> Dict[str, Any]:
+def _shape_prometheus_range(
+    payload: Mapping[str, Any], tenant_label: str, labeller: Labeller = full_labels,
+) -> Dict[str, Any]:
     data = payload.get("data") or {}
-    results = (data.get("result") or [])[:20]
-    labels = _batch_series_labels([item.get("metric") or {} for item in results], tenant_label)
+    kept = (data.get("result") or [])[:MAX_SERIES_KEPT]
     series: List[Dict[str, Any]] = []
-    for item, label in zip(results, labels):
+    for item, label in zip(kept, labeller(_metrics_of(kept), tenant_label)):
         points: List[Dict[str, Any]] = []
         for pair in (item.get("values") or [])[:MAX_CHART_POINTS]:
             if not isinstance(pair, (list, tuple)) or len(pair) < 2:
@@ -208,31 +178,36 @@ def _shape_prometheus_range(payload: Mapping[str, Any], tenant_label: str) -> Di
     return {"series": series}
 
 
-def _shape_loki_matrix(payload: Mapping[str, Any], shape_kind: str, tenant_label: str) -> Dict[str, Any]:
+def _shape_loki_matrix(
+    payload: Mapping[str, Any], shape_kind: str, tenant_label: str, labeller: Labeller = full_labels,
+) -> Dict[str, Any]:
     results = (payload.get("data") or {}).get("result") or []
     if shape_kind == "value":
         vals = results[0].get("values") if results else None
         return {"value": _pair_value(vals[-1]) if vals else None}
     if shape_kind == "table":
         rows: List[Dict[str, Any]] = []
-        for item in results[:MAX_LOG_LIMIT]:
+        kept = results[:MAX_LOG_LIMIT]
+        for item, label in zip(kept, labeller(_metrics_of(kept), tenant_label)):
             metric = item.get("metric") or {}
             vals = item.get("values") or []
             rows.append({
                 "metric": str(metric.get("__name__") or ""),
-                "label": _series_label(metric, tenant_label),
+                "label": label,
                 "value": _pair_value(vals[-1]) if vals else None,
             })
         return {"rows": rows, "total": len(rows)}
-    return _shape_prometheus_range(payload, tenant_label)
+    return _shape_prometheus_range(payload, tenant_label, labeller=labeller)
 
 
-def _shape_loki_payload(payload: Mapping[str, Any], shape_kind: str, tenant_label: str, limit: int) -> Dict[str, Any]:
+def _shape_loki_payload(
+    payload: Mapping[str, Any], shape_kind: str, tenant_label: str, limit: int, labeller: Labeller = full_labels,
+) -> Dict[str, Any]:
     data = payload.get("data") or {}
     result_type = data.get("resultType")
     results = data.get("result") or []
     if result_type == "matrix":
-        return _shape_loki_matrix(payload, shape_kind, tenant_label)
+        return _shape_loki_matrix(payload, shape_kind, tenant_label, labeller=labeller)
     rows: List[Dict[str, Any]] = []
     for stream in results:
         labels = stream.get("stream") or {}
@@ -270,6 +245,7 @@ async def _query_prometheus_async(
     step: int,
     moment: datetime,
     headers: Mapping[str, str],
+    labeller: Labeller = full_labels,
 ) -> Tuple[Dict[str, Any], str]:
     enforced = enforce_promql_tenant(query, target.tenant_label, target.tenant_values)
     if shape_kind == "series":
@@ -282,7 +258,7 @@ async def _query_prometheus_async(
             headers=headers,
         )
         _check_upstream_status(payload, ENGINE_PROMETHEUS)
-        return _shape_prometheus_range(payload, target.tenant_label), enforced
+        return _shape_prometheus_range(payload, target.tenant_label, labeller=labeller), enforced
     payload = await telemetry_get_json_async(
         target.base_url,
         "/api/v1/query",
@@ -290,7 +266,7 @@ async def _query_prometheus_async(
         headers=headers,
     )
     _check_upstream_status(payload, ENGINE_PROMETHEUS)
-    return _shape_prometheus_instant(payload, shape_kind, target.tenant_label), enforced
+    return _shape_prometheus_instant(payload, shape_kind, target.tenant_label, labeller=labeller), enforced
 
 
 async def _query_loki_async(
@@ -302,6 +278,7 @@ async def _query_loki_async(
     lim: int,
     moment: datetime,
     headers: Mapping[str, str],
+    labeller: Labeller = full_labels,
 ) -> Tuple[Dict[str, Any], str]:
     enforced = enforce_logql_tenant(query, target.tenant_label, target.tenant_values)
     end_ns = int(moment.timestamp() * 1_000_000_000)
@@ -319,7 +296,7 @@ async def _query_loki_async(
         target.base_url, "/loki/api/v1/query_range", params, headers=headers
     )
     _check_upstream_status(payload, ENGINE_LOKI)
-    return _shape_loki_payload(payload, shape_kind, target.tenant_label, lim), enforced
+    return _shape_loki_payload(payload, shape_kind, target.tenant_label, lim, labeller=labeller), enforced
 
 
 async def query_datasource_async(
@@ -331,6 +308,7 @@ async def query_datasource_async(
     step_seconds: Optional[int] = None,
     limit: Optional[int] = None,
     now: Optional[datetime] = None,
+    labeller: Labeller = full_labels,
 ) -> Tuple[Dict[str, Any], str]:
     """Execute one tenant-enforced read-only query; returns ``(shaped_data, enforced_query)``."""
     moment = now or datetime.now(timezone.utc)
@@ -339,9 +317,9 @@ async def query_datasource_async(
         target.auth_mode, target.credential, workspace_id=target.workspace_id, base_url=target.base_url
     )
     if target.engine == ENGINE_PROMETHEUS:
-        return await _query_prometheus_async(target, query, shape_kind, rng, step, moment, headers)
+        return await _query_prometheus_async(target, query, shape_kind, rng, step, moment, headers, labeller=labeller)
     if target.engine == ENGINE_LOKI:
-        return await _query_loki_async(target, query, shape_kind, rng, step, lim, moment, headers)
+        return await _query_loki_async(target, query, shape_kind, rng, step, lim, moment, headers, labeller=labeller)
     raise TelemetryHttpError(f"Unsupported telemetry engine: {target.engine!r}")
 
 

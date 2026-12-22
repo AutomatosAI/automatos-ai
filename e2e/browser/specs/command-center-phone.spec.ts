@@ -41,6 +41,7 @@ test.describe('the Command Center on a phone, with the numbers showing', () => {
   for (const section of ['board', 'calendar']) {
     test(`${section} keeps a readable height and its own scroll`, { tag: '@smoke' }, async ({ page }) => {
       await openSection(page, section)
+      // Polled: the page is still loading its parts when the section is first attached.
       await expect.poll(async () => (await heights(page)).drawn).toBeGreaterThanOrEqual(PANEL_FLOOR_PX)
       await expect(page.locator(SECTION_BODY)).toHaveCSS('overflow-y', 'auto')
     })

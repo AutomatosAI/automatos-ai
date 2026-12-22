@@ -26,6 +26,7 @@ import { channelName } from './channel-platforms'
 import { ChannelsFacts } from './channels-facts'
 import { ConnectOpen, ConnectOpenSide } from './connect-open'
 import { FAILED_DETAIL, NOT_FOUND, OPEN_PARAM } from './copy'
+import { CANCELLED_NOTE, SLACK_CANCELLED, SLACK_PARAM } from './slack-connect'
 import { useChannelPlatforms, useConnectedChannels } from './use-channels'
 
 const LOADING_CARDS: LoadingCards = { main: 2, side: 1 }
@@ -35,10 +36,12 @@ interface ColumnsProps {
   readonly channels: readonly ConnectedChannel[]
   readonly openId: string | null
   readonly readOnly: boolean
+  /** PRD-314: the person pressed Cancel in Slack. */
+  readonly slackCancelled: boolean
 }
 
 /** The two columns: an opened channel, a platform's connect form, or the list. */
-function columnsOf({ platforms, channels, openId, readOnly }: ColumnsProps) {
+function columnsOf({ platforms, channels, openId, readOnly, slackCancelled }: ColumnsProps) {
   const opened = openedOf(openId, platforms, channels)
   if (opened?.kind === 'channel') {
     const name = channelName(platforms, opened.channel)
@@ -59,6 +62,9 @@ function columnsOf({ platforms, channels, openId, readOnly }: ColumnsProps) {
         {opened?.kind === 'missing' && (
           <p role="status" className="m-0 text-[13px] text-muted-foreground" data-testid="channel-not-found">{NOT_FOUND}</p>
         )}
+        {slackCancelled && (
+          <p role="status" className="m-0 text-[13px] text-muted-foreground" data-testid="slack-cancelled">{CANCELLED_NOTE}</p>
+        )}
         <ChannelList groups={groupsOf(platforms, channels)} servedCount={platforms.length} readOnly={readOnly} />
       </>
     ),
@@ -69,9 +75,11 @@ function columnsOf({ platforms, channels, openId, readOnly }: ColumnsProps) {
 export function ChannelsSection({ readOnly }: SectionBodyProps) {
   const platforms = useChannelPlatforms()
   const channels = useConnectedChannels()
-  const openId = useSearchParams()?.get(OPEN_PARAM) ?? null
+  const params = useSearchParams()
+  const openId = params?.get(OPEN_PARAM) ?? null
+  const slackCancelled = params?.get(SLACK_PARAM) === SLACK_CANCELLED
   const columns = platforms.data && channels.data
-    ? columnsOf({ platforms: platforms.data, channels: channels.data, openId, readOnly })
+    ? columnsOf({ platforms: platforms.data, channels: channels.data, openId, readOnly, slackCancelled })
     : null
   return (
     <SectionFrame

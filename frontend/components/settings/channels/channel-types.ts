@@ -27,6 +27,8 @@ export interface ChannelPlatform {
   optional_config: ChannelConfigField[]
   /** PRD-293 US-209: the workspace has a connected channel on this platform. */
   connected: boolean
+  /** PRD-314: this install has the shared Slack app, so "Add to Slack" is offered beside the form. */
+  one_click?: boolean
 }
 
 /** PRD-293 US-209: a channel's state in words (connected, not connected, error). */
@@ -69,6 +71,16 @@ export interface ConnectedChannel {
   set_by_name: string | null
   /** What lets an incoming message through (`orchestrator/channels/facts.py` `channel_view`); null when unset. */
   trigger_mode?: string | null
+  /** PRD-314: connected with "Add to Slack", so it has no pasted credentials. */
+  shared_app?: boolean
+  /** PRD-314: only "Add to Slack" brings it back: the app was removed in Slack, or its token stopped working. */
+  reconnect?: boolean
+}
+
+/** What disconnecting answers; `notice` is what is left for the person to do on the platform. */
+export interface RemovedChannel {
+  status?: string
+  notice?: string | null
 }
 
 /** A driver's verify outcome, as connect (`test`) and Test answer it. */

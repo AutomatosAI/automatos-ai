@@ -5,7 +5,8 @@ import pytest
 
 from services.dashboards.feeds.definition import checked_feeds
 from services.dashboards.feeds.errors import FeedRefused
-from services.dashboards.telemetry.adapters import _batch_series_labels, _shape_loki_payload, _shape_prometheus_range
+from services.dashboards.telemetry.adapters import _shape_loki_payload, _shape_prometheus_range
+from services.dashboards.telemetry.series_labels import short_labels
 
 
 def test_unknown_kind_error_mentions_datasource():
@@ -49,7 +50,7 @@ def test_batch_series_labels_prefers_concise_unique_service_name_and_hides_tenan
         {"__name__": "process_resident_memory_bytes", "service": "automatos-api", "job": "automatos-api", "instance": "automatos_backend:8000", "namespace": "local-demo"},
         {"__name__": "process_resident_memory_bytes", "service": "prometheus", "job": "prometheus", "instance": "localhost:9090", "namespace": "local-demo"},
     ]
-    labels = _batch_series_labels(metrics, "namespace")
+    labels = short_labels(metrics, "namespace")
     assert labels == ["automatos-api", "prometheus"]
     assert all("local-demo" not in lbl for lbl in labels)
 
@@ -59,12 +60,12 @@ def test_batch_series_labels_disambiguates_when_preferred_key_collides():
         {"__name__": "http_requests_total", "service": "api", "status": "200", "namespace": "prod"},
         {"__name__": "http_requests_total", "service": "api", "status": "500", "namespace": "prod"},
     ]
-    labels = _batch_series_labels(metrics, "namespace")
+    labels = short_labels(metrics, "namespace")
     assert labels == ["status=200", "status=500"]
     assert all("prod" not in lbl for lbl in labels)
 
 
-def test_shape_prometheus_range_uses_batch_series_labels():
+def test_shape_prometheus_range_uses_full_labels_by_default_and_short_labels_when_requested():
     payload = {
         "status": "success",
         "data": {
@@ -76,8 +77,11 @@ def test_shape_prometheus_range_uses_batch_series_labels():
             ]
         },
     }
-    shaped = _shape_prometheus_range(payload, "namespace")
-    assert shaped["series"][0]["label"] == "automatos-api"
+    full = _shape_prometheus_range(payload, "namespace")
+    assert "instance=automatos_backend:8000" in full["series"][0]["label"]
+    assert "service=automatos-api" in full["series"][0]["label"]
+    short = _shape_prometheus_range(payload, "namespace", labeller=short_labels)
+    assert short["series"][0]["label"] == "automatos-api"
 
 
 def test_batch_series_labels_respects_tenant_label_even_when_in_preferred_keys():
@@ -85,23 +89,23 @@ def test_batch_series_labels_respects_tenant_label_even_when_in_preferred_keys()
         {"__name__": "http_requests_total", "service": "secret-tenant-a", "pod": "api-1"},
         {"__name__": "http_requests_total", "service": "secret-tenant-b", "pod": "api-2"},
     ]
-    labels = _batch_series_labels(metrics, "service")
+    labels = short_labels(metrics, "service")
     assert labels == ["api-1", "api-2"]
     assert all("secret-tenant" not in lbl for lbl in labels)
 
 
 def test_batch_series_labels_handles_empty_and_none_values():
-    assert _batch_series_labels([], "namespace") == []
+    assert short_labels([], "namespace") == []
     metrics = [
         {"__name__": "up", "service": None, "job": "", "namespace": "prod"},
         {"__name__": "up", "service": None, "job": "", "namespace": "prod"},
     ]
-    labels = _batch_series_labels(metrics, "namespace")
+    labels = short_labels(metrics, "namespace")
     assert len(labels) == 2
     assert all("prod" not in lbl for lbl in labels)
 
 
-def test_loki_matrix_uses_batch_series_labels():
+def test_loki_matrix_uses_short_labels_when_requested():
     payload = {
         "status": "success",
         "data": {
@@ -114,5 +118,5 @@ def test_loki_matrix_uses_batch_series_labels():
             ],
         },
     }
-    shaped = _shape_loki_payload(payload, "series", "namespace", 50)
+    shaped = _shape_loki_payload(payload, "series", "namespace", 50, labeller=short_labels)
     assert shaped["series"][0]["label"] == "checkout"

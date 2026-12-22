@@ -18,6 +18,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from channels.facts import clean_error, credential_set_values
+from channels.slack_app.tokens import NOT_CONNECTED, edited_config, waits_for_add_to_slack
 from modules.tools.discovery.channels_key_view import channels_as_seen
 
 logger = logging.getLogger(__name__)
@@ -131,6 +132,22 @@ async def connect_channel(db: Session, workspace_id: UUID, params: Dict[str, Any
         return {"success": False, "error": CHANNEL_NOT_CONNECTED}
 
 
+def _merged_config(stored: Dict[str, Any], written: Any) -> Dict[str, Any]:
+    """``written`` laid over the ``stored`` config, as a new dict. ``ValueError`` for a config that is no
+    object, a trust setting that does not exist, or a key a shared-app Slack channel does not take (PRD-314)."""
+    if not isinstance(written, dict):
+        raise ValueError("config must be an object")
+    from services.ingress_gate import TRIGGER_MODES, normalize_trigger_mode, with_trigger_mode
+
+    merged = {**stored, **edited_config(stored, written)}
+    if "trigger_mode" not in written:
+        return merged
+    mode = normalize_trigger_mode(written["trigger_mode"])
+    if mode is None:
+        raise ValueError(f"trigger_mode must be one of {list(TRIGGER_MODES)}")
+    return with_trigger_mode(merged, mode)
+
+
 async def configure_channel(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """Update a channel connection's config and/or default agent (mirrors PUT /api/channels/{id}).
 
@@ -155,17 +172,11 @@ async def configure_channel(db: Session, workspace_id: UUID, params: Dict[str, A
         updates = []
         bind: Dict[str, Any] = {"id": str(channel_id)}
         if "config" in params and params["config"] is not None:
-            if not isinstance(params["config"], dict):
-                return {"success": False, "error": "config must be an object"}
-            from services.ingress_gate import TRIGGER_MODES, normalize_trigger_mode, with_trigger_mode
-
             stored = row.config if isinstance(row.config, dict) else {}
-            merged = {**stored, **params["config"]}
-            if "trigger_mode" in params["config"]:
-                mode = normalize_trigger_mode(params["config"]["trigger_mode"])
-                if mode is None:
-                    return {"success": False, "error": f"trigger_mode must be one of {list(TRIGGER_MODES)}"}
-                merged = with_trigger_mode(merged, mode)
+            try:
+                merged = _merged_config(stored, params["config"])
+            except ValueError as exc:
+                return {"success": False, "error": str(exc)}
             updates.append("config = :config")
             bind["config"] = _json.dumps(merged)
             # PRD-293 US-210: who and when, for the person the call is made for, only when a credential changes.
@@ -206,11 +217,13 @@ async def start_channel(db: Session, workspace_id: UUID, params: Dict[str, Any])
 
     try:
         row = db.execute(
-            text("SELECT id FROM channel_connections WHERE id = :id AND workspace_id = :ws_id"),
+            text("SELECT id, config FROM channel_connections WHERE id = :id AND workspace_id = :ws_id"),
             {"id": str(channel_id), "ws_id": str(workspace_id)},
         ).fetchone()
         if not row:
             return {"success": False, "error": "Channel connection not found"}
+        if waits_for_add_to_slack(getattr(row, "config", None)):  # PRD-314
+            return {"success": False, "error": NOT_CONNECTED}
 
         db.execute(
             text("UPDATE channel_connections SET status = 'active', updated_at = NOW() WHERE id = :id"),

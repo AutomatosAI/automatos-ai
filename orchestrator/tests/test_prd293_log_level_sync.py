@@ -20,9 +20,12 @@ from core.seeds.fingerprint import ErrorWatch
 
 
 @pytest.fixture
-def root_with_handlers():
+def root_with_handlers(monkeypatch):
     """The root logger with two handlers of known formatters, as ``setup_logging`` creates them, and
     uvicorn's loggers at INFO; all put back as they were."""
+    # #1659: DEBUG requires local edition or ALLOW_DEBUG_LOGS=true.
+    monkeypatch.setattr(log_level_sync.config, "AUTH_EDITION", "local")
+    monkeypatch.setattr(log_level_sync.config, "ALLOW_DEBUG_LOGS", False)
     root = logging.getLogger()
     saved_level = root.level
     saved_server = {name: logging.getLogger(name).level for name in SERVER_LOGGERS}

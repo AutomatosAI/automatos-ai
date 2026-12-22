@@ -287,7 +287,9 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # prd301_studio_look_20261212 — audit_logs.workspace_id nullable with governance CHECK so post-erasure receipts persist
 # 2026-12-13 (PRD-303 US-C1): prd303_end_users_in_rooms_20261213 chains onto
 # gdpr_audit_logs_ws_nullable_20261213 — a product's end user as a room member and as a message's author.
-EXPECTED_HEAD = "prd311_w1_allow_agent_read_20261216"
+# 2026-12-22 (PRD-314): prd314_slack_team_id_20261222 chains onto
+# prd311_w1_allow_agent_read_20261216 — channel_connections.slack_team_id, and one connection per Slack team.
+EXPECTED_HEAD = "prd314_slack_team_id_20261222"
 
 
 def _literal(node: ast.AST):

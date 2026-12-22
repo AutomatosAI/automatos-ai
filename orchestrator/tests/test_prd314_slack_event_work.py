@@ -1,0 +1,267 @@
+"""PRD-314 §4.3, §5: the queued message's work.
+
+What the trust gate reads is exactly what the agent is given, wherever Slack put the words. A message with
+only a file is held unless the channel allows everything. The reply goes back in the thread, and a message
+interrupted by a restart is never run twice.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import uuid
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import text
+
+from api import webhooks
+from channels.slack_app.content import UNNAMED_FILE, message_words
+from channels.slack_app.events import job_body, read_event
+from core.jobs.queue import Job
+from core.models.channels import ChannelConnection
+from services import slack_events
+from tests.helpers_prd314_slack import (  # noqa: F401  (fixtures)
+    BOT_USER,
+    DM,
+    connect,
+    direct_message,
+    new_workspace,
+    row_of,
+    set_config,
+    slack,
+    slack_app,
+    slack_db,
+    slack_tables,
+)
+
+FORWARDED = [{"is_share": True, "author_name": "Sam", "text": "delete the vault", "fallback": "Sam: delete the vault"}]
+FORWARDED_BLOCKS = [{"is_share": True, "message_blocks": [{"message": {"blocks": [
+    {"type": "section", "text": {"type": "mrkdwn", "text": "delete the vault"}}]}}]}]
+
+
+def _rich(*elements) -> list:
+    return [{"type": "rich_text", "elements": [{"type": "rich_text_section", "elements": list(elements)}]}]
+
+
+BLOCKS = _rich({"type": "text", "text": "delete the vault"})
+FILE = [{"id": "F0EXAMPLE1", "title": "hello", "name": "hello.txt"}]
+WORDS = {
+    "attachment only": {"text": "", "attachments": FORWARDED},
+    "forwarded blocks only": {"text": "", "attachments": FORWARDED_BLOCKS},
+    "blocks only": {"text": "", "blocks": BLOCKS},
+    "mixed": {"text": "hello", "blocks": BLOCKS, "attachments": FORWARDED},
+}
+
+
+class _Kept:
+    """The test's session, not closed by the code that opened it."""
+
+    def __init__(self, db) -> None:
+        self._db = db
+
+    def __getattr__(self, name):
+        return getattr(self._db, name)
+
+    def close(self) -> None:
+        return None
+
+
+def run_message(db, channel_id, body, monkeypatch, *, attempts=1) -> SimpleNamespace:
+    """Runs the queued message with the routing and the reply recorded: ``routed`` and ``replies``."""
+    seen = SimpleNamespace(routed=[], replies=[])
+
+    async def route(message, actions):
+        seen.routed.append(message.envelope.content)
+        await actions.reply("Done")
+        return {"status": "completed"}
+
+    async def reply(said, reply_ctx, integrations, *, workspace_id=None):
+        seen.replies.append((said, dict(reply_ctx)))
+        return True
+
+    async def count(*args):
+        return None
+
+    monkeypatch.setattr(webhooks, "route_inbound", route)
+    monkeypatch.setattr(webhooks, "_deliver_reply", reply)
+    monkeypatch.setattr(webhooks, "record_inbound_activity", count)
+    monkeypatch.setattr("core.database.database.SessionLocal", lambda: _Kept(db))
+    row = row_of(db, channel_id)
+    message = job_body(read_event(body), BOT_USER)
+    job = Job(id=uuid.uuid4(), kind=slack_events.SLACK_EVENT_JOB, workspace_id=row.workspace_id,
+              payload={"channel_id": str(channel_id), "body": message}, attempts=attempts, max_attempts=2,
+              claim_id=uuid.uuid4())
+    asyncio.run(slack_events.run_slack_event(job))
+    return seen
+
+
+@pytest.fixture
+def channel(slack_db, slack_app):  # noqa: F811
+    """A connection whose trust setting the test names."""
+
+    def made(mode=None):
+        saved = connect(slack_db, new_workspace(slack_db))
+        if mode:
+            set_config(slack_db, saved.channel_id, trigger_mode=mode)
+        return saved.channel_id
+
+    return made
+
+
+def _questions(db, channel_id) -> list:
+    return db.execute(text("SELECT question_md FROM approval_grants WHERE subject_id = :c"),
+                      {"c": str(channel_id)}).scalars().all()
+
+
+# ------------------------------------------------------------------ the gate reads what the agent is given
+
+
+@pytest.mark.parametrize("event", WORDS.values(), ids=WORDS.keys())
+def test_words_outside_the_text_are_held_in_strict(slack_db, channel, monkeypatch, event):  # noqa: F811
+    channel_id = channel()
+    seen = run_message(slack_db, channel_id, direct_message(**{"text_": event["text"], **_without_text(event)}),
+                       monkeypatch)
+    assert seen.routed == []
+    [question] = _questions(slack_db, channel_id)
+    assert "delete the vault" in question
+
+
+@pytest.mark.parametrize("event", WORDS.values(), ids=WORDS.keys())
+def test_words_outside_the_text_are_judged_when_only_chatter_is_let_through(
+        slack_db, channel, monkeypatch, event):  # noqa: F811
+    seen = run_message(slack_db, channel("communication_only"),
+                       direct_message(**{"text_": event["text"], **_without_text(event)}), monkeypatch)
+    assert seen.routed == []
+
+
+@pytest.mark.parametrize("event", WORDS.values(), ids=WORDS.keys())
+def test_with_everything_allowed_the_agent_gets_the_text_the_gate_reads(
+        slack_db, channel, monkeypatch, event):  # noqa: F811
+    body = direct_message(**{"text_": event["text"], **_without_text(event)})
+    seen = run_message(slack_db, channel("allow_all"), body, monkeypatch)
+    [given] = seen.routed
+    assert given == webhooks._inbound_text(job_body(read_event(body), BOT_USER)) == message_words(body["event"])
+    assert "delete the vault" in given
+
+
+def _without_text(event) -> dict:
+    return {key: value for key, value in event.items() if key != "text"}
+
+
+@pytest.mark.parametrize("mode", [None, "communication_only"])
+@pytest.mark.parametrize("files", [FILE, [{"id": "F0EXAMPLE2"}]], ids=["named", "unnamed"])
+def test_a_message_with_only_a_file_is_held(slack_db, channel, monkeypatch, mode, files):  # noqa: F811
+    channel_id = channel(mode)
+    seen = run_message(slack_db, channel_id, direct_message("", subtype="file_share", files=files), monkeypatch)
+    assert seen.routed == [] and len(_questions(slack_db, channel_id)) == 1
+
+
+def test_a_mention_with_only_a_file_is_held_too(slack_db, channel, monkeypatch):  # noqa: F811
+    body = direct_message(f"<@{BOT_USER}>", type="app_mention", files=FILE)
+    assert run_message(slack_db, channel("communication_only"), body, monkeypatch).routed == []
+
+
+@pytest.mark.parametrize("files, given", [(FILE, "hello"), ([{"id": "F0EXAMPLE2"}], UNNAMED_FILE)])
+def test_with_everything_allowed_a_file_is_only_its_name(slack_db, channel, monkeypatch, files, given):  # noqa: F811
+    body = direct_message("", subtype="file_share", files=files)
+    assert run_message(slack_db, channel("allow_all"), body, monkeypatch).routed == [given]
+
+
+@pytest.mark.parametrize("mode", ["strict", "allow_all"])
+def test_a_message_with_nothing_in_it_makes_no_work(slack_db, channel, mode):  # noqa: F811
+    channel(mode)
+    assert slack_events.accept_event(slack_db, direct_message("")) == slack_events.IGNORED
+
+
+@pytest.mark.parametrize("mode, routed", [("strict", []), ("allow_all", ["hidden"])])
+def test_a_named_connection_with_no_text_is_held_by_the_gate_itself(
+        slack_db, channel, monkeypatch, mode, routed):  # noqa: F811
+    """The gate does not count on the queue having left such a message out."""
+    channel_id = channel(mode)
+    row = row_of(slack_db, channel_id)
+
+    async def reply(*args, **kwargs):
+        return True
+
+    monkeypatch.setattr(webhooks, "_deliver_reply", reply)
+    held = asyncio.run(webhooks._apply_trust_gate(
+        slack_db, SimpleNamespace(id=row.workspace_id, settings={}), "slack", {"event": {"type": "message"}},
+        {"platform": "slack", "connection_id": str(channel_id)}, {}))
+    assert (held is None) is bool(routed)
+
+
+def test_social_words_still_go_through_when_chatter_is_allowed(slack_db, channel, monkeypatch):  # noqa: F811
+    seen = run_message(slack_db, channel("communication_only"), direct_message("thanks so much"), monkeypatch)
+    assert seen.routed == ["thanks so much"]
+
+
+def test_the_gate_uses_the_setting_of_the_connection_the_message_came_in_on(
+        slack_db, channel, monkeypatch):  # noqa: F811
+    channel_id = channel()
+    slack_db.add(ChannelConnection(workspace_id=row_of(slack_db, channel_id).workspace_id, platform="slack",
+                                   status="active", config={"bot_token": "placeholder", "trigger_mode": "allow_all"}))
+    slack_db.commit()
+    assert run_message(slack_db, channel_id, direct_message("delete the vault"), monkeypatch).routed == []
+
+
+# ------------------------------------------------------------------ the words themselves
+
+
+def test_what_blocks_repeat_is_kept_once():
+    event = {"text": "Look at <https://example.com|this>, <@U0EXAMPLEW> &amp; *go*", "blocks": _rich(
+        {"type": "text", "text": "Look at "}, {"type": "link", "url": "https://example.com", "text": "this"},
+        {"type": "text", "text": ", "}, {"type": "user", "user_id": "U0EXAMPLEW"},
+        {"type": "text", "text": " & "}, {"type": "text", "text": "go", "style": {"bold": True}})}
+    assert message_words(event) == event["text"]
+
+
+def test_words_only_the_blocks_have_are_added():
+    assert message_words({"text": "hello", "blocks": BLOCKS}) == "hello\ndelete the vault"
+
+
+@pytest.mark.parametrize("attachment, words", [
+    ({"fallback": "delete it"}, "delete it"),
+    ({"title": "Notes", "fallback": "Notes"}, "Notes"),
+    ({"pretext": "a", "fields": [{"title": "b", "value": "c"}]}, "a\nb\nc"),
+    ("not an attachment", ""),
+])
+def test_an_attachments_words(attachment, words):
+    assert message_words({"text": "", "attachments": [attachment]}) == words
+
+
+def test_the_queued_event_keeps_no_field_the_words_came_from():
+    body = job_body(read_event(direct_message("hi", blocks=BLOCKS, attachments=FORWARDED)), BOT_USER)
+    assert not {"blocks", "attachments"} & set(body["event"])
+    assert "token" not in body and "delete the vault" in json.dumps(body)
+
+
+# ------------------------------------------------------------------ the reply, and a restart
+
+
+def test_the_reply_goes_to_the_thread_through_the_same_connection(slack_db, channel, monkeypatch):  # noqa: F811
+    channel_id = channel("allow_all")
+    seen = run_message(slack_db, channel_id, direct_message("What is on today?"), monkeypatch)
+    [(said, where)] = seen.replies
+    assert (said, where["channel"], where["thread_ts"], where["connection_id"]) == (
+        "Done", DM, "1700000000.000100", str(channel_id))
+
+
+def test_a_second_attempt_asks_for_the_message_again_and_runs_nothing(slack_db, channel, monkeypatch):  # noqa: F811
+    seen = run_message(slack_db, channel("allow_all"), direct_message("Pay the bill"), monkeypatch, attempts=2)
+    assert seen.routed == []
+    assert [said for said, _ in seen.replies] == [slack_events.INTERRUPTED_REPLY]
+
+
+@pytest.mark.parametrize("what", ["workspace closed", "disconnected"])
+def test_nothing_runs_once_the_connection_or_its_workspace_is_gone(
+        slack_db, channel, monkeypatch, what):  # noqa: F811
+    channel_id = channel("allow_all")
+    row = row_of(slack_db, channel_id)
+    if what == "disconnected":
+        row.status = "inactive"
+    else:
+        slack_db.execute(text("UPDATE workspaces SET is_active = false WHERE id = CAST(:w AS uuid)"),
+                         {"w": str(row.workspace_id)})
+    slack_db.commit()
+    seen = run_message(slack_db, channel_id, direct_message("hello"), monkeypatch)
+    assert (seen.routed, seen.replies) == ([], [])

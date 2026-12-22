@@ -29,7 +29,7 @@ ROOM_FULL = "The room holds at most {limit} {what}."
 
 @dataclass(frozen=True)
 class MadeRoom:
-    """The room made, and the agents its kind names that were left out (empty for core's kinds)."""
+    """The room made, and any requested or kind-suggested agents that were left out."""
 
     room: Chat
     left_out: Tuple[LeftOut, ...] = ()
@@ -53,8 +53,15 @@ def make_room(
     override the kind's saved/suggested crew for this room alone without mutating ``workspace_room_kind_crews``.
     """
     if is_core_kind(room_kind):
-        return MadeRoom(room=manage.create_room(db, workspace_id=workspace_id, creator_id=creator_id, title=title,
-                                                room_kind=room_kind, members=members))
+        if agent_ids is None and not include_auto:
+            return MadeRoom(room=manage.create_room(db, workspace_id=workspace_id, creator_id=creator_id, title=title,
+                                                    room_kind=room_kind, members=members))
+        found = resolve_agent_ids(db, workspace_id, agent_ids or (), include_auto=bool(include_auto))
+        joining, full = _within_limits(found.agents, members, creator_id)
+        added = [manage.NewMember(kind=MENTION_AGENT, id=agent.id, role=MEMBER_ROLE_MEMBER) for agent in joining]
+        room = manage.create_room(db, workspace_id=workspace_id, creator_id=creator_id, title=title,
+                                  room_kind=room_kind, members=[*members, *added])
+        return MadeRoom(room=room, left_out=found.left_out + full)
     kind = kind_of(db, workspace_id, room_kind)
     if agent_ids is not None:
         if include_auto is None:

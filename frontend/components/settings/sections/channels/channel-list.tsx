@@ -14,16 +14,18 @@ import { OUTLINE_BUTTON } from '@/components/settings/parts/chips'
 import { SettingsCard } from '@/components/settings/parts/settings-card'
 import type { ChannelPlatform, ConnectedChannel } from '@/components/settings/channels/channel-types'
 
+import { AddToSlack } from './add-to-slack'
 import { ChannelActionButtons } from './channel-actions'
 import type { ChannelGroups } from './channel-groups'
 import { ChannelListRow, openChannelHref } from './channel-list-row'
-import { storedPlatformName } from './channel-platforms'
+import { offersReconnect, removedInSlack, storedPlatformName } from './channel-platforms'
 import { ChannelStateWord } from './channel-state-word'
 import {
   ALL_CONNECTED, AVAILABLE_ANCHOR, AVAILABLE_LINE, AVAILABLE_TITLE, CONNECT, CONNECTED_LINE, CONNECTED_TITLE,
   NOTHING_CONNECTED, NOTHING_CONNECTED_HINT, NO_LONGER_AVAILABLE_TEXT, NO_PLATFORMS, UNAVAILABLE_LINE,
   UNAVAILABLE_TITLE, connectedAs,
 } from './copy'
+import { REMOVED_IN_SLACK } from './slack-connect'
 
 const LIST_CLASS = 'm-0 flex list-none flex-col divide-y divide-border/60 p-0'
 const NOTE_CLASS = 'm-0 py-4 text-[13px] leading-normal text-muted-foreground'
@@ -35,6 +37,7 @@ export interface ChannelListProps {
 }
 
 function lineOf(channel: ConnectedChannel): string | null {
+  if (removedInSlack(channel)) return REMOVED_IN_SLACK
   if (channel.connected_as) return connectedAs(channel.connected_as)
   return channel.state === 'error' ? channel.last_error : null
 }
@@ -55,7 +58,12 @@ function ConnectedCard({ groups, readOnly }: Pick<ChannelListProps, 'groups' | '
               <ChannelListRow
                 key={channel.id} openId={channel.id} platformId={channel.platform} name={name} line={lineOf(channel)}
                 testId={`channel-${channel.id}`} state={<ChannelStateWord state={channel.state} />}
-                actions={readOnly ? undefined : <ChannelActionButtons channelId={channel.id} name={name} served />}
+                actions={readOnly ? undefined : (
+                  <ChannelActionButtons
+                    channelId={channel.id} name={name} served addToSlack={offersReconnect(platform, channel)}
+                    testable={!removedInSlack(channel)}
+                  />
+                )}
               />
             )
           })}
@@ -67,9 +75,12 @@ function ConnectedCard({ groups, readOnly }: Pick<ChannelListProps, 'groups' | '
 
 function AvailableRow({ platform, readOnly }: { readonly platform: ChannelPlatform; readonly readOnly: boolean }) {
   const connect = (
-    <Button asChild variant="outline" className={OUTLINE_BUTTON}>
-      <Link href={openChannelHref(platform.platform)}>{CONNECT}</Link>
-    </Button>
+    <div className="flex flex-wrap gap-2">
+      {platform.one_click && <AddToSlack />}
+      <Button asChild variant="outline" className={OUTLINE_BUTTON}>
+        <Link href={openChannelHref(platform.platform)}>{CONNECT}</Link>
+      </Button>
+    </div>
   )
   return (
     <ChannelListRow

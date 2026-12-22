@@ -119,6 +119,8 @@ def _workspace(db) -> uuid.UUID:
 def env(engine, monkeypatch):
     """The router over one rolled-back transaction, a member of ``state.workspace`` calling, no network."""
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
+    if not (getattr(config, "CREDENTIAL_ENCRYPTION_KEY", None) or "").strip():
+        monkeypatch.setattr(config, "CREDENTIAL_ENCRYPTION_KEY", "automatos-ci-hmac-key-9f3c2a7b1d4e8056")
     monkeypatch.setattr(fetch, "fetch_bytes", _never)
     monkeypatch.setattr(fetch, "_client", _never)
     with _rolled_back(engine) as session:

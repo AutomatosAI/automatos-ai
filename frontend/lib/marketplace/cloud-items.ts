@@ -45,6 +45,8 @@ interface DisclosureHeader {
   publisher: string | null
   /** What didn't resolve on this install when the Sync wrote it. */
   unresolved: CloudUnresolved[]
+  /** Short-lived HMAC token returned by GET /disclosure and echoed on the install POST (#1657). */
+  reviewToken?: string
 }
 
 export interface AgentDisclosure extends DisclosureHeader {
@@ -174,6 +176,13 @@ function kindParts(answer: Json, kind: CloudItemKind): boolean {
  * or lacks what the dialog shows (its name, version, what didn't resolve, its kind's lists), so the dialog
  * says it couldn't read it and offers no Add rather than show part of an item.
  */
+function withReviewToken<T>(answer: T): T {
+  if (!isJson(answer)) return answer
+  const raw = answer.review_token
+  if (typeof raw !== 'string' || raw.length === 0) return answer
+  return { ...answer, reviewToken: raw } as T
+}
+
 export function cloudDisclosureOf(answer: unknown, kind: CloudItemKind): CloudDisclosure {
   if (!isJson(answer) || answer.kind !== kind) throw new Error(CLOUD_DISCLOSURE_UNREADABLE)
   const [rows, names] = DISCLOSURE_LISTS[kind]
@@ -182,11 +191,11 @@ export function cloudDisclosureOf(answer: unknown, kind: CloudItemKind): CloudDi
     && listsOf(answer, names, (entry) => typeof entry === 'string')
     && kindParts(answer, kind)
   if (!readable) throw new Error(CLOUD_DISCLOSURE_UNREADABLE)
-  return answer as unknown as CloudDisclosure
+  return withReviewToken(answer as unknown as CloudDisclosure)
 }
 
 export function getCloudDisclosure(kind: CloudItemKind, key: CloudItemKey): Promise<CloudDisclosure> {
-  return apiClient.get<CloudDisclosure>(cloudDisclosurePath(kind, key))
+  return apiClient.get<CloudDisclosure>(cloudDisclosurePath(kind, key)).then(withReviewToken)
 }
 
 export function getCloudUpdates(): Promise<CloudUpdates> {
