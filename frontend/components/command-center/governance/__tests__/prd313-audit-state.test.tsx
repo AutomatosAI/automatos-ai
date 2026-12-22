@@ -58,6 +58,17 @@ describe('the audit log\'s state', () => {
     expect(toast.success).not.toHaveBeenCalled()
   })
 
+  it('is read again each time it is opened', async () => {
+    api.get.mockResolvedValue(good)
+    const client = new QueryClient({ defaultOptions: { queries: { staleTime: 60_000 } } })
+    const open = () => render(<QueryClientProvider client={client}><AuditStateLine /></QueryClientProvider>)
+    const first = open()
+    await screen.findByText('Kept 365 days')
+    first.unmount()
+    open()
+    await waitFor(() => expect(api.get).toHaveBeenCalledTimes(2))
+  })
+
   it('says what a reader looked for', () => {
     const read = { action: 'audit:read', details: { filters: { thing: { type: 'end_user', id: 'a_13' }, actor_type: 'user' } } } as unknown as AuditLogRow
     expect(detailSummary(read)).toBe('History of end user a_13. Filtered by actor type')
