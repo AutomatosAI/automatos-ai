@@ -14,7 +14,7 @@ import logging
 from typing import Any, Dict, List, Literal, Optional
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from services.agent_quota import AGENT_LIMIT_STATUS, AgentLimitReached
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -311,6 +311,7 @@ def _record_agent_install(db: Session, marketplace_agent: Agent, cloned_agent: A
 @router.post("/items/{item_id}/install", response_model=InstallResponse, dependencies=[Depends(require_workspace_permission("agents:create"))])
 async def install_item(
     item_id: int,
+    request: Request,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -324,6 +325,10 @@ async def install_item(
 
         if not marketplace_agent:
             raise HTTPException(status_code=404, detail="Marketplace item not found")
+
+        from services.marketplace_bundles.review_tokens import require_cloud_disclosure_review
+
+        require_cloud_disclosure_review(db, request=request, ctx=ctx, kind="agent", key=item_id)
 
         cloned_items = []
         installed_dependencies = []
@@ -694,6 +699,7 @@ def get_marketplace_package(
 )
 async def install_marketplace_package(
     slug: str,
+    request: Request,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -702,9 +708,18 @@ async def install_marketplace_package(
     the chat path. Returns the manifest on success, or the honest over-quota /
     onboarding-restriction payload — the CTA renders whatever comes back."""
     from modules.tools.discovery.handlers_packages import install_package_tool
+    from services.marketplace_bundles.review_tokens import (
+        record_cloud_install_audit,
+        verify_cloud_disclosure_review,
+    )
 
     try:
-        return await install_package_tool(db, ctx.workspace_id, {"slug": slug})
+        digest = verify_cloud_disclosure_review(db, request=request, ctx=ctx, kind="package", key=slug)
+        result = await install_package_tool(db, ctx.workspace_id, {"slug": slug})
+        if digest is not None and isinstance(result, dict) and result.get("success") is True:
+            record_cloud_install_audit(db, request=request, ctx=ctx, kind="package", key=slug, digest=digest)
+            db.commit()
+        return result
     except HTTPException:
         raise
     except Exception as e:

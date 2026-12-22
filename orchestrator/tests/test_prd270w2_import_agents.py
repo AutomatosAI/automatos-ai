@@ -484,6 +484,16 @@ def test_an_agent_ref_resolves_only_to_an_approved_marketplace_row(db):
 
 
 def test_install_item_clones_the_cloud_row_with_its_tools_skills_model_and_plugin(db, monkeypatch):
+    from config import config
+    from core.auth.dependencies import RequestContext, UserContext
+    from services.marketplace_bundles.disclosure import disclosure
+    from services.marketplace_bundles.review_tokens import (
+        REVIEW_TOKEN_HEADER,
+        actor_id_of,
+        issue_review_token,
+    )
+
+    monkeypatch.setattr(config, "CREDENTIAL_ENCRYPTION_KEY", "automatos-ci-hmac-key-9f3c2a7b1d4e8056")
     monkeypatch.setattr(permission_mod, "resolve_workspace_role", lambda db, ctx: "owner")
     monkeypatch.setattr(agent_quota, "require_agent_room", lambda db, workspace_id: None)
     # The workspace can call OpenRouter, so the copy takes the template's model (PRD-287 US-404).
@@ -498,7 +508,22 @@ def test_install_item_clones_the_cloud_row_with_its_tools_skills_model_and_plugi
     db.commit()
     _row, cloud_skills, cloud_tools, cloud_plugins = _snapshot(db, row.id)
 
-    answer = _client(db, ws).post(f"/api/marketplace/items/{row.id}/install")
+    ctx = RequestContext(
+        workspace_id=ws,
+        user=UserContext(id="t270ia-member", clerk_user_id="clerk-t270ia-member", system_role="user"),
+        auth_type="clerk",
+    )
+    token = issue_review_token(
+        workspace_id=ws,
+        actor_id=actor_id_of(db, ctx),
+        kind="agent",
+        key=row.id,
+        disclosure_payload=disclosure(db, "agent", str(row.id)),
+    )
+    answer = _client(db, ws).post(
+        f"/api/marketplace/items/{row.id}/install",
+        headers={REVIEW_TOKEN_HEADER: token},
+    )
 
     assert answer.status_code == 200, answer.text
     assert answer.json()["success"] is True

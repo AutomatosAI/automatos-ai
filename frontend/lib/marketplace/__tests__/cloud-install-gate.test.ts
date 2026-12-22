@@ -31,7 +31,7 @@ vi.mock('@/lib/auth-edition', () => ({
 }))
 
 import type { CloudInstallCall } from '../cloud-install-call'
-import type { CloudGateClient } from '../cloud-install-gate'
+import type { CloudGateClient, CloudInstallApproval } from '../cloud-install-gate'
 import type { CloudItems } from '../cloud-item-rows'
 
 type Gate = typeof import('../cloud-install-gate')
@@ -66,14 +66,14 @@ let client: { get: ReturnType<typeof vi.fn> }
 /** The mock as the gate's CloudGateClient: vi.fn() can't be typed as its generic get<T>. */
 const gateClient = (): CloudGateClient => client as unknown as CloudGateClient
 
-/** An opener whose answer the test gives: `answer(true)` is Add, `answer(false)` is Close. */
+/** An opener whose answer the test gives: `answer(true, token)` is Add, `answer(false)` is Close. */
 function deferredOpener(items: () => Promise<CloudItems> = async () => ITEMS) {
-  let answer: (added: boolean) => void = () => {}
-  const open = vi.fn((_call: CloudInstallCall) => new Promise<boolean>((resolve) => {
+  let answer: (approval: CloudInstallApproval) => void = () => {}
+  const open = vi.fn((_call: CloudInstallCall) => new Promise<CloudInstallApproval>((resolve) => {
     answer = resolve
   }))
   const unregister = gate.registerCloudInstallOpener({ open, items })
-  return { open, unregister, answer: (added: boolean) => answer(added) }
+  return { open, unregister, answer: (ok: boolean, reviewToken?: string) => answer(ok ? { ok, reviewToken } : { ok }) }
 }
 
 /** Whether `promise` has settled by the time pending work has run. */
@@ -96,16 +96,16 @@ afterEach(() => {
 })
 
 describe('a Cloud item install on the local edition', () => {
-  it.each(CLOUD_INSTALLS)('waits for the %s disclosure and goes on Add (%s)', async (kind, key, endpoint, options) => {
+  it.each(CLOUD_INSTALLS)('waits for the %s disclosure and returns the review token on Add (%s)', async (kind, key, endpoint, options) => {
     const opener = deferredOpener()
 
-    const waiting = gate.cloudInstallGate(endpoint, options as RequestInit, gateClient()) as Promise<void>
+    const waiting = gate.cloudInstallGate(endpoint, options as RequestInit, gateClient()) as Promise<string | undefined>
 
     expect(waiting).toBeInstanceOf(Promise)
     expect(await settled(waiting)).toBe(false)
     expect(opener.open).toHaveBeenCalledWith({ kind, key })
-    opener.answer(true)
-    await expect(waiting).resolves.toBeUndefined()
+    opener.answer(true, 'tok.sig')
+    await expect(waiting).resolves.toBe('tok.sig')
     expect(opener.open).toHaveBeenCalledTimes(1)
   })
 
@@ -242,14 +242,14 @@ describe('what refuses', () => {
 })
 
 describe('allowances', () => {
-  it('lets the next install of that item through without asking, once', async () => {
+  it('lets the next install of that item through without asking, once, carrying its review token', async () => {
     const opener = deferredOpener()
-    gate.allowNext('agent', 7)
+    gate.allowNext('agent', 7, 'once.sig')
 
-    await expect(gate.cloudInstallGate('/api/marketplace/items/7/install', POST, gateClient())).resolves.toBeUndefined()
+    await expect(gate.cloudInstallGate('/api/marketplace/items/7/install', POST, gateClient())).resolves.toBe('once.sig')
     expect(opener.open).not.toHaveBeenCalled()
 
-    const again = gate.cloudInstallGate('/api/marketplace/items/7/install', POST, gateClient()) as Promise<void>
+    const again = gate.cloudInstallGate('/api/marketplace/items/7/install', POST, gateClient()) as Promise<string | undefined>
     await settled(again)
     expect(opener.open).toHaveBeenCalledTimes(1)
     opener.answer(false)

@@ -245,7 +245,17 @@ def test_a_playbook_step_takes_a_cloud_agent_of_the_pass_a_seeded_agent_or_needs
     assert mapping.unresolved == [{"kind": "helper", "name": editor}]
 
 
-def test_install_recipe_from_marketplace_clones_the_playbook_with_its_cloud_agent(db, room):
+def test_install_recipe_from_marketplace_clones_the_playbook_with_its_cloud_agent(db, room, monkeypatch):
+    from starlette.requests import Request
+    from config import config
+    from services.marketplace_bundles.disclosure import disclosure
+    from services.marketplace_bundles.review_tokens import (
+        REVIEW_TOKEN_HEADER,
+        actor_id_of,
+        issue_review_token,
+    )
+
+    monkeypatch.setattr(config, "CREDENTIAL_ENCRYPTION_KEY", "automatos-ci-hmac-key-9f3c2a7b1d4e8056")
     tag = uuid.uuid4().hex[:10]
     agent = _agent_bundle(tag)
     playbook = _one_step(tag, {"a1": {"item": agent["externalId"]}})
@@ -256,7 +266,17 @@ def test_install_recipe_from_marketplace_clones_the_playbook_with_its_cloud_agen
     ctx = RequestContext(workspace_id=ws, auth_type="clerk",
                          user=UserContext(id="t270ii-member", clerk_user_id="clerk-t270ii-member"))
 
-    answer = asyncio.run(workflow_recipes.install_recipe_from_marketplace(recipe_id=row.id, ctx=ctx, db=db))
+    token = issue_review_token(
+        workspace_id=ws,
+        actor_id=actor_id_of(db, ctx),
+        kind="playbook",
+        key=row.id,
+        disclosure_payload=disclosure(db, "playbook", str(row.id)),
+    )
+    req = Request({"type": "http", "headers": [(REVIEW_TOKEN_HEADER.lower().encode("ascii"), token.encode("ascii"))]})
+    answer = asyncio.run(workflow_recipes.install_recipe_from_marketplace(
+        recipe_id=row.id, request=req, ctx=ctx, db=db,
+    ))
 
     assert answer["success"] is True
     db.expire_all()

@@ -411,6 +411,15 @@ def test_an_error_inside_the_check_returns_the_ask_with_no_card(cafe, monkeypatc
 
 
 def test_install_item_and_the_package_route_never_meet_this_gate(cafe, monkeypatch):
+    from starlette.requests import Request
+    from services.marketplace_bundles.disclosure import disclosure
+    from services.marketplace_bundles.review_tokens import (
+        REVIEW_TOKEN_HEADER,
+        actor_id_of,
+        issue_review_token,
+    )
+
+    monkeypatch.setattr(config, "CREDENTIAL_ENCRYPTION_KEY", "automatos-ci-hmac-key-9f3c2a7b1d4e8056")
     met = []
 
     def recorded(*args, **_kwargs):
@@ -420,9 +429,18 @@ def test_install_item_and_the_package_route_never_meet_this_gate(cafe, monkeypat
     monkeypatch.setattr(chat_disclosure, "cloud_target", recorded)
     ctx = RequestContext(workspace_id=cafe.ws, user=UserContext(id=cafe.owner.clerk, clerk_user_id=cafe.owner.clerk,
                                                                 system_role="user"), auth_type="clerk")
-    installed = asyncio.run(marketplace_api.install_item(cafe.cloud.helper.id, ctx=ctx, db=cafe.db))
+    actor = actor_id_of(cafe.db, ctx)
+
+    def _req(kind: str, key) -> Request:
+        token = issue_review_token(workspace_id=cafe.ws, actor_id=actor, kind=kind, key=key,
+                                   disclosure_payload=disclosure(cafe.db, kind, str(key)))
+        return Request({"type": "http", "headers": [(REVIEW_TOKEN_HEADER.lower().encode("ascii"), token.encode("ascii"))]})
+
+    slug = f"t270lr-pack-{cafe.cloud.tag}"
+    installed = asyncio.run(marketplace_api.install_item(cafe.cloud.helper.id, request=_req("agent", cafe.cloud.helper.id),
+                                                         ctx=ctx, db=cafe.db))
     assert installed.success is True
-    package = asyncio.run(marketplace_api.install_marketplace_package(f"t270lr-pack-{cafe.cloud.tag}", ctx=ctx,
-                                                                     db=cafe.db))
+    package = asyncio.run(marketplace_api.install_marketplace_package(slug, request=_req("package", slug),
+                                                                      ctx=ctx, db=cafe.db))
     assert package.get("success") is True, package
     assert met == [] and _copies(cafe, cafe.cloud.helper.id) == 1
