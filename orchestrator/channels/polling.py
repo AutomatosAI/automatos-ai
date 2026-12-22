@@ -204,7 +204,9 @@ async def follow_the_scheduler(leading: bool) -> None:
     if leading:
         await start_channel_polling()
     else:
-        await stop_channel_polling()
+        # The successor publishes these same bots as running: deleting their keys here could delete
+        # its own. With no successor they expire (``polling_status.TTL_INTERVALS``).
+        await stop_channel_polling(unpublish=False)
 
 
 async def apply_polling_change(connection_id: str) -> bool:
@@ -229,15 +231,16 @@ async def apply_polling_change(connection_id: str) -> bool:
     return True
 
 
-async def stop_channel_polling() -> None:
-    """Shutdown, or the scheduler lock was lost: stop this worker's adapters and
-    drop them from the shared running set. Never raises, so the caller goes on."""
+async def stop_channel_polling(*, unpublish: bool = True) -> None:
+    """Shutdown, or the scheduler lock was lost: stop this worker's adapters and,
+    with ``unpublish``, drop them from the shared running set. Never raises, so
+    the caller goes on."""
     manager = get_channel_manager()
     try:
         async with _PASS_LOCK:
             manager.release_polling_ownership()
             stopped = await manager.stop_all()
-            if stopped:
+            if stopped and unpublish:
                 await asyncio.to_thread(polling_status.publish, (), stopped)
     except Exception:
         logger.exception("[ChannelPolling] stopping the polling adapters failed")

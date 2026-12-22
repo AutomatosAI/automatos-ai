@@ -369,6 +369,7 @@ def test_polling_moves_with_the_scheduler_lock(monkeypatch, redis, interval_trig
     asyncio.run(polling.follow_the_scheduler(False))
     assert manager.owns_polling is False and manager.running_ids() == (), "its successor polls now"
     assert manager.log[-1] == ("stop", "a")
+    assert polling_status.running_key("a") in redis.keys, "the successor publishes this same key: it is not ours to delete"
 
     asyncio.run(polling.follow_the_scheduler(True))
     assert manager.running_ids() == ("a",)

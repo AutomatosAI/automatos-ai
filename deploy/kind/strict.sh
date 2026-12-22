@@ -419,13 +419,17 @@ check_shared_files() {  # WRITER READER
     return "$failures"
 }
 
-# From a pod's log: it took the lock and started the scheduled services. Reads the log to its end:
-# with pipefail, a grep that stops at the first match would fail kubectl, and the check with it.
+# From a pod's log: it took the lock and started the scheduled services.
 runs_the_scheduler() {  # POD
-    kubectl -n "$NS" logs "$1" | grep 'this process holds the scheduler lock and runs the scheduler' >/dev/null
+    [[ "$(kubectl -n "$NS" logs "$1")" == *'this process holds the scheduler lock and runs the scheduler'* ]]
 }
 
-# The holder started the scheduled services; the other waits, and started none.
+# From a pod's log: it found the lock taken when it started. A log that can't be read says neither.
+waits_for_the_scheduler() {  # POD
+    [[ "$(kubectl -n "$NS" logs "$1")" == *'another process holds the scheduler lock; this one waits to take over'* ]]
+}
+
+# The holder started the scheduled services; the other says it waits, and started none.
 check_one_scheduler() {  # HOLDER OTHER
     local failures=0
     if runs_the_scheduler "$1"; then
@@ -435,26 +439,34 @@ check_one_scheduler() {  # HOLDER OTHER
     fi
     if runs_the_scheduler "$2"; then
         echo "  ✗ $2: runs the schedules too"; failures=$((failures + 1))
-    else
+    elif waits_for_the_scheduler "$2"; then
         echo "  ✓ $2: waits to take over"
+    else
+        echo "  ✗ $2: its log does not say it waits for the scheduler lock"; failures=$((failures + 1))
     fi
     return "$failures"
 }
 
-# Kills the holder and waits for a replica that is not it to hold the lock and start the schedules.
-check_takeover() {  # HOLDER
-    local started=$SECONDS holder=""
+# Kills the holder and waits for the replica that was waiting to hold the lock and start the schedules.
+# The node takes no new pod meanwhile: the killed pod's replacement could take the lock as it starts,
+# which would say nothing about the one that was waiting.
+check_takeover() {  # HOLDER OTHER
+    local started holder="" took_over=1
+    kubectl cordon -l kubernetes.io/os=linux >/dev/null
+    started=$SECONDS
     kubectl -n "$NS" delete pod "$1" --grace-period=0 --force >/dev/null 2>&1
     while [ $((SECONDS - started)) -lt "$TAKEOVER_TIMEOUT_S" ]; do
         holder="$(scheduler_pod)"
-        if [ -n "$holder" ] && [ "$holder" != "$1" ] && runs_the_scheduler "$holder"; then
-            echo "  ✓ $holder: runs the schedules $((SECONDS - started)) s after $1 was killed"
-            return 0
+        if [ "$holder" = "$2" ] && runs_the_scheduler "$2"; then
+            echo "  ✓ $2: runs the schedules $((SECONDS - started)) s after $1 was killed"
+            took_over=0
+            break
         fi
         sleep 1
     done
-    echo "  ✗ no replica runs the schedules ${TAKEOVER_TIMEOUT_S} s after $1 was killed (the lock's holder: '${holder:-none}')"
-    return 1
+    kubectl uncordon -l kubernetes.io/os=linux >/dev/null
+    [ "$took_over" -eq 0 ] || echo "  ✗ $2 does not run the schedules ${TAKEOVER_TIMEOUT_S} s after $1 was killed (the lock's holder: '${holder:-none}')"
+    return "$took_over"
 }
 
 cmd_replicas() {
@@ -471,7 +483,7 @@ cmd_replicas() {
     check_shared_files "$other" "$holder" || failures=$((failures + $?))
     check_one_scheduler "$holder" "$other" || failures=$((failures + $?))
     log "The replica that runs the schedules is killed"
-    check_takeover "$holder" || failures=$((failures + $?))
+    check_takeover "$holder" "$other" || failures=$((failures + $?))
     kubectl -n "$NS" rollout status "deploy/$RELEASE-api" --timeout=300s || failures=$((failures + 1))
     [ "$failures" -eq 0 ] || {
         kubectl -n "$NS" logs -l app.kubernetes.io/component=api --prefix --tail=80 || true
