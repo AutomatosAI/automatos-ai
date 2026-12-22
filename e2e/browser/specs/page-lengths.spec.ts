@@ -1,43 +1,19 @@
-import { expect, test, type Locator, type Page } from '@playwright/test'
-import { chooseCoreStyle, STUDIO_STYLE } from '../support/hello-theme'
+import { expect, test, type Locator } from '@playwright/test'
 import { EXPIRED_APPROVALS, LIVE_APPROVALS } from '../support/page-lengths/governance'
-import { expectNoSidewaysScroll, screensOf, settledScroller, type Size } from '../support/page-lengths/measure'
+import { expectNoSidewaysScroll, screensOf, settledScroller } from '../support/page-lengths/measure'
 import { PROVIDER_WITH_NO_KEY } from '../support/page-lengths/models'
-import {
-  answerShell, AUTO_PAGE, GOVERNANCE_PAGE, LONG_PAGES, MODELS_PAGE, providerAnchor, type LongPage,
-} from '../support/page-lengths/pages'
-import { followSystemTone, recordLength, takePictures } from '../support/page-lengths/pictures'
+import { DESKTOP, openPage, PAGE_TIMEOUT_MS, PHONE } from '../support/page-lengths/open-page'
+import { AUTO_PAGE, GOVERNANCE_PAGE, LONG_PAGES, MODELS_PAGE, providerAnchor } from '../support/page-lengths/pages'
+import { recordLength, takePictures } from '../support/page-lengths/pictures'
 
 // PRD-315 section 6: no page grows back. Each page is opened with a busy workspace's data, its length is
 // measured in screens of scrolling, and it fails over its limit. Every page opened is also saved as a
 // picture, light and dark, on a desktop and on a phone, whether it passes or not (page-pictures/).
 
-const APP_URL = process.env.E2E_APP_URL ?? 'http://localhost:3000'
-const DESKTOP: Size = { width: 1440, height: 900 }
-const PHONE: Size = { width: 390, height: 844 }
-/** Opening, waiting for the page to stand still and two pictures. */
-const PAGE_TIMEOUT_MS = 90_000
 /** The buttons that answer an approval or take the answer back (command-center/governance/approvals-inbox.tsx). */
 const ACTS_ON_AN_APPROVAL = /^(Grant|Deny|Revoke|Approve|Reject)\b/
 /** Between two presses of a list's Show more. */
 const SHOW_MORE_GAP_MS = 100
-
-interface Opening {
-  readonly size: Size
-  /** An address inside the page, such as `#model-limit`. */
-  readonly hash?: string
-}
-
-/** Opens the page in Studio with its sample data, and waits until its own cards are drawn. */
-async function openPage(page: Page, target: LongPage, { size, hash = '' }: Opening): Promise<void> {
-  await page.setViewportSize(size)
-  await chooseCoreStyle(page, STUDIO_STYLE, APP_URL)
-  await followSystemTone(page)
-  await answerShell(page)
-  await target.giveData(page)
-  await page.goto(`${target.path}${hash}`)
-  await target.expectDrawn(page)
-}
 
 /** The header of a folding card (components/shared/fold/settings-card.tsx): its title, as a button. */
 function foldButton(card: Locator): Locator {

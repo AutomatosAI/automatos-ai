@@ -17,6 +17,8 @@ async function openSection(page: Page, section: string): Promise<void> {
   await page.setViewportSize(PHONE)
   await chooseCoreStyle(page, STUDIO_STYLE, APP_URL)
   await page.goto(`/command-center/${section}`)
+  // PRD-315 4.9: the numbers start folded to one line; this is about the page with all of them on it.
+  await page.getByRole('button', { name: 'Show the numbers' }).click()
   await expect(page.getByRole('button', { name: 'Hide the numbers' })).toBeVisible()
   await expect(page.locator(SECTION_BODY)).toBeAttached()
 }

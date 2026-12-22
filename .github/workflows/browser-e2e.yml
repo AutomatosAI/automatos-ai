@@ -39,6 +39,9 @@ name: browser-e2e
 # PRD-315 added the pages whose length specs/page-lengths.spec.ts (@lengths) measures: Settings (all of its
 # components, where its themes, modules and cloud sync folders were listed one by one), the Command Center, the
 # model list, Auto's readiness list (components/proactive), and globals.css, which sets how each page scrolls.
+# It also added the pages whose main list specs/main-list-first.spec.ts (@lengths) looks for on the first screen:
+# Activity, Deliverables, Tools, the Marketplace (its themes were listed before), Assignments, the Knowledge Base
+# and Agents.
 #
 # workflow_dispatch works only once this file is on main: GitHub dispatches only
 # workflows that exist on the default branch. Before that, the lane runs on a
@@ -89,10 +92,12 @@ on:
       - "frontend/app/deliverables/**"
       - "frontend/app/documents/**"
       - "frontend/app/looks/**"
+      - "frontend/app/marketplace/**"
       - "frontend/app/missions/**"
       - "frontend/app/playbooks/**"
       - "frontend/app/safe-mode/**"
       - "frontend/app/settings/**"
+      - "frontend/app/tools/**"
       - "frontend/app/x/**"
       - "frontend/app/api/themes/**"
       - "frontend/app/admin/themes/**"
@@ -103,7 +108,15 @@ on:
       - "frontend/components/layout/**"
       - "frontend/components/theme-host/**"
       - "frontend/components/settings/**"
-      - "frontend/components/marketplace/themes/**"
+      # PRD-315: the lists specs/main-list-first.spec.ts opens.
+      - "frontend/components/activity/**"
+      - "frontend/components/agents/**"
+      - "frontend/components/assignments/**"
+      - "frontend/components/deliverables/**"
+      - "frontend/components/documents/**"
+      - "frontend/components/knowledge/**"
+      - "frontend/components/marketplace/**"
+      - "frontend/components/tools/**"
       - "frontend/components/admin/themes/**"
       - "frontend/components/modules/**"
       - "frontend/components/command-center/**"
@@ -187,10 +200,12 @@ on:
       - "frontend/app/deliverables/**"
       - "frontend/app/documents/**"
       - "frontend/app/looks/**"
+      - "frontend/app/marketplace/**"
       - "frontend/app/missions/**"
       - "frontend/app/playbooks/**"
       - "frontend/app/safe-mode/**"
       - "frontend/app/settings/**"
+      - "frontend/app/tools/**"
       - "frontend/app/x/**"
       - "frontend/app/api/themes/**"
       - "frontend/app/admin/themes/**"
@@ -201,7 +216,15 @@ on:
       - "frontend/components/layout/**"
       - "frontend/components/theme-host/**"
       - "frontend/components/settings/**"
-      - "frontend/components/marketplace/themes/**"
+      # PRD-315: the lists specs/main-list-first.spec.ts opens.
+      - "frontend/components/activity/**"
+      - "frontend/components/agents/**"
+      - "frontend/components/assignments/**"
+      - "frontend/components/deliverables/**"
+      - "frontend/components/documents/**"
+      - "frontend/components/knowledge/**"
+      - "frontend/components/marketplace/**"
+      - "frontend/components/tools/**"
       - "frontend/components/admin/themes/**"
       - "frontend/components/modules/**"
       - "frontend/components/command-center/**"
