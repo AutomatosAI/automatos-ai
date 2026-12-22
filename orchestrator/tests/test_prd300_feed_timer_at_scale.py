@@ -6,6 +6,10 @@
 * A workspace where background work is paused is due again an interval after the claim.
 * A tick runs its feeds at once, at most ``DASHBOARD_FEEDS_AT_ONCE`` in all and
   ``DASHBOARD_FEEDS_AT_ONCE_PER_WORKSPACE`` of one workspace.
+* A failed run backs off (its interval times 2^(failures - 1), capped), never sooner than a provider's
+  ``Retry-After``; after ``DASHBOARD_FEED_STOP_AFTER_FAILURES`` failures in a row a tool feed is stopped
+  (``unavailable`` with its sentence, data kept, no next run), its managers are told once, a refresh runs it again,
+  and a good run clears the failures. A telemetry 429's ``Retry-After`` reaches the outcome.
 
 Real Postgres, in a transaction rolled back at the end (``savepoint_session``); the executor is a fake.
 """
@@ -21,6 +25,8 @@ from config import config
 from services.dashboards import feed_claims
 from services.dashboards import feed_scheduler as timer
 from services.dashboards.feed_run import STATUS_OK, FeedOutcome
+from services.dashboards.feeds.problem import STATUS_FAILED
+from services.dashboards.live import refresh_dashboard
 from tests import helpers_prd288_w1_modules as h
 from tests import helpers_prd300_feeds as f
 from tests import helpers_prd300_runtime as r
@@ -28,6 +34,8 @@ from tests import helpers_prd300_runtime as r
 MOMENT = datetime(2026, 12, 10, 15, 30, tzinfo=timezone.utc)
 EVERY = 900
 GOOD = FeedOutcome(STATUS_OK, {"value": 3}, None, 5)
+FAILED = FeedOutcome(STATUS_FAILED, None, "The app did not answer.", 5)
+EARLIER = {"value": 41}
 
 
 @pytest.fixture
@@ -160,3 +168,94 @@ def test_a_tick_runs_its_feeds_at_once_within_its_bound_and_each_workspaces(db, 
     ran = [row for dashboard_id in (first, second) for row in r.rows(db, dashboard_id).values()
            if row.status == "ok"]
     assert len(ran) == 6 and {row.next_run_at for row in ran} == {MOMENT + timedelta(seconds=EVERY)}
+
+
+# --------------------------------------------------------------------------- failures back off, then stop
+
+
+def test_each_failure_in_a_row_waits_twice_as_long_up_to_its_caps():
+    assert [feed_claims.backoff_seconds(300, n) for n in (1, 2, 3, 6, 7)] == [300, 600, 1200, 9600, 9600]
+    assert feed_claims.backoff_seconds(3600, 9) == 86400
+
+
+def _failing(db, owner, shop, failures):
+    """A due feed whose row ran well once, then failed ``failures`` times in a row: claimed, with its row."""
+    dashboard_id = _due(db, owner, shop)
+    row = r.rows(db, dashboard_id)["orders_0"]
+    row.status, row.data, row.failures = "failed", dict(EARLIER), failures
+    db.commit()
+    (item,) = feed_claims.claim_due(db, MOMENT)
+    return dashboard_id, item
+
+
+def test_a_failed_run_is_due_again_after_its_backoff(db, owner, shop):
+    dashboard_id, item = _failing(db, owner, shop, failures=2)
+
+    feed_claims.settle(db, item, FAILED, MOMENT + timedelta(seconds=20))
+
+    row = r.rows(db, dashboard_id)["orders_0"]
+    assert (row.failures, row.data) == (3, EARLIER)
+    assert row.next_run_at == MOMENT + timedelta(seconds=EVERY * 4)
+
+
+def test_a_providers_retry_after_longer_than_the_backoff_is_honoured(db, owner, shop):
+    dashboard_id, item = _failing(db, owner, shop, failures=0)
+    asked = FeedOutcome(STATUS_FAILED, None, "Too many requests.", 5, retry_after=5000)
+
+    feed_claims.settle(db, item, asked, MOMENT + timedelta(seconds=20))
+
+    assert r.rows(db, dashboard_id)["orders_0"].next_run_at == MOMENT + timedelta(seconds=5000)
+
+
+def test_a_tool_feed_stops_at_its_limit_tells_its_managers_once_and_a_refresh_runs_it_again(db, owner, shop,
+                                                                                            monkeypatch):
+    told = []
+
+    async def tell(notice):
+        told.append(notice)
+
+    monkeypatch.setattr(timer, "tell_managers", tell)
+    limit = feed_claims.stop_after()
+    dashboard_id = _due(db, owner, shop)
+    row = r.rows(db, dashboard_id)["orders_0"]
+    row.status, row.data, row.failures = "failed", dict(EARLIER), limit - 1
+    db.commit()
+    failing = r.FakeExecutor(answer=r.failed_result())
+
+    asyncio.run(timer.run_tick(MOMENT, executor=failing, db_work=r.inline_work(db)))
+
+    row = r.rows(db, dashboard_id)["orders_0"]
+    assert (row.status, row.error, row.data) == ("unavailable", feed_claims.STOPPED.format(failures=limit), EARLIER)
+    assert row.next_run_at is None and row.failures == limit
+    assert feed_claims.claim_due(db, MOMENT + timedelta(days=30)) == ()
+    (notice,) = told
+    assert notice.recipients == (owner.user_id,) and str(notice.dashboard_id) == dashboard_id
+    assert "orders_0" in notice.message and "Refresh the dashboard" in notice.message
+
+    refresh_dashboard(db, owner, dashboard_id)
+    db.commit()
+    later = r.rows(db, dashboard_id)["orders_0"].next_run_at
+    assert later is not None
+    asyncio.run(timer.run_tick(later, executor=failing, db_work=r.inline_work(db)))
+    assert r.rows(db, dashboard_id)["orders_0"].failures == limit + 1 and len(told) == 1
+
+    row = r.rows(db, dashboard_id)["orders_0"]
+    row.next_run_at = later  # asked again, as a refresh does
+    db.commit()
+    asyncio.run(timer.run_tick(later, executor=r.FakeExecutor(answer=r.result_of(r.ORDERS)),
+                               db_work=r.inline_work(db)))
+    row = r.rows(db, dashboard_id)["orders_0"]
+    assert (row.status, row.failures, row.next_run_at) == ("ok", 0, later + timedelta(seconds=EVERY))
+
+
+def test_a_telemetry_429_carries_its_retry_after_and_other_answers_carry_none():
+    import httpx
+
+    from services.dashboards.telemetry import http_client
+
+    assert http_client.retry_after_of(httpx.Response(429, headers={"Retry-After": "120"})) == 120
+    assert http_client.retry_after_of(httpx.Response(429, headers={"Retry-After": "Wed, 21 Oct 2026 07:28:00 GMT"})) is None
+    assert http_client.retry_after_of(httpx.Response(503, headers={"Retry-After": "120"})) is None
+    with pytest.raises(http_client.TelemetryHttpError) as raised:
+        http_client._check_status(httpx.Response(429, headers={"Retry-After": "30"}))
+    assert raised.value.retry_after == 30

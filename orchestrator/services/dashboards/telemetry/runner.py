@@ -108,7 +108,7 @@ async def run_datasource_feed(
         return FeedOutcome(STATUS_FAILED, None, str(exc), took_ms)
     except TelemetryHttpError as exc:
         took_ms = int((time.monotonic() - started) * 1000)
-        return FeedOutcome(STATUS_UNAVAILABLE, None, str(exc), took_ms)
+        return FeedOutcome(STATUS_UNAVAILABLE, None, str(exc), took_ms, retry_after=exc.retry_after)
 
 
 __all__ = ["capped_count", "run_datasource_feed"]

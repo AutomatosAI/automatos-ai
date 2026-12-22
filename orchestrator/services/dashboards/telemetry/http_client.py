@@ -57,8 +57,26 @@ _FORBIDDEN_AUTH_HEADERS = frozenset({
 })
 
 
+TOO_MANY_REQUESTS = 429
+RETRY_AFTER_HEADER = "Retry-After"
+
+
 class TelemetryHttpError(RuntimeError):
-    """Raised when outbound validation, transport, or response limits fail."""
+    """Raised when outbound validation, transport, or response limits fail. ``retry_after``: the seconds a 429
+    answer's ``Retry-After`` asked for, when it gave a number; the feed's next run waits at least that long."""
+
+    def __init__(self, message: str, retry_after: Optional[int] = None) -> None:
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+def retry_after_of(response: httpx.Response) -> Optional[int]:
+    """The whole seconds of a 429 answer's ``Retry-After`` header, or None (no header, a date, or another
+    status)."""
+    raw = (response.headers.get(RETRY_AFTER_HEADER) or "").strip()
+    if response.status_code != TOO_MANY_REQUESTS or not raw.isdigit():
+        return None
+    return int(raw)
 
 
 class TelemetryUrlRefused(TelemetryHttpError):
@@ -307,7 +325,8 @@ def _check_status(response: httpx.Response) -> None:
     if 300 <= response.status_code < 400:
         raise TelemetryHttpError(f"Telemetry datasource attempted a redirect (HTTP {response.status_code})")
     if response.status_code >= 400:
-        raise TelemetryHttpError(f"Telemetry datasource returned HTTP {response.status_code}")
+        raise TelemetryHttpError(f"Telemetry datasource returned HTTP {response.status_code}",
+                                 retry_after=retry_after_of(response))
 
 
 async def _read_bounded_async(response: httpx.Response, cap: int) -> bytes:

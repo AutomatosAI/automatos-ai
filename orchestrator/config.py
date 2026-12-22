@@ -2685,6 +2685,10 @@ class Config:
     # once leaves most of the pool to requests; 5 of one workspace lets its 10 claimed feeds run in two waves.
     DASHBOARD_FEEDS_AT_ONCE: int = int(os.getenv("DASHBOARD_FEEDS_AT_ONCE", "10"))
     DASHBOARD_FEEDS_AT_ONCE_PER_WORKSPACE: int = int(os.getenv("DASHBOARD_FEEDS_AT_ONCE_PER_WORKSPACE", "5"))
+    # After this many failed runs in a row a tool feed is no longer run on its timer: its data is kept, its tile says
+    # so, and the dashboard's managers are told once; a refresh of the dashboard runs it again. Before it, each
+    # failure waits twice as long as the one before (feed_claims.backoff_seconds).
+    DASHBOARD_FEED_STOP_AFTER_FAILURES: int = int(os.getenv("DASHBOARD_FEED_STOP_AFTER_FAILURES", "8"))
     # Live Telemetry Dashboards (PRD-308): workspace-scoped TSDB/log datasource feeds, fast SSE streaming,
     # and threshold-driven alerts. Off by default (D12) until explicitly enabled alongside DASHBOARDS_ENABLED.
     DASHBOARD_TELEMETRY_ENABLED: bool = os.getenv("DASHBOARD_TELEMETRY_ENABLED", "false").strip().lower() == "true"

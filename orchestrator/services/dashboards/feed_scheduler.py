@@ -15,7 +15,9 @@ missed ticks runs once (catch-up ``latest``), not once for each. A worker runs i
 
 Database work is synchronous and runs off the event loop, each step on a session of its own
 (``own_session_work``). Each feed is guarded on its own: one that fails is logged and the rest still run. A run
-whose outcome cannot be stored (its data refused by the database) is logged and stored as ``failed`` with
+that fails backs off, and one that has failed too often in a row is stopped (``feed_claims``); the run that stops
+it tells the dashboard's managers once (``tell_if_stopped``). A run whose outcome cannot be stored (its data
+refused by the database) is logged and stored as ``failed`` with
 ``NOT_STORED_SENTENCE`` and no data (``settle_failed``), so its tile says so rather than waiting for ever; its last
 good data is kept. A failure to claim is raised, so the queue retries the tick.
 
@@ -31,9 +33,10 @@ from typing import Any, Dict, Optional, Tuple
 
 from config import config
 from core.jobs.registry import CATCH_UP_LATEST, job_handler
-from services.dashboards.feed_claims import Claimed, background_ok, claim_due, pause, settle
+from services.dashboards.feed_claims import GOOD_STATUSES, Claimed, background_ok, claim_due, pause, settle
 from services.dashboards.feed_rows import utc_now
 from services.dashboards.feed_run import DbWork, FeedOutcome, run_tool_feed
+from services.dashboards.feed_stopped import stop_notice, tell_managers
 from services.dashboards.feeds.problem import STATUS_FAILED
 
 DASHBOARD_FEEDS_KIND = "dashboards.feeds"
@@ -51,17 +54,32 @@ async def own_session_work(work: Any, *args: Any) -> Any:
     return await asyncio.to_thread(on_own_session, work, *args)
 
 
+async def tell_if_stopped(item: Claimed, db_work: DbWork) -> None:
+    """Tell the dashboard's managers, once, when the run just stored stopped the feed (``feed_stopped``); a notice
+    that cannot be sent is logged, and the tick goes on."""
+    try:
+        notice = await db_work(stop_notice, item)
+        if notice is not None:
+            await tell_managers(notice)
+    except Exception:  # logged: the feed is stopped either way, and its tile says so
+        logger.exception("[dashboards] the managers could not be told that the feed %s of dashboard %s stopped",
+                         item.feed.key, item.dashboard_id)
+
+
 async def _run_one(item: Claimed, now: datetime, db_work: DbWork, executor: Optional[Any]) -> bool:
     """Run one claimed feed and store its outcome; False (logged, and stored as failed) when its outcome could not
-    be stored."""
+    be stored. A failed run that stopped the feed is told to the managers (``tell_if_stopped``)."""
     outcome = await run_tool_feed(item.feed, item.workspace_id, db_work=db_work, executor=executor, now=now)
     try:
-        return bool(await db_work(settle, item, outcome, now))
+        stored = bool(await db_work(settle, item, outcome, now))
     except Exception:  # one feed's failure is logged, and the rest still run
         logger.exception("[dashboards] the outcome of the feed %s of dashboard %s could not be stored",
                          item.feed.key, item.dashboard_id)
         await settle_failed(item, outcome, now, db_work, settle)
         return False
+    if stored and outcome.status not in GOOD_STATUSES:
+        await tell_if_stopped(item, db_work)
+    return stored
 
 
 async def settle_failed(item: Claimed, outcome: FeedOutcome, now: datetime, db_work: DbWork, store: Any) -> None:
@@ -163,5 +181,5 @@ async def run_dashboard_feeds(job: Any) -> None:
 
 __all__ = [
     "DASHBOARD_FEEDS_KIND", "DashboardFeedsScheduler", "NOT_STORED_SENTENCE", "get_dashboard_feeds_scheduler",
-    "own_session_work", "run_dashboard_feeds", "run_tick", "settle_failed",
+    "own_session_work", "run_dashboard_feeds", "run_tick", "settle_failed", "tell_if_stopped",
 ]

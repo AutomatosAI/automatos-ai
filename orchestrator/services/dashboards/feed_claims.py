@@ -27,8 +27,15 @@ commits what it did: they are the job's own steps.
 * ``settle``: the outcome of a run stored on its row: ``ok`` or ``partial`` store the data, the time, the duration,
   failures 0, and the outcome's sentence (a ``partial`` run's says why its figures may not be the whole, and its
   tile shows it); anything else keeps the last data, stores the state and the sentence, and adds one to failures.
-  Either way the run's time goes in ``tried_at`` (PRD-300 W2, US-201), and the next run is the claim's time plus
-  the feed's interval. A row whose definition changed while it ran is left alone.
+  Either way the run's time goes in ``tried_at`` (PRD-300 W2, US-201). The next run is the claim's time plus the
+  feed's interval after a good run, and after a failed one the interval times 2^(failures - 1), at most
+  ``BACKOFF_MAX_FACTOR`` intervals and ``EVERY_MAX_SECONDS`` (``backoff_seconds``), and never sooner than the
+  provider's ``Retry-After`` when the run saw one (``FeedOutcome.retry_after``). A tool feed that has failed
+  ``config.DASHBOARD_FEED_STOP_AFTER_FAILURES`` times in a row is stopped (``stop``): ``unavailable`` with
+  ``STOPPED``, its data kept, and no next run, so the timer no longer calls it; the timer tells the dashboard's
+  managers once (``feed_stopped``). A refresh of the dashboard (``live.refresh_dashboard``) makes it due again, and
+  a new definition resets its row; a good run sets failures back to 0. A datasource feed is never stopped (its
+  alert rules must keep running): it backs off alone. A row whose definition changed while it ran is left alone.
 """
 from __future__ import annotations
 
@@ -45,7 +52,7 @@ from core.models.workspaces import Workspace
 from services.credits.routing import background_allowed
 from services.dashboards.feed_rows import follow_shown
 from services.dashboards.feed_run import STATUS_OK, STATUS_PARTIAL, FeedOutcome
-from services.dashboards.feeds.definition import EVERY_DEFAULT_SECONDS, KIND_TOOL, Feed
+from services.dashboards.feeds.definition import EVERY_DEFAULT_SECONDS, EVERY_MAX_SECONDS, KIND_TOOL, Feed
 from services.dashboards.feeds.problem import STATUS_UNAVAILABLE
 from services.dashboards.shown import checked_only, feeds_by_key, shown_documents
 
@@ -62,6 +69,10 @@ FEED_DEADLINE_MARGIN_SECONDS = 5
 # DASHBOARD_TOOL_FEEDS_PER_WORKSPACE) at the shortest interval (300 s), and leaves half a tick to other workspaces.
 FEEDS_PER_WORKSPACE_PER_TICK = 10
 GOOD_STATUSES = (STATUS_OK, STATUS_PARTIAL)
+# A failed feed waits at most this many of its intervals before it runs again (2^5: the sixth failure in a row).
+BACKOFF_MAX_FACTOR = 32
+STOPPED = ("This feed failed {failures} times in a row, so it is no longer run on its timer. It shows the last data "
+           "it had. Refresh the dashboard to run it again, or change what it reads.")
 PAUSED = ("Background work is paused for this workspace, so this feed is not refreshed now. It shows the data it "
           "had, and runs again once background work is allowed.")
 
@@ -97,6 +108,52 @@ def claim_lease_seconds() -> int:
 def next_due(item: Claimed, now: datetime) -> datetime:
     """When a claimed feed runs next after this run: the claim's time plus the feed's interval."""
     return (item.claimed_at or now) + timedelta(seconds=int(item.feed.every))
+
+
+def backoff_seconds(every: int, failures: int) -> int:
+    """How long a feed waits after ``failures`` failed runs in a row: its interval times 2^(failures - 1), at most
+    ``BACKOFF_MAX_FACTOR`` intervals and ``EVERY_MAX_SECONDS``."""
+    factor = min(2 ** max(0, failures - 1), BACKOFF_MAX_FACTOR)
+    return min(int(every) * factor, EVERY_MAX_SECONDS)
+
+
+def next_after(item: Claimed, row: DashboardFeedValue, outcome: FeedOutcome, now: datetime) -> datetime:
+    """When a claimed feed runs next after this run (module docstring, ``settle``)."""
+    if outcome.status in GOOD_STATUSES:
+        return next_due(item, now)
+    wait = backoff_seconds(int(item.feed.every), int(row.failures or 0))
+    if outcome.retry_after:
+        wait = max(wait, min(int(outcome.retry_after), EVERY_MAX_SECONDS))
+    return (item.claimed_at or now) + timedelta(seconds=wait)
+
+
+def stop_after() -> int:
+    """How many failed runs in a row stop a tool feed (``config.DASHBOARD_FEED_STOP_AFTER_FAILURES``, at least 1)."""
+    return max(1, int(config.DASHBOARD_FEED_STOP_AFTER_FAILURES))
+
+
+def is_stopped(row: DashboardFeedValue) -> bool:
+    """Whether the row is a tool feed stopped by its failures: no next run, and failures at the limit or past it."""
+    return (row.feed_kind == KIND_TOOL and row.next_run_at is None
+            and int(row.failures or 0) >= stop_after())
+
+
+def stop(row: DashboardFeedValue) -> None:
+    """Stop a tool feed after its failures: ``unavailable`` with ``STOPPED``, its data kept, no next run."""
+    row.status, row.next_run_at = STATUS_UNAVAILABLE, None
+    row.error = STOPPED.format(failures=int(row.failures or 0))[:FEED_ERROR_MAX]
+
+
+def schedule_after(row: DashboardFeedValue, item: Claimed, outcome: FeedOutcome, now: datetime) -> None:
+    """After a stored outcome, while the row still holds the claim's lease: a tool feed at its failure limit is
+    stopped, any other is due at ``next_after``."""
+    if item.lease_until is None or row.next_run_at != item.lease_until:
+        return
+    failed = outcome.status not in GOOD_STATUSES
+    if failed and row.feed_kind == KIND_TOOL and int(row.failures or 0) >= stop_after():
+        stop(row)
+        return
+    row.next_run_at = next_after(item, row, outcome, now)
 
 
 def reschedule(row: DashboardFeedValue, item: Claimed, when: datetime) -> None:
@@ -223,11 +280,12 @@ def settle(db: Session, item: Claimed, outcome: FeedOutcome, now: datetime) -> b
         db.commit()
         return False
     store_outcome(row, outcome, now)
-    reschedule(row, item, next_due(item, now))
+    schedule_after(row, item, outcome, now)
     db.commit()
     return True
 
 
-__all__ = ["FEEDS_PER_WORKSPACE_PER_TICK", "FEED_DEADLINE_MARGIN_SECONDS", "PAUSED", "WAVES_PER_TICK", "Claimed",
-           "background_ok", "by_workspace", "claim_due", "claim_lease_seconds", "feed_deadline_seconds",
-           "feeds_per_tick", "next_due", "pause", "reschedule", "settle", "store_outcome", "stored_error"]
+__all__ = ["BACKOFF_MAX_FACTOR", "FEEDS_PER_WORKSPACE_PER_TICK", "FEED_DEADLINE_MARGIN_SECONDS", "PAUSED", "STOPPED",
+           "WAVES_PER_TICK", "Claimed", "background_ok", "backoff_seconds", "by_workspace", "claim_due",
+           "claim_lease_seconds", "feed_deadline_seconds", "feeds_per_tick", "is_stopped", "next_after", "next_due",
+           "pause", "reschedule", "schedule_after", "settle", "stop", "stop_after", "store_outcome", "stored_error"]

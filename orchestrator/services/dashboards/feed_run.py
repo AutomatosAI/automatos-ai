@@ -78,7 +78,9 @@ class FeedOutcome:
     """What one run of a feed gave: its state, the shaped data or nothing, a sentence for a person or nothing (for
     ``partial``, why the figures may not be the whole; ``partial_said``), how long it took, and (on request) the outline of the raw answer. ``note`` is for a person who tries the feed: a
     field the shape names that nothing was read from. ``declared_note`` is the one for a server key or an agent: what
-    the source's own description says of those fields, whatever came back (``feeds.unread_said``)."""
+    the source's own description says of those fields, whatever came back (``feeds.unread_said``). ``retry_after``
+    is how many seconds the provider asked to be left alone (its ``Retry-After``), when the run saw one: the next
+    run waits at least that long (``feed_claims.next_after``)."""
 
     status: str
     data: Optional[Dict[str, Any]]
@@ -88,6 +90,7 @@ class FeedOutcome:
     keys_hidden: bool = False
     note: Optional[str] = None
     declared_note: Optional[str] = None
+    retry_after: Optional[int] = None
 
 
 @dataclass(frozen=True)

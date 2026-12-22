@@ -100,7 +100,8 @@ def build_alert_handoff_payload(
     }
 
 
-def _active_workspace_managers(db: Session, workspace_id: Any) -> List[int]:
+def active_workspace_managers(db: Session, workspace_id: Any) -> List[int]:
+    """The ids of the workspace's active members who may manage it, lowest first: who a dashboard's notices go to."""
     rows = (
         db.query(WorkspaceMember.user_id, WorkspaceMember.role)
         .filter(
@@ -163,7 +164,7 @@ def build_alert_notification_spec(
     note: Optional[str] = None,
 ) -> AlertNotificationSpec:
     """Resolve recipients and copy synchronously inside a DB session."""
-    managers = _active_workspace_managers(db, workspace_id)
+    managers = active_workspace_managers(db, workspace_id)
     recipients: Tuple[Optional[int], ...] = tuple(managers) if managers else (None,)
     val_text = f"{observed:g}" if observed is not None else "n/a"
     title = f"[{rule.severity.upper()}] Dashboard alert: {rule.feed_key}"
@@ -365,7 +366,7 @@ def _extra_manager_members(db: Session, workspace_id: Any, creator_id: int) -> L
     max_extra_humans = max(0, room_limit - 1 - reserve_agents)
     if max_extra_humans == 0:
         return []
-    manager_ids = [uid for uid in _active_workspace_managers(db, workspace_id) if uid != creator_id][:max_extra_humans]
+    manager_ids = [uid for uid in active_workspace_managers(db, workspace_id) if uid != creator_id][:max_extra_humans]
     return [manage.NewMember(kind=MENTION_USER, id=uid, role=MEMBER_ROLE_MEMBER) for uid in manager_ids]
 
 
@@ -465,7 +466,7 @@ def _recovery_author_user_id(db: Session, workspace_id: Any, room: Chat) -> Opti
         exists = db.query(User.id).filter(User.id == room.user_id).first()
         if exists is not None:
             return int(room.user_id)
-    managers = _active_workspace_managers(db, workspace_id)
+    managers = active_workspace_managers(db, workspace_id)
     return managers[0] if managers else None
 
 

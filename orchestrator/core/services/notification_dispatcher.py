@@ -154,6 +154,9 @@ VALID_EVENT_TYPES: frozenset[str] = frozenset(
         "agent_error",
         # PRD-308 Wave 4: a live dashboard threshold alert fired (links to /dashboards/{id}).
         "dashboard_alert_fired",
+        # PRD-300: a dashboard's tool feed failed so many times in a row that its timer stopped running it; once
+        # per stop, to the workspace's managers (links to /dashboards/{id}; services/dashboards/feed_stopped.py).
+        "dashboard_feed_stopped",
     }
 )
 

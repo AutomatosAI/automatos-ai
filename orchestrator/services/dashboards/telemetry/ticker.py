@@ -6,7 +6,10 @@ Claims ONLY ``dashboard_feed_values`` rows where:
 * ``has_alert_rule = True`` OR ``dashboard_id IN active_viewer_dashboard_ids`` (viewer-gated so
   idle dashboards with no alert rules trigger 0 upstream TSDB/log queries).
 
-Each claimed feed executes with bounded concurrency and error isolation, snapshots the datasource
+Each claimed feed's ``next_run_at`` moves on by its interval at the claim; a failed run backs off from there
+(``feed_claims.schedule_after``: twice as long each time, at most ``BACKOFF_MAX_FACTOR`` intervals, never sooner than
+a 429's ``Retry-After``), and is never stopped, so its alert rule keeps running. Each claimed feed executes with
+bounded concurrency and error isolation, snapshots the datasource
 revision before outbound HTTP so deleted/disabled/modified datasources never have stale outcomes
 written back, settles into ``dashboard_feed_values`` (an outcome the database refuses is stored as ``failed``
 instead, through ``feed_scheduler.settle_failed``, and its tile is told), and broadcasts per-feed A2UI 1.0
@@ -28,7 +31,7 @@ from core.models.dashboards import DashboardFeedValue, TelemetryDatasource
 from core.models.workspaces import Workspace
 from services.a2ui_pages.catalogue import FEEDS_ROOT
 from services.a2ui_pages.document import dashboard_surface_id, data_model_update
-from services.dashboards.feed_claims import Claimed, by_workspace, store_outcome
+from services.dashboards.feed_claims import Claimed, by_workspace, schedule_after, store_outcome
 from services.dashboards.feed_rows import follow_shown, utc_now
 from services.dashboards.feed_run import DbWork, FeedOutcome
 from services.dashboards.feed_scheduler import settle_failed
@@ -123,8 +126,10 @@ def claim_due_telemetry(
         if feed is None or feed.kind != KIND_DATASOURCE or feed.digest != row.definition_digest:
             out_of_line[(row.workspace_id, row.dashboard_id)] = feeds
             continue
-        row.next_run_at = now + timedelta(seconds=int(feed.every))
-        claimed.append(Claimed(dashboard_id=row.dashboard_id, workspace_id=row.workspace_id, feed=feed))
+        due_next = now + timedelta(seconds=int(feed.every))
+        row.next_run_at = due_next
+        claimed.append(Claimed(dashboard_id=row.dashboard_id, workspace_id=row.workspace_id, feed=feed,
+                               claimed_at=now, lease_until=due_next))
     db.flush()
     for (workspace_id, dashboard_id), feeds in out_of_line.items():
         refused = [k for k, f in feeds.items() if isinstance(f, str)]
@@ -181,6 +186,7 @@ def _settle_if_current(
             return False, None
 
     store_outcome(row, outcome, now)
+    schedule_after(row, item, outcome, now)  # a failed run backs off; a datasource feed is never stopped
 
     transition = None
     if item.feed.alert and row.has_alert_rule:
