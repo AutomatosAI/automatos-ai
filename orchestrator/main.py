@@ -119,6 +119,7 @@ from api.themes_settings import router as themes_settings_router
 from api.themes_studio_look import router as studio_look_router
 from core.auth.step_up import install_step_up_handler  # PRD-261 A-07c: the reverification 403 body
 from core.auth.session_cookie import install_cookie_session_ended_handler  # PRD-277 Wave 3
+from services.budgets.errors import install_spending_stop_handler
 from core.security.picture_errors import install_picture_safe_validation  # PRD-310: a 422 never repeats a picture
 from services.themes.package import THEME_IMPORT_ROUTE, cap_bytes as theme_cap_bytes
 # PRD-261 W-C1: the theme Marketplace (submit, the Themes tab listings, the admin review queue).
@@ -979,6 +980,7 @@ from core.auth.app_rate_limit import install_app_rate_limit  # noqa: E402
 limiter = install_app_rate_limit(app)
 # PRD-261 A-07c: StepUpRequired renders Clerk's reverification body with clerk_error at the top level.
 install_step_up_handler(app)
+install_spending_stop_handler(app)  # PRD-307: 402 at a workspace's spending limit, 503 when it can't be read
 # PRD-277 Wave 3: a 401 for an ended session the cookie held also clears the cookie.
 install_cookie_session_ended_handler(app)
 install_picture_safe_validation(app)  # PRD-310: no validation error repeats a picture's data
