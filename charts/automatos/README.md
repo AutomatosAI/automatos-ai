@@ -630,3 +630,7 @@ Then recreate the affected pods so they start under the updated sysctl.
   arrive as one trace. It needs Docker, kind, kubectl and helm, and several
   GB of images, so it runs locally, not in CI. `e2e.sh up` keeps the cluster for
   poking at; `e2e.sh down` removes it.
+- **The enterprise edition, to keep and test on:** `deploy/kind/enterprise/enterprise.sh up`
+  installs a released version on one machine, with a Keycloak to sign in at and a
+  PostgreSQL whose certificate is checked. See
+  [its README](../../deploy/kind/enterprise/README.md).

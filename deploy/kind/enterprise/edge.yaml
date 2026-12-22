@@ -1,0 +1,177 @@
+# TEST ONLY. What stands in front of the enterprise test install, in automatos-edge: a
+# gateway in place of a cloud's load balancer, and Keycloak in place of the organisation's
+# identity provider. enterprise.sh makes the certificate, the realm and the Secret.
+#
+# The gateway serves https on three ports of one host name: Automatos (9443), Keycloak (9444)
+# and the files browsers fetch from MinIO (9445). It appends the address it was called from to
+# X-Forwarded-For, as an AWS application load balancer does (values.yaml counts one proxy). Here
+# that is always the node's own network, whoever called: Docker and Tailscale come first. It sends the API the same paths the chart's Ingress would. CoreDNS answers the host name
+# with this Service inside the cluster (enterprise.sh), so the API reaches Keycloak at the
+# very issuer address the browser is sent to.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gateway
+  namespace: automatos-edge
+data:
+  nginx.conf: |
+    pid /tmp/nginx.pid;
+    error_log /dev/stderr warn;
+    events {}
+    http {
+      access_log off;
+      server_tokens off;
+      client_max_body_size 100m;
+      client_body_temp_path /tmp/body;
+      proxy_temp_path /tmp/proxy;
+      fastcgi_temp_path /tmp/fastcgi;
+      uwsgi_temp_path /tmp/uwsgi;
+      scgi_temp_path /tmp/scgi;
+      ssl_certificate /tls/tls.crt;
+      ssl_certificate_key /tls/tls.key;
+      ssl_protocols TLSv1.2 TLSv1.3;
+      # Each address is looked up when it is asked for (a variable in proxy_pass), so the
+      # gateway starts before Automatos does.
+      resolver kube-dns.kube-system.svc.cluster.local valid=10s;
+      map $http_upgrade $connection_upgrade { default upgrade; '' close; }
+      proxy_http_version 1.1;
+      proxy_buffering off;  # chat streams its answer
+      proxy_read_timeout 1h;
+      proxy_set_header Host $http_host;
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection $connection_upgrade;
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      proxy_set_header X-Forwarded-Host $http_host;
+      proxy_set_header X-Forwarded-Proto https;
+      server {
+        listen 8443 ssl;
+        set $api automatos-api.automatos.svc.cluster.local:8000;
+        set $web automatos-frontend.automatos.svc.cluster.local:3000;
+        location ~ ^/(api|ws)(/|$) { proxy_pass http://$api; }
+        location = /.well-known/automatos.json { proxy_pass http://$api; }
+        location / { proxy_pass http://$web; }
+      }
+      server {
+        listen 8444 ssl;
+        set $keycloak keycloak.automatos-edge.svc.cluster.local:8080;
+        location / { proxy_pass http://$keycloak; }
+      }
+      server {
+        listen 8445 ssl;
+        set $files minio.automatos-stores.svc.cluster.local:9000;
+        location / { proxy_pass http://$files; }
+      }
+    }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: gateway
+  namespace: automatos-edge
+spec:
+  type: NodePort
+  selector: {app: gateway}
+  ports:
+    - {name: automatos, port: 9443, targetPort: 8443, nodePort: 30443}
+    - {name: sign-in, port: 9444, targetPort: 8444, nodePort: 30444}
+    - {name: files, port: 9445, targetPort: 8445, nodePort: 30445}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+  namespace: automatos-edge
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: gateway}
+  template:
+    metadata:
+      labels: {app: gateway}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsUser: 101, runAsGroup: 101, fsGroup: 101}
+      containers:
+        - name: nginx
+          image: nginx:1.31.11-alpine@sha256:25a0ee122bb000ec1286aa01f6dd34c8e01fb1a2c730e723398c513093cdc2c8
+          command: ["nginx", "-c", "/etc/gateway/nginx.conf", "-g", "daemon off;"]
+          readinessProbe:
+            tcpSocket: {port: 8443}
+            periodSeconds: 5
+          resources:
+            requests: {cpu: 50m, memory: 32Mi}
+            limits: {memory: 256Mi}
+          volumeMounts:
+            - {name: config, mountPath: /etc/gateway, readOnly: true}
+            - {name: tls, mountPath: /tls, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: config
+          configMap: {name: gateway}
+        - name: tls
+          secret: {secretName: install-tls, defaultMode: 0440}
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: keycloak
+  namespace: automatos-edge
+spec:
+  selector: {app: keycloak}
+  ports:
+    - port: 8080
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: keycloak
+  namespace: automatos-edge
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests: {storage: 1Gi}
+---
+# The people you add in Keycloak's console are kept (its built-in database, on the claim).
+# The realm file is read once, on the first start.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: keycloak
+  namespace: automatos-edge
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector:
+    matchLabels: {app: keycloak}
+  template:
+    metadata:
+      labels: {app: keycloak}
+    spec:
+      automountServiceAccountToken: false
+      securityContext: {runAsUser: 1000, runAsGroup: 0, fsGroup: 0}
+      containers:
+        - name: keycloak
+          image: quay.io/keycloak/keycloak:26.8.2-0@sha256:3879c623248408de29a5303178b5816c77e8dfef3890c361f8c0bbeaa979ba3b
+          args: ["start-dev", "--import-realm", "--http-enabled=true", "--proxy-headers=xforwarded", "--health-enabled=true"]
+          envFrom:
+            - secretRef: {name: keycloak}  # KC_HOSTNAME, KC_BOOTSTRAP_ADMIN_USERNAME and _PASSWORD
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet: {path: /health/ready, port: 9000}
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 60
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {memory: 1Gi}
+          volumeMounts:
+            - {name: data, mountPath: /opt/keycloak/data/h2}
+            - {name: realm, mountPath: /opt/keycloak/data/import, readOnly: true}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: keycloak}
+        - name: realm
+          secret: {secretName: keycloak-realm}
