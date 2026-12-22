@@ -85,6 +85,20 @@ flowchart LR
 
 Sources: [orchestrator/api/database_knowledge.py:38-58](), [orchestrator/core/models/database_knowledge.py:28-63](), [orchestrator/modules/nl2sql/service.py:60-80](), [orchestrator/modules/nl2sql/query/nl2sql_service.py:63-76](), [orchestrator/modules/nl2sql/__init__.py:34-47]()
 
+### Supported Databases
+
+A database source is PostgreSQL or MySQL. The Add Database window lists SQLite, SQL Server and Snowflake as coming soon; they can't be chosen.
+
+For a MySQL source (MySQL 8.0.4 or later; CI runs MySQL 8.4):
+
+- **Its SQL is read and written in MySQL's dialect**, so backticks and functions such as `DATE_FORMAT` and `GROUP_CONCAT` pass validation. [orchestrator/modules/nl2sql/query/validator.py]()
+- **The session is read-only.** The server refuses a write even when the user may write and a stored function called from a `SELECT` attempts it. Connect a user that can only read all the same. [orchestrator/modules/nl2sql/connection.py]()
+- **A query stops at the source's timeout** (`max_execution_time`). Optimizer hints are removed, since a hint could lift it.
+- **SSL** on the credential encrypts the connection and verifies the server's certificate against the API host's certificate store. A server whose certificate comes from a private authority needs that authority in the store (`SSL_CERT_FILE`). With SSL off, the connection is still encrypted when the server offers it, but the certificate isn't checked.
+- **Values:** a `BIT` column reads as a number, and binary values, such as a `BINARY(16)` id, as hex.
+
+MariaDB isn't supported: it has no `max_execution_time`.
+
 ### Schema Grounding & Prompt Construction
 
 `NaturalLanguageToSQLService.generate_sql()` accepts the question, schema metadata, an optional semantic layer, dialect, few-shot examples, prior error context and attempts, an optional system prompt, and an optional original owner question. It passes those inputs to `_build_prompt()`, creates user and optional system messages, and calls `llm_provider.generate_response_sync()`. [orchestrator/modules/nl2sql/query/nl2sql_service.py:77-121]()
