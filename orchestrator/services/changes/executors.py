@@ -17,7 +17,7 @@ from core.models.sdk_api_keys import SdkApiKey
 from core.workspaces.audit import AuditService
 from services.changes.canonical import CanonicalError
 from services.changes.hello import Hello, digest_of
-from services.changes.records import CONFLICT, UNPROCESSABLE, ChangeProblem, as_uuid
+from services.changes.records import CONFLICT, FORBIDDEN, UNPROCESSABLE, ChangeProblem, as_uuid
 
 QUIET_AFTER = timedelta(minutes=15)
 HELLO_ACTION = "change:executor_hello"
@@ -25,6 +25,7 @@ MODULE_ACTOR = "module"
 NONE_HERE = "No Executor is connected to this workspace, so no change can be asked for."
 WHICH_ONE = "This workspace has more than one Executor. Say which: {names}."
 NOT_KNOWN = "There is no Executor called {name} here."
+ANOTHER_KEY = "Another key already speaks for the Executor {name}. Revoke that key first, or give this Executor another name."
 
 
 def active_executors(db: Session, workspace_id: Any, *, now: datetime) -> List[ChangeExecutor]:
@@ -63,9 +64,20 @@ def is_quiet(executor: ChangeExecutor, now: datetime) -> bool:
     return now - executor.last_seen_at > QUIET_AFTER
 
 
-def seen(executor: ChangeExecutor, api_key_id: Any, now: datetime) -> None:
-    """It called, with this key."""
-    executor.last_seen_at, executor.api_key_id = now, as_uuid(api_key_id)
+def _works(key: SdkApiKey, now: datetime) -> bool:
+    return bool(key.is_active) and (key.expires_at is None or key.expires_at > now)
+
+
+def seen(db: Session, executor: ChangeExecutor, api_key_id: Any, now: datetime) -> None:
+    """It called, with this key. The key an Executor called with speaks for it until that key stops working, so another
+    key in the workspace that may execute changes cannot answer for it."""
+    calling = as_uuid(api_key_id)
+    if executor.api_key_id is not None and executor.api_key_id != calling:
+        held = (db.query(SdkApiKey)
+                .filter(SdkApiKey.id == executor.api_key_id, SdkApiKey.workspace_id == executor.workspace_id).first())
+        if held is not None and _works(held, now):
+            raise ChangeProblem(FORBIDDEN, ANOTHER_KEY.format(name=executor.executor_id))
+    executor.last_seen_at, executor.api_key_id = now, calling
 
 
 def take_hello(db: Session, workspace_id: Any, body: Mapping[str, Any], *, api_key_id: Any, now: datetime) -> str:
@@ -84,7 +96,7 @@ def take_hello(db: Session, workspace_id: Any, body: Mapping[str, Any], *, api_k
         executor = ChangeExecutor(workspace_id=workspace_id, executor_id=said.executor_id)
         db.add(executor)
     executor.hello, executor.hello_digest = dict(body), digest
-    seen(executor, api_key_id, now)
+    seen(db, executor, api_key_id, now)
     AuditService(db).add(str(workspace_id), None, HELLO_ACTION, actor_type=MODULE_ACTOR, resource_type="change_executor",
                          resource_id=said.executor_id, resource_name=said.executor_id, details=_hello_facts(said, digest))
     return digest

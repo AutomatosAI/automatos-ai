@@ -38,7 +38,9 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
-from core.models.approval_grants import KIND_APPROVAL, SUBJECT_TOOL_CALL, ApprovalGrant, GrantStatus
+from core.models.approval_grants import (
+    KIND_APPROVAL, SUBJECT_CHANGE_PROPOSAL, SUBJECT_TOOL_CALL, ApprovalGrant, GrantStatus,
+)
 from core.models.core import BoardTask
 from core.models.orchestration import OrchestrationRun
 from core.models.orchestration_enums import RunState
@@ -48,7 +50,7 @@ from modules.proactive.locale import ENGLISH
 from modules.tools.discovery.card_numbers import MISSION_CARD
 from modules.tools.discovery.card_ticket_numbers import numbers_on_the_card
 from modules.tools.discovery.mission_approval_rule import policy_holding
-from modules.tools.formatting.approval_view import (ANSWERS, RUN, ViewParts, ViewTarget, build_view,
+from modules.tools.formatting.approval_view import (ANSWERS, REFUSE, RUN, ViewParts, ViewTarget, build_view,
                                                     mission_plan_parts, shown, target_of, verb_for)
 from modules.tools.formatting.card_digest import params_digest
 from services.grant_owners import grant_owners
@@ -145,9 +147,12 @@ def _parts(db: Session, workspace_id: Any, grant: ApprovalGrant, owner: Dict[str
 
 
 def _answers(grant: ApprovalGrant) -> Tuple[str, ...]:
-    """Refuse and Allow once while the grant waits; none once it is decided or past its expiry."""
+    """Refuse and Allow once while the grant waits; none once it is decided or past its expiry. A change to a
+    customer's system can only be refused here: a yes takes a passkey's signature, on its ticket (PRD-316)."""
     lapsed = grant.expires_at is not None and grant.expires_at <= datetime.now(timezone.utc)
-    return ANSWERS if grant.status == GrantStatus.PENDING.value and not lapsed else ()
+    if grant.status != GrantStatus.PENDING.value or lapsed:
+        return ()
+    return (REFUSE,) if grant.subject_type == SUBJECT_CHANGE_PROPOSAL else ANSWERS
 
 
 def _gate_rule(risk_class: Optional[str]) -> str:

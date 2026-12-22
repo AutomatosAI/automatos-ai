@@ -22,6 +22,7 @@ from services.changes.approvals import subject_of
 from services.changes.canonical import CanonicalError, domain_bytes
 from services.changes.passkeys import NOT_THE_PERSON, WRONG_SITE, PasskeyError, key_id, load_public_key, read_signature, signature_problem
 from services.changes.records import CONFLICT, NOT_FOUND, UNPROCESSABLE, ChangeProblem, as_uuid
+from services.changes.signing import forget_key
 
 SCHEMA = "automatos.approver-key.v1"
 STATEMENT_LIVES_SECONDS = 300
@@ -112,12 +113,15 @@ def add_key(db: Session, workspace_id: Any, user_pk: int, new: NewKey, *, site: 
 
 
 def remove_key(db: Session, workspace_id: Any, user_pk: int, key_row_id: Any, *, now: datetime) -> ApproverKey:
-    """Stop one of the person's keys working in core. The caller commits."""
+    """Stop one of the person's keys working in core, and with it every signature it made that still waits. The key is
+    marked first: a signature being made with it now either finished before this, and is dropped, or finds no key."""
     wanted = as_uuid(key_row_id)
     key = next((k for k in keys_of(db, workspace_id, user_pk) if k.id == wanted), None)
     if key is None:
         raise ChangeProblem(NOT_FOUND, NO_SUCH_KEY)
     key.removed_at = now
+    db.flush()
+    forget_key(db, workspace_id, key.keyid, user_pk=user_pk, now=now)
     _audit(db, key, "removed")
     return key
 

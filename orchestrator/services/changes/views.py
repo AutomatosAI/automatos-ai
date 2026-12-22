@@ -11,28 +11,25 @@ from typing import Any, Dict, List, Mapping, Optional
 from sqlalchemy.orm import Session
 
 from core.models.change_proposals import ApproverKey, ChangeExecutor, ChangeProposal
-from core.models.core import Agent, User
+from core.models.core import Agent
 from services.changes import states
 from services.changes.approvals import PAYLOAD_TYPE, approval_id, lifetime_for, subject_of
 from services.changes.executors import is_quiet
 from services.changes.keys import keys_of
+from services.changes.people import person_behind, person_name
 from services.changes.signing import key_problem, signers_needed, why_not
 
-
-def person_name(db: Session, user_pk: Optional[int]) -> Optional[str]:
-    """What a person is called, or None when nobody is named."""
-    row = db.query(User.name, User.email).filter(User.id == user_pk).first() if user_pk is not None else None
-    return (row.name or row.email) if row is not None else None
+PERSON = "user"
 
 
 def _named(db: Session, step: Mapping[str, Any]) -> Dict[str, Any]:
-    """A step of the history with the person's name. A card records its people by their sign-in id, the rest by ours."""
+    """A step of the history with the person's name. A card records its people by their sign-in id or their email, so
+    what goes out names each person by our own id."""
     kind, _, who = str(step["by"]).partition(":")
-    name = None
-    if kind == "user":
-        name = person_name(db, int(who)) if who.isdigit() else person_name(
-            db, db.query(User.id).filter(User.clerk_user_id == who).scalar())
-    return {**step, "name": name}
+    if kind != PERSON:
+        return {**step, "name": None}
+    person = person_behind(db, who)
+    return {**step, "by": subject_of(person) if person is not None else PERSON, "name": person_name(db, person)}
 
 
 def _asked_by(db: Session, change: ChangeProposal) -> Dict[str, Any]:
@@ -59,7 +56,7 @@ def summary_of(db: Session, change: ChangeProposal, executor: Optional[ChangeExe
         "risk": change.risk, "hash": change.document_hash, "approval_grant_id": change.approval_grant_id,
         "signatures": [{name: signature[name] for name in ("keyid", "name", "at")} for signature in change.signatures],
         "signers_needed": signers_needed(change, executor),
-        "approval_ends_at": change.approval_ends_at,
+        "approval_ends_at": change.approval_ends_at, "collected": change.collected_at is not None,
         "outcome": {"code": change.outcome_code, "detail": change.outcome_detail},
         "history": [_named(db, step) for step in change.history],
         "created_at": change.created_at.isoformat() if change.created_at else None,

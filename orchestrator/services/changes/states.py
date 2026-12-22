@@ -24,6 +24,8 @@ EXPIRED = "expired"
 STATES = (REQUESTED, DRAFTED, SIGNED, APPLYING, APPLIED, HELD, VERIFIED, ROLLING_BACK, ROLLED_BACK, ROLLBACK_BLOCKED,
           REFUSED, DECLINED, EXPIRED)
 REPORTED = (APPLYING, APPLIED, HELD, VERIFIED, ROLLING_BACK, ROLLED_BACK, ROLLBACK_BLOCKED, REFUSED)
+# What an ask is compared with, and counted against: nobody has said how it ended.
+STILL_OPEN = (REQUESTED, DRAFTED, SIGNED, APPLYING)
 ENDED: FrozenSet[str] = frozenset({VERIFIED, ROLLED_BACK, ROLLBACK_BLOCKED, REFUSED, DECLINED, EXPIRED})
 
 # How far along each state is. A held change can still be verified, or rolled back. An approval taken back, or one

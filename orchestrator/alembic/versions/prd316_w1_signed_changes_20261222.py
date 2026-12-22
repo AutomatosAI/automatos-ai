@@ -35,6 +35,7 @@ _TABLES = (
         payload TEXT,
         signatures JSONB NOT NULL DEFAULT '[]'::jsonb,
         approval_ends_at BIGINT,
+        collected_at TIMESTAMPTZ,
         outcome_code VARCHAR(64),
         outcome_detail TEXT,
         history JSONB NOT NULL DEFAULT '[]'::jsonb,

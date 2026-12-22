@@ -12,7 +12,7 @@ import time
 import pytest
 
 from core.models.approval_grants import GrantStatus
-from services.changes.approvals import CLOCK_SLACK_SECONDS, NOT_THIS_CHANGE, NOT_THIS_EXECUTOR, OUT_OF_TIME
+from services.changes.approvals import CLOCK_SLACK_SECONDS, PROMPT_SECONDS, NOT_THIS_CHANGE, NOT_THIS_EXECUTOR, OUT_OF_TIME
 from services.changes.passkeys import NOT_THE_PERSON, NOT_VERIFIED, WRONG_SITE
 from services.changes.signing import (
     ALREADY_SIGNED, ASKED_FOR_IT, NOT_ALLOWED, NOT_REGISTERED, NOT_THE_SAME, NOT_YOUR_KEY,
@@ -81,11 +81,18 @@ def test_an_approval_of_something_else_approves_nothing(board, wrong, sentence):
 
 def test_an_approval_dated_wrongly_living_too_long_or_already_over_approves_nothing(board):
     change_id = board.drafted(board.editor, board.owner)
-    wrong_clock = CLOCK_SLACK_SECONDS + 30
-    for issued, lives in ((-wrong_clock, 600), (wrong_clock, 600), (0, 3_601), (0, 0), (0, -1)):
+    too_old, ahead = PROMPT_SECONDS + CLOCK_SLACK_SECONDS + 30, CLOCK_SLACK_SECONDS + 30
+    for issued, lives in ((-too_old, 600), (ahead, 600), (0, 3_601), (0, 0), (0, -1)):
         at = int(time.time()) + issued
         text = approval_text(board.read(board.owner, change_id), board.owner.pk, issued_at=at, expires_at=at + lives)
         _refused(board, board.sign(board.owner, change_id, payload=text), 422, OUT_OF_TIME, change_id)
+
+
+def test_a_person_may_take_as_long_as_the_passkeys_prompt_stays_open(board):
+    change_id = board.drafted(board.editor, board.owner)
+    pressed = int(time.time()) - PROMPT_SECONDS
+    text = approval_text(board.read(board.owner, change_id), board.owner.pk, issued_at=pressed, expires_at=pressed + 600)
+    assert board.sign(board.owner, change_id, payload=text).json()["change"]["state"] == "signed"
 
 
 def test_only_the_canonical_text_can_be_signed(board):

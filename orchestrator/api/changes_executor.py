@@ -22,7 +22,7 @@ from core.auth.server_key_gate import server_key_only
 from core.database.database import get_db
 from core.models.change_proposals import CODE_MAX, EXECUTOR_ID_MAX, HASH_MAX
 from services.changes.canonical import MAX_BYTES
-from services.changes.executor_calls import Report, take_draft, take_refusal, take_report, work_for
+from services.changes.executor_calls import Caller, Report, take_draft, take_refusal, take_report, work_for
 from services.changes.executors import take_hello
 from services.changes.records import utc_now
 from services.notification_events.change_waiting import announce
@@ -73,12 +73,16 @@ class ReportBody(_Body):
     at: int = Field(ge=0)
 
 
+def _caller(ctx: RequestContext, executor_id: str) -> Caller:
+    return Caller(workspace_id=ctx.workspace_id, executor_id=executor_id, api_key_id=ctx.api_key_id)
+
+
 @router.get("/work")
 def work(executor_id: str, hello: str = "", ctx: RequestContext = Depends(EXECUTOR),
          db: Session = Depends(get_db)) -> Dict[str, Any]:
     """What this Executor has to draft, and what has been signed for it."""
-    name, digest = executor_id[:EXECUTOR_ID_MAX], hello[:HASH_MAX]
-    return committed(db, lambda: work_for(db, ctx.workspace_id, name, digest, api_key_id=ctx.api_key_id, now=utc_now()))
+    caller, digest = _caller(ctx, executor_id[:EXECUTOR_ID_MAX]), hello[:HASH_MAX]
+    return committed(db, lambda: work_for(db, caller, digest, now=utc_now()))
 
 
 @router.post("/hello")
@@ -92,12 +96,12 @@ def say_hello(body: Dict[str, Any], ctx: RequestContext = Depends(EXECUTOR), db:
 def draft(change_id: str, body: DraftBody, ctx: RequestContext = Depends(EXECUTOR),
           db: Session = Depends(get_db)) -> Dict[str, Any]:
     """The exact change, or why it can't be made."""
-    now = utc_now()
+    caller, now = _caller(ctx, body.executor_id), utc_now()
     if body.refused is not None:
         refused = body.refused.model_dump()
-        change = committed(db, lambda: take_refusal(db, ctx.workspace_id, change_id, body.executor_id, refused, now=now))
-    else:
-        change = committed(db, lambda: take_draft(db, ctx.workspace_id, change_id, body.executor_id, body.document, now=now))
+        return {"state": committed(db, lambda: take_refusal(db, caller, change_id, refused, now=now)).state}
+    change, new = committed(db, lambda: take_draft(db, caller, change_id, body.document, now=now))
+    if new:
         announce(change)
     return {"state": change.state}
 
@@ -107,5 +111,5 @@ def report(change_id: str, body: ReportBody, ctx: RequestContext = Depends(EXECU
            db: Session = Depends(get_db)) -> Dict[str, Any]:
     """What the Executor did with an approved change."""
     result = Report(**body.model_dump(exclude={"executor_id"}))
-    change = committed(db, lambda: take_report(db, ctx.workspace_id, change_id, body.executor_id, result, now=utc_now()))
+    change = committed(db, lambda: take_report(db, _caller(ctx, body.executor_id), change_id, result, now=utc_now()))
     return {"state": change.state}

@@ -56,6 +56,8 @@ class ChangeProposal(Base):
     payload = Column(Text, nullable=True)
     signatures = Column(JSONB, nullable=False, default=list, server_default=EMPTY_LIST)
     approval_ends_at = Column(BigInteger, nullable=True)
+    # When the Executor was first given the signed approval. From then on core cannot say that nothing was applied.
+    collected_at = Column(DateTime(timezone=True), nullable=True)
     outcome_code = Column(String(CODE_MAX), nullable=True)
     outcome_detail = Column(Text, nullable=True)
     history = Column(JSONB, nullable=False, default=list, server_default=EMPTY_LIST)

@@ -20,6 +20,7 @@ SCHEMA = "automatos.grant.v1"
 STANDARD = "standard"
 MAX_LIFETIME_SECONDS = 3_600
 CLOCK_SLACK_SECONDS = 60
+PROMPT_SECONDS = 120  # how long the browser lets a passkey's prompt stay open (ASK_FOR_MS in lib/changes/passkeys.ts)
 MAX_SIGNATURES = 8
 _KEYS = frozenset({"schema", "grant_id", "proposal_hash", "audience", "kind", "approver", "issued_at", "expires_at"})
 
@@ -104,8 +105,8 @@ def payload_problem(approval: Approval, expected: Expected, now: int) -> Optiona
         return NOT_THIS_EXECUTOR
     if approval.approver != expected.approver:
         return "The approval names a different person. Nothing was approved."
-    lifetime = approval.expires_at - approval.issued_at
-    if not 0 < lifetime <= expected.max_lifetime or abs(approval.issued_at - now) > CLOCK_SLACK_SECONDS:
+    lifetime, age = approval.expires_at - approval.issued_at, now - approval.issued_at
+    if not 0 < lifetime <= expected.max_lifetime or not -CLOCK_SLACK_SECONDS <= age <= PROMPT_SECONDS + CLOCK_SLACK_SECONDS:
         return OUT_OF_TIME
     return None
 

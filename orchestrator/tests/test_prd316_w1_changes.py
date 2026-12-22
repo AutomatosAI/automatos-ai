@@ -53,7 +53,7 @@ def test_a_change_is_asked_for_written_signed_collected_and_reported(board):
     assert [step["state"] for step in row.history] == [
         "requested", "drafted", "signed", "applying", "applied", "held", "verified"]
     assert board.audited() == [
-        "change:executor_hello", "change:asked", "change:drafted", "change:signed", "change:applying", "change:applied",
+        "change:executor_hello", "change:asked", "change:drafted", "change:signed", "change:collected", "change:applying", "change:applied",
         "change:held", "change:verified"]
 
 

@@ -20,16 +20,19 @@ from services.changes.canonical import CanonicalError, canonical_text
 from services.changes.documents import DocumentError, require_params, require_paths, require_text, require_window
 from services.changes.executors import executor_for
 from services.changes.hello import template_named
-from services.changes.records import NOT_FOUND, UNPROCESSABLE, ChangeProblem, audit, move
+from services.changes.people import filer_of
+from services.changes.records import CONFLICT, NOT_FOUND, UNPROCESSABLE, ChangeProblem, audit, move, open_changes
 from services.ticket_numbers import ticket_number
 
 OPTION = "A"
-STILL_OPEN = (states.REQUESTED, states.DRAFTED, states.SIGNED, states.APPLYING)
+MAX_OPEN_ON_A_TICKET = 10
+MAX_OPEN_HERE = 50
 NO_SUCH_TICKET = "There is no such ticket in this workspace."
 NO_SUCH_TEMPLATE = "The Executor has no template called {name}. It has: {names}."
 WRONG_VALUES = "The template {name} takes exactly these values: {names}."
 OUT_OF_LIMITS = "{name} must be {limits}."
 WRONG_RESOURCE = "The template {name} covers only: {names}."
+TOO_MANY = "{count} changes are already open {where}. Sign or decline those before asking for more."
 
 
 @dataclass(frozen=True)
@@ -113,22 +116,41 @@ def _asked(db: Session, ask: Ask, asker: Asker, task: BoardTask) -> Dict[str, An
         raise ChangeProblem(UNPROCESSABLE, str(exc)) from exc
 
 
+def _check_room(db: Session, workspace_id: Any, on_the_ticket: int, now: datetime) -> None:
+    """Refuse one more once this many wait for people: each raises a card and a notice."""
+    if on_the_ticket >= MAX_OPEN_ON_A_TICKET:
+        raise ChangeProblem(CONFLICT, TOO_MANY.format(count=on_the_ticket, where="on this ticket"))
+    here = (db.query(ChangeProposal.id)
+            .filter(ChangeProposal.workspace_id == workspace_id, ChangeProposal.state.in_(states.STILL_OPEN)).count())
+    if here >= MAX_OPEN_HERE and len(open_changes(db, workspace_id, now=now)) >= MAX_OPEN_HERE:
+        raise ChangeProblem(CONFLICT, TOO_MANY.format(count=here, where="in this workspace"))
+
+
+def _person_behind(db: Session, asker: Asker, task: BoardTask) -> Optional[int]:
+    """Who may not approve it alone at medium or high risk: whoever asked, or, for an agent at work on a ticket with
+    nobody in the conversation, the person who filed that ticket."""
+    if asker.user_pk is not None or asker.agent_id is None:
+        return asker.user_pk
+    return filer_of(db, task)
+
+
 def ask_for_change(db: Session, workspace_id: Any, ask: Ask, asker: Asker, *, now: datetime) -> ChangeProposal:
-    """File the ask, or answer the open one that asks for exactly the same. The caller commits."""
+    """File the ask, or answer the open one in which the same person asks for exactly the same. The caller commits."""
     task = db.query(BoardTask).filter(BoardTask.id == ask.task_id, BoardTask.workspace_id == workspace_id).first()
     if task is None:
         raise ChangeProblem(NOT_FOUND, NO_SUCH_TICKET)
     executor = executor_for(db, workspace_id, ask.executor_id, now=now)
     asked = _asked(db, ask, asker, task)
     _check_limits(ask, executor)
-    already = (db.query(ChangeProposal)
-               .filter(ChangeProposal.workspace_id == workspace_id, ChangeProposal.task_id == task.id,
-                       ChangeProposal.executor_id == executor.executor_id, ChangeProposal.state.in_(STILL_OPEN)).all())
-    same = next((change for change in already if change.asked == asked), None)
+    person = _person_behind(db, asker, task)
+    already = open_changes(db, workspace_id, now=now, task_id=task.id)
+    same = next((change for change in already if (change.executor_id, change.asked, change.asked_by_user)
+                 == (executor.executor_id, asked, person)), None)
     if same is not None:
         return same
+    _check_room(db, workspace_id, len(already), now)
     change = ChangeProposal(workspace_id=workspace_id, task_id=task.id, executor_id=executor.executor_id, asked=asked,
-                            asked_by_user=asker.user_pk, asked_by_agent=asker.agent_id, history=[], signatures=[])
+                            asked_by_user=person, asked_by_agent=asker.agent_id, history=[], signatures=[])
     move(change, states.REQUESTED, by=asker.name, now=now)
     db.add(change)
     db.flush()

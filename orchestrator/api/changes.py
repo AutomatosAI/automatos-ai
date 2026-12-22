@@ -4,7 +4,7 @@
 ``GET ""`` lists a ticket's changes and ``GET /{id}`` answers one with the exact change and what this person needs
 to sign it. ``POST /{id}/sign`` is the only route in Automatos that approves a change, and it takes a passkey's
 signature, not a click: ``core.services.approval_grants.approval_values`` refuses every other way. ``POST
-/{id}/decline`` says no, or takes back a yes the Executor has not collected yet.
+/{id}/decline`` says no, or takes back a yes; one the Executor has already collected may come too late.
 
 Reading one can settle it (an approval that ran out, say), so the reads commit too. Plain ``def`` routes: FastAPI
 runs them off the event loop. The Executor's own routes are in ``api/changes_executor.py``.
@@ -23,13 +23,15 @@ from core.auth.workspace_admin import may_answer_workspace_approvals, require_wo
 from core.database.database import get_db
 from core.models.change_proposals import ChangeProposal
 from services.board_consent import actor_ref
+from services.changes.approvals import subject_of
 from services.changes.asking import OPTION, Ask, Asker, ask_for_change
 from services.changes.documents import MAX_PARAMS, MAX_PATHS, MAX_TEXT, MAX_WINDOW_SECONDS
 from services.changes.executors import active_executors, executor_named
 from services.changes.passkeys import MAX_PART_CHARS
+from services.changes.people import person_name
 from services.changes.records import change_in, changes_on, utc_now
 from services.changes.signing import Signer, decline, sign
-from services.changes.views import option_view, person_name, signing_part, summary_of
+from services.changes.views import option_view, signing_part, summary_of
 
 router = APIRouter(prefix="/api/v1/changes", tags=["changes"])
 MAX_PAYLOAD_CHARS = 4_096
@@ -117,8 +119,8 @@ def sign_change(change_id: str, body: SignBody, ctx: RequestContext = Depends(re
 @router.post("/{change_id}/decline")
 def decline_change(change_id: str, ctx: RequestContext = Depends(require_workspace_answerer),
                    db: Session = Depends(get_db)) -> Dict[str, Any]:
-    """Say no to this change, or take back an approval the Executor has not collected yet."""
+    """Say no to this change, or take back an approval. ``collected`` in the answer says it may be too late."""
     person = maybe_person(db, ctx)
-    change = committed(db, lambda: decline(db, ctx.workspace_id, change_id, by=actor_ref(ctx), user_pk=person,
-                                           now=utc_now()))
+    by = subject_of(person) if person is not None else actor_ref(ctx)
+    change = committed(db, lambda: decline(db, ctx.workspace_id, change_id, by=by, user_pk=person, now=utc_now()))
     return {"change": _summary(db, change)}

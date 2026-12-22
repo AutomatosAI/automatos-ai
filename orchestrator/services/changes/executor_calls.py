@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Dict, List, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -37,6 +37,15 @@ NOT_WHAT_WAS_ASKED = "The Executor drafted a different {field} from the one that
 
 
 @dataclass(frozen=True)
+class Caller:
+    """The Executor that calls: its workspace and its key, from the request, and the name it gives itself."""
+
+    workspace_id: Any
+    executor_id: str
+    api_key_id: Any
+
+
+@dataclass(frozen=True)
 class Report:
     """One result from the Executor."""
 
@@ -55,49 +64,61 @@ def _nothing(hello_wanted: bool) -> Dict[str, Any]:
     return {"hello_wanted": hello_wanted, "requests": [], "approved": []}
 
 
-def work_for(db: Session, workspace_id: Any, executor_id: str, digest: str, *, api_key_id: Any,
-             now: datetime) -> Dict[str, Any]:
+def work_for(db: Session, caller: Caller, digest: str, *, now: datetime) -> Dict[str, Any]:
     """What this Executor has to do. One that core does not know, or that has changed, is asked for its hello first."""
-    executor = executor_named(db, workspace_id, executor_id)
+    executor = executor_named(db, caller.workspace_id, caller.executor_id)
     if executor is None:
         return _nothing(hello_wanted=True)
-    seen(executor, api_key_id, now)
+    seen(db, executor, caller.api_key_id, now)
     if executor.hello_digest != digest:
         return _nothing(hello_wanted=True)
     if executor.hello.get("paused"):
         return _nothing(hello_wanted=False)
     return {"hello_wanted": False,
-            "requests": [asked_part(c) for c in _waiting(db, workspace_id, executor_id, states.REQUESTED, MAX_REQUESTS)],
-            "approved": _approved(db, workspace_id, executor_id, now)}
+            "requests": [asked_part(change) for change in _waiting(db, caller, states.REQUESTED).limit(MAX_REQUESTS)],
+            "approved": _approved(db, caller, now)}
 
 
-def _waiting(db: Session, workspace_id: Any, executor_id: str, state: str, limit: int) -> List[ChangeProposal]:
+def _waiting(db: Session, caller: Caller, state: str) -> Any:
     return (db.query(ChangeProposal)
-            .filter(ChangeProposal.workspace_id == workspace_id, ChangeProposal.executor_id == executor_id,
+            .filter(ChangeProposal.workspace_id == caller.workspace_id, ChangeProposal.executor_id == caller.executor_id,
                     ChangeProposal.state == state)
-            .order_by(ChangeProposal.created_at).limit(limit).all())
+            .order_by(ChangeProposal.created_at))
 
 
-def _approved(db: Session, workspace_id: Any, executor_id: str, now: datetime) -> List[Dict[str, Any]]:
-    """The signed changes whose approval still stands, oldest first."""
+def _collect(db: Session, change: ChangeProposal, now: datetime) -> None:
+    """The Executor is being given this approval. From here on, taking it back may be too late."""
+    if change.collected_at is None:
+        change.collected_at = now
+        audit(db, change, "collected", actor_type=MODULE_ACTOR)
+
+
+def _approved(db: Session, caller: Caller, now: datetime) -> List[Dict[str, Any]]:
+    """The signed changes whose approval still stands, oldest first. Each is held while it is handed out, so an
+    approval is either taken back before this or known to have been collected."""
     ready: List[Dict[str, Any]] = []
     room = ROOM_FOR_DOCUMENTS
-    for change in _waiting(db, workspace_id, executor_id, states.SIGNED, MAX_APPROVED):
-        grant = grant_of(db, settle(db, change, now))
+    for change in _waiting(db, caller, states.SIGNED).limit(MAX_APPROVED).populate_existing().with_for_update():
+        grant = grant_of(db, settle(db, change, now, locked=True))
         if change.state != states.SIGNED or grant.status != GrantStatus.GRANTED.value:
             continue
         room -= len(change.document)
         if ready and room < 0:
             break
+        _collect(db, change, now)
         ready.append({"change_id": str(change.id), "grant_id": approval_id(change.id), "document": change.document,
                       "envelope": envelope_text(change.payload, [s["entry"] for s in change.signatures])})
     return ready
 
 
-def _change_of(db: Session, workspace_id: Any, change_id: Any, executor_id: str, now: datetime) -> ChangeProposal:
+def _change_of(db: Session, caller: Caller, change_id: Any, now: datetime) -> ChangeProposal:
     """The change, held for writing, when it was asked of this Executor."""
-    change = change_in(db, workspace_id, change_id, now=now, lock=True)
-    if change.executor_id != executor_id:
+    executor = executor_named(db, caller.workspace_id, caller.executor_id)
+    if executor is None:
+        raise ChangeProblem(NOT_FOUND, NO_SUCH_CHANGE)
+    seen(db, executor, caller.api_key_id, now)
+    change = change_in(db, caller.workspace_id, change_id, now=now, lock=True)
+    if change.executor_id != caller.executor_id:
         raise ChangeProblem(NOT_FOUND, NO_SUCH_CHANGE)
     return change
 
@@ -108,10 +129,10 @@ def _refuse(db: Session, change: ChangeProposal, code: str, detail: str, now: da
     return change
 
 
-def take_refusal(db: Session, workspace_id: Any, change_id: Any, executor_id: str, refused: Mapping[str, str], *,
+def take_refusal(db: Session, caller: Caller, change_id: Any, refused: Mapping[str, str], *,
                  now: datetime) -> ChangeProposal:
     """The Executor would not draft it: the ticket says why, and nobody is asked to approve anything."""
-    change = _change_of(db, workspace_id, change_id, executor_id, now)
+    change = _change_of(db, caller, change_id, now)
     if change.state == states.REFUSED:
         return change
     if change.state != states.REQUESTED:
@@ -119,11 +140,10 @@ def take_refusal(db: Session, workspace_id: Any, change_id: Any, executor_id: st
     return _refuse(db, change, refused["code"], refused["detail"], now)
 
 
-def take_draft(db: Session, workspace_id: Any, change_id: Any, executor_id: str, text: str, *,
-               now: datetime) -> ChangeProposal:
-    """Keep the exact change and put its approval card up. A document that can't be used ends the change here, so
-    the Executor does not send it again in every pass."""
-    change = _change_of(db, workspace_id, change_id, executor_id, now)
+def take_draft(db: Session, caller: Caller, change_id: Any, text: str, *, now: datetime) -> Tuple[ChangeProposal, bool]:
+    """Keep the exact change and put its approval card up; and whether this call did, so people are told once. A
+    document that can't be used ends the change here, so the Executor does not send it again in every pass."""
+    change = _change_of(db, caller, change_id, now)
     try:
         document = read_document(text)
     except DocumentError as exc:
@@ -133,12 +153,12 @@ def take_draft(db: Session, workspace_id: Any, change_id: Any, executor_id: str,
         problem = NOT_WHAT_WAS_ASKED.format(field=field) if field else None
     if change.state != states.REQUESTED:
         if document is not None and change.document_hash == document.hash:
-            return change
+            return change, False
         raise ChangeProblem(CONFLICT, ALREADY_DRAFTED)
     if problem is not None:
-        return _refuse(db, change, UNUSABLE, problem, now)
+        return _refuse(db, change, UNUSABLE, problem, now), False
     _keep(db, change, document, now)
-    return change
+    return change, True
 
 
 def _keep(db: Session, change: ChangeProposal, document: Document, now: datetime) -> None:
@@ -155,10 +175,9 @@ def _keep(db: Session, change: ChangeProposal, document: Document, now: datetime
     audit(db, change, "drafted", actor_type=MODULE_ACTOR, risk=document.risk, approval=grant.id)
 
 
-def take_report(db: Session, workspace_id: Any, change_id: Any, executor_id: str, report: Report, *,
-                now: datetime) -> ChangeProposal:
+def take_report(db: Session, caller: Caller, change_id: Any, report: Report, *, now: datetime) -> ChangeProposal:
     """Keep what the Executor says it did. A report it has sent before, or an older one, changes nothing."""
-    change = _change_of(db, workspace_id, change_id, executor_id, now)
+    change = _change_of(db, caller, change_id, now)
     if report.grant_id != approval_id(change.id):
         raise ChangeProblem(CONFLICT, WRONG_APPROVAL)
     if not any(step["state"] == states.SIGNED for step in change.history):

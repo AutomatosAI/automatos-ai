@@ -26,7 +26,9 @@ from services.changes.documents import HIGH, LOW
 from services.changes.executors import executor_named
 from services.changes.hello import key_in, may_approve
 from services.changes.passkeys import PasskeyError, read_signature, signature_problem
-from services.changes.records import CONFLICT, FORBIDDEN, UNPROCESSABLE, ChangeProblem, audit, change_in, grant_of, move
+from services.changes.records import (
+    CONFLICT, FORBIDDEN, UNPROCESSABLE, ChangeProblem, audit, change_in, forget_signatures, grant_of, move, no_words,
+)
 
 NOT_WAITING = "This change is not waiting for a signature. It is {state}."
 NOT_YOUR_KEY = "That approval key is not one of yours in this workspace."
@@ -36,6 +38,9 @@ NOT_THE_SAME = "Someone else has signed this change first. Open it again and sig
 NOT_REGISTERED = "The Executor does not know this key yet, so it would refuse your signature."
 NOT_ALLOWED = "The Executor's configuration does not let this key approve this kind of change at {risk} risk."
 JUST_DECIDED = "This change was decided a moment ago. Open it again."
+KEY_REMOVED = "The approval key that signed this was removed, so the approval was taken back. Nothing was applied."
+KEY_REMOVED_LATE = ("The approval key that signed this was removed after the Executor had collected the approval, so the change may "
+                    "still be applied. This change says so if it is.")
 
 
 @dataclass(frozen=True)
@@ -74,9 +79,10 @@ def key_problem(change: ChangeProposal, executor: Optional[ChangeExecutor], keyi
 
 
 def _own_key(db: Session, change: ChangeProposal, user_pk: int, keyid: str) -> ApproverKey:
+    """The person's working key, held until the caller commits: a removal waits, then drops this signature too."""
     key = (db.query(ApproverKey)
            .filter(ApproverKey.workspace_id == change.workspace_id, ApproverKey.user_id == user_pk,
-                   ApproverKey.keyid == keyid, ApproverKey.removed_at.is_(None)).first())
+                   ApproverKey.keyid == keyid, ApproverKey.removed_at.is_(None)).with_for_update().first())
     if key is None:
         raise ChangeProblem(FORBIDDEN, NOT_YOUR_KEY)
     return key
@@ -153,15 +159,37 @@ def sign(db: Session, workspace_id: Any, change_id: Any, signer: Signer, *, keyi
 
 def decline(db: Session, workspace_id: Any, change_id: Any, *, by: str, user_pk: Optional[int],
             now: datetime) -> ChangeProposal:
-    """Say no to a change that has not been applied, or take back a yes the Executor has not collected."""
+    """Say no to a change nobody has applied, or take back a yes. Core stops handing out one that was taken back. The
+    Executor may be applying it already if it had collected it, so the change then says that it may be too late."""
     change = change_in(db, workspace_id, change_id, now=now, lock=True)
     if change.state not in (states.REQUESTED, states.DRAFTED, states.SIGNED):
         raise ChangeProblem(CONFLICT, NOT_WAITING.format(state=change.state.replace("_", " ")))
+    _say_no(db, change, by=by, now=now, detail=no_words(change))
+    audit(db, change, "declined", user_id=user_pk, collected=change.collected_at is not None)
+    return change
+
+
+def _say_no(db: Session, change: ChangeProposal, *, by: str, now: datetime, detail: str) -> None:
     grant = grant_of(db, change)
     if grant is not None:
         pending = grant.status == GrantStatus.PENDING.value
         grant.status = GrantStatus.DENIED.value if pending else GrantStatus.REVOKED.value
         grant.revoked_at, grant.revoked_by = now, by
-    move(change, states.DECLINED, by=by, now=now)
-    audit(db, change, "declined", user_id=user_pk)
-    return change
+    move(change, states.DECLINED, by=by, now=now, detail=detail)
+
+
+def forget_key(db: Session, workspace_id: Any, keyid: str, *, user_pk: int, now: datetime) -> None:
+    """A removed key approves nothing any more. A half-signed approval it signed is signed again, and a signed one
+    that nobody has reported on is taken back. The caller has already marked the key removed in this transaction."""
+    waiting = (db.query(ChangeProposal.id, ChangeProposal.signatures)
+               .filter(ChangeProposal.workspace_id == workspace_id,
+                       ChangeProposal.state.in_((states.DRAFTED, states.SIGNED)))
+               .order_by(ChangeProposal.created_at).all())
+    for change_id in [row.id for row in waiting if any(signed["keyid"] == keyid for signed in row.signatures)]:
+        change = change_in(db, workspace_id, change_id, now=now, lock=True)
+        if change.state == states.DRAFTED:
+            forget_signatures(change)
+        elif change.state == states.SIGNED:
+            _say_no(db, change, by=subject_of(user_pk), now=now,
+                    detail=KEY_REMOVED if change.collected_at is None else KEY_REMOVED_LATE)
+        audit(db, change, "key_removed", user_id=user_pk, keyid=keyid, collected=change.collected_at is not None)
