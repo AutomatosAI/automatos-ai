@@ -36,7 +36,7 @@ from modules.tools.discovery.said_instructions import as_the_owner_said
 from modules.tools.discovery.send_words import LEAVES_THE_WORKSPACE, READ_WORDS, makes_or_times_a_message, slug_words
 from modules.tools.execution.card_raised import ACT
 from modules.tools.execution.params_text import params_object
-from modules.tools.execution.policy_asks import runs_on, the_calls_yes
+from modules.tools.execution.policy_asks import runs_on
 
 logger = logging.getLogger(__name__)
 
@@ -447,7 +447,7 @@ class _ResolvedSend:
         ticket = _whose_click(db, args["workspace_id"], action, args["caller_context"], True)
         if ticket is None:
             return None
-        self.grant = the_calls_yes() or _the_click(db, args["workspace_id"], args["tool_name"], args["parameters"])
+        self.grant = _the_click(db, args["workspace_id"], args["tool_name"], args["parameters"])
         if self.grant is not None:
             return None
         self.card = _send_card(db, args, action, ticket, self.inner)

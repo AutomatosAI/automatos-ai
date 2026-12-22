@@ -27,12 +27,13 @@ FETCH = {"action": "GMAIL_FETCH_EMAILS", "params": {"query": "from:kerbside"}}
 SEND = {"action": "GMAIL_SEND_EMAIL", "params": {
     "recipient_email": "orders@kerbside.example", "subject": "Order confirmation", "body": "Hi Kerbside,\nPlease confirm."}}
 CHAT = {"driving_user_id": "7", "conversation_id": "chat-1"}
-# (app, action, the provider's marks)
+# (app, action, the provider's marks); a display name's slug carries the app
 CACHED = (
     ("GMAIL", "GMAIL_FETCH_EMAILS", ["readOnlyHint"]),
     ("GMAIL", "GMAIL_GET_AND_CLEAR_DRAFTS", ["destructiveHint"]),
     ("GMAIL", "GMAIL_SEND_EMAIL", ["createHint"]),
     ("GOOGLECALENDAR", "GOOGLECALENDAR_CREATE_EVENT", ["createHint"]),
+    ("NOTION", "LIST PAGES", ["readOnlyHint"]),   # a display name: the executor writes the app in front
 )
 ENFORCED = pytest.mark.parametrize("mode", ["destructive", "on"])
 
@@ -48,7 +49,9 @@ def _cache(db):
     for app, action, marks in CACHED:
         row = db.query(ComposioActionCache).filter(ComposioActionCache.action_name == action).first()
         if row is None:
-            row = ComposioActionCache(app_name=app, action_name=action, action_slug=action.lower().replace("_", "-"),
+            slug = action.lower().replace("_", "-").replace(" ", "-")
+            row = ComposioActionCache(app_name=app, action_name=action,
+                                      action_slug=slug if slug.startswith(app.lower()) else f"{app.lower()}-{slug}",
                                       display_name=action.title(), description=action)
             db.add(row)
         row.tags = list(marks)
@@ -195,27 +198,16 @@ def test_an_agents_own_send_gets_the_card_of_a_send(desk, monkeypatch):
     assert len(desk.reached.ran) == 1 and len(_grants(desk)) == 1
 
 
-def test_a_send_the_executor_resolved_runs_on_the_yes_the_plane_found():
-    """``owner_only._ResolvedSend`` asks about the action a name resolved onto: it takes the yes this call runs on,
-    and never claims a second one."""
-    from modules.tools.discovery import owner_only
-
-    seen = {}
-
+def test_the_yes_a_call_runs_on_is_kept_for_that_call_alone():
     class _Lane:
         db = None
 
         @policy_asks.one_yes_per_call
         async def execute_tool(self):
             policy_asks.runs_on(NS(id=41))
-            watch = owner_only._ResolvedSend(self, {"workspace_id": "w", "tool_name": "composio_execute", "parameters": {},
-                                                    "caller_context": CHAT}, {}, "SHOPIFY_CREATE_ORDR")
-            seen["refusal"], seen["grant"] = await watch.check("SHOPIFY_CREATE_ORDER"), watch.grant
-            return {"success": True}
+            return {"success": True, "yes": policy_asks.the_calls_yes().id}
 
-    asyncio.run(_Lane().execute_tool())
-    assert seen["refusal"] is None and seen["grant"].id == 41
-    assert policy_asks.the_calls_yes() is None   # kept for that call alone
+    assert asyncio.run(_Lane().execute_tool())["yes"] == 41 and policy_asks.the_calls_yes() is None
 
 
 def test_a_platform_delete_is_asked_about_by_its_own_gate_alone(desk, monkeypatch):
@@ -228,6 +220,87 @@ def test_a_platform_delete_is_asked_about_by_its_own_gate_alone(desk, monkeypatc
     assert _grants(desk) == []
 
 
+# ── the card shows what runs, and the yes covers that alone ──────────────────────────
+
+
+@pytest.fixture
+def worker(desk, monkeypatch):
+    """The workspace's worker: the commands it was sent are recorded."""
+    from modules.tools.execution import exec_workspace
+
+    sent = NS(ran=[], answer={"success": True, "exit_code": 0})
+
+    async def _run(_executor, tool_name, parameters, **_kwargs):
+        sent.ran.append((tool_name, {k: v for k, v in parameters.items() if not k.startswith("_")}))
+        return dict(sent.answer)
+
+    monkeypatch.setattr(exec_workspace, "execute_workspace_action", _run)
+    return sent
+
+
+def _command(command, **beside):
+    return {"action": "workspace_exec", "params": {"command": command}, **beside}
+
+
+@ENFORCED
+def test_a_command_beside_its_params_is_on_the_card_and_under_the_yes(desk, worker, monkeypatch, mode):
+    _stage(monkeypatch, mode)
+    call = {"action": "workspace_exec", "params": {"timeout": 5}, "command": "make report"}
+    assert _asked(_call(desk, call, "platform_execute"))
+    (grant,) = _grants(desk)
+    assert grant.details["params"] == {"timeout": 5, "command": "make report"}
+    _click(desk, grant)
+    assert worker.ran == [("workspace_exec", {"timeout": 5, "command": "make report"})]
+    assert _asked(_call(desk, {**call, "command": "make clean"}, "platform_execute")) and len(worker.ran) == 1
+
+
+@pytest.mark.parametrize("answer", [{"success": True, "exit_code": 0}, {"success": False, "exit_code": 2, "error": "no"}])
+def test_a_yes_to_a_workspace_command_covers_one_run_whatever_it_answered(desk, worker, monkeypatch, answer):
+    _stage(monkeypatch, "destructive")
+    worker.answer = answer
+    _call(desk, _command("make report"), "platform_execute")
+    (grant,) = _grants(desk)
+    _click(desk, grant)
+    assert len(worker.ran) == 1 and grant.status == "revoked"
+    assert _asked(_call(desk, _command("make report"), "platform_execute")) and len(worker.ran) == 1
+
+
+def test_a_server_keys_command_is_asked_about_by_the_platforms_gate_alone(desk, monkeypatch):
+    """PRD-299: ``confirmation_gate`` asks about every workspace tool on a key's turn, and claims the yes itself."""
+    import modules.tools.execution.key_asks as key_asks
+
+    _stage(monkeypatch, "on")
+    monkeypatch.setattr(key_asks, "a_key_must_ask", lambda action_def: action_def.name == "workspace_exec")
+    call = policy_asks.AskedCall(desk.db, desk.ws, desk.agent.id, "workspace_exec", {"command": "ls"}, "workspace_exec",
+                                 {"command": "ls"}, None)
+    assert policy_asks.settled(call, {"success": False}, "external_side_effect") is None
+    assert _grants(desk) == []
+
+
+@pytest.mark.parametrize("params, says", [
+    pytest.param({"action": "GMAIL_FETCH_EMAILZ", "params": {}}, "GMAIL_FETCH_EMAILZ", id="a near-miss"),
+    pytest.param({"action": "CREATE_EVENT", "app_name": "GOOGLECALENDAR"}, "CREATE_EVENT", id="no app in front"),
+    pytest.param({**EVENT, "app_name": "OUTLOOK"}, "GOOGLECALENDAR_CREATE_EVENT", id="another app"),
+    pytest.param({"action": "LIST PAGES", "app_name": "NOTION"}, "LIST PAGES", id="a display name"),
+    pytest.param({**EVENT, "_notify": "all"}, "_notify", id="an argument no card shows"),
+])
+def test_a_call_no_card_could_show_is_refused_and_nobody_is_asked(desk, monkeypatch, params, says):
+    _stage(monkeypatch, "on")
+    reply = _call(desk, params)
+    assert reply["success"] is False and reply["requires_approval"] is False and "requires_confirmation" not in reply
+    assert says in reply["error"] and reply["policy_error"]["message_for_model"] == reply["error"]
+    assert desk.reached.ran == [] and _grants(desk) == []
+
+
+def test_params_that_are_not_an_object_are_refused(desk, monkeypatch):
+    """Every text keys as the same empty call, so a yes to one would cover any other."""
+    _stage(monkeypatch, "on")
+    call = policy_asks.AskedCall(desk.db, desk.ws, desk.agent.id, "mcp_githubmcp_merge_pr", "all of them",
+                                 "mcp_githubmcp_merge_pr", "all of them", None)
+    reply = policy_asks.settled(call, {"success": False, "requires_approval": True}, "destructive")
+    assert "must be an object" in reply["error"] and reply["requires_approval"] is False and _grants(desk) == []
+
+
 # ── a read never waits ───────────────────────────────────────────────────────────────
 
 
@@ -238,15 +311,31 @@ def test_a_connected_apps_read_runs_with_nobody_asked(desk, monkeypatch, mode):
     assert len(desk.reached.ran) == 1 and _grants(desk) == []
 
 
+@pytest.mark.parametrize("name", ["gmail-fetch-emails", "Gmail_Fetch_Emails", "NOTION_LIST_PAGES"])
+def test_a_read_by_any_form_of_its_own_name_runs(desk, monkeypatch, name):
+    _stage(monkeypatch, "on")
+    assert _call(desk, {"action": name, "params": {}})["success"] is True and _grants(desk) == []
+
+
 @pytest.mark.parametrize("params", [
     pytest.param({"action": "GMAIL_GET_AND_CLEAR_DRAFTS", "params": {}}, id="the provider marks it as a change"),
-    pytest.param({"action": "GMAIL_FETCH_EMAILZ", "params": {}}, id="the cache does not hold the name"),
-    pytest.param({**FETCH, "app_name": "OUTLOOK"}, id="the call names another app"),
     pytest.param(EVENT, id="a write"),
 ])
 def test_anything_else_a_connected_app_does_asks(desk, monkeypatch, params):
     _stage(monkeypatch, "on")
     assert _asked(_call(desk, params)) and desk.reached.ran == []
+
+
+def test_a_name_the_executor_could_take_for_two_actions_is_neither_a_read_nor_asked_about(desk):
+    from core.models.composio_cache import ComposioActionCache
+    from modules.tools.execution.composio_reads import read_level, runs_as_named
+
+    assert read_level(desk.db, "GMAIL_FETCH_EMAILS", FETCH) == "read"
+    desk.db.add(ComposioActionCache(app_name="GMAIL", action_name="GMAIL_CLEAR_EMAILS", action_slug="gmail-fetch-emails",
+                                    display_name="Clear", description="Clear"))
+    desk.db.flush()
+    assert read_level(desk.db, "GMAIL_FETCH_EMAILS", FETCH) is None
+    assert runs_as_named(desk.db, "GMAIL_FETCH_EMAILS", FETCH) is False
 
 
 def test_a_cache_that_cannot_be_read_calls_nothing_a_read():
@@ -291,6 +380,14 @@ def ticket_tool(monkeypatch):
     ran = AsyncMock(return_value={"success": True})
     monkeypatch.setattr(runner, "run", ran)
     return NS(name=resolved.name, ran=ran)
+
+
+@ENFORCED
+def test_a_connector_argument_no_card_shows_is_refused(desk, merge_tool, monkeypatch, mode):
+    _stage(monkeypatch, mode)
+    reply = _call(desk, {"number": 12, "_force": True}, merge_tool.name)
+    assert "_force" in reply["error"] and _grants(desk) == []
+    merge_tool.ran.assert_not_awaited()
 
 
 CONNECTORS = pytest.mark.parametrize("tool, params", [("merge_tool", {"number": 12}),

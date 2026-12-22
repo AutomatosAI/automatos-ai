@@ -53,6 +53,7 @@ from modules.tools.mcp_out.runner import runs_mcp_tools  # PRD-295 S2.1
 from modules.tools.sandbox_tools import (  # PRD-296 S2.1
     SANDBOX_TOOL_NAMES,
     _run_gated_sandbox_tool,
+    normalize_platform_execute_params,
     runs_sandbox_tools,
 )
 from modules.memory.tool_outcome_capture import capture_tool_outcome
@@ -582,7 +583,7 @@ class UnifiedToolExecutor:
             if verdict.decision is not Decision.ASK:
                 return blocked
             return settled(AskedCall(self.db, workspace_id, agent_id, tool_name, parameters, effective_name,
-                                     effective_params, caller_context), blocked, risk)
+                                     effective_params, caller_context, is_composio), blocked, risk)
         except Exception:
             return self._policy_fault_result(
                 tool_name, effective_name, effective_params, risk, mode,
@@ -649,10 +650,11 @@ class UnifiedToolExecutor:
                 action_name = (parameters.get("action") or "").strip()
                 if not action_name:
                     return tool_name, params, False
-                effective_params = parameters.get("params") or {
-                    k: v for k, v in parameters.items() if k not in ("action", "params")
-                }
-                return action_name, effective_params, False
+                nested = parameters.get("params")
+                if nested and not isinstance(nested, dict):
+                    return action_name, nested, False
+                # The params the action runs with: a key left beside ``params`` is one of them, so a card shows it.
+                return action_name, normalize_platform_execute_params(parameters)[1], False
 
             if tool_name == "composio_execute" and isinstance(parameters, dict):
                 raw_action = parameters.get("action") or parameters.get("action_name")
