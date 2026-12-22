@@ -754,7 +754,8 @@ class LLMManager:
             ws = calling_workspace(self._tracking_ctx.get("workspace_id"))  # the guard's, in _credit_gate
             if not ws:
                 return
-            with usage_scope(charge_class=call_class(self._credit_purpose()), budget_reservation=handed_over()):
+            with (usage_scope(charge_class=call_class(self._credit_purpose())),
+                  usage_scope(budget_reservation=handed_over())):
                 UsageTracker.track(
                     workspace_id=ws,
                     model_id=self.config.model or "unknown",

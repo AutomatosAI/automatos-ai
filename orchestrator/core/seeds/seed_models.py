@@ -6,8 +6,6 @@ Seeds the llm_models table with default OpenAI and Anthropic models.
 """
 
 import sys
-import os
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from sqlalchemy import text
 from core.database.database import get_db_session
