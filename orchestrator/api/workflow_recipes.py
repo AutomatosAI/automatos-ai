@@ -1320,6 +1320,7 @@ def submit_recipe_to_marketplace(
 @router.post("/install/{recipe_id}", dependencies=[Depends(require_workspace_permission("playbooks:create"))])
 async def install_recipe_from_marketplace(
     recipe_id: int,
+    request: Request,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db)
 ):
@@ -1329,11 +1330,14 @@ async def install_recipe_from_marketplace(
     Optionally auto-clones referenced agents if available in marketplace.
     """
     try:
+        from services.marketplace_bundles.review_tokens import require_cloud_disclosure_review
         from services.playbook_marketplace import approved_listing, install_marketplace_playbook
 
         marketplace_recipe = approved_listing(db, recipe_id)
         if not marketplace_recipe:
             raise HTTPException(status_code=404, detail="Marketplace recipe not found")
+
+        require_cloud_disclosure_review(db, request=request, ctx=ctx, kind="playbook", key=recipe_id)
 
         installed = await install_marketplace_playbook(
             db, ctx.workspace_id, marketplace_recipe, user_id=_submit_recipe_user_id(db, ctx),

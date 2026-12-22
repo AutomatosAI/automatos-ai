@@ -12,6 +12,7 @@ from typing import Any, Dict, Optional
 from uuid import uuid4
 
 from .base import BaseChannelAdapter
+from .slack_app.tokens import slack_bot_token
 
 logger = logging.getLogger(__name__)
 
@@ -30,7 +31,7 @@ class SlackAdapter(BaseChannelAdapter):
         try:
             from slack_bolt.async_app import AsyncApp
 
-            bot_token = self.config.get("bot_token", "")
+            bot_token = slack_bot_token(self.config)
             signing_secret = self.config.get("signing_secret", "")
 
             if not bot_token:
@@ -99,7 +100,7 @@ class SlackAdapter(BaseChannelAdapter):
         """Test Slack bot token validity."""
         try:
             import requests
-            token = self.config.get("bot_token", "")
+            token = slack_bot_token(self.config)
             resp = requests.post(
                 "https://slack.com/api/auth.test",
                 headers={"Authorization": f"Bearer {token}"},
@@ -138,7 +139,7 @@ class SlackAdapter(BaseChannelAdapter):
                 try:
                     import httpx
 
-                    bot_token = self.config.get("bot_token", "")
+                    bot_token = slack_bot_token(self.config)
                     async with httpx.AsyncClient() as client:
                         resp = await client.get(
                             url,

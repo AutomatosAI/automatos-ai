@@ -79,3 +79,40 @@ actions:
     source: authored
   - text: dig through old threads for what I said about billing
     source: authored
+  platform_create_room:
+  - text: open an incident room for payments-worker
+    source: example
+  - text: create a room for the Q4 launch
+    source: example
+  - text: "spin up a war room and link it to ticket #0042"
+    source: example
+  - text: create a room
+    source: phrase_map
+  - text: open a room
+    source: phrase_map
+  - text: open an incident room
+    source: phrase_map
+  - text: start a war room
+    source: phrase_map
+  - text: spin up a room
+    source: phrase_map
+  - text: can you open a war room for the checkout outage?
+    source: authored
+  - text: start a room with Auto and Kube for this incident
+    source: authored
+  - text: open a standup room for the platform team
+    source: authored
+  - text: create a channel room for release planning
+    source: authored
+  - text: "make a new room for the payments bug and link task #0012"
+    source: authored
+  - text: set up an incident room so the specialists can jump in
+    source: authored
+  - text: launch a war room for redis connection errors
+    source: authored
+  - text: "open a room from ticket #0007"
+    source: authored
+  - text: start a collaborative room for debugging auth latency
+    source: authored
+  - text: spin up an incident room for the API 500s
+    source: authored

@@ -42,7 +42,8 @@
       "blog_post:updated"
     ],
     "DELETE /api/channels/{channel_id}": [
-      "channel:deleted"
+      "channel:deleted",
+      "channels:slack_disconnected"
     ],
     "DELETE /api/chat/{chat_id}": "chat",
     "DELETE /api/cloud-documents/connections/{connection_id}": [
@@ -536,6 +537,12 @@
     "POST /api/channels": [
       "channel:created"
     ],
+    "POST /api/channels/slack/oauth/callback": [
+      "channel:created",
+      "channel:updated",
+      "channels:slack_connected"
+    ],
+    "POST /api/channels/slack/oauth/start": "first_step",
     "POST /api/channels/{channel_id}/start": [
       "channel:updated"
     ],
@@ -1268,6 +1275,7 @@
     "POST /api/voice/speech": "chat",
     "POST /api/voice/web-call": "chat",
     "POST /api/webhooks/recipe/{webhook_id}": "machine",
+    "POST /api/webhooks/slack/events": "machine",
     "POST /api/webhooks/ws/{workspace_key}": "machine",
     "POST /api/widget-marketplace/widgets": [
       "widget_listing:created"

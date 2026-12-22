@@ -258,9 +258,9 @@ describe('loopback tracing and incremental streaming (#1094)', () => {
     })
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
-    expect(startTracing({}, memory)).toBe(true)
     vi.stubEnv('BACKEND_INTERNAL_URL', base)
     vi.stubEnv('NEXT_PUBLIC_API_URL', base)
+    expect(startTracing({ BACKEND_INTERNAL_URL: base, NEXT_PUBLIC_API_URL: base }, memory)).toBe(true)
     vi.resetModules()
   })
 

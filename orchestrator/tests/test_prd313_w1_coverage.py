@@ -31,7 +31,7 @@ CHANGING = {"POST", "PUT", "PATCH", "DELETE"}
 COVERAGE = json.loads((REPORTS / "audit-coverage.json").read_text())
 ROUTES, REASONS = COVERAGE["routes"], COVERAGE["reasons"]
 SAVES = re.compile(r"\.(commit|add|add_all|delete|flush|merge)\(|\b(INSERT INTO|DELETE FROM|UPDATE \w+ SET)\b")
-SOURCES = ("api", "core", "modules", "services", "config.py")
+SOURCES = ("api", "channels", "core", "modules", "services", "config.py")
 # An action whose last word is chosen where it is written: the file, and how the first part is spelt there.
 MADE_WHERE_WRITTEN = {
     "module_record:": "services/module_host/records/audit.py",

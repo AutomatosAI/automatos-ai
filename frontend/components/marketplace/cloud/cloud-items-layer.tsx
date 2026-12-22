@@ -31,6 +31,7 @@ import type { CloudInstallCall } from '@/lib/marketplace/cloud-install-call'
 import {
   CLOUD_INSTALL_BUSY, CloudInstallRefused, registerCloudInstallOpener,
 } from '@/lib/marketplace/cloud-install-gate'
+import type { CloudInstallApproval } from '@/lib/marketplace/cloud-install-gate'
 
 import { CloudDisclosureDialog } from './disclosure-dialog'
 import { CloudUpdateNotices } from './update-notices'
@@ -38,7 +39,7 @@ import type { ReviewUpdate } from './update-notices'
 
 /** The review on screen: the item, what its Add does (none: a review only) and what its Close does. */
 interface ShownReview extends CloudInstallCall {
-  add?: () => void | Promise<unknown>
+  add?: (reviewToken?: string) => void | Promise<unknown>
   close: () => void
 }
 
@@ -67,11 +68,11 @@ function LocalCloudItemsLayer() {
   const { review, show, end, current } = useReviewSlot()
 
   useEffect(() => {
-    const open = (call: CloudInstallCall) => new Promise<boolean>((resolve, reject) => {
+    const open = (call: CloudInstallCall) => new Promise<CloudInstallApproval>((resolve, reject) => {
       const next: ShownReview = {
         ...call,
-        add: () => { if (end(next)) resolve(true) },
-        close: () => { if (end(next)) resolve(false) },
+        add: (reviewToken) => { if (end(next)) resolve({ ok: true, reviewToken }) },
+        close: () => { if (end(next)) resolve({ ok: false }) },
       }
       if (!show(next)) reject(new CloudInstallRefused(CLOUD_INSTALL_BUSY))
     })
@@ -85,8 +86,8 @@ function LocalCloudItemsLayer() {
   const reviewUpdate = useCallback<ReviewUpdate>((call, add) => {
     const next: ShownReview = {
       ...call,
-      add: add && (async () => {
-        if (await add()) end(next)
+      add: add && (async (reviewToken) => {
+        if (await add(reviewToken)) end(next)
       }),
       close: () => { end(next) },
     }

@@ -134,6 +134,7 @@ const DISCLOSURE = {
   apps: [{ name: APP_NEEDING_CONNECTION, needsConnection: true }, { name: APP_CONNECTED, needsConnection: false }],
   skills: [],
   plugins: [],
+  review_token: 'e2e-review-token-14f',
 }
 
 /** updates.updates: the workspace holds a copy of the agent at the version before. */

@@ -19,6 +19,7 @@ import threading
 from typing import Callable, Optional
 
 from config import config
+from core import editions
 from core.monitoring import log_settings
 from core.monitoring.automatos_logging import apply_log_level
 from core.settings_register.resolver import setting_value
@@ -65,7 +66,17 @@ class LogLevelSync:
         if normal == self._seen:
             return
         self._seen = normal
-        self._apply(normal)
+        applied = normal
+        if normal in log_settings.LOG_LEVELS:
+            _, debug_warning = log_settings.effective_log_level(
+                normal,
+                edition=editions.current_name(),
+                allow_debug=config.ALLOW_DEBUG_LOGS,
+            )
+            if debug_warning:
+                logger.warning(debug_warning)
+                applied = log_settings.DEFAULT_LOG_LEVEL
+        self._apply(applied)
 
     def _run(self) -> None:
         self.tick()

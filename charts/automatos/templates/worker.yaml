@@ -78,6 +78,9 @@ spec:
             {{- with include "automatos.workerLogFormatEnv" . | trim }}
             {{- . | nindent 12 }}
             {{- end }}
+            {{- with include "automatos.workerAllowDebugLogsEnv" . | trim }}
+            {{- . | nindent 12 }}
+            {{- end }}
             {{- range $key := $required }}
             - name: {{ $key }}
               valueFrom:

@@ -33,11 +33,11 @@ export function StudioHeader() {
         type="button"
         className="sh-cmdk"
         onClick={openGlobalSearch}
-        aria-label="Open search (⌘K)"
+        aria-keyshortcuts="Meta+K Control+K"
       >
-        <Search style={{ width: 12, height: 12 }} />
+        <Search aria-hidden="true" style={{ width: 12, height: 12 }} />
         <span>Search</span>
-        <span className="sh-kbd">⌘K</span>
+        <span className="sh-kbd" aria-hidden="true">⌘K</span>
       </button>
 
       {/* Spacer */}

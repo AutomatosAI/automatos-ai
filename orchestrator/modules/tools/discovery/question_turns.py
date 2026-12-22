@@ -50,6 +50,7 @@ REFUSED_ON_A_QUESTION = frozenset({
     "platform_change_dashboard",  # PRD-300 (13 Dec): a change handed over as a draft, as the draft
     "platform_update_dashboard", "platform_delete_dashboard", "platform_restore_dashboard_version",  # 15 Dec
     "platform_create_module_record", "platform_change_module_record",  # PRD-290 US-104: a module's records
+    "platform_create_room",  # PRD-312 US-312-02: a how-to question never opens a room
 })
 ANSWER_IT = ("The owner asked a question, {asked}, not for a change. Nothing was changed. Answer it in words: how "
              "and where they do it themselves, in the product. Then offer to do it for them; if they say yes in "
@@ -67,7 +68,7 @@ _REQUEST = re.compile(r"\b(?:can|could|would|will)\s+you\b|(?<!how )\b(?:can|cou
                       r"|\bplease\b|\bgo ahead\b|\bdo it\b|\bfor (?:me|us)\b"
                       r"|\bi(?:['’]d| would) like you to\b|\bi want you to\b|\bset (?:it|that|this) up\b", re.I)
 _INSTRUCTION = re.compile(r"^\s*(?:give|add|connect|assign|make|create|set|update|change|install|remove|delete|put|"
-                          r"use|send|upload|attach|switch|turn|move|start|run|file|draft|write|build|let['’]?s)\b",
+                          r"use|send|upload|attach|switch|turn|move|start|open|spin\s+up|run|file|draft|write|build|let['’]?s)\b",
                           re.I)
 _SENTENCES = re.compile(r"(?<=[.!?])\s+|\n+")
 

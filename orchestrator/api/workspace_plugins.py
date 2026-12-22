@@ -15,7 +15,7 @@ from datetime import datetime
 from typing import List, Optional
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -196,6 +196,7 @@ def _enable_plugin_record(db, ctx, workspace_id, body, plugin):
 def enable_plugin(
     workspace_id: UUID,
     body: EnablePluginBody,
+    request: Request,
     ctx: RequestContext = Depends(get_request_context_hybrid),
     db: Session = Depends(get_db),
 ):
@@ -203,7 +204,10 @@ def enable_plugin(
     _assert_workspace_access(ctx, workspace_id)
 
     try:
+        from services.marketplace_bundles.review_tokens import require_cloud_disclosure_review
+
         plugin = _enable_plugin_find(db, workspace_id, body)
+        require_cloud_disclosure_review(db, request=request, ctx=ctx, kind="plugin", key=body.plugin_id)
         _enable_plugin_record(db, ctx, workspace_id, body, plugin)
 
         return {

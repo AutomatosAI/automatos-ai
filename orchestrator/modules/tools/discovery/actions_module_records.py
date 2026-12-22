@@ -74,8 +74,17 @@ def _get_parameters() -> dict:
 def _create_parameters() -> dict:
     return {
         "type": "object",
-        "properties": {**_address_properties(), **_data_property(
-            "Every field to make the record with, by name: the type's required fields at least.")},
+        "properties": {
+            **_address_properties(),
+            **_data_property("Every field to make the record with, by name: the type's required fields at least."),
+            "room_id": {
+                "type": "string",
+                "description": (
+                    "Optional room UUID (outside data) when creating a record from /chat for a Room you are a "
+                    "member of. Server-verified against workspace, membership, and the module's room kinds."
+                ),
+            },
+        },
         "required": ["module_id", "type", "data"],
     }
 

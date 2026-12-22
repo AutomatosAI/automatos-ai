@@ -184,3 +184,37 @@ describe('the classic rail, folded to icons: the same small menu as Studio rail'
     expect(icon.querySelector(FOLDED_LABEL_SELECTOR)).toHaveTextContent('Agent Management')
   })
 })
+
+describe('the classic rail layout: flex column with scrollable nav and flow footer', () => {
+  it('expanded: uses a flex column with a shrink-0 header, scrollable nav, and non-absolute pinned footer', () => {
+    const { container } = renderRail('/chat', false)
+    const root = container.firstElementChild as HTMLElement
+    const header = root.firstElementChild as HTMLElement
+    const navEl = container.querySelector('nav') as HTMLElement
+    const docsLink = screen.getByRole('link', { name: /Docs/i })
+    const settingsLink = screen.getByRole('link', { name: /Settings/i })
+    const footer = docsLink.parentElement as HTMLElement
+
+    expect(root).toHaveClass('flex', 'flex-col', 'h-screen')
+    expect(header).toHaveClass('shrink-0')
+    expect(navEl).toHaveClass('flex-1', 'min-h-0', 'overflow-y-auto')
+    expect(navEl).not.toHaveClass('overflow-visible')
+    expect(footer).toContainElement(settingsLink)
+    expect(footer).toHaveClass('shrink-0', 'border-t')
+    expect(footer).not.toHaveClass('absolute')
+  })
+
+  it('folded: keeps overflow-visible on nav so hover labels are not clipped, with a flow footer', () => {
+    const { container } = renderRail('/chat', true)
+    const root = container.firstElementChild as HTMLElement
+    const navEl = container.querySelector('nav') as HTMLElement
+    const docsLink = container.querySelector('a[href="https://docs.automatos.app"]') as HTMLElement
+    const footer = docsLink.parentElement as HTMLElement
+
+    expect(root).toHaveClass('flex', 'flex-col', 'h-screen')
+    expect(navEl).toHaveClass('flex-1', 'min-h-0', 'overflow-visible')
+    expect(navEl).not.toHaveClass('overflow-y-auto')
+    expect(footer).toHaveClass('shrink-0', 'border-t')
+    expect(footer).not.toHaveClass('absolute')
+  })
+})

@@ -50,14 +50,14 @@ function LocalOperatorButton() {
     return (
         <Link
             href={PROFILE_HREF}
-            aria-label="Your profile"
+            aria-label={`${label}, your profile`}
             title={label}
             className="flex items-center gap-2 rounded-full pr-2 hover:bg-secondary transition-colors"
         >
             {profile?.avatar_url ? (
                 <img
                     src={profile.avatar_url}
-                    alt={label}
+                    alt=""
                     className="w-9 h-9 rounded-full border border-primary/30 object-cover"
                 />
             ) : (

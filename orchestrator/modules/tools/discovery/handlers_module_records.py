@@ -39,6 +39,7 @@ from modules.tools.discovery.module_record_writers import require_record_writer
 from services.module_host.records import reach
 from services.module_host.records.access import CONFLICT, FORBIDDEN, Caller, is_on_here
 from services.module_host.records.reach import RecordsProblem, Target
+from services.module_host.records.room_verify import verify_record_room_id
 from services.module_host.records.store import (
     RecordRefused, Writer, change_record, create_record, list_records, parse_query, run_action,
 )
@@ -218,7 +219,13 @@ def _turn_room_id(workspace_id: Any) -> Optional[str]:
     return str(turn.room_id)
 
 
-def _writer(workspace_id: Any, params: Mapping[str, Any], agent: Optional[Any]) -> Writer:
+def _writer(
+    workspace_id: Any,
+    params: Mapping[str, Any],
+    agent: Optional[Any],
+    *,
+    room_id: Optional[str] = None,
+) -> Writer:
     """The asker as the writer, with ``agent`` writing for them; ``RecordsProblem`` when no person asked.
 
     ``agent`` is the row ``module_record_writers.calling_agent`` read once for the call: the agent the executor put
@@ -232,7 +239,7 @@ def _writer(workspace_id: Any, params: Mapping[str, Any], agent: Optional[Any]) 
         user_id=int(user_id),
         agent_id=agent.id if agent else None,
         agent_name=agent.name if agent else None,
-        room_id=_turn_room_id(workspace_id),
+        room_id=room_id if room_id is not None else _turn_room_id(workspace_id),
     )
 
 
@@ -259,7 +266,15 @@ def _create(db: Session, workspace_id: Any, params: Mapping[str, Any], address: 
         target, record_type = reach.changeable(db, workspace_id, caller, address[0], address[1])
         require_on(target)
         agent = require_record_writer(db, workspace_id, params, address[0])
-        writer = _writer(workspace_id, params, agent)
+        verified_room_id = verify_record_room_id(
+            db,
+            workspace_id,
+            target,
+            user_id=_viewer_user_id(params),
+            requested_room_id=params.get("room_id"),
+            current_turn_room_id=_turn_room_id(workspace_id),
+        )
+        writer = _writer(workspace_id, params, agent, room_id=verified_room_id)
         _take_a_write(params)
         record = create_record(db, target.module_id, target.declared, record_type, params["data"], writer)
         return as_data({"success": True, "message": MADE.format(type=record_type.label)},

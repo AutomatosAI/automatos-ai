@@ -120,6 +120,9 @@ class ChannelDriver(ABC):
     # on every retry of one delivery (the generic webhook sends it as ``X-Automatos-Delivery``).
     ACCEPTS_DELIVERY_ID: bool = False
 
+    #: PRD-314: ``send`` takes a ``thread_ts``, the message to answer under.
+    ACCEPTS_THREAD: bool = False
+
     #: PRD-293 US-209: the keys of the verify metadata stored on the row that name the account the
     #: channel is connected as, in order of preference. Empty: the platform names no account.
     account_keys: tuple[str, ...] = ()

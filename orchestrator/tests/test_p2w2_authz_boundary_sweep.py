@@ -105,6 +105,10 @@ OWN_AUTH_ROUTES = {
     ("POST", "/api/github/webhook"),
     ("POST", "/api/webhooks/recipe/{webhook_id}"),
     ("POST", "/api/webhooks/ws/{workspace_key}"),
+    # PRD-314: the shared Slack app's events (api/slack_events.py). Its credential is Slack's v0 signature
+    # over the raw body (SLACK_SIGNING_SECRET, 5-minute window, 401 while unset), checked before the body is
+    # parsed; Slack is not a signed-in person.
+    ("POST", "/api/webhooks/slack/events"),
     # Retell call-lifecycle events webhook (PRD-207 S3) — HMAC fail-closed
     # (verify_webhook_signature; secret from DB system_settings), NOT the shared
     # hybrid dependency. The custom-LLM lane is a WebSocket route (Retell's

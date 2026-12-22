@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useSignIn } from '@clerk/nextjs'
 import { useRouter, redirect } from 'next/navigation'
 import Link from 'next/link'
@@ -80,12 +80,14 @@ function RequestCodeForm({ email, onEmailChange, onSubmit, disabled, isLoading }
 }
 
 interface ResetPasswordFormProps {
+    email: string
     code: string
     newPassword: string
     showPassword: boolean
     onCodeChange: (value: string) => void
     onPasswordChange: (value: string) => void
     onTogglePassword: () => void
+    onChangeEmail: () => void
     onSubmit: (e: React.FormEvent) => void
     onResend: () => void
     disabled: boolean
@@ -95,12 +97,14 @@ interface ResetPasswordFormProps {
 }
 
 function ResetPasswordForm({
+    email,
     code,
     newPassword,
     showPassword,
     onCodeChange,
     onPasswordChange,
     onTogglePassword,
+    onChangeEmail,
     onSubmit,
     onResend,
     disabled,
@@ -111,6 +115,25 @@ function ResetPasswordForm({
     const resendDisabled = disabled || isResending || resendCooldown > 0
     return (
         <form onSubmit={onSubmit} className="space-y-4">
+            <div className="flex items-center justify-between gap-2 pb-3 border-b border-border/60">
+                <span className="text-xs text-muted-foreground truncate">
+                    {email ? (
+                        <>
+                            Sent to <span className="font-medium text-foreground">{email}</span>
+                        </>
+                    ) : (
+                        'Verification code sent'
+                    )}
+                </span>
+                <button
+                    type="button"
+                    onClick={onChangeEmail}
+                    disabled={disabled || isResending}
+                    className="text-xs font-medium text-muted-foreground hover:text-foreground underline underline-offset-4 transition-colors shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+                >
+                    Change email
+                </button>
+            </div>
             <div className="space-y-2">
                 <Label htmlFor="code" className="text-foreground">Verification Code</Label>
                 <div className="relative group">
@@ -277,10 +300,12 @@ export default function ResetPasswordPage() {
     const [isLoading, setIsLoading] = useState(false)
     const [isResending, setIsResending] = useState(false)
     const [resendCooldown, setResendCooldown] = useState(0)
+    const hasHydratedPendingResetRef = useRef(false)
     const router = useRouter()
 
     useEffect(() => {
-        if (!isLoaded || !signIn) return
+        if (!isLoaded || !signIn || hasHydratedPendingResetRef.current) return
+        hasHydratedPendingResetRef.current = true
         if (signIn.status === 'needs_first_factor') {
             setStep('reset')
             if (signIn.identifier) {
@@ -373,7 +398,17 @@ export default function ResetPasswordPage() {
         }
     }
 
+    const handleChangeEmail = () => {
+        hasHydratedPendingResetRef.current = true
+        setStep('request')
+        setCode('')
+        setError(null)
+        setNotice(null)
+        setResendCooldown(0)
+    }
+
     const submitDisabled = !isLoaded || isLoading
+    const displayEmail = email.trim() || signIn?.identifier || ''
 
     return (
         <ResetPasswordCard step={step} error={error} notice={notice}>
@@ -387,12 +422,14 @@ export default function ResetPasswordPage() {
                 />
             ) : (
                 <ResetPasswordForm
+                    email={displayEmail}
                     code={code}
                     newPassword={newPassword}
                     showPassword={showPassword}
                     onCodeChange={setCode}
                     onPasswordChange={setNewPassword}
                     onTogglePassword={() => setShowPassword((prev) => !prev)}
+                    onChangeEmail={handleChangeEmail}
                     onSubmit={handleReset}
                     onResend={handleResendCode}
                     disabled={submitDisabled}

@@ -36,15 +36,26 @@ function CallbackLoadingContent({ children }: { children?: React.ReactNode }) {
         </p>
       </div>
       {children}
-      <p className="pt-2 text-xs text-muted-foreground">
-        Taking too long or ran into an issue?{' '}
-        <Link
-          href="/sign-up"
-          className="font-medium text-primary hover:text-primary/80 hover:underline"
-        >
-          Back to sign up
-        </Link>
-      </p>
+      <div className="pt-2 space-y-1.5 text-xs text-muted-foreground">
+        <p>
+          Taking too long or ran into an issue?{' '}
+          <Link
+            href="/sign-in"
+            className="font-medium text-primary hover:text-primary/80 hover:underline"
+          >
+            Back to sign in
+          </Link>
+        </p>
+        <p>
+          New here?{' '}
+          <Link
+            href="/sign-up"
+            className="font-medium text-muted-foreground hover:text-foreground hover:underline"
+          >
+            Create an account
+          </Link>
+        </p>
+      </div>
     </div>
   )
 }
@@ -62,12 +73,18 @@ function CallbackErrorContent({ message }: { message: string }) {
         </h1>
         <p className="text-sm text-muted-foreground">{message}</p>
       </div>
-      <div className="pt-2">
+      <div className="pt-2 flex flex-col items-center gap-3">
         <Link
-          href="/sign-up"
+          href="/sign-in"
           className="inline-flex items-center justify-center rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground hover:bg-primary/90 transition-colors"
         >
-          Back to sign up
+          Back to sign in
+        </Link>
+        <Link
+          href="/sign-up"
+          className="text-xs font-medium text-muted-foreground hover:text-foreground hover:underline transition-colors"
+        >
+          Create an account
         </Link>
       </div>
     </div>
