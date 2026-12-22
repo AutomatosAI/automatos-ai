@@ -16,13 +16,14 @@ from __future__ import annotations
 import logging
 from collections import Counter
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, Iterator, List, Optional
 
 from sqlalchemy import text
 
 from core.workspaces.audit_maintenance import RETENTION, maintenance
 from core.workspaces.audit_receipts import ROWS_EXPIRED, give_receipt
 from services.audit_sealing import drop_expired_seals
+from services.audit_vouching import Vouching
 
 logger = logging.getLogger(__name__)
 
@@ -33,10 +34,8 @@ AUDIT_RETENTION_FLOOR_DAYS = 180
 # Delete in bounded batches so a large backlog never locks the table.
 _DEFAULT_BATCH = 5000
 
-_EXPIRED = text("""
-    DELETE FROM audit_logs WHERE id IN (SELECT id FROM audit_logs WHERE created_at < :cutoff ORDER BY id LIMIT :size)
-    RETURNING id, workspace_id
-""")
+_EXPIRED = text("SELECT * FROM audit_logs WHERE created_at < :cutoff AND id > :after ORDER BY id LIMIT :size")
+_DELETE = text("DELETE FROM audit_logs WHERE id = ANY(CAST(:ids AS integer[])) RETURNING id, workspace_id")
 
 
 def effective_retention_days(configured: Optional[int] = None) -> int:
@@ -67,12 +66,25 @@ def compute_cutoff(now: datetime, retention_days: int) -> datetime:
     return now - timedelta(days=days)
 
 
-def _delete_batch(db: Any, cutoff: datetime, size: int) -> Dict[Any, List[int]]:
-    """Delete up to ``size`` expired rows and commit, with a receipt for each workspace that says which: a check
-    of the log can then tell a row that expired from one that somebody removed (PRD-313 §4.8)."""
+def _expired(db: Any, cutoff: datetime, size: int) -> Iterator[List[int]]:
+    """The expired rows, up to ``size`` at a time. Not one that is no longer what its seal lists: its date may be
+    what was changed, and a receipt would then hide that. It stays, and the check reports it (PRD-313 §4.6)."""
+    after, vouching = 0, Vouching(db)
+    while found := db.execute(_EXPIRED, {"cutoff": cutoff, "size": size, "after": after}).mappings().all():
+        after = found[-1]["id"]
+        as_written = vouching.rows(found)
+        if changed := [row_id for row_id, good in as_written.items() if not good]:
+            logger.error("[audit_retention] %d expired row(s) are not what their seal lists, so they stay; check the "
+                         "audit log. The first: %s", len(changed), changed[:10])
+        yield [row_id for row_id, good in as_written.items() if good]
+
+
+def _delete(db: Any, ids: List[int], cutoff: datetime) -> Dict[Any, List[int]]:
+    """Delete them and commit, with a receipt for each workspace that says which: a check of the log can then tell a
+    row that expired from one that somebody removed (PRD-313 §4.8)."""
     removed: Dict[Any, List[int]] = {}
     with maintenance(db, RETENTION):
-        for row_id, workspace_id in db.execute(_EXPIRED, {"cutoff": cutoff, "size": size}):
+        for row_id, workspace_id in db.execute(_DELETE, {"ids": ids}):
             removed.setdefault(workspace_id, []).append(row_id)
     for workspace_id, ids in removed.items():
         give_receipt(db, ROWS_EXPIRED, workspace_id, cutoff=cutoff.isoformat(), rows=len(ids), ids=as_ranges(ids))
@@ -110,8 +122,8 @@ def sweep_expired_audit_logs(
     cutoff = compute_cutoff(now, retention_days)
 
     counts: Counter = Counter()
-    while batch := _delete_batch(db, cutoff, batch_size):
-        counts.update({workspace_id: len(ids) for workspace_id, ids in batch.items()})
+    for expired in _expired(db, cutoff, batch_size):
+        counts.update({workspace_id: len(ids) for workspace_id, ids in _delete(db, expired, cutoff).items()})
     total_deleted = counts.total()
     drop_expired_seals(db, cutoff)
 
