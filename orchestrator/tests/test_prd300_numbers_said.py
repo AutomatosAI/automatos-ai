@@ -76,8 +76,11 @@ def test_the_length_cap_holds_for_a_figure_as_for_plain_digits():
 def test_a_figure_with_a_currency_or_a_percent_sums_and_compares():
     rows = {"rows": [{"v": "$1,200.00"}, {"v": "(200)"}, {"v": "12%"}]}
     assert apply_shape({"kind": "sum", "rows": "/rows", "field": "/v"}, rows, now=NOW) == {"value": 1012.0}
-    assert apply_shape({"kind": "count", "rows": "/rows", "where": [{"field": "/v", "is": 1200}]}, rows,
+    # where is stays strict: a figure written with a currency matches its own text, not the plain number.
+    assert apply_shape({"kind": "count", "rows": "/rows", "where": [{"field": "/v", "is": "$1,200.00"}]}, rows,
                        now=NOW) == {"value": 1}
+    assert apply_shape({"kind": "count", "rows": "/rows", "where": [{"field": "/v", "is": 1200}]}, rows,
+                       now=NOW) == {"value": 0}
 
 
 def test_a_table_sorts_the_new_forms_as_numbers():
