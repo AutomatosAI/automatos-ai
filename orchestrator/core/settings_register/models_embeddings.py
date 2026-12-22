@@ -27,12 +27,12 @@ _PROVIDER = SettingEntry(
     seed=seed_fields(
         "string",
         "Which provider serves embeddings. OpenRouter routes to "
-        "Qwen/Cohere/OpenAI; `own_server` is your own model server, at the "
+        "Qwen/Cohere/OpenAI; `azure` uses Microsoft Foundry over v1; `own_server` is your own model server, at the "
         "address OWN_MODEL_EMBEDDING_BASE_URL (else OWN_MODEL_BASE_URL) with the "
         "size OWN_MODEL_EMBEDDING_DIMENSION; pick `disabled` to turn off RAG entirely.",
         required=True,
         rules={
-            "options": ["openrouter", "openai", "google", "cohere", "bedrock", "own_server", "huggingface_local",
+            "options": ["openrouter", "openai", "azure", "google", "cohere", "bedrock", "own_server", "huggingface_local",
                         "huggingface_api", "disabled"],
         },
     ),

@@ -300,7 +300,7 @@ REMOVED = {
       for key in ("top_p", "frequency_penalty", "presence_penalty")),
     ("backend_api_keys", "cohere_api_key"),
 }
-CORRECTED = {("system_logging", "log_format"), ("embeddings", "rerank_enabled")}
+CORRECTED = {("system_logging", "log_format"), ("embeddings", "rerank_enabled"), ("embeddings", "provider")}
 # US-413: settings their readers read with no row; each is seeded with the value that reader used with none.
 # Empty is "fall back as before" (the environment variable, then the reader's own default).
 READ_WITHOUT_A_ROW = {
@@ -353,6 +353,17 @@ def test_the_log_format_row_offers_what_logging_accepts():
     assert row["default_value"] == "text"
     assert row["validation_rules"] == {"options": ["text", "json"]}
     assert row["value_type"] == "string" and row["is_required"] is False
+
+
+def test_the_embeddings_provider_row_adds_azure():
+    row = _by_place(seed_rows())[("embeddings", "provider")]
+    assert row["default_value"] == "openrouter"
+    assert "`azure` uses Microsoft Foundry over v1" in row["description"]
+    assert row["validation_rules"] == {
+        "options": ["openrouter", "openai", "azure", "google", "cohere", "bedrock", "own_server", "huggingface_local",
+                    "huggingface_api", "disabled"],
+    }
+    assert row["value_type"] == "string" and row["is_required"] is True
 
 
 def test_the_reranking_switch_is_on_by_default_and_names_the_install_key():

@@ -211,7 +211,7 @@ _SPECS: Tuple[ProviderSpec, ...] = (
         enum_value="azure", env_key="AZURE_OPENAI_API_KEY", aliases=("azure_openai",),
         docs_url=_AZURE_DOCS, setup_note=_AZURE_SETUP, endpoint_placeholder=_AZURE_ENDPOINT_PLACEHOLDER,
         workload_identity=True, names_as_given=True, endpoint_form=ENDPOINT_AZURE_V1,
-        install_endpoint_key="AZURE_OPENAI_ENDPOINT",
+        install_endpoint_key="AZURE_OPENAI_ENDPOINT", embeddings=True,
     ),
     ProviderSpec(
         slug="bedrock", label="AWS Bedrock", kind=KIND_DIRECT, adapter=ADAPTER_BEDROCK,

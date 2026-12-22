@@ -78,7 +78,7 @@ def model_dimension(provider: str, model: Optional[str]) -> Optional[int]:
     if provider == "openrouter":
         known = OPENROUTER_EMBEDDING_MODELS.get(model or "")
         return known[0] if known else None
-    if provider == "openai":
+    if provider in ("openai", "azure"):
         return openai_model_dimension(model)
     return None
 
