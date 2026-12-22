@@ -21,6 +21,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Mapping, Optional
 
+from modules.tools.discovery.change_work import PROPOSE_CHANGE, with_its_work
 from modules.tools.discovery.check_in_lane import AGENT_KEY as CHECK_IN_AGENT_KEY
 
 RECORD_TOOLS = frozenset({
@@ -32,7 +33,7 @@ RECORD_TOOLS = frozenset({
 AGENT_SCOPED_TOOLS = frozenset({
     "platform_show_dashboard_tile",
     "platform_list_datasources",
-    "platform_propose_change",  # PRD-316: a change is kept with the agent that asked for it
+    PROPOSE_CHANGE,  # PRD-316: a change is kept with the agent that asked for it, and the work it was on
 })
 CALLING_AGENT_KEY = "calling_agent_id"
 AGENT_PARAM = "_agent_id"
@@ -73,7 +74,7 @@ def with_calling_agent(caller_context: Any, tool_name: str, agent_id: Any) -> An
     """``caller_context`` with the runtime's agent for a record or built-in module tool's call; as it was for
     any other call, or when there is no context or no agent."""
     agent = _whole_number(agent_id)
-    if _is_a_dashboard_tool(tool_name):
+    if _is_a_dashboard_tool(tool_name) or tool_name == PROPOSE_CHANGE:
         caller_context = _with_its_run(caller_context)
     if not _tracks_calling_agent(tool_name) or agent is None or not isinstance(caller_context, dict):
         return caller_context
@@ -93,6 +94,7 @@ def agent_of_the_call(action_name: str, params: Dict[str, Any], caller_context: 
     if not _tracks_calling_agent(action_name) or not isinstance(params, dict):
         return params
     stripped = {key: value for key, value in params.items() if key not in AGENT_PARAMS}
+    stripped = with_its_work(action_name, stripped, caller_context)
     agent = context_agent(caller_context)
     return {**stripped, AGENT_PARAM: agent} if agent is not None else stripped
 

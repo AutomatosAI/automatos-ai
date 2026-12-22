@@ -1,9 +1,10 @@
 """PRD-316: the handler of ``platform_propose_change``.
 
 It reaches the same service as ``POST /api/v1/changes``. The agent comes from the server's context
-(``record_tool_agent``), as does the person the turn is made for (``driver_aware_actions``): both are kept with the
-request, so the person who asked through an agent cannot approve their own medium or high-risk change either. An
-agent gains nothing its asker lacks: a person who may not file a ticket may not ask for a change through one.
+(``record_tool_agent``), as does the person the turn is made for (``driver_aware_actions``), or the work the agent is
+on when nobody is there (``change_work``): the person who asked through an agent cannot approve their own medium or
+high-risk change alone either. An agent gains nothing its asker lacks: a person who may not file a ticket may not ask
+for a change through one.
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
 from modules.policy.roles import workspace_has_permission
+from modules.tools.discovery.change_work import PROPOSE_CHANGE, WORK_PARAM
 from modules.tools.discovery.handlers_module_pages import role_of_user
 from services.changes.asking import OPTION, Ask, Asker, ask_for_change
 from services.changes.documents import MAX_WINDOW_SECONDS
@@ -26,9 +28,9 @@ from services.ticket_refs import by_ticket_number
 
 logger = logging.getLogger(__name__)
 
-ACTION = "platform_propose_change"
+ACTION = PROPOSE_CHANGE
 ASKS_PERMISSION = "missions:create"
-SERVER_KEYS = ("_agent_id", "_agent_name", "_driving_user_id", "_driving_super_admin", "_turn_id")
+SERVER_KEYS = ("_agent_id", "_agent_name", "_driving_user_id", "_driving_super_admin", "_turn_id", WORK_PARAM)
 NOT_ALLOWED = "The person you are working for may not ask for changes in this workspace."
 NOT_FILED = "The change could not be asked for just now, so nothing was filed. Try again in a moment."
 FILED = ("The change is asked for on ticket {ticket}. The Executor writes it next, then a person signs it on the "
@@ -63,7 +65,7 @@ def _asker(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Asker:
         role = role_of_user(db, workspace_id, person, super_admin)
         if role is None or not workspace_has_permission(role, ASKS_PERMISSION):
             raise ChangeProblem(403, NOT_ALLOWED)
-    return Asker(user_pk=person, agent_id=params.get("_agent_id"))
+    return Asker(user_pk=person, agent_id=params.get("_agent_id"), work=params.get(WORK_PARAM) or {})
 
 
 def _options(db: Session, workspace_id: UUID) -> Dict[str, Any]:

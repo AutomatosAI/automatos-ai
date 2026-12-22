@@ -6,7 +6,7 @@ hears it in the same turn; the Executor checks every one of them again.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Dict, List, Mapping, Optional
 
@@ -16,11 +16,11 @@ from core.models.change_proposals import ChangeExecutor, ChangeProposal
 from core.models.core import BoardTask
 from services.changes import states
 from services.changes.approvals import subject_of
+from services.changes.behind import behind_ticket, behind_work
 from services.changes.canonical import CanonicalError, canonical_text
 from services.changes.documents import DocumentError, require_params, require_paths, require_text, require_window
 from services.changes.executors import executor_for
 from services.changes.hello import template_named
-from services.changes.people import filer_of
 from services.changes.records import CONFLICT, NOT_FOUND, UNPROCESSABLE, ChangeProblem, audit, move, open_changes
 from services.ticket_numbers import ticket_number
 
@@ -53,10 +53,11 @@ class Ask:
 
 @dataclass(frozen=True)
 class Asker:
-    """Who asked: a person, or an agent and the person it was working for."""
+    """Who asked: a person, or an agent, the person in its conversation and the work it was on."""
 
     user_pk: Optional[int] = None
     agent_id: Optional[int] = None
+    work: Mapping[str, Any] = field(default_factory=dict)
 
     @property
     def name(self) -> str:
@@ -127,11 +128,12 @@ def _check_room(db: Session, workspace_id: Any, on_the_ticket: int, now: datetim
 
 
 def _person_behind(db: Session, asker: Asker, task: BoardTask) -> Optional[int]:
-    """Who may not approve it alone at medium or high risk: whoever asked, or, for an agent at work on a ticket with
-    nobody in the conversation, the person who filed that ticket."""
+    """Who may not approve it alone at medium or high risk: whoever asked. For an agent with nobody in the
+    conversation, that is who asked for the work it is on, else for the ticket the change is on."""
     if asker.user_pk is not None or asker.agent_id is None:
         return asker.user_pk
-    return filer_of(db, task)
+    behind = behind_work(db, task.workspace_id, asker.work)
+    return behind if behind is not None else behind_ticket(db, task)
 
 
 def ask_for_change(db: Session, workspace_id: Any, ask: Ask, asker: Asker, *, now: datetime) -> ChangeProposal:
