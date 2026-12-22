@@ -1,7 +1,7 @@
 """One agent's replies in rooms, for the agent page (PRD-291 §4.3, §4.11, D24, US-307; PRD-289 §5.5, D15).
 
 ``GET /api/rooms/replies`` (``agent_replies_page``): the messages the agent wrote in rooms, newest first, each
-``{"id", "room": {"id", "title"}, "createdAt", "excerpt"}``, with ``hasMore`` and ``nextBefore`` (a message id).
+``{"id", "room": {"id", "title"}, "createdAt", "excerpt", "parts"}``, with ``hasMore`` and ``nextBefore`` (a message id).
 
 * **Only from the rooms of this workspace the caller is an active member of,** whatever their role, as the asks read
   beside it (``services.rooms.ask_views``): the workspace, the membership, the agent, what counts as a reply and the
@@ -31,7 +31,7 @@ from core.models.rooms import CHAT_KIND_ROOM
 from core.utils.timestamps import utc_iso
 from services.rooms.ask_delivery import NOTE_ORIGIN
 from services.rooms.messages import AGENTS_ROLE
-from services.rooms.views import PREVIEW_MAX_CHARS, preview
+from services.rooms.views import PREVIEW_MAX_CHARS, message_parts_view, preview
 
 NOT_A_MESSAGE = "That is not a message's id."
 REPLY_EXCERPT_MAX_CHARS = PREVIEW_MAX_CHARS  # as long as the room list's preview of a room's latest message
@@ -79,7 +79,8 @@ def _cursor(before: Any) -> Optional[str]:
 
 def _row_view(row: Any) -> Dict[str, Any]:
     return {"id": str(row.id), "room": {"id": str(row.chat_id), "title": row.room_title},
-            "createdAt": utc_iso(row.created_at), "excerpt": preview(row.parts, REPLY_EXCERPT_MAX_CHARS)}
+            "createdAt": utc_iso(row.created_at), "excerpt": preview(row.parts, REPLY_EXCERPT_MAX_CHARS),
+            "parts": message_parts_view(row.parts)}
 
 
 def agent_replies_page(db: Any, workspace_id: Any, user_id: int, agent_id: int, *, limit: int,

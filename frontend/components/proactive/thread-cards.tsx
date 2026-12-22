@@ -49,6 +49,7 @@ import { SuggestionCard } from './suggestion-card'
 import { ThreadConnectApps, type ThreadConnectAppsProps } from './thread-connect-apps'
 import { ThreadModelKeys, type ThreadModelKeysProps } from './thread-model-keys'
 import { ThreadDashboardCard, type ThreadDashboardCardProps } from './thread-dashboard-card'
+import { ThreadGrillMe, type ThreadGrillMeProps } from './thread-grill-me'
 import { ThreadDeliverables, type ThreadDeliverablesProps } from './thread-deliverables'
 import { ThreadCalibration, type ThreadCalibrationProps } from './thread-calibration'
 import { ThreadReplyChips, type ThreadReplyChipsProps } from './thread-reply-chips'
@@ -75,6 +76,8 @@ export interface ThreadCardsProps {
   readonly deliverables?: ThreadDeliverablesProps
   /** PRD-300: the dashboard tile the reply drew, with its chat; none when it drew none. */
   readonly dashboardCard?: ThreadDashboardCardProps
+  /** PRD-306: the interview the reply asked, with its chat; none when it asked none. */
+  readonly grillMe?: ThreadGrillMeProps
 }
 
 function Aligned({ className, children }: { readonly className: string; readonly children: ReactNode }) {
@@ -136,8 +139,8 @@ export function BriefAndSuggestionCards({ brief, suggestionIds, className = ALIG
   )
 }
 
-/** A message's cards, its deliverable cards, its connect cards, its key cards, its dashboard tile, its calibration,
- * its follow-up lines, then its reply chips while it is the chat's newest; nothing when it carries none. */
+/** A message's cards, its deliverable cards, its connect cards, its key cards, its dashboard tile, its interview,
+ * its calibration, its follow-up lines, then its reply chips while it is the chat's newest; nothing when it carries none. */
 export function ThreadCards(props: ThreadCardsProps) {
   const {
     brief,
@@ -149,6 +152,7 @@ export function ThreadCards(props: ThreadCardsProps) {
     modelKeys,
     deliverables,
     dashboardCard,
+    grillMe,
   } = props
   return (
     <>
@@ -157,6 +161,7 @@ export function ThreadCards(props: ThreadCardsProps) {
       {connectApps ? <ThreadConnectApps {...connectApps} /> : null}
       {modelKeys ? <ThreadModelKeys {...modelKeys} /> : null}
       {dashboardCard ? <ThreadDashboardCard {...dashboardCard} /> : null}
+      {grillMe ? <ThreadGrillMe {...grillMe} /> : null}
       {calibration ? <ThreadCalibration {...calibration} /> : null}
       {followUps ? <FollowUpLines {...followUps} /> : null}
       {replyChips ? <ThreadReplyChips {...replyChips} /> : null}

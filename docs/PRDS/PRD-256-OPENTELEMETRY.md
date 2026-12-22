@@ -1,5 +1,7 @@
 # PRD-256: OpenTelemetry traces over OTLP
 
+> **Note:** Two merged PRDs share number `256`: `PRD-256-OPENTELEMETRY.md` (OpenTelemetry traces over OTLP) and `PRD-256-AUTO-RECEIPTS-GATES-CONTRACTS.md` (Auto receipts, gates, and tool contracts). Qualify references as "PRD-256 (OpenTelemetry)" or "PRD-256 (auto receipts)".
+
 **Status:** Complete, 9 Oct 2026. O1 (#1040), O2a (#1041), O2b (#1043, #1044), O3 (#1047), O4 (#1049), O5 (#1050), O6a (#1053) and O6b (#1095) merged; follow-ups in §10 · **Owner:** daarthur (issue #847; the scope and the answers to its questions are Gerard's, 5 Oct 2026) · **Written:** 7 Oct 2026
 **Type:** Extension. PRD-73 built metrics, structured logs and correlation IDs and deferred distributed tracing ("OpenTelemetry — future PRD"). This is that PRD, added on top of what's there.
 

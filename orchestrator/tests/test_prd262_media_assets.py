@@ -422,6 +422,7 @@ def test_a_media_assets_run_builds_and_publishes_no_other_image():
 def test_a_media_assets_run_never_replaces_or_waits_behind_a_queued_publish():
     assert IMAGES["concurrency"]["group"] == (
         "${{ github.workflow }}-${{ github.ref }}${{ inputs.media_assets && '-media-assets' || '' }}"
+        "${{ github.event_name == 'schedule' && '-schedule' || '' }}"
     )
 
 

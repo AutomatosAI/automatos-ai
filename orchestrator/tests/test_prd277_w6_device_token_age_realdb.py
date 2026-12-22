@@ -197,6 +197,9 @@ async def test_enrolling_the_same_phone_again_restarts_the_count(db_session, ins
     again = client.post(PAIR, json={"code": code, "platform": "ios", "install_id": phone.install_id})
 
     assert again.status_code == 200 and again.json()["device_id"] == str(phone.id)
+    re_enrolled = _row(db_session, phone.id)
+    assert datetime.fromisoformat(again.json()["expires_at"]) == re_enrolled.paired_at.astimezone(
+        timezone.utc) + timedelta(days=config.ENTERPRISE_DEVICE_TOKEN_MAX_AGE_DAYS)
     assert (await _resolve(again.json()["token"])).auth_type == device.DEVICE_AUTH_TYPE
     assert _status_of(db_session, phone.id) == "active" and not _revocations(db_session, install)
 

@@ -14,6 +14,9 @@ The dashboard card (13 Dec 2026): ``platform_show_dashboard_tile`` answers ``fro
 too (it never wrote that document, and it must not copy it back). The card does not ride the ``tool-data`` frame
 here: it is a part of the reply (``consumers/chatbot/turn_parts.py``), sent live once on the ``turn_parts`` frame and
 saved with the message.
+
+The interview card (PRD-306) goes the same way: ``platform_ask_interview`` answers ``frontend_data: {"grill_me_card":
+{...}}``, a part of the reply, and the model reads the answer without it.
 """
 from __future__ import annotations
 
@@ -22,6 +25,8 @@ from typing import Any, Callable, Dict, Mapping
 
 DRAFT_KEY = "dashboard_draft"
 CARD_KEY = "dashboard_card"
+INTERVIEW_KEY = "grill_me_card"  # modules.tools.execution.grill_me_card.CARD_KEY
+FOR_THE_SCREEN = (DRAFT_KEY, CARD_KEY, INTERVIEW_KEY)
 FRONTEND_DATA_KEY = "frontend_data"
 PLATFORM_PREFIX = "platform_"
 
@@ -64,7 +69,7 @@ def keeps_the_draft_from_the_model(format_for_llm: Callable[..., str]) -> Callab
     without its ``frontend_data``."""
     @functools.wraps(format_for_llm)
     def wrapped(result: Dict[str, Any], tool_name: str, *args: Any, **kwargs: Any) -> str:
-        for_the_screen = draft_of(result, tool_name) is not None or card_of(result, tool_name) is not None
+        for_the_screen = any(handed_over(result, tool_name, key) is not None for key in FOR_THE_SCREEN)
         if for_the_screen and FRONTEND_DATA_KEY in result:
             result = {key: value for key, value in result.items() if key != FRONTEND_DATA_KEY}
         return format_for_llm(result, tool_name, *args, **kwargs)

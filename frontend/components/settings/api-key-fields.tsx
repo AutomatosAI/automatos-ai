@@ -54,8 +54,12 @@ interface ProviderKeyFieldsProps {
   endpointId: string
   workspaceIdId: string
   endpointHint: string | null
-  /** "Endpoint", or "Address" for your own model server (PRD-285). */
+  /** "Endpoint", "Address" for your own model server (PRD-285), or "Region" for Bedrock (#1173). */
   endpointLabel: string
+  /** HTML input type: "url" (default) or "text" for an AWS region (#1173). */
+  endpointType?: 'text' | 'url'
+  /** Label the endpoint field optional when the provider defaults it (Bedrock's region, #1173). */
+  endpointOptional?: boolean
   /** Where the edition guards it, what the address must be (a public https:// one, PRD-285 §5.12); else null. */
   endpointNote: string | null
   endpoint: string
@@ -71,10 +75,12 @@ export function ProviderKeyFields(props: ProviderKeyFieldsProps) {
     <>
       {props.endpointHint && (
         <div className="space-y-2">
-          <Label htmlFor={props.endpointId}>{props.endpointLabel}</Label>
+          <Label htmlFor={props.endpointId}>
+            {props.endpointOptional ? `${props.endpointLabel} (optional)` : props.endpointLabel}
+          </Label>
           <Input
             id={props.endpointId}
-            type="url"
+            type={props.endpointType ?? 'url'}
             placeholder={props.endpointHint}
             value={props.endpoint}
             onChange={(e) => props.onEndpointChange(e.target.value)}

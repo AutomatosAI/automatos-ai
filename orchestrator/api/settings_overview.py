@@ -79,8 +79,9 @@ _MEMBER = require_workspace_permission(MEMBER_PERMISSION)
 def edition_facts() -> Dict[str, Any]:
     """What this install's edition offers, from ``editions.current()`` alone.
 
-    ``developer`` is the Developer group (API keys, Webhooks, Widget): the editions several people
-    share, where a product's server signs in with a server key (D20: hosted and enterprise, not local).
+    ``developer`` is Webhooks and Widget, the Developer group's sections but API keys: the editions several
+    people share (D20: hosted and enterprise, not local). API keys is on every edition (22 Dec 2026, the
+    maintainer's decision): a self-hosted install's CLI, MCP client or product server signs in with a server key.
     ``profile_editable`` is false where the sign-in provider owns a person's profile (``sign_in``
     names it: ``clerk`` shows its account panel, ``oidc`` is the organisation's own).
     """
@@ -123,7 +124,7 @@ SECTION_RULES: Mapping[str, SectionRule] = MappingProxyType({
     "auto": _ALL, "models": _ALL, "modules": _ALL, "themes": _ALL, "workspace-look": _ALL,
     "billing": SectionRule(MANAGER, "billing"),
     "channels": _ALL, "credentials": _MANAGERS, "voice": _ALL, "socials": _ALL,
-    "api-keys": SectionRule(MANAGER, "developer"),
+    "api-keys": _MANAGERS,
     "webhooks": SectionRule(MANAGER, "developer"),
     "widget": SectionRule(MANAGER, "developer"),
     "prompts": _OPERATOR, "limits": _OPERATOR, "logging": _OPERATOR, "blocked-actions": _OPERATOR,

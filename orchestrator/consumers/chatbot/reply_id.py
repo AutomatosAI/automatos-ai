@@ -8,6 +8,8 @@ report the reply (``POST /api/v1/reports``). So one wrapper on
 
 * chooses an id before the turn's first frame (``uuid4``, one per turn, never reused);
 * says it on the turn's ``chat-id`` frame as ``messageId``, beside ``chatId``;
+* says it again, as ``message_id``, beside a live interview card (PRD-306), whose answers are sent to the
+  message that holds it (``PATCH /api/chat/messages/{message_id}/interviews/{card_id}``);
 * saves the turn's reply under it: the turn's assistant ``save_message`` that carries a
   ``context_trace`` (the save ``turn_timing`` times), and only the first such save.
 
@@ -26,8 +28,12 @@ import functools
 import uuid
 from typing import Any, AsyncGenerator, Callable, Mapping, Optional
 
+from modules.tools.execution.grill_me_card import GRILL_ME_CARD_PART  # stdlib only
+
 ASSISTANT_ROLE = "assistant"
 REPLY_TRACE_FIELD = "context_trace"
+LIVE_PARTS = "turn_parts"           # consumers.chatbot.turn_parts.LIVE_KEY
+LIVE_MESSAGE_ID = "message_id"
 
 Stream = Callable[..., AsyncGenerator[Any, None]]
 
@@ -50,8 +56,15 @@ def is_the_reply(kwargs: Mapping[str, Any]) -> bool:
     return kwargs.get("role") == ASSISTANT_ROLE and REPLY_TRACE_FIELD in kwargs
 
 
+def holds_an_interview(data: Any) -> bool:
+    """Whether a ``tool-data`` frame's data carries a live interview card (PRD-306)."""
+    parts = data.get(LIVE_PARTS) if isinstance(data, Mapping) else None
+    return any(isinstance(part, Mapping) and part.get("type") == GRILL_ME_CARD_PART for part in parts or ())
+
+
 class _ReplyFrames:
-    """The turn's stream handler: the service's own, except that its ``chat-id`` frame names the reply."""
+    """The turn's stream handler: the service's own, except that its ``chat-id`` frame, and a live
+    interview card's frame, name the reply."""
 
     def __init__(self, handler: Any, reply: _Reply) -> None:
         self._handler = handler
@@ -62,6 +75,10 @@ class _ReplyFrames:
 
     def format_aisdk_chat_id(self, chat_id: str, message_id: Optional[str] = None) -> str:
         return self._handler.format_aisdk_chat_id(chat_id, message_id=message_id or str(self._reply.id))
+
+    def format_aisdk_tool_data(self, data: Any, *args: Any, **kwargs: Any) -> str:
+        named = {**data, LIVE_MESSAGE_ID: str(self._reply.id)} if holds_an_interview(data) else data
+        return self._handler.format_aisdk_tool_data(named, *args, **kwargs)
 
 
 class _ReplyChats:

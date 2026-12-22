@@ -358,7 +358,7 @@ def byok_endpoint(provider_name: str, workspace_id: Any) -> Optional[str]:
 
     db = SessionLocal()
     try:
-        resolved = _byok_key(db, provider_name, workspace_id)
+        resolved = _own_key(db, provider_name, workspace_id)
     finally:
         db.close()
     if isinstance(resolved, OwnKeyLookupFailed) and _stays_with_the_workspaces_choice(provider_name, "its address"):

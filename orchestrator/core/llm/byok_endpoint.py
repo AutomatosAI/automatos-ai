@@ -22,6 +22,7 @@ Azure private endpoint, or a model server on the same machine, is private on pur
 from __future__ import annotations
 
 import logging
+import re
 from contextlib import contextmanager
 from dataclasses import replace
 from typing import Any, Dict, Iterator, Optional
@@ -42,6 +43,10 @@ QUERY_REFUSED = "The address can't have a ? or # part. Put the key in the key fi
 # PRD-285 §5.12: your own model server's one sentence for an address the guard refuses at save; the
 # reason (how the name resolved, and into which range) goes to the server log only.
 OWN_ADDRESS_REFUSED = "The address can't be used: this install calls only a public https:// address it can look up."
+# #1173: Bedrock stores an AWS region name (never a URL) in ``base_url``; reject anything else to prevent host injection.
+_AWS_REGION_RE = re.compile(r"\A(?:[a-z]{2}|eusc)(-[a-z]+)+-[0-9]+\Z")
+MAX_AWS_REGION_LENGTH = 32
+INVALID_AWS_REGION = "Enter a valid AWS region, e.g. eu-west-1 or us-east-1."
 
 
 class EndpointRefused(ValueError):
@@ -66,21 +71,43 @@ def endpoint_required(provider: Optional[str], guarded: Optional[bool] = None) -
     On saas the env endpoint belongs to the platform, never to a workspace, so the
     key needs its own. Self-hosted, the install's own endpoint for the provider
     (``providers.install_endpoint``: Azure's ``AZURE_OPENAI_ENDPOINT``, your own model
-    server's ``OWN_MODEL_BASE_URL``) can stand in.
+    server's ``OWN_MODEL_BASE_URL``) can stand in. An AWS region (Bedrock, #1173) is
+    always optional so existing keys keep defaulting to ``AWS_REGION`` or ``us-east-1``.
     """
-    if not takes_endpoint(provider):
+    spec = providers.get_spec(provider)
+    if not (spec and spec.endpoint_placeholder):
+        return False
+    if spec.endpoint_form == providers.ENDPOINT_AWS_REGION:
         return False
     return _guarded(guarded) or not providers.install_endpoint(provider)
 
 
+def _clean_aws_region(raw: Optional[str]) -> Optional[str]:
+    """Validate and lower-case an AWS region name (#1173); never treated as a URL."""
+    if raw is None:
+        return None
+    if "\r" in raw or "\n" in raw:
+        raise EndpointRefused(INVALID_AWS_REGION)
+    region = raw.strip(" \t").lower()
+    if not region:
+        return None
+    if len(region) > MAX_AWS_REGION_LENGTH or not _AWS_REGION_RE.fullmatch(region):
+        raise EndpointRefused(INVALID_AWS_REGION)
+    return region
+
+
 def clean_endpoint(provider: Optional[str], raw: Optional[str], guarded: Optional[bool] = None) -> Optional[str]:
     """The endpoint to store with a key, normalised by the provider's ``endpoint_form``: Azure's
-    to its v1 base URL, any other kept as typed (PRD-285 §5.2); None when blank.
+    to its v1 base URL, Bedrock's to a validated lower-case AWS region (#1173), any other kept
+    as typed (PRD-285 §5.2); None when blank.
 
-    Raises ``EndpointRefused`` for a provider that takes no endpoint, a URL with a credential
-    in it or with no host, or (where the edition guards it) one the server may not call, in a
-    sentence that calls it by the provider's own word (``providers.endpoint_noun``).
+    Raises ``EndpointRefused`` for a provider that takes no endpoint, an invalid region, a URL
+    with a credential in it or with no host, or (where the edition guards it) one the server may
+    not call, in a sentence that calls it by the provider's own word (``providers.endpoint_noun``).
     """
+    spec = providers.get_spec(provider)
+    if spec is not None and spec.endpoint_form == providers.ENDPOINT_AWS_REGION:
+        return _clean_aws_region(raw)
     text = (raw or "").strip()
     if not text:
         return None
