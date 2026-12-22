@@ -185,3 +185,76 @@ def test_locked_rows_reads_only_the_callers_workspace(db, owner, shop):
     assert list(locked_rows(db, owner.workspace_id, [(dashboard_id, "orders_0")])) == [(dashboard_id, "orders_0")]
     assert locked_rows(db, other_ws, [(dashboard_id, "orders_0")]) == {}
     assert locked_rows(db, owner.workspace_id, []) == {}
+
+
+# --------------------------------------------------------------------------- two sessions at once
+
+
+def _version(db, ws, dashboard_id, feeds, earlier=None):
+    """A shown version of ``feeds`` (the one shown before it replaced) and its feed rows, as a save stores them."""
+    from core.models.module_host import PAGE_REPLACED, PAGE_SHOWN
+    from services.a2ui_pages.document import digest_of
+    from services.dashboards.access import dashboard_key
+    from services.dashboards.feed_rows import follow_shown
+    from services.dashboards.feeds.definition import checked_feed
+    from services.page_documents import store
+    from tests import helpers_prd300_dashboards as d
+
+    document = d.document(feeds)
+    if earlier is not None:
+        store.retire(db, earlier, PAGE_REPLACED, decided_by=None)
+    store.add_row(db, dashboard_key(ws, dashboard_id), document=document, default_digest=digest_of(document),
+                  status=PAGE_SHOWN, note=None, created_by=None)
+    follow_shown(db, ws, dashboard_id, [checked_feed(key, definition) for key, definition in feeds.items()])
+
+
+def test_a_realignment_waits_for_a_save_in_hand_and_keeps_the_rows_it_made(test_engine, monkeypatch):
+    """Two connections, so the locks are what decide; the rows are committed, and removed after."""
+    import threading
+    import time
+    import uuid
+
+    from sqlalchemy import text
+    from sqlalchemy.orm import Session
+
+    from core.models.dashboards import Dashboard, DashboardFeedValue
+    from services.dashboards.access import dashboard_key, dashboard_row
+    from services.page_documents import store
+
+    monkeypatch.setattr(config, "AUTH_EDITION", "local")
+    ws, done = uuid.uuid4(), threading.Event()
+    with Session(test_engine) as db:
+        db.execute(text("INSERT INTO workspaces (id, name) VALUES (:w, 'prd300-lock-order')"), {"w": ws})
+        dashboard = Dashboard(workspace_id=ws, title="Race", audience="managers")
+        db.add(dashboard)
+        db.flush()
+        dashboard_id = dashboard.id
+        _version(db, ws, dashboard_id, {"first": r.orders_feed("Shop", "SHOP_LIST_ORDERS")})
+        db.commit()
+
+    def realign():
+        with Session(test_engine) as other:
+            feed_realign.realign(other, ws, dashboard_id, MOMENT)
+        done.set()
+
+    try:
+        with Session(test_engine) as saving:
+            assert dashboard_row(saving, ws, dashboard_id, locked=True) is not None
+            shown = store.locked_live_rows(saving, dashboard_key(ws, dashboard_id)).shown
+            _version(saving, ws, dashboard_id, {"second": r.orders_feed("Shop", "SHOP_LIST_ORDERS")}, shown)
+            thread = threading.Thread(target=realign)
+            thread.start()
+            time.sleep(0.5)
+            waited = not done.is_set()
+            saving.commit()
+        thread.join(timeout=20)
+        with Session(test_engine) as db:
+            keys = {row.feed_key for row in db.query(DashboardFeedValue).filter_by(dashboard_id=dashboard_id)}
+        assert waited and done.is_set()
+        assert keys == {"second"}
+    finally:
+        with Session(test_engine) as db:
+            db.execute(text("DELETE FROM page_documents WHERE workspace_id = :w"), {"w": ws})
+            db.execute(text("DELETE FROM dashboards WHERE workspace_id = :w"), {"w": ws})
+            db.execute(text("DELETE FROM workspaces WHERE id = :w"), {"w": ws})
+            db.commit()

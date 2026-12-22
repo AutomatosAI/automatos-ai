@@ -92,16 +92,24 @@ def check_author_known(caller: PageCaller) -> None:
         raise PageProblem(FORBIDDEN, NO_PERSON_CHANGES)
 
 
-def find_dashboard(db: Session, caller: PageCaller, dashboard_id: Any, locked: bool = False) -> Dashboard:
-    """The dashboard ``dashboard_id`` of the caller's workspace; 404 when there is none (or the id is no id).
-    ``locked`` reads its row again from the database and locks it until the caller's transaction ends."""
+def dashboard_row(db: Session, workspace_id: Any, dashboard_id: Any, locked: bool = False) -> Optional[Dashboard]:
+    """The dashboard ``dashboard_id`` of ``workspace_id``, or None (or the id is no id). ``locked`` reads its row
+    again from the database and locks it ``FOR NO KEY UPDATE`` until the transaction ends: the one lock every
+    writer of a dashboard, its versions or its feed rows takes first (module docstring; the timers' realignment
+    takes it too, ``feed_realign``)."""
     wanted = as_uuid(dashboard_id)
-    found = None
-    if wanted is not None and caller.workspace_id is not None:
-        query = db.query(Dashboard).filter(Dashboard.workspace_id == caller.workspace_id, Dashboard.id == wanted)
-        if locked:
-            query = query.with_for_update(key_share=True).populate_existing()
-        found = query.first()
+    if wanted is None or workspace_id is None:
+        return None
+    query = db.query(Dashboard).filter(Dashboard.workspace_id == workspace_id, Dashboard.id == wanted)
+    if locked:
+        query = query.with_for_update(key_share=True).populate_existing()
+    return query.first()
+
+
+def find_dashboard(db: Session, caller: PageCaller, dashboard_id: Any, locked: bool = False) -> Dashboard:
+    """The dashboard ``dashboard_id`` of the caller's workspace (``dashboard_row``); 404 when there is none (or the
+    id is no id)."""
+    found = dashboard_row(db, caller.workspace_id, dashboard_id, locked)
     if found is None:
         raise PageProblem(NOT_FOUND, NO_DASHBOARD)
     return found
@@ -149,6 +157,7 @@ def touch(dashboard: Dashboard, caller: PageCaller) -> None:
 
 __all__ = [
     "DASHBOARD_PAGE", "MEMBER_PERMISSION", "NOT_A_MANAGER", "NO_DASHBOARD", "NO_PERSON_CHANGES", "as_uuid",
-    "check_author_known", "check_manager", "dashboard_key", "dashboard_to_change", "find_dashboard", "key_of",
+    "check_author_known", "check_manager", "dashboard_key", "dashboard_row", "dashboard_to_change", "find_dashboard",
+    "key_of",
     "managed_dashboard", "manages", "may_open", "needs_approval", "now", "opened_dashboard", "touch",
 ]

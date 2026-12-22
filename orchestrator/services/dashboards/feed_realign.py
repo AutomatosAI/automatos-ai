@@ -5,14 +5,19 @@ the shown version or whose definition changed. It commits its claim first, so it
 such dashboard is realigned here in a transaction of its own, taking its locks in the one order every writer of a
 dashboard's rows uses:
 
-1. the dashboard's row (a save, a refresh and an approval take it first; the timers do not need it);
-2. the dashboard's live ``page_documents`` rows (``store.locked_live_rows``);
+1. the dashboard's row, ``FOR NO KEY UPDATE`` (``access.dashboard_row``, as ``access.dashboard_to_change`` takes
+   it for a save, a restore, an approval, a refresh and a delete);
+2. the dashboard's ``page_documents`` rows (``store.locked_live_rows``; a delete locks every version);
 3. its ``dashboard_feed_values`` rows, ordered by ``feed_key`` (``feed_rows.rows_of(..., for_update=True)``);
-   across dashboards, by ``(dashboard_id, feed_key)``.
+   across dashboards, by ``(dashboard_id, feed_key)`` (``feed_rows.locked_rows``).
 
-The shown version is read again under the page lock, so a save that committed meanwhile is the one followed. A
-timer that held feed rows while it waited for the others of the same dashboard could wait on a save that held
-those and waited on the timer's; locking in this order, nobody waits on a lock while holding a later one.
+A writer may leave a step out (a refresh takes no page row, a pause and a purge take only feed rows), never take
+them in another order. The realignment waits on the dashboard's row first, in the queue every save of it joins, so
+it reads the page rows only once a save in hand has committed: the shown version it then reads is the one that
+save left. (Reading the page rows while a save held them would, once the save committed, find the old shown row
+replaced and miss the new one, which the statement's snapshot does not hold, and so delete every feed row the save
+had just made.) A dashboard gone meanwhile is left alone: its rows went with it. Locking in this order, nobody
+waits on a lock while holding a later one.
 """
 from __future__ import annotations
 
@@ -23,7 +28,7 @@ from typing import Any, Iterable, Tuple
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
-from services.dashboards.access import dashboard_key
+from services.dashboards.access import dashboard_key, dashboard_row
 from services.dashboards.feed_rows import follow_shown
 from services.dashboards.shown import checked_only, feeds_by_key
 from services.page_documents import store
@@ -34,9 +39,12 @@ DashboardRef = Tuple[Any, Any]  # (workspace_id, dashboard_id)
 
 
 def realign(db: Session, workspace_id: Any, dashboard_id: Any, now: datetime) -> None:
-    """Lock the dashboard's live page rows, then its feed rows, and bring the feed rows in line with the shown
-    version read under that lock (``feed_rows.follow_shown``; a stored feed that no longer passes its check keeps
-    its row); commit."""
+    """Lock the dashboard's row, then its live page rows, then its feed rows, and bring the feed rows in line with
+    the shown version read under those locks (``feed_rows.follow_shown``; a stored feed that no longer passes its
+    check keeps its row); commit. A dashboard that is gone is left alone."""
+    if dashboard_row(db, workspace_id, dashboard_id, locked=True) is None:
+        db.commit()
+        return
     shown = store.locked_live_rows(db, dashboard_key(workspace_id, dashboard_id)).shown
     feeds = feeds_by_key(shown.document if shown is not None else None)
     refused = [key for key, feed in feeds.items() if isinstance(feed, str)]
