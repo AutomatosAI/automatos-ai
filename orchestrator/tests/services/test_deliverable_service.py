@@ -539,7 +539,7 @@ class TestApplyRetention:
     def test_heartbeat_targets_agent_reports(self):
         db = MagicMock()
         result_mock = MagicMock()
-        result_mock.fetchall.return_value = [MagicMock(id=uuid4()) for _ in range(3)]
+        result_mock.scalars.return_value.all.return_value = [uuid4() for _ in range(3)]
         db.execute.return_value = result_mock
 
         svc = DeliverableService(db, WORKSPACE_ID)
@@ -547,15 +547,15 @@ class TestApplyRetention:
 
         assert out["success"] is True
         assert out["pruned"] == 3
-        sql = str(db.execute.call_args[0][0])
-        assert "agent_reports" in sql
-        assert "heartbeat_result_id IS NOT NULL" in sql
+        found, deleted = str(db.execute.call_args_list[0][0][0]), str(db.execute.call_args_list[-1][0][0])
+        assert "FROM agent_reports" in found and "heartbeat_result_id IS NOT NULL" in found
+        assert "UPDATE agent_reports SET deleted_at" in deleted
         db.commit.assert_called_once()
 
     def test_non_heartbeat_targets_deliverables(self):
         db = MagicMock()
         result_mock = MagicMock()
-        result_mock.fetchall.return_value = []
+        result_mock.scalars.return_value.all.return_value = []
         db.execute.return_value = result_mock
 
         svc = DeliverableService(db, WORKSPACE_ID)
