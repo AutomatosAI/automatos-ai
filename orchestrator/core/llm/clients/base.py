@@ -62,6 +62,7 @@ class LLMProvider(Enum):
 class EmbeddingProvider(Enum):
     """Supported embedding providers"""
     OPENAI = "openai"
+    AZURE = "azure"  # Microsoft Foundry over the v1 route (#1174)
     GOOGLE = "google"
     COHERE = "cohere"
     HUGGINGFACE_LOCAL = "huggingface_local"
@@ -223,6 +224,8 @@ class EmbeddingConfig:
     api_key: Optional[str] = None
     base_url: Optional[str] = None
     cache_dir: Optional[str] = "./model_cache"  # For local models
+    endpoint_from_key: bool = False  # base_url is a workspace key's own endpoint: user input (#873)
+    workload_identity: bool = False  # Entra / role-based auth on the install endpoint (#1174)
 
 
 @dataclass
