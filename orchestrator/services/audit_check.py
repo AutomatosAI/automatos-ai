@@ -147,9 +147,9 @@ class _Chain:
         self.mine = (AuditReceipt.workspace_id.is_(None) if workspace_id is None else AuditReceipt.workspace_id == workspace_id)
         receipts = db.query(AuditReceipt).filter(self.mine, AuditReceipt.kind.in_((ROWS_EXPIRED, SEALS_EXPIRED))).all()
         self.receipts = [receipt for receipt in receipts if self._is_the_apps(receipt)]
-        self.start = max((each for each in map(_seals_gone, self.receipts) if each), default=None)
+        self.start = max((each for each in map(seals_gone, self.receipts) if each), default=None)
         self.no_start = self.start is None and any(r.kind == SEALS_EXPIRED for r in receipts)
-        self.expired = _Ranges(self.receipts)
+        self.expired = ExpiredRows(self.receipts)
 
     def _seals(self) -> Any:
         return self.db.query(AuditSeal).filter(in_chain(self.workspace_id))
@@ -287,7 +287,7 @@ def _rows_gone(receipt: AuditReceipt) -> List[Tuple[int, int]]:
             and all(isinstance(end, int) for end in each)] if isinstance(ids, list) else []
 
 
-def _seals_gone(receipt: AuditReceipt) -> Optional[Tuple[int, str]]:
+def seals_gone(receipt: AuditReceipt) -> Optional[Tuple[int, str]]:
     """The number and hash that the first seal should follow, if the receipt says so."""
     if receipt.kind != SEALS_EXPIRED or not isinstance(receipt.body, Mapping):
         return None
@@ -295,7 +295,7 @@ def _seals_gone(receipt: AuditReceipt) -> Optional[Tuple[int, str]]:
     return (through, said) if isinstance(through, int) and isinstance(said, str) else None
 
 
-class _Ranges:
+class ExpiredRows:
     """The row numbers that some receipts say have expired."""
 
     def __init__(self, receipts: Iterable[AuditReceipt]) -> None:
@@ -307,4 +307,4 @@ class _Ranges:
 
 
 __all__ = ["ANCHORED_SEAL_GONE", "ANCHOR_ALTERED", "CLOSED_BUT_HERE", "MAX_LISTED", "MISSING", "RECEIPT_KEY_UNKNOWN", "SEAL_ALTERED", "SEAL_KEY_UNKNOWN",
-           "SEAL_MISSING", "SEAL_NOT_SIGNED", "CheckRunning", "Report", "chains", "check_chain", "snapshot"]
+           "SEAL_MISSING", "SEAL_NOT_SIGNED", "CheckRunning", "ExpiredRows", "Report", "chains", "check_chain", "seals_gone", "snapshot"]

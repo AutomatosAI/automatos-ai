@@ -299,7 +299,9 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # prd313_w2_audit_seals_20261222 — an index for the history of one thing in the audit log
 # 2026-12-22 (PRD-313 US-303): prd313_w3_legal_holds_20261222 chains onto
 # prd313_w3_audit_resource_20261222 — legal_holds, waiting_erasures and audit_windows
-EXPECTED_HEAD = "prd313_w3_legal_holds_20261222"
+# 2026-12-22 (PRD-313 US-401): prd313_w4_feed_readers_20261222 chains onto
+# prd313_w3_legal_holds_20261222 — audit_feed_readers, how far each reader of the audit log got
+EXPECTED_HEAD = "prd313_w4_feed_readers_20261222"
 
 
 def _literal(node: ast.AST):

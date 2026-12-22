@@ -24,6 +24,7 @@ from typing import Any, Dict, List, Optional
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from core.workspaces.audit import AuditService
 from core.workspaces.audit_maintenance import ERASURE, maintenance
 from core.workspaces.audit_receipts import PERSON_ERASED, WORKSPACE_CLOSED, give_receipt, refuse_unsigned
 from core.workspaces.audit_signing import ACTOR_PART, CONTENT_PART, mark
@@ -39,6 +40,8 @@ logger = logging.getLogger(__name__)
 # A workspace may have rows a moment before it is saved itself.
 _SETTLED = timedelta(days=1)
 STILL_A_MEMBER = "still_a_member"
+ROWS_EMPTIED = "audit:person_erased"
+_WORKSPACE_IS_HERE = text("SELECT 1 FROM workspaces WHERE id = CAST(CAST(:ws AS text) AS uuid)")
 _COUNTS = ("rows_they_made", "rows_that_named_them", "rows_held")
 _PEOPLE_A_DAY = 100  # each is one read of the whole log
 
@@ -188,12 +191,16 @@ def _forget(db: Session, who: Named, workspace_id: Any, reference: str) -> Dict[
 
 
 def _empty_both(db: Session, making: _Rows, naming: _Rows, reference: str) -> Dict[str, int]:
-    """With one receipt for each workspace that had such a row."""
+    """With one receipt for each workspace that had such a row, and an entry in its log, so that whoever keeps a copy of
+    the log (``services.audit_feed``) hears of it (GDPR Art. 19). Neither says who it was, or which rows."""
     with maintenance(db, ERASURE):
         made, named = _empty(db, _FORGET_WHO, making), _empty(db, _FORGET_WHAT, naming)
     for workspace in {*made, *named}:
-        give_receipt(db, PERSON_ERASED, workspace, reference=reference, rows_they_made=made[workspace],
-                     rows_that_named_them=named[workspace])
+        counts = {"rows_they_made": made[workspace], "rows_that_named_them": named[workspace]}
+        give_receipt(db, PERSON_ERASED, workspace, reference=reference, **counts)
+        if db.execute(_WORKSPACE_IS_HERE, {"ws": str(workspace) if workspace else None}).first() is not None:
+            AuditService(db).add(workspace, None, ROWS_EMPTIED, actor_type="system", resource_type="audit_log",
+                                 details={"reference": reference, **counts})
     return {"rows_they_made": made.total(), "rows_that_named_them": named.total()}
 
 

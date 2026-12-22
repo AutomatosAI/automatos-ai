@@ -175,6 +175,7 @@ _NOT_MOVED = (
     not_moved("audit_receipts", "What this install kept when its own audit rows went."),
     not_moved("legal_holds", "Holds on this install's own audit rows. The target's log starts anew, and so do its holds."),
     not_moved("waiting_erasures", "Erasures of this install's data that wait for a legal hold here."),
+    not_moved("audit_feed_readers", "How far a reader of this install's own audit log got."),
     not_moved("audit_windows", "How long this install keeps its own audit rows."),
     not_moved("permission_bypass_log", _TELEMETRY),
     not_moved("error_events", _TELEMETRY),

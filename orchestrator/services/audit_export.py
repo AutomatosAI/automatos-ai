@@ -110,7 +110,7 @@ def write_export(db: Session, workspace_id: Any, since: Optional[datetime], unti
         archive.add("README.txt", [README])
         archive.add("check_audit_export.py", [_SCRIPT.read_text(encoding="utf-8")])
         archive.add("audit_canonical.py", [Path(audit_canonical.__file__).read_text(encoding="utf-8")])
-        archive.add("rows.jsonl", _lines(_as_kept(row) for row in rows.read()))
+        archive.add("rows.jsonl", _lines(as_kept(row) for row in rows.read()))
         archive.add("rows.csv", _csv(rows))
         elsewhere: List[int] = []
         archive.add("seals.jsonl", _lines(_sealed(db, seal, rows.ids, elsewhere) for seal in seals))
@@ -220,10 +220,14 @@ def _outside(db: Session, workspace_id: Any, ids: Sequence[int]) -> Iterator[Dic
 def _receipts(db: Session, workspace_id: Any) -> Iterator[Dict[str, Any]]:
     kept = db.query(AuditReceipt).filter(AuditReceipt.workspace_id == workspace_id, AuditReceipt.kind.in_((ROWS_EXPIRED, SEALS_EXPIRED)))
     for each in kept.order_by(AuditReceipt.created_at, AuditReceipt.id):
-        yield {name: _plain(getattr(each, name)) for name in ("id", "kind", "workspace_id", "body", "created_at", "key_id", "signature")}
+        yield receipt_as_kept(each)
 
 
-def _as_kept(row: AuditLog) -> Dict[str, Any]:
+def receipt_as_kept(receipt: AuditReceipt) -> Dict[str, Any]:
+    return {name: _plain(getattr(receipt, name)) for name in ("id", "kind", "workspace_id", "body", "created_at", "key_id", "signature")}
+
+
+def as_kept(row: AuditLog) -> Dict[str, Any]:
     return {column.name: _plain(getattr(row, column.name)) for column in AuditLog.__table__.columns}
 
 

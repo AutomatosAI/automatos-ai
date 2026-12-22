@@ -42,6 +42,14 @@ describe('the audit log\'s state', () => {
     expect(lines).toEqual(expect.arrayContaining(['2 legal holds', '1 erasure waits', 'Not checked yet']))
   })
 
+  it('says who reads the feed, and who is behind', () => {
+    const feed = { name: 'Monitoring', read_at: '2026-12-22T11:58:00Z', more_since: '2026-12-22T11:59:00Z' }
+    expect(wrong({ feeds: [feed, { ...feed, more_since: null }] })).toEqual([])
+    expect(auditStateLines({ ...good, feeds: [feed] }, NOW).map((line) => line.text)).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^“Monitoring” read the feed /)]))
+    expect(wrong({ feeds: [{ ...feed, more_since: '2026-12-20T11:59:00Z' }] })[0]).toMatch(/^“Monitoring” has not read entries since /)
+  })
+
   it('checks the log now, and reads its state again', async () => {
     api.get.mockResolvedValue(good)
     api.post.mockResolvedValue({ intact: false })
@@ -57,5 +65,6 @@ describe('the audit log\'s state', () => {
     const read = { action: 'audit:read', details: { filters: { thing: 'agent:13', actor_type: 'user' } } } as unknown as AuditLogRow
     expect(detailSummary(read)).toBe('History of agent:13. Filtered by actor type')
     expect(detailSummary({ ...read, details: { filters: {} } })).toBe('')
+    expect(detailSummary({ ...read, details: { feed: true } })).toBe('The feed, every entry')
   })
 })

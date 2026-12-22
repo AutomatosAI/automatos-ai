@@ -90,6 +90,35 @@ within an hour are one reading. A check (`audit:checked`) and an export (`audit:
 that cannot be recorded is not given; a reading is, and counts as an entry that could not be written. Somebody who
 reads the database itself leaves nothing here.
 
+## Send it to your monitoring
+
+`GET /api/v1/governance/audit/feed` gives the workspace's entries in the order they were sealed, for a monitoring
+system or a store that cannot be changed. An admin makes a server key for it under Settings, API keys, with the scope
+"Audit log: Read" and no other. That key can read the feed and nothing else.
+
+```bash
+curl -H "Authorization: Bearer $AUDIT_FEED_KEY" "$AUTOMATOS_URL/api/v1/governance/audit/feed?limit=500&after=$CURSOR"
+```
+
+- `rows` are the entries as they are kept. People and agents are numbers, not names. `next` is the cursor: save it once
+  you have saved the rows, and send it as `after` the next time. Leave `after` out to start from the oldest entry.
+- While `more` is true, ask again at once, also when `rows` is empty. After that, once a minute is enough: that is how
+  often new entries are sealed. An entry that was saved late comes in a later seal, so none is missed.
+- `removed` says how many of the entries before `next` were too old to keep and went before you read them, with the
+  signed receipts. `missing` counts those that are gone with no receipt: check the log.
+- Status 409 means that the cursor is from another log, for example because the database was put back from a backup.
+  Start again without `after`, and leave out what you have by `event_id`.
+
+The line above the log names each key that reads the feed, and says when one is more than a day behind.
+
+What the reader has is a copy, and it holds personal data. **An erasure here does not reach it.** It leaves an entry,
+`audit:person_erased`, that comes through the feed and says how many entries were emptied, and never whose. When you
+get one, read the feed again from the oldest entry and replace what you have by `event_id`: what was erased comes empty
+(GDPR Art. 17 and 19). A store that cannot be changed cannot do this. Before you send the log to one, decide how long it
+keeps the entries, and on what ground.
+
+The install's operator gets the entries that belong to no workspace from `GET /api/admin/audit/feed`, in the same form.
+
 ## Keep an anchor
 
 An anchor is a small signed list: the newest seal of each workspace. It holds workspace ids, numbers and hashes, and

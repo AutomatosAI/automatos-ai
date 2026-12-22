@@ -8,15 +8,17 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Mapping, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
-from sqlalchemy import cast, exists, func, select
+from sqlalchemy import and_, cast, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
+from core.models.sdk_api_keys import SdkApiKey
 from core.workspaces import audit_failures
 from core.workspaces.audit import AuditLog, AuditService
 from core.workspaces.audit_actor import acting
+from core.workspaces.audit_feed_readers import AuditFeedReader
 from core.workspaces.audit_seals import AuditSeal, AuditSealRow, in_chain
 from core.workspaces.legal_holds import LegalHold, WaitingErasure
 from services.audit_check import CheckRunning, chains, check_chain, snapshot
@@ -49,7 +51,25 @@ def state(db: Session, workspace_id: Any) -> Dict[str, Any]:
         "holds": holds,
         "waiting": waiting,
         "retention_days": Windows(db, now).of(workspace_id),
+        "feeds": _feeds(db, workspace_id, now),
     }
+
+
+def _feeds(db: Session, workspace_id: Any, now: datetime) -> List[Dict[str, Any]]:
+    """Each key that reads the feed, unless it was revoked: when it last did, and since when there is more for it."""
+    readers = (db.query(AuditFeedReader, SdkApiKey.name).join(SdkApiKey, SdkApiKey.id == AuditFeedReader.api_key_id)
+               .filter(AuditFeedReader.workspace_id == workspace_id, SdkApiKey.is_active.is_(True),
+                       or_(SdkApiKey.expires_at.is_(None), SdkApiKey.expires_at > now)).order_by(SdkApiKey.name))
+    return [{"name": name, "read_at": _iso(reader.read_at), "more_since": _iso(_first_unread(db, workspace_id, reader))}
+            for reader, name in readers]
+
+
+def _first_unread(db: Session, workspace_id: Any, reader: AuditFeedReader) -> Optional[datetime]:
+    after = AuditSeal.number > reader.seal
+    if reader.row_id is not None:  # it stopped inside this one
+        after = or_(after, AuditSeal.number == reader.seal)
+    return (db.query(AuditSeal.created_at).filter(and_(in_chain(workspace_id), AuditSeal.rows > 0, after))
+            .order_by(AuditSeal.number).limit(1).scalar())
 
 
 def _iso(moment: Optional[datetime]) -> Optional[str]:
@@ -119,14 +139,23 @@ def check_those_due(db: Session) -> Dict[str, int]:
 
 def record_read(db: Session, workspace_id: Any, filters: Filters) -> None:
     """Keep that the caller read the log, and what they looked for."""
-    asked, actor = _asked(filters), acting(db)
+    _record(db, workspace_id, {"filters": _asked(filters)})
+
+
+def record_feed_read(db: Session, workspace_id: Any) -> None:
+    """Keep that the caller read the feed, which gives every row. One that asks each minute leaves a row an hour."""
+    _record(db, workspace_id, {"feed": True})
+
+
+def _record(db: Session, workspace_id: Any, what: Dict[str, Any]) -> None:
+    actor = acting(db)
     since = in_utc(datetime.now(timezone.utc) - ONE_READING)
     same = select(AuditLog.id).where(
         AuditLog.workspace_id == workspace_id, AuditLog.created_at >= since, AuditLog.action == READ,
         AuditLog.user_id.is_not_distinct_from(actor.user_id), AuditLog.actor_type == actor.actor_type,
-        AuditLog.details.contains(dict(actor.details)), AuditLog.details["filters"] == cast(asked, JSONB))
+        AuditLog.details.contains(dict(actor.details)), *(AuditLog.details[name] == cast(value, JSONB) for name, value in what.items()))
     if db.execute(same.limit(1)).first() is None:
-        AuditService(db).log(workspace_id, None, READ, resource_type=AUDIT_LOG, details={"filters": asked})
+        AuditService(db).log(workspace_id, None, READ, resource_type=AUDIT_LOG, details=what)
 
 
 def _asked(filters: Filters) -> Dict[str, Any]:
@@ -139,4 +168,4 @@ def _asked(filters: Filters) -> Dict[str, Any]:
     return {name: value for name, value in asked.items() if value}
 
 
-__all__ = ["CHECKED", "EXPORTED", "READ", "check", "check_those_due", "record_read", "rows_lost", "state"]
+__all__ = ["CHECKED", "EXPORTED", "READ", "check", "check_those_due", "record_feed_read", "record_read", "rows_lost", "state"]

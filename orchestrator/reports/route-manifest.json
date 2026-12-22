@@ -1,5 +1,5 @@
 {
-  "route_count": 1201,
+  "route_count": 1203,
   "routes": [
     {
       "method": "GET",
@@ -64,6 +64,10 @@
     {
       "method": "GET",
       "path": "/api/admin/analytics/dashboard"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/audit/feed"
     },
     {
       "method": "POST",
@@ -3740,6 +3744,10 @@
     {
       "method": "POST",
       "path": "/api/v1/governance/audit/export"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/governance/audit/feed"
     },
     {
       "method": "GET",

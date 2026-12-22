@@ -11,6 +11,16 @@ export interface AuditState {
   readonly holds: number
   readonly waiting: number
   readonly retention_days: number
+  /** Not there from a server that has no feed yet. */
+  readonly feeds?: readonly AuditFeed[]
+}
+
+/** A key that reads the feed for a monitoring system. */
+export interface AuditFeed {
+  readonly name: string
+  readonly read_at: string
+  /** Since when there are entries that it has not read, or null when it read them all. */
+  readonly more_since: string | null
 }
 
 export const AUDIT_STATE_PATH = '/api/v1/governance/audit/state'

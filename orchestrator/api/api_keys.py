@@ -19,7 +19,7 @@ from core.auth.dependencies import RequestContext
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.step_up import require_step_up
 from core.auth.hybrid import get_request_context_hybrid
-from core.auth.scopes import VALID_PERMISSIONS
+from core.auth.scopes import AUDIT_READ, VALID_PERMISSIONS
 from core.database.database import get_db
 from core.services.api_key_service import (
     ApiKeyService,
@@ -112,6 +112,8 @@ class ApiKeyCreateRequest(BaseModel):
         invalid = [p for p in v if p not in VALID_PERMISSIONS]
         if invalid:
             raise ValueError(f"Invalid permissions: {invalid}. Valid: {VALID_PERMISSIONS}")
+        if AUDIT_READ in v and set(v) != {AUDIT_READ}:  # PRD-313 US-401
+            raise ValueError(f"A key with {AUDIT_READ} can have no other scope. Make another key for the others")
         return v
 
 

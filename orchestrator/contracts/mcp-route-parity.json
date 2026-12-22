@@ -497,6 +497,7 @@
     {"match": "DELETE /api/reports/{report_id}/add-to-knowledge", "reason": "a-person-only"},
     {"match": "POST /api/reports/{report_id}/add-to-knowledge", "reason": "a-person-only"},
     {"match": "PATCH /api/reports/{report_id}/grade", "reason": "platform-admin"},
+    {"match": "GET /api/v1/governance/audit/feed", "reason": "past-a-keys-reads"},
     {"match": "POST /api/product-rooms", "reason": "public-or-widget"},
     {"match": "DELETE /api/product-rooms/{room_id}", "reason": "public-or-widget"},
     {"match": "GET /api/product-rooms/{room_id}", "reason": "public-or-widget"},

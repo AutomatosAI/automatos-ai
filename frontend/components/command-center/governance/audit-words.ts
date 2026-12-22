@@ -77,7 +77,7 @@ export function detailSummary(row: AuditLogRow): string {
   const d = row.details || {}
   const said = d.reason ?? d.verdict ?? d.scope ?? d.status
   if (said !== undefined && said !== null) return String(said)
-  if (row.action === READ) return lookedFor(d.filters)
+  if (row.action === READ) return d.feed ? 'The feed, every entry' : lookedFor(d.filters)
   const changed = fieldList(d.changed)
   return changed.length > 0 ? `Changed ${changed.map((name) => name.replace(/_/g, ' ')).join(', ')}` : ''
 }

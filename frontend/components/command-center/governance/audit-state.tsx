@@ -5,13 +5,15 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
-import { AUDIT_STATE_PATH, checkAuditLog, readAuditState, type AuditState } from '@/lib/governance/audit-state'
+import { AUDIT_STATE_PATH, checkAuditLog, readAuditState, type AuditFeed, type AuditState } from '@/lib/governance/audit-state'
 import { themeErrorMessage } from '@/lib/theme-host/api'
 import { when } from './audit-words'
 
 const EVERY_MINUTE = 60_000
 /** New entries are sealed each minute. Later than this, the job that does it has stopped. */
 const SEALING_IS_LATE = 15 * 60_000
+/** A copy to storage may be made once a day. */
+const FEED_IS_LATE = 25 * 60 * 60_000
 
 interface Said {
   readonly text: string
@@ -32,6 +34,12 @@ function checkedLine({ last_check: check }: AuditState): Said {
   return { text: `Checked ${when(check.checked_at)}: ${problems} ${problems === 1 ? 'problem' : 'problems'} found`, isWrong: true }
 }
 
+function feedLine(feed: AuditFeed, now: number): Said {
+  const isBehind = feed.more_since !== null && now - new Date(feed.more_since).getTime() > FEED_IS_LATE
+  if (isBehind) return { text: `“${feed.name}” has not read entries since ${when(feed.more_since)}`, isWrong: true }
+  return { text: `“${feed.name}” read the feed ${when(feed.read_at)}` }
+}
+
 export function auditStateLines(state: AuditState, now: number): Said[] {
   const lines = [sealedLine(state, now), checkedLine(state)]
   if (state.rows_lost > 0) {
@@ -42,6 +50,7 @@ export function auditStateLines(state: AuditState, now: number): Said[] {
   }
   if (state.holds > 0) lines.push({ text: state.holds === 1 ? '1 legal hold' : `${state.holds} legal holds` })
   if (state.waiting > 0) lines.push({ text: state.waiting === 1 ? '1 erasure waits' : `${state.waiting} erasures wait` })
+  lines.push(...(state.feeds ?? []).map((feed) => feedLine(feed, now)))
   return [...lines, { text: `Kept ${state.retention_days} days` }]
 }
 
@@ -67,8 +76,8 @@ export function AuditStateLine() {
 
   return (
     <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground" data-testid="audit-state">
-      {auditStateLines(data, Date.now()).map(({ text, isWrong }) => (
-        <span key={text} className={isWrong ? 'font-medium text-destructive' : undefined}>{text}</span>
+      {auditStateLines(data, Date.now()).map(({ text, isWrong }, at) => (
+        <span key={`${at} ${text}`} className={isWrong ? 'font-medium text-destructive' : undefined}>{text}</span>
       ))}
       <button type="button" className="cc-btn text-xs" disabled={checking} onClick={check}>
         {checking ? 'Checking…' : 'Check now'}
