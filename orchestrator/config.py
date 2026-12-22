@@ -2706,6 +2706,10 @@ class Config:
     DASHBOARD_LIVE_FEEDS_PER_WORKSPACE: int = int(os.getenv("DASHBOARD_LIVE_FEEDS_PER_WORKSPACE", "25"))
     # Optional external PromQL/LogQL AST validation sidecar base URL (PRD-308 D2).
     DASHBOARD_TELEMETRY_AST_SIDECAR_URL: str = os.getenv("DASHBOARD_TELEMETRY_AST_SIDECAR_URL", "").strip()
+    # The longest one run of a live (datasource) feed may take in the telemetry ticker, its reads included, in
+    # seconds; past it the run has failed and the tick goes on. Longer than DASHBOARD_TELEMETRY_TIMEOUT_SECONDS, so
+    # the query's own timeout comes first.
+    DASHBOARD_LIVE_FEED_DEADLINE_SECONDS: int = int(os.getenv("DASHBOARD_LIVE_FEED_DEADLINE_SECONDS", "15"))
     # How often (seconds) the dedicated telemetry ticker claims due datasource feeds (PRD-308 D3).
     DASHBOARD_TELEMETRY_TICK_SECONDS: int = int(os.getenv("DASHBOARD_TELEMETRY_TICK_SECONDS", "5"))
     # Grace window (seconds) after the last SSE viewer disconnects before stopping live polls (PRD-308 D3).

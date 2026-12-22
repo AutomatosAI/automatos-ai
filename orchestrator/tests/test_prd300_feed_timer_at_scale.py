@@ -259,3 +259,23 @@ def test_a_telemetry_429_carries_its_retry_after_and_other_answers_carry_none():
     with pytest.raises(http_client.TelemetryHttpError) as raised:
         http_client._check_status(httpx.Response(429, headers={"Retry-After": "30"}))
     assert raised.value.retry_after == 30
+
+
+# --------------------------------------------------------------------------- a run's deadline
+
+
+def test_a_run_past_its_deadline_has_failed_and_the_tick_goes_on(db, owner, shop, monkeypatch):
+    dashboard_id = _due(db, owner, shop)
+
+    async def hangs(*_args, **_kwargs):
+        await asyncio.sleep(5)
+
+    monkeypatch.setattr(timer, "run_tool_feed", hangs)
+    monkeypatch.setattr(timer, "feed_deadline_seconds", lambda: 0.1)
+
+    counts = asyncio.run(timer.run_tick(MOMENT, executor=r.FakeExecutor(), db_work=r.inline_work(db)))
+
+    row = r.rows(db, dashboard_id)["orders_0"]
+    assert counts == {"ran": 1, "paused": 0, "not_stored": 0}
+    assert (row.status, row.error, row.failures) == ("failed", timer.RUN_TOO_LONG.format(seconds="0.1"), 1)
+    assert row.next_run_at == MOMENT + timedelta(seconds=EVERY)

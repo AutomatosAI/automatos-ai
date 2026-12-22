@@ -14,7 +14,8 @@ missed ticks runs once (catch-up ``latest``), not once for each. A worker runs i
    every slot and a tick's wall time is bounded (``feed_claims``: two waves of runs).
 
 Database work is synchronous and runs off the event loop, each step on a session of its own
-(``own_session_work``). Each feed is guarded on its own: one that fails is logged and the rest still run. A run
+(``own_session_work``). Each feed is guarded on its own: one that fails is logged and the rest still run, and
+each run has a deadline (``run_within_deadline``: the app's timeout and a margin), past which it has failed. A run
 that fails backs off, and one that has failed too often in a row is stopped (``feed_claims``); the run that stops
 it tells the dashboard's managers once (``tell_if_stopped``). A run whose outcome cannot be stored (its data
 refused by the database) is logged and stored as ``failed`` with
@@ -28,19 +29,24 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from datetime import datetime
 from typing import Any, Dict, Optional, Tuple
 
 from config import config
 from core.jobs.registry import CATCH_UP_LATEST, job_handler
-from services.dashboards.feed_claims import GOOD_STATUSES, Claimed, background_ok, claim_due, pause, settle
+from services.dashboards.feed_claims import (
+    GOOD_STATUSES, Claimed, background_ok, claim_due, feed_deadline_seconds, pause, settle,
+)
 from services.dashboards.feed_rows import utc_now
-from services.dashboards.feed_run import DbWork, FeedOutcome, run_tool_feed
+from services.dashboards.feed_run import DbWork, FeedOutcome, run_tool_feed, took_since
 from services.dashboards.feed_stopped import stop_notice, tell_managers
 from services.dashboards.feeds.problem import STATUS_FAILED
 
 DASHBOARD_FEEDS_KIND = "dashboards.feeds"
 RAN, PAUSED_FEEDS, NOT_STORED = "ran", "paused", "not_stored"
+RUN_TOO_LONG = ("This feed took longer than {seconds} seconds to run, so this run was stopped. It tries again "
+                "later.")
 NOT_STORED_SENTENCE = ("The figures of this run could not be stored. The feed tries again at its next interval; "
                        "if this goes on, change what it reads.")
 
@@ -52,6 +58,20 @@ async def own_session_work(work: Any, *args: Any) -> Any:
     from core.jobs.worker import on_own_session
 
     return await asyncio.to_thread(on_own_session, work, *args)
+
+
+async def run_within_deadline(item: Claimed, now: datetime, db_work: DbWork, executor: Optional[Any]) -> FeedOutcome:
+    """``run_tool_feed`` within ``feed_claims.feed_deadline_seconds()``: past it the run has failed with
+    ``RUN_TOO_LONG`` (and counts toward the feed's backoff), so one slow app never holds a slot past its deadline."""
+    seconds = feed_deadline_seconds()
+    started = time.monotonic()
+    try:
+        return await asyncio.wait_for(
+            run_tool_feed(item.feed, item.workspace_id, db_work=db_work, executor=executor, now=now), timeout=seconds)
+    except asyncio.TimeoutError:
+        logger.warning("[dashboards] the feed %s of dashboard %s took over %ss and was stopped", item.feed.key,
+                       item.dashboard_id, seconds)
+        return FeedOutcome(STATUS_FAILED, None, RUN_TOO_LONG.format(seconds=f"{seconds:g}"), took_since(started))
 
 
 async def tell_if_stopped(item: Claimed, db_work: DbWork) -> None:
@@ -69,7 +89,7 @@ async def tell_if_stopped(item: Claimed, db_work: DbWork) -> None:
 async def _run_one(item: Claimed, now: datetime, db_work: DbWork, executor: Optional[Any]) -> bool:
     """Run one claimed feed and store its outcome; False (logged, and stored as failed) when its outcome could not
     be stored. A failed run that stopped the feed is told to the managers (``tell_if_stopped``)."""
-    outcome = await run_tool_feed(item.feed, item.workspace_id, db_work=db_work, executor=executor, now=now)
+    outcome = await run_within_deadline(item, now, db_work, executor)
     try:
         stored = bool(await db_work(settle, item, outcome, now))
     except Exception:  # one feed's failure is logged, and the rest still run
@@ -180,6 +200,6 @@ async def run_dashboard_feeds(job: Any) -> None:
 
 
 __all__ = [
-    "DASHBOARD_FEEDS_KIND", "DashboardFeedsScheduler", "NOT_STORED_SENTENCE", "get_dashboard_feeds_scheduler",
-    "own_session_work", "run_dashboard_feeds", "run_tick", "settle_failed", "tell_if_stopped",
+    "DASHBOARD_FEEDS_KIND", "DashboardFeedsScheduler", "NOT_STORED_SENTENCE", "RUN_TOO_LONG", "get_dashboard_feeds_scheduler",
+    "own_session_work", "run_dashboard_feeds", "run_tick", "run_within_deadline", "settle_failed", "tell_if_stopped",
 ]

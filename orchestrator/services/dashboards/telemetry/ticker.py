@@ -11,14 +11,17 @@ Each claimed feed's ``next_run_at`` moves on by its interval at the claim; a fai
 a 429's ``Retry-After``), and is never stopped, so its alert rule keeps running. Each claimed feed executes with
 bounded concurrency and error isolation, snapshots the datasource
 revision before outbound HTTP so deleted/disabled/modified datasources never have stale outcomes
-written back, settles into ``dashboard_feed_values`` (an outcome the database refuses is stored as ``failed``
+written back, gives each run ``config.DASHBOARD_LIVE_FEED_DEADLINE_SECONDS`` (past it the run has failed with
+``LIVE_TIMED_OUT``, so one slow Prometheus or Loki never stalls the other tiles and alerts), settles into
+``dashboard_feed_values`` (an outcome the database refuses is stored as ``failed``
 instead, through ``feed_scheduler.settle_failed``, and its tile is told), and broadcasts per-feed A2UI 1.0
-``updateDataModel`` patches to ``DashboardStreamHub`` for 1-to-N tab fan-out.
+``updateDataModel`` patches to ``DashboardStreamHub`` for 1-to-N tab fan-out, each feed's as soon as it settles.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from datetime import datetime, timedelta
 from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from uuid import UUID
@@ -33,7 +36,7 @@ from services.a2ui_pages.catalogue import FEEDS_ROOT
 from services.a2ui_pages.document import dashboard_surface_id, data_model_update
 from services.dashboards.feed_claims import Claimed, by_workspace, schedule_after, store_outcome
 from services.dashboards.feed_rows import follow_shown, utc_now
-from services.dashboards.feed_run import DbWork, FeedOutcome
+from services.dashboards.feed_run import DbWork, FeedOutcome, took_since
 from services.dashboards.feed_scheduler import settle_failed
 from services.dashboards.feed_states import datasource_sources, tool_state
 from services.dashboards.feeds.definition import EVERY_DEFAULT_SECONDS, KIND_DATASOURCE, Feed
@@ -48,6 +51,9 @@ TELEMETRY_FEEDS_PER_TICK = 25
 TELEMETRY_FEEDS_PER_WORKSPACE_PER_TICK = 10
 TELEMETRY_MAX_CONCURRENCY = 8
 FEEDS_PATH = "/" + FEEDS_ROOT
+LIVE_TIMED_OUT = ("The datasource took longer than {seconds} seconds to answer, so this run was stopped. The feed "
+                  "tries again shortly.")
+RUN_RAISED = "Telemetry feed execution failed."
 
 
 def _due_telemetry_rows(
@@ -287,6 +293,22 @@ async def _dispatch_transition_safe(
         logger.exception("Telemetry alert handoff failed for feed %s", item.feed.key)
 
 
+async def _run_within_deadline(item: Claimed, work: DbWork, moment: datetime,
+                               runner: Callable[..., Any]) -> FeedOutcome:
+    """Run one live feed within ``config.DASHBOARD_LIVE_FEED_DEADLINE_SECONDS``: past it, or when the runner raises,
+    the run has failed with a plain sentence (and counts toward the feed's backoff), and the tick goes on."""
+    seconds = float(config.DASHBOARD_LIVE_FEED_DEADLINE_SECONDS)
+    started = time.monotonic()
+    try:
+        return await asyncio.wait_for(runner(item.feed, item.workspace_id, db_work=work, now=moment), timeout=seconds)
+    except asyncio.TimeoutError:
+        logger.warning("Telemetry feed %s took over %ss and was stopped", item.feed.key, seconds)
+        return FeedOutcome(STATUS_FAILED, None, LIVE_TIMED_OUT.format(seconds=f"{seconds:g}"), took_since(started))
+    except Exception:  # noqa: BLE001 — one broken datasource never aborts other workspaces
+        logger.exception("Telemetry feed execution failed for feed %s", item.feed.key)
+        return FeedOutcome(STATUS_FAILED, None, RUN_RAISED, took_since(started))
+
+
 async def _execute_one_claimed(
     item: Claimed,
     work: DbWork,
@@ -305,11 +327,7 @@ async def _execute_one_claimed(
             except Exception:  # noqa: BLE001
                 logger.exception("Telemetry revision check failed for feed %s", item.feed.key)
                 return None
-        try:
-            outcome: FeedOutcome = await runner(item.feed, item.workspace_id, db_work=work, now=moment)
-        except Exception:  # noqa: BLE001 — one broken datasource never aborts other workspaces
-            logger.exception("Telemetry feed execution failed for feed %s", item.feed.key)
-            outcome = FeedOutcome(STATUS_FAILED, None, "Telemetry feed execution failed.", 0)
+        outcome = await _run_within_deadline(item, work, moment, runner)
         try:
             settled, transition = await work(_settle_if_current, item, outcome, moment, expected_rev)
         except Exception:  # noqa: BLE001
@@ -337,6 +355,23 @@ async def _broadcast_dashboard_updates(
         logger.exception("Telemetry SSE broadcast failed for dashboard %s", dash_id)
 
 
+async def _run_and_push(
+    item: Claimed,
+    work: DbWork,
+    moment: datetime,
+    runner: Callable[..., Any],
+    sem: asyncio.Semaphore,
+    stream_hub: DashboardStreamHub,
+    notifier: Optional[Callable[..., Any]],
+) -> None:
+    """Run and settle one feed, then push its state to the dashboard's viewers at once, so a slow feed never holds
+    back the frames of the feeds that settled before it."""
+    settled = await _execute_one_claimed(item, work, moment, runner, sem, notifier=notifier)
+    if settled is not None:
+        await _broadcast_dashboard_updates(settled.workspace_id, settled.dashboard_id, [settled.feed], work,
+                                           stream_hub, moment)
+
+
 async def run_telemetry_tick(
     *,
     db_work: Optional[DbWork] = None,
@@ -361,17 +396,9 @@ async def run_telemetry_tick(
     if not claimed:
         return 0
     sem = asyncio.Semaphore(TELEMETRY_MAX_CONCURRENCY)
-    results = await asyncio.gather(
-        *(_execute_one_claimed(item, work, moment, runner, sem, notifier=notifier) for item in claimed)
+    await asyncio.gather(
+        *(_run_and_push(item, work, moment, runner, sem, stream_hub, notifier) for item in claimed)
     )
-    touched_by_dash: Dict[Tuple[Any, Any], List[Feed]] = {}
-    for settled_item in results:
-        if settled_item is not None:
-            touched_by_dash.setdefault((settled_item.workspace_id, settled_item.dashboard_id), []).append(
-                settled_item.feed
-            )
-    for (ws_id, dash_id), feeds in touched_by_dash.items():
-        await _broadcast_dashboard_updates(ws_id, dash_id, feeds, work, stream_hub, moment)
     return len(claimed)
 
 
