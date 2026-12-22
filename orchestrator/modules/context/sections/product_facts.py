@@ -58,8 +58,8 @@ ORGANISATION_EDITION = (
 # - Workspace and Connections: a workspace's owners and admins change them (D29: editors and viewers
 #   read them, without Billing and Credentials). Billing is there only where the install bills
 #   (``editions.current().billing``, the hosted edition): the local edition never bills (#88).
-# - Developer: the workspace's API keys, webhook address and widget, on the hosted edition and an
-#   organisation's install, not the local one (D20).
+# - Developer: the workspace's API keys on every edition (PRD-293 D37); its webhook address and widget on
+#   the hosted edition and an organisation's install, not the local one (D20).
 # - Platform: the install's operator's. On the local edition its one person is the operator; on the
 #   hosted edition the operator is Automatos staff, so an owner never has it. Session mode is there
 #   where the install runs agents in the operator's own command-line sessions (``session_mode``),
@@ -68,7 +68,8 @@ YOU_SECTIONS = ("Profile", "Notifications", "Phones & devices", "Theme", "Look")
 WORKSPACE_SECTIONS = ("Auto", "Models", "Modules", "Themes", "Workspace look", "Move workspace")
 BILLING_SECTION = "Billing"
 CONNECTIONS_SECTIONS = ("Channels", "Credentials", "Voice", "Socials")
-DEVELOPER_SECTIONS = ("API keys", "Webhooks", "Widget")
+API_KEYS_SECTION = "API keys"
+DEVELOPER_SECTIONS = ("Webhooks", "Widget")
 PLATFORM_SECTIONS = ("Prompts", "Limits", "Logging", "Blocked actions", "Icons")
 SESSION_MODE_SECTION = "Session mode"
 CLOUD_SYNC_SECTION = "Cloud sync"
@@ -91,9 +92,9 @@ _HELPERS = (
 
 def owner_sections(billing: bool, developer: bool) -> tuple[str, ...]:
     """A workspace owner's sections, in list order: You, Workspace (with Billing where the install bills),
-    Connections, then Developer where the edition has it (D20)."""
+    Connections, then API keys (D37) and the rest of Developer where the edition has it (D20)."""
     return (*YOU_SECTIONS, *WORKSPACE_SECTIONS, *((BILLING_SECTION,) if billing else ()), *CONNECTIONS_SECTIONS,
-            *(DEVELOPER_SECTIONS if developer else ()))
+            API_KEYS_SECTION, *(DEVELOPER_SECTIONS if developer else ()))
 
 
 def operator_sections(session_mode: bool, cloud_sync_on: bool) -> tuple[str, ...]:
