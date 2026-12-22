@@ -39,7 +39,7 @@ def key(monkeypatch):
 
 @pytest.fixture
 def signing_is_not_new(monkeypatch):
-    monkeypatch.setattr(audit_sealing, "_signing_is_new", lambda *_: False)
+    monkeypatch.setattr(audit_sealing, "signing_is_new", lambda *_: False)
 
 
 @pytest.fixture

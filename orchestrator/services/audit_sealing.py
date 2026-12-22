@@ -45,7 +45,7 @@ _LOCK_NAMESPACE = 313205
 # A row saved later than this after its number was given is found by the daily look at every row.
 _LATE = timedelta(days=1)
 # How long after an install's first signed seal a row without a signature may be from before signing.
-_SIGNING_IS_NEW = timedelta(days=1)
+SIGNING_IS_NEW = timedelta(days=1)
 
 _UNSEALED = text("""
     SELECT a.id, a.workspace_id FROM audit_logs a
@@ -161,7 +161,7 @@ def _alone(db: Session, workspace_id: Any, failed: Set[Any]) -> Iterator[None]:
 def _begin_signing_everywhere(db: Session, now: datetime) -> Set[Any]:
     """Begin to sign each chain that never was, when there is a key for the first time. The chains where that failed."""
     failed: Set[Any] = set()
-    if signing_key() is None or not _signing_is_new(db, now):
+    if signing_key() is None or not signing_is_new(db, now):
         return failed
     for workspace_id in db.execute(_NEVER_SIGNED, {"none": NO_WORKSPACE}).scalars().all():
         with _alone(db, workspace_id, failed):
@@ -242,7 +242,7 @@ def _add_seal(db: Session, workspace_id: Any, listed: Sequence[Tuple[int, str, b
     last_row = listed[-1][0] if listed else before["last_row_id"] if before else 0
     seal: Dict[str, Any] = {
         "workspace_id": workspace_id, "number": before["number"] + 1 if before else 1, "created_at": now,
-        "rows": len(listed), "last_row_id": last_row, "before_signing": bool(key) and _signing_is_new(db, now),
+        "rows": len(listed), "last_row_id": last_row, "before_signing": bool(key) and signing_is_new(db, now),
         "rows_hash": rows_hash(listed), "previous_hash": before["hash"] if before else None,
     }
     seal["hash"] = seal_hash(seal)
@@ -291,9 +291,9 @@ def _drop_from_chain(db: Session, workspace_id: Any, cutoff: datetime) -> int:
     return dropped
 
 
-def _signing_is_new(db: Session, now: datetime) -> bool:
+def signing_is_new(db: Session, now: datetime) -> bool:
     first = db.execute(text("SELECT min(created_at) FROM audit_seals WHERE signature IS NOT NULL")).scalar()
-    return first is None or now - first < _SIGNING_IS_NEW
+    return first is None or now - first < SIGNING_IS_NEW
 
 
 def _give_digests(db: Session, ids: Sequence[int]) -> None:
@@ -317,4 +317,4 @@ def _digests(row: Mapping[str, Any]) -> Dict[str, Any]:
     return {name: given[name] for name in ("id", *DIGESTS)}
 
 
-__all__ = ["BATCH", "NotAllSealed", "NotFromBefore", "drop_expired_seals", "last_seal", "lock_chain", "seal_new_rows"]
+__all__ = ["BATCH", "NotAllSealed", "NotFromBefore", "drop_expired_seals", "last_seal", "lock_chain", "seal_new_rows", "signing_is_new"]
