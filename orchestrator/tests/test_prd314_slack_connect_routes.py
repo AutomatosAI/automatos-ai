@@ -132,7 +132,7 @@ def test_start_answers_slacks_page_with_the_scopes_and_the_exact_return_address(
     url = urlsplit(world.client.post(START).json()["authorize_url"])
     query = parse_qs(url.query)
     assert f"{url.scheme}://{url.netloc}{url.path}" == oauth.AUTHORIZE_URL
-    assert query["scope"] == ["app_mentions:read,chat:write,im:history,files:read"]
+    assert query["scope"] == ["app_mentions:read,chat:write,im:history"]
     assert query["redirect_uri"] == [f"{SITE}/tools/slack/callback"]
     assert CLIENT_SECRET not in url.query
 

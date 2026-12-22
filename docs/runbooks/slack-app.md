@@ -38,7 +38,6 @@ oauth_config:
       - app_mentions:read
       - chat:write
       - im:history
-      - files:read
 settings:
   event_subscriptions:
     request_url: https://api.example.com/api/webhooks/slack/events

@@ -25,7 +25,7 @@ AUTHORIZE_URL = "https://slack.com/oauth/v2/authorize"
 EXCHANGE_URL = "https://slack.com/api/oauth.v2.access"
 REVOKE_URL = "https://slack.com/api/auth.revoke"
 #: Mentions and direct messages, their files, and sending. Never whole channels (PRD-314 D2).
-SCOPES = ("app_mentions:read", "chat:write", "im:history", "files:read")
+SCOPES = ("app_mentions:read", "chat:write", "im:history")
 #: The web page Slack returns to; the same path is in the app manifest (docs/runbooks/slack-app.md).
 CALLBACK_PATH = "/tools/slack/callback"
 

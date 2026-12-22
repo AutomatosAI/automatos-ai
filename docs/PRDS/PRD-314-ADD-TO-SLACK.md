@@ -40,7 +40,7 @@ Pressing Cancel in Slack returns them to Channels with a plain message and nothi
 - The code is exchanged at `oauth.v2.access`. The answer is validated, including `app_id`, `team.id` and the granted scopes, before anything is saved.
 - The bot token is saved encrypted. It is never returned, logged or put in an error.
 - **Where Automatos's own messages go** (notifications, questions): a direct message to the person who pressed Allow, whom Slack names in its answer (`authed_user.id`). Slack takes a person's id as the `channel` of `chat.postMessage` with `chat:write`, so no other scope is needed. A `default_channel` an admin sets wins. A message sent to the bot never changes it. If Slack names nobody, there is no default until an admin sets one.
-- **Scopes:** `app_mentions:read`, `chat:write`, `im:history`, `files:read`. Automatos reads only messages that mention it and direct messages, never whole channels.
+- **Scopes:** `app_mentions:read`, `chat:write`, `im:history`. Automatos reads only messages that mention it and direct messages, never whole channels.
 
 ### 4.3 Receiving
 - One address for the shared app: `POST /api/webhooks/slack/events`. The signature is checked with `SLACK_SIGNING_SECRET` over the raw body before the body is parsed, including for Slack's address check.
@@ -62,7 +62,7 @@ A Slack team is connected to one Automatos workspace at a time, held by a unique
 ## 5. Security rules
 
 - A new connection starts at the trust gate's strict setting, as every channel does.
-- A message with only a file is held unless the connection allows everything: a file's name is not the message.
+- A message with only a file is held unless the connection allows everything: a file's name is not the message. Automatos sees a file's name and does not open the file, so it does not ask Slack for `files:read`.
 - No request changes a workspace on an unverified body. Verification fails closed when the signing secret is missing.
 - Queries are scoped to the workspace, except the one lookup by Slack team id, which happens only after the signature is verified.
 - Connecting and disconnecting are audited, without the token.
