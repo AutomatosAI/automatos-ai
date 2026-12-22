@@ -15,7 +15,7 @@ from config import config
 from core.database.database import engine
 from core.workspaces.audit import AuditLog, AuditService
 from core.workspaces.audit_canonical import row_hash, rows_hash, seal_hash
-from core.workspaces.audit_maintenance import SEALING, maintenance
+from core.workspaces.audit_maintenance import ERASURE, SEALING, maintenance
 from core.workspaces.audit_receipts import AuditReceipt
 from core.workspaces.audit_seals import AuditSeal, AuditSealRow
 from core.workspaces.audit_signing import NOT_SIGNED, check, is_signed_by, known_keys
@@ -50,6 +50,14 @@ def _rows(db, world, count=1, **fields):
     ids = [AuditService(db).save(world.workspace, None, "agent:updated", **fields).id for _ in range(count)]
     db.rollback()
     return ids
+
+
+def _before_digests(db, world):
+    """A row as they were before rows had digests."""
+    old = db.execute(text("INSERT INTO audit_logs (workspace_id, action) VALUES (:ws, 'agent:created') RETURNING id"),
+                     {"ws": world.workspace}).scalar_one()
+    db.commit()
+    return old
 
 
 def _chain(db, workspace):
@@ -170,13 +178,20 @@ def test_a_row_from_before_gets_its_digests_once_and_no_signature(db, world):
 
 
 def test_sealing_may_give_digests_and_change_nothing_else(db, world):
-    old = db.execute(text("INSERT INTO audit_logs (workspace_id, action) VALUES (:ws, 'agent:created') RETURNING id"),
-                     {"ws": world.workspace}).scalar_one()
+    old = _before_digests(db, world)
     with maintenance(db, SEALING):
-        for change in ("action = 'agent:deleted'", "user_id = 1", "signature = '0'"):
+        for change in ("action = 'agent:deleted'", "user_id = 1", "signature = '0'", "actor_digest = '0'"):
             with pytest.raises(DBAPIError, match=REFUSED), db.begin_nested():
                 db.execute(text(f"UPDATE audit_logs SET {change} WHERE id = :id"), {"id": old})
     db.rollback()
+
+
+def test_sealing_cannot_put_a_salt_back(db, world):
+    old = _before_digests(db, world)
+    with maintenance(db, ERASURE):
+        db.execute(text("UPDATE audit_logs SET actor_erased = true WHERE id = :id"), {"id": old})
+    with maintenance(db, SEALING), pytest.raises(DBAPIError, match=REFUSED), db.begin_nested():
+        db.execute(text("UPDATE audit_logs SET event_id = gen_random_uuid(), actor_salt = '0' WHERE id = :id"), {"id": old})
 
 
 def test_an_older_row_that_was_erased_first_keeps_no_salt(db, world):
@@ -253,6 +268,59 @@ def test_a_row_that_stays_keeps_every_seal_after_it(db, world):
     db.commit()
     audit_sealing.drop_expired_seals(db, datetime.now(timezone.utc) - timedelta(days=365))
     assert [seal.number for seal in _chain(db, world.workspace)] == [2, 3]
+
+
+def test_a_seal_inside_the_window_stays_when_its_rows_were_removed(db, world):
+    """Or the sweep itself would hide that somebody removed them, behind a receipt it signs."""
+    for days in (900, 20, 15, 1):
+        _aged(db, world, days)
+    remove_audit_rows(db, "workspace_id = CAST(:ws AS uuid) AND created_at < now() - interval '10 days'", ws=world.workspace)
+    db.commit()
+    sweep_expired_audit_logs(db)
+    assert [seal.number for seal in _chain(db, world.workspace)] == [2, 3, 4]
+
+
+def test_a_chain_that_cannot_be_sealed_does_not_stop_the_others(db, world, monkeypatch):
+    with committed_world() as other:
+        ids = _rows(db, world) + _rows(db, other)
+        real = audit_sealing._seal
+
+        def seal(session, workspace_id, *rest):
+            if str(workspace_id) == str(world.workspace):
+                session.execute(text("SELECT 1/0"))
+            return real(session, workspace_id, *rest)
+
+        monkeypatch.setattr(audit_sealing, "_seal", seal)
+        with pytest.raises(audit_sealing.NotAllSealed, match="1 chain"):
+            seal_new_rows(db)
+        assert len(ids) == 2 and _chain(db, world.workspace) == [] and len(_chain(db, other.workspace)) == 1
+        monkeypatch.setattr(audit_sealing, "_seal", real)
+        seal_new_rows(db)
+        assert len(_chain(db, world.workspace)) == 1
+
+
+def test_a_workspace_whose_rows_all_expired_takes_its_seals_too(db, world):
+    _aged(db, world, 900)
+    remove_audit_rows(db, "workspace_id = CAST(:ws AS uuid)", ws=world.workspace)
+    db.commit()
+    (seal,) = _chain(db, world.workspace)
+    said = {"number": seal.number, "hash": seal.hash}
+    assert close_workspace(db, world.workspace) == 0
+    db.commit()
+    assert _chain(db, world.workspace) == []
+    receipt = db.query(AuditReceipt).filter_by(workspace_id=world.workspace).one()
+    assert (receipt.kind, receipt.body["rows"], receipt.body["last_seal"]) == ("workspace_closed", 0, said)
+
+
+def test_a_row_an_erasure_holds_is_sealed_by_the_next_run(db, world):
+    old = _before_digests(db, world)
+    with engine.connect() as erasing:
+        erasing.execute(text("SELECT id FROM audit_logs WHERE id = :id FOR UPDATE"), {"id": old})
+        seal_new_rows(db)
+        assert _chain(db, world.workspace) == []
+        erasing.rollback()
+    seal_new_rows(db)
+    assert len(_chain(db, world.workspace)) == 1
 
 
 def test_the_newest_seal_stays_for_the_next_to_follow(db, world):

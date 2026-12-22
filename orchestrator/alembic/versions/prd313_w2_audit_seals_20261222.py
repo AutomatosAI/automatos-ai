@@ -40,7 +40,10 @@ BEGIN
         END LOOP;
         RETURN NEW;
     END IF;
-    IF TG_OP = 'UPDATE' AND purpose = 'sealing' AND was -> 'event_id' = 'null' AND will - digests = was - digests THEN
+    IF TG_OP = 'UPDATE' AND purpose = 'sealing' AND was -> 'event_id' = 'null' AND will -> 'event_id' <> 'null'
+        AND will - digests = was - digests
+        AND NOT (will @> '{"actor_erased": true}' AND will -> 'actor_salt' <> 'null')
+        AND NOT (will @> '{"content_erased": true}' AND will -> 'content_salt' <> 'null') THEN
         RETURN NEW;
     END IF;
     RAISE EXCEPTION '% on % refused: an audit row is written once', TG_OP, TG_TABLE_NAME
