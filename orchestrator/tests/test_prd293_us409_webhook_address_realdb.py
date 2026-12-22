@@ -212,11 +212,12 @@ def test_one_audit_record_names_who_and_no_key(world):
 
     new_key, _outcomes = webhook_address.replace(db, world.ctx, _run)
 
-    ((action, user_id, resource_id, resource_name, details),) = _audits(db, world.ws)
+    rows = _audits(db, world.ws)
+    ((action, user_id, resource_id, resource_name, details),) = [r for r in rows if r.action == webhook_address.AUDIT_ACTION]
     assert (action, user_id, resource_id) == (webhook_address.AUDIT_ACTION, world.pk, str(world.ws))
     assert {k: details[k] for k in ("re_registered", "must_reconnect", "failed")} == {
         "re_registered": 1, "must_reconnect": 1, "failed": 1}
-    written = json.dumps([resource_id, resource_name, details])
+    written = json.dumps([[r.resource_id, r.resource_name, r.details] for r in rows])  # the channels' rows too (PRD-313)
     assert world.old not in written and new_key not in written
 
 

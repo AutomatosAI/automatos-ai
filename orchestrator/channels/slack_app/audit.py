@@ -1,7 +1,8 @@
 """Connecting and disconnecting the shared Slack app, audited (PRD-314 §4.5, §5).
 
 An audit record names who, the channel, the Slack workspace and, for a disconnect, whether Slack confirmed
-the token was revoked; never the token.
+the token was revoked; never the token. Each record joins the caller's transaction (``AuditService.add``), so
+the change it records is committed with it or not at all.
 """
 from __future__ import annotations
 
@@ -32,8 +33,8 @@ def disconnect_notice(config: Mapping[str, Any], *, revoked: bool) -> Optional[s
 
 def _record(db: Session, workspace_id: Any, user_pk: Optional[int], action: str, channel_id: Any,
             details: Mapping[str, Any]) -> None:
-    AuditService(db).log(
-        workspace_id=str(workspace_id), user_id=user_pk, action=action, resource_type=RESOURCE,
+    AuditService(db).add(
+        str(workspace_id), user_pk, action, resource_type=RESOURCE,
         resource_id=str(channel_id), details=dict(details),
         actor_type=ACTOR_PERSON if user_pk is not None else ACTOR_SYSTEM,
     )

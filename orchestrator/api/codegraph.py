@@ -22,6 +22,8 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
 from core.security.rate_limiter import check_rate_limit
+from core.workspaces.audit_capture import changes_to, record_new
+from core.workspaces.audit_route import records
 from config import config
 
 logger = logging.getLogger(__name__)
@@ -171,10 +173,11 @@ async def index_github_repository(
 
         if existing:
             project_id = existing.id
-            service.db.execute(
-                text("UPDATE codegraph_projects SET status = 'indexing', source_url = :url, branch = :branch, updated_at = NOW() WHERE id = :id"),
-                {"id": project_id, "url": request.github_url, "branch": request.branch}
-            )
+            with changes_to(service.db, "codegraph_projects", id=project_id):
+                service.db.execute(
+                    text("UPDATE codegraph_projects SET status = 'indexing', source_url = :url, branch = :branch, updated_at = NOW() WHERE id = :id"),
+                    {"id": project_id, "url": request.github_url, "branch": request.branch}
+                )
         else:
             row = service.db.execute(
                 text("""
@@ -185,6 +188,7 @@ async def index_github_repository(
                 {"name": request.project_name, "url": request.github_url, "branch": request.branch, "ws": str(ctx.workspace_id)}
             ).fetchone()
             project_id = row[0] if row else 0
+            record_new(service.db, "codegraph_projects", id=project_id)
         service.db.commit()
 
         # Capture request params for background task
@@ -413,6 +417,7 @@ async def delete_project(
 
 
 @router.post("/projects/{project_id}/reindex", dependencies=[Depends(require_workspace_permission("knowledge:update"))])
+@records("code_project:reindex_started", "code_project", id="project_id")
 async def reindex_project(
     project_id: int,
     ctx: RequestContext = Depends(get_request_context_hybrid),

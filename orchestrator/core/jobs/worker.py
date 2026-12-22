@@ -52,6 +52,7 @@ HANDLER_MODULES = (
     "services.connector_poller",  # connectors.poll_reconcile (PRD-295 S2.4)
     "services.sandbox.reaper",  # sandbox.reap_expired (PRD-296 S2.1)
     "services.slack_events",  # slack.event: a message to the shared Slack app (PRD-314)
+    "services.slack_replies",  # slack.reply: a reply Slack did not take, sent again (PRD-314)
     "services.dashboards.feed_scheduler",  # dashboards.feeds (PRD-300 US-111)
 )
 MIN_POLL_SECONDS = 0.5  # a zero or negative JOBS_POLL_SECONDS would spin the loop

@@ -16,7 +16,7 @@
    answers with that report's id and nothing else happens (best effort: two
    requests in the same instant can both pass it, as ``audit_logs`` has no unique
    key for it and this PRD adds no migration; the rate limit bounds the burst);
-5. ONE audit row through ``AuditService.log``, which commits it; its ``None``
+5. ONE audit row through ``AuditService.save``, which commits it; its ``None``
    return is ``ReportNotRecorded``;
 6. the owner's in-app notice, committed after it. It names the target kind and the
    reason only, never the excerpt or the note. No owner means no notice (a
@@ -133,11 +133,11 @@ def _earlier_report_id(
 
 
 def _record(db: Any, *, reporter: Reporter, report: FiledReport) -> int:
-    """Write the report's one audit row (``AuditService.log`` commits it); its id.
+    """Write the report's one audit row (``AuditService.save`` commits it); its id.
 
     A key's row names the key beside the reason, note and excerpt; never the end user.
     """
-    entry = AuditService(db).log(
+    entry = AuditService(db).save(
         workspace_id=report.workspace_id,
         user_id=reporter.pk,
         actor_type=reporter.actor_type,

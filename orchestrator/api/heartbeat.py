@@ -25,6 +25,7 @@ from core.auth.super_admin import require_super_admin
 from core.auth.workspace_permission import require_workspace_permission
 from core.security.web_access import resolve_outbound_async
 from core.models import Agent
+from core.workspaces.audit_capture import changes_to
 from modules.proactive.heartbeats import HEARTBEAT_MODES, MODE_KEY, heartbeat_mode, stated_mode
 from services.heartbeat_history import RUN_NOW_LIMIT, RUN_NOW_LIMITER_LABEL  # noqa: F401 (the route's names)
 
@@ -185,10 +186,11 @@ async def save_agent_heartbeat_config(
     stored = _kept_mode(payload, stored, current_config.get("heartbeat"))
     new_config = {**current_config, "heartbeat": stored}
 
-    db.execute(
-        text("UPDATE agents SET configuration = :cfg WHERE id = :aid"),
-        {"cfg": json.dumps(new_config), "aid": agent_id},
-    )
+    with changes_to(db, "agents", id=agent_id):
+        db.execute(
+            text("UPDATE agents SET configuration = :cfg WHERE id = :aid"),
+            {"cfg": json.dumps(new_config), "aid": agent_id},
+        )
     db.commit()
 
     # Reschedule or unschedule the heartbeat job

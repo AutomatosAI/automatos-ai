@@ -37,6 +37,7 @@ from core.database.database import get_database_url, get_db
 from core.models.workspace_move import WorkspaceMoveJob
 from services.workspace_move import jobs, storage
 from tests.helpers_prd273_workspace import FakeObjects, seed_user
+from tests.helpers_audit_rows import remove_audit_rows
 
 PASSPHRASE = "a passphrase long enough"
 
@@ -71,8 +72,8 @@ def world(maker, monkeypatch):
     monkeypatch.setattr(config, "S3_ENDPOINT_URL", "")
     yield SimpleNamespace(ws=ws, user_id=user_id, store=store, db=db)
     db.rollback()
-    for statement in ("DELETE FROM audit_logs WHERE workspace_id = :ws",
-                      "DELETE FROM workspace_move_jobs WHERE workspace_id = :ws",
+    remove_audit_rows(db, "workspace_id = CAST(:ws AS uuid)", ws=str(ws))
+    for statement in ("DELETE FROM workspace_move_jobs WHERE workspace_id = :ws",
                       "DELETE FROM workspaces WHERE id = :ws"):
         db.execute(text(statement), {"ws": str(ws)})
     db.execute(text("DELETE FROM users WHERE id = :id"), {"id": user_id})

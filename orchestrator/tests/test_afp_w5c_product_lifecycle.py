@@ -24,6 +24,7 @@ from core.models.products import Product
 from core.services.api_key_service import ApiKeyService
 from services import product_purge
 from services.products import mint_key
+from tests.helpers_audit_rows import remove_audit_rows
 
 
 @pytest.fixture(scope="module")
@@ -75,7 +76,7 @@ def world(new_session):
     theirs = "SELECT id FROM workspaces WHERE settings->>'product_id' = ANY(:p)"
     s.execute(text(f"DELETE FROM sdk_api_keys WHERE workspace_id IN ({theirs})"), {"p": made})  # noqa: S608
     s.execute(text(f"DELETE FROM workspaces WHERE id IN ({theirs})"), {"p": made})  # noqa: S608
-    s.execute(text("DELETE FROM audit_logs WHERE workspace_id = CAST(:o AS uuid)"), {"o": owner})
+    remove_audit_rows(s, "workspace_id = CAST(:o AS uuid)", o=owner)
     s.execute(text("DELETE FROM products WHERE owner_workspace_id = CAST(:o AS uuid)"), {"o": owner})
     s.execute(text("DELETE FROM workspaces WHERE id = CAST(:o AS uuid)"), {"o": owner})
     s.commit()

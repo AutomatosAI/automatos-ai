@@ -30,6 +30,7 @@ from core.models.sandbox_sessions import (
     STATUS_PROVISIONING,
     SandboxSession,
 )
+from core.workspaces.audit_route import records
 from services.sandbox.manager import SandboxManager, registered_sandbox_drivers
 
 router = APIRouter(prefix="/api/sandboxes", tags=["sandboxes"])
@@ -155,6 +156,7 @@ def get_sandbox_status(
 
 
 @router.delete("/{session_id}", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+@records("sandbox:destroyed", "sandbox", id="session_id", attempts=True)
 async def destroy_sandbox_session(
     session_id: str,
     ctx: RequestContext = Depends(get_request_context_hybrid),

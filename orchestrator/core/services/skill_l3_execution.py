@@ -22,6 +22,8 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from core.workspaces.audit import AuditService
+
 logger = logging.getLogger(__name__)
 
 _SETTINGS_KEY = "skills_l3_enabled"
@@ -62,7 +64,7 @@ def set_l3_execution_enabled(
     ``SkillAuditLog`` row, and flushes. Returns the updated enabled-id list.
     Raises ValueError if the workspace is missing.
     """
-    from core.models.core import SkillAuditLog
+    from core.models.core import Skill, SkillAuditLog
     from core.models.workspaces import Workspace
 
     ws = db.query(Workspace).filter(Workspace.id == workspace_id).first()
@@ -93,6 +95,10 @@ def set_l3_execution_enabled(
         status="success",
         user_id=actor,
     ))
+    named = db.query(Skill.name).filter(Skill.id == skill_id).first()
+    AuditService(db).add(
+        workspace_id, None, "skill:scripts_allowed" if enabled else "skill:scripts_stopped", resource_type="skill",
+        resource_id=skill_id, resource_name=named[0] if named else None)
     db.flush()
 
     logger.info(

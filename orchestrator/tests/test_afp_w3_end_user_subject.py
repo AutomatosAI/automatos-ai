@@ -197,6 +197,7 @@ def test_an_erase_deletes_the_namespace_and_the_record(new_session, workspace, s
     key = _key(new_session, workspace)
     _call(new_session, eum.record_consent, eum.EndUserConsent(consent=True), end_user_id="player-7", ctx=key)
     erased = _call(new_session, eum.erase_end_user, end_user_id="player-7", ctx=key)
+    assert erased.pop("reference")  # what the audit log keeps instead of who it was
     assert erased == {"end_user_id": "player-7", "erased": True, "memories_deleted": 3, "chats_deleted": 0,
                       "rooms_left": 0, "room_messages_erased": 0}  # PRD-303: in no product room
     assert store.calls == [("erase", f"mem:{workspace}:end_user:player-7")]

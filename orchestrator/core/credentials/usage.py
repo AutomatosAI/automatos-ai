@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import logging
+from contextlib import nullcontext
 from typing import Any, List, Optional
 
 from sqlalchemy import inspect as sa_inspect, text
 from sqlalchemy.orm import Session
 
 from core.models.credentials import CredentialUse
+from core.workspaces.audit_capture import changes_to
+from core.workspaces.audit_watched import WATCHED
 
 logger = logging.getLogger(__name__)
 
@@ -166,19 +169,20 @@ def _detach_telemetry_datasources(db: Session, cid: int, ws_str: Optional[str]) 
                     "WHERE feed_kind = 'datasource'"
                 ),
             )
-    if ws_str:
-        db.execute(
-            text(
-                "UPDATE telemetry_datasources SET credential_id = NULL "
-                "WHERE credential_id = :cid AND CAST(workspace_id AS TEXT) = :ws"
-            ),
-            {"cid": cid, "ws": ws_str},
-        )
-    else:
-        db.execute(
-            text("UPDATE telemetry_datasources SET credential_id = NULL WHERE credential_id = :cid"),
-            {"cid": cid},
-        )
+    with changes_to(db, "telemetry_datasources", credential_id=cid):
+        if ws_str:
+            db.execute(
+                text(
+                    "UPDATE telemetry_datasources SET credential_id = NULL "
+                    "WHERE credential_id = :cid AND CAST(workspace_id AS TEXT) = :ws"
+                ),
+                {"cid": cid, "ws": ws_str},
+            )
+        else:
+            db.execute(
+                text("UPDATE telemetry_datasources SET credential_id = NULL WHERE credential_id = :cid"),
+                {"cid": cid},
+            )
 
 
 def _delete_db_knowledge_sources_cascade(db: Session, cid: int, ws_str: Optional[str]) -> None:
@@ -221,7 +225,8 @@ def _delete_db_knowledge_sources_cascade(db: Session, cid: int, ws_str: Optional
         ):
             if _table_has_column(db, child_table, fk_col):
                 db.execute(text(sql), {"sid": source_id})
-        db.execute(text("DELETE FROM database_knowledge_sources WHERE id = :sid"), {"sid": source_id})
+        with changes_to(db, "database_knowledge_sources", id=source_id):
+            db.execute(text("DELETE FROM database_knowledge_sources WHERE id = :sid"), {"sid": source_id})
 
 
 def _execute_scoped(
@@ -234,10 +239,13 @@ def _execute_scoped(
 ) -> None:
     if not _table_has_column(db, table, "credential_id"):
         return
-    if ws_str and _table_has_column(db, table, "workspace_id"):
-        db.execute(text(scoped_sql), {"cid": cid, "ws": ws_str})
-    else:
-        db.execute(text(unscoped_sql), {"cid": cid})
+    scoped = bool(ws_str) and _table_has_column(db, table, "workspace_id")
+    recorded = changes_to(db, table, credential_id=cid) if table in WATCHED else nullcontext()
+    with recorded:
+        if scoped:
+            db.execute(text(scoped_sql), {"cid": cid, "ws": ws_str})
+        else:
+            db.execute(text(unscoped_sql), {"cid": cid})
 
 
 def force_detach_credential_usages(

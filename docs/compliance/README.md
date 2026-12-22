@@ -15,6 +15,7 @@ PRD-181 (Wave 11) on top of the merged enforcement substrate (Wave 4 policy plan
 | Area | Status | Where |
 |---|---|---|
 | **Audit-log completeness (Art.12)** | **Real** | `orchestrator/modules/policy/audit_handler.py`, `orchestrator/core/workspaces/audit.py` (`audit_logs`). Every tool call + policy verdict, per tenant. |
+| **Audit log signed, sealed and checked (PRD-313)** | **Real** | [`AUDIT-LOG.md`](./AUDIT-LOG.md): the signing key, the check and the anchor. `orchestrator/services/audit_check.py`, `POST /api/v1/governance/audit/verify`. |
 | **Approval + budget coverage (F060)** | **Real** | `orchestrator/core/models/approval_grants.py`, `orchestrator/services/board_approval.py`, `orchestrator/services/budget_ceiling.py`, `orchestrator/api/approval_grants.py`. Board tasks + playbook runs, durable/revocable/expiring grants + a dollar ceiling. |
 | **GDPR export** | **Real** | `orchestrator/services/gdpr_service.py` (`export_workspace`), `GET /api/v1/gdpr/export`, format `automatos.gdpr.export/v2`. SQL + Qdrant field + durable memory, and the workspace's allow-listed settings (brand kit, Orchestrator block, voice, push). Credentials, API keys and connections are never in it, nor any secret column (the PRD-273 table map, `orchestrator/services/workspace_move/table_map.py`). |
 | **GDPR erasure with derived-data cascade** | **Real** | `gdpr_service.erase_workspace` / `erase_data_subject`, `POST /api/v1/gdpr/erase`, `/erase-subject`. Cascades to SQL (+ S3 objects + learned edges), Qdrant field memory, mem0. |

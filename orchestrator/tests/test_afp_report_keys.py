@@ -30,6 +30,7 @@ from core.auth.scopes import AGENTS_CHAT, REPORTS_WRITE
 from services.content_reports import AUDIT_ACTION
 from services.content_reports import service, targets
 from services.content_reports.reporter import KEY_ACTOR_TYPE
+from tests.helpers_audit_rows import remove_audit_rows
 
 ALPHA, BETA, GONE = "product:alpha", "product:beta", "product:gone"
 REPLY = "Try a short walk before lunch."
@@ -132,7 +133,8 @@ def floor(new_session):
     yield SimpleNamespace(ws=ws, owner=owner, a=a, b=b, c=c, a_user=a_user, msgs=msgs)
     s = new_session.sweep()
     both = {"w": ws, "o": other_ws}
-    for table in ("chats", "audit_logs", "workspace_members", "end_users", "sdk_api_keys"):
+    remove_audit_rows(s, "workspace_id IN (CAST(:w AS uuid), CAST(:o AS uuid))", **both)
+    for table in ("chats", "workspace_members", "end_users", "sdk_api_keys"):
         s.execute(text(f"DELETE FROM {table} WHERE workspace_id IN (CAST(:w AS uuid), CAST(:o AS uuid))"),  # noqa: S608
                   both)
     s.execute(text("DELETE FROM users WHERE id IN :ids").bindparams(bindparam("ids", expanding=True)),

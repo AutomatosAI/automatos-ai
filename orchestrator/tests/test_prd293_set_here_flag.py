@@ -187,7 +187,7 @@ def test_a_row_already_set_here_is_no_change_at_the_same_value(db_session, admin
 
     assert answer["message"] == "Updated 0 settings successfully" and answer["settings"] == []
     assert _stored(db_session, rows.requests).set_at == first
-    assert _audits_of(db_session, rows.requests) == 0
+    assert _audits_of(db_session, rows.requests) == 1  # PRD-313: the first save's, and none for the second
 
 
 @pytest.mark.parametrize("value", [str(MIN_REQUESTS_PER_MINUTE - 1), OUT_OF_RANGE])

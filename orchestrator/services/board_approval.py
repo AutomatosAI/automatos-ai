@@ -59,7 +59,7 @@ def _audit_governance(db: Any, workspace_id: UUID | str, action: str, **details:
     try:
         from core.workspaces.audit import AuditService
 
-        AuditService(db).log(
+        AuditService(db).save(
             workspace_id=str(workspace_id) if workspace_id is not None else None,
             user_id=None,
             actor_type="system",

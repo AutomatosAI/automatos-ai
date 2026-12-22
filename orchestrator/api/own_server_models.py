@@ -38,6 +38,7 @@ from core.llm.byok_endpoint import endpoint_client
 from core.llm.own_server_limits import MAX_LISTED_MODELS, check_limits
 from core.llm.providers import NO_KEY_PLACEHOLDER
 from services.credits.routing import CreditsExhaustedError
+from services.model_rows_audit import ADDED, CHANGED, REMOVED, record_model
 from services.provider_access import callable_providers
 
 logger = logging.getLogger(__name__)
@@ -193,6 +194,7 @@ def add_model(
                             workspace_id=own.as_uuid(workspace_id))
     try:
         row = own.add_row(db, workspace_id, fields)
+        record_model(db, workspace_id, ADDED, row)
         db.commit()
     except IntegrityError as clash:  # another add of this name to this workspace landed first
         db.rollback()
@@ -237,6 +239,7 @@ def change_model(
         row.supports_reasoning = body.supports_reasoning
     if "display_name" in body.model_fields_set:
         row.display_name = (body.display_name or "").strip() or row.model_id
+    record_model(db, workspace_id, CHANGED, row)
     db.commit()
     own.forget(workspace_id, row.model_id)
     return _row_out(db, row, workspace_id)
@@ -256,6 +259,7 @@ def remove_model(
     users = own.agents_using(db, workspace_id, model_id)
     if users:
         raise HTTPException(status.HTTP_409_CONFLICT, own.in_use_sentence(model_id, users))
+    record_model(db, workspace_id, REMOVED, row)
     db.delete(row)
     db.commit()
     own.forget(workspace_id, model_id)

@@ -38,6 +38,16 @@ from core.auth.clerk_person import clerk_id_row
 from core.database.database import SessionLocal
 from core.storage import get_s3_client, is_storage_configured
 from core.jobs.erasure import jobs_stop_first
+from core.workspaces.legal_holds import AN_ACCOUNT
+from services.audit_erasure import close_workspace, erase_person
+from services.legal_holds import (
+    UnderLegalHold,
+    ask_again_later,
+    keeps_account,
+    keeps_workspace,
+    purge_waits,
+    waits_while_held,
+)
 from services.products import refused_while_it_owns_a_product
 from services.workspace_purge_stores import (
     erase_workspace_s3_vectors as _erase_workspace_s3_vectors,
@@ -56,6 +66,13 @@ logger = logging.getLogger(__name__)
 # PRD-309 D8: `credential_audit_logs` is retained across workspace deletion and
 # scrubbed in place (`_scrub_credential_audit_logs`) to pseudonymous `actor_hash`.
 _PURGE_SKIP_TABLES: frozenset[str] = frozenset({"credential_audit_logs"})
+
+
+# The audit log, its seals, receipts and legal holds (PRD-313 §4.5). A full erasure deletes the rows as a step of its own and leaves
+# a receipt (``services.audit_erasure.close_workspace``); an onboarding reset keeps them. The GDPR export still
+# finds them.
+_AUDIT_TABLES: frozenset[str] = frozenset({"audit_logs", "audit_receipts", "audit_seals", "audit_windows", "legal_holds",
+                                           "waiting_erasures"})
 
 
 def _discover_scoped_tables(db: Session, *, skip: frozenset[str] = frozenset()) -> list[str]:
@@ -161,6 +178,7 @@ SQL_DELETE_FAILED = "sql_delete_failed"
 
 
 @refused_while_it_owns_a_product  # PRD-274 W5: a product's owner workspace stays while it owns one
+@waits_while_held  # PRD-313 US-303: nor is a workspace under a legal hold, until it is lifted
 @jobs_stop_first  # PRD-276 §6.8: a workspace's jobs go before its data
 def _s3_purged(workspace_id: UUID, result: "PurgeResult") -> bool:
     """The workspace's S3 objects deleted, counted into ``result``; False (``S3_DELETE_FAILED``)
@@ -384,7 +402,7 @@ def _delete_rows(
         )
         if pre_cascade else {}
     )
-    discovered: set[str] = set(_discover_scoped_tables(db, skip=skip_tables))
+    discovered: set[str] = set(_discover_scoped_tables(db, skip=skip_tables | _AUDIT_TABLES))
     if only_tables is not None:
         discovered &= set(only_tables)
     pending: set[str] = discovered
@@ -455,9 +473,11 @@ def _delete_person(db: Session, user_id: int, result: "PurgeResult") -> None:
     (``services.rooms.erasure``). Without it the row's cascade would delete every room they created,
     other people's words with it, and keep the words they wrote in other people's rooms. In the same pass the
     shared fields of the rooms they wrote in are cleared (``services.rooms.field_erasure``); when that cannot
-    be done it raises, and the purge is rolled back to run again."""
+    be done it raises, and the purge is rolled back to run again. What the audit log says about them goes first,
+    while their account still says what they are called (PRD-313 §4.7)."""
     from services.rooms.field_erasure import erase_person_and_their_room_fields
 
+    erase_person(db, user_id)
     erased = erase_person_and_their_room_fields(db, user_id)
     db.execute(text("DELETE FROM users WHERE id = :id"), {"id": user_id})
     result.rows_deleted["users"] = 1
@@ -465,6 +485,40 @@ def _delete_person(db: Session, user_id: int, result: "PurgeResult") -> None:
         result.rows_deleted["chats (rooms erased with them)"] = erased.rooms_deleted
     if erased.memberships_deleted:
         result.rows_deleted["chat_members (theirs)"] = erased.memberships_deleted
+
+
+def _account_waits(db: Session, user_id: int) -> bool:
+    """A legal hold needs them to stay known: their account, sign-in included, is deleted once it is lifted."""
+    if not keeps_account(db, user_id):
+        return False
+    ask_again_later(db, AN_ACCOUNT, None, [user_id], requested_by="purge")
+    logger.warning("The account of user %s stays: it is under a legal hold", user_id)
+    return True
+
+
+def _owner_leaves(db: Session, owner_id: Optional[int], workspace_id: UUID) -> tuple[bool, Optional[str]]:
+    """Whether the owner's account goes with the workspace, and then its sign-in id."""
+    if owner_id is None or not _owner_has_nothing_left(db, owner_id, workspace_id) or _account_waits(db, owner_id):
+        return False, None
+    return True, _resolve_owner_clerk_id(db, owner_id)
+
+
+def delete_account_with_nothing_left(user_id: int) -> bool:
+    """The account of somebody whose last workspace was purged while a legal hold kept them. Whether nothing is left
+    to do: one who is in a workspace again keeps their account."""
+    with SessionLocal() as db:
+        if db.execute(text("SELECT 1 FROM users WHERE id = :id FOR UPDATE"), {"id": user_id}).first() is None:
+            return True
+        if not _owner_has_nothing_left(db, user_id, UUID(int=0)):
+            return True
+        if _account_waits(db, user_id):
+            return False
+        clerk_uid = _resolve_owner_clerk_id(db, user_id)
+        _delete_person(db, user_id, PurgeResult(workspace_id=""))
+        db.commit()
+    if clerk_uid and not _run_async(_delete_clerk_user(clerk_uid)):
+        logger.error("The account of user %s is deleted, and its sign-in could not be", user_id)
+    return True
 
 
 def _run_async(coro: Any) -> Any:
@@ -522,9 +576,10 @@ def _purge_sql_and_commit(
         result.skipped_reason = NOT_SOFT_DELETED
         logger.error("Purge aborted — workspace %s was restored before SQL commit", workspace_id)
         return False, None
+    if purge_waits(db, workspace_id, result):  # a hold that was placed since the first step asked
+        return False, None
 
-    owner_leaves = _owner_has_nothing_left(db, ws.owner_id, workspace_id)
-    clerk_uid = _resolve_owner_clerk_id(db, ws.owner_id) if owner_leaves else None
+    owner_leaves, clerk_uid = _owner_leaves(db, ws.owner_id, workspace_id)
     service_users = _key_service_users(db, workspace_id)
     _scrub_credential_audit_logs(db, workspace_id)
     result.rows_deleted = _delete_rows(db, workspace_id)
@@ -551,8 +606,10 @@ def _purge_sql_and_commit(
         result.skipped_reason = WORKSPACE_NOT_FOUND
         return False, None
     _delete_key_service_users(db, service_users, result)
-    if owner_leaves and ws.owner_id is not None:
+    if owner_leaves:
         _delete_person(db, ws.owner_id, result)
+    if audit_rows := close_workspace(db, workspace_id):  # last: the steps above may write a row
+        result.rows_deleted["audit_logs"] = audit_rows
     db.commit()
     result.workspace_row_deleted = True
     return True, clerk_uid
@@ -739,6 +796,11 @@ def _wipe_workspace_s3(workspace_id: UUID) -> Dict[str, Any]:
     return {"s3_objects_deleted": deleted, "s3_errors": errors}
 
 
+def _refuse_under_a_hold(db: Session, workspace_id: UUID) -> None:
+    if keeps_workspace(db, workspace_id):
+        raise UnderLegalHold(f"workspace {workspace_id} is under a legal hold")
+
+
 def purge_built_artifacts(db: Session, workspace_id: UUID, *, wipe_s3: bool = True) -> Dict[str, Any]:
     """Delete what onboarding BUILT in one workspace, sparing survivors.
 
@@ -750,6 +812,7 @@ def purge_built_artifacts(db: Session, workspace_id: UUID, *, wipe_s3: bool = Tr
     Never touches the workspace row, users, membership, or Clerk. Does NOT commit
     — the caller (``reset_onboarding``) owns the transaction.
     """
+    _refuse_under_a_hold(db, workspace_id)
     rows = _delete_rows(
         db,
         workspace_id,
@@ -771,6 +834,7 @@ def purge_workspace_credentials(db: Session, workspace_id: UUID) -> Dict[str, in
     workspace) are never in range. Does NOT commit — the caller owns the
     transaction.
     """
+    _refuse_under_a_hold(db, workspace_id)
     return _delete_rows(
         db,
         workspace_id,

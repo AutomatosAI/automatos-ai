@@ -32,6 +32,7 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, Awaitable, Callable, Dict, Mapping, Optional
 
+from modules.tools.execution.action_rows import to_a_connected_app
 from modules.tools.partner import client, limits
 from modules.tools.partner.answer import refused, succeeded
 from modules.tools.partner.offer import granted_packs, module_state_for_pack, partner_tools_enabled
@@ -406,6 +407,7 @@ async def _gated_run(executor: Any, resolved: Resolved, call: Mapping[str, Any])
         except PartnerRefusal:
             selected_op = None
         action_def = partner_action_definition(resolved.pack_name, resolved.tool, selected_op)
+        to_a_connected_app()
         with scoped_action_definition(action_def):
             blocked = (
                 executor._widget_gate(tool_name, parameters, trace)

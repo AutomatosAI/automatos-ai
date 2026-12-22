@@ -95,6 +95,9 @@ class RequestContextMiddleware:
         try:
             await self.app(scope, receive, _answering_with(send, request_id))
         finally:
+            from core.workspaces.audit_actor import release  # here: it loads the models, which this module need not
+
+            release(scope)
             for var, token in reversed(held):
                 var.reset(token)
 

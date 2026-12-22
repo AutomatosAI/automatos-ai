@@ -45,6 +45,7 @@ from core.llm import install_credentials
 from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
+from core.workspaces.audit import AuditService
 
 logger = logging.getLogger(__name__)
 
@@ -235,6 +236,8 @@ def create_knowledge_item(
         kb_type_id = kb_type_row.id
         
         result = _create_knowledge_item_insert(db, ctx, item, kb_type_id)
+        AuditService(db).add(ctx.workspace_id, None, "knowledge_item:created", resource_type="knowledge_item",
+                             resource_id=result.id, resource_name=item.title)
         db.commit()
         
         return KnowledgeItemResponse(
@@ -567,6 +570,9 @@ async def upload_document_multimodal(
                 
                 knowledge_items_created += 1
             
+            AuditService(db).add(ctx.workspace_id, None, "knowledge_item:created", resource_type="knowledge_item",
+                                 resource_id=document_id, resource_name=file.filename,
+                                 details={"items": knowledge_items_created})
             db.commit()
 
             # Generate embeddings for all created knowledge items

@@ -39,6 +39,10 @@ logger = logging.getLogger(__name__)
 
 _API_BASE = "https://slack.com/api"
 _HTTP_TIMEOUT = 15.0
+# Slack's error codes for "not just now"; every other code means the same message would be refused again.
+_TRANSIENT_ERRORS = frozenset({
+    "ratelimited", "rate_limited", "internal_error", "fatal_error", "service_unavailable", "request_timeout",
+})
 
 
 class SlackDriver(ChannelDriver):
@@ -134,9 +138,8 @@ class SlackDriver(ChannelDriver):
             return SendResult(ok=True, latency_ms=latency_ms)
 
         err = data.get("error") or f"HTTP {resp.status_code}"
-        # Slack uses ``channel_not_found``, ``not_in_channel``, ``invalid_auth`` —
-        # all permanent. Transient: rate_limited (we won't see often) + 5xx.
-        retryable = resp.status_code >= 500 or err == "ratelimited"
+        # ``channel_not_found``, ``not_in_channel``, ``invalid_auth`` are permanent.
+        retryable = resp.status_code == 429 or resp.status_code >= 500 or err in _TRANSIENT_ERRORS
         return SendResult(ok=False, latency_ms=latency_ms, error=f"slack: {err}", retryable=retryable)
 
     async def install_webhook(

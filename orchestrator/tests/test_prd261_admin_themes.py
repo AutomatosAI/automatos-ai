@@ -608,17 +608,20 @@ def test_a_super_admin_may_review(api):
 
 
 KEY_NAME = re.compile(r"SIGNING_KEY|SIGN_KEY|ED25519|THEME\w*(SIGN|PRIVATE_KEY|SECRET)", re.IGNORECASE)
+# The key that core signs its own audit rows with (PRD-313 §4.6). It signs no theme and no module.
+AUDIT_KEYS = {"AUDIT_SIGNING_KEY", "AUDIT_SIGNING_KEYS_PREVIOUS"}
 
 
 def test_no_signing_key_in_config():
-    names = [name for name in dir(config) if KEY_NAME.search(name)]
+    names = [name for name in dir(config) if KEY_NAME.search(name) and name not in AUDIT_KEYS]
     assert names == [], f"a signing key setting reached the orchestrator: {names}"
     surface = json.loads((_ORCH / "reports" / "config-surface.json").read_text())["settings"]
-    assert [name for name in surface if KEY_NAME.search(name)] == []
+    assert [name for name in surface if KEY_NAME.search(name) and name not in AUDIT_KEYS] == []
     for path in ("services/themes/signing.py", "services/themes/review.py", "api/admin_themes.py"):
         source = (_ORCH / path).read_text()
         for banned in ("cryptography", "nacl", "PrivateKey", "private_key", "httpx", "requests", "github"):
             assert not re.search(rf"^\s*(import|from)\s+[^\n]*{banned}", source, re.MULTILINE), (path, banned)
+        assert not any(key in source for key in AUDIT_KEYS), path
     # signing reads no setting at all: there is no key to read
     assert not re.search(r"^\s*(from config import|import config)", inspect.getsource(signing), re.MULTILINE)
 

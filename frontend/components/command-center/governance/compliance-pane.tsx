@@ -15,6 +15,7 @@ import { toast } from 'sonner'
 import { apiClient } from '@/lib/api-client'
 import { useGdprEraseSubject, useGdprEraseWorkspace } from '@/hooks/use-gdpr'
 import type { GdprSubjectErasureResult } from '@/lib/api-client'
+import { LegalHolds } from './legal-holds'
 
 export function CompliancePane() {
   const [exporting, setExporting] = useState(false)
@@ -56,8 +57,9 @@ export function CompliancePane() {
     const sid = subjectId.trim()
     if (!sid) return
     try {
-      await eraseSubject.mutateAsync(sid)
-      toast.success('Subject erase ran — see the report below')
+      const { held } = await eraseSubject.mutateAsync(sid)
+      if (held) toast.warning('Nothing was erased: a legal hold keeps them')
+      else toast.success('Subject erase ran — see the report below')
     } catch {
       toast.error('Subject erase failed')
     }
@@ -65,8 +67,8 @@ export function CompliancePane() {
 
   const handleEraseWorkspace = async () => {
     try {
-      await eraseWorkspace.mutateAsync(confirmWs.trim())
-      toast.success('Workspace erased')
+      const { held } = await eraseWorkspace.mutateAsync(confirmWs.trim())
+      toast.success(held ? 'The workspace is closed. A legal hold keeps its data until it is lifted' : 'Workspace erased')
     } catch {
       toast.error('Workspace erase failed')
     }
@@ -116,8 +118,10 @@ export function CompliancePane() {
           </Button>
         </div>
 
-        {result && <EraseReport result={result} />}
+        {result && (result.held ? <Held result={result} /> : <EraseReport result={result} />)}
       </section>
+
+      <LegalHolds />
 
       {/* Erase workspace */}
       <section className="flex flex-col gap-2">
@@ -151,6 +155,22 @@ export function CompliancePane() {
         </div>
       </section>
     </div>
+  )
+}
+
+/** Nothing was erased yet, and what to tell the person who asked. */
+function Held({ result }: { result: GdprSubjectErasureResult }) {
+  return (
+    <Alert variant="warning" size="compact" role="note">
+      <AlertTriangle />
+      <AlertDescription className="text-xs">
+        <p className="font-medium">Nothing was erased for {result.subject_id}: a legal hold keeps their data</p>
+        <p className="mt-0.5 text-muted-foreground">
+          It is erased once the hold is lifted. Tell them so within a month of their request.
+          {result.reference && <> Reference <code className="break-all font-mono">{result.reference}</code></>}
+        </p>
+      </AlertDescription>
+    </Alert>
   )
 }
 

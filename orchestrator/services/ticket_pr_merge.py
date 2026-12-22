@@ -52,6 +52,7 @@ from typing import Any, Dict, Mapping, Optional, Tuple
 from sqlalchemy import text
 
 from config import config
+from core.workspaces.audit import AuditService
 from services.ticket_pull_request import (GITHUB_HOST, GITHUB_SHAPE, PullRequestAddress, merge_allowed_repos,
                                           parse_pull_request_url, pull_request_of)
 
@@ -74,6 +75,7 @@ HEAD_SHA_CHARS = 40
 # rides the approval's own transaction instead: logged).
 NOTE_LOCK_TIMEOUT_MS = 5000
 MERGE_MARK = "merged"
+MERGED_ACTION = "task:pull_request_merged"  # PRD-313: in the audit log
 # Merging is an owner's or admin's (modules/policy/roles.py): approving is ``missions:update``, an editor's too.
 MERGE_PERMISSION = "workspace:manage"
 MERGE_NOTE_BY = "you"   # the person who approved (ticket_verdict.OPERATOR_NOTE_BY)
@@ -459,6 +461,8 @@ def _keep_the_merge(workspace_id: Any, task_id: int, note: str, decided_at: Any,
             own.execute(_MARK_MERGED, {**keys, "key": PULL_REQUEST_KEY, "mark": json.dumps(mark),
                                        "path": "{%s,%s}" % (PULL_REQUEST_KEY, MERGE_MARK)})
             append_session_note(own, task_id=task_id, workspace_id=workspace_id, note=note, by=MERGE_NOTE_BY)
+            AuditService(own).add(workspace_id, None, MERGED_ACTION, resource_type="task", resource_id=int(task_id),
+                                  details={"sha": mark["sha"]})
         return True
     except Exception:  # noqa: BLE001 — logged; the note is written with the approval instead
         logger.exception("[ticket-pr-merge] ticket #%s: the merge's note could not be kept on its own", task_id)

@@ -1,7 +1,7 @@
 """#1657: an install admin's Sync with Automatos Cloud, revocation Check now and revocation lift in ``audit_logs``.
 
 PRD-277 says every person's action is in ``audit_logs``. These three are install-wide admin actions that
-used to reach only the server log, so each now writes one row through ``AuditService.log``:
+used to reach only the server log, so each now writes one row through ``AuditService.save``:
 
 * ``marketplace:cloud_sync`` (``api/marketplace_cloud_sync.py``): a Sync run with the button, ``ok`` with
   the whole Sync's counts, the installs moved and the updates that failed, or ``failed``;
@@ -71,14 +71,14 @@ def admin_request(db: Session, ctx: Any, request: Any) -> AdminRequest:
 def record(db: Session, who: AdminRequest, *, action: str, resource_type: str, resource_id: Any = None,
            details: Optional[Dict[str, Any]] = None) -> Optional[AuditLog]:
     """Write one row, committing whatever ``db`` holds with it; None when it could not be written, in which
-    case the transaction is rolled back (``AuditService.log``), whatever it held."""
+    case the transaction is rolled back (``AuditService.save``), whatever it held."""
     workspace = audit_workspace(who.workspace_id)
     if workspace is None:
         db.rollback()
         logger.error("Audit %s not written: %s", action, NO_WORKSPACE_MESSAGE)
         return None
     ip_address, user_agent = browser_fields(who.ip_address, who.user_agent)
-    return AuditService(db).log(
+    return AuditService(db).save(
         workspace_id=UUID(workspace), user_id=who.user_id, action=action, resource_type=resource_type,
         resource_id=None if resource_id is None else str(resource_id), details=details or {},
         ip_address=ip_address, user_agent=user_agent,

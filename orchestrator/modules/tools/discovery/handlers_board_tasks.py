@@ -8,6 +8,8 @@ from uuid import UUID, uuid4
 
 from sqlalchemy.orm import Session
 
+from core.workspaces.audit_capture import changes_to
+
 from services.ticket_cards import WAIT_TERMINAL_STATUSES, _progress_line, _wait_budget, _wait_result, task_card  # noqa: F401
 from modules.tools.discovery.new_card_checks import checks_the_new_card
 from modules.tools.discovery.ticket_edits import briefs_like_the_board, notes_say_who_asked
@@ -718,21 +720,22 @@ async def update_board_task_status(db: Session, workspace_id: UUID, params: Dict
 
         keep_previous_run(task, why="moved to in progress", by=who_changes("an agent"))
         run_id = uuid4().hex
-        won = db.execute(
-            text(
-                "UPDATE board_tasks "
-                "SET status = 'in_progress', "
-                "    started_at = COALESCE(started_at, :now), "
-                "    completed_at = NULL, error_message = NULL, result = NULL, "
-                "    blocked_at = NULL, blocked_reason = NULL, "
-                "    updated_at = :now, "
-                # F209: the run this claim starts; finalize writes only for it
-                "    runtime_ref = COALESCE(runtime_ref, '{}'::jsonb) || jsonb_build_object('run_id', CAST(:run_id AS text)) "
-                "WHERE id = :id AND status <> 'in_progress' "
-                "RETURNING id"
-            ),
-            {"id": task_id, "now": now, "run_id": run_id},
-        ).fetchone()
+        with changes_to(db, "board_tasks", id=task_id):
+            won = db.execute(
+                text(
+                    "UPDATE board_tasks "
+                    "SET status = 'in_progress', "
+                    "    started_at = COALESCE(started_at, :now), "
+                    "    completed_at = NULL, error_message = NULL, result = NULL, "
+                    "    blocked_at = NULL, blocked_reason = NULL, "
+                    "    updated_at = :now, "
+                    # F209: the run this claim starts; finalize writes only for it
+                    "    runtime_ref = COALESCE(runtime_ref, '{}'::jsonb) || jsonb_build_object('run_id', CAST(:run_id AS text)) "
+                    "WHERE id = :id AND status <> 'in_progress' "
+                    "RETURNING id"
+                ),
+                {"id": task_id, "now": now, "run_id": run_id},
+            ).fetchone()
         db.commit()
 
         launched = False

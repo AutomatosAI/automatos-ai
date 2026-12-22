@@ -21,6 +21,7 @@ from core.models.products import Product
 from services.credits import alerts, gate, meter, payer, routing, summary, trial
 from services.credits.ledger import BUCKET_MONTHLY, KIND_GRANT, Entry, read_balance, record
 from services.products import mint_key
+from tests.helpers_audit_rows import remove_audit_rows
 
 
 @pytest.fixture(scope="module")
@@ -72,7 +73,8 @@ def world(new_session):
     yield SimpleNamespace(owner=owner, customer=customer, plain=plain, product=str(product.id))
     s = new_session.sweep()
     for ws in (customer, plain, owner):
-        for table in ("llm_usage", "credit_ledger", "credit_balances", "audit_logs"):
+        remove_audit_rows(s, "CAST(workspace_id AS text) = :w", w=ws)
+        for table in ("llm_usage", "credit_ledger", "credit_balances"):
             s.execute(text(f"DELETE FROM {table} WHERE workspace_id = CAST(:id AS uuid)"), {"id": ws})  # noqa: S608
     s.execute(text("DELETE FROM workspaces WHERE id = ANY(CAST(:ids AS uuid[]))"), {"ids": [customer, plain]})
     s.execute(text("DELETE FROM products WHERE id = CAST(:p AS uuid)"), {"p": str(product.id)})

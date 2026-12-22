@@ -31,6 +31,7 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_admin import require_workspace_admin
 from core.database.database import get_db
 from core.models.workspaces import Workspace
+from core.workspaces.audit_route import records
 
 logger = logging.getLogger(__name__)
 
@@ -129,6 +130,7 @@ def get_billing_plans(
 
 
 @router.post("/checkout")
+@records("billing:checkout_started", "plan")
 def start_billing_checkout(
     body: CheckoutBody,
     ctx: RequestContext = Depends(require_workspace_admin),

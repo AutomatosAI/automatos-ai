@@ -27,6 +27,7 @@ from core import best_effort
 from core.llm.clients.base import LLMConfig, LLMProvider
 from core.llm.manager import LLMManager
 from services.budgets import known, notices, store
+from tests.helpers_audit_rows import remove_workspace_audit
 
 MESSAGES = [{"role": "user", "content": "What is on the board today?"}]
 CALL_TOKENS = 1_000
@@ -58,7 +59,8 @@ def drop_workspace(new_session: Any, ws: UUID, tables: tuple = ()) -> None:
     """The workspace with the rows its calls left; its limits go with it (ON DELETE CASCADE)."""
     best_effort.drain(SETTLED_SECONDS)
     s = new_session.sweep()
-    for table in (*tables, "audit_logs", "llm_usage"):
+    remove_workspace_audit(s, ws)
+    for table in (*tables, "llm_usage"):
         s.execute(text(f"DELETE FROM {table} WHERE workspace_id = CAST(:id AS uuid)"), {"id": str(ws)})
     s.execute(text("DELETE FROM workspaces WHERE id = CAST(:id AS uuid)"), {"id": str(ws)})
     s.commit()

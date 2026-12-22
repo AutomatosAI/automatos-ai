@@ -48,7 +48,7 @@ def erasure(monkeypatch):
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
     monkeypatch.setattr(gdpr_service, "_erase_field_memory", lambda ws, subject_id=None: 1)
     monkeypatch.setattr(gdpr_service, "_erase_durable_memory", _durable)
-    monkeypatch.setattr(gdpr_service, "_audit_gdpr", lambda db, ws, action, **kw: None)
+    monkeypatch.setattr(gdpr_service, "audit_gdpr", lambda db, ws, action, **kw: None)
     monkeypatch.setattr(workspace_purge, "_build_s3_client", lambda: None)
     return fail
 
@@ -149,7 +149,7 @@ def test_the_owners_own_erasure_answers_503_when_incomplete(monkeypatch):
     monkeypatch.setattr(gdpr_service, "erase_workspace",
                         lambda db, ws, requested_by: {"complete": False, "failed": ["sql"]})
     ctx = SimpleNamespace(workspace_id="ws-1", user=None)
-    monkeypatch.setattr(gdpr, "_actor_ref", lambda ctx: "user:1")
+    monkeypatch.setattr(gdpr, "_actor_ref", lambda db, ctx: "user:1")
     with pytest.raises(HTTPException) as refused:
         gdpr.erase_my_workspace(body={"confirm_workspace_id": "ws-1"}, ctx=ctx, db=None)
     assert refused.value.status_code == 503 and refused.value.detail["failed"] == ["sql"]
@@ -216,7 +216,7 @@ def test_a_workspace_that_could_not_be_closed_keeps_its_memories_for_the_retry(m
     monkeypatch.setattr(gdpr_service, "_erase_field_memory", lambda ws, subject_id=None: touched.append("field"))
     monkeypatch.setattr(gdpr_service, "_erase_durable_memory", lambda ws, subject_id=None: touched.append("durable"))
     monkeypatch.setattr(gdpr_service, "_purge_sql", lambda ws: touched.append("sql") or {})
-    monkeypatch.setattr(gdpr_service, "_audit_gdpr", lambda db, ws, action, **kw: None)
+    monkeypatch.setattr(gdpr_service, "audit_gdpr", lambda db, ws, action, **kw: None)
     result = gdpr_service.erase_workspace(None, "ws-1", requested_by="user:1")
     assert touched == [] and result["complete"] is False
     assert result["failed"][:3] == ["close", "field_memory", "durable_memory"]

@@ -177,7 +177,7 @@ Knowledge Domain Context:
 System Domain Context:
 - Platform monitors: agents, workflows, tools, performance metrics
 - Configuration managed via system_settings table
-- Logging and auditing via audit_service
+- Logging, and an audit row per query
 - Tool registry manages available capabilities
 - Integrations catalog provides external tools
 - Credentials managed securely with encryption

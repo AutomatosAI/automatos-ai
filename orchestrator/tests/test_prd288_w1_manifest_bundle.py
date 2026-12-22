@@ -32,7 +32,7 @@ from services.marketplace_bundles.catalog_paths import bundle_path  # noqa: E402
 from services.marketplace_bundles.items_feed import EntryRefused  # noqa: E402
 from services.marketplace_bundles.validate import validate_bundle  # noqa: E402
 from services.marketplace_cloud import feed  # noqa: E402
-from services.module_host.manifest import parse_manifest  # noqa: E402
+from services.module_host.manifest import ManifestRefused, parse_manifest  # noqa: E402
 from services.themes import signature_verify  # noqa: E402
 from tests.test_prd288_w1_manifest import module_manifest  # noqa: E402
 
@@ -115,4 +115,8 @@ def test_the_scopes_a_manifest_may_list_are_the_scopes_a_key_can_be_given():
     for scope in scopes.VALID_PERMISSIONS:
         document = module_manifest()
         document["module"]["scopes"] = [scope]
-        assert parse_manifest(document).scopes == (scope,)
+        if scope == scopes.AUDIT_READ:  # PRD-313 US-401: a workspace's admin gives this one, to a key of its own
+            with pytest.raises(ManifestRefused):
+                parse_manifest(document)
+        else:
+            assert parse_manifest(document).scopes == (scope,)

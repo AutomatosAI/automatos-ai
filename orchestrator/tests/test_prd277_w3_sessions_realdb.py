@@ -77,7 +77,7 @@ class _RefusingAudit:
     def __init__(self, db):
         self.db = db
 
-    def log(self, **_fields):
+    def save(self, **_fields):
         self.db.rollback()
         return None
 

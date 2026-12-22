@@ -25,6 +25,7 @@ from core.models.products import Product
 from services import run_callbacks
 from services.product_signing_secret import READ_ACTION
 from services.products import mint_key
+from tests.helpers_audit_rows import remove_audit_rows
 
 
 @pytest.fixture(scope="module")
@@ -83,7 +84,7 @@ def _sweep(new_session, owner, products):
     for table in ("workspace_signing_secrets", "sdk_api_keys"):
         s.execute(text(f"DELETE FROM {table} WHERE workspace_id IN ({theirs})"), {"p": products})  # noqa: S608
     s.execute(text(f"DELETE FROM workspaces WHERE id IN ({theirs})"), {"p": products})  # noqa: S608
-    s.execute(text("DELETE FROM audit_logs WHERE workspace_id = CAST(:o AS uuid)"), {"o": owner})
+    remove_audit_rows(s, "workspace_id = CAST(:o AS uuid)", o=owner)
     s.execute(text("DELETE FROM products WHERE owner_workspace_id = CAST(:o AS uuid)"), {"o": owner})
     s.execute(text("DELETE FROM workspaces WHERE id = CAST(:o AS uuid)"), {"o": owner})
     s.commit()
@@ -159,7 +160,7 @@ def test_each_read_is_in_the_owner_workspaces_audit_log_without_the_secret(clien
 def test_a_read_the_audit_log_cannot_record_is_503_without_the_secret(client, world, new_session, monkeypatch):
     product = world.product()
     made = _open(client, product)
-    monkeypatch.setattr("core.workspaces.audit.AuditService.log", lambda self, *args, **fields: None)
+    monkeypatch.setattr("core.workspaces.audit.AuditService.save", lambda self, *args, **fields: None)
     refused = _secret(client, product, made["workspace_id"])
     assert (refused.status_code, refused.json()) == (503, {"detail": NOT_RECORDED})
     s = new_session()

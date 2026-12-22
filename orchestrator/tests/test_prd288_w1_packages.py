@@ -55,8 +55,9 @@ def _add(db, actor, raw, files=None, **extra) -> ModulePackage:
 
 
 def _audits(db, module_id) -> list:
+    """The package's own rows. A workspace that switches the module on or off has rows of its own (PRD-313)."""
     return [row[0] for row in db.execute(text(
-        "SELECT action FROM audit_logs WHERE resource_type = 'module' AND resource_id = :m ORDER BY id"),
+        "SELECT action FROM audit_logs WHERE resource_type = 'module' AND resource_id = :m AND action LIKE 'module:package%' ORDER BY id"),
         {"m": module_id})]
 
 

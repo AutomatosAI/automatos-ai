@@ -46,6 +46,7 @@ export const STATUS_ERROR = 'Error'
 // The head
 export const AGENT_SECTIONS = 'Agent sections'
 export const UNSAVED_MARK = 'has unsaved changes'
+export const HISTORY = 'History'
 export const SESSION_MODEL_PREFIX = 'Session'
 
 // The cannot-run band

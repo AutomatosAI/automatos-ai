@@ -31,6 +31,7 @@ from services.audit_retention import (  # noqa: E402
     effective_retention_days,
     sweep_expired_audit_logs,
 )
+from tests.helpers_audit_rows import remove_audit_rows  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
@@ -87,7 +88,7 @@ def workspace(engine, new_session):
     s.close()
     yield ws
     s = new_session.sweep()
-    s.execute(text("DELETE FROM audit_logs WHERE workspace_id = CAST(:id AS uuid)"), {"id": ws})
+    remove_audit_rows(s, "workspace_id = CAST(:id AS uuid)", id=ws)
     s.execute(text("DELETE FROM workspaces WHERE id = CAST(:id AS uuid)"), {"id": ws})
     s.commit()
     s.close()

@@ -34,7 +34,7 @@ from core.models import (
     Skill, Agent, SkillSource, SkillFile, SkillVersion, SkillAuditLog,
     agent_skills
 )
-from sqlalchemy import text, or_
+from sqlalchemy import delete, or_
 from pydantic import BaseModel, Field
 from enum import Enum
 from modules.agents.services.skill_loader import get_skill_loader
@@ -658,18 +658,7 @@ def cleanup_old_skill_mappings(
         
         old_skill_ids = [s.id for s in old_skills]
         
-        # Delete agent_skills mappings for these old skills (use IN clause for compatibility)
-        if old_skill_ids:
-            placeholders = ','.join([f':id{i}' for i in range(len(old_skill_ids))])
-            params = {f'id{i}': skill_id for i, skill_id in enumerate(old_skill_ids)}
-            # SAFETY: placeholders contains only generated `:idN` bind-parameter names, not user input
-            delete_sql = "DELETE FROM agent_skills WHERE skill_id IN (" + placeholders + ")"
-            deleted_count = db.execute(
-                text(delete_sql),
-                params
-            ).rowcount
-        else:
-            deleted_count = 0
+        deleted_count = db.execute(delete(agent_skills).where(agent_skills.c.skill_id.in_(old_skill_ids))).rowcount
         
         db.commit()
         

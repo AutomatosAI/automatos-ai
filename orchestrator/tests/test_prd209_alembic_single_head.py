@@ -291,8 +291,22 @@ _COMPOSE = _REPO / "docker-compose.yml"
 # prd311_w1_allow_agent_read_20261216 — channel_connections.slack_team_id, and one connection per Slack team.
 # 2026-12-22 (PRD-307 Wave 1): prd307_w1_workspace_budgets_20261222 chains onto
 # prd314_slack_team_id_20261222 — the tables of a workspace's spending limits, spend, reservations and alerts.
+# 2026-12-22 (PRD-313 US-201): prd313_w2_audit_erasure_20261222 chains onto
+# prd307_w1_workspace_budgets_20261222 — audit_logs loses its foreign keys and gains the erased marks; audit_receipts
+# 2026-12-22 (PRD-313 US-203): prd313_w2_audit_guard_20261222 chains onto
+# prd313_w2_audit_erasure_20261222 — a trigger refuses to change or delete an audit row, outside erasure and retention
+# 2026-12-22 (PRD-313 US-204): prd313_w2_audit_signed_rows_20261222 chains onto
+# prd313_w2_audit_guard_20261222 — audit rows and receipts get their digests and signature
+# 2026-12-22 (PRD-313 US-205): prd313_w2_audit_seals_20261222 chains onto
+# prd313_w2_audit_signed_rows_20261222 — audit_seals and audit_seal_rows, and the sealing job's place in the guard
+# 2026-12-22 (PRD-313 US-301): prd313_w3_audit_resource_20261222 chains onto
+# prd313_w2_audit_seals_20261222 — an index for the history of one thing in the audit log
+# 2026-12-22 (PRD-313 US-303): prd313_w3_legal_holds_20261222 chains onto
+# prd313_w3_audit_resource_20261222 — legal_holds, waiting_erasures and audit_windows
+# 2026-12-22 (PRD-313 US-401): prd313_w4_feed_readers_20261222 chains onto
+# prd313_w3_legal_holds_20261222 — audit_feed_readers, how far each reader of the audit log got
 # 2026-12-22 (PRD-274, the spend cap): product_spend_cap_20261113 chains onto
-# prd307_w1_workspace_budgets_20261222 — products.workspace_monthly_credit_cap (a new nullable column) and
+# prd313_w4_feed_readers_20261222 — products.workspace_monthly_credit_cap (a new nullable column) and
 # product_workspace_spend (a new table): what a product's workspace spent this month.
 EXPECTED_HEAD = "product_spend_cap_20261113"
 

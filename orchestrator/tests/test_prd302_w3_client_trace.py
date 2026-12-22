@@ -15,6 +15,7 @@ if str(_CLI_SRC) not in sys.path:
     sys.path.insert(0, str(_CLI_SRC))
 
 from automatos_cli.client import McpClient  # noqa: E402
+from core import best_effort  # noqa: E402
 from services.mcp_server.approvals import key_as_it_stands  # noqa: E402
 from services.mcp_server.caller import CLIENT_HEADER, KeyCaller, parse_client_kind  # noqa: E402
 from services.mcp_server.runner import KEY_CALL_SOURCE, resume_for_key  # noqa: E402
@@ -153,6 +154,8 @@ def test_mcp_route_stamps_cli_or_mcp_trace_prefix_and_preserves_telemetry_source
         assert captured[-1]["caller_context"]["telemetry_source"] == KEY_CALL_SOURCE
 
         # 6. Verify persisted tool_execution_logs preserve PRD-299 US-104 safety invariants.
+        # They are written on the best-effort threads, after the answer: wait for the last one.
+        assert best_effort.drain()
         with new_session() as db:
             rows = db.execute(
                 text(

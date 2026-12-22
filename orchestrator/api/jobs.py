@@ -19,6 +19,7 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.database.database import get_db
 from core.jobs.queue import NOTIFY_CHANNEL
+from core.workspaces.audit import AuditService
 
 router = APIRouter(prefix="/api/v1/jobs", tags=["Jobs"])
 
@@ -56,6 +57,8 @@ def retry_dead_job(job_id: UUID, ctx: RequestContext = Depends(get_request_conte
     if row is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=NO_SUCH_DEAD_JOB)
     db.execute(text("SELECT pg_notify(:channel, :kind)"), {"channel": NOTIFY_CHANNEL, "kind": row[0]})
+    AuditService(db).add(ctx.workspace_id, None, "job:retried", resource_type="job", resource_id=job_id,
+                         details={"kind": row[0]})
     db.commit()
     return {"id": str(job_id), "status": "queued"}
 
@@ -67,5 +70,6 @@ def clear_dead_job(job_id: UUID, ctx: RequestContext = Depends(get_request_conte
     deleted = db.execute(_CLEAR, {"id": job_id, "ws": str(ctx.workspace_id)}).rowcount
     if not deleted:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=NO_SUCH_DEAD_JOB)
+    AuditService(db).add(ctx.workspace_id, None, "job:cleared", resource_type="job", resource_id=job_id)
     db.commit()
     return {"id": str(job_id), "deleted": True}

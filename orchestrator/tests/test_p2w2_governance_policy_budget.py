@@ -32,6 +32,7 @@ _conftest._restore_real_app_modules()
 
 from api import governance as gov  # noqa: E402
 from modules.policy.budget import set_budget  # noqa: E402
+from tests.helpers_audit_rows import remove_audit_rows  # noqa: E402
 
 
 def _ctx(ws):
@@ -90,7 +91,7 @@ def workspace(engine, new_session):
     s.close()
     yield ws
     s = new_session.sweep()
-    s.execute(text("DELETE FROM audit_logs WHERE workspace_id = CAST(:id AS uuid)"), {"id": ws})
+    remove_audit_rows(s, "workspace_id = CAST(:id AS uuid)", id=ws)
     s.execute(text("DELETE FROM workspaces WHERE id = CAST(:id AS uuid)"), {"id": ws})
     s.commit()
     s.close()

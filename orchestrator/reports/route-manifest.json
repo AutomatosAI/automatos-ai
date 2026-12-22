@@ -1,5 +1,5 @@
 {
-  "route_count": 1196,
+  "route_count": 1210,
   "routes": [
     {
       "method": "GET",
@@ -64,6 +64,10 @@
     {
       "method": "GET",
       "path": "/api/admin/analytics/dashboard"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/audit/feed"
     },
     {
       "method": "POST",
@@ -288,6 +292,18 @@
     {
       "method": "POST",
       "path": "/api/admin/workspaces/{workspace_id}/credits"
+    },
+    {
+      "method": "GET",
+      "path": "/api/admin/workspaces/{workspace_id}/legal-holds"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/workspaces/{workspace_id}/legal-holds"
+    },
+    {
+      "method": "POST",
+      "path": "/api/admin/workspaces/{workspace_id}/legal-holds/{hold_id}/lift"
     },
     {
       "method": "POST",
@@ -3735,6 +3751,30 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/governance/audit-log/who"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/governance/audit/anchor"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/governance/audit/export"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/governance/audit/feed"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/governance/audit/state"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/governance/audit/verify"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/governance/budget"
     },
     {
@@ -3743,11 +3783,27 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/governance/legal-holds"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/governance/legal-holds"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/governance/legal-holds/{hold_id}/lift"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/governance/policy"
     },
     {
       "method": "PUT",
       "path": "/api/v1/governance/policy"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/governance/retention"
     },
     {
       "method": "GET",

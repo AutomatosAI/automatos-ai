@@ -598,10 +598,10 @@ def test_migration_chains_onto_prd234_head_and_guard_follows():
     # 2026-12-13 (PRD-303 US-C1): prd303_end_users_in_rooms_20261213 chains onto gdpr_audit_logs_ws_nullable_20261213 — a product's end user as a room member (chat_members.end_user_record_id, display_name) and as a message's author (messages.author_end_user_record_id), ck_chat_members_one_member widened to one of three; the guard follows it.
     prd303_end_users_in_rooms = (versions / "prd303_end_users_in_rooms_20261213.py").read_text()
     assert 'down_revision = "gdpr_audit_logs_ws_nullable_20261213"' in prd303_end_users_in_rooms
-    # 2026-12-22 (PRD-274, the spend cap): product_spend_cap_20261113 chains onto prd307_w1_workspace_budgets_20261222 — a
+    # 2026-12-22 (PRD-274, the spend cap): product_spend_cap_20261113 chains onto prd313_w4_feed_readers_20261222 — a
     # product's monthly credit cap and each of its workspaces' month; the guard follows it.
     spend_cap = (versions / "product_spend_cap_20261113.py").read_text()
-    assert 'down_revision = "prd307_w1_workspace_budgets_20261222"' in spend_cap
+    assert 'down_revision = "prd313_w4_feed_readers_20261222"' in spend_cap
     assert 'EXPECTED_HEAD = "product_spend_cap_20261113"' in guard
 
 

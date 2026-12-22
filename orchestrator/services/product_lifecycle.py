@@ -23,6 +23,7 @@ from sqlalchemy import text
 from config import config
 from core.models.products import Product
 from core.models.workspaces import Workspace
+from services.legal_holds import never_mind
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +104,7 @@ def restore(db: Any, product: Product, workspace_id: Any) -> Dict[str, Any]:
     if workspace.deleted_at + grace() <= _utc_now():
         raise PastGrace(str(workspace_id))
     workspace.deleted_at, workspace.is_active = None, True
+    never_mind(db, workspace_id)
     db.commit()
     _audit(db, product, workspace, "restored")
     return view(workspace)

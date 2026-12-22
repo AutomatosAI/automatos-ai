@@ -94,5 +94,5 @@ def test_real_manifest_is_well_formed_and_excludes_dead_modules():
     for s in MANIFEST_ROUTERS:
         assert isinstance(s, RouterSpec)
         assert s.module.startswith("api.")
-        assert s.attr in {"router", "agent_telemetry_router"}
+        assert s.attr in {"router", "agent_telemetry_router", "operator_router"}
         assert s.name == f"{s.module}:{s.attr}"

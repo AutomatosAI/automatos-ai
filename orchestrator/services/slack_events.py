@@ -9,30 +9,32 @@ durable job (PRD-276), keyed by Slack's ``event_id`` so a retry queues nothing.
 
 **When the process restarts.** A message still queued is run by the next worker. One being worked on is not
 run a second time, because its agent may already have acted: the job's second attempt only asks the person,
-in the thread, to send it again. The message's text is removed from the job's row when the job ends.
+in the thread, to send it again. The message's text is removed from the job's row when the job ends. A reply
+Slack does not take, this one included, is sent again by ``services.slack_replies``, which runs no agent.
 """
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Mapping, Optional
-from uuid import UUID
+from typing import Any, Dict, Mapping
 
 from sqlalchemy.orm import Session
 
 from channels.slack_app.audit import record_removed_in_slack
 from channels.slack_app.connections import (
     INACTIVE,
+    INSTALLED_AT_KEY,
     SLACK,
     connection_for_team,
-    connection_in_workspace,
     lock_for_removal,
     release,
+    working_connection,
 )
 from channels.slack_app.events import SlackEvent, is_from_a_person, job_body, read_event, removes_the_app
 from core.jobs.queue import Job, enqueue
 from core.jobs.registry import job_handler
 from core.models.channels import ChannelConnection
 from core.models.workspaces import Workspace
+from services.slack_replies import send_reply
 
 logger = logging.getLogger(__name__)
 
@@ -64,15 +66,18 @@ def accept_event(db: Session, body: Mapping[str, Any]) -> str:
     if message is None:
         logger.info("[slack-app] an event was ignored: it has no words and no file")
         return IGNORED
-    queued = enqueue(db, SLACK_EVENT_JOB, {"channel_id": str(row.id), "body": message},
+    queued = enqueue(db, SLACK_EVENT_JOB, {"channel_id": str(row.id), "team_id": event.team_id, "body": message},
                      workspace_id=row.workspace_id, key=event.event_id)
     db.commit()
     return QUEUED if queued is not None else DUPLICATE
 
 
 def _is_older_than_the_connection(row: ChannelConnection, event: SlackEvent) -> bool:
-    """Slack does not order its events: one about a token replaced since then says nothing about this one."""
-    return row.last_verified is not None and 0 < event.event_time < int(row.last_verified.timestamp())
+    """Slack does not order its events: one from before this install is about a token replaced since then. A row
+    with no install time (connected before it was kept) takes the removal: reconnecting mends a wrong one,
+    nothing mends a missed one."""
+    installed_at = _metadata(row).get(INSTALLED_AT_KEY)
+    return installed_at is not None and 0 < event.event_time < installed_at
 
 
 def _disconnect(db: Session, row: ChannelConnection, event: SlackEvent) -> str:
@@ -82,8 +87,8 @@ def _disconnect(db: Session, row: ChannelConnection, event: SlackEvent) -> str:
         return IGNORED
     channel_id, workspace_id = held.id, held.workspace_id
     release(held)
-    db.commit()
     record_removed_in_slack(db, workspace_id, channel_id, team_id=event.team_id, event=event.kind)
+    db.commit()
     logger.info("[slack-app] channel %s was disconnected in Slack (%s)", channel_id, event.kind)
     return DISCONNECTED
 
@@ -101,10 +106,12 @@ async def run_slack_event(job: Job) -> None:
         db.close()
 
 
-def _live_connection(db: Session, workspace_id: Optional[UUID], channel_id: Any) -> Optional[ChannelConnection]:
-    """The connection, when it is still there and working."""
-    row = connection_in_workspace(db, workspace_id, channel_id)
-    return row if row is not None and row.status != INACTIVE else None
+def _team_of_job(job: Job) -> str:
+    """The Slack team the message was queued for. A job queued before the team was kept with it has only the
+    body's ``team_id``: in a channel shared between companies that can be the other company's, and then the
+    job is discarded rather than answered through a team it may not be for."""
+    body = job.payload.get("body") or {}
+    return str(job.payload.get("team_id") or body.get("team_id") or "")
 
 
 async def _work_on(db: Session, job: Job) -> None:
@@ -112,16 +119,17 @@ async def _work_on(db: Session, job: Job) -> None:
     from api import webhooks
 
     body: Dict[str, Any] = job.payload.get("body") or {}
-    row = _live_connection(db, job.workspace_id, job.payload.get("channel_id"))
+    team_id = _team_of_job(job)
+    row = working_connection(db, job.workspace_id, job.payload.get("channel_id"), team_id)
     workspace = db.query(Workspace).filter(
         Workspace.id == job.workspace_id, Workspace.is_active.is_(True)).first()
     if row is None or workspace is None or not body:
         logger.info("[slack-app] job %s has no live connection to answer through; nothing was run", job.id)
         return
-    reply_ctx = {**webhooks._extract_reply_context(body, SLACK), "connection_id": str(row.id)}
+    reply_ctx = {**webhooks._extract_reply_context(body, SLACK), "connection_id": str(row.id), "team_id": team_id}
     integrations = (workspace.settings or {}).get("integrations", {})
     if job.attempts > 1:
-        await webhooks._deliver_reply(INTERRUPTED_REPLY, reply_ctx, integrations, workspace_id=workspace.id)
+        await send_reply(INTERRUPTED_REPLY, reply_ctx, workspace_id=workspace.id)
         return
     answer = await webhooks.process_inbound_message(db, workspace, body, SLACK, reply_ctx, integrations)
     logger.info("[slack-app] job %s ended: status=%s", job.id, answer.get("status"))

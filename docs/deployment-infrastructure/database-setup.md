@@ -208,9 +208,9 @@ The default text of each prompt lives in its contract, in code. The seed writes 
 | `live_prompt` / `PromptRegistry` | `core/services/prompt_registry.py` | Reads a stored prompt's live version with a per-process cache of 5 seconds. Falls back to the contract's default text when the store cannot be read. Notes each read for `llm_usage.prompt_versions`. |
 | `prompt_versions` | `core/services/prompt_versions.py` | Save a draft, Make live, Roll back, Reset to default and Delete a draft. Each change of the live version writes a `system_prompt_changes` row and an `audit_logs` row in one transaction, or changes nothing. |
 | `_require_admin` | `api/admin_prompts.py` | Security gate on every prompts route: a system admin signed in as a person. A key (API or SDK) is refused whatever its role. |
-| `AuditService` | `core/services/audit_service.py` | Logs security-relevant database and setting changes to the `audit` logger [orchestrator/core/services/audit_service.py:55-90](). |
+| `AuditService` | `core/workspaces/audit.py` | Writes the workspace's audit log: `add` with a change, `save` to commit both, `log` for what already happened [orchestrator/core/workspaces/audit.py](). |
 | `list_system_settings` | `api/system_settings.py` | Endpoint for retrieving system-wide configuration with admin-only access [orchestrator/api/system_settings.py:50-67](). |
 
-**Sources:** [orchestrator/core/database/database.py:105-116](), `orchestrator/core/services/prompt_registry.py`, `orchestrator/core/services/prompt_versions.py`, `orchestrator/api/admin_prompts.py`, [orchestrator/core/services/audit_service.py:55-122](), [orchestrator/api/system_settings.py:50-67]()
+**Sources:** [orchestrator/core/database/database.py:105-116](), `orchestrator/core/services/prompt_registry.py`, `orchestrator/core/services/prompt_versions.py`, `orchestrator/api/admin_prompts.py`, [orchestrator/core/workspaces/audit.py](), [orchestrator/api/system_settings.py:50-67]()
 
 ---

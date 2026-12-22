@@ -183,7 +183,7 @@ def test_gap_ledger_now_honest(monkeypatch):
     monkeypatch.setattr(gdpr_service, "_erase_field_memory", lambda ws, subject_id=None: 4)
     monkeypatch.setattr(gdpr_service, "_erase_durable_memory", lambda ws, subject_id=None: 2)
     monkeypatch.setattr(gdpr_service, "_erase_subject_sql", lambda db, ws, subject_id: {"deleted": 0})
-    monkeypatch.setattr(gdpr_service, "_audit_gdpr", lambda *a, **k: None)
+    monkeypatch.setattr(gdpr_service, "audit_gdpr", lambda *a, **k: None)
 
     result = gdpr_service.erase_data_subject(
         MagicMock(), workspace_id=uuid4(), subject_id="cust_9", requested_by="webhook:shopify"

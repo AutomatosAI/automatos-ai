@@ -41,6 +41,7 @@ from core.auth.system_role import (  # noqa: E402
     stores_system_role,
 )
 from core.database.database import get_database_url  # noqa: E402
+from tests.helpers_audit_rows import remove_audit_rows  # noqa: E402
 
 pytestmark = pytest.mark.integration
 
@@ -99,7 +100,7 @@ class _Install:
     def sweep(self):
         s = self._new_session.sweep()
         params = {"users": self.users, "ws": self.workspaces}
-        s.execute(text("DELETE FROM audit_logs WHERE CAST(workspace_id AS text) = ANY(:ws)"), params)
+        remove_audit_rows(s, "CAST(workspace_id AS text) = ANY(:ws)", ws=self.workspaces)
         s.execute(text("DELETE FROM workspaces WHERE CAST(id AS text) = ANY(:ws) OR owner_id = ANY(:users)"), params)
         s.execute(text("DELETE FROM users WHERE id = ANY(:users)"), params)
         s.commit()

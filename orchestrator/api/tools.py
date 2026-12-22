@@ -32,6 +32,7 @@ from core.composio.workspace_apps import agents_by_app, cached_triggers, needs_c
 from api.composio_connection_state import settle_connection
 from core.database.database import get_db
 from core.models.composio_cache import ComposioActionCache, ComposioAppCache, ComposioStatsCache, ComposioSyncJob
+from core.workspaces.audit_route import records
 from services.metadata_sync_service import MetadataSyncService, failed_job_reason
 from config import config
 
@@ -562,6 +563,7 @@ def debug_connections(
 
 
 @router.post("/sync", dependencies=[Depends(require_workspace_permission("workspace:manage")), Depends(require_system_admin)])
+@records("app_catalogue:synced", "app_catalogue", details=["sync_type"])
 def sync(
     sync_type: str = Query("full", description="full or incremental"),
     ctx: RequestContext = Depends(get_request_context_hybrid),
@@ -586,6 +588,7 @@ def sync(
 
 
 @router.post("/sync/backfill-params", dependencies=[Depends(require_workspace_permission("workspace:manage"))])
+@records("app_catalogue:synced", "app_catalogue", workspace="request.state.workspace_id")
 def backfill_params(
     request: Request,
     apps: str = Query(None, description="Comma-separated app names (e.g. JIRA,GITHUB,SLACK). Omit for auto."),

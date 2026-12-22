@@ -602,11 +602,16 @@ async def _sandbox_gates(
         refused = executor._widget_gate(tool_name, parameters, trace)
     if refused is not None:
         return refused
+    from modules.tools.execution.action_rows import note_start
     from modules.tools.execution.sandbox_key_gate import cleared_for_the_key
 
-    return await cleared_for_the_key(
+    waits = await cleared_for_the_key(
         executor.db, call.get("workspace_id"), tool_name, parameters, call.get("caller_context"),
     )
+    if waits is None:
+        note_start(executor.db, tool_name, workspace_id=call.get("workspace_id"), risk=action_def.permission_level,
+                   trace=trace, caller_context=call.get("caller_context"))
+    return waits
 
 
 def _recorded_for(caller_ctx: Mapping[str, Any]) -> Optional[str]:

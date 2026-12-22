@@ -330,8 +330,8 @@ def gdpr_erase_subject(
         )
         raise HTTPException(status_code=500, detail="Subject erasure failed") from None
     logger.info(
-        "[PRD-183 GDPR] erase-subject vertical=%s external_id=%s workspace=%s subject=%s",
-        vertical, request.external_id, workspace.id, request.subject_id,
+        "[PRD-183 GDPR] erase-subject vertical=%s external_id=%s workspace=%s reference=%s",
+        vertical, request.external_id, workspace.id, result.get("reference"),
     )
     return result
 
