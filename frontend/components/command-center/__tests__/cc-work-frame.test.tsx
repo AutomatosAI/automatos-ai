@@ -5,7 +5,7 @@
  *
  * The tab strip and the tab body sit in `.cc-work`, at least the page's visible
  * height, so the head and the stats scroll away and the strip sticks; Board and
- * Calendar fill it exactly. Below 1024 the frame is as it was. F219: the clock in
+ * Calendar fill it exactly. Below 1024 the page scrolls as one too (#2084). F219: the clock in
  * the eyebrow is written after mount, never on the server.
  */
 import { describe, it, expect, vi } from 'vitest'
@@ -96,10 +96,12 @@ describe('PRD-252 R8 — the Command Centre frame', () => {
     expect(css).toMatch(/\.cc-work > \.cc-body \{ flex: 1 0 auto; min-height: 0; overflow: visible; \}/)
   })
 
-  it('leaves the phone layout as it was', () => {
+  it('#2084: on a phone the page scrolls, and no section shrinks to what the number cards leave', () => {
     expect(compact).toContain(':is(.studio, .cc-page) .cc-work { display: contents; }')
     expect(compact).toContain(':is(.studio, .cc-page) .cc-tabs { top: 0; }')
-    expect(compact).toMatch(/:is\(\.cc-work, \.cc-work\.fill\) > \.cc-body \{\s*flex: 1; min-height: 0; overflow-y: auto;/)
+    expect(compact).toMatch(/\.cc-work > \.cc-body \{\s*flex: 1 0 auto; min-height: 0; overflow: visible;/)
+    // Board and Calendar keep an inner scroll, with a floor under them.
+    expect(compact).toMatch(/\.cc-work\.fill > \.cc-body \{\s*flex: 1 0 var\(--cc-panel-floor-min, [^;]*\); overflow-y: auto;/)
   })
 })
 

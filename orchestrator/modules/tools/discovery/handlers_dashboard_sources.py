@@ -27,7 +27,9 @@ and the caller is the person the server says the call is made for (``handlers_da
   feed first, then its metric names as many whole as fit, with the offset that reads on
   (``dashboard_source_datasource``, 15 Dec 2026). No label value is ever in it.
 
-Nothing here asks the app: the names and schemas come from the action cache.
+The names and schemas come from the action cache. The one call to the app is a parameter's choices: when the search
+names one action whole and it takes a parameter with declared choices (a GA4 property), the app's own listing is read
+once, as a trial, and its things' ids and names join the listing (``dashboard_source_choices``, 22 Dec 2026).
 """
 
 from __future__ import annotations
@@ -37,6 +39,7 @@ from uuid import UUID
 
 from sqlalchemy.orm import Session
 
+from modules.tools.discovery.dashboard_source_choices import fewer_choices, with_choices
 from modules.tools.discovery.dashboard_source_datasource import datasource_answer
 from modules.tools.discovery.dashboard_source_search import ActionText, Found, found, search_words, short_what
 from modules.tools.discovery.dashboard_sources_overview import fitted_sources
@@ -54,6 +57,7 @@ ACTIONS_PER_CALL = 25        # the most actions of one app answered in one call
 BRIEF_KEYS = ("action", "label", "what")
 WHAT_KEY = "what"
 ABOUT_SEARCH_KEY, ABOUT_FIELDS_KEY = "about_search", "about_fields"
+LISTED_KEY, OFFSET_KEY, CALLER_KEY = "_listed", "_offset", "_caller"
 
 NOT_LISTED = "The sources could not be listed just now. Try again in a moment."
 ABOUT_FIELDS = ("input is what the action takes as a feed's params. output is what it answers, ready for a shape: a key "
@@ -187,7 +191,8 @@ def _text(params: Mapping[str, Any], name: str) -> Optional[str]:
 
 
 def _sources(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Dict[str, Any]:
-    """The listing, synchronously (module docstring). Raises ``PageProblem`` for a refusal."""
+    """The listing, synchronously (module docstring). Raises ``PageProblem`` for a refusal. An app's listing is
+    answered before it is fitted, under ``LISTED_KEY`` with its offset and caller, so its choices can be read."""
     caller = driving_caller(db, workspace_id, params)
     check_manager(caller)
     offset = offset_of(params)
@@ -216,15 +221,39 @@ def _sources(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Dict
         listing = app_listing(db, workspace_id, app.upper(), _text(params, "search"), offset)
     except FeedRefused as refused:
         raise PageProblem(UNFIT, refused.message) from None
-    return fitted_listing(listing, offset)
+    return {LISTED_KEY: listing, OFFSET_KEY: offset, CALLER_KEY: caller}
+
+
+def _keeps_its_input(answer: Mapping[str, Any]) -> bool:
+    """Whether a fitted answer of one action still holds what the action takes."""
+    actions = (answer.get("app") or {}).get("actions") or []
+    return len(actions) != 1 or "input" in actions[0]
+
+
+def fitted_with_choices(listing: Mapping[str, Any], offset: int) -> Answer:
+    """``fitted_listing``, with the choices made fewer, then left out, while they push the action's parameters out
+    of the answer (``dashboard_source_choices.fewer_choices``)."""
+    answer = fitted_listing(listing, offset)
+    for fewer in fewer_choices(listing):
+        if _keeps_its_input(answer):
+            break
+        answer = fitted_listing(fewer, offset)
+    return answer
 
 
 async def list_dashboard_sources_tool(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
     """platform_list_dashboard_sources: what a dashboard's feeds can read (module docstring)."""
-    return switched_off() or await answered_off_loop(_sources, NOT_LISTED, db, workspace_id, params)
+    off = switched_off()
+    if off is not None:
+        return off
+    answer = await answered_off_loop(_sources, NOT_LISTED, db, workspace_id, params)
+    if LISTED_KEY not in answer:
+        return answer
+    listing = await with_choices(answer[LISTED_KEY], answer[CALLER_KEY], db)
+    return await answered_off_loop(fitted_with_choices, NOT_LISTED, listing, answer[OFFSET_KEY])
 
 
 __all__ = [
-    "ACTIONS_PER_CALL", "app_listing", "fitted_listing", "list_dashboard_sources_tool",
+    "ACTIONS_PER_CALL", "app_listing", "fitted_listing", "fitted_with_choices", "list_dashboard_sources_tool",
     "about_search", "in_window_order", "named_whole", "searched",
 ]
