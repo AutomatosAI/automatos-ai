@@ -1,6 +1,6 @@
 # PRD-307: FinOps Hard Budgets, Model-Role Governance, AI Gateway Attribution & Partner Scale
 
-**Status:** Wave 1 approved and in build, 22 Dec 2026 (D1 and D2 as recommended; §10 is the build contract). Waves 2 to 4 are still a draft: D3 to D12 (§9) await owner approval (`[?]`).
+**Status:** Wave 1 is built (#2090, #2099; §10). Wave 3's first item, honest cost figures (§4.3 item 1), was approved on 22 Dec 2026 and is built (§11). Its second item (workspace prompt versions) and Waves 2 and 4 are still a draft: D3 to D12 (§9) await owner approval (`[?]`).
 **Owner:** Dave · **Reviewer:** Gerard
 **Grounded on:** `automatos-ai` `main @ 6fb3d0ca5` (plus companion bugfix PR `#1936` and open PR `#1522` for `PRD-274` §8), read on 13 Dec 2026. Numbered `PRD-307` (next free number after `PRD-303` in open PR `#1934`, and draft `PRD-304`–`PRD-306`).
 **Labels:** **[T]** verified in `automatos-ai` code at `6fb3d0ca5`; **[S]** verified empirically in local/cloud spike (`spike/exp-010-external-ai-gateway` @ `8b0c89de3`); **[I]** intended, to be built under this PRD; **[?]** open for owner decision.
@@ -215,3 +215,41 @@ An owner or admin opens **Settings → Limits**, sets a daily limit, a monthly l
 - Real-database tests cover: chat, `/execute`, MCP and board work stopping at the limit; warn-only never stopping; ten parallel calls overshooting by at most one call; release on error and on cancellation; expiry of a leaked reservation; a first limit counting earlier spend; the day and month turning over; both failure modes; a refused check that marks nothing verified; a stopped run that changed something never rerun by itself; a second stop going to a person; a wait for calls under way; a reset that keeps the limit; server-key refusal; step-up; and one workspace never seeing another's limit or spend.
 - A workspace with no limit makes no additional query per call once cached, shown by a query count.
 - Frontend tests cover the card with no limit, under, near, at and over the limit, for a manager and for a viewer.
+
+---
+
+## 11. Wave 3, honest cost figures: as built (22 Dec 2026)
+
+This is §4.3 item 1 alone. Where this section and §4.3 differ, this section holds. Item 2 (workspace prompt versions, `PROMPT_REQUIRE_PASSING_EVAL`, the drift sweep) is not built and needs its own approval.
+
+### 11.1 What a person gets
+
+**Analytics → LLM & Costs** has a block, **What the work cost**, for the range chosen at the top of the page:
+
+- the cost of one finished task, one finished Mission and one successful Playbook run;
+- the spend on work that failed, and its share of all spend;
+- where the spend went: finished, failed, cancelled or closed, still open, and everything else. These add up to the page's total cost;
+- each Playbook's runs, cost, cost for each successful run and spend on failed runs, the 20 costliest first.
+
+A read that fails says so and offers **Retry**. It never shows $0. The Command Center's Cost Tracker and Agent Performance widgets, and a dashboard fed by them, now show a failed read as not loaded too.
+
+Auto, an agent or a server key asks the same question with `platform_get_cost_breakdown` and `group_by: work`.
+
+### 11.2 How it is worked out
+
+1. **One source.** `services/llm_usage/work_cost.py` reads the rows the Costs page sums (`llm_usage`, without the OpenRouter activity sync's copies) and places each on the work named by its `execution_id`: a ticket, a Mission or a Playbook run of the same workspace. A Mission step's card counts to its Mission and a Playbook step's card to its run, so nothing is counted twice. No table or column is added.
+2. **Outcomes.** Finished: a ticket `done`, a Mission or run `completed`. Failed: `failed`. Stopped: `cancelled`, or a ticket `closed`, which says nothing about the work. Open: any other status. Everything else: chats, agents' check-ins, sessions opened in a terminal, embeddings, and work deleted since. **Planning and re-planning a Mission are here too:** those calls name their workspace and not their Mission, so the cost of one Mission leaves them out. Naming the Mission would also count them against its own budget (`dispatcher._booked_spend`), which is a change for the owner to approve.
+3. **The cost of one finished piece** is everything spent on the work that ended (finished, failed and stopped) divided by the pieces that finished. A run that failed twice before it worked cost all three.
+4. **A subscription has no dollar figure.** A piece whose every call ran on one (a Claude Code session) is counted and named, and is not in the average. With no finished piece that used an API, the average is null, shown as a dash with the reason.
+5. **A piece that began before the period** counts what it spent inside the period.
+
+### 11.3 The routes
+
+- `GET /api/kpi/roi-summary?period=1d|7d|30d|90d`, for workspace owners and admins as every `/api/kpi` route. §4.3 names its figures; the cost of a completed task is `tasks.cost_per_finished_usd`, and `missions` and `playbook_runs` carry the same shape.
+- `cost-tracker`, `agent-performance` and `approval-gates` answer a failed read with 500 and one fixed sentence, as `playbook-metrics` does. They answered 200 with zeros before.
+- `cost-tracker` also counted every OpenRouter dollar twice where the activity sync runs. It now sums the rows the Costs page sums.
+
+### 11.4 Done when
+
+- Real-database tests: each call placed once, with the outcomes adding up to the Costs page's total; the averages with failed, stopped and subscription work; a Playbook's runs and costs; the period and the workspace; the cost tracker without the sync's copies; the action giving the route's figures; all four routes answering 500 on a database that fails.
+- Frontend tests: the figures, a dash with its reason, "plan" in place of $0, a failed read with its button, and an empty period.

@@ -902,6 +902,7 @@
     {"match": "GET /api/knowledge/stats", "reason": "past-a-keys-reads"},
     {"match": "GET /api/knowledge/types", "reason": "past-a-keys-reads"},
     {"match": "GET /api/kpi/playbook-metrics", "action": "platform_get_playbook_stats"},
+    {"match": "GET /api/kpi/roi-summary", "action": "platform_get_cost_breakdown"},
     {"match": "GET /api/marketplace/cloud-sync/updates", "action": "platform_list_marketplace_updates"},
     {"match": "GET /api/marketplace/featured", "action": "platform_browse_marketplace_items"},
     {"match": "GET /api/marketplace/items", "action": "platform_browse_marketplace_items"},
