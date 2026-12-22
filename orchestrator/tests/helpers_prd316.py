@@ -107,12 +107,13 @@ class Board:
     """A workspace on the real routes: a ticket, people, their keys, and the Executor's side played by hand."""
 
     def __init__(self, db: Any, monkeypatch: Any) -> None:
-        self.db, self._patch, self.told = db, monkeypatch, []
+        self.db, self._patch, self.told, self._rows_of_its_own = db, monkeypatch, [], 0
         self._stand_in_for_the_notice()
         self.ws = self._workspace()
         self.ticket = self._ticket(self.ws)
         self.api_key = self._server_key(self.ws)
         self.owner, self.editor = self.person("owner"), self.person("editor")
+        self._rows_of_its_own = len(self.audited())
 
     # ── what is there ─────────────────────────────────────────────────────────
 
@@ -278,11 +279,11 @@ class Board:
         return self.db.get(ApprovalGrant, self.row(change_id).approval_grant_id)
 
     def audited(self) -> List[str]:
-        """What the audit trail holds for the workspace, oldest first."""
+        """What the audit trail gained since the board was set up, oldest first: setting it up leaves rows too."""
         from core.workspaces.audit import AuditLog
 
         rows = self.db.query(AuditLog).filter(AuditLog.workspace_id == self.ws).order_by(AuditLog.id).all()
-        return [row.action for row in rows]
+        return [row.action for row in rows[self._rows_of_its_own:]]
 
 
 @pytest.fixture
