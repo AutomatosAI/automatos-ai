@@ -350,6 +350,41 @@ def test_another_worker_starts_no_poller_at_boot(monkeypatch, redis):
     assert manager.running_ids() == () and manager.log == []
 
 
+def test_polling_moves_with_the_scheduler_lock(monkeypatch, redis, interval_trigger):
+    """A process that waited at boot polls once it takes the lock, stops when it loses it, and
+    polls again when it holds it again."""
+    _scheduler_flags(monkeypatch, True)
+    held: list = []
+    monkeypatch.setattr(polling, "_scheduler_on_this_worker", lambda: held[0] if held else None)
+    manager = _manager(monkeypatch)
+    _desired(monkeypatch, manager, {"a": _spec()})
+    asyncio.run(polling.start_channel_polling())
+    assert manager.running_ids() == () and manager.log == [], "a waiting process polls nothing"
+
+    held.append(_Scheduler())
+    asyncio.run(polling.follow_the_scheduler(True))
+    assert manager.owns_polling is True and manager.running_ids() == ("a",), "it took over: nobody else polls"
+    assert polling.RECONCILE_JOB_ID in held[0].jobs, "and later changes must reach it"
+
+    asyncio.run(polling.follow_the_scheduler(False))
+    assert manager.owns_polling is False and manager.running_ids() == (), "its successor polls now"
+    assert manager.log[-1] == ("stop", "a")
+
+    asyncio.run(polling.follow_the_scheduler(True))
+    assert manager.running_ids() == ("a",)
+
+
+def test_with_channels_off_taking_or_losing_the_lock_touches_no_channel(monkeypatch):
+    monkeypatch.setattr(config, "CHANNELS_ENABLED", False)
+
+    def _untouched():
+        raise AssertionError("nothing may be read with channels disabled")
+
+    monkeypatch.setattr(polling, "get_channel_manager", _untouched)
+    asyncio.run(polling.follow_the_scheduler(True))
+    asyncio.run(polling.follow_the_scheduler(False))
+
+
 def test_without_the_scheduler_every_worker_polls_as_before_and_says_so(monkeypatch, redis, caplog):
     _scheduler_flags(monkeypatch, False)
 

@@ -476,10 +476,11 @@ api:
 
 Choose it at install: a claim's access modes can't change afterwards, and rendering stops for more than one replica on `ReadWriteOnce` or `ReadWriteOncePod`.
 
-- **Every replica answers requests and runs queued work.** One of them, the holder of a lock in PostgreSQL, also runs the schedules (heartbeats, Playbook schedules, missions). The others try the lock every `SCHEDULER_LEADER_CHECK_SECONDS` (5 by default), and one takes over when the holder goes: within seconds of a stopped pod, and in about a minute when its machine dies without closing the connection.
+- **Every replica answers requests and runs queued work.** One of them, the holder of a lock in PostgreSQL, also runs the schedules (heartbeats, Playbook schedules, missions) and polls the channels connected in polling mode. The others try the lock every `SCHEDULER_LEADER_CHECK_SECONDS` (5 by default), and one takes over when the holder goes: within seconds of a stopped pod, and in about a minute when its machine dies without closing the connection.
 - **Uploads, generated documents, templates and brand files are shared,** on the data volume. With `api.data.enabled=false` each replica has files the others can't open, so keep the volume on.
-- **Each replica keeps these to itself,** and loses them when its pod is replaced, as a single replica does: the clones of skill repositories added from Git (so a skill's extra files open only on the replica that cloned it; its instructions are in the database), the SSH host keys it has seen, and the decision shadow log.
+- **Each replica keeps these to itself,** and loses them when its pod is replaced, as a single replica does: the clones of skill repositories added from Git (so a skill's extra files open, and its repository updates or rolls back, only on the replica that cloned it; its instructions are in the database), the SSH host keys it has seen, and the decision shadow log.
 - **Rate limits are counted in each process,** so two replicas allow up to twice the configured rate.
+- **Two messages sent to one chat at the same moment** wait for each other within a process only. On two replicas both can run at once, and the second may not have the first one's reply in front of it.
 
 CI installs one replica on shared storage, raises it to two, checks that each reads the other's files and that one runs the schedules, then kills that one and waits for the other to take over (`deploy/kind/strict.sh replicas`). It runs on one node, so it does not show the loss of a machine.
 

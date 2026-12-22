@@ -745,6 +745,13 @@ async def lifespan(app: FastAPI):
     if _watchdog is not None:
         _watchdog.stop()
 
+    # PRD-55: stop this worker's channel pollers (only the polling worker runs any), before the scheduler
+    # gives its lock back: the process that takes it starts polling the same bots.
+    if config.CHANNELS_ENABLED:
+        from channels.polling import stop_channel_polling
+
+        await stop_channel_polling()
+
     # Stop unified scheduler (shuts down all heartbeat + recipe + coordinator jobs at once)
     if config.HEARTBEAT_ENABLED or config.RECIPE_SCHEDULER_ENABLED or config.COORDINATOR_ENABLED:
         try:
@@ -762,12 +769,6 @@ async def lifespan(app: FastAPI):
         await get_dashboard_telemetry_scheduler().stop()
     except Exception:
         logger.exception("DashboardTelemetryScheduler shutdown failed (non-fatal)")
-
-    # PRD-55: stop this worker's channel pollers (only the polling worker runs any)
-    if config.CHANNELS_ENABLED:
-        from channels.polling import stop_channel_polling
-
-        await stop_channel_polling()
 
     # Shutdown Dashboard Services (PRD-06)
     await shutdown_dashboard(app)

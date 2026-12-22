@@ -3,7 +3,8 @@
 A Postgres advisory lock, held on a connection of its own, picks the process that runs the shared
 scheduler. A second process can't take it while it is held, and takes it once the holder releases
 it or its connection dies. The leader starts the scheduled services once, pauses the scheduler
-when it loses the lock and resumes it when it holds the lock again. The scheduler keeps its jobs
+when it loses the lock and resumes it when it holds the lock again. Channel polling is told each
+time, so the bots are polled by whichever process leads. The scheduler keeps its jobs
 in memory, never in Redis. Boot no longer uses the ``/tmp`` file lock, and a scheduled service
 that fails to start doesn't stop the rest. The lock tests run on the real database, on a key of
 their own.
@@ -66,8 +67,9 @@ def test_the_server_checks_the_holders_connection_too(locks):
     """A machine that dies sends no goodbye: PostgreSQL's own keepalive frees its lock, in about a minute."""
     lock = locks()
     assert lock.try_acquire()
-    shown = {name: lock._conn.execute(text(f"SHOW tcp_keepalives_{name}")).scalar() for name in ("idle", "interval", "count")}
-    assert shown == {"idle": "30", "interval": "10", "count": "3"}
+    names = ("tcp_keepalives_idle", "tcp_keepalives_interval", "tcp_keepalives_count", "tcp_user_timeout")
+    shown = [lock._conn.execute(text(f"SHOW {name}")).scalar() for name in names]
+    assert shown == ["30", "10", "3", "60000"]
 
 
 def test_a_server_that_refuses_the_keepalive_settings_still_gives_the_lock(locks, monkeypatch):
@@ -92,12 +94,15 @@ class _FakeLock:
 
 
 def test_the_leader_starts_once_pauses_when_it_loses_the_lock_and_resumes_when_it_holds_it():
-    lock, started, paused = _FakeLock([False]), [], []
+    lock, started, paused, told = _FakeLock([False]), [], [], []
 
     async def start():
         started.append(True)
 
-    lead = leadership.Leadership(lock, start, paused.append)
+    async def on_change(leading):
+        told.append((leading, len(started), list(paused)))
+
+    lead = leadership.Leadership(lock, start, paused.append, on_change)
 
     async def checks():
         seen = []
@@ -108,6 +113,8 @@ def test_the_leader_starts_once_pauses_when_it_loses_the_lock_and_resumes_when_i
 
     assert asyncio.run(checks()) == [False, True, True, False, False, True]
     assert started == [True] and paused == [True, False]  # paused once on the loss, resumed once
+    # Told once per change, after the services started, paused or resumed; never while still waiting.
+    assert told == [(True, 1, []), (False, 1, [True]), (True, 1, [True, False])]
 
 
 def test_the_loop_gives_the_lock_back_when_stopped():
@@ -132,20 +139,24 @@ def test_the_loop_gives_the_lock_back_when_stopped():
 def test_two_schedulers_one_leads_and_the_other_takes_over(monkeypatch):
     from services.scheduler import UnifiedScheduler
 
-    def on_test_key(start_services, set_paused, lock=None):
+    def on_test_key(start_services, set_paused, lock=None, on_change=None):
         return leadership.Leadership(leadership.SchedulerLock(leadership.database_url(), key=TEST_KEY),
-                                     start_services, set_paused)
+                                     start_services, set_paused, on_change)
 
     monkeypatch.setattr(leadership, "leadership_for", on_test_key)
-    registered = []
+    registered, told = [], []
 
     async def services(scheduler):
         registered.append(scheduler)
 
+    async def second_told(leading):
+        told.append(leading)
+
     async def run():
         first, second = UnifiedScheduler(), UnifiedScheduler()
         try:
-            assert await first.lead(services, 60) is True and await second.lead(services, 60) is False
+            assert await first.lead(services, 60) is True and await second.lead(services, 60, second_told) is False
+            assert told == []
             assert first.apscheduler is not None and second.apscheduler is None
             first.stop()  # the holder goes: its lock is given back
             assert await second._leadership.check() is True and second.apscheduler is not None
@@ -154,7 +165,7 @@ def test_two_schedulers_one_leads_and_the_other_takes_over(monkeypatch):
             second.stop()
 
     asyncio.run(run())
-    assert len(registered) == 2
+    assert len(registered) == 2 and told == [True]
 
 
 def test_the_scheduler_keeps_its_jobs_in_memory_even_with_redis_configured(monkeypatch):
@@ -223,6 +234,31 @@ def test_every_enabled_service_starts_in_order_and_one_failing_stops_none(monkey
                        "SandboxReaperScheduler",
                        "scheduled tasks and reconcile",
                        "CoordinatorService"]
+
+
+def test_channel_polling_goes_with_the_scheduler_lock(monkeypatch):
+    from channels.polling import follow_the_scheduler
+    from config import config
+
+    given = {}
+
+    async def lead(services, every_seconds, on_change=None):
+        given.update(services=services, on_change=on_change)
+        return True
+
+    monkeypatch.setattr(config, "HEARTBEAT_ENABLED", True)
+    monkeypatch.setattr(config, "PROCESS_ROLES", "api,worker,scheduler")
+    monkeypatch.setattr("services.scheduler.get_unified_scheduler", lambda: SimpleNamespace(lead=lead))
+    assert asyncio.run(scheduler_boot.start_scheduler_leadership()) is True
+    assert given == {"services": scheduler_boot.start_scheduled_services, "on_change": follow_the_scheduler}
+
+
+def test_shutdown_stops_polling_before_it_gives_the_scheduler_lock_back():
+    """The process that takes the lock polls the same bots, so this one's pollers must be gone by then."""
+    import main
+
+    shutdown = inspect.getsource(main).split("# Shutdown\n", 1)[1]
+    assert 0 < shutdown.index("await stop_channel_polling()") < shutdown.index("get_unified_scheduler().stop()")
 
 
 def test_boot_takes_the_scheduler_lock_and_no_longer_uses_a_file_lock():
