@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest'
 import type { AgentRepliesPage, AgentReply } from '@/lib/rooms/api'
 import { agentAsksQueryKey } from '../use-agent-asks'
 import { agentRoomPagesQueryKey, eachOnce, nextRoomPageCursor } from '../use-agent-room-pages'
-import { repliesOf, replyExcerpt } from '../replies-model'
+import { hasExpandableReply, repliesOf, replyExcerpt, replyMessageView } from '../replies-model'
 
 function reply(id: string, excerpt = 'Ten euros.'): AgentReply {
   return { id, room: { id: 'r1', title: 'Launch' }, createdAt: null, excerpt }
@@ -27,6 +27,36 @@ describe('the replies', () => {
   it('shows the excerpt, and nothing for a blank one', () => {
     expect(replyExcerpt(reply('a', '  Ten euros. '))).toBe('Ten euros.')
     expect(replyExcerpt(reply('a', '   '))).toBeNull()
+  })
+
+  it('builds a message view from parts and falls back to excerpt when parts are absent', () => {
+    const withParts = replyMessageView({
+      ...reply('p1', 'Short...'),
+      parts: [
+        { type: 'reasoning', reasoning: 'Checked data.' },
+        { type: 'text', text: '**Full** reply.' },
+      ],
+    })
+    expect(withParts.reasoning).toBe('Checked data.')
+    expect(withParts.text).toBe('**Full** reply.')
+
+    const fallback = replyMessageView(reply('p2', 'Excerpt only.'))
+    expect(fallback.text).toBe('Excerpt only.')
+    expect(fallback.reasoning).toBe('')
+
+    const nonArrayParts = replyMessageView({
+      ...reply('p3', 'Safe fallback.'),
+      parts: 'bad' as unknown as AgentReply['parts'],
+    })
+    expect(nonArrayParts.text).toBe('Safe fallback.')
+  })
+
+  it('only marks replies with renderable content as expandable', () => {
+    expect(hasExpandableReply(reply('e1', '   '))).toBe(false)
+    expect(hasExpandableReply({ ...reply('e2', ''), parts: [{ type: 'removed' }, { type: 'picture' }] })).toBe(false)
+    expect(hasExpandableReply({ ...reply('e3', ''), parts: [{ type: 'reasoning', reasoning: 'Thought.' }] })).toBe(true)
+    expect(hasExpandableReply({ ...reply('e4', ''), parts: [{ type: 'receipts', receipts: [] }] })).toBe(true)
+    expect(hasExpandableReply(reply('e5', 'Hello.'))).toBe(true)
   })
 })
 

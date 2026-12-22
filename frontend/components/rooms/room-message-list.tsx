@@ -16,7 +16,7 @@ import { ToolApprovalWidget } from '@/components/widgets/ToolApprovalWidget'
 import { MISSION_APPROVAL_TITLE, sourceName, TOOL_APPROVAL_TITLE, type FiledApproval } from '@/lib/chat/approvals'
 import type { RoomMessageView } from '@/lib/rooms/message-view'
 import { RoomAskLine } from './room-ask-line'
-import { RoomMessageItem } from './room-message'
+import { RoomMessageItem, type RoomInterviews } from './room-message'
 
 export const LOAD_EARLIER = 'Load earlier messages'
 export const AGENT_ANSWERING = 'An agent is answering…'
@@ -37,6 +37,8 @@ export interface RoomMessageListProps {
   readonly onApprovalDecided?: (key: string) => void
   readonly onApprovalClosed?: (key: string) => void
   readonly canPost?: boolean
+  /** PRD-306: how the room's interview cards are answered. */
+  readonly interviews?: RoomInterviews
   readonly onReply?: (view: RoomMessageView) => void
 }
 
@@ -98,6 +100,7 @@ export function RoomMessageList({
   onApprovalDecided,
   onApprovalClosed,
   canPost = false,
+  interviews,
   onReply,
 }: RoomMessageListProps) {
   const bottom = useRef<HTMLDivElement>(null)
@@ -132,8 +135,8 @@ export function RoomMessageList({
         <ol className="space-y-1" aria-label="Messages">
           {views.map((view) => (
             view.line
-              ? <RoomAskLine key={view.id} view={view} />
-              : <RoomMessageItem key={view.id} view={view} canPost={canPost} onReply={onReply} />
+              ? <RoomAskLine key={view.id} view={view} interviews={interviews} />
+              : <RoomMessageItem key={view.id} view={view} interviews={interviews} canPost={canPost} onReply={onReply} />
           ))}
         </ol>
       )}

@@ -1,5 +1,7 @@
 # PRD-256: Auto, receipts not narration: receipts, gates, tool contracts and the model test
 
+> **Note:** Two merged PRDs share number `256`: `PRD-256-OPENTELEMETRY.md` (OpenTelemetry traces over OTLP) and `PRD-256-AUTO-RECEIPTS-GATES-CONTRACTS.md` (Auto receipts, gates, and tool contracts). Qualify references as "PRD-256 (OpenTelemetry)" or "PRD-256 (auto receipts)".
+
 **Status:** Decided (§9 answered 7 Oct; D7–D11 added 8 Oct after night 12), both waves built locally, fixes pending · **Owner:** Gerard · **Written:** 7 Oct 2026 (the Auto review session, from `.claude/AUTO-REVIEW-FINDINGS.md` and TESTER's review of it)
 **Type:** Extension plus consolidation. Receipts, gates and contracts extend seams that exist (the tool tracker, the grant card, the first-class tool surface, the sim harness); the regex claim families and four routing lanes are consolidated and deleted once the receipts rule holds.
 

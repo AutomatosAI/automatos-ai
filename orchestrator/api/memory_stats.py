@@ -835,7 +835,9 @@ _SUMMARISE_PROMPT = (
 _SUMMARY_MAX_TOKENS = 500
 
 
-async def _consolidated_content(strategy: str, contents: List[str]) -> str:
+async def _consolidated_content(
+    strategy: str, contents: List[str], workspace_id: Any = None,
+) -> str:
     """'merge' joins the contents; 'summarise' asks the LLM (off the event
     loop) and falls back to a merge when that fails."""
     merged = "\n\n".join(c for c in contents if c)
@@ -845,6 +847,7 @@ async def _consolidated_content(strategy: str, contents: List[str]) -> str:
 
     try:
         from config import config
+        from core.observability.genai import traced_direct_llm_call
         import openai
 
         enforce_install_chat_model("openrouter", config.LLM_MODEL)
@@ -852,15 +855,22 @@ async def _consolidated_content(strategy: str, contents: List[str]) -> str:
             api_key=config.OPENROUTER_API_KEY,
             base_url=config.OPENROUTER_BASE_URL,
         )
-        summary_resp = await asyncio.to_thread(
-            client.chat.completions.create,
-            model=config.LLM_MODEL,
-            messages=[
-                {"role": "system", "content": _SUMMARISE_PROMPT},
-                {"role": "user", "content": "\n---\n".join(contents)},
-            ],
-            max_tokens=_SUMMARY_MAX_TOKENS,
-        )
+        with traced_direct_llm_call(
+            "openrouter",
+            config.LLM_MODEL,
+            request_type="memory_consolidation",
+            workspace_id=workspace_id,
+        ) as outcome:
+            summary_resp = await asyncio.to_thread(
+                client.chat.completions.create,
+                model=config.LLM_MODEL,
+                messages=[
+                    {"role": "system", "content": _SUMMARISE_PROMPT},
+                    {"role": "user", "content": "\n---\n".join(contents)},
+                ],
+                max_tokens=_SUMMARY_MAX_TOKENS,
+            )
+            outcome["response"] = summary_resp
         return summary_resp.choices[0].message.content or merged
     except DisallowedModelError:
         raise
@@ -936,7 +946,9 @@ async def consolidate_memories(
     from core.llm.model_policy_install import DisallowedModelError
 
     try:
-        merged_content = await _consolidated_content(body.strategy, contents)
+        merged_content = await _consolidated_content(
+            body.strategy, contents, workspace_id=ctx.workspace_id,
+        )
     except DisallowedModelError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

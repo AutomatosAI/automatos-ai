@@ -28,8 +28,12 @@ export const MUTED = 'hsl(var(--muted-foreground))'
 export const FOREGROUND = 'hsl(var(--foreground))'
 export const TICK = { fontSize: 10.5, fill: MUTED, className: 'font-mono' }
 export const MARGIN = { top: 10, right: 56, bottom: 0, left: 0 }
+export const COMPACT_MARGIN_RIGHT = 12
 export const Y_AXIS_WIDTH = 40
 export const END_LABEL_GAP = 6
+export const END_LABEL_CHAR_PX = 7
+export const END_LABEL_MAX_RIGHT = 112
+export const END_LABEL_MAX_SHARE = 0.28
 /** Solid, dashed, dotted, dash-dot, long dash: the second line and each after it differ without colour. */
 export const SERIES_DASHES: readonly (string | undefined)[] = [undefined, '5 4', '1.5 3', '6 3 1.5 3', '10 4']
 /** The hairline a pointer's place is marked by on lines and areas. */

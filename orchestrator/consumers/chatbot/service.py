@@ -269,10 +269,26 @@ def _session_agent_mismatch(db: Any, agent_id: Any) -> Optional[Exception]:
     return None
 
 
+def _usage_tokens(response: Any) -> Optional[int]:
+    """Total tokens reported on ``response.usage``, falling back to prompt/completion sums."""
+    usage = getattr(response, "usage", None)
+    if not isinstance(usage, Mapping):
+        return None
+    total = usage.get("total_tokens")
+    if isinstance(total, (int, float)) and not isinstance(total, bool) and total > 0:
+        return int(total)
+    for in_key, out_key in (("prompt_tokens", "completion_tokens"), ("input_tokens", "output_tokens")):
+        left, right = usage.get(in_key), usage.get(out_key)
+        parts = [v for v in (left, right) if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0]
+        if parts:
+            return int(sum(parts))
+    return None
+
+
 def _update_runtime_metrics(agent_runtime: Any, response: Any) -> None:
     """Count the turn on the agent runtime's in-process metrics, when it keeps any."""
     if hasattr(agent_runtime, 'update_metrics'):
-        tokens_used = response.usage.get('total_tokens', 0) if response.usage else 0
+        tokens_used = _usage_tokens(response) or 0
         agent_runtime.update_metrics(execution_time=1.0, tokens_used=tokens_used, success=True)
 
 
@@ -928,7 +944,7 @@ class StreamingChatService:
         the opener is self-contained and the Mem0 read only adds latency.
         F232: the prompt carries the product facts the full path's section does.
         """
-        from modules.context.sections.product_facts import product_facts
+        from modules.context.sections.product_facts import product_facts_off_loop
         from modules.tools.data_routes import with_data_routes
         from modules.tools.first_class_tools import with_first_class  # PRD-256 US-006: Auto's writes, first-class
 
@@ -948,11 +964,18 @@ class StreamingChatService:
             widget_mode=self.widget_mode,
             viewer_subject_id=getattr(self, "_viewer_subject_id", None),
         )
+        _facts = "" if self.widget_mode else await product_facts_off_loop(
+            self.db,
+            self.workspace_id,
+            driving_user_id=getattr(self, "_driving_user_id", None),
+            is_super_admin=bool(getattr(self, "_is_super_admin", False)),
+            agent_id=getattr(agent_runtime, "agent_id", None),
+        )
         _atom_prompt = await asyncio.to_thread(  # PRD-294: it reads its stored prompts, off the loop
             atom_system_prompt, agent_runtime.metadata,
             identity=atom_identity_clause(smart_chat.get_user_name()),
             memory_block=memory_block,
-            facts=product_facts(self.db, self.workspace_id),
+            facts=_facts,
             today=await todays_line_off_loop(self.db, self.workspace_id),  # F337: in the workspace's zone
         )
         llm_messages = self.prompt_analyzer.convert_to_llm_messages(
@@ -993,6 +1016,8 @@ class StreamingChatService:
             model_id=model_id,
             # PRD-206 S7: viewer for the Q7 private-scope recall guard.
             viewer_subject_id=getattr(self, "_viewer_subject_id", None),
+            driving_user_id=getattr(self, "_driving_user_id", None),
+            is_super_admin=bool(getattr(self, "_is_super_admin", False)),
             llm_manager=agent_runtime.llm_manager,  # PRD-285 §5.5: the prompt fits the call's own model
         )
         llm_messages = apply_orchestration_to_messages(orchestrated)
@@ -1154,6 +1179,20 @@ class StreamingChatService:
         self._viewer_subject_id = turn_viewer(f"user:{person}" if person else None)
         self._driving_user_id = person
 
+    def _bind_turn_super_admin(self, is_super_admin: bool) -> None:
+        """PRD-312 US-312-01: fail-closed super_admin flag for the active turn."""
+        from core.security.room_turn import nobodys_authority
+        from core.security.surface import keyed_turn
+
+        person = getattr(self, "_driving_user_id", None)
+        self._is_super_admin = (
+            bool(is_super_admin)
+            and not self.widget_mode
+            and person is not None
+            and not keyed_turn()
+            and not nobodys_authority()
+        )
+
     # ─────────────────────────────────────────────────────────────────────
     # Post-response: memory, metrics
     # ─────────────────────────────────────────────────────────────────────
@@ -1169,27 +1208,33 @@ class StreamingChatService:
         user_id: Optional[int] = None,
     ) -> AsyncGenerator[str, None]:
         """Store memory, emit memory-stored event, update metrics."""
+        # Capture turn duration BEFORE memory distillation so background memory work is excluded.
+        started = getattr(self, "_turn_started", None)
+        turn_duration_ms = (
+            round((time.perf_counter() - started) * 1000)
+            if isinstance(started, (int, float)) and not isinstance(started, bool)
+            else None
+        )
         async for chunk in self._remember_the_turn(latest_text, full_response, chat_id, user_id):
             yield chunk
 
         _update_runtime_metrics(agent_runtime, response)
 
-        # Persist task counter to DB
+        # Persist task counter and rolling averages to DB
         try:
             from core.models import Agent as AgentModel
+            from services.agent_usage_view import record_task_metrics
             from sqlalchemy.orm.attributes import flag_modified
             agent_row = self.db.query(AgentModel).filter(AgentModel.id == agent_id).first()
             if agent_row:
-                metrics = dict(agent_row.performance_metrics or {})
-                total = metrics.get("total_tasks_executed", 0) + 1
-                successes = metrics.get("success_count", 0) + 1
-                metrics["total_tasks_executed"] = total
-                metrics["tasks_completed"] = total
-                metrics["success_count"] = successes
-                metrics["success_rate"] = round(successes / total, 4) if total > 0 else 0
-                metrics["last_task_at"] = datetime.now(timezone.utc).isoformat()
-                metrics["last_task_success"] = True
-                agent_row.performance_metrics = metrics
+                agent_row.performance_metrics = record_task_metrics(
+                    agent_row.performance_metrics,
+                    success=True,
+                    now_iso=datetime.now(timezone.utc).isoformat(),
+                    duration_ms=turn_duration_ms,
+                    tokens_used=_usage_tokens(response),
+                    usage_stats=getattr(agent_row, "model_usage_stats", None),
+                )
                 flag_modified(agent_row, "performance_metrics")
                 self.db.commit()
         except Exception as metric_err:
@@ -2386,6 +2431,7 @@ class StreamingChatService:
         self._reset_turn_retrieval()
 
         self._bind_turn_person(user_id)
+        self._bind_turn_super_admin(is_super_admin)
 
         try:
             # Ensure workspace_id is available

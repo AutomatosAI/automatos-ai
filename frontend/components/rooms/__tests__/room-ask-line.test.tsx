@@ -9,6 +9,8 @@ import React from 'react'
 import { ASK_REASONS } from '@/lib/rooms/ask-copy'
 import { toMessageViews, type ShownMessage } from '@/lib/rooms/message-view'
 import type { AskState } from '@/lib/rooms/types'
+import { MESSAGE_ID, PART } from '@/lib/chat/__tests__/grill-me-fixtures'
+import type { RoomInterviews } from '../room-message'
 import { RoomMessageList } from '../room-message-list'
 
 afterEach(cleanup)
@@ -38,9 +40,9 @@ function askMessage(state: AskState, reason: string | null = null): ShownMessage
   })
 }
 
-function showAll(messages: readonly ShownMessage[]) {
+function showAll(messages: readonly ShownMessage[], interviews?: RoomInterviews) {
   const views = toMessageViews(messages, 5)
-  return render(<RoomMessageList views={views} hasMore={false} loadingEarlier={false} onLoadEarlier={() => {}} answering={false} />)
+  return render(<RoomMessageList views={views} hasMore={false} loadingEarlier={false} onLoadEarlier={() => {}} answering={false} interviews={interviews} />)
 }
 
 describe('an ask’s line', () => {
@@ -108,5 +110,18 @@ describe('the answer’s line', () => {
     expect(screen.getByText(ANSWER_TEXT)).toBeTruthy()
     expect(screen.getByText('Answers an earlier message')).toBeTruthy()
     expect(screen.getByRole('listitem').getAttribute('data-ask-line')).toBeNull()
+  })
+
+  it('shows an interview the answer carries while the line is closed', () => {
+    showAll(
+      [
+        askMessage('answered'),
+        message(MESSAGE_ID, 2, { author: ADA, replyTo: 'q1', parts: [{ type: 'text', text: ANSWER_TEXT }, PART] }),
+      ],
+      { nameOf: () => 'Rita', onStale: () => {}, send: async () => true },
+    )
+    expect(screen.getByRole('button', { name: 'Ada answered Scout' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.queryByText(ANSWER_TEXT)).toBeNull()
+    expect(screen.getByText(PART.title)).toBeTruthy()
   })
 })

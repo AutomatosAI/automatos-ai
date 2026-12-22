@@ -54,12 +54,13 @@ def test_the_local_edition_says_it_has_no_logins_plans_or_billing(edition):
     facts = edition_facts()
     assert "local edition" in facts and "no sign-in, accounts, teams, plans or billing" in facts   # #92
     assert "nothing runs in a cloud" in facts and "no logins to give anyone" in facts
-    # PRD-293 §4.1: its one person is the operator, so the Platform group follows the owner's; no Developer group.
+    # PRD-293 §4.1: its one person is the operator, so the Platform group follows the owner's; of the Developer
+    # group only API keys (D37).
     assert ("Settings has these sections: Profile, Notifications, Phones & devices, Theme, Look, Auto, Models, "
-            "Modules, Themes, Workspace look, Move workspace, Channels, Credentials, Voice, Socials, Prompts, Limits, "
-            "Logging, Blocked actions, Icons, Session mode, ") in facts
+            "Modules, Themes, Workspace look, Move workspace, Channels, Credentials, Voice, Socials, API keys, "
+            "Prompts, Limits, Logging, Blocked actions, Icons, Session mode, ") in facts
     assert "About. There is no Billing, Plans or Team Management section." in facts                # #88
-    assert "API keys" not in facts and "Webhooks" not in facts and "Widget" not in facts
+    assert "Webhooks" not in facts and "Widget" not in facts
 
 
 def test_the_hosted_edition_says_people_sign_in_and_the_plan_sets_the_helpers(edition):
@@ -99,6 +100,7 @@ def test_the_settings_sections_are_the_lists_own():
     assert _labels(entries, "workspace") == facts.WORKSPACE_SECTIONS
     assert _labels(entries, "workspace", "billing") == (facts.BILLING_SECTION,)
     assert _labels(entries, "connections") == facts.CONNECTIONS_SECTIONS
+    assert _labels(entries, "developer") == (facts.API_KEYS_SECTION,)
     assert _labels(entries, "developer", "developer") == facts.DEVELOPER_SECTIONS
     assert _labels(entries, "platform", "session-mode") == (facts.SESSION_MODE_SECTION,)
     assert _labels(entries, "platform", "cloud-sync") == (facts.CLOUD_SYNC_SECTION,)
@@ -180,7 +182,12 @@ def test_the_atom_prompt_carries_the_same_facts():
     assert "acting for" not in bare
 
     source = (ORCH / "consumers" / "chatbot" / "service.py").read_text(encoding="utf-8")
-    assert "facts=product_facts(self.db, self.workspace_id)" in source
+    assert re.search(
+        r"_facts\s*=\s*\"\"\s*if\s+self\.widget_mode\s+else\s+await\s+product_facts_off_loop\(\s*self\.db,\s*self\.workspace_id,",
+        source,
+    )
+    atom_path = source[source.index("def _prepare_atom_path"):source.index("def _prepare_full_path")]
+    assert re.search(r"atom_system_prompt,.*facts=_facts,", atom_path, re.S)
 
 
 def test_autos_doctrine_says_it_never_describes_what_it_hasnt_seen():
