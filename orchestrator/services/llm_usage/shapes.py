@@ -110,5 +110,62 @@ class CostProjectionResponse(BaseModel):
     projected_by_provider: List[ProjectedItem] = Field(default_factory=list)
 
 
-__all__ = ["CostProjectionResponse", "ModelComparisonItem", "ProjectedItem", "ProviderUsage", "Recommendation",
-           "UsageGroup", "UsageSummary"]
+class WorkSpend(BaseModel):
+    """What the work with one outcome spent: finished, failed, stopped, open, or other (calls tied to no task,
+    Mission or Playbook run, which are not counted as pieces)."""
+
+    outcome: str
+    pieces: Optional[int] = None
+    cost_usd: float
+    tokens: int
+    plan_tokens: int  # the part of ``tokens`` a subscription paid for: it has no dollar figure
+
+
+class FinishedWorkCost(BaseModel):
+    """The cost of one finished piece of one kind of work (``services.llm_usage.work_cost`` says how it is worked
+    out). No average when no finished piece used an API."""
+
+    finished: int
+    finished_on_plan: int  # finished on a subscription alone: no dollar figure, not in the average
+    ended_cost_usd: float  # finished, failed and stopped work together
+    cost_per_finished_usd: Optional[float] = None
+
+
+class PlaybookCost(BaseModel):
+    """One Playbook's runs that used a model in the period, and what they cost."""
+
+    recipe_id: int
+    name: Optional[str] = None
+    runs: int
+    success_runs: int
+    failed_runs: int
+    plan_runs: int  # ran on a subscription alone: no dollar figure, not in the average
+    total_cost_usd: float
+    cost_per_success_usd: Optional[float] = None
+    failed_cost_usd: float
+    tokens: int
+
+
+class WorkCost(BaseModel):
+    """What the workspace's work cost in a period, and what came of it."""
+
+    total_cost_usd: float
+    tasks: FinishedWorkCost
+    missions: FinishedWorkCost
+    playbook_runs: FinishedWorkCost
+    failed_cost_usd: float
+    failed_tokens: int
+    wasted_spend_pct: Optional[float] = None  # the failed work's share of the total; none when nothing was paid
+    outcomes: List[WorkSpend]
+    playbooks: List[PlaybookCost]  # the costliest ones
+    playbooks_total: int
+
+
+class RoiSummary(WorkCost):
+    """GET /api/kpi/roi-summary's answer: the work's cost over ``period``."""
+
+    period: str
+
+
+__all__ = ["CostProjectionResponse", "FinishedWorkCost", "ModelComparisonItem", "PlaybookCost", "ProjectedItem",
+           "ProviderUsage", "Recommendation", "RoiSummary", "UsageGroup", "UsageSummary", "WorkCost", "WorkSpend"]

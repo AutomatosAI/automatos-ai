@@ -10,7 +10,6 @@ import {
   AlertTriangle,
   Bot,
   GitCompare,
-  ArrowUpDown,
   Layers,
   BarChart3,
   Activity,
@@ -22,17 +21,13 @@ import { StatsBar, type StatItem } from '@/components/shared/stats-bar'
 import { Progress } from '@/components/ui/progress'
 import {
   ResponsiveContainer,
-  LineChart,
   Line,
   AreaChart,
   Area,
-  BarChart,
-  Bar,
   XAxis,
   YAxis,
   Tooltip,
   CartesianGrid,
-  Cell,
 } from 'recharts'
 import {
   useCostAnalyticsUnified,
@@ -40,6 +35,7 @@ import {
   useCostProjections,
   useDailyCostByModel,
 } from '@/hooks/use-unified-analytics'
+import { WorkCost } from './work-cost/work-cost'
 import { ModelComparisonPicker, useComparedRoutes } from './model-comparison-picker'
 import { billingBadge, laneLabel, shortenModelName } from '@/lib/analytics-usage'
 import { AnalyticsOpenRouterCredits } from './analytics-openrouter-credits'
@@ -281,6 +277,8 @@ export function AnalyticsCosts({ days }: Props) {
           iconColor: 'text-primary',
         },
       ] satisfies StatItem[]} />
+
+      <WorkCost days={days} />
 
       {/* ─── Where the spend goes: by provider (who bills) and by lane (what asked) ─── */}
       <motion.div

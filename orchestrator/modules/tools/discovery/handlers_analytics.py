@@ -12,6 +12,7 @@ from modules.tools.discovery.analytics_key_reads import documents_a_key_counts
 from modules.tools.discovery.board_waiting import failed_cards, with_whats_waiting
 from modules.tools.discovery.llm_usage_key_view import usage_read_by_scope
 from modules.tools.discovery.read_bounds import LOOK_BACK_DAYS_DEFAULT, LOOK_BACK_DAYS_MAX, bounded_whole_number
+from modules.tools.discovery.work_cost_view import work_cost_answer
 from services.llm_usage.reads import (
     DEFAULT_PERIOD,
     PERIOD_MAP,
@@ -128,8 +129,10 @@ def _breakdown_row(row: Any, group_by: str) -> Dict[str, Any]:
 # PRD-299 wave 4: day_and_route answers GET /api/analytics/llm/costs/daily-by-model's {models, routes, series};
 # an unknown grouping is refused, never defaulted. The look-back is ``days``, read as a whole number from 1 to
 # LOOK_BACK_DAYS_MAX (read_bounds): one that is absent or not a number reads as LOOK_BACK_DAYS_DEFAULT.
-COST_GROUPINGS = ("model", "agent", "day", "day_and_route")
+# PRD-307 Wave 3: work answers GET /api/kpi/roi-summary's figures over the look-back.
+COST_GROUPINGS = ("model", "agent", "day", "day_and_route", "work")
 DAY_AND_ROUTE = "day_and_route"
+WORK = "work"
 
 
 def _cost_rows(db: Session, workspace_id: UUID, since: datetime, group_by: str) -> List[Any]:
@@ -159,8 +162,8 @@ def _cost_rows(db: Session, workspace_id: UUID, since: datetime, group_by: str) 
 
 
 async def get_cost_breakdown(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> Dict[str, Any]:
-    """The workspace's model cost over the last ``days`` (see ``COST_GROUPINGS``), by model, agent id, day, or day
-    and route."""
+    """The workspace's model cost over the last ``days`` (see ``COST_GROUPINGS``), by model, agent id, day, day and
+    route, or the work it went on and what came of it."""
     days = bounded_whole_number(params.get("days"), LOOK_BACK_DAYS_DEFAULT, LOOK_BACK_DAYS_MAX)
     group_by = params.get("group_by") or "model"
     refused = _not_one_of("group_by", group_by, COST_GROUPINGS)
@@ -170,6 +173,10 @@ async def get_cost_breakdown(db: Session, workspace_id: UUID, params: Dict[str, 
     if group_by == DAY_AND_ROUTE:
         return {"success": True, "period_days": days, "group_by": group_by,
                 **daily_cost_by_route(db, workspace_id, since)}
+    if group_by == WORK:
+        answer = {"success": True, "period_days": days, "group_by": group_by,
+                  **work_cost_answer(db, workspace_id, since)}
+        return {**answer, "note": PLAN_NOTE} if any(line["plan_tokens"] for line in answer["outcomes"]) else answer
 
     rows = _cost_rows(db, workspace_id, since, group_by)
     breakdown = [_breakdown_row(row, group_by) for row in rows]
