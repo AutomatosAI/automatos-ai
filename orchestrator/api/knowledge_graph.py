@@ -17,6 +17,7 @@ from core.auth.hybrid import get_request_context_hybrid
 from core.auth.workspace_permission import require_workspace_permission
 from core.auth.dependencies import RequestContext
 from core.utils.optional_deps import OptionalCapabilityUnavailable
+from core.workspaces.audit_route import records
 from modules.tools.discovery.graph_key_writes import label_text_refusal
 from modules.tools.discovery.handlers_graph_writes import DELETE_INCOMPLETE, IMPORT_FAILED
 
@@ -36,6 +37,7 @@ BUILD_FAILED = "The Knowledge Graph could not be built. Try again later."
 
 
 @router.post("/graph/import", dependencies=[Depends(require_workspace_permission("knowledge:create"))])
+@records("knowledge_graph:imported", "knowledge_graph", details=["merge"])
 async def import_graph(
     ctx: RequestContext = Depends(get_request_context_hybrid),
     file: UploadFile = File(...),
@@ -90,6 +92,7 @@ async def import_graph(
 
 
 @router.delete("/graph", dependencies=[Depends(require_workspace_permission("knowledge:delete"))])
+@records("knowledge_graph:deleted", "knowledge_graph")
 async def delete_graph(
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ):
@@ -103,6 +106,7 @@ async def delete_graph(
 
 
 @router.post("/graph/build", dependencies=[Depends(require_workspace_permission("knowledge:create"))])
+@records("knowledge_graph:build_started", "knowledge_graph")
 async def trigger_graph_build(
     ctx: RequestContext = Depends(get_request_context_hybrid),
 ):
@@ -253,6 +257,7 @@ async def search_graph_nodes(
 
 
 @router.patch("/graph/community/{community_id}/label", dependencies=[Depends(require_workspace_permission("knowledge:update"))])
+@records("knowledge_graph:label_set", "knowledge_graph", id="community_id")
 async def set_community_label(
     community_id: int,
     payload: dict = Body(...),

@@ -76,7 +76,7 @@ export function AuditHistory({ sourceId }: { sourceId?: number }) {
               <div key={entry.id} className="border border-border/50 rounded-lg p-3 space-y-1">
                 <div className="flex items-center justify-between">
                   <span className="text-sm font-medium truncate max-w-[70%]">
-                    {entry.natural_language_query || '(direct SQL)'}
+                    {entry.natural_language_query || (entry.generated_sql ? '(direct SQL)' : '(no longer kept)')}
                   </span>
                   <div className="flex items-center gap-2">
                     {entry.execution_time_ms != null && (

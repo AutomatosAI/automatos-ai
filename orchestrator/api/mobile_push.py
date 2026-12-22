@@ -134,12 +134,11 @@ def push_consent_decider(ctx: RequestContext = Depends(require_workspace_admin))
 
 
 def _record_push_decision(db: Session, ctx: RequestContext, request: Request, agreed: bool) -> None:
-    """Stage ``push:consent_changed`` in this transaction, where the edition records devices."""
-    if device_audit.records_devices():
-        device_audit.stage(db, action=device_audit.PUSH_CONSENT_CHANGED, workspace_id=ctx.workspace_id,
-                           actor=claimed_user_pk(ctx), resource_type=device_audit.PUSH_CONSENT_RESOURCE,
-                           details={"agreed": agreed}, ip_address=get_client_ip(request),
-                           user_agent=request.headers.get("user-agent"))
+    """Stage ``push:consent_changed`` in this transaction."""
+    device_audit.stage(db, action=device_audit.PUSH_CONSENT_CHANGED, workspace_id=ctx.workspace_id,
+                       actor=claimed_user_pk(ctx), resource_type=device_audit.PUSH_CONSENT_RESOURCE,
+                       details={"agreed": agreed}, ip_address=get_client_ip(request),
+                       user_agent=request.headers.get("user-agent"))
 
 
 @router.get("/push-consent", dependencies=[Depends(_require_push_consent)])

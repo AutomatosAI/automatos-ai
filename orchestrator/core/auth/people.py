@@ -536,7 +536,7 @@ def give_workspace(db: Session, user_id: int, workspace_id: Union[UUID, str], ro
         db.rollback()
         raise NotWaiting(NOT_WAITING_MESSAGE)
     set_membership(db, user_id, workspace_id, role)
-    entry = AuditService(db).log(
+    entry = AuditService(db).save(
         workspace_id=str(workspace_id), user_id=requester.user_id, action=GIVEN_A_WORKSPACE,
         resource_type="member", resource_id=str(user_id), details={"role": role},
         ip_address=requester.ip_address, user_agent=requester.user_agent,

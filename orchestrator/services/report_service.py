@@ -20,6 +20,7 @@ from sqlalchemy import desc, func, text
 from sqlalchemy.orm import Session
 
 from core.workspace_client import WorkspaceClient
+from core.workspaces.audit_capture import changes_to, record_new
 from modules.documents.thumbnails.schedule import thumbnail_after_report
 # F321: one rollup and one wording for every report's numbers; re-exported here,
 # where the report writers and the rerun estimate import it from.
@@ -236,6 +237,7 @@ class ReportService:
             )
             row = result.fetchone()
             report_id = str(row[0]) if row else None
+            record_new(self.db, "agent_reports", id=report_id)
 
             # PRD-128: dispatch report_submitted before commit so the
             # notification row joins the same transaction as the report
@@ -489,26 +491,27 @@ class ReportService:
         if grade < 1 or grade > 5:
             return {"success": False, "error": "Grade must be between 1 and 5"}
 
-        result = self.db.execute(
-            text("""
-                UPDATE agent_reports
-                SET grade = :grade,
-                    grade_notes = :grade_notes,
-                    graded_by = :graded_by,
-                    graded_at = NOW(),
-                    updated_at = NOW()
-                WHERE id = :report_id AND workspace_id = :workspace_id
-                RETURNING id
-            """),
-            {
-                "report_id": report_id,
-                "workspace_id": str(self.workspace_id),
-                "grade": grade,
-                "grade_notes": grade_notes,
-                "graded_by": graded_by,
-            },
-        )
-        row = result.fetchone()
+        with changes_to(self.db, "agent_reports", id=report_id):
+            result = self.db.execute(
+                text("""
+                    UPDATE agent_reports
+                    SET grade = :grade,
+                        grade_notes = :grade_notes,
+                        graded_by = :graded_by,
+                        graded_at = NOW(),
+                        updated_at = NOW()
+                    WHERE id = :report_id AND workspace_id = :workspace_id
+                    RETURNING id
+                """),
+                {
+                    "report_id": report_id,
+                    "workspace_id": str(self.workspace_id),
+                    "grade": grade,
+                    "grade_notes": grade_notes,
+                    "graded_by": graded_by,
+                },
+            )
+            row = result.fetchone()
         self.db.commit()
 
         if not row:

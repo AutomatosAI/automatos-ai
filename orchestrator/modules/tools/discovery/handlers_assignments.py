@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from modules.tools.discovery.agent_key_writes import (
     ASSIGN_PLUGIN, ASSIGN_SKILL, HEARTBEAT, a_keys_agent_write, as_configured,
 )
+from core.workspaces.audit_capture import changes_to
 
 logger = logging.getLogger(__name__)
 
@@ -283,9 +284,10 @@ async def assign_skill_to_agent(db: Session, workspace_id: UUID, params: Dict[st
         }
 
     # Insert into M2M table
-    db.execute(
-        agent_skills.insert().values(agent_id=agent.id, skill_id=skill.id)
-    )
+    with changes_to(db, "agent_skills", agent_id=agent.id):
+        db.execute(
+            agent_skills.insert().values(agent_id=agent.id, skill_id=skill.id)
+        )
     db.flush()
 
     logger.info("[PlatformExecutor] Assigned skill '%s' (id=%d) to agent '%s' (id=%d)",

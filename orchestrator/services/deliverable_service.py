@@ -44,6 +44,7 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from core.workspace_client import WorkspaceClient
+from core.workspaces.audit_capture import changes_to
 from modules.documents.thumbnails.eligibility import thumbnail_url_for
 from services.deliverable_filters import list_filter
 from services.deliverable_tags import card_tags_on_register, tags_in
@@ -438,8 +439,10 @@ class DeliverableService:
             if params.get("created_by_user_id") is not None
             else self._UPSERT_SQL_NO_CREATOR
         )
-        result = self.db.execute(stmt, params)
-        row = result.fetchone()
+        # PRD-313: the live output at this path, which the upsert makes or changes
+        with changes_to(self.db, "deliverables", workspace_id=params["workspace_id"], file_path=params["file_path"],
+                        deleted_at=None):
+            row = self.db.execute(stmt, params).fetchone()
         self.db.commit()
         deliverable_id = str(row[0]) if row else None
         was_insert = bool(row[1]) if row else False
@@ -809,16 +812,12 @@ class DeliverableService:
 
             target_table = self._SOFT_DELETE_TARGET.get(row.artifact_type, "deliverables")
             # Table name is from a fixed allow-list above — safe to interpolate.
-            self.db.execute(
-                text(f"""
-                    UPDATE {target_table}
-                       SET deleted_at = NOW(), updated_at = NOW()
-                     WHERE id = :id
-                       AND workspace_id = :workspace_id
-                       AND deleted_at IS NULL
-                """),
-                {"id": deliverable_id, "workspace_id": str(self.workspace_id)},
-            )
+            with changes_to(self.db, target_table, id=deliverable_id):
+                self.db.execute(
+                    text(f"UPDATE {target_table} SET deleted_at = NOW(), updated_at = NOW() "  # noqa: S608 — the list above
+                         "WHERE id = :id AND workspace_id = :workspace_id AND deleted_at IS NULL"),
+                    {"id": deliverable_id, "workspace_id": str(self.workspace_id)},
+                )
             self.db.commit()
 
             logger.info(
@@ -902,19 +901,16 @@ class DeliverableService:
                    AND heartbeat_result_id IS NOT NULL
                    AND deleted_at          IS NULL
             )
-            UPDATE agent_reports
-               SET deleted_at = NOW(), updated_at = NOW()
-             WHERE id IN (SELECT id FROM ranked WHERE rn > :keep)
-            RETURNING id
+            SELECT id FROM ranked WHERE rn > :keep
         """)
-        result = self.db.execute(
+        old = self.db.execute(
             rank_sql,
             {
                 "workspace_id": str(self.workspace_id),
                 "keep": keep_per_agent,
             },
-        )
-        return [str(r.id) for r in result.fetchall()]
+        ).scalars().all()
+        return self._soft_delete("agent_reports", old)
 
     def _prune_old_deliverables(self, source_type: str, keep_per_agent: int) -> list[str]:
         """Soft-delete deliverables of source_type beyond keep_per_agent per agent.
@@ -933,20 +929,29 @@ class DeliverableService:
                    AND source_type  = :source_type
                    AND deleted_at   IS NULL
             )
-            UPDATE deliverables
-               SET deleted_at = NOW(), updated_at = NOW()
-             WHERE id IN (SELECT id FROM ranked WHERE rn > :keep)
-            RETURNING id
+            SELECT id FROM ranked WHERE rn > :keep
         """)
-        result = self.db.execute(
+        old = self.db.execute(
             rank_sql,
             {
                 "workspace_id": str(self.workspace_id),
                 "source_type": source_type,
                 "keep": keep_per_agent,
             },
-        )
-        return [str(r.id) for r in result.fetchall()]
+        ).scalars().all()
+        return self._soft_delete("deliverables", old)
+
+    def _soft_delete(self, table: str, ids: list) -> list[str]:
+        """Mark the rows deleted and record each one; the ids of those that were not already."""
+        if not ids:
+            return []
+        with changes_to(self.db, table, id=ids):
+            gone = self.db.execute(
+                text(f"UPDATE {table} SET deleted_at = NOW(), updated_at = NOW() "  # noqa: S608 — one of two names
+                     "WHERE CAST(id AS text) = ANY(:ids) AND deleted_at IS NULL RETURNING id"),
+                {"ids": [str(each) for each in ids]},
+            ).scalars().all()
+        return [str(each) for each in gone]
 
     # ------------------------------------------------------------------
     # helpers

@@ -27,7 +27,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
@@ -37,6 +37,7 @@ from core.auth.scopes import MEMORY_READ, MEMORY_WRITE
 from core.auth.server_key_gate import is_server_key, require_workspace_permission_or_server_key
 from core.database.database import get_db
 from core.models.end_users import END_USER_ID_PATTERN
+from core.workspaces.audit_route import records
 from services import end_user_memory as service
 from services.end_user_memory import (
     BEING_ERASED, NO_CONSENT, NO_SUCH_END_USER, NOT_THIS_KEYS, RETENTION_MAX_DAYS, EndUserRefused,
@@ -88,6 +89,7 @@ def record_consent(body: EndUserConsent, end_user_id: str = END_USER_ID,
 
 
 @router.post("/{end_user_id}/memories", status_code=201)
+@records("end_user:memory_added", "end_user")
 async def store_end_user_memory(body: MemoryCreate, end_user_id: str = END_USER_ID,
                                 ctx: RequestContext = Depends(require_workspace_permission_or_server_key(
                                     "knowledge:create", MEMORY_WRITE)),
@@ -146,21 +148,29 @@ async def resume_end_user(end_user_id: str = END_USER_ID,
 
 
 @router.delete("/{end_user_id}")
+@records("end_user:erased", "end_user", attempts=True)
 async def erase_end_user(end_user_id: str = END_USER_ID,
                          ctx: RequestContext = Depends(require_workspace_permission_or_server_key(
                              "knowledge:delete", MEMORY_WRITE)),
-                         db: Session = Depends(get_db)) -> Dict[str, Any]:
+                         db: Session = Depends(get_db),
+                         response: Response = None,  # type: ignore[assignment]
+                         ) -> Dict[str, Any]:
     """Erases the end user (GDPR): every memory in their namespace, their conversations' sessions, their
     conversations, then their consent record. Any step that fails is a 503 that keeps the record and its
     erase mark, so the next erase finishes it; nothing is reported erased until all of it is. An install
-    with no durable memory stored none for them: the rest is erased and ``memories_deleted`` is 0."""
+    with no durable memory stored none for them: the rest is erased and ``memories_deleted`` is 0. A 202 with
+    ``held`` when a legal hold keeps them: it is done once the hold is lifted."""
     try:
-        return await service.erase(db, ctx.workspace_id, end_user_id)
+        erased = await service.erase(db, ctx.workspace_id, end_user_id)
     except EndUserRefused as refused:
         raise _as_http(refused) from None
+    if erased.get("held") and response is not None:
+        response.status_code = 202
+    return erased
 
 
 @router.delete("/{end_user_id}/memories/{memory_id}")
+@records("end_user:memory_deleted", "end_user")
 async def delete_end_user_memory(memory_id: str, end_user_id: str = END_USER_ID,
                                  ctx: RequestContext = Depends(require_workspace_permission_or_server_key(
                                      "knowledge:delete", MEMORY_WRITE)),

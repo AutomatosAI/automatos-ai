@@ -32,7 +32,10 @@ from uuid import UUID
 from starlette.concurrency import run_in_threadpool
 
 from core.security.memory_audience import audience_of
+from core.workspaces.legal_holds import AN_END_USER
 from modules.memory.injection_filter import WRITTEN_BY_KEY, deletable_by, visible_to_viewer, without_server_keys
+from services.audit_erasure import erase_ids, new_reference
+from services.legal_holds import ask_again_later, keeps_subject
 
 logger = logging.getLogger(__name__)
 
@@ -267,12 +270,23 @@ def _erase_their_chats(db: Any, workspace_id: Any, end_user_id: str) -> int:
     return their_chats(db, workspace_id, end_user_id).delete(synchronize_session=False)
 
 
-def _forget(db: Any, workspace_id: Any, end_user_id: str, row: Any) -> int:
-    """Deletes their conversations and their consent record, in one commit; how many conversations went."""
+def _forget(db: Any, workspace_id: Any, end_user_id: str, row: Any, reference: str) -> int:
+    """Deletes their conversations and their consent record, and what the audit log says about them, in one
+    commit; how many conversations went."""
+    erase_ids(db, workspace_id, end_user_id, str(row.id), reference=reference)
     deleted = _erase_their_chats(db, workspace_id, end_user_id)
     db.delete(row)
     db.commit()
     return deleted
+
+
+def _waits(db: Any, workspace_id: Any, end_user_id: str, row: Any, reference: str) -> Optional[str]:
+    """The reference of the erasure that waits, when a legal hold keeps them."""
+    held = keeps_subject(db, workspace_id, end_user_id, str(row.id))
+    waits_as = ask_again_later(db, AN_END_USER, workspace_id, [end_user_id, str(row.id)], reference=reference,
+                               requested_by="end_user_erasure") if held else None
+    db.commit()
+    return waits_as
 
 
 async def forget_their_sessions(service: Any, workspace_id: str, chat_ids: List[str]) -> bool:
@@ -328,22 +342,26 @@ async def _erase_their_memories(service: Any, workspace_id: Any, end_user_id: st
         raise _unavailable("MEMORY_UNAVAILABLE") from exc
 
 
-async def erase(db: Any, workspace_id: Any, end_user_id: str) -> Dict[str, Any]:
+async def erase(db: Any, workspace_id: Any, end_user_id: str, reference: Optional[str] = None) -> Dict[str, Any]:
     """Erases the end user (GDPR): their words and memberships in a product's rooms (``rooms_left``,
     ``room_messages_erased``), every memory in their namespace, their conversations' sessions, their
     conversations, then their consent record. Any step that fails is ``UNAVAILABLE`` and keeps the record and
     its erase mark, so the next erase finishes it. On an install with no durable memory there is no memory of
-    theirs to delete (``memories_deleted`` 0), and the rest is erased all the same."""
+    theirs to delete (``memories_deleted`` 0), and the rest is erased all the same. Under a legal hold nothing is
+    erased but new data is refused, and it is done once the hold is lifted (``held``, PRD-313 US-303)."""
     row = await run_in_threadpool(known, db, workspace_id, end_user_id)
     await run_in_threadpool(mark_erasing, db, row)  # first: no new turn, store or write for them from here
+    reference = reference or new_reference()
+    if waits_as := await run_in_threadpool(_waits, db, workspace_id, end_user_id, row, reference):
+        return {"end_user_id": end_user_id, "erased": False, "held": True, "reference": waits_as}
     rooms = await run_in_threadpool(_erase_from_product_rooms, db, row)
     service, keeps_memories = _service_for_an_erase()
     erased = await _erase_their_memories(service, workspace_id, end_user_id) if keeps_memories else 0
     chat_ids = await run_in_threadpool(their_chat_ids, db, workspace_id, end_user_id)
     if not await forget_their_sessions(service, str(workspace_id), chat_ids):
         raise _unavailable("MEMORY_UNAVAILABLE")  # their chats, record and mark stay for the next erase
-    chats_deleted = await run_in_threadpool(_forget, db, workspace_id, end_user_id, row)
-    return {"end_user_id": end_user_id, "erased": True, "memories_deleted": erased, "chats_deleted": chats_deleted,
+    chats_deleted = await run_in_threadpool(_forget, db, workspace_id, end_user_id, row, reference)
+    return {"end_user_id": end_user_id, "erased": True, "reference": reference, "memories_deleted": erased, "chats_deleted": chats_deleted,
             "rooms_left": rooms.rooms_left, "room_messages_erased": rooms.messages_erased}
 
 

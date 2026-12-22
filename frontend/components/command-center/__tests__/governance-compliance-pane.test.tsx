@@ -20,6 +20,7 @@ vi.mock('@/hooks/use-gdpr', () => ({
   useGdprEraseWorkspace: () => ({ isLoading: false, mutateAsync: eraseWorkspaceMutate }),
 }))
 
+vi.mock('../governance/legal-holds', () => ({ LegalHolds: () => null }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('@/lib/api-client', () => ({ apiClient: { getGdprExport: vi.fn() } }))
 
@@ -58,6 +59,16 @@ describe('CompliancePane — PRD-196 S7', () => {
     // the untagged-history caveat is shown
     expect(screen.getByText(/Untagged history/)).toBeInTheDocument()
     expect(screen.getByText(/before the tag existed/)).toBeInTheDocument()
+  })
+
+  it('says that nothing was erased when a legal hold keeps them', () => {
+    const { untagged_history: _, ...rest } = report
+    const held = { ...rest, gaps: [], held: true, reference: 'ref-1' }
+    subjectHook.mockReturnValue({ isLoading: false, mutateAsync: eraseSubjectMutate, data: held })
+    render(<CompliancePane />)
+    expect(screen.getByText(/Nothing was erased for user:42/)).toBeInTheDocument()
+    expect(screen.getByText('ref-1')).toBeInTheDocument()
+    expect(screen.queryByText(/Field memory deleted/)).toBeNull()
   })
 
   it('disables workspace erase until the exact id echo is typed', () => {

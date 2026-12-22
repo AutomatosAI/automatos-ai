@@ -26,6 +26,7 @@ from core.auth.dependencies import RequestContext
 from core.auth.principal import resolve_user_pk
 from core.auth.workspace_permission import may_see_webhook_address, require_workspace_permission
 from core.models.secret_set import secret_set_values
+from core.workspaces.audit_capture import changes_to
 
 from channels.facts import (
     clean_error,
@@ -133,30 +134,31 @@ def _save_verify_outcome(
         new_error = None if result.ok else (result.error or "verify failed")
         merged_meta = _merged_metadata(db, channel_id, result, extra_metadata)
 
-        db.execute(
-            text(
-                """
-                UPDATE channel_connections
-                SET status = :status,
-                    last_verified = CASE WHEN :ok THEN :now ELSE last_verified END,
-                    last_error = :err,
-                    metadata = CAST(:meta AS JSON),
-                    last_test_at = CASE WHEN :tested THEN :now ELSE last_test_at END,
-                    last_test_ok = CASE WHEN :tested THEN :ok ELSE last_test_ok END,
-                    updated_at = NOW()
-                WHERE id = :id
-                """
-            ),
-            {
-                "status": new_status,
-                "ok": result.ok,
-                "now": now,
-                "err": new_error,
-                "meta": _json.dumps(merged_meta),
-                "tested": tested,
-                "id": channel_id,
-            },
-        )
+        with changes_to(db, "channel_connections", id=channel_id):
+            db.execute(
+                text(
+                    """
+                    UPDATE channel_connections
+                    SET status = :status,
+                        last_verified = CASE WHEN :ok THEN :now ELSE last_verified END,
+                        last_error = :err,
+                        metadata = CAST(:meta AS JSON),
+                        last_test_at = CASE WHEN :tested THEN :now ELSE last_test_at END,
+                        last_test_ok = CASE WHEN :tested THEN :ok ELSE last_test_ok END,
+                        updated_at = NOW()
+                    WHERE id = :id
+                    """
+                ),
+                {
+                    "status": new_status,
+                    "ok": result.ok,
+                    "now": now,
+                    "err": new_error,
+                    "meta": _json.dumps(merged_meta),
+                    "tested": tested,
+                    "id": channel_id,
+                },
+            )
         db.commit()
     except Exception:
         logger.exception("Failed to persist verify outcome for channel %s", channel_id)
@@ -166,10 +168,11 @@ def _save_verify_outcome(
 def _mark_active(db: Session, channel_id: str) -> None:
     """Flip the row to ``status='active'``. Best-effort — never raises."""
     try:
-        db.execute(
-            text("UPDATE channel_connections SET status = 'active', updated_at = NOW() WHERE id = :id"),
-            {"id": channel_id},
-        )
+        with changes_to(db, "channel_connections", id=channel_id):
+            db.execute(
+                text("UPDATE channel_connections SET status = 'active', updated_at = NOW() WHERE id = :id"),
+                {"id": channel_id},
+            )
         db.commit()
     except Exception:
         logger.exception("Failed to mark channel %s active", channel_id)
@@ -257,21 +260,22 @@ def _insert_inactive_connection(
     """Save the new row as ``inactive``, with when and by whom its credentials were set (neither when no
     person is behind the connect); the driver's verify decides what it becomes."""
     conn_id = uuid4()
-    db.execute(
-        text("""
-            INSERT INTO channel_connections
-                (id, workspace_id, platform, config, status, default_agent_id, set_at, set_by, created_at, updated_at)
-            VALUES (:id, :ws_id, :platform, :config, 'inactive', :agent_id, :set_at, :set_by, NOW(), NOW())
-        """),
-        {
-            "id": str(conn_id),
-            "ws_id": str(workspace_id),
-            "platform": platform,
-            "config": _json.dumps(config),
-            "agent_id": default_agent_id,
-            **secret_set_values(set_by),
-        },
-    )
+    with changes_to(db, "channel_connections", id=conn_id):
+        db.execute(
+            text("""
+                INSERT INTO channel_connections
+                    (id, workspace_id, platform, config, status, default_agent_id, set_at, set_by, created_at, updated_at)
+                VALUES (:id, :ws_id, :platform, :config, 'inactive', :agent_id, :set_at, :set_by, NOW(), NOW())
+            """),
+            {
+                "id": str(conn_id),
+                "ws_id": str(workspace_id),
+                "platform": platform,
+                "config": _json.dumps(config),
+                "agent_id": default_agent_id,
+                **secret_set_values(set_by),
+            },
+        )
     db.commit()
 
     logger.info("Created channel connection %s (%s) for workspace %s", conn_id, platform, workspace_id)
@@ -313,13 +317,14 @@ async def _install_connect_webhook(
             logger.warning("install_webhook failed for %s: %s", platform, exc)
             install_result = VerifyResult(ok=False, error=str(exc))
         if install_result and install_result.ok:
-            db.execute(
-                text(
-                    "UPDATE channel_connections SET webhook_url = :url, updated_at = NOW() "
-                    "WHERE id = :id"
-                ),
-                {"url": webhook_url, "id": str(conn_id)},
-            )
+            with changes_to(db, "channel_connections", id=conn_id):
+                db.execute(
+                    text(
+                        "UPDATE channel_connections SET webhook_url = :url, updated_at = NOW() "
+                        "WHERE id = :id"
+                    ),
+                    {"url": webhook_url, "id": str(conn_id)},
+                )
             db.commit()
         elif install_result:
             # Webhook install failed — keep status=active (verify was ok)
@@ -390,10 +395,11 @@ async def connect_channel_for_workspace(
     verify_result = await driver.verify(workspace_id=str(workspace_id), config=config)
 
     # Persist the mode on the row now that we know which one we'll use.
-    db.execute(
-        text("UPDATE channel_connections SET mode = :mode WHERE id = :id"),
-        {"mode": requested_mode, "id": str(conn_id)},
-    )
+    with changes_to(db, "channel_connections", id=conn_id):
+        db.execute(
+            text("UPDATE channel_connections SET mode = :mode WHERE id = :id"),
+            {"mode": requested_mode, "id": str(conn_id)},
+        )
     db.commit()
 
     # If verify failed, persist the error and bail — no point installing
@@ -510,10 +516,11 @@ def update_channel(
 
     if updates:
         updates.append("updated_at = NOW()")
-        db.execute(
-            text(f"UPDATE channel_connections SET {', '.join(updates)} WHERE id = :id"),
-            params,
-        )
+        with changes_to(db, "channel_connections", id=channel_id):
+            db.execute(
+                text(f"UPDATE channel_connections SET {', '.join(updates)} WHERE id = :id"),  # noqa: S608 — columns named above
+                params,
+            )
         db.commit()
 
     return {"status": "updated"}
@@ -568,17 +575,19 @@ async def delete_channel(
             except Exception as exc:  # noqa: BLE001
                 logger.warning("uninstall_webhook failed for %s: %s", row.platform, exc)
 
-    db.execute(
-        text("DELETE FROM channel_connections WHERE id = :id"),
-        {"id": channel_id},
-    )
+    with changes_to(db, "channel_connections", id=channel_id):
+        db.execute(
+            text("DELETE FROM channel_connections WHERE id = :id"),
+            {"id": channel_id},
+        )
+    if is_shared_app(config):  # PRD-314: recorded in the transaction that removes the row
+        record_disconnect(db, ctx.workspace_id, resolve_user_pk(db, ctx), channel_id, revoked=bool(uninstalled))
     db.commit()
     await apply_polling_change(channel_id)
 
     logger.info("Deleted channel connection %s", channel_id)
     if not is_shared_app(config):
         return {"status": "deleted"}
-    record_disconnect(db, ctx.workspace_id, resolve_user_pk(db, ctx), channel_id, revoked=bool(uninstalled))
     return {"status": "deleted", "notice": disconnect_notice(config, revoked=bool(uninstalled))}
 
 
@@ -684,10 +693,11 @@ async def start_channel(
         raise HTTPException(409, NOT_CONNECTED)
 
     try:
-        db.execute(
-            text("UPDATE channel_connections SET status = 'active', updated_at = NOW() WHERE id = :id"),
-            {"id": channel_id},
-        )
+        with changes_to(db, "channel_connections", id=channel_id):
+            db.execute(
+                text("UPDATE channel_connections SET status = 'active', updated_at = NOW() WHERE id = :id"),
+                {"id": channel_id},
+            )
         db.commit()
     except Exception as e:
         logger.exception("Failed to start channel %s", channel_id)
@@ -715,10 +725,11 @@ async def stop_channel(
         raise HTTPException(404, "Channel connection not found")
 
     try:
-        db.execute(
-            text("UPDATE channel_connections SET status = 'inactive', updated_at = NOW() WHERE id = :id"),
-            {"id": channel_id},
-        )
+        with changes_to(db, "channel_connections", id=channel_id):
+            db.execute(
+                text("UPDATE channel_connections SET status = 'inactive', updated_at = NOW() WHERE id = :id"),
+                {"id": channel_id},
+            )
         db.commit()
     except Exception as e:
         logger.exception("Failed to stop channel %s", channel_id)

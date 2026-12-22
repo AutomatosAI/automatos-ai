@@ -26,6 +26,7 @@ from sqlalchemy.orm import Session
 from config import config
 from core.security.room_turn import in_a_later_room_run
 from core.security.surface import as_the_workspaces_own
+from core.workspaces.audit_capture import changes_to, record_new
 from services.budgets.errors import stopped_by_limit
 from services.schedule_util import next_run as _util_next_run
 from services.scheduled_task_steps import (  # noqa: F401 — DELIVER_* and DELIVERY_MODES are imported from here
@@ -326,6 +327,7 @@ class ScheduledTaskService:
             },
         )
         row = result.fetchone()
+        record_new(self.db, "agent_scheduled_tasks", id=row.id)
         self.db.commit()
         return row.id
 
@@ -377,15 +379,16 @@ class ScheduledTaskService:
 
         # PRD-268 K8: a follow-up is its person's own; no generic route or tool pauses,
         # resumes or cancels it (theirs: services/proactive/follow_ups.py).
-        row = self.db.execute(
-            text("""
-                UPDATE agent_scheduled_tasks
-                SET status = :status, updated_at = NOW()
-                WHERE id = :id AND workspace_id = :ws_id AND deliver_as <> :follow_up
-                RETURNING id, status
-            """),
-            {"id": task_id, "status": new_status, "ws_id": str(self.workspace_id), "follow_up": DELIVER_FOLLOW_UP},
-        ).fetchone()
+        with changes_to(self.db, "agent_scheduled_tasks", id=task_id):
+            row = self.db.execute(
+                text("""
+                    UPDATE agent_scheduled_tasks
+                    SET status = :status, updated_at = NOW()
+                    WHERE id = :id AND workspace_id = :ws_id AND deliver_as <> :follow_up
+                    RETURNING id, status
+                """),
+                {"id": task_id, "status": new_status, "ws_id": str(self.workspace_id), "follow_up": DELIVER_FOLLOW_UP},
+            ).fetchone()
 
         if not row:
             return {"success": False, "error": f"Task {task_id} not found"}

@@ -38,6 +38,7 @@ from core.models.workspaces import Workspace
 from core.routing.ingestors.webhook import WebhookIngestor, extract_inbound_text
 from services import webhook_dedup
 from services.budgets.errors import VISITOR_MESSAGE, stopped_by_limit
+from services.slack_replies import send_reply
 from config import config
 
 logger = logging.getLogger(__name__)
@@ -629,20 +630,6 @@ def _channel_is_allow_all(
 # =============================================================================
 
 
-def _reply_route(platform: str, reply_ctx: Dict[str, Any]) -> Dict[str, Any]:
-    """The sender's ``via`` for a Slack reply (PRD-314): a message of the shared
-    app goes back through its own connection, in its thread; one that came to the
-    workspace address never goes out with the shared app's token."""
-    if platform != "slack":
-        return {}
-    from channels.sender import ReplyVia
-
-    connection_id = reply_ctx.get("connection_id")
-    if not connection_id:
-        return {"via": ReplyVia(own_app_only=True)}
-    return {"via": ReplyVia(connection_id=connection_id, thread_ts=reply_ctx.get("thread_ts"))}
-
-
 async def _deliver_reply(
     reply_text: str,
     reply_ctx: Dict[str, Any],
@@ -650,49 +637,13 @@ async def _deliver_reply(
     *,
     workspace_id: Optional[Any] = None,
 ) -> bool:
-    """Deliver agent response back to the originating platform via the
-    unified ``channels.sender`` — which routes through the per-platform
-    driver and reads creds from ``channel_connections`` (with legacy
-    ``integrations`` fallback for pre-migration workspaces).
-
-    Opens its own DB session so it's safe to fire from a background
-    task after the request session has been closed. ``integrations``
-    is accepted for backward compat but unused — the sender reads
-    everything it needs from the DB.
+    """Deliver agent response back to the originating platform (``channels.replies``);
+    True when the platform took it. ``integrations`` is accepted for backward compat
+    but unused: the sender reads everything it needs from the DB.
     """
-    platform = reply_ctx.get("platform")
-    if not platform:
-        logger.debug("[reply] No platform in reply_ctx")
-        return False
-    if workspace_id is None:
-        logger.warning("[reply] _deliver_reply: workspace_id is required")
-        return False
+    from channels.replies import send_platform_reply
 
-    target = reply_ctx.get("chat_id") or reply_ctx.get("channel") or reply_ctx.get("from_phone")
-    if target is not None:
-        target = str(target)
-
-    from channels.sender import send_to_channel
-    from core.database.database import SessionLocal
-
-    db = SessionLocal()
-    try:
-        result = await send_to_channel(
-            db=db, workspace_id=workspace_id, platform=platform,
-            text=reply_text, target=target, in_reply_to=reply_ctx.get("inbound_text"),
-            **_reply_route(platform, reply_ctx),
-        )
-    finally:
-        try:
-            db.close()
-        except Exception:
-            pass
-
-    if not result.ok:
-        logger.warning(
-            "[reply] platform=%s send failed: %s", platform, result.error,
-        )
-    return result.ok
+    return (await send_platform_reply(reply_text, reply_ctx, workspace_id=workspace_id)).ok
 
 
 # =============================================================================
@@ -808,13 +759,11 @@ async def process_inbound_message(
 
 def _reply_sender(workspace_id: Any, reply_ctx: Dict[str, Any], integrations: Dict[str, Any]):
     """How the routed message's reply is sent: after the HTTP answer at the workspace address, whose caller
-    waits for it; before the job ends for the shared Slack app, so a finished job has answered."""
+    waits for it; before the job ends for the shared Slack app, which is told whether Slack took it
+    (``services.slack_replies`` sends a failed one again)."""
 
-    async def _now(text: str) -> None:
-        try:
-            await _deliver_reply(text, reply_ctx, integrations, workspace_id=workspace_id)
-        except Exception:  # noqa: BLE001 — logged; a reply that fails never runs the agent again
-            logger.exception("[reply] a Slack reply could not be sent for ws=%s", workspace_id)
+    async def _now(text: str) -> bool:
+        return await send_reply(text, reply_ctx, workspace_id=workspace_id)
 
     async def _soon(text: str) -> None:
         task = asyncio.create_task(_deliver_reply(text, reply_ctx, integrations, workspace_id=workspace_id))

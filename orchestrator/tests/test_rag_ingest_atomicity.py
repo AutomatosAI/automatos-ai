@@ -229,6 +229,9 @@ class _RecordingCursor:
             self.rowcount = 1
         return None
 
+    def fetchone(self):
+        return None
+
     def close(self):
         pass
 

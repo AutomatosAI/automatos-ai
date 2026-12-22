@@ -48,7 +48,7 @@ SAVE, CHANGE, UPDATE = "platform_save_dashboard", "platform_change_dashboard", "
 RESTORE, DELETE = "platform_restore_dashboard_version", "platform_delete_dashboard"
 DRAFT = "platform_draft_dashboard"
 TABLES = ("approval_grants", "tool_execution_logs", "dashboard_feed_values", "page_documents", "dashboards",
-          "audit_logs", "board_tasks", "recipe_executions", "workflow_recipes", "workspace_members", "agents", "sdk_api_keys")
+          "board_tasks", "recipe_executions", "workflow_recipes", "workspace_members", "agents", "sdk_api_keys")
 KEY_NAME, AGENT_NAME = "acme backend (server key)", "Scout (agent)"
 TILE = "tile_fixed"
 

@@ -35,6 +35,7 @@ from uuid import UUID
 
 import pytest
 from sqlalchemy import create_engine, text
+from tests.helpers_audit_rows import remove_audit_rows
 
 SCHEDULE, LIST, CANCEL = "platform_schedule_follow_up", "platform_list_follow_ups", "platform_cancel_follow_up"
 REASON = "Check whether the Lisbon card moved; Ana said the landlord may pull out"
@@ -111,7 +112,8 @@ def _chat(s, ws, user):
 
 def _sweep(new_session, workspaces, clerks):
     s = new_session.sweep()
-    for table in ("audit_logs", "agent_scheduled_tasks", "proactive_person_settings", "chats", "workspace_members",
+    remove_audit_rows(s, "CAST(workspace_id AS text) = ANY(:w)", w=workspaces)
+    for table in ("agent_scheduled_tasks", "proactive_person_settings", "chats", "workspace_members",
                   "agents"):
         s.execute(text(f"DELETE FROM {table} WHERE CAST(workspace_id AS text) = ANY(:w)"), {"w": workspaces})
     s.execute(text("DELETE FROM workspaces WHERE CAST(id AS text) = ANY(:w)"), {"w": workspaces})

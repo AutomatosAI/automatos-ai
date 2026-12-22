@@ -70,6 +70,8 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required - set in .env file}@postgres:5432/${POSTGRES_DB:-orchestrator_db}
       API_KEY: ${API_KEY:?API_KEY is required - set in .env file}
       CREDENTIAL_ENCRYPTION_KEY: ${CREDENTIAL_ENCRYPTION_KEY:-}
+      AUDIT_SIGNING_KEY: ${AUDIT_SIGNING_KEY:-}
+      AUDIT_SIGNING_KEYS_PREVIOUS: ${AUDIT_SIGNING_KEYS_PREVIOUS:-}
       # Optional .env LLM provider keys (matching docker-compose.yml).
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}

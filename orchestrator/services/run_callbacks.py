@@ -113,6 +113,7 @@ def rotate_signing_secret(db: Any, workspace_id: Any) -> str:
     """A new signing secret for the workspace; callbacks sent from now on are signed with it."""
     from core.credentials.encryption import get_encryption_service
     from core.models.run_callbacks import WorkspaceSigningSecret
+    from core.workspaces.audit import AuditService
 
     secret = _new_secret()
     encrypted = get_encryption_service().encrypt(secret)
@@ -121,6 +122,7 @@ def rotate_signing_secret(db: Any, workspace_id: Any) -> str:
         db.add(WorkspaceSigningSecret(workspace_id=_uuid(workspace_id), secret_encrypted=encrypted))
     else:
         row.secret_encrypted, row.rotated_at = encrypted, datetime.now(timezone.utc)
+    AuditService(db).add(workspace_id, None, "callbacks:signing_secret_replaced", resource_type="callbacks")
     db.commit()
     return secret
 

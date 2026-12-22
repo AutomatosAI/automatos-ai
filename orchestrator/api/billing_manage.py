@@ -30,6 +30,7 @@ from api.billing import billing_call, hosted_workspace
 from core.auth.dependencies import RequestContext
 from core.auth.workspace_admin import require_workspace_admin
 from core.database.database import get_db
+from core.workspaces.audit_route import records
 
 router = APIRouter(prefix="/api/v1/billing", tags=["Billing"])
 
@@ -78,6 +79,7 @@ def start_payment_method_setup(ctx: RequestContext = Depends(require_workspace_a
 
 
 @router.post("/payment-method")
+@records("billing:card_changed", "plan")
 def save_payment_method(body: SetupDoneBody, ctx: RequestContext = Depends(require_workspace_admin),
                         db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Make the card a finished setup saved the default for the plan."""
@@ -110,6 +112,7 @@ def download_invoice(invoice_id: str, ctx: RequestContext = Depends(require_work
 
 
 @router.post("/subscription/cancel")
+@records("billing:plan_cancelled", "plan", attempts=True)
 def cancel_subscription(ctx: RequestContext = Depends(require_workspace_admin),
                         db: Session = Depends(get_db)) -> Dict[str, Any]:
     """End the plan at the period end."""
@@ -120,6 +123,7 @@ def cancel_subscription(ctx: RequestContext = Depends(require_workspace_admin),
 
 
 @router.post("/subscription/resume")
+@records("billing:plan_resumed", "plan")
 def resume_subscription(ctx: RequestContext = Depends(require_workspace_admin),
                         db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Keep the plan after all."""
@@ -140,6 +144,7 @@ def preview_plan_change(body: PlanBody, ctx: RequestContext = Depends(require_wo
 
 
 @router.post("/plan-change")
+@records("billing:plan_changed", "plan", details=["body.plan"], attempts=True)
 def change_plan(body: PlanBody, ctx: RequestContext = Depends(require_workspace_admin),
                 db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Upgrade now (prorated) or downgrade at the period end."""
@@ -151,6 +156,7 @@ def change_plan(body: PlanBody, ctx: RequestContext = Depends(require_workspace_
 
 
 @router.post("/plan-change/cancel")
+@records("billing:plan_change_undone", "plan")
 def cancel_plan_change(ctx: RequestContext = Depends(require_workspace_admin),
                        db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Keep the current plan: undo a downgrade waiting for the period end."""

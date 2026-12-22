@@ -42,6 +42,7 @@ from config import config
 from core.auth import bootstrap_admins, people, session_audit
 from core.auth.sign_in_methods import VerifiedIdentity
 from core.seeds.seed_default_workspace import ensure_default_workspace
+from core.workspaces.audit_capture import changes_to
 from modules.policy.roles import ADMIN, WorkspaceRole
 
 logger = logging.getLogger(__name__)
@@ -95,7 +96,8 @@ def grant_if_listed(db: Session, identity: VerifiedIdentity, user_id: int, *, cr
     db.execute(_MAKE_ADMIN, {"role": ADMIN, "id": user_id})
     people.set_membership(db, user_id, workspace_id, role)
     if role == OWNER_ROLE:
-        db.execute(_TAKE_OWNERSHIP, {"id": user_id, "ws": workspace_id})
+        with changes_to(db, "workspaces", id=workspace_id):
+            db.execute(_TAKE_OWNERSHIP, {"id": user_id, "ws": workspace_id})
     session_audit.stage_bootstrap_admin(db, user_id=user_id, workspace_id=workspace_id, matched_by=matched_by,
                                         workspace_role=role, ip_address=ip_address, user_agent=user_agent)
     logger.info("users.id=%s became a first admin (matched by %s, workspace role %s)", user_id, matched_by, role)

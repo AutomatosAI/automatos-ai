@@ -9,14 +9,26 @@ Words Slack repeats (``blocks`` usually says again what ``text`` says) are kept 
 """
 from __future__ import annotations
 
-import html
 import re
-from typing import Any, Iterator, List, Mapping, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, Set, Tuple
 
 #: What a file with no title and no name is called.
 UNNAMED_FILE = "A file"
 _MAX_DEPTH = 16
-_WORD = re.compile(r"[^\W_]+")
+# For comparing two pieces: a word, a run of whitespace, or any one other character, so no symbol is lost and
+# neither is where the spaces are.
+_TOKEN = re.compile(r"\w+|\s+|[^\w\s]")
+_BETWEEN = "\x00"  # between tokens, so that one piece is found in another only on whole tokens
+# Slack's own ways of writing a link or a mention: <address|label>, <address>, <@U…>, <#C…>, <!here>.
+_LINK = re.compile(r"<((?:https?://|mailto:|tel:|[@#!])[^<>|\s]*)(?:\|([^<>]*))?>")
+# The only three characters Slack escapes; "&" last, so an escaped "&lt;" stays the words "&lt;".
+_ESCAPED = (("&lt;", "<"), ("&gt;", ">"), ("&amp;", "&"))
+_QUOTE_MARK = re.compile(r"(?m)^[ \t]*>+[ \t]?")
+# The mrkdwn markers, and the line breaks no pair of them reaches across.
+_MARK_OR_BREAK = re.compile(r"\n|```|[`*_~]")
+# Past these, a piece is kept without being compared: a repeat stays, and no word is ever lost.
+_MAX_COMPARED_PIECES = 200
+_MAX_COMPARED_CHARS = 100_000
 # A rich text run is one line made of these; every other element is a container.
 _RUN_TYPES = frozenset({"rich_text_section", "rich_text_quote", "rich_text_preformatted"})
 # Where a block, an attachment or a table cell keeps words, or the parts that do; in reading order.
@@ -76,29 +88,85 @@ def _attachment_words(attachment: Any) -> List[str]:
     return found or ([fallback] if isinstance(fallback, str) else [])
 
 
+def _formats(text: str, mark: "re.Match[str]") -> Tuple[bool, bool]:
+    """Whether this marker can open and can close a formatted span. One touching a letter or a digit on the
+    outside, or a space on the inside, formats nothing in Slack: it is a symbol of the sentence ("2 * 3",
+    "snake_case")."""
+    same = mark.group()[0]
+    before = text[mark.start() - 1] if mark.start() else " "
+    after = text[mark.end()] if mark.end() < len(text) else " "
+    if same in (before, after):
+        return False, False
+    return not before.isalnum() and not after.isspace(), not before.isspace() and not after.isalnum()
+
+
+def _unmarked(text: str) -> str:
+    """``text`` without its pairs of formatting markers. Marker removal is linear: one pass."""
+    opened: Dict[str, "re.Match[str]"] = {}
+    paired: List[Tuple[int, int]] = []
+    for mark in _MARK_OR_BREAK.finditer(text):
+        kind = mark.group()
+        if kind == "\n":
+            opened.clear()
+            continue
+        opens, closes = _formats(text, mark)
+        if closes and kind in opened:
+            paired += [opened.pop(kind).span(), mark.span()]
+        elif opens:
+            opened.setdefault(kind, mark)
+    kept, start = [], 0
+    for begin, end in sorted(paired):
+        kept.append(text[start:begin])
+        start = end
+    return "".join([*kept, text[start:]])
+
+
+def _unescaped(text: str) -> str:
+    """``text`` with the three characters Slack escapes put back; any other entity is the person's own words."""
+    for escaped, character in _ESCAPED:
+        text = text.replace(escaped, character)
+    return text
+
+
 def _compared(text: str) -> str:
-    """The text's words alone, so the same sentence matches whatever its formatting."""
-    words = _WORD.findall(html.unescape(text).lower())
-    return f" {' '.join(words)} " if words else text.strip()
+    """The text as it is compared: every word, every symbol and whether space parts them (one run of it is as
+    good as another), without what only formats it (mrkdwn markers, link and mention brackets, Slack's
+    escapes), so the same sentence matches however Slack wrote it."""
+    linked = _LINK.sub(lambda link: f"{link.group(1)} {link.group(2)}" if link.group(2) else link.group(1), text)
+    plain = _unmarked(_QUOTE_MARK.sub("", _unescaped(linked)))
+    tokens = [" " if token.isspace() else token for token in _TOKEN.findall(plain.strip())]
+    return _BETWEEN.join(["", *tokens, ""]) if tokens else text.strip()
 
 
-def _once(pieces: List[str]) -> List[str]:
-    """The pieces with words, without any that an earlier one already says."""
+def _once(spoken: List[str], attached: List[str]) -> List[str]:
+    """The pieces with words, without repeats. A piece of ``spoken`` (the text, then the blocks, which repeat
+    parts of it) goes when an earlier one already says it; a piece of ``attached`` only when an earlier piece
+    is the same from end to end: "do not delete it" does not say what a forwarded "delete it" says."""
     kept: List[str] = []
-    seen: Tuple[str, ...] = ()
-    for piece in pieces:
+    seen: List[str] = []
+    whole: Set[str] = set()
+    length = 0
+    for place, piece in enumerate([*spoken, *attached]):
+        length += len(piece)
+        if len(seen) >= _MAX_COMPARED_PIECES or length > _MAX_COMPARED_CHARS:
+            if piece.strip():
+                kept.append(piece.strip())
+            continue
         compared = _compared(piece)
-        if compared and not any(compared in earlier for earlier in seen):
+        said = compared in whole if place >= len(spoken) else any(compared in earlier for earlier in seen)
+        if compared and not said:
             kept.append(piece.strip())
-            seen = (*seen, compared)
+            seen.append(compared)
+            whole.add(compared)
     return kept
 
 
 def message_words(event: Mapping[str, Any]) -> str:
     """Everything the message says: its text, then what only its blocks or attachments say."""
     text = event.get("text")
+    spoken = [text if isinstance(text, str) else "", *_words_in(event.get("blocks"))]
     attached = [piece for item in _items(event.get("attachments")) for piece in _attachment_words(item)]
-    return "\n".join(_once([text if isinstance(text, str) else "", *_words_in(event.get("blocks")), *attached]))
+    return "\n".join(_once(spoken, attached))
 
 
 def _file_name(file: Any) -> str:

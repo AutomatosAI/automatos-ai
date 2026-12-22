@@ -287,10 +287,10 @@ def _audit_review_code(db: Session, workspace_id: UUID, operator_pk: int, issued
                        name: Optional[str], ttl_hours: int) -> None:
     """Write a review code's one ``audit_logs`` row: the operator, its expiry, the device name.
 
-    Never the code or its hash. ``AuditService.log`` commits the code's row with it; when it
+    Never the code or its hash. ``AuditService.save`` commits the code's row with it; when it
     cannot, it has rolled both back and answers ``None``, and this raises ``ReviewAuditFailed``.
     """
-    entry = AuditService(db).log(
+    entry = AuditService(db).save(
         workspace_id=str(workspace_id),
         user_id=operator_pk,
         action=REVIEW_CODE_ACTION,

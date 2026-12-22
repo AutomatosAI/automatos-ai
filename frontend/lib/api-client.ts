@@ -333,11 +333,30 @@ export interface AuditLogRow {
   created_at: string | null
   actor_type: string
   user_id: number | null
+  /** The names as they are now (PRD-313 US-301); null when it was nobody, or somebody who is gone. */
+  person?: string | null
+  agent?: string | null
+  /** Somebody who is not one of the workspace's people. */
+  outsider?: boolean
   action: string
   resource_type: string | null
   resource_id: string | null
   resource_name: string | null
   details: Record<string, any>
+  /** An erasure emptied who did it, or what the row said (PRD-313 §4.7). */
+  actor_erased?: boolean
+  content_erased?: boolean
+}
+
+export interface AuditNamed {
+  id: number
+  name: string
+}
+
+/** Who the audit log can be filtered by. */
+export interface AuditWho {
+  people: AuditNamed[]
+  agents: AuditNamed[]
 }
 
 export interface AuditLogResponse {
@@ -345,12 +364,17 @@ export interface AuditLogResponse {
   total: number
   limit: number
   offset: number
+  /** With one thing's history: rows about the same kind of thing that an erasure left without saying which one. */
+  erased_beside?: number
 }
 
 export interface AuditLogFilters {
   action_prefix?: string
   actor_type?: string
+  person?: number
+  agent?: number
   resource_type?: string
+  resource_id?: string
   since?: string
   until?: string
   limit?: number
@@ -382,16 +406,21 @@ export interface GdprUntaggedHistory {
 export interface GdprSubjectErasureResult {
   workspace_id: string
   subject_id: string
-  erased_at: string
+  erased_at?: string
   sql: { deleted: number }
   derived: { field_memory_deleted: number; durable_memory_deleted: number }
   gaps: GdprErasureGap[]
-  untagged_history: GdprUntaggedHistory
+  untagged_history?: GdprUntaggedHistory
+  /** A legal hold keeps them: nothing was erased, and it is done once the hold is lifted (PRD-313 US-303). */
+  held?: boolean
+  reference?: string
 }
 
 export interface GdprWorkspaceErasureResult {
   workspace_id: string
   complete?: boolean
+  /** A legal hold keeps the workspace: it is closed, and erased once the hold is lifted (PRD-313 US-303). */
+  held?: boolean
   derived?: { field_memory_deleted: number; durable_memory_deleted: number }
   [key: string]: any
 }
@@ -3337,13 +3366,25 @@ class ApiClient {
     const params = new URLSearchParams()
     if (filters.action_prefix) params.set('action_prefix', filters.action_prefix)
     if (filters.actor_type) params.set('actor_type', filters.actor_type)
+    if (filters.person != null) params.set('person', String(filters.person))
+    if (filters.agent != null) params.set('agent', String(filters.agent))
     if (filters.resource_type) params.set('resource_type', filters.resource_type)
+    if (filters.resource_id) params.set('resource_id', filters.resource_id)
     if (filters.since) params.set('since', filters.since)
     if (filters.until) params.set('until', filters.until)
     if (filters.limit != null) params.set('limit', String(filters.limit))
     if (filters.offset != null) params.set('offset', String(filters.offset))
     const qs = params.toString()
     return this.request<AuditLogResponse>(`/api/v1/governance/audit-log${qs ? `?${qs}` : ''}`)
+  }
+
+  async getAuditWho(): Promise<AuditWho> {
+    return this.request<AuditWho>('/api/v1/governance/audit-log/who')
+  }
+
+  /** PRD-313 US-302: evidence to hand over, a zip file with the rows of these dates, their seals and a check. */
+  async exportAuditLog(dates: { since?: string; until?: string }): Promise<Blob> {
+    return this.requestBlob('/api/v1/governance/audit/export', { method: 'POST', body: JSON.stringify(dates) })
   }
 
   // ===== PRD-196 S4 governance: policy posture + budget editors =====

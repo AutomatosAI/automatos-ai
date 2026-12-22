@@ -24,6 +24,7 @@ from typing import Any, Awaitable, Callable, Dict, Mapping, Optional, Tuple
 from urllib.parse import urlparse
 
 from modules.tools.discovery.action_registry import scoped_action_definition
+from modules.tools.execution.action_rows import to_a_connected_app
 from modules.tools.mcp_out.client import MCPClientError, McpClient
 from modules.tools.mcp_out.policy import mcp_action_definition
 from modules.tools.mcp_out.registry import (
@@ -295,6 +296,7 @@ async def _gated_mcp_run(executor: Any, resolved: ResolvedMcpTool, call: Mapping
             admin_reviewed_allow_tools=resolved.server.allow_tools,
             admin_read_only_tools=resolved.server.read_only_tools,
         )
+        to_a_connected_app()
         with scoped_action_definition(action_def):
             blocked = (
                 executor._widget_gate(tool_name, parameters, trace,

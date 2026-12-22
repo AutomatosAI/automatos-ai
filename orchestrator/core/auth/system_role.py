@@ -8,7 +8,7 @@ and this column is never read; in ``local`` the one operator is ``super_admin`` 
 reads it either. The OIDC session lane that reads it is built in Waves 3 and 4.
 
 Changing it is audited as a workspace role change is (``api/team.py``, ``member:role_changed``):
-one ``audit_logs`` row through ``AuditService.log``, committed in the same transaction as the
+one ``audit_logs`` row through ``AuditService.save``, committed in the same transaction as the
 change. When that row cannot be written, both are rolled back and ``SystemRoleAuditFailed`` is
 raised, so no change goes unrecorded. Who may call ``set_system_role`` (an install admin, after
 step-up) arrives with US-405; this module adds no route.
@@ -95,7 +95,7 @@ def _locked_role(db, user_id: int) -> Optional[str]:
 def _audit(db, change: SystemRoleChange, workspace_id: Union[UUID, str], actor_user_id: Optional[int],
            ip_address: Optional[str], user_agent: Optional[str]) -> None:
     """Write the change's one ``audit_logs`` row, which commits the change with it, or raise."""
-    entry = AuditService(db).log(
+    entry = AuditService(db).save(
         workspace_id=str(workspace_id),
         user_id=actor_user_id,
         action=SYSTEM_ROLE_CHANGED_ACTION,
@@ -132,7 +132,7 @@ def set_system_role(
     caller's check.
 
     Every path that reaches the row ends the caller's transaction: a change is committed with
-    its audit row by ``AuditService.log`` (which rolls both back when the row fails), and a
+    its audit row by ``AuditService.save`` (which rolls both back when the row fails), and a
     no-op is committed here. Call it with nothing else pending, as
     ``scripts/mint_pairing_code.py`` calls the same service.
     """
