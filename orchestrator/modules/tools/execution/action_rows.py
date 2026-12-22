@@ -26,6 +26,7 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable, Dict, Mapping, Optional, Union
 from uuid import uuid4
 
+from sqlalchemy.engine import Connection
 from sqlalchemy.orm import Session
 
 from core.workspaces.audit import AuditService
@@ -130,11 +131,19 @@ def _safely(db: Any, action: str, fields: Mapping[str, Any], more: Mapping[str, 
         logger.exception("Audit %s for %s was not written", action, fields["tool"])
 
 
+def _shares_one_connection(db: Any) -> bool:
+    """A session on one connection, not an engine: a thread would use that connection while the call does."""
+    return isinstance(getattr(db, "bind", None), Connection)
+
+
 def _off_the_loop(db: Any, action: str, fields: Mapping[str, Any]) -> Optional["asyncio.Future[None]"]:
     """Write on a thread when an event loop runs here, and at once when none does."""
     try:
         asyncio.get_running_loop()
     except RuntimeError:
+        _safely(db, action, fields, {})
+        return None
+    if _shares_one_connection(db):
         _safely(db, action, fields, {})
         return None
     return asyncio.ensure_future(asyncio.to_thread(_safely, db, action, fields, {}))
@@ -158,6 +167,9 @@ async def _finish(db: Any, call: Call, outcome: str) -> None:
     more = {"outcome": outcome, "duration_ms": int((time.monotonic() - call.began) * 1000)}
     if call.writing is not None:
         await call.writing
+    if _shares_one_connection(db):
+        _safely(db, FINISHED, call.started, more)
+        return
     await asyncio.to_thread(_safely, db, FINISHED, call.started, more)
 
 
