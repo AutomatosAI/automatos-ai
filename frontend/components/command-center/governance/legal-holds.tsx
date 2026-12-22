@@ -16,8 +16,10 @@ import {
 import { themeErrorMessage, useStepUp } from '@/lib/theme-host/api'
 
 const HEADING = 'text-xs font-semibold uppercase tracking-wide text-muted-foreground'
-const FIELD = 'min-w-0 flex-1 rounded border border-border bg-background px-2 py-1 text-sm'
+const FIELD = 'min-w-[min(100%,14rem)] flex-1 rounded border border-border bg-background px-2 py-1 text-sm'
 const SHORTEST_REASON = 3
+/** What waited is erased just after its hold is lifted. */
+const WHILE_SOMETHING_WAITS = 5_000
 
 function day(iso: string): string {
   return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
@@ -45,7 +47,10 @@ function useChange() {
 }
 
 export function LegalHolds() {
-  const { data, isError } = useQuery({ queryKey: [LEGAL_HOLDS_PATH], queryFn: readLegalHolds })
+  const { data, isError } = useQuery({
+    queryKey: [LEGAL_HOLDS_PATH], queryFn: readLegalHolds, staleTime: 0,
+    refetchInterval: (holds) => (holds?.waiting.length ? WHILE_SOMETHING_WAITS : false),
+  })
   if (isError) return <p className="text-xs text-muted-foreground">Could not read the legal holds.</p>
   if (!data) return null
   return (

@@ -58,7 +58,8 @@ export function CompliancePane() {
     if (!sid) return
     try {
       const { held } = await eraseSubject.mutateAsync(sid)
-      toast.success(held ? 'A legal hold keeps them — see below' : 'Subject erase ran — see the report below')
+      if (held) toast.warning('Nothing was erased: a legal hold keeps them')
+      else toast.success('Subject erase ran — see the report below')
     } catch {
       toast.error('Subject erase failed')
     }
