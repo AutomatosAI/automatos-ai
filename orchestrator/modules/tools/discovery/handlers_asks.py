@@ -25,6 +25,7 @@ from starlette.concurrency import run_in_threadpool
 
 from modules.tools.discovery.ask_key_writes import asked_as, asks_as_the_key
 from modules.tools.discovery.ask_ticket_numbers import asks_by_ticket_number
+from modules.tools.execution.owner_reasons import OWNER_REASON, SENT_WRONG
 
 logger = logging.getLogger(__name__)
 
@@ -82,13 +83,13 @@ async def ask_human(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> 
 
     # --- validation -------------------------------------------------------
     if subject_type not in _SUBJECTS:
-        return {"success": False, "error": f"subject_type must be one of {_SUBJECTS}"}
+        return {"success": False, "error": f"subject_type must be one of {_SUBJECTS}", OWNER_REASON: SENT_WRONG}
     if not subject_id:
-        return {"success": False, "error": "subject_id is required"}
+        return {"success": False, "error": "subject_id is required", OWNER_REASON: SENT_WRONG}
     if not question:
-        return {"success": False, "error": "question is required"}
+        return {"success": False, "error": "question is required", OWNER_REASON: SENT_WRONG}
     if options is not None and not isinstance(options, list):
-        return {"success": False, "error": "options must be a list of strings"}
+        return {"success": False, "error": "options must be a list of strings", OWNER_REASON: SENT_WRONG}
 
     # Only a board task has a working park→answer→resume path: the status flip
     # parks it and _requeue_blocked_task re-queues it on answer, and the agent
@@ -108,6 +109,7 @@ async def ask_human(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> 
                 f"platform_ask_human cannot park a '{subject_type}' subject: only "
                 "board_task questions resume on answer in this version"
             ),
+            OWNER_REASON: "only board tasks can be parked with a question right now",
         }
 
     # The board-task subject is validated against the workspace and parked by a
@@ -121,14 +123,18 @@ async def ask_human(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> 
         try:
             task_pk = int(subject_id)
         except (TypeError, ValueError):
-            return {"success": False, "error": "board_task subject_id must be an integer id"}
+            return {"success": False, "error": "board_task subject_id must be an integer id", OWNER_REASON: SENT_WRONG}
         board_task = (
             db.query(BoardTask)
             .filter(BoardTask.id == task_pk, BoardTask.workspace_id == workspace_id)
             .first()
         )
         if board_task is None:
-            return {"success": False, "error": "board task not found in this workspace"}
+            return {
+                "success": False,
+                "error": "board task not found in this workspace",
+                OWNER_REASON: "that board task wasn't found in this workspace",
+            }
         # A finished task can't be parked, and answering later would no-op the
         # resume while still telling the human it "resumed" — refuse honestly
         # before staging any row (P225-RVW-8).
@@ -140,6 +146,7 @@ async def ask_human(db: Session, workspace_id: UUID, params: Dict[str, Any]) -> 
                     f"board task {subject_id} is already {board_task.status}; "
                     "a finished task cannot be parked or resumed by an answer"
                 ),
+                OWNER_REASON: f"that board task is already {board_task.status}, so it can't be parked for a question",
             }
 
     try:

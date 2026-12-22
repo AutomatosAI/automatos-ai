@@ -126,7 +126,9 @@ def test_a_question_about_an_id_no_reader_takes_is_refused_and_never_asked():
         asked.append(params)
         return {"success": True}
 
+    from modules.tools.execution.owner_reasons import OWNER_REASON, SENT_WRONG
+
     for ref in ("+12", True, 12.0):
         out = asyncio.run(asks_by_ticket_number(ask)(None, None, {"subject_type": "board_task", "subject_id": ref}))
-        assert out == {"success": False, "error": NOT_A_TICKET.format(ref=ref)}
+        assert out == {"success": False, "error": NOT_A_TICKET.format(ref=ref), OWNER_REASON: SENT_WRONG}
     assert asked == []

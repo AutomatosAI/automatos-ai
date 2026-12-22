@@ -3,7 +3,8 @@ import { NextRequest } from 'next/server'
 import { isEnterprise } from '@/lib/edition-name'
 import { forwardedSession } from '@/lib/enterprise/server-session'
 
-export const runtime = 'edge'
+export const runtime = 'nodejs'
+export const dynamic = 'force-dynamic'
 
 /**
  * PRD-277 US-503 — enterprise: the API is called as the browser's person, with their session
@@ -36,7 +37,7 @@ function isValidChatPath(path: string): boolean {
   return SAFE_CHAT_PATH_REGEX.test(path)
 }
 
-// Get API key helper — uses server-side API_KEY (not NEXT_PUBLIC_ since this is an edge route)
+// Get API key helper — uses server-side API_KEY (not NEXT_PUBLIC_ since this is a server route)
 function getApiKey(request: NextRequest): string | null {
   return process.env.API_KEY ||
          process.env.ORCHESTRATOR_API_KEY ||
@@ -84,6 +85,7 @@ export async function POST(request: NextRequest) {
         ? enterpriseHeaders(request, 'POST', { 'Content-Type': 'application/json', 'Accept': 'text/plain' })
         : headers,
       body: JSON.stringify(body),
+      signal: request.signal,
     })
 
     if (!backendResponse.ok) {
@@ -98,10 +100,10 @@ export async function POST(request: NextRequest) {
     }
 
     // Forward routing headers from backend for frontend consumption
+    // Omit hop-by-hop `Connection` header on Edge/HTTP2 streaming responses to avoid ECONNRESET aborts.
     const responseHeaders: Record<string, string> = {
       'Content-Type': 'text/plain; charset=utf-8',
       'Cache-Control': 'no-cache, no-store, must-revalidate',
-      'Connection': 'keep-alive',
       'X-Accel-Buffering': 'no',
       'x-vercel-ai-data-stream': 'v1',
     }
@@ -111,12 +113,23 @@ export async function POST(request: NextRequest) {
       if (value) responseHeaders[name] = value
     }
 
-    // Stream the response through
-    return new Response(backendResponse.body, {
+    // Stream the response through via TransformStream so upstream/client aborts close cleanly without uncaught ECONNRESET.
+    if (!backendResponse.body) {
+      return new Response(null, { status: 200, headers: responseHeaders })
+    }
+    const { readable, writable } = new TransformStream()
+    void backendResponse.body.pipeTo(writable, { signal: request.signal }).catch(() => {
+      // Client disconnected or upstream ended mid-stream; avoid uncaughtException in Next dev/edge server.
+    })
+
+    return new Response(readable, {
       status: 200,
       headers: responseHeaders,
     })
   } catch (error: any) {
+    if (request.signal.aborted || error?.name === 'AbortError') {
+      return new Response(null, { status: 499 })
+    }
     console.error('Chat proxy error:', error)
     return new Response(
       JSON.stringify({ error: 'Chat proxy failed' }),

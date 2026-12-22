@@ -30,6 +30,7 @@ from sqlalchemy.orm import Session
 
 from config import COMPLEXITY_TOKEN_BUDGET, Config, config
 from core.database.database import end_open_transaction
+from core.observability.genai import traced_coordinator_phase
 from core.observability.work_links import links_of, run_linked, with_link
 from core.models.core import Agent
 from core.models.system_settings import SystemSetting
@@ -2037,19 +2038,20 @@ class CoordinatorService:
 
         if decision is progress_ledger.JoinerDecision.REPLAN:
             try:
-                await self.replan_mission(
-                    db,
-                    run.id,
-                    actor_id="joiner",
-                    notes=(
-                        "Automatic replan: the progress ledger detected "
-                        f"{ledger.get('stall_streak')} consecutive checks of "
-                        "churn without forward progress (tasks retrying "
-                        "without completing). Replace the looping approach."
-                    ),
-                    actor_type=ActorType.COORDINATOR,
-                    trigger="stall_ledger",
-                )
+                with traced_coordinator_phase("join", run):
+                    await self.replan_mission(
+                        db,
+                        run.id,
+                        actor_id="joiner",
+                        notes=(
+                            "Automatic replan: the progress ledger detected "
+                            f"{ledger.get('stall_streak')} consecutive checks of "
+                            "churn without forward progress (tasks retrying "
+                            "without completing). Replace the looping approach."
+                        ),
+                        actor_type=ActorType.COORDINATOR,
+                        trigger="stall_ledger",
+                    )
             except PlanValidationError:
                 # replan_mission already failed the run + emitted the audit.
                 logger.warning(
@@ -3282,7 +3284,8 @@ class CoordinatorService:
             if not cfg.get("async_planning") or run.plan:
                 continue  # not an async-planning run, or already planned
             try:
-                await self._run_planning(db, run)
+                with traced_coordinator_phase("plan", run):
+                    await self._run_planning(db, run)
                 await asyncio.to_thread(db.commit)
                 planned += 1
             except PlanValidationError:
@@ -4822,8 +4825,14 @@ class CoordinatorService:
         from core.llm.usage_context import usage_scope
 
         try:
-            with usage_scope(request_type="verifier", execution_id=f"mission:{run.id}",
-                             workspace_id=run.workspace_id):
+            with (
+                traced_coordinator_phase("consistency", run),
+                usage_scope(
+                    request_type="verifier",
+                    execution_id=f"mission:{run.id}",
+                    workspace_id=run.workspace_id,
+                ),
+            ):
                 result = await verification_service.verify_cross_task_consistency(
                     run_id=run.id,
                     goal=run.goal or "",

@@ -6,12 +6,13 @@
  */
 import Link from 'next/link'
 import { useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
-import { RefreshCw, Wrench } from 'lucide-react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { RefreshCw, ShieldCheck, Wrench } from 'lucide-react'
 
 import { PageHeader } from '@/components/shared/page-header'
 import { useIsWorkspaceManager } from '@/components/shared/page/use-workspace-manager'
 import { dashboardKeys, useDashboardsScope } from '@/hooks/use-dashboards'
+import { listTelemetryDatasources, type TelemetryDatasource } from '@/lib/api/datasources'
 import { TOOLS_PATH } from '@/lib/tools/links'
 
 import {
@@ -77,13 +78,52 @@ function FilterBar({
   )
 }
 
+function DatasourceScopeStrip({ datasources }: { readonly datasources: readonly TelemetryDatasource[] }) {
+  if (datasources.length === 0) return null
+  return (
+    <div
+      data-testid="alerts-datasource-scope"
+      className="flex flex-wrap items-center gap-2 rounded-lg border border-border bg-card px-3.5 py-2.5 text-xs"
+    >
+      <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
+        <ShieldCheck className="h-3.5 w-3.5 text-success" aria-hidden />
+        Telemetry scope
+      </span>
+      {datasources.map((ds) => (
+        <span
+          key={ds.id}
+          className="inline-flex flex-wrap items-center gap-1.5 rounded-md border border-border bg-background px-2 py-0.5 text-[11px] text-muted-foreground"
+        >
+          <span className="font-medium text-foreground">{ds.name}</span>
+          <span className="font-mono uppercase">{ds.engine}</span>
+          <span>·</span>
+          <span>{ds.allow_agent_read ? 'Agent Q&A on' : 'Dashboards & alerts only (D7)'}</span>
+          {ds.tenant_values.length > 0 && (
+            <>
+              <span>·</span>
+              <span className="font-mono">{ds.tenant_label}: {ds.tenant_values.join(', ')}</span>
+            </>
+          )}
+        </span>
+      ))}
+    </div>
+  )
+}
+
 export function WorkspaceAlertsPanel() {
   const manager = useIsWorkspaceManager()
-  const { ws } = useDashboardsScope()
+  const { ws, on } = useDashboardsScope()
   const queryClient = useQueryClient()
   const [statusFilter, setStatusFilter] = useState<AlertStatusFilter>('all')
   const [severityFilter, setSeverityFilter] = useState<AlertSeverityFilter>('all')
   const query = useWorkspaceAlerts(statusFilter, severityFilter, manager)
+  const datasourcesQuery = useQuery({
+    queryKey: [...dashboardKeys.all(ws), 'alerts-datasources'],
+    queryFn: listTelemetryDatasources,
+    enabled: manager && !!ws && on,
+    staleTime: 60_000,
+    retry: false,
+  })
 
   if (!manager) {
     return (
@@ -100,11 +140,12 @@ export function WorkspaceAlertsPanel() {
   const firingCount = alerts.filter((a) => a.status === 'firing').length
   const handleRefresh = () => {
     void query.refetch()
+    void datasourcesQuery.refetch()
     void queryClient.invalidateQueries({ queryKey: [...dashboardKeys.all(ws), 'alerts-firing-count'] })
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 p-6" data-testid="workspace-alerts-page">
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 p-6 pb-24" data-testid="workspace-alerts-page">
       <PageHeader
         title="Dashboard"
         titleAccent="Alerts"
@@ -131,6 +172,8 @@ export function WorkspaceAlertsPanel() {
           </div>
         }
       />
+
+      <DatasourceScopeStrip datasources={datasourcesQuery.data ?? []} />
 
       <FilterBar
         statusFilter={statusFilter}

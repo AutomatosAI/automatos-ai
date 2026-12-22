@@ -123,7 +123,7 @@ ALLOWED_IN_A_ROOM = frozenset({
     # one-off writes done now: a document, a notification, reply chips, a blog post (published now: with the
     # volume closed its words are kept on the post's row, which the post reads), its cover (kept in the image store)
     "platform_upload_document", "platform_delete_document", "platform_send_notification",
-    "platform_offer_replies", "platform_publish_blog_post",
+    "platform_offer_replies", "platform_ask_interview", "platform_publish_blog_post",
     "platform_generate_cover_image", "platform_list_blog_posts", "platform_get_blog_post",
     "platform_link_report_to_task",
     # the web, connected data, intake status

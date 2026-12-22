@@ -44,8 +44,9 @@ def test_a_local_install_with_the_sync_off_does_not_name_it(install, cloud_url):
     facts = edition_facts()
     assert "Cloud sync" not in facts
     assert "Icons, Session mode, About. There is no Billing" in facts
-    # A local install has Models but not the Developer group's API keys (D20).
-    assert "Auto, Models, Modules" in facts and "API keys" not in facts
+    # A local install has Models and API keys (PRD-293 D37), but not the rest of the Developer group (D20).
+    assert "Auto, Models, Modules" in facts and "Socials, API keys, Prompts" in facts
+    assert "Webhooks" not in facts and "Widget" not in facts
 
 
 def test_the_hosted_edition_never_names_it(install):

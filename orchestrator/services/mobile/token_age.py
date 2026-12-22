@@ -62,7 +62,7 @@ FUTURE_START_WARNINGS_KEPT = 1024
 
 
 def _as_utc(value: datetime) -> datetime:
-    return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc) if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
 
 
 def ages_out() -> bool:
@@ -95,6 +95,26 @@ def _warn_future_start(device_id: Any) -> None:
     """Log, once per device this process remembers, that its age starts in the future (its id only)."""
     logger.warning("Device %s has a pairing time later than now beyond the clock skew; "
                    "treated as past its maximum age", device_id)
+
+
+def expires_at(device: MobileDevice, now: datetime) -> Optional[datetime]:
+    """When this device's token reaches its maximum age, or ``None`` where tokens never age out.
+
+    A start later than ``now + CLOCK_SKEW`` fails closed (already past max age), so it returns
+    ``_as_utc(now)``. Otherwise ``_as_utc(device.paired_at or device.created_at) + max_age()`` so
+    it stays fixed within ``CLOCK_SKEW`` and matches the exact instant ``is_past_max_age`` turns true.
+    """
+    if not ages_out():
+        return None
+    if starts_in_the_future(device, now):
+        return _as_utc(now)
+    return _as_utc(device.paired_at or device.created_at) + max_age()
+
+
+def expires_at_iso(device: MobileDevice, now: datetime) -> Optional[str]:
+    """``expires_at`` as a UTC ISO-8601 string, or ``None`` where tokens never age out."""
+    expiry = expires_at(device, now)
+    return None if expiry is None else _as_utc(expiry).isoformat()
 
 
 def is_past_max_age(device: MobileDevice, now: datetime) -> bool:
@@ -154,6 +174,8 @@ __all__ = [
     "ISSUED_AT",
     "ages_out",
     "cutoff",
+    "expires_at",
+    "expires_at_iso",
     "is_past_max_age",
     "issued_at",
     "max_age",
