@@ -3163,10 +3163,15 @@
 
   @media (max-width: 1023px) {
     /* PRD-252 R8 is the desktop frame: below 1024 the tab strip and the tab
-       body stay children of the page, laid out as they were before it. */
+       body stay children of the page. #2084: the body never shrinks to what the
+       head and the number cards leave (on a phone, nothing): the page scrolls.
+       Board and Calendar keep their own inner scroll, above the panel floor. */
     :is(.studio, .cc-page) .cc-work { display: contents; }
-    :is(.studio, .cc-page) :is(.cc-work, .cc-work.fill) > .cc-body {
-      flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 32px;
+    :is(.studio, .cc-page) .cc-work > .cc-body {
+      flex: 1 0 auto; min-height: 0; overflow: visible; padding-bottom: 32px;
+    }
+    :is(.studio, .cc-page) .cc-work.fill > .cc-body {
+      flex: 1 0 var(--cc-panel-floor-min, clamp(280px, 45vh, 560px)); overflow-y: auto; padding-bottom: 32px;
     }
     :is(.studio, .cc-page) .cc-body .cc-tabs { position: sticky; }
     :is(.studio, .cc-page) .cc-tabs { top: 0; }

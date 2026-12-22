@@ -1,0 +1,48 @@
+import { expect, test, type Page } from '@playwright/test'
+import { chooseCoreStyle, STUDIO_STYLE } from '../support/hello-theme'
+
+// #2084: on a phone, with the numbers showing, the Command Center's number cards left the section
+// under them a strip of its own bottom padding (32 px). The section now keeps its height and the
+// page scrolls; Board and Calendar keep an inner scroll, never shorter than the panel floor.
+
+const APP_URL = process.env.E2E_APP_URL ?? 'http://localhost:3000'
+const PHONE = { width: 375, height: 812 }
+const SECTION_BODY = '.cc-page .cc-work > .cc-body'
+/** The low end of --cc-panel-floor-min in frontend/app/globals.css. */
+const PANEL_FLOOR_PX = 280
+/** Rounding between a box's drawn height and its content's. */
+const ROUNDING_PX = 1
+
+async function openSection(page: Page, section: string): Promise<void> {
+  await page.setViewportSize(PHONE)
+  await chooseCoreStyle(page, STUDIO_STYLE, APP_URL)
+  await page.goto(`/command-center/${section}`)
+  await expect(page.getByRole('button', { name: 'Hide the numbers' })).toBeVisible()
+  await expect(page.locator(SECTION_BODY)).toBeAttached()
+}
+
+function heights(page: Page): Promise<{ drawn: number; content: number }> {
+  return page.locator(SECTION_BODY).evaluate((body) => ({ drawn: body.clientHeight, content: body.scrollHeight }))
+}
+
+test.describe('the Command Center on a phone, with the numbers showing', () => {
+  for (const section of ['governance', 'activity', 'questions', 'watchlist']) {
+    test(`${section} is drawn whole, and the page scrolls to it`, async ({ page }) => {
+      await openSection(page, section)
+      await expect.poll(async () => {
+        const { drawn, content } = await heights(page)
+        return content - drawn
+      }).toBeLessThanOrEqual(ROUNDING_PX)
+      await page.locator(SECTION_BODY).evaluate((body) => body.scrollIntoView({ block: 'end' }))
+      await expect(page.locator(SECTION_BODY)).toBeInViewport()
+    })
+  }
+
+  for (const section of ['board', 'calendar']) {
+    test(`${section} keeps a readable height and its own scroll`, async ({ page }) => {
+      await openSection(page, section)
+      expect((await heights(page)).drawn).toBeGreaterThanOrEqual(PANEL_FLOOR_PX)
+      await expect(page.locator(SECTION_BODY)).toHaveCSS('overflow-y', 'auto')
+    })
+  }
+})
