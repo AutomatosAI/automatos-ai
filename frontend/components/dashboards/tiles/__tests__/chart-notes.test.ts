@@ -9,7 +9,7 @@
 import { describe, expect, it } from 'vitest'
 
 import { showing } from '@/lib/dashboards/labels'
-import { showingColumns, showingSeries } from '@/lib/dashboards/labels-chart-view'
+import { notDrawn, showingColumns, showingSeries } from '@/lib/dashboards/labels-chart-view'
 
 import { TELEMETRY_SERIES_MOST, chartNoteOf, seriesNoteOf } from '../chart-notes'
 
@@ -87,5 +87,27 @@ describe('a chart that draws fewer of a telemetry feed’s series than its query
   it('gives way to the kind’s own note', () => {
     const many = { label: 'GET', points: Array.from({ length: 20 }, (_unused, at) => ({ x: `Path ${at}`, y: at })) }
     expect(chartNoteOf('bar-horizontal', [many], 600, ANSWERED, OWN)).toBe(showing(12, 20))
+  })
+})
+
+describe('a whole or a funnel with values at zero or below', () => {
+  const signed = [{ label: 'Profit', points: [{ x: 'North', y: 40 }, { x: 'South', y: -15 }, { x: 'West', y: 0 }, { x: 'East', y: 10 }] }]
+
+  it('says how many values it does not draw and why, for every kind that draws only values above zero', () => {
+    for (const kind of ['parts', 'pie', 'donut', 'treemap', 'funnel'] as const) {
+      expect(chartNoteOf(kind, signed, 600, null)).toBe(notDrawn(2))
+    }
+    expect(notDrawn(2)).toBe('2 values at zero or below are not drawn: a part needs a value above zero.')
+    expect(notDrawn(1)).toBe('1 value at zero or below is not drawn: a part needs a value above zero.')
+  })
+
+  it('says nothing when every value is above zero, and a bar chart draws its negatives', () => {
+    expect(chartNoteOf('pie', [{ label: 'Profit', points: [{ x: 'North', y: 40 }] }], 600, null)).toBeNull()
+    expect(chartNoteOf('bar', signed, 600, null)).toBeNull()
+  })
+
+  it('says a funnel’s cut first, then what it does not draw', () => {
+    const stages = [{ label: 'Visits', points: [...Array.from({ length: 9 }, (_unused, at) => ({ x: `S${at}`, y: 100 - at })), { x: 'Lost', y: -3 }] }]
+    expect(chartNoteOf('funnel', stages, 600, null)).toBe(`${showing(8, 9)} · ${notDrawn(1)}`)
   })
 })

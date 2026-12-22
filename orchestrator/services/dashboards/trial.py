@@ -38,7 +38,9 @@ from services.dashboards.checks import check_makers_positions
 from services.dashboards.feed_rows import utc_now
 from services.dashboards.feed_run import DbWork, FeedOutcome, run_tool_feed
 from services.dashboards.feeds.allowed import feed_problem
-from services.dashboards.feeds.definition import KIND_AUTOMATOS, KIND_DATASOURCE, KIND_MODULE, KIND_TOOL, Feed, checked_feed
+from services.dashboards.feeds.definition import (
+    KIND_AUTOMATOS, KIND_DATASOURCE, KIND_MODULE, KIND_TOOL, Feed, check_new_alerts, checked_feed,
+)
 from services.dashboards.feeds.errors import FeedRefused
 from services.dashboards.feeds.sources import list_sources
 from services.dashboards.locks import TRIALS_LOCK_NAMESPACE, hold_workspace
@@ -112,6 +114,7 @@ def admit_trial(db: Session, caller: PageCaller, definition: Any) -> Feed:
         raise PageProblem(TOO_MANY_REQUESTS, too_many_tries())
     try:
         feed = checked_feed(TRIAL_KEY, definition)
+        check_new_alerts((feed,))
     except FeedRefused as refused:
         raise PageProblem(UNFIT, refused.message) from None
     from services.dashboards.telemetry.agent_datasources import calling_agent_id_of

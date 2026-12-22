@@ -72,14 +72,25 @@ describe('Show the figures', () => {
 describe('the figures, by kind', () => {
   const SALES = [{ label: 'Sales', points: [{ x: 'Tea', y: 30 }, { x: 'Coffee', y: 70 }, { x: 'Cups', y: 0 }] }]
 
-  it('give a whole every part above zero, its value and its share, never folded', () => {
+  it('give a whole every part, its value and its share, never folded, those not drawn last with no share', () => {
     const figures = figuresOf('donut', SALES)
     expect(figures.columns.map((column) => column.label)).toEqual([FIGURE_HEADS.part, 'Sales', FIGURE_HEADS.share])
-    expect(figures.rows).toEqual([{ x: 'Tea', y: 30, share: 0.3 }, { x: 'Coffee', y: 70, share: 0.7 }])
+    expect(figures.rows).toEqual([{ x: 'Tea', y: 30, share: 0.3 }, { x: 'Coffee', y: 70, share: 0.7 }, { x: 'Cups', y: 0, share: null }])
   })
 
-  it('give a funnel its stages, largest first, with the share of the first', () => {
-    expect(figuresOf('funnel', SALES).rows).toEqual([{ x: 'Coffee', y: 70, share: 1 }, { x: 'Tea', y: 30, share: 30 / 70 }])
+  it('give a funnel its stages, largest first, with the share of the first, those not drawn last', () => {
+    expect(figuresOf('funnel', SALES).rows).toEqual([
+      { x: 'Coffee', y: 70, share: 1 }, { x: 'Tea', y: 30, share: 30 / 70 }, { x: 'Cups', y: 0, share: null },
+    ])
+  })
+
+  it('list a negative value in every part-of-a-whole kind, though the picture cannot draw it', () => {
+    const signed = [{ label: 'Profit', points: [{ x: 'North', y: 40 }, { x: 'South', y: -15 }, { x: 'East', y: 10 }] }]
+    for (const kind of ['parts', 'pie', 'donut', 'treemap', 'funnel'] as const) {
+      const rows = figuresOf(kind, signed).rows
+      expect(rows.map((row) => row.x)).toContain('South')
+      expect(rows.find((row) => row.x === 'South')).toEqual({ x: 'South', y: -15, share: null })
+    }
   })
 
   it('give a scatter each point’s series, name and two numbers, and a heatmap each cell', () => {

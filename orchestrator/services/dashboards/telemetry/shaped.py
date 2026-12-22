@@ -6,7 +6,8 @@ alone (the runner reads no other key of the shape):
 =========  ===========================================================================================
 shape      shaped data
 =========  ===========================================================================================
-value      ``{"value"}`` (a log query's: how many lines it answered)
+value      ``{"value"}`` (a log query's: how many lines it answered, up to the feed's limit); a query that answers
+           several series also gives ``"values"``, every series' value, which an alert rule watches the worst of
 series     ``{"series": [{"label", "points": [{"x": an ISO time, "y"}]}]}``: series n's points are at
            ``/feeds/<key>/data/series/<n>/points``, counted from 0, never at ``.../data/points``. A log
            query with a series shape answers ``{"rows", "total"}``, never series, so its chart would draw
@@ -34,14 +35,14 @@ ENGINE_LOKI = "loki"
 # starts with a function or an aggregation, inside brackets or not.
 LOG_QUERY_START = "{"
 LOG_QUERY_LEAD = "( \t\r\n"
-VALUE, SERIES, ROWS, TOTAL = "value", "series", "rows", "total"
+VALUE, VALUES, SERIES, ROWS, TOTAL = "value", "values", "series", "rows", "total"
 SERIES_LABEL, POINTS, POINT_X, POINT_Y = "label", "points", "x", "y"
 LOG_TIME = "timestamp"
 LOG_COLUMNS: Tuple[str, ...] = (LOG_TIME, "level", "app", "message")
 METRIC_COLUMNS: Tuple[str, ...] = ("metric", "label", "value")
 LOG_PRESENTATION = "log"
 TELEMETRY_DATA_KEYS: FrozenSet[str] = frozenset(
-    {VALUE, SERIES, ROWS, TOTAL, SERIES_LABEL, POINTS, POINT_X, POINT_Y, *LOG_COLUMNS, *METRIC_COLUMNS})
+    {VALUE, VALUES, SERIES, ROWS, TOTAL, SERIES_LABEL, POINTS, POINT_X, POINT_Y, *LOG_COLUMNS, *METRIC_COLUMNS})
 # The kinds a telemetry series is drawn as (its x is a time), the default first.
 TELEMETRY_CHART_KINDS: Tuple[str, ...] = ("line", "area", "bar")
 SERIES_POINTS = "series/{n}/points"
@@ -99,6 +100,6 @@ def source_kind_of(definition: Any) -> Optional[str]:
 __all__ = [
     "LOG_COLUMNS", "LOG_PRESENTATION", "LOG_QUERY_NOT_SERIES", "LOG_QUERY_START", "LOG_TIME", "METRIC_COLUMNS", "POINTS",
     "POINT_X", "POINT_Y",
-    "ROWS", "SERIES", "SERIES_LABEL", "TELEMETRY_CHART_KINDS", "TELEMETRY_DATA_KEYS", "TOTAL", "VALUE",
+    "ROWS", "SERIES", "SERIES_LABEL", "TELEMETRY_CHART_KINDS", "TELEMETRY_DATA_KEYS", "TOTAL", "VALUE", "VALUES",
     "feed_data_keys", "feed_written_keys", "is_log_query", "is_log_series", "series_points", "source_kind_of", "table_columns",
 ]

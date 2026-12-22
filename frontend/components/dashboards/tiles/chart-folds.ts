@@ -10,6 +10,8 @@
  *   rest folded into Other, by the same rule.
  * - A heatmap's grid: its columns (x), its rows (group), its cells and five equal steps between the least and the most.
  * - A funnel's stages: largest first, at most eight, each with its share of the first.
+ * - What a whole or a funnel cannot draw: its values at zero or below (`notDrawnCount`), which its footer counts
+ *   (./chart-notes.ts) and "Show the figures" still lists (./chart-figures.ts).
  */
 import type { ChartKind } from '@/lib/a2ui/limits'
 import { formatValue, type ValueFormat } from '@/lib/dashboards/format'
@@ -63,9 +65,19 @@ function partOf(point: ChartPoint, whole: number, index: number, format?: ValueF
   }
 }
 
+/** True for a point a whole or a funnel can draw: one above zero. */
+export function isDrawable(point: ChartPoint): boolean {
+  return point.y > 0
+}
+
+/** How many of the first series' points a whole or a funnel cannot draw: those at zero or below. */
+export function notDrawnCount(series: readonly ChartSeries[]): number {
+  return (series[0]?.points ?? []).filter((point) => !isDrawable(point)).length
+}
+
 /** The points above zero as parts of their whole: at most `most`, the smaller folded into Other. */
 export function foldedParts(points: readonly ChartPoint[], format?: ValueFormat, most: number = PARTS_MOST): readonly ChartPart[] {
-  const positive = points.filter((point) => point.y > 0)
+  const positive = points.filter(isDrawable)
   const whole = sumOf(positive)
   if (positive.length <= most) return positive.map((point, index) => partOf(point, whole, index, format))
   const [kept, rest] = largestOf(positive, most - 1)
@@ -180,7 +192,7 @@ export function funnelStages(
   format?: ValueFormat,
   most: number = FUNNEL_MOST,
 ): { readonly stages: readonly ChartPart[]; readonly inAll: number } {
-  const positive = (series[0]?.points ?? []).filter((point) => point.y > 0)
+  const positive = (series[0]?.points ?? []).filter(isDrawable)
   const ordered = [...positive].sort((a, b) => b.y - a.y).slice(0, most)
   const first = ordered[0]?.y ?? 0
   return { stages: ordered.map((point, index) => partOf(point, first, index, format)), inAll: positive.length }

@@ -185,11 +185,11 @@ def _shape_rules() -> List[str]:
     return [
         f"A shape turns the answer into the small data a tile binds to. Its kind is one of {_words(SHAPE_KINDS)} "
         "(pairs, grid and a trend: the charts part). "
-        "rows is a JSON Pointer to a list in the answer; field, by and x.field are JSON Pointers inside one row. For an "
-        "app's action, copy them from its output in the sources list.",
+        "rows is a JSON Pointer to a list in the answer; field, by and x.field are Pointers inside one row. For an "
+        "app's action, copy them from the sources list.",
         "value {field} gives {value}. count {rows, where?, compare?} gives {value}. sum, avg, min and max {rows, "
         "field, where?, compare?} give {value}. With compare {field, bucket}, they give {value, previous, change}: "
-        "this bucket against the one before.",
+        "this bucket so far against as much of the one before.",
         f"series {{rows, x: {{field, bucket?}}, y: {{agg, field?}}, where?}} gives {{points: [{{x, y}}]}}. top "
         f"{{rows, by, y: {{agg, field?}}, limit, where?}} gives {{rows: [{{key, value}}]}}, largest first. table "
         f"{{rows, columns: [{{key, field}}], sort?: {{by: a column's key, order: asc or desc}}, limit, where?}} "

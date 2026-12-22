@@ -14,7 +14,7 @@ from typing import Any, Callable, List, Mapping, Sequence
 from services.dashboards.shapes.check_where import AFTER, BEFORE, FIELD, IS
 from services.dashboards.shapes.pointers import read_pointer
 from services.dashboards.shapes.times import time_word_moment
-from services.dashboards.shapes.values import date_of, number_of
+from services.dashboards.shapes.values import date_of, plain_number_of
 
 RowTest = Callable[[Any], bool]
 
@@ -48,7 +48,7 @@ def same_value(found: Any, wanted: Any) -> bool:
     """Whether an ``is`` test holds: boolean to boolean, number to number, text to text (module docstring)."""
     if isinstance(wanted, bool) or isinstance(found, bool):
         return isinstance(found, bool) and isinstance(wanted, bool) and found == wanted
-    found_number, wanted_number = number_of(found), number_of(wanted)
+    found_number, wanted_number = plain_number_of(found), plain_number_of(wanted)
     if found_number is not None and wanted_number is not None:
         return found_number == wanted_number
     return isinstance(found, str) and isinstance(wanted, str) and found == wanted
