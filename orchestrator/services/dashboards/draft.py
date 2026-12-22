@@ -8,9 +8,12 @@
    ``DRAFT_SURFACE_ID``. Then the checks a save runs (``checks.checked_document``: the page, the feeds' structure,
    whether the workspace may have each feed), not the note and not the workspace's limit of tool feeds: a draft
    is not stored. 422 with the check's sentence.
-2. Each feed is read once, in the document's order. A tool feed goes through the trial path: it counts as a trial
-   (``trial.trial_left``, ``trial.record_trial``: the "feed tried" audit row, committed before the app is
-   called) and runs through ``feed_run.run_tool_feed``; past ``config.DASHBOARD_FEED_TRIES_PER_HOUR`` its state
+2. Each feed is read once, up to ``config.DASHBOARD_FEEDS_AT_ONCE_PER_WORKSPACE`` of them at once (a draft is one
+   workspace's work, as a tick's share of one workspace is), started in the document's order so the hour's trials
+   go to the first feeds, and the states are kept in that order. The pieces of database work run one at a time
+   (``one_at_a_time``): the request's session is one session, never used by two threads at once. A tool feed
+   goes through the trial path: it counts as a trial (``trial.trial_left``, ``trial.record_trial``: the "feed
+   tried" audit row, committed before the app is called) and runs through ``feed_run.run_tool_feed``; past ``config.DASHBOARD_FEED_TRIES_PER_HOUR`` its state
    is ``unavailable`` with the trial's sentence, and the draft still answers. An automatos or a module feed is
    read now as the caller (``view_reads``).
 
@@ -21,11 +24,13 @@ rows. The data is for the person's screen, never given to a model.
 """
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Awaitable, Dict, List, Optional, Sequence, Tuple
 
 from sqlalchemy.orm import Session
 
+from config import config
 from core.auth.dependencies import RequestContext
 from services.a2ui_pages.document import DASHBOARD_SURFACE_PREFIX, dashboard_surface_id, with_data_model
 from services.dashboards.access import check_manager, dashboard_key, managed_dashboard
@@ -121,6 +126,42 @@ async def _read_state(feed: Feed, caller: PageCaller, ctx: Optional[RequestConte
     return outcome_state(outcome, feed, read_source(feed), now), note_for(caller, outcome)
 
 
+def one_at_a_time(db_work: DbWork) -> DbWork:
+    """``db_work`` that runs one piece at a time, in the order asked (``asyncio.Lock`` is first come, first
+    served): a draft's feeds run at once, but the request's one session is never used by two threads."""
+    lock = asyncio.Lock()
+
+    async def work(fn: Any, *args: Any) -> Any:
+        async with lock:
+            return await db_work(fn, *args)
+
+    return work
+
+
+async def in_order(runs: Sequence[Awaitable[Any]]) -> List[Any]:
+    """Each run's answer, in the order given. When one raises, the others still running are cancelled and the
+    error goes on to the caller, as a draft read one feed after another stopped at the first error."""
+    tasks = [asyncio.ensure_future(run) for run in runs]
+    try:
+        return list(await asyncio.gather(*tasks))
+    except BaseException:
+        for task in tasks:
+            task.cancel()
+        raise
+
+
+async def _feed_state(feed: Feed, caller: PageCaller, ctx: Optional[RequestContext],
+                      sources: Dict[str, Dict[str, Any]], db_work: DbWork, executor: Optional[Any], now: datetime,
+                      bound: asyncio.Semaphore) -> Dict[str, Any]:
+    """One feed of a draft, within ``bound``: its state, with the note for a server key or an agent."""
+    async with bound:
+        if feed.kind in (KIND_TOOL, KIND_DATASOURCE):
+            state, note = await _tool_state(feed, caller, sources[feed.key], db_work, executor, now)
+        else:
+            state, note = await _read_state(feed, caller, ctx, db_work, now)
+    return {**state, NOTE_KEY: note} if note and ctx is None else state
+
+
 async def draft_states(caller: PageCaller, document: Any, dashboard_id: Optional[Any], *, db_work: DbWork,
                        ctx: Optional[RequestContext], executor: Optional[Any] = None,
                        now: Optional[datetime] = None) -> Tuple[CheckedVersion, Dict[str, Dict[str, Any]]]:
@@ -129,16 +170,13 @@ async def draft_states(caller: PageCaller, document: Any, dashboard_id: Optional
     ``trial.note_for`` them when there is one (a person's screen draws the states, and takes none). Raises
     ``PageProblem``."""
     moment = now or utc_now()
-    checked = await db_work(check_draft, caller, document, dashboard_id)
-    sources = await db_work(draft_sources, caller.workspace_id, checked)
-    states: Dict[str, Dict[str, Any]] = {}
-    for feed in checked.feeds:
-        if feed.kind in (KIND_TOOL, KIND_DATASOURCE):
-            state, note = await _tool_state(feed, caller, sources[feed.key], db_work, executor, moment)
-        else:
-            state, note = await _read_state(feed, caller, ctx, db_work, moment)
-        states[feed.key] = {**state, NOTE_KEY: note} if note and ctx is None else state
-    return checked, states
+    work = one_at_a_time(db_work)
+    checked = await work(check_draft, caller, document, dashboard_id)
+    sources = await work(draft_sources, caller.workspace_id, checked)
+    bound = asyncio.Semaphore(max(1, int(config.DASHBOARD_FEEDS_AT_ONCE_PER_WORKSPACE)))
+    states = await in_order([_feed_state(feed, caller, ctx, sources, work, executor, moment, bound)
+                             for feed in checked.feeds])
+    return checked, {feed.key: state for feed, state in zip(checked.feeds, states)}
 
 
 async def draft_dashboard(caller: PageCaller, document: Any, dashboard_id: Optional[Any], *, db_work: DbWork,
@@ -151,4 +189,7 @@ async def draft_dashboard(caller: PageCaller, document: Any, dashboard_id: Optio
     return {"document": checked.document, "messages": [with_data_model(checked.document, data_model_of(states))]}
 
 
-__all__ = ["DRAFT_SURFACE_ID", "admit_draft_feed", "check_draft", "draft_base_version", "draft_dashboard", "draft_states", "tool_draft_state"]
+__all__ = [
+    "DRAFT_SURFACE_ID", "admit_draft_feed", "check_draft", "draft_base_version", "draft_dashboard", "draft_states",
+    "in_order", "one_at_a_time", "tool_draft_state",
+]

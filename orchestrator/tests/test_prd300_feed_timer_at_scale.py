@@ -12,6 +12,8 @@
   and a good run clears the failures. A telemetry 429's ``Retry-After`` reaches the outcome.
 * An app's answer is shaped off the event loop's thread, and one larger than ``DASHBOARD_FEED_MAX_ANSWER_BYTES``
   is a failed run, never shaped; a telemetry answer is parsed and shaped off that thread too.
+* A draft runs its feeds at once, at most ``DASHBOARD_FEEDS_AT_ONCE_PER_WORKSPACE``, its trials taken in the
+  document's order and its states kept in it; its database work runs one piece at a time.
 
 Real Postgres, in a transaction rolled back at the end (``savepoint_session``); the executor is a fake.
 """
@@ -438,3 +440,69 @@ def test_a_telemetry_answer_is_shaped_off_the_event_loops_thread(monkeypatch):
 
     assert data == {"value": 4.0}
     assert len(threads) == 1 and threads[0] is not threading.main_thread()
+
+
+# --------------------------------------------------------------------------- a draft's feeds run at once
+
+
+def test_a_drafts_feeds_run_at_once_within_a_workspaces_bound_and_keep_their_order(db, owner, shop, monkeypatch):
+    from services.dashboards.draft import draft_states
+    from tests import helpers_prd300_dashboards as d
+
+    monkeypatch.setattr(config, "DASHBOARD_FEEDS_AT_ONCE_PER_WORKSPACE", 2)
+    monkeypatch.setattr(config, "DASHBOARD_FEED_TRIES_PER_HOUR", 3)
+    keys = ["e_last", "b_second", "d_third", "a_fourth"]  # not in sorted order, so the order kept is the document's
+    feeds = {key: r.orders_feed(*shop, params={"limit": n + 1}) for n, key in enumerate(keys)}
+    executor = CountingExecutor()
+
+    _checked, states = asyncio.run(draft_states(owner, d.document(feeds), None, db_work=r.inline_work(db), ctx=None,
+                                                executor=executor))
+
+    assert list(states) == keys
+    assert [states[key]["status"] for key in keys] == ["ok", "ok", "ok", "unavailable"]  # the trials go first come
+    assert executor.most["all"] == 2
+    assert [call["params"]["limit"] for call in executor.calls] == [1, 2, 3]
+
+
+def test_a_drafts_database_work_runs_one_piece_at_a_time_in_the_order_asked():
+    from services.dashboards.draft import one_at_a_time
+
+    running, most, order = [0], [0], []
+
+    async def work(fn, *args):
+        running[0] += 1
+        most[0] = max(most[0], running[0])
+        await asyncio.sleep(0.01)
+        running[0] -= 1
+        return fn(None, *args)
+
+    async def asked():
+        serial = one_at_a_time(work)
+        return await asyncio.gather(*(serial(lambda _db, n: order.append(n) or n, n) for n in range(5)))
+
+    assert asyncio.run(asked()) == [0, 1, 2, 3, 4]
+    assert most[0] == 1 and order == [0, 1, 2, 3, 4]
+
+
+def test_when_one_of_a_drafts_feeds_raises_the_others_are_stopped_and_the_error_goes_on():
+    from services.dashboards.draft import in_order
+
+    stopped = []
+
+    async def slow():
+        try:
+            await asyncio.sleep(5)
+        except asyncio.CancelledError:
+            stopped.append(True)
+            raise
+
+    async def fails():
+        raise ValueError("no")
+
+    async def run():
+        with pytest.raises(ValueError):
+            await in_order([slow(), fails()])
+        await asyncio.sleep(0)
+
+    asyncio.run(run())
+    assert stopped == [True]
