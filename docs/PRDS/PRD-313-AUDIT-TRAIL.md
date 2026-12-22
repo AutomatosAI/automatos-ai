@@ -86,7 +86,7 @@ The log-line `AuditService` is renamed so that only one class has the name, and 
 
 - **Actor:** `user_id`, `actor_type`, the agent and the person it acted for, plus address and browser when there is a request. One helper builds this from the request context, which fixes G5. Work that runs in the background, such as an erasure, captures these before it starts.
 - **Change:** `details.changed` lists field names. `details.before` and `details.after` hold values only for fields on an allow-list for that resource, such as an agent's model, status or tools.
-- **Never in a row:** secrets, prompts, message text, document content, or a sensitive module field. A long text field records its length and a keyed hash, so a reader can see that it changed.
+- **Never in a row:** secrets, prompts, message text, document content, or a sensitive module field. A long text field records that it changed and its length before and after. It has no hash: that would be one more trace of the text to erase.
 
 The allow-list lives beside each resource's audit action. A field that is not listed is recorded by name only.
 
