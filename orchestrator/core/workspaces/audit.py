@@ -10,6 +10,7 @@ from sqlalchemy.sql import func
 
 from core.database.base import Base
 from core.workspaces import audit_failures
+from core.workspaces.audit_actor import ACTOR_PERSON, ACTOR_SYSTEM, request_actor
 from core.workspaces.audit_clean import clean_details, fit
 
 logger = logging.getLogger(__name__)
@@ -96,6 +97,7 @@ class AuditService:
 
     @staticmethod
     def _entry(
+        db: Any,
         workspace_id: Any,
         user_id: Optional[int],
         action: str,
@@ -106,9 +108,15 @@ class AuditService:
         details: Optional[Mapping[str, Any]] = None,
         ip_address: Optional[str] = None,
         user_agent: Optional[str] = None,
-        actor_type: str = "user",
+        actor_type: str = ACTOR_PERSON,
     ) -> AuditLog:
-        """The audit row all three methods write."""
+        """The audit row all three methods write. What a person's row leaves out about who they are, the
+        request being served fills in (``audit_actor``); ``db`` looks the person up."""
+        asked = request_actor(db) if actor_type == ACTOR_PERSON else None
+        if asked is not None and user_id is None:
+            user_id, actor_type, details = asked.user_id, asked.actor_type, {**asked.details, **(details or {})}
+        if asked is not None and user_id == asked.user_id:
+            ip_address, user_agent = ip_address or asked.ip_address, user_agent or asked.user_agent
         return AuditLog(
             workspace_id=workspace_id,
             user_id=user_id,
@@ -126,7 +134,7 @@ class AuditService:
         """Add an audit row to the caller's transaction, without committing: the caller's commit writes
         it together with the change it records, and a failure to write it is the caller's to handle.
         ``fields`` are ``_entry``'s keyword arguments."""
-        entry = self._entry(workspace_id, user_id, action, **fields)
+        entry = self._entry(self.db, workspace_id, user_id, action, **fields)
         self.db.add(entry)
         return entry
 
@@ -155,11 +163,11 @@ class AuditService:
         lost = audit_failures.take(scope) if scope is not None else None
         try:
             with own_session(self.db) as session:
-                entry = self._entry(workspace_id, user_id, action, **fields)
+                entry = self._entry(session, workspace_id, user_id, action, **fields)
                 session.add(entry)
                 if lost is not None:
-                    session.add(self._entry(workspace_id, None, audit_failures.WRITE_FAILED,
-                                            actor_type="system", details=lost.details()))
+                    session.add(self._entry(session, workspace_id, None, audit_failures.WRITE_FAILED,
+                                            actor_type=ACTOR_SYSTEM, details=lost.details()))
                 session.commit()
             return entry
         except Exception:

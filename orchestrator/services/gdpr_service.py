@@ -44,6 +44,7 @@ from types import MappingProxyType
 from typing import Any, Dict, List, Mapping, Optional
 from uuid import UUID
 
+from services.gdpr_audit import audit_gdpr
 from services.workspace_move.rows import redacted as without_redacted_keys
 from services.workspace_move.rules import looks_secret
 from services.workspace_move.table_map import SECRET_TABLES, TABLE_RULES
@@ -224,44 +225,6 @@ def _erase_durable_memory(workspace_id: UUID | str, subject_id: Optional[str] = 
     return _run_async(svc.erase_workspace_memories(str(workspace_id)))
 
 
-def _audit_gdpr(
-    db: Any,
-    workspace_id: UUID | str,
-    action: str,
-    *,
-    workspace_absent: bool = False,
-    **details: Any,
-) -> None:
-    """Write a GDPR governance AuditLog row (S1 nullable-user path).
-
-    When ``workspace_absent`` (or ``details["workspace_row_deleted"]``) is truthy,
-    ``audit_logs.workspace_id`` is stored as ``NULL`` so the FK to the absent or
-    deleted ``workspaces`` row does not reject the receipt; ``resource_id`` retains
-    the workspace UUID and ``details["workspace_row_deleted"]`` stays factual.
-    """
-    try:
-        from core.workspaces.audit import AuditService
-
-        actor = details.get("requested_by")
-        ws_gone = bool(workspace_absent or details.get("workspace_row_deleted"))
-        ws_col = None if ws_gone else (str(workspace_id) if workspace_id is not None else None)
-        payload = {**details, "actor": actor}
-        if details.get("workspace_row_deleted") and workspace_id is not None:
-            payload.setdefault("erased_workspace_id", str(workspace_id))
-        AuditService(db).log(
-            workspace_id=ws_col,
-            user_id=None,
-            actor_type="system",
-            action=action,
-            resource_type="workspace",
-            resource_id=str(workspace_id),
-            resource_name=details.get("subject_id"),
-            details=payload,
-        )
-    except Exception:
-        logger.warning("[gdpr] audit failed for %s", action, exc_info=True)
-
-
 # ---------------------------------------------------------------------------
 # Gap ledger — the stores that still lack a data-subject tag, surfaced (never
 # hidden) on a subject-level operation. PRD-196 S6 closed field_memory and
@@ -310,7 +273,7 @@ def export_workspace(db: Any, workspace_id: UUID | str, *, requested_by: str = "
             "durable_memory": _export_durable_memory(workspace_id),
         },
     }
-    _audit_gdpr(db, workspace_id, "gdpr:export", requested_by=requested_by)
+    audit_gdpr(db, workspace_id, "gdpr:export", requested_by=requested_by)
     return bundle
 
 
@@ -351,7 +314,7 @@ def erase_workspace(db: Any, workspace_id: UUID | str, *, requested_by: str) -> 
         "failed": failed,
         "complete": not failed,
     }
-    _audit_gdpr(
+    audit_gdpr(
         db, workspace_id, "gdpr:erasure",
         workspace_absent=bool(
             sql_result.get("workspace_row_deleted")
@@ -452,7 +415,7 @@ def erase_data_subject(
         "gaps": list(_SUBJECT_GAPS),
         "untagged_history": dict(_UNTAGGED_HISTORY_CAVEAT),
     }
-    _audit_gdpr(
+    audit_gdpr(
         db, workspace_id, "gdpr:erasure",
         requested_by=requested_by,
         scope="subject",

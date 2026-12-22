@@ -21,14 +21,18 @@ from core.auth.dependencies import RequestContext
 from core.auth.workspace_admin import require_workspace_admin
 from core.auth.workspace_eraser import require_workspace_eraser
 from core.database.database import get_db
+from services.gdpr_audit import REQUESTED_BY_PERSON
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1/gdpr", tags=["gdpr"])
 
 
-def _actor_ref(ctx: RequestContext) -> str:
-    uid = getattr(ctx, "user_id", None) or getattr(ctx, "internal_user_id", None)
-    return f"user:{uid}" if uid is not None else "user:unknown"
+def _actor_ref(db: Session, ctx: RequestContext) -> str:
+    """Who asked, as ``user:<users.id>``. Read before the erasure, which may remove their row."""
+    from core.auth.principal import resolve_user_pk
+
+    user_id = resolve_user_pk(db, ctx)
+    return f"{REQUESTED_BY_PERSON}{user_id}" if user_id is not None else "user:unknown"
 
 
 # PRD-196 S7: consolidated onto the canonical ``require_workspace_admin``
@@ -45,7 +49,7 @@ def export_my_workspace(
     """Export this workspace's data (SQL + field memory + durable memory) as a JSON bundle."""
     from services.gdpr_service import export_workspace
 
-    bundle = export_workspace(db, ctx.workspace_id, requested_by=_actor_ref(ctx))
+    bundle = export_workspace(db, ctx.workspace_id, requested_by=_actor_ref(db, ctx))
     return JSONResponse(content=bundle)
 
 
@@ -70,7 +74,7 @@ def erase_my_workspace(
     from services.gdpr_service import erase_workspace
 
     try:
-        result = erase_workspace(db, ctx.workspace_id, requested_by=_actor_ref(ctx))
+        result = erase_workspace(db, ctx.workspace_id, requested_by=_actor_ref(db, ctx))
     except Exception:
         # CodeQL py/stack-trace-exposure: the service's own exception text (a DB
         # error, a store's internals) must never reach this irreversible-erase
@@ -167,7 +171,7 @@ def erase_subject(
 
     try:
         result = erase_data_subject(
-            db, workspace_id=ctx.workspace_id, subject_id=subject_id, requested_by=_actor_ref(ctx)
+            db, workspace_id=ctx.workspace_id, subject_id=subject_id, requested_by=_actor_ref(db, ctx)
         )
     except Exception:
         # CodeQL py/stack-trace-exposure: see erase_my_workspace above.

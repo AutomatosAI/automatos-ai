@@ -32,7 +32,7 @@ from sqlalchemy import text
 from config import config
 from core.cache.service import CacheService
 from core.workspaces.audit import AuditLog
-from services import audit_retention, gdpr_service, workspace_purge, workspace_purge_stores
+from services import audit_retention, gdpr_audit, gdpr_service, workspace_purge, workspace_purge_stores
 
 
 class _FakePaginator:
@@ -206,9 +206,16 @@ def test_audit_log_nullable_workspace_id_on_gdpr_erasure(monkeypatch):
             captured.append(kwargs)
             return object()
 
-    import core.workspaces.audit as audit_mod
+    class _Users:
+        """A database whose ``users`` row 42 is still there."""
 
-    monkeypatch.setattr(audit_mod, "AuditService", _RecordingAuditService)
+        def execute(self, *_args):
+            return self
+
+        def fetchone(self):
+            return (1,)
+
+    monkeypatch.setattr(gdpr_audit, "AuditService", _RecordingAuditService)
     monkeypatch.setattr(gdpr_service, "_close_workspace", lambda ws: True)
     monkeypatch.setattr(gdpr_service, "_erase_field_memory", lambda ws, subject_id=None: 0)
     monkeypatch.setattr(gdpr_service, "_erase_durable_memory", lambda ws, subject_id=None: 0)
@@ -219,17 +226,18 @@ def test_audit_log_nullable_workspace_id_on_gdpr_erasure(monkeypatch):
     )
 
     ws = uuid4()
-    res = gdpr_service.erase_workspace(object(), ws, requested_by="user:42")
+    res = gdpr_service.erase_workspace(_Users(), ws, requested_by="user:42")
     assert res["complete"] is True
     assert captured[-1]["workspace_id"] is None
     assert captured[-1]["resource_id"] == str(ws)
     assert captured[-1]["details"]["erased_workspace_id"] == str(ws)
     assert captured[-1]["details"]["workspace_row_deleted"] is True
+    assert (captured[-1]["user_id"], captured[-1]["actor_type"]) == (42, "user")
 
     # workspace_not_found writes workspace_id=None (no FK violation) while keeping factual workspace_row_deleted=False.
     captured.clear()
-    gdpr_service._audit_gdpr(
-        object(),
+    gdpr_audit.audit_gdpr(
+        _Users(),
         ws,
         "gdpr:erasure",
         workspace_absent=True,

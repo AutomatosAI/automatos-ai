@@ -37,7 +37,7 @@ def gdpr(monkeypatch):
     monkeypatch.setattr(config, "AUTH_EDITION", "local")
     monkeypatch.setattr(gdpr_service, "_erase_field_memory", lambda ws, subject_id=None: 3)
     monkeypatch.setattr(gdpr_service, "_erase_durable_memory", lambda ws, subject_id=None: 40)
-    monkeypatch.setattr(gdpr_service, "_audit_gdpr", lambda db, ws, action, **kw: None)
+    monkeypatch.setattr(gdpr_service, "audit_gdpr", lambda db, ws, action, **kw: None)
     monkeypatch.setattr(workspace_purge, "_build_s3_client", lambda: None)
     return gdpr_service
 
@@ -124,7 +124,7 @@ def test_with_no_qdrant_the_memory_steps_have_nothing_to_erase(monkeypatch):
     monkeypatch.setattr(config, "QDRANT_URL", "")
     monkeypatch.setattr(gdpr_service, "_close_workspace", lambda ws: True)
     monkeypatch.setattr(gdpr_service, "_purge_sql", lambda ws: {"workspace_row_deleted": True})
-    monkeypatch.setattr(gdpr_service, "_audit_gdpr", lambda db, ws, action, **kw: None)
+    monkeypatch.setattr(gdpr_service, "audit_gdpr", lambda db, ws, action, **kw: None)
     result = gdpr_service.erase_workspace(None, uuid4(), requested_by="user:9")
     assert result["derived"] == {"field_memory_deleted": 0, "durable_memory_deleted": 0}
     assert result["complete"] is True and result["failed"] == []

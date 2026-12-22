@@ -46,11 +46,6 @@ _STATUS_WINDOW_DAYS = 30
 _BUDGET_KEYS = frozenset({"max_cost_usd", "max_total_tokens", "window"})
 
 
-def _actor_ref(ctx: RequestContext) -> str:
-    uid = getattr(ctx, "user_id", None) or getattr(ctx, "internal_user_id", None)
-    return f"user:{uid}" if uid is not None else "user:unknown"
-
-
 def _audit_governance(db: Session, ctx: RequestContext, action: str, details: Dict[str, Any]) -> None:
     """Record a governance config change so it shows up in the audit view."""
     try:
@@ -58,12 +53,11 @@ def _audit_governance(db: Session, ctx: RequestContext, action: str, details: Di
 
         AuditService(db).log(
             workspace_id=str(ctx.workspace_id),
-            user_id=None,
-            actor_type="user",
+            user_id=None,  # the signed-in caller, filled in by the writer
             action=action,
             resource_type="workspace",
             resource_id=str(ctx.workspace_id),
-            details={**details, "actor": _actor_ref(ctx)},
+            details=details,
         )
     except Exception:
         logger.warning("[governance] audit failed for %s", action, exc_info=True)

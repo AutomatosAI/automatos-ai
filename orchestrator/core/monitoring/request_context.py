@@ -33,6 +33,7 @@ from core.monitoring.automatos_logging import (
 )
 from core.observability.error_response import safe_request_id
 from core.observability.otel import annotate_request
+from core.workspaces.audit_actor import release
 
 REQUEST_ID_HEADER = "x-request-id"
 WORKSPACE_HEADERS = ("x-workspace-id", "x-workspace")
@@ -95,6 +96,7 @@ class RequestContextMiddleware:
         try:
             await self.app(scope, receive, _answering_with(send, request_id))
         finally:
+            release(scope)
             for var, token in reversed(held):
                 var.reset(token)
 

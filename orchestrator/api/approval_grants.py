@@ -96,9 +96,7 @@ def _audit(db: Session, ctx: RequestContext, action: str, grant: ApprovalGrant) 
 
         AuditService(db).log(
             workspace_id=str(grant.workspace_id),
-            user_id=getattr(ctx, "internal_user_id", None) or getattr(ctx, "user_id", None)
-            if isinstance(getattr(ctx, "user_id", None), int) else None,
-            actor_type="user",
+            user_id=None,  # the signed-in caller, filled in by the writer
             action=action,
             resource_type="approval_grant",
             resource_id=str(grant.id),
@@ -107,7 +105,6 @@ def _audit(db: Session, ctx: RequestContext, action: str, grant: ApprovalGrant) 
                 "subject_type": grant.subject_type,
                 "subject_id": grant.subject_id,
                 "status": grant.status,
-                "actor": _actor_ref(ctx),
             },
         )
     except Exception:

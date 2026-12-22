@@ -397,7 +397,6 @@ def _change_workspace_plan_audit(
             "to_plan": workspace.plan,
             "limits_changed": limits_changed,
             "budget_applied": False,
-            "actor_email": getattr(ctx.user, "email", None),
             "warnings": warnings,
         },
     )

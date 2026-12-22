@@ -113,7 +113,7 @@ def adjust_workspace_credits(
         resource_type="workspace",
         resource_id=str(workspace_id),
         resource_name=workspace.name,
-        details={"credits": body.credits, "bucket": body.bucket, "reason": body.reason, "actor_email": actor},
+        details={"credits": body.credits, "bucket": body.bucket, "reason": body.reason},
     )
     logger.info("[credits] admin %s adjusted workspace %s by %+d %s", actor, workspace_id, body.credits, body.bucket)
     return {"workspace_id": str(workspace_id), "applied": True, "balance": read_balance(db, workspace_id).as_dict()}

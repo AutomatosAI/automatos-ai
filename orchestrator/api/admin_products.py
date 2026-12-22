@@ -150,7 +150,7 @@ def _audit(db: Session, ctx: RequestContext, product: Dict[str, Any], action: st
     AuditService(db).log(
         workspace_id=product["owner_workspace_id"], user_id=resolve_internal_user_id(db, ctx),
         action=f"product.{action}", resource_type="product", resource_id=product["id"],
-        resource_name=product["name"], details={**details, "actor_email": getattr(ctx.user, "email", None)})
+        resource_name=product["name"], details=details)
 
 
 @router.get("")
