@@ -282,5 +282,3 @@ def get_optimization_recommendations(
     except Exception as e:
         logger.error(f"Error getting optimization recommendations: {e}")
         raise HTTPException(status_code=500, detail="Internal server error")
-
-# ===== RAG CONFIGURATION CRUD ENDPOINTS =====

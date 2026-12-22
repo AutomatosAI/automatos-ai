@@ -1,6 +1,5 @@
 {
   "reasons": {
-    "stores_nothing": "It answers and stores nothing.",
     "reads": "It reads, searches, previews or drafts, and changes nothing.",
     "starts_a_run": "It starts or steers a run. What the agents then do leaves rows of its own (tool:started, tool:finished), and the run itself is kept as a run.",
     "chat": "A conversation is its own record. What an agent does in it leaves rows (tool:started, tool:finished).",

@@ -167,6 +167,7 @@ graph TD
     T_STALLED --> T_ASSIGNED
     T_QUEUED --> T_SKIPPED["SKIPPED"]
     T_QUEUED --> T_FAILED
+    T_RETRYING --> T_FAILED
   end
 ```
 

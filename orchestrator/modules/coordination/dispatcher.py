@@ -8,7 +8,7 @@ execute_with_prompt(). Dispatches up to max_concurrent tasks simultaneously.
 Key patterns:
 - Optimistic claim: raw SQL UPDATE with version_id check prevents double-dispatch
 - Parallel dispatch: dispatch_ready() sends up to max_concurrent tasks per tick
-- AgentMatcher selects best agent; no match → immediate fail with NO_AGENT_AVAILABLE
+- AgentMatcher selects best agent; no match → fail with NO_AGENT_AVAILABLE (match_wait: once scores are complete)
 - Board task created before dispatch for kanban visibility
 - Agent output stored on task.output; tokens tracked per task and per run
 
@@ -45,6 +45,7 @@ from core.models.orchestration_enums import (
 from modules.coordination.step_inputs import with_its_inputs
 from modules.coordination.owner_note import a_steps_prompt_carries_the_owners_note
 from modules.coordination.agent_matcher import AgentMatcher, MatchResult
+from modules.coordination.match_wait import WAITING_FOR_SCORES, stop_waiting, waits_for_scores  # #2102
 from modules.coordination.credit_pause import pauses_when_credit_runs_out
 from modules.coordination.step_card_agent import runs_on_the_cards_agent
 from services.cli_ticket_lane import note_open_step_cards, stopped_waiting_note
@@ -297,6 +298,40 @@ class MissionDispatcher:
         return MissionDispatcher._dispatch_single(db, run, task, agents)
 
     @staticmethod
+    def _no_agent_fits(
+        db: Session, task: OrchestrationTask, agents: Sequence[Agent], signals: Any,
+    ) -> DispatchResult:
+        """No agent matched the step: it fails with the reason, or waits while the scores are incomplete."""
+        if waits_for_scores(task, agents, signals):
+            db.flush()
+            logger.warning("Task %s: no agent matched without their capability cards; trying again", task.id)
+            return DispatchResult(dispatched=False, task_id=task.id, skipped_reason=WAITING_FOR_SCORES)
+        stop_waiting(task)
+        task.failure_reason_code = FailureReasonCode.NO_AGENT_AVAILABLE.value
+        task.failure_detail = (
+            f"No roster agent matched for role '{task.agent_role}'. "
+            "Create an agent with the required tools/skills or remove the requirement."
+        )
+        transition_task(
+            db=db,
+            task=task,
+            new_state=TaskState.FAILED,
+            actor_type=ActorType.COORDINATOR,
+            actor_id="dispatcher",
+            reason="No agent available",
+        )
+        sync_board_status(db, task)
+        logger.warning(
+            "Task %s failed: no agent available for role '%s'",
+            task.id,
+            task.agent_role,
+        )
+        return DispatchResult(
+            dispatched=False,
+            error=f"no_agent_available for role '{task.agent_role}'",
+        )
+
+    @staticmethod
     def _refused_by_blueprint(
         db: Session, run: OrchestrationRun, task: OrchestrationTask, agent_id: int,
     ) -> Optional[DispatchResult]:
@@ -310,7 +345,7 @@ class MissionDispatcher:
             allowed, violations = check_authority(db, run.workspace_id, agent_id)
         except Exception as e:
             # Non-fatal: a check that can't be made doesn't block dispatch
-            logger.warning("Authority check failed (non-fatal): %s", e)
+            logger.warning("Authority check failed (non-fatal): %s", e, exc_info=True)
             return None
         if allowed:
             if violations:
@@ -398,29 +433,8 @@ class MissionDispatcher:
         )
 
         if match_result is None:
-            task.failure_reason_code = FailureReasonCode.NO_AGENT_AVAILABLE.value
-            task.failure_detail = (
-                f"No roster agent matched for role '{task.agent_role}'. "
-                "Create an agent with the required tools/skills or remove the requirement."
-            )
-            transition_task(
-                db=db,
-                task=task,
-                new_state=TaskState.FAILED,
-                actor_type=ActorType.COORDINATOR,
-                actor_id="dispatcher",
-                reason="No agent available",
-            )
-            sync_board_status(db, task)
-            logger.warning(
-                "Task %s failed: no agent available for role '%s'",
-                task.id,
-                task.agent_role,
-            )
-            return DispatchResult(
-                dispatched=False,
-                error=f"no_agent_available for role '{task.agent_role}'",
-            )
+            return MissionDispatcher._no_agent_fits(db, task, agents, semantic_signals)
+        stop_waiting(task)
 
         # --- Authority check (blueprint enforcement) ---
         refused = MissionDispatcher._refused_by_blueprint(db, run, task, match_result.agent_id)
@@ -772,6 +786,8 @@ class MissionDispatcher:
             results.append(result)
             if result.dispatched:
                 dispatched_count += 1
+            elif (task.state, task.failure_reason_code) == (TaskState.FAILED.value, FailureReasonCode.NO_AGENT_AVAILABLE.value):
+                break  # #2102: this ends the mission when it is reconciled, so nothing more starts
 
         # If every candidate was deferred (budget critical, none dispatched),
         # pause the run so the user can resume with extended budget.

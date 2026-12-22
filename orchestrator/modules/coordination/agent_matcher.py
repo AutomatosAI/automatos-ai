@@ -30,6 +30,8 @@ edit names one agent; F142 (c)) ALWAYS wins, regardless of score and threshold.
 A role string never pins: a role word or a shared name is routed by capability.
 
 Threshold: 0.4 minimum score to be considered a match (overrides bypass it).
+It is read as if the agent were free: being busy lowers an agent's rank, never
+whether it fits (#2102: a step no agent fits fails, and busy passes).
 
 Source: PRD-82A Section 12 (US-010), PRD-102 Section 6.2, PRD-164 S2 (Q21)
 """
@@ -202,8 +204,8 @@ class AgentMatcher:
             candidates_str,
         )
 
-        best = ranked[0]
-        if not best.is_override and best.total_score < MATCH_THRESHOLD:
+        best = next((r for r in ranked if r.is_override or _score_when_free(r) >= MATCH_THRESHOLD), None)
+        if best is None:
             logger.warning(
                 "AgentMatcher: no agent met threshold %.2f for task %s (role=%s, tools=%s)",
                 MATCH_THRESHOLD,
@@ -602,6 +604,16 @@ def _build_history_map(
             )
 
     return result
+
+
+def _score_when_free(result: MatchResult) -> float:
+    """``result``'s score had its agent nothing else running."""
+    weight_sum = 1.0
+    if result.semantic is not None:
+        weight_sum += WEIGHT_SEMANTIC
+    if result.field_signal is not None:
+        weight_sum += WEIGHT_FIELD_SIGNAL
+    return result.total_score + WEIGHT_AVAILABILITY * (1.0 - result.availability) / weight_sum
 
 
 def _score_agent(

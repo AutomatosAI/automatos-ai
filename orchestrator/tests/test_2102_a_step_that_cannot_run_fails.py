@@ -5,19 +5,27 @@ The dispatcher marked such a step failed, but a queued (or retrying) step was no
 - with no agent for it, the error rolled the tick back and the mission tried again five seconds later, for ever;
 - with a refusal by a strict blueprint, the error was swallowed as "the check could not be made" and the step ran.
 
+Failing is final, so what passes must not cause it: a busy agent still fits, and a step matched without its agents'
+capability cards (their embedding call failed) waits a while first.
+
 These use the real ``transition_task`` and, for the mission's end, the real reconciler.
 """
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace as NS
 from uuid import UUID
 
 import pytest
 
 from core.models.orchestration_enums import RunState, TaskState
+from modules.coordination import agent_matcher
 from modules.coordination import dispatcher as dispatcher_module
+from modules.coordination.agent_matcher import MATCH_THRESHOLD, AgentMatcher
 from modules.coordination.dispatcher import MissionDispatcher
+from modules.coordination.match_signals import SemanticSignals
+from modules.coordination.match_wait import SCORES_WAIT, WAITING_FOR_SCORES, WAITING_SINCE_KEY
 from modules.coordination.reconciler import MissionReconciler
 
 VIOLATION = "agent has no persona"
@@ -80,13 +88,85 @@ def test_the_mission_ends_and_its_owner_is_told_once(mission, monkeypatch):
     MissionDispatcher.dispatch_ready(mission.db, mission.run, [])
     told = _reconcile(mission, monkeypatch)
 
-    assert mission.run.state == RunState.FAILED.value  # the tick reads running missions only: it is not tried again
+    assert mission.run.state == RunState.FAILED.value  # the tick reads running missions only, so none tries it again
     assert told == [mission.run.id]
     assert "No roster agent matched for role 'engineer'" in mission.run.stop_detail
 
 
-def test_a_step_a_strict_blueprint_refuses_never_runs(mission, monkeypatch):
+def test_nothing_more_starts_in_a_mission_a_step_has_ended(mission, monkeypatch):
+    """The second step would match and be paid for, in a mission that fails later in the same tick."""
+    asked = []
+    monkeypatch.setattr(dispatcher_module.AgentMatcher, "match", lambda **kw: asked.append(kw["task"].title))
+
+    MissionDispatcher.dispatch_ready(mission.db, mission.run, [])
+
+    assert asked == ["Change the page"] and mission.steps[1].state == TaskState.PENDING.value
+
+
+def test_a_busy_agent_that_fits_still_fits(monkeypatch):
+    """Its score is over the threshold when it is free and under it while it is busy."""
+    agent = NS(id=7, name="WRITER", description="", status="active", tags=["writer"], slug="writer")
+    monkeypatch.setattr(agent_matcher, "_build_tool_map", lambda db, ids: {})
+    monkeypatch.setattr(agent_matcher, "_build_history_map", lambda db, ids, **kw: {})
+    monkeypatch.setattr(agent_matcher, "_get_busy_agent_ids", lambda db, ids: frozenset({agent.id}))
+    monkeypatch.setattr(agent_matcher, "shadow_assignment", lambda *a, **kw: None)
+    monkeypatch.setattr(agent_matcher, "_compute_skill_match", lambda *a: 0.45)
+    monkeypatch.setattr(agent_matcher, "_compute_model_fit", lambda **kw: 0.5)
+    task = NS(id=1, agent_role="writer", input_context={})
+
+    matched = AgentMatcher.match(db=None, task=task, agents=[agent], task_spec={"required_tools": ["canva"]})
+
+    assert matched is not None and matched.agent_id == agent.id
+    assert matched.total_score < MATCH_THRESHOLD <= agent_matcher._score_when_free(matched)
+
+
+CARDED = NS(id=7, semantic_embedding=[0.1, 0.2])
+
+
+def test_a_step_matched_without_the_agents_cards_waits_then_fails(mission, monkeypatch):
     step = mission.steps[0]
+    _matching(monkeypatch, None)
+
+    for _ in range(2):  # it is asked again each tick, and keeps the time its wait began
+        result = MissionDispatcher._dispatch_single(mission.db, mission.run, step, [CARDED])
+        assert result.skipped_reason == WAITING_FOR_SCORES and step.state == TaskState.QUEUED.value
+    began = datetime.fromisoformat(step.input_context[WAITING_SINCE_KEY])
+    step.input_context = {WAITING_SINCE_KEY: (began - SCORES_WAIT - timedelta(seconds=1)).isoformat()}
+
+    result = MissionDispatcher._dispatch_single(mission.db, mission.run, step, [CARDED])
+
+    assert "no_agent_available" in result.error and step.state == TaskState.FAILED.value
+    assert WAITING_SINCE_KEY not in step.input_context  # a retry waits its own time
+
+
+def test_a_step_that_waited_is_matched_and_forgets_its_wait(mission, monkeypatch):
+    step = mission.steps[0]
+    step.input_context = {"kept": 1, WAITING_SINCE_KEY: datetime.now(timezone.utc).isoformat()}
+    mission.db.flush()
+    _matching(monkeypatch, NS(agent_id=7))
+    _blueprint(monkeypatch, lambda db, workspace_id, agent_id: (True, []))
+    monkeypatch.setattr(MissionDispatcher, "claim_task", staticmethod(lambda *a: False))
+
+    MissionDispatcher._dispatch_single(mission.db, mission.run, step, [CARDED])
+
+    assert step.input_context == {"kept": 1}
+
+
+def test_a_step_compared_with_the_cards_fails_at_once(mission, monkeypatch):
+    _matching(monkeypatch, None)
+    monkeypatch.setattr(dispatcher_module.AgentMatcher, "compute_semantic_signals_sync",
+                        lambda **_: SemanticSignals(similarity_by_agent={7: 0.1}, field_by_agent={}))
+
+    result = MissionDispatcher._dispatch_single(mission.db, mission.run, mission.steps[0], [CARDED])
+
+    assert "no_agent_available" in result.error
+
+
+@pytest.mark.parametrize("state", [TaskState.PENDING, TaskState.QUEUED, TaskState.RETRYING])
+def test_a_step_a_strict_blueprint_refuses_never_runs(mission, monkeypatch, state):
+    step = mission.steps[0]
+    step.state = state.value
+    mission.db.flush()
     _matching(monkeypatch, NS(agent_id=7))
     _blueprint(monkeypatch, lambda db, workspace_id, agent_id: (False, [VIOLATION]))
     monkeypatch.setattr(MissionDispatcher, "claim_task", staticmethod(lambda *a: pytest.fail("a refused step was claimed")))
@@ -108,6 +188,7 @@ def test_a_mission_whose_step_is_refused_ends_too(mission, monkeypatch):
             break
 
     assert mission.run.state == RunState.FAILED.value and told == [mission.run.id]
+    assert VIOLATION in mission.run.stop_detail
 
 
 def test_an_error_while_refusing_is_never_permission(mission, monkeypatch):

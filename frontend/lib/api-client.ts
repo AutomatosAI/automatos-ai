@@ -2709,31 +2709,6 @@ class ApiClient {
     })
   }
 
-  // ===== CONTEXT ENGINEERING ENDPOINTS =====
-  async getContextStats() {
-    return this.request('/api/context/stats')
-  }
-
-  async getContextSources() {
-    return this.request('/api/context/sources')
-  }
-
-  async getContextPatterns() {
-    return this.request('/api/context/patterns')
-  }
-
-  async getContextPerformance(timeRange: string = '24h') {
-    return this.request(`/api/context/performance?time_range=${timeRange}`)
-  }
-
-  async getRecentContextQueries() {
-    return this.request('/api/context/queries/recent')
-  }
-
-  async getOptimizationRecommendations() {
-    return this.request('/api/context/optimize')
-  }
-
   // ===== ANALYTICS ENDPOINTS =====
   async getPerformanceEnhancements() {
     return this.request('/api/analytics/performance/all-enhancements')
@@ -3165,11 +3140,6 @@ class ApiClient {
   // ===== MEMORY ENDPOINTS =====
   async getMemoryStats() {
     return this.request('/api/v1/memory/stats/real')  // REAL data from database!
-  }
-
-  // ===== CONTEXT ENDPOINTS (All Working ✅) =====
-  async getContextSystemHealth() {
-    return this.request('/api/context/system/health')
   }
 
   // PRD-192 S6: the PRD-56 workspace-task client methods (submit/list/get/
