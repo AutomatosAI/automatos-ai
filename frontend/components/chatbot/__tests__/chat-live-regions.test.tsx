@@ -103,11 +103,15 @@ vi.mock('@/components/workspace-provider', () => ({
 }))
 
 vi.mock('@/components/onboarding/onboarding-opener', () => ({ OnboardingOpener: () => null }))
-vi.mock('@/components/onboarding/onboarding-connect-cards', () => ({ OnboardingConnectCards: () => null }))
-vi.mock('@/components/onboarding/power-up-card', () => ({ PowerUpCard: () => null }))
-vi.mock('@/components/onboarding/setup-checklist-card', () => ({ SetupChecklistCard: () => null }))
-vi.mock('@/components/onboarding/trial-exhausted-banner', () => ({ TrialExhaustedBanner: () => null }))
-vi.mock('@/components/onboarding/low-credits-banner', () => ({ LowCreditsBanner: () => null }))
+// Which card shows is first-run-card.test.tsx's; here it is one card a person can close.
+vi.mock('@/components/onboarding/first-run-card', async () => {
+  const { useState } = await import('react')
+  function FirstRunCard() {
+    const [closed, setClosed] = useState(false)
+    return closed ? null : <button type="button" onClick={() => setClosed(true)}>Close the card</button>
+  }
+  return { FirstRunCard }
+})
 
 vi.mock('@/components/ui/resizable', () => ({
   ResizablePanelGroup: ({ children }: { children: ReactNode }) => <div>{children}</div>,
@@ -134,10 +138,6 @@ vi.mock('@/hooks/use-missions-api', () => ({
   useCreateMission: () => ({ mutateAsync: vi.fn() }),
 }))
 
-vi.mock('@/hooks/use-pinned-agents', () => ({
-  usePinnedAgents: () => ({ pinnedIds: [], pin: vi.fn(), unpin: vi.fn() }),
-}))
-
 vi.mock('@/hooks/use-agent-api', () => ({
   useAgents: () => ({ data: [] }),
 }))
@@ -150,8 +150,6 @@ vi.mock('@/hooks/use-board-event-stream', () => ({
   useBoardEventStream: vi.fn(),
 }))
 
-vi.mock('@/components/chatbot/chat-mode-bar', () => ({ ChatModeBar: () => null }))
-vi.mock('@/components/chatbot/pin-agent-picker', () => ({ PinAgentPicker: () => null }))
 vi.mock('@/components/chatbot/mission-created-card', () => ({ MissionCreatedCard: () => null }))
 vi.mock('@/components/proactive/mission-suggestion-with-presence', () => ({ MissionSuggestionCard: () => null }))
 vi.mock('@/components/missions/create-mission-modal', () => ({ CreateMissionModal: () => null }))
@@ -304,6 +302,28 @@ describe('Chat live regions', () => {
     studioChatState.status = 'streaming'
     rerender(<Chat id="chat-artifact" initialMessages={[sampleUserMessage]} />)
     expect(log).toHaveAttribute('aria-busy', 'true')
+  })
+})
+
+describe('The first-run card in the chat (PRD-315 5.6)', () => {
+  const card = () => screen.queryByRole('button', { name: 'Close the card' })
+
+  it('sits with the message box, not over the conversation, and stays closed when the layout changes', () => {
+    const { rerender } = render(<Chat id="chat-card" initialMessages={[sampleUserMessage]} />)
+    expect(screen.getByTestId('chat-composer')).toContainElement(card())
+    expect(screen.getByRole('log', { name: 'Chat messages' })).not.toContainElement(card())
+    expect(card()?.closest('.fixed')).toBeNull()
+
+    workspaceStoreState.widgetIds = ['widget-1']
+    rerender(<Chat id="chat-card" initialMessages={[sampleUserMessage]} />)
+    expect(screen.getByTestId('mock-canvas')).toBeInTheDocument()
+    expect(screen.getByTestId('chat-composer')).toContainElement(card())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Close the card' }))
+    workspaceStoreState.widgetIds = []
+    rerender(<Chat id="chat-card" initialMessages={[sampleUserMessage]} />)
+    expect(screen.queryByTestId('mock-canvas')).toBeNull()
+    expect(card()).toBeNull()
   })
 })
 

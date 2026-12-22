@@ -6,6 +6,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { render, screen, within } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { cssRules } from '@/lib/__tests__/css-cascade'
@@ -16,6 +17,9 @@ vi.mock('@/hooks/use-auto-now', () => ({ AUTO_NOW_RAIL_MIN_WIDTH: 1280, useAutoN
 vi.mock('../auto-now-rail', () => ({ AutoNowRail: () => null }))
 vi.mock('@/hooks/use-missions-api', () => ({ useMission: () => ({ data: null, isLoading: false }) }))
 vi.mock('@/lib/chat/api', () => chatApi)
+// Whose chats the list is for (useChatScope).
+vi.mock('@/lib/auth-hooks', () => ({ useUser: () => ({ isLoaded: true, isSignedIn: true, user: { id: 'u-1' } }) }))
+vi.mock('@/components/workspace-provider', () => ({ useWorkspaceOptional: () => null }))
 
 import { StudioChatShell } from '../studio-chat-shell'
 
@@ -24,16 +28,18 @@ const LIST = ':is(.studio, .sh-chat) .sh-chat-thread-list'
 
 function show(openChatIds: string[] = []) {
   return render(
-    <StudioChatShell
-      selectedChatId="chat-1"
-      selectedChat={null}
-      onSelectChat={vi.fn()}
-      onNewChat={vi.fn()}
-      openChatIds={openChatIds}
-      titles={{ 'chat-1': 'Quarterly close' }}
-    >
-      <div />
-    </StudioChatShell>,
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <StudioChatShell
+        selectedChatId="chat-1"
+        selectedChat={null}
+        onSelectChat={vi.fn()}
+        onNewChat={vi.fn()}
+        openChatIds={openChatIds}
+        titles={{ 'chat-1': 'Quarterly close' }}
+      >
+        <div />
+      </StudioChatShell>
+    </QueryClientProvider>,
   )
 }
 
@@ -46,7 +52,7 @@ beforeEach(() => {
 describe('the Mission panel of a chat with none', () => {
   it('says the Mission button opens the Missions page, which is what the button does', () => {
     show()
-    expect(screen.getByLabelText('Mission')).toHaveTextContent('The Mission button under the message box opens your Missions.')
+    expect(screen.getByLabelText('Mission')).toHaveTextContent('To see your Missions, press + in the message box and choose Mission.')
     expect(screen.getByLabelText('Mission')).not.toHaveTextContent(/Mission Mode/i)
 
     const chat = readFileSync(path.join(FRONTEND, 'components/chatbot/chat.tsx'), 'utf8')

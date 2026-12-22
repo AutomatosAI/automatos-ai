@@ -145,7 +145,7 @@ export function WorkspaceAlertsPanel() {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 p-6 pb-24" data-testid="workspace-alerts-page">
+    <div className="mx-auto flex w-full max-w-5xl flex-col gap-5 p-6" data-testid="workspace-alerts-page">
       <PageHeader
         title="Dashboard"
         titleAccent="Alerts"

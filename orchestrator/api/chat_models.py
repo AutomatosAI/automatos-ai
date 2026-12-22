@@ -34,10 +34,10 @@ its place, which only the server writes.
 """
 
 import re
-from typing import Any, Dict, List, Optional, Union
+from typing import Annotated, Any, Dict, List, Optional, Union
 from uuid import UUID
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from core.models.end_users import END_USER_ID_PATTERN
 
@@ -50,6 +50,7 @@ LOCALE_PATTERN = re.compile(r"^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,2}$")
 LOCALE_MAX_LENGTH = 35
 REGION_LETTERS = 2
 SCRIPT_LETTERS = 4
+TITLE_MAX_CHARS = 255  # the length of ``chats.title``
 
 
 def _conventional_case(subtag: str) -> str:
@@ -150,4 +151,14 @@ class ChatRequest(BaseModel):
         return clean_held_dashboard(value)
 
 
-__all__ = ["ChatMessageRequest", "ChatRequest", "MessagePart", "clean_locale"]
+class UpdateTitleRequest(BaseModel):
+    """The body of ``PATCH /api/chat/{chat_id}``: the chat's new title.
+
+    ``automatic`` (PRD-315 5.1): the app made this title up, nobody typed it. It is taken only while the
+    chat still has the title it started with, so it never undoes a rename."""
+
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=TITLE_MAX_CHARS)]
+    automatic: bool = False
+
+
+__all__ = ["ChatMessageRequest", "ChatRequest", "MessagePart", "UpdateTitleRequest", "clean_locale"]

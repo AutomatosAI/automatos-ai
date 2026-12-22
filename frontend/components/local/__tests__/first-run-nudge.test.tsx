@@ -9,6 +9,7 @@
  *   click dismiss                  ⇒ hidden + remembered
  *   saas                           ⇒ hidden, nothing fetched
  *   request failure                ⇒ hidden (never nag on a guess)
+ *   nothing to say                 ⇒ the card after it, when it was given one (PRD-315 5.6)
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
@@ -41,6 +42,7 @@ vi.mock('next/link', () => ({
 
 import {
   FirstRunNudge,
+  type FirstRunNudgeProps,
   FIRST_RUN_NUDGE_STORAGE_KEY,
   FIRST_RUN_NUDGE_SETTINGS_HREF,
   hasAnyLlmKey,
@@ -58,11 +60,11 @@ function respond(keys: unknown, platform: unknown) {
   })
 }
 
-function renderNudge() {
+function renderNudge(props: FirstRunNudgeProps = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
-      <FirstRunNudge />
+      <FirstRunNudge {...props} />
     </QueryClientProvider>,
   )
 }
@@ -157,6 +159,37 @@ describe('FirstRunNudge (PRD-233 S3)', () => {
     renderNudge()
     await waitFor(() => expect(getMock).toHaveBeenCalled())
     await new Promise((r) => setTimeout(r, 20))
+    expect(screen.queryByTestId('first-run-nudge')).toBeNull()
+  })
+
+  it('floats over its host by default (a theme draws it with no props), and stands in the flow for the chat', async () => {
+    respond([], NO_PLATFORM_KEYS)
+    const { unmount } = renderNudge()
+    expect(await screen.findByTestId('first-run-nudge')).toHaveClass('absolute')
+    unmount()
+
+    renderNudge({ floating: false })
+    const nudge = await screen.findByTestId('first-run-nudge')
+    expect(nudge).not.toHaveClass('absolute')
+    expect(nudge).toHaveClass('max-w-full')
+  })
+
+  it('shows the card after it only once it has nothing to say', async () => {
+    respond([], NO_PLATFORM_KEYS)
+    renderNudge({ floating: false, otherwise: <p>The next card</p> })
+    await screen.findByTestId('first-run-nudge')
+    expect(screen.queryByText('The next card')).toBeNull()
+
+    fireEvent.click(screen.getByTestId('first-run-nudge-dismiss'))
+    expect(screen.queryByTestId('first-run-nudge')).toBeNull()
+    expect(screen.getByText('The next card')).toBeInTheDocument()
+  })
+
+  it('shows the card after it when a key is there', async () => {
+    respond(A_BYOK_KEY, NO_PLATFORM_KEYS)
+    renderNudge({ floating: false, otherwise: <p>The next card</p> })
+    await settled()
+    expect(await screen.findByText('The next card')).toBeInTheDocument()
     expect(screen.queryByTestId('first-run-nudge')).toBeNull()
   })
 

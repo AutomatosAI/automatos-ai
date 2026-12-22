@@ -15,6 +15,7 @@ import { WithdrawOfferCard } from './withdraw-offer-card'
 import { ReasoningBlock } from './reasoning-block'
 import { TaskCard } from './task-card'
 import { narrationLines } from '@/lib/chat/narration'
+import { sourceWords } from '@/lib/chat/tool-words'
 
 export interface MessageProps {
   chatId: string
@@ -47,6 +48,15 @@ function extractImages(content: string): { text: string; images: ChatImage[] } {
 // @tailwindcss/typography is not installed, so they never generated a rule.
 const proseClass = "prose prose-sm md:prose-base max-w-none space-y-3 break-words [overflow-wrap:anywhere] prose-headings:text-foreground prose-p:text-foreground prose-a:text-primary"
 const REMARK_PLUGINS = [remarkGfm]
+
+// The colour of the label that says where a reply came from; any other source keeps the outline's own.
+const SOURCE_TONES: Readonly<Record<string, string>> = {
+  codegraph: 'bg-agent/10 border-agent/20 text-agent',
+  rag: 'bg-info/10 border-info/20 text-info',
+  semantic: 'bg-success/10 border-success/20 text-success',
+  database: 'bg-success/10 border-success/20 text-success',
+  llm: 'bg-primary/10 border-primary/20 text-primary',
+}
 
 export const Message = memo(function Message({
   chatId,
@@ -182,31 +192,6 @@ export const Message = memo(function Message({
     return null
   }
 
-  // PRD-180 S4 (F037): resolve a human label for a tool chip. For
-  // ``composio_execute`` we surface the real external-app action where the
-  // executor logged it (input.action / tool_slug / app), so a running Gmail or
-  // Slack action reads e.g. "Composio · GMAIL_SEND_EMAIL" instead of being
-  // invisible. Falls back to a plain "Composio" when no action is resolvable.
-  const formatToolLabel = (tc: { toolName: string; input?: any }): string => {
-    const toolLabels: Record<string, string> = {
-      'composio_execute': 'Composio',
-      'search_knowledge': 'Searching docs',
-      'search_codebase': 'Searching code',
-      'query_database': 'Querying database',
-      'smart_query_database': 'Querying database',
-      'get_memories': 'Checking memory',
-      'search_memories': 'Searching memory',
-      'execute_command': 'Running command',
-    }
-    const base = toolLabels[tc.toolName] || tc.toolName.replace(/_/g, ' ')
-    if (tc.toolName === 'composio_execute') {
-      const action =
-        tc.input?.action || tc.input?.tool_slug || tc.input?.app || tc.input?.action_name
-      if (action && typeof action === 'string') return `${base} · ${action}`
-    }
-    return base
-  }
-
   // PRD-238 S3: the activity trail — every tool call of the turn stays
   // visible, in order, with its one-line result. Replaces the running/error-
   // only chips that vanished the moment a call finished.
@@ -221,7 +206,7 @@ export const Message = memo(function Message({
     return (
       <div className="space-y-1.5">
         {offer && <WithdrawOfferCard offer={offer} />}
-        <ActivityTrail toolCalls={toolCalls} formatLabel={formatToolLabel} progress={progress} />
+        <ActivityTrail toolCalls={toolCalls} progress={progress} />
         {limit && <LimitReachedNote limit={limit} />}
       </div>
     )
@@ -317,14 +302,8 @@ export const Message = memo(function Message({
               <div className="mt-2 pt-2 border-t border-border/30 flex items-center justify-between text-xs dark:border-border/30">
                 <div className="flex items-center space-x-3 text-muted-foreground">
                   {message.metadata.source && (
-                    <Badge variant="outline" className={`text-[10px] ${
-                      message.metadata.source === 'codegraph' ? 'bg-agent/10 border-agent/20 text-agent' :
-                      message.metadata.source === 'rag' ? 'bg-info/10 border-info/20 text-info' :
-                      message.metadata.source === 'semantic' ? 'bg-success/10 border-success/20 text-success' :
-                      message.metadata.source === 'database' ? 'bg-success/10 border-success/20 text-success' :
-                      message.metadata.source === 'llm' ? 'bg-primary/10 border-primary/20 text-primary' : ''
-                    }`}>
-                      {message.metadata.source.toUpperCase()}
+                    <Badge variant="outline" className={`text-[10px] ${SOURCE_TONES[message.metadata.source] ?? ''}`}>
+                      {sourceWords(message.metadata.source)}
                     </Badge>
                   )}
                   {message.metadata.processing_time !== undefined && (

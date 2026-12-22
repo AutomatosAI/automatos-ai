@@ -8,7 +8,8 @@
  * the rail's own 1280 threshold (PRD-244 D5's, which the stylesheet mirrors).
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { render, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
+import { render as renderAlone, screen, cleanup, fireEvent, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { readdirSync, readFileSync } from 'fs'
 import path from 'path'
 
@@ -34,8 +35,17 @@ vi.mock('@/hooks/use-missions-api', () => ({
   useMission: () => ({ data: null, isLoading: false }),
 }))
 vi.mock('@/lib/chat/api', () => chatApi)
+// Whose chats the list is for (useChatScope).
+vi.mock('@/lib/auth-hooks', () => ({ useUser: () => ({ isLoaded: true, isSignedIn: true, user: { id: 'u1' } }) }))
+vi.mock('@/components/workspace-provider', () => ({ useWorkspaceOptional: () => null }))
 
 import { StudioChatShell } from '../studio-chat-shell'
+
+/** The threads list is a query (PRD-315 5.1). */
+function render(ui: React.ReactElement) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return renderAlone(<QueryClientProvider client={client}>{ui}</QueryClientProvider>)
+}
 
 const shell = () => (
   <StudioChatShell
@@ -50,6 +60,7 @@ const shell = () => (
 )
 
 beforeEach(() => {
+  window.localStorage.clear()
   width.compact = false
   width.railInSheet = false
   vi.clearAllMocks()
@@ -212,14 +223,14 @@ describe('compact threads sheet close behavior, header clearance, and error reco
 
     // 1. Selecting a recent thread closes the sheet
     fireEvent.click(screen.getByRole('button', { name: 'Show threads' }))
-    const recentBtn = await screen.findByRole('button', { name: /Sprint retro/ })
+    const recentBtn = await screen.findByRole('button', { name: /^Sprint retro/ })
     fireEvent.click(recentBtn)
     await waitFor(() => expect(onSelectChat).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
 
     // 2. Selecting an open tab closes the sheet
     fireEvent.click(screen.getByRole('button', { name: 'Show threads' }))
-    fireEvent.click(await screen.findByRole('button', { name: /Tab thread/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /^Tab thread/ }))
     await waitFor(() => expect(onSelectChat).toHaveBeenCalledTimes(2))
     await waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull())
 
@@ -250,7 +261,7 @@ describe('compact threads sheet close behavior, header clearance, and error reco
       },
     ])
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
-    expect(await screen.findByRole('button', { name: /Recovered thread/ })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /^Recovered thread/ })).toBeInTheDocument()
     errSpy.mockRestore()
   })
 })

@@ -5,7 +5,8 @@
  * Before: composio_execute was name-filtered OUT of the tool indicators, so
  * every external-app action (Gmail send, Slack post, …) ran invisibly. Now it
  * shows a running chip and an error chip, surfacing the resolved action name
- * where the executor logged it.
+ * where the executor logged it. PRD-315 5.7: it reads as words ("Gmail: sending
+ * the email"), and so does the label that says where a reply came from.
  */
 import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
@@ -52,8 +53,8 @@ describe('composio_execute indicator (F037)', () => {
         input: { action: 'GMAIL_SEND_EMAIL' },
       }),
     )
-    // No longer filtered out — the chip shows, and surfaces the resolved action.
-    expect(screen.getByText(/Composio · GMAIL_SEND_EMAIL/)).toBeInTheDocument()
+    // No longer filtered out — the chip shows, and says the resolved action.
+    expect(screen.getByText('Gmail: sending the email')).toBeInTheDocument()
   })
 
   it('renders an error chip when a composio_execute call fails', () => {
@@ -66,10 +67,10 @@ describe('composio_execute indicator (F037)', () => {
         input: { action: 'GMAIL_SEND_EMAIL' },
       }),
     )
-    expect(screen.getByText(/Composio · GMAIL_SEND_EMAIL failed/)).toBeInTheDocument()
+    expect(screen.getByText('Gmail: could not send the email')).toBeInTheDocument()
   })
 
-  it('falls back to a plain Composio label when no action is resolvable', () => {
+  it('says a connected app is used when no action is resolvable', () => {
     renderMessage(
       assistantWithTool({
         toolCallId: 't3',
@@ -78,6 +79,22 @@ describe('composio_execute indicator (F037)', () => {
         input: {},
       }),
     )
-    expect(screen.getByText('Composio')).toBeInTheDocument()
+    expect(screen.getByText('Using a connected app')).toBeInTheDocument()
+  })
+})
+
+describe('the label under a reply (PRD-315 5.7)', () => {
+  const from = (source: string) =>
+    renderMessage({ id: 'm-2', role: 'assistant', content: 'Here it is.', parts: [{ type: 'text', text: 'Here it is.' }], metadata: { source } })
+
+  it('says where an old reply came from in words, never in capitals', () => {
+    from('rag')
+    expect(screen.getByText('Searched your documents')).toBeInTheDocument()
+    expect(screen.queryByText('RAG')).toBeNull()
+  })
+
+  it('shows any other label as it was written', () => {
+    from('Auto · background')
+    expect(screen.getByText('Auto · background')).toBeInTheDocument()
   })
 })

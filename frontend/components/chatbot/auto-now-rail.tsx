@@ -8,6 +8,9 @@
  * empty sections say so and never fabricate a count. Built from the shared primitives and tokens, so it
  * renders in both styles: the Studio shell mounts it in its rail, the Classic
  * chat in an aside of its own.
+ *
+ * PRD-315 5.4: what needs the person is counted once, in "Needs you", which
+ * comes first. A tile, that section's own heading and the pill said it again.
  */
 import { useState } from 'react'
 import Link from 'next/link'
@@ -145,15 +148,24 @@ export function AutoNowRail({ className }: { className?: string }) {
 
   return (
     <div className={cn('flex flex-col gap-4', className)} aria-label="Auto now">
+      {/* PRD-252 R5: the one Needs-you number; its widget on Summary lists every row. */}
+      <section className="flex flex-col gap-1.5">
+        <Eyebrow href={AUTO_NOW_LINKS.summary}>Needs you</Eyebrow>
+        {now.needsYouTotal === 0 ? (
+          <EmptyLine>Nothing needs you.</EmptyLine>
+        ) : (
+          <Row href={AUTO_NOW_LINKS.summary} primary={`${now.needsYouTotal} waiting for you`} secondary={needsYouBreakdown(now.needsYou?.counts)} />
+        )}
+      </section>
+
       <section className="flex flex-col gap-1.5">
         <Eyebrow href={AUTO_NOW_LINKS.board}>Working now</Eyebrow>
-        <dl className="grid grid-cols-4 gap-1 text-center">
+        <dl className="grid grid-cols-3 gap-1 text-center">
           {(
             [
               ['Working', stats?.working_now],
               ['Agents', stats?.agents_active],
               ['Queue', stats?.tasks_in_queue],
-              ['Attention', now.needsYou?.total],
             ] as const
           ).map(([label, value]) => (
             <div key={label} className="rounded-md border border-border bg-card/60 px-1 py-1">
@@ -190,16 +202,6 @@ export function AutoNowRail({ className }: { className?: string }) {
             primary={now.nextWatch?.title ?? now.watches[0].title}
             secondary={now.nextWatch?.next_check_at ? `next check ${formatRelative(now.nextWatch.next_check_at)}` : `${now.watches.length} live`}
           />
-        )}
-      </section>
-
-      {/* PRD-252 R5: the one Needs-you number; its widget on Summary lists every row. */}
-      <section className="flex flex-col gap-1.5">
-        <Eyebrow count={now.needsYouTotal} href={AUTO_NOW_LINKS.summary}>Needs you</Eyebrow>
-        {now.needsYouTotal === 0 ? (
-          <EmptyLine>Nothing needs you.</EmptyLine>
-        ) : (
-          <Row href={AUTO_NOW_LINKS.summary} primary={`${now.needsYouTotal} waiting for you`} secondary={needsYouBreakdown(now.needsYou?.counts)} />
         )}
       </section>
     </div>

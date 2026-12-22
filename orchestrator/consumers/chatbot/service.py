@@ -353,20 +353,16 @@ class ChatService:
             logger.error(f"Invalid chat_id format: {chat_id}")
             return None
 
-    def get_chat_history(
-        self,
-        user_id: int,
-        limit: int = 20,
-        starting_after: Optional[str] = None,
-        workspace_id: Optional[uuid.UUID] = None,
-    ) -> List[Chat]:
+    def get_chat_history(self, user_id: int, limit: int = 20, starting_after: Optional[str] = None,
+                         workspace_id: Optional[uuid.UUID] = None, q: Optional[str] = None) -> List[Chat]:
         """Get chat history for a user within a workspace (``consumers.chatbot.chat_history``).
 
         Ordered by most recent activity (PRD-220 S2). ``starting_after`` is a chat id
         (PRD-266 US-007b): the chats after it in that order; ``ChatCursorNotFound``
-        when it is not this user's chat in this workspace.
+        when it is not this user's chat in this workspace. ``q`` (PRD-315 5.1): only the
+        chats whose title or messages hold those words.
         """
-        return history_page(self.db, user_id, limit, starting_after, workspace_id)
+        return history_page(self.db, user_id, limit, starting_after, workspace_id, q)
 
     def update_chat_title(self, chat_id: str, title: str) -> bool:
         """Update chat title, handling unique constraint violations."""

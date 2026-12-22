@@ -28,9 +28,22 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { toolWords } from '@/lib/chat/tool-words'
 import { cn } from '@/lib/utils'
-import type { WidgetMetadata, WidgetType, WidgetConfig } from './types'
+import type { WidgetMetadata, WidgetSource, WidgetType, WidgetConfig } from './types'
 import { WidgetConfigDialog } from '@/components/workspace/WidgetConfigDialog'
+
+/** A name written for the code: words joined by underscores. */
+const CODE_NAME = /^[A-Za-z0-9]+(_[A-Za-z0-9]+)+$/
+
+/**
+ * What the badge beside the title says the widget came from (PRD-315 5.7): a tool in plain words, a name a person
+ * wrote as it is, and nothing for a name only the code uses.
+ */
+function sourceLabel({ type, name }: WidgetSource): string | null {
+  if (!CODE_NAME.test(name)) return name
+  return type === 'tool' ? toolWords({ toolName: name, input: undefined, state: 'completed' }) : null
+}
 
 interface CustomAction {
   label: string
@@ -105,6 +118,7 @@ export function WidgetBase({
   headerClassName,
 }: WidgetBaseProps) {
   const [configOpen, setConfigOpen] = useState(false)
+  const from = metadata?.source ? sourceLabel(metadata.source) : null
 
   const hasDropdownActions = (customActions && customActions.length > 0) ||
     (canCopy && onCopy) ||
@@ -147,9 +161,9 @@ export function WidgetBase({
           </CardTitle>
 
           {/* Source badge */}
-          {metadata?.source && (
-            <span className="hidden sm:inline-flex text-[10px] text-muted-foreground bg-muted/50 px-1.5 py-0.5 rounded font-mono">
-              {metadata.source.name}
+          {from && (
+            <span className="hidden sm:inline-flex text-[10px] text-muted-foreground bg-muted/50 px-1.5 py-0.5 rounded">
+              {from}
             </span>
           )}
         </div>

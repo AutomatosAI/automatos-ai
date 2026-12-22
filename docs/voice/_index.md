@@ -6,7 +6,7 @@
 The following files were used as context for generating this page:
 
 - [frontend/components/chatbot/composer-voice.tsx](../../frontend/components/chatbot/composer-voice.tsx)
-- [frontend/components/chatbot/chat-mode-bar.tsx](../../frontend/components/chatbot/chat-mode-bar.tsx)
+- [frontend/components/chatbot/composer-menu.tsx](../../frontend/components/chatbot/composer-menu.tsx)
 - [frontend/components/voice/voice-provider.tsx](../../frontend/components/voice/voice-provider.tsx)
 - [frontend/components/voice/voice-button.tsx](../../frontend/components/voice/voice-button.tsx)
 - [frontend/components/voice/voice-button-view.ts](../../frontend/components/voice/voice-button-view.ts)
