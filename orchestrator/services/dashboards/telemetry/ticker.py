@@ -213,12 +213,14 @@ def _settle_if_current(
             db.rollback()
             return False, None
 
+    previous_good_at = row.fetched_at  # read before the run is stored: a breach after a gap is pending afresh
     store_outcome(row, outcome, now)
     schedule_after(row, item, outcome, now)  # a failed run backs off; a datasource feed is never stopped
 
     transition = None
     if item.feed.alert and row.has_alert_rule:
-        transition = evaluate_threshold_tick(db, row=row, feed=item.feed, outcome=outcome, now=now)
+        transition = evaluate_threshold_tick(db, row=row, feed=item.feed, outcome=outcome, now=now,
+                                             previous_good_at=previous_good_at)
     db.commit()
     return True, transition
 

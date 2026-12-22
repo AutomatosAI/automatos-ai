@@ -10,8 +10,17 @@ State transitions persisted on ``dashboard_feed_values``:
   upserts ``status='resolved'`` with the EXACT preserved ``alert_active_fired_at`` as ``starts_at``
   so ``UNIQUE(fingerprint, starts_at)`` updates the single row (``COUNT(*) == 1``), then clears
   ``alert_active_fired_at`` while keeping ``alert_cooldown_until`` independent.
+* An empty answer is clean (PRD-300 dashboards review, LV-5): a good run (``ok`` or ``partial``) with no number in
+  it, as an ordinary PromQL comparison such as ``rate(x[5m]) > 0`` answers while all is well, has nothing past the
+  threshold. It clears a pending breach and counts toward resolving a firing alert, as a value within the threshold
+  does; it used to be skipped, so such an alert, once firing, never resolved.
+* A gap starts the pending time afresh (LV-5): a breach whose last good run came longer ago than
+  ``PENDING_GAP_INTERVALS`` of the feed's intervals (``previous_good_at``, which the ticker reads before it stores
+  the run) is pending from now, so one breach, a long stretch with no good run, and one breach never fire at once.
+  An evaluation with no ``previous_good_at`` (a run with none before it) measures no gap.
 * Outage safety: when a feed tick has status ``failed``, ``unavailable``, or ``not_connected``,
-  the evaluator is a strict no-op (never fires, never increments ``alert_clean_ticks``).
+  the evaluator is a strict no-op (never fires, never increments ``alert_clean_ticks``): a failed run is neither a
+  breach nor clean. ``telemetry.no_data`` tells the managers when the source stays down.
 * Delete / edit safety: removing a firing alert rule, deleting a dashboard, or force-deleting a
   datasource emits a ``resolved`` upsert carrying the preserved ``alert_active_fired_at``.
 """
@@ -44,6 +53,13 @@ ALERT_STATUS_FIRING = "firing"
 ALERT_STATUS_RESOLVED = "resolved"
 HEALTHY_OUTCOME_STATUSES = frozenset({STATUS_OK, STATUS_PARTIAL})
 LOWER_OPS = ("lt", "lte")
+# A breach after a gap is pending afresh (module docstring): a gap is more than this many of the feed's intervals since
+# its last good run. Three let one failed run fall between two breaching ones, since the good run after it comes two
+# intervals on (the failed run's own, then its backoff of one interval: ``feed_claims.backoff_seconds``), and leave an
+# interval for a tick that comes late (``DASHBOARD_TELEMETRY_TICK_SECONDS``, and at most 10 feeds of one workspace in
+# a tick). Two failed runs in a row put the next good run four intervals on: nothing is known of what came between,
+# so the breach waits its ``for_seconds`` again.
+PENDING_GAP_INTERVALS = 3
 
 
 @dataclass(frozen=True)
@@ -277,7 +293,7 @@ def _handle_breach(
 
 
 def _handle_clean(
-    db: Session, row: DashboardFeedValue, rule: ThresholdRule, observed: float, now: datetime
+    db: Session, row: DashboardFeedValue, rule: ThresholdRule, observed: Optional[float], now: datetime
 ) -> Optional[AlertTransition]:
     row.alert_pending_since = None
     if row.alert_status == ALERT_STATUS_FIRING:
@@ -291,6 +307,19 @@ def _handle_clean(
     return None
 
 
+def _clear_pending_after_gap(
+    row: DashboardFeedValue, every: Optional[int], previous_good_at: Optional[datetime], now: datetime
+) -> None:
+    """Clear a pending breach's start when its last good run came more than ``PENDING_GAP_INTERVALS`` intervals
+    before ``now`` (module docstring), so the breach now is pending from now."""
+    last_good = _as_utc(previous_good_at)
+    if row.alert_pending_since is None or last_good is None:
+        return
+    allowed = PENDING_GAP_INTERVALS * max(1, int(every or 1))
+    if (now - last_good).total_seconds() > allowed:
+        row.alert_pending_since = None
+
+
 def evaluate_threshold_tick(
     db: Session,
     *,
@@ -298,8 +327,11 @@ def evaluate_threshold_tick(
     feed: Feed,
     outcome: FeedOutcome,
     now: datetime,
+    previous_good_at: Optional[datetime] = None,
 ) -> Optional[AlertTransition]:
-    """Evaluate one settled telemetry tick against ``feed.alert``; persists state onto ``row``."""
+    """Evaluate one settled telemetry tick against ``feed.alert``; persists state onto ``row``. ``previous_good_at``
+    is when the feed's last good run before this one was (the row's ``fetched_at`` before this run is stored): a
+    breach after a longer gap is pending afresh. A good run with no number is clean (module docstring)."""
     rule = ThresholdRule.from_feed(row.workspace_id, row.dashboard_id, feed)
     if rule is None:
         return None
@@ -307,10 +339,9 @@ def evaluate_threshold_tick(
     if outcome.status not in HEALTHY_OUTCOME_STATUSES:
         return None
     observed = extract_observed_value(outcome.data, op=rule.op)
-    if observed is None:
-        return None
     moment = _as_utc(now) or datetime.now(timezone.utc)
-    if _is_breached(observed, rule.op, rule.value):
+    if observed is not None and _is_breached(observed, rule.op, rule.value):
+        _clear_pending_after_gap(row, feed.every, previous_good_at, moment)
         return _handle_breach(db, row, rule, observed, moment)
     return _handle_clean(db, row, rule, observed, moment)
 
@@ -378,6 +409,6 @@ def resolve_firing_alert_row(
 
 __all__ = [
     "ALERT_STATUS_FIRING", "ALERT_STATUS_OK", "ALERT_STATUS_PENDING", "ALERT_STATUS_RESOLVED",
-    "AlertTransition", "ThresholdRule", "evaluate_threshold_tick", "extract_observed_value",
+    "PENDING_GAP_INTERVALS", "AlertTransition", "ThresholdRule", "evaluate_threshold_tick", "extract_observed_value",
     "fingerprint_for", "resolve_firing_alert_row",
 ]
