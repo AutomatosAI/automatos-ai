@@ -15,9 +15,9 @@ from core.auth.workspace_admin import require_workspace_admin
 from core.database.database import engine
 from core.workspaces.audit import AuditLog, AuditService
 from core.workspaces.audit_canonical import CONTENT, part_digest, row_hash, rows_hash, seal_hash
-from core.workspaces.audit_seals import AuditSeal
+from core.workspaces.audit_seals import AuditSeal, in_chain
 from scripts import check_audit_log
-from services import audit_sealing
+from services import audit_check, audit_sealing
 from services.audit_anchor import NotAnAnchor, make_anchor
 from services.audit_check import CheckRunning, check_chain, snapshot
 from services.audit_erasure import close_workspace, erase_person
@@ -281,6 +281,10 @@ def test_a_closed_workspace_is_not_called_cut_off(db, world, sealed):
     {}, {"version": "2"}, {"version": "automatos-audit-anchor-1"}, {"version": "automatos-audit-anchor-1", "chains": [1]},
     {"version": "automatos-audit-anchor-1", "chains": [{"workspace_id": "x", "number": 1, "hash": "0"}]},
     {"version": "automatos-audit-anchor-1", "chains": [{"workspace_id": None, "number": True, "hash": "0"}]},
+    {"version": "automatos-audit-anchor-1", "chains": [{"workspace_id": None, "number": 2 ** 40, "hash": "0"}]},
+    {"version": "automatos-audit-anchor-1", "chains": [{"workspace_id": None, "number": 1, "hash": "0", "x": [[]]}]},
+    {"version": "automatos-audit-anchor-1", "chains": [], "key_id": [], "signature": "0"},
+    {"version": "automatos-audit-anchor-1", "chains": [], "made_at": [[]], "signature": "0"},
     {"version": "automatos-audit-anchor-1", "chains": [{"workspace_id": str(uuid.uuid4()), "number": 1, "hash": "0"}]},
 ])
 def test_something_else_than_this_workspaces_anchor_is_refused(world, sealed, given):
@@ -296,6 +300,159 @@ def test_an_old_key_checks_and_a_lost_one_is_said(world, sealed, db, monkeypatch
     assert _found(world) == {}
     monkeypatch.setattr(config, "AUDIT_SIGNING_KEYS_PREVIOUS", "")
     assert _found(world) == {"seal_key_unknown": 3, "key_unknown": 6}
+
+
+def _seal_again(db, world, *row_ids, number, **over):
+    """The seal somebody makes who can write anything but has no key."""
+    before = db.query(AuditSeal).filter_by(workspace_id=world.workspace, number=number - 1).one_or_none()
+    listed = [(row_id, row_hash(_row(db, row_id)), _row(db, row_id)["signature"] is not None) for row_id in row_ids]
+    seal = {"workspace_id": world.workspace, "number": number, "created_at": datetime.now(timezone.utc),
+            "rows": len(listed), "last_row_id": row_ids[-1], "before_signing": True, "rows_hash": rows_hash(listed),
+            "previous_hash": before.hash if before else None, **over}
+    db.rollback()
+    _force("INSERT INTO audit_seals (workspace_id, number, created_at, rows, last_row_id, before_signing, rows_hash, "
+           "previous_hash, hash) VALUES (:workspace_id, :number, :created_at, :rows, :last_row_id, :before_signing, "
+           ":rows_hash, :previous_hash, :hash)", **seal, hash=seal_hash(seal))
+    for row_id, said, signed in listed:
+        _force("INSERT INTO audit_seal_rows (seal_id, row_id, row_hash, signed) SELECT id, :row, :said, :signed "
+               "FROM audit_seals WHERE workspace_id = :ws AND number = :n", row=row_id, said=said, signed=signed,
+               ws=world.workspace, n=number)
+
+
+def _not_signed_row(db, world, monkeypatch):
+    with monkeypatch.context() as without:
+        without.setattr(config, "AUDIT_SIGNING_KEY", "")
+        row_id = AuditService(db).save(world.workspace, None, "agent:created").id
+        db.rollback()
+    return row_id
+
+
+@pytest.mark.parametrize("age", [timedelta(0), timedelta(days=400)])
+def test_an_unsigned_seal_after_a_signed_one_is_found_whatever_its_date(db, world, sealed, monkeypatch, age):
+    row_id = _not_signed_row(db, world, monkeypatch)
+    _seal_again(db, world, row_id, number=4, created_at=datetime.now(timezone.utc) - age)
+    assert _found(world) == {"seal_not_signed": 1}
+
+
+def test_a_newest_seal_made_again_without_a_row_is_found(db, world, sealed):
+    _wipe_seal(world, 3)
+    _force("DELETE FROM audit_logs WHERE id = :id", id=sealed[5])
+    _seal_again(db, world, sealed[4], number=3, created_at=datetime.now(timezone.utc) - timedelta(days=400))
+    assert _found(world) == {"seal_not_signed": 1}
+
+
+def _wipe_seal(world, number):
+    which = "(SELECT id FROM audit_seals WHERE workspace_id = :ws AND number = :n)"
+    _force(f"DELETE FROM audit_seal_rows WHERE seal_id IN {which}", ws=world.workspace, n=number)
+    _force(f"DELETE FROM audit_seals WHERE id IN {which}", ws=world.workspace, n=number)
+
+
+@pytest.fixture
+def sealed_before(db, world, monkeypatch, signing_is_not_new):
+    """Three seals from before there was a key, and the one that began signing. The numbers of the rows."""
+    with monkeypatch.context() as without:
+        without.setattr(config, "AUDIT_SIGNING_KEY", "")
+        ids = []
+        for _ in range(3):
+            ids.append(AuditService(db).save(world.workspace, world.person, "agent:updated").id)
+            seal_new_rows(db)
+    seal_new_rows(db)
+    return ids
+
+
+_RECEIPT = ("INSERT INTO audit_receipts (id, kind, workspace_id, body, created_at) "
+            "VALUES (gen_random_uuid(), :kind, :ws, CAST(:body AS jsonb), '2020-01-01')")
+
+
+def test_a_log_from_before_the_key_is_intact_and_held_by_the_first_signed_seal(world, sealed_before):
+    report = _check(world)
+    assert report["intact"], report["problems"]
+    assert (report["rows"]["not_signed"], report["seals"]) == (3, {"checked": 4, "not_signed": 3})
+
+
+def test_an_unsigned_receipt_explains_nothing_once_there_is_a_key(world, sealed_before):
+    _force("DELETE FROM audit_logs WHERE id = :id", id=sealed_before[1])
+    _force(_RECEIPT, kind="rows_expired", ws=world.workspace, body=json.dumps({"ids": [[1, 2_000_000_000]]}))
+    assert _found(world) == {"missing": 1}
+
+
+def test_seals_from_before_the_key_cannot_be_said_to_have_expired(db, world, sealed_before):
+    second = db.query(AuditSeal).filter_by(workspace_id=world.workspace, number=2).one().hash
+    db.rollback()
+    for number in (1, 2):
+        _wipe_seal(world, number)
+    _force("DELETE FROM audit_logs WHERE id = ANY(:ids)", ids=sealed_before[:2])
+    _force(_RECEIPT, kind="seals_expired", ws=world.workspace, body=json.dumps({"through": 2, "hash": second}))
+    assert _found(world) == {"seal_missing": 1}
+
+
+def test_a_row_from_before_the_key_emptied_without_a_mark_is_found(world, sealed_before):
+    _force("UPDATE audit_logs SET user_id = NULL, actor_salt = NULL, actor_erased = true WHERE id = :id", id=sealed_before[0])
+    assert _found(world) == {"altered": 1}
+
+
+def test_a_chain_that_lost_every_signed_seal_is_found(db, world, sealed_before):
+    _wipe_seal(world, 4)
+    assert _found(world) == {"seal_not_signed": 3}
+
+
+def test_an_erasure_from_before_the_key_stays_good(db, world, monkeypatch):
+    with monkeypatch.context() as without:
+        without.setattr(config, "AUDIT_SIGNING_KEY", "")
+        AuditService(db).save(world.workspace, world.person, "agent:updated")
+        db.add(AuditLog(workspace_id=world.workspace, action="agent:updated", created_at=datetime(2020, 1, 1)))
+        db.commit()
+        seal_new_rows(db, every_row=True)
+        erase_person(db, world.person)
+        db.commit()
+        sweep_expired_audit_logs(db)
+        assert _found(world) == {}
+    seal_new_rows(db, every_row=True)
+    report = _check(world)
+    assert report["intact"], report["problems"]
+    assert (report["rows"]["expired"], report["rows"]["erased"]) == (1, 1)
+
+
+def test_a_receipt_whose_key_is_gone_is_said_once(db, world, monkeypatch, signing_is_not_new):
+    for _ in range(3):
+        db.add(AuditLog(workspace_id=world.workspace, action="agent:updated", created_at=datetime(2020, 1, 1)))
+    db.commit()
+    seal_new_rows(db, every_row=True)
+    sweep_expired_audit_logs(db)
+    monkeypatch.setattr(config, "AUDIT_SIGNING_KEY", ANOTHER)
+    found = _found(world)
+    assert found["receipt_key_unknown"] == 1 and "missing" not in found
+
+
+@pytest.mark.parametrize("kind", ["rows_expired", "seals_expired"])
+@pytest.mark.parametrize("body", [{}, {"ids": 1, "through": "x"}, {"ids": [1, ["a", 2], [None]], "through": 1}, [1]])
+def test_a_receipt_that_somebody_made_up_does_not_stop_the_check(db, world, monkeypatch, kind, body):
+    monkeypatch.setattr(config, "AUDIT_SIGNING_KEY", "")
+    row_id = AuditService(db).save(world.workspace, None, "agent:updated").id
+    seal_new_rows(db)
+    _force(_RECEIPT, kind=kind, ws=world.workspace, body=json.dumps(body))
+    _force("DELETE FROM audit_logs WHERE id = :id", id=row_id)
+    assert _found(world)["missing"] == 1
+
+
+def test_an_anchor_without_a_key_knows_what_expired_and_what_was_closed(db, world, monkeypatch):
+    monkeypatch.setattr(config, "AUDIT_SIGNING_KEY", "")
+    AuditService(db).save(world.workspace, None, "agent:updated")
+    seal_new_rows(db)
+    anchor = make_anchor(db, world.workspace)
+    assert _check(world, anchor)["anchor"]["seal"] == "here"
+    close_workspace(db, world.workspace)
+    db.commit()
+    report = _check(world, anchor)
+    assert report["intact"] and report["anchor"]["seal"] == "workspace_closed"
+
+
+def test_few_logs_are_checked_at_once(world, sealed, monkeypatch):
+    monkeypatch.setattr("services.audit_check.CHECKS_AT_ONCE", 1)
+    with committed_world() as other, snapshot() as first, snapshot() as second:
+        check_chain(first, world.workspace)
+        with pytest.raises(CheckRunning, match="other audit logs"):
+            check_chain(second, other.workspace)
 
 
 def test_without_a_key_seals_still_show_a_change(db, world, monkeypatch):
@@ -353,7 +510,7 @@ def test_an_admin_checks_their_own_log_and_leaves_a_row(world, sealed):
     assert first.user_id == world.person and second.details["with_anchor"] is False
 
 
-def test_the_operator_checks_every_log_from_the_command_line(db, world, sealed, tmp_path, capsys):
+def test_the_operator_checks_every_log_from_the_command_line(db, world, sealed, tmp_path, capsys, caplog):
     saved = tmp_path / "anchor.json"
     assert check_audit_log.main(["--workspace", world.workspace, "--save-anchor", str(saved)]) == 0
     assert world.workspace in {chain["workspace_id"] for chain in json.loads(saved.read_text())["chains"]}
@@ -364,6 +521,32 @@ def test_the_operator_checks_every_log_from_the_command_line(db, world, sealed, 
     assert check_audit_log.main(["--anchor", str(saved), "--json"]) == 1  # it names a log that is wholly gone
     (gone,) = [r for r in json.loads(capsys.readouterr().out) if r["workspace_id"] == world.workspace]
     assert gone["problem_counts"] == {"anchored_seal_gone": 1}
-    saved.write_text("{}")
-    assert check_audit_log.main(["--anchor", str(saved)]) == 2
-    assert "could not check" in capsys.readouterr().err
+    assert check_audit_log.main(["--anchor", str(saved), "--workspace", world.workspace.upper()]) == 1
+    for given in ("{}", "null", "[", '{"version": "automatos-audit-anchor-1", "chains": [], "key_id": [], "signature": ""}'):
+        saved.write_text(given)
+        assert check_audit_log.main(["--anchor", str(saved)]) == 2
+        assert "could not check" in caplog.text
+        caplog.clear()
+
+
+def test_the_operators_check_says_when_it_could_not_look(db, world, sealed, monkeypatch, tmp_path, capsys):
+    with snapshot() as busy:
+        check_chain(busy, world.workspace)
+        assert check_audit_log.main(["--workspace", world.workspace]) == 2
+    assert "being checked already" in capsys.readouterr().err
+    saved = tmp_path / "anchor.json"
+    saved.write_text(json.dumps({**make_anchor(db, world.workspace), "chains": []}))
+    db.rollback()
+    assert check_audit_log.main(["--workspace", world.workspace, "--anchor", str(saved)]) == 2  # it names another log
+    monkeypatch.setattr("services.audit_check.check_chain", lambda *_: 1 / 0)
+    assert check_audit_log.main(["--workspace", world.workspace]) == 2
+
+
+def test_one_log_is_read_by_index(db, world, sealed):
+    db.execute(text("SET LOCAL enable_seqscan = off"))
+    for workspace in (world.workspace, None):
+        seals = db.query(AuditSeal).filter(in_chain(workspace)).order_by(AuditSeal.number)
+        said = str(seals.statement.compile(dialect=engine.dialect, compile_kwargs={"literal_binds": True}))
+        assert "ux_audit_seals_place" in "\n".join(db.execute(text("EXPLAIN " + said.replace(":", "\\:"))).scalars())
+        plan = db.execute(text(f"EXPLAIN {audit_check._UNSEALED_ROWS.text}"), {"ws": workspace}).scalars()
+        assert "Seq Scan on audit_logs" not in "\n".join(plan)

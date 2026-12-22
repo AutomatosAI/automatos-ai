@@ -48,7 +48,10 @@ def get_audit_anchor(
     ctx: RequestContext = Depends(require_workspace_admin), db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     """The newest seal of the workspace's log, signed. Save it somewhere else and give it to ``/verify`` later."""
-    return make_anchor(db, ctx.workspace_id)
+    anchor = make_anchor(db, ctx.workspace_id)
+    if not anchor["chains"]:
+        raise HTTPException(status_code=409, detail="nothing of this workspace's log is sealed yet; try again in a minute")
+    return anchor
 
 
 __all__ = ["router"]

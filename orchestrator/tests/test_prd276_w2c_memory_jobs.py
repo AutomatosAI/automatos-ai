@@ -192,7 +192,7 @@ def test_the_checkpoint_candidates_are_read_off_the_workers_loop(monkeypatch):
 
 
 @pytest.mark.parametrize("method, target", [
-    ("_run_audit_retention", "services.audit_sealing.seal_new_rows"),
+    ("_run_audit_retention", "services.audit_retention.sweep_expired_audit_logs"),
     ("_run_audit_sealing", "services.audit_sealing.seal_new_rows"),
     ("_run_archival", "services.memory_archival_job.MemoryArchivalJob"),
 ])
@@ -200,7 +200,23 @@ def test_a_failed_run_is_raised_so_the_queue_retries_it(monkeypatch, method, tar
     def broken(*args, **kwargs):
         raise RuntimeError("store unavailable")
 
+    monkeypatch.setattr("services.audit_sealing.seal_new_rows", lambda db, **_: {"seals": 0, "rows": 0})
     monkeypatch.setattr(target, broken)
     monkeypatch.setattr(memory_jobs, "_on_own_session", lambda fn: fn(object()))
     with pytest.raises(RuntimeError, match="store unavailable"):
         asyncio.run(getattr(memory_jobs.MemoryJobScheduler(), method)())
+
+
+def test_expired_audit_rows_go_even_when_sealing_fails(monkeypatch):
+    done = []
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("no seal")
+
+    monkeypatch.setattr("services.audit_sealing.seal_new_rows", broken)
+    monkeypatch.setattr("services.audit_retention.sweep_expired_audit_logs", lambda db: done.append("sweep") or {})
+    monkeypatch.setattr("services.audit_erasure.tidy", lambda db: done.append("tidy"))
+    monkeypatch.setattr(memory_jobs, "_on_own_session", lambda fn: fn(object()))
+    with pytest.raises(RuntimeError, match="no seal"):
+        asyncio.run(memory_jobs.MemoryJobScheduler()._run_audit_retention())
+    assert done == ["sweep", "tidy"]

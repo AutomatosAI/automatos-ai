@@ -9,7 +9,9 @@ nothing can be found from it (``audit_canonical``).
 """
 from __future__ import annotations
 
-from sqlalchemy import BigInteger, Boolean, Column, DateTime, ForeignKey, Index, Integer, String, text
+from typing import Any, Optional
+
+from sqlalchemy import BigInteger, Boolean, Column, DateTime, ForeignKey, Index, Integer, String, cast, literal_column, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.sql import func
 
@@ -26,7 +28,7 @@ class AuditSeal(Base):
     workspace_id = Column(UUID(as_uuid=True), nullable=True)
     number = Column(Integer, nullable=False)  # its place in the workspace's chain, from 1
     created_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
-    rows = Column(Integer, nullable=False)
+    rows = Column(Integer, nullable=False)  # none in the seal that began signing
     last_row_id = Column(Integer, nullable=False)
     # Made while signing was new here, so a row in it may be from before that and have no signature.
     before_signing = Column(Boolean, nullable=False)
@@ -40,6 +42,8 @@ class AuditSeal(Base):
         # One chain for each workspace, and it cannot fork.
         Index("ux_audit_seals_place", text(f"coalesce(workspace_id, '{NO_WORKSPACE}'::uuid)"), "number", unique=True),
         Index("ix_audit_seals_created", "created_at"),
+        # To find the chains that were never signed, once there is a key.
+        Index("ix_audit_seals_not_signed", "workspace_id", postgresql_where=text("signature IS NULL")),
     )
 
 
@@ -54,7 +58,14 @@ class AuditSealRow(Base):
     __table_args__ = (Index("ux_audit_seal_rows_row", "row_id", unique=True),)  # a row is sealed once
 
 
+def in_chain(workspace_id: Optional[Any]) -> Any:
+    """The seals of this workspace or, with None, of the rows with no workspace. As the unique index says it, so that
+    it is used."""
+    none = cast(literal_column(f"'{NO_WORKSPACE}'"), UUID(as_uuid=True))
+    return func.coalesce(AuditSeal.workspace_id, none) == cast(str(workspace_id or NO_WORKSPACE), UUID(as_uuid=True))
+
+
 guard(AuditSeal.__table__)
 guard(AuditSealRow.__table__)
 
-__all__ = ["NO_WORKSPACE", "AuditSeal", "AuditSealRow"]
+__all__ = ["NO_WORKSPACE", "AuditSeal", "AuditSealRow", "in_chain"]

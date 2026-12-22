@@ -14,8 +14,8 @@ for the person who runs an install or answers for one. The design is PRD-313.
 | They delete a row within about a minute of its being written | No |
 | They control the running application, or have the signing key | Not for new rows. For older ones, only with an anchor |
 
-Rows from before signing was set up are marked "not signed". The check shows a change made to them after their first
-seal, and nothing about their life before it.
+Rows from before signing was set up are marked "not signed". When a key is first set, the log so far gets a signed seal
+within about a minute. The check shows a change made to those rows after that, and nothing about their life before it.
 
 ## Set the key
 
@@ -29,10 +29,13 @@ Without a key, rows are still kept and sealed. The seals then show a careless ch
 how they are made.
 
 To replace a key, set the new one as `AUDIT_SIGNING_KEY` and add the old one to `AUDIT_SIGNING_KEYS_PREVIOUS`
-(separated by commas). Old keys check and never sign. Keep each until the rows it signed have expired.
+(separated by commas). Old keys check and never sign. **Keep every old key there.** The newest seal of a quiet
+workspace and some receipts outlive the rows, and a workspace that was closed keeps its receipt for good.
 
 An erasure in signed rows needs a key, because it leaves a signed mark. If none is set, the erasure is refused, and it
-can be run again once one is.
+can be run again once one is. For the same reason a log that has signed seals is not sealed while no key is set: its
+new rows wait, and the job says so. Rows that expire meanwhile leave a receipt without a signature, and the check then
+reports them as missing. So do not leave an install without its key.
 
 ## Check it
 
@@ -54,8 +57,8 @@ The answer is `intact`, or what does not agree:
 | --- | --- |
 | `altered` | The row is not what was written |
 | `missing` | A seal lists the row, and it is gone. Retention did not remove it |
-| `not_signed` | The row was written without the key, after signing began. A pod without the key does this too |
-| `key_unknown`, `seal_key_unknown` | Signed with a key that is not set here. Add it to `AUDIT_SIGNING_KEYS_PREVIOUS` |
+| `not_signed` | The row was written without the key, more than a day after signing began. A pod without the key does this too |
+| `key_unknown`, `seal_key_unknown`, `receipt_key_unknown` | Signed with a key that is not set here. Add it to `AUDIT_SIGNING_KEYS_PREVIOUS` |
 | `seal_altered`, `seal_missing`, `seal_not_signed` | The same, for a seal |
 | `anchored_seal_gone` | The log no longer reaches as far as the anchor says it did, or is not the same log |
 | `anchor_altered` | The anchor itself was changed, so it proves nothing |
@@ -80,7 +83,8 @@ python -m scripts.check_audit_log --save-anchor anchor-2027-01-04.json
 python -m scripts.check_audit_log --anchor anchor-2027-01-04.json
 ```
 
-An anchor shows changes to what was there when it was saved. The older it is, the less it covers.
+An anchor shows changes to what was there when it was saved. The older it is, the less it covers. One from an install
+without a key has no signature: it is worth as much as the place it is kept in.
 
 ## Erasure and retention
 

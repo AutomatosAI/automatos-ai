@@ -15,7 +15,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Mapping, Optional
 
-from sqlalchemy import Column, DateTime, String
+from sqlalchemy import Column, DateTime, String, delete
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import func
@@ -23,6 +23,7 @@ from sqlalchemy.sql import func
 from core.database.base import Base
 from core.workspaces.audit_canonical import canonical
 from core.workspaces.audit_guard import guard
+from core.workspaces.audit_maintenance import RETENTION, maintenance
 from core.workspaces.audit_signing import Key, is_signed_by, signature, signing_key
 
 WORKSPACE_CLOSED, PERSON_ERASED = "workspace_closed", "person_erased"
@@ -55,6 +56,16 @@ def give_receipt(db: Session, kind: str, workspace_id: Optional[Any], **body: An
     return receipt
 
 
+def sign_receipts(db: Session, workspace_id: Optional[Any]) -> None:
+    """Give the workspace's receipts from before there was a key again, signed. Only when signing begins: later on, one
+    without a signature is not the app's."""
+    theirs = AuditReceipt.workspace_id.is_(None) if workspace_id is None else AuditReceipt.workspace_id == workspace_id
+    for receipt in db.query(AuditReceipt).filter(theirs, AuditReceipt.signature.is_(None)).all():
+        give_receipt(db, receipt.kind, workspace_id, **{"given_at": receipt.created_at.isoformat(), **receipt.body})
+        with maintenance(db, RETENTION):
+            db.execute(delete(AuditReceipt).where(AuditReceipt.id == receipt.id))
+
+
 def _said(receipt: AuditReceipt) -> str:
     return canonical([RECEIPT_VERSION, receipt.id, receipt.kind, receipt.workspace_id, receipt.body, receipt.created_at])
 
@@ -64,4 +75,5 @@ def is_genuine(receipt: AuditReceipt, keys: Mapping[str, Key]) -> bool:
     return is_signed_by(keys, receipt.key_id, _said(receipt), receipt.signature)
 
 
-__all__ = ["PERSON_ERASED", "ROWS_EXPIRED", "SEALS_EXPIRED", "WORKSPACE_CLOSED", "AuditReceipt", "give_receipt", "is_genuine"]
+__all__ = ["PERSON_ERASED", "ROWS_EXPIRED", "SEALS_EXPIRED", "WORKSPACE_CLOSED", "AuditReceipt", "give_receipt", "is_genuine",
+           "sign_receipts"]
