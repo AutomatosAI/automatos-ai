@@ -177,7 +177,7 @@ Where this section and §4.1 differ, this section holds. It was checked against 
 
 ### 10.1 What a person gets
 
-An owner or admin opens **Settings → Limits**, sets a daily limit, a monthly limit or both in US dollars, and chooses what happens at the limit: **stop** or **only warn**. The card shows spend so far today and this month against each limit. The workspace's owners and admins are told at 50%, 80% and 95%, and when work stops. At the limit, the next model call is refused with a message that names the limit, the amount spent, when it resets and where to change it.
+An owner or admin opens **Settings → Limits**, sets a daily limit, a monthly limit or both in US dollars, and chooses what happens at the limit: **stop** or **only warn**. The card shows spend so far today and this month against each limit. The workspace's owners and admins are told at 50%, 80% and 95%, and when work stops. At the limit, the next model call is refused with a message that names the limit, the amount spent, when it resets and where to change it. When the daily limit is above the monthly one, the form notes that the monthly limit will be reached first; it saves all the same.
 
 ### 10.2 How it fits the decisions already made
 
@@ -185,17 +185,23 @@ An owner or admin opens **Settings → Limits**, sets a daily limit, a monthly l
 - **`daily_spend_guard.py` keeps its rule that a person's chat is never blocked.** That guard is the operator's, for the whole install, and is unchanged. A workspace limit is different because the workspace's own manager chose **stop**, so it covers every lane, chat included. The form says so before saving.
 - **The periods are UTC calendar days and months.** The operator's guard keeps its own spend day (`SPEND_DAY_START_HOUR`). The card states the reset time, so the two are not confused.
 - **`task_token_budget` and the credit gate stay as they are.** Whichever limit is reached first stops the call.
+- **A workspace reset keeps the limit.** The limit, the spend of its periods and the record of what people were told survive a reset; reservations may go. The spend never goes down when it is added up again, since a reset deletes the usage rows and the money is spent all the same. Deleting the workspace removes everything.
 
 ### 10.3 Rules the build must hold
 
-1. **One gate.** The check runs in `LLMManager._credit_gate`, beside `before_platform_call`. It applies to a workspace's own keys and to editions that do not bill, which the credit gate lets through.
+1. **One gate.** The check runs in `LLMManager._credit_gate`, beside `before_platform_call`. It applies to a workspace's own keys and to editions that do not bill, which the credit gate lets through. The decision engine's own client (`core/llm/decisions/typesafe_client.py`) calls its provider without the manager, so it asks the same gate itself; at the limit it makes no call and its caller goes on as with the engine off. Planning and re-planning on the coordinator's tick name their Mission's workspace, so they are gated and booked as they are on a request.
 2. **Settled from the ledger's own write.** `UsageTracker.track` adds the call's cost to `workspace_budget_spend` in the same transaction as its `llm_usage` row, so the two cannot disagree.
 3. **A limit set mid-period counts what was already spent.** Saving a first limit fills the current day and month from `llm_usage`.
-4. **Reservations.** A call on a limited workspace reserves its estimate and releases it in `finally`, on success, failure and cancellation. A reservation left by a crash expires after `RESERVATION_TTL_SECONDS`. Reserving is atomic per workspace, so parallel calls cannot all pass on the same remaining amount.
+4. **Reservations.** A call on a limited workspace reserves its estimate and releases it in `finally`, on success, failure and cancellation. A reservation left by a crash expires after `RESERVATION_TTL_SECONDS`. Reserving is atomic per workspace, so parallel calls cannot all pass on the same remaining amount. A refusal caused only by other calls' reservations is temporary: the call waits for them off the event loop, holding no lock, connection or transaction, asks again every half second for at most `WAIT_FOR_CALLS_SECONDS` (60), and is refused only if it still does not fit. Work is held only when the spend itself is at the limit, or when that wait ran out.
 5. **No cost for a workspace with no limit.** Its answer is cached for 30 seconds. A save clears the cache in the process that served it; other processes see the change within 30 seconds, and the form says so.
 6. **Failure (D2).** With a limit known and `fail_closed_on_error` on, a failed read refuses the call with `503 budget_check_unavailable`. On a cold start with nothing known, `BUDGET_GATE_FAIL_CLOSED_ON_COLD_ERROR` decides: `false` on local and hosted, `true` on enterprise.
 7. **Unpriced calls are counted and shown.** A call with no known price cannot count towards a dollar limit. The card says how many there were.
-8. **Work that stops is not lost.** A board ticket, Mission or Playbook step that meets the limit is held with the reason, using the existing spend hold where it applies, and is not marked as a success. Held tickets are released when the limit is raised or the period turns over.
+8. **Work that stops is not lost, and is never repeated by itself.** A board ticket, Mission or Playbook that meets the limit is held with the reason and is not marked as a success.
+   - It comes back by itself when the limit is raised or the period turns over, if the stopped run changed nothing.
+   - It waits for a person when the run made any call that changed something, when that cannot be told, or when a limit stops it for the second time. A ticket and a Playbook ask a question on their card; a Mission stays paused (`spending_limit_asks`) until someone resumes it.
+   - A check the limit refuses is no verdict. The step goes back to `completed`, the Mission pauses, and on resume the check runs again without redoing the step. The same holds for the check of the whole Mission.
+   - Held tickets and Playbooks are released by a timer on the shared scheduler (`services/budgets/releases.py`), so also with `BOARD_DISPATCH_ENABLED=false`; the board's dispatch tick does it too. Paused Missions resume on the coordinator's tick.
+   - Every other way in records a stop as not done: a scheduled task keeps the sentence in `last_error` and tells the conversation it came from; a webhook answers `status: error` with the code; a trigger logs it; a channel's health shows it. Someone outside the workspace (a channel's or a website's visitor) reads "I can't answer right now. Please try again later.", never the workspace's figures.
 9. **Who may change it.** Reading needs `members:read`. Changing needs `workspace:manage` and step-up, is refused to server keys and agents, and is audited.
 10. **Notices** go through `NotificationDispatcher`, once per threshold per period.
 
@@ -206,6 +212,6 @@ An owner or admin opens **Settings → Limits**, sets a daily limit, a monthly l
 
 ### 10.5 Done when
 
-- Real-database tests cover: chat, `/execute`, MCP and board work stopping at the limit; warn-only never stopping; ten parallel calls overshooting by at most one call; release on error and on cancellation; expiry of a leaked reservation; a first limit counting earlier spend; the day and month turning over; both failure modes; server-key refusal; step-up; and one workspace never seeing another's limit or spend.
+- Real-database tests cover: chat, `/execute`, MCP and board work stopping at the limit; warn-only never stopping; ten parallel calls overshooting by at most one call; release on error and on cancellation; expiry of a leaked reservation; a first limit counting earlier spend; the day and month turning over; both failure modes; a refused check that marks nothing verified; a stopped run that changed something never rerun by itself; a second stop going to a person; a wait for calls under way; a reset that keeps the limit; server-key refusal; step-up; and one workspace never seeing another's limit or spend.
 - A workspace with no limit makes no additional query per call once cached, shown by a query count.
 - Frontend tests cover the card with no limit, under, near, at and over the limit, for a manager and for a viewer.
