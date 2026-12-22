@@ -144,7 +144,8 @@ def record_with_cursor(cursor: Any, table_name: str, before: Optional[Values], a
 
 
 def _on_postgres(db: Session) -> bool:
-    return db.get_bind().dialect.name == "postgresql"
+    bind = getattr(db, "get_bind", None)  # some callers are handed something that only runs SQL
+    return bind is not None and bind().dialect.name == "postgresql"
 
 
 def _watched_of(obj: Any) -> Optional[Watched]:
@@ -262,6 +263,9 @@ def changes_to(db: Session, table_name: str, **match: Any) -> Iterator[None]:
     """Around SQL written as text: the rows of ``table_name`` that ``match`` picks (a column's value, or a
     list of them) are compared before and after, and each change is recorded in the same transaction."""
     table = Base.metadata.tables[table_name]
+    if not _on_postgres(db):
+        yield
+        return
     parts = [table.c[column].in_(value) if isinstance(value, (list, tuple, set)) else table.c[column] == value
              for column, value in match.items()]
     where = and_(*parts)
