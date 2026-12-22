@@ -54,3 +54,97 @@ tests:
     asserts:
       - failedTemplate:
           errorPattern: "config.LOG_LEVEL must be"
+  - it: stops on DEBUG in enterprise without ALLOW_DEBUG_LOGS
+    set:
+      edition:
+        authEdition: enterprise
+        enterprise:
+          publicUrl: https://automatos.example.com
+          clientIpHeader: X-Real-IP
+          oidc:
+            issuer: https://id.example.com/realms/automatos
+            clientId: automatos
+      database:
+        sslmode: verify-full
+        caConfigMap: database-ca
+      config:
+        LOG_LEVEL: " debug "
+    asserts:
+      - failedTemplate:
+          errorPattern: "config.LOG_LEVEL cannot be DEBUG in the enterprise edition unless config.ALLOW_DEBUG_LOGS is true"
+  - it: renders DEBUG in enterprise when ALLOW_DEBUG_LOGS is true
+    set:
+      edition:
+        authEdition: enterprise
+        enterprise:
+          publicUrl: https://automatos.example.com
+          clientIpHeader: X-Real-IP
+          oidc:
+            issuer: https://id.example.com/realms/automatos
+            clientId: automatos
+      database:
+        sslmode: verify-full
+        caConfigMap: database-ca
+      config:
+        LOG_LEVEL: DEBUG
+        ALLOW_DEBUG_LOGS: "true"
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: renders DEBUG in enterprise when ALLOW_DEBUG_LOGS is YAML bool true
+    set:
+      edition:
+        authEdition: enterprise
+        enterprise:
+          publicUrl: https://automatos.example.com
+          clientIpHeader: X-Real-IP
+          oidc:
+            issuer: https://id.example.com/realms/automatos
+            clientId: automatos
+      database:
+        sslmode: verify-full
+        caConfigMap: database-ca
+      config:
+        LOG_LEVEL: DEBUG
+        ALLOW_DEBUG_LOGS: true
+    asserts:
+      - hasDocuments:
+          count: 1
+  - it: stops on DEBUG in enterprise when ALLOW_DEBUG_LOGS is false
+    set:
+      edition:
+        authEdition: enterprise
+        enterprise:
+          publicUrl: https://automatos.example.com
+          clientIpHeader: X-Real-IP
+          oidc:
+            issuer: https://id.example.com/realms/automatos
+            clientId: automatos
+      database:
+        sslmode: verify-full
+        caConfigMap: database-ca
+      config:
+        LOG_LEVEL: DEBUG
+        ALLOW_DEBUG_LOGS: "false"
+    asserts:
+      - failedTemplate:
+          errorPattern: "config.LOG_LEVEL cannot be DEBUG in the enterprise edition unless config.ALLOW_DEBUG_LOGS is true"
+  - it: stops on DEBUG in enterprise when ALLOW_DEBUG_LOGS is an unrecognized string
+    set:
+      edition:
+        authEdition: enterprise
+        enterprise:
+          publicUrl: https://automatos.example.com
+          clientIpHeader: X-Real-IP
+          oidc:
+            issuer: https://id.example.com/realms/automatos
+            clientId: automatos
+      database:
+        sslmode: verify-full
+        caConfigMap: database-ca
+      config:
+        LOG_LEVEL: DEBUG
+        ALLOW_DEBUG_LOGS: maybe
+    asserts:
+      - failedTemplate:
+          errorPattern: "config.LOG_LEVEL cannot be DEBUG in the enterprise edition unless config.ALLOW_DEBUG_LOGS is true"

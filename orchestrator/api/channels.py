@@ -35,6 +35,15 @@ from channels.facts import (
     status_reader,
 )
 from channels.polling import apply_polling_change
+from channels.slack_app.audit import disconnect_notice, record_disconnect
+from channels.slack_app.oauth import is_configured as slack_app_configured
+from channels.slack_app.tokens import (
+    NOT_CONNECTED,
+    edited_config,
+    is_shared_app,
+    refuse_managed_keys,
+    waits_for_add_to_slack,
+)
 from channels.drivers import (
     ConnectivityMode,
     UnknownPlatform,
@@ -226,6 +235,7 @@ def _validate_connect_request(
     except UnknownPlatform:
         raise ValueError(f"Platform must be one of {list_platforms()}") from None
 
+    refuse_managed_keys(config)  # PRD-314: only "Add to Slack" writes a shared-app channel
     missing = [key for key, _label, _placeholder in driver_cls.required_config if not config.get(key)]
     if missing:
         raise ValueError(f"Missing required config fields for {platform}: {missing}")
@@ -433,7 +443,11 @@ def _update_channel_config(db: Session, channel_id: str, payload: Dict[str, Any]
     # never clobbers credentials and a config update never drops the mode.
     new_config: Optional[Dict[str, Any]] = None
     if "config" in payload:
-        new_config = dict(payload["config"]) if isinstance(payload["config"], dict) else {}
+        written = payload["config"] if isinstance(payload["config"], dict) else {}
+        try:
+            new_config = edited_config(_current_channel_config(db, channel_id), written)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
     if "trigger_mode" in payload:
         mode = normalize_trigger_mode(payload["trigger_mode"])
         if mode is None:
@@ -517,7 +531,9 @@ async def delete_channel(
     stops POSTing to us), then removes the row; the worker that owns
     channel polling stops a polling adapter once the row is gone. The
     driver call is best-effort — the row is always deleted even if it
-    fails.
+    fails. A channel of the shared Slack app (PRD-314 §4.5) has its token
+    revoked and the disconnect audited; when Slack did not confirm it, the
+    answer's ``notice`` says how to remove the app in Slack.
     """
     row = db.execute(
         text(
@@ -542,10 +558,11 @@ async def delete_channel(
     except UnknownPlatform:
         driver = None
 
+    uninstalled = False
     if driver is not None:
         if (row.mode or "webhook") == "webhook":
             try:
-                await driver.uninstall_webhook(
+                uninstalled = await driver.uninstall_webhook(
                     workspace_id=str(ctx.workspace_id), config=config,
                 )
             except Exception as exc:  # noqa: BLE001
@@ -559,7 +576,10 @@ async def delete_channel(
     await apply_polling_change(channel_id)
 
     logger.info("Deleted channel connection %s", channel_id)
-    return {"status": "deleted"}
+    if not is_shared_app(config):
+        return {"status": "deleted"}
+    record_disconnect(db, ctx.workspace_id, resolve_user_pk(db, ctx), channel_id, revoked=bool(uninstalled))
+    return {"status": "deleted", "notice": disconnect_notice(config, revoked=bool(uninstalled))}
 
 
 # ---------------------------------------------------------------------------
@@ -598,6 +618,8 @@ def list_supported_platforms(
                 for k, label, placeholder in driver.optional_config
             ],
             "connected": platform in connected,
+            # PRD-314: "Add to Slack" is offered when this install has the shared app's three settings.
+            "one_click": platform == "slack" and slack_app_configured(),
         })
     return out
 
@@ -652,12 +674,14 @@ async def start_channel(
     polling starts a polling-mode adapter: at once when this request reached
     it, else within one reconcile interval (``channels.polling``)."""
     row = db.execute(
-        text("SELECT id FROM channel_connections WHERE id = :id AND workspace_id = :ws_id"),
+        text("SELECT id, config FROM channel_connections WHERE id = :id AND workspace_id = :ws_id"),
         {"id": channel_id, "ws_id": str(ctx.workspace_id)},
     ).fetchone()
 
     if not row:
         raise HTTPException(404, "Channel connection not found")
+    if waits_for_add_to_slack(getattr(row, "config", None)):  # PRD-314
+        raise HTTPException(409, NOT_CONNECTED)
 
     try:
         db.execute(

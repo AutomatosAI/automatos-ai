@@ -560,7 +560,13 @@ def _held_items(monkeypatch):
     monkeypatch.setattr(items_api, "cloud_items", lambda db: {"agents": [{"id": 7}]})
     monkeypatch.setattr(items_api, "disclosure", lambda db, kind, key: {"kind": kind, "uses": ["an app"]})
     monkeypatch.setattr(items_api, "updates", lambda db, ws: {"updates": []})
-    return [(200, {"agents": [{"id": 7}]}), (200, {"kind": "agent", "uses": ["an app"]}), (200, {"updates": []})]
+    monkeypatch.setattr(items_api, "actor_id_of", lambda _db, _ctx: "user:1")
+    monkeypatch.setattr(items_api, "issue_review_token", lambda **_kw: "tok.sig")
+    return [
+        (200, {"agents": [{"id": 7}]}),
+        (200, {"kind": "agent", "uses": ["an app"], "review_token": "tok.sig"}),
+        (200, {"updates": []}),
+    ]
 
 
 def test_items_brought_while_on_are_still_listed_and_reviewed_once_switched_off(monkeypatch, no_requests):

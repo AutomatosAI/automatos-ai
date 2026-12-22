@@ -66,7 +66,8 @@ log.info("outside")
 
 def _env(**settings: str) -> dict:
     kept = {k: v for k, v in os.environ.items()
-            if k not in {"LOG_FORMAT", "LOG_LEVEL", "AUTOMATOS_VERSION", "OTEL_ENABLED"}}
+            if k not in {"LOG_FORMAT", "LOG_LEVEL", "AUTOMATOS_VERSION", "OTEL_ENABLED",
+                         "AUTH_EDITION", "ALLOW_DEBUG_LOGS", "ENVIRONMENT", "RAILWAY_ENVIRONMENT"}}
     return {**kept, **settings}
 
 
@@ -130,7 +131,7 @@ def test_log_level_sets_the_workers_level_read_like_the_apis(value, level):
               "root = setup_logging(service='w', enable_relay=False)\n"
               f"assert logging.getLevelName(root.level) == {level!r}, root.level\n"
               f"assert logging.getLevelName(root.handlers[0].level) == {level!r}\n")
-    done = _boot(script, LOG_LEVEL=value)
+    done = _boot(script, LOG_LEVEL=value, AUTH_EDITION="local")
     assert done.returncode == 0, done.stderr[-2000:]
 
 

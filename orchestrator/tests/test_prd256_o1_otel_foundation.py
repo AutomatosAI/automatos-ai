@@ -247,25 +247,39 @@ def test_a_request_is_a_server_span_carrying_its_ids(traced):
 
 
 def test_a_query_value_never_reaches_the_collector(traced):
-    """An OAuth ``code`` or a ``token`` in a URL stays out of every exported attribute (review on #1040)."""
+    """An OAuth ``code`` or a ``token`` in a URL stays out of every exported attribute (review on #1040).
+    #1167: matched server spans template ``http.url`` to ``http.route`` (no raw ID or query)."""
     client, provider, exporter = traced()
     assert client.get("/api/things/7?code=SECRET1&token=SECRET2&page=2").status_code == 200
     spans = _server_spans(provider, exporter)
     values = [str(v) for s in spans for v in s.attributes.values()]
     assert spans and not [v for v in values if "SECRET" in v]
-    assert spans[0].attributes["http.url"].endswith("/api/things/7?code=REDACTED&token=REDACTED&page=REDACTED")
+    assert spans[0].attributes["http.url"].endswith("/api/things/{thing_id}")
 
 
 def test_a_file_hash_in_the_path_never_reaches_the_collector(traced):
     """PRD-264 FR-17: the public provenance route's path is the SHA-256 of a visitor's
-    file. A 64-hex path segment leaves on no span attribute and in no span name."""
+    file. A 64-hex path segment leaves on no span attribute and in no span name.
+    #1167: a 422 on a matched route templates ``http.url`` to ``http.route``."""
     client, provider, exporter = traced()
     digest = "ab" * 32
-    client.get(f"/api/things/{digest}?code=SECRET1")   # 422 (not an int), still a server span
+    client.get(f"/api/things/{digest}?code=SECRET1")   # 422 (not an int), still a matched server span
     spans = _server_spans(provider, exporter)
     values = [str(v) for s in spans for v in s.attributes.values()] + [s.name for s in spans]
     assert spans and not [v for v in values if digest in v or "SECRET" in v]
-    assert spans[0].attributes["http.url"].endswith("/api/things/{sha256}?code=REDACTED")
+    assert spans[0].attributes["http.url"].endswith("/api/things/{thing_id}")
+
+
+def test_an_unmatched_route_still_redacts_hash_and_query(traced):
+    """Unmatched (404) server spans have no ``http.route``, so ``redact_path`` and
+    ``redact_query`` remain the line of defense on ``http.url``."""
+    client, provider, exporter = traced()
+    digest = "cd" * 32
+    assert client.get(f"/api/does-not-exist/{digest}?code=SECRET1").status_code == 404
+    spans = _server_spans(provider, exporter)
+    values = [str(v) for s in spans for v in s.attributes.values()] + [s.name for s in spans]
+    assert spans and not [v for v in values if digest in v or "SECRET" in v]
+    assert spans[0].attributes["http.url"].endswith("/api/does-not-exist/{sha256}?code=REDACTED")
 
 
 def test_the_probes_are_never_traced(traced):

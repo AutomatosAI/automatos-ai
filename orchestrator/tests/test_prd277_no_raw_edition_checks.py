@@ -42,6 +42,10 @@ EXEMPT_READS = {
         "seed fingerprint hashes by name (CONFIG_NAMES, read generically by getattr). It decides "
         "nothing; test_prd262_seed_fingerprint holds that list to what the seeders read."
     ),
+    "core/monitoring/server_log_config.py": (
+        "#1659: uvicorn/gunicorn's supervising parent process loads server_log_config via "
+        "dictConfig without importing config or core.editions (matching its # noqa: TID251)."
+    ),
 }
 # Enough files that a scan rooted in the wrong place cannot pass by finding nothing.
 MIN_SCANNED_FILES = 500

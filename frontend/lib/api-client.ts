@@ -104,7 +104,7 @@ import type {
 } from './dashboards/types'
 import { apiBaseUrl } from './api-base-url'
 import { reportUnauthorized } from './api-unauthorized'
-import { cloudInstallGate } from './marketplace/cloud-install-gate'
+import { CLOUD_REVIEW_TOKEN_HEADER, cloudInstallGate } from './marketplace/cloud-install-gate'
 // PRD-277 US-302: the enterprise session's cookie and cross-site header, added here and nowhere else.
 import { sessionHeadersForAnyMethod, withSession } from './enterprise/session-transport'
 import type { AuthEdition } from './edition-name'
@@ -1641,7 +1641,7 @@ class ApiClient {
   ): Promise<T> {
     const url = `${this.baseUrl}${endpoint}`
 
-    await cloudInstallGate(endpoint, options, this)
+    const reviewToken = await cloudInstallGate(endpoint, options, this)
     const token = await this.clerkTokenOrNull()
 
     let body = options.body
@@ -1649,10 +1649,15 @@ class ApiClient {
       body = JSON.stringify(body)
     }
 
+    const headers = this.requestHeaders(options, body, token)
+    if (reviewToken) {
+      headers[CLOUD_REVIEW_TOKEN_HEADER] = reviewToken
+    }
+
     const config: RequestInit = {
       ...options,
       body,
-      headers: this.requestHeaders(options, body, token),
+      headers,
     }
 
     try {

@@ -50,9 +50,10 @@ const ITEMS: CloudItems = {
   plugins: [],
 }
 
-const AGENT: AgentDisclosure = {
+const REVIEW_TOKEN = 'agent-payload.agent-sig'
+const AGENT: AgentDisclosure & { review_token: string } = {
   kind: 'agent', name: 'Ledger Helper', version: '1.2.0', syncedAt: '2026-10-30T10:00:00+00:00', trust: 'reviewed',
-  publisher: 'Cloud Publisher', unresolved: [],
+  publisher: 'Cloud Publisher', unresolved: [], review_token: REVIEW_TOKEN,
   prompt: { source: 'custom', text: 'You keep the books.', personaName: null },
   model: null, apps: [{ name: 'GMAIL', needsConnection: true }], skills: [], plugins: [],
 }
@@ -130,6 +131,8 @@ describe('an install of a Cloud item', () => {
     await expect(answer).resolves.toEqual({ success: true, message: 'Added' })
     expect(installsSent()).toHaveLength(1)
     expect(installsSent()[0].endsWith(CLOUD_INSTALL)).toBe(true)
+    const installCall = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')
+    expect((installCall?.[1]?.headers as Record<string, string>)['X-Automatos-Cloud-Review-Token']).toBe(REVIEW_TOKEN)
     await waitFor(() => expect(screen.queryByTestId('cloud-disclosure')).not.toBeInTheDocument())
   })
 

@@ -12,8 +12,15 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { InMemorySpanExporter } from '@opentelemetry/sdk-trace-node'
 import { context, SpanStatusCode, trace, TraceFlags, type Span } from '@opentelemetry/api'
 
-import { otelEnabled, redactQuery, redactedAttributes, samplerRatio } from '../otel/settings'
-import { buildProvider, RedactingExporter } from '../otel/node'
+import {
+  otelEnabled,
+  propagatedHosts,
+  redactQuery,
+  redactedAttributes,
+  samplerRatio,
+  shouldPropagateTraceparent,
+} from '../otel/settings'
+import { buildProvider, blockTraceHeaders, RedactingExporter } from '../otel/node'
 
 const { startTracing } = vi.hoisted(() => ({ startTracing: vi.fn() }))
 vi.mock('../otel/node', async (importOriginal) => ({ ...(await importOriginal<object>()), startTracing }))
@@ -52,6 +59,91 @@ describe('settings, read as the API reads them', () => {
       'http.target': '/chat?id=REDACTED', 'url.query': 'q=REDACTED&p=REDACTED', 'next.route': '/chat', n: 3,
     })
     expect(attributes['http.target']).toBe('/chat?id=SECRET')   // a copy, never the span's own
+  })
+
+  it('scopes traceparent propagation to internal URLs and OTEL_PROPAGATE_TO_HOSTS (#1113)', () => {
+    const allowed = propagatedHosts({
+      BACKEND_INTERNAL_URL: 'http://API.Internal:8000',
+      NEXT_PUBLIC_API_URL: 'https://api.automatos.app.',
+      OTEL_PROPAGATE_TO_HOSTS: 'partner.internal:9443, [::1]:8081, extra.svc, exact-https.internal:443, exact-http.internal:80',
+    })
+    expect(shouldPropagateTraceparent('http://api.internal:8000/api/chat', allowed)).toBe(true)
+    expect(shouldPropagateTraceparent('https://api.automatos.app/api/health', allowed)).toBe(true)
+    expect(shouldPropagateTraceparent('https://api.automatos.app./api/health', allowed)).toBe(true)
+    expect(shouldPropagateTraceparent('https://partner.internal:9443/hook', allowed)).toBe(true)
+    expect(shouldPropagateTraceparent('https://partner.internal:443/hook', allowed)).toBe(false)
+    expect(shouldPropagateTraceparent('https://exact-https.internal:443/hook', allowed)).toBe(true)
+    expect(shouldPropagateTraceparent('https://exact-https.internal:8443/hook', allowed)).toBe(false)
+    expect(shouldPropagateTraceparent('http://exact-http.internal:80/hook', allowed)).toBe(true)
+    expect(shouldPropagateTraceparent('http://exact-http.internal:8080/hook', allowed)).toBe(false)
+    expect(shouldPropagateTraceparent('http://[::1]:8081/x', allowed)).toBe(true)
+    expect(shouldPropagateTraceparent('http://[::1]:9999/x', allowed)).toBe(false)
+    expect(shouldPropagateTraceparent('http://extra.svc:1234/x', allowed)).toBe(true)
+    expect(shouldPropagateTraceparent('https://api.anthropic.com/v1/messages', allowed)).toBe(false)
+    expect(shouldPropagateTraceparent('https://api.openai.com/v1/chat/completions', allowed)).toBe(false)
+    expect(shouldPropagateTraceparent('http://evil-api.internal/api/chat', allowed)).toBe(false)
+    expect(shouldPropagateTraceparent('http://api.internal.evil.com/api/chat', allowed)).toBe(false)
+    expect(shouldPropagateTraceparent('http://evil.com\\@api.internal/', allowed)).toBe(false)
+    expect(shouldPropagateTraceparent('http://api.internal\r\nX-Inject: 1', allowed)).toBe(false)
+    expect(shouldPropagateTraceparent('not a url :// :::', allowed)).toBe(false)
+    expect(shouldPropagateTraceparent('http://api.internal/x', new Set())).toBe(false)
+  })
+
+  it('rejects relative paths and empty-authority URLs as allowlist entries', () => {
+    const allowed = propagatedHosts({
+      BACKEND_INTERNAL_URL: '/api',
+      NEXT_PUBLIC_API_URL: 'http:///api',
+      OTEL_PROPAGATE_TO_HOSTS: 'http://///evil.com, /relative',
+    })
+    expect(allowed.size).toBe(0)
+    expect(shouldPropagateTraceparent('http://api/x', allowed)).toBe(false)
+    expect(shouldPropagateTraceparent('http://evil.com/x', allowed)).toBe(false)
+  })
+
+  it('keeps default port on loopback service URLs so unrelated local ports do not get traceparent', () => {
+    const withPort = propagatedHosts({ BACKEND_INTERNAL_URL: 'http://127.0.0.1:8000' })
+    expect(shouldPropagateTraceparent('http://127.0.0.1:8000/api/chat', withPort)).toBe(true)
+    expect(shouldPropagateTraceparent('http://127.0.0.1:11434/api/generate', withPort)).toBe(false)
+
+    const defaultHttp = propagatedHosts({ BACKEND_INTERNAL_URL: 'http://127.0.0.1' })
+    expect(shouldPropagateTraceparent('http://127.0.0.1:80/api/chat', defaultHttp)).toBe(true)
+    expect(shouldPropagateTraceparent('http://127.0.0.1:11434/api/generate', defaultHttp)).toBe(false)
+
+    const defaultHttps = propagatedHosts({ BACKEND_INTERNAL_URL: 'https://localhost' })
+    expect(shouldPropagateTraceparent('https://localhost/api/chat', defaultHttps)).toBe(true)
+    expect(shouldPropagateTraceparent('http://localhost:8080/api/chat', defaultHttps)).toBe(false)
+
+    const explicitDefaultPort = propagatedHosts({ BACKEND_INTERNAL_URL: 'http://127.0.0.1:80' })
+    expect(shouldPropagateTraceparent('http://127.0.0.1/api/chat', explicitDefaultPort)).toBe(true)
+    expect(shouldPropagateTraceparent('http://127.0.0.1:8080/api/chat', explicitDefaultPort)).toBe(false)
+  })
+
+  it('blockTraceHeaders strips and blocks trace headers across addHeader, array, and string shapes', () => {
+    const origAddHeader = vi.fn(() => 'ignored')
+    const withAddHeader = { addHeader: origAddHeader, headers: ['x-keep', '1', 'Traceparent', 'old'] }
+    blockTraceHeaders(withAddHeader)
+    expect(withAddHeader.addHeader('TRACEPARENT', '00-a-b-01')).toBe(withAddHeader)
+    expect(withAddHeader.addHeader('tracestate', 'v=1')).toBe(withAddHeader)
+    expect(withAddHeader.addHeader('x-custom', 'ok')).toBe(withAddHeader)
+    expect(origAddHeader).toHaveBeenCalledOnce()
+    expect(origAddHeader).toHaveBeenCalledWith('x-custom', 'ok')
+    expect(withAddHeader.headers).toEqual(['x-keep', '1'])
+
+    const withArray = { headers: ['x-a', '1', 'tracestate', 'drop'] }
+    blockTraceHeaders(withArray)
+    withArray.headers.push('traceparent', '00-a-b-01')
+    withArray.headers.push('x-b', '2')
+    withArray.headers.push('x-odd')
+    expect([...withArray.headers]).toEqual(['x-a', '1', 'x-b', '2', 'x-odd'])
+
+    const withString: { headers: string; addHeader?: (name: string, value: string) => unknown } = {
+      headers: 'host: example.com\r\n traceparent : 00-a-b-01\r\n',
+    }
+    blockTraceHeaders(withString)
+    expect(withString.addHeader?.('traceparent', '00-c-d-01')).toBe(withString)
+    expect(withString.addHeader?.('tracestate', 'v=1')).toBe(withString)
+    expect(withString.addHeader?.('x-ok', 'yes')).toBe(withString)
+    expect(withString.headers).toBe('host: example.com\r\nx-ok: yes\r\n')
   })
 })
 

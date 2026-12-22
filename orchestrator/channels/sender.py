@@ -44,6 +44,7 @@ from .drivers import (
     UnknownPlatform,
     get_driver,
 )
+from .slack_app.tokens import ENCRYPTED_TOKEN_KEY, SHARED_APP_KEY, is_shared_app, own_messages_target
 
 logger = logging.getLogger(__name__)
 
@@ -52,26 +53,63 @@ logger = logging.getLogger(__name__)
 LEGACY_CONNECTION_ID = "legacy"
 
 
+@dataclass(frozen=True)
+class ReplyVia:
+    """Which connection a reply goes back through, and under which message (PRD-314).
+
+    ``connection_id``: exactly that row, or nothing. ``own_app_only``: never a row of the shared Slack app,
+    for a message that did not arrive through it. ``thread_ts``: the message to answer under.
+    """
+
+    connection_id: Optional[str] = None
+    own_app_only: bool = False
+    thread_ts: Optional[str] = None
+
+
+_ANY_CONNECTION = ReplyVia()
+
+# A shared-app row with no token is one Slack disconnected: it sends nothing, so it hides no row that can.
+_OLDEST_CONNECTION = sql_text(
+    "SELECT id, config, metadata FROM channel_connections "
+    "WHERE workspace_id = :ws AND platform = :plat "
+    "AND ((config ->> :shared_app_key) IS NULL OR (config ->> :token_key) IS NOT NULL) "
+    "ORDER BY created_at ASC LIMIT 1"
+)
+_NAMED_CONNECTION = sql_text(
+    "SELECT id, config, metadata FROM channel_connections "
+    "WHERE workspace_id = :ws AND platform = :plat AND CAST(id AS TEXT) = :connection_id"
+)
+_OLDEST_OWN_APP_CONNECTION = sql_text(
+    "SELECT id, config, metadata FROM channel_connections "
+    "WHERE workspace_id = :ws AND platform = :plat AND (config ->> :shared_app_key) IS NULL "
+    "ORDER BY created_at ASC LIMIT 1"
+)
+
+
 # ---------------------------------------------------------------------------
 # Resolution helpers
 # ---------------------------------------------------------------------------
 
+def _connection_query(workspace_id: str, platform: str, via: ReplyVia) -> Tuple[Any, dict]:
+    """The one query that finds the row ``via`` asks for, and its parameters."""
+    params = {"ws": str(workspace_id), "plat": platform}
+    if via.connection_id:
+        return _NAMED_CONNECTION, {**params, "connection_id": via.connection_id}
+    if via.own_app_only:
+        return _OLDEST_OWN_APP_CONNECTION, {**params, "shared_app_key": SHARED_APP_KEY}
+    return _OLDEST_CONNECTION, {**params, "shared_app_key": SHARED_APP_KEY, "token_key": ENCRYPTED_TOKEN_KEY}
+
+
 def _load_connection(
-    db: Session, workspace_id: str, platform: str,
+    db: Session, workspace_id: str, platform: str, via: ReplyVia = _ANY_CONNECTION,
 ) -> Optional[Tuple[str, dict, dict]]:
     """Return ``(connection_id, config, metadata)`` for the active
     ``channel_connections`` row matching the workspace+platform, or
     None if there isn't one. Returns the first row by ``created_at`` —
     workspaces typically have one row per platform, but this keeps
-    behaviour deterministic if multiple exist."""
-    row = db.execute(
-        sql_text(
-            "SELECT id, config, metadata FROM channel_connections "
-            "WHERE workspace_id = :ws AND platform = :plat "
-            "ORDER BY created_at ASC LIMIT 1"
-        ),
-        {"ws": str(workspace_id), "plat": platform},
-    ).fetchone()
+    behaviour deterministic if multiple exist. ``via`` narrows which row
+    (PRD-314)."""
+    row = db.execute(*_connection_query(workspace_id, platform, via)).fetchone()
     if not row:
         return None
     cfg = row.config or {}
@@ -172,11 +210,15 @@ class _Route:
 
 def route_for(
     db: Session, workspace_id: str, platform: str, explicit_target: Optional[str],
+    via: ReplyVia = _ANY_CONNECTION,
 ) -> Optional[_Route]:
     """The route for ``platform`` in the workspace, or None when not connected. Reads only. Public:
     Settings → Notifications asks it which outside destinations can deliver, and the readiness check
-    of where Auto's questions go asks it whether a send would have a route."""
-    loaded = _load_connection(db, workspace_id, platform)
+    of where Auto's questions go asks it whether a send would have a route. A reply that names its
+    connection (``via``) has that one or none."""
+    loaded = _load_connection(db, workspace_id, platform, via)
+    if loaded is None and via.connection_id:
+        return None
     if loaded is None:
         legacy = _legacy_integration_config(db, workspace_id, platform)
         if legacy is None:
@@ -184,6 +226,8 @@ def route_for(
         connection_id, config, metadata = LEGACY_CONNECTION_ID, legacy, {}
     else:
         connection_id, config, metadata = loaded
+    if is_shared_app(config):  # PRD-314: never the older settings bag, which another Slack app filled
+        return _Route(connection_id, config, explicit_target or own_messages_target(config, metadata))
     target = _resolve_target(
         db=db,
         workspace_id=workspace_id,
@@ -195,17 +239,20 @@ def route_for(
 
 
 def _driver_kwargs(driver: ChannelDriver, route: _Route, workspace_id: str, text: str, notice: ChannelNotice,
-                   delivery_id: Optional[str] = None) -> dict:
+                   delivery_id: Optional[str] = None, thread_ts: Optional[str] = None) -> dict:
     """The driver's ``send`` arguments, with the AI notice where the driver wants it.
 
     A person-facing driver gets the notice as the text's first paragraph. A
     driver whose receiver is a system (``AI_NOTICE_IN_PAYLOAD``, the generic
     webhook) gets it as the ``ai_disclosure`` payload field instead. A driver that
-    ``ACCEPTS_DELIVERY_ID`` gets the delivery's id, when there is one.
+    ``ACCEPTS_DELIVERY_ID`` gets the delivery's id, when there is one; one that
+    ``ACCEPTS_THREAD`` gets the message to answer under.
     """
     kwargs = {"workspace_id": workspace_id, "config": route.config, "target": route.target}
     if delivery_id and driver.ACCEPTS_DELIVERY_ID:
         kwargs = {**kwargs, "delivery_id": delivery_id}
+    if thread_ts and driver.ACCEPTS_THREAD:
+        kwargs = {**kwargs, "thread_ts": thread_ts}
     if driver.AI_NOTICE_IN_PAYLOAD:
         return {**kwargs, "text": text, "ai_disclosure": notice.text}
     return {**kwargs, "text": notice.apply(text)}
@@ -224,6 +271,7 @@ async def send_to_channel(
     target: Optional[str] = None,
     in_reply_to: Optional[str] = None,
     delivery_id: Optional[str] = None,
+    via: ReplyVia = _ANY_CONNECTION,
 ) -> SendResult:
     """Send ``text`` to the workspace's connected ``platform``.
 
@@ -238,7 +286,8 @@ async def send_to_channel(
     after the idle gap, and when ``in_reply_to`` (the message being answered)
     asks whether it is a human. Nothing else calls a driver's ``send``.
     ``delivery_id`` names one delivery across its retries, for a driver whose
-    receiver can drop one it has seen (PRD-276 W1b).
+    receiver can drop one it has seen (PRD-276 W1b). ``via`` pins a reply to the
+    connection its message came in on, and to its thread (PRD-314).
     """
     ws_str = str(workspace_id)
 
@@ -247,7 +296,7 @@ async def send_to_channel(
     except UnknownPlatform as exc:
         return SendResult(ok=False, latency_ms=0, error=str(exc), retryable=False)
 
-    route = route_for(db, ws_str, platform, target)
+    route = route_for(db, ws_str, platform, target, via)
     if route is None:
         return SendResult(
             ok=False,
@@ -264,7 +313,7 @@ async def send_to_channel(
         person_id=route.target or "", inbound_text=in_reply_to,
     )
     try:
-        result = await driver.send(**_driver_kwargs(driver, route, ws_str, text, notice, delivery_id))
+        result = await driver.send(**_driver_kwargs(driver, route, ws_str, text, notice, delivery_id, via.thread_ts))
     except Exception as exc:  # noqa: BLE001 — never raise to caller
         logger.exception(
             "channel sender: driver %s.send raised for ws=%s", platform, ws_str,

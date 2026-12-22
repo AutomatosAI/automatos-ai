@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from uuid import uuid4
 
-from sqlalchemy import Boolean, Column, DateTime, Integer, String
+from sqlalchemy import Boolean, Column, DateTime, Index, Integer, String, text
 from sqlalchemy.dialects.postgresql import JSON, UUID as PGUUID
 from sqlalchemy.sql import func
 
@@ -26,7 +26,13 @@ class ChannelConnection(SecretSetColumns, Base):
     """
 
     __tablename__ = "channel_connections"
-    __table_args__ = {"extend_existing": True}
+    __table_args__ = (
+        # PRD-314 §4.4: one Slack team, one connection of the shared app, across every workspace. A
+        # connection made with a pasted token leaves the column empty, so two of those may share a team.
+        Index("uq_channel_connections_slack_team", "slack_team_id", unique=True,
+              postgresql_where=text("slack_team_id IS NOT NULL"), sqlite_where=text("slack_team_id IS NOT NULL")),
+        {"extend_existing": True},
+    )
 
     id = Column(PGUUID(as_uuid=True), primary_key=True, default=uuid4)
     workspace_id = Column(PGUUID(as_uuid=True), nullable=False, index=True)
@@ -46,6 +52,8 @@ class ChannelConnection(SecretSetColumns, Base):
     webhook_url = Column(String, nullable=True)
     last_verified = Column(DateTime(timezone=True), nullable=True)
     last_error = Column(String, nullable=True)
+    # PRD-314: the Slack team an "Add to Slack" connection answers for; empty on every other row.
+    slack_team_id = Column(String(64), nullable=True)
     metadata_ = Column("metadata", JSON, server_default="{}")
     default_agent_id = Column(Integer, nullable=True)  # US-027: default routing
     message_count = Column(Integer, server_default="0")
