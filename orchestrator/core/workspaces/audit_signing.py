@@ -6,7 +6,8 @@ the key that signed it, so a key can be replaced: the one before it goes into ``
 which checks and never signs. With no key a row gets its digests and no signature.
 
 ``check`` says what is wrong with a row read back. An erasure leaves a signed ``mark`` on each part it empties, so
-that a true one can be told from a part that somebody emptied.
+that a true one can be told from a part that somebody emptied. So an erasure in signed rows needs a key: with none,
+it is refused, and can be run again once a key is set, any key.
 """
 from __future__ import annotations
 
@@ -15,9 +16,10 @@ import hmac
 import logging
 import secrets
 import uuid
+from functools import lru_cache
 from typing import Any, Dict, Mapping, NamedTuple, Optional
 
-from core.workspaces.audit_canonical import ACTOR, CONTENT, canonical, part_digest, row_hash, sha256
+from core.workspaces.audit_canonical import ACTOR, CONTENT, canonical, part_digest, row_hash
 
 logger = logging.getLogger(__name__)
 
@@ -34,22 +36,33 @@ class Key(NamedTuple):
     secret: bytes
 
 
+class NoKey(RuntimeError):
+    """A signed row may not lose a part without a signed mark: it would read as altered for good."""
+
+
+@lru_cache(maxsize=32)
 def _key(secret: str) -> Key:
     """Its name is made from it, so two installs or two workers never give one name to two keys."""
-    return Key(sha256(f"automatos-audit-key:{secret}")[:16], secret.encode("utf-8"))
+    given = secret.encode("utf-8", "surrogateescape")  # the bytes of the environment, whatever they are
+    return Key(hashlib.sha256(b"automatos-audit-key:" + given).hexdigest()[:16], given)
+
+
+@lru_cache(maxsize=32)  # so that each is said once, and not for every row
+def _signs(secret: str) -> Optional[Key]:
+    if not secret:
+        logger.warning("[audit] AUDIT_SIGNING_KEY is not set, so audit rows are not signed")
+        return None
+    if len(secret) < MIN_KEY_LENGTH:
+        logger.error("[audit] AUDIT_SIGNING_KEY is shorter than %d characters, so audit rows are not signed", MIN_KEY_LENGTH)
+        return None
+    return _key(secret)
 
 
 def signing_key() -> Optional[Key]:
     """The key new rows are signed with, or None. One too short to be safe is not used."""
     from config import config
 
-    secret = config.AUDIT_SIGNING_KEY
-    if not secret:
-        return None
-    if len(secret) < MIN_KEY_LENGTH:
-        logger.error("[audit] AUDIT_SIGNING_KEY is shorter than %d characters, so audit rows are not signed", MIN_KEY_LENGTH)
-        return None
-    return _key(secret)
+    return _signs(config.AUDIT_SIGNING_KEY)
 
 
 def known_keys() -> Dict[str, Key]:
@@ -67,7 +80,7 @@ def signature(key: Key, said: str) -> str:
 
 def is_signed_by(keys: Mapping[str, Key], name: Optional[str], said: str, given: Optional[str]) -> bool:
     key = keys.get(name or "")
-    return key is not None and hmac.compare_digest(signature(key, said), given or "")
+    return key is not None and hmac.compare_digest(signature(key, said).encode(), (given or "").encode())
 
 
 def sign(row: Any) -> None:
@@ -89,8 +102,13 @@ def values(row: Any) -> Dict[str, Any]:
 
 
 def mark(row: Mapping[str, Any], part: str) -> Optional[str]:
-    """What an erasure leaves on a part it empties. None with no key, or for a row that has no digests."""
-    key = signing_key() if row["event_id"] is not None else None
+    """What an erasure leaves on a part it empties. None for a row that has no digests or, with no key, no
+    signature."""
+    if row["event_id"] is None:
+        return None
+    key = signing_key()
+    if key is None and row["signature"] is not None:
+        raise NoKey("rows of the audit log are signed, so an erasure in them needs AUDIT_SIGNING_KEY to be set")
     return f"{key.name}:{signature(key, _erased(row, part))}" if key else None
 
 
@@ -126,6 +144,6 @@ def _part_holds(row: Mapping[str, Any], part: str, keys: Mapping[str, Key]) -> b
 
 
 __all__ = [
-    "ACTOR_PART", "ALTERED", "CONTENT_PART", "INTACT", "KEY_UNKNOWN", "MIN_KEY_LENGTH", "NOT_SIGNED", "Key", "check",
-    "is_signed_by", "known_keys", "mark", "sign", "signature", "signing_key", "values",
+    "ACTOR_PART", "ALTERED", "CONTENT_PART", "INTACT", "KEY_UNKNOWN", "MIN_KEY_LENGTH", "NOT_SIGNED", "Key", "NoKey",
+    "check", "is_signed_by", "known_keys", "mark", "sign", "signature", "signing_key", "values",
 ]

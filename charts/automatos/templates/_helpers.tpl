@@ -344,8 +344,8 @@ root, would fail at the first upload.
 {{- if hasKey $config "OIDC_CLIENT_SECRET" }}
 {{- fail "config.OIDC_CLIENT_SECRET: a secret is never a chart value. Put it in the Secret existingSecret names, under the key OIDC_CLIENT_SECRET, and remove it from config" }}
 {{- end }}
-{{- /* Your own model server's keys (PRD-285 US-302): optional keys of the Secret, in every edition. */}}
-{{- range $key := list "OWN_MODEL_API_KEY" "OWN_MODEL_EMBEDDING_API_KEY" }}
+{{- /* Your own model server's keys (PRD-285 US-302) and the audit log's (PRD-313 US-204): optional keys of the Secret, in every edition. */}}
+{{- range $key := list "OWN_MODEL_API_KEY" "OWN_MODEL_EMBEDDING_API_KEY" "AUDIT_SIGNING_KEY" "AUDIT_SIGNING_KEYS_PREVIOUS" }}
 {{- if hasKey $config $key }}
 {{- fail (printf "config.%s: a secret is never a chart value. Put it in the Secret existingSecret names, under the key %s, and remove it from config" $key $key) }}
 {{- end }}
@@ -513,8 +513,8 @@ before any of the release's ordinary resources exist.
 {{- end }}
 {{- end }}
 {{- $required := list "DATABASE_URL" "REDIS_URL" "API_KEY" "CREDENTIAL_ENCRYPTION_KEY" }}
-{{- /* OWN_MODEL_API_KEY, OWN_MODEL_EMBEDDING_API_KEY (PRD-285 US-302) and AZURE_OPENAI_API_KEY (ENT-016): optional keys of existingSecret. */}}
-{{- $optional := list "WORKER_INTERNAL_TOKEN" "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" "OWN_MODEL_API_KEY" "OWN_MODEL_EMBEDDING_API_KEY" "AZURE_OPENAI_API_KEY" }}
+{{- /* OWN_MODEL_API_KEY, OWN_MODEL_EMBEDDING_API_KEY (PRD-285 US-302) AZURE_OPENAI_API_KEY (ENT-016) and the two AUDIT_SIGNING keys (PRD-313 US-204): optional keys of existingSecret. */}}
+{{- $optional := list "WORKER_INTERNAL_TOKEN" "AWS_ACCESS_KEY_ID" "AWS_SECRET_ACCESS_KEY" "OWN_MODEL_API_KEY" "OWN_MODEL_EMBEDDING_API_KEY" "AZURE_OPENAI_API_KEY" "AUDIT_SIGNING_KEY" "AUDIT_SIGNING_KEYS_PREVIOUS" }}
 {{- if .Values.worker.enabled }}
 {{- /* The worker fails closed without WORKER_INTERNAL_TOKEN, so the API Secret must carry it whenever the worker is enabled. */}}
 {{- $required = append $required "WORKER_INTERNAL_TOKEN" }}

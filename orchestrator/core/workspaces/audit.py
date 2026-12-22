@@ -130,7 +130,10 @@ def _finish(row: AuditLog, found: bool, now: datetime) -> None:
     row.details = clean_details(row.details)
     row.actor_type = row.actor_type or ACTOR_PERSON
     row.workspace_id = uuid.UUID(str(row.workspace_id)) if row.workspace_id is not None else None
+    row.user_id = int(row.user_id) if row.user_id is not None else None
     row.created_at = row.created_at or now
+    if row.created_at.tzinfo is not None:  # the column has none, and the database would use its session's
+        row.created_at = row.created_at.astimezone(timezone.utc).replace(tzinfo=None)
     sign(row)
 
 
@@ -141,7 +144,8 @@ def write_with_cursor(cursor: Any, row: AuditLog) -> None:
     cursor.execute(_WHERE_AND_WHEN.format("(%s)"), (_said(row.workspace_id),))
     _finish(row, *cursor.fetchone())
     given = {c.name: getattr(row, c.name) for c in AuditLog.__table__.columns if getattr(row, c.name) is not None}
-    values = {**given, "workspace_id": str(row.workspace_id), "event_id": str(row.event_id), "details": Json(row.details)}
+    as_text = {name: str(given[name]) for name in ("workspace_id", "event_id") if name in given}
+    values = {**given, **as_text, "details": Json(row.details)}
     columns, named = ", ".join(values), ", ".join(f"%({name})s" for name in values)
     cursor.execute(f"INSERT INTO audit_logs ({columns}) VALUES ({named})", values)  # noqa: S608 — the model's column names
 

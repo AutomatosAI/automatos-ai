@@ -2,9 +2,11 @@
 a changed one does not, an old key still checks, and an erasure leaves a mark that somebody else cannot make."""
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
+from pathlib import Path
 
 import psycopg2.extras
 import pytest
@@ -16,7 +18,7 @@ from config import config
 from core.database.database import engine
 from core.workspaces import audit_signing
 from core.workspaces.audit import AuditLog, AuditService, write_with_cursor
-from core.workspaces.audit_canonical import canonical, moment
+from core.workspaces.audit_canonical import ACTOR, CONTENT, FIXED, canonical, moment
 from core.workspaces.audit_receipts import AuditReceipt, give_receipt, is_genuine
 from core.workspaces.audit_signing import ALTERED, INTACT, KEY_UNKNOWN, NOT_SIGNED, check, known_keys
 from services.audit_erasure import erase_person
@@ -212,6 +214,83 @@ def test_an_unsigned_row_can_be_erased(db, world, monkeypatch):
     erase_person(db, world.person)
     db.commit()
     assert _checked(db, row_id) == NOT_SIGNED and _read(db, row_id)["actor_erased"] is True
+
+
+def test_signed_rows_are_not_erased_without_a_key(db, world, monkeypatch):
+    """They would read as altered for good. Any key will do, once one is set."""
+    row_id = _written(db, world)
+    for none in ("", "too-short"):
+        monkeypatch.setattr(config, "AUDIT_SIGNING_KEY", none)
+        with pytest.raises(audit_signing.NoKey, match="AUDIT_SIGNING_KEY"):
+            erase_person(db, world.person)
+        db.rollback()
+    assert _read(db, row_id)["user_id"] == world.person
+    monkeypatch.setattr(config, "AUDIT_SIGNING_KEY", SECOND)
+    monkeypatch.setattr(config, "AUDIT_SIGNING_KEYS_PREVIOUS", FIRST)
+    erase_person(db, world.person)
+    db.commit()
+    assert _checked(db, row_id) == INTACT and _read(db, row_id)["user_id"] is None
+
+
+def test_a_key_of_any_bytes_signs(db, world, monkeypatch):
+    """What Python makes of an environment variable that is not UTF-8."""
+    odd = b"\xff\xfe".decode("utf-8", "surrogateescape") * 20
+    monkeypatch.setattr(config, "AUDIT_SIGNING_KEY", odd)
+    assert _checked(db, _written(db, world)) == INTACT
+
+
+def test_what_is_wrong_with_the_key_is_said_once(monkeypatch, caplog):
+    short = uuid.uuid4().hex[:20]
+    monkeypatch.setattr(config, "AUDIT_SIGNING_KEY", short)
+    assert [audit_signing.signing_key() for _ in range(3)] == [None] * 3
+    assert len(caplog.records) == 1 and short not in caplog.text
+
+
+@pytest.mark.parametrize("change", [{"signature": "é"}, {"actor_erased": True, "actor_mark": "x:é"}])
+def test_a_signature_that_is_no_signature_is_only_wrong(db, world, tamper, change):
+    row_id = _written(db, world)
+    tamper(row_id, **change)
+    assert _checked(db, row_id) == ALTERED
+
+
+@pytest.mark.parametrize("zone", ["UTC", "Asia/Tokyo"])
+def test_a_time_or_an_id_given_another_way_checks(db, world, zone):
+    db.execute(text(f"SET TIME ZONE '{zone}'"))
+    when = datetime(2026, 3, 1, 9, 0, tzinfo=timezone(timedelta(hours=5)))
+    row = AuditLog(workspace_id=world.workspace, user_id=str(world.person), action="agent:updated", created_at=when)
+    db.add(row)
+    db.commit()
+    read = _read(db, row.id)
+    assert check(read, known_keys()) == INTACT and read["created_at"] == datetime(2026, 3, 1, 4, 0)
+
+
+def test_a_row_with_no_workspace_can_be_written_with_a_cursor(db):
+    with engine.connect() as conn:
+        with conn.connection.cursor() as cursor:
+            write_with_cursor(cursor, AuditLog(action="gdpr:erasure", actor_type="system"))
+            cursor.execute("SELECT workspace_id, signature FROM audit_logs ORDER BY id DESC LIMIT 1")
+            workspace, signed = cursor.fetchone()
+        conn.connection.rollback()
+    assert workspace is None and signed
+
+
+def test_every_column_is_signed_or_says_why_not():
+    """A column that is added later must be put in one of the groups, or here."""
+    not_signed = {"id",  # not known yet when the row is signed: its seal ties it to the row
+                  "actor_salt", "content_salt", "actor_digest", "content_digest", "actor_erased", "content_erased",
+                  "actor_mark", "content_mark", "key_id", "signature"}  # what the check itself is made with
+    signed = {*FIXED, *ACTOR, *CONTENT}
+    assert signed | not_signed == {column.name for column in AuditLog.__table__.columns} and not signed & not_signed
+
+
+def test_nothing_writes_a_row_without_signing_it():
+    """A bulk insert or plain SQL would pass by the listener that signs."""
+    orchestrator = Path(__file__).resolve().parents[1]
+    past_it = re.compile(r"insert\(\s*AuditLog\b|INSERT INTO audit_logs\b|bulk_\w+\(\s*AuditLog\b", re.IGNORECASE)
+    skipped = {"tests", "alembic", "venv", "node_modules", "__pycache__"}
+    found = [str(path.relative_to(orchestrator)) for path in orchestrator.rglob("*.py")
+             if not skipped & set(path.relative_to(orchestrator).parts) and past_it.search(path.read_text(encoding="utf-8"))]
+    assert found == ["core/workspaces/audit.py"]  # the writer's own, for a cursor
 
 
 def test_a_receipt_is_signed(db, world):

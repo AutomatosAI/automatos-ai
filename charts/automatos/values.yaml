@@ -34,6 +34,9 @@ fullnameOverride: ""
 #                              address only (edition.enterprise.models.ownServer, or
 #                              OWN_MODEL_BASE_URL in config). A server with no key needs none
 #   OWN_MODEL_EMBEDDING_API_KEY optional; the key of an embedding server at another address
+#   AUDIT_SIGNING_KEY          recommended; at least 32 random characters. Signs each row of the
+#                              audit log. Keep a copy: without it those rows cannot be checked
+#   AUDIT_SIGNING_KEYS_PREVIOUS optional; the keys before it, separated by commas
 existingSecret: ""
 
 edition:
@@ -194,7 +197,8 @@ edition:
 # while it is off under api.readOnlyRootFilesystem, on either outside the API's scratch
 # volumes), on HOME under api.readOnlyRootFilesystem (the chart sets it), on
 # DATABASE_SSLMODE and DATABASE_SSLROOTCERT (set `database` below), on OIDC_CLIENT_SECRET,
-# OWN_MODEL_API_KEY and OWN_MODEL_EMBEDDING_API_KEY (they go in the Secret), and in the
+# OWN_MODEL_API_KEY, OWN_MODEL_EMBEDDING_API_KEY, AUDIT_SIGNING_KEY and
+# AUDIT_SIGNING_KEYS_PREVIOUS (they go in the Secret), and in the
 # enterprise edition on each setting edition.enterprise sets (including ENTERPRISE_LLM_PROVIDER,
 # ENTERPRISE_ALLOWED_MODELS, ENTERPRISE_DEFAULT_MODEL, ENTERPRISE_SYSTEM_MODEL and
 # ENTERPRISE_EMBEDDING_MODEL, plus LLM_PROVIDER, LLM_MODEL, EMBEDDING_PROVIDER,
