@@ -39,6 +39,9 @@ type Answer = { readonly status: number; readonly body: unknown }
 type Call = { readonly route: string; readonly body: unknown }
 
 const ok = (body: unknown): Answer => ({ status: 200, body })
+/** An install that does not sign changes (PRD-316): the approval keys card is not drawn. */
+const APPROVER_KEYS = 'GET /api/v1/approver-keys'
+const NO_APPROVER_KEYS = ok({ keys: [], executors: [], site: '', now: 0, workspace: 'ws', subject: 'user:1' })
 const discovery = (enabled: boolean): Answer =>
   ok({ schema: 'automatos-discovery/v1', edition: 'local', web_url: WEB_URL, pairing: { enabled }, push: { expo: false } })
 const consent = (agreed: boolean, answered: boolean): Answer =>
@@ -51,7 +54,7 @@ function stubApi(answers: Readonly<Record<string, Answer>>): Call[] {
   vi.stubGlobal('fetch', vi.fn(async (url: string, init: RequestInit = {}) => {
     const route = `${init.method ?? 'GET'} ${new URL(String(url), 'http://app.test').pathname}`
     calls.push({ route, body: typeof init.body === 'string' ? JSON.parse(init.body) : undefined })
-    const answer = answers[route] ?? ok({})
+    const answer = answers[route] ?? (route === APPROVER_KEYS ? NO_APPROVER_KEYS : ok({}))
     return new Response(JSON.stringify(answer.body), { status: answer.status, headers: { 'Content-Type': 'application/json' } })
   }))
   return calls
