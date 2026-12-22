@@ -22,6 +22,10 @@
  * A sentence sent while a change waits unsaved for this dashboard (one Auto drafted, or one made by hand) carries
  * that change's document as it was before the sentence (`heldDocument`), so Auto reads what is on the screen. With
  * only the saved version shown, nothing more is sent.
+ *
+ * Data's store holds one draft for the workspace. While it holds a draft for another dashboard, a sentence or a
+ * Remove here would replace it, so each asks first (`replacing`: Keep the draft changes nothing; Replace it goes on).
+ * Each draft put here is held with the shown version it was made from (`baseVersionOf`), which its save names.
  */
 import { useEffect, useState } from 'react'
 
@@ -43,12 +47,41 @@ export interface TellAuto {
   /** Why a tile could not be removed, or null. */
   readonly refused: string | null
   readonly outcome: string | null
-  /** Sends the field's sentence with the tiles attached; `from`, a change made by hand, is kept first. */
-  readonly send: (sentence: string, from?: PageMessage | null) => void
+  /**
+   * Sends the field's sentence with the tiles attached; `from`, a change made by hand, is kept first, and `leaving`
+   * runs just before (the editor closing). Asks first when a draft for another dashboard would be replaced.
+   */
+  readonly send: (sentence: string, from?: PageMessage | null, leaving?: () => void) => void
   readonly attachTile: (partId: string) => void
-  readonly remove: (componentId: string) => void
+  /** Takes the tile out as an unsaved change, asking first when that replaces a draft held elsewhere; `then` runs
+   * once it is taken out (never when the person keeps the other draft). */
+  readonly remove: (componentId: string, then?: () => void) => void
   readonly discard: () => void
   readonly saved: (sentence: string) => void
+  /** The question before a draft held for another dashboard is replaced. */
+  readonly replacing: Replacing
+}
+
+/** The question before a draft held for another dashboard is replaced: open while a send or a Remove waits on it. */
+export interface Replacing {
+  readonly open: boolean
+  readonly keep: () => void
+  readonly replace: () => void
+}
+
+/** Runs an act at once, or, while `elsewhere` (a draft for another dashboard is held), once the person says Replace it. */
+function useAskBeforeReplacing(elsewhere: boolean) {
+  const [pending, setPending] = useState<(() => void) | null>(null)
+  const askFirst = (act: () => void) => (elsewhere ? setPending(() => act) : act())
+  const replacing: Replacing = {
+    open: pending !== null,
+    keep: () => setPending(null),
+    replace: () => {
+      setPending(null)
+      pending?.()
+    },
+  }
+  return { askFirst, replacing }
 }
 
 /** The outcome a save on the Dashboards page left for this dashboard, taken once. */
@@ -72,15 +105,30 @@ function changeRequest(id: string, title: string): SentencesInput['request'] {
   })
 }
 
+/** The shown version a change to this dashboard is made from: the held change's own, else the one shown now. */
+export function baseVersionOf(held: HeldDraft | null, answer: DashboardAnswer): string | null {
+  return held?.baseVersion ?? answer.shown_version
+}
+
+/** A change made by hand to this dashboard, as the store holds it once it is kept. */
+function keptOf(workspaceId: string, answer: DashboardAnswer, held: HeldDraft | null, from: PageMessage): HeldDraft {
+  const { id, title, described_as } = answer.dashboard
+  return {
+    workspaceId, draft: { title, described_as, document: from, dashboard_id: id }, chatId: held?.chatId ?? null,
+    baseVersion: baseVersionOf(held, answer),
+  }
+}
+
 export function useTellAuto(answer: DashboardAnswer): TellAuto {
   const { id, title, described_as } = answer.dashboard
   const workspaceId = useWorkspace().workspace?.id
   const stored = useHeldDraft(workspaceId)
   const held = stored !== null && stored.draft.dashboard_id === id ? stored : null
+  const { askFirst, replacing } = useAskBeforeReplacing(stored !== null && held === null)
   const document = held?.draft.document ?? answer.document
   const attached = useAttached()
   const sentences = useSentences({
-    workspaceId, stored, held, base: answer.document,
+    workspaceId, stored, held, base: answer.document, baseVersion: baseVersionOf(held, answer),
     request: changeRequest(id, title),
   })
   const [refused, setRefused] = useState<string | null>(null)
@@ -88,30 +136,31 @@ export function useTellAuto(answer: DashboardAnswer): TellAuto {
   // A change made by hand, held as the unsaved change: what the store holds once it is put there.
   const keptByHand = (from: PageMessage | null | undefined): HeldDraft | undefined => {
     if (from === null || from === undefined || workspaceId === undefined) return undefined
-    const kept: HeldDraft = { workspaceId, draft: { title, described_as, document: from, dashboard_id: id }, chatId: held?.chatId ?? null }
+    const kept = keptOf(workspaceId, answer, held, from)
     sentences.holding.put(kept.draft, kept.chatId)
     return kept
   }
 
-  const send = (sentence: string, from?: PageMessage | null) => {
+  const send = (sentence: string, from?: PageMessage | null, leaving?: () => void) => askFirst(() => {
+    leaving?.()
     setRefused(null)
     setOutcome(null)
     void sentences.send(sentence, attached.ids, keptByHand(from)).then((fate) => {
       if (fate === 'open' || fate === 'no_change') attached.clear()
     })
-  }
+  })
   const attachTile = (partId: string) => {
     attached.attach(partId)
     sentences.field.focus()
   }
-  const remove = (componentId: string) => {
-    if (document === null) return
-    const edited = removePart(document, componentId)
-    setRefused(edited.refused)
-    if (edited.refused !== null) return
+  const remove = (componentId: string, then?: () => void) => askFirst(() => {
+    const edited = document === null ? null : removePart(document, componentId)
+    setRefused(edited?.refused ?? null)
+    if (edited === null || edited.refused !== null) return
     sentences.keep(false)
     sentences.holding.put({ title, described_as, document: edited.message, dashboard_id: id }, held?.chatId ?? null)
-  }
+    then?.()
+  })
   const discard = () => {
     sentences.drop()
     attached.clear()
@@ -120,5 +169,5 @@ export function useTellAuto(answer: DashboardAnswer): TellAuto {
     discard()
     setOutcome(sentence)
   }
-  return { sentences, attached, held, refused, outcome, send, attachTile, remove, discard, saved }
+  return { sentences, attached, held, refused, outcome, send, attachTile, remove, discard, saved, replacing }
 }

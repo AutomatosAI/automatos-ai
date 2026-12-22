@@ -120,20 +120,24 @@ class DraftBody(BaseModel):
 
 
 class RestoreBody(BaseModel):
-    """Going back to an older version: a note for the people who read the history, if any."""
+    """Going back to an older version: a note for the people who read the history, if any, and the version shown when
+    the person chose to go back (``base_version``), so a version someone saved since is never replaced unseen."""
 
     model_config = ConfigDict(extra="forbid")
 
     note: Optional[str] = None
+    base_version: Optional[str] = None
 
 
 class DashboardVersionBody(BaseModel):
-    """A new version of the dashboard: its document, and a note for the people who read the history."""
+    """A new version of the dashboard: its document, a note for the people who read the history, and the shown
+    version the change was made from (``base_version``, the read's ``shown_version``): 409 when someone saved since."""
 
     model_config = ConfigDict(extra="forbid")
 
     document: Any
     note: Optional[str] = None
+    base_version: Optional[str] = None
 
 
 @router.get("")
@@ -251,7 +255,7 @@ def put_dashboard_version(dashboard_id: str, body: DashboardVersionBody,
                           db: Session = Depends(get_db)) -> Dict[str, Any]:
     """Save a new version of the dashboard; the dashboard as it now stands."""
     return committed(db, lambda: save_dashboard_version(db, caller_of(db, ctx), dashboard_id, body.document,
-                                                        body.note))
+                                                        body.note, body.base_version))
 
 
 @router.get(f"{DASHBOARD_PATH}/versions")
@@ -284,7 +288,8 @@ def restore_dashboard_version(dashboard_id: str, version_id: str, body: Optional
     """Save a replaced version's document again as a new version; the dashboard as it now stands. The body may
     be left out."""
     note = body.note if body is not None else None
-    return committed(db, lambda: restore_version(db, caller_of(db, ctx), dashboard_id, version_id, note))
+    base = body.base_version if body is not None else None
+    return committed(db, lambda: restore_version(db, caller_of(db, ctx), dashboard_id, version_id, note, base))
 
 
 @router.post(f"{DASHBOARD_PATH}/versions/{{version_id}}/approve", dependencies=A_PERSON)

@@ -77,7 +77,7 @@ tests:
               drop: ["ALL"]
             seccompProfile:
               type: RuntimeDefault
-  - it: runs one replica by default (the schedulers use a per-container lock)
+  - it: runs one replica by default (the default data volume attaches to one node)
     asserts:
       - equal:
           path: spec.replicas

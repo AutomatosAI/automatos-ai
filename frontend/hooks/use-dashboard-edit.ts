@@ -30,6 +30,8 @@ import { dashboardKeys, useDashboardsScope } from './use-dashboards'
 export interface SaveDashboardVersionInput {
   readonly document: PageMessage
   readonly note?: string
+  /** The shown version the change was made from: the save is refused (409) when someone saved since. */
+  readonly baseVersion?: string | null
 }
 
 export interface DecideDashboardInput {
@@ -40,6 +42,8 @@ export interface DecideDashboardInput {
 export interface RestoreDashboardInput {
   readonly versionId: string
   readonly note?: string
+  /** The version shown when the person chose to go back: refused (409) when someone saved since. */
+  readonly baseVersion?: string | null
 }
 
 function toastRefusal(error: unknown): void {
@@ -71,7 +75,7 @@ export function useMakeDashboard() {
 export function useSaveDashboardVersion(id: string) {
   const putChange = usePutChange()
   return useMutation<DashboardChange, unknown, SaveDashboardVersionInput>({
-    mutationFn: ({ document, note }) => apiClient.saveDashboardVersion(id, document, note),
+    mutationFn: ({ document, note, baseVersion }) => apiClient.saveDashboardVersion(id, document, note, baseVersion),
     onSuccess: putChange,
   })
 }
@@ -116,7 +120,7 @@ export function useDecideDashboardVersion(id: string) {
 export function useRestoreDashboardVersion(id: string) {
   const putChange = usePutChange()
   return useMutation<DashboardChange, unknown, RestoreDashboardInput>({
-    mutationFn: ({ versionId, note }) => apiClient.restoreDashboardVersion(id, versionId, note),
+    mutationFn: ({ versionId, note, baseVersion }) => apiClient.restoreDashboardVersion(id, versionId, note, baseVersion),
     onSuccess: putChange,
     onError: toastRefusal,
   })

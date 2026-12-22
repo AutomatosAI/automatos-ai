@@ -7,7 +7,8 @@
  * and Delete (after its confirmation, back to the Dashboards page with the list corrected). Edit shows the editor and
  * the Tell Auto bar; Done hides both. A tile's menu holds "How this is made" (which opens the sheet for that tile),
  * and for a manager "Ask Auto about this tile", which starts editing with the tile attached, and Remove (tested beside
- * the editor). Anyone else gets the words and no control. An id the server answers 404 for is the app's not-found.
+ * the editor; here, at rest, when it would replace a draft held for another dashboard: asked first, editing only once
+ * the tile is out). Anyone else gets the words and no control. An id the server answers 404 for is the app's not-found.
  * `apiClient` and the workspace are mocked as the neighbouring tests do; Tiles' surface is a stand-in that draws one
  * tile's real menu.
  */
@@ -64,7 +65,8 @@ vi.mock('@/components/dashboards/tiles/how-made-sheet', () => ({
 import { renderWithQuery } from '@/components/settings/modules/__tests__/modules-fixtures'
 import { dashboardKeys } from '@/hooks/use-dashboards'
 import { DASHBOARD_ID, RECORD } from '@/lib/dashboards/__tests__/fixtures'
-import { useDraftStore } from '@/lib/dashboards/draft-store'
+import { componentOf } from '@/lib/dashboards/document'
+import { useDraftStore, type HeldDraft } from '@/lib/dashboards/draft-store'
 import {
   COMPONENTS_LINK,
   DELETE,
@@ -91,11 +93,12 @@ import {
   tileMenu,
 } from '@/lib/dashboards/labels'
 import { DONE, EDIT } from '@/lib/dashboards/labels-at-rest'
+import { KEEP_THE_DRAFT, REPLACE_IT } from '@/lib/dashboards/labels-chat-card'
 import { ASK_AUTO_ABOUT_TILE, TELL_AUTO, TELL_AUTO_REGION } from '@/lib/dashboards/labels-tell-auto'
-import type { DashboardListItem } from '@/lib/dashboards/types'
+import type { DashboardListItem, PageMessage } from '@/lib/dashboards/types'
 
 import { OpenDashboard } from '../open-dashboard'
-import { REFRESH_ANSWER, TILE_LABEL, changeOf, dataOf, readOf } from './open-fixtures'
+import { REFRESH_ANSWER, TILE_ID, TILE_LABEL, changeOf, dataOf, readOf } from './open-fixtures'
 
 const OLD_FIGURES = '2026-12-10T21:02:00Z'
 
@@ -285,6 +288,60 @@ describe('editing, for a manager', () => {
     expect(screen.getByRole('region', { name: TELL_AUTO_REGION })).toBeInTheDocument()
     expect(screen.getByRole('region', { name: EDITOR_TITLE })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: DONE })).toBeInTheDocument()
+  })
+})
+
+/** The worked dashboard with its row of two figures undone, each figure on the page itself: a row keeps two parts,
+ * so the tile could not be removed from it. */
+function withoutTheRow(): PageMessage {
+  const document = readOf().document as PageMessage
+  const parts = document.createSurface.components
+  const row = parts.find((part) => part.component === 'Columns')
+  const inRow = (row?.children ?? []) as readonly string[]
+  const components = parts
+    .filter((part) => part !== row)
+    .map((part) => (part.id === 'root'
+      ? { ...part, children: (part.children as readonly string[]).flatMap((id) => (id === row?.id ? inRow : [id])) }
+      : part))
+  return { ...document, createSurface: { ...document.createSurface, components } }
+}
+
+describe('a tile’s Remove at rest while a draft for another dashboard waits', () => {
+  const elsewhere: HeldDraft = {
+    workspaceId: 'ws-1',
+    draft: { title: 'Another draft', described_as: null, document: readOf().document as PageMessage, dashboard_id: null },
+    chatId: 'chat-9',
+  }
+
+  beforeEach(() => {
+    api.getDashboard.mockResolvedValue(readOf({ document: withoutTheRow() }))
+  })
+
+  async function removeTheTile() {
+    const menu = await openMenu(tileMenu(TILE_LABEL))
+    fireEvent.click(within(menu).getByRole('menuitem', { name: REMOVE }))
+    return screen.findByRole('alertdialog')
+  }
+
+  it('asks first and opens no editor meanwhile; Keep the draft leaves the page at rest and the draft as it was', async () => {
+    useDraftStore.getState().hold(elsewhere)
+    renderOpen()
+    const ask = await removeTheTile()
+    expect(screen.queryByRole('region', { name: EDITOR_TITLE })).toBeNull()
+    fireEvent.click(within(ask).getByRole('button', { name: KEEP_THE_DRAFT }))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expectAtRest()
+    expect(useDraftStore.getState().held).toEqual(elsewhere)
+  })
+
+  it('Replace it holds the dashboard without the tile, then starts editing', async () => {
+    useDraftStore.getState().hold(elsewhere)
+    renderOpen()
+    fireEvent.click(within(await removeTheTile()).getByRole('button', { name: REPLACE_IT }))
+    expect(await screen.findByRole('region', { name: EDITOR_TITLE })).toBeInTheDocument()
+    const held = useDraftStore.getState().held
+    expect(held?.draft.dashboard_id).toBe(DASHBOARD_ID)
+    expect(componentOf(held?.draft.document as PageMessage, TILE_ID)).toBeUndefined()
   })
 })
 

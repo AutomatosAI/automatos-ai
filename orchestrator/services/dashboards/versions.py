@@ -36,6 +36,7 @@ from services.dashboards.audit import (
     VERSION_APPROVED, VERSION_REFUSED, VERSION_SAVED, VERSION_WAITING, audit, versions_named,
 )
 from services.dashboards.authors import makers_for
+from services.dashboards.base_version import check_base
 from services.dashboards.checks import CheckedVersion, checked_version
 from services.dashboards.feed_rows import follow_shown
 from services.dashboards.makers import maker_of
@@ -52,12 +53,14 @@ NO_KNOWN_AUTHOR = ("Nobody is recorded as the person who saved this version, so 
 
 
 def store_version(db: Session, caller: PageCaller, dashboard: Dashboard, checked: CheckedVersion,
-                  note: Optional[str]) -> Tuple[PageDocument, ...]:
+                  note: Optional[str], base_version: Any = None) -> Tuple[PageDocument, ...]:
     """Store a checked version: shown at once (the shown one replaced), or waiting where changes need approval
-    (an older waiting one withdrawn). Answers the rows it touched, the new one last. 409 on a race."""
+    (an older waiting one withdrawn). Answers the rows it touched, the new one last. 409 on a race, and when the
+    change was made from ``base_version`` and someone saved since (``base_version.check_base``)."""
     waits = needs_approval()
     try:
         rows = store.locked_live_rows(db, key_of(dashboard))
+        check_base(db, caller, dashboard, rows, base_version)
         earlier = rows.waiting if waits else rows.shown
         retired = () if earlier is None else (
             store.retire(db, earlier, PAGE_WITHDRAWN if waits else PAGE_REPLACED, decided_by=caller.user_id),)
@@ -72,12 +75,13 @@ def store_version(db: Session, caller: PageCaller, dashboard: Dashboard, checked
 
 
 def save_on(db: Session, caller: PageCaller, dashboard: Dashboard, document: Any, note: Optional[str] = None,
-            details: Optional[Mapping[str, Any]] = None) -> Dict[str, Any]:
+            details: Optional[Mapping[str, Any]] = None, base_version: Any = None) -> Dict[str, Any]:
     """Save a new version of a dashboard whose row the caller holds locked (``access.dashboard_to_change``):
     checked, then shown at once or waiting, with its audit row (``details`` added to it). Only a version shown
     at once marks the dashboard changed (``touch``): one that waits changes nothing anyone but a manager sees,
     so its record keeps who changed it last and when until it is approved (``_approve`` touches then). Answers
-    the dashboard as ``reading.read_dashboard`` does."""
+    the dashboard as ``reading.read_dashboard`` does. ``base_version``, the shown version the change was made from,
+    refuses it when someone saved since (``base_version.check_base``)."""
     check_author_known(caller)
     from services.dashboards.telemetry.agent_datasources import calling_agent_id_of
 
@@ -90,7 +94,7 @@ def save_on(db: Session, caller: PageCaller, dashboard: Dashboard, document: Any
         agent_id=calling_agent_id_of(caller),
         maker=maker_of(caller) is not None,
     )
-    rows = store_version(db, caller, dashboard, checked, note)
+    rows = store_version(db, caller, dashboard, checked, note, base_version)
     waits = rows[-1].status == PAGE_WAITING
     if not waits:
         touch(dashboard, caller)
@@ -100,10 +104,11 @@ def save_on(db: Session, caller: PageCaller, dashboard: Dashboard, document: Any
 
 
 def save_dashboard_version(db: Session, caller: PageCaller, dashboard_id: Any, document: Any,
-                           note: Optional[str] = None) -> Dict[str, Any]:
+                           note: Optional[str] = None, base_version: Any = None) -> Dict[str, Any]:
     """Save a new version of the dashboard, a manager's act: checked, then shown at once or waiting. Answers
-    the dashboard as ``reading.read_dashboard`` does."""
-    return save_on(db, caller, dashboard_to_change(db, caller, dashboard_id), document, note)
+    the dashboard as ``reading.read_dashboard`` does; 409 when ``base_version`` is no longer the newest."""
+    return save_on(db, caller, dashboard_to_change(db, caller, dashboard_id), document, note,
+                   base_version=base_version)
 
 
 def _waiting_to_decide(db: Session, caller: PageCaller, dashboard: Dashboard, version_id: Any,

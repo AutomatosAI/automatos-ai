@@ -34,18 +34,20 @@ export interface RestoreDialogProps {
   /** The version to show again; none closes the dialog. */
   readonly version: VersionRow | null
   readonly needsApproval: boolean
+  /** The version shown when this one was chosen: going back is refused when someone saved since. */
+  readonly baseVersion: string | null
   readonly onClose: () => void
   /** Saved as a new version: `sentence` is the outcome to say. */
   readonly onRestored: (sentence: string) => void
 }
 
-export function RestoreDialog({ dashboardId, version, needsApproval, onClose, onRestored }: RestoreDialogProps) {
+export function RestoreDialog({ dashboardId, version, needsApproval, baseVersion, onClose, onRestored }: RestoreDialogProps) {
   const restore = useRestoreDashboardVersion(dashboardId)
   const confirm = (event: MouseEvent<HTMLButtonElement>) => {
     // The dialog stays open until the server has answered.
     event.preventDefault()
     if (version === null) return
-    restore.mutate({ versionId: version.version }, { onSuccess: (change) => onRestored(versionSentence(change)) })
+    restore.mutate({ versionId: version.version, baseVersion }, { onSuccess: (change) => onRestored(versionSentence(change)) })
   }
   const when = version === null ? '' : dayWords(version.created_at, new Date())
   return (

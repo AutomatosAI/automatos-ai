@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Any, Dict, Iterable, Mapping, Optional
+from typing import Any, Dict, Iterable, Mapping, Optional, Tuple
 
 from sqlalchemy.orm import Session
 
@@ -69,6 +69,21 @@ def _with_act(makers: Makers, action: str, details: Mapping[str, Any]) -> Makers
                   versions={**makers.versions, version: name} if version else makers.versions)
 
 
+def version_maker(db: Session, dashboard: Dashboard, version_id: Any) -> Optional[Tuple[str, str]]:
+    """``(kind, id)`` of the key or the agent that saved one version of the dashboard, from the act's audit row; None
+    when a person saved it, or nobody is recorded."""
+    rows = (db.query(AuditLog.details)
+            .filter(AuditLog.workspace_id == dashboard.workspace_id, AuditLog.resource_type == AUDIT_RESOURCE,
+                    AuditLog.resource_id == str(dashboard.id), AuditLog.actor_type.in_(MAKER_KINDS),
+                    AuditLog.action.in_(SAVES))
+            .order_by(AuditLog.id).all())
+    for (details,) in rows:
+        maker = (details or {}).get(MAKER_KEY_IN_DETAILS)
+        if isinstance(maker, Mapping) and _saved_version(details) == str(version_id):
+            return str(maker.get("kind")), str(maker.get("id"))
+    return None
+
+
 def makers_of(db: Session, workspace_id: Any, dashboard_ids: Iterable[Any]) -> Dict[str, Makers]:
     """``{dashboard id as text: Makers}`` for those of ``dashboard_ids`` a key or an agent acted on."""
     wanted = sorted({str(dashboard_id) for dashboard_id in dashboard_ids})
@@ -93,4 +108,4 @@ def makers_for(db: Session, dashboard: Dashboard, *nobodys: Any) -> Makers:
     return makers_of(db, dashboard.workspace_id, (dashboard.id,)).get(str(dashboard.id), NO_MAKERS)
 
 
-__all__ = ["Makers", "NO_MAKERS", "makers_for", "makers_of", "nameless"]
+__all__ = ["Makers", "NO_MAKERS", "makers_for", "makers_of", "nameless", "version_maker"]

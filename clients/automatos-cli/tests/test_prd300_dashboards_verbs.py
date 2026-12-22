@@ -80,6 +80,10 @@ def _run(server: Server, tmp_path: Path, *args: str, stdin: str | None = None) -
     (["history", "d-1", "--against", "previous"], "platform_read_dashboard_history",
      {"dashboard_id": "d-1", "against": "previous"}),
     (["restore", "d-1", "v-1"], "platform_restore_dashboard_version", {"dashboard_id": "d-1", "version": "v-1"}),
+    (["save", "d-1", "--document", json.dumps(DOCUMENT), "--base-version", "v-3"], "platform_save_dashboard",
+     {"dashboard_id": "d-1", "document": DOCUMENT, "base_version": "v-3"}),
+    (["restore", "d-1", "v-1", "--base-version", "v-3"], "platform_restore_dashboard_version",
+     {"dashboard_id": "d-1", "version": "v-1", "base_version": "v-3"}),
     (["refresh", "d-1"], "platform_refresh_dashboard", {"dashboard_id": "d-1"}),
     (["delete", "d-1"], "platform_delete_dashboard", {"dashboard_id": "d-1"}),
 ])

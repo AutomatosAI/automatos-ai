@@ -21,6 +21,7 @@ import {
   CATALOG_ID,
   DASHBOARD_ID,
   RECORD,
+  SHOWN_VERSION,
   SURFACE_ID,
   WORKED_DOCUMENT,
   changeAnswer,
@@ -102,6 +103,13 @@ describe('parseDashboardAnswer', () => {
     const halfNamed = { ...refused, source: { kind: null, name: 'List orders' } }
     const halfMessage = { ...message, createSurface: { ...message.createSurface, dataModel: { feeds: { tasks: halfNamed } } } }
     expect(parseDashboardAnswer({ ...readAnswer(), messages: [halfMessage] })).toBeNull()
+  })
+
+  it('reads the shown version’s id, the version a save names; none when the answer has none', () => {
+    expect(parseDashboardAnswer(readAnswer())?.shown_version).toBe(SHOWN_VERSION)
+    expect(parseDashboardAnswer({ ...readAnswer(), shown_version: null })?.shown_version).toBeNull()
+    const { shown_version: _left, ...older } = readAnswer()
+    expect(parseDashboardAnswer(older)?.shown_version).toBeNull()
   })
 
   it('reads a dashboard with no version shown: no messages and no feeds', () => {
@@ -193,6 +201,9 @@ describe('parseDashboardDraft', () => {
 
   it('reads the draft beside whatever else the frame carries', () => {
     expect(parseDashboardDraft({ other: 1, dashboard_draft: draft })).toEqual(draft)
+    expect(parseDashboardDraft({ dashboard_draft: { ...draft, base_version: 'v-2' } })?.base_version).toBe('v-2')
+    expect(parseDashboardDraft({ dashboard_draft: { ...draft, base_version: '' } })).toEqual(draft)
+    expect(parseDashboardDraft({ dashboard_draft: { ...draft, base_version: 7 } })).toEqual(draft)
     expect(parseDashboardDraft({ dashboard_draft: { ...draft, dashboard_id: DASHBOARD_ID } })?.dashboard_id).toBe(
       DASHBOARD_ID,
     )
