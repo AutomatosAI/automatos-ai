@@ -31,6 +31,7 @@ vi.mock('@/lib/theme-host/api', async (importOriginal) => ({
 }))
 
 import type { ChannelPlatform, ConnectedChannel } from '@/components/settings/channels/channel-types'
+import { removedInSlack } from '../channel-platforms'
 import { ChannelsSection } from '../channels-section'
 import { ADD_TO_SLACK, CANCELLED_NOTE, REMOVED_IN_SLACK, SLACK_APP_VALUE, SLACK_START_PATH } from '../slack-connect'
 
@@ -149,4 +150,10 @@ describe('a channel connected with it', () => {
 it('says nothing was saved after Cancel in Slack', async () => {
   renderSection(slackPlatform(true), [], { search: 'slack=cancelled' })
   expect(await screen.findByTestId('slack-cancelled')).toHaveTextContent(CANCELLED_NOTE)
+})
+
+describe('removedInSlack', () => {
+  it('answers false, not undefined, for a channel that says nothing about reconnecting', () => {
+    expect(removedInSlack({ state: 'not_connected' } as ConnectedChannel)).toBe(false)
+  })
 })

@@ -572,13 +572,14 @@ async def delete_channel(
         text("DELETE FROM channel_connections WHERE id = :id"),
         {"id": channel_id},
     )
+    if is_shared_app(config):  # PRD-314: recorded in the transaction that removes the row
+        record_disconnect(db, ctx.workspace_id, resolve_user_pk(db, ctx), channel_id, revoked=bool(uninstalled))
     db.commit()
     await apply_polling_change(channel_id)
 
     logger.info("Deleted channel connection %s", channel_id)
     if not is_shared_app(config):
         return {"status": "deleted"}
-    record_disconnect(db, ctx.workspace_id, resolve_user_pk(db, ctx), channel_id, revoked=bool(uninstalled))
     return {"status": "deleted", "notice": disconnect_notice(config, revoked=bool(uninstalled))}
 
 

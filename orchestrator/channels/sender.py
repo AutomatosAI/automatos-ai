@@ -57,11 +57,13 @@ LEGACY_CONNECTION_ID = "legacy"
 class ReplyVia:
     """Which connection a reply goes back through, and under which message (PRD-314).
 
-    ``connection_id``: exactly that row, or nothing. ``own_app_only``: never a row of the shared Slack app,
+    ``connection_id``: exactly that row, and only while it answers for the Slack team ``team_id``, or
+    nothing: a row can be used for another team while the reply is being written. ``own_app_only``: never a row of the shared Slack app,
     for a message that did not arrive through it. ``thread_ts``: the message to answer under.
     """
 
     connection_id: Optional[str] = None
+    team_id: Optional[str] = None
     own_app_only: bool = False
     thread_ts: Optional[str] = None
 
@@ -77,7 +79,8 @@ _OLDEST_CONNECTION = sql_text(
 )
 _NAMED_CONNECTION = sql_text(
     "SELECT id, config, metadata FROM channel_connections "
-    "WHERE workspace_id = :ws AND platform = :plat AND CAST(id AS TEXT) = :connection_id"
+    "WHERE workspace_id = :ws AND platform = :plat AND CAST(id AS TEXT) = :connection_id "
+    "AND slack_team_id = :team_id"
 )
 _OLDEST_OWN_APP_CONNECTION = sql_text(
     "SELECT id, config, metadata FROM channel_connections "
@@ -94,7 +97,7 @@ def _connection_query(workspace_id: str, platform: str, via: ReplyVia) -> Tuple[
     """The one query that finds the row ``via`` asks for, and its parameters."""
     params = {"ws": str(workspace_id), "plat": platform}
     if via.connection_id:
-        return _NAMED_CONNECTION, {**params, "connection_id": via.connection_id}
+        return _NAMED_CONNECTION, {**params, "connection_id": via.connection_id, "team_id": via.team_id}
     if via.own_app_only:
         return _OLDEST_OWN_APP_CONNECTION, {**params, "shared_app_key": SHARED_APP_KEY}
     return _OLDEST_CONNECTION, {**params, "shared_app_key": SHARED_APP_KEY, "token_key": ENCRYPTED_TOKEN_KEY}
