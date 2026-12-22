@@ -253,15 +253,17 @@ describe('the edition, from the server (US-213)', () => {
     expect(await screen.findByTestId('body-profile')).toBeInTheDocument()
   })
 
-  it('draws the groups the edition read gives: a local operator has Platform and Session mode, no Billing or Developer', async () => {
+  it('draws the groups the edition read gives: a local operator has Platform, Session mode and API keys, no Billing', async () => {
     world.edition = LOCAL_ANSWER
     world.isAdmin = true
     show(<SettingsPage />)
 
     await screen.findByTestId('body-profile')
     expect(screen.getAllByTestId('settings-group').map((group) => group.getAttribute('data-group')))
-      .toEqual(['you', 'workspace', 'connections', 'platform'])
+      .toEqual(['you', 'workspace', 'connections', 'developer', 'platform'])
     expect(rowOf('session-mode')).toBeDefined()
+    expect(rowOf('api-keys')).toBeDefined()
+    expect(rowOf('webhooks')).toBeUndefined()
     expect(rowOf('billing')).toBeUndefined()
   })
 })

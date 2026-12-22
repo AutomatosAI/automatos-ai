@@ -43,7 +43,7 @@ def test_every_pointer_of_a_checked_shape_is_read():
     top = _shape({"kind": "top", "rows": "/r", "by": "/by", "y": {"agg": "count"}, "limit": 3})
 
     assert list(pointers_of(table)) == ["/r", "/a", "/b", "/w"]
-    assert list(pointers_of(grid)) == ["/r", "/x", "/g", "/y"]
+    assert list(pointers_of(grid)) == ["/r", "/x", "/y", "/g"]
     assert list(pointers_of(count)) == ["/r", "/c", "/t"]
     assert list(pointers_of(top)) == ["/r", "/by"]
 
