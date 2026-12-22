@@ -4,7 +4,7 @@ import { answerAuto } from './auto'
 import { answerGovernance, LIVE_APPROVALS } from './governance'
 import { answerModels, PROVIDER_WITH_A_KEY } from './models'
 import { AGENTS_ANSWER } from './sample'
-import { answerLooks, answerThemes, FIRST_THEME_NAME, SAVED_LOOK_COUNT } from './themes'
+import { answerLooks, answerThemes, INSTALLED_THEMES_LINE, SAVED_LOOK_COUNT } from './themes'
 
 // PRD-315 section 6: the pages the length spec opens, how long each may be, the sample data each is given,
 // and what must be drawn before it is measured, so that a page that is empty or failed to load never passes.
@@ -89,8 +89,8 @@ const THEMES_PAGE: LongPage = {
   name: 'settings-themes', title: 'Settings, Themes', path: '/settings/themes', limit: 1.5,
   giveData: answerThemes,
   expectDrawn: async (page) => {
-    await expect(page.getByTestId('themes-installed')).toBeVisible()
-    await expect(page.getByTestId('themes-installed').getByText(FIRST_THEME_NAME, { exact: true }).first()).toBeAttached()
+    // The card starts closed, so its line says what is in it.
+    await expect(page.getByTestId('themes-installed')).toContainText(INSTALLED_THEMES_LINE)
   },
 }
 

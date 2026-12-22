@@ -19,7 +19,8 @@ const THEMES: readonly ThemeSample[] = [
   { slug: 'meadow', name: 'Meadow', version: '2.0.1', pinned: '2.0.1', pending: null },
   { slug: 'slate', name: 'Slate', version: '0.9.3', pinned: null, pending: null },
 ]
-export const FIRST_THEME_NAME = THEMES[0].name
+/** What the closed Installed themes card says of them (`installedSummary`, settings/sections/themes/copy.ts). */
+export const INSTALLED_THEMES_LINE = `${THEMES.length} themes, 1 update`
 
 function sampleUuid(kind: string, index: number): string {
   return `00000000-0000-4000-8000-0000000${kind}${String(index + 1).padStart(3, '0')}`
