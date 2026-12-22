@@ -1584,6 +1584,35 @@ def test_call_lifecycle_updates_minted_row_idempotently(voice_workspace, new_ses
     assert row[2] == "user_hangup"
 
 
+def test_a_call_that_ends_while_its_start_is_stored_stays_ended(voice_workspace, new_session, monkeypatch):
+    """Events are stored on worker threads, so the two can overlap; the later one waits for the row."""
+    import threading
+
+    from sqlalchemy import text
+
+    from modules.voice import call_events
+
+    s = new_session()
+    _mint_row(s, call_id="call_overlap", ws_id=voice_workspace.ws_id, user_id=voice_workspace.owner)
+    start_ms, end_ms = 1_700_000_000_000, 1_700_000_090_000
+    ending = threading.Thread(target=lambda: call_events.apply_call_event(
+        new_session(), "call_ended", {"call_id": "call_overlap", "start_timestamp": start_ms, "end_timestamp": end_ms}))
+    real = call_events._apply_started
+
+    def started_as_the_call_ends(row, call):
+        ending.start()
+        ending.join(timeout=1)  # without the lock it is stored by now, and overwritten below
+        real(row, call)
+
+    monkeypatch.setattr(call_events, "_apply_started", started_as_the_call_ends)
+    call_events.apply_call_event(s, "call_started", {"call_id": "call_overlap", "start_timestamp": start_ms})
+    ending.join(timeout=10)
+
+    s.expire_all()
+    status = s.execute(text("SELECT status FROM voice_calls WHERE call_id = 'call_overlap'")).scalar()
+    assert status == "ended"
+
+
 def test_call_ended_without_start_marks_failed(voice_workspace, new_session):
     from sqlalchemy import text
 
