@@ -11,7 +11,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const gate = vi.hoisted(() => vi.fn())
 
-vi.mock('@/lib/marketplace/cloud-install-gate', () => ({ cloudInstallGate: gate }))
+vi.mock('@/lib/marketplace/cloud-install-gate', () => ({
+  CLOUD_REVIEW_TOKEN_HEADER: 'X-Automatos-Cloud-Review-Token',
+  cloudInstallGate: gate,
+}))
 
 import { apiClient } from '@/lib/api-client'
 
@@ -91,6 +94,19 @@ describe('request() and the Cloud install gate', () => {
       method: 'POST', body: JSON.stringify({ plugin_id: 'plugin-1' }),
     }), apiClient)
     expect(gate).toHaveBeenNthCalledWith(2, '/api/workflow-recipes/install/12', expect.objectContaining({ method: 'POST' }), apiClient)
+  })
+
+  it('attaches X-Automatos-Cloud-Review-Token when the gate resolves a token, preserving auth and content headers', async () => {
+    const fetchMock = stubFetch()
+    apiClient.setClerkTokenGetter(async () => 'jwt-123')
+    gate.mockResolvedValue('payload.sig')
+
+    await apiClient.post(INSTALL_PATH, { ok: true })
+
+    const headers = fetchMock.mock.calls[0][1]?.headers as Record<string, string>
+    expect(headers['X-Automatos-Cloud-Review-Token']).toBe('payload.sig')
+    expect(headers['Authorization']).toBe('Bearer jwt-123')
+    expect(headers['Content-Type']).toBe('application/json')
   })
 
   it('sends nothing, and reads no token, when the gate refuses', async () => {

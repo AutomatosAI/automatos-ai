@@ -47,6 +47,7 @@ const CLOUD_DIR = path.resolve(__dirname, '..')
 
 const HEADER = {
   version: '1.2.0', syncedAt: '2026-10-30T10:00:00+00:00', trust: 'reviewed' as const, publisher: 'Cloud Publisher',
+  reviewToken: 'tok.sig',
 }
 
 const AGENT: AgentDisclosure = {
@@ -268,6 +269,16 @@ describe('Add and Close', () => {
 
     expect(onAdd).toHaveBeenCalledTimes(1)
     expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('disables Add when the disclosure response has no reviewToken', async () => {
+    const withoutToken = { ...AGENT, reviewToken: undefined }
+    const { onAdd } = await shown(withoutToken, 7)
+    const add = screen.getByTestId('cloud-disclosure-add')
+
+    expect(add).toBeDisabled()
+    fireEvent.click(add)
+    expect(onAdd).not.toHaveBeenCalled()
   })
 
   it('Close calls onClose and adds nothing', async () => {
