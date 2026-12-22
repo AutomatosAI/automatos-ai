@@ -813,13 +813,8 @@ class DeliverableService:
             # Table name is from a fixed allow-list above — safe to interpolate.
             with changes_to(self.db, target_table, id=deliverable_id):
                 self.db.execute(
-                    text(f"""
-                        UPDATE {target_table}
-                           SET deleted_at = NOW(), updated_at = NOW()
-                         WHERE id = :id
-                           AND workspace_id = :workspace_id
-                           AND deleted_at IS NULL
-                    """),
+                    text(f"UPDATE {target_table} SET deleted_at = NOW(), updated_at = NOW() "  # noqa: S608 — the list above
+                         "WHERE id = :id AND workspace_id = :workspace_id AND deleted_at IS NULL"),
                     {"id": deliverable_id, "workspace_id": str(self.workspace_id)},
                 )
             self.db.commit()

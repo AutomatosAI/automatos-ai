@@ -14,8 +14,9 @@ import pytest
 from sqlalchemy.orm import Session
 
 from api import (
-    blog, board_tasks, context_policy, document_generation, missions, personas, rooms, routing,
+    blog, board_tasks, context_policy, document_generation, missions, personas, rooms,
     socials, teams, workflows, workspace_files, workspace_skills,
+    workspaces,
 )
 from config import config
 from core.auth import hybrid, server_key_gate
@@ -49,6 +50,7 @@ FAMILIES = {
     "tasks": (board_tasks.router, [
         ("POST", "/api/v1/tasks", {"title": "Write to the bank", "description": PLANTED}, ["task:created"]),
         ("PATCH", "/api/v1/tasks/{id}", {"title": "Write to the other bank"}, ["task:updated"]),
+        ("PATCH", "/api/v1/tasks/{id}/status", {"status": "cancelled"}, ["task:updated"]),
         ("DELETE", "/api/v1/tasks/{id}", None, ["task:deleted"]),
     ]),
     "social plans": (socials.router, [
@@ -68,6 +70,10 @@ FAMILIES = {
         ("POST", "/api/workflows", {"name": "Invoices", "description": PLANTED}, ["workflow:created"]),
         ("PUT", "/api/workflows/{id}", {"name": "Bills"}, ["workflow:updated"]),
         ("DELETE", "/api/workflows/{id}", None, ["workflow:deleted"]),
+    ]),
+    "the workspace's Socials switch": (workspaces.router, [
+        ("PUT", "/api/workspaces/current/socials", {"socials": {"enabled": True}},
+         ["workspace:updated", "document_template:created"]),
     ]),
     "how a Mission is approved": (missions.router, [
         ("PUT", "/api/missions/approval-policy", {"policy": "full_auto"}, ["workspace:updated"]),
