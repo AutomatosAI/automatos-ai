@@ -18,7 +18,7 @@ services, or anything you run yourself.
 | Resource | What it does |
 |---|---|
 | Job `<release>-migrate` | A `pre-install`/`pre-upgrade` hook running `docker-entrypoint.sh migrate`: waits for PostgreSQL, builds an empty database, migrates, seeds, and (local edition) creates the workspace and operator. A failure fails the install or upgrade. |
-| Deployment `<release>-api` | The API. It starts uvicorn with `AUTOMATOS_SKIP_MIGRATIONS=true`, so the image's entrypoint runs no boot step and the Job is the only thing that changes the schema. **One replica**: the in-process schedulers use a per-container lock, so a second replica would run every scheduled job twice. |
+| Deployment `<release>-api` | The API. It starts uvicorn with `AUTOMATOS_SKIP_MIGRATIONS=true`, so the image's entrypoint runs no boot step and the Job is the only thing that changes the schema. One replica by default; see "More than one API replica" below. |
 | Deployment `<release>-frontend` | The web app: the edition's own image, `frontend.image` (local) or `frontend.enterpriseImage` (enterprise), as `edition.authEdition` names. |
 | Deployment `<release>-worker` | The workspace worker (Code Canvas runtime). One pod, `Recreate` strategy. It runs as uid 1000 with no capability, and nothing in the container can gain privileges (`allowPrivilegeEscalation: false`). It re-owns nothing: the storage must hand its volume over writable by the pod's group (`fsGroup: 1000`), and it stops with a message that says so when it cannot write the volume. |
 | StatefulSet and Service `<release>-qdrant` (off by default) | The memory store: one Qdrant, with a disk of its own, reached by the API on port 6333. See [The memory store](#the-memory-store). |
@@ -158,7 +158,7 @@ Every container's root file system is read-only, so what runs stays what was rel
 
 Each component's `readOnlyRootFilesystem` value turns it off for that component alone; the memory store has none. A path of your own in `config` (a temporary folder, a log file) has to be under one of these, or the API cannot write it.
 
-CI installs the chart into a kind cluster on every change to the chart (Markdown aside) or to an image's start-up (`.github/workflows/chart.yml`, `deploy/kind/strict.sh`), with the values in `deploy/kind/strict-values.yaml`, whose header lists what they turn on and what they do not exercise. The worker runs there in a namespace of its own, with a Secret of its own and the agent-files volume as two claims on one folder, as "The worker in a namespace of its own" below describes; the release's namespace and the worker's both enforce "restricted", and every pod must become ready. The worker must run as uid 1000 and write its volume, and the API must read what it wrote through its own claim. Every pod the release makes, the migration Job's included, must also be admitted by a second namespace that enforces "restricted", as a dry run, so a refusal names the pod and its violations. Every container and init container of those pods must set `readOnlyRootFilesystem: true` in its spec, and in the API, the web app and the worker, which keep running, a write to the root must fail. The memory store runs there too: it must run as uid 1000 with its root mounted read-only, answer the API's request with the API's key and refuse the same request without it, and, through the API's pod and with the key, create a collection, add a point, take a snapshot, list it, and delete the snapshot and the collection.
+CI installs the chart into a kind cluster on every change to the chart (Markdown aside) or to an image's start-up (`.github/workflows/chart.yml`, `deploy/kind/strict.sh`), with the values in `deploy/kind/strict-values.yaml`, whose header lists what they turn on and what they do not exercise. The worker runs there in a namespace of its own, with a Secret of its own and the agent-files volume as two claims on one folder, as "The worker in a namespace of its own" below describes; the release's namespace and the worker's both enforce "restricted", and every pod must become ready. The worker must run as uid 1000 and write its volume, and the API must read what it wrote through its own claim. Every pod the release makes, the migration Job's included, must also be admitted by a second namespace that enforces "restricted", as a dry run, so a refusal names the pod and its violations. Every container and init container of those pods must set `readOnlyRootFilesystem: true` in its spec, and in the API, the web app and the worker, which keep running, a write to the root must fail. The memory store runs there too: it must run as uid 1000 with its root mounted read-only, answer the API's request with the API's key and refuse the same request without it, and, through the API's pod and with the key, create a collection, add a point, take a snapshot, list it, and delete the snapshot and the collection. Then the API runs as two replicas ("More than one API replica" below).
 
 ## The enterprise edition
 
@@ -461,6 +461,28 @@ Rendering stops with a message on a combination that cannot work:
 - **Its disk is kept.** The claim, `storage-<fullname>-qdrant-0`, is made by the StatefulSet from its template, so it is not one of the release's objects and `helm uninstall` leaves it; the StatefulSet's own policy (`persistentVolumeClaimRetentionPolicy`, `Retain` when it is deleted or scaled down) keeps it too. An install under the same release name in the same namespace mounts it again. To remove it on purpose, after `helm uninstall`: `kubectl -n <namespace> delete pvc storage-<fullname>-qdrant-0`. Whether the disk behind it is then deleted is the storage class's reclaim policy.
 - **Its disk's settings are fixed.** A StatefulSet's claim template cannot change, so changing `qdrant.storage.size`, `.storageClass` or `.accessModes` after the first install makes the upgrade fail. Put the value back to upgrade. To grow the disk, expand the claim itself (`kubectl -n <namespace> patch pvc storage-<fullname>-qdrant-0`, where the storage class allows expansion) and leave `qdrant.storage.size` as it was. For a new class or access mode: take a snapshot, uninstall the store (`qdrant.enabled=false`), delete the claim, and turn it on again with the new values, then restore the snapshot (`docs/runbooks/DR-qdrant.md`).
 - **Turning it off.** `qdrant.enabled=false` removes the store's StatefulSet and Service and keeps its disk. The API goes back to `config.QDRANT_URL`, empty by default, so memory is then off.
+
+## More than one API replica
+
+Set `api.replicas` to 2 or more, with a data volume every replica can mount:
+
+```yaml
+api:
+  replicas: 2
+  data:
+    storageClass: <a class that offers ReadWriteMany>
+    accessModes: [ReadWriteMany]
+```
+
+Choose it at install: a claim's access modes can't change afterwards, and rendering stops for more than one replica on `ReadWriteOnce` or `ReadWriteOncePod`.
+
+- **Every replica answers requests and runs queued work.** One of them, the holder of a lock in PostgreSQL, also runs the schedules (heartbeats, Playbook schedules, missions) and polls the channels connected in polling mode. The others try the lock every `SCHEDULER_LEADER_CHECK_SECONDS` (5 by default), and one takes over when the holder goes: within seconds of a stopped pod, and in about a minute when its machine dies without closing the connection.
+- **Uploads, generated documents, templates and brand files are shared,** on the data volume. With `api.data.enabled=false` each replica has files the others can't open, so keep the volume on.
+- **Each replica keeps these to itself,** and loses them when its pod is replaced, as a single replica does: the clones of skill repositories added from Git (so a skill's extra files open, and its repository updates or rolls back, only on the replica that cloned it; its instructions are in the database), the SSH host keys it has seen, and the decision shadow log.
+- **Rate limits are counted in each process,** so two replicas allow up to twice the configured rate.
+- **Two messages sent to one chat at the same moment** wait for each other within a process only. On two replicas both can run at once, and the second may not have the first one's reply in front of it.
+
+CI installs one replica on shared storage, raises it to two, checks that each reads the other's files and that one runs the schedules, then kills that one and waits for the other to take over (`deploy/kind/strict.sh replicas`). It runs on one node, so it does not show the loss of a machine.
 
 ## Command isolation (sandbox runner)
 
