@@ -37,7 +37,7 @@
       "changed_by": "operator",
       "default": "60",
       "env": "APP_RATE_LIMIT_PER_MINUTE",
-      "help": "Requests a minute one address may make on each route; it applies once set here, or while the policy plane is on.",
+      "help": "Requests a minute one address may make on each route; it applies once set here, or while the policy plane enforces.",
       "key": "requests_per_minute",
       "label": "Requests a minute",
       "readers": [

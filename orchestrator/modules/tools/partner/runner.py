@@ -33,6 +33,7 @@ from types import SimpleNamespace
 from typing import Any, Awaitable, Callable, Dict, Mapping, Optional
 
 from modules.tools.execution.action_rows import to_a_connected_app
+from modules.tools.execution.policy_asks import asks_for, off_the_loop
 from modules.tools.partner import client, limits
 from modules.tools.partner.answer import refused, succeeded
 from modules.tools.partner.offer import granted_packs, module_state_for_pack, partner_tools_enabled
@@ -360,27 +361,24 @@ async def _resolved_for(executor: Any, call: Mapping[str, Any]) -> Optional[Reso
 
 
 def _confirmation_block_if_plane_inactive(action_def: Any, call: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
-    """Fail closed on ``requires_confirmation`` even when ``AUTOMATOS_POLICY_PLANE`` is off or shadow."""
+    """Fail closed on ``requires_confirmation`` while the policy plane does not ask for this tool (``policy_asks.asks_for``)."""
     if not getattr(action_def, "requires_confirmation", False):
         return None
     caller_ctx = call.get("caller_context") if isinstance(call.get("caller_context"), Mapping) else {}
     if caller_ctx.get("actor_type") == "user_direct":
         return None
-    from config import config
-
-    plane = str(getattr(config, "AUTOMATOS_POLICY_PLANE", "off") or "off").strip().lower()
-    if plane != "on":
-        return {
-            "success": False,
-            "error_code": "approval_required",
-            "requires_approval": True,
-            "tool": action_def.name,
-            "error": (
-                f"Action '{action_def.name}' requires human confirmation before execution "
-                "(policy plane is inactive; refusing to run unconfirmed external write)."
-            ),
-        }
-    return None
+    if asks_for(action_def):
+        return None
+    return {
+        "success": False,
+        "error_code": "approval_required",
+        "requires_approval": True,
+        "tool": action_def.name,
+        "error": (
+            f"Action '{action_def.name}' requires human confirmation before execution "
+            "(policy plane is inactive; refusing to run unconfirmed external write)."
+        ),
+    }
 
 
 async def _gated_run(executor: Any, resolved: Resolved, call: Mapping[str, Any]) -> Dict[str, Any]:
@@ -412,8 +410,8 @@ async def _gated_run(executor: Any, resolved: Resolved, call: Mapping[str, Any])
             blocked = (
                 executor._widget_gate(tool_name, parameters, trace)
                 or _confirmation_block_if_plane_inactive(action_def, call)
-                or executor._policy_gate_check(
-                    tool_name, parameters, agent_id=agent_id, workspace_id=workspace_id,
+                or await off_the_loop(
+                    executor._policy_gate_check, tool_name, parameters, agent_id=agent_id, workspace_id=workspace_id,
                     caller_context=call.get("caller_context"), trace=trace,
                 )
             )

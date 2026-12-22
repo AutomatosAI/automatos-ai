@@ -241,7 +241,7 @@ def test_lean_grant_for_exposes_read_only_partner_tools_by_default(monkeypatch):
 async def test_requires_confirmation_fails_closed_when_policy_plane_off(monkeypatch):
     pack = parse_pack(_minimal_v2_pack())
     resolved = runner.Resolved(pack.name, pack.tools[0], "ticketer_tickets", credential_id=9, is_v2=True)
-    monkeypatch.setattr(config, "AUTOMATOS_POLICY_PLANE", "off", raising=False)
+    monkeypatch.setattr(config, "POLICY_PLANE_MODE", "off")
     fake_exec = SimpleNamespace(
         _widget_gate=lambda *_a, **_k: None,
         _policy_gate_check=lambda *_a, **_k: None,

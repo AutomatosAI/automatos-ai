@@ -25,6 +25,7 @@ from urllib.parse import urlparse
 
 from modules.tools.discovery.action_registry import scoped_action_definition
 from modules.tools.execution.action_rows import to_a_connected_app
+from modules.tools.execution.policy_asks import asks_for, off_the_loop
 from modules.tools.mcp_out.client import MCPClientError, McpClient
 from modules.tools.mcp_out.policy import mcp_action_definition
 from modules.tools.mcp_out.registry import (
@@ -216,29 +217,24 @@ async def run_mcp_tool(
 
 
 def _confirmation_block_if_plane_inactive(action_def: Any, call: Mapping[str, Any]) -> Optional[Dict[str, Any]]:
-    """Fail closed on ``requires_confirmation`` when policy plane is off, shadow, or destructive-only."""
+    """Fail closed on ``requires_confirmation`` while the policy plane does not ask for this tool (``policy_asks.asks_for``)."""
     if not getattr(action_def, "requires_confirmation", False):
         return None
     caller_ctx = call.get("caller_context") if isinstance(call.get("caller_context"), Mapping) else {}
     if caller_ctx.get("actor_type") == "user_direct":
         return None
-    from config import config
-
-    plane = str(getattr(config, "AUTOMATOS_POLICY_PLANE", "off") or "off").strip().lower()
-    stage = str(getattr(config, "AUTOMATOS_POLICY_STAGE", "all") or "all").strip().lower()
-    bypassed_by_stage = stage == "destructive" and action_def.permission_level != "destructive"
-    if plane != "on" or bypassed_by_stage:
-        return {
-            "success": False,
-            "error_code": "approval_required",
-            "requires_approval": True,
-            "tool": action_def.name,
-            "error": (
-                f"MCP tool '{action_def.name}' requires human confirmation before execution "
-                "(policy plane is inactive for this tier; refusing unconfirmed remote call)."
-            ),
-        }
-    return None
+    if asks_for(action_def):
+        return None
+    return {
+        "success": False,
+        "error_code": "approval_required",
+        "requires_approval": True,
+        "tool": action_def.name,
+        "error": (
+            f"MCP tool '{action_def.name}' requires human confirmation before execution "
+            "(policy plane is inactive for this tier; refusing unconfirmed remote call)."
+        ),
+    }
 
 
 def _record_mcp_run_observability(
@@ -302,7 +298,8 @@ async def _gated_mcp_run(executor: Any, resolved: ResolvedMcpTool, call: Mapping
                 executor._widget_gate(tool_name, parameters, trace,
                                       server_key_cleared=_a_keys_turn_may_run(resolved, trace))
                 or _confirmation_block_if_plane_inactive(action_def, call)
-                or executor._policy_gate_check(
+                or await off_the_loop(
+                    executor._policy_gate_check,
                     tool_name,
                     parameters,
                     agent_id=call.get("agent_id"),

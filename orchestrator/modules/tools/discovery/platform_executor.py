@@ -575,17 +575,18 @@ class PlatformActionExecutor:
         (true for every workspace) — so ``admin_only`` never actually gated an
         agent. Under the policy plane this fallback is opt-in: it applies only
         when the workspace's explicit, default-OFF ``agents_inherit_admin``
-        policy is set (and there really is an admin/owner to inherit from).
+        policy is set (and there really is an admin/owner to inherit from), and
+        only while the plane enforces: its ``shadow`` stage watches and widens nothing.
 
-        F145: that policy is the ONLY inheritance path. With the plane off, or
+        F145: that policy is the ONLY inheritance path. With the plane not enforcing, or
         when the policy cannot be read, an agent acting for nobody is not an
         admin; the old plane-off fallback made it one in every workspace that
         has an owner or admin member.
         """
         try:
-            from modules.policy import policy_plane_enabled
+            from modules.policy import enforcement_active
 
-            if not policy_plane_enabled():
+            if not enforcement_active():
                 return False
             from modules.policy.policy_document import load_policy_document
 

@@ -72,6 +72,7 @@ def plane(monkeypatch):
     from config import config
 
     monkeypatch.setattr(config, "POLICY_PLANE_ENABLED", True)
+    monkeypatch.setattr(config, "POLICY_PLANE_MODE", "on")
     monkeypatch.setattr(config, "APP_RATE_LIMIT_PER_MINUTE", 2)
     monkeypatch.setattr(config, "SERVER_KEY_REQUESTS_PER_MINUTE", 5)
 
@@ -149,10 +150,12 @@ def test_a_valid_key_without_the_routes_scope_is_not_counted_as_a_failure(new_se
     assert not any(k.startswith(ip_limit.FAILED_KEY_BUCKET) for k in window.seen)
 
 
-def test_with_the_plane_off_nothing_here_runs(window, monkeypatch):
+@pytest.mark.parametrize("mode", ["off", "shadow"])
+def test_with_the_plane_not_enforcing_nothing_here_runs(window, monkeypatch, mode):
     from config import config
 
-    monkeypatch.setattr(config, "POLICY_PLANE_ENABLED", False)
+    monkeypatch.setattr(config, "POLICY_PLANE_ENABLED", mode != "off")
+    monkeypatch.setattr(config, "POLICY_PLANE_MODE", mode)
     ip_limit.limit_this_caller(_request())
     ip_limit.limit_failed_key(_request())
     assert window.seen == {}

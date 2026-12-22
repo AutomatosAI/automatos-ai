@@ -3,9 +3,9 @@
 * **Requests a minute from one address** (``api_rate_limiting.requests_per_minute``, environment
   twin ``APP_RATE_LIMIT_PER_MINUTE``): slowapi's limit on every route (``core.auth.app_rate_limit``),
   and the per-address limit the routes a server key reaches give their other callers
-  (``core.auth.server_key_ip_limit``). It applies while the policy plane is on, as it always has,
-  and on any install once a value is set on the Limits screen. With the plane off and nothing set
-  there, no request is limited.
+  (``core.auth.server_key_ip_limit``). It applies while the policy plane enforces (its
+  ``destructive`` and ``on`` stages), and on any install once a value is set on the Limits screen.
+  With the plane off or only watching (``shadow``) and nothing set there, no request is limited.
 * **Requests a minute for one server key** (``api_rate_limiting.server_key_requests_per_minute``,
   twin ``SERVER_KEY_REQUESTS_PER_MINUTE``): the ceiling every server key meets
   (``services.key_limits``); a key's own limit can only lower it.
@@ -139,17 +139,17 @@ def server_key_requests_per_minute() -> int:
     return _per_minute(SERVER_KEY_REQUESTS_KEY, int(config.SERVER_KEY_REQUESTS_PER_MINUTE))
 
 
-def plane_on() -> bool:
-    """Whether the policy plane is on (any stage but off)."""
-    from config import config
+def plane_enforces() -> bool:
+    """Whether the policy plane enforces. Its ``shadow`` stage only watches, so it limits no request."""
+    from modules.policy.flag import enforcement_active
 
-    return bool(getattr(config, "POLICY_PLANE_ENABLED", False))
+    return enforcement_active()
 
 
 def limit_applies() -> bool:
-    """Whether requests a minute from one address are limited now: while the policy plane is on, or
+    """Whether requests a minute from one address are limited now: while the policy plane enforces, or
     once a value is set on the screen (its kept row; no database read)."""
-    if plane_on():
+    if plane_enforces():
         return True
     from core.settings_register import resolver
 

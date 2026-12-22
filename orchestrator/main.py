@@ -976,7 +976,7 @@ from core.security.client_ip import TrustedClientAddressMiddleware  # noqa: E402
 app.add_middleware(TrustedClientAddressMiddleware)  # outermost so far: the widget limiter sees the caller
 
 # Requests a minute from one address (PRD-174 F040, PRD-293 US-202): slowapi, its number read on
-# every request; it limits while the policy plane is on or once a value is set on Limits.
+# every request; it limits while the policy plane enforces or once a value is set on Limits.
 from core.auth.app_rate_limit import install_app_rate_limit  # noqa: E402
 limiter = install_app_rate_limit(app)
 # PRD-261 A-07c: StepUpRequired renders Clerk's reverification body with clerk_error at the top level.

@@ -169,13 +169,17 @@ def test_governance_status_reports_flag_honestly(new_session, two_workspaces, mo
     _seed_audit(s, ws_a, action="policy:deny")
     s.commit()
 
-    monkeypatch.setattr(gov, "policy_plane_enabled", lambda: False)
+    monkeypatch.setattr(gov, "policy_plane_mode", lambda: "off")
     off = gov.get_status(ctx=_ctx(ws_a), db=s)
     assert off["policy_plane"]["enforcing"] is False, "an OFF plane reads OFF, loudly"
     assert off["audit"]["policy_verdicts"]["total"] == 1
     assert "by_status" in off["grants"]
 
-    monkeypatch.setattr(gov, "policy_plane_enabled", lambda: True)
-    on = gov.get_status(ctx=_ctx(ws_a), db=s)
-    assert on["policy_plane"]["enforcing"] is True
+    monkeypatch.setattr(gov, "policy_plane_mode", lambda: "shadow")
+    watching = gov.get_status(ctx=_ctx(ws_a), db=s)
+    assert watching["policy_plane"] == {"mode": "shadow", "enforcing": False}, "a watching plane never reads enforcing"
+
+    for mode in ("destructive", "on"):
+        monkeypatch.setattr(gov, "policy_plane_mode", lambda mode=mode: mode)
+        assert gov.get_status(ctx=_ctx(ws_a), db=s)["policy_plane"] == {"mode": mode, "enforcing": True}
     s.close()

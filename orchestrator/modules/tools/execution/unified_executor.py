@@ -36,7 +36,9 @@ from modules.tools.execution import exec_document
 from modules.tools.execution import exec_multimodal
 from modules.tools.execution import exec_workspace
 from modules.tools.execution.telemetry import fire_telemetry, fire_tool_gap
+from modules.tools.execution.composio_reads import read_level  # PRD-192: a connected app's read is a read
 from modules.tools.execution.params_text import decodes_nested_params, params_refusal_text
+from modules.tools.execution.policy_asks import AskedCall, off_the_loop, one_yes_per_call, settled  # PRD-192
 from modules.tools.execution.direct_contract import missing_on_a_direct_call  # PRD-256 US-006
 from modules.tools.execution.refusal_masking import is_callers, masked, masked_name  # PRD-287 US-502
 from modules.tools.execution.acting_agent import records_as_its_agent  # PRD-313 US-103
@@ -471,6 +473,9 @@ class UnifiedToolExecutor:
           blocking verdicts on the open classes.
         - ``on``          — enforce every blocking verdict.
 
+        An enforced ask runs on a person's yes, else raises its card
+        (``policy_asks.settled``).
+
         Fail posture on a plane fault (locked, PRD-192): under enforce modes the
         closed classes ⇒ **deny** errors-as-data (``policy_plane_error``);
         read/internal_write ⇒ proceed with the greppable ``[policy-fail-open]``
@@ -495,13 +500,15 @@ class UnifiedToolExecutor:
         effective_name, effective_params, is_composio = self._resolve_effective_call(
             tool_name, parameters
         )
+        if mode == "off":  # nothing is judged or blocked, but what an agent does is recorded (PRD-313 US-105)
+            note_start(self.db, effective_name, workspace_id=workspace_id, trace=trace, mode=mode,
+                       risk=self._classify_risk(effective_name, is_composio), is_composio=is_composio,
+                       caller_context=caller_context)
+            return None  # byte-for-byte the legacy per-router gates
         # Computed ONCE (best-effort): reused for the mode branch, the bus fire,
         # and the fault branch. None ⇒ unclassifiable ⇒ treated destructive.
-        risk = self._classify_risk(effective_name, is_composio)
-        if mode == "off":  # nothing is judged or blocked, but what an agent does is recorded (PRD-313 US-105)
-            note_start(self.db, effective_name, workspace_id=workspace_id, risk=risk, is_composio=is_composio,
-                       trace=trace, mode=mode, caller_context=caller_context)
-            return None  # byte-for-byte the legacy per-router gates
+        level = read_level(self.db, effective_name, parameters) if is_composio else None
+        risk = level or self._classify_risk(effective_name, is_composio)
 
         try:
             from modules.policy import PolicyGate, ToolCall, Decision
@@ -530,6 +537,7 @@ class UnifiedToolExecutor:
                     est_input_tokens=est_in,
                     est_output_tokens=est_out,
                     is_composio=is_composio,
+                    permission_level=level,
                 )
             )
 
@@ -570,7 +578,11 @@ class UnifiedToolExecutor:
                 "[tool-trace %s] policy plane %s '%s': %s",
                 trace, verdict.decision.value, effective_name, verdict.reason,
             )
-            return verdict_to_result(verdict, tool_name)
+            blocked = verdict_to_result(verdict, tool_name)
+            if verdict.decision is not Decision.ASK:
+                return blocked
+            return settled(AskedCall(self.db, workspace_id, agent_id, tool_name, parameters, effective_name,
+                                     effective_params, caller_context), blocked, risk)
         except Exception:
             return self._policy_fault_result(
                 tool_name, effective_name, effective_params, risk, mode,
@@ -901,6 +913,7 @@ class UnifiedToolExecutor:
     @reads_only_in_a_later_run  # PRD-289 §5.11: a room's later run runs only tools known to only read, first
     @platform_actions_only_in_a_check_in  # PRD-268 US-C02b: a check-in runs platform actions only
     @decodes_nested_params  # F321 (night 9b): params sent as JSON text run as the object they hold
+    @one_yes_per_call  # PRD-192: the yes the policy plane finds for a call is kept for that call alone
     @asks_before_a_send  # PRD-256 US-004: a Composio send from a person's chat waits for their click
     @says_why_it_refused  # P256-FIX-N17-10 (F449): its refusals carry the owner's reason
     @runs_telemetry_tools  # PRD-311 Wave 3: native read-only telemetry tools behind surface/RBAC/D7 gates
@@ -961,12 +974,13 @@ class UnifiedToolExecutor:
             # PRD-174 W4 — the single policy chokepoint. When the plane is ON,
             # EVERY tool call (platform, workspace, Composio, registry) is
             # evaluated by one typed gate HERE, so Composio/workspace/registry
-            # stop routing around the platform gate stack (F085/F060). A deny/ask
-            # returns errors-as-data the model can read and never executes.
+            # stop routing around the platform gate stack (F085/F060). A deny returns
+            # errors-as-data the model can read and never executes; an ask runs only
+            # on a person's yes (policy_asks).
             # Flag OFF ⇒ this block is a no-op and behaviour is byte-for-byte the
             # per-router gates below.
-            _policy_block = self._policy_gate_check(
-                tool_name, parameters, agent_id=agent_id,
+            _policy_block = await off_the_loop(
+                self._policy_gate_check, tool_name, parameters, agent_id=agent_id,
                 workspace_id=workspace_id, caller_context=caller_context, trace=trace,
             )
             if _policy_block is not None:

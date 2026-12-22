@@ -216,7 +216,28 @@ Sources: [orchestrator/modules/tools/execution/tool_grants.py:1-29](), [orchestr
 
 ## 4. Policy Plane Modes & Approval Grants API
 
-The supplied code shows a risk-classification seam: `_risk_class_for` delegates to `modules.policy.policy_document.classify_action` and applies a conservative fallback if classification fails. The excerpts do not provide the policy-plane mode definitions or their mode-specific decision logic, so this section does not characterize those modes. [orchestrator/modules/tools/execution/tool_grants.py:102-110]()
+`AUTOMATOS_POLICY_PLANE` sets the policy plane's stage. The order below is the rollout order, and each stage can be turned back to the one before it. [orchestrator/modules/policy/flag.py]()
+
+| Stage | What it does |
+|---|---|
+| `off` (the default) | Nothing is evaluated. Each router's own gates apply. |
+| `shadow` | Every tool call is judged and the verdict is recorded in the audit log. Nothing is blocked, asked about, limited or widened: a call answers as it does with the plane off. `python -m scripts.policy_shadow_report` reads what it recorded. |
+| `destructive` | Verdicts are enforced for the high-risk classes: destructive, external side effect and publish. The rest are recorded only. |
+| `on` | Every verdict is enforced. |
+
+While the plane enforces (`destructive` and `on`), the limit on requests a minute from one address also applies where nobody set one on **Settings → Limits**, and a workspace's "agents inherit admin" policy takes effect. [orchestrator/core/auth/request_limits.py](), [orchestrator/modules/tools/discovery/platform_executor.py]()
+
+**An enforced ask runs on a person's yes.** When the gate answers "ask" for a call it would block, `policy_asks.settled` decides what happens [orchestrator/modules/tools/execution/policy_asks.py]():
+
+*   A platform action that requires confirmation goes on to its own confirmation gate, which asks for it. Nobody is asked twice.
+*   A call a person already approved, with exactly these parameters, runs. The yes covers one run (a platform write keeps its yes until it expires), and a run that did nothing gives it back.
+*   Any other call raises one approval card. The click runs the call again, as the same agent.
+
+This is the same for connected apps, MCP servers and partner packs. An MCP or partner tool that requires confirmation is refused, with no card, while the plane does not enforce for its class. [orchestrator/modules/tools/mcp_out/runner.py](), [orchestrator/modules/tools/partner/runner.py]()
+
+**A connected app's read is a read.** A Composio action has no permission level of its own, so it counts as an external side effect unless it only reads. That is decided by the rule dashboards use, from the action's name and the provider's marks in the action cache; an action the cache does not hold under exactly that name never counts as a read. [orchestrator/modules/tools/execution/composio_reads.py](), [orchestrator/services/dashboards/feeds/read_rule.py]()
+
+A grant's risk class comes from `_risk_class_for`, which delegates to `modules.policy.policy_document.classify_action` and applies a conservative fallback if classification fails. [orchestrator/modules/tools/execution/tool_grants.py]()
 
 ### Grant lifecycle
 

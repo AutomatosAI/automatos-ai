@@ -1,6 +1,6 @@
 """The per-IP limit on the routes a server key reaches (PRD-274 Wave 1, §5.2).
 
-While the per-address limit applies (the policy plane is on, or a value is set on the Limits screen:
+While the per-address limit applies (the policy plane enforces, or a value is set on the Limits screen:
 ``core.auth.request_limits``), slowapi limits every route to that many requests a minute per client
 IP. A product's backend sends all its users' requests from one address, so on the routes
 a server key reaches, that limit would cut in long before the key's own ceiling
