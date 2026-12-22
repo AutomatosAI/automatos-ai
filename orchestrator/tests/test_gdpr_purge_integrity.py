@@ -20,6 +20,7 @@ Covers:
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace as NS
 from typing import Any, Dict, List
@@ -245,6 +246,7 @@ def test_audit_retention_handles_null_workspace_id_rows(monkeypatch):
     import core.workspaces.audit as audit_mod
 
     monkeypatch.setattr(audit_mod, "AuditService", _RecordingAuditService)
+    monkeypatch.setattr(audit_retention, "maintenance", lambda *_: nullcontext())
     db = _FakeRetentionDb()
     audit_retention.sweep_expired_audit_logs(db)
     assert [(row.kind, row.workspace_id, row.body["ids"]) for row in db.added] == [("rows_expired", None, [[101, 102]])]

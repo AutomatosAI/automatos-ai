@@ -5,10 +5,11 @@ retention may delete one that is past its time. Each says which it is for its ow
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from typing import Iterator
 
 from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 ERASURE, RETENTION = "erasure", "retention"
@@ -18,12 +19,19 @@ _SAY = text("SELECT set_config(:setting, :purpose, true)")
 
 @contextmanager
 def maintenance(db: Session, purpose: str) -> Iterator[None]:
-    """Everything ``db`` does inside is ``purpose``. It ends with the block, and with the transaction."""
+    """Everything ``db`` does inside is ``purpose``. It ends with the block, even one that fails, and with the
+    transaction: the next one on a pooled connection has no purpose."""
     if purpose not in (ERASURE, RETENTION):
         raise ValueError(f"audit_logs may be changed for {ERASURE} or {RETENTION}, not for {purpose!r}")
+    before = db.execute(text("SELECT current_setting(:setting, true)"), {"setting": SETTING}).scalar() or ""
     db.execute(_SAY, {"setting": SETTING, "purpose": purpose})
-    yield
-    db.execute(_SAY, {"setting": SETTING, "purpose": ""})  # after an error the rollback does this
+    try:
+        yield
+    except BaseException:
+        with suppress(SQLAlchemyError):  # a transaction that has failed takes no statement, and its end does this
+            db.execute(_SAY, {"setting": SETTING, "purpose": before})
+        raise
+    db.execute(_SAY, {"setting": SETTING, "purpose": before})
 
 
 __all__ = ["ERASURE", "RETENTION", "SETTING", "maintenance"]

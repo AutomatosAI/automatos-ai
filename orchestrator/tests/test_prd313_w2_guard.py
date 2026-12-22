@@ -93,10 +93,49 @@ def test_an_erasure_changes_only_what_can_point_to_a_person(db, world):
     db.rollback()
 
 
+@pytest.mark.parametrize("filled", [
+    "user_id = 999", "details = '{\"forged\": true}'", "resource_id = 'another'", "ip_address = '203.0.113.1'",
+])
+def test_an_erasure_empties_and_never_fills(db, world, filled):
+    with maintenance(db, ERASURE), pytest.raises(DBAPIError, match="it may empty"), db.begin_nested():
+        db.execute(text(f"UPDATE audit_logs SET {filled} WHERE workspace_id = CAST(:ws AS uuid)"), {"ws": world.workspace})
+    db.rollback()
+
+
+def test_an_erased_row_cannot_be_called_whole_again(db, world):
+    with maintenance(db, ERASURE):
+        db.execute(text("UPDATE audit_logs SET user_id = NULL, actor_erased = true WHERE workspace_id = CAST(:ws AS uuid)"),
+                   {"ws": world.workspace})
+        with pytest.raises(DBAPIError, match="it may empty"), db.begin_nested():
+            db.execute(text("UPDATE audit_logs SET actor_erased = false WHERE workspace_id = CAST(:ws AS uuid)"),
+                       {"ws": world.workspace})
+    db.rollback()
+
+
 def test_the_permission_ends_with_the_job(db, world):
+    deleting = EVERY_ROW["DELETE"].format(table="audit_logs")
     with maintenance(db, RETENTION):
         pass
-    _refused(db, EVERY_ROW["DELETE"].format(table="audit_logs"), ws=world.workspace)
+    _refused(db, deleting, ws=world.workspace)
+    with pytest.raises(ZeroDivisionError), maintenance(db, RETENTION):
+        raise ZeroDivisionError
+    _refused(db, deleting, ws=world.workspace)  # the same transaction goes on
+    with maintenance(db, ERASURE):
+        with maintenance(db, RETENTION):
+            pass
+        assert db.execute(text("SELECT current_setting('automatos.audit_maintenance')")).scalar() == ERASURE
+
+
+def test_the_permission_ends_with_the_transaction():
+    """On a pooled connection the next request must not find it."""
+    said = text("SELECT current_setting('automatos.audit_maintenance', true)")
+    with engine.connect() as conn:
+        block = maintenance(conn, RETENTION)
+        block.__enter__()
+        assert conn.execute(said).scalar() == RETENTION
+        conn.commit()  # inside the block, which no caller does: the setting must not outlive it
+        assert not conn.execute(said).scalar()
+        conn.rollback()
 
 
 def test_deleting_a_workspace_and_a_person_still_works(db, world):
