@@ -83,7 +83,8 @@ automatos dashboards try-feed --feed @feed.json --json
 automatos dashboards check --title "Orders" --document @orders.json --json
 DASHBOARD_ID=$(automatos dashboards create --title "Orders" --document @orders.json -q)
 automatos dashboards change "$DASHBOARD_ID" orders --kind line --width full
-BASE=$(automatos dashboards get "$DASHBOARD_ID" --json | jq -r .shown_version)
+automatos dashboards get "$DASHBOARD_ID" --json > shown.json
+BASE=$(jq -r .shown_version shown.json)
 automatos dashboards get "$DASHBOARD_ID" --document > orders.json
 automatos dashboards save "$DASHBOARD_ID" --document @orders.json --note "two more tiles" --base-version "$BASE"
 automatos dashboards delete "$DASHBOARD_ID" --wait
