@@ -1,6 +1,6 @@
 # PRD-314: Add to Slack in one click
 
-**Status:** In build, 22 Dec 2026. The owner approved building it; the decisions in §8 are built as recommended and stand unless he changes them.
+**Status:** Built, 22 Dec 2026; not yet tried with a real Slack app (§7). The owner approved building it; the decisions in §8 are built as recommended and stand unless he changes them.
 **Grounded on:** `main @ 7f8696b9a`. **Type:** Extension of the Slack channel (PRD-55, PRD-008-A.4).
 **Takes over:** the Slack item in PRD-304 §5.2.4. WhatsApp, Discord and Telegram stay there.
 
@@ -39,17 +39,21 @@ Pressing Cancel in Slack returns them to Channels with a plain message and nothi
 - The state is random, single-use, lasts 10 minutes, and is bound to the workspace and the person. The redirect address is an exact match built from `FRONTEND_URL`.
 - The code is exchanged at `oauth.v2.access`. The answer is validated, including `app_id`, `team.id` and the granted scopes, before anything is saved.
 - The bot token is saved encrypted. It is never returned, logged or put in an error.
+- **Where Automatos's own messages go** (notifications, questions): a direct message to the person who pressed Allow, whom Slack names in its answer (`authed_user.id`). Slack takes a person's id as the `channel` of `chat.postMessage` with `chat:write`, so no other scope is needed. A `default_channel` an admin sets wins. A message sent to the bot never changes it. If Slack names nobody, there is no default until an admin sets one.
 - **Scopes:** `app_mentions:read`, `chat:write`, `im:history`, `files:read`. Automatos reads only messages that mention it and direct messages, never whole channels.
 
 ### 4.3 Receiving
 - One address for the shared app: `POST /api/webhooks/slack/events`. The signature is checked with `SLACK_SIGNING_SECRET` over the raw body before the body is parsed, including for Slack's address check.
 - The Slack team id selects the connection, and so the workspace. An unknown team gets a 200 and nothing runs.
 - Slack expects an answer within 3 seconds, so the route acknowledges at once and the work runs after. Slack's retries are dropped by `event_id`.
+- The work is a durable job (PRD-276, kind `slack.event`), keyed by `event_id`, so a retry is dropped for as long as finished jobs are kept (`JOBS_RETENTION_DAYS`, 7 days). It needs `JOBS_ENABLED` and a process with the `worker` role, both on by default. The event is saved before Slack is answered; if it cannot be saved, the answer is a 500 and Slack sends it again.
+- **If the process restarts:** a message still waiting is run by the next worker. A message being worked on is not run a second time, because its agent may already have acted: the person is asked, in the thread, to send it again. The message's text is removed from the job when it ends.
+- Slack puts a message's words in its text, its blocks or its attachments (a forwarded message is one). All of them are read in one place, before the message is queued, and only the result is kept: what the trust gate reads is exactly what the agent is given. An event with no words and no file is not queued.
 - After that, the message takes the path every Slack message takes today: trust gate, routing, reply in the thread. The common part of `webhooks.py` is extracted and called by both routes, not copied.
 - The bot's own messages and other bots' are ignored.
 
 ### 4.4 One Slack workspace, one Automatos workspace
-A Slack team is connected to one Automatos workspace at a time, held by a unique index. A second attempt is refused with a message that does not name the other workspace. Reconnecting from the same workspace updates the row and keeps its default agent and trust setting.
+A Slack team is connected to one Automatos workspace at a time, held by a unique index. A second attempt is refused with a message that does not name the other workspace; its new token is not revoked, because Slack gives one team one bot token and revoking it would break the first connection. Reconnecting from the same workspace updates the row and keeps its default agent, trust setting and default channel. A disconnected row used for a different Slack team keeps only its default agent.
 
 ### 4.5 Disconnecting
 - Disconnecting in Automatos revokes the token at Slack (`auth.revoke`) and removes the row. If Slack cannot be reached, the row is still removed and the person is told how to remove the app in Slack.
@@ -58,6 +62,7 @@ A Slack team is connected to one Automatos workspace at a time, held by a unique
 ## 5. Security rules
 
 - A new connection starts at the trust gate's strict setting, as every channel does.
+- A message with only a file is held unless the connection allows everything: a file's name is not the message.
 - No request changes a workspace on an unverified body. Verification fails closed when the signing secret is missing.
 - Queries are scoped to the workspace, except the one lookup by Slack team id, which happens only after the signature is verified.
 - Connecting and disconnecting are audited, without the token.
@@ -68,7 +73,7 @@ A runbook, `docs/runbooks/slack-app.md`, holds a paste-ready app manifest and th
 
 ## 7. Done when
 
-- Backend tests cover: button hidden without settings; state reuse, expiry, another person and another workspace; Slack refusing the code; missing scopes; the token encrypted at rest and absent from responses and logs; a bad, missing or stale signature; an unknown team; a duplicate event; the 3-second acknowledgement; bot messages ignored; a second workspace refused; reconnect keeping its settings; both disconnect paths; server-key refusal and step-up.
+- Backend tests cover: button hidden without settings; state reuse, expiry, another person and another workspace; Slack refusing the code; missing scopes; the token encrypted at rest and absent from responses and logs; a bad, missing or stale signature; an unknown team; a duplicate event; the 3-second acknowledgement; bot messages ignored; a second workspace refused; reconnect keeping its settings; both disconnect paths; server-key refusal and step-up; words in the text, blocks and attachments, and file-only and empty messages, in strict and allow-all; an inbound message never changing where Automatos's own messages go.
 - The existing pasted-token Slack tests pass unchanged.
 - Frontend tests cover the button, the return page's success, cancel and failure, and the disconnected state.
 - **Needs the real Slack app:** one connection, one mention answered in a thread, and one disconnect. The pull request says plainly if that has not been done.
