@@ -510,7 +510,7 @@ def test_an_admin_checks_their_own_log_and_leaves_a_row(world, sealed):
     assert first.user_id == world.person and second.details["with_anchor"] is False
 
 
-def test_the_operator_checks_every_log_from_the_command_line(db, world, sealed, tmp_path, capsys):
+def test_the_operator_checks_every_log_from_the_command_line(db, world, sealed, tmp_path, capsys, caplog):
     saved = tmp_path / "anchor.json"
     assert check_audit_log.main(["--workspace", world.workspace, "--save-anchor", str(saved)]) == 0
     assert world.workspace in {chain["workspace_id"] for chain in json.loads(saved.read_text())["chains"]}
@@ -525,7 +525,8 @@ def test_the_operator_checks_every_log_from_the_command_line(db, world, sealed, 
     for given in ("{}", "null", "[", '{"version": "automatos-audit-anchor-1", "chains": [], "key_id": [], "signature": ""}'):
         saved.write_text(given)
         assert check_audit_log.main(["--anchor", str(saved)]) == 2
-        assert "could not check" in capsys.readouterr().err
+        assert "could not check" in caplog.text
+        caplog.clear()
 
 
 def test_the_operators_check_says_when_it_could_not_look(db, world, sealed, monkeypatch, tmp_path, capsys):

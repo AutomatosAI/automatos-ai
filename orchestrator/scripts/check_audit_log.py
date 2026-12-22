@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import sys
 import uuid
 from pathlib import Path
@@ -53,8 +54,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     given = parser.parse_args(argv)
     try:
         return _run(given)
-    except Exception as error:  # whatever it is, exit code 1 is only for a log that is not intact
-        print(f"could not check: {type(error).__name__}: {error}", file=sys.stderr)
+    except Exception:  # whatever it is, exit code 1 is only for a log that is not intact
+        logging.getLogger(__name__).exception("could not check")
         return NOT_CHECKED
 
 
