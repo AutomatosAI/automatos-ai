@@ -25,8 +25,9 @@ LOCK_TIMEOUT_MS = 3000
 _TEXT_COLUMNS = ("actor_type", "action", "resource_type", "resource_id", "resource_name", "ip_address", "user_agent")
 
 
-# Whether the workspace exists, and the time as the column's own default gives it: the start of the transaction.
-_WHERE_AND_WHEN = "SELECT EXISTS (SELECT 1 FROM workspaces WHERE id = CAST({} AS uuid)), LOCALTIMESTAMP"
+# Whether the workspace exists, and when the transaction started. In UTC, as the column is read: its own default is in
+# the session's time zone, which is another one where the database's server is set to its own.
+_WHERE_AND_WHEN = "SELECT EXISTS (SELECT 1 FROM workspaces WHERE id = CAST({} AS uuid)), now() AT TIME ZONE 'UTC'"
 
 
 class AuditLog(Base):
