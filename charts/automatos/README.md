@@ -543,6 +543,45 @@ install, pin one build instead, and the chart pulls it `IfNotPresent`:
   stamps the chart's `appVersion`, the tag every component uses when its own tag
   and digest are empty.
 
+## Troubleshooting
+
+### Ubuntu 26.04 (k3s / containerd): PostgreSQL cannot start (`Permission denied` in `gosu`/`pg_ctl`)
+
+On Ubuntu 26.04 with `kernel.apparmor_restrict_unprivileged_unconfined=1`,
+containerd stacks the AppArmor label (`cri-containerd.apparmor.d//&unconfined`),
+which can prevent processes inside a k3s container from signalling each other.
+PostgreSQL then fails to start with `Permission denied` from `gosu` or `pg_ctl`,
+while Redis and MinIO report healthy.
+
+> This was observed on **k3s (containerd) on Ubuntu 26.04.1** and has **not**
+> been confirmed for Docker Compose on Ubuntu 26.04.
+
+**Diagnose:**
+
+```bash
+kubectl exec <pod> -- cat /proc/1/attr/current
+kubectl exec <pod> -- sh -c 'sleep 100 & kill $!'
+```
+
+If `/proc/1/attr/current` shows `cri-containerd.apparmor.d//&unconfined` and
+`kill` fails with `Permission denied`, this AppArmor restriction is the cause.
+
+**Workaround (host-wide):**
+
+```bash
+echo 'kernel.apparmor_restrict_unprivileged_unconfined = 0' | sudo tee /etc/sysctl.d/90-k3s-apparmor.conf
+sudo sysctl -p /etc/sysctl.d/90-k3s-apparmor.conf
+```
+
+Then recreate the affected pods so they start under the updated sysctl.
+
+> **Security note:** Setting
+> `kernel.apparmor_restrict_unprivileged_unconfined = 0` relaxes a **host-wide**
+> Ubuntu hardening control. A container-scoped alternative is setting
+> `securityContext.appArmorProfile: {type: Unconfined}` on the affected pod or
+> container spec (the Automatos Helm chart does not currently expose a value for
+> this field).
+
 ## Tests
 
 - **Unit tests, no cluster:** `helm unittest charts/automatos` (the

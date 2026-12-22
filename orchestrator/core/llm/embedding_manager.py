@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Optional, List, Tuple
 
 from core.loop_scoped_clients import adopt
+from core.observability.genai import traced_embedding_call
 from . import own_server_embeddings
 from .embed_once import embed_once
 from .embedding_options import LOCAL_EMBEDDER_MISSING, local_embedder_installed
@@ -332,6 +333,10 @@ class EmbeddingManager:
             self._load_provider()
             self._provider_loaded = True
     
+    @traced_embedding_call
+    async def _call_provider_embedding(self, text: str) -> List[float]:
+        return await self.provider.generate_embedding(text)
+
     async def generate_embedding(self, text: str) -> List[float]:
         """
         Generate embedding for text using configured provider.
@@ -349,7 +354,7 @@ class EmbeddingManager:
         
         # Inside a chat turn's scope (TURN_EMBED_ONCE) a repeat of the same text is answered
         # from the turn's memo; with no scope open this is the provider's call, as before.
-        return await embed_once(self._model_key(), text, self.provider.generate_embedding)
+        return await embed_once(self._model_key(), text, self._call_provider_embedding)
 
     def space_key(self) -> str:
         """What the vectors this manager makes are, for a cache to key them by: the provider, its
@@ -367,6 +372,10 @@ class EmbeddingManager:
         dimension = getattr(provider_config, "dimension", None)
         return f"{type(self.provider).__name__}:{model}:{dimension}"
 
+    @traced_embedding_call
+    def _call_provider_embedding_sync(self, text: str) -> List[float]:
+        return self.provider.generate_embedding_sync(text)
+
     def generate_embedding_sync(self, text: str) -> List[float]:
         """
         Generate embedding for text (synchronous).
@@ -382,7 +391,7 @@ class EmbeddingManager:
         if self.provider is None:
             raise ValueError("Embedding provider not initialized")
         
-        return self.provider.generate_embedding_sync(text)
+        return self._call_provider_embedding_sync(text)
     
     async def generate_embeddings_batch(
         self,
@@ -419,7 +428,7 @@ class EmbeddingManager:
 
         async def embed_one(idx: int, text: str):
             async with semaphore:
-                results[idx] = await self.provider.generate_embedding(text)
+                results[idx] = await self._call_provider_embedding(text)
 
         tasks = [embed_one(i, t) for i, t in enumerate(texts)]
         await asyncio.gather(*tasks)

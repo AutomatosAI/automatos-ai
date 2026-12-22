@@ -106,7 +106,7 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = Object.freeze([
     line: 'Talking to Auto out loud.' },
   { id: 'socials', group: 'connections', label: 'Socials', icon: 'share', ...MANAGED, edition: 'all',
     line: 'Posting to social networks from this workspace.' },
-  { id: 'api-keys', group: 'developer', label: 'API keys', icon: 'key-square', ...MANAGERS_ONLY, edition: 'developer',
+  { id: 'api-keys', group: 'developer', label: 'API keys', icon: 'key-square', ...MANAGERS_ONLY, edition: 'all',
     line: 'Keys for the widget and for your own product’s backend.' },
   { id: 'webhooks', group: 'developer', label: 'Webhooks', icon: 'webhook', ...MANAGERS_ONLY, edition: 'developer',
     line: 'The address other services send this workspace’s events to.' },
@@ -155,7 +155,7 @@ export interface SettingsEdition {
   readonly sessionMode: boolean
   /** The install calls Automatos Cloud's Sync; whether the Sync is on is `SettingsHostedServices`. */
   readonly cloudSync: boolean
-  /** The Developer group: API keys, Webhooks, Widget (D20). */
+  /** Webhooks and Widget (D20). API keys is on every edition (22 Dec 2026). */
   readonly developer: boolean
   readonly multiPerson: boolean
   readonly profileEditable: boolean

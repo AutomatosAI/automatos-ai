@@ -503,7 +503,7 @@ def test_a_key_that_is_no_sources_is_still_refused_as_a_feeds_unknown_key():
     with pytest.raises(FeedRefused) as refused:
         checked_feed("orders", {"source": {"kind": KIND_AUTOMATOS, "read": "board.stats"}, "shape": SHAPE,
                                 "title": "Orders"})
-    assert "which a feed does not have: use source, shape and every" in refused.value.message
+    assert "which a feed does not have: use source, shape, every, thresholds and alert" in refused.value.message
 
 
 def test_the_trials_feed_description_spells_the_forms_every_and_field_paths(monkeypatch):

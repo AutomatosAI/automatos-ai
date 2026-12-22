@@ -920,8 +920,28 @@ builds every client) and the compose stack points it at MinIO:
   change `MINIO_PORT`, set `S3_PUBLIC_ENDPOINT_URL` to the new host port in
   `envs/api.local`, or those links will not resolve.
 - The MinIO console is at **http://localhost:9001** (`MINIO_ROOT_USER` /
-  `MINIO_ROOT_PASSWORD`). Change both in `.env` before exposing the machine
-  to anyone else.
+  `MINIO_ROOT_PASSWORD`). Change both in `.env` before exposing the machine or
+  publishing MinIO behind a proxy (phone pairing does **not** protect the MinIO
+  port). To rotate them on an already-started install without wiping
+  `minio_data`: set new values (MinIO requires a username of at least 3
+  characters and a password of at least 8 characters, e.g.
+  `openssl rand -hex 24`) in `.env` — keeping `MINIO_ROOT_USER` unchanged and
+  rotating only `MINIO_ROOT_PASSWORD` avoids orphaning custom IAM users or
+  service accounts if any were created (stock compose uses root credentials
+  only) — and update `S3_ACCESS_KEY_ID` / `S3_SECRET_ACCESS_KEY` if you set
+  those separately, then recreate both containers
+  (`docker compose up -d minio backend`, or `make up`). MinIO reads
+  `MINIO_ROOT_USER` and `MINIO_ROOT_PASSWORD` on every start, and `backend`
+  reads them into `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY`
+  (`docker-compose.yml`). Changing `NEXT_PUBLIC_MEDIA_ORIGINS` also requires
+  `make up` to rebuild the frontend with the updated CSP. Previously issued
+  presigned URLs signed with the old credentials stop working, and open console
+  sessions are signed out. Verify that the new credentials actually work (`GET
+  /health` does not check MinIO credentials):
+
+  ```bash
+  docker compose exec -T minio sh -c 'mc alias set check http://localhost:9000 "$MINIO_ROOT_USER" "$MINIO_ROOT_PASSWORD" && mc ls check'
+  ```
 
 **Real S3 instead of MinIO.** In `.env` set `S3_ENDPOINT_URL=` (empty — compose
 treats an empty value as "no custom endpoint") plus `S3_ACCESS_KEY_ID`,
@@ -1858,8 +1878,11 @@ the backend from starting.
 
 **The settings.** `.env` reaches only the variables compose names; `envs/api.local`
 reaches every backend setting (§3, *Where configuration lives*). `.env.example`
-lists only `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_WS_URL`: change those two lines,
-and add the others yourself.
+lists `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL`, and commented
+`MINIO_ROOT_USER` / `MINIO_ROOT_PASSWORD` lines: update those, and add the
+others yourself. You only need to publish MinIO if you open presigned
+Deliverable or media links from a phone or remote browser (with Tailscale, it
+stays on your tailnet rather than the public internet).
 
 | Setting | File | What it does for a phone |
 |---|---|---|
@@ -1868,6 +1891,9 @@ and add the others yourself.
 | `FRONTEND_URL` | `envs/api.local` | The web app's address: the host of every pairing link, and `web_url` in discovery. The default is `http://localhost:3000`. |
 | `CORS_ALLOW_ORIGINS` | `envs/api.local` | Add the web app's address, for browsers on other machines. The phone does not need it. |
 | `NEXT_PUBLIC_API_URL`, `NEXT_PUBLIC_WS_URL` | `.env` | The API address the web app uses in a browser. `make up` builds the web app here when they change (§1b). The phone does not read them. |
+| `S3_PUBLIC_ENDPOINT_URL` | `envs/api.local` | The public HTTPS origin of MinIO used to sign presigned Deliverable and media links (default `http://localhost:9000` in `envs/api.defaults`). Without this, links sent to a phone or remote browser point at `localhost:9000` and fail. Reverse proxies must leave the `Host` header unchanged so SigV4 signatures validate (§6). |
+| `NEXT_PUBLIC_MEDIA_ORIGINS` | `.env` | Must match `S3_PUBLIC_ENDPOINT_URL` (bare origin, no trailing slash). Baked into the frontend's Content Security Policy (`img-src` and `media-src`) at **build time** (`frontend/csp-sources.js`), so changing it causes `make up` to build the web app locally under a `local-<sha7>` tag instead of pulling the prebuilt image (§1b). |
+| `MINIO_ROOT_USER`, `MINIO_ROOT_PASSWORD` | `.env` | MinIO's root credentials (defaults `minioadmin` / `minioadmin`). **Change both before exposing MinIO**: `LOCAL_REMOTE_ACCESS=paired` protects the API and web app only, not the MinIO port. See §6 for rotating them on an already-started install. |
 | `API_PUBLISH_ADDRESS`, `WEB_PUBLISH_ADDRESS` | `.env` | Publish only the API and the web app beyond `127.0.0.1`. You need them only when the proxy runs on another machine, or on a plain home network (below). Leave `BIND_ADDRESS` unset, so the datastores stay on `127.0.0.1`. |
 
 **The address the phone types.** The phone's **Server address** is the API's
@@ -1889,25 +1915,38 @@ it, and nothing is published.
 1. Install Tailscale on this machine and on the phone, signed in to the same
    tailnet. `tailscale serve` needs MagicDNS and HTTPS certificates turned on for
    the tailnet.
-2. Serve the web app and the API from this machine (use your `FRONTEND_PORT` and
-   `API_PORT` if you changed them):
+2. Serve the web app, the API, and MinIO from this machine (use your
+   `FRONTEND_PORT`, `API_PORT`, and `MINIO_PORT` if you changed them):
    ```bash
-   tailscale serve --bg 3000                # the web app: https://<machine>.<tailnet>.ts.net
-   tailscale serve --bg --https=8443 8000   # the API:     https://<machine>.<tailnet>.ts.net:8443
+   tailscale serve --bg 3000                                   # the web app: https://<machine>.<tailnet>.ts.net
+   tailscale serve --bg --https=8443 8000                      # the API:     https://<machine>.<tailnet>.ts.net:8443
+   tailscale serve --bg --https=10000 http://127.0.0.1:9000    # MinIO:       https://<machine>.<tailnet>.ts.net:10000
    ```
-3. In `.env`:
+   Leave `MINIO_CONSOLE_PORT` (`9001`) unexposed. MinIO stays bound to
+   `127.0.0.1` and is only reached through `tailscale serve`.
+3. **Change the default MinIO credentials first.** Phone pairing does **not**
+   protect port `10000`, so never expose MinIO with `minioadmin` /
+   `minioadmin`. In `.env`:
    ```bash
    LOCAL_REMOTE_ACCESS=paired
    NEXT_PUBLIC_API_URL=https://<machine>.<tailnet>.ts.net:8443
    NEXT_PUBLIC_WS_URL=wss://<machine>.<tailnet>.ts.net:8443/ws
+   NEXT_PUBLIC_MEDIA_ORIGINS=https://<machine>.<tailnet>.ts.net:10000
+   MINIO_ROOT_USER=<new-user-at-least-3-chars>
+   MINIO_ROOT_PASSWORD=<strong-random-password-at-least-8-chars>
    ```
    and in `envs/api.local`:
    ```bash
    PUBLIC_API_HOST=<machine>.<tailnet>.ts.net:8443
    FRONTEND_URL=https://<machine>.<tailnet>.ts.net
    CORS_ALLOW_ORIGINS=https://<machine>.<tailnet>.ts.net,http://localhost:3000
+   S3_PUBLIC_ENDPOINT_URL=https://<machine>.<tailnet>.ts.net:10000
    ```
-   Then `make up`.
+   Then `make up`. Because `NEXT_PUBLIC_MEDIA_ORIGINS` is baked into the web app
+   at build time, `make up` builds the frontend locally under a `local-<sha7>`
+   tag instead of pulling the prebuilt image (§1b), and recreates `minio` and
+   `backend` with the new credentials (see §6 for rotating credentials on an
+   already-started install).
 4. Publish nothing. `tailscale serve` reaches the ports on `127.0.0.1`.
 
 The phone's Server address is `https://<machine>.<tailnet>.ts.net:8443`. Use
@@ -1918,13 +1957,15 @@ The phone's Server address is `https://<machine>.<tailnet>.ts.net:8443`. Use
 For phones that are not on a tailnet. The web app and the API are then on the
 internet, and paired mode is what refuses everyone without a paired device.
 
-1. Make two names under your domain, both pointing at this machine: one for the
-   web app (`studio.example.com` below) and one for the API (`api.example.com`).
+1. Make three names under your domain, all pointing at this machine: one for
+   the web app (`studio.example.com` below), one for the API (`api.example.com`),
+   and one for MinIO (`files.example.com`).
    Ports 80 and 443 must reach Caddy, which uses them to get its certificates and
    serve them. Give the API a name of its own: the web app has its own
    `/api/chat` and `/api/themes/files` routes, so one name split by path sends some
    of the phone's calls to the wrong server.
-2. Caddy on this machine fetches the certificates itself:
+2. Caddy on this machine fetches the certificates itself (and passes the `Host`
+   header through unchanged, which presigned S3 URLs require):
    ```
    studio.example.com {
        reverse_proxy 127.0.0.1:3000
@@ -1932,20 +1973,33 @@ internet, and paired mode is what refuses everyone without a paired device.
    api.example.com {
        reverse_proxy 127.0.0.1:8000
    }
+   files.example.com {
+       reverse_proxy 127.0.0.1:9000
+   }
    ```
-3. In `.env`:
+   Leave `MINIO_CONSOLE_PORT` (`9001`) unexposed.
+3. **Change the default MinIO credentials first.** Phone pairing does **not**
+   protect `files.example.com`, so never expose MinIO with `minioadmin` /
+   `minioadmin`. In `.env`:
    ```bash
    LOCAL_REMOTE_ACCESS=paired
    NEXT_PUBLIC_API_URL=https://api.example.com
    NEXT_PUBLIC_WS_URL=wss://api.example.com/ws
+   NEXT_PUBLIC_MEDIA_ORIGINS=https://files.example.com
+   MINIO_ROOT_USER=<new-user-at-least-3-chars>
+   MINIO_ROOT_PASSWORD=<strong-random-password-at-least-8-chars>
    ```
    and in `envs/api.local`:
    ```bash
    PUBLIC_API_HOST=api.example.com
    FRONTEND_URL=https://studio.example.com
    CORS_ALLOW_ORIGINS=https://studio.example.com,http://localhost:3000
+   S3_PUBLIC_ENDPOINT_URL=https://files.example.com
    ```
-   Then `make up`.
+   Then `make up`. Because `NEXT_PUBLIC_MEDIA_ORIGINS` is baked into the web app
+   at build time, `make up` builds the frontend locally under a `local-<sha7>`
+   tag (§1b), and recreates `minio` and `backend` with the new credentials (see
+   §6 for rotating credentials on an already-started install).
 4. With Caddy on this machine, publish nothing: it reaches the ports on
    `127.0.0.1`. With Caddy on another machine, set `API_PUBLISH_ADDRESS` and
    `WEB_PUBLISH_ADDRESS` to this machine's address on the network between them,
@@ -2131,6 +2185,11 @@ ones.
 - **Plain http over the internet.** The app refuses `http://` to any address
   outside a home network, and a browser on plain http sends its device token
   unencrypted. Use one of the two https setups.
+- **Exposing MinIO with the default `minioadmin` / `minioadmin` credentials.**
+  `LOCAL_REMOTE_ACCESS=paired` protects the API and the web app, not the object
+  store port (`:10000` / `files.example.com`). Rotate `MINIO_ROOT_USER` and
+  `MINIO_ROOT_PASSWORD` in `.env` before putting a proxy in front of MinIO (§6),
+  and keep the MinIO console (`9001`) on `127.0.0.1`.
 - **`BIND_ADDRESS=0.0.0.0` for a phone.** It publishes Postgres, Redis, MinIO and
   every other port too. A phone needs only the API. Publish only the API and the
   web app, and only when the proxy is on another machine, or on a plain home
@@ -2185,6 +2244,13 @@ this machine".** Set `paired` (this section), or publish on `127.0.0.1` again.
 
 **The console says "This install runs LOCAL_REMOTE_ACCESS=off…"** (exit 2). The
 script mints codes only in paired mode. Its message says how to turn it on.
+
+**Deliverable previews or media links fail on the phone (or point at
+`localhost:9000`).** Set `S3_PUBLIC_ENDPOINT_URL` in `envs/api.local` and
+`NEXT_PUBLIC_MEDIA_ORIGINS` in `.env` to the published MinIO HTTPS origin
+(no trailing slash), proxy `127.0.0.1:9000` with `tailscale serve` or Caddy
+leaving the `Host` header unchanged, and run `make up` so the web app rebuilds
+with the updated CSP and the backend signs links against the public URL.
 
 ---
 

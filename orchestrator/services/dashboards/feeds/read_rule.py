@@ -38,6 +38,11 @@ provider marks it read-only and its last word is ``report`` or ``reports``. Only
 is generated, exported or downloaded (``ACT_WORDS``) may leave a file behind each time the timer asks, and is refused;
 so is one whose first word says it is made, kept or sent (``REPORT_MAKING_WORDS``: ``ACME_EMAIL_REPORT``).
 
+Named reads (22 Dec 2026, the maintainer's decision): an action this rule would refuse by its name alone, but that
+reads, may be named in ``NAMED_READS``. It still passes checks 1 and 2 first, so a change mark or a change verb refuses
+it as any other. The first is ``TWITTER_USER_LOOKUP_ME``, the X account's own profile and its figures (followers,
+posts): no read word comes first and its last word is ``me``.
+
 A noun does not refuse a name: ``ACME_LIST_ORDERS`` and ``ACME_LIST_CHARGES`` read. So this rule has its own list
 of verbs, and never refuses by the lists core's send rules use (``modules/tools/discovery/send_words.py``), which
 hold nouns such as ``orders`` and ``charges`` on purpose. ``download`` is not a read word here: a download fetches a
@@ -79,6 +84,8 @@ REPORT_MAKING_WORDS = frozenset({
     "save", "email", "mail", "file", "request", "queue", "order", "store", "record", "log", "make", "build", "produce",
     "prepare", "deliver", "draft", "compose", "commission",
 })
+# Actions that read whose name this rule cannot tell from (22 Dec 2026), as the provider writes them, upper case.
+NAMED_READS = frozenset({"TWITTER_USER_LOOKUP_ME"})
 # Check 3, the read mark's path only: the closed list of words that say an action does something (14 Dec 2026).
 ACT_WORDS = frozenset({
     "execute", "run", "trigger", "post", "reply", "forward", "share", "submit", "start", "stop", "enable", "disable",
@@ -208,7 +215,8 @@ def _marked_read_problem(text: str, own: Tuple[str, ...], tags: Any) -> Optional
 def read_only_problem(action: str, app: str, tags: Any) -> Optional[str]:
     """None when the action reads by the module docstring's three checks: no change mark in ``tags``, no change
     verb in its name, and its name begins with a read word after ``app``'s own words, or ``tags`` hold the
-    provider's read mark, no act word is among its own words and the last of them is a read word. Otherwise the
+    provider's read mark, no act word is among its own words and the last of them is a read word; or it is one of
+    ``NAMED_READS``. Otherwise the
     sentence of the first check that fails."""
     text = str(action or "").upper()
     does = change_mark(tags)
@@ -218,11 +226,11 @@ def read_only_problem(action: str, app: str, tags: Any) -> Optional[str]:
     if verb is not None:
         return CHANGES.format(action=text, word=verb)
     own = own_words(text, app)
-    if own and own[0] in READ_WORDS | READ_FORMS:
+    if (own and own[0] in READ_WORDS | READ_FORMS) or text.strip() in NAMED_READS:
         return None
     return _marked_read_problem(text, own, tags)
 
 
-__all__ = ["ACT_WORDS", "CHANGE_MARKS", "CHANGE_VERBS", "MARK_READ_WORDS", "READ_FORMS", "READ_MARK", "READ_WORDS",
+__all__ = ["ACT_WORDS", "CHANGE_MARKS", "CHANGE_VERBS", "MARK_READ_WORDS", "NAMED_READS", "READ_FORMS", "READ_MARK", "READ_WORDS",
            "REPORT_ACT_WORDS", "REPORT_MAKING_WORDS", "REPORT_WORDS", "act_word", "change_mark", "change_verb", "marks_of", "name_words",
            "own_words", "read_mark", "read_only_problem"]
