@@ -51,8 +51,8 @@ _THESE = """
           AND NOT EXISTS (SELECT 1 FROM legal_holds h WHERE h.lifted_at IS NULL AND h.workspace_id = {workspace})
         ORDER BY l.id LIMIT :size)
 """
-_DELETE = _THESE + "DELETE FROM {table} l USING these WHERE l.id = these.id RETURNING l.id"
-_CLEAR = _THESE + "UPDATE {table} l SET {cleared} FROM these WHERE l.id = these.id RETURNING l.id"
+_DELETE = _THESE + "DELETE FROM {table} l USING these WHERE l.id = these.id RETURNING l.id"  # noqa: S608 — names from OTHER_LOGS only
+_CLEAR = _THESE + "UPDATE {table} l SET {cleared} FROM these WHERE l.id = these.id RETURNING l.id"  # noqa: S608 — names from OTHER_LOGS only
 
 
 def text_days(kept: int) -> int:

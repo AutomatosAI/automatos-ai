@@ -20,6 +20,7 @@ from tests.helpers_prd313 import committed_world
 
 NOW = datetime.now(timezone.utc)
 SAID = "What does Dana Smith earn?"
+MODELS = (ToolExecutionLog, DatabaseQueryAudit, CredentialAuditLog)
 
 
 @pytest.fixture
@@ -31,10 +32,12 @@ def world():
 @pytest.fixture
 def db(world):
     with Session(bind=engine) as session:
+        sweep_other_logs(session, now=NOW)  # what other tests left behind
+        made = session.info["made"] = [[], [], []]  # the ids of this test's rows, for each log
         yield session
         session.rollback()
-        for log in OTHER_LOGS:
-            session.execute(text(f"DELETE FROM {log.table}"))  # noqa: S608 — a fixed list of tables
+        for model, ids in zip(MODELS, made, strict=True):
+            session.query(model).filter(model.id.in_(ids)).delete()
         session.execute(text("DELETE FROM database_knowledge_sources WHERE workspace_id = CAST(:w AS uuid)"), {"w": world.workspace})
         session.execute(text("DELETE FROM legal_holds WHERE workspace_id = CAST(:w AS uuid)"), {"w": world.workspace})
         session.commit()
@@ -66,12 +69,15 @@ def _one_of_each(db, world, shop, days):
     )
     db.add_all(rows)
     db.commit()
+    for ids, row in zip(db.info["made"], rows, strict=True):
+        ids.append(row.id)
     return [row.id for row in rows]
 
 
 def _left(db):
     db.expire_all()
-    return [[row.id for row in db.query(model).order_by(model.id)] for model in (ToolExecutionLog, DatabaseQueryAudit, CredentialAuditLog)]
+    return [[row.id for row in db.query(model).filter(model.id.in_(ids)).order_by(model.id)]
+            for model, ids in zip(MODELS, db.info["made"], strict=True)]
 
 
 def _said(db, log, row_id):
@@ -114,8 +120,8 @@ def test_a_hold_keeps_everything_of_its_workspace_until_it_is_lifted(db, world, 
 
 
 def test_rows_of_a_workspace_that_is_gone_expire_too(db, world, shop):
-    _one_of_each(db, world, shop, 400)
-    db.execute(text("UPDATE credential_audit_logs SET workspace_id = NULL"))
+    row_id = _one_of_each(db, world, shop, 400)[2]
+    db.execute(text("UPDATE credential_audit_logs SET workspace_id = NULL WHERE id = :id"), {"id": row_id})
     db.commit()
     sweep_other_logs(db, now=NOW)
     assert _left(db)[2] == []
