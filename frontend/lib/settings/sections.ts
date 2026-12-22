@@ -32,10 +32,10 @@ export const SETTINGS_GROUP_LABELS: Readonly<Record<SettingsGroupId, string>> = 
 /** Every section's address segment, in the order the list draws them (§4.1). */
 export const SETTINGS_SECTION_IDS = [
   'profile', 'notifications', 'phones-devices', 'theme', 'look',
-  'auto', 'models', 'modules', 'themes', 'workspace-look', 'billing', 'move-workspace',
+  'auto', 'models', 'modules', 'themes', 'workspace-look', 'limits', 'billing', 'move-workspace',
   'channels', 'credentials', 'voice', 'socials',
   'api-keys', 'webhooks', 'widget',
-  'prompts', 'limits', 'logging', 'blocked-actions', 'icons', 'session-mode', 'cloud-sync', 'about',
+  'prompts', 'logging', 'blocked-actions', 'icons', 'session-mode', 'cloud-sync', 'about',
 ] as const
 export type SettingsSectionId = (typeof SETTINGS_SECTION_IDS)[number]
 
@@ -64,6 +64,8 @@ export interface SettingsSection {
   /** Who may open it at all; a reader who may not change it sees it read-only (D29). */
   readonly readBy: SettingsAudience
   readonly edition: SettingsEditionGate
+  /** The section's settings in the register are the install's, so only the operator has rows for them (PRD-307). */
+  readonly installSettings?: true
 }
 
 const YOURS = { changedBy: 'everyone', readBy: 'everyone' } as const
@@ -94,6 +96,8 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = Object.freeze([
     line: 'The themes installed in this workspace, their updates and the default.' },
   { id: 'workspace-look', group: 'workspace', label: 'Workspace look', icon: 'paintbrush', ...MANAGED, edition: 'all',
     line: 'The look every member starts from, and what they may change.' },
+  { id: 'limits', group: 'workspace', label: 'Limits', icon: 'gauge', ...MANAGED, edition: 'all', installSettings: true,
+    line: 'What this workspace may spend on models, and what happens at the limit.' },
   { id: 'billing', group: 'workspace', label: 'Billing', icon: 'credit-card', ...MANAGERS_ONLY, edition: 'billing',
     line: 'The plan, the credits, the payment method and the invoices.' },
   { id: 'move-workspace', group: 'workspace', label: 'Move workspace', icon: 'arrow-left-right', ...MANAGERS_ONLY,
@@ -114,8 +118,6 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = Object.freeze([
     line: 'The chat widget on your own sites.' },
   { id: 'prompts', group: 'platform', label: 'Prompts', icon: 'file-text', ...OPERATORS, edition: 'all',
     line: 'The instructions Automatos sends to its models.' },
-  { id: 'limits', group: 'platform', label: 'Limits', icon: 'gauge', ...OPERATORS, edition: 'all',
-    line: 'Ceilings that protect this install: what it may spend and how fast it may be called.' },
   { id: 'logging', group: 'platform', label: 'Logging', icon: 'scroll-text', ...OPERATORS, edition: 'all',
     line: 'How much this install writes to its logs.' },
   { id: 'blocked-actions', group: 'platform', label: 'Blocked actions', icon: 'shield-ban', ...OPERATORS, edition: 'all',

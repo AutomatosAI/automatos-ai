@@ -15,19 +15,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 const system = vi.hoisted(() => ({
   getSettingsByCategory: vi.fn(), bulkUpdateSettings: vi.fn(), resetSetting: vi.fn(),
 }))
-const api = vi.hoisted(() => ({ request: vi.fn() }))
+const api = vi.hoisted(() => ({ request: vi.fn(), get: vi.fn(), put: vi.fn() }))
 vi.mock('@/lib/api/system-settings', () => system)
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
   usePathname: () => '/settings/limits',
 }))
+vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetcher }))
+vi.mock('@/components/workspace-provider', () => ({ useWorkspace: () => ({ workspace: { id: 'ws-1', role: 'owner' } }) }))
 vi.mock('sonner', () => ({ toast: { error: vi.fn(), success: vi.fn() } }))
 
 import { SECTION_LEAVE_DIALOG_TEST_ID, SECTION_SAVE_BAR_TEST_ID } from '@/components/settings/parts/section-frame'
 import { LOCKED_BY_ENVIRONMENT } from '@/components/settings/parts/parts-copy'
 import { NOT_SET_LINE, policyPlaneLine } from '../copy'
 import { LimitsSection } from '../limits-section'
+import { budget } from '../budget/__tests__/budget-fixture'
 import { category, refusal, row } from './rows-fixture'
 
 const SPEND = (extra = {}) => row(1, 'llm_cost_audit', 'spend_ceiling_usd', '', extra)
@@ -50,11 +53,11 @@ function dailySpend(limit: number | null, spent = 13.4) {
   })
 }
 
-function renderSection(readOnly = false) {
+function renderSection({ readOnly = false, isOperator = true } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
-      <LimitsSection isOperator readOnly={readOnly} />
+      <LimitsSection isOperator={isOperator} readOnly={readOnly} />
       <a href="/settings/about">About</a>
     </QueryClientProvider>,
   )
@@ -65,7 +68,8 @@ const saveBar = () => screen.queryByTestId(SECTION_SAVE_BAR_TEST_ID)
 
 beforeEach(() => {
   Object.values(system).forEach((fn) => fn.mockReset())
-  api.request.mockReset()
+  Object.values(api).forEach((fn) => fn.mockReset())
+  api.get.mockResolvedValue(budget())
   dailySpend(null)
   vi.spyOn(console, 'error').mockImplementation(() => undefined)
 })
@@ -324,15 +328,49 @@ describe('Settings → Limits, where a value comes from', () => {
     expect(await input('Requests a minute for one server key')).not.toBeDisabled()
   })
 
-  it('draws every limit as text when read-only: no input, no Reset, no Save', async () => {
-    answer([SPEND({ value: '20', source: 'here' }), REQUESTS(), SERVER_KEY()])
-    renderSection(true)
-    expect(await screen.findByTestId('limit-row-spend')).toHaveTextContent('$20.00 a day')
-    expect(within(screen.getByTestId('limit-row-requests')).getByTestId('setting-row-value')).toHaveTextContent('No limit')
-    expect(within(screen.getByTestId('limit-row-server-key')).getByTestId('setting-row-value')).toHaveTextContent('600 a minute')
-    expect(screen.queryByRole('textbox')).toBeNull()
-    expect(screen.queryByRole('button', { name: /^Reset/ })).toBeNull()
-    expect(saveBar()).toBeNull()
+})
+
+describe('Settings → Limits, who has which card (PRD-307)', () => {
+  it('an operator who only reads the workspace still changes the install’s limits, and reads the workspace’s', async () => {
+    answer()
+    api.get.mockResolvedValue(budget({ daily_limit_usd: 25 }))
+    system.bulkUpdateSettings.mockResolvedValue({ message: 'ok', settings: [] })
+    renderSection({ readOnly: true })
+    const own = within(await screen.findByTestId('budget-card'))
+    expect(own.queryByRole('textbox')).toBeNull()
+    expect(own.getByTestId('budget-row-day')).toHaveTextContent('$25.00 a day')
+    fireEvent.change(await input('Requests a minute'), { target: { value: '120' } })
+    await act(async () => { fireEvent.click(within(saveBar() as HTMLElement).getByRole('button', { name: 'Save' })) })
+    expect(system.bulkUpdateSettings).toHaveBeenCalledWith([{ id: 2, value: '120', set_here: true }])
+    expect(api.put).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('someone who is not the operator has the workspace’s card only, and makes no install read (read-only: %s)', async (readOnly) => {
+    renderSection({ isOperator: false, readOnly })
+    expect(await screen.findByTestId('budget-card')).toBeInTheDocument()
+    expect(screen.queryByTestId('limits-card')).toBeNull()
+    expect(screen.queryByTestId('limits-sources')).toBeNull()
+    expect(system.getSettingsByCategory).not.toHaveBeenCalled()
+    expect(api.request).not.toHaveBeenCalled()
+  })
+
+  it('marks the operator’s card as the install’s', async () => {
+    answer()
+    renderSection()
+    expect(within(await screen.findByTestId('limits-card')).getByTestId('install-chip')).toBeInTheDocument()
+    expect(within(await screen.findByTestId('budget-card')).queryByTestId('install-chip')).toBeNull()
+  })
+
+  it('a workspace read that failed shows in its own place with Retry, beside a usable install card', async () => {
+    answer()
+    api.get.mockRejectedValue(new Error('offline'))
+    renderSection()
+    const failed = await screen.findByTestId('budget-failed')
+    expect(await input('Requests a minute')).toBeInTheDocument()
+    expect(screen.queryByTestId('budget-card')).toBeNull()
+    api.get.mockResolvedValue(budget())
+    fireEvent.click(within(failed).getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByTestId('budget-card')).toBeInTheDocument()
   })
 })
 

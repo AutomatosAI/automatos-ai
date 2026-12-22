@@ -36,6 +36,7 @@ A section that holds something relied on that cannot work gets a mark beside its
 | Models | Workspace | `/settings/models` | Everyone reads, managers change | All |
 | Modules | Workspace | `/settings/modules` | Everyone reads, managers change | All |
 | Themes | Workspace | `/settings/themes` | Everyone reads, managers change | All |
+| Limits | Workspace | `/settings/limits` | Everyone reads, managers change | All |
 | Billing | Workspace | `/settings/billing` | Managers | `billing` |
 | Channels | Connections | `/settings/channels` | Everyone reads, managers change | All |
 | Credentials | Connections | `/settings/credentials` | Managers | All |
@@ -45,7 +46,6 @@ A section that holds something relied on that cannot work gets a mark beside its
 | Webhooks | Developer | `/settings/webhooks` | Managers | `developer` |
 | Widget | Developer | `/settings/widget` | Managers | `developer` |
 | Prompts | Platform | `/settings/prompts` | Operator | All |
-| Limits | Platform | `/settings/limits` | Operator | All |
 | Logging | Platform | `/settings/logging` | Operator | All |
 | Blocked actions | Platform | `/settings/blocked-actions` | Operator | All |
 | Icons | Platform | `/settings/icons` | Operator | All |
@@ -66,7 +66,7 @@ The edition read is made once and kept for the page's life. Until it answers, th
 Each section names who may change it and who may open it.
 
 - **Your own sections** (You group): everyone opens and changes them.
-- **Managers change, everyone reads** (Auto, Models, Modules, Themes, Channels, Voice, Socials): owners and admins change them. Editors and viewers open them read-only.
+- **Managers change, everyone reads** (Auto, Models, Modules, Themes, Limits, Channels, Voice, Socials): owners and admins change them. Editors and viewers open them read-only.
 - **Managers only** (Billing, Credentials and the Developer group): other roles do not see them in the list and cannot open them.
 - **Operator only** (Platform group).
 
@@ -76,7 +76,7 @@ Channels, Credentials and API keys each have one action in the section head ("Co
 
 ## The cards "For the whole install"
 
-An operator sees cards badged "For the whole install" inside Models, Modules, Phones & devices, Voice and Socials. What is set there applies to every workspace. They are the install's, not the workspace's, so an operator who only reads the open workspace still uses them.
+An operator sees cards badged "For the whole install" inside Models, Modules, Limits, Phones & devices, Voice and Socials. What is set there applies to every workspace. They are the install's, not the workspace's, so an operator who only reads the open workspace still uses them.
 
 | On | The cards hold |
 |---|---|
