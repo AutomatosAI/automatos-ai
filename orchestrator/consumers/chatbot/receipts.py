@@ -59,7 +59,8 @@ from consumers.chatbot.claims_not_reports import AUTOMATIC_READS  # the folded r
 from consumers.chatbot.turn_parts import turn_parts, turn_parts_frames  # PRD-268 US-C12c
 from modules.tools.execution.call_effects import (
     AGENT_SET, DOCUMENT_MAKES, GIVEN_AGAIN, NOT_A_STANDING_RULE, REVIEWED_BY_YOU, SENT_BACK, SIGN_IN_LINK_ONLY,
-    SIGN_IN_NEEDED, STATUS_IGNORED_SAID, STEPS_CHECKED, STEPS_UNCHECKED, answers_in, done_effects,
+    SIGN_IN_NEEDED, STATUS_IGNORED_SAID, STEPS_CHECKED, STEPS_UNCHECKED, answers_in, command_exit_reason,
+    command_failed, done_effects,
 )
 from modules.tools.execution.card_raised import ALREADY_WAITING, already_waiting, is_waiting, receipt_effect
 from modules.tools.execution.claims_in_place import READ_AHEAD
@@ -110,9 +111,12 @@ CARD_LINK = "/command-center/board?task_id={id}"
 AGENT_LINK = "/agents/{id}"
 
 
-def _refused(result: Any) -> bool:
-    """The tracker's test (F108): a result that says it failed."""
-    return isinstance(result, dict) and (result.get("success") is False or result.get("successful") is False)
+def _refused(result: Any, action: str = "") -> bool:
+    """The tracker's test (F108): a result that says it failed, or a failed ``sandbox_exec`` command."""
+    if not isinstance(result, dict):
+        return False
+    return (result.get("success") is False or result.get("successful") is False
+            or command_failed(action, result))
 
 
 def _one_line(text: str, limit: int) -> str:
@@ -182,7 +186,7 @@ def _reason(action: str, answers: Sequence[Dict[str, Any]]) -> str:
         said = answer.get("error") or answer.get("message")
         if isinstance(said, str) and said.strip():
             return failed_inside(action, said) or _one_line(said, REASON_CHARS)
-    return FAILED
+    return command_exit_reason(action, answers) or FAILED
 
 
 def _acts_on(answers: Sequence[Dict[str, Any]]) -> Dict[str, str]:
@@ -198,7 +202,7 @@ def receipt(action: str, params: Dict[str, Any], result: Any) -> Receipt:
     answers = answers_in(result)
     if is_waiting(result):
         return _waiting_receipt(action, _subject(answers, params), result)
-    refused = _refused(result)
+    refused = _refused(result, action)
     reads = is_read(action)
     return {
         "action": action,
@@ -307,7 +311,8 @@ TRIED_LINE = "I tried to {what} and it didn't go through: {reason}."
 _TRIED = {"update_task_status": "move the card", "update_task": "change the card", "send_back": "send the card back",
           "assign_tool_to_agent": "give the agent that tool",
           "unassign_tool_from_agent": "take that tool off the agent",
-          "store_memory": "save that to memory", "execute_playbook": "run the playbook"}
+          "store_memory": "save that to memory", "execute_playbook": "run the playbook",
+          "sandbox_exec": "run the command"}
 _VERBS = ("create", "update", "delete", "cancel", "assign", "approve", "reject", "schedule", "run", "send", "submit",
           "install", "pause", "resume", "upload", "add", "remove", "publish", "set", "generate", "make", "move", "post")
 
