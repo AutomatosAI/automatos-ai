@@ -7,14 +7,16 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from datetime import datetime
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+from typing import Any, Collection, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from sqlalchemy.orm import Query, Session
 
 from core.models.core import Agent, User
+from core.models.workspaces import Workspace
 from core.workspaces.audit import AuditLog
 from core.workspaces.audit_actor import AGENT_ID
 from core.workspaces.models import WorkspaceMember
+from core.workspaces.owner import workspace_owner
 
 # A long log is not counted to its end each time a page of it is read.
 MAX_COUNTED = 10_000
@@ -107,13 +109,18 @@ def _agent_of(row: AuditLog) -> Optional[int]:
     return int(found) if isinstance(found, int) or (isinstance(found, str) and found.isdecimal()) else None
 
 
-def _people(db: Session, workspace_id: Any, ids: Optional[Iterable[Optional[int]]] = None) -> Dict[int, str]:
-    """The names of the workspace's members, and of those who left: all, or those with one of ``ids``."""
+def _people(db: Session, workspace_id: Any, ids: Optional[Collection[Optional[int]]] = None) -> Dict[int, str]:
+    """The names of the workspace's owner and members, and of those who left: all, or those with one of ``ids``. The
+    local edition's operator owns the workspace without being a member of it."""
     found = (db.query(User.id, User.name, User.email).join(WorkspaceMember, WorkspaceMember.user_id == User.id)
              .filter(WorkspaceMember.workspace_id == workspace_id))
     if ids is not None:
         found = found.filter(User.id.in_([each for each in ids if each is not None]))
-    return {person_id: name or email for person_id, name, email in found}
+    people = {person_id: name or email for person_id, name, email in found}
+    owner = workspace_owner(db, db.get(Workspace, workspace_id))
+    if owner is not None and (ids is None or owner.id in ids):
+        people.setdefault(owner.id, owner.name or owner.email)
+    return people
 
 
 def _agents(db: Session, workspace_id: Any, ids: Iterable[Optional[int]]) -> Dict[int, str]:
