@@ -40,6 +40,8 @@ export function useGovernanceAuditLog(filters: AuditLogFilters = {}) {
     queryKey: governanceQueryKeys.auditLog(filters),
     queryFn: () => apiClient.getGovernanceAuditLog(filters),
     retry: false,
+    // What was just done elsewhere on the page has to be in it.
+    staleTime: 0,
     keepPreviousData: true,
   })
 }
