@@ -67,7 +67,7 @@ The fourth row is the honest limit of signing in a web page. Signing in the phon
 
 Two more limits follow from it:
 
-- **Adding a key needs an honest page at that moment.** A taken-over page could show the lines of someone else's key. So the lines come from the key the browser itself made, never from the server's answer, and the approver reads the key's id to whoever adds the lines by phone or in person.
+- **Adding a key needs an honest page at that moment.** A taken-over page could show the lines of someone else's key. So the lines come from the key the browser itself made, never from the server's answer, and the approver reads the key's id to whoever adds the lines by phone or in person. That person also checks that all of one approver's keys carry the same `subject`, or one approver could count as two.
 - **Only Automatos knows who asked for a change.** So "nobody approves their own medium or high-risk change" (D4) is checked by core, not by the Executor. A high-risk template that needs two people is checked by both.
 
 ### 4.2 The approver's key
@@ -112,7 +112,7 @@ Two more limits follow from it:
 - **One new scope, `changes:execute`,** for the four Executor routes and nothing else. The Executor's module lists it, so its key is minted when the module is switched on.
 - **One key speaks for an Executor.** The first key to say hello as an Executor keeps its name while that key works. Another key that uses the name gets a 403, so a second key cannot take its work or report for it.
 - **Limits.** At most 10 changes wait on a ticket and 50 in a workspace. Asking for the same change twice gives back the one that already waits, for the same person only.
-- **One agent tool, `platform_propose_change`.** It files the request and cannot sign, approve or read a signature. If no person is in the conversation, the person who filed the ticket counts as the one who asked.
+- **One agent tool, `platform_propose_change`.** It files the request and cannot sign, approve or read a signature. If no person is in the conversation, the one who asked is whoever asked for the work the agent is on: the person who filed the ticket, who it was filed for in chat, who started the Mission or the Playbook, or who set the schedule. Work that came from outside through a server key was asked for by nobody here.
 - **No other way to say yes.** `approval_values` refuses the subject `change_proposal` unless the call comes from the sign route, so the plain approve button, the MCP server, Slack, Telegram and a click in a room all answer "open this change to sign it". Declining works everywhere.
 - **Audit.** Asked, drafted, signed (with the key's id), collected (once), declined or taken back, a removed key, and each result write to the audit trail.
 - **Off until used.** With no Executor module on, there is no menu entry, no tool and no card.

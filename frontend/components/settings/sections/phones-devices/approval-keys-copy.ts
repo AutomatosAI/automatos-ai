@@ -25,6 +25,8 @@ export const DONE = 'Done'
 export const ADD_FAILED = 'The key was not added. Try again.'
 export const ANOTHER_KEY = 'Automatos answered with a different key from the one your device made. Do not use it, and tell whoever looks after this install.'
 
+export const NO_PERSON = 'Automatos did not say who this key is for, so it was not added. Tell whoever looks after this install.'
+
 export const REMOVE_KEY = 'Remove'
 export const REMOVE_EFFECT = 'It stops working in Automatos at once. Take its lines out of the Executor’s configuration too. The passkey stays on your device until you delete it there.'
 export const REMOVE_FAILED = 'The key was not removed. Try again.'
@@ -34,8 +36,8 @@ export const removeTitle = (name: string): string => `Remove ${name}?`
 export const LINES_LOST = 'Its lines were shown once, when it was added. If they were lost, remove this key and add a new one.'
 export const keyIdWords = (key: Pick<ApproverKey, 'keyid'>): string => `Key id ${key.keyid}`
 
-/** A key as the Executor is told to trust it. */
-export type KeyToTrust = Pick<ApproverKey, 'keyid' | 'subject' | 'public_key'>
+/** A key as the Executor is told to trust it, and the address it signs at. */
+export type KeyToTrust = Pick<ApproverKey, 'keyid' | 'subject' | 'public_key'> & { readonly site: string }
 
 const dayOf = (at: string): string => new Date(at).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })
 
@@ -57,9 +59,9 @@ export function knownWords(key: ApproverKey, executors: readonly string[]): stri
 }
 
 /** What the customer adds to the Executor's configuration. They decide what the key may approve: it starts at the least. */
-export function configLines(key: KeyToTrust, site: string): string {
+export function configLines(key: KeyToTrust): string {
   return [
-    `# Under [automatos], if it is not there yet: site = "${site}"`,
+    `# Under [automatos], if it is not there yet: site = "${key.site}"`,
     '[[approvers]]',
     `keyid = "${key.keyid}"`,
     `subject = "${key.subject}"`,

@@ -38,7 +38,7 @@ export function AddApprovalKeyDialog({ mine, readAt, onClose }: AddApprovalKeyDi
           <DialogTitle>{added ? ADDED_TITLE : ADD_KEY}</DialogTitle>
           <DialogDescription>{added ? ADDED_LINE : line}</DialogDescription>
         </DialogHeader>
-        {added && <CopyLine value={configLines(added, mine.site)} label={LINES_LABEL} />}
+        {added && <CopyLine value={configLines(added)} label={LINES_LABEL} />}
         {!added && made === null && (
           <div className="space-y-1.5">
             <Label htmlFor={field}>{NAME_LABEL}</Label>

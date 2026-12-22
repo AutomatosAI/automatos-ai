@@ -127,6 +127,18 @@ describe('adding one', () => {
     expect(screen.queryByText(/\[\[approvers\]\]/)).toBeNull()
   })
 
+  it('adds no key for somebody the server words as more than a person', async () => {
+    api.get.mockResolvedValue({ ...MINE, subject: 'user:12"\nmax_risk = "high' })
+    withQueries(<ApprovalKeysCard readOnly={false} />)
+    await screen.findByText('Work laptop')
+    press('Add an approval key')
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Phone' } })
+    press('Make the passkey')
+    fireEvent.click(await screen.findByRole('button', { name: 'Use it and add it' }))
+    expect(await screen.findByText(/did not say who this key is for/)).toBeInTheDocument()
+    expect(api.post).not.toHaveBeenCalled()
+  })
+
   it('needs a name', async () => {
     await made('  ')
     expect(await screen.findByText('Give the key a name.')).toBeInTheDocument()

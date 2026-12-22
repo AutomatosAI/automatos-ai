@@ -3,8 +3,10 @@
  */
 import { diffLines } from '@/lib/changes/diff'
 import type { LineKind } from '@/lib/changes/diff'
-import { AS_WRITTEN, visible } from '@/lib/changes/visible'
+import { visible } from '@/lib/changes/visible'
 import { cn } from '@/lib/utils'
+
+import { AS_WRITTEN } from './as-written'
 
 const LOOKS: Readonly<Record<LineKind, string>> = {
   added: 'bg-success/15', removed: 'bg-destructive/15', place: 'text-muted-foreground', same: '',

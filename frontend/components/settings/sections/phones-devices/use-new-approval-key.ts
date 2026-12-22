@@ -6,8 +6,9 @@
  * They are two because some browsers let a page ask for a passkey only straight after a click, once per click. What
  * the passkey signs names this workspace, this person, this key and the time, by the server's clock.
  *
- * What the Executor is told to trust comes from the key this browser made, never from the server's answer: whoever
- * could change that answer could otherwise put their own key in the customer's configuration.
+ * What the Executor is told to trust comes from the key this browser made and from the address of this page, never
+ * from the server's answer: whoever could change that answer could otherwise write in the customer's configuration.
+ * The person is the one thing only the server knows, so it must look like one and nothing else.
  */
 import { useState } from 'react'
 
@@ -20,10 +21,11 @@ import { PasskeyProblem, keyIdOf, makePasskey, signWith, statementChallenge } fr
 import type { NewPasskey } from '@/lib/changes/passkeys'
 import { isStepUpCancelled, themeErrorMessage } from '@/lib/theme-host/api'
 
-import { ADD_FAILED, ANOTHER_KEY, NAME_NEEDED } from './approval-keys-copy'
+import { ADD_FAILED, ANOTHER_KEY, NAME_NEEDED, NO_PERSON } from './approval-keys-copy'
 import type { KeyToTrust } from './approval-keys-copy'
 
 const MS = 1_000
+const A_PERSON = /^user:\d+$/
 
 export interface NewApprovalKey {
   readonly made: (NewPasskey & { readonly name: string }) | null
@@ -60,6 +62,7 @@ export function useNewApprovalKey(mine: ApproverKeys, readAt: number): NewApprov
   const confirm = async () => {
     if (made === null) return
     await save.run(() => inWords(async () => {
+      if (!A_PERSON.test(mine.subject)) throw new DraftRefusal(NO_PERSON)
       const issuedAt = mine.now + Math.max(0, Math.floor((Date.now() - readAt) / MS))
       const { workspace, subject } = mine
       const challenge = await statementChallenge({ workspace, subject, publicKey: made.publicKey, name: made.name, issuedAt })
@@ -69,7 +72,7 @@ export function useNewApprovalKey(mine: ApproverKeys, readAt: number): NewApprov
         name: made.name, public_key: made.publicKey, credential_id: made.credentialId, issued_at: issuedAt, ...parts,
       })
       if (kept.keyid !== keyid || kept.public_key !== made.publicKey) throw new DraftRefusal(ANOTHER_KEY)
-      setAdded({ keyid, subject, public_key: made.publicKey })
+      setAdded({ keyid, subject, public_key: made.publicKey, site: window.location.origin })
     }), ADD_FAILED)
   }
   return { made, added, save, make, confirm }

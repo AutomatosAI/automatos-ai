@@ -68,6 +68,8 @@ test.describe('a change that a person signs', () => {
       await expect(facts).toContainText(RESOURCE)
       await expect(facts).toContainText(TEMPLATE)
       await expect(facts).toContainText('+replicas: 12')
+      // A browser may not move the characters of a change about: the style that stops it is really on the page.
+      await expect(page.getByTestId('change-diff').first().locator('[data-kind="added"]')).toHaveCSS('unicode-bidi', 'bidi-override')
 
       // No other way to say yes: the plain approve route refuses this card.
       const { change } = await (await request.get(`${BACKEND_URL}/api/v1/changes/${asked.change_id}`)).json()

@@ -5,9 +5,10 @@
 import type { ReactNode } from 'react'
 
 import type { ChangeDocument, ReadChange } from '@/lib/changes/approval'
-import { AS_WRITTEN, visible } from '@/lib/changes/visible'
+import { visible } from '@/lib/changes/visible'
 import { cn } from '@/lib/utils'
 
+import { AS_WRITTEN } from './as-written'
 import { DiffText } from './diff-text'
 import { RISK_WORDS, WORKED_OUT_AGAIN, lengthWords } from './words'
 
