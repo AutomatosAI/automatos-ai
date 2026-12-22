@@ -43,6 +43,7 @@ import { useSubEntriesDrawn } from '@/components/theme-host/use-sub-entries-draw
 import { periodShownOn, type CommandCenterPeriod } from '@/lib/command-center/period'
 import {
   COMMAND_CENTER_SECTIONS,
+  COMMAND_CENTER_NAME,
   COMMAND_CENTER_SECTION_LABELS,
   type CommandCenterSection,
 } from '@/lib/command-center/sections'
@@ -182,8 +183,8 @@ export function CommandCenterShell() {
       <div className="cc-headrow">
         <div className="cc-head">
           <ViewerNotice />
-          <p className="cc-eyebrow">{dateline ? `Operations · ${dateline}` : 'Operations'}</p>
-          <h1 className="cc-h1">Command Center</h1>
+          <p className="cc-eyebrow">{dateline ? `${COMMAND_CENTER_NAME} · ${dateline}` : COMMAND_CENTER_NAME}</p>
+          <h1 className="cc-h1">{COMMAND_CENTER_SECTION_LABELS[activeSection]}</h1>
           <CommandCenterLede period={period} />
         </div>
         <div className="cc-actions">

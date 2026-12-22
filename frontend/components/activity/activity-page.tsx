@@ -12,6 +12,7 @@ import { ViewerNotice } from '@/components/command-center/viewer-notice'
 import { useSubEntriesDrawn } from '@/components/theme-host/use-sub-entries-drawn'
 import { useActivityStats, type ActivityStats } from '@/hooks/use-activity-api'
 import { PERIOD_OPTIONS } from '@/components/command-center/period-select'
+import { COMMAND_CENTER_NAME, COMMAND_CENTER_SECTION_LABELS } from '@/lib/command-center/sections'
 import { isCommandCenterPeriod, periodShownOn, type CommandCenterPeriod } from '@/lib/command-center/period'
 import { cn } from '@/lib/utils'
 import { ClassicNumbers } from './classic-numbers'
@@ -38,7 +39,7 @@ export function workforceStats({ data, isError }: StatsRead): StatItem[] {
   return [
     { label: 'Working Now', value: value(data?.working_now), icon: Activity, iconColor: tone('text-[hsl(var(--info))]'), globalIconKey: 'global_activity' },
     { label: 'Agents Active', value: value(data?.agents_active), icon: Users, iconColor: tone('text-[hsl(var(--agent))]') },
-    { label: 'Tasks in Queue', value: value(data?.tasks_in_queue), icon: ListTodo, iconColor: tone('text-[hsl(var(--info))]') },
+    { label: 'Tickets in Queue', value: value(data?.tasks_in_queue), icon: ListTodo, iconColor: tone('text-[hsl(var(--info))]') },
     { label: 'Needs Attention', value: value(data?.needs_attention), icon: AlertTriangle, iconColor: tone('text-destructive') },
   ]
 }
@@ -110,9 +111,9 @@ export function ActivityPage() {
     <div className="space-y-4 sm:space-y-6">
       <div>
         <PageHeader
-          title="Command"
-          titleAccent="Center"
-          eyebrow="Operations · daily glance"
+          title={COMMAND_CENTER_SECTION_LABELS[section]}
+          titleAccent=""
+          eyebrow={COMMAND_CENTER_NAME}
           lede={CLASSIC_LEDE}
           actions={
             <>

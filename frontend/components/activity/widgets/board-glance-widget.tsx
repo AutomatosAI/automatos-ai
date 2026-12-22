@@ -36,7 +36,7 @@ const PRIORITY_COLORS: Record<string, string> = {
 }
 const TYPE_CONFIG: Record<string, { icon: typeof CheckSquare; color: string; label: string }> = {
   routine: { icon: RefreshCw, color: 'hsl(var(--agent))', label: 'Routine' },
-  recipe: { icon: CheckSquare, color: 'hsl(var(--info))', label: 'Task' },
+  recipe: { icon: CheckSquare, color: 'hsl(var(--info))', label: 'Ticket' },
   mission: { icon: FolderKanban, color: 'hsl(var(--success))', label: 'Project' },
 }
 
@@ -78,11 +78,11 @@ interface BoardGlanceWidgetProps {
   className?: string
 }
 
-/** The header's count: the task total, a muted dash when the read failed (PRD-292 US-205), nothing while loading. */
+/** The header's count: the ticket total, a muted dash when the read failed (PRD-292 US-205), nothing while loading. */
 function HeaderCount({ failed, isLoading, total }: { failed: boolean; isLoading: boolean; total: number }) {
   if (failed) return <NotLoadedDash />
   if (isLoading || total === 0) return null
-  return <span className="text-xs text-muted-foreground">{total} task{total === 1 ? '' : 's'}</span>
+  return <span className="text-xs text-muted-foreground">{total} ticket{total === 1 ? '' : 's'}</span>
 }
 
 export function BoardGlanceWidget({ period, className }: BoardGlanceWidgetProps) {
@@ -128,7 +128,7 @@ export function BoardGlanceWidget({ period, className }: BoardGlanceWidgetProps)
         ) : total === 0 ? (
           <div className="flex flex-col items-center justify-center py-8 text-muted-foreground">
             <PieChartIcon className="w-8 h-8 mb-2 opacity-30" />
-            <p className="text-xs">No tasks yet</p>
+            <p className="text-xs">No tickets yet</p>
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-5">

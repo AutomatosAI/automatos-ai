@@ -10,6 +10,7 @@ import type { ActivityStats } from '@/hooks/use-activity-api'
 import type { NeedsYou } from '@/hooks/use-needs-you'
 import { NUMBER_CARD_HREFS } from '@/lib/command-center/number-links'
 
+import { COSTS_HREF } from './costs-link'
 import { DASH, FAILED_VALUE, FOLLOWS_PERIOD, NOW, unlessFailed, type CardRead, type NumberCell } from './number-card'
 
 type WorkforceStats = Pick<ActivityStats, 'working_now' | 'agents_active' | 'tasks_in_queue'>
@@ -143,9 +144,12 @@ function costPerRequestCell(cost: CardRead<CostRead>, href: string | null): Numb
   })
 }
 
-/** The two spend cards; they open Analytics for a workspace admin (`href`), and are not links for anyone else. */
+/**
+ * The two spend cards; they open Analytics for a workspace admin (`href`), and are not links for anyone else. $/REQ is
+ * the one money figure here (PRD-315 D7), so it opens Analytics on its costs.
+ */
 export function costCells(cost: CardRead<CostRead>, href: string | null): NumberCell[] {
   // The cost hook answers a failed summary with zeros and says so (`summaryFailed`): that is a failed read.
   const read: CardRead<CostRead> = cost.data?.summaryFailed ? { ...cost, isError: true } : cost
-  return [cacheHitCell(read, href), costPerRequestCell(read, href)]
+  return [cacheHitCell(read, href), costPerRequestCell(read, href && COSTS_HREF)]
 }

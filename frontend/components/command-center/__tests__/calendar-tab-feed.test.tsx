@@ -139,7 +139,7 @@ describe('CalendarTab — kinds, lanes, legend', () => {
     // The kind decides the border colour (calendar-kinds.ts); jsdom's style
     // parser is unreliable with modern hsl() syntax, so assert the kind hook.
     expect(byTitle(/^Heartbeat:/).dataset.kind).toBe('routine')
-    expect(byTitle(/^Task deadline:/).dataset.kind).toBe('task_due')
+    expect(byTitle(/^Ticket deadline:/).dataset.kind).toBe('task_due')
     expect(KIND_META.routine.tone).not.toBe(KIND_META.task_due.tone)
     expect(byTitle(/^Heartbeat:/).querySelector('.agent-dot')).not.toBeNull()
   })
@@ -233,9 +233,9 @@ describe('CalendarTab — kinds, lanes, legend', () => {
     expect(screen.queryByText(/Ops · every 15m/)).toBeNull()
     const left = Array.from(container.querySelectorAll<HTMLElement>('.cc-cal-event'))
     expect(left).toHaveLength(1)
-    expect(left[0].title).toMatch(/^Task deadline:/)
+    expect(left[0].title).toMatch(/^Ticket deadline:/)
     expect(screen.getByRole('button', { name: 'Heartbeat' })).toHaveAttribute('aria-pressed', 'false')
-    expect(screen.getByRole('button', { name: 'Task deadline' })).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: 'Ticket deadline' })).toHaveAttribute('aria-pressed', 'true')
   })
 
   it('Next Up drops a deadline overdue by more than a week', () => {

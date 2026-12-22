@@ -56,7 +56,7 @@ export function FeedRowBadges({ item }: { item: ActivityFeedItem }) {
       {item.type === 'task' && (
         <Badge className="text-xs bg-purple-500/20 text-purple-300 border-purple-500/30 shrink-0">
           <CheckSquare className="w-3 h-3 mr-1" />
-          Task
+          Ticket
         </Badge>
       )}
       <Badge className={cn('text-xs shrink-0', statusBadge.className)}>

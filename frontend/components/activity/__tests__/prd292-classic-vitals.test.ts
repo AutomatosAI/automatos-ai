@@ -59,7 +59,7 @@ describe("Classic's vitals after a failed read", () => {
   it('count the errors Activity lists, not the error log (PRD-315 3.1)', () => {
     reads.errors = { ...reads.errors, failures: { total: 3, by_type: { recipe: 2, task: 1 } } }
     const errors = renderHook(() => useClassicVitals()).result.current[2]
-    expect(errors).toMatchObject({ label: 'Errors', value: 3, change: 'Failed runs and tasks · 24h', iconColor: 'text-destructive' })
+    expect(errors).toMatchObject({ label: 'Errors', value: 3, change: 'Failed runs and tickets · 24h', iconColor: 'text-destructive' })
   })
 
   it('give the rate beside the finished Missions it is of, and none while none has finished (PRD-315 3.2)', () => {

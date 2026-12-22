@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, within } from '@testing-library/react'
 import type { MemoryHealthResponse } from '@/hooks/use-memory-explorer-api'
 
 // Memory on by default (the local stack runs Qdrant): a fresh install still has no
@@ -37,6 +37,16 @@ function health(overrides: Partial<MemoryHealthResponse>): MemoryHealthResponse 
 describe('HealthBanner', () => {
   beforeEach(() => {
     healthData = undefined
+  })
+
+  it('gives its figures in one line above the memories (PRD-315 6.10)', () => {
+    healthData = health({
+      health_status: 'healthy', total_memories: 1942, newest_memory: '2026-01-02T12:00:00Z',
+      search_effectiveness: { total_searches: 1, hits: 1, hit_rate: 0.824 },
+    })
+    render(<HealthBanner />)
+    const figures = within(screen.getByRole('list', { name: 'Memory figures' })).getAllByRole('listitem')
+    expect(figures.map((item) => item.textContent)).toEqual(['1,942 memories', 'healthy status', '82% hit rate', '1 search', '2 Jan is the newest'])
   })
 
   it('says why memory is unavailable', () => {

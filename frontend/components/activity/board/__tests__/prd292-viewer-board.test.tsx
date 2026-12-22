@@ -174,18 +174,18 @@ describe('Classic board: create and delete', () => {
     host.state = as('editor')
     board.tasks = [ticket()]
     draw(<BoardView period="7d" />)
-    expect(screen.getByRole('button', { name: /Create Task/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Create Ticket/ })).toBeInTheDocument()
     expect(screen.getByTestId('create-task-dialog')).toBeInTheDocument()
-    expect(screen.getByTitle('Delete task')).toBeInTheDocument()
+    expect(screen.getByTitle('Delete ticket')).toBeInTheDocument()
   })
 
   it('a viewer gets neither Create Task, its dialog nor Delete', () => {
     host.state = as('viewer')
     board.tasks = [ticket()]
     draw(<BoardView period="7d" />)
-    expect(screen.queryByRole('button', { name: /Create Task/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Create Ticket/ })).not.toBeInTheDocument()
     expect(screen.queryByTestId('create-task-dialog')).not.toBeInTheDocument()
-    expect(screen.queryByTitle('Delete task')).not.toBeInTheDocument()
+    expect(screen.queryByTitle('Delete ticket')).not.toBeInTheDocument()
   })
 })
 

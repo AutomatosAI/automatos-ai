@@ -65,7 +65,7 @@ from modules.policy.roles import WorkspaceRole
 WORKSPACE_ADMIN_ROLES = (WorkspaceRole.OWNER.value, WorkspaceRole.ADMIN.value)
 # PRD-266 D16: the workspace_members.role values that grant or deny approvals.
 WORKSPACE_ANSWERER_ROLES = (*WORKSPACE_ADMIN_ROLES, WorkspaceRole.EDITOR.value)
-ANSWERER_ONLY = "Only owners, admins and editors can grant or deny approvals."
+ANSWERER_ONLY = "Only owners, admins and editors can approve or reject approvals."
 # A workspace_members.role value the table allows beside WorkspaceRole's four (the first schema's
 # 'member'); it holds no permission of the matrix in modules.policy.roles.
 WORKSPACE_MEMBER_ROLE = "member"

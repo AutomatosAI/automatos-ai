@@ -6,18 +6,25 @@
  * the Command Center show the same number. The browser's clock is never asked: a server that does not send the field
  * yet lists every pending approval as waiting, as before.
  */
-import type { ApprovalGrant } from '@/lib/api-client'
+import type { ApprovalGrant, GrantOwner } from '@/lib/api-client'
 
 /** Why a pending approval waits for nobody: its time passed, or its ticket was cancelled or closed. */
 export type StoppedWaiting = 'expired' | 'ticket_ended'
 
+/** Whose job a card is. PRD-315 7.1: one Auto raised while it watches also names the Playbook or the Mission it is about. */
+export interface ApprovalOwner extends GrantOwner {
+  readonly playbook?: { readonly id: number; readonly name?: string | null } | null
+  readonly mission?: { readonly id: string; readonly goal?: string | null } | null
+}
+
 /** A row of the approvals list. `stopped_waiting` is on a pending approval that waits for nobody, and on no other. */
 export interface ListedGrant extends ApprovalGrant {
   readonly stopped_waiting?: StoppedWaiting | null
+  readonly owner?: ApprovalOwner | null
 }
 
 export interface ApprovalGroups {
-  /** What a person can still grant or deny. */
+  /** What a person can still approve or reject. */
   readonly waiting: readonly ListedGrant[]
   /** What nobody waits for any more, newest first. */
   readonly expired: readonly ListedGrant[]

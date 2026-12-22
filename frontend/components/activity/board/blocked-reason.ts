@@ -5,7 +5,7 @@
  * "Awaiting human approval (grant #11): Ask before any Mission or task runs":
  * the prefix names the grant, and after it is the rule that asked, in words
  * (PRD-268 US-C20b: the server's sentence, never composed here). This pulls the
- * grant id out so the ticket can offer the Grant button itself, and the sentence
+ * grant id out so the ticket can offer the Approve button itself, and the sentence
  * so the ticket can say which rule asked. A reason written before the sentence
  * ("… board task requires approval under 'always_ask' policy") still names its
  * grant, and has no sentence.

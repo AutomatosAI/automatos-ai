@@ -26,9 +26,9 @@ interface CreateTaskDialogProps {
 }
 
 const STEP_TEXT: Record<Step, { title: string; description: string }> = {
-  quick: { title: 'Create Task', description: 'Create a task directly or plan it with AI.' },
-  planning: { title: 'Plan with AI', description: 'Answer a few questions to refine the task.' },
-  refined: { title: 'Review & Create', description: 'Review the AI-refined task before creating.' },
+  quick: { title: 'Create Ticket', description: 'Create a ticket directly or plan it with AI.' },
+  planning: { title: 'Plan with AI', description: 'Answer a few questions to refine the ticket.' },
+  refined: { title: 'Review & Create', description: 'Review the AI-refined ticket before creating.' },
 }
 
 export function CreateTaskDialog({ open, onOpenChange }: CreateTaskDialogProps) {

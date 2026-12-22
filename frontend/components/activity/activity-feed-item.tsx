@@ -247,9 +247,9 @@ export function ActivityFeedItemCard({ item, animationDelay = 0, isNew = false, 
         source_id: `${item.type}:${item.source_id ?? item.id}`,
       })
       setFollowUpCreated(true)
-      toast.success('Follow-up task created')
+      toast.success('Follow-up ticket created')
     } catch (err) {
-      toast.error('Could not create the follow-up task')
+      toast.error('Could not create the follow-up ticket')
     } finally {
       setCreatingFollowUp(false)
     }
@@ -427,7 +427,7 @@ export function ActivityFeedItemCard({ item, animationDelay = 0, isNew = false, 
               className="text-xs min-h-[44px] sm:min-h-0 sm:h-7 justify-center"
             >
               <ListPlus className="w-3.5 h-3.5 mr-1" />
-              {followUpCreated ? 'Task created' : 'Create follow-up task'}
+              {followUpCreated ? 'Ticket created' : 'Create follow-up ticket'}
             </Button>
           )}
         </div>

@@ -1,6 +1,6 @@
 /**
  * PRD-252 R2 — a review is Reject (with the owner's words, required) or Approve
- * (named for what it does, with an optional note); both say what happened, and
+ * (with an optional note); a line above them says what approving does; both say what happened, and
  * why when they fail.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
@@ -21,7 +21,7 @@ vi.mock('sonner', () => ({ toast }))
 vi.mock('next/link', () => ({ default: ({ href, children, ...rest }: any) => <a href={String(href)} {...rest}>{children}</a> }))
 
 import { ReviewVerdict } from '../review-verdict'
-import { approveEffect, approveLabel, approvedMessage } from '../approval-effect'
+import { approveEffect, approvedMessage } from '../approval-effect'
 
 function ticket(over: Partial<BoardTask> = {}): BoardTask {
   return {
@@ -43,7 +43,7 @@ describe('Reject', () => {
     render(<ReviewVerdict task={ticket()} onDecided={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: /Reject/ }))
 
-    const sendBack = screen.getByRole('button', { name: /Send back/ })
+    const sendBack = screen.getByRole('button', { name: 'Reject' })
     expect(sendBack).toBeDisabled()                     // night 1: Reject sent no note at all
     fireEvent.change(screen.getByRole('textbox', { name: /What's wrong\?/ }), { target: { value: '  Name the café.  ' } })
     expect(sendBack).toBeEnabled()
@@ -58,27 +58,27 @@ describe('Reject', () => {
     render(<ReviewVerdict task={ticket()} onDecided={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: /Reject/ }))
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Shorter.' } })
-    fireEvent.click(screen.getByRole('button', { name: /Send back/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
     expect(toast.error).toHaveBeenCalledWith('Ticket #5 was already decided')
   })
 })
 
 describe('Approve', () => {
-  it('names its effect from the approval action, before anyone clicks', () => {
+  it('says Approve and no more; its effect is the line above it, read with the button (PRD-315 7.3)', () => {
     const publish = { type: 'publish_blog', post_id: 'p1' }
     render(<ReviewVerdict task={ticket({ planning_data: { approval_action: publish } })} onDecided={vi.fn()} />)
-    expect(screen.getByRole('button', { name: 'Approve and publish' })).toBeInTheDocument()
-    expect(screen.getByTestId('approve-effect')).toHaveTextContent('publishes the blog post to the live site')
-    expect(approveLabel(null)).toBe('Approve and mark done')
+    const effect = 'Approving publishes the blog post to the live site.'
+    expect(screen.getByRole('button', { name: 'Approve' })).toHaveAccessibleDescription(effect)
+    expect(screen.getByTestId('approve-effect')).toHaveTextContent(effect)
     expect(approveEffect(null)).toBe('Approving marks the ticket done. Nothing else runs.')
-    expect(approveLabel({ type: 'create_blog', topic: 'Oat milk' })).toBe('Approve and start the post')
+    expect(approveEffect({ type: 'create_blog', topic: 'Oat milk' })).toBe('Approving starts a blog post on "Oat milk".')
   })
 
   it('is one click without a note, and confirms what happened', () => {
     const onDecided = vi.fn()
     verdict.approve.mutate.mockImplementation((_vars, opts) => opts.onSuccess({ action_result: null }))
     render(<ReviewVerdict task={ticket({ number: '#0042' })} onDecided={onDecided} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Approve and mark done' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
     expect(verdict.approve.mutate).toHaveBeenCalledWith({ taskId: '5', note: undefined }, expect.anything())
     expect(toast.success).toHaveBeenCalledWith('Approved. Ticket #0042 is done.')   // PRD-252 R4: its number
     expect(onDecided).toHaveBeenCalled()
@@ -88,7 +88,7 @@ describe('Approve', () => {
     render(<ReviewVerdict task={ticket()} onDecided={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: /Add a note to the approval/ }))
     fireEvent.change(screen.getByRole('textbox', { name: /Note on the approval/ }), { target: { value: 'Send it Monday.' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Approve and mark done' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
     expect(verdict.approve.mutate).toHaveBeenCalledWith({ taskId: '5', note: 'Send it Monday.' }, expect.anything())
   })
 
@@ -96,7 +96,7 @@ describe('Approve', () => {
     const pullRequest = { url: 'https://github.com/automatos-ai/automatos-ai/pull/1559', repository: 'automatos-ai/automatos-ai',
       number: 1559, branch: 'feat/x', commits: [], tested: null, at: '2026-11-18T09:30:00+00:00', merges_on_approve: true }
     render(<ReviewVerdict task={ticket({ pull_request: pullRequest })} onDecided={vi.fn()} />)
-    fireEvent.click(screen.getByRole('button', { name: /Approve and mark done/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
     expect(verdict.approve.mutate).toHaveBeenCalledWith(
       { taskId: '5', note: undefined, pullRequest: { url: pullRequest.url, at: pullRequest.at } }, expect.anything())
   })
@@ -104,7 +104,7 @@ describe('Approve', () => {
   it('says why when the approval fails', () => {
     verdict.approve.mutate.mockImplementation((_vars, opts) => opts.onError(new Error('Approval action failed: planner unavailable')))
     render(<ReviewVerdict task={ticket()} onDecided={vi.fn()} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Approve and mark done' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
     expect(toast.error).toHaveBeenCalledWith('Approval action failed: planner unavailable')
   })
 

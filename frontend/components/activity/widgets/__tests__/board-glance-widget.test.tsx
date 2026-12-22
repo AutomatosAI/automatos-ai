@@ -13,10 +13,10 @@ import { BoardGlanceWidget } from '@/components/activity/widgets/board-glance-wi
 afterEach(() => { cleanup(); stats.data = undefined })
 
 describe('BoardGlanceWidget', () => {
-  it('with no tasks, says so', () => {
+  it('with no tickets, says so', () => {
     stats.data = { columns: [], total_tasks: 0, priorities: [], types: [], workload: [] }
     render(<BoardGlanceWidget period="1d" />)
-    expect(screen.getByText('No tasks yet')).toBeInTheDocument()
+    expect(screen.getByText('No tickets yet')).toBeInTheDocument()
   })
   it('renders the four facets from one read', () => {
     stats.data = {
@@ -28,10 +28,10 @@ describe('BoardGlanceWidget', () => {
     }
     render(<BoardGlanceWidget period="1d" />)
     for (const f of ['Status', 'Priority', 'Type of work', 'Workload']) expect(screen.getByLabelText(f)).toBeInTheDocument()
-    expect(screen.getByText('6 tasks')).toBeInTheDocument()
+    expect(screen.getByText('6 tickets')).toBeInTheDocument()
     expect(screen.getByText('In Review')).toBeInTheDocument()
     expect(screen.getByText('High')).toBeInTheDocument()
-    expect(screen.getByText('Task')).toBeInTheDocument()
+    expect(screen.getByText('Ticket')).toBeInTheDocument()
     expect(screen.getByText('DRG-DEV')).toBeInTheDocument()
   })
 })

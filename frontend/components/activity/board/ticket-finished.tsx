@@ -43,7 +43,7 @@ function OutcomeBanner({ failed, completedAt }: { failed: boolean; completedAt?:
     >
       <Icon className={cn('w-5 h-5 shrink-0', tone)} />
       <div className="flex-1">
-        <p className={cn('text-sm font-medium', tone)}>{failed ? 'Task Failed' : 'Task Completed'}</p>
+        <p className={cn('text-sm font-medium', tone)}>{failed ? 'Ticket Failed' : 'Ticket Completed'}</p>
         {completedAt && (
           <p className="text-xs text-muted-foreground mt-0.5">
             {formatDistanceToNow(new Date(completedAt), { addSuffix: true })}
@@ -57,7 +57,7 @@ function OutcomeBanner({ failed, completedAt }: { failed: boolean; completedAt?:
 function WhatItWasAsked({ description }: { description: string }) {
   return (
     <div>
-      <SectionLabel>Task Description</SectionLabel>
+      <SectionLabel>Ticket Description</SectionLabel>
       <div className="glass-card rounded-lg p-4 text-sm text-muted-foreground whitespace-pre-wrap leading-relaxed">
         {description}
       </div>
@@ -108,7 +108,7 @@ export function FinishedContent({ task, onStatusChange }: { task: BoardTask; onS
         <div className="flex gap-3 pt-2 border-t border-border/30">
           <Button variant="outline" onClick={() => onStatusChange('in_progress')}>
             <RotateCcw className="w-4 h-4 mr-2" />
-            Re-run Task
+            Re-run Ticket
           </Button>
         </div>
       )}

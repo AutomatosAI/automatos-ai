@@ -92,7 +92,7 @@ policy now. `frontend/components/activity/board/blocked-reason.ts` shows it.
 `frontend/components/widgets/approval-view-parts.tsx`: who asked and the verb, the summary, `→ target · detail`, the
 preview as plain text, the rule sentence. They stay protected host surfaces.
 
-- Buttons keep their words: "Approve & run" / "Deny" on the tool card, "Approve & run" / "Reject" on the Mission card.
+- Buttons say "Approve" and "Reject" on both cards (PRD-315 7.3), under a line that says what each does.
 - Keys, only while the card has focus (never a document listener): `1` refuses, `3` allows once, `2` does nothing
   until Always allow exists.
 - `expires_at` is parsed and not drawn.

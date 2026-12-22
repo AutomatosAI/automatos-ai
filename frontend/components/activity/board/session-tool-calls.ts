@@ -6,7 +6,8 @@
  * one in `runtime_ref.tool_decisions`. A call that ran with nobody asked never
  * reads as one the operator approved, and neither does an approval the host
  * reported that the backend has no record of. Same words as the task report
- * (orchestrator/services/session_report.py).
+ * (orchestrator/services/session_report.py), except that a held command is rejected, not
+ * denied (PRD-315 7.3).
  */
 
 export interface SessionToolCall {
@@ -20,7 +21,7 @@ export interface SessionToolCall {
 
 const HOLD_OUTCOMES: Record<string, string> = {
   approved: 'the operator approved it',
-  denied: 'the operator denied it',
+  denied: 'the operator rejected it',
   'no answer': 'no answer in time, so it did not run',
   'approval not on record': 'the host reported an approval that is not on record',
 }

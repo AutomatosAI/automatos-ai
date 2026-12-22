@@ -46,7 +46,7 @@ describe('MissionVerdict', () => {
   it("approves the plan through the mission's endpoint, not the ticket's", () => {
     mission.approve.mutate.mockImplementation((_vars, opts) => opts.onSuccess())
     const onDecided = show(card())
-    fireEvent.click(screen.getByRole('button', { name: /Approve the plan/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
     expect(mission.approve.mutate).toHaveBeenCalledWith({ id: 'run-9', body: {} }, expect.anything())
     expect(toast.success).toHaveBeenCalledWith('Plan approved. The mission is starting.')
     expect(onDecided).toHaveBeenCalled()
@@ -56,15 +56,16 @@ describe('MissionVerdict', () => {
     show(card())
     fireEvent.change(screen.getByRole('textbox', { name: /A note for every step/ }),
       { target: { value: ' Use our real Thursday delivery day. ' } })
-    fireEvent.click(screen.getByRole('button', { name: /Approve the plan/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
     expect(mission.approve.mutate).toHaveBeenCalledWith(
       { id: 'run-9', body: { note: 'Use our real Thursday delivery day.' } }, expect.anything())
   })
 
   it('rejects the plan only with a reason, and says the mission is cancelled', () => {
     show(card())
-    fireEvent.click(screen.getByRole('button', { name: /Reject the plan/ }))
-    const confirm = screen.getByRole('button', { name: /Reject and cancel the mission/ })
+    fireEvent.click(screen.getByRole('button', { name: 'Reject' }))
+    const confirm = screen.getByRole('button', { name: 'Reject' })
+    expect(confirm).toHaveAccessibleDescription(/Reject cancels it/)
     expect(confirm).toBeDisabled()
     fireEvent.change(screen.getByRole('textbox', { name: /Why reject the plan\?/ }), { target: { value: ' Wrong supplier. ' } })
     fireEvent.click(confirm)
