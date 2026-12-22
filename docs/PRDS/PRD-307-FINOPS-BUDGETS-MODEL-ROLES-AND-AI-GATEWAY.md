@@ -196,7 +196,7 @@ An owner or admin opens **Settings → Limits**, sets a daily limit, a monthly l
 5. **No cost for a workspace with no limit.** Its answer is cached for 30 seconds. A save clears the cache in the process that served it; other processes see the change within 30 seconds, and the form says so.
 6. **Failure (D2).** With a limit known and `fail_closed_on_error` on, a failed read refuses the call with `503 budget_check_unavailable`. On a cold start with nothing known, `BUDGET_GATE_FAIL_CLOSED_ON_COLD_ERROR` decides: `false` on local and hosted, `true` on enterprise.
 7. **Unpriced calls are counted and shown.** A call with no known price cannot count towards a dollar limit. The card says how many there were.
-8. **Work that stops is not lost, and is never repeated by itself.** A board ticket, Mission or Playbook that meets the limit is held with the reason and is not marked as a success.
+8. **Work that stops is not lost, and what it changed is never done twice without a person.** A board ticket, Mission or Playbook that meets the limit is held with the reason and is not marked as a success.
    - It comes back by itself when the limit is raised or the period turns over, if the stopped run changed nothing.
    - It waits for a person when the run made any call that changed something, when that cannot be told, or when a limit stops it for the second time. A ticket and a Playbook ask a question on their card; a Mission stays paused (`spending_limit_asks`) until someone resumes it.
    - A check the limit refuses is no verdict. The step goes back to `completed`, the Mission pauses, and on resume the check runs again without redoing the step. The same holds for the check of the whole Mission.
