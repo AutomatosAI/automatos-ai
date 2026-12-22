@@ -12,13 +12,14 @@ executor's chokepoint (``_policy_gate_check``) takes an ask it would block:
   call came in, or a grant on exactly this call, claimed here.
 * **No card could show what would run**, so nobody is asked and the call is refused with what to change
   (``_not_askable``): a connected app's action under a name the executor may resolve onto another, params that are not an
-  object, or an argument the grant's key leaves out.
+  object, or an argument the grant's key leaves out. A send, whose own card comes before the plane's check, is refused
+  the same way before that card (``refused_before_a_card``).
 * **Otherwise a card.** The same grant and card every other ask makes (``tool_grants.attach_ask_grant``), so the click
   runs the call through ``execute_tool`` again, where it meets its grant.
 
 A yes covers one run. It is kept for the length of the call (``one_yes_per_call``), so the ask is settled once, and a
-call that did nothing gives it back (F193). A workspace command's yes is never given back: a command that failed may have
-changed something first. A platform action's grant for a write inside Automatos keeps its window instead, as at the
+call that did nothing gives it back (F193). A command's yes is never given back: one that failed may have changed
+something first. A platform action's grant for a write inside Automatos keeps its window instead, as at the
 platform's own gate, which may claim it next.
 """
 from __future__ import annotations
@@ -34,10 +35,12 @@ logger = logging.getLogger(__name__)
 PLATFORM_EXECUTE = "platform_execute"
 WORKSPACE = "workspace_"
 CONFIRMED_BY_THEIR_OWN_GATE = ("platform_", WORKSPACE)
+RUNS_A_COMMAND = (WORKSPACE, "execute_command", "ssh_execute")
 NOT_ASKABLE = "call_not_askable"
 NOT_THE_NAME = ("'{name}' is not the exact name of an action in the catalogue, so nobody could be asked to approve it. "
                 "Look up the exact action name and call it again with that name.")
 NOT_AN_OBJECT = "The params of '{name}' must be an object, so a person can see what they approve. Call it again with one."
+NOT_CHECKED = "'{name}' could not be checked just now, so nobody was asked about it. Nothing ran. Try again in a moment."
 LEFT_OUT = ("'{name}' was called with {keys}. An argument whose name starts with an underscore cannot be shown to the "
             "person who approves the call. Leave it out and call again.")
 
@@ -106,12 +109,18 @@ def the_calls_yes() -> Any:
 
 async def off_the_loop(check: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
     """Run the policy check, which reads the database, on a threadpool thread while the call waits for it (F105). With
-    the plane off it reads nothing, so it runs in place."""
+    the plane off it judges nothing, and its one row is written on a thread of its own (PRD-313), so it runs in place.
+    A stage that cannot be read is the check's to settle, so it goes to the check."""
     from starlette.concurrency import run_in_threadpool
 
     from modules.policy import policy_plane_mode
 
-    if policy_plane_mode() == "off":
+    try:
+        off = policy_plane_mode() == "off"
+    except Exception:  # noqa: BLE001 — logged; the check reads the stage again and says what a failure means
+        logger.warning("[policy-asks] the plane's stage could not be read", exc_info=True)
+        off = False
+    if off:
         return check(*args, **kwargs)
     return await run_in_threadpool(functools.partial(check, *args, **kwargs))
 
@@ -142,14 +151,29 @@ def _settled(call: AskedCall, blocked: Dict[str, Any], risk: Optional[str]) -> O
     if call.action in SANDBOX_TOOL_NAMES:
         return None if call.tool == PLATFORM_EXECUTE else blocked
     action_def = _definition(call.action)
-    if _asked_by_its_own_gate(call, action_def) or the_calls_yes() is not None:
+    if _asked_by_its_own_gate(call, action_def):
         return None
     problem = _not_askable(call)
     if problem is not None:
         return _refused(blocked, problem)
-    if _claimed(call, action_def, risk):
+    if the_calls_yes() is not None or _claimed(call, action_def, risk):
         return None
     return _card(call, action_def, blocked, risk)
+
+
+def refused_before_a_card(call: AskedCall) -> Optional[Dict[str, Any]]:
+    """While the plane enforces, the refusal of a send that no card could show, before its own card asks anybody. At
+    every other stage the send's own rules stand as they are."""
+    from modules.policy import enforcement_active
+
+    if not enforcement_active():
+        return None
+    try:
+        problem = _not_askable(call)
+    except Exception:  # noqa: BLE001 — logged; a send that cannot be checked asks nobody and never runs
+        logger.exception("[policy-asks] '%s' could not be checked before its card", call.action)
+        problem = NOT_CHECKED.format(name=call.action)
+    return _refused({"success": False, "tool": call.tool}, problem) if problem is not None else None
 
 
 def _definition(action: str) -> Any:
@@ -194,7 +218,7 @@ def _refused(blocked: Dict[str, Any], why: str) -> Dict[str, Any]:
     """``blocked`` saying what to change: no approval would open this call."""
     error = {**(blocked.get("policy_error") or {}), "code": NOT_ASKABLE, "message_for_model": why, "remediation": None}
     return {**blocked, "error": why, "llm_context": why, "error_type": NOT_ASKABLE, "requires_approval": False,
-            "policy_error": error}
+            "permission_denied": True, "policy_error": error}
 
 
 def _as_asked(call: AskedCall) -> tuple:
@@ -222,7 +246,7 @@ def _claimed(call: AskedCall, action_def: Any, risk: Optional[str]) -> bool:
     runs_on(grant)
     yes = _YES.get()
     if yes is not None:
-        yes.claimed_here, yes.comes_back = True, not call.action.startswith(WORKSPACE)
+        yes.claimed_here, yes.comes_back = True, not call.action.startswith(RUNS_A_COMMAND)
     logger.info("[policy-asks] '%s' runs on approval %s", name, getattr(grant, "id", None))
     return True
 
@@ -247,4 +271,5 @@ def _card(call: AskedCall, action_def: Any, blocked: Dict[str, Any], risk: Optio
         subject=subject_line(call.inner))
 
 
-__all__ = ["AskedCall", "asks_for", "off_the_loop", "one_yes_per_call", "runs_on", "settled", "the_calls_yes"]
+__all__ = ["AskedCall", "asks_for", "off_the_loop", "one_yes_per_call", "refused_before_a_card", "runs_on", "settled",
+           "the_calls_yes"]

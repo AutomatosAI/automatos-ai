@@ -220,7 +220,7 @@ Sources: [orchestrator/modules/tools/execution/tool_grants.py:1-29](), [orchestr
 
 | Stage | What it does |
 |---|---|
-| `off` (the default) | Nothing is evaluated. Each router's own gates apply. |
+| `off` (the default) | Nothing is judged. Each router's own gates apply, and what a tool did is still recorded. |
 | `shadow` | Every tool call is judged and the verdict is recorded in the audit log. Nothing is blocked, asked about, limited or widened: a call answers as it does with the plane off. `python -m scripts.policy_shadow_report` reads what it recorded. |
 | `destructive` | Verdicts are enforced for the high-risk classes: destructive, external side effect and publish. The rest are recorded only. |
 | `on` | Every verdict is enforced. |
@@ -229,8 +229,9 @@ While the plane enforces (`destructive` and `on`), the limit on requests a minut
 
 **An enforced ask runs on a person's yes.** When the gate answers "ask" for a call it would block, `policy_asks.settled` decides what happens [orchestrator/modules/tools/execution/policy_asks.py]():
 
-*   A platform action that requires confirmation goes on to its own confirmation gate, which asks for it. Nobody is asked twice.
-*   A call a person already approved, with exactly these parameters, runs. The yes covers one run (a platform write keeps its yes until it expires), and a run that did nothing gives it back.
+*   A platform action that requires confirmation, or that waits for a person on a server key's turn, goes on to its own confirmation gate, which asks for it. Nobody is asked twice.
+*   A call that no card could show exactly is refused, and nobody is asked: a connected app's action under a name the catalogue does not hold (the executor may run another action for it), or an argument whose name starts with an underscore. The answer says what to change.
+*   A call a person already approved, with exactly these parameters, runs. The yes covers one run, and a run that did nothing gives it back. A command's yes is never given back, because a command that failed may have changed something. A write inside Automatos keeps its yes until it expires.
 *   Any other call raises one approval card. The click runs the call again, as the same agent.
 
 This is the same for connected apps, MCP servers and partner packs. An MCP or partner tool that requires confirmation is refused, with no card, while the plane does not enforce for its class. [orchestrator/modules/tools/mcp_out/runner.py](), [orchestrator/modules/tools/partner/runner.py]()

@@ -292,6 +292,51 @@ def test_a_call_no_card_could_show_is_refused_and_nobody_is_asked(desk, monkeypa
     assert desk.reached.ran == [] and _grants(desk) == []
 
 
+@pytest.mark.parametrize("context", [CHAT, None], ids=["a person's chat", "an agent's own run"])
+@pytest.mark.parametrize("change", [{"action": "GMAIL_SEND_EMIAL"}, {"_bcc": "someone@else.example"}])
+def test_a_send_no_card_could_show_asks_nobody_while_the_plane_enforces(desk, monkeypatch, change, context):
+    _stage(monkeypatch, "destructive")
+    reply = _call(desk, {**SEND, **change}, context=context)
+    assert reply["success"] is False and reply["error_type"] == policy_asks.NOT_ASKABLE
+    assert desk.reached.ran == [] and _grants(desk) == []
+
+
+@pytest.mark.parametrize("mode", ["off", "shadow"])
+def test_a_plane_that_does_not_enforce_leaves_a_sends_own_card_as_it_is(desk, monkeypatch, mode):
+    _stage(monkeypatch, mode)
+    assert _asked(_call(desk, {**SEND, "action": "GMAIL_SEND_EMIAL"}, context=CHAT)) and len(_grants(desk)) == 1
+
+
+def test_a_send_that_cannot_be_checked_asks_nobody(desk, monkeypatch):
+    def _broken(*_a):
+        raise RuntimeError("no cache today")
+
+    _stage(monkeypatch, "on")
+    monkeypatch.setattr("modules.tools.execution.composio_reads.runs_as_named", _broken)
+    assert "could not be checked" in _call(desk, SEND, context=CHAT)["error"] and _grants(desk) == []
+
+
+@pytest.mark.parametrize("tool, comes_back", [("execute_command", False), ("ssh_execute", False), ("write_file", True)])
+def test_a_commands_yes_never_comes_back(desk, monkeypatch, tool, comes_back):
+    import modules.tools.execution.tool_grants as tool_grants
+
+    monkeypatch.setattr(tool_grants, "consume_tool_grant", lambda *_a, **_k: NS(id=41))
+    given_back = []
+    monkeypatch.setattr(tool_grants, "give_back_grant", lambda db, grant_id: given_back.append(db is not None) or True)
+
+    class _Lane:
+        db = desk.db
+
+        @policy_asks.one_yes_per_call
+        async def execute_tool(self):
+            call = policy_asks.AskedCall(desk.db, desk.ws, desk.agent.id, tool, {"command": "ls"}, tool, {"command": "ls"}, None)
+            assert policy_asks.settled(call, {"success": False}, "internal_write") is None
+            return {"success": False, "error": "exit 2"}
+
+    assert asyncio.run(_Lane().execute_tool())["approved_via_grant_id"] == 41
+    assert given_back == [comes_back]
+
+
 def test_params_that_are_not_an_object_are_refused(desk, monkeypatch):
     """Every text keys as the same empty call, so a yes to one would cover any other."""
     _stage(monkeypatch, "on")
@@ -448,3 +493,11 @@ def test_the_check_reads_the_database_off_the_event_loop(monkeypatch, mode, on_t
         return await policy_asks.off_the_loop(threading.get_ident) == threading.get_ident()
 
     assert asyncio.run(_where()) is on_the_loop
+
+
+def test_a_stage_that_cannot_be_read_stops_no_call(desk, monkeypatch):
+    def _broken():
+        raise RuntimeError("no config")
+
+    monkeypatch.setattr("modules.policy.policy_plane_mode", _broken)
+    assert _call(desk, EVENT)["success"] is True and len(desk.reached.ran) == 1 and _grants(desk) == []
