@@ -10,6 +10,7 @@ from typing import Callable, Dict, Mapping, Tuple
 
 from modules.tools.discovery import (
     handlers_dashboard_manage,
+    handlers_rooms,
     route_handlers_agents_a,
     route_handlers_agents_b,
     route_handlers_knowledge_a,
@@ -29,6 +30,7 @@ from modules.tools.discovery import (
 
 _TABLES: Tuple[Mapping[str, Callable], ...] = (
     handlers_dashboard_manage.HANDLERS,  # PRD-300, 15 Dec 2026
+    handlers_rooms.HANDLERS,             # PRD-312 US-312-02: platform_create_room
     route_handlers_agents_a.HANDLERS,
     route_handlers_agents_b.HANDLERS,
     route_handlers_knowledge_a.HANDLERS,
