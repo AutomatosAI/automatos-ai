@@ -34,14 +34,14 @@ def caller(db, ws, role: str = "owner") -> PageCaller:
 
 
 def alert_doc(dash_id: Any, conn_id: Any, *, for_seconds: int = 0, resolve_ticks: int = 2,
-              cooldown_seconds: int = 300, on_fire: str = "notify") -> Dict[str, Any]:
-    """A dashboard document with one Stat on the ``err_rate`` feed, every ``EVERY`` seconds, alert ``gt THRESHOLD``."""
+              cooldown_seconds: int = 300, on_fire: str = "notify", op: str = "gt") -> Dict[str, Any]:
+    """A dashboard document with one Stat on the ``err_rate`` feed, every ``EVERY`` seconds, alert ``op THRESHOLD``."""
     feed_def = {
         "source": {"kind": "datasource", "connection_id": str(conn_id), "engine": "prometheus",
                    "query": 'rate(http_requests_total{status=~"5.."}[5m])'},
         "shape": {"kind": "value"},
         "every": EVERY,
-        "alert": {"op": "gt", "value": THRESHOLD, "for_seconds": for_seconds, "cooldown_seconds": cooldown_seconds,
+        "alert": {"op": op, "value": THRESHOLD, "for_seconds": for_seconds, "cooldown_seconds": cooldown_seconds,
                   "resolve_ticks": resolve_ticks, "severity": "critical", "on_fire": on_fire},
     }
     return {

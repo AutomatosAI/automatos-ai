@@ -10,10 +10,13 @@ State transitions persisted on ``dashboard_feed_values``:
   upserts ``status='resolved'`` with the EXACT preserved ``alert_active_fired_at`` as ``starts_at``
   so ``UNIQUE(fingerprint, starts_at)`` updates the single row (``COUNT(*) == 1``), then clears
   ``alert_active_fired_at`` while keeping ``alert_cooldown_until`` independent.
-* An empty answer is clean (PRD-300 dashboards review, LV-5): a good run (``ok`` or ``partial``) with no number in
-  it, as an ordinary PromQL comparison such as ``rate(x[5m]) > 0`` answers while all is well, has nothing past the
-  threshold. It clears a pending breach and counts toward resolving a firing alert, as a value within the threshold
-  does; it used to be skipped, so such an alert, once firing, never resolved.
+* An empty answer is clean (PRD-300 dashboards review, LV-5): a good run (``ok`` or ``partial``) whose query answered
+  no series at all (``adapters.EMPTY_KEY``), as an ordinary PromQL comparison such as ``rate(x[5m]) > 0`` answers
+  while all is well, has nothing past the threshold. It clears a pending breach and counts toward resolving a firing
+  alert, as a value within the threshold does; it used to be skipped, so such an alert, once firing, never resolved.
+  A good run whose samples were there but none of them a usable number (NaN, or text that does not read as one)
+  changes nothing, as before. A sample of +Inf or -Inf is a value (``adapters.INFINITE_KEY``): it is compared with the
+  threshold like any other, and written as ``+Inf`` / ``-Inf`` wherever JSON holds it (``json_observed``).
 * A gap starts the pending time afresh (LV-5): a breach whose last good run came longer ago than
   ``PENDING_GAP_INTERVALS`` of the feed's intervals (``previous_good_at``, which the ticker reads before it stores
   the run) is pending from now, so one breach, a long stretch with no good run, and one breach never fire at once.
@@ -30,7 +33,7 @@ import hashlib
 import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, Mapping, Optional, Sequence
+from typing import Any, Dict, List, Mapping, Optional, Sequence
 from uuid import UUID
 
 from sqlalchemy import text
@@ -45,13 +48,14 @@ from services.dashboards.feeds.definition import (
     ALERT_DEFAULT_TOKEN_BUDGET_CAP,
     Feed,
 )
-from services.dashboards.telemetry.adapters import VALUES_KEY
+from services.dashboards.telemetry.adapters import EMPTY_KEY, INF_DOWN, INF_UP, INFINITE_KEY, VALUES_KEY
 
 ALERT_STATUS_OK = "ok"
 ALERT_STATUS_PENDING = "pending"
 ALERT_STATUS_FIRING = "firing"
 ALERT_STATUS_RESOLVED = "resolved"
 HEALTHY_OUTCOME_STATUSES = frozenset({STATUS_OK, STATUS_PARTIAL})
+INFINITIES = {INF_UP: math.inf, INF_DOWN: -math.inf}
 LOWER_OPS = ("lt", "lte")
 # A breach after a gap is pending afresh (module docstring): a gap is more than this many of the feed's intervals since
 # its last good run. Three let one failed run fall between two breaching ones, since the good run after it comes two
@@ -157,35 +161,61 @@ def _worst(vals: Sequence[float], op: Optional[str]) -> Optional[float]:
     return min(vals) if op in LOWER_OPS else max(vals)
 
 
-def _worst_of_values(values: Any, op: Optional[str]) -> Optional[float]:
-    """The worst finite value of a ``value`` shape's every series (``adapters.VALUES_KEY``), or None."""
+def _infinities(marks: Any) -> List[float]:
+    """The infinite values ``adapters.INFINITE_KEY`` marks (a list of marks, or one mark), as floats."""
+    listed = marks if isinstance(marks, list) else [marks]
+    return [INFINITIES[mark] for mark in listed if isinstance(mark, str) and mark in INFINITIES]
+
+
+def _worst_of_values(values: Any, infinite: List[float], op: Optional[str]) -> Optional[float]:
+    """The worst value of a ``value`` shape's every series (``adapters.VALUES_KEY``, and its infinite ones), or None."""
     if not isinstance(values, list):
         return None
-    return _worst([v for v in (_finite_float(item) for item in values) if v is not None], op)
+    return _worst([v for v in (_finite_float(item) for item in values) if v is not None] + infinite, op)
+
+
+def _series_newest(entry: Any) -> Optional[float]:
+    """A series' newest usable value: its infinite mark when its newest sample was infinite, else its last point."""
+    if not isinstance(entry, Mapping):
+        return None
+    marked = _infinities(entry.get(INFINITE_KEY))
+    return marked[0] if marked else _latest_point_y(entry.get("points"))
 
 
 def extract_observed_value(data: Optional[Mapping[str, Any]], *, op: Optional[str] = None) -> Optional[float]:
     """Extract scalar numeric observation; aggregates multi-series by worst-case direction for ``op``: a ``value``
-    whose query answered several series (``adapters.VALUES_KEY``) and a ``series`` shape alike."""
+    whose query answered several series (``adapters.VALUES_KEY``) and a ``series`` shape alike. +Inf and -Inf
+    (``adapters.INFINITE_KEY``) are values; None when the data holds no usable number."""
     if not isinstance(data, Mapping):
         return None
-    worst = _worst_of_values(data.get(VALUES_KEY), op)
+    infinite = _infinities(data.get(INFINITE_KEY))
+    worst = _worst_of_values(data.get(VALUES_KEY), infinite, op)
     if worst is not None:
         return worst
     direct = _finite_float(data.get("value"))
     if direct is not None:
         return direct
+    if infinite:
+        return _worst(infinite, op)
     from_points = _latest_point_y(data.get("points"))
     if from_points is not None:
         return from_points
     series = data.get("series")
     if isinstance(series, list) and series:
-        vals = [
-            v for entry in series
-            if isinstance(entry, Mapping) and (v := _latest_point_y(entry.get("points"))) is not None
-        ]
-        return _worst(vals, op)
+        return _worst([v for v in (_series_newest(entry) for entry in series) if v is not None], op)
     return None
+
+
+def answered_empty(data: Any) -> bool:
+    """Whether a good run's data says its query answered no series at all (``adapters.EMPTY_KEY``)."""
+    return isinstance(data, Mapping) and data.get(EMPTY_KEY) is True
+
+
+def json_observed(observed: Optional[float]) -> Any:
+    """An observed value as JSON holds it: the number, or ``+Inf`` / ``-Inf`` for an infinite one, or None."""
+    if observed is None or math.isfinite(observed):
+        return observed
+    return INF_UP if observed > 0 else INF_DOWN
 
 
 def _is_breached(observed: float, op: str, threshold: float) -> bool:
@@ -218,7 +248,7 @@ def _alert_annotations(rule: ThresholdRule, observed: Optional[float], reason: O
         "feed_key": rule.feed_key,
         "op": rule.op,
         "threshold": rule.value,
-        "observed_value": observed,
+        "observed_value": json_observed(observed),
         "on_fire": rule.on_fire,
         "query": rule.query,
     }
@@ -242,7 +272,7 @@ def _fire_row(db: Session, row: DashboardFeedValue, rule: ThresholdRule, observe
         labels=_alert_labels(rule),
         annotations=_alert_annotations(rule, observed),
         generator_url=f"/dashboards/{rule.dashboard_id}",
-        raw_payload={"observed": observed, "threshold": rule.value, "op": rule.op},
+        raw_payload={"observed": json_observed(observed), "threshold": rule.value, "op": rule.op},
     )
     return AlertTransition(kind="fired", rule=rule, observed=observed, starts_at=now, at=now, alert_id=alert_id)
 
@@ -264,7 +294,7 @@ def _resolve_row(
         labels=_alert_labels(rule),
         annotations=_alert_annotations(rule, observed),
         generator_url=f"/dashboards/{rule.dashboard_id}",
-        raw_payload={"observed": observed, "threshold": rule.value, "op": rule.op, "resolved": True},
+        raw_payload={"observed": json_observed(observed), "threshold": rule.value, "op": rule.op, "resolved": True},
     )
     row.alert_status = ALERT_STATUS_RESOLVED
     row.alert_active_fired_at = None
@@ -331,7 +361,8 @@ def evaluate_threshold_tick(
 ) -> Optional[AlertTransition]:
     """Evaluate one settled telemetry tick against ``feed.alert``; persists state onto ``row``. ``previous_good_at``
     is when the feed's last good run before this one was (the row's ``fetched_at`` before this run is stored): a
-    breach after a longer gap is pending afresh. A good run with no number is clean (module docstring)."""
+    breach after a longer gap is pending afresh. A good run that answered no series is clean; one whose samples
+    held no usable number changes nothing (module docstring)."""
     rule = ThresholdRule.from_feed(row.workspace_id, row.dashboard_id, feed)
     if rule is None:
         return None
@@ -339,6 +370,8 @@ def evaluate_threshold_tick(
     if outcome.status not in HEALTHY_OUTCOME_STATUSES:
         return None
     observed = extract_observed_value(outcome.data, op=rule.op)
+    if observed is None and not answered_empty(outcome.data):
+        return None  # samples were there, but none a usable number: neither a breach nor clean
     moment = _as_utc(now) or datetime.now(timezone.utc)
     if observed is not None and _is_breached(observed, rule.op, rule.value):
         _clear_pending_after_gap(row, feed.every, previous_good_at, moment)
@@ -409,6 +442,6 @@ def resolve_firing_alert_row(
 
 __all__ = [
     "ALERT_STATUS_FIRING", "ALERT_STATUS_OK", "ALERT_STATUS_PENDING", "ALERT_STATUS_RESOLVED",
-    "PENDING_GAP_INTERVALS", "AlertTransition", "ThresholdRule", "evaluate_threshold_tick", "extract_observed_value",
-    "fingerprint_for", "resolve_firing_alert_row",
+    "PENDING_GAP_INTERVALS", "AlertTransition", "ThresholdRule", "answered_empty", "evaluate_threshold_tick",
+    "extract_observed_value", "fingerprint_for", "json_observed", "resolve_firing_alert_row",
 ]

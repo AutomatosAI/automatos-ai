@@ -39,7 +39,7 @@ from core.models.workspaces import Workspace
 from core.services.notification_dispatcher import NotificationDispatcher
 from core.workspaces.models import WorkspaceMember
 from modules.policy.roles import workspace_has_permission
-from services.dashboards.telemetry.threshold_alerts import AlertTransition, ThresholdRule
+from services.dashboards.telemetry.threshold_alerts import AlertTransition, ThresholdRule, json_observed
 
 logger = logging.getLogger(__name__)
 
@@ -91,13 +91,21 @@ def build_alert_handoff_payload(
         "query": rule.query,
         "op": rule.op,
         "threshold": rule.value,
-        "observed_value": observed,
+        "observed_value": json_observed(observed),
         "severity": rule.severity,
         "window_start": window_start.isoformat(),
         "window_end": window_end.isoformat(),
         "on_fire": rule.on_fire,
         "token_budget_cap": int(rule.token_budget_cap),
     }
+
+
+def observed_text(observed: Optional[float]) -> str:
+    """An observed value as a notice says it: ``n/a`` for none, ``+Inf`` / ``-Inf`` for an infinite one."""
+    shown = json_observed(observed)
+    if shown is None:
+        return "n/a"
+    return shown if isinstance(shown, str) else f"{shown:g}"
 
 
 def active_workspace_managers(db: Session, workspace_id: Any) -> List[int]:
@@ -166,7 +174,7 @@ def build_alert_notification_spec(
     """Resolve recipients and copy synchronously inside a DB session."""
     managers = active_workspace_managers(db, workspace_id)
     recipients: Tuple[Optional[int], ...] = tuple(managers) if managers else (None,)
-    val_text = f"{observed:g}" if observed is not None else "n/a"
+    val_text = observed_text(observed)
     title = f"[{rule.severity.upper()}] Dashboard alert: {rule.feed_key}"
     message = f"{rule.summary} (observed={val_text}, threshold={rule.op} {rule.value:g})."
     if note:
@@ -490,7 +498,7 @@ def post_recovery_notice_to_room(
     from services.board_events import notify_room_event
     from services.rooms.messages import save_room_message
 
-    val_text = f"{observed:g}" if observed is not None else "n/a"
+    val_text = observed_text(observed)
     body = (
         f"Recovery observation: feed `{rule.feed_key}` (fingerprint `{rule.fingerprint}`) returned within "
         f"threshold at {resolved_at.isoformat()} (observed={val_text}). "
