@@ -11,13 +11,15 @@ from __future__ import annotations
 
 import html
 import re
-from typing import Any, Dict, Iterator, List, Mapping, Tuple
+from typing import Any, Dict, Iterator, List, Mapping, Set, Tuple
 
 #: What a file with no title and no name is called.
 UNNAMED_FILE = "A file"
 _MAX_DEPTH = 16
-# For comparing two pieces: a word, or any one other character, so no symbol is lost.
-_TOKEN = re.compile(r"\w+|[^\w\s]")
+# For comparing two pieces: a word, a run of whitespace, or any one other character, so no symbol is lost and
+# neither is where the spaces are.
+_TOKEN = re.compile(r"\w+|\s+|[^\w\s]")
+_BETWEEN = "\x00"  # between tokens, so that one piece is found in another only on whole tokens
 # Slack's own ways of writing a link or a mention: <address|label>, <address>, <@U…>, <#C…>, <!here>.
 _LINK = re.compile(r"<((?:https?://|mailto:|tel:|[@#!])[^<>|\s]*)(?:\|([^<>]*))?>")
 _QUOTE_MARK = re.compile(r"(?m)^[ \t]*>+[ \t]?")
@@ -119,37 +121,44 @@ def _unmarked(text: str) -> str:
 
 
 def _compared(text: str) -> str:
-    """The text as it is compared: every word and every symbol, without what only formats it (mrkdwn markers,
-    link and mention brackets, HTML entities, spacing), so the same sentence matches however Slack wrote it."""
-    linked = _LINK.sub(lambda link: f" {link.group(1)} {link.group(2) or ''} ", text)
+    """The text as it is compared: every word, every symbol and whether space parts them (one run of it is as
+    good as another), without what only formats it (mrkdwn markers, link and mention brackets, HTML
+    entities), so the same sentence matches however Slack wrote it."""
+    linked = _LINK.sub(lambda link: f"{link.group(1)} {link.group(2)}" if link.group(2) else link.group(1), text)
     plain = _unmarked(_QUOTE_MARK.sub("", html.unescape(linked)))
-    tokens = _TOKEN.findall(plain)
-    return f" {' '.join(tokens)} " if tokens else text.strip()
+    tokens = [" " if token.isspace() else token for token in _TOKEN.findall(plain.strip())]
+    return _BETWEEN.join(["", *tokens, ""]) if tokens else text.strip()
 
 
-def _once(pieces: List[str]) -> List[str]:
-    """The pieces with words, without any that an earlier one already says."""
+def _once(spoken: List[str], attached: List[str]) -> List[str]:
+    """The pieces with words, without repeats. A piece of ``spoken`` (the text, then the blocks, which repeat
+    parts of it) goes when an earlier one already says it; a piece of ``attached`` only when an earlier piece
+    is the same from end to end: "do not delete it" does not say what a forwarded "delete it" says."""
     kept: List[str] = []
     seen: List[str] = []
+    whole: Set[str] = set()
     length = 0
-    for piece in pieces:
+    for place, piece in enumerate([*spoken, *attached]):
         length += len(piece)
         if len(seen) >= _MAX_COMPARED_PIECES or length > _MAX_COMPARED_CHARS:
             if piece.strip():
                 kept.append(piece.strip())
             continue
         compared = _compared(piece)
-        if compared and not any(compared in earlier for earlier in seen):
+        said = compared in whole if place >= len(spoken) else any(compared in earlier for earlier in seen)
+        if compared and not said:
             kept.append(piece.strip())
             seen.append(compared)
+            whole.add(compared)
     return kept
 
 
 def message_words(event: Mapping[str, Any]) -> str:
     """Everything the message says: its text, then what only its blocks or attachments say."""
     text = event.get("text")
+    spoken = [text if isinstance(text, str) else "", *_words_in(event.get("blocks"))]
     attached = [piece for item in _items(event.get("attachments")) for piece in _attachment_words(item)]
-    return "\n".join(_once([text if isinstance(text, str) else "", *_words_in(event.get("blocks")), *attached]))
+    return "\n".join(_once(spoken, attached))
 
 
 def _file_name(file: Any) -> str:

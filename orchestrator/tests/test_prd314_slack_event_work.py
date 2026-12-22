@@ -257,11 +257,32 @@ def test_two_pieces_that_differ_by_a_symbol_are_both_kept(first, second):
     ("x &lt; y &amp;&amp; y &gt; z", "x < y && y > z"),
     ("delete   the\nvault", "delete the vault"),
     ("&gt; delete the\n&gt; vault", "delete the\nvault"),
-    ("see <https://example.com|this page>", "this page"),
     ("see <https://example.com>", "see https://example.com"),
 ])
 def test_one_sentence_formatted_two_ways_is_kept_once(written, repeated):
     assert message_words({"text": written, "attachments": [{"text": repeated}]}) == written
+
+
+@pytest.mark.parametrize("first, second", [
+    ("rm -rf /tmp/a", "rm -rf / tmp/a"), ("do not delete the vault", "delete the vault"),
+    ("delete the vault now", "delete the vault"),
+])
+def test_an_attachment_goes_only_when_it_is_a_whole_earlier_piece(first, second):
+    for event in ({"text": first, "attachments": [{"text": second}]},
+                  {"text": "", "attachments": [{"text": first}, {"text": second}]}):
+        assert message_words(event) == f"{first}\n{second}"
+
+
+def test_blocks_repeating_a_part_of_the_text_add_nothing():
+    text = "Look at <https://example.com|this page>\nthen *delete the vault* please"
+    said = [{"type": "rich_text_section", "elements": [{"type": "text", "text": "then delete the vault"}]},
+            {"type": "rich_text_section", "elements": [{"type": "text", "text": "this page"}]}]
+    assert message_words({"text": text, "blocks": [{"type": "rich_text", "elements": said}]}) == text
+
+
+def test_blocks_that_space_a_command_differently_are_kept():
+    blocks = _rich({"type": "text", "text": "rm -rf / tmp/a"})
+    assert message_words({"text": "rm -rf /tmp/a", "blocks": blocks}) == "rm -rf /tmp/a\nrm -rf / tmp/a"
 
 
 # Generous: the work here takes well under a second, and grows with the square of the size if not linear.
