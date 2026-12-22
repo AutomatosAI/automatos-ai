@@ -5,14 +5,15 @@ import { isSessionAgent, type Agent } from './agent-selector'
 import { runtimeCanvasData, runtimeCanvasTitle, type RuntimeSession } from '@/lib/chat/runtime-canvas'
 import { WORKSPACE_ROOT, canvasTitleFor, normalizeCodeRoot } from '@/components/widgets/CodingCanvasWidget/code-root'
 import { motion, AnimatePresence } from 'framer-motion'
-import { ArrowDown, Target, X } from 'lucide-react'
-import { Button } from '@/components/ui/button'
+import { Target, X } from 'lucide-react'
 import { useStudioChat as useChat } from '@/lib/chat/use-studio-chat' // PRD-256: + the turn's receipts; PRD-265: + the paused state on load
 import { usePageContext } from '@/lib/page-context'
 import { MessageWithReceipts as Message } from './message-with-receipts' // PRD-256: the receipts above the reply
 import { ChatStatusAnnouncer } from './chat-status-announcer'
 import { MultimodalInput } from '@/components/proactive/composer-with-suggestion' // PRD-264: its box and controls pause while the AI label is hidden; voice never does. PRD-268: + the suggestion pinned above it in the Auto thread
 import { ArtifactViewer } from './artifact-viewer'
+import { ScrollToLatest } from './scroll-to-latest'
+import { useLatestMessageScroll } from './use-latest-message-scroll'
 import { generateTitle, generateUUID } from '@/lib/utils'
 import { updateChatTitle } from '@/lib/chat/api'
 import type { ChatMessage, VisibilityType, Artifact, AppUsage, CodeSnippet, DocumentReference, DatabaseResult, RoutingInfo } from '@/types'
@@ -227,9 +228,6 @@ export function Chat({
   // PRD-41: Get user for context-aware suggestions
   const { user } = useUser()
 
-  const messagesContainerRef = useRef<HTMLDivElement | null>(null)
-  const messagesEndRef = useRef<HTMLDivElement>(null)
-  const [isAtBottom, setIsAtBottom] = useState(true)
   const [windowWidth, setWindowWidth] = useState(typeof window !== 'undefined' ? window.innerWidth : 1920)
 
   // Track window width
@@ -705,37 +703,10 @@ export function Chat({
     }
   }, [messages, agents, openSessionCanvas])
 
-  // Track scroll - ensure listener is always attached to the current container
-  useEffect(() => {
-    const container = messagesContainerRef.current
-    if (!container) return
-
-    const checkScroll = () => {
-      const { scrollTop, scrollHeight, clientHeight } = container
-      setIsAtBottom(scrollHeight - scrollTop - clientHeight < 50)
-    }
-
-    container.addEventListener('scroll', checkScroll)
-    // Run once to initialize state
-    checkScroll()
-
-    return () => {
-      container.removeEventListener('scroll', checkScroll)
-    }
-    // Re-attach when the artifact viewer visibility toggles, since the DOM node can change
-  }, [isArtifactViewerVisible])
-
-  // Auto-scroll
-  useEffect(() => {
-    if (status === 'streaming') {
-      requestAnimationFrame(() => {
-        messagesContainerRef.current?.scrollTo({
-          top: messagesContainerRef.current.scrollHeight,
-          behavior: 'smooth',
-        })
-      })
-    }
-  }, [status])
+  // PRD-315 2.13: at the latest message, in whichever layout below lists them
+  const { scroller, atLatest, goToLatest } = useLatestMessageScroll({
+    firstMessageId: messages[0]?.id, latestMessageId: messages[messages.length - 1]?.id, sending: status === 'streaming',
+  })
 
   // Generate title
   useEffect(() => {
@@ -1077,14 +1048,13 @@ export function Chat({
                 <div className="flex h-full flex-col items-center justify-between min-w-0">
                   {/* Messages */}
                   <div
-                    ref={messagesContainerRef}
+                    {...scroller}
                     role="log"
                     aria-live="polite"
                     aria-relevant="additions"
                     aria-busy={isTyping}
                     aria-label="Chat messages"
                     className="flex-1 w-full overflow-y-scroll overflow-x-hidden overscroll-contain"
-                    style={{ overflowAnchor: 'none' }}
                   >
                     <div className="mx-auto flex min-w-0 flex-col gap-4 px-4 py-4 md:gap-6 break-words">
                       {messages.map((message, index) => (
@@ -1131,8 +1101,6 @@ export function Chat({
                           <MissionCreatedCard missionId={activePlanningMissionId} />
                         </motion.div>
                       )}
-
-                      <div ref={messagesEndRef} />
                     </div>
                   </div>
 
@@ -1218,6 +1186,7 @@ export function Chat({
                 <div className="relative h-full bg-muted dark:bg-background overflow-hidden">
                   <div className="flex h-full flex-col min-w-0">
                     <div
+                      {...scroller}
                       role="log"
                       aria-live="polite"
                       aria-relevant="additions"
@@ -1457,14 +1426,13 @@ export function Chat({
           {/* Messages */}
           {!showWelcomeCard && (
             <div
-              ref={messagesContainerRef}
+              {...scroller}
               role="log"
               aria-live="polite"
               aria-relevant="additions"
               aria-busy={isTyping}
               aria-label="Chat messages"
               className="relative z-10 flex-1 overflow-y-scroll overscroll-contain"
-              style={{ overflowAnchor: 'none' }}
             >
               {/* min-h-full + justify-end: a young thread grows upward from
                   the composer (no lone bubble stranded at the top of an
@@ -1483,6 +1451,7 @@ export function Chat({
                       regenerate={reload}
                       isReadonly={isReadonly}
                       onArtifactSelect={handleArtifactSelect}
+                      onLaunchAsMission={handleLaunchPlanAsMission}
                       onCodeSelect={handleCodeSelect}
                       onDocumentSelect={handleDocumentSelect}
                       onDatabaseSelect={handleDatabaseSelect}
@@ -1519,36 +1488,11 @@ export function Chat({
                     <MissionCreatedCard missionId={activePlanningMissionId} />
                   </motion.div>
                 )}
-
-                <div ref={messagesEndRef} />
               </div>
             </div>
           )}
 
-          {/* Scroll to Bottom */}
-          {!isAtBottom && hasSentMessage && (
-            <motion.div
-              initial={{ opacity: 0, y: 10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: 10 }}
-              className="absolute bottom-24 left-1/2 -translate-x-1/2 z-10"
-            >
-              <Button
-                variant="outline"
-                size="icon"
-                aria-label="Scroll to latest messages"
-                className="rounded-full shadow-lg"
-                onClick={() => {
-                  messagesContainerRef.current?.scrollTo({
-                    top: messagesContainerRef.current.scrollHeight,
-                    behavior: 'smooth',
-                  })
-                }}
-              >
-                <ArrowDown className="h-4 w-4" aria-hidden="true" />
-              </Button>
-            </motion.div>
-          )}
+          <ScrollToLatest shown={!atLatest && hasSentMessage} onClick={goToLatest} />
 
           {/* Input Area */}
           {!isReadonly && !showWelcomeCard && (

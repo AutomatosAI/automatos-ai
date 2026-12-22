@@ -20,7 +20,7 @@ from apscheduler.jobstores.memory import MemoryJobStore
 from apscheduler.triggers.cron import CronTrigger
 
 from core.best_effort import off_loop
-
+from core.services.notification_once import report_then_notify
 from services.credits.asks import runs_as_an_ask
 from services.heartbeat_outcome import failed_check
 from services.module_host.module_paused import agent_pause_refusal
@@ -29,6 +29,7 @@ from services.heartbeats.triage_shadow import (
     shadow_heartbeat_triage as _shadow_heartbeat_triage,
 )
 from services.proactive.heartbeat_bridge import agent_job
+from services.tool_call_markup import as_written
 
 logger = logging.getLogger(__name__)
 
@@ -726,10 +727,9 @@ class HeartbeatService:
 
             await self._store_heartbeat_result(result)
 
-            if _proactive_level != "silent":
-                await self._dispatch_heartbeat_notification(result)
-
-            await self._auto_create_orchestrator_report(workspace_id, result)
+            await report_then_notify(self._auto_create_orchestrator_report(workspace_id, result),
+                                     lambda: self._dispatch_heartbeat_notification(result),
+                                     silent=_proactive_level == "silent")
 
             logger.info(
                 "[Heartbeat] Orchestrator tick completed for ws=%s: %d findings, %d tokens",
@@ -744,9 +744,9 @@ class HeartbeatService:
             result["status"] = "error"
             result["findings"].append(failed_check("error"))
             await self._store_heartbeat_result(result)
-            if _proactive_level != "silent":
-                await self._dispatch_heartbeat_notification(result)
-            await self._auto_create_orchestrator_report(workspace_id, result)
+            await report_then_notify(self._auto_create_orchestrator_report(workspace_id, result),
+                                     lambda: self._dispatch_heartbeat_notification(result),
+                                     silent=_proactive_level == "silent")
         finally:
             self._running_ticks.pop(tick_key, None)
 
@@ -866,9 +866,7 @@ class HeartbeatService:
                     # No more tool calls — capture final response
                     content = getattr(response, "content", "") or ""
                     if content:
-                        result["findings"].append(
-                            {"check": "llm_analysis", "detail": str(content)[:1000]}
-                        )
+                        result["findings"].append({"check": "llm_analysis", "detail": as_written(str(content))[:1000]})
                     break
 
                 # Build assistant message with all tool calls, then execute each
@@ -1115,8 +1113,8 @@ class HeartbeatService:
 
             result["_run_completed_at"] = datetime.utcnow()
             await self._store_heartbeat_result(result)
-            await self._dispatch_heartbeat_notification(result)
-            await self._auto_create_report(agent_id, workspace_id, result)
+            await report_then_notify(self._auto_create_report(agent_id, workspace_id, result),
+                                     lambda: self._dispatch_heartbeat_notification(result))
             logger.info(
                 "[Heartbeat] Agent tick completed for agent=%s", agent_id
             )
@@ -1127,8 +1125,8 @@ class HeartbeatService:
             result["findings"].append(failed_check("error"))
             result["_run_completed_at"] = datetime.utcnow()
             await self._store_heartbeat_result(result)
-            await self._dispatch_heartbeat_notification(result)
-            await self._auto_create_report(agent_id, workspace_id, result)
+            await report_then_notify(self._auto_create_report(agent_id, workspace_id, result),
+                                     lambda: self._dispatch_heartbeat_notification(result))
         finally:
             self._running_ticks.pop(tick_key, None)
 

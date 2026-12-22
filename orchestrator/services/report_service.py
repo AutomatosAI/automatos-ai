@@ -24,6 +24,7 @@ from modules.documents.thumbnails.schedule import thumbnail_after_report
 # F321: one rollup and one wording for every report's numbers; re-exported here,
 # where the report writers and the rerun estimate import it from.
 from services.report_metrics import compute_execution_metrics as compute_execution_metrics
+from services.tool_call_markup import as_written
 
 logger = logging.getLogger(__name__)
 
@@ -151,7 +152,9 @@ class ReportService:
         linked_task_ids: Optional[List[int]] = None,
         requires_approval: bool = False,
     ) -> Dict[str, Any]:
-        """Create a report: write file to workspace + insert DB row."""
+        """Create a report: write file to workspace + insert DB row. PRD-315 2.3: a tool call the model
+        wrote into its text is not saved."""
+        content, summary = as_written(content), as_written(summary)
 
         import uuid as _uuid
         now = datetime.now(timezone.utc)
@@ -391,7 +394,7 @@ class ReportService:
                 "heartbeat_result_id": row.heartbeat_result_id,
                 "report_type": row.report_type,
                 "title": row.title,
-                "summary": row.summary,
+                "summary": as_written(row.summary),
                 "status": row.status,
                 "file_path": row.file_path,
                 "file_type": row.file_type,
@@ -445,7 +448,7 @@ class ReportService:
             "heartbeat_result_id": row.heartbeat_result_id,
             "report_type": row.report_type,
             "title": row.title,
-            "summary": row.summary,
+            "summary": as_written(row.summary),
             "status": row.status,
             "file_path": row.file_path,
             "file_type": row.file_type,
@@ -464,7 +467,7 @@ class ReportService:
             ws_client = WorkspaceClient(str(self.workspace_id))
             file_result = await ws_client.read_file(row.file_path)
             if file_result.get("success", False):
-                report["content"] = file_result.get("content", "")
+                report["content"] = as_written(file_result.get("content", ""))
             else:
                 report["content"] = None
                 report["content_error"] = file_result.get("error", "Could not read file")
@@ -616,7 +619,7 @@ class ReportService:
             "agent_name": row.agent_name,
             "report_type": row.report_type,
             "title": row.title,
-            "summary": row.summary,
+            "summary": as_written(row.summary),
             "status": row.status,
             "file_path": row.file_path,
             "metrics": row.metrics if isinstance(row.metrics, dict) else json.loads(row.metrics or "{}"),
@@ -624,7 +627,7 @@ class ReportService:
         }
 
         if file_result.get("success"):
-            report_data["content"] = file_result.get("content", "")
+            report_data["content"] = as_written(file_result.get("content", ""))
         else:
             report_data["content"] = None
             report_data["content_error"] = file_result.get("error", "Could not read report file")
