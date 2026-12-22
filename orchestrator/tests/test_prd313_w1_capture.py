@@ -23,8 +23,8 @@ from core.workspaces.audit_capture import changes_to, record_with_cursor
 from modules.tools.execution.acting_agent import records_as_its_agent
 from tests.helpers_prd313 import BROWSER, as_person, committed_world, signed_in_api
 
-SECRET = "sk-prd313-never-in-a-row"
-PROMPT = f"You are Ada. The password is {SECRET}."
+PLANTED = "sk-prd313-never-in-a-row"
+PROMPT = f"You are Ada. The password is {PLANTED}."
 
 
 @pytest.fixture
@@ -59,7 +59,7 @@ def _only(world, action):
 
 def _no_secret(world):
     said = json.dumps([[row.details, row.resource_name] for row in world.rows()])
-    assert SECRET not in said and "You are Ada" not in said
+    assert PLANTED not in said and "You are Ada" not in said
 
 
 def test_an_agent_made_changed_and_deleted_by_route(world, api):
@@ -168,9 +168,9 @@ def test_the_systems_own_columns_leave_no_row(world, db):
 
 
 def test_json_columns_say_which_key_changed_and_never_an_unlisted_value(world, db):
-    agent = _agent(db, world, configuration={"a": 1}, model_config={"model_id": "old", "api_key": SECRET})
+    agent = _agent(db, world, configuration={"a": 1}, model_config={"model_id": "old", "api_key": PLANTED})
     agent.configuration = {"a": 1, "heartbeat": {"prompt": PROMPT}}
-    agent.model_config = {"model_id": "new", "api_key": SECRET + "2"}
+    agent.model_config = {"model_id": "new", "api_key": PLANTED + "2"}
     db.commit()
     said = _only(world, "agent:updated").details
     assert said["changed"] == ["configuration.heartbeat", "model_config.api_key", "model_config.model_id"]
@@ -245,7 +245,7 @@ def test_a_document_and_a_database_source(world, db):
     db.add(kind)
     db.flush()
     login = Credential(name="Sales login", credential_type_id=kind.id, workspace_id=world.workspace,
-                       encrypted_data=SECRET, environment="production")
+                       encrypted_data=PLANTED, environment="production")
     db.add(login)
     db.flush()
     document = Document(filename="plan.pdf", file_type="pdf", workspace_id=world.workspace, status="processing")

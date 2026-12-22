@@ -491,7 +491,7 @@ class UnifiedToolExecutor:
                 "[tool-trace %s] policy mode read failed for '%s' — plane "
                 "treated off", trace, tool_name, exc_info=True,
             )
-            return None
+            mode = "off"
         effective_name, effective_params, is_composio = self._resolve_effective_call(
             tool_name, parameters
         )

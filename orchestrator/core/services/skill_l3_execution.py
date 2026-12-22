@@ -95,9 +95,10 @@ def set_l3_execution_enabled(
         status="success",
         user_id=actor,
     ))
+    named = db.query(Skill.name).filter(Skill.id == skill_id).first()
     AuditService(db).add(
         workspace_id, None, "skill:scripts_allowed" if enabled else "skill:scripts_stopped", resource_type="skill",
-        resource_id=skill_id, resource_name=db.query(Skill.name).filter(Skill.id == skill_id).scalar())
+        resource_id=skill_id, resource_name=named[0] if named else None)
     db.flush()
 
     logger.info(
