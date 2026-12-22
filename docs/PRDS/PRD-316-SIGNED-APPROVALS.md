@@ -121,7 +121,7 @@ Two more limits follow from it:
 ## 6. The Executor's side
 
 - **`draft` becomes part of the running program.** Today it sits with the code that can sign, which the running Executor must never load. It moves to a module of its own.
-- **`sync`,** a new command run after `tick`: collect signed approvals and apply them, collect requests and draft them, then send every result, `tick`'s included. It applies first, so a draft never describes a target that the same pass has just changed. A result that cannot be sent is kept and sent next time.
+- **`sync`,** a new command run after `tick`: collect signed approvals and apply them, collect requests and draft them, then send every result, `tick`'s included. It applies first, so a draft never describes a target that the same pass has just changed. A result that cannot be sent is kept and sent next time. If Automatos does not say what work there is, nothing is sent in that pass.
 - **It accepts a passkey signature** beside today's Ed25519 one. It checks the challenge, the site's address, that the person was present and verified, and the signature. No new library: `cryptography` already does this.
 - **Configuration:** Automatos's address, the file that holds its key, the site address passkeys are made for, and a key type on each approver.
 - **The timer.** A change waits for two passes, one to draft and one to apply. At today's five minutes that is up to ten. The recommended setting is one minute.
@@ -241,6 +241,7 @@ At most 200 keys, 200 templates and 200 entries in any list; ids of 1 to 256 cha
 - The same report twice changes nothing, and one older than what core holds is ignored. Both answer 200 with `{"state"}`.
 - The Executor's report stands even if core had marked the approval `expired`: it knows what it did.
 - 404, 409 and 422 mean that sending it again will not help. After any other failure the report is kept and sent next time.
+- **Core's 404 says a sentence of its own in `detail`.** One with no `detail`, or with only "Not Found", comes from an address that is not there, such as an older core during a rollback, so the report is kept.
 - **An approved change that comes back is never applied again.** If the ledger already holds that approval for that same document, the Executor reports where the change stands.
 
 ### 11.4 The approval and the passkey
