@@ -60,7 +60,9 @@ export function auditStateLines(state: AuditState, now: number): Said[] {
 export function AuditStateLine() {
   const client = useQueryClient()
   const [checking, setChecking] = useState(false)
-  const { data } = useQuery({ queryKey: [AUDIT_STATE_PATH], queryFn: readAuditState, retry: false, refetchInterval: EVERY_MINUTE })
+  const { data } = useQuery({
+    queryKey: [AUDIT_STATE_PATH], queryFn: readAuditState, retry: false, staleTime: 0, refetchInterval: EVERY_MINUTE,
+  })
   if (!data) return null
 
   const check = async () => {
