@@ -318,7 +318,7 @@ def test_a_retry_after_is_read_only_as_a_short_run_of_ascii_digits():
     from services.dashboards.telemetry import http_client
 
     def said(value):
-        return http_client.retry_after_of(httpx.Response(429, headers={"Retry-After": value}))
+        return http_client.retry_after_of(httpx.Response(429, headers={"Retry-After": value.encode("utf-8")}))
 
     assert said("\u0661\u0662\u0660") is None  # digits, but not ASCII ones
     assert said("1234567") is None and said("12a") is None and said("-5") is None
