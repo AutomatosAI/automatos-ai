@@ -1,9 +1,9 @@
 # PRD-313: An audit trail a data protection officer can sign off
 
-**Status:** Ready for review, 22 Dec 2026. Nothing is built. The decisions in §9 are Dave's, given on 22 Dec 2026. One check is open: a DPO confirms D1 before Wave 2 ships.
+**Status:** Ready for review, 22 Dec 2026. Nothing is built. Decisions D1 to D5 in §9 are Dave's, given on 22 Dec 2026. D6 to D9 are the author's, from the review of this document, and stand unless a maintainer changes them. One check is open: a DPO confirms D1 before Wave 2 ships.
 **Owner:** Dave Arthur · **Reviewer:** Gerard Kavanagh
 **Grounded on:** `automatos-ai` `main @ f77cc2ee7`, read on 22 Dec 2026.
-**Labels:** **[T]** read in code at `f77cc2ee7`; **[M]** measured by a script on that commit (method in §10); **[S]** tried on a throwaway PostgreSQL 16 on 22 Dec 2026; **[U]** unverified.
+**Labels:** **[T]** read in code at `f77cc2ee7`; **[M]** measured by a script on that commit (method in §10); **[S]** tried on a throwaway PostgreSQL 16, or in a small model of the checks, on 22 Dec 2026 (§10); **[U]** unverified.
 **Product link:** `IDEA-042`; personas `PER-08` (data protection officer), `PER-07` (security).
 **Builds on:** PRD-181 (policy verdict rows), PRD-192 (the policy dial), PRD-196 (Governance tab, retention), PRD-277 (sign-in rows), PRD-288 (module records), PRD-309 D8 (credential log kept and scrubbed on erasure).
 **Type:** Extension. The table, writer, Governance tab and retention sweep all exist.
@@ -37,13 +37,13 @@ Core has a real audit log. It answers each question only in part.
 | **G1** | **Most changes made through the API are not recorded.** Of 600 handlers that take POST, PUT, PATCH or DELETE, a call path to an `audit_logs` write was found for 111. Some of the rest change nothing (a search, a test), so this is a work list, not a coverage score | **[M]** |
 | **G2** | **Everyday edits are among them.** A person creating, changing or deleting an agent or a Playbook, or deleting a document, leaves no row | **[T] [M]** |
 | **G3** | **Tool decisions are not recorded by default.** The verdict row is written only when `AUTOMATOS_POLICY_PLANE` is not `off`, and `off` is the default. Recording and enforcing share one switch | **[T]** `modules/policy/flag.py`, `main.py:489-492` |
-| **G4** | **A failed write is easy to miss.** `AuditService.log` logs the error and returns `None`. Most callers do not check. It also commits the caller's session | **[T]** |
+| **G4** | **A failed write is easy to miss.** `AuditService.log` logs the error and returns `None`. Most callers do not check. It also commits the caller's session when it works, and rolls it back when it fails | **[T]** |
 | **G5** | **Some rows do not say who acted in the usual columns.** Rows for a change to the policy or budget settings, and GDPR rows, leave `user_id` empty and put the person in `details`. They carry no address or browser | **[T]** `api/governance.py`, `services/gdpr_service.py` |
 | **G6** | **What changed is thin.** Module records name the changed fields. Most other rows say only that something happened | **[T]** |
 | **G7** | **The log can be edited without a trace.** It is an ordinary table, with no guard in the database and no hash | **[T]** |
-| **G8** | **It goes with the workspace.** Deleting a workspace deletes its rows. Only the erasure receipt stays | **[T]** `ondelete="CASCADE"` |
-| **G9** | **The trail is split.** `credential_audit_logs`, `database_query_audit`, `skill_audit_log` and `tool_execution_logs` are separate, and the audit pane reads only `audit_logs`. A second class named `AuditService` writes log lines, not rows | **[T]** `core/services/audit_service.py` |
-| **G10** | **Two of those logs hold people's words and have no retention sweep that we found.** `tool_execution_logs.user_query` and `database_query_audit.natural_language_query` | **[T]** columns; the absence is by search |
+| **G8** | **It goes with the workspace.** Deleting a workspace deletes its rows. Only the erasure receipt stays. The onboarding reset with `wipe_built` (off unless a setting allows it) deletes the rows of a workspace that carries on | **[T]** `ondelete="CASCADE"`; `services/workspace_purge.py` `purge_built_artifacts` |
+| **G9** | **The trail is split.** `credential_audit_logs`, `database_query_audit`, `skill_audit_log`, `permission_bypass_log` and `tool_execution_logs` are separate, and the audit pane reads only `audit_logs`. `skill_audit_log` has no workspace column, so it cannot be shown safely as it stands. A second class named `AuditService` writes log lines, not rows | **[T]** `core/services/audit_service.py` |
+| **G10** | **Two of those logs hold people's words and have no retention sweep that we found.** `tool_execution_logs.user_query` and `database_query_audit.natural_language_query`. Error messages and the stored SQL can hold personal data too. `credential_audit_logs` has no sweep either | **[T]** columns; the absence is by search |
 | **G11** | **No legal hold, and no export** of the audit log for an auditor or a monitoring system | **[T]** by search |
 
 ## 3. Goals and non-goals
@@ -51,8 +51,8 @@ Core has a real audit log. It answers each question only in part.
 ### Goals
 
 - Every change to a workspace's agents, Playbooks, knowledge, connections, settings and members is recorded with who, what and when.
-- Every agent action that changes something is recorded, whatever the policy dial says.
-- Altered, removed or reordered rows are detected.
+- Every agent action that changes something is recorded, whatever the policy dial says. If a record cannot be written, that shows.
+- Altered, forged or removed rows are detected, within the limits that §4.6 states.
 - Erasing a person or a workspace still works, and the trail still verifies afterwards.
 - A DPO can answer "who did this?" and hand over evidence without asking an engineer.
 
@@ -74,19 +74,25 @@ Core has a real audit log. It answers each question only in part.
 | **With the change** (`add`, exists) | Any change to stored data | The change is rolled back |
 | **After the fact** (`log`) | Things already done: a sign-in refusal, a tool call to an outside system | The caller continues. The failure is logged at ERROR and counted, and Governance shows it |
 
-`log` stops committing the caller's session and writes on its own. Each existing caller that relies on that commit is moved to `add`. The log-line `AuditService` is renamed so that only one class has the name, and its events are written as rows too.
+`log` uses its own short database session, so it never commits or rolls back its caller's work. Each existing caller that relies on that commit is moved to `add`. So is a caller that logs about a workspace or user it has not committed yet, because the row's foreign key would fail from another session.
+
+Because `add` can now stop a change, the writer must not fail over bad input. It cuts names to their column's length and refuses nothing else: a value that cannot be stored as JSON is replaced by its type name.
+
+The log-line `AuditService` is renamed so that only one class has the name, and its events are written as rows too.
 
 ### 4.2 What a row says (Wave 1)
 
-- **Actor:** `user_id`, `actor_type`, the agent and the person it acted for, plus address and browser when there is a request. One helper builds this from the request context, which fixes G5.
+- **Actor:** `user_id`, `actor_type`, the agent and the person it acted for, plus address and browser when there is a request. One helper builds this from the request context, which fixes G5. Work that runs in the background, such as an erasure, captures these before it starts.
 - **Change:** `details.changed` lists field names. `details.before` and `details.after` hold values only for fields on an allow-list for that resource, such as an agent's model, status or tools.
 - **Never in a row:** secrets, prompts, message text, document content, or a sensitive module field. A long text field records its length and a keyed hash, so a reader can see that it changed.
 
 The allow-list lives beside each resource's audit action. A field that is not listed is recorded by name only.
 
+The other logs in G9 keep their tables, for detail. Each event in them that matters also writes a short row to `audit_logs`, with no free text: a credential created, changed, deleted or shown; a database query run; a skill changed or run; a permission bypass. Routine use of a stored credential stays in the credential log. This gives one trail with one workspace rule.
+
 ### 4.3 Coverage that cannot slip (Wave 1)
 
-A committed file, `orchestrator/reports/audit-coverage.json`, lists every changing route and every write or destructive platform tool. Each entry names its audit action, or gives a reason that it needs none. CI fails when:
+A committed file, `orchestrator/reports/audit-coverage.json`, lists every changing route in `route-manifest.json`, wherever its router lives, and every write or destructive platform tool. Each entry names its audit action, or gives a reason that it needs none. CI fails when:
 
 - a new route or tool has no entry;
 - an entry names an action that no code writes.
@@ -97,82 +103,110 @@ Order of work: agents, Playbooks, documents and knowledge; then connections, cre
 
 ### 4.4 Record what agents do, whatever the dial says (Wave 1)
 
-Recording is split from enforcing. At `off`, a call to a write or destructive tool, or to a connected app, leaves one row: tool, actor, the person it acted for, outcome and any approval used. It never holds the arguments. The gate is not evaluated, so `off` still changes no behaviour.
+Recording is split from enforcing. For a call to a write or destructive tool, or to a connected app, two rows are written, linked by the call's trace id:
 
-At `shadow`, `destructive` and `on`, today's verdict row stays, and the outcome is added.
+1. **Started**, before the call: tool, actor, the person it acted for, and any approval used.
+2. **Finished**, after it: outcome and duration.
+
+A "started" row with no "finished" row means the outcome is unknown, for example after a crash. Neither row holds the arguments.
+
+This is new work. Today's verdict row is written before the tool runs, and nothing fires the policy bus's `POST_TOOL_USE` event. **[T]** At `shadow`, `destructive` and `on`, the verdict row becomes the "started" row, so a call never leaves three.
+
+At `off`, the executor works out the tool's risk class, which it can do without evaluating the gate, and blocks nothing. If a row cannot be written the call still goes ahead, and the failure is counted (D7).
 
 ### 4.5 Append-only in the database (Wave 2)
 
-A PostgreSQL trigger refuses UPDATE, DELETE and TRUNCATE on `audit_logs` and `credential_audit_logs`. Retention and erasure switch it off for their own transaction only, through a transaction-local setting.
+A PostgreSQL trigger on `audit_logs` refuses UPDATE, DELETE and TRUNCATE. Two jobs may switch it off, each for its own transaction and its own operation: **erasure** may update, and **retention** may delete.
 
-We tried this. **[S]** Two findings shape the design:
+**The table's two foreign keys go.** Today, deleting a workspace deletes its audit rows, and deleting a user empties `user_id`. With the guard on, the database refused both, so the parent delete failed. **[S]** Without the foreign keys, both deletes work with no special setting, and the audit rows stay as they were. **[S]** Ids are never reused, so an old id cannot point at the wrong person.
 
-- **The simple version breaks deletion.** Deleting a workspace cascades into `audit_logs`, and deleting a user sets `user_id` to null. In the trial the trigger refused both, so the workspace and user deletes failed.
-- **With the setting on for that transaction, the user delete worked.** The next ordinary delete was refused again.
+Three paths delete audit rows today and change in the same story:
 
-So every path that deletes a workspace or a user goes through the erasure function in §4.7 first. The migration does not ship until a test covers each path.
+| Path | Today | After |
+| --- | --- | --- |
+| Workspace purge and GDPR erasure (`purge_workspace_sync`) | Deletes every table with a `workspace_id` | Skips the audit tables, then erases as in §4.7 |
+| Onboarding reset (`purge_built_artifacts`) | The same | Skips the audit tables. The trail survives a reset (D6) |
+| Retention (`sweep_expired_audit_logs`) | Deletes by date | Deletes under the retention setting, as in §4.8 |
+
+The purge finds its tables by looking for a `workspace_id` column, so every new table in this document joins its skip list. Otherwise the purge would delete the seals.
+
+`credential_audit_logs` is neither guarded nor sealed. Deleting a credential empties `credential_id` there, and that must keep working. Its important events are in `audit_logs` (§4.2).
+
+Tests that clean up `audit_logs` rows move to one shared helper that uses the retention setting. No test loses a check.
 
 **What this does not stop:** core connects as the owner of the table, and an owner can switch a trigger off. It stops bugs, stray scripts and SQL run without care. §4.6 is what shows deliberate tampering.
 
-### 4.6 Seals that show tampering (Wave 2)
+### 4.6 Signed rows and seals (Wave 2)
 
-A background job seals new rows about once a minute. For each row it stores a digest. Each seal holds the digest of its rows, their count, and the hash of the seal before it. There is one chain per workspace, and one for install-wide rows.
+**Each row is signed as it is written.** The writer computes two digests and signs them together (HMAC-SHA256) with an audit key:
 
-- **Why not hash as each row is written?** Each write would wait for the one before it, which would slow every audited change in a workspace.
+- **The fixed part:** event id, workspace, `user_id`, actor type, action, resource type and time. This is never erased.
+- **The personal part:** names, address, browser, resource id and name, and `details`, with a random salt for each row.
+
+An action can move a field from one part to the other. What is not declared counts as personal.
+
+The key is its own setting, read through `config.py` and never stored in the database. A row records which key signed it, so keys can be changed. Without a key, rows are sealed but not signed, and the status line says so.
+
+**Seals show removal.** A background job seals new rows about once a minute. A seal holds the id and signature of each of its rows, and the hash of the seal before it, and is signed too. There is one chain per workspace, and one for rows with no workspace. A lock keeps two workers from sealing the same chain.
+
+- **Why not chain as each row is written?** Each write would wait for the one before it, which would slow every audited change in a workspace.
 - **Why not seal a range of row numbers?** A slow transaction can commit a lower number after a higher one. **[S]** The job seals "rows with no seal yet", so late rows go into the next seal.
-- **New tables:** `audit_seals` and `audit_seal_rows` (row id, seal id, digest, salt). `audit_logs` itself is never updated.
+- **New tables:** `audit_seals` and `audit_seal_rows`, with the same guard as `audit_logs`.
+- **Existing rows** are sealed on upgrade and marked "not signed". The seals prove nothing about their life before that day.
 
-**Checking:** `POST /api/v1/governance/audit/verify` and a command-line script recompute the chain. The answer is one of: intact; altered at row N; rows missing from seal N; or intact with M rows erased or expired, each with its receipt.
+**The anchor.** A copy of the database from last week also has valid signatures. So a signed list of the newest seal of every chain, the anchor, has to be kept somewhere else. Core offers a workspace's own anchor to its admin, and the full list to the install's operator. The enterprise edition can send it to storage the customer controls.
 
-**The limit of a chain kept in the same database.** Someone with full database access could rewrite the rows and every later seal. So the newest seal of each chain, the **anchor**, has to be kept somewhere else. Core offers it for download and through the API. The enterprise edition can send it to storage the customer controls.
+**Checking.** `POST /api/v1/governance/audit/verify` and a command-line script answer: intact; or the rows that were altered, unsigned or missing; plus how many were erased or expired, each covered by a receipt. A check never repairs anything.
 
-| Who tampers | Shown by |
+| Who tampers | Shown? |
 | --- | --- |
-| A bug or a stray script | The trigger refuses it |
-| Someone with database access who edits rows | The seal no longer matches |
-| Someone who also rewrites the seals | The anchor kept elsewhere no longer matches |
-| Someone who edits a row before it is sealed | **Not shown.** The window is the sealing interval |
-| Someone who controls the running application | **Not shown.** They can write false rows |
+| A bug or a stray script | Refused by the trigger |
+| Someone with database access who edits or adds a row | Yes. The signature does not match |
+| The same person removing a sealed row, or faking an erasure with a made-up receipt | Yes. The seal lists the row, and the receipt is not signed |
+| The same person cutting off the newest seals, or restoring an old copy | Only by the anchor kept elsewhere |
+| The same person deleting a row before it is sealed | **No.** The window is the sealing interval |
+| Someone who controls the running application, or has the audit key | **No** for new rows. For older history, only by the anchor |
 
-### 4.7 Erasure and the chain together (Wave 2)
+### 4.7 Erasure and the trail together (Wave 2)
 
-A chain that cannot forget would block a person's right to erasure. The rule:
+A trail that cannot forget would block a person's right to erasure. The rule:
 
-- The digest covers the row's content plus a random salt, which is different for each row.
-- Erasure replaces personal values with a marker and deletes that row's salt. The digest stays, so the chain still adds up. Without the salt it cannot be used to test guesses about what was there.
-- The erasure writes its own row, the **receipt**: which rows, when, who asked, and no personal data. The receipt is sealed like any other row, so a false "erased" marker shows as one with no receipt.
-- `user_id` is replaced by a pseudonym, as PRD-309 D8 does for credential logs.
+- Erasure empties the personal part of a row and deletes its salt. The digests and signature stay, so the fixed part can still be checked: a later edit to an erased row's action, or a value written back into its personal part, still shows. **[S]** Without the salt, the digest cannot be used to test guesses about what was there.
+- Deleting a person's account erases their rows this way in every workspace.
+- The erasure writes a **receipt** row: which rows, when, and the account number of who asked. The person erased is named only by a keyed hash. The receipt is signed and sealed like any other row.
+- `user_id` stays as a number. Once the person's `users` row is gone, it links their audit rows to each other and to no name. Backups are the exception, until they expire.
+- When a workspace is deleted, its rows are kept in this form until retention removes them. Only the install's operator can read them, for investigating a past incident or proving an erasure.
+- Exports and copies sent through the feed are outside core's reach. The export guide and the feed's documentation say so, and the receipt tells the holder what to erase.
 
-When a workspace is deleted, its audit rows are kept in this scrubbed form until retention removes them. This replaces today's cascade (G8) and matches what `credential_audit_logs` already does.
+Whether a kept number, digest and hash are acceptable under GDPR is our reading, not legal advice. **[U]** A DPO confirms it before Wave 2 ships (§9, D1).
 
-Whether a kept digest and pseudonym are acceptable under GDPR is our reading, not legal advice. **[U]** A DPO confirms it before Wave 2 ships (§9, D1).
+### 4.8 Retention and legal hold (Waves 2 and 3)
 
-### 4.8 Retention and legal hold (Wave 3)
-
-- **Retention** removes whole seals, writes a receipt, and keeps the seal headers so that older history still links up.
-- **A workspace can keep its log longer** than the install's default, never shorter than 180 days.
-- **Legal hold:** an admin places a hold on a workspace or a person, with a reason. While it stands, retention skips those rows. An erasure that meets a hold is queued and reported as held, never silently skipped. Placing and lifting a hold are audited, and need a fresh sign-in check where the edition has one.
-- **Other logs:** `tool_execution_logs` and `database_query_audit` get a retention window. The free-text columns are cleared sooner than the rest of the row.
+- **Retention (Wave 2)** removes expired rows one by one, so a held row and an expired one can share a seal. It writes a signed receipt that lists what it removed. A receipt is kept for as long as a remaining row or seal depends on it. The seal keeps the ids and signatures until all its rows have gone, and then only its header, so the chain still links up.
+- **A workspace can keep its log longer (Wave 3)** than the install's default, never shorter than 180 days. This reverses a recorded choice: `config.py` says "No per-workspace override in v1 (Gerard's call)".
+- **Legal hold (Wave 3):** an admin places a hold on a workspace or a person, with a reason. While it stands, retention skips those rows. An erasure that meets a hold is queued and reported as held, never silently skipped. Placing and lifting a hold are audited, and need a fresh sign-in check where the edition has one.
+- Holds and longer windows live in a table that the purge skips, so they still apply after a workspace is deleted.
+- **Other logs (Wave 3):** every log in G10 gets a retention window. Free text, error messages and stored SQL are cleared sooner than the rest of the row.
 
 ### 4.9 One place to look (Wave 3)
 
 The Governance audit pane becomes the single view:
 
-- It reads all the logs in G9 through one read model. The tables stay as they are.
+- It reads `audit_logs` only, which by then holds the important events of the other logs (§4.2). A row links to its detail where that still exists.
 - Filters: person, agent, resource, action, date. A resource's page links to its own history.
 - A status line: last sealed, last checked, failed writes, holds in force, retention window.
-- **Evidence export:** a date range as JSON Lines and CSV, with its seals, an anchor and a short guide to checking it without Automatos. Exports and views of the audit log are audited.
+- **Evidence export:** a date range as JSON Lines and CSV, with its seals, an anchor and a small checking script that needs only Python. The script checks seals and digests. Checking signatures needs the audit key, which never leaves the install, so the report from core's own check goes in the export too. Exports and views of the audit log are audited.
 
 ### 4.10 A feed for the customer's monitoring (Wave 4)
 
-`GET /api/v1/governance/audit/feed` returns sealed rows in order from a cursor, for a key that holds a new `audit:read` scope and nothing else. Delivery to a security monitoring system or write-once storage reads this feed. How far behind it is shows on the status line.
+`GET /api/v1/governance/audit/feed` returns sealed rows from a cursor, for a server key that a workspace admin makes with a new `audit:read` scope and nothing else. The cursor is the seal's number and the row's place in it, never the row's id or time, because a late row would be missed. If retention has removed rows the reader had not reached, the answer says so and gives the receipt. Rows with no workspace, and those of deleted workspaces, are for the install's operator only. Delivery to a security monitoring system or write-once storage reads this feed. How far behind it is shows on the status line.
 
 ## 5. By edition
 
 | Capability | Local | Hosted | Enterprise |
 | --- | --- | --- | --- |
 | Coverage, actor, tool actions (4.1 to 4.4) | Yes | Yes | Yes |
-| Append-only, seals, check (4.5 to 4.7) | Yes | Yes | Yes |
+| Append-only, signatures, seals, check (4.5 to 4.7) | Yes | Yes | Yes |
 | One view and evidence export (4.9) | Yes | Yes | Yes |
 | Retention override, legal hold (4.8) | Yes | Yes | Yes |
 | Feed (4.10) | Yes | Yes | Yes |
@@ -186,41 +220,48 @@ Each wave ships on its own, in pull requests of one story or less.
 
 ### Wave 1: everything is in it
 
-- **US-101 The writer.** *Done when:* a failed row rolls back a change made with `add`; `log` never commits its caller's session; a failure raises the counter; one class is called `AuditService`.
-- **US-102 The actor.** *Done when:* policy-setting, budget and GDPR rows carry `user_id`, address and browser.
+- **US-101 The writer.** *Done when:* a failed row rolls back a change made with `add`; `log` never commits or rolls back its caller's session; an over-long name or an unusual value does not stop a change; a failure raises a counter that `GET /api/v1/governance/status` returns; one class is called `AuditService`.
+- **US-102 The actor.** *Done when:* policy-setting, budget and GDPR rows carry `user_id`, address and browser. A receipt for an erased requester is still written; it carries `user_id` from Wave 2, when the foreign key goes.
 - **US-103 Agents, Playbooks, documents and knowledge.** *Done when:* create, change and delete leave a row, by route and by tool, with changed fields; and a test proves that no prompt or secret is in one.
 - **US-104 Connections, credentials, channels and API keys.** *Done when:* the same holds, and no secret or token value is stored.
-- **US-105 Agent actions at `off`.** *Done when:* a write tool leaves a row with its outcome at every stage of the dial, and behaviour at `off` is unchanged.
+- **US-105 Agent actions at `off`.** *Done when:* a write tool leaves one "started" and one "finished" row at every stage of the dial, a call that dies leaves only the first, and `off` still blocks nothing.
 - **US-106 The coverage file and CI check.** *Done when:* a pull request that adds an unlisted changing route fails.
-- **US-107 The rest of the list.** *Done when:* no entry is blank, and a maintainer has agreed each "needs none" reason.
+- **US-107 The other logs.** *Done when:* the events named in §4.2 from credentials, database queries, skills and permission bypass each leave a row with a workspace and no free text.
+- **US-108 The rest of the list.** *Done when:* no entry is blank, and a maintainer has agreed each "needs none" reason.
 
 ### Wave 2: it can be trusted
 
-- **US-201 Erasure and deletion paths.** *Done when:* every path that deletes a workspace or user goes through one function, the scrubbed rows stay, a receipt is written, and a DPO has confirmed D1.
-- **US-202 The append-only guard.** *Done when:* UPDATE, DELETE and TRUNCATE are refused, and retention, erasure, workspace delete and user delete pass on a real PostgreSQL.
-- **US-203 Seals.** *Done when:* a row that commits late is sealed, two workers cannot fork a chain, and existing rows are sealed once, marked "sealed on upgrade".
-- **US-204 Checking.** *Done when:* tests that edit, delete, insert and reorder rows are each reported, and an erased row with a receipt is not.
-- **US-205 The anchor.** *Done when:* a chain rewritten from the start is caught by an anchor saved earlier.
+Ship these in order. US-201 to US-203 go in one release, because the guard stops today's purge and retention.
+
+- **US-201 Erasure and deletion.** *Done when:* the foreign keys are gone; deleting a workspace, a user or a key's service user, and resetting onboarding, each leave the audit rows; erasure empties the personal part and writes a receipt; and a DPO has confirmed D1.
+- **US-202 Retention.** *Done when:* the sweep deletes under its own setting, writes a receipt that lists what it removed, and still honours the 180-day floor.
+- **US-203 The append-only guard.** *Done when:* on a real PostgreSQL, UPDATE, DELETE and TRUNCATE are refused; every path in §4.5 passes; deleting a credential works and keeps its log rows; and the whole backend suite passes with the guard on.
+- **US-204 Signed rows.** *Done when:* every way of writing a row signs it, a row read back from the database gives the same digest (numbers, accents and time zones included), and rows signed by an old key still check.
+- **US-205 Seals.** *Done when:* a row that commits late is sealed, two workers cannot fork a chain, and existing rows are sealed once, marked "not signed".
+- **US-206 Checking.** *Done when:* every "Yes" in the §4.6 table has a test that tampers and is caught; an edit to an erased row is caught; and rows with a true erasure or retention receipt are not reported.
+- **US-207 The anchor.** *Done when:* cutting off the newest seals, restoring an old copy and deleting a whole chain are each caught by an anchor saved earlier.
 
 ### Wave 3: a DPO can use it
 
 - **US-301 One view.** *Done when:* an admin finds "who changed this agent" from the agent's page, and cannot see another workspace's rows.
-- **US-302 Evidence export.** *Done when:* someone without Automatos can check an export by following its guide.
-- **US-303 Legal hold.** *Done when:* retention skips held rows, and an erasure under hold is reported as held.
-- **US-304 Retention for the other logs.** *Done when:* both logs in G10 have a window, and free text is cleared on its shorter one.
+- **US-302 Evidence export.** *Done when:* CI runs the checking script on a good export and on tampered ones, and it gives the right answer for each.
+- **US-303 Legal hold and longer windows.** *Done when:* retention skips held rows and honours a workspace's longer window, both still apply after the workspace is deleted, and an erasure under hold is reported as held.
+- **US-304 Retention for the other logs.** *Done when:* every log in G10 has a window, and free text, errors and SQL are cleared on a shorter one.
+- **US-305 Status line and access log.** *Done when:* the line shows last sealed, last checked, failed writes, holds and window, and reading or exporting the log leaves a row.
 
 ### Wave 4: it reaches the customer's systems
 
-- **US-401 The feed.** *Done when:* a reader that stops and resumes misses nothing and repeats nothing, and the key can read nothing else.
+- **US-401 The feed.** *Done when:* a reader that stops and resumes misses nothing and repeats nothing, late rows included; it is told when retention removed rows first; and the key can read nothing else.
 
 ## 7. Risks
 
 | Risk | What we do |
 | --- | --- |
-| **Volume.** Recording agent actions adds rows in busy workspaces. The rate is unknown **[U]** | Count for a week on the first install before setting defaults. Add an index only if a query needs it |
+| **Volume.** Recording agent actions adds two rows for each call in busy workspaces. The rate is unknown **[U]** | Count for a week on our own test install before US-105 is released. D4 stands unless the count says otherwise. Add an index only if a query needs it |
 | **Slower changes.** An extra insert in each change | One insert in the same transaction. Measure the agent-save route before and after |
 | **A change fails because its audit row fails** | Intended for changes. The writer is kept simple, with no network call |
-| **The trigger blocks a path we missed** | US-201 lands first. The guard logs without refusing for one release, then refuses |
+| **The guard blocks a path we missed** | The paths move first (US-201, US-202), and the whole backend suite runs with the guard on before it ships |
+| **The audit key is lost** | Old rows can no longer be checked by signature. Seals and the anchor still show removal. The install guide says to back the key up with the others |
 | **The log becomes a store of personal data** | The allow-list in 4.2, and a test on the never-store list |
 | **False alarms on checking** | A check reports a mismatch and never repairs it |
 
@@ -228,22 +269,27 @@ Each wave ships on its own, in pull requests of one story or less.
 
 - Every changing route and every write tool has an entry, with no blanks.
 - On a test install, a scripted set of 20 everyday changes gives 20 rows that name the right person.
-- A tampering test (edit, delete, insert, reorder, rewrite the chain) is caught in every case that 4.6 says is shown.
+- Every kind of tampering that the §4.6 table says is shown is caught by a test, and the ones it says are not shown are stated in the export.
 - A DPO, or someone acting as one, answers "who changed this agent, and what was it before?" and "prove this log is unaltered" without help. No DPO has been asked yet **[U]**.
 
 ## 9. Decisions
 
-Given by Dave on 22 Dec 2026. Waves 2 and 3 change existing data and how user data is removed, which AGENTS.md says needs a maintainer's yes. Approving this document gives it.
+D1 to D5 were given by Dave on 22 Dec 2026. D6 to D9 are the author's. Waves 2 and 3 change existing data and how user data is removed, which AGENTS.md says needs a maintainer's yes. Approving this document gives it, including the reversal of the earlier choice on per-workspace retention (§4.8).
 
 | # | Decision | Why |
 | --- | --- | --- |
-| **D1** | Scrubbed audit rows stay after a workspace is deleted, until retention removes them | Credential logs already work this way (PRD-309 D8). **Open check:** a DPO confirms it before Wave 2 ships. If the answer is no, the rows are deleted with the workspace and only the receipt stays |
+| **D1** | Scrubbed audit rows stay after a workspace is deleted, until retention removes them | Credential logs are already kept and scrubbed (PRD-309 D8), though nothing removes them later. **Open check:** a DPO confirms it before Wave 2 ships. If the answer is no, the rows are deleted with the workspace and only the receipt stays |
 | **D2** | A change to stored data fails when its audit row cannot be written | Otherwise the log cannot claim to be complete |
 | **D3** | Legal hold, the retention override and the feed are in open core. Managed delivery to monitoring and write-once storage is enterprise only | Erasure code has to respect a hold, so the hold belongs beside it |
 | **D4** | Every edition records agent actions by default: write and destructive tools, and connected apps | What an agent changed is the first thing an owner asks |
 | **D5** | New rows are sealed every minute, as a setting | It keeps the unsealed window short without slowing each change |
+| **D6** | An onboarding reset keeps the audit trail | The workspace carries on, so its history should too |
+| **D7** | An agent action goes ahead when its audit row cannot be written, and the failure is counted and shown. A change to our own stored data still follows D2 | Refusing would stop agents whenever the log has a fault. An install that wants refusal can ask for it later |
+| **D8** | Rows are signed with a key kept outside the database | A chain alone cannot tell a real row or receipt from one added by someone with database access |
+| **D9** | Only `audit_logs` is guarded, signed and sealed. The other logs write their important events to it | One trail and one workspace rule. Their own tables keep working as they do now |
 
 ## 10. How the figures were made
 
 - **600 and 111 [M]:** a script parsed every module in `orchestrator/api`, listed handlers with a POST, PUT, PATCH or DELETE decorator, and followed calls by name up to eight levels deep to code that builds an `AuditLog` or calls `AuditService`. It leaves out the row that a module's own key writes on any request, because that is not a person's change. It cannot follow dynamic calls or `Depends`, and it does not count rows in `credential_audit_logs`, so the true figure may be higher. US-106 replaces it with a maintained list.
-- **The PostgreSQL trial [S]:** a cut-down `audit_logs` with the same two foreign-key rules, on `postgres:16-alpine`. It tested the trigger, both cascades, the transaction-local setting and an out-of-order commit. It did not test load, or the real schema.
+- **The PostgreSQL trials [S]:** a cut-down `audit_logs`, on `postgres:16-alpine`. The first had today's two foreign-key rules and the guard, and both parent deletes failed. The second had no foreign keys and the guard in §4.5: both deletes worked, the rows stayed, and each job could do only its own operation. An out-of-order commit was tried too. Neither tested load, or the real schema.
+- **The model of §4.6 and §4.7 [S]:** a short Python model of signing, sealing, erasure, retention and checking, run on 13 cases. Twelve gave the answer the table promises, and deleting a row before it was sealed was not shown, as the table says. It is not the implementation.
