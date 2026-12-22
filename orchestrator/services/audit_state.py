@@ -15,6 +15,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
 from core.models.sdk_api_keys import SdkApiKey
+from core.models.workspaces import Workspace
 from core.workspaces import audit_failures
 from core.workspaces.audit import AuditLog, AuditService
 from core.workspaces.audit_actor import acting
@@ -22,6 +23,7 @@ from core.workspaces.audit_feed_readers import AuditFeedReader
 from core.workspaces.audit_seals import AuditSeal, AuditSealRow, in_chain
 from core.workspaces.legal_holds import LegalHold, WaitingErasure
 from services.audit_check import CheckRunning, chains, check_chain, snapshot
+from services.audit_names import LOOKED_FOR
 from services.audit_retention import Windows
 from services.audit_view import Filters, in_utc
 
@@ -45,6 +47,7 @@ def state(db: Session, workspace_id: Any) -> Dict[str, Any]:
         "last_seal": seal and {"number": seal.number, "sealed_at": _iso(seal.created_at), "signed": seal.signature is not None},
         "not_sealed_since": _iso(_oldest_unsealed(db, workspace_id, seal)),
         "last_check": checked and {"checked_at": _iso(checked.created_at), "intact": bool((checked.details or {}).get("intact")),
+                                   "signing": bool((checked.details or {}).get("signing")),
                                    "problems": (checked.details or {}).get("problems") or {}},
         "rows_lost": rows_lost(db, workspace_id, in_utc(now - timedelta(days=LOST_WINDOW_DAYS))),
         "rows_lost_days": LOST_WINDOW_DAYS,
@@ -103,18 +106,19 @@ def check(db: Session, workspace_id: Optional[Any], anchor: Optional[Mapping[str
     """Check the log and record in it that this was done, and what it found. Raises as ``check_chain`` does."""
     with snapshot() as log:
         report = check_chain(log, workspace_id, anchor).as_dict()
+        is_here = log.query(exists().where(Workspace.id == workspace_id)).scalar()
     if not report["intact"]:
         logger.error("[audit] the audit log of workspace %s is not what was written: %s", workspace_id, report["problem_counts"])
-    if workspace_id is not None:  # the install's own log has no row for this: the server's log says it
+    if is_here:  # there is no row for the install's own log, nor for a workspace that is gone: the server's log says it
         AuditService(db).log(
             workspace_id, None, CHECKED, resource_type=AUDIT_LOG,
             details={"intact": report["intact"], "problems": report["problem_counts"], "rows": report["rows"]["checked"],
-                     "last_seal": (report["last_seal"] or {}).get("number"), "with_anchor": anchor is not None})
+                     "last_seal": (report["last_seal"] or {}).get("number"), "with_anchor": anchor is not None, "signing": report["signing"]})
     return report
 
 
 def check_those_due(db: Session) -> Dict[str, int]:
-    """Check each log that nobody checked for a week. One that cannot be checked is tried again the next day, and does
+    """Check each log that nobody checked for a week, and each day the few that can have no row that says so. One that cannot be checked is tried again the next day, and does
     not keep the others from it; the run then ends as failed."""
     due_before, done, failed = in_utc(datetime.now(timezone.utc) - CHECK_EVERY), {"checked": 0, "not_intact": 0}, None
     for workspace_id in chains(db):
@@ -160,9 +164,10 @@ def _record(db: Session, workspace_id: Any, what: Dict[str, Any]) -> None:
 
 def _asked(filters: Filters) -> Dict[str, Any]:
     """What they looked for. ``person`` and ``thing`` name somebody the way an erasure finds them (``audit_names``)."""
+    thing = {"type": filters.resource_type, "id": filters.resource_id}
     asked = {
         "action": filters.action_prefix, "actor_type": filters.actor_type, "person": filters.person, "agent": filters.agent,
-        "thing": ":".join(each for each in (filters.resource_type, filters.resource_id) if each),
+        LOOKED_FOR: {name: value for name, value in thing.items() if value},
         "since": _iso(filters.since), "until": _iso(filters.until),
     }
     return {name: value for name, value in asked.items() if value}

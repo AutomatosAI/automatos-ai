@@ -21,7 +21,7 @@ from services.legal_holds import no_new_holds
 logger = logging.getLogger(__name__)
 
 _BATCH = 5000
-SHORTEST_TEXT_DAYS = 30  # tools are matched to questions from the last 30 days (core/services/edge_builder.py)
+SHORTEST_TEXT_DAYS = 35  # a week's tool errors are compared with the four before it (services/harness_metrics.py)
 
 
 @dataclass(frozen=True)

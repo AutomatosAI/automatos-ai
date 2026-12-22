@@ -32,6 +32,9 @@ _HUMP = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 # ``dave@x.com`` is in ``CV of dave@x.com.pdf`` and not in ``dave@x.com.au``.
 _FILE = "pdf|docx?|xlsx?|pptx?|csv|tsv|txt|md|rtf|html?|json|xml|ya?ml|eml|msg|png|jpe?g|gif|webp|zip"
 # A change is written {"owner": {"from": …, "to": …}}: the key above says what the values are.
+# The thing whose history somebody read (``audit_state``).
+LOOKED_FOR = "thing"
+_MEMBERSHIP = "membership_id"
 _SIDES = frozenset({"from", "to", "before", "after", "old", "new"})
 
 
@@ -76,7 +79,7 @@ class Named:
     def numbers(self) -> List[str]:
         """Short ids, which the first look finds as whole words only."""
         short = {s for s in self.subjects if len(s) <= 3}
-        return sorted({*short, *([str(self.account)] if self.account is not None else [])})
+        return sorted({*short, *self.memberships, *([str(self.account)] if self.account is not None else [])})
 
     def is_in(self, row: Mapping[str, Any]) -> bool:
         kind = row["resource_type"] or ""
@@ -115,6 +118,8 @@ class Named:
             return False
         if self.account is not None and str(value) == str(self.account) and _is(_ACCOUNT_KEY, key):
             return True
+        if key == _MEMBERSHIP:
+            return str(value) in self.memberships
         return (str(value) in self.subjects and _is(_SUBJECT_KEY, key)) or self._is_said(value, key)
 
 
@@ -133,7 +138,11 @@ def _means(told: Mapping[str, Any], key: str, above: str) -> str:
         return "user_id"
     if key == "id" and kinds & _SUBJECT_TYPES:
         return "subject_id"
+    if key == "id" and MEMBER in kinds:
+        return _MEMBERSHIP
+    if key == "id" and above == LOOKED_FOR and "type" not in told:  # an id alone: whoever it is, they were looked for
+        return "subject_id"
     return key
 
 
-__all__ = ["Named"]
+__all__ = ["LOOKED_FOR", "Named"]

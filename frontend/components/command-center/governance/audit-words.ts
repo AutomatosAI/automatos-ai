@@ -66,8 +66,10 @@ const READ = 'audit:read'
 /** What they looked for in it: one thing's history, or the filters they used. */
 function lookedFor(filters: unknown): string {
   const { thing, ...others } = (filters ?? {}) as Record<string, unknown>
+  const { type, id } = (thing ?? {}) as Record<string, unknown>
+  const what = [type && String(type).replace(/_/g, ' '), id].filter(Boolean).join(' ')
   const names = Object.keys(others).map((name) => name.replace(/_/g, ' '))
-  return [typeof thing === 'string' && `History of ${thing.replace(/_/g, ' ')}`, names.length > 0 && `Filtered by ${names.join(', ')}`]
+  return [what && `History of ${what}`, names.length > 0 && `Filtered by ${names.join(', ')}`]
     .filter(Boolean).join('. ')
 }
 

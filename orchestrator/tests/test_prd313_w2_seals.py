@@ -279,7 +279,8 @@ def test_an_older_row_that_was_erased_first_keeps_no_salt(db, world):
     erase_person(db, world.person)
     db.commit()
     seal_new_rows(db)
-    (row,) = [dict(r) for r in db.execute(text("SELECT * FROM audit_logs WHERE workspace_id = :ws"), {"ws": world.workspace}).mappings()]
+    (row, said) = [dict(r) for r in db.execute(text("SELECT * FROM audit_logs WHERE workspace_id = :ws ORDER BY id"), {"ws": world.workspace}).mappings()]
+    assert said["action"] == "audit:person_erased"
     assert (row["actor_salt"], row["actor_erased"], check(row, known_keys())) == (None, True, NOT_SIGNED)
     assert row["actor_mark"] and row["content_mark"] is None  # a part that is emptied from now on has no such mark
 

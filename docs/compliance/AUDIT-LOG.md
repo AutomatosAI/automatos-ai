@@ -77,7 +77,7 @@ It also counts the rows that an erasure emptied and those that expired. Those ar
 word of its own. A check repairs nothing. Rows and seals that do not agree are not deleted by retention either: they stay
 as evidence until somebody has looked. Each check by an admin leaves a row, `audit:checked`.
 
-Each log that nobody checked for a week is checked by itself. The line above the log in Governance, Audit log says when
+Each log that nobody checked for a week is checked by itself, and the entries that belong to no workspace each day. The line above the log in Governance, Audit log says when
 it was last sealed and checked and what was found, how many entries could not be written in the last 30 days, how many
 holds are in force and how long the log is kept (`GET /api/v1/governance/audit/state`). A check that finds a problem
 also writes an error to the server's log. Set an alert on "is not what was written": whoever can change the database can
@@ -181,7 +181,8 @@ has left the install: keep a note of who has one.
 
 The tool, database and credential logs hold more detail than the audit log, and are not sealed or signed. Their rows are
 deleted after `AUDIT_RETENTION_DAYS` too. What people asked, the SQL and the error messages in them are cleared sooner:
-after `LOG_TEXT_RETENTION_DAYS`, 90 by default and never fewer than 30. This includes the credential log's rows of a
+after `LOG_TEXT_RETENTION_DAYS`, 90 by default and never fewer than 35. Who it was and
+from which address stays for as long as the row. This includes the credential log's rows of a
 workspace that was deleted, which stay without a name until then. While any legal hold is in force in a workspace, all of
 this stays as it is, for the whole workspace. A longer window of a workspace's own is for its audit log only.
 

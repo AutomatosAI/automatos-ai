@@ -470,7 +470,7 @@ def test_without_a_key_seals_still_show_a_change(db, world, monkeypatch):
     erase_person(db, world.person)
     db.commit()
     report = _check(world)
-    assert (report["intact"], report["signing"], report["rows"]["not_signed"], report["rows"]["erased"]) == (True, False, 3, 3)
+    assert (report["intact"], report["signing"], report["rows"]["not_signed"], report["rows"]["erased"]) == (True, False, 4, 3)  # and the row that says so
     _force("DELETE FROM audit_logs WHERE id = :id", id=ids[0])
     _force("UPDATE audit_logs SET action = 'agent:deleted' WHERE id = :id", id=ids[1])
     assert _found(world) == {"missing": 1, "altered": 1}
@@ -514,7 +514,7 @@ def test_an_admin_checks_their_own_log_and_leaves_a_row(world, sealed):
         anchor["chains"][0]["workspace_id"] = other.workspace
         assert client.post("/api/v1/governance/audit/verify", json={"anchor": anchor}).status_code == 422
     first, second = rows(world.workspace, "audit:checked")
-    assert first.details == {"intact": True, "problems": {}, "rows": 6, "last_seal": 3, "with_anchor": True}
+    assert first.details == {"intact": True, "problems": {}, "rows": 6, "last_seal": 3, "with_anchor": True, "signing": True}
     assert first.user_id == world.person and second.details["with_anchor"] is False
 
 

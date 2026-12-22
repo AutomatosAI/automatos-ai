@@ -29,7 +29,10 @@ function sealedLine(state: AuditState, now: number): Said {
 
 function checkedLine({ last_check: check }: AuditState): Said {
   if (!check) return { text: 'Not checked yet' }
-  if (check.intact) return { text: `Checked ${when(check.checked_at)}: as it was written` }
+  if (check.intact) {
+    // Without the key nobody can tell a row from one that was changed together with its hashes.
+    return { text: `Checked ${when(check.checked_at)}: ${check.signing ? 'as it was written' : 'nothing found, but there is no key to sign it'}` }
+  }
   const problems = Object.values(check.problems).reduce((sum, each) => sum + each, 0)
   return { text: `Checked ${when(check.checked_at)}: ${problems} ${problems === 1 ? 'problem' : 'problems'} found`, isWrong: true }
 }
@@ -46,7 +49,7 @@ export function auditStateLines(state: AuditState, now: number): Said[] {
     const entries = state.rows_lost === 1 ? '1 entry' : `${state.rows_lost} entries`
     lines.push({ text: `${entries} could not be written in the last ${state.rows_lost_days} days`, isWrong: true })
   } else {
-    lines.push({ text: 'No failed writes' })
+    lines.push({ text: 'No failed writes known' })
   }
   if (state.holds > 0) lines.push({ text: state.holds === 1 ? '1 legal hold' : `${state.holds} legal holds` })
   if (state.waiting > 0) lines.push({ text: state.waiting === 1 ? '1 erasure waits' : `${state.waiting} erasures wait` })
@@ -64,7 +67,7 @@ export function AuditStateLine() {
     setChecking(true)
     try {
       const { intact } = await checkAuditLog()
-      if (intact) toast.success('The audit log is as it was written')
+      if (intact) toast.success('The check found nothing wrong')
       else toast.error('The audit log is not as it was written. Export it, and ask whoever runs this install')
     } catch (error) {
       toast.error(themeErrorMessage(error))
