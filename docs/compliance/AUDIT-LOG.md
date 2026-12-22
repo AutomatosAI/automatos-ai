@@ -77,6 +77,19 @@ It also counts the rows that an erasure emptied and those that expired. Those ar
 word of its own. A check repairs nothing. Rows and seals that do not agree are not deleted by retention either: they stay
 as evidence until somebody has looked. Each check by an admin leaves a row, `audit:checked`.
 
+Each log that nobody checked for a week is checked by itself. The line above the log in Governance, Audit log says when
+it was last sealed and checked and what was found, how many entries could not be written in the last 30 days, how many
+holds are in force and how long the log is kept (`GET /api/v1/governance/audit/state`). A check that finds a problem
+also writes an error to the server's log. Set an alert on "is not what was written": whoever can change the database can
+change what the line shows too.
+
+## Who read it
+
+Reading the log leaves an entry, `audit:read`: who, when, and what they looked for. More pages of the same question
+within an hour are one reading. A check (`audit:checked`) and an export (`audit:exported`) leave one as well. An export
+that cannot be recorded is not given; a reading is, and counts as an entry that could not be written. Somebody who
+reads the database itself leaves nothing here.
+
 ## Keep an anchor
 
 An anchor is a small signed list: the newest seal of each workspace. It holds workspace ids, numbers and hashes, and
