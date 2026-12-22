@@ -50,6 +50,8 @@ def test_a_notice_that_opens_nothing_has_no_address(site, link_type):
 @pytest.mark.parametrize("base", [
     "", "http://localhost:3000", "http://app.localhost", "http://127.0.0.1:3000", "http://[::1]:3000",
     "http://0.0.0.0:3000", "app.example.com", "ftp://app.example.com", "http://[bad",
+    "http://localhost.:3000", "http://app.example.com:abc", "https://app.example.com/?from=mail",
+    "https://app.example.com/#home",
 ])
 def test_an_address_no_other_device_can_open_is_not_sent(monkeypatch, base):
     monkeypatch.setattr(config, "FRONTEND_URL", base)

@@ -27,7 +27,7 @@ function heights(page: Page): Promise<{ drawn: number; content: number }> {
 
 test.describe('the Command Center on a phone, with the numbers showing', () => {
   for (const section of ['governance', 'activity', 'questions', 'watchlist']) {
-    test(`${section} is drawn whole, and the page scrolls to it`, async ({ page }) => {
+    test(`${section} is drawn whole, and the page scrolls to it`, { tag: '@smoke' }, async ({ page }) => {
       await openSection(page, section)
       await expect.poll(async () => {
         const { drawn, content } = await heights(page)
@@ -39,7 +39,7 @@ test.describe('the Command Center on a phone, with the numbers showing', () => {
   }
 
   for (const section of ['board', 'calendar']) {
-    test(`${section} keeps a readable height and its own scroll`, async ({ page }) => {
+    test(`${section} keeps a readable height and its own scroll`, { tag: '@smoke' }, async ({ page }) => {
       await openSection(page, section)
       expect((await heights(page)).drawn).toBeGreaterThanOrEqual(PANEL_FLOOR_PX)
       await expect(page.locator(SECTION_BODY)).toHaveCSS('overflow-y', 'auto')

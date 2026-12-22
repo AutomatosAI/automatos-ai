@@ -6,7 +6,7 @@ full address, so this is that table for the server. ``test_notification_links.py
 fails when one is missing here.
 
 ``None`` means the message carries no link: the notice opens nothing, or ``FRONTEND_URL`` is not an address
-another device can open (unset, or this machine's own name on a local install).
+another device can open (unset, malformed, or this machine's own name on a local install).
 """
 from __future__ import annotations
 
@@ -51,6 +51,7 @@ PAGES: Mapping[str, Tuple[str, str]] = {
 
 def _only_this_machine(host: str) -> bool:
     """Whether ``host`` names the machine itself, which opens nothing on a phone."""
+    host = host.rstrip(".")  # "localhost." is the same name, written in full
     if host == LOCAL_NAME or host.endswith(f".{LOCAL_NAME}"):
         return True
     try:
@@ -65,10 +66,12 @@ def _web_base() -> Optional[str]:
     base = (config.FRONTEND_URL or "").strip().rstrip("/")
     try:
         parts = urlsplit(base)
-        host = parts.hostname
+        host, _port = parts.hostname, parts.port  # a port that is no number raises
     except ValueError:
         return None
     if parts.scheme.lower() not in WEB_SCHEMES or not host or _only_this_machine(host):
+        return None
+    if parts.query or parts.fragment:  # a page added after either is not the page opened
         return None
     return base
 
