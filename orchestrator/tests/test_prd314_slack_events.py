@@ -12,6 +12,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 
 from api import slack_events as events_route
 from config import config
@@ -102,6 +103,17 @@ def test_a_message_is_acknowledged_and_queued_for_its_workspace_without_being_wo
     assert job.workspace_id == row_of(slack_db, connected.channel_id).workspace_id
     assert job.payload["body"]["event"]["text"] == "What is on today?"
     assert "placeholder-old-style-value" not in json.dumps(job.payload)
+
+
+def test_a_message_that_cannot_be_saved_is_an_error_whose_log_has_none_of_its_words(
+        client, connected, monkeypatch, caplog):  # noqa: F811
+    def refused(db, kind, payload, **_kwargs):
+        raise OperationalError("INSERT INTO jobs.jobs", {"payload": json.dumps(payload)}, Exception("no room"))
+
+    monkeypatch.setattr(slack_events, "enqueue", refused)
+    answer = client.post(ADDRESS, **signed(direct_message("What is on today?")))
+    assert (answer.status_code, answer.json()) == (500, {"detail": events_route.NOT_SAVED})
+    assert "OperationalError" in caplog.text and "What is on today?" not in caplog.text
 
 
 def test_slacks_retry_queues_nothing(connected, slack_db):  # noqa: F811

@@ -14,6 +14,7 @@ import logging
 from typing import Any, Dict
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from api.webhook_signatures import _verify_slack_signature
@@ -25,6 +26,7 @@ from services.slack_events import accept_event
 logger = logging.getLogger(__name__)
 
 SLACK_EVENTS_ROUTE = "/api/webhooks/slack/events"
+NOT_SAVED = "The event could not be saved"
 
 router = APIRouter(tags=["webhooks"])
 
@@ -49,5 +51,10 @@ async def receive_slack_event(request: Request, db: Session = Depends(get_db)) -
     body = _parsed(await request.body())
     if body.get("type") == ADDRESS_CHECK:
         return {"challenge": str(body.get("challenge") or "")}
-    await asyncio.to_thread(accept_event, db, body)
+    try:
+        await asyncio.to_thread(accept_event, db, body)
+    except SQLAlchemyError as exc:
+        # The type alone: the error's own text holds its parameters, the message's words among them.
+        logger.error("[slack-app] an event could not be saved (%s); Slack sends it again", type(exc).__name__)
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=NOT_SAVED) from None
     return {"ok": True}
