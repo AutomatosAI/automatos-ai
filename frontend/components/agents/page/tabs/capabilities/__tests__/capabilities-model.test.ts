@@ -5,8 +5,8 @@
 import { describe, expect, it } from 'vitest'
 
 import {
-  assignedPluginIdsOf, assignedSkillIdsOf, assignedTokens, filterRows, isFiltering, itemsOf, toggled,
-  workspacePluginsOf, workspaceSkillsOf,
+  assignedPluginIdsOf, assignedSkillIdsOf, assignedTokens, changesOf, filterRows, isFiltering, itemsOf, onCount, sameIds,
+  toggled, withChanges, workspacePluginsOf, workspaceSkillsOf,
 } from '../capabilities-model'
 
 describe('the plugin reads', () => {
@@ -70,6 +70,31 @@ describe('toggled', () => {
   })
 })
 
+describe('what a Save would change (PRD-315 7.5)', () => {
+  const saved = new Set(['a', 'b', 'c'])
+
+  it('names the ids switched on and the ids switched off', () => {
+    expect(changesOf(saved, new Set(['c', 'a', 'd']))).toEqual({ added: ['d'], removed: ['b'] })
+    expect(changesOf(saved, new Set(['c', 'b', 'a']))).toEqual({ added: [], removed: [] })
+  })
+
+  it('lays them over a set in the order it has, the added ids last, so the plugins keep their order of use', () => {
+    expect([...withChanges(saved, { added: ['d'], removed: ['b'] })]).toEqual(['a', 'c', 'd'])
+    expect([...withChanges(new Set(['d', 'b']), { added: ['d'], removed: ['b'] })]).toEqual(['d'])
+    expect([...saved]).toEqual(['a', 'b', 'c'])
+  })
+
+  it('has nothing to save when both sets hold the same ids, in any order', () => {
+    expect(sameIds(saved, new Set(['c', 'b', 'a']))).toBe(true)
+    expect(sameIds(saved, new Set(['a', 'b']))).toBe(false)
+    expect(sameIds(saved, new Set(['a', 'b', 'd']))).toBe(false)
+  })
+
+  it('counts the listed rows that are on, and only those', () => {
+    expect(onCount([{ id: 'a' }, { id: 'z' }], saved)).toBe(1)
+  })
+})
+
 describe('filterRows (the Skills filter, D31)', () => {
   const rows = [
     { id: 1, name: 'Approval policy', description: 'Who signs what.' },
@@ -94,13 +119,10 @@ describe('filterRows (the Skills filter, D31)', () => {
     expect(ids(filterRows(rows, on, 'approval', true))).toEqual([2])
   })
 
-  it('with On only keeps a held row that is off, still subject to the text, and ignores held without On only', () => {
-    const held = new Set([1])
-    expect(ids(filterRows(rows, on, '', true, held))).toEqual([1, 2, 3])
-    expect(ids(filterRows(rows, on, 'brand', true, held))).toEqual([2])
-    expect(ids(filterRows(rows, on, 'policy', true, held))).toEqual([1])
-    expect(ids(filterRows(rows, on, '', false, held))).toEqual([1, 2, 3])
-    expect([...held]).toEqual([1])
+  it('with On only keeps a row the caller still counts as on, one switched off and not saved, subject to the text', () => {
+    const onOrSaved = new Set([...on, 1])
+    expect(ids(filterRows(rows, onOrSaved, '', true))).toEqual([1, 2, 3])
+    expect(ids(filterRows(rows, onOrSaved, 'policy', true))).toEqual([1])
   })
 
   it('returns nothing when nothing matches, and never changes its arguments', () => {

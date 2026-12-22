@@ -42,6 +42,9 @@ const APPS = [
 const NOTION = { id: 100, app_name: 'NOTION', display_name: 'Notion', description: 'Docs and wikis.', categories: [] }
 const SLACK_ASSIGNED: AgentAssignedTool = { id: 9, name: 'SLACK', description: 'Team chat.', provider: 'Composio', connected: false }
 
+/** Every app is the agent's here, so all of them are in the first grid. */
+const ALL_HAD = { savedIds: [1, 2, 3, 9], opening: { open: false, onOpenChange: () => undefined } }
+
 function answer(path: string): unknown {
   const url = new URL(path, 'http://core.test')
   if (url.pathname === '/api/tools/connected') return { apps: APPS, total: APPS.length, needs_connecting: [] }
@@ -53,7 +56,7 @@ function renderPicker(wide: boolean) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
   return render(
-    <AgentToolsPicker selectedIds={[1, 9]} onChange={() => undefined} agentTools={[SLACK_ASSIGNED]} wide={wide} />,
+    <AgentToolsPicker selectedIds={[1, 9]} onChange={() => undefined} fold={ALL_HAD} agentTools={[SLACK_ASSIGNED]} wide={wide} />,
     { wrapper },
   )
 }

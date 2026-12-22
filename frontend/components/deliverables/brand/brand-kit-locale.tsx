@@ -12,7 +12,7 @@
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import type { BrandDateStyle, BrandKit } from '@/components/documents/blocks/types'
-import { SELECT_CLASS, SectionTitle } from './brand-kit-inputs'
+import { SELECT_CLASS } from './brand-kit-inputs'
 import { COUNTRIES, countryLocale } from './country-locale'
 
 const CURRENCY_CODE_LENGTH = 3
@@ -21,7 +21,7 @@ const MONTH_FIRST: BrandDateStyle = 'MMMM d, yyyy'
 // Empty, every kit's default: the country's date style, else day first.
 const FROM_COUNTRY: BrandDateStyle = ''
 // The date each style is shown with: 6 October 2026 (months count from 0).
-const SAMPLE_DATE = new Date(2026, 9, 6)
+export const SAMPLE_DATE = new Date(2026, 9, 6)
 const MONTH = new Intl.DateTimeFormat('en', { month: 'long' })
 
 /** ``date`` in ``style``, as a document prints it (empty: day first). */
@@ -33,6 +33,11 @@ export function formatDateStyle(date: Date, style: BrandDateStyle): string {
 }
 
 export const DATE_STYLES: readonly BrandDateStyle[] = [DAY_FIRST, MONTH_FIRST]
+
+/** The date style documents print with: the kit's own, else the country's, else day first. */
+export function dateStyleOf(kit: Pick<BrandKit, 'date_style' | 'country'>): BrandDateStyle {
+  return kit.date_style || countryLocale(kit.country)?.dateStyle || DAY_FIRST
+}
 
 interface BrandKitLocaleProps {
   kit: BrandKit
@@ -70,7 +75,6 @@ export function BrandKitLocale({ kit, patch }: BrandKitLocaleProps) {
   const sample = formatDateStyle(SAMPLE_DATE, fromCountry?.dateStyle ?? DAY_FIRST)
   return (
     <section aria-label="Locale">
-      <SectionTitle title="Locale">How amounts and dates print.</SectionTitle>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         <CountryField country={country} patch={patch} />
         <div>

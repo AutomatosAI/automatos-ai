@@ -37,12 +37,12 @@ vi.mock('@/components/analytics/analytics-overview', () => ({ AnalyticsOverview:
 vi.mock('@/components/analytics/analytics-agents', () => ({ AnalyticsAgents: () => <div>AgentsBody</div> }))
 vi.mock('@/components/analytics/analytics-workflows', () => ({ AnalyticsWorkflows: () => null }))
 vi.mock('@/components/analytics/analytics-documents', () => ({ AnalyticsDocuments: () => null }))
-vi.mock('@/components/analytics/analytics-costs', () => ({ AnalyticsCosts: () => <div>CostsBody</div> }))
+vi.mock('@/components/analytics/analytics-costs', () => ({ AnalyticsCosts: ({ days }: { days: number }) => <div>CostsBody<span>{`${days} day range`}</span></div> }))
 vi.mock('@/components/analytics/analytics-composio', () => ({ AnalyticsComposio: () => null }))
 vi.mock('@/components/analytics/analytics-admin', () => ({ AnalyticsAdmin: () => <div>AdminAnalyticsBody</div> }))
 
 import { AdminWorkspaceSwitcher } from '@/components/analytics/admin-workspace-switcher'
-import { AnalyticsPage } from '@/components/analytics/analytics-page'
+import { AnalyticsPage, rangeForTab } from '@/components/analytics/analytics-page'
 
 function wrap(ui: React.ReactElement) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -138,5 +138,31 @@ describe('the open tab is kept in the address (PRD-315 2.33)', () => {
     fireEvent.mouseDown(screen.getByRole('tab', { name: /Agents/i }), { button: 0 })
     expect(address.replace).toHaveBeenCalledTimes(1)
     expect(address.replace).toHaveBeenCalledWith('/analytics?tab=agents', { scroll: false })
+  })
+})
+
+describe('the time range of a tab (PRD-315 6.6)', () => {
+  const offered = (tab: string) => rangeForTab(tab, '30').ranges.map(({ label }) => label)
+
+  it('offers a day on LLM & Costs, and not on the tabs whose reads refuse one', () => {
+    expect(offered('costs')).toEqual(['24 hours', '7 days', '30 days', '90 days'])
+    for (const tab of ['overview', 'agents', 'workflows', 'documents', 'tools', 'admin']) {
+      expect(offered(tab)).toEqual(['7 days', '30 days', '90 days'])
+    }
+  })
+
+  it('is the one picked, and the shortest a tab has when it has not got that one', () => {
+    expect(rangeForTab('costs', '1').value).toBe('1')
+    expect(rangeForTab('overview', '1').value).toBe('7')
+    expect(rangeForTab('overview', '90').value).toBe('90')
+  })
+
+  it('is handed to LLM & Costs as its days', () => {
+    roleRef.current = { systemRole: 'user', isAdmin: false, isSuperAdmin: false, isLoading: false }
+    address.query = 'tab=costs'
+    wrap(<AnalyticsPage />)
+    expect(screen.getByText('30 day range')).toBeTruthy()
+    expect(screen.getAllByRole('combobox')).toHaveLength(1)
+    expect(screen.getByRole('combobox', { name: 'Time range' })).toBeTruthy()
   })
 })

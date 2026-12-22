@@ -48,8 +48,8 @@ export function BrandBoardPreview({ changes }: BrandBoardPreviewProps) {
   }
 
   return (
-    <section aria-label="Brand board" className="flex flex-col gap-3 rounded-xl border bg-card p-4 md:flex-row md:items-start">
-      <div className="w-full max-w-xs shrink-0 overflow-hidden rounded-md border bg-white">
+    <section aria-label="Brand board" className="flex flex-col gap-3 rounded-xl border bg-card p-4 md:flex-row md:items-start xl:flex-col">
+      <div className="w-full max-w-[12rem] shrink-0 overflow-hidden rounded-md border bg-white xl:max-w-none">
         {src ? (
           // eslint-disable-next-line @next/next/no-img-element
           <img src={src} alt="Brand board, page 1" className="h-auto w-full" />

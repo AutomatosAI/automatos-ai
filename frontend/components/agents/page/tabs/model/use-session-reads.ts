@@ -5,7 +5,7 @@
  * what the host says of a typed workspace folder (`GET /api/v1/cli-hosts/workspace-check`, debounced),
  * and the Automatos tools a ticket session may call (`GET /api/v1/cli-hosts/settings` → `session_tools`).
  *
- * Both routes answer 404 while session mode is off: the folder check's user is mounted only while it is on,
+ * Both routes answer 404 while session mode is off: the folder's card is mounted only while it is on,
  * and the tools are read only while `enabled` (the Model tab passes "a session agent, session mode on").
  * Through the shared lazy `apiClient` import, as the other session reads are (`lazy-api-client.ts`).
  * Neither throws: a failed read is logged and shown as "could not check", or the tool line is left out.

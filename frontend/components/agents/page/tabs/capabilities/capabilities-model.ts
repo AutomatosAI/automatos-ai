@@ -112,6 +112,35 @@ export function toggled<T>(ids: ReadonlySet<T>, id: T): ReadonlySet<T> {
   return next
 }
 
+/** What a Save would change: the ids switched on and the ids switched off since the last save, each in its set's order. */
+export interface SwitchChanges<K> {
+  readonly added: readonly K[]
+  readonly removed: readonly K[]
+}
+
+export function changesOf<K>(saved: ReadonlySet<K>, on: ReadonlySet<K>): SwitchChanges<K> {
+  return {
+    added: Array.from(on).filter((id) => !saved.has(id)),
+    removed: Array.from(saved).filter((id) => !on.has(id)),
+  }
+}
+
+/** True when both sets hold the same ids, whatever their order: nothing to save. */
+export function sameIds<K>(saved: ReadonlySet<K>, on: ReadonlySet<K>): boolean {
+  return saved.size === on.size && Array.from(on).every((id) => saved.has(id))
+}
+
+/** A set with the changes laid over it: its own order first, then the added ids. */
+export function withChanges<K>(ids: ReadonlySet<K>, { added, removed }: SwitchChanges<K>): ReadonlySet<K> {
+  const gone = new Set(removed)
+  return new Set([...Array.from(ids).filter((id) => !gone.has(id)), ...added])
+}
+
+/** How many of the listed rows are on. */
+export function onCount<K>(rows: readonly { readonly id: K }[], on: ReadonlySet<K>): number {
+  return rows.filter((row) => on.has(row.id)).length
+}
+
 /** The popup's header estimate: the tokens of the listed rows that are on. */
 export function assignedTokens<K>(rows: readonly { readonly id: K; readonly tokens: number }[], on: ReadonlySet<K>): number {
   return rows.filter((row) => on.has(row.id)).reduce((sum, row) => sum + row.tokens, 0)
@@ -131,16 +160,16 @@ export function isFiltering(text: string, onOnly: boolean): boolean {
 
 /**
  * The rows the Skills filter shows (D31): those whose name or description holds the text, anywhere, whatever
- * the case and the spaces around it; and, with `onOnly`, only the ones that are on. A view only: it changes
- * nothing about which rows are on. A row in `held` (one the person switched off while "On only" was active)
- * stays, like one that is on, so its "Saved" note is seen and keyboard focus stays on its switch.
+ * the case and the spaces around it; and, with `onOnly`, only the ones in `on`. A view only: it changes nothing
+ * about which rows are on. The list passes as `on` what is on now and what was on at the last save, so a row
+ * switched off while "On only" is active stays in view until it is saved, and keyboard focus stays on its switch.
  */
 export function filterRows<K, R extends Filterable<K>>(
-  rows: readonly R[], on: ReadonlySet<K>, text: string, onOnly: boolean, held: ReadonlySet<K> = new Set<K>(),
+  rows: readonly R[], on: ReadonlySet<K>, text: string, onOnly: boolean,
 ): readonly R[] {
   const needle = text.trim().toLowerCase()
   return rows.filter((row) => {
-    if (onOnly && !on.has(row.id) && !held.has(row.id)) return false
+    if (onOnly && !on.has(row.id)) return false
     if (needle === '') return true
     return row.name.toLowerCase().includes(needle) || (row.description ?? '').toLowerCase().includes(needle)
   })

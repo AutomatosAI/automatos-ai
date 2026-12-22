@@ -4,19 +4,26 @@
  * PRD-251B US-B302 — the brand kit's style references: images the brand likes, or wants
  * to avoid, each with a note on why. Up to the kit's limit, PNG, JPEG or WebP (the server
  * reads the type from the file and checks its size). A new one is liked; its stance and
- * note change in place, and it can be removed. Every change has Auto read them again.
+ * note change in place, and it can be removed. Every change has Auto read them again: what
+ * Auto took from them is in the same card (PRD-315 6.7), under the images.
  */
 import { useRef, useState, type ChangeEvent } from 'react'
 import { ImagePlus, Loader2, Trash2 } from 'lucide-react'
 
+import { SettingsCard } from '@/components/shared/fold/settings-card'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import type { BrandReference, BrandReferenceStance } from '@/lib/brand-style-types'
 import { useAuthedImage } from '@/hooks/use-authed-image'
 import type { useBrandStyle } from '@/hooks/use-brand-style'
+import { referencesLine } from './brand-kit-summaries'
+import { BrandStyleProfileCard } from './brand-style-profile'
 
 export const REFERENCE_TYPES = 'image/png,image/jpeg,image/webp'
+const STYLE_REFERENCES = 'Style references'
+const REFERENCES_FAILED = 'The references could not be loaded.'
 const STANCES: ReadonlyArray<{ value: BrandReferenceStance; label: string }> = [
   { value: 'like', label: 'Like' },
   { value: 'avoid', label: 'Avoid' },
@@ -74,12 +81,13 @@ function ReferenceCard({ reference, index, canEdit, style }: ReferenceCardProps)
   )
 }
 
-interface BrandReferencesProps {
+interface StyleProps {
   style: BrandStyle
   canEdit: boolean
 }
 
-export function BrandReferences({ style, canEdit }: BrandReferencesProps) {
+/** How many there are and "Add an image", over the images. */
+function ReferenceList({ style, canEdit }: StyleProps) {
   const input = useRef<HTMLInputElement | null>(null)
   const data = style.query.data
   const references = data?.references ?? []
@@ -91,14 +99,9 @@ export function BrandReferences({ style, canEdit }: BrandReferencesProps) {
     if (file) style.upload.mutate({ file, note: '', stance: 'like' })
   }
   return (
-    <section aria-label="Style references" className="flex flex-col gap-3 rounded-xl border bg-card p-4">
+    <section aria-label={STYLE_REFERENCES} className="flex flex-col gap-3 pb-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h3 className="text-sm font-semibold text-foreground">Style references</h3>
-          <p className="text-xs text-muted-foreground">
-            Images you like, and ones to avoid, with a note on why. {data ? `${references.length} of ${limit}.` : ''}
-          </p>
-        </div>
+        <p className="m-0 text-xs text-muted-foreground">{data ? `${references.length} of ${limit}.` : ''}</p>
         {canEdit && (
           <>
             <input ref={input} type="file" accept={REFERENCE_TYPES} className="hidden" aria-label="Style reference file" onChange={pick} />
@@ -110,7 +113,7 @@ export function BrandReferences({ style, canEdit }: BrandReferencesProps) {
         )}
       </div>
       {style.query.isLoading && <p className="text-sm text-muted-foreground">Loading the references…</p>}
-      {style.query.isError && <p className="text-sm text-destructive">The references could not be loaded.</p>}
+      {style.query.isError && <p className="text-sm text-destructive">{REFERENCES_FAILED}</p>}
       {data && references.length === 0 && (
         <p className="text-sm text-muted-foreground">No references yet. Add a few images in the style you want, and one or two you never want to look like.</p>
       )}
@@ -123,5 +126,23 @@ export function BrandReferences({ style, canEdit }: BrandReferencesProps) {
       )}
       {full && canEdit && <p className="text-xs text-muted-foreground">The kit holds {limit} references at most: remove one to add another.</p>}
     </section>
+  )
+}
+
+/** The closed card's line. */
+function summaryOf({ query }: BrandStyle): string {
+  if (query.isError) return REFERENCES_FAILED
+  return query.data ? referencesLine(query.data) : 'Loading…'
+}
+
+export function BrandReferences({ style, canEdit, opening }: StyleProps & { opening: CardOpening }) {
+  return (
+    <SettingsCard
+      testId="brand-card-references" title={STYLE_REFERENCES} summary={summaryOf(style)} {...opening}
+      description="Images you like, and ones to avoid, with a note on why. Each change here is kept as you make it: there is nothing to save."
+    >
+      <ReferenceList style={style} canEdit={canEdit} />
+      <BrandStyleProfileCard style={style} canEdit={canEdit} />
+    </SettingsCard>
   )
 }

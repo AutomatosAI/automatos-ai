@@ -1,12 +1,14 @@
 /**
  * PRD-291 §4.4 — the Model tab's words. The note "What the choice changes" is today's, moved from the
- * Runtime section; the two runtime options are the canvas's.
+ * Runtime section; the two runtime options are the canvas's. PRD-315 6.5: a card that opens and closes has a
+ * line for while it is open; while it is closed its line is its value (`model-cards.ts`).
  */
 
 export const MODEL_TAB_TITLE = 'Model'
-export const MODEL_TAB_HINT = 'Where this agent runs and the model it answers with.'
+export const MODEL_TAB_HINT = 'The model this agent answers with.'
 
 export const RUNTIME_LABEL = 'Runtime'
+export const RUNTIME_LINE = 'Where this agent runs.'
 export const RUNTIME_API_LABEL = 'API model'
 export const RUNTIME_API_HINT = "Runs on this workspace's keys or OpenRouter, in the cloud."
 export const RUNTIME_SESSION_LABEL = 'Session on your machine'
@@ -37,6 +39,9 @@ export const CLI_MODEL_LABEL = 'Model (optional)'
 export const CLI_MODEL_PLACEHOLDER = "the CLI's default"
 export const CLI_MODEL_HINT = "Blank = the CLI's default. The model must be available to your login; it is not an API model."
 
+export const FOLDER_TITLE = 'Workspace folder'
+export const FOLDER_LINE = "Where this agent's sessions start on your machine, and what they may do there."
+export const FOLDER_WORKTREE_ON = 'a git worktree for each ticket'
 export const FOLDER_LABEL = 'Workspace folder (absolute path on your machine, inside a folder your CLI host allows)'
 export const FOLDER_PLACEHOLDER = '/Users/you/Development/your-workspace'
 export const FOLDER_HINT =
@@ -58,7 +63,25 @@ export const SESSION_TOOLS_LABEL = 'Tickets for this agent can use these Automat
 /** PRD-291 §4.9a: the side column of a session agent while its session tools are read, and when that read failed. */
 export const SESSION_TOOLS_LOADING = 'Loading session tools…'
 export const SESSION_TOOLS_FAILED = 'Could not read the session tools right now.'
+/** The card they are in, and its line while it is open. */
+export const SESSION_CARD_TITLE = 'What a session can use'
+export const SESSION_CARD_LINE = "The Automatos tools this agent's sessions can use, and where a session works differently."
+/** The count when the install has no groups to pick from. */
+export function toolCount(count: number): string {
+  return count === 1 ? '1 tool' : `${count} tools`
+}
+/** The lines in the card that say what a session works differently on. */
+export function notesToRead(count: number): string {
+  return count === 1 ? '1 note to read' : `${count} notes to read`
+}
+
+/** Before a setting's value when it is what an agent has with nothing changed. */
+export const DEFAULT_VALUE = 'Default'
 export const ADVANCED_TITLE = 'Advanced'
+export const ADVANCED_LINE = 'How varied the wording is, and how much it repeats itself.'
+
+export const PROFILES_TITLE = 'Profiles'
+export const PROFILES_LINE = 'What this agent runs with on each turn, and what it keeps as memory.'
 
 export const ON = 'On'
 export const OFF = 'Off'

@@ -39,7 +39,7 @@ function personaName(draft: PersonaChoice, read: AgentPersonaRead, list: Persona
 export function PersonaForm({ agentId, read, list, refetch }: PersonaFormProps) {
   const known = useMemo(() => knownPrompts(read), [read])
   const prompts = usePersonaPrompts(known)
-  const { draft, dirty, chooseMode, choosePersona, setCustomPrompt } = usePersonaDraft({
+  const { draft, savedPersonaId, dirty, chooseMode, choosePersona, setCustomPrompt } = usePersonaDraft({
     agentId, initial: read.choice, fetchPrompt: prompts.fetchPrompt, refetch,
   })
   const refusal = dirty ? personaRefusal(draft) : null
@@ -49,7 +49,9 @@ export function PersonaForm({ agentId, read, list, refetch }: PersonaFormProps) 
       <PersonaModePicker mode={draft.mode} onChange={chooseMode} />
       {draft.mode === 'predefined' && (
         <div className="flex flex-col gap-3">
-          <PersonaList list={list} selectedId={draft.personaId} prompts={prompts} onSelect={choosePersona} />
+          <PersonaList
+            list={list} selectedId={draft.personaId} savedId={savedPersonaId} prompts={prompts} onSelect={choosePersona}
+          />
           {refusal && <p role="alert" className="text-xs text-destructive">{refusal}</p>}
           {draft.personaId && <p className={`text-xs italic text-muted-foreground ${READABLE_CLASS}`}>{PREDEFINED_TIP}</p>}
         </div>

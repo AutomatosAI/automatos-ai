@@ -40,14 +40,16 @@ vi.mock('@/lib/api-client', () => {
 })
 
 import { apiClient } from '@/lib/api-client'
-import { BrandKitDesign } from '../brand-kit-design'
+import { useCardState } from '@/components/shared/fold/use-card-state'
+import { BRAND_CARD_IDS } from '../brand-kit-card-ids'
+import { BrandKitCards } from '../brand-kit-cards'
 import { useBrandKitForm } from '../use-brand-kit-form'
 
 const api = apiClient as unknown as Record<string, ReturnType<typeof vi.fn>>
 
 function Harness() {
   const form = useBrandKitForm()
-  return <BrandKitDesign form={form} canEdit />
+  return <BrandKitCards form={form} canEdit cards={useCardState(BRAND_CARD_IDS, 'open')} />
 }
 
 beforeEach(() => {

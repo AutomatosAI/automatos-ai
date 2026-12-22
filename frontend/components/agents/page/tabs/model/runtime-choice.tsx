@@ -12,9 +12,8 @@
  *
  * §4.9a: laid out from the width it is given, never the window's. The two options are tiles that sit side by
  * side when there is room for both and stack in a narrow column; the note keeps to a readable measure.
+ * PRD-315 6.5: the Model tab draws it in the Runtime card, which carries the name.
  */
-import { TerminalSquare } from 'lucide-react'
-
 import type { RuntimeKind } from '@/components/agents/runtime-section'
 import { cn } from '@/lib/utils'
 import {
@@ -107,10 +106,6 @@ export interface RuntimeChoiceProps extends RuntimeOptionsProps {
 export function RuntimeChoice({ value, onChange, canEdit }: RuntimeChoiceProps) {
   return (
     <section className="space-y-3" data-testid="runtime-section">
-      <div className="flex items-center gap-2">
-        <TerminalSquare className="h-4 w-4 text-[hsl(var(--agent))]" aria-hidden />
-        <h3 className="text-sm font-medium text-foreground">{RUNTIME_LABEL}</h3>
-      </div>
       {canEdit ? (
         <RuntimeOptions value={value} onChange={onChange} />
       ) : (

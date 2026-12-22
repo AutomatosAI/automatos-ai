@@ -7,7 +7,7 @@
  */
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { renderHook, waitFor } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({
@@ -19,11 +19,12 @@ const api = vi.hoisted(() => ({
 }))
 vi.mock('@/lib/api-client', () => ({ apiClient: api, getAdminWorkspaceOverride: () => null }))
 
-import { useDocumentAnalyticsUnified } from '../documents'
+import { useDocumentAnalyticsUnified, useMoreDocuments, type AnalyticsDocument } from '../documents'
 import { useWorkflowAnalytics } from '../missions'
 import { channelMessages, useAnalyticsOverview } from '../overview'
 import { usePlanUsage } from '../plan-usage'
 import { useRecommendations } from '../recommendations'
+import { periodWords } from '../shared'
 
 type Answer = unknown
 const ANSWERS: Record<string, Answer> = {
@@ -107,6 +108,38 @@ describe('documents (3.3)', () => {
     expect(plan.result.current.data?.usage.storageGb.used).toBe(5)
     expect(tab.result.current.data?.figures.total).toBe(1942)
     expect(tab.result.current.data?.documents).toHaveLength(1)
+  })
+})
+
+describe('the documents past the first batch (6.3)', () => {
+  const BATCH = 1000
+  const row = (id: number) => ({ id, name: `${id}.pdf` }) as AnalyticsDocument
+  const FIRST = Array.from({ length: BATCH }, (_, index) => row(index + 1))
+  const askedForMore = () => api.request.mock.calls.map(([address]) => String(address)).filter((address) => address.includes('skip='))
+
+  it('are read a batch at a time and only when asked, each document once', async () => {
+    // A document added since moved the rest down by one: the batch starts with the last one already read.
+    serve({ '/api/documents/': [{ id: BATCH, filename: 'seen.pdf' }, { id: BATCH + 1, filename: 'new.pdf' }] })
+    const { result } = read(() => useMoreDocuments(FIRST, 1942))
+    expect(result.current.hasMore).toBe(true)
+    expect(askedForMore()).toEqual([])
+
+    act(() => result.current.readMore())
+    await waitFor(() => expect(result.current.documents).toHaveLength(BATCH + 1))
+    expect(askedForMore()).toEqual([`/api/documents/?exclude_source_type=agent_output&limit=${BATCH}&skip=${BATCH}`])
+    expect(result.current.documents[BATCH].name).toBe('new.pdf')
+    expect(result.current.hasMore).toBe(false)
+  })
+
+  it('are none when the first batch was not full, or held them all', () => {
+    expect(read(() => useMoreDocuments([row(1)], 1)).result.current.hasMore).toBe(false)
+    expect(read(() => useMoreDocuments(FIRST, BATCH)).result.current.hasMore).toBe(false)
+  })
+})
+
+describe('the words for a range', () => {
+  it.each([[1, 'last 24 hours'], [7, 'last 7 days'], [90, 'last 90 days']])('of %s days', (days, words) => {
+    expect(periodWords(days)).toBe(words)
   })
 })
 

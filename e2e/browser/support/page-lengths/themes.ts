@@ -3,7 +3,7 @@ import { answerRead, changeRead, objectAt, objectsAt, type JsonObject } from './
 import { hoursFromNow } from './sample'
 
 // PRD-315 section 6: a workspace with three installed themes, and a person with four looks of their own,
-// for Settings > Themes, Look and Workspace look. The presets, the fonts and the theme settings are the
+// for the two Appearance pages of Settings. The presets, the fonts and the theme settings are the
 // real backend's.
 
 interface ThemeSample {
@@ -21,6 +21,8 @@ const THEMES: readonly ThemeSample[] = [
 ]
 /** What the closed Installed themes card says of them (`installedSummary`, settings/sections/themes/copy.ts). */
 export const INSTALLED_THEMES_LINE = `${THEMES.length} themes, 1 update`
+/** What the closed Your theme card says of them (`choiceSummary`, settings/sections/theme/copy.ts). */
+export const THEMES_TO_CHOOSE_LINE = `${THEMES.length} themes to choose from`
 
 function sampleUuid(kind: string, index: number): string {
   return `00000000-0000-4000-8000-0000000${kind}${String(index + 1).padStart(3, '0')}`

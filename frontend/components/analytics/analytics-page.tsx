@@ -32,9 +32,14 @@ const TIME_RANGES = [
   { value: '30', label: '30 days' },
   { value: '90', label: '90 days' },
 ]
+const DEFAULT_RANGE = '30'
+const SHORTEST_RANGE = TIME_RANGES[0].value
+/** The spend reads take a day too; the other tabs' reads refuse one (PRD-315 6.6). */
+const COST_TIME_RANGES = [{ value: '1', label: '24 hours' }, ...TIME_RANGES]
 
 const DEFAULT_TAB = 'overview'
-const OPEN_TABS = [DEFAULT_TAB, 'agents', 'workflows', 'documents', 'costs']
+const COSTS_TAB = 'costs'
+const OPEN_TABS = [DEFAULT_TAB, 'agents', 'workflows', 'documents', COSTS_TAB]
 /** Platform-wide figures: these two tabs are a super admin's only. */
 const SUPER_ADMIN_TABS = ['tools', 'admin']
 
@@ -44,16 +49,23 @@ export function resolveAnalyticsTab(asked: string | null, isSuperAdmin: boolean)
   return asked && tabs.includes(asked) ? asked : DEFAULT_TAB
 }
 
+/** The ranges this tab offers, and the one it is on: 24 hours, picked on LLM & Costs, is a week on another tab. */
+export function rangeForTab(tab: string, picked: string): { readonly ranges: typeof TIME_RANGES; readonly value: string } {
+  const ranges = tab === COSTS_TAB ? COST_TIME_RANGES : TIME_RANGES
+  return { ranges, value: ranges.some(({ value }) => value === picked) ? picked : SHORTEST_RANGE }
+}
+
 export function AnalyticsPage() {
   const searchParams = useSearchParams()
   const router = useRouter()
-  const [timeRange, setTimeRange] = useState('30')
+  const [picked, setPicked] = useState(DEFAULT_RANGE)
   const [wsLabel, setWsLabel] = useState<string | null>(null)
   // Platform-wide analytics (/api/admin/analytics/* and /api/analytics/composio/*) require literal super_admin.
   const { isSuperAdmin } = useSystemRole()
   const queryClient = useQueryClient()
-  const days = parseInt(timeRange)
   const activeTab = resolveAnalyticsTab(searchParams?.get('tab') ?? null, isSuperAdmin)
+  const { ranges, value: timeRange } = rangeForTab(activeTab, picked)
+  const days = Number(timeRange)
 
   const handleRefresh = () => {
     queryClient.invalidateQueries({ queryKey: ['unified-analytics'] })
@@ -73,7 +85,7 @@ export function AnalyticsPage() {
     { value: 'agents', label: 'Agents', icon: Bot },
     { value: 'workflows', label: 'Missions', icon: GitBranch },
     { value: 'documents', label: 'Documents', icon: FileText },
-    { value: 'costs', label: 'LLM & Costs', icon: DollarSign },
+    { value: COSTS_TAB, label: 'LLM & Costs', icon: DollarSign },
     ...(isSuperAdmin
       ? [
           { value: 'tools', label: 'Tools & Integrations', icon: Wrench },
@@ -86,20 +98,20 @@ export function AnalyticsPage() {
     <div className="space-y-6">
       <div>
       <PageHeader
-        title="Workspace"
-        titleAccent="Analytics"
+        title="Analytics"
+        titleAccent=""
         eyebrow={wsLabel ? `Books · ${wsLabel}` : "Books · decision economics"}
         lede="Cost per agent, cost per decision, and where the cache is paying for itself. Numbers the books read straight from execution."
         actions={
           <>
             {isSuperAdmin && <AdminWorkspaceSwitcher onWorkspaceChange={handleWorkspaceChange} />}
 
-            <Select value={timeRange} onValueChange={setTimeRange}>
+            <Select value={timeRange} onValueChange={setPicked}>
               <SelectTrigger aria-label="Time range" className="w-28 bg-secondary/50">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {TIME_RANGES.map(tr => (
+                {ranges.map(tr => (
                   <SelectItem key={tr.value} value={tr.value}>{tr.label}</SelectItem>
                 ))}
               </SelectContent>
@@ -132,7 +144,7 @@ export function AnalyticsPage() {
           <AnalyticsDocuments days={days} />
         </TabsContent>
 
-        <TabsContent value="costs">
+        <TabsContent value={COSTS_TAB}>
           <AnalyticsCosts days={days} />
         </TabsContent>
 

@@ -500,7 +500,7 @@ export function SkillEditorModal({ open, mode: initialMode, skillId, onClose }: 
             <AlertDialogTitle>Delete this skill?</AlertDialogTitle>
             <AlertDialogDescription>
               This permanently removes the skill from your workspace and unassigns it from any agents.
-              {skill?.forked_from_skill_id && ' The original marketplace skill will still be available to re-install.'}
+              {skill?.forked_from_skill_id && ' The original marketplace skill will still be available to add again.'}
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -4,7 +4,7 @@
  * PRD-239 — a session agent's workspace folder, with what the host says of it, its "own git worktree per
  * ticket" choice and its permission mode. Moved from the Runtime section. Each edit goes to the page's
  * settings form (`setRuntimeField`); Save sends it. A viewer reads the three as text, and still reads the
- * host's verdict on the folder.
+ * host's verdict on the folder. The card it is in asks the host (`folder-card.tsx`).
  */
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -17,17 +17,17 @@ import {
 import { READABLE_CLASS } from '@/components/shared/page/columns'
 import { ReadOnlyValue } from '@/components/shared/page/page-parts'
 import type { SetRuntimeField } from './model-tab-model'
-import { useWorkspaceCheck } from './use-session-reads'
+import type { WorkspaceCheckRead } from './use-session-reads'
 
-const VERDICT_CLASS: Record<WorkspaceVerdict['tone'], string> = {
+export const VERDICT_CLASS: Record<WorkspaceVerdict['tone'], string> = {
   ok: 'text-[hsl(var(--success))]',
   warn: 'text-[hsl(var(--warning))]',
   error: 'text-[hsl(var(--destructive))]',
 }
 
 /** What this folder means: valid, allowed by the host, browsable in the Canvas. */
-function FolderVerdict({ path }: { path: string }) {
-  const { check, failed } = useWorkspaceCheck(path)
+function FolderVerdict({ path, read }: { path: string; read: WorkspaceCheckRead }) {
+  const { check, failed } = read
   if (!path.trim()) return null
   const verdict = check ? describeWorkspaceCheck(check) : null
   if (!verdict) {
@@ -62,22 +62,24 @@ interface WorkspaceFolderFieldProps {
   readonly value: RuntimeFields
   readonly onChange: SetRuntimeField
   readonly canEdit: boolean
+  /** What the host says of the folder typed. */
+  readonly read: WorkspaceCheckRead
 }
 
-function WorkspaceFolderReadOnly({ value }: Pick<WorkspaceFolderFieldProps, 'value'>) {
+function WorkspaceFolderReadOnly({ value, read }: Pick<WorkspaceFolderFieldProps, 'value' | 'read'>) {
   const mode = value.cli_permission_mode ? permissionModeLabel(value.cli_permission_mode) : PERMISSION_MODE_DEFAULT
   return (
     <div className="space-y-3">
       <ReadOnlyValue label={FOLDER_LABEL} value={value.cli_working_directory.trim() || FOLDER_DEFAULT} />
-      <FolderVerdict path={value.cli_working_directory} />
+      <FolderVerdict path={value.cli_working_directory} read={read} />
       <ReadOnlyValue label={WORKTREE_LABEL} value={value.cli_worktree ? ON : OFF} testId="cli-worktree-read-only" />
       <ReadOnlyValue label={PERMISSION_MODE_LABEL} value={mode} />
     </div>
   )
 }
 
-export function WorkspaceFolderField({ value, onChange, canEdit }: WorkspaceFolderFieldProps) {
-  if (!canEdit) return <WorkspaceFolderReadOnly value={value} />
+export function WorkspaceFolderField({ value, onChange, canEdit, read }: WorkspaceFolderFieldProps) {
+  if (!canEdit) return <WorkspaceFolderReadOnly value={value} read={read} />
   return (
     <div className="space-y-1">
       <Label htmlFor="cli-working-directory" className="text-xs">{FOLDER_LABEL}</Label>
@@ -100,7 +102,7 @@ export function WorkspaceFolderField({ value, onChange, canEdit }: WorkspaceFold
         </span>
       </label>
       <PermissionModeSelect value={value.cli_permission_mode} onChange={(mode) => onChange('cli_permission_mode', mode)} />
-      <FolderVerdict path={value.cli_working_directory} />
+      <FolderVerdict path={value.cli_working_directory} read={read} />
     </div>
   )
 }

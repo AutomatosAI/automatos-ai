@@ -80,14 +80,14 @@ describe.each(STYLES)('Start something in %s', (_style, page) => {
   it('is one row of four buttons', () => {
     render(page())
     expect(within(row()).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
-      'Mission', 'Playbook', 'Plan', 'Task',
+      'Mission', 'Playbook', 'Plan', 'Ticket',
     ])
   })
 
   it.each([
     ['Mission', 'The new Mission form'],
     ['Playbook', 'The new Playbook form'],
-    ['Task', 'The new ticket form'],
+    ['Ticket', 'The new ticket form'],
   ])('%s opens its form', async (name, form) => {
     render(page())
     fireEvent.click(within(row()).getByRole('button', { name }))

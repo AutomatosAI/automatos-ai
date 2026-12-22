@@ -5,7 +5,8 @@
  * liked images are composed and what the avoided ones have. Read again by itself whenever
  * the references change, or on "Read the references again". It goes into the composer's,
  * a plan's research and Template Studio's image prompts; whether the liked images
- * themselves go to AI tools that take a reference image is the switch below it.
+ * themselves go to AI tools that take a reference image is the switch below it. Drawn in
+ * the Style references card, under the images.
  */
 import { Loader2, RefreshCw } from 'lucide-react'
 
@@ -51,7 +52,7 @@ export function BrandStyleProfileCard({ style, canEdit }: BrandStyleProfileCardP
   const hasReferences = (data?.references.length ?? 0) > 0
   const profile = data?.profile ?? null
   return (
-    <aside aria-label="What Auto takes from these" className="flex flex-col gap-3 rounded-xl border bg-card p-4">
+    <aside aria-label="What Auto takes from these" className="flex flex-col gap-3 pt-4">
       <h3 className="text-sm font-semibold text-foreground">What Auto takes from these</h3>
       {style.reading && (
         <p className="flex items-center gap-2 text-sm text-muted-foreground">

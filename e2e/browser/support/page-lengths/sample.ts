@@ -1,7 +1,7 @@
 // PRD-315 section 6: what the sample answers share. Every name here is invented.
 
 const MINUTE_MS = 60_000
-const HOUR_MS = 60 * MINUTE_MS
+export const HOUR_MS = 60 * MINUTE_MS
 
 /** One moment for every sample, so "an hour ago" means the same in each answer. */
 const NOW = Date.now()

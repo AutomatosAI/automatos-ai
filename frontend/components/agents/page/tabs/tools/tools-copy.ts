@@ -1,6 +1,13 @@
 /** PRD-291 §4.3 & PRD-297 §5.1 — the Tools tab's words. */
 export const TOOLS_TITLE = 'Tool Assignment'
 export const TOOLS_HINT = 'Select the apps this agent can use'
+
+/** A closed card's line: how many are on of how many, and which (PRD-315 6.4). */
+export function onOfNamed(names: readonly string[], total: number): string {
+  const count = `${names.length} on of ${total}`
+  return names.length === 0 ? count : `${count}: ${names.join(', ')}`
+}
+
 export const MODULES_TITLE = 'Modules'
 export const MODULES_HINT = 'Choose which active modules this agent can work with (create and change records as the person who asks).'
 export const MODULES_EMPTY = 'No modules are switched on in this workspace.'

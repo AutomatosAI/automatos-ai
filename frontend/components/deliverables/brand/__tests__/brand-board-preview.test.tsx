@@ -50,7 +50,9 @@ vi.mock('@/lib/api-client', () => {
 
 import { toast } from 'sonner'
 import { BOARD_UNAVAILABLE, BrandBoardPreview } from '../brand-board-preview'
-import { BrandKitDesign } from '../brand-kit-design'
+import { useCardState } from '@/components/shared/fold/use-card-state'
+import { BRAND_CARD_IDS } from '../brand-kit-card-ids'
+import { BrandKitCards } from '../brand-kit-cards'
 import { useBrandKitForm } from '../use-brand-kit-form'
 
 const BOARD_PNG = '/api/documents/brand-kit/board?format=png'
@@ -58,11 +60,12 @@ const BOARD_PDF = '/api/documents/brand-kit/board?format=pdf'
 
 function Board() {
   const form = useBrandKitForm()
+  const cards = useCardState(BRAND_CARD_IDS, 'open')
   return (
     <>
       <BrandBoardPreview changes={form.boardVersion} />
       <button type="button" onClick={() => void form.save()} disabled={!form.kit}>Save kit</button>
-      <BrandKitDesign form={form} canEdit />
+      <BrandKitCards form={form} canEdit cards={cards} />
     </>
   )
 }
