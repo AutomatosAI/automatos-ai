@@ -104,9 +104,10 @@ def acting(db: Any) -> Actor:
     agent, asked = held_agent(), request_actor(db)
     if agent is None:
         return asked or Actor()
-    if asked is None or asked.user_id is None or asked.user_id != agent.user_id:
+    if asked is None or (asked.actor_type != ACTOR_KEY and (asked.user_id is None or asked.user_id != agent.user_id)):
         return agent
-    return replace(agent, ip_address=asked.ip_address, user_agent=asked.user_agent)
+    return replace(agent, ip_address=asked.ip_address, user_agent=asked.user_agent,
+                   details={**asked.details, **agent.details})  # a key that asked the agent is named
 
 
 def _actor_of(db: Any, ctx: Any, scope: MutableMapping[str, Any]) -> Actor:

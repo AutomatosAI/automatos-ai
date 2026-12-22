@@ -150,7 +150,7 @@ def records_what_it_did(execute: Execute) -> Execute:
             raise
         finally:
             _CALL.reset(token)
-            _finish(self.db, call, outcome)
+            _finish(getattr(self, "db", None), call, outcome)
     return wrapped
 
 

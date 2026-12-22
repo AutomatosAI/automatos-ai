@@ -7,8 +7,10 @@ import json
 import uuid
 
 import pytest
+from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session
 
+from core.auth.hybrid import get_request_context_hybrid
 from core.database.database import SessionLocal, engine
 from core.models.core import Agent
 from core.workspaces.audit import AuditService
@@ -17,7 +19,7 @@ from modules.policy.audit_handler import make_audit_handler
 from modules.policy.types import Event
 from modules.tools.execution import action_rows
 from modules.tools.execution.unified_executor import UnifiedToolExecutor
-from tests.helpers_prd313 import committed_world
+from tests.helpers_prd313 import KEY_ID, as_key, committed_world, signed_in_api
 
 SECRET = "sk-prd313-never-in-a-row"
 STAGES = ("off", "shadow", "destructive", "on")
@@ -189,3 +191,23 @@ async def test_the_approval_used_is_named_and_a_made_up_tool_is_not(world, db, a
 ])
 def test_how_a_call_ended(answer, said):
     assert action_rows.outcome_of(answer) == said
+
+
+def test_an_agent_asked_by_an_api_key_names_the_key_too(world, db, ada, dial, monkeypatch):
+    dial("off")
+
+    async def runs(self, *_, **__):
+        return {"success": True}
+
+    monkeypatch.setattr(UnifiedToolExecutor, "_execute_shell", runs)
+    router = APIRouter()
+
+    @router.post("/act", dependencies=[Depends(get_request_context_hybrid)])
+    async def _act():
+        return await UnifiedToolExecutor(db).execute_tool(
+            "execute_command", {"command": "true"}, agent_id=ada.id, workspace_id=uuid.UUID(world.workspace))
+
+    assert signed_in_api(as_key(world), router, sign_in=get_request_context_hybrid).post("/act").json()["success"]
+    for row in _about(world):
+        assert (row.actor_type, row.user_id, row.details["agent_id"]) == ("agent", None, ada.id)
+        assert row.details["asked_by"] == f"sdk:{KEY_ID}"

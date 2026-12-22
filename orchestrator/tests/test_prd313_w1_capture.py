@@ -211,6 +211,27 @@ def test_a_bulk_update_or_delete_leaves_a_row_for_each_thing_it_changed(world, d
     assert {r.resource_id for r in world.rows("agent:deleted")} == {str(first), str(second)}
 
 
+def test_an_update_given_a_list_of_rows_locks_and_records_only_those(world, db):
+    ada, bob = _agent(db, world).id, _agent(db, world, name="Bob").id
+    db.execute(update(Agent), [{"id": ada, "name": "Grace"}])
+    with engine.connect() as other:
+        other.execute(text("SELECT id FROM agents WHERE id = :id FOR UPDATE NOWAIT"), {"id": bob})
+        other.rollback()
+    db.commit()
+    assert _only(world, "agent:updated").details["after"] == {"name": "Grace"}
+
+
+def test_a_thing_moved_to_another_workspace_is_in_both_logs(world, db):
+    agent = _agent(db, world)
+    with committed_world() as other:
+        agent.workspace_id = other.workspace
+        db.commit()
+        for log in (world, other):
+            assert _only(log, "agent:updated").details["changed"] == ["workspace_id"]
+        db.delete(agent)
+        db.commit()
+
+
 def test_sql_written_as_text_is_compared_before_and_after(world, db):
     agent = _agent(db, world)
     with changes_to(db, "agents", id=agent.id):
