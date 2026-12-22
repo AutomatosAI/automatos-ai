@@ -24,7 +24,7 @@ from modules.tools.execution.action_rows import FINISHED, STARTED
 from modules.tools.execution.unified_executor import UnifiedToolExecutor
 from tests.helpers_prd313 import KEY_ID, as_key, committed_world, signed_in_api
 
-SECRET = "sk-prd313-never-in-a-row"
+PLANTED = "sk-prd313-never-in-a-row"
 STAGES = ("off", "shadow", "destructive", "on")
 
 
@@ -76,7 +76,7 @@ def _about(world):
 @pytest.mark.parametrize("stage", STAGES)
 async def test_a_write_leaves_one_row_that_it_started_and_one_that_it_finished(world, db, ada, dial, stage):
     dial(stage)
-    await _call(db, world, ada, "write_file", {"path": "notes.txt", "content": SECRET})
+    await _call(db, world, ada, "write_file", {"path": "notes.txt", "content": PLANTED})
     db.commit()
     started, finished = _about(world)
     assert started.action == "tool:started" if stage == "off" else started.action.startswith("policy:")
@@ -86,7 +86,7 @@ async def test_a_write_leaves_one_row_that_it_started_and_one_that_it_finished(w
         assert (row.actor_type, row.user_id, row.resource_name) == ("agent", world.person, "write_file")
         assert row.details["agent_id"] == ada.id
         assert row.details["trace_id"] == "turn-1"
-        assert SECRET not in json.dumps(row.details) and "notes.txt" not in json.dumps(row.details)
+        assert PLANTED not in json.dumps(row.details) and "notes.txt" not in json.dumps(row.details)
     assert finished.details["outcome"] in ("succeeded", "failed", "refused", "waits_for_a_person")
     assert finished.details["duration_ms"] >= 0
 
@@ -102,7 +102,7 @@ async def test_off_blocks_nothing_and_a_read_leaves_no_row(world, db, ada, dial,
 
     monkeypatch.setattr(UnifiedToolExecutor, "_execute_shell", runs)
     monkeypatch.setattr(UnifiedToolExecutor, "_execute_file_op", runs)
-    assert (await _call(db, world, ada, "execute_command", {"command": f"rm -rf {SECRET}"}))["success"]
+    assert (await _call(db, world, ada, "execute_command", {"command": f"rm -rf {PLANTED}"}))["success"]
     assert (await _call(db, world, ada, "read_file", {"path": "x"}))["success"]
     await _call(db, world, ada, "platform_execute", {"action": "platform_list_agents", "params": {}})
     assert ran == ["execute_command", "read_file"]
@@ -120,7 +120,7 @@ async def test_a_connected_app_is_recorded_by_the_action_it_runs(world, db, ada,
 
     monkeypatch.setattr(UnifiedToolExecutor, "_execute_composio_execute", sends)
     monkeypatch.setattr("core.composio.client.composio_available", lambda: True)
-    await _call(db, world, ada, "composio_execute", {"action": "gmail_fetch_emails", "params": {"query": SECRET}})
+    await _call(db, world, ada, "composio_execute", {"action": "gmail_fetch_emails", "params": {"query": PLANTED}})
     assert {r.resource_name for r in _about(world)} == {"GMAIL_FETCH_EMAILS"} and len(_about(world)) == 2
 
 
@@ -185,9 +185,9 @@ async def test_the_approval_used_is_named_and_a_made_up_tool_is_not(world, db, a
     dial("off")
     await _call(db, world, ada, "execute_command", {"command": "true"}, _resumed_from_grant=41)
     assert _about(world)[0].details["approval_id"] == 41
-    await _call(db, world, ada, f"please run {SECRET}", {})
+    await _call(db, world, ada, f"please run {PLANTED}", {})
     assert _about(world)[-1].resource_name == "<unknown>"
-    assert SECRET not in json.dumps([[r.resource_name, r.details] for r in _about(world)])
+    assert PLANTED not in json.dumps([[r.resource_name, r.details] for r in _about(world)])
 
 
 @pytest.mark.parametrize("answer, said", [
