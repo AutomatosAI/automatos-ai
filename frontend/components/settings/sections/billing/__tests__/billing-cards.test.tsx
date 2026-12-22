@@ -30,9 +30,10 @@ vi.mock('@stripe/react-stripe-js', async () => (await import('./stripe-mocks')).
 vi.mock('@stripe/react-stripe-js/checkout', async () => (await import('./stripe-mocks')).checkoutModule)
 
 import { BillingSection } from '../billing-section'
-import { INVOICES_SHOWN } from '../invoices-table'
+import { INVOICES_FAILED, INVOICES_SHOWN } from '../invoices-table'
 
 const MOVEMENTS = 60
+const NEXT_PERIOD_END = '2026-12-23T10:00:00+00:00'
 const MANY_INVOICES: Invoice[] = Array.from({ length: 12 }, (_, index) => ({ ...INVOICES[0], id: `in_${index}`, number: `ABCD-${index}` }))
 
 function show(plans: BillingPlans, invoices: Invoice[] = INVOICES) {
@@ -99,6 +100,31 @@ describe('Billing folds what is not the current plan (PRD-315 1.14)', () => {
     expect(await screen.findByRole('button', { name: 'Change card' })).toBeInTheDocument()
     expect(isOpen('billing-payment')).toBe(true)
     expect(isOpen('billing-plans')).toBe(false)
+  })
+
+  it('a later failure opens Payment again, after this one was closed', async () => {
+    const first = show(OPEN_PRO_PAST_DUE)
+    await screen.findByTestId('billing-payment')
+    fireEvent.click(header('billing-payment'))
+    first.unmount()
+    const again = show(OPEN_PRO_PAST_DUE)
+    await screen.findByTestId('billing-payment')
+    expect(isOpen('billing-payment')).toBe(false)
+    again.unmount()
+    show({ ...OPEN_PRO_PAST_DUE, subscription: { ...OPEN_PRO_PAST_DUE.subscription, current_period_end: NEXT_PERIOD_END } })
+    await screen.findByTestId('billing-payment')
+    expect(isOpen('billing-payment')).toBe(true)
+  })
+
+  it('says on the closed Payment card that the invoices could not be read', async () => {
+    const answers = answerBillingReads({
+      plans: OPEN_PRO_ACTIVE, summary: SUMMARY, ledger: async (page) => ledgerPage(page, MOVEMENTS), card: CARD, invoices: INVOICES,
+    })
+    requestMock.mockImplementation((path: string) => (String(path).includes('invoices') ? Promise.reject(new Error('busy')) : answers(path)))
+    renderWithClient(<BillingSection isOperator={false} readOnly={false} />)
+    await screen.findByTestId('billing-payment')
+    await waitFor(() => expect(summaryOf('billing-payment')).toHaveTextContent(INVOICES_FAILED))
+    expect(summaryOf('billing-payment')).toHaveTextContent('Visa •••• 4242')
   })
 
   it('draws no Open all for a person with one card to open', async () => {

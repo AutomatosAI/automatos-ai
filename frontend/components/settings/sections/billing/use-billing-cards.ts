@@ -7,7 +7,8 @@
  *
  * - `?plan=<key>` (a link that names a plan) opens Plans, where the plan is highlighted.
  * - While a payment has failed, Payment starts open: the current plan says "update your card", and the card is
- *   there. It is its own card in memory, so a failed payment opens it whatever was chosen before.
+ *   there. It is a card of its own in memory, one per period, so a failed payment opens it whatever was chosen
+ *   before, for the plan's other cards or for an earlier failure.
  */
 import { useEffect, useMemo, useRef } from 'react'
 
@@ -19,11 +20,11 @@ import { isPastDue } from './billing-format'
 const KEPT_AS = 'settings.billing'
 const PLANS_CARD = 'plans'
 const PAYMENT_CARD = 'payment'
-const PAYMENT_FAILED_CARD = 'payment:failed'
+const PAYMENT_FAILED_PREFIX = 'payment:failed:'
 const LEDGER_CARD = 'ledger'
 
 function startOf(cardId: string): CardsStart {
-  return cardId === PAYMENT_FAILED_CARD ? 'open' : 'closed'
+  return cardId.startsWith(PAYMENT_FAILED_PREFIX) ? 'open' : 'closed'
 }
 
 export interface BillingCards {
@@ -38,7 +39,7 @@ export interface BillingCards {
 
 export function useBillingCards(plans: BillingPlans, namedPlan: string | null): BillingCards {
   const { can_manage: manages, subscription } = plans
-  const paymentId = isPastDue(subscription) ? PAYMENT_FAILED_CARD : PAYMENT_CARD
+  const paymentId = isPastDue(subscription) ? `${PAYMENT_FAILED_PREFIX}${subscription.current_period_end ?? ''}` : PAYMENT_CARD
   const hasPayment = manages && subscription.has_billing_account
   const ids = useMemo(
     () => [PLANS_CARD, ...(hasPayment ? [paymentId] : []), ...(manages ? [LEDGER_CARD] : [])],

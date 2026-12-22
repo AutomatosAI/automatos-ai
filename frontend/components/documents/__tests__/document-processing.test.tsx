@@ -238,6 +238,21 @@ describe('what the Processing tab opens on (PRD-315 2.16)', () => {
   })
 })
 
+describe('the figures over the lists (PRD-315 3.5)', () => {
+  const figureOf = (label: string) => screen.getByText(label).parentElement?.textContent?.replace(label, '')
+
+  it('have a dash while the queue has not been read, never a zero', () => {
+    renderPage()
+    expect(['Processed Today', 'Avg Time', 'Success Rate'].map(figureOf)).toEqual(['—', '—', '—'])
+  })
+
+  it('show a zero the queue did send', () => {
+    server.queue = { processing: [], pending: [], failed: [], total_processed_today: 0, average_processing_time: 4, success_rate: 0 }
+    renderPage()
+    expect(['Processed Today', 'Avg Time', 'Success Rate'].map(figureOf)).toEqual(['0', '4s', '0%'])
+  })
+})
+
 describe('the Completed list (PRD-315 3.8)', () => {
   const finished = Array.from({ length: 10 }, (_, index) => ({ id: index + 1, filename: `done-${index + 1}.pdf`, status: 'processed', chunk_count: 4 }))
 

@@ -33,9 +33,10 @@ interface ModelsToReadProps {
   linkedModel: string | null
   open: boolean
   section: RefObject<HTMLDivElement>
+  onKeyTyped: (holds: boolean) => void
 }
 
-function ModelsToRead({ linkedModel, open, section }: ModelsToReadProps) {
+function ModelsToRead({ linkedModel, open, section, onKeyTyped }: ModelsToReadProps) {
   const browser = useModelBrowser('list', true)
   const permission = useKeyPermission()
   const linked = useLinkedModel(linkedModel)
@@ -55,7 +56,7 @@ function ModelsToRead({ linkedModel, open, section }: ModelsToReadProps) {
       {linked.status === 'missing' && (
         <p role="status" className="text-sm text-warning" data-testid="linked-model-missing">{LINKED_MODEL_MISSING}</p>
       )}
-      <ModelBrowserView browser={browser} mode={READ_ONLY} permission={permission} />
+      <ModelBrowserView browser={browser} mode={READ_ONLY} permission={permission} onKeyTyped={onKeyTyped} />
     </div>
   )
 }
@@ -73,12 +74,13 @@ function useOpensForLinkedModel(linkedModel: string | null, onOpenChange: (open:
 export function AllModelsSection({ linkedModel, summary, opening }: AllModelsSectionProps) {
   const sectionRef = useRef<HTMLDivElement>(null)
   const [opened, setOpened] = useState(opening.open)
+  const [keyTyped, setKeyTyped] = useState(false)
   if (opening.open && !opened) setOpened(true)
   useOpensForLinkedModel(linkedModel, opening.onOpenChange)
   return (
     <div ref={sectionRef}>
-      <SettingsCard title={ALL_MODELS_TITLE} description={ALL_MODELS_DESCRIPTION} summary={summary} testId="all-models" {...opening}>
-        {opened && <ModelsToRead linkedModel={linkedModel} open={opening.open} section={sectionRef} />}
+      <SettingsCard title={ALL_MODELS_TITLE} description={ALL_MODELS_DESCRIPTION} summary={summary} unsaved={keyTyped} testId="all-models" {...opening}>
+        {opened && <ModelsToRead linkedModel={linkedModel} open={opening.open} section={sectionRef} onKeyTyped={setKeyTyped} />}
       </SettingsCard>
     </div>
   )

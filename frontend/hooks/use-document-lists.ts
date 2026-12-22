@@ -9,6 +9,7 @@ import { toast } from 'sonner'
 
 import type { BackendDocument } from '@/components/documents/sections/types'
 import { apiClient } from '@/lib/api-client'
+import { withoutRepeats } from '@/lib/without-repeats'
 
 const STALE_MS = 30_000
 const RETRIES = 2
@@ -87,7 +88,7 @@ export function useDocumentPages({ team, statuses, pageSize, total, firstPage }:
     retry: RETRIES,
     staleTime: STALE_MS,
   })
-  const documents = query.data?.pages.flat() ?? []
+  const documents = withoutRepeats(query.data?.pages.flat() ?? [])
   return {
     documents,
     loading: query.isLoading,

@@ -31,8 +31,9 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('@/components/models/model-popup', () => ({ ModelPopup: () => null }))
 
-import { SEARCH_MODELS } from '@/components/models/model-copy'
+import { SEARCH_MODELS, addKeyFor } from '@/components/models/model-copy'
 import { NO_KEY_YET } from '@/components/models/reason-words'
+import { UNSAVED } from '@/components/settings/parts/parts-copy'
 import { resetModelPolicyCache } from '@/hooks/use-model-policy'
 import { resetProviderRegistryCache } from '@/hooks/use-provider-registry'
 import { AllModelsSection } from '../all-models-section'
@@ -57,6 +58,13 @@ function renderAll(linkedModel: string | null = null, startsOpen = false) {
 
 function header(): HTMLElement {
   return screen.getByRole('button', { name: ALL_MODELS_TITLE })
+}
+
+/** A provider's group in the list; throws until it is drawn. */
+function groupOf(provider: string) {
+  const found = screen.getAllByTestId('model-group').find((element) => element.dataset.provider === provider)
+  if (!found) throw new Error(`no group for ${provider}`)
+  return within(found)
 }
 
 /** The requests for the list the card draws. */
@@ -108,15 +116,27 @@ describe('All models', () => {
 
   it('says a provider has no key yet once its group is opened, and does not send the person to Settings', async () => {
     renderAll(null, true)
-    const openai = await waitFor(() => {
-      const found = screen.getAllByTestId('model-group').find((element) => element.dataset.provider === 'openai')
-      if (!found) throw new Error('no group for openai')
-      return within(found)
-    }, WAIT)
+    const openai = await waitFor(() => groupOf('openai'), WAIT)
     expect(openai.queryByTestId('closed-group-info')).toBeNull()
     fireEvent.click(openai.getByRole('button', { expanded: false }))
     expect(openai.getByTestId('closed-group-info')).toHaveTextContent(NO_KEY_YET)
     expect(openai.getByTestId('closed-group-info')).not.toHaveTextContent('in Settings')
+  })
+
+  it('says a key typed in "Add a key" is not saved, open or closed, until it is taken out', async () => {
+    renderAll(null, true)
+    const openai = await waitFor(() => groupOf('openai'), WAIT)
+    fireEvent.click(openai.getByRole('button', { expanded: false }))
+    fireEvent.click(openai.getByRole('button', { name: addKeyFor('OpenAI') }))
+    expect(screen.queryByTestId('unsaved-chip')).toBeNull()
+    fireEvent.change(await screen.findByLabelText(/^API Key/), { target: { value: 'typed-value' } })
+    expect(screen.getByTestId('unsaved-chip')).toHaveTextContent(UNSAVED)
+
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${ALL_MODELS_TITLE}`) }))
+    expect(screen.getByTestId('unsaved-chip')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${ALL_MODELS_TITLE}`) }))
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByTestId('unsaved-chip')).toBeNull())
   })
 
   it('a `model` parameter opens that model’s details', async () => {

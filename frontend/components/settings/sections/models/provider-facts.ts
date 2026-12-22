@@ -12,7 +12,9 @@ import type { ApiKeyOut, ProviderOption } from '@/components/settings/api-keys-t
 import type { ModelsSummaryAnswer } from '@/components/settings/models/models-summary'
 import { OWN_SERVER_PROVIDER } from '@/components/settings/own-server/own-server-types'
 import { canonicalProvider } from '@/lib/api/model-policy'
-import { ADDRESS_SAVED_NOT_USED, KEY_SAVED_NOT_USED, KEY_STATE_WORDS, NO_KEY_STATE, USING_WORDS } from './copy'
+import {
+  ADDRESS_SAVED, ADDRESS_SAVED_NOT_USED, KEY_SAVED, KEY_SAVED_NOT_USED, KEY_STATE_WORDS, NO_KEY_STATE, USING_WORDS,
+} from './copy'
 
 export const AZURE_PROVIDER = 'azure'
 const OWN_KEY = 'own_key'
@@ -67,10 +69,21 @@ export function factsLine(group: ProviderGroupInfo | null): string | null {
   return group ? facts(group).join(' · ') : null
 }
 
+/** One of them is a key, and not only an address (masked as empty). */
+function hasRealKey(keys: readonly ApiKeyOut[]): boolean {
+  return keys.some((key) => key.masked_key !== '')
+}
+
 /** What is saved for a provider with no key in use: a key, an address with no key (masked as empty), or nothing. */
 function savedWords({ keys }: ProviderView): string {
   if (keys.length === 0) return NO_KEY_YET
-  return keys.some((key) => key.masked_key !== '') ? KEY_SAVED_NOT_USED : ADDRESS_SAVED_NOT_USED
+  return hasRealKey(keys) ? KEY_SAVED_NOT_USED : ADDRESS_SAVED_NOT_USED
+}
+
+/** The same before the model list has said whether it is in use. */
+function onlySavedWords({ keys }: ProviderView): string {
+  if (keys.length === 0) return NO_KEY_YET
+  return hasRealKey(keys) ? KEY_SAVED : ADDRESS_SAVED
 }
 
 /** Why the provider cannot be called now, or null when it can. */
@@ -101,11 +114,14 @@ export interface ClosedLine {
   readonly problem: boolean
 }
 
-/** Without the catalogue's facts (the install's lock, a failed read): which key its calls go out on. */
+/**
+ * Without the catalogue's facts: which key its calls go out on. Under the install's lock that is known; while the
+ * catalogue is read, or could not be, a saved key is only said to be saved.
+ */
 function lineWithoutFacts(view: ProviderView, lockedProvider: string | null): ClosedLine {
   const using = usingWords(view, lockedProvider)
   if (using !== USING_WORDS.none) return { text: using, problem: false }
-  return { text: savedWords(view), problem: false }
+  return { text: lockedProvider === null ? onlySavedWords(view) : savedWords(view), problem: false }
 }
 
 /** "16 models · Your key · Key works", or "16 models · Key refused" (PRD-315 1.1). */

@@ -15,13 +15,15 @@ export interface ModelBrowserViewProps {
   browser: ModelBrowser
   mode: PickMode
   permission: KeyPermission
+  /** Whether a key is typed in "Add a key" and not saved, for a card that can close over it. */
+  onKeyTyped?: (holds: boolean) => void
 }
 
-export function ModelBrowserView({ browser, mode, permission }: ModelBrowserViewProps) {
+export function ModelBrowserView({ browser, mode, permission, onKeyTyped }: ModelBrowserViewProps) {
   const { view } = browser
   if (view.kind === 'details') return <ModelDetails model={view.model} mode={mode} permission={permission} onBack={browser.showList} />
   if (view.kind === 'key' && permission === 'yes') {
-    return <PopupKeyForm group={view.group} onSaved={browser.keySaved} onCancel={browser.showList} />
+    return <PopupKeyForm group={view.group} onSaved={browser.keySaved} onCancel={browser.showList} onTyped={onKeyTyped} />
   }
   return <ModelList browser={browser} mode={mode} permission={permission} />
 }

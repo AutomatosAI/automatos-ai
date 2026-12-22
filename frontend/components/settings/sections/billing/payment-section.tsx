@@ -10,16 +10,17 @@ import { SettingsCard } from '@/components/settings/parts/settings-card'
 import type { CardOpening } from '@/components/settings/parts/use-card-state'
 import { useInvoices, usePaymentMethod } from '@/hooks/use-billing-payment'
 import { NO_CARD_SUMMARY, PAYMENT_LINE, PAYMENT_TITLE, SUMMARY_SEPARATOR, invoicesSummary } from './copy'
-import { InvoicesTable } from './invoices-table'
+import { INVOICES_FAILED, InvoicesTable } from './invoices-table'
 import { CARD_FAILED, PaymentMethodCard, cardLabel } from './payment-method-card'
 
-/** The card, and how many invoices; what has not been read yet is left out. */
+/** The card, and how many invoices; what has not been read yet is left out, and what could not be read says so. */
 function usePaymentSummary(): string {
   const card = usePaymentMethod(true)
   const invoices = useInvoices(true)
   const onFile = card.data ? cardLabel(card.data) : NO_CARD_SUMMARY
   const parts = [
     ...(card.isError ? [CARD_FAILED] : []),
+    ...(invoices.isError ? [INVOICES_FAILED] : []),
     ...(card.data !== undefined ? [onFile] : []),
     ...(invoices.data ? [invoicesSummary(invoices.data.length)] : []),
   ]

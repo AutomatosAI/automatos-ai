@@ -51,12 +51,18 @@ def test_what_follows_a_call_is_kept():
     assert as_written("<tool_call_begin>function<tool_sep>list_tickets\n\n## Metrics\n3 calls") == "## Metrics\n3 calls"
 
 
+def test_a_call_after_a_word_in_backticks_is_taken_out():
+    assert as_written(f"The `status` filter was used. {TAGGED}") == "The `status` filter was used."
+
+
 @pytest.mark.parametrize("text", [
     "The run used the list_tickets tool twice.",
     "The model wrote <tool_call_begin> in its answer, so the parser failed.",
     "Write `<tool_call>{\"name\": \"list_tickets\"}</tool_call>` to call it.",
     f"An example:\n\n```\n{TAGGED}\n```\n\nThat is the format.",
     "Revenue < cost, and a > b.",
+    'Wrap it in <invoke name="search"> before sending. Then retry the run tomorrow.',
+    'The parser reads `x = <tool_call>{"a": 1}</tool_call>` as one call.',
     "  spaces are kept  ",
     "",
     None,

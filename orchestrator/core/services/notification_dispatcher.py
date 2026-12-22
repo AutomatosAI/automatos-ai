@@ -59,7 +59,7 @@ from sqlalchemy import text
 
 from core.services.notification_columns import fit_columns
 from core.services.notification_links import notice_url
-from core.services.notification_once import Target, already_told, mark_told, target_of
+from core.services.notification_once import already_told, mark_told, target_of
 from core.services.notification_service import send_workspace_notification
 
 logger = logging.getLogger(__name__)
@@ -326,22 +326,6 @@ class NotificationDispatcher:
         if self._push(notice, notification_id, quiet):
             dispatched = [*dispatched, _PUSH]
         return {"dispatched_to": dispatched}
-
-    def reached_by(self, event_type: str) -> frozenset[Target]:
-        """Where the workspace's ``event_type`` goes, for a caller that has just raised it and is
-        about to raise another event for the same thing (``notification_once.one_notice_each``).
-
-        Reads the settings and sends nothing. Settings that cannot be read are logged and read as
-        nowhere: the second notice then goes out as it always did.
-        """
-        notice = _Notice(event_type=event_type, title="", message=None, link_type=None, link_id=None,
-                         agent_id=None, agent_name=None, status="ok", user_id=None, severity=None)
-        try:
-            prefs, _quiet = self._plan(notice)
-        except Exception:  # the dispatcher never raises
-            logger.exception("[Dispatcher] The destinations of %s were not read ws=%s", event_type, self.workspace_id)
-            return frozenset()
-        return frozenset(target_of(pref, _live_destination(pref), None) for pref in prefs if _live_destination(pref))
 
     # ------------------------------------------------------- dispatch steps
 

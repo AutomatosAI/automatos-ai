@@ -2,26 +2,19 @@
 
 /**
  * The bell panel's list: the newest notifications, and Show more for the ones before them, down to the first
- * (PRD-315 3.4: the panel stopped at twenty). Each press adds one more part under the ones on screen. A part
+ * (PRD-315 3.4: the panel stopped at twenty). Each press adds one more part under the ones on screen. A list
  * that did not load says so and offers Try again (3.6): it read "You're all caught up".
  */
-import { useState, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { Bell } from 'lucide-react'
 
 import { ErrorState } from '@/components/shared/error-state'
-import { useNotifications, type NotificationRow } from '@/hooks/use-notifications-api'
+import { useNotificationPages, type NotificationRow } from '@/hooks/use-notifications-api'
 
 export const NOTIFICATIONS_PER_PART = 20
 
 interface NotificationListProps {
   renderRow: (row: NotificationRow) => ReactNode
-}
-
-interface NotificationPartProps extends NotificationListProps {
-  /** How many newer notifications the parts above hold. */
-  offset: number
-  /** Asks for the next part; only the last part on screen has it. */
-  onShowMore?: () => void
 }
 
 function NothingNew() {
@@ -36,57 +29,50 @@ function NothingNew() {
   )
 }
 
-function NotificationPart({ offset, onShowMore, renderRow }: NotificationPartProps) {
-  const { data, isLoading, isError, refetch } = useNotifications({ limit: NOTIFICATIONS_PER_PART, offset })
+interface MoreProps {
+  readonly shown: number
+  readonly total: number
+  readonly loading: boolean
+  readonly onClick: () => void
+}
 
-  if (isLoading) {
-    return <div className="px-4 py-10 text-center text-xs text-muted-foreground">Loading…</div>
-  }
-  if (isError && !data) {
-    return (
-      <ErrorState
-        title="Notifications did not load"
-        description="Nothing was changed. Try again in a moment."
-        onRetry={() => void refetch()}
-        className="py-8"
-      />
-    )
-  }
-
-  const rows = data?.notifications ?? []
-  if (rows.length === 0) return offset === 0 ? <NothingNew /> : null
-
-  const shown = offset + rows.length
-  const total = data?.total ?? shown
+function ShowMore({ shown, total, loading, onClick }: MoreProps) {
   return (
-    <>
-      {rows.map(renderRow)}
-      {onShowMore && shown < total && (
-        <button
-          type="button"
-          onClick={onShowMore}
-          className="flex min-h-[44px] w-full items-center justify-center gap-2 px-4 text-xs font-medium text-foreground transition-colors hover:bg-muted/30"
-        >
-          Show more
-          <span className="font-normal text-muted-foreground">{`${shown} of ${total} shown`}</span>
-        </button>
-      )}
-    </>
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={loading}
+      className="flex min-h-[44px] w-full items-center justify-center gap-2 px-4 text-xs font-medium text-foreground transition-colors hover:bg-muted/30"
+    >
+      {loading ? 'Loading…' : 'Show more'}
+      <span className="font-normal text-muted-foreground">{`${shown} of ${total} shown`}</span>
+    </button>
+  )
+}
+
+function DidNotLoad({ onRetry }: { readonly onRetry: () => void }) {
+  return (
+    <ErrorState
+      title="Notifications did not load"
+      description="Nothing was changed. Try again in a moment."
+      onRetry={onRetry}
+      className="py-8"
+    />
   )
 }
 
 export function NotificationList({ renderRow }: NotificationListProps) {
-  const [parts, setParts] = useState(1)
+  const list = useNotificationPages(NOTIFICATIONS_PER_PART)
+  if (list.loading) return <div className="px-4 py-10 text-center text-xs text-muted-foreground">Loading…</div>
+  if (list.failed) return <DidNotLoad onRetry={list.retry} />
+  if (list.rows.length === 0) return <NothingNew />
   return (
     <>
-      {Array.from({ length: parts }, (_, part) => (
-        <NotificationPart
-          key={part}
-          offset={part * NOTIFICATIONS_PER_PART}
-          onShowMore={part === parts - 1 ? () => setParts(parts + 1) : undefined}
-          renderRow={renderRow}
-        />
-      ))}
+      {list.rows.map(renderRow)}
+      {list.moreFailed && <DidNotLoad onRetry={list.retry} />}
+      {list.hasMore && !list.moreFailed && (
+        <ShowMore shown={list.rows.length} total={list.total ?? list.rows.length} loading={list.loadingMore} onClick={list.showMore} />
+      )}
     </>
   )
 }

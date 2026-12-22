@@ -42,7 +42,7 @@ def target_of(pref: Mapping[str, Any], destination: Optional[str], user_id: Opti
 @contextmanager
 def one_notice_each(told: frozenset[Target] = frozenset()) -> Iterator[None]:
     """Inside the block, a destination takes one notice; the later ones skip it. ``told`` names the
-    destinations a notice sent before the block already reached."""
+    destinations a notice sent before the block already reached (``told_so_far`` of that one's block)."""
     token = _TOLD.set((_TOLD.get() or frozenset()) | told)
     try:
         yield
@@ -62,6 +62,19 @@ def mark_told(target: Target) -> None:
         _TOLD.set(told | {target})
 
 
+def told_so_far() -> frozenset[Target]:
+    """What the block's notices have reached; read it before the block ends."""
+    return _TOLD.get() or frozenset()
+
+
+def bell_row_lost() -> None:
+    """The transaction that held the bell's row was rolled back: the bell has said nothing, so the next notice may.
+    What went to a channel or a webhook was sent, and stays told."""
+    told = _TOLD.get()
+    if told is not None:
+        _TOLD.set(frozenset(target for target in told if target[0] != BELL))
+
+
 async def report_then_notify(report: Awaitable[Any], notify: Callable[[], Awaitable[Any]], *,
                              silent: bool = False) -> None:
     """File a finished tick's report, then say the tick finished (``silent``: say nothing), as one notice.
@@ -74,4 +87,5 @@ async def report_then_notify(report: Awaitable[Any], notify: Callable[[], Awaita
             await notify()
 
 
-__all__ = ["Target", "already_told", "mark_told", "one_notice_each", "report_then_notify", "target_of"]
+__all__ = ["Target", "already_told", "bell_row_lost", "mark_told", "one_notice_each", "report_then_notify", "target_of",
+           "told_so_far"]

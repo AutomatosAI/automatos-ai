@@ -18,6 +18,8 @@ import pytest
 from core.services import notification_dispatcher as nd
 from core.services.notification_dispatcher import NotificationDispatcher
 from core.services.notification_once import one_notice_each, report_then_notify
+from services.heartbeat_outcome import TICK_STOPPED, failed_check
+from services.heartbeat_report import summary_of
 
 WS = "11111111-1111-1111-1111-111111111111"
 AGENT = 17
@@ -27,8 +29,9 @@ REPORT, HEARTBEAT, PLAYBOOK = "report_submitted", "heartbeat_complete", "playboo
 class _Session:
     """Enough of a session for the report writer."""
 
-    def __init__(self, broken=False):
+    def __init__(self, broken=False, commit_fails=False):
         self.broken = broken
+        self.commit_fails = commit_fails
 
     def execute(self, statement, *a, **k):
         if self.broken:
@@ -36,7 +39,8 @@ class _Session:
         return NS(fetchone=lambda: ("report-1",), scalar=lambda: None)
 
     def commit(self):
-        pass
+        if self.commit_fails:
+            raise RuntimeError("the connection went away")
 
     def rollback(self):
         pass
@@ -143,6 +147,22 @@ def test_a_report_that_was_not_filed_leaves_the_heartbeats_own_notice(told):
     assert told.sent == [("bell", HEARTBEAT)]
 
 
+def test_a_report_rolled_back_with_its_bell_row_leaves_the_heartbeats_own_notice(told):
+    """The report's bell row is in the report's transaction: when that is lost, the bell has said nothing yet. What
+    went to a channel was sent, and is not said there twice."""
+    told.choices.update({REPORT: [_to("slack"), _to("in_app")], HEARTBEAT: [_to("slack"), _to("in_app")]})
+    _tick(_Session(commit_fails=True))
+    assert told.sent == [("slack", "report"), ("bell", REPORT), ("bell", HEARTBEAT)]
+
+
+def test_a_heartbeat_that_stopped_on_an_error_says_so_in_its_one_notice():
+    stopped = failed_check("error")
+    assert summary_of([stopped]) == TICK_STOPPED          # was: nothing under the title
+    assert summary_of([stopped, {"check": "llm_analysis", "detail": "Two orders bounced."}]) == "Two orders bounced."
+    assert summary_of([{"check": "llm_analysis", "detail": ""}]) is None
+    assert summary_of([]) is None
+
+
 def test_two_channels_that_are_down_post_one_row_in_the_bell(told):
     told.delivers = False
     told.choices.update({REPORT: [_to("slack")], HEARTBEAT: [_to("telegram")]})
@@ -197,7 +217,8 @@ def test_an_agents_tick_tells_the_owner_once(told, monkeypatch, fails):
 # ── a Playbook's run ────────────────────────────────────────────────────────
 
 def _run_ends(monkeypatch):
-    """What the executor does when a run ends well: say so, then file the report."""
+    """What the executor does when a run ends well: say so, then file the report, told where that was heard."""
+    from api.recipe_executor import _dispatch_playbook_event
     from services import playbook_report, report_metrics
 
     async def _metrics(*a, **k):
@@ -207,12 +228,11 @@ def _run_ends(monkeypatch):
 
     async def _end():
         session = _Session()
-        await NotificationDispatcher(session, WS).dispatch(event_type=PLAYBOOK, title="Playbook complete: Stock",
-                                                           link_type="playbook", link_id="exec-1")
+        heard = await _dispatch_playbook_event(session, WS, "exec-1", PLAYBOOK, "Playbook complete: Stock", None)
         await playbook_report.auto_create_playbook_report(
             db=session, workspace_id=WS, recipe=NS(id=3, name="Stock"), recipe_execution_id="exec-1",
             execution=NS(started_at=None, completed_at=None), step_results=[], total_duration_ms=1,
-            total_tokens=0, final_output="Done", success=True)
+            total_tokens=0, final_output="Done", success=True, told=heard)
 
     asyncio.run(_end())
 
@@ -226,6 +246,19 @@ def test_a_channel_chosen_for_reports_still_gets_a_playbooks_report(told, monkey
     told.choices[REPORT] = [_to("slack"), _to("in_app")]
     _run_ends(monkeypatch)
     assert told.sent == [("bell", PLAYBOOK), ("slack", "report")]
+
+
+def test_a_run_whose_ending_was_not_delivered_is_told_by_its_report(told, monkeypatch):
+    sends = NotificationDispatcher.dispatch
+
+    async def _the_ending_fails(self, *args, **kwargs):
+        if kwargs["event_type"] == PLAYBOOK:
+            raise RuntimeError("the notice could not be written")
+        return await sends(self, *args, **kwargs)
+
+    monkeypatch.setattr(NotificationDispatcher, "dispatch", _the_ending_fails)
+    _run_ends(monkeypatch)
+    assert told.sent == [("bell", REPORT)]
 
 
 # ── outside the block ───────────────────────────────────────────────────────

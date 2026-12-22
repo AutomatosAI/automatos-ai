@@ -92,27 +92,31 @@ async def _dispatch_playbook_event(
     agent_id: Optional[int] = None,
     agent_name: Optional[str] = None,
     status: str = "ok",
-) -> None:
+) -> frozenset:
     """Fire a playbook-related event through NotificationDispatcher.
 
     Uses the executor's DB session so the notification row joins whatever
     commit follows (per-step persist or final completion). Failures are
-    logged but never block playbook execution.
+    logged but never block playbook execution. Returns where the notice was
+    delivered (PRD-315 3.4: the run's report is not announced there again).
     """
     try:
         from core.services.notification_dispatcher import NotificationDispatcher
+        from core.services.notification_once import one_notice_each, told_so_far
 
         dispatcher = NotificationDispatcher(db, str(workspace_id))
-        await dispatcher.dispatch(
-            event_type=event_type,
-            title=title,
-            message=message,
-            link_type="playbook",
-            link_id=recipe_execution_id,
-            agent_id=agent_id,
-            agent_name=agent_name,
-            status=status,
-        )
+        with one_notice_each():
+            await dispatcher.dispatch(
+                event_type=event_type,
+                title=title,
+                message=message,
+                link_type="playbook",
+                link_id=recipe_execution_id,
+                agent_id=agent_id,
+                agent_name=agent_name,
+                status=status,
+            )
+            return told_so_far()
     except Exception:
         logger.error(
             "[recipe_direct] %s dispatch failed for %s",
@@ -120,6 +124,7 @@ async def _dispatch_playbook_event(
             recipe_execution_id,
             exc_info=True,
         )
+        return frozenset()
 
 
 # ---------------------------------------------------------------------------
@@ -2011,7 +2016,7 @@ async def _execute_recipe_inner(
         # PRD-128: dispatch playbook_complete before final commit so the
         # notification row persists in the same transaction as the status
         # update.
-        await _dispatch_playbook_event(
+        told = await _dispatch_playbook_event(
             db=db,
             workspace_id=workspace_id,
             recipe_execution_id=recipe_execution_id,
@@ -2063,6 +2068,7 @@ async def _execute_recipe_inner(
                 total_tokens=total_tokens,
                 final_output=final_output,
                 success=True,
+                told=told,
             )
         except Exception as report_err:
             logger.warning(
@@ -2417,8 +2423,9 @@ async def _fail_execution(
             # the failure — mirrors playbook_complete on the success path. Its
             # absence made a ~17-day OpenRouter 402 outage silent (board closed
             # 'done', no event, nobody notified).
+            told: frozenset = frozenset()
             try:
-                await _dispatch_playbook_event(
+                told = await _dispatch_playbook_event(
                     db=db,
                     workspace_id=execution.workspace_id,
                     recipe_execution_id=execution_id,
@@ -2455,6 +2462,7 @@ async def _fail_execution(
                         total_tokens=total_tokens,
                         final_output=error_message,
                         success=False,
+                        told=told,
                     )
             except Exception as rep_err:
                 logger.warning(

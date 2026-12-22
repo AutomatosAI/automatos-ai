@@ -13,7 +13,7 @@
  */
 import { useEffect } from 'react'
 
-import { openFoldsFor } from '@/components/settings/parts/open-folds'
+import { isFoldedAway, openFoldsFor } from '@/components/settings/parts/open-folds'
 import { useAddressHash } from './use-address-hash'
 
 /** How long a section's parts may take to appear before the hash is given up on. */
@@ -60,4 +60,16 @@ export function useScrollToHash(): void {
     const id = address ? hashTargetId(address.hash) : null
     return id ? scrollWhenDrawn(id) : undefined
   }, [address])
+}
+
+/**
+ * For a section that moves a part once a read has landed (`settled`): a provider a link names can turn out to be one
+ * to add, and then sits in a closed card after the page went to it. It is followed there, once.
+ */
+export function useFollowHashOnce(settled: boolean): void {
+  useEffect(() => {
+    const id = settled ? hashTargetId(window.location.hash) : null
+    const target = id ? document.getElementById(id) : null
+    return id && target && isFoldedAway(target) ? scrollWhenDrawn(id) : undefined
+  }, [settled])
 }

@@ -40,6 +40,9 @@ _CALL_BEGIN = _mark(r"tool~call~begin")
 _CALL_END = _mark(r"tool~call~end")
 _ARGUMENTS = _mark(r"tool(?:~call)?(?:~argument)?~(?:sep|begin)")
 
+# What follows an ``invoke`` that is a call and not a word in a sentence: a parameter, its end, or nothing more.
+_INVOKE_HOLDS = r"\s*(?:<(?:\w+:)?parameter\b|</(?:\w+:)?invoke>|\Z)"
+
 # The rest of a call with no closing mark: through its JSON block when it has one, else to the end of its paragraph.
 _CUT_OFF = (r"(?:[^\n]*\n```\w*\n(?:(?!\n```|\n#{1,6} ).)*\n```"
             r"|[^\n]*(?:\n(?!\s*\n|#{1,6} )[^\n]*)*)")
@@ -57,7 +60,7 @@ _TOOL_CALLS = re.compile(
         rf"{_CALLS_BEGIN}\s*\Z",
         _call(r"<tool_calls?>(?=\s*[{\[<])", r"</tool_calls?>"),
         _call(r"<(?:\w+:)?function_calls>(?=\s*<(?:\w+:)?invoke\b)", r"</(?:\w+:)?function_calls>"),
-        _call(r"<(?:\w+:)?invoke\s+name=", r"</(?:\w+:)?invoke>"),
+        _call(rf"<(?:\w+:)?invoke\s+name=[^>\n]*(?:>(?={_INVOKE_HOLDS})|\Z)", r"</(?:\w+:)?invoke>"),
         _call(r"<function=[\w.-]+>(?=\s*[{<])", r"</function>"),
     )),
     re.DOTALL,
@@ -65,9 +68,10 @@ _TOOL_CALLS = re.compile(
 
 
 def _unless_quoted(found: re.Match[str]) -> str:
-    """Nothing in place of a call; a call shown as an example (in a code block or backticks) stays."""
+    """Nothing in place of a call; a call shown as an example (in a code block, or in backticks on its line) stays."""
     before = found.string[:found.start()]
-    quoted = before.endswith("`") or before.count(_CODE_FENCE) % 2 == 1
+    in_backticks = before.rsplit("\n", 1)[-1].count("`") % 2 == 1
+    quoted = in_backticks or before.count(_CODE_FENCE) % 2 == 1
     return found.group(0) if quoted else ""
 
 

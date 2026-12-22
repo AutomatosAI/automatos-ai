@@ -79,6 +79,11 @@ function emptyText(searching: boolean, loaded: number, hasMore: boolean): string
   return hasMore ? `No match in the ${loaded.toLocaleString()} documents shown so far` : 'No files match your search'
 }
 
+/** "Documents (1,942)"; without a number while it is not known how many there are (PRD-315 3.3). */
+function listTitle(count: number | null): string {
+  return count === null ? 'Documents' : `Documents (${count.toLocaleString()})`
+}
+
 export function LocalStorageBrowser({
   documents,
   total,
@@ -203,7 +208,7 @@ export function LocalStorageBrowser({
         <CardHeader>
           <CardTitle className="text-lg flex items-center gap-2">
             <File className="w-5 h-5 text-warning" />
-            Documents ({(searchTerm ? filteredDocuments.length : total ?? filteredDocuments.length).toLocaleString()})
+            {listTitle(searchTerm ? filteredDocuments.length : total ?? (hasMore ? null : filteredDocuments.length))}
           </CardTitle>
         </CardHeader>
         <CardContent>

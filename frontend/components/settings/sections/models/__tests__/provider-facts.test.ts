@@ -9,7 +9,7 @@ import { NO_KEY, group } from '@/components/models/__tests__/model-fixtures'
 import type { ProviderGroupInfo } from '@/components/models/model-types'
 import { NO_KEY_YET, NO_OWN_KEY_YET } from '@/components/models/reason-words'
 import type { ApiKeyOut } from '@/components/settings/api-keys-types'
-import { ADDRESS_SAVED_NOT_USED, KEY_SAVED_NOT_USED, KEY_STATE_WORDS, USING_WORDS } from '../copy'
+import { ADDRESS_SAVED, ADDRESS_SAVED_NOT_USED, KEY_SAVED, KEY_SAVED_NOT_USED, KEY_STATE_WORDS, USING_WORDS } from '../copy'
 import { closedLine, isYours, notCallableReason } from '../provider-facts'
 import type { ProviderView } from '../provider-facts'
 
@@ -39,12 +39,18 @@ describe('the closed card’s line', () => {
     ['another reason, in the server’s words', view({ group: stopped(NO_CREDITS) }), `16 models · ${NO_CREDITS.message}`, true],
     ['no facts, on the install’s key', view({ group: null, hasInstallKey: true }), USING_WORDS.install, false],
     ['no facts and no key', view({ group: null }), NO_KEY_YET, false],
+    ['no facts and a saved key: not said to be unused', view({ group: null, keys: [KEY] }), KEY_SAVED, false],
+    ['no facts and only an address', view({ group: null, keys: [ADDRESS_ONLY] }), ADDRESS_SAVED, false],
   ])('%s', (_, provider, text, problem) => {
     expect(closedLine(provider, null)).toEqual({ text, problem })
   })
 
   it('under the install’s lock says who manages the provider the lock is on', () => {
     expect(closedLine(view({ group: null }), 'openai')).toEqual({ text: USING_WORDS.managed, problem: false })
+  })
+
+  it('under the lock on another provider says a saved key is not in use', () => {
+    expect(closedLine(view({ group: null, keys: [KEY] }), 'anthropic')).toEqual({ text: KEY_SAVED_NOT_USED, problem: false })
   })
 })
 

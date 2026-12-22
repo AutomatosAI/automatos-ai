@@ -25,6 +25,11 @@ function ownClosedBody(target: Element): Element[] {
   return own ? [own] : []
 }
 
+/** A closed card around `target` hides it. */
+export function isFoldedAway(target: Element): boolean {
+  return closedAround(target).length > 0
+}
+
 /** Asks every closed card that hides `target`, or that `target` is, to open. Says whether any had to. */
 export function openFoldsFor(target: Element): boolean {
   const closed = [...closedAround(target), ...ownClosedBody(target)]

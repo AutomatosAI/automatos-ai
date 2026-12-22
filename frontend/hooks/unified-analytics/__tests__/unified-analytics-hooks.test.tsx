@@ -139,6 +139,19 @@ describe('a read that failed (3.5)', () => {
 })
 
 describe('suggestions (2.33)', () => {
+  it('say the read failed when nothing was found and a read did not answer, never that there are none', async () => {
+    serve({}, ['/api/analytics/llm/recommendations', '/api/analytics/llm/summary'])
+    const { result } = read(() => useRecommendations())
+    await waitFor(() => expect(result.current.isError).toBe(true))
+    expect(result.current.data).toBeUndefined()
+  })
+
+  it('are none when every read answered and nothing was found', async () => {
+    serve({ '/api/analytics/llm/summary': { total_cost: 0, total_requests: 3, total_tokens: 0 } })
+    const { result } = read(() => useRecommendations())
+    await waitFor(() => expect(result.current.data).toEqual([]))
+  })
+
   it('round a saving to the cent and call an agent by its name', async () => {
     serve({
       '/api/analytics/llm/recommendations': [{

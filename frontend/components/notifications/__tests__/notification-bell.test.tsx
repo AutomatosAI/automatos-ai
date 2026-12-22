@@ -24,13 +24,14 @@ function notice(number: number): NotificationRow {
   }
 }
 
-/** A server with `total` notices, newest first, answering the page it is asked for. */
-function serverWith(total: number) {
+/** A server with `held` notices, newest first, answering the page it is asked for; `arrived` more came in above them. */
+function serverWith(held: number, arrived = 0) {
+  const total = held + arrived
   api.request.mockImplementation((path: string) => {
     if (path === UNREAD) return Promise.resolve({ success: true, count: total })
     const asked = new URLSearchParams(path.split('?')[1])
     const [limit, offset] = [Number(asked.get('limit')), Number(asked.get('offset'))]
-    const notifications = Array.from({ length: Math.max(0, Math.min(limit, total - offset)) }, (_, at) => notice(offset + at + 1))
+    const notifications = Array.from({ length: Math.max(0, Math.min(limit, total - offset)) }, (_, at) => notice(offset + at + 1 - arrived))
     return Promise.resolve({ success: true, notifications, total, limit, offset })
   })
 }
@@ -78,6 +79,19 @@ describe('the list', () => {
     fireEvent.click(more() as HTMLElement)
     expect(await screen.findByText('Notice 45')).toBeInTheDocument()
     expect(more()).toBeNull()
+  })
+
+  it('lists a notice once when another arrives between two parts', async () => {
+    serverWith(45)
+    openPanel()
+    expect(await screen.findByText('Notice 20')).toBeInTheDocument()
+
+    // One more at the top: every notice moves down by one, so the next part starts with Notice 20 again.
+    serverWith(45, 1)
+    fireEvent.click(more() as HTMLElement)
+    expect(await screen.findByText('Notice 39')).toBeInTheDocument()
+    expect(screen.getAllByText('Notice 20')).toHaveLength(1)
+    expect(more()).toHaveTextContent('39 of 46 shown')
   })
 
   it('has no Show more when everything is on screen', async () => {

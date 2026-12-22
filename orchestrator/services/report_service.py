@@ -312,7 +312,10 @@ class ReportService:
             }
 
         except Exception as e:
+            from core.services.notification_once import bell_row_lost
+
             self.db.rollback()
+            bell_row_lost()  # PRD-315 3.4: its bell row went with it, so the notice after this one still rings
             logger.error("[ReportService] DB insert failed: %s", e, exc_info=True)
             return {"success": False, "error": f"Database insert failed: {e}"}
 

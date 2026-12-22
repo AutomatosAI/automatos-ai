@@ -13,13 +13,20 @@ interface Stat {
   readonly tone: string
 }
 
-/** The figures the queue answers with. One it does not send is left out, never drawn as a zero. */
+const NOT_READ = '—'
+
+/** A figure with its unit, or a dash when the queue did not send it (PRD-315 3.5: never a zero). */
+function figure(value: number | null | undefined, unit = ''): string {
+  return value === null || value === undefined ? NOT_READ : `${value}${unit}`
+}
+
+/** The figures the queue answers with. Multimodal items are left out when it does not send them. */
 function statsOf(queue: QueueStatus | null, processing: number): Stat[] {
   const always: Stat[] = [
-    { label: 'Processed Today', value: String(queue?.total_processed_today ?? 0), icon: CheckCircle, tone: 'text-success' },
+    { label: 'Processed Today', value: figure(queue?.total_processed_today), icon: CheckCircle, tone: 'text-success' },
     { label: 'Currently Processing', value: String(processing), icon: Zap, tone: 'text-info' },
-    { label: 'Avg Time', value: `${queue?.average_processing_time ?? 0}s`, icon: Clock, tone: 'text-agent' },
-    { label: 'Success Rate', value: `${queue?.success_rate ?? 0}%`, icon: BarChart3, tone: 'text-warning' },
+    { label: 'Avg Time', value: figure(queue?.average_processing_time, 's'), icon: Clock, tone: 'text-agent' },
+    { label: 'Success Rate', value: figure(queue?.success_rate, '%'), icon: BarChart3, tone: 'text-warning' },
   ]
   const multimodal = queue?.multimodal_items_extracted
   if (multimodal === undefined) return always

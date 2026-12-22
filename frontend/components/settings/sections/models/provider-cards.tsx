@@ -21,6 +21,7 @@ import type { ApiKeyOut, PlatformKeyStatus } from '@/components/settings/api-key
 import type { KeyFollowUpFields } from '@/components/settings/models/agents/agent-move-types'
 import { SettingsCard } from '@/components/settings/parts/settings-card'
 import type { CardState } from '@/components/settings/parts/use-card-state'
+import { useFollowHashOnce } from '@/components/settings/shell/use-scroll-to-hash'
 import { KeyFollowUpDialog } from '@/components/settings/models/agents/key-follow-up-dialog'
 import { useKeyFollowUp } from '@/components/settings/models/agents/use-key-follow-up'
 import { providersForByok, useProviderRegistry } from '@/hooks/use-provider-registry'
@@ -104,6 +105,7 @@ export function ProviderCards(props: ProviderCardsProps) {
   const { yours, rest } = useProviderPlaces({
     views: providerViews(registry, props), lockedProvider: lockedProviderOf(policy), settled: props.settled, cards, unsaved,
   })
+  useFollowHashOnce(props.settled)
   const draw = (view: ProviderView) => (
     <ProviderCard key={view.provider.value} view={view} registry={registry} access={access} writes={writes}
       opening={openingOf(view.provider.value)} reportUnsaved={report} />
@@ -111,7 +113,7 @@ export function ProviderCards(props: ProviderCardsProps) {
   return (
     <div className="flex flex-col gap-4" data-testid="provider-cards">
       <h2 className="m-0 pt-1 text-[13px] font-medium leading-normal text-muted-foreground">{YOUR_PROVIDERS}</h2>
-      {props.settled && yours.length === 0 && (
+      {props.settled && props.groups !== null && yours.length === 0 && (
         <p className="m-0 text-[13px] leading-normal text-foreground" data-testid="no-provider-yet">
           {canAdd(access) ? `${NO_PROVIDER_YET} ${ADD_ONE_BELOW}` : NO_PROVIDER_YET}
         </p>

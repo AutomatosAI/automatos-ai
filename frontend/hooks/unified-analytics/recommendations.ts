@@ -120,18 +120,21 @@ export function useRecommendations() {
   return useQuery({
     queryKey: unifiedAnalyticsKeys.recommendations(),
     queryFn: async (): Promise<Recommendation[]> => {
-      const { data } = await readParts({
+      const { data, someFailed } = await readParts({
         suggestions: () => apiClient.request<ServerRecommendation[]>('/api/analytics/llm/recommendations'),
         agents: () => apiClient.getAgents(),
         spend: () => apiClient.request<SpendSummary>('/api/analytics/llm/summary?period=30d'),
       })
       const agents: AgentRow[] = Array.isArray(data.agents) ? data.agents : []
       const suggestions = Array.isArray(data.suggestions) ? data.suggestions : []
-      return [
+      const found = [
         ...serverSuggestions(suggestions, agents),
         ...agentSuggestions(agents),
         ...spendSuggestions(data.spend, agents),
-      ].sort((a, b) => TYPE_ORDER[a.type] - TYPE_ORDER[b.type]).slice(0, SHOWN)
+      ]
+      // Nothing found while a read failed is not "no insights yet" (PRD-315 3.5).
+      if (found.length === 0 && someFailed) throw new Error('The suggestions could not be worked out: a read failed.')
+      return found.sort((a, b) => TYPE_ORDER[a.type] - TYPE_ORDER[b.type]).slice(0, SHOWN)
     },
     staleTime: FRESH_FOR_MS,
   })

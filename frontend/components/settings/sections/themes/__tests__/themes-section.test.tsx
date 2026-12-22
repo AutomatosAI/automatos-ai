@@ -197,21 +197,21 @@ describe('the cards of the main column open and close (PRD-315 1.15)', () => {
   const header = (card: string) => within(screen.getByTestId(card)).getAllByRole('button')[0]
   const openStates = () => CARDS.map((card) => header(card).getAttribute('aria-expanded'))
 
+  const WITHDRAWN = { level: 'warn' as const, reason: 'Withdrawn by its author.' }
+  const THREE = [installRow({ pendingPackageId: NEXT_PACKAGE_ID }), installRow({ installId: 'i-2' }), installRow({ installId: 'i-3' })]
+  const holds = (...withdrawn: string[]) => api.getInstalledThemes.mockResolvedValue({
+    installs: THREE.map((row) => (withdrawn.includes(row.installId) ? { ...row, revoked: WITHDRAWN } : row)),
+  })
+
   beforeEach(() => {
     api.getThemeSettings.mockResolvedValue(themeSettings({ pins: [PIN, { ...PIN, installId: 'i-2', pinnedVersion: '1.0.0' }] }))
-    api.getInstalledThemes.mockResolvedValue({
-      installs: [
-        installRow({ pendingPackageId: NEXT_PACKAGE_ID }),
-        installRow({ installId: 'i-2' }),
-        installRow({ installId: 'i-3', revoked: { level: 'warn', reason: 'Withdrawn by its author.' } }),
-      ],
-    })
+    holds()
   })
 
   it('start closed, each saying its values in one line', async () => {
     await renderClosed()
     expect(openStates()).toEqual(['false', 'false', 'false'])
-    expect(CARDS.map(summaryOf)).toEqual(['3 themes, 1 update, 1 with a warning', 'Members may choose, admins install', '1 pinned'])
+    expect(CARDS.map(summaryOf)).toEqual(['3 themes, 1 update', 'Members may choose, admins install', '1 pinned'])
     expect(screen.getByRole('button', { name: INSTALL_THEME })).toBeVisible()
   })
 
@@ -228,6 +228,23 @@ describe('the cards of the main column open and close (PRD-315 1.15)', () => {
     unmount()
     await renderClosed()
     expect(openStates()).toEqual(['false', 'true', 'false'])
+  })
+
+  it('open on a theme that was withdrawn, once for each: closed, it says so and stays closed', async () => {
+    holds('i-3')
+    const first = await renderClosed()
+    expect(openStates()).toEqual(['true', 'false', 'false'])
+    fireEvent.click(header('themes-installed'))
+    expect(summaryOf('themes-installed')).toBe('3 themes, 1 update, 1 with a warning')
+    first.unmount()
+
+    const second = await renderClosed()
+    expect(openStates()).toEqual(['false', 'false', 'false'])
+    second.unmount()
+
+    holds('i-2', 'i-3')
+    await renderClosed()
+    expect(openStates()).toEqual(['true', 'false', 'false'])
   })
 })
 

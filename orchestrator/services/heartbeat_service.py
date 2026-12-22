@@ -1519,6 +1519,7 @@ class HeartbeatService:
         """
         try:
             from core.database.database import SessionLocal
+            from services.heartbeat_report import summary_of
             from services.report_service import ReportService
 
             findings = result.get("findings", [])
@@ -1560,13 +1561,6 @@ class HeartbeatService:
             if any(f.get("check") == "error" for f in findings):
                 report_status = "critical"
 
-            summary = None
-            for f in findings:
-                detail = f.get("detail", "")
-                if detail and f.get("check") != "error":
-                    summary = detail[:497] + "..." if len(detail) > 497 else detail
-                    break
-
             db = SessionLocal()
             try:
                 svc = ReportService(db, workspace_id)
@@ -1577,7 +1571,7 @@ class HeartbeatService:
                     content=content,
                     report_type="standup",
                     status=report_status,
-                    summary=summary,
+                    summary=summary_of(findings),
                     metrics={
                         "tokens_used": tokens,
                         "findings_count": len(findings),

@@ -56,6 +56,9 @@ export const KEY_STATE_WORDS: Readonly<Record<string, string>> = {
 /** A key (or your own server's address, saved alone) is saved, and the provider's calls do not go out on it. */
 export const KEY_SAVED_NOT_USED = 'Key saved, not in use'
 export const ADDRESS_SAVED_NOT_USED = 'Address saved, not in use'
+/** The same while it is not known whether they are in use. */
+export const KEY_SAVED = 'Key saved'
+export const ADDRESS_SAVED = 'Address saved'
 export const WORKSPACE_ID_LABEL = 'Workspace ID'
 export const WORKSPACE_ID_HELP = 'The workspace an organization-level key bills.'
 export const SAVED_WITH_THE_KEY = 'Sent with the key when it is saved.'

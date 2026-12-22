@@ -3,8 +3,9 @@
  * React Query v4 hooks backing the bell dropdown + settings page.
  */
 
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { apiClient } from '@/lib/api-client'
+import { withoutRepeats } from '@/lib/without-repeats'
 
 // ============= TYPES =============
 
@@ -59,8 +60,7 @@ export interface PreferenceBulkUpdateResponse {
 
 export const notificationQueryKeys = {
   all: ['notifications'] as const,
-  list: (limit: number, offset: number, unreadOnly: boolean) =>
-    ['notifications', 'list', { limit, offset, unreadOnly }] as const,
+  list: (limit: number) => ['notifications', 'list', { limit }] as const,
   unreadCount: ['notifications', 'unread-count'] as const,
   preferences: ['notification-preferences'] as const,
 }
@@ -80,29 +80,48 @@ export function useUnreadNotificationCount() {
   })
 }
 
-/**
- * Fetches the most recent notifications. Only enabled when the caller opts in
- * (e.g. when the popover is opened) to avoid wasted requests.
- */
-export function useNotifications(
-  options: { limit?: number; offset?: number; unreadOnly?: boolean; enabled?: boolean } = {}
-) {
-  const { limit = 20, offset = 0, unreadOnly = false, enabled = true } = options
+export interface NotificationPages {
+  /** Newest first, each once. */
+  readonly rows: readonly NotificationRow[]
+  /** How many there are in all; null until the server has said. */
+  readonly total: number | null
+  readonly loading: boolean
+  /** Nothing could be read. */
+  readonly failed: boolean
+  readonly hasMore: boolean
+  readonly loadingMore: boolean
+  /** The last read failed; the rows read before it are still shown. */
+  readonly moreFailed: boolean
+  readonly showMore: () => void
+  readonly retry: () => void
+}
 
-  return useQuery<NotificationListResponse>({
-    queryKey: notificationQueryKeys.list(limit, offset, unreadOnly),
-    queryFn: () => {
-      const params = new URLSearchParams()
-      params.set('limit', String(limit))
-      params.set('offset', String(offset))
-      if (unreadOnly) params.set('unread_only', 'true')
-      return apiClient.request<NotificationListResponse>(
-        `/api/notifications?${params.toString()}`
-      )
+/** The notifications a part at a time (PRD-315 3.4). Drawn only while the panel is open, so it asks for nothing before. */
+export function useNotificationPages(perPart: number): NotificationPages {
+  const query = useInfiniteQuery<NotificationListResponse>({
+    queryKey: notificationQueryKeys.list(perPart),
+    queryFn: ({ pageParam = 0 }) => {
+      const params = new URLSearchParams({ limit: String(perPart), offset: String(pageParam) })
+      return apiClient.request<NotificationListResponse>(`/api/notifications?${params.toString()}`)
     },
-    enabled,
+    getNextPageParam: (last) => {
+      const next = last.offset + last.notifications.length
+      return last.notifications.length > 0 && next < last.total ? next : undefined
+    },
     staleTime: 15000,
   })
+  const parts = query.data?.pages ?? []
+  return {
+    rows: withoutRepeats(parts.flatMap((part) => part.notifications)),
+    total: parts[parts.length - 1]?.total ?? null,
+    loading: query.isLoading,
+    failed: query.isError && parts.length === 0,
+    hasMore: Boolean(query.hasNextPage),
+    loadingMore: query.isFetchingNextPage,
+    moreFailed: query.isError && parts.length > 0,
+    showMore: () => void query.fetchNextPage(),
+    retry: () => void query.refetch(),
+  }
 }
 
 /**
