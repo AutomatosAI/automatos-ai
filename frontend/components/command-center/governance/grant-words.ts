@@ -3,6 +3,7 @@
  * store's `subject_type:subject_id` ("board_task:612") or its row number ("Grant 12 granted").
  */
 import type { ApprovalGrant } from '@/lib/api-client'
+import { isChangeGrant } from '@/lib/changes/grant'
 import { ticketLabel } from '@/lib/grant-owner'
 
 const BOARD_TASK = 'board_task'
@@ -25,7 +26,8 @@ export function grantSubject(grant: Pick<ApprovalGrant, 'owner' | 'subject_type'
 }
 
 /** What the grant lets happen: the tool it allows, in words ("Update task status"), else what kind of card it is. */
-export function grantAction(grant: Pick<ApprovalGrant, 'tool_name' | 'kind'>): string {
+export function grantAction(grant: Pick<ApprovalGrant, 'tool_name' | 'kind' | 'subject_type'>): string {
+  if (isChangeGrant(grant)) return 'A change to your systems'
   const tool = (grant.tool_name ?? '').replace(TOOL_PREFIXES, '').replace(/_/g, ' ').trim().toLowerCase()
   if (tool) return tool.charAt(0).toUpperCase() + tool.slice(1)
   return grant.kind === 'question' ? 'An answer' : 'An action'

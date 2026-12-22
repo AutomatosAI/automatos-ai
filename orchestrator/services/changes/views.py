@@ -25,6 +25,16 @@ def person_name(db: Session, user_pk: Optional[int]) -> Optional[str]:
     return (row.name or row.email) if row is not None else None
 
 
+def _named(db: Session, step: Mapping[str, Any]) -> Dict[str, Any]:
+    """A step of the history with the person's name. A card records its people by their sign-in id, the rest by ours."""
+    kind, _, who = str(step["by"]).partition(":")
+    name = None
+    if kind == "user":
+        name = person_name(db, int(who)) if who.isdigit() else person_name(
+            db, db.query(User.id).filter(User.clerk_user_id == who).scalar())
+    return {**step, "name": name}
+
+
 def _asked_by(db: Session, change: ChangeProposal) -> Dict[str, Any]:
     agent = None
     if change.asked_by_agent is not None:
@@ -51,7 +61,8 @@ def summary_of(db: Session, change: ChangeProposal, executor: Optional[ChangeExe
         "signers_needed": signers_needed(change, executor),
         "approval_ends_at": change.approval_ends_at,
         "outcome": {"code": change.outcome_code, "detail": change.outcome_detail},
-        "history": change.history, "created_at": change.created_at.isoformat() if change.created_at else None,
+        "history": [_named(db, step) for step in change.history],
+        "created_at": change.created_at.isoformat() if change.created_at else None,
     }
 
 
@@ -79,8 +90,8 @@ def key_view(key: ApproverKey, executors: List[ChangeExecutor], user_pk: int) ->
     """One of a person's own keys, and which Executors know it."""
     known = [e.executor_id for e in executors
              if any(k["keyid"] == key.keyid for k in e.hello.get("approver_keys", []))]
-    return {"id": str(key.id), "keyid": key.keyid, "name": key.name, "synced": key.synced,
-            "public_key": key.public_key, "subject": subject_of(user_pk),
+    return {"id": str(key.id), "keyid": key.keyid, "credential_id": key.credential_id, "name": key.name,
+            "synced": key.synced, "public_key": key.public_key, "subject": subject_of(user_pk),
             "created_at": key.created_at.isoformat() if key.created_at else None,
             "last_used_at": key.last_used_at.isoformat() if key.last_used_at else None, "known_to": known}
 

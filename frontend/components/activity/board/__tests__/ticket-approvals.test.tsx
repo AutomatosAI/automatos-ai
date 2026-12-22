@@ -46,6 +46,12 @@ describe('TicketApprovals', () => {
     expect(screen.getByText('Post to Instagram')).toBeInTheDocument()
   })
 
+  it("leaves a change to sign to the ticket's Changes section (PRD-316)", () => {
+    pending.grants = [{ id: 14, reason: 'Scale payments', subject_type: 'change_proposal', subject_id: 'c-1', owner: { ticket: { id: 760 } } }]
+    const { container } = render(<TicketApprovals taskId="760" />)
+    expect(container).toBeEmptyDOMElement()
+  })
+
   it('renders nothing for a ticket with no pending approval', () => {
     pending.grants = [{ id: 13, reason: 'Another ticket', subject_type: 'board_task', subject_id: '7' }]
     const { container } = render(<TicketApprovals taskId="760" />)

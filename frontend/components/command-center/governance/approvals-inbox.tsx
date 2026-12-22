@@ -17,6 +17,7 @@ import { useMemo, useState } from 'react'
 import { Check, X, Ban, Clock, Pencil } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { toast } from 'sonner'
+import { ReadAndSign } from '@/components/changes/read-and-sign'
 import { OversightNote } from '@/components/widgets/oversight-note'
 import { CardActions, CARD_ACTION_BUTTON, CARD_ACTION_ICON } from '../card-actions'
 import {
@@ -32,6 +33,7 @@ import {
   useUpdateMissionPlan,
 } from '@/hooks/use-missions-api'
 import type { ApprovalGrant } from '@/lib/api-client'
+import { isChangeGrant } from '@/lib/changes/grant'
 import { ownerLine, ticketLabel } from '@/lib/grant-owner'
 import { useCanAct } from '../use-can-act'
 import { decisionFailedLine, decisionLine, grantAction, grantSubject } from './grant-words'
@@ -137,9 +139,12 @@ export function GrantCard({ grant }: { grant: ApprovalGrant }) {
           <Button size="sm" variant="outline" disabled={busy} onClick={() => act(denyMut, 'denied')} className={CARD_ACTION_BUTTON}>
             <X className={CARD_ACTION_ICON} /> Deny
           </Button>
-          <Button size="sm" disabled={busy} onClick={() => act(grantMut, 'granted')} className={CARD_ACTION_BUTTON}>
-            <Check className={CARD_ACTION_ICON} /> Grant
-          </Button>
+          {/* PRD-316: a change is approved by a signature over what it does, never by this click. */}
+          {isChangeGrant(grant) ? <ReadAndSign changeId={grant.subject_id} reason={grant.reason} /> : (
+            <Button size="sm" disabled={busy} onClick={() => act(grantMut, 'granted')} className={CARD_ACTION_BUTTON}>
+              <Check className={CARD_ACTION_ICON} /> Grant
+            </Button>
+          )}
         </CardActions>
       )}
       {canAct && grant.status === 'granted' && (

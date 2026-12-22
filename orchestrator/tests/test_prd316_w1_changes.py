@@ -165,7 +165,10 @@ def test_a_card_declined_or_taken_back_in_the_inbox_ends_its_change(board, signe
         board.sign(board.owner, change_id)
     assert board.client(board.owner).post(f"{GRANTS}/{board.card(change_id).id}/{verb}").status_code == 200
     assert board.work()["approved"] == []
-    assert board.read(board.owner, change_id)["state"] == "declined"
+    seen = board.read(board.owner, change_id)
+    assert seen["state"] == "declined"
+    # The card names whoever answered it by their sign-in id; the history gives their name.
+    assert (seen["history"][-1]["state"], seen["history"][-1]["name"]) == ("declined", board.owner.name)
 
 
 def test_a_change_nobody_signs_and_one_the_executor_does_not_collect_both_expire(board, monkeypatch):

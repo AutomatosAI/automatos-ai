@@ -7,7 +7,8 @@
  * (`&question=<grant id>`, the one link format), and the card there is the one
  * the Governance inbox shows, with Grant and Deny. A grant the ticket's blocked
  * reason names already has its Approve button in the Blocked panel, so it is not
- * shown twice. Approvals are an owner's, admin's or editor's to give (PRD-266
+ * shown twice. A change to sign (PRD-316) is not shown here either: the ticket's own
+ * Changes section shows it in full. Approvals are an owner's, admin's or editor's to give (PRD-266
  * D16; the API decides): a viewer's list is refused, so a viewer sees nothing here.
  */
 
@@ -16,6 +17,7 @@ import { ShieldCheck } from 'lucide-react'
 import { useApprovalGrants } from '@/hooks/use-approval-grants'
 import { parseBlockedReason } from './blocked-reason'
 import { GrantCard } from '@/components/command-center/governance/approvals-inbox'
+import { isChangeGrant } from '@/lib/changes/grant'
 import { questionTicketId } from '@/lib/ticket-links'
 import { cn } from '@/lib/utils'
 
@@ -29,7 +31,7 @@ interface TicketApprovalsProps {
 export function TicketApprovals({ taskId, blockedReason, focusGrantId }: TicketApprovalsProps) {
   const { data } = useApprovalGrants('pending', 'approval')
   const shown = parseBlockedReason(blockedReason).grantId
-  const grants = (data?.grants ?? []).filter((g) => questionTicketId(g) === taskId && g.id !== shown)
+  const grants = (data?.grants ?? []).filter((g) => questionTicketId(g) === taskId && g.id !== shown && !isChangeGrant(g))
   const focused = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {

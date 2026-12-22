@@ -11,6 +11,7 @@ import { ReviewVerdict } from './review-verdict'
 import { MissionVerdict } from './mission-verdict'
 import { TicketQuestions } from './ticket-questions'
 import { TicketApprovals } from './ticket-approvals'
+import { TicketChanges } from '@/components/changes/ticket-changes'
 import { TicketPullRequestSection } from './ticket-pull-request'
 import { useLiveTask } from './use-live-task'
 import { CancelledBanner, TicketActionsBar } from './ticket-actions-bar'
@@ -747,6 +748,7 @@ export function BoardTaskViewer({ task: propTask, open, onOpenChange, focusQuest
         <div className="flex-1 overflow-y-auto px-6 py-5">
           <TicketQuestions taskId={task.id} focusQuestionId={focusQuestionId} />
           <TicketApprovals taskId={task.id} blockedReason={task.status === 'blocked' ? task.blocked_reason : null} focusGrantId={focusQuestionId} />
+          <TicketChanges taskId={task.id} focusGrantId={focusQuestionId} />
           <TicketPullRequestSection pullRequest={task.pull_request} taskId={task.id} />
           {(task.status === 'inbox' || task.status === 'assigned') && <AssignedContent task={task} />}
           {task.status === 'blocked' && <BlockedContent task={task} onStatusChange={handleStatusChange} />}
