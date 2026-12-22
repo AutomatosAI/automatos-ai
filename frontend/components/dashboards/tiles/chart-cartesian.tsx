@@ -34,8 +34,12 @@ import {
   BAR_RADIUS,
   BORDER,
   CHART_HEIGHT,
+  COMPACT_MARGIN_RIGHT,
   CROSSHAIR,
+  END_LABEL_CHAR_PX,
   END_LABEL_GAP,
+  END_LABEL_MAX_RIGHT,
+  END_LABEL_MAX_SHARE,
   FOREGROUND,
   GRID_DASH,
   GRID_LINES,
@@ -59,6 +63,7 @@ const HORIZONTAL_AXIS = 24
 /** Bars across: the label column takes at most this share of the width; a label is cut to fit it. */
 const LABEL_SHARE = 0.4
 const LABEL_CHAR_PX = 6.5
+const END_LABEL_PAD = 2
 const STACK = 'stack'
 const UP: [number, number, number, number] = [BAR_RADIUS, BAR_RADIUS, 0, 0]
 const ACROSS: [number, number, number, number] = [0, BAR_RADIUS, BAR_RADIUS, 0]
@@ -80,13 +85,22 @@ interface EndLabelProps {
   readonly index?: number
 }
 
+/** Truncate an end label to fit within `maxWidth` px, keeping at least one character. */
+function truncateEndLabel(name: string, maxWidth: number): string {
+  const maxChars = Math.max(Math.floor(maxWidth / END_LABEL_CHAR_PX), 1)
+  if (name.length <= maxChars) return name
+  return `${name.slice(0, Math.max(maxChars - 1, 1))}…`
+}
+
 /** A line's name at its last point, so the line is named where it ends and not by its colour alone. */
-function endLabel(name: string, last: number) {
+export function endLabel(name: string, last: number, maxWidth: number) {
+  const shown = truncateEndLabel(name, maxWidth)
   return function EndLabel({ x, y, index }: EndLabelProps): ReactNode {
     if (index !== last || typeof x !== 'number' || typeof y !== 'number') return null
     return (
       <text x={x + END_LABEL_GAP} y={y} dy={4} fontSize={11.5} fontWeight={500} fill={FOREGROUND}>
-        {name}
+        <title>{name}</title>
+        {shown}
       </text>
     )
   }
@@ -95,6 +109,16 @@ function endLabel(name: string, last: number) {
 function isBarMark(kind: CartesianKind, index: number, count: number): boolean {
   if (kind === 'bar-line') return index < count - 1
   return kind === 'bar' || kind === 'bar-horizontal' || kind === 'bar-stacked'
+}
+
+/** Right margin sized to the longest end-labeled series, capped on narrow tiles, compact for bar-only kinds. */
+export function rightMarginOf(kind: CartesianKind, series: readonly ChartSeries[], width: number): number {
+  const endLabeled = series.filter((_one, index) => !isBarMark(kind, index, series.length))
+  if (endLabeled.length === 0) return COMPACT_MARGIN_RIGHT
+  const longest = Math.max(...endLabeled.map((one) => one.label.length))
+  const needed = longest * END_LABEL_CHAR_PX + END_LABEL_GAP + END_LABEL_PAD
+  const cap = Math.max(COMPACT_MARGIN_RIGHT, Math.min(END_LABEL_MAX_RIGHT, Math.floor(width * END_LABEL_MAX_SHARE)))
+  return Math.min(cap, Math.max(MARGIN.right, needed))
 }
 
 /** A bar's corners: rounded at its data end; in a stack, only the top segment. */
@@ -111,6 +135,7 @@ interface MarkFacts {
   readonly count: number
   readonly last: number
   readonly fills: readonly string[] | null
+  readonly endLabelWidth: number
 }
 
 /** One series' bars: in its colour, or each bar in its own fill when `fills` is given. */
@@ -134,12 +159,12 @@ function barMark({ kind, one, index, count, fills }: MarkFacts) {
 }
 
 function seriesMark(facts: MarkFacts) {
-  const { kind, one, index, count, last } = facts
+  const { kind, one, index, count, last, endLabelWidth } = facts
   if (isBarMark(kind, index, count)) return barMark(facts)
   const key = seriesKey(index)
   const colour = seriesColour(one, index)
   const line = { dataKey: key, name: one.label, stroke: colour, strokeWidth: LINE_WIDTH, strokeDasharray: SERIES_DASHES[index], dot: false, isAnimationActive: false }
-  const label = <LabelList dataKey={key} content={endLabel(one.label, last)} />
+  const label = <LabelList dataKey={key} content={endLabel(one.label, last, endLabelWidth)} />
   if (kind === 'area' || kind === 'area-stacked') {
     const stack = kind === 'area-stacked' ? { stackId: STACK } : {}
     return <Area key={key} type="linear" {...line} {...stack} fill={colour} fillOpacity={AREA_FILL}>{label}</Area>
@@ -190,13 +215,15 @@ export function CartesianChart({ kind, series, format, width, colourEachBar, thr
   const rows = across ? all.slice(0, HORIZONTAL_MOST) : all
   const fills = barFillsOf(kind, series, colourEachBar)
   const height = across ? horizontalHeight(rows.length) : CHART_HEIGHT
+  const right = rightMarginOf(kind, series, width)
+  const endLabelWidth = right - END_LABEL_GAP - END_LABEL_PAD
   return (
-    <ComposedChart width={width} height={height} data={[...rows]} margin={MARGIN} layout={across ? 'vertical' : 'horizontal'} accessibilityLayer>
+    <ComposedChart width={width} height={height} data={[...rows]} margin={{ ...MARGIN, right }} layout={across ? 'vertical' : 'horizontal'} accessibilityLayer>
       <CartesianGrid vertical={across} horizontal={!across} stroke={BORDER} strokeDasharray={GRID_DASH} />
       {axesOf(kind, width, format)}
       {thresholdLines(kind, series.length, thresholds)}
       <Tooltip content={<ChartTip format={format} />} cursor={hoverOf(kind)} isAnimationActive={false} />
-      {series.map((one, index) => seriesMark({ kind, one, index, count: series.length, last: rows.length - 1, fills }))}
+      {series.map((one, index) => seriesMark({ kind, one, index, count: series.length, last: rows.length - 1, fills, endLabelWidth }))}
     </ComposedChart>
   )
 }
