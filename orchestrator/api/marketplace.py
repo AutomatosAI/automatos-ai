@@ -308,6 +308,37 @@ def _record_agent_install(db: Session, marketplace_agent: Agent, cloned_agent: A
         logger.warning(f"Could not record agent install in marketplace_installs: {e}")
 
 
+async def _clone_and_record_agent(
+    db: Session,
+    ctx: RequestContext,
+    marketplace_agent: Agent,
+) -> InstallResponse:
+    """Clone an approved marketplace agent, cascade deps, record install, and commit."""
+    user_id_int = _installing_user_id(db, ctx)
+
+    from modules.tools.discovery.cascade_installer import (
+        clone_agent_to_workspace, cascade_agent_dependencies, install_message,
+    )
+
+    cloned_agent, agent_name = clone_agent_to_workspace(
+        db, ctx.workspace_id, marketplace_agent, user_id_int,
+    )
+    cascade_result = await cascade_agent_dependencies(
+        db, ctx.workspace_id, marketplace_agent, cloned_agent,
+    )
+    marketplace_agent.install_count = (marketplace_agent.install_count or 0) + 1
+    _record_agent_install(db, marketplace_agent, cloned_agent, user_id_int)
+    db.commit()
+
+    return InstallResponse(
+        success=True,
+        message=install_message(marketplace_agent.name, cascade_result),
+        cloned_items=[{"type": "agent", "name": agent_name, "id": cloned_agent.id}],
+        installed_dependencies=list(cascade_result.installed_dependencies),
+        warnings=list(cascade_result.warnings),
+    )
+
+
 @router.post("/items/{item_id}/install", response_model=InstallResponse, dependencies=[Depends(require_workspace_permission("agents:create"))])
 async def install_item(
     item_id: int,
@@ -330,51 +361,7 @@ async def install_item(
 
         require_cloud_disclosure_review(db, request=request, ctx=ctx, kind="agent", key=item_id)
 
-        cloned_items = []
-        installed_dependencies = []
-        warnings = []
-
-        # Look up database user ID from Clerk user ID
-        user_id_int = _installing_user_id(db, ctx)
-
-        # Clone agent to workspace using shared helper
-        from modules.tools.discovery.cascade_installer import (
-            clone_agent_to_workspace, cascade_agent_dependencies, install_message,
-        )
-
-        cloned_agent, agent_name = clone_agent_to_workspace(
-            db, ctx.workspace_id, marketplace_agent, user_id_int,
-        )
-
-        cloned_items.append({
-            "type": "agent",
-            "name": agent_name,
-            "id": cloned_agent.id
-        })
-
-        # Cascade dependencies: the model it was given, skills, tools, OAuth warnings
-        cascade_result = await cascade_agent_dependencies(
-            db, ctx.workspace_id, marketplace_agent, cloned_agent,
-        )
-        installed_dependencies.extend(cascade_result.installed_dependencies)
-        warnings.extend(cascade_result.warnings)
-
-        # Increment marketplace agent install count
-        marketplace_agent.install_count = (marketplace_agent.install_count or 0) + 1
-
-        # Record installation in marketplace_installs using a savepoint so
-        # failures don't roll back the main agent install.
-        _record_agent_install(db, marketplace_agent, cloned_agent, user_id_int)
-
-        db.commit()
-
-        return InstallResponse(
-            success=True,
-            message=install_message(marketplace_agent.name, cascade_result),
-            cloned_items=cloned_items,
-            installed_dependencies=installed_dependencies,
-            warnings=warnings
-        )
+        return await _clone_and_record_agent(db, ctx, marketplace_agent)
 
     except HTTPException:
         raise
