@@ -3,7 +3,8 @@ import { NextRequest } from 'next/server'
 import { isEnterprise } from '@/lib/edition-name'
 import { forwardedSession } from '@/lib/enterprise/server-session'
 
-export const runtime = 'edge'
+export const runtime = 'nodejs'
+export const dynamic = 'force-dynamic'
 
 /**
  * PRD-277 US-503 — enterprise: the API is called as the browser's person, with their session
@@ -36,7 +37,7 @@ function isValidChatPath(path: string): boolean {
   return SAFE_CHAT_PATH_REGEX.test(path)
 }
 
-// Get API key helper — uses server-side API_KEY (not NEXT_PUBLIC_ since this is an edge route)
+// Get API key helper — uses server-side API_KEY (not NEXT_PUBLIC_ since this is a server route)
 function getApiKey(request: NextRequest): string | null {
   return process.env.API_KEY ||
          process.env.ORCHESTRATOR_API_KEY ||
