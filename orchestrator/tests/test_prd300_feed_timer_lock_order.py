@@ -5,6 +5,10 @@
 * ``pause``, ``refresh_dashboard`` and a datasource purge lock their feed rows in one query each, in Postgres's
   ``(dashboard_id, feed_key)`` (or ``feed_key``) order, never row by row in an order sorted in Python.
 * ``feed_rows.locked_rows`` reads only the caller's workspace.
+* Every writer takes its locks in one order, a step left out at most: the dashboard's row, its versions, its feed
+  rows (a save, going back, a delete, a refresh, a claim's realignment); a pause and a purge take feed rows alone.
+* A realignment run while a save of the same dashboard is in hand (two connections) waits for the save and keeps
+  the feed rows the save made.
 
 Real Postgres, in a transaction rolled back at the end (``savepoint_session``); the executor is a fake.
 """
@@ -185,6 +189,110 @@ def test_locked_rows_reads_only_the_callers_workspace(db, owner, shop):
     assert list(locked_rows(db, owner.workspace_id, [(dashboard_id, "orders_0")])) == [(dashboard_id, "orders_0")]
     assert locked_rows(db, other_ws, [(dashboard_id, "orders_0")]) == {}
     assert locked_rows(db, owner.workspace_id, []) == {}
+
+
+# --------------------------------------------------------------------------- every writer, one order
+
+DASHBOARD_ROW, PAGE_ROWS, FEED_ROWS = 0, 1, 2
+TABLES = (("FROM dashboard_feed_values", FEED_ROWS), ("FROM page_documents", PAGE_ROWS),
+          ("FROM dashboards", DASHBOARD_ROW))
+
+
+def _lock_order(seen):
+    """The level of each row lock a block asked for, in order (a claim's ``SKIP LOCKED``, which waits on nobody,
+    left out)."""
+    levels = []
+    for statement in seen:
+        if ("FOR UPDATE" not in statement and "FOR NO KEY UPDATE" not in statement) or "SKIP LOCKED" in statement:
+            continue
+        levels.extend([level for table, level in TABLES if table in statement][:1])
+    return levels
+
+
+def _made(db, owner, shop, feeds=2):
+    made = r.make(db, owner, {f"orders_{n}": r.orders_feed(*shop, every=EVERY) for n in range(feeds)})
+    return r.dashboard_id_of(made)
+
+
+def _another(shop):
+    from tests import helpers_prd300_dashboards as d
+
+    return d.document({"orders_9": r.orders_feed(*shop, every=EVERY, params={"limit": 2})})
+
+
+def test_a_save_locks_the_dashboard_then_its_versions_then_its_feed_rows(db, owner, shop, engine):
+    from services.dashboards.versions import save_dashboard_version
+
+    dashboard_id = _made(db, owner, shop)
+
+    with _statements(engine) as seen:
+        save_dashboard_version(db, owner, dashboard_id, _another(shop))
+
+    assert _lock_order(seen) == [DASHBOARD_ROW, PAGE_ROWS, FEED_ROWS]
+
+
+def test_going_back_locks_in_the_same_order(db, owner, shop, engine):
+    from services.dashboards.access import dashboard_key
+    from services.dashboards.restore import restore_version
+    from services.dashboards.versions import save_dashboard_version
+    from services.page_documents import store
+
+    dashboard_id = _made(db, owner, shop)
+    first = store.history(db, dashboard_key(owner.workspace_id, dashboard_id))[0].id
+    save_dashboard_version(db, owner, dashboard_id, _another(shop))
+    db.commit()
+
+    with _statements(engine) as seen:
+        restore_version(db, owner, dashboard_id, first)
+
+    assert _lock_order(seen) == [DASHBOARD_ROW, PAGE_ROWS, FEED_ROWS]
+
+
+def test_a_delete_locks_the_dashboard_then_its_versions_then_its_feed_rows(db, owner, shop, engine):
+    from services.dashboards.records import delete_dashboard
+
+    dashboard_id = _made(db, owner, shop)
+
+    with _statements(engine) as seen:
+        delete_dashboard(db, owner, dashboard_id)
+
+    assert _lock_order(seen) == [DASHBOARD_ROW, PAGE_ROWS, FEED_ROWS]
+
+
+def test_a_refresh_locks_the_dashboard_then_its_feed_rows(db, owner, shop, engine):
+    dashboard_id = _made(db, owner, shop)
+
+    with _statements(engine) as seen:
+        refresh_dashboard(db, owner, dashboard_id)
+
+    assert _lock_order(seen) == [DASHBOARD_ROW, FEED_ROWS]
+
+
+def test_a_claims_realignment_locks_the_dashboard_then_its_versions_then_its_feed_rows(db, owner, shop, engine):
+    dashboard_id = _due(db, owner, shop)
+    row = r.rows(db, dashboard_id)["orders_0"]
+    row.definition_digest = "an older definition"
+    db.commit()
+
+    with _statements(engine) as seen:
+        feed_claims.claim_due(db, MOMENT)
+
+    assert _lock_order(seen) == [DASHBOARD_ROW, PAGE_ROWS, FEED_ROWS]
+
+
+def test_a_pause_and_a_purge_lock_feed_rows_alone(db, owner, shop, engine, monkeypatch):
+    from services.dashboards.telemetry import datasources
+
+    dashboard_id = _due(db, owner, shop, feeds=2)
+    monkeypatch.setattr(feed_claims, "background_allowed", lambda _db, _ws: False)
+    monkeypatch.setattr(datasources, "_dependent_feeds", lambda *_a, **_k: ([], [(dashboard_id, "orders_1")]))
+
+    with _statements(engine) as paused:
+        asyncio.run(timer.run_tick(MOMENT, executor=r.FakeExecutor(), db_work=r.inline_work(db)))
+    with _statements(engine) as purged:
+        datasources._purge_dependent_cache(db, owner.workspace_id, "any", MOMENT)
+
+    assert _lock_order(paused) == [FEED_ROWS] and _lock_order(purged) == [FEED_ROWS]
 
 
 # --------------------------------------------------------------------------- two sessions at once

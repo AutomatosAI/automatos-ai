@@ -13,10 +13,13 @@ It is called wherever a version becomes shown (``versions.store_version`` when t
 has rows, so its feeds never run. A deleted dashboard's rows go with it (``records.delete_dashboard``, and the
 foreign key's ON DELETE CASCADE). Nothing here commits.
 
-Locks. Every writer locks a dashboard's rows in one order: its live ``page_documents`` rows before its feed rows
-(``feed_realign`` says why), a dashboard's feed rows ordered by ``feed_key`` (``rows_of(..., for_update=True)``),
-and the rows of several dashboards in one query ordered by ``(dashboard_id, feed_key)`` (``locked_rows``). The
-order is Postgres's own, never one sorted in Python, whose order of text may differ from the database's.
+Locks. Every writer of a dashboard takes its locks in one order (``feed_realign`` says why): the dashboard's row
+(``access.dashboard_row``: a save, a restore, an approval, a refresh, a delete and the timers' realignment), then
+its ``page_documents`` rows, then its feed rows ordered by ``feed_key`` (``rows_of(..., for_update=True)``), and
+the feed rows of several dashboards in one query ordered by ``(dashboard_id, feed_key)`` (``locked_rows``: a pause,
+a datasource's purge). A writer may leave a step out, never take one after a later one. A claim locks feed rows
+only with ``SKIP LOCKED``, so it waits on nobody, and a settle locks one feed row. The order of feed rows is
+Postgres's own, never one sorted in Python, whose order of text may differ from the database's.
 """
 from __future__ import annotations
 
