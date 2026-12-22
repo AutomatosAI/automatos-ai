@@ -636,11 +636,11 @@ def _reply_route(platform: str, reply_ctx: Dict[str, Any]) -> Dict[str, Any]:
     if platform != "slack":
         return {}
     from channels.sender import ReplyVia
-
     connection_id = reply_ctx.get("connection_id")
     if not connection_id:
         return {"via": ReplyVia(own_app_only=True)}
-    return {"via": ReplyVia(connection_id=connection_id, thread_ts=reply_ctx.get("thread_ts"))}
+    return {"via": ReplyVia(connection_id=connection_id, team_id=reply_ctx.get("team_id"),
+                            thread_ts=reply_ctx.get("thread_ts"))}
 
 
 async def _deliver_reply(

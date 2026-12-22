@@ -199,7 +199,7 @@ def test_a_reply_goes_back_through_its_own_connection_in_its_thread(slack_db, sl
     ws = new_workspace(slack_db)
     _pasted(slack_db, ws)
     made = connect(slack_db, ws)
-    via = sender.ReplyVia(connection_id=made.channel_id, thread_ts="1700000000.000100")
+    via = sender.ReplyVia(connection_id=made.channel_id, team_id=TEAM, thread_ts="1700000000.000100")
     assert _send(slack_db, ws, target="D0EXAMPLE1", via=via).ok
     [(_, sent)] = slack.calls
     assert sent["json"]["thread_ts"] == "1700000000.000100"

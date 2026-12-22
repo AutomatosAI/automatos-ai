@@ -16,6 +16,7 @@ import pytest
 from sqlalchemy import text
 
 from api import webhook_routing, webhooks
+from channels import sender
 from channels.slack_app.connections import release
 from channels.slack_app import content
 from channels.slack_app.content import UNNAMED_FILE, message_words
@@ -387,12 +388,14 @@ def _sender(monkeypatch, outcomes) -> list:
     return asked
 
 
-def _routed_answer(db, channel_id, monkeypatch, outcomes, *, platform_tool=False):
+def _routed_answer(db, channel_id, monkeypatch, outcomes, *, platform_tool=False, during_run=None):
     """Routes one message for real, with a stand-in router and agent: the answer, the runs and the sends."""
     ran: list = []
 
     async def execute(**asked):
         ran.append(asked["agent_id"])
+        if during_run:
+            during_run()
         return {"response": AUTO_SAID}
 
     async def decide(message):
@@ -401,7 +404,7 @@ def _routed_answer(db, channel_id, monkeypatch, outcomes, *, platform_tool=False
     monkeypatch.setattr(webhook_routing, "_decide", decide)
     if platform_tool:
         monkeypatch.setattr(webhook_routing, "_match_platform_tool", lambda message: ("tasks", 7))
-    asked = _sender(monkeypatch, outcomes)
+    asked = _sender(monkeypatch, outcomes) if outcomes else []
     monkeypatch.setattr("core.database.database.SessionLocal", lambda: _Kept(db))
     workspace_id = row_of(db, channel_id).workspace_id
     reply_ctx = {"platform": "slack", "channel": DM, "thread_ts": "1700000000.000100",
@@ -530,3 +533,29 @@ def test_a_platform_tool_only_falls_back_to_the_router_before_its_agent_starts(m
         assert (ran, said, answer["status"]) == ([7], [webhook_routing.FAILED_REPLY], "error")
     else:
         assert (ran, said, answer["status"]) == ([8], ["routed"], "completed")
+
+
+def _reconnected(db, channel_id) -> None:
+    row = row_of(db, channel_id)
+    release(row)
+    db.commit()
+    connect(db, row.workspace_id)
+
+
+@pytest.mark.parametrize("change, sent", [(_moved_to_another_team, 0), (_reconnected, 1)],
+                         ids=["another team", "the same team again"])
+def test_a_reply_goes_out_only_while_the_row_is_still_the_teams(
+        slack_db, channel, slack, monkeypatch, change, sent):  # noqa: F811
+    """The row changes while the agent runs; the send itself is the real one."""
+    async def none(db, **about):
+        return SimpleNamespace(text=None, apply=lambda said: said)
+
+    async def nothing(notice):
+        return None
+
+    monkeypatch.setattr(sender, "notice_for", none)
+    monkeypatch.setattr(sender, "record_notice_sent", nothing)
+    channel_id = channel()
+    answer, ran, _ = _routed_answer(slack_db, channel_id, monkeypatch, None,
+                                    during_run=lambda: change(slack_db, channel_id))
+    assert (len(slack.calls), answer["reply_delivered"], ran) == (sent, bool(sent), [7])
