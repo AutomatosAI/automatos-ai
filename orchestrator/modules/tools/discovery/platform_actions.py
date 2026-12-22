@@ -133,6 +133,7 @@ def _register_asking_actions(registry: ActionRegistry) -> None:
     register_interview_actions(registry)
     register_room_ask_actions(registry)
     register_room_actions(registry)
+    register_change_actions(registry)  # PRD-316: asks for a change a person signs
 
 
 def _register_field_actions(registry: ActionRegistry) -> None:
@@ -188,7 +189,6 @@ def register_all_actions(registry: ActionRegistry) -> None:
     register_mission_resume_action(registry)  # F247: left actions_missions.py
     register_governance_actions(registry)
     _register_asking_actions(registry)  # PRD-225/229: ask_human, ask_orchestrator; PRD-268: suggest_next_step
-    register_change_actions(registry)  # PRD-316: platform_propose_change
     register_harness_actions(registry)
     register_graph_actions(registry)
     register_codegraph_actions(registry)  # PRD-165 S4: codegraph as an agent capability
