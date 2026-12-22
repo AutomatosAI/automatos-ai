@@ -20,6 +20,8 @@ import { initialFor, toneFor } from './agent-tones'
 
 /** On a phone the row is its mark and its words: the four columns left the name about 45 px. */
 const PHONE_CARD = 'max-md:!grid-cols-[28px_minmax(0,1fr)] max-md:!gap-y-1.5'
+/** The stylesheet drops the time below a desktop's width; on a phone it has a line of its own. */
+const PHONE_TIME = 'max-md:!block max-md:col-start-2'
 /** A run drawn under its group's row. */
 const RUN_IN_GROUP = 'bg-muted/30 !pl-10'
 
@@ -46,7 +48,7 @@ function CardShell({ item, className, testId, expanded, onPress, children }: Car
         </span>
         <span>{agent}</span>
       </div>
-      <span className="ts">
+      <span className={cn('ts', PHONE_TIME)}>
         {fmtClock(item.started_at)} · {typeWord(item.type)}
         {stage && ` · ${stage}`}
       </span>

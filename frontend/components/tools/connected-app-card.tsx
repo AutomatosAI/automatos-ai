@@ -85,7 +85,7 @@ function ConnectedGridCard({ app, onOpen }: { app: AppView; onOpen: () => void }
         <div className="flex items-center gap-3">
           <ToolLogo logo={app.logo} name={app.displayName} size={40} showBackground={true} />
           <div className="min-w-0 flex-1">
-            <h3 className="font-semibold text-sm leading-tight truncate">{app.displayName}</h3>
+            <h3 className="font-semibold text-sm leading-tight line-clamp-2 break-words">{app.displayName}</h3>
             <Badge variant="outline" className="mt-1 capitalize text-[10px] h-5">{firstCategory(app)}</Badge>
           </div>
           <Badge className="bg-[hsl(var(--success))]/20 text-[hsl(var(--success))] border-none text-xs px-2 py-0.5 shrink-0">
