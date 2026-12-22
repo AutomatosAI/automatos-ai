@@ -39,7 +39,7 @@ from api.approval_grant_refusals import approval_not_question, question_not_appr
 from core.services.approval_grants import approval_values
 from core.models.core import BoardTask
 from modules.policy.ai_act import oversight_for_risk
-from services import click_memory
+from services import approvals_waiting, click_memory
 from services.click_memory import APPROVED, DECLINED, remembers_the_decision
 from services.click_results import answered_in_the_room, denied_in_the_chat, executed_summary, failed_summary, said_in_the_chat
 from services.mcp_server.approvals import runs_for_its_key
@@ -122,8 +122,7 @@ def list_grants(
     ctx: RequestContext = Depends(require_workspace_question_reader),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    """List this workspace's approval grants, newest first.
-
+    """List this workspace's approval grants, newest first (pending approvals: those still in time first).
     Filter by ``status``, ``kind``, and/or ``room_id``: the Questions tab reuses THIS route with ``kind=question``
     (PRD-225), its rows enriched with their blocked cascade. PRD-292: any role reads ``kind=question``
     (``services.question_reads``). Passing ``room_id`` verifies the caller is an active member of that room in this
@@ -141,13 +140,14 @@ def list_grants(
         q = q.filter(ApprovalGrant.status == status)
     if kind:
         q = q.filter(ApprovalGrant.kind == kind)
-    rows: List[ApprovalGrant] = q.order_by(ApprovalGrant.requested_at.desc()).limit(200).all()
+    rows: List[ApprovalGrant] = q.order_by(*approvals_waiting.list_order(status, kind)).limit(200).all()
     # F091-E1: every card says whose job it is — the agent and the ticket.
     from services.grant_owners import grant_owners
     from services.question_reads import as_a_question_reader_sees_them
 
     owners = grant_owners(db, ctx.workspace_id, rows)
     shown = as_the_caller_sees_them(db, ctx, rows, [{**_grant_payload(db, g), "owner": owners.get(g.id)} for g in rows])  # PRD-289
+    shown = approvals_waiting.with_stopped_waiting(db, ctx.workspace_id, rows, shown)  # PRD-315 2.1: expired says so
     return {"grants": as_a_question_reader_sees_them(db, ctx, shown)}  # PRD-292
 
 

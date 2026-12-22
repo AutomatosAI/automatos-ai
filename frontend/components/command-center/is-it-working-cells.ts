@@ -8,6 +8,7 @@
  *   0 and never a healthy colour. POLICY PLANE already said "admin only" for a refused read and still does.
  * - §4.8: MISSIONS opens Assignments' Missions, ERRORS opens Activity's failed items, DELIVERABLES opens Deliverables,
  *   POLICY PLANE opens Governance. The others have no page of their own and are not links.
+ * - PRD-315 3.1, 3.2: ERRORS counts what Activity lists as failed; MISSIONS reads the server's one Mission count and rate.
  * - §4.9: ERRORS and WIDGET are counts over a window and follow the page's period. SLOs and RETRIEVAL are health checks
  *   over a fixed day ("24h"). ACTIVATION and MISSIONS are totals since the start ("all time"). DELIVERABLES,
  *   PRIMITIVES, COMMERCE and POLICY PLANE are states read now ("now").
@@ -15,15 +16,14 @@
 import type {
   CommerceIntegrityMetric,
   DeliverableFreshnessMetric,
-  ErrorsBySubsystemMetric,
   GovernanceStatus,
-  MissionSuccessRateMetric,
   PrimitiveHealthMetric,
   SlosMetric,
   SubstrateHealthMetric,
   WidgetEngagementMetric,
   WorkspaceActivationMetric,
 } from '@/lib/api-client'
+import type { ErrorsMetric, FailureKind, MissionNumbers } from '@/hooks/use-analytics-api'
 import { NUMBER_CARD_HREFS, errorsHref } from '@/lib/command-center/number-links'
 import type { CommandCenterPeriod } from '@/lib/command-center/period'
 
@@ -32,8 +32,8 @@ import type { SparklineTone } from './sparkline'
 
 export interface HealthReads {
   readonly activation: CardRead<WorkspaceActivationMetric>
-  readonly mission: CardRead<MissionSuccessRateMetric>
-  readonly errors: CardRead<ErrorsBySubsystemMetric>
+  readonly mission: CardRead<MissionNumbers>
+  readonly errors: CardRead<ErrorsMetric>
   readonly widget: CardRead<WidgetEngagementMetric>
   readonly slos: CardRead<SlosMetric>
   readonly fresh: CardRead<DeliverableFreshnessMetric>
@@ -86,27 +86,54 @@ function activationCell(read: HealthReads['activation']): NumberCell {
   })
 }
 
+function counted(count: number, one: string, many: string): string {
+  return `${count} ${count === 1 ? one : many}`
+}
+
+function missionsDelta(total: number, finished: number, completed: number): string {
+  if (total === 0) return 'no missions yet'
+  const all = counted(total, 'mission', 'missions')
+  return finished === 0 ? `${all} · none finished yet` : `${completed} of ${finished} completed · ${all}`
+}
+
+/** Completed out of the finished ones; the Missions still going are counted, and are not in the rate (PRD-315 3.2). */
 function missionsCell(read: HealthReads['mission']): NumberCell {
   const total = read.data?.total_executions ?? 0
-  const pct = total > 0 ? Math.round(read.data?.value ?? 0) : 0
+  const finished = read.data?.finished_executions ?? total
   return unlessFailed(read, {
     label: 'MISSIONS',
-    value: total > 0 ? `${pct}%` : DASH,
-    tone: total > 0 ? 'ok' : 'muted',
-    delta: total > 0 ? `${read.data?.successful_executions ?? 0}/${total} ok` : 'no missions yet',
+    value: finished > 0 ? `${Math.round(read.data?.value ?? 0)}%` : DASH,
+    tone: finished > 0 ? 'ok' : 'muted',
+    delta: missionsDelta(total, finished, read.data?.successful_executions ?? 0),
     window: ALL_TIME,
     href: NUMBER_CARD_HREFS.missions,
   })
 }
 
+const FAILURE_WORDS: ReadonlyArray<readonly [FailureKind, string, string]> = [
+  ['recipe', 'Playbook run', 'Playbook runs'],
+  ['routine', 'routine', 'routines'],
+  ['task', 'task', 'tasks'],
+]
+
+/** What failed, by kind: "2 Playbook runs · 1 task". */
+function failuresDelta(failures: ErrorsMetric['failures']): string {
+  const parts = FAILURE_WORDS.map(([kind, one, many]) => {
+    const count = failures?.by_type[kind] ?? 0
+    return count > 0 ? counted(count, one, many) : null
+  })
+  return joined(parts) || 'none'
+}
+
+/** The failures Activity lists for the same period: the card opens that list (PRD-315 3.1). */
 function errorsCell(read: HealthReads['errors'], period: CommandCenterPeriod): NumberCell {
-  const total = read.data?.total ?? 0
-  const worst = [...(read.data?.by_subsystem ?? [])].sort((a, b) => b.count - a.count)[0]
+  const failures = read.data?.failures
+  const total = failures?.total ?? 0
   return unlessFailed(read, {
     label: 'ERRORS',
-    value: String(total),
-    tone: total > 0 ? 'err' : 'ok',
-    delta: total > 0 && worst ? `${worst.subsystem} (${worst.count})` : 'none',
+    value: read.data && !failures ? DASH : String(total),
+    tone: total > 0 ? 'err' : failures ? 'ok' : 'muted',
+    delta: failuresDelta(failures),
     window: FOLLOWS_PERIOD,
     href: errorsHref(period),
   })
