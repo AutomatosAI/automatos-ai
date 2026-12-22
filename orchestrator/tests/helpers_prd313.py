@@ -21,20 +21,26 @@ from core.workspaces.audit import AuditLog
 
 BROWSER = "prd313-browser/1.0"
 KEY_ID = "4242"
+# What a test may leave in its workspace, children first.
+OWNED = ("workflow_recipes", "database_knowledge_sources", "credentials", "documents", "agents", "skills", "workspace_members")
 
 
 @contextmanager
 def committed_world() -> Iterator[Any]:
-    """A workspace and a person of their own, removed with what they own afterwards."""
+    """A workspace and the person who owns it, removed with what they own afterwards."""
     workspace, email = str(uuid.uuid4()), f"prd313-{uuid.uuid4().hex[:10]}@example.com"
     with engine.begin() as conn:
         conn.execute(text("INSERT INTO workspaces (id, name, slug) VALUES (:id, 'PRD-313', :slug)"),
                      {"id": workspace, "slug": f"prd313-{workspace[:8]}"})
         person = conn.execute(text("INSERT INTO users (email, username) VALUES (:e, :e) RETURNING id"),
                               {"e": email}).scalar_one()
+        conn.execute(text("INSERT INTO workspace_members (workspace_id, user_id, role, is_active) "
+                          "VALUES (:w, :u, 'owner', true)"), {"w": workspace, "u": person})
     yield SimpleNamespace(workspace=workspace, person=person, email=email, rows=lambda action=None: rows(workspace, action))
     audit_failures.take(workspace)
     with engine.begin() as conn:
+        for table in OWNED:
+            conn.execute(text(f"DELETE FROM {table} WHERE workspace_id = :id"), {"id": workspace})
         conn.execute(text("DELETE FROM workspaces WHERE id = :id"), {"id": workspace})
         conn.execute(text("DELETE FROM users WHERE id = :id"), {"id": person})
 

@@ -84,6 +84,20 @@ def _storable(_mapper: Any, _connection: Any, row: AuditLog) -> None:
     row.details = clean_details(row.details)
 
 
+def write_with_cursor(cursor: Any, row: AuditLog) -> None:
+    """``row`` in the transaction of a psycopg2 cursor, for the few writers that hold one instead of a session."""
+    from psycopg2 import sql
+    from psycopg2.extras import Json
+
+    _storable(None, None, row)
+    given = {c.name: getattr(row, c.name) for c in AuditLog.__table__.columns if getattr(row, c.name) is not None}
+    values = {**given, "workspace_id": str(row.workspace_id), "details": Json(row.details)}
+    cursor.execute(
+        sql.SQL("INSERT INTO audit_logs ({}) VALUES ({})").format(
+            sql.SQL(", ").join(map(sql.Identifier, values)), sql.SQL(", ").join(map(sql.Placeholder, values))),
+        values)
+
+
 class AuditService:
     """The one writer of ``audit_logs`` rows (PRD-313 §4.1).
 

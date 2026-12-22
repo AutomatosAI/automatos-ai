@@ -160,3 +160,8 @@ def init_database():
     except Exception as e:
         logger.error(f"Error initializing database: {e}")
         raise
+
+
+# PRD-313: the listeners that record a change to a watched table in the change's own transaction. Last,
+# because the audit writer they import reads this module.
+from core.workspaces import audit_capture  # noqa: E402,F401

@@ -34,6 +34,7 @@ from botocore.exceptions import ClientError
 from core.database.tls import database_tls
 from core.llm.clients.base import EmbeddingUnavailableError
 from core.storage import FAST_FAIL, ensure_bucket, get_s3_client
+from core.workspaces.audit_capture import record_with_cursor
 from modules.rag.chunking.text_splitters import PythonCodeTextSplitter, RecursiveCharacterTextSplitter  # PRD-262 US-026
 from modules.rag.ingestion.section_chunks import sections_first  # F311 (night 9)
 
@@ -771,7 +772,13 @@ class DocumentManager:
              DocumentStatus.PROCESSING.value, json.dumps(metadata.to_dict()), metadata.created_by,
              metadata.tags, metadata.description, content_hash, self.workspace_id, source_type),
         )
-        return cursor.fetchone()[0]
+        document_id = cursor.fetchone()[0]
+        record_with_cursor(cursor, "documents", None, {
+            "id": document_id, "workspace_id": self.workspace_id, "filename": metadata.filename,
+            "file_type": metadata.file_type, "file_size": metadata.file_size, "tags": metadata.tags,
+            "source_type": source_type,
+        })
+        return document_id
 
     async def _process_document(self, document_id: int, file_path: str, file_type: DocumentType, s3_key: Optional[str] = None, filename: str = None, update_graph: bool = True):
         """
@@ -1597,6 +1604,9 @@ class DocumentManager:
             self._s3_backend.delete_documents(str(document_id))
         return removed
 
+    # What a deleted document's audit row may say about it (PRD-313).
+    _RECORDED = ("id", "workspace_id", "filename", "file_type", "file_size", "source_type")
+
     def delete_document(self, document_id: int) -> bool:
         """Delete document, all its chunks, and any S3-stored vectors.
 
@@ -1617,9 +1627,13 @@ class DocumentManager:
             cursor.execute("DELETE FROM document_chunks WHERE document_id = %s", (document_id,))
 
             # Delete document
-            cursor.execute("DELETE FROM documents WHERE id = %s", (document_id,))
+            cursor.execute(
+                f"DELETE FROM documents WHERE id = %s RETURNING {', '.join(self._RECORDED)}", (document_id,))
 
             deleted = cursor.rowcount > 0
+            gone = cursor.fetchone()
+            if gone is not None:
+                record_with_cursor(cursor, "documents", dict(zip(self._RECORDED, gone)), None)
             conn.commit()
             cursor.close()
             conn.close()

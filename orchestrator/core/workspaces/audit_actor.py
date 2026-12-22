@@ -5,11 +5,16 @@ the request's own scope, and :func:`release` drops it when the request ends. A c
 own would not do: a task or a scheduler started during a request copies the context it starts in and
 keeps it, so a job that runs at night would be recorded as whoever last touched the scheduler. After
 the request, nobody is named.
+
+An agent's tool call holds its agent the same way (:func:`acting_for`), and drops it when the call ends.
+:func:`acting` answers with the agent first, then the request's caller, then the system.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Any, Dict, Mapping, MutableMapping, Optional
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field, replace
+from typing import Any, Dict, Iterator, List, Mapping, MutableMapping, Optional
 
 from core.monitoring.automatos_logging import http_scope_var
 
@@ -18,9 +23,13 @@ ACTOR_AGENT = "agent"
 ACTOR_KEY = "api_key"
 ACTOR_SYSTEM = "system"
 ASKED_BY = "asked_by"
+AGENT_ID = "agent_id"
+TRACE_ID = "trace_id"
 
 _PRINCIPAL = "automatos.audit_principal"
 _USER_AGENT_HEADER = "user-agent"
+# A list, emptied when the call ends: a task started inside it keeps the variable, but not the agent.
+_AGENT: ContextVar[Optional[List["Actor"]]] = ContextVar("audit_acting_agent", default=None)
 
 
 @dataclass(frozen=True)
@@ -59,6 +68,39 @@ def request_actor(db: Any) -> Optional[Actor]:
     return held["actor"]
 
 
+def request_workspace() -> Any:
+    """The workspace the signed-in request is for, or None."""
+    scope = http_scope_var.get()
+    held = scope.get(_PRINCIPAL) if scope is not None else None
+    return getattr(held["ctx"], "workspace_id", None) if held is not None else None
+
+
+@contextmanager
+def acting_for(agent_id: int, user_id: Optional[int], trace_id: Optional[str]) -> Iterator[None]:
+    """For the length of an agent's tool call: what it changes is the agent's doing, for the person whose
+    turn it is (``user_id``, None when it is nobody's)."""
+    details = {AGENT_ID: agent_id, **({TRACE_ID: trace_id} if trace_id else {})}
+    held = [Actor(ACTOR_AGENT, user_id, details=details)]
+    token = _AGENT.set(held)
+    try:
+        yield
+    finally:
+        held.clear()
+        _AGENT.reset(token)
+
+
+def acting(db: Any) -> Actor:
+    """Who is making the change being saved: an agent's tool call, else the request's caller, else the system.
+    An agent answering a person in a request carries that request's address and browser."""
+    held = _AGENT.get()
+    asked = request_actor(db)
+    if not held:
+        return asked or Actor()
+    if asked is None or asked.user_id is None or asked.user_id != held[0].user_id:
+        return held[0]
+    return replace(held[0], ip_address=asked.ip_address, user_agent=asked.user_agent)
+
+
 def _actor_of(db: Any, ctx: Any, scope: MutableMapping[str, Any]) -> Actor:
     from core.auth.principal import resolve_user_pk
 
@@ -83,5 +125,5 @@ def _browser(scope: MutableMapping[str, Any]) -> Dict[str, Optional[str]]:
     return {"ip_address": address, "user_agent": agent}
 
 
-__all__ = ["ACTOR_AGENT", "ACTOR_KEY", "ACTOR_PERSON", "ACTOR_SYSTEM", "ASKED_BY", "Actor", "hold_principal",
-           "release", "request_actor"]
+__all__ = ["ACTOR_AGENT", "ACTOR_KEY", "ACTOR_PERSON", "ACTOR_SYSTEM", "AGENT_ID", "ASKED_BY", "Actor", "TRACE_ID",
+           "acting", "acting_for", "hold_principal", "release", "request_actor", "request_workspace"]

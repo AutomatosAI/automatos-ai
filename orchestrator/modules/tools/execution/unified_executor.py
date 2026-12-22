@@ -39,6 +39,7 @@ from modules.tools.execution.telemetry import fire_telemetry, fire_tool_gap
 from modules.tools.execution.params_text import decodes_nested_params, params_refusal_text
 from modules.tools.execution.direct_contract import missing_on_a_direct_call  # PRD-256 US-006
 from modules.tools.execution.refusal_masking import is_callers, masked, masked_name  # PRD-287 US-502
+from modules.tools.execution.acting_agent import records_as_its_agent  # PRD-313 US-103
 from modules.tools.execution.refused_calls import says_why_it_refused  # P256-FIX-N17-10 (F449)
 from modules.tools.discovery.owner_only import asks_before_a_send  # PRD-256 US-004
 from modules.tools.discovery.check_in_lane import platform_actions_only_in_a_check_in  # PRD-268 US-C02b
@@ -889,6 +890,7 @@ class UnifiedToolExecutor:
     # Main dispatch
     # ------------------------------------------------------------------
 
+    @records_as_its_agent  # PRD-313: what the tool changes is recorded as this agent's doing
     @reads_only_in_a_later_run  # PRD-289 §5.11: a room's later run runs only tools known to only read, first
     @platform_actions_only_in_a_check_in  # PRD-268 US-C02b: a check-in runs platform actions only
     @decodes_nested_params  # F321 (night 9b): params sent as JSON text run as the object they hold
