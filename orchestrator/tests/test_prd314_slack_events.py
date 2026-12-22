@@ -12,6 +12,7 @@ import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 
 from api import slack_events as events_route
 from config import config
@@ -104,6 +105,17 @@ def test_a_message_is_acknowledged_and_queued_for_its_workspace_without_being_wo
     assert "placeholder-old-style-value" not in json.dumps(job.payload)
 
 
+def test_a_message_that_cannot_be_saved_is_an_error_whose_log_has_none_of_its_words(
+        client, connected, monkeypatch, caplog):  # noqa: F811
+    def refused(db, kind, payload, **_kwargs):
+        raise OperationalError("INSERT INTO jobs.jobs", {"payload": json.dumps(payload)}, Exception("no room"))
+
+    monkeypatch.setattr(slack_events, "enqueue", refused)
+    answer = client.post(ADDRESS, **signed(direct_message("What is on today?")))
+    assert (answer.status_code, answer.json()) == (500, {"detail": events_route.NOT_SAVED})
+    assert "OperationalError" in caplog.text and "What is on today?" not in caplog.text
+
+
 def test_slacks_retry_queues_nothing(connected, slack_db):  # noqa: F811
     body = direct_message()
     assert slack_events.accept_event(slack_db, body) == slack_events.QUEUED
@@ -184,8 +196,19 @@ def test_a_removal_that_is_not_about_this_token_changes_nothing(connected, slack
 def test_a_removal_is_judged_on_the_row_as_it_is_now(connected, slack_db):  # noqa: F811
     """A reconnect that finished after the event's first read: its newer time is what the event is held to."""
     stale = row_of(slack_db, connected.channel_id)
-    slack_db.execute(text("UPDATE channel_connections SET last_verified = NOW() + INTERVAL '1 hour' "
-                          "WHERE CAST(id AS TEXT) = :id"), {"id": connected.channel_id})
+    slack_db.execute(text(
+        "UPDATE channel_connections SET metadata = CAST(jsonb_set(CAST(metadata AS jsonb), '{installed_at}', "
+        "to_jsonb(CAST(:later AS bigint))) AS json) WHERE CAST(id AS TEXT) = :id"),
+        {"later": int(time.time()) + 3600, "id": connected.channel_id})
     event = slack_events.read_event({**direct_message(), "event": {"type": "app_uninstalled"},
                                      "event_time": int(time.time()) + 5})
     assert slack_events._disconnect(slack_db, stale, event) == slack_events.IGNORED
+
+
+def test_a_test_after_the_removal_does_not_make_the_removal_old(connected, slack_db):  # noqa: F811
+    """A Test that Slack answered before the app was removed, saved afterwards, moves ``last_verified``."""
+    slack_db.execute(text("UPDATE channel_connections SET last_verified = NOW() + INTERVAL '1 hour' "
+                          "WHERE CAST(id AS TEXT) = :id"), {"id": connected.channel_id})
+    slack_db.commit()
+    body = {**direct_message(), "event": {"type": "app_uninstalled"}, "event_time": int(time.time()) + 5}
+    assert slack_events.accept_event(slack_db, body) == slack_events.DISCONNECTED

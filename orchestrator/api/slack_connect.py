@@ -19,7 +19,6 @@ from sqlalchemy.orm import Session
 
 from api.dashboards_common import committing_work, refuse_key_credential
 from channels.slack_app import oauth
-from channels.slack_app.audit import record_connect
 from channels.slack_app.connections import SavedConnection, SlackTeamTaken, save_connection
 from channels.slack_app.state import SlackStateError, consume_state, issue_state
 from config import config
@@ -85,12 +84,8 @@ def start_slack_connect(
 
 
 def _save(db: Session, ctx: RequestContext, install: oauth.SlackInstall) -> SavedConnection:
-    """Saves the connection and its audit record."""
-    user_pk = resolve_user_pk(db, ctx)
-    saved = save_connection(db, ctx.workspace_id, install, user_pk)
-    record_connect(db, ctx.workspace_id, user_pk, saved.channel_id, team_id=saved.team_id,
-                   reconnected=saved.reconnected)
-    return saved
+    """Saves the connection and its audit record, for the signed-in person."""
+    return save_connection(db, ctx.workspace_id, install, resolve_user_pk(db, ctx))
 
 
 @router.post("/callback", dependencies=GATES)

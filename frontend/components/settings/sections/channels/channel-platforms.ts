@@ -44,7 +44,7 @@ export function offersReconnect(platform: ChannelPlatform | undefined, channel: 
 
 /** PRD-314: whether the app was removed in Slack, so there is no connection left to test. */
 export function removedInSlack(channel: ConnectedChannel): boolean {
-  return channel.reconnect && channel.state === 'not_connected'
+  return Boolean(channel.reconnect && channel.state === 'not_connected')
 }
 
 /** A stored channel's platform name, for a platform the server no longer serves. */
