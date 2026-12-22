@@ -94,6 +94,28 @@ const PROJECTIONS = {
   projected_by_provider: [],
 }
 
+/** `FinishedWorkCost` (frontend/hooks/use-work-cost.ts). */
+function finished(count: number, each: number): JsonObject {
+  return { finished: count, finished_on_plan: 0, ended_cost_usd: Number((count * each).toFixed(2)), cost_per_finished_usd: each }
+}
+
+/** `WorkCostData`: the outcomes add up to the page's total. */
+const WORK_COST = {
+  period: '30d', total_cost_usd: TOTAL_COST, tasks: finished(60, 0.42), missions: finished(12, 1.9), playbook_runs: finished(48, 0.35),
+  failed_cost_usd: 6.4, failed_tokens: 900_000, wasted_spend_pct: 6.6,
+  outcomes: [
+    { outcome: 'finished', pieces: 120, cost_usd: 64.8, tokens: 12_000_000, plan_tokens: 0 },
+    { outcome: 'failed', pieces: 9, cost_usd: 6.4, tokens: 900_000, plan_tokens: 0 },
+    { outcome: 'other', pieces: null, cost_usd: 25.2, tokens: 5_300_000, plan_tokens: 0 },
+  ],
+  playbooks: many(10, (index) => ({
+    recipe_id: index + 1, name: `Playbook ${index + 1}`, runs: 5, success_runs: 4, failed_runs: 1, plan_runs: 0,
+    total_cost_usd: costAt(index), cost_per_success_usd: Number((costAt(index) / 4).toFixed(4)), failed_cost_usd: 0.4,
+    failed_plan_runs: 0, tokens: 90_000,
+  })),
+  playbooks_total: 12,
+}
+
 const CREDITS = { total_credits: 100, total_usage: 41 }
 const KEY_USE = { limit: null, limit_remaining: null, usage_daily: 0.4, usage_weekly: 2.9, usage_monthly: 11.2, is_free_tier: false, rate_limit: {} }
 
@@ -102,6 +124,7 @@ export async function answerCosts(page: Page): Promise<void> {
   await answerRead(page, `${LLM}/usage`, usage)
   await answerRead(page, `${LLM}/costs/daily-by-model`, DAILY)
   await answerRead(page, `${LLM}/projections`, PROJECTIONS)
+  await answerRead(page, '/api/kpi/roi-summary', WORK_COST)
   await answerRead(page, `${LLM}/openrouter/credits`, CREDITS)
   await answerRead(page, `${LLM}/openrouter/key-info`, KEY_USE)
 }
