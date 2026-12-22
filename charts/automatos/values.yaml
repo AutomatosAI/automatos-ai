@@ -270,12 +270,13 @@ api:
     tag: ""            # defaults to the chart's appVersion
     digest: ""         # sha256:<64 hex>; wins over the tag
     pullPolicy: ""     # empty: Always for a moving tag, IfNotPresent otherwise
-  # Keep ONE replica for now: the in-process schedulers (heartbeats, Playbook
-  # schedules, the reconciler) use a per-container lock, so a second replica would
-  # run every scheduled job twice.
+  # More than one needs a data volume the replicas can share: api.data.accessModes
+  # [ReadWriteMany] below, set at install. One replica at a time runs the schedules
+  # (heartbeats, Playbooks), and another takes over when it goes. The README's "More than
+  # one API replica" lists what each replica keeps to itself.
   replicas: 1
-  # uvicorn worker processes per pod. Prefer more pods over more workers once the
-  # schedulers can run on several replicas.
+  # uvicorn worker processes per pod. More pods, each with one worker, also survive the
+  # loss of a machine.
   uvicornWorkers: 1
   # A read-only root file system (PRD-280 US-104), so the running container cannot change
   # its own image. The chart mounts an emptyDir, emptied when the pod is replaced, at each

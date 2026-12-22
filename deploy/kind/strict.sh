@@ -14,6 +14,9 @@
 #                                      the memory store as uid 1000 on a read-only root,
 #                                      requiring the key the API sends, and its writes,
 #                                      snapshots and deletes, through the API's pod
+#   deploy/kind/strict.sh replicas     the API raised to two replicas on the one data volume:
+#                                      each reads the other's files, one runs the schedules,
+#                                      and the other takes over once that one is killed
 #   deploy/kind/strict.sh enterprise   the enterprise edition rendered with the lane's values
 #                                      and strict-enterprise-values.yaml: every pod of it
 #                                      against "restricted" and its read-only roots, as `check`
@@ -54,6 +57,12 @@ POD_SPECS="$ROOT/scripts/ci/chart_pod_specs.py"
 # (deploy/kind/strict-workspaces.yaml). Group 1000, the pods' group, may write it.
 KIND_NODE="${CLUSTER:-automatos-ci}-control-plane"
 SHARED_FOLDER=/var/lib/automatos-ci/workspaces
+# The folder behind the API's data volume (deploy/kind/strict-api-data.yaml), and the lock that
+# makes one replica the scheduler (orchestrator/core/jobs/leadership.py's SCHEDULER_LOCK_KEY).
+API_DATA_FOLDER=/var/lib/automatos-ci/api-data
+SCHEDULER_LOCK_KEY=2760000001
+# PostgreSQL drops a holder that vanished within a minute; a killed pod's lock is free at once.
+TAKEOVER_TIMEOUT_S=120
 # The pods the probe namespace must see, and admit.
 EXPECTED_PODS=("$RELEASE-api" "$RELEASE-frontend" "$RELEASE-worker" "$RELEASE-migrate" "$RELEASE-qdrant")
 # Each running component's namespace.
@@ -181,6 +190,13 @@ prepare_workspaces() {
     kubectl apply -f "$ROOT/deploy/kind/strict-workspaces.yaml" >/dev/null
 }
 
+# The API's data volume as storage every replica can mount: one folder on the node, group 1000's.
+prepare_api_data() {
+    log "The API's data volume: $API_DATA_FOLDER on $KIND_NODE, ReadWriteMany"
+    docker exec "$KIND_NODE" sh -c "mkdir -p '$API_DATA_FOLDER' && chown 0:1000 '$API_DATA_FOLDER' && chmod 2770 '$API_DATA_FOLDER'"
+    kubectl apply -f "$ROOT/deploy/kind/strict-api-data.yaml" >/dev/null
+}
+
 cmd_prepare() {
     local pg_password redis_password
     pg_password="$(openssl rand -hex 16)"
@@ -188,6 +204,7 @@ cmd_prepare() {
     prepare_datastores "$pg_password" "$redis_password"
     prepare_namespaces "$pg_password" "$redis_password"
     prepare_workspaces
+    prepare_api_data
     # The kubelet pulls the digest-pinned datastores itself, so allow for the pull.
     kubectl -n "$STORES_NS" rollout status deploy/postgres --timeout=300s
     kubectl -n "$STORES_NS" rollout status deploy/redis --timeout=180s
@@ -369,6 +386,100 @@ cmd_check() {
     log "Every check passed"
 }
 
+# The API's running pods: "<pod IP> <pod name>", one per line.
+api_pods() {
+    kubectl -n "$NS" get pods -l app.kubernetes.io/component=api --field-selector=status.phase=Running \
+        -o jsonpath='{range .items[*]}{.status.podIP}{" "}{.metadata.name}{"\n"}{end}'
+}
+
+# The pod whose session holds the scheduler lock, by its address in PostgreSQL; empty when none does.
+scheduler_pod() {
+    local address
+    address="$(kubectl -n "$STORES_NS" exec deploy/postgres -- psql -U postgres -d orchestrator_db -Atc \
+        "SELECT host(a.client_addr) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid
+         WHERE l.locktype = 'advisory' AND l.granted AND l.classid = 0 AND l.objid = $SCHEDULER_LOCK_KEY")" || return 0
+    [ -n "$address" ] || return 0
+    api_pods | awk -v address="$address" '$1 == address { print $2 }'
+}
+
+# Each of the two folders the API keeps files in, written by one replica and read by the other.
+check_shared_files() {  # WRITER READER
+    local failures=0 setting stamp seen
+    for setting in DOCUMENT_UPLOAD_DIR DOCUMENT_STORAGE_DIR; do
+        stamp="replica-$(openssl rand -hex 8)"
+        kubectl -n "$NS" exec "$1" -- sh -c "mkdir -p \"\$$setting\" && echo '$stamp' > \"\$$setting/.replica-probe\"" || true
+        seen="$(kubectl -n "$NS" exec "$2" -- sh -c "cat \"\$$setting/.replica-probe\"" 2>&1)" || true
+        if [ "$seen" = "$stamp" ]; then
+            echo "  ✓ $setting: $2 reads what $1 wrote"
+        else
+            echo "  ✗ $setting: $2 reads '$seen', not what $1 wrote"; failures=$((failures + 1))
+        fi
+        kubectl -n "$NS" exec "$1" -- sh -c "rm -f \"\$$setting/.replica-probe\"" >/dev/null 2>&1 || true
+    done
+    return "$failures"
+}
+
+# From a pod's log: it took the lock and started the scheduled services. Reads the log to its end:
+# with pipefail, a grep that stops at the first match would fail kubectl, and the check with it.
+runs_the_scheduler() {  # POD
+    kubectl -n "$NS" logs "$1" | grep 'this process holds the scheduler lock and runs the scheduler' >/dev/null
+}
+
+# The holder started the scheduled services; the other waits, and started none.
+check_one_scheduler() {  # HOLDER OTHER
+    local failures=0
+    if runs_the_scheduler "$1"; then
+        echo "  ✓ $1: runs the schedules"
+    else
+        echo "  ✗ $1: holds the lock, and its log does not say it runs the scheduler"; failures=$((failures + 1))
+    fi
+    if runs_the_scheduler "$2"; then
+        echo "  ✗ $2: runs the schedules too"; failures=$((failures + 1))
+    else
+        echo "  ✓ $2: waits to take over"
+    fi
+    return "$failures"
+}
+
+# Kills the holder and waits for a replica that is not it to hold the lock and start the schedules.
+check_takeover() {  # HOLDER
+    local started=$SECONDS holder=""
+    kubectl -n "$NS" delete pod "$1" --grace-period=0 --force >/dev/null 2>&1
+    while [ $((SECONDS - started)) -lt "$TAKEOVER_TIMEOUT_S" ]; do
+        holder="$(scheduler_pod)"
+        if [ -n "$holder" ] && [ "$holder" != "$1" ] && runs_the_scheduler "$holder"; then
+            echo "  ✓ $holder: runs the schedules $((SECONDS - started)) s after $1 was killed"
+            return 0
+        fi
+        sleep 1
+    done
+    echo "  ✗ no replica runs the schedules ${TAKEOVER_TIMEOUT_S} s after $1 was killed (the lock's holder: '${holder:-none}')"
+    return 1
+}
+
+cmd_replicas() {
+    local failures=0 holder other
+    log "The API raised to two replicas"
+    helm upgrade "$RELEASE" "$ROOT/charts/automatos" -n "$NS" \
+        -f "$ROOT/deploy/kind/strict-values.yaml" --set api.replicas=2 --wait --timeout 15m
+    kubectl -n "$NS" rollout status "deploy/$RELEASE-api" --timeout=300s
+    holder="$(scheduler_pod)"
+    other="$(api_pods | awk -v holder="$holder" '$2 != holder { print $2 }' | head -n 1)"
+    [ -n "$holder" ] && [ -n "$other" ] || { log "Not two API pods with one holding the scheduler lock: $(api_pods)"; return 1; }
+    log "Two replicas, one data volume, one scheduler"
+    check_shared_files "$holder" "$other" || failures=$((failures + $?))
+    check_shared_files "$other" "$holder" || failures=$((failures + $?))
+    check_one_scheduler "$holder" "$other" || failures=$((failures + $?))
+    log "The replica that runs the schedules is killed"
+    check_takeover "$holder" || failures=$((failures + $?))
+    kubectl -n "$NS" rollout status "deploy/$RELEASE-api" --timeout=300s || failures=$((failures + 1))
+    [ "$failures" -eq 0 ] || {
+        kubectl -n "$NS" logs -l app.kubernetes.io/component=api --prefix --tail=80 || true
+        log "$failures replica check(s) failed"; return 1
+    }
+    log "Every replica check passed (one node: the loss of a machine is not shown here)"
+}
+
 # The enterprise edition's objects, rendered (hooks included) with the lane's values and the
 # enterprise values over them, as kubectl's JSON. Nothing is installed.
 enterprise_objects() {
@@ -466,7 +577,8 @@ case "${1:-}" in
     prepare) cmd_prepare ;;
     install) cmd_install ;;
     check) cmd_check ;;
+    replicas) cmd_replicas ;;
     enterprise) cmd_enterprise ;;
     diagnostics) cmd_diagnostics ;;
-    *) sed -n '2,44p' "$0"; exit 2 ;;
+    *) sed -n '2,47p' "$0"; exit 2 ;;
 esac

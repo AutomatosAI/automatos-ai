@@ -62,6 +62,19 @@ def test_a_holder_whose_connection_dies_loses_the_lock_and_another_takes_it(lock
     assert second.held() is True
 
 
+def test_the_server_checks_the_holders_connection_too(locks):
+    """A machine that dies sends no goodbye: PostgreSQL's own keepalive frees its lock, in about a minute."""
+    lock = locks()
+    assert lock.try_acquire()
+    shown = {name: lock._conn.execute(text(f"SHOW tcp_keepalives_{name}")).scalar() for name in ("idle", "interval", "count")}
+    assert shown == {"idle": "30", "interval": "10", "count": "3"}
+
+
+def test_a_server_that_refuses_the_keepalive_settings_still_gives_the_lock(locks, monkeypatch):
+    monkeypatch.setattr(leadership, "_SERVER_KEEPALIVE", (text("SET no_such_setting = 1"),))
+    assert locks().try_acquire() is True
+
+
 class _FakeLock:
     """Answers ``held`` and ``try_acquire`` from a script of whether this process holds the lock."""
 

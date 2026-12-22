@@ -5,7 +5,8 @@ the ``/tmp`` file lock, which held within one container only.
 
 * **The lock is only as good as its connection.** A session lock goes quietly when its connection
   drops (a failover, an idle timeout), and a pooler in transaction mode can't hold one. So it's
-  held on a dedicated connection, outside the app's pool, with TCP keepalive (``SchedulerLock``).
+  held on a dedicated connection, outside the app's pool, with TCP keepalive on both sides
+  (``SchedulerLock``): the server's own frees the lock of a machine that died without a word.
 * **Checked, and given back.** Every ``SCHEDULER_LEADER_CHECK_SECONDS`` the holder checks its
   connection. When the lock is gone it pauses the scheduler, so it stops ticking until it holds
   the lock again; a waiting process tries the lock as often, and starts the scheduled services
@@ -26,6 +27,10 @@ logger = logging.getLogger(__name__)
 
 SCHEDULER_LOCK_KEY = 2_760_000_001  # one fixed advisory-lock key: PRD-276's scheduler
 KEEPALIVE = {"keepalives": 1, "keepalives_idle": 30, "keepalives_interval": 10, "keepalives_count": 3}
+# The server's side of the same check. When the holder's machine dies, no packet tells PostgreSQL, and
+# it keeps the lock until its own keepalive gives up: two hours by default on Linux. With these, a minute.
+_SERVER_KEEPALIVE = tuple(text(statement) for statement in (
+    "SET tcp_keepalives_idle = 30", "SET tcp_keepalives_interval = 10", "SET tcp_keepalives_count = 3"))
 _TRY = text("SELECT pg_try_advisory_lock(:key)")
 _ALIVE = text("SELECT 1")
 _UNLOCK = text("SELECT pg_advisory_unlock(:key)")
@@ -48,7 +53,19 @@ class SchedulerLock:
         if self._engine is None:
             # Secured like every other connection to the app's database (PRD-278 W3).
             self._engine = create_app_engine(self._url, poolclass=NullPool, connect_args=KEEPALIVE)
-        return self._engine.connect().execution_options(isolation_level="AUTOCOMMIT")
+        conn = self._engine.connect().execution_options(isolation_level="AUTOCOMMIT")
+        self._keep_alive_on_the_server(conn)
+        return conn
+
+    @staticmethod
+    def _keep_alive_on_the_server(conn: Any) -> None:
+        """Best effort: a server that refuses the settings still gives the lock, freed more slowly."""
+        try:
+            for statement in _SERVER_KEEPALIVE:
+                conn.execute(statement)
+        except Exception:  # noqa: BLE001 — logged; the lock works without them
+            logger.warning("[scheduler] could not set the server's keepalive on the scheduler lock's connection",
+                           exc_info=True)
 
     def try_acquire(self) -> bool:
         """Takes the lock if no other session holds it; True when this one now does."""
