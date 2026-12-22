@@ -7,6 +7,7 @@ the reason, and the Playbook runs again from step 1 when the limit allows it, on
   tick) starts it again by itself.
 * It already changed something (a message sent, a record written): running it again would do that twice, so the
   owner is asked, as when a step asks them (``services.playbook_owner_ask``), and their answer runs it.
+* A limit stopped the run before it, too: the owner is asked, or it would be started and stopped in every period.
 * A website visitor started it: it fails with the reason. Nobody is there to wait for it.
 
 Either way the run counts as waiting: the repeated-failure breaker skips it and its Watch follows the next run.
@@ -25,10 +26,10 @@ from sqlalchemy.orm import Session
 from core.services.ticket_reasons import PLAYBOOK_SPEND_HOLD_KEY
 from services import playbook_owner_ask as owner_ask
 from services.budgets.holds import stop_reason
+from services.budgets.stopped_work import RUN_AGAIN, STOPPED_BEFORE, one_more_stop, stopped_too_often, stops_of
 
 logger = logging.getLogger(__name__)
 
-RUN_AGAIN = "Run it again"
 ASK_TO_RUN_AGAIN = "{reason}\n\nShould this Playbook run again when the limit allows it?"
 RERUN_NOTE = "The spending limit allows work again: the Playbook runs again from step 1 ({run})."
 
@@ -57,10 +58,13 @@ async def hold_run(db: Session, *, execution: Any, recipe: Any, step_result: Dic
         await fail(db, execution.execution_id, reason, step_results=step_results)
         return
     changes, sessions = owner_ask.changes_so_far(db, step_results, step_result.get("order"), step_calls)
-    if changes or sessions:
+    again = stopped_too_often(stops_of(execution.execution_metadata))
+    execution.execution_metadata = one_more_stop(execution.execution_metadata)
+    if changes or sessions or again:
+        asked = f"{reason} {STOPPED_BEFORE}" if again else reason
         await owner_ask.ask_owner_or_fail(
             db, execution=execution, recipe=recipe, step_result=step_result, step_results=step_results,
-            ask={"question": ASK_TO_RUN_AGAIN.format(reason=reason), "options": [RUN_AGAIN]}, step_calls=step_calls,
+            ask={"question": ASK_TO_RUN_AGAIN.format(reason=asked), "options": [RUN_AGAIN]}, step_calls=step_calls,
             fail=fail)
         return
     if not _hold(db, execution, recipe, step_result.get("order"), reason, step_results):

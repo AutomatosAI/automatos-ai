@@ -168,6 +168,8 @@ describe('NeedsYouWidget', () => {
           mission_number: '#0356', mission_title: 'Mission: January club box', opens: 'mission', at: null, why: 'over_budget' },
         { ticket_id: 1838, number: '#0458', title: 'Mission: Christmas list', agent_name: null, mission_id: 'run-458',
           mission_number: '#0458', mission_title: 'Mission: Christmas list', opens: 'mission', at: null, why: 'out_of_credit' },
+        { ticket_id: 1840, number: '#0460', title: 'Mission: Easter menu', agent_name: null, mission_id: 'run-460',
+          mission_number: '#0460', mission_title: 'Mission: Easter menu', opens: 'mission', at: null, why: 'limit_asks' },
       ],
     })
     render(<NeedsYouWidget />)
@@ -177,6 +179,7 @@ describe('NeedsYouWidget', () => {
     expect(row('#0356 · Mission: January club box')).toHaveAttribute('href', '/missions/run-356')
     expect(row('#0356 · Mission: January club box')).toHaveTextContent('Paused at its budget: raise it or resume')
     expect(row('#0458 · Mission: Christmas list')).toHaveTextContent('Paused: the AI credit ran out. Top up, then resume')
+    expect(row('#0460 · Mission: Easter menu')).toHaveTextContent('Paused: the spending limit stopped a step part-way. Resume or cancel')
   })
 
   it('says how many more a family has than it lists', () => {

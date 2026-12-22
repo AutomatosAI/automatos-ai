@@ -89,8 +89,10 @@ STUCK_MISSION_ENDED = "mission_ended"    # a step whose mission ended without it
 STUCK_STEP_FAILED = "step_failed"        # a step that failed its mission's check while the mission ran on
 STUCK_OVER_BUDGET = "over_budget"        # a mission paused at its budget: raise it, or resume
 STUCK_OUT_OF_CREDIT = "out_of_credit"    # a mission paused when the AI credit ran out: top up, then resume
+STUCK_LIMIT_ASKS = "limit_asks"          # a mission the spending limit stopped at a step a person restarts (PRD-307)
 # The stuck rows whose decision is their mission's: they open the mission.
-MISSION_DECIDES = frozenset({STUCK_MISSION_ENDED, STUCK_STEP_FAILED, STUCK_OVER_BUDGET, STUCK_OUT_OF_CREDIT})
+MISSION_DECIDES = frozenset({STUCK_MISSION_ENDED, STUCK_STEP_FAILED, STUCK_OVER_BUDGET, STUCK_OUT_OF_CREDIT,
+                             STUCK_LIMIT_ASKS})
 # What a row opens (F293): the ticket in the board's viewer, or its mission.
 OPENS_TICKET = "ticket"
 OPENS_MISSION = "mission"
@@ -198,6 +200,7 @@ _STUCK_ROWS = text("""
            CASE WHEN bt.source_type = 'orchestration_task' AND r.state = ANY(:ended) THEN :why_mission_ended
                 WHEN bt.source_type = 'orchestration_task' THEN :why_step_failed
                 WHEN bt.source_type = 'orchestration' AND r.stop_reason = :credit_pause THEN :why_out_of_credit
+                WHEN bt.source_type = 'orchestration' AND r.stop_reason = :limit_pause THEN :why_limit_asks
                 WHEN bt.source_type = 'orchestration' THEN :why_over_budget
                 WHEN bt.blocked_reason = :no_host_line OR starts_with(bt.blocked_reason, :no_cli_host_prefix)
                   THEN :why_no_host
@@ -300,21 +303,24 @@ def stuck_tickets(db: Session, workspace_id: Any, *, limit: int) -> Tuple[int, L
         "why_no_host": STUCK_NO_HOST, "why_no_agent": STUCK_NO_AGENT,
         "why_not_picked_up": STUCK_NOT_PICKED_UP, "why_mission_ended": STUCK_MISSION_ENDED,
         "why_step_failed": STUCK_STEP_FAILED, "why_over_budget": STUCK_OVER_BUDGET,
-        "why_out_of_credit": STUCK_OUT_OF_CREDIT, **_mission_states(),
+        "why_out_of_credit": STUCK_OUT_OF_CREDIT, "why_limit_asks": STUCK_LIMIT_ASKS, **_mission_states(),
     }).all()
     return (int(found[0].of_all) if found else 0), found
 
 
 def _mission_states() -> Dict[str, Any]:
     """The mission and step states the stuck rows are read by: a failed step, a
-    paused mission, and the two pauses only the owner can lift (its budget, the AI
-    credit). A mission paused for the owner's check of a step is counted by that
-    step; one the owner paused, by nobody."""
+    paused mission, and the pauses only the owner can lift (its budget, the AI
+    credit, a step the spending limit stopped that may repeat work).
+    A mission paused for the owner's check of a step is counted by that step; one the
+    owner paused, by nobody."""
     from core.models.orchestration_enums import RunState, StopReason, TaskState
 
     return {"failed_step": TaskState.FAILED.value, "paused": RunState.PAUSED.value,
-            "owner_pauses": [StopReason.BUDGET_EXHAUSTED.value, StopReason.OUT_OF_CREDIT.value],
-            "credit_pause": StopReason.OUT_OF_CREDIT.value}
+            "owner_pauses": [StopReason.BUDGET_EXHAUSTED.value, StopReason.OUT_OF_CREDIT.value,
+                             StopReason.SPENDING_LIMIT_ASKS.value],
+            "credit_pause": StopReason.OUT_OF_CREDIT.value,
+            "limit_pause": StopReason.SPENDING_LIMIT_ASKS.value}
 
 
 def _ended_states() -> List[str]:

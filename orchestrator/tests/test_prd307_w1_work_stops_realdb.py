@@ -6,7 +6,9 @@ Each lane's own code runs, with a real ``LLMManager`` whose workspace is at its 
 * ``execute_with_prompt`` (what ``/execute`` runs) answers an error with the code, never a success;
 * ``chat_with_agent`` over MCP answers a failure with the sentence;
 * a board ticket waits with the reason, whether the limit was reached before it started or while it ran, and goes
-  back to Assigned once the limit allows it, not before.
+  back to Assigned once the limit allows it, not before;
+* one stopped after it changed something, with no record of what it did, or for the second time asks its owner, and
+  only their answer starts it again.
 """
 from __future__ import annotations
 
@@ -22,8 +24,9 @@ import tests.test_prd285_w1_tools_said_out_loud as agent_runs
 import tests.test_prd299_w2_key_chats_with_an_agent as mcp_chats
 from consumers.chatbot.turn_errors import TurnFailed, describe_turn_error
 from core import context_guard
-from core.services.ticket_reasons import SPEND_CEILING, SPEND_HOLD_KEY, blocked_code
+from core.services.ticket_reasons import QUESTION, SPEND_CEILING, SPEND_HOLD_KEY, blocked_code
 from services.budgets.errors import BUDGET_EXCEEDED_CODE, BudgetExceededError
+from services.budgets.stopped_work import CALLS_KEY, CANNOT_TELL, LIMIT_STOPS_KEY, RUN_AGAIN, STOPPED_BEFORE
 from tests import helpers_prd307 as h
 from tests.helpers_prd299 import mint_server_key, tool_text
 from tests.test_a_turn_that_did_not_answer_is_a_marker import (  # noqa: F401 — _chat_budgets is a fixture
@@ -83,6 +86,7 @@ def test_an_agent_run_answers_an_error_with_the_code(ws, monkeypatch):
     result = agent_runs._run(monkeypatch, h.manager(ws, provider), [])
     assert (result["status"], result["error_code"]) == ("error", BUDGET_EXCEEDED_CODE)
     assert REACHED in result["error"] and provider.calls == 0
+    assert result[CALLS_KEY] == [], "it called nothing, so it may start again by itself"
 
 
 # ── a chat over MCP ─────────────────────────────────────────────────────────
@@ -197,11 +201,106 @@ def test_a_ticket_at_the_limit_waits_without_starting_and_comes_back_when_it_is_
     assert (row.status, row.blocked_reason) == ("assigned", None) and SPEND_HOLD_KEY not in row.runtime_ref
 
 
-def test_a_ticket_the_limit_stops_while_it_runs_waits_and_is_not_failed(new_session, ticket, monkeypatch):
+READ = {"action": "platform_list_tasks", "success": True}
+SENT = {"action": "SLACK_SEND_MESSAGE", "success": True}
+
+
+def _stopped(*calls, recorded=True):
+    result = {"status": "error", "error": f"This workspace's {REACHED}.", "error_code": BUDGET_EXCEEDED_CODE}
+    return {**result, CALLS_KEY: list(calls)} if recorded else result
+
+
+def _start_again(new_session, ticket):
+    """The dispatcher claims the ticket again, as the same run for the test."""
+    s = new_session()
+    s.execute(text("UPDATE board_tasks SET status = 'in_progress' WHERE id = :id"), {"id": ticket.id})
+    s.commit()
+    s.close()
+
+
+@pytest.fixture
+def questions(new_session, ticket, monkeypatch):
+    """The questions on the ticket. Nobody's bell rings."""
+    async def quiet(*_args, **_kwargs):
+        return None
+
+    monkeypatch.setattr("modules.tools.discovery.handlers_asks._tell_the_owner", quiet)
+
+    def read():
+        s = new_session()
+        try:
+            return s.execute(text("SELECT id, question_md, status FROM approval_grants WHERE workspace_id = "
+                                  "CAST(:w AS uuid) AND subject_id = :id AND kind = 'question'"),
+                             {"w": str(ticket.ws), "id": str(ticket.id)}).fetchall()
+        finally:
+            s.close()
+
+    yield read
+    s = new_session.sweep()
+    s.execute(text("DELETE FROM approval_grants WHERE workspace_id = CAST(:w AS uuid)"), {"w": str(ticket.ws)})
+    s.commit()
+    s.close()
+
+
+def test_a_ticket_stopped_before_it_changed_anything_waits_and_comes_back(new_session, ticket, questions, monkeypatch):
     h.set_limit(new_session, ticket.ws, daily=5)  # under it when the run starts
-    stopped = {"status": "error", "error": f"This workspace's {REACHED}.", "error_code": BUDGET_EXCEEDED_CODE}
-    assert len(_launch(monkeypatch, ticket, stopped)) == 1
-    assert _is_held(_row(new_session, ticket))
+    assert len(_launch(monkeypatch, ticket, _stopped(READ))) == 1
+    row = _row(new_session, ticket)
+    assert _is_held(row) and row.runtime_ref[LIMIT_STOPS_KEY] == 1
+    assert questions() == [] and _release(new_session, ticket) is True
+
+
+@pytest.mark.parametrize("answer, said", [(_stopped(READ, SENT), "SLACK_SEND_MESSAGE"),
+                                          (_stopped(recorded=False), CANNOT_TELL)])
+def test_a_ticket_that_may_repeat_work_asks_its_owner_and_never_comes_back_by_itself(
+        new_session, ticket, questions, monkeypatch, answer, said):
+    h.set_limit(new_session, ticket.ws, daily=5)
+    _launch(monkeypatch, ticket, answer)
+    (question,) = questions()
+    row = _row(new_session, ticket)
+    assert REACHED in question.question_md and said in question.question_md and question.status == "pending"
+    assert (row.status, blocked_code(row)) == ("blocked", QUESTION) and SPEND_HOLD_KEY not in row.runtime_ref
+    assert _release(new_session, ticket) is False
+    assert _row(new_session, ticket).status == "blocked"
+
+
+def test_a_ticket_the_limit_stops_twice_asks_its_owner(new_session, ticket, questions, monkeypatch):
+    h.set_limit(new_session, ticket.ws, daily=5)
+    _launch(monkeypatch, ticket, _stopped(READ))
+    assert _release(new_session, ticket) is True
+    _start_again(new_session, ticket)
+
+    _launch(monkeypatch, ticket, _stopped(READ))
+
+    assert STOPPED_BEFORE in questions()[0].question_md
+    assert _release(new_session, ticket) is False
+
+
+def test_a_ticket_whose_owner_cannot_be_asked_is_blocked_with_the_reason(new_session, ticket, questions, monkeypatch):
+    async def broken(*_args, **_kwargs):
+        raise RuntimeError("the question could not be written")
+
+    monkeypatch.setattr("modules.tools.discovery.handlers_asks.stage_question", broken)
+    h.set_limit(new_session, ticket.ws, daily=5)
+    _launch(monkeypatch, ticket, _stopped(SENT))
+    row = _row(new_session, ticket)
+    assert row.status == "blocked" and "SLACK_SEND_MESSAGE" in row.blocked_reason and questions() == []
+    assert SPEND_HOLD_KEY not in row.runtime_ref and row.runtime_ref[LIMIT_STOPS_KEY] == 1
+    assert _release(new_session, ticket) is False
+
+
+def test_the_owners_answer_starts_the_ticket_again(new_session, ticket, questions, monkeypatch):
+    from api.approval_grants import apply_question_answer
+    from core.models.approval_grants import ApprovalGrant
+
+    monkeypatch.setattr("api.approval_grants._confirm_answer_into_chat", lambda *_a, **_k: None)
+    h.set_limit(new_session, ticket.ws, daily=5)
+    _launch(monkeypatch, ticket, _stopped(SENT))
+    s = new_session()
+    grant = s.query(ApprovalGrant).filter(ApprovalGrant.id == questions()[0].id).one()
+    outcome = asyncio.run(apply_question_answer(s, grant, answer_text=RUN_AGAIN, answered_by="owner"))
+    s.close()
+    assert outcome.resumed is True and _row(new_session, ticket).status == "assigned"
 
 
 def test_a_run_that_was_replaced_holds_nothing(new_session, ticket, monkeypatch):

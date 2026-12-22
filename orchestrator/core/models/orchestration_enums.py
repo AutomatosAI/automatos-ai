@@ -207,6 +207,7 @@ class StopReason(str, Enum):
     STALLED = "stalled"                        # PRD-164 S4: joiner halt — loop without progress, replans exhausted
     OUT_OF_CREDIT = "out_of_credit"            # F247: paused (never failed) when the AI credit ran out; Resume carries on
     SPENDING_LIMIT = "spending_limit"          # PRD-307: paused at the workspace's spending limit; it resumes by itself
+    SPENDING_LIMIT_ASKS = "spending_limit_asks"  # PRD-307: the limit stopped a step a person must restart: Resume
 
 
 # ---------------------------------------------------------------------------

@@ -1,7 +1,8 @@
 """PRD-307 Wave 1 (§10.3 item 8): a Mission, a Playbook run and a heartbeat at the workspace's spending limit.
 
 * A Mission's step goes back to the queue with its attempt unspent and the Mission pauses with the reason. It carries
-  on by itself once the limit allows it. One being planned waits, and one a person paused is left alone.
+  on by itself once the limit allows it, unless the step may have changed something or was stopped before: then a
+  person resumes it. One being planned waits, and one a person paused is left alone.
 * A Playbook run ends at the step the limit stopped, whatever that step does about errors. Its card waits and the
   Playbook runs again on the same card; a run that already changed something asks its owner first; a visitor's fails.
 * A heartbeat is skipped with the reason, and one stopped part-way is an error, never a check that ran.
@@ -24,6 +25,7 @@ from core.security.surface import WIDGET, turn_surface
 from core.services.ticket_reasons import PLAYBOOK_SPEND_HOLD_KEY
 from modules.coordination import limit_pause
 from services.budgets.errors import BUDGET_EXCEEDED_CODE, BudgetExceededError
+from services.budgets.stopped_work import CALLS_KEY, CANNOT_TELL, LIMIT_STOPS_KEY, STOPPED_BEFORE
 from services.watch_service import WatchService
 from tests import helpers_playbook_run as playbook_runs
 from tests import helpers_prd307 as h
@@ -44,12 +46,22 @@ def _nothing_known():
 
 # ── Missions ────────────────────────────────────────────────────────────────
 
-def _the_step_stops(mission, step):  # noqa: F811 — a fixture's value
+READ = {"action": "platform_list_tasks", "success": True}
+SENT = {"action": "SLACK_SEND_MESSAGE", "success": True}
+
+
+def _the_step_stops(mission, step, calls=(READ,)):  # noqa: F811 — a fixture's value
     from modules.coordination.dispatcher import MissionDispatcher
 
+    result = {"status": "error", "error": SENTENCE, "error_code": BUDGET_EXCEEDED_CODE}
     MissionDispatcher.record_task_completion(
-        mission.db, step, {"status": "error", "error": SENTENCE, "error_code": BUDGET_EXCEEDED_CODE})
+        mission.db, step, result if calls is None else {**result, CALLS_KEY: list(calls)})
     mission.db.flush()
+
+
+def _limit_raised(mission):  # noqa: F811
+    h.limit_on(mission.db, mission.run.workspace_id, daily=5)
+    asyncio.run(limit_pause.resume_after_limit(mission.db))
 
 
 def _stands(run):
@@ -77,6 +89,49 @@ def test_the_mission_carries_on_by_itself_once_the_limit_is_raised_and_not_befor
     asyncio.run(limit_pause.resume_after_limit(mission.db))
     assert _stands(mission.run) == (RunState.RUNNING.value, None, None)
     assert mission.steps[0].state == TaskState.QUEUED.value
+
+
+@pytest.mark.parametrize("calls, said", [((READ, SENT), "SLACK_SEND_MESSAGE"),
+                                         (({**SENT, "success": None},), "SLACK_SEND_MESSAGE"),
+                                         (None, CANNOT_TELL)])
+def test_a_step_that_may_repeat_work_waits_for_a_person_to_resume(mission, calls, said):  # noqa: F811
+    from services.needs_you import STUCK_LIMIT_ASKS, stuck_tickets
+
+    first, _second = mission.steps
+    _the_step_stops(mission, first, calls)
+    assert (first.state, first.attempt_number) == (TaskState.QUEUED.value, 0)
+    assert mission.run.stop_reason == StopReason.SPENDING_LIMIT_ASKS.value
+    assert SENTENCE in mission.run.stop_detail and said in mission.run.stop_detail
+    assert "Press Resume" in mission.run.stop_detail
+
+    _limit_raised(mission)
+    assert mission.run.state == RunState.PAUSED.value, "it never resumes by itself"
+    _count, stuck = stuck_tickets(mission.db, mission.run.workspace_id, limit=10)
+    assert [(row.id, row.why) for row in stuck] == [(mission.card.id, STUCK_LIMIT_ASKS)]
+
+
+def test_a_second_step_that_may_repeat_work_makes_a_waiting_mission_a_persons(mission):  # noqa: F811
+    first, second = mission.steps
+    _the_step_stops(mission, first)
+    _the_step_stops(mission, second, (SENT,))
+    assert mission.run.stop_reason == StopReason.SPENDING_LIMIT_ASKS.value
+    assert "SLACK_SEND_MESSAGE" in mission.card.blocked_reason
+    _limit_raised(mission)
+    assert mission.run.state == RunState.PAUSED.value
+
+
+def test_a_step_the_limit_stops_twice_waits_for_a_person(mission):  # noqa: F811
+    step = mission.steps[0]
+    _the_step_stops(mission, step)
+    _limit_raised(mission)
+    assert mission.run.state == RunState.RUNNING.value
+    step.state = TaskState.RUNNING.value
+    mission.db.flush()
+
+    _the_step_stops(mission, step)
+
+    assert mission.run.stop_reason == StopReason.SPENDING_LIMIT_ASKS.value
+    assert STOPPED_BEFORE in mission.run.stop_detail
 
 
 def test_a_mission_a_person_paused_stays_paused(mission):  # noqa: F811
@@ -185,7 +240,7 @@ def stopped(db_session, seed_workspace, bells, said):  # noqa: F811 — fixtures
     async def fail(_db, execution_id, reason, **_kwargs):
         failed.append((execution_id, reason))
 
-    def stop(step_calls=()):
+    def stop(step_calls=(), run=run):
         step = {"order": 1, "status": "failed", "agent_id": None, "agent_name": "STOCK", "tool_calls_summary": []}
         asyncio.run(playbook_holds.hold_run(
             db_session, execution=run, recipe=recipe, step_result=step, reason=SENTENCE, step_results=[step],
@@ -228,6 +283,24 @@ def test_a_run_that_already_changed_something_asks_its_owner(stopped):
     assert stopped.card.status == "blocked" and PLAYBOOK_SPEND_HOLD_KEY not in (stopped.card.runtime_ref or {})
     h.limit_on(stopped.db, stopped.ws, daily=5)
     assert stopped.release() == []  # theirs to answer
+
+
+def test_a_run_the_limit_stops_for_the_second_time_asks_its_owner(stopped):
+    """It changed nothing either time, but it costs more than the limit leaves for it."""
+    stopped.stop()
+    h.limit_on(stopped.db, stopped.ws, daily=5)
+    (rerun,) = stopped.release()
+    again = stopped.db.query(RecipeExecution).filter(RecipeExecution.execution_id == rerun.execution_id).one()
+    assert again.execution_metadata[LIMIT_STOPS_KEY] == 1
+
+    stopped.stop(run=again)
+
+    stopped.db.refresh(stopped.card)
+    question = stopped.db.query(ApprovalGrant).filter(ApprovalGrant.subject_type == "board_task",
+                                                      ApprovalGrant.subject_id == str(stopped.card.id)).one()
+    assert STOPPED_BEFORE in question.question_md
+    assert stopped.card.status == "blocked" and PLAYBOOK_SPEND_HOLD_KEY not in (stopped.card.runtime_ref or {})
+    assert stopped.release() == []
 
 
 def test_a_visitors_run_fails_with_the_reason(stopped):

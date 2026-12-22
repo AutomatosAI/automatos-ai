@@ -2138,8 +2138,10 @@ def _launch_task_execution(
                 attachment_ids=attachment_ids,  # PRD-127
             )
 
-            if stopped_by_limit(exec_result):  # PRD-307: it waits with the reason; it did not fail
-                _park_over_budget(db, task_id, str(exec_result.get("error") or ""), run_id=run_id)
+            if stopped_by_limit(exec_result):  # PRD-307: it waits, or a person decides; it did not fail
+                from services.budgets.ticket_holds import hold_ticket
+
+                await hold_ticket(db, task_id, exec_result, run_id=run_id, park=_park_over_budget)
                 return
 
             # PRD-234 S1a: ONE completion writer for both runtimes (an API run
