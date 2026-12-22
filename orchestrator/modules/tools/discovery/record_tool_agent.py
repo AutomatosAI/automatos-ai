@@ -32,6 +32,7 @@ RECORD_TOOLS = frozenset({
 AGENT_SCOPED_TOOLS = frozenset({
     "platform_show_dashboard_tile",
     "platform_list_datasources",
+    "platform_propose_change",  # PRD-316: a change is kept with the agent that asked for it
 })
 CALLING_AGENT_KEY = "calling_agent_id"
 AGENT_PARAM = "_agent_id"

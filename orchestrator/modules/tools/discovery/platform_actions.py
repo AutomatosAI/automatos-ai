@@ -76,6 +76,7 @@ from .actions_proactive import register_proactive_actions  # PRD-268 US-C03b: a 
 from .actions_brief import register_brief_actions  # PRD-268 US-C19d: the person's brief, in any chat
 from .actions_follow_ups import register_follow_up_actions  # PRD-268 US-C11c: Auto's follow-ups, chat only
 from .actions_replies import register_replies_actions  # PRD-268 US-C12a: reply chips, chat only
+from .actions_changes import register_change_actions  # PRD-316: a change a person signs
 from .actions_interview import register_interview_actions  # PRD-306: several decisions at once, as a card
 from .actions_room_asks import register_room_ask_actions  # PRD-289 Wave 2: agents ask agents, in a room
 from .actions_rooms import register_room_actions  # PRD-312 US-312-02: open a room from /chat
@@ -187,6 +188,7 @@ def register_all_actions(registry: ActionRegistry) -> None:
     register_mission_resume_action(registry)  # F247: left actions_missions.py
     register_governance_actions(registry)
     _register_asking_actions(registry)  # PRD-225/229: ask_human, ask_orchestrator; PRD-268: suggest_next_step
+    register_change_actions(registry)  # PRD-316: platform_propose_change
     register_harness_actions(registry)
     register_graph_actions(registry)
     register_codegraph_actions(registry)  # PRD-165 S4: codegraph as an agent capability
