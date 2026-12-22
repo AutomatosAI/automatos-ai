@@ -58,7 +58,7 @@ NOT_COUNTED = "The question could not be asked just now, so nothing was asked. T
 
 
 def _owner_reason_for(why: str) -> str:
-    if why == NOT_FOUND or why.startswith("No ticket") or "no ticket" in why.lower():
+    if why == NOT_FOUND or why.startswith("No ticket "):
         return "that board task wasn't found in this workspace"
     if why == NEEDS_TASKS_WRITE:
         return "this API key doesn't have permission to update board tasks"

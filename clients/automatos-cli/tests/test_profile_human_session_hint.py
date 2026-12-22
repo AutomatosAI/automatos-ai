@@ -94,3 +94,18 @@ def test_explicit_unknown_profile_without_human_session_keeps_not_found_error(tm
     msg = str(exc_info.value)
     assert "Profile 'ghost' not found" in msg
     assert "automatos profile list" in msg
+
+
+def test_malformed_sessions_container_falls_back_cleanly_without_crashing(tmp_path):
+    cfg_path = tmp_path / "config.toml"
+    sess_path = default_session_path(config_path=cfg_path, env={})
+    sess_path.write_text('{"sessions": [1]}\n', encoding="utf-8")
+    sess_path.chmod(0o600)
+
+    with pytest.raises(ConfigError) as missing_prof:
+        resolve_connection(profile_flag="ghost", config_path=cfg_path, env={})
+    assert "Profile 'ghost' not found" in str(missing_prof.value)
+
+    with pytest.raises(ConfigError) as missing_url:
+        resolve_connection(config_path=cfg_path, env={})
+    assert "No Automatos URL configured" in str(missing_url.value)

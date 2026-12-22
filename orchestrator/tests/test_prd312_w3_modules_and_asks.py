@@ -437,7 +437,7 @@ class TestAskHumanSchemaAndOwnerReason:
     def test_server_key_ask_refusal_includes_owner_reason(self):
         from core.security.surface import SERVER_KEY, turn_surface
         from modules.tools.discovery.handlers_asks import ask_human
-        from modules.tools.execution.owner_reasons import OWNER_REASON
+        from modules.tools.execution.owner_reasons import OWNER_REASON, SENT_WRONG
 
         with turn_surface(SERVER_KEY, ("board:read",), key="sdk:1"):
             res = asyncio.run(
@@ -446,3 +446,16 @@ class TestAskHumanSchemaAndOwnerReason:
         assert res["success"] is False
         assert res["parked"] is False
         assert isinstance(res.get(OWNER_REASON), str) and "permission" in res[OWNER_REASON]
+
+        # Literal "no ticket" input must be classified as SENT_WRONG, not "not found".
+        bad_ref = asyncio.run(
+            ask_human(MagicMock(), uuid4(), {"subject_type": "board_task", "subject_id": "no ticket", "question": "Q?"})
+        )
+        assert bad_ref["success"] is False
+        assert bad_ref[OWNER_REASON] == SENT_WRONG
+        with turn_surface(SERVER_KEY, ("tasks:write",), key="sdk:1"):
+            key_bad_ref = asyncio.run(
+                ask_human(MagicMock(), uuid4(), {"subject_type": "board_task", "subject_id": "no ticket", "question": "Q?"})
+            )
+        assert key_bad_ref["success"] is False
+        assert key_bad_ref[OWNER_REASON] == SENT_WRONG

@@ -79,7 +79,7 @@ def asks_by_ticket_number(handler: Handler) -> Handler:
         if error:
             reason = (
                 "that board task wasn't found in this workspace"
-                if error.startswith("No ticket") or "no ticket" in error.lower()
+                if error.startswith("No ticket ")
                 else SENT_WRONG
             )
             return {"success": False, "error": error, OWNER_REASON: reason}

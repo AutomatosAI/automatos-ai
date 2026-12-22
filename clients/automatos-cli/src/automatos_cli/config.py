@@ -251,7 +251,7 @@ def _human_session_names(env: Mapping[str, str], config_path: Optional[Path] = N
 
         sess_path = default_session_path(config_path=config_path, env=env)
         return sorted(load_sessions(sess_path, env=env).keys())
-    except (ConfigError, OSError, ValueError):
+    except (ConfigError, OSError, ValueError, TypeError, AttributeError):
         return []
 
 
