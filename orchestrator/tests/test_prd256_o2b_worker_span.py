@@ -129,6 +129,8 @@ def test_the_api_and_the_worker_are_one_trace(traced_worker, monkeypatch, tmp_pa
 
     async def run():
         async with worker_server(monkeypatch, tmp_path) as (base, _):
+            # #1113: allowlist the ephemeral loopback worker port for traceparent propagation.
+            monkeypatch.setattr(otel.config, "WORKER_INTERNAL_URL", base, raising=False)
             with trace.get_tracer("api").start_as_current_span("GET /api/workspaces/{workspace_id}/files",
                                                                kind=SpanKind.SERVER) as api:
                 async with httpx.AsyncClient() as client:

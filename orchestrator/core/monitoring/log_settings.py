@@ -41,7 +41,18 @@ LOG_LEVELS = {
 }
 DEFAULT_LOG_LEVEL = "INFO"
 
+TRUTHY_VALUES = ("1", "true", "yes", "on")
+
 UNUSABLE = "{name} is not one of {allowed}: using {default}."
+DEBUG_REFUSED = (
+    "LOG_LEVEL=DEBUG is refused outside local edition: using INFO "
+    "(set ALLOW_DEBUG_LOGS=true to override)."
+)
+
+
+def is_truthy(raw: Optional[str]) -> bool:
+    """True when ``raw`` is one of ``TRUTHY_VALUES``, ignoring case and surrounding spaces."""
+    return (raw or "").strip().lower() in TRUTHY_VALUES
 
 
 def _format_of(raw: Optional[str]) -> Optional[str]:
@@ -66,6 +77,24 @@ def log_level(raw: Optional[str]) -> int:
     return LOG_LEVELS[_level_name_of(raw) or DEFAULT_LOG_LEVEL]
 
 
+def debug_allowed(edition: Optional[str], allow_debug: bool) -> bool:
+    """True when ``DEBUG`` logging is permitted for ``edition`` (fails closed on ``None``)."""
+    return bool(allow_debug) or (isinstance(edition, str) and edition.strip().lower() == "local")
+
+
+def effective_log_level(
+    raw: Optional[str],
+    *,
+    edition: Optional[str] = "",
+    allow_debug: bool = False,
+) -> Tuple[int, Optional[str]]:
+    """The effective ``logging`` level for ``raw`` and a warning when ``DEBUG`` is refused."""
+    resolved = log_level(raw)
+    if resolved == logging.DEBUG and not debug_allowed(edition, allow_debug):
+        return logging.INFO, DEBUG_REFUSED
+    return resolved, None
+
+
 def unusable(format_raw: Optional[str], level_raw: Optional[str]) -> Tuple[str, ...]:
     """The warning for each of the two settings that holds a value logging cannot use."""
     warnings = []
@@ -79,6 +108,7 @@ def unusable(format_raw: Optional[str], level_raw: Optional[str]) -> Tuple[str, 
 
 
 __all__ = [
-    "DEFAULT_LOG_FORMAT", "DEFAULT_LOG_LEVEL", "LOG_FORMATS", "LOG_FORMAT_JSON", "LOG_FORMAT_TEXT",
-    "LOG_LEVELS", "UNUSABLE", "log_format", "log_level", "unusable",
+    "DEBUG_REFUSED", "DEFAULT_LOG_FORMAT", "DEFAULT_LOG_LEVEL", "LOG_FORMATS", "LOG_FORMAT_JSON",
+    "LOG_FORMAT_TEXT", "LOG_LEVELS", "TRUTHY_VALUES", "UNUSABLE", "debug_allowed",
+    "effective_log_level", "is_truthy", "log_format", "log_level", "unusable",
 ]

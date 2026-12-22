@@ -31,11 +31,18 @@ def json_formatter() -> JsonLineFormatter:
 
 
 class LevelFilter(logging.Filter):
-    """A handler filter passing records at ``LOG_LEVEL`` and above (INFO for an unusable value)."""
+    """A handler filter passing records at ``LOG_LEVEL`` and above (INFO for an unusable value,
+    or when ``DEBUG`` is refused outside ``local`` without ``ALLOW_DEBUG_LOGS``)."""
 
     def __init__(self) -> None:
         super().__init__()
-        self.level = log_settings.log_level(_setting("LOG_LEVEL"))
+        edition = _setting("AUTH_EDITION").strip().lower() or "saas"
+        allow_debug = log_settings.is_truthy(_setting("ALLOW_DEBUG_LOGS"))
+        # Discard warning here: dictConfig builds filters before handlers attach, so logging would
+        # emit plain text via lastResort and break JSON-only output; the app's setup_logging logs it.
+        self.level, _ = log_settings.effective_log_level(
+            _setting("LOG_LEVEL"), edition=edition, allow_debug=allow_debug,
+        )
 
     def filter(self, record: logging.LogRecord) -> bool:
         return record.levelno >= self.level

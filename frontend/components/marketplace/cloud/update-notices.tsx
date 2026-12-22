@@ -26,11 +26,12 @@
  * rendered as text.
  */
 import { useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { toast } from 'sonner'
 
 import { Button } from '@/components/ui/button'
 import { useWorkspace } from '@/components/workspace-provider'
-import { useCloudUpdates } from '@/hooks/use-cloud-items'
+import { cloudItemsKeys, useCloudUpdates } from '@/hooks/use-cloud-items'
 import { useInstallMarketplaceItem } from '@/hooks/use-marketplace-api'
 import { useInstallPlaybookFromMarketplace } from '@/hooks/use-playbook-api'
 import type { CloudInstallCall } from '@/lib/marketplace/cloud-install-call'
@@ -44,7 +45,7 @@ import {
 } from './item-copy'
 
 /** Opens a notice's review in the layer; its Add (none for a plugin) resolves true once the new copy is added. */
-export type ReviewUpdate = (call: CloudInstallCall, add?: () => Promise<boolean>) => void
+export type ReviewUpdate = (call: CloudInstallCall, add?: (reviewToken?: string) => Promise<boolean>) => void
 
 /** One viewer's dismissal of one plugin update, by the workspace, the plugin and the revision it moved to. */
 export const DISMISSED_KEY_PREFIX = 'automatos:cloud-update-dismissed:'
@@ -78,17 +79,25 @@ function playbookAdded(name: string, answer: unknown): void {
     .forEach((warning) => toast(INSTALL_WARNING, { description: warning }))
 }
 
+function isStaleDisclosureError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false
+  const { status, body } = error as { status?: unknown; body?: unknown }
+  if (status !== 403 || !isJson(body)) return false
+  return isJson(body.detail) && body.detail.code === 'cloud_disclosure_required'
+}
+
 /**
  * Adds a new copy of a Cloud agent or Playbook through its normal install hook, which the gate lets through
- * once; true once it is added. The agent hook reports its own outcome; a Playbook's is reported here. Both hooks
- * read the notices again once the copy is added.
+ * once; true closes the dialog (added, or a 403 stale disclosure that must be reviewed afresh). Both hooks
+ * read the notices again once the copy is added; any failure invalidates the cached disclosure token.
  */
-function useAddNewCopy(): (update: CloudUpdate) => Promise<boolean> {
+function useAddNewCopy(): (update: CloudUpdate, reviewToken?: string) => Promise<boolean> {
+  const queryClient = useQueryClient()
   const installAgent = useInstallMarketplaceItem()
   const installPlaybook = useInstallPlaybookFromMarketplace()
-  return async (update) => {
+  return async (update, reviewToken) => {
     const id = Number(update.cloudId)
-    allowNext(update.kind, id)
+    allowNext(update.kind, id, reviewToken)
     try {
       if (update.kind === 'agent') await installAgent.mutateAsync(id)
       else playbookAdded(update.name, await installPlaybook.mutateAsync(id))
@@ -96,6 +105,11 @@ function useAddNewCopy(): (update: CloudUpdate) => Promise<boolean> {
     } catch (error) {
       const description = error instanceof Error && error.message ? error.message : undefined
       if (update.kind !== 'agent') toast.error(PLAYBOOK_COPY_FAILED, { description })
+      await queryClient.invalidateQueries({ queryKey: cloudItemsKeys.disclosure(update.kind, id) })
+      if (isStaleDisclosureError(error)) {
+        await queryClient.invalidateQueries({ queryKey: cloudItemsKeys.updatesRoot() })
+        return true
+      }
       return false
     }
   }
@@ -142,7 +156,7 @@ export function CloudUpdateNotices({ onReview }: { onReview: ReviewUpdate }) {
 
   const review = (update: CloudUpdate) => {
     const call = { kind: update.kind, key: update.cloudId }
-    onReview(call, update.kind === 'plugin' ? undefined : () => addNewCopy(update))
+    onReview(call, update.kind === 'plugin' ? undefined : (reviewToken) => addNewCopy(update, reviewToken))
   }
   const dismiss = (update: CloudUpdate) => {
     const key = dismissedKey(workspaceId, update)

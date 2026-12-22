@@ -960,7 +960,7 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
     # traceparent/tracestate (PRD-256 O2a): a browser that starts a trace can continue it here.
     allow_headers=["Content-Type", "Authorization", "X-API-Key", "X-Workspace-ID", "X-Request-ID",
-                   "traceparent", "tracestate"],
+                   "X-Automatos-Cloud-Review-Token", "traceparent", "tracestate"],
     expose_headers=["X-Request-ID", "X-Routing-Agent-ID", "X-Routing-Confidence", "X-Routing-Type", "X-Routing-Reasoning", "X-Routing-Request-ID", *ROOM_HEADERS],
 )
 

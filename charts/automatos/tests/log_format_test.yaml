@@ -90,3 +90,22 @@ tests:
       - contains:
           path: spec.template.spec.containers[0].env
           content: {name: LOG_FORMAT, value: ""}
+  - it: gives the worker no ALLOW_DEBUG_LOGS while it is unset
+    template: templates/worker.yaml
+    documentIndex: 0
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ALLOW_DEBUG_LOGS}
+          any: true
+  - it: passes ALLOW_DEBUG_LOGS to the worker when set
+    template: templates/worker.yaml
+    documentIndex: 0
+    set:
+      config:
+        ALLOW_DEBUG_LOGS: "true"
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content: {name: ALLOW_DEBUG_LOGS, value: "true"}
+          count: 1

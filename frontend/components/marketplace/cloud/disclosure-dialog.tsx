@@ -39,8 +39,8 @@ interface CloudDisclosureDialogProps {
   /** The key its install takes: an agent's or a Playbook's id, a package's slug, a plugin's uuid. */
   id: CloudItemKey
   open: boolean
-  /** Called once per press; while a promise it returns is pending, Add stays pressed. None: no Add. */
-  onAdd?: () => void | Promise<unknown>
+  /** Called once per press with the disclosure's review token; while a promise it returns is pending, Add stays pressed. None: no Add. */
+  onAdd?: (reviewToken?: string) => void | Promise<unknown>
   onClose: () => void
 }
 
@@ -81,17 +81,25 @@ function DisclosureHead({ disclosure }: { disclosure: CloudDisclosure }) {
   )
 }
 
-function AddButton({ onAdd }: { onAdd: () => void | Promise<unknown> }) {
+function AddButton({
+  onAdd,
+  reviewToken,
+  disabled = false,
+}: {
+  onAdd: (reviewToken?: string) => void | Promise<unknown>
+  reviewToken?: string
+  disabled?: boolean
+}) {
   const [adding, setAdding] = useState(false)
   const add = () => {
-    if (adding) return
+    if (adding || disabled) return
     setAdding(true)
-    const settled: unknown = onAdd()
+    const settled: unknown = onAdd(reviewToken)
     // An install the layer awaits: Add can be pressed again once it ends (the layer reports a failure).
     if (settled instanceof Promise) settled.then(() => setAdding(false), () => setAdding(false))
   }
   return (
-    <Button onClick={add} disabled={adding} data-testid="cloud-disclosure-add">
+    <Button onClick={add} disabled={adding || disabled} data-testid="cloud-disclosure-add">
       <Download className="mr-2 h-4 w-4" aria-hidden />
       {adding ? ADDING : ADD_TO_WORKSPACE}
     </Button>
@@ -108,11 +116,16 @@ function DisclosureBody({ disclosure }: { disclosure: CloudDisclosure }) {
 }
 
 /** Close, then Add when there is a disclosure to add; divided from the sections above it when they show. */
-function DisclosureFooter({ divided, onAdd, onClose }: { divided: boolean } & Omit<StateProps, 'kind' | 'id'>) {
+function DisclosureFooter({
+  divided,
+  reviewToken,
+  onAdd,
+  onClose,
+}: { divided: boolean; reviewToken?: string } & Omit<StateProps, 'kind' | 'id'>) {
   return (
     <DialogFooter className={divided ? DIVIDED_FOOTER : undefined}>
       <CloseButton onClose={onClose} />
-      {onAdd && <AddButton onAdd={onAdd} />}
+      {onAdd && <AddButton onAdd={onAdd} reviewToken={reviewToken} disabled={!reviewToken} />}
     </DialogFooter>
   )
 }
@@ -127,7 +140,7 @@ function DisclosureState({ kind, id, onAdd, onClose }: StateProps) {
   return (
     <>
       {shown ? <DisclosureBody disclosure={shown} /> : <DisclosureMessage kind={kind} failed={!loading} />}
-      <DisclosureFooter divided={!!shown} onAdd={shown ? onAdd : undefined} onClose={onClose} />
+      <DisclosureFooter divided={!!shown} reviewToken={shown?.reviewToken} onAdd={shown ? onAdd : undefined} onClose={onClose} />
     </>
   )
 }
