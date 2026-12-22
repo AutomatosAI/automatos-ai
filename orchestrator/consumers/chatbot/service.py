@@ -72,6 +72,7 @@ from core.security.memory_audience import memory_reader, reader_for_agent_id
 # Async-native entries: the chat hot path must never bridge the narrowing
 # embed through a helper thread (freezes the event loop for its duration).
 from modules.tools.tool_router import get_tools_for_agent_async
+from services.budgets.errors import SpendingStop
 from services.dashboards.held import HELD_DASHBOARD_KEY  # PRD-300: the change waiting on the open dashboard
 from services.dashboards.turn_drafts import NO_DRAFTS, TURN_DRAFTS_KEY, drafts_after  # PRD-300: drafts this turn
 from services.page_context import (
@@ -1791,6 +1792,8 @@ class StreamingChatService:
                 return await _note_round(_governor_track(await agent_runtime.llm_manager.generate_response(
                     messages=messages, tools=tools, on_delta=_on_delta,
                 )))
+            except SpendingStop:  # PRD-307: the workspace's limit; a shorter prompt is refused the same
+                raise
             except Exception as llm_err:
                 logger.warning(
                     f"LLM call failed in tool loop, attempting recovery: {llm_err}"

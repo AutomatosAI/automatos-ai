@@ -33,6 +33,7 @@ from core.services.prompt_registry import live_prompt
 from modules.coordination.agent_matcher import CANONICAL_ROLES, _compute_skill_match
 from modules.coordination.dispatch_contract import DISPATCH_CONTRACT_FRAGMENT
 from modules.coordination.templates import match_template, render_template
+from services.budgets.errors import SpendingStop
 from services.orchestration_deps import (
     CyclicDependencyError,
     DependencyResolver,
@@ -625,6 +626,8 @@ async def _plan_attempt(llm: Any, messages: List[Dict[str, str]], call: _PlanCal
     """One answer, read and checked: (tasks, deps, []) or ([], [], what was wrong)."""
     try:
         response = await llm.generate_response(messages)
+    except SpendingStop:  # PRD-307: the workspace's limit; asking again spends nothing and answers nothing
+        raise
     except Exception:  # noqa: BLE001 — logged; the next attempt asks again
         logger.exception("MissionPlanner.%s: LLM call failed on attempt %d", call.operation, attempt)
         return [], [], [LLM_CALL_FAILED_ERROR]

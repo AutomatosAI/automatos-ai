@@ -14,12 +14,16 @@ to the queue with the attempt unspent. Its mission pauses, with the reason on it
 card. A paused mission is never ticked, so nothing re-plans or halts, and Resume
 carries on from that step once the credit is topped up. The owner's one notice of the
 outage is the bell's (F197).
+
+PRD-307: a step the workspace's own spending limit stopped is held the same way, with the limit's sentence as the
+reason; ``modules.coordination.limit_pause`` resumes that mission by itself once the limit allows it.
 """
 from __future__ import annotations
 
 import functools
 import logging
-from typing import Any, Callable, Dict
+from dataclasses import dataclass
+from typing import Any, Callable, Dict, Optional
 
 from sqlalchemy.orm import Session
 
@@ -28,20 +32,48 @@ logger = logging.getLogger(__name__)
 PAUSED_TEXT = ("Paused: the AI provider's account ran out of credit. Nothing is lost: top up the provider "
                "account, then press Resume to carry on from the step it stopped at.")
 QUEUED_AGAIN = "Out of AI credit: queued again with its attempt unspent; the mission is paused"
+QUEUED_AT_LIMIT = "At the workspace's spending limit: queued again with its attempt unspent; the mission is paused"
+
+
+@dataclass(frozen=True)
+class _Stop:
+    """Why a step stopped before its work could fail: what its mission's pause and the step's own record say."""
+
+    reason: str
+    detail: str
+    step_detail: str
+    queued: str
+    paused: str
+
+
+def _stop_of(result: Any) -> Optional[_Stop]:
+    from core.llm.credit import OUT_OF_CREDIT_TEXT
+    from core.models.orchestration_enums import StopReason
+    from modules.coordination.limit_pause import PAUSE_EVENT
+    from services.budgets.errors import stopped_by_limit
+
+    if stopped_by_limit(result):
+        said = str(result.get("error") or PAUSE_EVENT)
+        return _Stop(StopReason.SPENDING_LIMIT.value, said, said, QUEUED_AT_LIMIT, PAUSE_EVENT)
+    if ran_out_of_credit(result):
+        return _Stop(StopReason.OUT_OF_CREDIT.value, PAUSED_TEXT, OUT_OF_CREDIT_TEXT, QUEUED_AGAIN,
+                     "Out of AI credit: mission paused")
+    return None
 
 
 def pauses_when_credit_runs_out(record: Callable[..., None]) -> Callable[..., None]:
-    """Wrap ``MissionDispatcher.record_task_completion``. A step that stopped for credit
-    goes back to the queue unspent and pauses its mission; any other result is recorded
+    """Wrap ``MissionDispatcher.record_task_completion``. A step that stopped for credit, or at the
+    workspace's spending limit, goes back to the queue unspent and pauses its mission; any other result is recorded
     as before."""
     @functools.wraps(record)
     def wrapped(db: Session, task: Any, result: Dict[str, Any]) -> None:
-        if not ran_out_of_credit(result):
+        stop = _stop_of(result)
+        if stop is None:
             return record(db, task, result)
         from services.orchestration_board_bridge import sync_board_status
 
-        _queue_again(db, task)
-        _pause(db, task)
+        _queue_again(db, task, stop)
+        _pause(db, task, stop)
         sync_board_status(db, task)
         return None
     return wrapped
@@ -55,32 +87,31 @@ def ran_out_of_credit(result: Any) -> bool:
     return isinstance(result, dict) and result.get("status") != "success" and is_out_of_credit(result.get("error"))
 
 
-def _queue_again(db: Session, task: Any) -> None:
-    """Back to the queue with its attempt unspent: the credit stopped it, not the step."""
-    from core.llm.credit import OUT_OF_CREDIT_TEXT
+def _queue_again(db: Session, task: Any, stop: _Stop) -> None:
+    """Back to the queue with its attempt unspent: the money stopped it, not the step."""
     from core.models.orchestration_enums import ActorType, TaskState
     from services.orchestration_state import transition_task
 
     agent_id = task.assigned_agent_id
     task.assigned_agent_id = None
-    task.failure_detail = OUT_OF_CREDIT_TEXT
+    task.failure_detail = stop.step_detail
     transition_task(db=db, task=task, new_state=TaskState.QUEUED, actor_type=ActorType.AGENT,
-                    actor_id=str(agent_id or "unknown"), reason=QUEUED_AGAIN)
+                    actor_id=str(agent_id or "unknown"), reason=stop.queued)
 
 
-def _pause(db: Session, task: Any) -> None:
+def _pause(db: Session, task: Any, stop: _Stop) -> None:
     """Pause the step's mission, once: a second step stopped by the same outage finds it paused."""
     from core.models.orchestration import OrchestrationRun
-    from core.models.orchestration_enums import ActorType, RunState, StopReason
+    from core.models.orchestration_enums import ActorType, RunState
     from services.orchestration_state import transition_run
 
     run = db.query(OrchestrationRun).filter(OrchestrationRun.id == task.run_id).first()
     if run is None or run.state != RunState.RUNNING.value:
         return
     transition_run(db=db, run=run, new_state=RunState.PAUSED, actor_type=ActorType.COORDINATOR,
-                   actor_id="dispatcher", reason="Out of AI credit: mission paused",
-                   stop_reason=StopReason.OUT_OF_CREDIT.value, stop_detail=PAUSED_TEXT)
-    logger.warning("[coordinator] run %s paused: the AI credit ran out (task %s queued again)", run.id, task.id)
+                   actor_id="dispatcher", reason=stop.paused,
+                   stop_reason=stop.reason, stop_detail=stop.detail)
+    logger.warning("[coordinator] run %s paused: %s (task %s queued again)", run.id, stop.reason, task.id)
 
 
 __all__ = ["PAUSED_TEXT", "pauses_when_credit_runs_out", "ran_out_of_credit"]
