@@ -374,11 +374,12 @@ async def telemetry_get_json_async(
         async with httpx.AsyncClient(follow_redirects=False, timeout=timeout) as client:
             req = build_pinned_request(client, "GET", full_url, target, headers=req_headers)
             async with client.stream(req.method, req.url, headers=req.headers, extensions=req.extensions) as resp:
-                return _parse_json_bytes(await _read_bounded_async(resp, cap))
+                raw = await _read_bounded_async(resp, cap)
     except TelemetryHttpError:
         raise
     except httpx.HTTPError as exc:
         raise TelemetryHttpError(f"Telemetry request failed: {exc.__class__.__name__}") from None
+    return await asyncio.to_thread(_parse_json_bytes, raw)  # up to the cap of JSON: parsed off the event loop
 
 
 def telemetry_get_json_sync(

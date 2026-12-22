@@ -10,6 +10,8 @@
   ``Retry-After``; after ``DASHBOARD_FEED_STOP_AFTER_FAILURES`` failures in a row a tool feed is stopped
   (``unavailable`` with its sentence, data kept, no next run), its managers are told once, a refresh runs it again,
   and a good run clears the failures. A telemetry 429's ``Retry-After`` reaches the outcome.
+* An app's answer is shaped off the event loop's thread, and one larger than ``DASHBOARD_FEED_MAX_ANSWER_BYTES``
+  is a failed run, never shaped; a telemetry answer is parsed and shaped off that thread too.
 
 Real Postgres, in a transaction rolled back at the end (``savepoint_session``); the executor is a fake.
 """
@@ -323,3 +325,116 @@ def test_a_retry_after_is_read_only_as_a_short_run_of_ascii_digits():
     assert said("\u0661\u0662\u0660") is None  # digits, but not ASCII ones
     assert said("1234567") is None and said("12a") is None and said("-5") is None
     assert said("999999") == http_client.RETRY_AFTER_MAX_SECONDS == EVERY_MAX_SECONDS
+
+
+# --------------------------------------------------------------------------- shaping, off the event loop and bounded
+
+
+def test_shaping_an_answer_runs_off_the_event_loops_thread(db, owner, shop, monkeypatch):
+    import threading
+
+    from services.dashboards import feed_run
+
+    dashboard_id = _due(db, owner, shop)
+    real, threads = feed_run.shaped_outcome, []
+
+    def recording(*args, **kwargs):
+        threads.append(threading.current_thread())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(feed_run, "shaped_outcome", recording)
+
+    asyncio.run(timer.run_tick(MOMENT, executor=r.FakeExecutor(answer=r.result_of(r.ORDERS)),
+                               db_work=r.inline_work(db)))
+
+    assert r.rows(db, dashboard_id)["orders_0"].status == "ok"
+    assert len(threads) == 1 and threads[0] is not threading.main_thread()
+
+
+def test_an_answer_over_the_cap_is_a_failed_run_and_is_never_shaped(db, owner, shop, monkeypatch):
+    from services.dashboards import feed_run
+
+    dashboard_id = _due(db, owner, shop)
+    row = r.rows(db, dashboard_id)["orders_0"]
+    row.data = dict(EARLIER)
+    db.commit()
+    monkeypatch.setattr(config, "DASHBOARD_FEED_MAX_ANSWER_BYTES", 16)
+
+    def never(*_args, **_kwargs):
+        raise AssertionError("an answer over the cap was shaped")
+
+    monkeypatch.setattr(feed_run, "shaped_outcome", never)
+
+    asyncio.run(timer.run_tick(MOMENT, executor=r.FakeExecutor(answer=r.result_of(r.ORDERS)),
+                               db_work=r.inline_work(db)))
+
+    row = r.rows(db, dashboard_id)["orders_0"]
+    assert (row.status, row.failures, row.data) == ("failed", 1, EARLIER)
+    assert "more than a feed shapes" in row.error
+    assert feed_run.answer_bytes({"a": [1, 2]}) == len('{"a":[1,2]}')
+
+
+
+INSTANT = b'{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[1,"4"]}]}}'
+
+
+def test_a_telemetry_answer_is_parsed_off_the_event_loops_thread(monkeypatch):
+    import threading
+
+    import httpx
+
+    from services.dashboards.telemetry import http_client
+
+    threads, real_parse, real_client = [], http_client._parse_json_bytes, httpx.AsyncClient
+
+    def parsing(raw):
+        threads.append(threading.current_thread())
+        return real_parse(raw)
+
+    def answering(**kwargs):
+        return real_client(transport=httpx.MockTransport(lambda _request: httpx.Response(200, content=INSTANT)),
+                           **kwargs)
+
+    async def resolved(_url):
+        return None
+
+    monkeypatch.setattr(http_client, "_parse_json_bytes", parsing)
+    monkeypatch.setattr(http_client, "resolve_telemetry_target_async", resolved)
+    monkeypatch.setattr(http_client, "build_pinned_request",
+                        lambda client, method, url, _target, headers: client.build_request(method, url,
+                                                                                           headers=headers))
+    monkeypatch.setattr(httpx, "AsyncClient", answering)
+
+    payload = asyncio.run(http_client.telemetry_get_json_async("https://prom.example.com", "/api/v1/query", []))
+
+    assert payload["status"] == "success"
+    assert len(threads) == 1 and threads[0] is not threading.main_thread()
+
+
+def test_a_telemetry_answer_is_shaped_off_the_event_loops_thread(monkeypatch):
+    import json
+    import threading
+    from types import SimpleNamespace
+
+    from services.dashboards.telemetry import adapters
+
+    threads, real_shape = [], adapters._shape_prometheus_instant
+
+    def shaping(*args, **kwargs):
+        threads.append(threading.current_thread())
+        return real_shape(*args, **kwargs)
+
+    async def answered(*_args, **_kwargs):
+        return json.loads(INSTANT)
+
+    monkeypatch.setattr(adapters, "_shape_prometheus_instant", shaping)
+    monkeypatch.setattr(adapters, "telemetry_get_json_async", answered)
+    monkeypatch.setattr(adapters, "build_auth_headers", lambda *_a, **_k: {})
+    target = SimpleNamespace(engine="prometheus", tenant_label="namespace", tenant_values=("shop",),
+                             auth_mode="none", credential=None, workspace_id="ws-1",
+                             base_url="https://prom.example.com")
+
+    data, _query = asyncio.run(adapters.query_datasource_async(target, query="up", shape_kind="value"))
+
+    assert data == {"value": 4.0}
+    assert len(threads) == 1 and threads[0] is not threading.main_thread()

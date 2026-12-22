@@ -2685,6 +2685,9 @@ class Config:
     DASHBOARD_FEED_TIMEOUT_SECONDS: int = int(os.getenv("DASHBOARD_FEED_TIMEOUT_SECONDS", "30"))
     # The most tool feeds the shown dashboards of one workspace may hold; a save past it is refused.
     DASHBOARD_TOOL_FEEDS_PER_WORKSPACE: int = int(os.getenv("DASHBOARD_TOOL_FEEDS_PER_WORKSPACE", "50"))
+    # The largest answer from an app a tool feed shapes, in bytes as JSON (default 5 MiB, as a telemetry
+    # response's cap); past it the run has failed with a sentence, and the shape is never applied.
+    DASHBOARD_FEED_MAX_ANSWER_BYTES: int = int(os.getenv("DASHBOARD_FEED_MAX_ANSWER_BYTES", str(5 * 1024 * 1024)))
     # The most trial runs of a feed one workspace may make in an hour.
     DASHBOARD_FEED_TRIES_PER_HOUR: int = int(os.getenv("DASHBOARD_FEED_TRIES_PER_HOUR", "60"))
     # How many tool feeds the feeds job runs at once in one tick, across workspaces, and of one workspace. Each run
