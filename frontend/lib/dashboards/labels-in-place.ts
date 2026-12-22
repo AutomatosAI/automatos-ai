@@ -40,3 +40,6 @@ export function partRemove(name: string): string {
 export function partAskAuto(name: string): string {
   return `Ask Auto about “${name}”`
 }
+/** Said while editing when someone saved a newer version since Edit was pressed: this change cannot be saved over it. */
+export const NEWER_WHILE_EDITING =
+  'Someone saved a newer version of this dashboard while you were changing it. Your change can’t be saved over theirs: discard it, then make it on the newest version.'

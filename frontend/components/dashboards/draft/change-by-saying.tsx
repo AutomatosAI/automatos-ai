@@ -39,6 +39,7 @@ import {
 import type { DashboardAnswer, DashboardData, PageMessage } from '@/lib/dashboards/types'
 import { flattenRows } from '@/lib/dashboards/width-edit'
 
+import { ReplaceHeldDialog } from '../chat-card/replace-held-dialog'
 import { barView, drawnMessages, type BarView } from './bar-view'
 import { DockBand } from './dock-band'
 import { Said } from './draft-parts'
@@ -49,7 +50,7 @@ import { TellAutoDock } from './tell-auto-dock'
 import { SaveRow, useSaveVersion } from './unsaved-change'
 import { useConnectedDatasources, useConnectedSources } from './use-connected-apps'
 import { useDraftFigures, type DraftFigures } from './use-draft-figures'
-import type { TellAuto } from './use-tell-auto'
+import { baseVersionOf, type TellAuto } from './use-tell-auto'
 import { WorkingSurface } from './working-surface'
 
 /** The dashboard being changed by hand: the editor, the change made by hand (null while there is none), and how to leave it. */
@@ -95,7 +96,7 @@ function useBarTile(tile: TileContextValue, tell: TellAuto, view: BarView): Tile
 
 function SaveDock({ answer, tell, figures, kept }: { answer: DashboardAnswer; tell: TellAuto; figures: DraftFigures; kept: number }) {
   const [asking, setAsking] = useState(false)
-  const saving = useSaveVersion(answer.dashboard.id, tell.saved)
+  const saving = useSaveVersion(answer.dashboard.id, tell.saved, baseVersionOf(tell.held, answer))
   const document = figures.answer?.document ?? null
   if (tell.held === null || (tell.sentences.open !== null && kept === 0)) return null
   return (
@@ -133,10 +134,7 @@ function HeldSurface({ figures, tell, answer, view, value }: { figures: DraftFig
 /** Sends a sentence: while the dashboard is changed by hand, it leaves the editor first, keeping the change made by hand. */
 function sendOf(tell: TellAuto, editing: ChangingByHand | null) {
   if (editing === null) return (sentence: string) => tell.send(sentence)
-  return (sentence: string) => {
-    editing.leave()
-    tell.send(sentence, editing.hand)
-  }
+  return (sentence: string) => tell.send(sentence, editing.hand, editing.leave)
 }
 
 export function ChangeBySaying(props: ChangeBySayingProps) {
@@ -186,6 +184,7 @@ export function ChangeBySaying(props: ChangeBySayingProps) {
         onSend={sendOf(tell, editing)}
         above={editing === null && <SaveDock answer={answer} tell={tell} figures={figures} kept={view.kept} />}
       />
+      <ReplaceHeldDialog open={tell.replacing.open} onKeep={tell.replacing.keep} onReplace={tell.replacing.replace} />
     </div>
   )
 }

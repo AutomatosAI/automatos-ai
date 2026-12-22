@@ -41,6 +41,8 @@ export interface SentencesInput {
   readonly held: HeldDraft | null
   /** The document drawn when nothing is held here: the shown version, or null for a new dashboard. */
   readonly base: PageMessage | null
+  /** The shown version a change is made from, held with each draft (`useHolding`); null for a new dashboard. */
+  readonly baseVersion?: string | null
   /**
    * The request for a sentence, the tiles attached to it, the chat it continues, the document it starts from, and the
    * document waiting unsaved before it (the held draft's, or null when only the shown version is drawn).
@@ -93,7 +95,7 @@ function touchedBy(end: TurnEnd, before: PageMessage | null): number {
 export function useSentences(input: SentencesInput): Sentences {
   const turn = useDescribeTurn()
   const field = useField()
-  const holding = useHolding(input.workspaceId)
+  const holding = useHolding(input.workspaceId, input.baseVersion ?? null)
   const [exchanges, setExchanges] = useState<readonly Exchange[]>([])
   const [chatId, setChatId] = useState<string | null>(null)
   const nextId = useRef(1)

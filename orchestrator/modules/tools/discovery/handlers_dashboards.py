@@ -227,6 +227,12 @@ def note_of(params: Mapping[str, Any]) -> Optional[str]:
     return note if isinstance(note, str) else None
 
 
+def base_version_of(params: Mapping[str, Any]) -> Optional[str]:
+    """The shown version the change was made from (``base_version``), or None when it is left out or empty."""
+    base = params.get("base_version")
+    return base.strip() or None if isinstance(base, str) else None
+
+
 def _stored(db: Session, caller: PageCaller, params: Mapping[str, Any]) -> Dict[str, Any]:
     """Make the dashboard (no id; marked as made by Auto when a person asked for it, else its key or agent is its
     maker) or save a version of it, through the service."""
@@ -236,7 +242,8 @@ def _stored(db: Session, caller: PageCaller, params: Mapping[str, Any]) -> Dict[
                            described_as=params.get("described_as"), audience=params.get("audience"),
                            note=note_of(params), made_by_auto=maker_of(caller) is None)
         return make_dashboard(db, caller, new)
-    return save_dashboard_version(db, caller, dashboard_id, params.get("document"), note_of(params))
+    return save_dashboard_version(db, caller, dashboard_id, params.get("document"), note_of(params),
+                                  base_version_of(params))
 
 
 def _saved_sentence(made: bool, waits: bool) -> str:
@@ -511,7 +518,8 @@ async def compose_dashboard_tool(db: Session, workspace_id: UUID, params: Dict[s
 __all__ = [
     "DOCUMENT_IS_DATA", "HANDED_OVER", "KEYS_HIDDEN", "NOT_CHANGED", "NOT_DRAFTED", "NOT_RUN_HERE", "NOT_SHOWN",
     "OUTLINES_ONLY", "SWITCHED_OFF", "answered_off_loop", "change_dashboard_tool", "compose_dashboard_tool",
-    "draft_dashboard_tool", "driving_caller", "id_of", "kept", "note_of", "outlined", "read_dashboard_tool",
+    "base_version_of", "draft_dashboard_tool", "driving_caller", "id_of", "kept", "note_of", "outlined",
+    "read_dashboard_tool",
     "reading_caller", "refusal", "save_dashboard_tool", "show_dashboard_tile_tool", "switched_off",
     "try_dashboard_feed_tool",
 ]

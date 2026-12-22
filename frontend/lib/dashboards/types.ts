@@ -134,6 +134,8 @@ export interface DashboardChange {
   readonly can_approve: boolean
   readonly waiting: WaitingVersion | null
   readonly document: PageMessage | null
+  /** The shown version's id (null while none is shown): what a save names as the version its change was made from. */
+  readonly shown_version: string | null
   readonly catalogue: string
 }
 

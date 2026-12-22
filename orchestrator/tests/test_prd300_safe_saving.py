@@ -1,0 +1,170 @@
+"""PRD-300 §5.13: a change made from a version that is no longer the newest is refused, never stored over it.
+
+* The read answers ``shown_version``, the shown version's id.
+* A save or a restore that names ``base_version``:
+  * is stored while that version is still the one shown;
+  * is refused with 409, naming who saved since, once someone saved a newer one, and stores nothing.
+* Where changes need approval, a save never withdraws another person's waiting version: 409, and it keeps waiting.
+  One's own waiting version is replaced, as before.
+* A save that names no base is stored as before.
+* The tools give and take the same field.
+
+Real Postgres, in a transaction rolled back at the end (``savepoint_session``).
+"""
+from __future__ import annotations
+
+import pytest
+
+from config import config
+from core.models.module_host import PAGE_SHOWN, PAGE_WAITING, PAGE_WITHDRAWN
+from modules.tools.discovery import dashboard_reads
+from modules.tools.discovery.handlers_dashboards import base_version_of
+from services.dashboards import access, base_version, tool_parameters
+from services.page_documents import store
+from tests import helpers_prd288_w1_modules as h
+from tests import helpers_prd300_dashboards as d
+from tests import helpers_prd300_feeds as f
+
+NEWER = d.document(heading="Shop, the newer cut")
+MINE = d.document(heading="Shop, my cut")
+
+
+@pytest.fixture
+def local_db(test_engine, monkeypatch):
+    monkeypatch.setattr(config, "AUTH_EDITION", "local")
+    monkeypatch.setattr(config, "DASHBOARDS_ENABLED", True)
+    session, finish = h.savepoint_session(test_engine)
+    yield session
+    finish()
+
+
+@pytest.fixture
+def approval_db(test_engine, monkeypatch):
+    monkeypatch.setattr(config, "AUTH_EDITION", "enterprise")
+    monkeypatch.setattr(config, "ENTERPRISE_CALLS_COMPOSIO", "true")
+    monkeypatch.setattr(config, "DASHBOARDS_ENABLED", True)
+    f.deny(monkeypatch)
+    session, finish = h.savepoint_session(test_engine)
+    yield session
+    finish()
+
+
+def _two_managers(db):
+    ws = h.workspace(db)
+    client_for = d.client_factory(db)
+    return ws, client_for(h.member(db, ws, "owner")[0]), client_for(h.member(db, ws, "admin")[0])
+
+
+def _rows(db, ws, dashboard_id):
+    db.expire_all()
+    return [(str(row.id), row.status) for row in store.history(db, access.dashboard_key(ws, dashboard_id))]
+
+
+def _save(client, dashboard_id, document, base=None):
+    body = {"document": document, **({"base_version": base} if base is not None else {})}
+    return client.put(d.url(dashboard_id, "/version"), json=body)
+
+
+def test_the_read_answers_the_shown_version(local_db):
+    ws, owner, _ = _two_managers(local_db)
+    made = d.make_one(owner)
+    shown = [row for row, status in _rows(local_db, ws, made["dashboard"]["id"]) if status == PAGE_SHOWN]
+    assert made["shown_version"] == shown[0]
+    assert owner.get(d.url(made["dashboard"]["id"])).json()["shown_version"] == shown[0]
+
+
+def test_a_save_from_the_shown_version_is_stored(local_db):
+    _, owner, _ = _two_managers(local_db)
+    made = d.make_one(owner)
+    saved = _save(owner, made["dashboard"]["id"], MINE, made["shown_version"])
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["shown_version"] != made["shown_version"]
+
+
+def test_a_save_made_before_someone_saved_is_refused_and_stores_nothing(local_db):
+    ws, owner, admin = _two_managers(local_db)
+    made = d.make_one(owner)
+    dashboard_id, started_from = made["dashboard"]["id"], made["shown_version"]
+    theirs = _save(admin, dashboard_id, NEWER, started_from)
+    assert theirs.status_code == 200
+    before = _rows(local_db, ws, dashboard_id)
+
+    late = _save(owner, dashboard_id, MINE, started_from)
+
+    assert late.status_code == 409
+    assert "saved a newer version of this dashboard" in late.json()["detail"]
+    assert _rows(local_db, ws, dashboard_id) == before
+    assert owner.get(d.url(dashboard_id)).json()["shown_version"] == theirs.json()["shown_version"]
+
+
+def test_a_save_that_names_no_base_is_stored_as_before(local_db):
+    _, owner, admin = _two_managers(local_db)
+    made = d.make_one(owner)
+    assert _save(admin, made["dashboard"]["id"], NEWER).status_code == 200
+    assert _save(owner, made["dashboard"]["id"], MINE).status_code == 200
+
+
+def test_a_base_that_is_no_version_is_refused(local_db):
+    _, owner, _ = _two_managers(local_db)
+    made = d.make_one(owner)
+    answer = _save(owner, made["dashboard"]["id"], MINE, "not-a-version")
+    assert (answer.status_code, answer.json()["detail"]) == (409, base_version.NOT_A_VERSION)
+
+
+def test_going_back_checks_the_version_it_was_chosen_from(local_db):
+    ws, owner, admin = _two_managers(local_db)
+    made = d.make_one(owner)
+    dashboard_id, first = made["dashboard"]["id"], made["shown_version"]
+    second = _save(owner, dashboard_id, NEWER, first).json()["shown_version"]
+    restore = d.url(dashboard_id, f"/versions/{first}/restore")
+    assert _save(admin, dashboard_id, MINE, second).status_code == 200
+
+    stale = owner.post(restore, json={"base_version": second})
+    assert stale.status_code == 409 and "saved a newer version" in stale.json()["detail"]
+
+    third = owner.get(d.url(dashboard_id)).json()["shown_version"]
+    assert owner.post(restore, json={"base_version": third}).status_code == 200
+
+
+def test_a_save_never_withdraws_another_persons_waiting_version(approval_db):
+    ws, owner, admin = _two_managers(approval_db)
+    made = d.make_one(owner)
+    dashboard_id = made["dashboard"]["id"]
+    waiting = made["waiting"]["version"]
+    assert admin.post(d.url(dashboard_id, f"/versions/{waiting}/approve")).status_code == 200
+    shown = admin.get(d.url(dashboard_id)).json()["shown_version"]
+    owners = _save(owner, dashboard_id, NEWER, shown)
+    assert owners.status_code == 200 and owners.json()["waiting"] is not None
+
+    refused = _save(admin, dashboard_id, MINE, shown)
+
+    assert refused.status_code == 409
+    assert "waits for approval. Approve it or refuse it first" in refused.json()["detail"]
+    statuses = dict(_rows(approval_db, ws, dashboard_id))
+    assert statuses[owners.json()["waiting"]["version"]] == PAGE_WAITING
+
+
+def test_ones_own_waiting_version_is_replaced(approval_db):
+    ws, owner, admin = _two_managers(approval_db)
+    made = d.make_one(owner)
+    dashboard_id = made["dashboard"]["id"]
+    assert admin.post(d.url(dashboard_id, f"/versions/{made['waiting']['version']}/approve")).status_code == 200
+    shown = owner.get(d.url(dashboard_id)).json()["shown_version"]
+    first = _save(owner, dashboard_id, NEWER, shown).json()["waiting"]["version"]
+
+    again = _save(owner, dashboard_id, MINE, shown)
+
+    assert again.status_code == 200, again.text
+    assert dict(_rows(approval_db, ws, dashboard_id))[first] == PAGE_WITHDRAWN
+
+
+def test_the_tools_give_and_take_the_base_version():
+    save = tool_parameters.save_parameters()["properties"]
+    restore = tool_parameters.restore_parameters()["properties"]
+    assert save["base_version"]["description"] == restore["base_version"]["description"]
+    assert "shown_version" in save["base_version"]["description"]
+    assert base_version_of({"base_version": " v-3 "}) == "v-3"
+    assert base_version_of({"base_version": ""}) is None and base_version_of({}) is None
+    read = {"dashboard": {}, "can_change": True, "needs_approval": False, "waiting": None, "document": d.document(),
+            "shown_version": "v-3"}
+    assert dashboard_reads.dashboard_answer(read, 0)["shown_version"] == "v-3"

@@ -80,7 +80,7 @@ def dashboard_answer(read: Mapping[str, Any], offset: int, said: Optional[Mappin
     ``dashboard_held_read``)."""
     base = {"success": True, "dashboard": read["dashboard"], DOCUMENT_DATA_NOTE_KEY: DOCUMENT_IS_DATA,
             "can_change": read["can_change"], "needs_approval": read["needs_approval"], "waiting": read["waiting"],
-            GUIDE_KEY: guide_index(), **(said or {})}
+            "shown_version": read.get("shown_version"), GUIDE_KEY: guide_index(), **(said or {})}
     return _with_document(base, read["document"], offset, READ_PIECES_ON)
 
 

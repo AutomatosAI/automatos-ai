@@ -22,24 +22,30 @@
  * under the editor, attaches it. The editor says its change made by hand to
  * `onHandChange` (null while nothing was changed, and once it closes): a sentence sent to the bar while editing keeps
  * that change as the unsaved change and starts from it (../edit/managed-dashboard.tsx).
+ *
+ * The editor keeps the version it started from (the held change's, else the one shown when Edit was pressed): what
+ * differs is marked against that version, and a save names it, so a version someone saves while this one is edited is
+ * never shown here as the person's own change, nor saved over (the server refuses it, and the editor says so at once).
+ * Leaving the page with a change made by hand asks first (./editor-leave-guard.tsx).
  */
 import { useEffect, useMemo, useState } from 'react'
 
 import { DashboardSurface } from '@/components/dashboards/tiles/dashboard-surface'
 import type { TileContextValue } from '@/components/dashboards/tiles/tile-context'
-import { useUnloadGuard } from '@/components/shared/page/draft/leave-listeners'
 import { useWorkspace } from '@/components/workspace-provider'
 import { useDraftStore, useHeldDraft } from '@/lib/dashboards/draft-store'
 import { removePart } from '@/lib/dashboards/edit'
 import { EDITOR_HINT, EDITOR_TITLE } from '@/lib/dashboards/labels'
-import { EDITING_HINT } from '@/lib/dashboards/labels-in-place'
+import { EDITING_HINT, NEWER_WHILE_EDITING } from '@/lib/dashboards/labels-in-place'
 import { dataOfAnswer } from '@/lib/dashboards/requests'
 import type { DashboardAnswer, DashboardData, PageMessage } from '@/lib/dashboards/types'
 import { flattenRows } from '@/lib/dashboards/width-edit'
 
+import { Said } from '../draft/draft-parts'
 import { UnsavedChangeView } from '../draft/unsaved-change'
 import { AddPart } from './add-part'
 import { DropChangeDialog } from './drop-change-dialog'
+import { EditorLeaveGuard } from './editor-leave-guard'
 import { figuresFor, sameDocument } from './editor-model'
 import { InPlaceProvider } from './in-place-provider'
 import { MoreSheet } from './part-more'
@@ -74,6 +80,14 @@ function useHeldChange(answer: DashboardAnswer) {
   return { here, clear: () => (here === null ? undefined : clear()) }
 }
 
+/** The version the editor started from and its document, kept for as long as it is open (module docstring). */
+function useStartedFrom(answer: DashboardAnswer, heldBase: string | null | undefined) {
+  const [started] = useState(() => ({ version: heldBase ?? answer.shown_version, document: answer.document }))
+  const shown = useMemo(() => (started.document === null ? null : flattenRows(started.document).message), [started.document])
+  const newer = started.version !== null && answer.shown_version !== null && answer.shown_version !== started.version
+  return { version: started.version, shown, newer }
+}
+
 /** Says the change made by hand to `onHandChange` as it changes, and that there is none once the editor closes. */
 function useSayHand(hand: PageMessage | null, onHandChange: (hand: PageMessage | null) => void) {
   useEffect(() => onHandChange(hand), [hand, onHandChange])
@@ -106,10 +120,10 @@ export function DashboardEditor(props: DashboardEditorProps) {
   const { answer, data, base, tile, onClose, onSaved, onAskAuto } = props
   const editor = useDashboardEditor(base)
   const held = useHeldChange(answer)
+  const started = useStartedFrom(answer, held.here?.baseVersion)
   const [asking, setAsking] = useState(false)
-  useUnloadGuard(editor.changed)
   useSayHand(editor.changed ? editor.working : null, props.onHandChange)
-  const shown = useMemo(() => (answer.document === null ? null : flattenRows(answer.document).message), [answer.document])
+  const shown = started.shown
   const inPlace = useInPlaceState({ editor, feeds: data?.feeds ?? answer.feeds, onAskAuto })
   const open = inPlace.value.more
   const editing = useMemo<TileContextValue>(() => ({ ...tile, selectedId: open }), [tile, open])
@@ -123,21 +137,25 @@ export function DashboardEditor(props: DashboardEditorProps) {
     onSaved(sentence)
   }
   return (
-    <InPlaceProvider value={inPlace.value}>
-      <div className="flex flex-col gap-4" data-testid="dashboard-editor">
-        <EditingStrip kept={editor.kept} />
-        {unsaved ? (
-          <UnsavedChangeView dashboardId={answer.dashboard.id} shown={shown} document={editor.working} needsApproval={answer.needs_approval}
-            tile={editing} figures={figures} onDiscard={discard} onSaved={saved} />
-        ) : (
-          <DashboardSurface messages={[editor.working]} data={figures ?? null} tile={editing} />
-        )}
-        <AddAtTheEnd editor={editor} />
-        <MoreSheet />
-      </div>
-      <RemoveSectionDialog message={editor.working} id={inPlace.removing} onClose={inPlace.stopRemoving}
-        onRemove={(id) => editor.apply((doc) => removePart(doc, id), id)} />
-      <DropChangeDialog open={asking} onOpenChange={setAsking} onDrop={onClose} />
-    </InPlaceProvider>
+    <EditorLeaveGuard dashboardId={answer.dashboard.id} title={answer.dashboard.title} dirty={editor.changed} document={editor.working}
+      baseVersion={started.version} onSaved={saved} onDiscard={onClose}>
+      <InPlaceProvider value={inPlace.value}>
+        <div className="flex flex-col gap-4" data-testid="dashboard-editor">
+          <EditingStrip kept={editor.kept} />
+          {started.newer && <Said alert>{NEWER_WHILE_EDITING}</Said>}
+          {unsaved ? (
+            <UnsavedChangeView dashboardId={answer.dashboard.id} shown={shown} baseVersion={started.version} document={editor.working}
+              needsApproval={answer.needs_approval} tile={editing} figures={figures} onDiscard={discard} onSaved={saved} />
+          ) : (
+            <DashboardSurface messages={[editor.working]} data={figures ?? null} tile={editing} />
+          )}
+          <AddAtTheEnd editor={editor} />
+          <MoreSheet />
+        </div>
+        <RemoveSectionDialog message={editor.working} id={inPlace.removing} onClose={inPlace.stopRemoving}
+          onRemove={(id) => editor.apply((doc) => removePart(doc, id), id)} />
+        <DropChangeDialog open={asking} onOpenChange={setAsking} onDrop={onClose} />
+      </InPlaceProvider>
+    </EditorLeaveGuard>
   )
 }

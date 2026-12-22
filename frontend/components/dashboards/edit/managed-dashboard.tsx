@@ -15,7 +15,8 @@
  * the bar (`attachTile`, the one way a tile is asked about), the editor says its change made by hand (`hand`), and a
  * sentence sent while editing leaves the editor keeping that change as the unsaved change, then starts from it. A
  * version saved from the editor or from the bar's band ends editing and clears the bar's sentences; Discard, from
- * either, drops the change and ends editing.
+ * either, drops the change and ends editing. A sentence or a Remove that would replace a draft held for another
+ * dashboard asks first (`tell.replacing`, asked by the bar's view: a Remove at rest starts editing).
  */
 import { useMemo, useRef, type ReactNode } from 'react'
 

@@ -113,6 +113,7 @@ export function parseDashboardChange(value: unknown): DashboardChange | null {
     can_approve: value.can_approve === true,
     waiting,
     document,
+    shown_version: typeof value.shown_version === 'string' && value.shown_version !== '' ? value.shown_version : null,
     catalogue: PAGES_CATALOG_ID,
   })
 }
