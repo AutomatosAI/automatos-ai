@@ -158,12 +158,16 @@ def test_purge_holds_rolls_back_and_preserves_clerk_on_sql_failure(monkeypatch):
 class _FakeRetentionDb:
     """Two expired rows with no workspace, then none."""
 
+    ROWS = [(101, None), (102, None)]
+
     def __init__(self):
-        self._batches = [[(101, None), (102, None)]]
         self.added = []
 
-    def execute(self, statement, _params=None):
-        return self._batches.pop() if "DELETE FROM audit_logs" in str(statement) and self._batches else []
+    def execute(self, statement, params=None):
+        if "DELETE FROM audit_logs" in str(statement):
+            return [row for row in self.ROWS if row[0] in params["ids"]]
+        rows = [{"id": row_id, "workspace_id": ws} for row_id, ws in self.ROWS if row_id > (params or {}).get("after", 999)]
+        return NS(mappings=lambda: NS(all=lambda: rows), scalar=lambda: None)
 
     def add(self, row):
         self.added.append(row)
@@ -248,6 +252,7 @@ def test_audit_retention_handles_null_workspace_id_rows(monkeypatch):
     monkeypatch.setattr(audit_mod, "AuditService", _RecordingAuditService)
     monkeypatch.setattr(audit_retention, "maintenance", lambda *_: nullcontext())
     monkeypatch.setattr(audit_retention, "drop_expired_seals", lambda *_: 0)
+    monkeypatch.setattr(audit_retention, "Vouching", lambda _db: NS(rows=lambda rows: {r["id"]: True for r in rows}))
     db = _FakeRetentionDb()
     audit_retention.sweep_expired_audit_logs(db)
     assert [(row.kind, row.workspace_id, row.body["ids"]) for row in db.added] == [("rows_expired", None, [[101, 102]])]

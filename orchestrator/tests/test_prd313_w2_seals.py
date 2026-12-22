@@ -18,12 +18,12 @@ from core.workspaces.audit_canonical import row_hash, rows_hash, seal_hash
 from core.workspaces.audit_maintenance import ERASURE, SEALING, maintenance
 from core.workspaces.audit_receipts import AuditReceipt, is_genuine
 from core.workspaces.audit_seals import AuditSeal, AuditSealRow
-from core.workspaces.audit_signing import NOT_SIGNED, check, is_signed_by, known_keys
+from core.workspaces.audit_signing import NOT_SIGNED, NoKey, check, is_signed_by, known_keys
 from services import audit_sealing
 from services.audit_erasure import close_workspace, erase_person
 from services.audit_retention import sweep_expired_audit_logs
 from services.audit_sealing import seal_new_rows
-from tests.helpers_audit_rows import remove_audit_rows
+from tests.helpers_audit_rows import forget_every_seal, remove_audit_rows
 from tests.helpers_prd313 import committed_world
 
 REFUSED = "refused: an audit row is written once"
@@ -31,7 +31,15 @@ REFUSED = "refused: an audit row is written once"
 
 @pytest.fixture(autouse=True)
 def key(monkeypatch):
+    forget_every_seal()
     monkeypatch.setattr(config, "AUDIT_SIGNING_KEY", "seal-" + "k" * 32)
+    yield
+    forget_every_seal()
+
+
+@pytest.fixture
+def signing_is_not_new(monkeypatch):
+    monkeypatch.setattr(audit_sealing, "signing_is_new", lambda *_: False)
 
 
 @pytest.fixture
@@ -106,16 +114,87 @@ def test_a_row_saved_late_goes_into_the_next_seal(db, world):
 
 def test_a_row_saved_a_day_late_is_found_by_the_daily_look(db, world):
     late_id = _rows(db, world)[0]
-    db.execute(text("INSERT INTO audit_seals (workspace_id, number, created_at, rows, last_row_id, before_signing, rows_hash, hash) "
-                    "VALUES (gen_random_uuid(), 1, now() - interval '3 days', 1, :last, false, '0', '0') RETURNING id"),
-               {"last": late_id + 1000})
+    then = datetime.now(timezone.utc) - timedelta(days=3)
+    audit_sealing._add_seal(db, uuid.uuid4(), [(late_id + 1000, "0", True)], then)
     db.commit()
     assert seal_new_rows(db)["rows"] == 0
     assert seal_new_rows(db, every_row=True)["rows"] >= 1
     assert len(_chain(db, world.workspace)) == 1
-    with maintenance(db, "retention"):
-        db.execute(text("DELETE FROM audit_seals WHERE hash = '0'"))
+
+
+def test_a_made_up_seal_does_not_hide_new_rows_from_the_job(db, world):
+    db.execute(text("INSERT INTO audit_seals (workspace_id, number, created_at, rows, last_row_id, before_signing, rows_hash, hash, "
+                    "key_id, signature) VALUES (gen_random_uuid(), 1, now() - interval '3 days', 1, 1000000000, false, '0', '0', :key, :s)"),
+               [{"key": None, "s": None}, {"key": next(iter(known_keys())), "s": "0"}])
     db.commit()
+    _rows(db, world)
+    assert seal_new_rows(db)["rows"] >= 1 and len(_chain(db, world.workspace)) == 1
+
+
+def test_an_old_chain_that_turns_up_later_is_not_signed(db, world, signing_is_not_new, monkeypatch):
+    """Its signatures were taken away, or somebody made it: whatever it says, the job does not vouch for it."""
+    with monkeypatch.context() as without:
+        without.setattr(config, "AUDIT_SIGNING_KEY", "")
+        _rows(db, world)
+        seal_new_rows(db)
+    _rows(db, world)
+    with pytest.raises(audit_sealing.NotAllSealed):
+        seal_new_rows(db)
+    assert [seal.signature for seal in _chain(db, world.workspace)] == [None]
+
+
+def test_when_signing_begins_a_signed_row_gets_no_mark(db, world, monkeypatch):
+    """An erasure in it would have left one."""
+    row_id = AuditService(db).save(world.workspace, world.person, "agent:updated").id
+    with monkeypatch.context() as without:
+        without.setattr(config, "AUDIT_SIGNING_KEY", "")
+        seal_new_rows(db)
+    with maintenance(db, ERASURE):
+        db.execute(text("UPDATE audit_logs SET user_id = NULL, actor_salt = NULL, actor_erased = true WHERE id = :id"), {"id": row_id})
+    db.commit()
+    seal_new_rows(db)
+    assert _chain(db, world.workspace)[-1].signature
+    assert db.execute(text("SELECT actor_mark FROM audit_logs WHERE id = :id"), {"id": row_id}).scalar_one() is None
+
+
+@pytest.mark.parametrize("job", ["erasure", "retention", "closing"])
+def test_nothing_goes_from_a_signed_log_without_a_key(db, world, monkeypatch, job):
+    """Not even from its rows that have no signature: no receipt could be told from one that was made up."""
+    monkeypatch.setattr(config, "AUDIT_SIGNING_KEY", "")
+    db.add(AuditLog(workspace_id=world.workspace, user_id=world.person, action="agent:updated", created_at=datetime(2020, 1, 1)))
+    db.commit()
+    seal_new_rows(db)
+    monkeypatch.setattr(config, "AUDIT_SIGNING_KEY", "seal-" + "k" * 32)
+    seal_new_rows(db)
+    monkeypatch.setattr(config, "AUDIT_SIGNING_KEY", "")
+    monkeypatch.setattr(config, "AUDIT_SIGNING_KEYS_PREVIOUS", "seal-" + "k" * 32)
+    with pytest.raises(NoKey):
+        {"erasure": lambda: erase_person(db, world.person), "retention": lambda: sweep_expired_audit_logs(db),
+         "closing": lambda: close_workspace(db, world.workspace)}[job]()
+    db.rollback()
+    (row,) = world.rows("agent:updated")
+    assert row.user_id == world.person
+
+
+def test_signing_waits_for_an_erasure_by_a_worker_without_a_key(db, world, monkeypatch):
+    monkeypatch.setattr(config, "AUDIT_SIGNING_KEY", "")
+    AuditService(db).save(world.workspace, world.person, "agent:updated")
+    seal_new_rows(db)
+    erase_person(db, world.person)  # not saved yet
+    monkeypatch.setattr(config, "AUDIT_SIGNING_KEY", "seal-" + "k" * 32)
+
+    def sign():
+        with Session(bind=engine) as own:
+            seal_new_rows(own)
+
+    signing = threading.Thread(target=sign)
+    signing.start()
+    signing.join(1)
+    waited = signing.is_alive()
+    db.commit()
+    signing.join(20)
+    (row,) = world.rows("agent:updated")
+    assert waited and row.actor_erased and row.actor_mark and _chain(db, world.workspace)[-1].signature
 
 
 def test_two_workers_cannot_fork_a_chain(db, world, monkeypatch):
@@ -245,6 +324,55 @@ def _aged(db, world, days):
     db.add(AuditLog(workspace_id=world.workspace, action="agent:updated", created_at=then.replace(tzinfo=None)))
     db.commit()
     seal_new_rows(db, every_row=True, now=then)
+
+
+def _force(statement, **values):
+    """With the guard off."""
+    with engine.begin() as conn:
+        conn.execute(text("SET LOCAL session_replication_role = 'replica'"))
+        conn.execute(text(statement), values)
+
+
+@pytest.mark.parametrize("change", ["row", "row and list", "row, list and seal"])
+def test_a_row_whose_date_was_changed_does_not_expire(db, world, change):
+    """The sweep would sign a receipt for it, and nobody could tell that it was made to go."""
+    _aged(db, world, 900)
+    young = _rows(db, world)[0]
+    seal_new_rows(db)
+    _force("UPDATE audit_logs SET created_at = '2000-01-01' WHERE id = :id", id=young)
+    row = dict(db.execute(text("SELECT * FROM audit_logs WHERE id = :id"), {"id": young}).mappings().one())
+    if change != "row":
+        _force("UPDATE audit_seal_rows SET row_hash = :h WHERE row_id = :id", id=young, h=row_hash(row))
+    if change == "row, list and seal":
+        _force("UPDATE audit_seals SET created_at = '2000-01-02', rows_hash = :h WHERE workspace_id = :ws AND number = 2",
+               ws=world.workspace, h=rows_hash([(young, row_hash(row), True)]))
+    assert sweep_expired_audit_logs(db)["total_deleted"] >= 1  # the one that did
+    assert [each.id for each in world.rows("agent:updated")] == [young]
+    assert 2 in [seal.number for seal in _chain(db, world.workspace)]
+
+
+def test_seals_that_were_changed_do_not_expire(db, world):
+    for days in (900, 20, 1):
+        _aged(db, world, days)
+    remove_audit_rows(db, "workspace_id = CAST(:ws AS uuid)", ws=world.workspace)
+    db.commit()
+    _force("UPDATE audit_seals SET created_at = '2000-01-01' WHERE workspace_id = :ws AND number = 2", ws=world.workspace)
+    sweep_expired_audit_logs(db)
+    assert [seal.number for seal in _chain(db, world.workspace)] == [1, 2, 3]
+
+
+def test_a_log_whose_key_was_lost_expires_once_a_new_key_has_sealed(db, world, monkeypatch):
+    """The next seal holds the hash of the one before."""
+    _aged(db, world, 900)
+    _aged(db, world, 800)
+    monkeypatch.setattr(config, "AUDIT_SIGNING_KEY", "another-" + "k" * 32)
+    sweep_expired_audit_logs(db)
+    assert len(world.rows("agent:updated")) == 2
+    seal_new_rows(db)  # the summary of another sweep, or any other row
+    _rows(db, world)
+    seal_new_rows(db)
+    sweep_expired_audit_logs(db)
+    assert len(world.rows("agent:updated")) == 1
 
 
 def test_the_oldest_seals_go_when_all_their_rows_have(db, world):

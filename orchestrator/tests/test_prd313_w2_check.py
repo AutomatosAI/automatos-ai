@@ -16,14 +16,15 @@ from core.database.database import engine
 from core.workspaces.audit import AuditLog, AuditService
 from core.workspaces.audit_canonical import CONTENT, part_digest, row_hash, rows_hash, seal_hash
 from core.workspaces.audit_seals import AuditSeal, in_chain
+from core.workspaces.audit_signing import NoKey
 from scripts import check_audit_log
 from services import audit_check, audit_sealing
 from services.audit_anchor import NotAnAnchor, make_anchor
 from services.audit_check import CheckRunning, check_chain, snapshot
-from services.audit_erasure import close_workspace, erase_person
+from services.audit_erasure import close_workspace, erase_person, tidy
 from services.audit_retention import sweep_expired_audit_logs
 from services.audit_sealing import seal_new_rows
-from tests.helpers_audit_rows import remove_audit_rows
+from tests.helpers_audit_rows import forget_every_seal, remove_audit_rows
 from tests.helpers_prd313 import as_person, committed_world, rows, signed_in_api
 
 KEY, ANOTHER = "check-" + "k" * 32, "another-" + "k" * 32
@@ -31,8 +32,11 @@ KEY, ANOTHER = "check-" + "k" * 32, "another-" + "k" * 32
 
 @pytest.fixture(autouse=True)
 def key(monkeypatch):
+    forget_every_seal()
     monkeypatch.setattr(config, "AUDIT_SIGNING_KEY", KEY)
     monkeypatch.setattr(config, "AUDIT_SIGNING_KEYS_PREVIOUS", "")
+    yield
+    forget_every_seal()
 
 
 @pytest.fixture
@@ -271,6 +275,7 @@ def test_a_closed_workspace_is_not_called_cut_off(db, world, sealed):
     anchor = make_anchor(db, world.workspace)
     close_workspace(db, world.workspace)
     db.commit()
+    _force("DELETE FROM workspaces WHERE id = :id", id=world.workspace)
     report = _check(world, anchor)
     assert report["intact"] and report["anchor"]["seal"] == "workspace_closed"
     _force("UPDATE audit_receipts SET signature = NULL WHERE workspace_id = :ws", ws=world.workspace)
@@ -356,7 +361,9 @@ def sealed_before(db, world, monkeypatch, signing_is_not_new):
         for _ in range(3):
             ids.append(AuditService(db).save(world.workspace, world.person, "agent:updated").id)
             seal_new_rows(db)
-    seal_new_rows(db)
+    with monkeypatch.context() as first_day:
+        first_day.setattr(audit_sealing, "signing_is_new", lambda *_: True)
+        seal_new_rows(db)
     return ids
 
 
@@ -443,6 +450,7 @@ def test_an_anchor_without_a_key_knows_what_expired_and_what_was_closed(db, worl
     assert _check(world, anchor)["anchor"]["seal"] == "here"
     close_workspace(db, world.workspace)
     db.commit()
+    _force("DELETE FROM workspaces WHERE id = :id", id=world.workspace)
     report = _check(world, anchor)
     assert report["intact"] and report["anchor"]["seal"] == "workspace_closed"
 
@@ -550,3 +558,97 @@ def test_one_log_is_read_by_index(db, world, sealed):
         assert "ux_audit_seals_place" in "\n".join(db.execute(text("EXPLAIN " + said.replace(":", "\\:"))).scalars())
         plan = db.execute(text(f"EXPLAIN {audit_check._UNSEALED_ROWS.text}"), {"ws": workspace}).scalars()
         assert "Seq Scan on audit_logs" not in "\n".join(plan)
+
+
+# --- the app's own jobs hold the key: they must not sign for what somebody changed ---------------------------------
+
+_EMPTIED = "user_id = NULL, ip_address = NULL, user_agent = NULL, actor_salt = NULL, actor_erased = true"
+
+
+def _run_every_job(db):
+    """As the app does within a day."""
+    for every_row in (False, True):
+        try:
+            seal_new_rows(db, every_row=every_row)
+        except audit_sealing.NotAllSealed:
+            pass
+    sweep_expired_audit_logs(db)
+    tidy(db, now=datetime.now(timezone.utc) + timedelta(days=2))
+
+
+def _made_to_look_older_than_the_key(db, world, ids):
+    """The chain taken away, and one seal without a signature put in its place."""
+    rows_ = [_row(db, row_id) for row_id in ids]
+    listed = [(row["id"], row_hash(row), row["signature"] is not None) for row in rows_]
+    seal = {"workspace_id": world.workspace, "number": 1, "created_at": datetime.now(timezone.utc), "rows": len(listed),
+            "last_row_id": ids[-1], "before_signing": False, "rows_hash": rows_hash(listed), "previous_hash": None}
+    db.rollback()
+    for number in (1, 2, 3):
+        _wipe_seal(world, number)
+    _force("INSERT INTO audit_seals (workspace_id, number, created_at, rows, last_row_id, before_signing, rows_hash, hash) VALUES "
+           "(:workspace_id, :number, :created_at, :rows, :last_row_id, :before_signing, :rows_hash, :hash)",
+           **{k: v for k, v in seal.items() if k != "previous_hash"}, hash=seal_hash(seal))
+    for row_id, said, signed in listed:
+        _force("INSERT INTO audit_seal_rows (seal_id, row_id, row_hash, signed) SELECT id, :r, :h, :s FROM audit_seals "
+               "WHERE workspace_id = :ws", r=row_id, h=said, s=signed, ws=world.workspace)
+
+
+def test_the_jobs_do_not_sign_for_a_chain_made_anew(db, world, sealed):
+    _force(f"UPDATE audit_logs SET {_EMPTIED} WHERE id = :id", id=sealed[0])
+    _force("DELETE FROM audit_logs WHERE id = :id", id=sealed[3])
+    _force(_RECEIPT, kind="rows_expired", ws=world.workspace, body=json.dumps({"ids": [[sealed[3], sealed[3]]]}))
+    _made_to_look_older_than_the_key(db, world, [each for each in sealed if each != sealed[3]])
+    _run_every_job(db)
+    found = _found(world)
+    assert found["seal_not_signed"] == 1 and found["altered"] >= 1
+
+
+def test_the_jobs_do_not_sign_for_a_row_given_an_old_date(db, world, sealed):
+    _force("UPDATE audit_logs SET created_at = '2000-01-01' WHERE id = :id", id=sealed[3])
+    _run_every_job(db)
+    assert _found(world) == {"altered": 1}
+
+
+def test_an_anchor_shows_that_signatures_were_taken_away(db, world, sealed):
+    """And the whole install made to look as if it never had a key: then signing begins again."""
+    anchor = json.loads(json.dumps(make_anchor(db, world.workspace)))
+    db.rollback()
+    _force(f"UPDATE audit_logs SET {_EMPTIED} WHERE id = :id", id=sealed[0])
+    _force("UPDATE audit_seals SET signature = NULL, key_id = NULL")
+    _run_every_job(db)
+    found = _found(world, anchor)
+    assert found["anchored_seal_gone"] == 1 and found["altered"] == 1
+
+
+def test_a_workspace_taken_out_and_put_back_is_found(db, world, sealed):
+    """The daily tidying removed its log, as it should for one that is gone."""
+    anchor = json.loads(json.dumps(make_anchor(db, world.workspace)))
+    db.rollback()
+    _force("DELETE FROM workspaces WHERE id = :id", id=world.workspace)
+    _run_every_job(db)
+    assert _check(world, anchor)["anchor"]["seal"] == "workspace_closed" and _check(world, anchor)["intact"]
+    _force("INSERT INTO workspaces (id, name, slug) VALUES (:id, 'back', :slug)", id=world.workspace, slug=world.workspace)
+    assert _found(world, anchor)["workspace_closed_but_here"] == 1
+    with snapshot() as every:
+        assert world.workspace in audit_check.chains(every)
+
+
+def test_a_worker_without_the_key_cannot_make_a_good_log_look_altered(db, world, sealed_before, monkeypatch):
+    with monkeypatch.context() as without:
+        without.setattr(config, "AUDIT_SIGNING_KEY", "")
+        with pytest.raises(NoKey):
+            erase_person(db, world.person)
+        db.rollback()
+    assert _found(world) == {}
+    erase_person(db, world.person)
+    db.commit()
+    assert _found(world) == {} and _check(world)["rows"]["erased"] == 3
+
+
+def test_a_made_up_seal_does_not_give_time_to_delete_new_rows(db, world, sealed):
+    _force("INSERT INTO audit_seals (workspace_id, number, created_at, rows, last_row_id, before_signing, rows_hash, hash) "
+           "VALUES (gen_random_uuid(), 1, now() - interval '2 days', 0, 1000000000, false, '0', '0')")
+    new = AuditService(db).save(world.workspace, world.person, "agent:updated").id
+    seal_new_rows(db)
+    _force("DELETE FROM audit_logs WHERE id = :id", id=new)
+    assert _found(world) == {"missing": 1}

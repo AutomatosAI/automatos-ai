@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from core.workspaces.audit_maintenance import ERASURE, maintenance
 from core.workspaces.audit_signing import ACTOR_PART, CONTENT_PART, mark
-from core.workspaces.audit_receipts import PERSON_ERASED, WORKSPACE_CLOSED, give_receipt
+from core.workspaces.audit_receipts import PERSON_ERASED, WORKSPACE_CLOSED, give_receipt, refuse_unsigned
 from services.audit_names import Named
 from services.audit_sealing import last_seal, lock_chain
 
@@ -107,6 +107,7 @@ def close_workspace(db: Session, workspace_id: Any) -> int:
     holds the number and hash of the last seal, so that an anchor saved earlier can still be matched to it. The
     seals go also when every row had expired."""
     ws = {"ws": str(workspace_id)}
+    refuse_unsigned(db, workspace_id)
     lock_chain(db, workspace_id)
     seal = last_seal(db, workspace_id)
     with maintenance(db, ERASURE):

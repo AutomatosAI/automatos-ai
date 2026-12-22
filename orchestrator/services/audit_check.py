@@ -24,7 +24,7 @@ from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from core.workspaces.audit_canonical import row_hash, rows_hash, seal_hash
-from core.workspaces.audit_receipts import ROWS_EXPIRED, SEALS_EXPIRED, AuditReceipt, is_genuine
+from core.workspaces.audit_receipts import ROWS_EXPIRED, SEALS_EXPIRED, WORKSPACE_CLOSED, AuditReceipt, is_genuine
 from core.workspaces.audit_seals import AuditSeal, in_chain
 from core.workspaces.audit_signing import ALTERED, KEY_UNKNOWN, NOT_SIGNED, PARTS, Key, check, is_signed_by, known_keys
 from services.audit_anchor import GONE, REPLACED, NotAnAnchor, against, read_anchor
@@ -33,12 +33,15 @@ from services.audit_sealing import signing_is_new
 MISSING = "missing"
 SEAL_ALTERED, SEAL_MISSING, SEAL_NOT_SIGNED = "seal_altered", "seal_missing", "seal_not_signed"
 SEAL_KEY_UNKNOWN, RECEIPT_KEY_UNKNOWN = "seal_key_unknown", "receipt_key_unknown"
+CLOSED_BUT_HERE = "workspace_closed_but_here"
 ANCHOR_ALTERED, ANCHORED_SEAL_GONE = "anchor_altered", "anchored_seal_gone"
 MAX_LISTED = 500
 CHECKS_AT_ONCE = 4  # in the whole install: each holds a connection for as long as it reads
 _ROWS_AT_ONCE = 5000
 _LOCK_NAMESPACE, _PLACES_NAMESPACE = 313206, 313207
-_CHAINS = text("SELECT workspace_id FROM audit_seals UNION SELECT workspace_id FROM audit_logs")
+_CHAINS = text("SELECT workspace_id FROM audit_seals UNION SELECT workspace_id FROM audit_logs "
+               "UNION SELECT r.workspace_id FROM audit_receipts r JOIN workspaces w ON w.id = r.workspace_id WHERE r.kind = :closed")
+_IS_HERE = text("SELECT 1 FROM workspaces WHERE id = CAST(:ws AS uuid)")
 _SEALED_ROWS = text("""
     SELECT s.seal_id, s.row_id, s.row_hash, s.signed, a.* FROM audit_seal_rows s LEFT JOIN audit_logs a ON a.id = s.row_id
     WHERE s.seal_id = ANY(CAST(:seals AS bigint[])) ORDER BY s.seal_id, s.row_id
@@ -96,7 +99,7 @@ def snapshot() -> Iterator[Session]:
 
 def chains(db: Session) -> List[Optional[str]]:
     """The workspaces that have a row or a seal, and None for the rows that have no workspace."""
-    return sorted((str(each) if each else None for each in db.execute(_CHAINS).scalars()), key=lambda each: each or "")
+    return sorted((str(each) if each else None for each in db.execute(_CHAINS, {"closed": WORKSPACE_CLOSED}).scalars()), key=lambda each: each or "")
 
 
 def check_chain(db: Session, workspace_id: Optional[Any], anchor: Optional[Mapping[str, Any]] = None) -> Report:
@@ -141,8 +144,8 @@ class _Chain:
         self.signed_from: Optional[int] = self._seals().filter(AuditSeal.signature.isnot(None)).with_entities(
             func.min(AuditSeal.number)).scalar()
         self.may_be_unsigned = not keys or signing_is_new(db, report.checked_at)
-        mine = (AuditReceipt.workspace_id.is_(None) if workspace_id is None else AuditReceipt.workspace_id == workspace_id)
-        receipts = db.query(AuditReceipt).filter(mine, AuditReceipt.kind.in_((ROWS_EXPIRED, SEALS_EXPIRED))).all()
+        self.mine = (AuditReceipt.workspace_id.is_(None) if workspace_id is None else AuditReceipt.workspace_id == workspace_id)
+        receipts = db.query(AuditReceipt).filter(self.mine, AuditReceipt.kind.in_((ROWS_EXPIRED, SEALS_EXPIRED))).all()
         self.receipts = [receipt for receipt in receipts if self._is_the_apps(receipt)]
         self.start = max((each for each in map(_seals_gone, self.receipts) if each), default=None)
         self.no_start = self.start is None and any(r.kind == SEALS_EXPIRED for r in receipts)
@@ -178,6 +181,14 @@ class _Chain:
         elif self.start is not None:  # the newest seal is never removed
             self.report.problem(SEAL_MISSING, seal=number + 1)
         self._check_unsealed_rows()
+        self._check_it_was_not_closed()
+
+    def _check_it_was_not_closed(self) -> None:
+        """The daily tidying takes the log of a workspace that is gone from the database. A workspace that is back has
+        lost what was in it, and the receipt for that would explain the loss."""
+        closed = self.db.query(AuditReceipt).filter(self.mine, AuditReceipt.kind == WORKSPACE_CLOSED).all()
+        if any(map(self._is_the_apps, closed)) and self.db.execute(_IS_HERE, {"ws": self.workspace_id}).first():
+            self.report.problem(CLOSED_BUT_HERE)
 
     def _some_at_a_time(self) -> Iterator[List[AuditSeal]]:
         """The seals in order, in groups that have no more rows than can be read at once."""
@@ -295,5 +306,5 @@ class _Ranges:
         return at >= 0 and self.ranges[at][0] <= row_id <= self.ranges[at][1]
 
 
-__all__ = ["ANCHORED_SEAL_GONE", "ANCHOR_ALTERED", "MAX_LISTED", "MISSING", "RECEIPT_KEY_UNKNOWN", "SEAL_ALTERED", "SEAL_KEY_UNKNOWN",
+__all__ = ["ANCHORED_SEAL_GONE", "ANCHOR_ALTERED", "CLOSED_BUT_HERE", "MAX_LISTED", "MISSING", "RECEIPT_KEY_UNKNOWN", "SEAL_ALTERED", "SEAL_KEY_UNKNOWN",
            "SEAL_MISSING", "SEAL_NOT_SIGNED", "CheckRunning", "Report", "chains", "check_chain", "snapshot"]
