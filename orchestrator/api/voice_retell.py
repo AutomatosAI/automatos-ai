@@ -149,7 +149,7 @@ async def mint_web_call(
 # PRD-207 S3 — call lifecycle events + the S7 status read
 # ---------------------------------------------------------------------------
 
-def _apply_call_event(event: str, call: dict) -> str:
+def _settle_on_a_thread(event: str, call: dict) -> str:
     """Off the event loop: its database writes block, and the owner's credit notices start a loop of their own."""
     with get_db_session() as db:
         return call_events.apply_call_event(db, event, call)
@@ -177,7 +177,7 @@ async def retell_events_webhook(request: Request) -> dict:
 
     event = str(payload.get("event") or "")
     call = await call_events.with_vendor_latency(event, payload.get("call") or {})
-    disposition = await asyncio.to_thread(_apply_call_event, event, call)
+    disposition = await asyncio.to_thread(_settle_on_a_thread, event, call)
 
     logger.info(
         "voice_live_call_event event=%s call=%s disposition=%s",
