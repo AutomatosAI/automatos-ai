@@ -230,6 +230,7 @@ _NOT_MOVED = (
     child("semantic_metrics", "database_knowledge_sources", "source_id", None, _CONNECTION),
     child("nl2sql_benchmark_results", "nl2sql_benchmark_runs", "benchmark_run_id", None, _TELEMETRY),
     child("document_usage", "documents", "document_id", None, _TELEMETRY),
+    child("audit_seal_rows", "audit_seals", "seal_id", None, "Which rows each of those seals lists."),
     child("marketplace_cloud_items", "agents", "agent_id", None, "Which rows a Sync with Automatos Cloud wrote."),
     child("marketplace_installs", "agents", "cloned_agent_id", None, "Marketplace install records of this install."),
     child("orchestration_events", "orchestration_runs", "run_id", None, "Mission run history (§3)."),

@@ -54,19 +54,26 @@ _GIVE_DIGESTS = text("""
 _LAST_SEAL = text("SELECT number, hash FROM audit_seals WHERE workspace_id IS NOT DISTINCT FROM CAST(:ws AS uuid) "
                   "ORDER BY number DESC LIMIT 1")
 
-_THEIRS = "workspace_id IS NOT DISTINCT FROM CAST(:ws AS uuid)"
-_FIRST_WITH_A_ROW = text(f"""
-    SELECT number FROM audit_seals s WHERE {_THEIRS} AND EXISTS (
+_FIRST_WITH_A_ROW = text("""
+    SELECT number FROM audit_seals s WHERE workspace_id IS NOT DISTINCT FROM CAST(:ws AS uuid) AND EXISTS (
         SELECT 1 FROM audit_seal_rows r JOIN audit_logs a ON a.id = r.row_id WHERE r.seal_id = s.id)
     ORDER BY number LIMIT 1
 """)
-_THROUGH = text(f"SELECT number, hash FROM audit_seals WHERE {_THEIRS} AND number < :before ORDER BY number DESC LIMIT 1")
-_DROP_LISTS = text("DELETE FROM audit_seal_rows WHERE seal_id IN "
-                   f"(SELECT id FROM audit_seals WHERE {_THEIRS} AND number <= :through)")
-_DROP_SEALS = text(f"DELETE FROM audit_seals WHERE {_THEIRS} AND number <= :through")
+_THROUGH = text("""
+    SELECT number, hash FROM audit_seals WHERE workspace_id IS NOT DISTINCT FROM CAST(:ws AS uuid) AND number < :before
+    ORDER BY number DESC LIMIT 1
+""")
+_DROP_LISTS = text("""
+    DELETE FROM audit_seal_rows WHERE seal_id IN (
+        SELECT id FROM audit_seals WHERE workspace_id IS NOT DISTINCT FROM CAST(:ws AS uuid) AND number <= :through)
+""")
+_DROP_SEALS = text("""
+    DELETE FROM audit_seals WHERE workspace_id IS NOT DISTINCT FROM CAST(:ws AS uuid) AND number <= :through
+""")
 # A receipt for expired rows is needed while a seal still lists one of them; of those for seals, only the newest is.
-_DROP_RECEIPTS = text(f"""
-    DELETE FROM audit_receipts c WHERE {_THEIRS} AND (kind = :seals OR (kind = :rows AND NOT EXISTS (
+_DROP_RECEIPTS = text("""
+    DELETE FROM audit_receipts c WHERE workspace_id IS NOT DISTINCT FROM CAST(:ws AS uuid)
+      AND (kind = :seals OR (kind = :rows AND NOT EXISTS (
         SELECT 1 FROM jsonb_array_elements(c.body->'ids') i JOIN audit_seal_rows r
         ON r.row_id BETWEEN CAST(i->>0 AS integer) AND CAST(i->>1 AS integer))))
 """)
