@@ -6,6 +6,7 @@ import importlib.util
 from contextlib import nullcontext
 from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from alembic.migration import MigrationContext
@@ -17,6 +18,7 @@ from api.governance import _parse_dt, router
 from core.auth.workspace_admin import require_workspace_admin
 from core.database.database import engine
 from core.models.core import Agent
+from core.workspaces import owner
 from core.workspaces.audit import AuditLog, AuditService
 from services import audit_view
 from services.audit_erasure import erase_person
@@ -109,6 +111,17 @@ def test_somebody_from_outside_is_told_apart_and_not_named(db, world):
         (row,) = _seen(world, person=other.person)["rows"]
         assert (row["person"], row["outsider"]) == (None, True)
         assert other.email not in str(_seen(world))
+
+
+def test_the_local_operator_is_named_without_being_a_member(db, world, monkeypatch):
+    monkeypatch.setattr(owner.config, "LOCAL_OPERATOR_EMAIL", world.email)
+    monkeypatch.setattr(owner.editions, "current", lambda: SimpleNamespace(anonymous_operator=True))
+    AuditService(db).save(world.workspace, world.person, "agent:updated")
+    db.execute(text("DELETE FROM workspace_members WHERE workspace_id = :id"), {"id": world.workspace})
+    db.commit()
+    (row,) = audit_view.page(db, world.workspace, Filters(), 10, 0)[0]
+    assert (row["person"], row["outsider"]) == (world.email, False)
+    assert audit_view.who(db, world.workspace)["people"] == [{"id": world.person, "name": world.email}]
 
 
 @pytest.mark.parametrize("zone", ["UTC", "Asia/Tokyo", "America/New_York"])
