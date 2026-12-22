@@ -3,25 +3,32 @@
 The timer (``feed_scheduler.run_tick``) runs each of these off the event loop, on a session of its own, and each
 commits what it did: they are the job's own steps.
 
-* ``claim_due``: the rows that are due (``next_run_at`` now or earlier), oldest first, at most ``FEEDS_PER_TICK``,
+* ``claim_due``: the rows that are due (``next_run_at`` now or earlier), oldest first, at most ``feeds_per_tick()``,
   and at most ``FEEDS_PER_WORKSPACE_PER_TICK`` of any one workspace (its oldest), locked ``FOR UPDATE SKIP LOCKED``.
   A workspace that is paused or deleted (``workspaces.paused_at``, ``deleted_at``) has none claimed. The cap per
-  workspace keeps one workspace's many due feeds from filling every tick while another's wait; the runs of a tick
-  are still one after another, so many slow apps at once still delay the rest. Each one's ``next_run_at`` is moved
-  on by its feed's interval, then the transaction commits, and only then are they run: two ticks that overlap, or
-  two workers, never run one feed twice for one due time. A row whose definition is not the shown version's any
+  workspace keeps one workspace's many due feeds from filling every tick while another's wait. Each claimed row's
+  ``next_run_at`` is set to a short lease (``claim_lease_seconds()``: longer than a whole tick can take), then the
+  transaction commits, and only then are they run. ``settle`` (and ``pause``) then set the real next time, the
+  claim's time plus the feed's interval; a process that stops mid-tick leaves the lease, so its feeds run again
+  when it ends, not an interval later. Two ticks that overlap, or two workers, still never run one feed twice for
+  one due time: the claim moves ``next_run_at`` past now and commits before any run, a locked row is skipped, and
+  the lease outlasts the longest a tick's run can take (``WAVES_PER_TICK`` runs of ``feed_deadline_seconds()``
+  each, one after another at worst), so a run has settled before its row can be due again. ``settle`` moves
+  ``next_run_at`` only while it still holds the claim's lease: a refresh asked meanwhile (due now) is kept. A row
+  whose definition is not the shown version's any
   more (or whose dashboard shows nothing) is brought in line (``feed_rows.follow_shown``) and not run. A row whose
   stored definition no longer passes its check (a setting changed since it was saved) is kept, with its data, and
   looked at again after ``EVERY_DEFAULT_SECONDS``: the dashboard shows it ``failed`` with the sentence meanwhile,
   and it runs again once the definition passes. The claimed feeds come back one workspace's after another's, in
   the order their first feed was due.
 * ``background_ok``: whether the workspace may spend in the background (``credits.routing.background_allowed``).
-* ``pause``: a workspace where it may not: its claimed feeds are ``unavailable`` with a sentence, their data kept.
+* ``pause``: a workspace where it may not: its claimed feeds are ``unavailable`` with a sentence, their data kept,
+  and due again an interval after the claim.
 * ``settle``: the outcome of a run stored on its row: ``ok`` or ``partial`` store the data, the time, the duration,
   failures 0, and the outcome's sentence (a ``partial`` run's says why its figures may not be the whole, and its
   tile shows it); anything else keeps the last data, stores the state and the sentence, and adds one to failures.
-  Either way the run's time goes in ``tried_at`` (PRD-300 W2, US-201). A row whose definition changed while it ran
-  is left alone.
+  Either way the run's time goes in ``tried_at`` (PRD-300 W2, US-201), and the next run is the claim's time plus
+  the feed's interval. A row whose definition changed while it ran is left alone.
 """
 from __future__ import annotations
 
@@ -32,6 +39,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from sqlalchemy import and_, func
 from sqlalchemy.orm import Session
 
+from config import config
 from core.models.dashboards import FEED_ERROR_MAX, DashboardFeedValue
 from core.models.workspaces import Workspace
 from services.credits.routing import background_allowed
@@ -41,7 +49,15 @@ from services.dashboards.feeds.definition import EVERY_DEFAULT_SECONDS, KIND_TOO
 from services.dashboards.feeds.problem import STATUS_UNAVAILABLE
 from services.dashboards.shown import checked_only, feeds_by_key, shown_documents
 
-FEEDS_PER_TICK = 20
+# A tick claims as many feeds as it can run in two waves of ``config.DASHBOARD_FEEDS_AT_ONCE`` (20 at the default
+# 10): at worst, when every run takes its whole deadline, a tick ends within two deadlines (2 x 35 s), about one
+# 60 s tick. The job runs one tick at a time and a backlog of ticks runs once, so a slow tick delays the next one
+# and never stacks. Of one workspace, its 10 run 5 at a time (``DASHBOARD_FEEDS_AT_ONCE_PER_WORKSPACE``), the same
+# two waves.
+WAVES_PER_TICK = 2
+# A run's deadline is the app's own timeout (``config.DASHBOARD_FEED_TIMEOUT_SECONDS``) and this much more for its
+# reads before and after the call, so the call's own timeout, and its sentence, comes first.
+FEED_DEADLINE_MARGIN_SECONDS = 5
 # The most feeds of one workspace a tick claims. 10 a minute serves 50 tool feeds (the default
 # DASHBOARD_TOOL_FEEDS_PER_WORKSPACE) at the shortest interval (300 s), and leaves half a tick to other workspaces.
 FEEDS_PER_WORKSPACE_PER_TICK = 10
@@ -52,11 +68,42 @@ PAUSED = ("Background work is paused for this workspace, so this feed is not ref
 
 @dataclass(frozen=True)
 class Claimed:
-    """A feed claimed for one run: its dashboard, its workspace and its checked definition."""
+    """A feed claimed for one run: its dashboard, its workspace and its checked definition; when it was claimed and
+    the ``next_run_at`` the claim set (its lease), so the run's outcome sets the real next time only while the row
+    still holds that lease. A claim made elsewhere (a test, a trial) has neither, and leaves ``next_run_at``."""
 
     dashboard_id: Any
     workspace_id: Any
     feed: Feed
+    claimed_at: Optional[datetime] = None
+    lease_until: Optional[datetime] = None
+
+
+def feed_deadline_seconds() -> int:
+    """The longest one run of a tool feed may take in the timer, its reads included (``FEED_DEADLINE_MARGIN_SECONDS``)."""
+    return int(config.DASHBOARD_FEED_TIMEOUT_SECONDS) + FEED_DEADLINE_MARGIN_SECONDS
+
+
+def feeds_per_tick() -> int:
+    """The most feeds one tick claims: ``WAVES_PER_TICK`` waves of ``config.DASHBOARD_FEEDS_AT_ONCE``."""
+    return WAVES_PER_TICK * max(1, int(config.DASHBOARD_FEEDS_AT_ONCE))
+
+
+def claim_lease_seconds() -> int:
+    """How long a claim holds its row: one deadline more than the longest a tick's runs can take."""
+    return (WAVES_PER_TICK + 1) * feed_deadline_seconds()
+
+
+def next_due(item: Claimed, now: datetime) -> datetime:
+    """When a claimed feed runs next after this run: the claim's time plus the feed's interval."""
+    return (item.claimed_at or now) + timedelta(seconds=int(item.feed.every))
+
+
+def reschedule(row: DashboardFeedValue, item: Claimed, when: datetime) -> None:
+    """Set the row's next run to ``when`` while it still holds the claim's lease; else leave it (a refresh made it
+    due meanwhile, or the claim was made with no lease)."""
+    if item.lease_until is not None and row.next_run_at == item.lease_until:
+        row.next_run_at = when
 
 
 def _due_rows(db: Session, now: datetime, limit: int) -> List[DashboardFeedValue]:
@@ -94,9 +141,10 @@ def by_workspace(claimed: Sequence[Claimed]) -> Tuple[Claimed, ...]:
     return tuple(item for items in groups.values() for item in items)
 
 
-def claim_due(db: Session, now: datetime, limit: int = FEEDS_PER_TICK) -> Tuple[Claimed, ...]:
+def claim_due(db: Session, now: datetime, limit: Optional[int] = None) -> Tuple[Claimed, ...]:
     """Claim the feeds due at ``now`` (module docstring), and commit."""
-    rows = _due_rows(db, now, limit)
+    rows = _due_rows(db, now, limit or feeds_per_tick())
+    lease_until = now + timedelta(seconds=claim_lease_seconds())
     documents = shown_documents(db, {row.dashboard_id for row in rows})
     shown_feeds = {key: feeds_by_key(document) for key, document in documents.items()}
     claimed: List[Claimed] = []
@@ -110,8 +158,9 @@ def claim_due(db: Session, now: datetime, limit: int = FEEDS_PER_TICK) -> Tuple[
         if feed is None or feed.digest != row.definition_digest:
             out_of_line[(row.workspace_id, row.dashboard_id)] = feeds
             continue
-        row.next_run_at = now + timedelta(seconds=int(feed.every))
-        claimed.append(Claimed(dashboard_id=row.dashboard_id, workspace_id=row.workspace_id, feed=feed))
+        row.next_run_at = lease_until
+        claimed.append(Claimed(dashboard_id=row.dashboard_id, workspace_id=row.workspace_id, feed=feed,
+                               claimed_at=now, lease_until=lease_until))
     db.flush()
     for (workspace_id, dashboard_id), feeds in out_of_line.items():
         refused = [key for key, feed in feeds.items() if isinstance(feed, str)]
@@ -137,13 +186,15 @@ def _row_of(db: Session, item: Claimed) -> Any:
 
 
 def pause(db: Session, items: Sequence[Claimed]) -> int:
-    """Mark each claimed feed ``unavailable`` because background work is paused, its data kept; commit. Answers
-    how many rows were marked."""
+    """Mark each claimed feed ``unavailable`` because background work is paused, its data kept, due again an
+    interval after its claim; commit. Answers how many rows were marked."""
     marked = 0
     for item in items:
         row = _row_of(db, item)
         if row is not None:
             row.status, row.error = STATUS_UNAVAILABLE, PAUSED
+            if item.claimed_at is not None:
+                reschedule(row, item, next_due(item, item.claimed_at))
             marked += 1
     db.commit()
     return marked
@@ -172,9 +223,11 @@ def settle(db: Session, item: Claimed, outcome: FeedOutcome, now: datetime) -> b
         db.commit()
         return False
     store_outcome(row, outcome, now)
+    reschedule(row, item, next_due(item, now))
     db.commit()
     return True
 
 
-__all__ = ["FEEDS_PER_TICK", "FEEDS_PER_WORKSPACE_PER_TICK", "PAUSED", "Claimed", "background_ok", "by_workspace",
-           "claim_due", "pause", "settle", "store_outcome", "stored_error"]
+__all__ = ["FEEDS_PER_WORKSPACE_PER_TICK", "FEED_DEADLINE_MARGIN_SECONDS", "PAUSED", "WAVES_PER_TICK", "Claimed",
+           "background_ok", "by_workspace", "claim_due", "claim_lease_seconds", "feed_deadline_seconds",
+           "feeds_per_tick", "next_due", "pause", "reschedule", "settle", "store_outcome", "stored_error"]

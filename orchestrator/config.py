@@ -2680,6 +2680,11 @@ class Config:
     DASHBOARD_TOOL_FEEDS_PER_WORKSPACE: int = int(os.getenv("DASHBOARD_TOOL_FEEDS_PER_WORKSPACE", "50"))
     # The most trial runs of a feed one workspace may make in an hour.
     DASHBOARD_FEED_TRIES_PER_HOUR: int = int(os.getenv("DASHBOARD_FEED_TRIES_PER_HOUR", "60"))
+    # How many tool feeds the feeds job runs at once in one tick, across workspaces, and of one workspace. Each run
+    # holds a database session of its own while it waits on the app (pool: 10, overflow 20 per process), so 10 at
+    # once leaves most of the pool to requests; 5 of one workspace lets its 10 claimed feeds run in two waves.
+    DASHBOARD_FEEDS_AT_ONCE: int = int(os.getenv("DASHBOARD_FEEDS_AT_ONCE", "10"))
+    DASHBOARD_FEEDS_AT_ONCE_PER_WORKSPACE: int = int(os.getenv("DASHBOARD_FEEDS_AT_ONCE_PER_WORKSPACE", "5"))
     # Live Telemetry Dashboards (PRD-308): workspace-scoped TSDB/log datasource feeds, fast SSE streaming,
     # and threshold-driven alerts. Off by default (D12) until explicitly enabled alongside DASHBOARDS_ENABLED.
     DASHBOARD_TELEMETRY_ENABLED: bool = os.getenv("DASHBOARD_TELEMETRY_ENABLED", "false").strip().lower() == "true"

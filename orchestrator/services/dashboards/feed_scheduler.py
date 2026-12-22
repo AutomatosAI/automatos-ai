@@ -5,11 +5,13 @@ on the platform schedule queues a ``dashboards.feeds`` job, one at a time (``con
 missed ticks runs once (catch-up ``latest``), not once for each. A worker runs it (``run_tick``):
 
 1. with ``DASHBOARDS_ENABLED`` off it does nothing;
-2. the due feeds are claimed (``feed_claims.claim_due``): at most ``FEEDS_PER_TICK``, oldest first, and at most
-   ``FEEDS_PER_WORKSPACE_PER_TICK`` of one workspace, each moved on by its interval and committed before any runs;
-3. one workspace after another: where background work is not allowed (``background_ok``), its feeds are not run
-   and say so (``pause``); otherwise each runs once (``feed_run.run_tool_feed``) and its outcome is stored
-   (``settle``).
+2. the due feeds are claimed (``feed_claims.claim_due``): at most ``feeds_per_tick()``, oldest first, and at most
+   ``FEEDS_PER_WORKSPACE_PER_TICK`` of one workspace, each given a short lease and committed before any runs;
+3. the workspaces at once: where background work is not allowed (``background_ok``), its feeds are not run and
+   say so (``pause``); otherwise each runs once (``feed_run.run_tool_feed``) and its outcome is stored
+   (``settle``). At most ``config.DASHBOARD_FEEDS_AT_ONCE`` feeds run at once in a tick, and at most
+   ``config.DASHBOARD_FEEDS_AT_ONCE_PER_WORKSPACE`` of one workspace, so one workspace's slow apps never hold
+   every slot and a tick's wall time is bounded (``feed_claims``: two waves of runs).
 
 Database work is synchronous and runs off the event loop, each step on a session of its own
 (``own_session_work``). Each feed is guarded on its own: one that fails is logged and the rest still run. A run
@@ -25,7 +27,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from config import config
 from core.jobs.registry import CATCH_UP_LATEST, job_handler
@@ -74,14 +76,36 @@ async def settle_failed(item: Claimed, outcome: FeedOutcome, now: datetime, db_w
                          item.feed.key, item.dashboard_id)
 
 
+async def _run_bounded(item: Claimed, now: datetime, db_work: DbWork, executor: Optional[Any],
+                       bounds: Tuple[asyncio.Semaphore, asyncio.Semaphore]) -> bool:
+    """``_run_one`` inside the workspace's bound, then the tick's: a workspace waiting on its own bound holds none
+    of the tick's slots."""
+    workspace_bound, tick_bound = bounds
+    async with workspace_bound:
+        async with tick_bound:
+            return await _run_one(item, now, db_work, executor)
+
+
 async def _run_workspace(workspace_id: Any, items: list, now: datetime, db_work: DbWork,
-                         executor: Optional[Any]) -> Dict[str, int]:
-    """One workspace's claimed feeds: paused when it may not spend in the background, else each run."""
+                         executor: Optional[Any], tick_bound: asyncio.Semaphore) -> Dict[str, int]:
+    """One workspace's claimed feeds: paused when it may not spend in the background, else run at once within the
+    workspace's bound and the tick's."""
     if not await db_work(background_ok, workspace_id):
         await db_work(pause, items)
         return {PAUSED_FEEDS: len(items)}
-    stored = [await _run_one(item, now, db_work, executor) for item in items]
-    return {RAN: len(stored), NOT_STORED: stored.count(False)}
+    bounds = (asyncio.Semaphore(max(1, int(config.DASHBOARD_FEEDS_AT_ONCE_PER_WORKSPACE))), tick_bound)
+    stored = await asyncio.gather(*(_run_bounded(item, now, db_work, executor, bounds) for item in items))
+    return {RAN: len(stored), NOT_STORED: list(stored).count(False)}
+
+
+async def _guarded_workspace(workspace_id: Any, items: list, now: datetime, db_work: DbWork,
+                             executor: Optional[Any], tick_bound: asyncio.Semaphore) -> Dict[str, int]:
+    """``_run_workspace``; a failure is logged and counts nothing, and the other workspaces still run."""
+    try:
+        return await _run_workspace(workspace_id, items, now, db_work, executor, tick_bound)
+    except Exception:  # one workspace's failure is logged, and the others still run
+        logger.exception("[dashboards] the feeds of workspace %s could not be run this tick", workspace_id)
+        return {}
 
 
 async def run_tick(now: Optional[datetime] = None, *, executor: Optional[Any] = None,
@@ -96,13 +120,11 @@ async def run_tick(now: Optional[datetime] = None, *, executor: Optional[Any] = 
     groups: Dict[Any, list] = {}
     for item in claimed:
         groups.setdefault(item.workspace_id, []).append(item)
-    for workspace_id, items in groups.items():
-        try:
-            done = await _run_workspace(workspace_id, items, moment, work, executor)
-        except Exception:  # one workspace's failure is logged, and the next still runs
-            logger.exception("[dashboards] the feeds of workspace %s could not be run this tick", workspace_id)
-            continue
-        counts = {name: counts[name] + done.get(name, 0) for name in counts}
+    tick_bound = asyncio.Semaphore(max(1, int(config.DASHBOARD_FEEDS_AT_ONCE)))
+    done = await asyncio.gather(*(_guarded_workspace(workspace_id, items, moment, work, executor, tick_bound)
+                                  for workspace_id, items in groups.items()))
+    for each in done:
+        counts = {name: counts[name] + each.get(name, 0) for name in counts}
     return counts
 
 
