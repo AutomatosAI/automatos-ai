@@ -343,8 +343,7 @@ services:
       # FIRECRAWL_API_KEY but it was never forwarded — a .env key could not reach
       # the process and the scan reported "Firecrawl is not configured" regardless.
       FIRECRAWL_API_KEY: ${FIRECRAWL_API_KEY:-}
-      # Add to Slack (PRD-314): this install's own Slack app, all three or none
-      # (docs/runbooks/slack-app.md). Without them the paste-a-token form stays.
+      # Add to Slack (PRD-314): all three or none (docs/runbooks/slack-app.md).
       SLACK_CLIENT_ID: ${SLACK_CLIENT_ID:-}
       SLACK_CLIENT_SECRET: ${SLACK_CLIENT_SECRET:-}
       SLACK_SIGNING_SECRET: ${SLACK_SIGNING_SECRET:-}
