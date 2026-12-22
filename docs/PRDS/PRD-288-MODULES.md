@@ -1,6 +1,6 @@
 # PRD-288: The module host — modules and their parts in one Studio
 
-**Status:** Draft for review, 2 Dec 2026. The Wave 1 build started on 2 Dec 2026, to the contract in §9; nothing is merged. It specifies core's share of the module design of 2 Dec 2026. Gerard accepted that design's recommendations on 2 Dec 2026, and they stand until he changes them; the decisions here (§7) follow them.
+**Status:** Waves 1 to 3 are merged to `main`: Wave 1 in #1727 and Wave 2 in #1732 (both 2 Dec 2026), Wave 3 in #1738 (3 Dec 2026), with two fixes in #1729 and #1742. What each wave leaves open is in §9.6, §10.7 and §11.9. The PRD was written on 2 and 3 Dec 2026. It specifies core's share of the module design of 2 Dec 2026. Gerard accepted that design's recommendations on 2 Dec 2026, and they stand until he changes them; the decisions here (§7) follow them.
 **Owner:** Dave · **Reviewer:** Gerard
 **Grounded on:** `automatos-ai` `main @ 22d01d5c7`, read on 2 Dec 2026. 288 is the next free number: 287 is "Models in one place". Also read: `automatos-enterprise` `main @ b77ce28` (ENT-005, ENT-010, `docs/war-room.md`, `docs/messaging.md`).
 **Labels:** **[T]** read in code at `22d01d5c7`; **[E]** read in `automatos-enterprise` at `b77ce28`; **[I]** intended, to be confirmed during build; **[?]** open for decision.
