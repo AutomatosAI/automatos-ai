@@ -37,6 +37,11 @@ export function platformHelpLink(platformId: string): string | undefined {
   return HELP_LINKS[platformId]
 }
 
+/** PRD-314: whether "Add to Slack" is offered on a stored channel, to connect it again. */
+export function offersReconnect(platform: ChannelPlatform | undefined, channel: ConnectedChannel): boolean {
+  return Boolean(platform?.one_click && channel.reconnect)
+}
+
 /** A stored channel's platform name, for a platform the server no longer serves. */
 export function storedPlatformName(platformId: string): string {
   return PLATFORM_LABEL[platformId] ?? platformId

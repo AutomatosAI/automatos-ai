@@ -12,10 +12,12 @@ import type { ChannelPlatform, ConnectedChannel } from '@/components/settings/ch
 import { settingsSectionHref } from '@/lib/settings/sections'
 
 import { ChannelActionButtons } from './channel-actions'
+import { offersReconnect } from './channel-platforms'
 import { ChannelStateWord } from './channel-state-word'
 import { ConnectionCard } from './connection-card'
 import { NO_LONGER_AVAILABLE_TEXT, OPEN_LINE } from './copy'
 import { OpenHead } from './open-head'
+import { REMOVED_IN_SLACK } from './slack-connect'
 
 export interface ChannelOpenProps {
   readonly channel: ConnectedChannel
@@ -24,19 +26,24 @@ export interface ChannelOpenProps {
   readonly readOnly: boolean
 }
 
+function lineOf(channel: ConnectedChannel, served: boolean): string {
+  if (!served) return NO_LONGER_AVAILABLE_TEXT
+  return channel.reconnect && channel.state === 'not_connected' ? REMOVED_IN_SLACK : OPEN_LINE
+}
+
 export function ChannelOpen({ channel, platform, name, readOnly }: ChannelOpenProps) {
   const router = useRouter()
   const served = platform !== undefined
   const actions = readOnly ? undefined : (
     <ChannelActionButtons
-      channelId={channel.id} name={name} served={served}
+      channelId={channel.id} name={name} served={served} addToSlack={offersReconnect(platform, channel)}
       onRemoved={() => router.replace(settingsSectionHref('channels'))}
     />
   )
   return (
     <div className="flex flex-col gap-4" data-testid={`channel-open-${channel.id}`}>
       <OpenHead
-        name={name} line={served ? OPEN_LINE : NO_LONGER_AVAILABLE_TEXT}
+        name={name} line={lineOf(channel, served)}
         state={<ChannelStateWord state={channel.state} />} actions={actions}
       />
       <ConnectionCard channel={channel} platform={platform} name={name} readOnly={readOnly} />
