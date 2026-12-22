@@ -1212,6 +1212,9 @@ class Config:
     # setting (core/monitoring/log_settings.py), and empty is the default.
     LOG_FORMAT: str = os.getenv("LOG_FORMAT", "")
     LOG_LEVEL: str = os.getenv("LOG_LEVEL", "")
+    # #1659: DEBUG logs are clamped to INFO on enterprise and saas unless explicitly opted in.
+    from core.monitoring.log_settings import is_truthy as _is_truthy  # noqa: PLC0415
+    ALLOW_DEBUG_LOGS: bool = _is_truthy(os.getenv("ALLOW_DEBUG_LOGS", "false"))
     # Log relay client (core/monitoring/automatos_logging.py).
     # PRD-176 F068: local-safe default host + OFF by default. SaaS points this at
     # log-relay.railway.internal and sets LOG_RELAY_ENABLED=true via env; a fresh

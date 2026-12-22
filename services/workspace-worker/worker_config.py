@@ -20,6 +20,8 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Dict, Mapping, Optional
 
+import log_settings
+
 # Workspace mount root inside the worker container (PRD-233 S1). Compose
 # bind-mounts the host directory ``${AUTOMATOS_WORKSPACE_DIR:-./workspaces}``
 # here; Railway mounts its persistent volume here. Per-workspace roots are
@@ -169,6 +171,7 @@ def worker_bind_host() -> str:
 # it cannot use stops the worker, naming the setting and never the value.
 LOG_FORMAT_ENV = "LOG_FORMAT"
 LOG_LEVEL_ENV = "LOG_LEVEL"
+ALLOW_DEBUG_LOGS_ENV = "ALLOW_DEBUG_LOGS"
 # The version a JSON log line names (PRD-279): the platform's setting, under the same
 # name and fallback (orchestrator/config.py). The worker's image is not built with it.
 AUTOMATOS_VERSION_ENV = "AUTOMATOS_VERSION"
@@ -183,6 +186,28 @@ def log_format_setting() -> str:
 def log_level_setting() -> str:
     """``LOG_LEVEL`` as set; empty when unset (``INFO``)."""
     return os.environ.get(LOG_LEVEL_ENV, "")
+
+
+def allow_debug_logs_setting() -> bool:
+    """``ALLOW_DEBUG_LOGS``: explicit opt-in required to emit DEBUG logs outside ``local``."""
+    return log_settings.is_truthy(os.environ.get(ALLOW_DEBUG_LOGS_ENV, "false"))
+
+
+def auth_edition_setting() -> str:
+    """``AUTH_EDITION`` for policy checks: mirrors ``worker_require_internal_token()`` precedence.
+
+    ``RAILWAY_ENVIRONMENT`` and non-local ``ENVIRONMENT`` values always fail closed, even if
+    ``AUTH_EDITION=local`` is set.
+    """
+    if os.environ.get("RAILWAY_ENVIRONMENT", "").strip():
+        return "saas"
+    edition = os.environ.get(AUTH_EDITION_ENV, "").strip().lower()
+    env = os.environ.get(ENVIRONMENT_ENV, "").strip().lower()
+    if edition in ("", "local"):
+        if env in _LOCAL_DEV_ENVIRONMENTS or (edition == "local" and env == ""):
+            return "local"
+        return ""
+    return edition
 
 
 def automatos_version() -> str:
