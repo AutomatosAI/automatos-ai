@@ -199,13 +199,17 @@ TABLES = (("FROM dashboard_feed_values", FEED_ROWS), ("FROM page_documents", PAG
 
 
 def _lock_order(seen):
-    """The level of each row lock a block asked for, in order (a claim's ``SKIP LOCKED``, which waits on nobody,
-    left out)."""
+    """The level of each kind of row a block locks, in the order it first locks it (a claim's ``SKIP LOCKED``,
+    which waits on nobody, left out). A later lock on rows of a kind already locked is the same rows again, which
+    the transaction holds and waits on nobody for: the audit log's capture locks a watched table's rows before a
+    bulk delete of them (``core.workspaces.audit_capture``), after the delete itself has locked them."""
     levels = []
     for statement in seen:
         if ("FOR UPDATE" not in statement and "FOR NO KEY UPDATE" not in statement) or "SKIP LOCKED" in statement:
             continue
-        levels.extend([level for table, level in TABLES if table in statement][:1])
+        level = next((level for table, level in TABLES if table in statement), None)
+        if level is not None and level not in levels:
+            levels.append(level)
     return levels
 
 
