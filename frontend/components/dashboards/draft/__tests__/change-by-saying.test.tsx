@@ -15,7 +15,12 @@ import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/re
 
 import type { DescribeFn } from './draft-fixtures'
 
-const api = vi.hoisted(() => ({ draftDashboard: vi.fn(), saveDashboardVersion: vi.fn(), getDashboardSources: vi.fn() }))
+const api = vi.hoisted(() => ({
+  draftDashboard: vi.fn(),
+  saveDashboardVersion: vi.fn(),
+  getDashboardSources: vi.fn(),
+  getDashboardVersion: vi.fn(),
+}))
 const workspaceState = vi.hoisted(() => ({
   workspace: { id: 'ws-1', name: 'Acme', role: 'admin' as string, dashboards: true },
 }))
@@ -42,6 +47,7 @@ import { renderWithQuery } from '@/components/settings/modules/__tests__/modules
 import type { TileContextValue } from '@/components/dashboards/tiles/tile-context'
 import { DASHBOARD_ID, RECORD, SHOWN_VERSION, WORKED_DOCUMENT, readAnswer } from '@/lib/dashboards/__tests__/fixtures'
 import { KEEP_THE_DRAFT, REPLACE_HELD_TITLE, REPLACE_IT } from '@/lib/dashboards/labels-chat-card'
+import { NEWER_WHILE_EDITING } from '@/lib/dashboards/labels-in-place'
 import { describeText } from '@/lib/dashboards/describe'
 import { useDraftStore } from '@/lib/dashboards/draft-store'
 import { removePart, setLabel } from '@/lib/dashboards/edit'
@@ -586,6 +592,26 @@ describe('the keyboard', () => {
     renderChanges()
     expect(screen.getByRole('button', { name: SEND })).toBeDisabled()
     for (const button of within(screen.getByTestId('tell-auto-bar')).getAllByRole('button')) expect(button).toHaveAccessibleName()
+  })
+})
+
+describe('a change held while someone saved a newer version', () => {
+  const OLDER = 'b0c1d2e3-0000-4000-8000-000000000001'
+
+  it('says so at once, and marks the change against the version it was made from', async () => {
+    api.getDashboardVersion.mockResolvedValue({ version: OLDER, status: 'replaced', document: WORKED_DOCUMENT })
+    useDraftStore.getState().hold({ workspaceId: 'ws-1', draft: CHANGED, chatId: null, baseVersion: OLDER })
+    renderChanges()
+    expect(await screen.findByText(NEWER_WHILE_EDITING)).toBeInTheDocument()
+    await waitFor(() => expect(api.getDashboardVersion).toHaveBeenCalledWith(DASHBOARD_ID, OLDER))
+  })
+
+  it('says nothing, and reads no other version, for a change made from the version shown now', async () => {
+    useDraftStore.getState().hold({ workspaceId: 'ws-1', draft: CHANGED, chatId: null, baseVersion: SHOWN_VERSION })
+    renderChanges()
+    expect(await screen.findByRole('region', { name: DRAFT })).toBeInTheDocument()
+    expect(screen.queryByText(NEWER_WHILE_EDITING)).toBeNull()
+    expect(api.getDashboardVersion).not.toHaveBeenCalled()
   })
 })
 

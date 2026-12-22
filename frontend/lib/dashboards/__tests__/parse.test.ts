@@ -201,6 +201,9 @@ describe('parseDashboardDraft', () => {
 
   it('reads the draft beside whatever else the frame carries', () => {
     expect(parseDashboardDraft({ other: 1, dashboard_draft: draft })).toEqual(draft)
+    expect(parseDashboardDraft({ dashboard_draft: { ...draft, base_version: 'v-2' } })?.base_version).toBe('v-2')
+    expect(parseDashboardDraft({ dashboard_draft: { ...draft, base_version: '' } })).toEqual(draft)
+    expect(parseDashboardDraft({ dashboard_draft: { ...draft, base_version: 7 } })).toEqual(draft)
     expect(parseDashboardDraft({ dashboard_draft: { ...draft, dashboard_id: DASHBOARD_ID } })?.dashboard_id).toBe(
       DASHBOARD_ID,
     )

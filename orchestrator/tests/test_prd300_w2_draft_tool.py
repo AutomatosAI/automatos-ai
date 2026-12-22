@@ -1,7 +1,8 @@
 """PRD-300 Wave 2 (US-206): ``platform_draft_dashboard``, Auto's draft handed to the person's screen.
 
 * The handler checks the draft as the person the call is made for and answers one sentence with
-  ``frontend_data: {"dashboard_draft": {title, described_as, document, dashboard_id}}``; a refused title or a refusal
+  ``frontend_data: {"dashboard_draft": {title, described_as, document, dashboard_id}}`` (and ``base_version``, the
+  version shown now, for a draft of an existing dashboard); a refused title or a refusal
   of the service comes back as its sentence, with nothing handed over.
 * The formatter puts the draft on the chat's ``tool-data`` frame (``format_for_frontend``) and keeps it from the
   model (``format_for_llm``); a failed answer, or one of a tool that is not a platform tool, carries no draft. The
@@ -67,6 +68,7 @@ def checks(monkeypatch):
 
     monkeypatch.setattr(handlers, "role_of_user", lambda db, ws, user_id, super_admin: "owner")
     monkeypatch.setattr(handlers, "check_draft", check_draft)
+    monkeypatch.setattr(handlers, "draft_base_version", lambda db, caller, dashboard_id: "v-3")
     return seen
 
 
@@ -83,6 +85,7 @@ def test_a_draft_of_a_dashboard_names_it(switched_on, checks):
     answer = _run(handlers.draft_dashboard_tool(None, WORKSPACE, _params(dashboard_id=DASHBOARD_ID.upper())))
 
     assert answer["frontend_data"]["dashboard_draft"]["dashboard_id"] == DASHBOARD_ID
+    assert answer["frontend_data"]["dashboard_draft"]["base_version"] == "v-3"
     assert checks[0][3] == DASHBOARD_ID.upper()
 
 
@@ -186,7 +189,8 @@ def ws(db):
 
 def test_a_draft_stores_nothing(db, ws):
     _ctx, owner = h.member(db, ws, "owner")
-    made = d.make_one(d.client_factory(db)(_ctx))["dashboard"]["id"]
+    made_one = d.make_one(d.client_factory(db)(_ctx))
+    made = made_one["dashboard"]["id"]
     before, audited = s.stored_counts(db, ws), d.audit_rows(db, ws)
 
     params = _params(_driving_user_id=owner, dashboard_id=made, document=BOARD_ONLY)
@@ -194,6 +198,7 @@ def test_a_draft_stores_nothing(db, ws):
 
     assert answer["success"] is True, answer
     assert answer["frontend_data"]["dashboard_draft"]["dashboard_id"] == made
+    assert answer["frontend_data"]["dashboard_draft"]["base_version"] == made_one["shown_version"]
     assert s.stored_counts(db, ws) == before
     assert d.audit_rows(db, ws) == audited
 

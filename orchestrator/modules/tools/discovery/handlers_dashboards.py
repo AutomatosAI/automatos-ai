@@ -38,8 +38,9 @@ lives in ``handlers_dashboard_sources``.
 **The draft** (``platform_draft_dashboard`` ``{document, title, described_as?, dashboard_id?}``) runs a draft's
 checks (``services.dashboards.draft.check_draft``, with the title and the sentence checked as a new dashboard's are),
 stores nothing and runs no feed. It answers ``frontend_data: {"dashboard_draft": {title, described_as, document,
-dashboard_id}}``, which the chat turn's ``tool-data`` frame carries (``modules/tools/formatting/dashboard_draft.py``)
-and the model never reads back: the screen asks ``POST /api/dashboards/draft`` for the figures and draws it, and the
+dashboard_id}}`` (with ``base_version``, the version shown now, for a draft of an existing dashboard: saving the
+draft names it, so a version saved meanwhile is never overwritten), which the chat turn's ``tool-data`` frame carries
+(``modules/tools/formatting/dashboard_draft.py``) and the model never reads back: the screen asks ``POST /api/dashboards/draft`` for the figures and draws it, and the
 person saves it or asks for a change. The model reads one sentence that says so.
 
 **The change tool** (``platform_change_dashboard`` ``{dashboard_id, tile, kind?, width?, label?, colour_each_bar?,
@@ -88,7 +89,7 @@ from modules.tools.discovery.fitted_answers import BAD_OFFSET, fits, offset_of
 from modules.tools.discovery.handlers_module_pages import role_of_user
 from modules.policy.roles import WorkspaceRole
 from services.dashboards.access import as_uuid
-from services.dashboards.draft import check_draft
+from services.dashboards.draft import check_draft, draft_base_version
 from services.dashboards.makers import maker_of
 from services.dashboards.reading import list_dashboards, read_dashboard
 from services.dashboards.records import NewDashboard, checked_described_as, checked_title, make_dashboard
@@ -346,6 +347,8 @@ def _drafted(db: Session, workspace_id: UUID, params: Mapping[str, Any]) -> Dict
     checked = check_draft(db, caller, params.get("document"), dashboard_id)
     draft = {"title": title, "described_as": described_as, "document": checked.document,
              "dashboard_id": str(as_uuid(dashboard_id)) if dashboard_id is not None else None}
+    if dashboard_id is not None:
+        draft = {**draft, "base_version": draft_base_version(db, caller, as_uuid(dashboard_id))}
     return {"success": True, "message": HANDED_OVER, "frontend_data": {DRAFT_KEY: draft}}
 
 

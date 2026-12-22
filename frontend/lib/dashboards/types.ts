@@ -230,6 +230,8 @@ export interface DashboardDraft {
   readonly described_as: string | null
   readonly document: PageMessage
   readonly dashboard_id: string | null
+  /** For a draft of an existing dashboard: the version shown when it was drafted, which saving it names. */
+  readonly base_version?: string
 }
 
 /** `GET /api/dashboards/catalogue`: the catalog document as served, and the catalogue in words. */

@@ -16,13 +16,15 @@
  * sentence sent while editing leaves the editor keeping that change as the unsaved change, then starts from it. A
  * version saved from the editor or from the bar's band ends editing and clears the bar's sentences; Discard, from
  * either, drops the change and ends editing. A sentence or a Remove that would replace a draft held for another
- * dashboard asks first (`tell.replacing`, asked by the bar's view: a Remove at rest starts editing).
+ * dashboard asks first (`tell.replacing`: asked by the bar's view while editing, and at rest by the tiles' view, where
+ * editing starts only once the tile is out).
  */
 import { useMemo, useRef, type ReactNode } from 'react'
 
 import type { TileContextValue } from '@/components/dashboards/tiles/tile-context'
 import type { DashboardAnswer, DashboardData, PageMessage } from '@/lib/dashboards/types'
 
+import { ReplaceHeldDialog } from '../chat-card/replace-held-dialog'
 import { ChangeBySaying } from '../draft/change-by-saying'
 import { Said } from '../draft/draft-parts'
 import type { TellAuto } from '../draft/use-tell-auto'
@@ -87,6 +89,8 @@ function AtRest({ tile, renderShown, tell, edit }: Pick<ManagedDashboardProps, '
     <>
       {tell.outcome !== null && <Said>{tell.outcome}</Said>}
       {renderShown(resting)}
+      {/* A tile's Remove at rest asks here when it would replace a draft held elsewhere; editing starts once it is out. */}
+      <ReplaceHeldDialog open={tell.replacing.open} onKeep={tell.replacing.keep} onReplace={tell.replacing.replace} />
     </>
   )
 }

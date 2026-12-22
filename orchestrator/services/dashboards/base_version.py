@@ -7,10 +7,11 @@ dashboard's read answers as ``shown_version``. It is checked against the live ro
 * **Someone saved since.** The shown version is no longer ``base_version``: 409, naming who saved the newer one and
   when. Nothing is stored, and the change stays on the person's screen.
 * **Another person's change waits.** Where changes need approval, a new save withdraws the version that waits. When
-  that version is someone else's, the save is refused with 409 instead: it is approved or refused first, so no
-  person's change is dropped unseen. The caller's own waiting version is replaced, as before.
+  that version is known to be someone else's (another person's, or another key's or agent's), the save is refused
+  with 409 instead, whether or not it names a base: it is approved or refused first, so no change is dropped
+  unseen. The caller's own waiting version is replaced, as before, and so is one whose author is not recorded.
 
-A save that names no base (an older client) is stored as before. The web app always names one.
+A save that names no base (an older client) is not checked against newer versions.
 """
 from __future__ import annotations
 
@@ -23,7 +24,8 @@ from core.models.dashboards import Dashboard
 from core.models.module_host import PageDocument
 from services.dashboards.access import as_uuid
 from services.dashboards.answers import by_you, who
-from services.dashboards.authors import makers_for
+from services.dashboards.authors import makers_for, version_maker
+from services.dashboards.makers import maker_of
 from services.dashboards.names import people_names
 from services.module_host.module_pages import CONFLICT, PageCaller, PageProblem
 from services.page_documents.store import LiveRows
@@ -49,19 +51,33 @@ def _saver(db: Session, dashboard: Dashboard, row: PageDocument) -> str:
     return who(row.created_by, names, maker) or SOMEONE
 
 
-def check_base(db: Session, caller: PageCaller, dashboard: Dashboard, rows: LiveRows, base: Any) -> None:
-    """Refuse a change made from ``base`` when someone saved since, or when it would withdraw another person's
-    waiting version (module docstring). ``base`` None checks nothing."""
-    if base is None:
-        return
+def _someone_elses(db: Session, caller: PageCaller, dashboard: Dashboard, waiting: PageDocument) -> bool:
+    """Whether the waiting version is known to be another's: a person's who is not the caller, or a key's or an
+    agent's that is not the caller's own. One with no recorded author is no one's."""
+    if waiting.created_by is not None:
+        return not by_you(waiting, caller)
+    saved_by = version_maker(db, dashboard, waiting.id)
+    mine = maker_of(caller)
+    return saved_by is not None and (mine is None or saved_by != (mine.kind, mine.id))
+
+
+def _check_newest(db: Session, dashboard: Dashboard, rows: LiveRows, base: Any) -> None:
+    """409 when the change was made from ``base`` and the shown version is no longer it."""
     wanted = as_uuid(base)
     if wanted is None:
         raise PageProblem(CONFLICT, NOT_A_VERSION)
     shown = rows.shown
     if shown is not None and shown.id != wanted:
         raise PageProblem(CONFLICT, NEWER_SAVED.format(who=_saver(db, dashboard, shown), when=_when(shown.created_at)))
+
+
+def check_base(db: Session, caller: PageCaller, dashboard: Dashboard, rows: LiveRows, base: Any) -> None:
+    """Refuse a change made from ``base`` when someone saved since, and any change that would withdraw another's
+    waiting version (module docstring). ``base`` None skips only the first check."""
+    if base is not None:
+        _check_newest(db, dashboard, rows, base)
     waiting = rows.waiting
-    if waiting is not None and not by_you(waiting, caller):
+    if waiting is not None and _someone_elses(db, caller, dashboard, waiting):
         raise PageProblem(CONFLICT, OTHER_WAITS.format(who=_saver(db, dashboard, waiting),
                                                        when=_when(waiting.created_at)))
 

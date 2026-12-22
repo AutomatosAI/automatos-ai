@@ -43,6 +43,7 @@ import { flattenRows } from '@/lib/dashboards/width-edit'
 
 import { Said } from '../draft/draft-parts'
 import { UnsavedChangeView } from '../draft/unsaved-change'
+import { useMadeFrom } from '../draft/use-made-from'
 import { AddPart } from './add-part'
 import { DropChangeDialog } from './drop-change-dialog'
 import { EditorLeaveGuard } from './editor-leave-guard'
@@ -82,8 +83,10 @@ function useHeldChange(answer: DashboardAnswer) {
 
 /** The version the editor started from and its document, kept for as long as it is open (module docstring). */
 function useStartedFrom(answer: DashboardAnswer, heldBase: string | null | undefined) {
-  const [started] = useState(() => ({ version: heldBase ?? answer.shown_version, document: answer.document }))
-  const shown = useMemo(() => (started.document === null ? null : flattenRows(started.document).message), [started.document])
+  const [started] = useState(() => ({ version: heldBase ?? answer.shown_version, document: answer.document, then: answer.shown_version }))
+  // A held change made from an older version is marked against that version, never against the one shown now.
+  const madeFrom = useMadeFrom(answer.dashboard.id, started.version, started.then, started.document).document
+  const shown = useMemo(() => (madeFrom === null ? null : flattenRows(madeFrom).message), [madeFrom])
   const newer = started.version !== null && answer.shown_version !== null && answer.shown_version !== started.version
   return { version: started.version, shown, newer }
 }

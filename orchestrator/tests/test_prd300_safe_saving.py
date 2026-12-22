@@ -4,8 +4,9 @@
 * A save or a restore that names ``base_version``:
   * is stored while that version is still the one shown;
   * is refused with 409, naming who saved since, once someone saved a newer one, and stores nothing.
-* Where changes need approval, a save never withdraws another person's waiting version: 409, and it keeps waiting.
-  One's own waiting version is replaced, as before.
+* Where changes need approval, a save never withdraws another's waiting version (a person's, a key's or an agent's),
+  whether or not it names a base: 409, and it keeps waiting. One's own waiting version is replaced, as before, a
+  key's by that key too.
 * A save that names no base is stored as before.
 * The tools give and take the same field.
 
@@ -156,6 +157,53 @@ def test_ones_own_waiting_version_is_replaced(approval_db):
 
     assert again.status_code == 200, again.text
     assert dict(_rows(approval_db, ws, dashboard_id))[first] == PAGE_WITHDRAWN
+
+
+KEY_SCOPES = ("dashboards:read", "dashboards:write")
+
+
+def _approved_by_key(db, ws, owner):
+    """A dashboard a server key made and the owner approved: the key's client, its id and its shown version."""
+    key = d.client_factory(db)(h.server_key(ws), KEY_SCOPES)
+    made = d.make_one(key)
+    dashboard_id = made["dashboard"]["id"]
+    assert owner.post(d.url(dashboard_id, f"/versions/{made['waiting']['version']}/approve")).status_code == 200
+    return key, dashboard_id, owner.get(d.url(dashboard_id)).json()["shown_version"]
+
+
+def test_a_key_replaces_its_own_waiting_version(approval_db):
+    ws, owner, _ = _two_managers(approval_db)
+    key, dashboard_id, shown = _approved_by_key(approval_db, ws, owner)
+    first = _save(key, dashboard_id, NEWER, shown).json()["waiting"]["version"]
+
+    again = _save(key, dashboard_id, MINE, shown)
+
+    assert again.status_code == 200, again.text
+    assert dict(_rows(approval_db, ws, dashboard_id))[first] == PAGE_WITHDRAWN
+
+
+def test_another_keys_waiting_version_is_not_withdrawn(approval_db):
+    ws, owner, _ = _two_managers(approval_db)
+    key, dashboard_id, shown = _approved_by_key(approval_db, ws, owner)
+    first = _save(key, dashboard_id, NEWER, shown).json()["waiting"]["version"]
+    other = d.client_factory(approval_db)(h.server_key(ws), KEY_SCOPES)
+
+    for client in (other, owner):
+        refused = _save(client, dashboard_id, MINE, shown)
+        assert refused.status_code == 409 and "waits for approval" in refused.json()["detail"]
+    assert dict(_rows(approval_db, ws, dashboard_id))[first] == PAGE_WAITING
+
+
+def test_a_save_with_no_base_never_withdraws_another_persons_first_version(approval_db):
+    ws, owner, admin = _two_managers(approval_db)
+    made = d.make_one(owner)
+    dashboard_id, waiting = made["dashboard"]["id"], made["waiting"]["version"]
+    assert made["shown_version"] is None
+
+    refused = _save(admin, dashboard_id, MINE)
+
+    assert refused.status_code == 409 and "waits for approval" in refused.json()["detail"]
+    assert _rows(approval_db, ws, dashboard_id) == [(waiting, PAGE_WAITING)]
 
 
 def test_the_tools_give_and_take_the_base_version():

@@ -53,7 +53,9 @@ export interface TellAuto {
    */
   readonly send: (sentence: string, from?: PageMessage | null, leaving?: () => void) => void
   readonly attachTile: (partId: string) => void
-  readonly remove: (componentId: string) => void
+  /** Takes the tile out as an unsaved change, asking first when that replaces a draft held elsewhere; `then` runs
+   * once it is taken out (never when the person keeps the other draft). */
+  readonly remove: (componentId: string, then?: () => void) => void
   readonly discard: () => void
   readonly saved: (sentence: string) => void
   /** The question before a draft held for another dashboard is replaced. */
@@ -151,13 +153,13 @@ export function useTellAuto(answer: DashboardAnswer): TellAuto {
     attached.attach(partId)
     sentences.field.focus()
   }
-  const remove = (componentId: string) => askFirst(() => {
-    if (document === null) return
-    const edited = removePart(document, componentId)
-    setRefused(edited.refused)
-    if (edited.refused !== null) return
+  const remove = (componentId: string, then?: () => void) => askFirst(() => {
+    const edited = document === null ? null : removePart(document, componentId)
+    setRefused(edited?.refused ?? null)
+    if (edited === null || edited.refused !== null) return
     sentences.keep(false)
     sentences.holding.put({ title, described_as, document: edited.message, dashboard_id: id }, held?.chatId ?? null)
+    then?.()
   })
   const discard = () => {
     sentences.drop()

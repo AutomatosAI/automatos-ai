@@ -192,8 +192,8 @@ export function parseDraftAnswer(value: unknown): DraftAnswer | null {
 }
 
 /**
- * The draft Auto hands over: the `dashboard_draft` of a chat turn's `tool-data` frame (§5.13). Null when the frame
- * carries none or it is malformed.
+ * The draft Auto hands over: the `dashboard_draft` of a chat turn's `tool-data` frame (§5.13), with the version it was
+ * drafted from when the server names one. Null when the frame carries none or it is malformed.
  */
 export function parseDashboardDraft(frame: unknown): DashboardDraft | null {
   const value = isRecord(frame) ? frame[DRAFT_KEY] : undefined
@@ -202,5 +202,6 @@ export function parseDashboardDraft(frame: unknown): DashboardDraft | null {
   if (!isStringOrNull(dashboardId)) return null
   const document = parsePageMessage(value.document)
   if (document === null) return null
-  return Object.freeze({ title: value.title, described_as: value.described_as, document, dashboard_id: dashboardId })
+  const base = isString(value.base_version) && value.base_version !== '' ? { base_version: value.base_version } : {}
+  return Object.freeze({ title: value.title, described_as: value.described_as, document, dashboard_id: dashboardId, ...base })
 }

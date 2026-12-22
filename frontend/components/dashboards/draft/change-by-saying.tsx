@@ -30,6 +30,7 @@ import type { TileContextValue } from '@/components/dashboards/tiles/tile-contex
 import { useUnloadGuard } from '@/components/shared/page/draft/leave-listeners'
 import { componentOf, isTile } from '@/lib/dashboards/document'
 import { DRAFT_BAND, SAVE_VERSION } from '@/lib/dashboards/labels'
+import { NEWER_WHILE_EDITING } from '@/lib/dashboards/labels-in-place'
 import {
   DISCARD_CHANGES_LINE,
   DISCARD_CHANGES_TITLE,
@@ -50,6 +51,7 @@ import { TellAutoDock } from './tell-auto-dock'
 import { SaveRow, useSaveVersion } from './unsaved-change'
 import { useConnectedDatasources, useConnectedSources } from './use-connected-apps'
 import { useDraftFigures, type DraftFigures } from './use-draft-figures'
+import { useMadeFrom } from './use-made-from'
 import { baseVersionOf, type TellAuto } from './use-tell-auto'
 import { WorkingSurface } from './working-surface'
 
@@ -146,8 +148,11 @@ export function ChangeBySaying(props: ChangeBySayingProps) {
   const figures = useDraftFigures(held?.draft.document ?? null, answer.dashboard.id)
   const heldDocument = held?.draft.document ?? null
   const { open, card } = sentences
-  // The shown version laid out by width, as the editor lays it out: taking rows apart is never a change the bar counts.
-  const shown = useMemo(() => (answer.document === null ? null : flattenRows(answer.document).message), [answer.document])
+  // The version the held change was made from (the one shown now, unless someone saved since), laid out by width as
+  // the editor lays it out: taking rows apart is never a change the bar counts.
+  const madeFrom = useMadeFrom(answer.dashboard.id, held?.baseVersion, answer.shown_version, answer.document)
+  const base = madeFrom.document
+  const shown = useMemo(() => (base === null ? null : flattenRows(base).message), [base])
   const view = useMemo(() => barView({ shown, held: heldDocument, open, card }), [shown, heldDocument, open, card])
   // Opening the editor ends "Attach a tile": the editor's frames have their own "Ask Auto".
   const changingByHand = editing !== null
@@ -167,6 +172,7 @@ export function ChangeBySaying(props: ChangeBySayingProps) {
       {tell.outcome !== null && <Said>{tell.outcome}</Said>}
       <HeldElsewhere here={answer.dashboard.id} />
       {tell.refused !== null && <Said alert>{tell.refused}</Said>}
+      {madeFrom.newer && editing === null && <Said alert>{NEWER_WHILE_EDITING}</Said>}
       {editing !== null ? (
         editing.editor
       ) : (
