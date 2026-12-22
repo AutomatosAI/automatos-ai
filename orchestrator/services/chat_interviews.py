@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from sqlalchemy.orm import Session
 
-from core.models.core import Message
+from core.models.core import Chat, Message
 from core.workspace_client import WorkspaceClient
 from modules.tools.execution.grill_me_answers import checked_answers, decision_log, locked_card
 from modules.tools.execution.grill_me_card import GRILL_ME_CARD_PART
@@ -56,6 +56,14 @@ def reply_in_workspace(db: Session, workspace_id: Any, message_id: uuid.UUID, *,
     if message is None:
         raise InterviewNotFound
     return message
+
+
+def hold_room(db: Session, chat_id: Any) -> None:
+    """Hold the room's row until the caller commits, so nobody is erased from the room between the read of their
+    membership and the lock of their answers: erasure (``services.rooms.erasure``) locks the same row first, and it
+    clears only cards already answered. :class:`InterviewNotFound` when the room is gone."""
+    if db.query(Chat.id).filter(Chat.id == chat_id).with_for_update(read=True).first() is None:
+        raise InterviewNotFound
 
 
 def _is_the_card(part: Any, card_id: str) -> bool:
@@ -109,5 +117,5 @@ def register_decision_log(db: Session, workspace_id: Any, card: Mapping[str, Any
     return made.get("success") is True
 
 
-__all__ = ["AlreadySubmitted", "InterviewNotFound", "card_on", "lock_interview", "register_decision_log",
+__all__ = ["AlreadySubmitted", "InterviewNotFound", "card_on", "hold_room", "lock_interview", "register_decision_log",
            "reply_in_workspace", "write_decision_file"]

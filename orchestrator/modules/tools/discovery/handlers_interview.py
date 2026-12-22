@@ -8,6 +8,7 @@ nobody is there to answer.
 """
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Dict
 
 from sqlalchemy import text
@@ -66,6 +67,12 @@ def _linked_deliverable(db: Any, workspace_id: Any, ref: Any) -> Dict[str, Any]:
     return {"target_deliverable_id": wanted, "target_deliverable_label": row[0]}
 
 
+def _linked(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
+    """What the interview is linked to; ``SpecRefused`` when this workspace does not hold it."""
+    return {**_linked_ticket(db, workspace_id, params.get("target_task_id")),
+            **_linked_deliverable(db, workspace_id, params.get("target_deliverable_id"))}
+
+
 async def ask_interview(db: Any, workspace_id: Any, params: Dict[str, Any]) -> Dict[str, Any]:
     """The interview's card for the screen and its receipt for the model, or why it is refused."""
     from config import config
@@ -77,8 +84,7 @@ async def ask_interview(db: Any, workspace_id: Any, params: Dict[str, Any]) -> D
         return _refused(NOBODY_TO_ASK, NO_PERSON)
     spec = {**{key: params.get(key) for key in SPEC_PARAMS}, "questions": json_container(params.get("questions"))}
     try:
-        linked = {**_linked_ticket(db, workspace_id, params.get("target_task_id")),
-                  **_linked_deliverable(db, workspace_id, params.get("target_deliverable_id"))}
+        linked = await asyncio.to_thread(_linked, db, workspace_id, params)
     except SpecRefused as refused:
         return _refused(str(refused), NO_TARGET)
     try:

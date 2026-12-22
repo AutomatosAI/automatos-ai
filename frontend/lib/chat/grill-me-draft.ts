@@ -30,7 +30,8 @@ export interface SubmittedAnswer {
 export const UNANSWERED: QuestionDraft = Object.freeze({ selected: [], other: false, otherText: '', skipped: false })
 
 export function draftOf(draft: InterviewDraft, questionId: string): QuestionDraft {
-  return draft[questionId] ?? UNANSWERED
+  // An own entry only: an id such as `constructor` is allowed, and every object inherits one.
+  return Object.prototype.hasOwnProperty.call(draft, questionId) ? draft[questionId] : UNANSWERED
 }
 
 export function withOption(held: QuestionDraft, question: GrillMeQuestion, optionId: string): QuestionDraft {

@@ -50,7 +50,7 @@ router = APIRouter(prefix="/api/chat", tags=["chat"])
 POST = "rooms:post"                    # every workspace role holds it
 WRITE_TASKS = "missions:update"        # as PATCH /api/tasks/{task_id} asks
 WRITE_DELIVERABLES = "documents:create"
-NOT_FOUND = "Interview not found"
+NOT_FOUND = "This interview can't be answered right now. If the reply is still being written, try again in a moment."
 ALREADY = "This interview has already been submitted."
 KEY_REFUSED = "A server key can't answer an interview. A person in the chat can."
 OTHER_TEXT_RAW_MAX = 8000              # as sent, before it is trimmed and held to OTHER_TEXT_MAX
@@ -103,6 +103,7 @@ def _person_who_may_answer(db: Session, ctx: RequestContext, chat: Optional[Chat
         return user_id
     if not config.ROOMS_ENABLED:
         raise interviews.InterviewNotFound
+    interviews.hold_room(db, chat.id)   # before the membership is read: see hold_room
     member = room_for_member(db, ctx, chat.id).member
     if member.role not in POSTING_ROLES:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=VIEWERS_READ)

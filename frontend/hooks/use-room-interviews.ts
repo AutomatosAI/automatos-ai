@@ -20,7 +20,7 @@ export interface RoomInterviewsInput {
   readonly me: number | null
   /** The members who can be mentioned (lib/rooms/members.ts). */
   readonly members: readonly RoomCandidate[]
-  readonly send: Pick<RoomSendHandle, 'send' | 'sending'>
+  readonly send: Pick<RoomSendHandle, 'send'>
   readonly canPost: boolean
   readonly canMentionAgents: boolean
   readonly reloadLatest: () => Promise<void>
@@ -36,7 +36,7 @@ function askerOf(view: RoomMessageView, members: readonly RoomCandidate[], canMe
 
 export function useRoomInterviews(input: RoomInterviewsInput): RoomInterviews {
   const { room, me, members, canPost, canMentionAgents, reloadLatest } = input
-  const { send, sending } = input.send
+  const { send } = input.send   // sends nothing, and says so, while another message is going out
   const people = room?.members
   return useMemo(() => ({
     nameOf: (answeredBy) => {
@@ -47,10 +47,9 @@ export function useRoomInterviews(input: RoomInterviewsInput): RoomInterviews {
     onStale: () => void reloadLatest(),
     ...(canPost ? {
       send: async (view: RoomMessageView, followUp: string) => {
-        if (sending) return false
         const result = await send({ text: followUp, mentions: askerOf(view, members, canMentionAgents), replyTo: view.id })
         return result.sent
       },
     } : {}),
-  }), [people, me, members, send, sending, canPost, canMentionAgents, reloadLatest])
+  }), [people, me, members, send, canPost, canMentionAgents, reloadLatest])
 }

@@ -7,8 +7,8 @@
  * there first and sends nothing.
  */
 import { useCallback, useState } from 'react'
-import { interviewKey, useGrillMeStore } from '@/lib/chat/grill-me-store'
-import { answersOf, draftOf, type InterviewDraft, type QuestionDraft } from '@/lib/chat/grill-me-draft'
+import { interviewKey, NOT_STARTED, useGrillMeStore } from '@/lib/chat/grill-me-store'
+import { answersOf, draftOf, type QuestionDraft } from '@/lib/chat/grill-me-draft'
 import { submitInterview } from '@/lib/chat/interviews'
 import type { TurnGrillMeCard } from '@/types'
 
@@ -30,18 +30,20 @@ async function wentOut(send: SendFollowUp | undefined, text: string): Promise<bo
 }
 
 export function useGrillMeCard(asked: TurnGrillMeCard, { send, onStale }: GrillMeCardOptions) {
-  const held = useGrillMeStore((state) => state.answered[interviewKey(asked)])
+  const key = interviewKey(asked)
+  const held = useGrillMeStore((state) => state.answered[key])
   const hold = useGrillMeStore((state) => state.hold)
-  const [draft, setDraft] = useState<InterviewDraft>({})
-  const [step, setStep] = useState(0)
+  const fill = useGrillMeStore((state) => state.fill)
+  const { draft, step } = useGrillMeStore((state) => state.opened[key] ?? NOT_STARTED)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const card = asked.locked ? asked : held?.card ?? asked
 
   const change = useCallback((questionId: string, next: (held: QuestionDraft) => QuestionDraft) => {
     setError(null)
-    setDraft((current) => ({ ...current, [questionId]: next(draftOf(current, questionId)) }))
-  }, [])
+    fill(key, (opened) => ({ ...opened, draft: { ...opened.draft, [questionId]: next(draftOf(opened.draft, questionId)) } }))
+  }, [fill, key])
+  const setStep = useCallback((to: number) => fill(key, (opened) => ({ ...opened, step: to })), [fill, key])
 
   const submit = useCallback(async () => {
     setBusy(true)

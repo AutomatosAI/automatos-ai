@@ -42,7 +42,7 @@ function answerBoth() {
 beforeEach(() => {
   api.patch.mockReset()
   api.patch.mockResolvedValue({ card: LOCKED_PART, follow_up: FOLLOW_UP, linked_writes: [], linked_write_skipped: null })
-  useGrillMeStore.setState({ answered: {} })
+  useGrillMeStore.setState({ answered: {}, opened: {} })
 })
 afterEach(cleanup)
 
@@ -56,6 +56,26 @@ describe('filling it in', () => {
     expect(screen.getByText('Question 2 of 2')).toBeTruthy()
     press('Back')
     expect(screen.getByRole('radio', { name: /Alert only/ })).toBeChecked()
+  })
+
+  it('keeps what was filled in when the chat draws the card anew', () => {
+    show()
+    pick('radio', /Alert only/)
+    press('Next')
+    pick('checkbox', /Email/)
+    cleanup()
+    show()
+    expect(screen.getByRole('checkbox', { name: /Email/ })).toBeChecked()
+    press('Back')
+    expect(screen.getByRole('radio', { name: /Alert only/ })).toBeChecked()
+  })
+
+  it.each(['constructor', '__proto__'])('takes a question whose id is %s', (id) => {
+    show({ ...PART, questions: [{ ...PART.questions[0], id }, PART.questions[1]] })
+    expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled()
+    pick('radio', /Hard stop/)
+    expect(screen.getByRole('radio', { name: /Hard stop/ })).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Next' })).toBeEnabled()
   })
 
   it('marks the recommended option and chooses nothing for the person', () => {

@@ -16,7 +16,7 @@ import uuid
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-from sqlalchemy import text
+from sqlalchemy import event, text
 from sqlalchemy.orm import Session
 
 from config import config
@@ -364,6 +364,26 @@ def test_someone_who_may_not_add_a_document_writes_no_log(world, volume):
 
 
 # ── erasing who answered ──────────────────────────────────────────────────────
+
+
+def test_the_room_is_held_before_the_membership_is_read(world):
+    """Erasure locks the room's row first, so an answer waits for it, or it waits for the answer and then clears it."""
+    message, ran = _reply(world.db, world.room), []
+    connection = world.db.connection()
+
+    def note(_conn, _cursor, statement, *_rest):
+        ran.append(" ".join(statement.split()))
+
+    event.listen(connection, "before_cursor_execute", note)
+    try:
+        assert _submit(world, "vic", message).status_code == 200
+    finally:
+        event.remove(connection, "before_cursor_execute", note)
+
+    held = next(at for at, statement in enumerate(ran) if "FROM chats" in statement and "FOR SHARE" in statement)
+    member = next(at for at, statement in enumerate(ran) if "FROM chat_members" in statement)
+    locked = next(at for at, statement in enumerate(ran) if "FROM messages" in statement and "FOR UPDATE" in statement)
+    assert held < member < locked
 
 
 def test_erasing_the_person_removes_their_name_and_words_and_keeps_the_lock(world):

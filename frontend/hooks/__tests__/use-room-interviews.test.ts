@@ -20,7 +20,7 @@ const VIEW = { id: MESSAGE_ID, authorType: 'agent', authorId: 7 } as unknown as 
 function interviews(over: Partial<RoomInterviewsInput> = {}) {
   const send = vi.fn(async () => ({ sent: true, error: null }))
   const input: RoomInterviewsInput = {
-    room: ROOM, me: 5, members: [AGENT], send: { send, sending: false }, canPost: true, canMentionAgents: true,
+    room: ROOM, me: 5, members: [AGENT], send: { send }, canPost: true, canMentionAgents: true,
     reloadLatest: vi.fn(async () => {}), ...over,
   }
   return { send, made: renderHook(() => useRoomInterviews(input)).result.current }
@@ -41,10 +41,9 @@ describe('sending the answers on', () => {
     }
   })
 
-  it('sends nothing while another message is going out, and offers a room viewer no way to answer', async () => {
-    const busy = vi.fn()
-    expect(await interviews({ send: { send: busy, sending: true } }).made.send?.(VIEW, 'My answers')).toBe(false)
-    expect(busy).not.toHaveBeenCalled()
+  it('says nothing went out while another message is, and offers a room viewer no way to answer', async () => {
+    const busy = vi.fn(async () => ({ sent: false, error: null }))
+    expect(await interviews({ send: { send: busy } }).made.send?.(VIEW, 'My answers')).toBe(false)
     expect(interviews({ canPost: false }).made.send).toBeUndefined()
   })
 })
