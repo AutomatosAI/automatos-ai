@@ -238,10 +238,11 @@ Auto, an agent or a server key asks the same question with `platform_get_cost_br
 ### 11.2 How it is worked out
 
 1. **One source.** `services/llm_usage/work_cost.py` reads the rows the Costs page sums (`llm_usage`, without the OpenRouter activity sync's copies) and places each on the work named by its `execution_id`: a ticket, a Mission or a Playbook run of the same workspace. A Mission step's card counts to its Mission and a Playbook step's card to its run, so nothing is counted twice. No table or column is added.
-2. **Outcomes.** Finished: a ticket `done`, a Mission or run `completed`. Failed: `failed`. Stopped: `cancelled`, or a ticket `closed`, which says nothing about the work. Open: any other status. Everything else: chats, agents' check-ins, sessions opened in a terminal, embeddings, and work deleted since. **Planning and re-planning a Mission are here too:** those calls name their workspace and not their Mission, so the cost of one Mission leaves them out. Naming the Mission would also count them against its own budget (`dispatcher._booked_spend`), which is a change for the owner to approve.
-3. **The cost of one finished piece** is everything spent on the work that ended (finished, failed and stopped) divided by the pieces that finished. A run that failed twice before it worked cost all three.
-4. **A subscription has no dollar figure.** A piece whose every call ran on one (a Claude Code session) is counted and named, and is not in the average. With no finished piece that used an API, the average is null, shown as a dash with the reason.
-5. **A piece that began before the period** counts what it spent inside the period.
+2. **Outcomes.** Finished: a ticket `done`, a Mission or run `completed`. Failed: `failed`. Stopped: `cancelled`, or a ticket `closed`, which says nothing about the work. Open: any other status. Everything else: chats, agents' check-ins, sessions opened in a terminal, embeddings, and work deleted since.
+3. **Planning is the Mission's spend** (approved 22 Dec 2026). Planning and re-planning are booked to their Mission (`services/mission_cost.planning_booked_to`), from chat and on the coordinator's tick alike. So a Mission's cost, its page and its own budget count them, and a Mission near its budget can pause sooner. Credits are charged as before. Planning booked before this change stays under everything else.
+4. **The cost of one finished piece** is everything spent on the work that ended (finished, failed and stopped) divided by the pieces that finished. A run that failed twice before it worked cost all three.
+5. **A subscription has no dollar figure.** A piece whose every call ran on one (a Claude Code session) is counted and named, and is not in the average. With no finished piece that used an API, the average is null, shown as a dash with the reason.
+6. **A piece that began before the period** counts what it spent inside the period.
 
 ### 11.3 The routes
 

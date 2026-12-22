@@ -86,7 +86,7 @@ def _seed_tasks(s, ws):
 
 
 def _seed_mission(s, ws):
-    """A completed Mission: $1.00 of its own and $0.50 on its step's card."""
+    """A completed Mission: $1.00 of its own, $0.10 of it for planning, and $0.50 on its step's card."""
     from core.models.orchestration import OrchestrationRun, OrchestrationTask
 
     mission = OrchestrationRun(workspace_id=UUID(ws), goal="Hire a chef", state="completed", created_by="owner")
@@ -95,7 +95,8 @@ def _seed_mission(s, ws):
     step = OrchestrationTask(run_id=mission.id, sequence_number=1, title="Write the advert", state="verified")
     s.add(step)
     s.flush()
-    _call(s, ws, f"mission:{mission.id}", 1.00)
+    _call(s, ws, f"mission:{mission.id}", 0.90)
+    _call(s, ws, f"mission:{mission.id}", 0.10, request_type="planner")
     _call(s, ws, _ticket(s, ws, "done", source="orchestration_task", step_id=str(step.id)), 0.50)
 
 

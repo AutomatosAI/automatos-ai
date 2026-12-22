@@ -78,9 +78,10 @@ def session_tokens(run: Any) -> int:
 
 def _booked_spend(db: Optional[Session], run: Any) -> tuple:
     """The run's API calls as ``llm_usage`` booked them: ``(dollars, tokens)``.
-    Every call in a mission's scope books ``execution_id = mission:<run id>``;
-    a ``session``-lane row is the owner's subscription, not spend. Unreadable
-    (or no db) is (0, 0), and the caller prices the tokens instead."""
+    Every call in a mission's scope books ``execution_id = mission:<run id>``; a ``session``-lane row is the owner's
+    subscription, not spend. Planning is spend (PRD-307), but ``run.tokens_used`` never counts its tokens, so they are
+    not counted here either: they would hide a step's tokens that are not booked yet. Unreadable (or no db) is (0, 0),
+    and the caller prices the tokens instead."""
     from numbers import Number
 
     run_id, workspace_id = getattr(run, "id", None), getattr(run, "workspace_id", None)
@@ -89,7 +90,8 @@ def _booked_spend(db: Optional[Session], run: Any) -> tuple:
     try:
         with db.begin_nested():
             row = db.execute(
-                text("SELECT COALESCE(SUM(total_cost), 0), COALESCE(SUM(total_tokens), 0) FROM llm_usage "
+                text("SELECT COALESCE(SUM(total_cost), 0), COALESCE(SUM(total_tokens) FILTER "
+                     "(WHERE COALESCE(request_type, '') <> 'planner'), 0) FROM llm_usage "
                      "WHERE workspace_id = CAST(:ws AS uuid) AND execution_id = :ref "
                      "AND COALESCE(request_type, '') <> 'session'"),
                 {"ws": str(workspace_id), "ref": f"mission:{run_id}"},

@@ -5,6 +5,8 @@ both call ``mission_cost``: each step's tokens, their total, and the total price
 ``modules.policy.pricing`` (PRD-192 S3: a Mission's steps span models, so the read-out uses pricing's
 documented flat rate; ``llm_usage`` stays the ledger of record).
 
+``planning_booked_to`` books what planning a Mission costs to that Mission (PRD-307), as its steps and its checks are.
+
 The total is the ledger's (``mission_tokens_from_ledger``) when it holds more than the steps' counters, as the
 Mission page (``GET /api/missions/{mission_id}``) reads it, so the two show one number; a step's own row still
 gives its counter.
@@ -12,14 +14,22 @@ gives its counter.
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, Optional
+from typing import Any, ContextManager, Dict, Optional
 
 from sqlalchemy import text as sa_text
 from sqlalchemy.orm import Session
 
+from core.llm.usage_context import LANE_PLANNER, usage_scope
 from core.models.orchestration import OrchestrationTask
 
 logger = logging.getLogger(__name__)
+
+
+def planning_booked_to(run: Any) -> ContextManager[Any]:
+    """A block in which every model call is the Mission ``run``'s spend, in the planner's lane: its cost, its page and
+    its budget count it. On the coordinator's tick nothing else names the Mission, and in a chat turn the calls were
+    booked to the chat. The ask they belong to, which credits are charged by, stays the turn's."""
+    return usage_scope(request_type=LANE_PLANNER, execution_id=f"mission:{run.id}", workspace_id=run.workspace_id)
 
 
 def mission_tokens_from_ledger(db: Session, run_id: Any) -> Optional[int]:
@@ -66,4 +76,4 @@ def mission_cost(db: Session, run: Any) -> Dict[str, Any]:
     }
 
 
-__all__ = ["mission_cost", "mission_tokens_from_ledger"]
+__all__ = ["mission_cost", "mission_tokens_from_ledger", "planning_booked_to"]
