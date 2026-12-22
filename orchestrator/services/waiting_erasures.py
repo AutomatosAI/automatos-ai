@@ -49,9 +49,12 @@ def _run_one(request_id: Any) -> str:
             return "waiting"
         db.refresh(request)
         db.expunge(request)
-    if not _DO[request.kind](request):
-        return "waiting"
+    done = _DO[request.kind](request)
     with SessionLocal() as db:
+        if not done:  # for whoever lifts the hold that is still there
+            db.query(WaitingErasure).filter_by(id=request_id).update({"tried_at": None})
+            db.commit()
+            return "waiting"
         db.query(WaitingErasure).filter_by(id=request_id).delete()
         db.commit()
     logger.warning("[legal_holds] did an erasure that had waited for a legal hold: %s, %s", request.kind, request.reference)

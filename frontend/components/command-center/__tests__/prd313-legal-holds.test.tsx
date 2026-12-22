@@ -56,6 +56,13 @@ describe('LegalHolds', () => {
     expect(screen.queryByRole('button', { name: 'Lift' })).toBeNull()
   })
 
+  it('shows the operator\'s hold without a way to lift it', async () => {
+    show({ holds: [{ ...inForce, person: null, reason: '', by_operator: true }] })
+    expect(await screen.findByText('Somebody')).toBeInTheDocument()
+    expect(screen.getByText(/placed by the operator of this install/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Lift' })).toBeNull()
+  })
+
   it('keeps the log for longer with a reason, never for less', async () => {
     show()
     const days = await screen.findByLabelText('Days to keep the audit log')

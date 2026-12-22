@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import uuid
 
-from sqlalchemy import CheckConstraint, Column, DateTime, Index, Integer, String, Text, text
+from sqlalchemy import Boolean, CheckConstraint, Column, DateTime, Index, Integer, String, Text, false, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.sql import func
 
@@ -35,6 +35,7 @@ class LegalHold(Base):
     account_id = Column(Integer, nullable=True)  # when they had an account as it was placed: an address can change
     reason = Column(Text, nullable=False)
     placed_by = Column(Integer, nullable=True)
+    by_operator = Column(Boolean, nullable=False, default=False, server_default=false())  # only they can lift it then
     placed_at = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
     lifted_by = Column(Integer, nullable=True)
     lifted_at = Column(DateTime(timezone=True), nullable=True)
@@ -60,9 +61,10 @@ class WaitingErasure(Base):
     tried_at = Column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (
-        # Asking again does not make a second one.
+        # Asking again does not make a second one. What is left of two erasures can be in the same rows, and each has
+        # its own reference to put in the receipt.
         Index("ux_waiting_erasures_what", "kind", text("coalesce(workspace_id, '00000000-0000-0000-0000-000000000000'::uuid)"),
-              text("md5(subjects::text)"), unique=True),
+              text("md5(subjects::text)"), text(f"(CASE WHEN kind = '{AUDIT_ROWS}' THEN reference ELSE '' END)"), unique=True),
     )
 
 
