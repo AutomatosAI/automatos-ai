@@ -196,6 +196,14 @@ describe('an opened prompt', () => {
     expect(screen.getByText('Prompts has unsaved changes on Text. Save them before you leave?')).toBeInTheDocument()
   })
 
+  it('says words edited in place were, and draws no empty reason (PRD-307)', async () => {
+    api.listChanges.mockResolvedValue([{ ...CHANGES[0], action: 'edit', reason: '' }])
+    await openIdentity()
+    const live = within(await screen.findByTestId('version-12'))
+    expect(await live.findByText(/^Edited in place, replacing version 11/)).toBeInTheDocument()
+    expect(live.queryByTestId('version-reason')).toBeNull()
+  })
+
   it('marks a version the record says was made live without a test, with its reason', async () => {
     await openIdentity()
     const live = within(await screen.findByTestId('version-12'))
@@ -346,6 +354,16 @@ describe('Make live, Roll back and the reason', () => {
     await act(async () => { fireEvent.click(dialog.getByRole('button', { name: 'Make live' })) })
     expect(await dialog.findByTestId('reason-refused')).toHaveTextContent(sentence)
     expect(screen.getByTestId('reason-dialog')).toBeInTheDocument()
+  })
+
+  it('says an install that asks for a passing test needs one first (PRD-307)', async () => {
+    api.listPrompts.mockResolvedValue([{ ...IDENTITY, needs_passing_test: true }, ROUTER])
+    api.listVersions.mockResolvedValue(versionsWith(null))
+    const actions = await openIdentity()
+    fireEvent.click(actions.getByRole('button', { name: 'Make live' }))
+    const dialog = within(await screen.findByTestId('reason-dialog'))
+    expect(dialog.getByTestId('reason-latest-run')).toHaveTextContent('goes live only after a test in which every case passed')
+    expect(dialog.getByTestId('reason-latest-run')).not.toHaveTextContent('recorded as made live without a test')
   })
 
   it('takes a reason of at most 200 characters, with a counter', async () => {

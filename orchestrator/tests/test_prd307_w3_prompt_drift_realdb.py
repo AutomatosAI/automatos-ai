@@ -162,6 +162,23 @@ def test_a_prompt_that_began_to_fail_files_one_ticket_for_a_person(swept):
     assert [version.status for version in swept.persona_history(ada)] == ["active"], "the words stay as they are"
 
 
+def test_a_steps_ticket_names_the_step_and_leads_to_the_playbooks_and_not_to_a_run(swept):
+    weekly = swept.playbook("Read the orders.", "Write the note.", agent=swept.agent("You are Ada."))
+    _add_case(swept, step_url(weekly, "s2"), input="Monday", previous_steps="Two orders.")
+    prompt_drift.check(swept.db, {"source": prompt_drift.WORKSPACE, "workspace_id": str(swept.ws),
+                                  "kind": PLAYBOOK_STEP, "target_id": f"{weekly.id}:s2"})
+    swept.db.query(WorkspacePromptTestRun).delete()
+    swept.db.commit()
+    [words] = swept.step_history(weekly, "s2")
+    _checked(swept, words, passed=True, days_ago=7)
+
+    ticket = swept.db.get(BoardTask, _settle(swept, _checked(swept, words, passed=False)))
+
+    assert ticket.title == "“Weekly, step 2” fails test cases it used to pass"
+    assert ticket.description.endswith(f"The prompt and its tests: {prompt_drift.PLAYBOOKS_PAGE}")
+    assert "id=" not in prompt_drift.PLAYBOOKS_PAGE, "a Playbook's own address opens its Run dialog"
+
+
 def test_while_its_ticket_is_open_a_prompt_files_no_other(swept):
     ada, payload = _ada(swept)
     prompt_drift.check(swept.db, payload)

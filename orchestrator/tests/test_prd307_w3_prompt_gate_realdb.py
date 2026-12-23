@@ -182,6 +182,7 @@ def test_a_stored_prompt_of_the_install_is_held_too_and_its_reset_is_not(api, ne
                                                     (stored.filled(extra=" Be brief."), "draft")])
     stored.settle(api.db)
     draft = stored.version_id(api.db, prompt.id, 2)
+    assert api.client.get(f"{stored.BASE}/{prompt.id}").json()["needs_passing_test"] is True
     refused = api.client.post(f"{stored.BASE}/{prompt.id}/versions/{draft}/activate", json={"reason": REASON})
     _refused(refused, NEEDS_A_PASS)
     assert stored.versions(api.db, prompt.id) == [(1, "active"), (2, "draft")]
