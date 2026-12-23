@@ -41,6 +41,15 @@ DEFAULT_LOG_LIMIT = 50
 MAX_METRICS_RETURNED = 200
 MAX_LABELS_RETURNED = 100
 VALUES_KEY = "values"  # a value shape's every series' value, beside the first's, when its query answers several
+# Two marks for an alert rule, never drawn (``threshold_alerts.extract_observed_value``): ``EMPTY_KEY`` (True) on a
+# value or series shape whose query answered no series at all, as an ordinary PromQL comparison does while all is
+# well, so the rule counts the run as clean; ``INFINITE_KEY`` for a sample that is +Inf or -Inf, which JSON cannot
+# hold as a number: on a value shape the list of the series' infinite values, on a series its newest usable sample
+# when that is infinite, each as ``INF_UP`` or ``INF_DOWN``. A sample that is NaN or does not read as a number is
+# dropped, as before, and marks nothing: a run whose samples are all such is neither empty nor a value.
+EMPTY_KEY = "empty"
+INFINITE_KEY = "infinite"
+INF_UP, INF_DOWN = "+Inf", "-Inf"
 LOKI_METADATA_LOOKBACK_HOURS = 24
 _PRIORITY_PROMETHEUS_METRICS = (
     "up",
@@ -117,6 +126,18 @@ def _safe_float(raw: Any) -> Optional[float]:
     return val if math.isfinite(val) else None
 
 
+def _infinity(raw: Any) -> Optional[str]:
+    """``INF_UP`` or ``INF_DOWN`` when ``raw`` reads as an infinite number (Prometheus writes ``+Inf`` and ``-Inf``),
+    else None."""
+    try:
+        val = float(raw)
+    except (TypeError, ValueError):
+        return None
+    if not math.isinf(val):
+        return None
+    return INF_UP if val > 0 else INF_DOWN
+
+
 def _iso_from_unix(ts: Any) -> str:
     try:
         return datetime.fromtimestamp(float(ts), tz=timezone.utc).isoformat()
@@ -141,10 +162,17 @@ def _pair_value(pair: Any) -> Optional[float]:
     return _safe_float(pair[1])
 
 
-def _last_pair_value(item: Mapping[str, Any]) -> Optional[float]:
-    """A matrix series' newest value, or None when it has none."""
+def _pair_raw(pair: Any) -> Any:
+    """A sample pair's value as the source wrote it, or None when the pair is malformed."""
+    if not isinstance(pair, (list, tuple)) or len(pair) < 2:
+        return None
+    return pair[1]
+
+
+def _last_pair_raw(item: Mapping[str, Any]) -> Any:
+    """A matrix series' newest sample as the source wrote it, or None when it has none."""
     vals = item.get("values") or []
-    return _pair_value(vals[-1]) if vals else None
+    return _pair_raw(vals[-1]) if vals else None
 
 
 def _shape_prometheus_instant(
@@ -163,9 +191,7 @@ def _shape_prometheus_instant(
                 "value": _pair_value(item.get("value")),
             })
         return {"rows": rows, "total": len(rows)}
-    if not results:
-        return {"value": None}
-    return _value_of_series([_pair_value(item.get("value")) for item in results[:MAX_LOG_LIMIT]])
+    return _value_of_samples([_pair_raw(item.get("value")) for item in results[:MAX_LOG_LIMIT]])
 
 
 def _value_of_series(values: Sequence[Optional[float]]) -> Dict[str, Any]:
@@ -178,21 +204,44 @@ def _value_of_series(values: Sequence[Optional[float]]) -> Dict[str, Any]:
     return {"value": first, VALUES_KEY: [value for value in values if value is not None]}
 
 
+def _value_of_samples(samples: Sequence[Any]) -> Dict[str, Any]:
+    """A ``value`` shape's data from each series' newest sample as the source wrote it (``_value_of_series``), with
+    ``EMPTY_KEY`` when there is no series, and ``INFINITE_KEY`` when a series' sample is +Inf or -Inf."""
+    if not samples:
+        return {"value": None, EMPTY_KEY: True}
+    shaped = _value_of_series([_safe_float(raw) for raw in samples])
+    infinite = [mark for mark in (_infinity(raw) for raw in samples) if mark is not None]
+    return {**shaped, INFINITE_KEY: infinite} if infinite else shaped
+
+
+def _series_points(pairs: Sequence[Any]) -> Tuple[List[Dict[str, Any]], Optional[str]]:
+    """A range series' finite points, and its newest usable sample's ``INF_UP`` / ``INF_DOWN`` when that sample is
+    infinite (a NaN after it is skipped), else None."""
+    points: List[Dict[str, Any]] = []
+    newest_infinite: Optional[str] = None
+    for pair in pairs[:MAX_CHART_POINTS]:
+        raw = _pair_raw(pair)
+        val = _safe_float(raw)
+        if val is not None:
+            points.append({"x": _iso_from_unix(pair[0]), "y": val})
+            newest_infinite = None
+            continue
+        newest_infinite = _infinity(raw) or newest_infinite
+    return points, newest_infinite
+
+
 def _shape_prometheus_range(
     payload: Mapping[str, Any], tenant_label: str, labeller: Labeller = full_labels,
 ) -> Dict[str, Any]:
     data = payload.get("data") or {}
     kept = (data.get("result") or [])[:MAX_SERIES_KEPT]
+    if not kept:
+        return {"series": [], EMPTY_KEY: True}
     series: List[Dict[str, Any]] = []
     for item, label in zip(kept, labeller(_metrics_of(kept), tenant_label)):
-        points: List[Dict[str, Any]] = []
-        for pair in (item.get("values") or [])[:MAX_CHART_POINTS]:
-            if not isinstance(pair, (list, tuple)) or len(pair) < 2:
-                continue
-            val = _safe_float(pair[1])
-            if val is not None:
-                points.append({"x": _iso_from_unix(pair[0]), "y": val})
-        series.append({"label": label, "points": points})
+        points, newest_infinite = _series_points(item.get("values") or [])
+        entry: Dict[str, Any] = {"label": label, "points": points}
+        series.append({**entry, INFINITE_KEY: newest_infinite} if newest_infinite else entry)
     return {"series": series}
 
 
@@ -201,7 +250,7 @@ def _shape_loki_matrix(
 ) -> Dict[str, Any]:
     results = (payload.get("data") or {}).get("result") or []
     if shape_kind == "value":
-        return _value_of_series([_last_pair_value(item) for item in results[:MAX_LOG_LIMIT]])
+        return _value_of_samples([_last_pair_raw(item) for item in results[:MAX_LOG_LIMIT]])
     if shape_kind == "table":
         rows: List[Dict[str, Any]] = []
         kept = results[:MAX_LOG_LIMIT]
@@ -429,8 +478,8 @@ def describe_datasource_metadata_sync(
 
 __all__ = [
     "DATASOURCE_SHAPES", "DEFAULT_LOG_LIMIT", "DEFAULT_RANGE_SECONDS", "ENGINES",
-    "ENGINE_LOKI", "ENGINE_PROMETHEUS", "MAX_CHART_POINTS", "MAX_LOG_LIMIT",
-    "MAX_RANGE_SECONDS", "MIN_STEP_SECONDS", "VALUES_KEY", "DatasourceTarget", "clamp_query_bounds",
+    "EMPTY_KEY", "ENGINE_LOKI", "ENGINE_PROMETHEUS", "INFINITE_KEY", "INF_DOWN", "INF_UP", "MAX_CHART_POINTS",
+    "MAX_LOG_LIMIT", "MAX_RANGE_SECONDS", "MIN_STEP_SECONDS", "VALUES_KEY", "DatasourceTarget", "clamp_query_bounds",
     "datasource_shape_outline", "describe_datasource_metadata_async",
     "describe_datasource_metadata_sync", "query_datasource_async",
 ]
