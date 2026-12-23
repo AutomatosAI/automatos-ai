@@ -401,7 +401,6 @@ def app_actions(
         LEGACY_REVIEW_HEADER,
         disabled_actions_from_config,
         has_legacy_unreviewed_switches,
-        is_action_disabled,
     )
     from core.models.tool_assignments import WorkspaceToolConfig
 
@@ -426,24 +425,27 @@ def app_actions(
 
     rows = q.order_by(ComposioActionCache.action_name.asc()).offset(offset).limit(limit).all()
     out: List[Dict[str, Any]] = [
-        {
-            "name": a.action_name,
-            "display_name": a.display_name,
-            "description": a.description,
-            "app_name": a.app_name,
-            "parameters": a.parameters or {},
-            "enabled": not is_action_disabled(disabled_actions, app_name, a.action_name),
-            **({"legacy_switches_unreviewed": True} if legacy_review else {}),
-        }
-        for a in rows
+        _app_action_row(a, app_name, disabled_actions, legacy_review) for a in rows
     ]
     if include_meta:
-        return {
-            "actions": out,
-            "legacy_switches_unreviewed": legacy_review,
-            "disabled_actions": sorted(disabled_actions),
-        }
+        return {"actions": out, "legacy_switches_unreviewed": legacy_review, "disabled_actions": sorted(disabled_actions)}
     return out
+
+
+def _app_action_row(a: ComposioActionCache, app_name: str, disabled_actions: set[str], legacy_review: bool) -> Dict[str, Any]:
+    from core.composio.workspace_action_switches import is_action_disabled
+
+    row: Dict[str, Any] = {
+        "name": a.action_name,
+        "display_name": a.display_name,
+        "description": a.description,
+        "app_name": a.app_name,
+        "parameters": a.parameters or {},
+        "enabled": not is_action_disabled(disabled_actions, app_name, a.action_name),
+    }
+    if legacy_review:
+        row["legacy_switches_unreviewed"] = True
+    return row
 
 
 @router.get("/{app_name}/triggers")

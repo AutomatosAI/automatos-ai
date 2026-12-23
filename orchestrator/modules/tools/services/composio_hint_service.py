@@ -771,6 +771,7 @@ class ComposioHintService:
         from core.composio import lookup_cache
         from core.composio.client import get_composio_client
         from core.composio.off_loop import note_apps
+        from core.composio.workspace_action_switches import is_action_disabled
         client = get_composio_client()
 
         enriched = 0
