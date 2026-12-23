@@ -190,6 +190,102 @@ function matchesType(t: CredentialType, q: string): boolean {
   )
 }
 
+function TypeSelectHints({
+  typeFilter,
+  hasMatch,
+  elsewhere,
+  showModelsHint,
+}: {
+  readonly typeFilter: string
+  readonly hasMatch: boolean
+  readonly elsewhere: ElsewhereHint | null
+  readonly showModelsHint: boolean
+}) {
+  return (
+    <>
+      {elsewhere && (
+        <p role="status" aria-live="polite" data-testid="credential-elsewhere-hint" className="m-0 text-[11px] text-muted-foreground">
+          {elsewhere.label} connects on{' '}
+          <Link href={elsewhere.href} className="underline hover:text-foreground">{elsewhere.linkText}</Link>
+          {elsewhere.secondaryHref && elsewhere.secondaryText && (
+            <>
+              {' '}or{' '}
+              <Link href={elsewhere.secondaryHref} className="underline hover:text-foreground">{elsewhere.secondaryText}</Link>
+            </>
+          )}
+          , not here.
+        </p>
+      )}
+      {typeFilter.trim() !== '' && !hasMatch && !elsewhere && (
+        <p role="status" aria-live="polite" data-testid="credential-no-match-hint" className="m-0 text-[11px] text-muted-foreground">
+          No credential types match &ldquo;{typeFilter.trim()}&rdquo;. Apps like Slack, Gmail, and Stripe connect on{' '}
+          <Link href="/tools" className="underline hover:text-foreground">{TOOLS_LINK_LABEL}</Link>.
+        </p>
+      )}
+      {showModelsHint && (
+        <p data-testid="credential-models-hint" className="m-0 text-[11px] text-muted-foreground">
+          {MODEL_KEYS_HINT}{' '}
+          <Link href="/settings/models" className="underline hover:text-foreground">{MODEL_KEYS_LINK_LABEL}</Link>.
+        </p>
+      )}
+    </>
+  )
+}
+
+function TypeSelectControl({
+  controlId,
+  typeFilter,
+  onFilterChange,
+  typeId,
+  onChooseType,
+  grouped,
+  filteredTypes,
+  duplicateNames,
+  hasMatch,
+  elsewhere,
+  showModelsHint,
+}: {
+  readonly controlId: string
+  readonly typeFilter: string
+  readonly onFilterChange: (next: string) => void
+  readonly typeId: string
+  readonly onChooseType: (id: string) => void
+  readonly grouped: ReadonlyArray<{ readonly key: string; readonly label: string; readonly items: readonly CredentialType[] }> | null
+  readonly filteredTypes: readonly CredentialType[]
+  readonly duplicateNames: ReadonlySet<string>
+  readonly hasMatch: boolean
+  readonly elsewhere: ElsewhereHint | null
+  readonly showModelsHint: boolean
+}) {
+  return (
+    <div className={`flex flex-col gap-1.5 ${WIDTH}`}>
+      <input
+        type="search"
+        aria-label="Filter credential types"
+        value={typeFilter}
+        onChange={(event) => onFilterChange(event.target.value)}
+        placeholder={TYPE_FILTER_PLACEHOLDER}
+        className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-[12px] text-foreground placeholder:text-muted-foreground"
+      />
+      <select id={controlId} value={typeId} onChange={(event) => onChooseType(event.target.value)} className={`${SELECT_CLASS} w-full`}>
+        <option value="" disabled>{TYPE_PLACEHOLDER}</option>
+        {grouped
+          ? grouped.map((group) => (
+              <optgroup key={group.key} label={group.label}>
+                {group.items.map((type) => (
+                  <option key={type.id} value={String(type.id)}>{typeLabel(type, duplicateNames)}</option>
+                ))}
+              </optgroup>
+            ))
+          : filteredTypes.map((type) => (
+              <option key={type.id} value={String(type.id)}>{typeLabel(type, duplicateNames)}</option>
+            ))}
+      </select>
+      <TypeSelectHints typeFilter={typeFilter} hasMatch={hasMatch} elsewhere={elsewhere} showModelsHint={showModelsHint} />
+    </div>
+  )
+}
+
 export function AddMeta({ form, types }: { readonly form: ReturnType<typeof useAddForm>; readonly types: readonly CredentialType[] }) {
   const { values, set } = form
   const [typeFilter, setTypeFilter] = useState('')
@@ -224,55 +320,19 @@ export function AddMeta({ form, types }: { readonly form: ReturnType<typeof useA
       <SettingRow
         label={`${TYPE_LABEL} *`} testId="credential-add-type"
         control={({ controlId }) => (
-          <div className={`flex flex-col gap-1.5 ${WIDTH}`}>
-            <input
-              type="search"
-              aria-label="Filter credential types"
-              value={typeFilter}
-              onChange={(event) => setTypeFilter(event.target.value)}
-              placeholder={TYPE_FILTER_PLACEHOLDER}
-              className="h-8 w-full rounded-md border border-input bg-background px-2.5 text-[12px] text-foreground placeholder:text-muted-foreground"
-            />
-            <select id={controlId} value={values.typeId} onChange={(event) => form.chooseType(event.target.value)} className={`${SELECT_CLASS} w-full`}>
-              <option value="" disabled>{TYPE_PLACEHOLDER}</option>
-              {grouped
-                ? grouped.map((group) => (
-                    <optgroup key={group.key} label={group.label}>
-                      {group.items.map((type) => (
-                        <option key={type.id} value={String(type.id)}>{typeLabel(type, duplicateNames)}</option>
-                      ))}
-                    </optgroup>
-                  ))
-                : filteredTypes.map((type) => (
-                    <option key={type.id} value={String(type.id)}>{typeLabel(type, duplicateNames)}</option>
-                  ))}
-            </select>
-            {elsewhere && (
-              <p role="status" aria-live="polite" data-testid="credential-elsewhere-hint" className="m-0 text-[11px] text-muted-foreground">
-                {elsewhere.label} connects on{' '}
-                <Link href={elsewhere.href} className="underline hover:text-foreground">{elsewhere.linkText}</Link>
-                {elsewhere.secondaryHref && elsewhere.secondaryText && (
-                  <>
-                    {' '}or{' '}
-                    <Link href={elsewhere.secondaryHref} className="underline hover:text-foreground">{elsewhere.secondaryText}</Link>
-                  </>
-                )}
-                , not here.
-              </p>
-            )}
-            {typeFilter.trim() !== '' && !hasMatch && !elsewhere && (
-              <p role="status" aria-live="polite" data-testid="credential-no-match-hint" className="m-0 text-[11px] text-muted-foreground">
-                No credential types match &ldquo;{typeFilter.trim()}&rdquo;. Apps like Slack, Gmail, and Stripe connect on{' '}
-                <Link href="/tools" className="underline hover:text-foreground">{TOOLS_LINK_LABEL}</Link>.
-              </p>
-            )}
-            {hasServerGroups && !hasModelGroup && (
-              <p data-testid="credential-models-hint" className="m-0 text-[11px] text-muted-foreground">
-                {MODEL_KEYS_HINT}{' '}
-                <Link href="/settings/models" className="underline hover:text-foreground">{MODEL_KEYS_LINK_LABEL}</Link>.
-              </p>
-            )}
-          </div>
+          <TypeSelectControl
+            controlId={controlId}
+            typeFilter={typeFilter}
+            onFilterChange={setTypeFilter}
+            typeId={values.typeId}
+            onChooseType={form.chooseType}
+            grouped={grouped}
+            filteredTypes={filteredTypes}
+            duplicateNames={duplicateNames}
+            hasMatch={hasMatch}
+            elsewhere={elsewhere}
+            showModelsHint={hasServerGroups && !hasModelGroup}
+          />
         )}
       />
       <TextRow label={`${NAME_LABEL} *`} value={values.name} onChange={(name) => set({ name })} readOnly={false} testId="credential-add-name" />
