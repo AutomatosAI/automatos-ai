@@ -20,7 +20,7 @@ from core.composio.workspace_action_switches import (
     disabled_actions_for_app,
     is_action_disabled,
 )
-from core.models.composio_cache import AgentAppAssignment, ComposioActionCache
+from core.models.composio_cache import AgentAppAssignment, ComposioActionCache, ComposioAppCache
 from core.models.core import Agent
 from core.models.tool_assignments import WorkspaceToolConfig
 from core.models.workspaces import Workspace
@@ -58,6 +58,16 @@ def _make_workspace(db) -> uuid.UUID:
 
 
 def _seed_gmail_cache(db, *, action_name: str, slug: str, display: str, desc: str = "Email action") -> None:
+    if db.query(ComposioAppCache).filter(ComposioAppCache.app_name == "GMAIL").first() is None:
+        db.add(ComposioAppCache(
+            app_name="GMAIL",
+            app_slug="gmail",
+            display_name="Gmail",
+            description="Email by Google",
+            categories=["Communication"],
+            auth_schemes=["OAUTH2"],
+        ))
+        db.flush()
     db.add(ComposioActionCache(
         app_name="GMAIL",
         action_name=action_name,
