@@ -2,13 +2,15 @@
 
 /**
  * PRD-251 S2.4 — one campaign: its approval mode, its posts with their statuses,
- * adding and taking out posts (for a role that authors), and "Approve series"
+ * adding and taking out posts (for a role that authors; taking one out asks
+ * first, PRD-315 8.5), and "Approve series"
  * (for a role that approves), offered only when the workspace's series approval
  * is on and the campaign approves as a series (D6). Otherwise it says why.
  */
 import { useState } from 'react'
 import { Loader2, X } from 'lucide-react'
 
+import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import type { Workspace } from '@/components/workspace-provider'
@@ -25,8 +27,30 @@ interface CampaignPostsProps {
   canEdit: boolean
 }
 
+interface TakeOutProps {
+  post: Pick<SocialPost, 'title'>
+  /** Says why itself when the server refuses, then throws. */
+  onTakeOut: () => Promise<unknown>
+  onClose: () => void
+}
+
+function TakeOutQuestion({ post, onTakeOut, onClose }: TakeOutProps) {
+  return (
+    <DeleteConfirmation
+      open
+      onOpenChange={(next) => !next && onClose()}
+      title={`Take “${post.title}” out of the campaign?`}
+      description="The post itself stays, and you can add it to the campaign again."
+      confirmLabel="Take out"
+      destructive={false}
+      onConfirm={async () => { await onTakeOut() }}
+    />
+  )
+}
+
 function CampaignPosts({ campaign, canEdit }: CampaignPostsProps) {
   const change = useSocialCampaignPost()
+  const [askedId, setAskedId] = useState<string | null>(null)
   if (campaign.posts.length === 0) {
     return <p className="text-sm text-muted-foreground">No posts in this campaign yet.</p>
   }
@@ -43,10 +67,17 @@ function CampaignPosts({ campaign, canEdit }: CampaignPostsProps) {
               variant="ghost"
               aria-label={`Take ${post.title} out of the campaign`}
               disabled={change.isLoading}
-              onClick={() => change.mutate({ campaignId: campaign.id, postId: post.id, action: 'remove' })}
+              onClick={() => setAskedId(post.id)}
             >
               <X className="h-4 w-4" aria-hidden />
             </Button>
+          )}
+          {askedId === post.id && (
+            <TakeOutQuestion
+              post={post}
+              onTakeOut={() => change.mutateAsync({ campaignId: campaign.id, postId: post.id, action: 'remove' })}
+              onClose={() => setAskedId(null)}
+            />
           )}
         </li>
       ))}

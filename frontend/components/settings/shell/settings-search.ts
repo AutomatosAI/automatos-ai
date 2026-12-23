@@ -7,7 +7,8 @@
  * view: the hash names the row (`settingAnchor`), which the section scrolls to (./use-scroll-to-hash.ts).
  *
  * A label matches the whole query anywhere in it, or, failing that, any word of three letters or more of the query
- * ("rate limit" finds Limits). Whole-query matches come first; results keep the list's order within each rank.
+ * ("rate limit" finds Limits). Failing that, a section is found by the other words people look for it by ("theme"
+ * finds Appearance; PRD-315 8.2). Whole-query matches come first; results keep the list's order within each rank.
  */
 import { settingsSectionHref } from '@/lib/settings/sections'
 import type { SettingsGroupView, SettingsIconName, SettingsSection } from '@/lib/settings/sections'
@@ -27,11 +28,13 @@ export interface SettingsSearchEntry {
   readonly where: string
   readonly href: string
   readonly icon: SettingsIconName
+  /** Other words the entry is found by, in lower case. */
+  readonly words?: readonly string[]
 }
 
 export interface SettingsSearchHit {
   readonly entry: SettingsSearchEntry
-  /** The matched part of the label, as [start, end). */
+  /** The matched part of the label, as [start, end); empty when one of the entry's other words matched. */
   readonly match: readonly [number, number]
 }
 
@@ -44,6 +47,8 @@ export interface SettingsSearchResults {
 const MIN_WORD_LENGTH = 3
 const WHOLE_QUERY = 0
 const ONE_WORD = 1
+const OTHER_WORD = 2
+const NO_PART: readonly [number, number] = [0, 0]
 
 /** One entry per section the person has, where it lives being its group. */
 export function sectionSearchEntries(groups: readonly SettingsGroupView[]): SettingsSearchEntry[] {
@@ -54,6 +59,7 @@ export function sectionSearchEntries(groups: readonly SettingsGroupView[]): Sett
       where: group.label,
       href: settingsSectionHref(section.id),
       icon: section.icon,
+      words: section.words,
     })),
   )
 }
@@ -97,8 +103,12 @@ function rankedMatch(entry: SettingsSearchEntry, query: string): Ranked | null {
   const label = entry.label.toLowerCase()
   const whole = label.indexOf(query)
   if (whole !== -1) return { hit: { entry, match: [whole, whole + query.length] }, rank: WHOLE_QUERY }
-  const word = query.split(/\s+/).find((part) => part.length >= MIN_WORD_LENGTH && label.includes(part))
-  if (word === undefined) return null
+  const parts = query.split(/\s+/).filter((part) => part.length >= MIN_WORD_LENGTH)
+  const word = parts.find((part) => label.includes(part))
+  if (word === undefined) {
+    const known = [query, ...parts].some((part) => part.length >= MIN_WORD_LENGTH && entry.words?.some((each) => each.startsWith(part)))
+    return known ? { hit: { entry, match: NO_PART }, rank: OTHER_WORD } : null
+  }
   const start = label.indexOf(word)
   return { hit: { entry, match: [start, start + word.length] }, rank: ONE_WORD }
 }

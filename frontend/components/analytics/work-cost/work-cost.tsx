@@ -1,12 +1,14 @@
 'use client'
 
 /**
- * What the work cost (PRD-307 Wave 3): the cost of one finished task, Mission and Playbook run, what went on work that
+ * What the work cost (PRD-307 Wave 3): the cost of one finished ticket, Mission and Playbook run, what went on work that
  * failed, where the spend went by outcome, and each Playbook's cost. The outcomes add up to the page's total cost.
- * A read that failed says so, with a button to try again: it never shows $0.
+ * A read that failed says so, with a button to try again: it never shows $0. It folds to its total, as the other blocks
+ * of the page do (PRD-315 6.6).
  */
-import { FiguresFailed } from '@/components/analytics/read-failed'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { CostCard } from '@/components/analytics/costs/cost-card'
+import { READING, workLine } from '@/components/analytics/costs/spend-lines'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useWorkCost, type WorkCostData } from '@/hooks/use-work-cost'
 import { formatCount, formatMoney } from '@/lib/analytics-figures'
@@ -17,6 +19,7 @@ import {
 import { CostTable, type CostColumn } from './cost-table'
 
 const TITLE = 'What the work cost'
+const WHAT_IT_SHOWS = 'What one finished ticket, Mission and Playbook run cost, and what went on work that failed.'
 const HOW_IT_IS_WORKED_OUT = 'Each average includes the work that failed or was cancelled.'
 const PLAN_NOTE = 'Work on a subscription has no dollar figure, so it is counted but not in the averages.'
 
@@ -47,7 +50,7 @@ function Figure({ label, value, note }: { readonly label: string; readonly value
 
 function Figures({ cost }: { readonly cost: WorkCostData }) {
   const each = [
-    { label: 'One finished task', work: cost.tasks },
+    { label: 'One finished ticket', work: cost.tasks },
     { label: 'One finished Mission', work: cost.missions },
     { label: 'One successful Playbook run', work: cost.playbook_runs },
   ]
@@ -103,19 +106,19 @@ function WorkCostBody({ cost }: { readonly cost: WorkCostData }) {
   )
 }
 
-export function WorkCost({ days }: { readonly days: number }) {
+interface WorkCostProps {
+  readonly days: number
+  readonly opening: CardOpening
+}
+
+export function WorkCost({ days, opening }: WorkCostProps) {
   const { data, isError, refetch } = useWorkCost(days)
-  const failed = isError && !data
   return (
-    <Card className="glass-card" data-testid="work-cost">
-      <CardHeader>
-        <CardTitle>{TITLE}</CardTitle>
-      </CardHeader>
-      <CardContent>
-        {failed && <FiguresFailed what={TITLE} onRetry={() => { void refetch() }} />}
-        {!failed && !data && <Skeleton className="h-64 w-full rounded-xl" />}
-        {data && <WorkCostBody cost={data} />}
-      </CardContent>
-    </Card>
+    <CostCard
+      id="work" title={TITLE} description={WHAT_IT_SHOWS} summary={data ? workLine(data) : READING} opening={opening}
+      failed={isError && !data} what={TITLE} onRetry={() => { void refetch() }}
+    >
+      {data ? <WorkCostBody cost={data} /> : <Skeleton className="h-64 w-full rounded-xl" />}
+    </CostCard>
   )
 }

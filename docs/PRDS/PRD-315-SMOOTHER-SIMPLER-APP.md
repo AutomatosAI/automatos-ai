@@ -346,3 +346,25 @@ All 23 fixes are built. Nothing was dropped. Where the result differs from the t
 - **5.7, a tool nobody wrote words for** reads as its name's own verb and thing ("Updated the social plan"). The tool's own name is behind the line's arrow.
 
 **How it is checked.** `e2e/browser/specs/main-list-first.spec.ts` opens eight pages with sample data. The first item of the main list must be on the first screen at 1440 x 900, and within two screens at 390 x 844.
+
+### Wave 3 (packages 6, 7 and 8)
+
+All 20 fixes are built. Nothing was dropped. Where the result differs from the text above, or a reader would not expect it:
+
+- **6.1, Skills.** The page keeps its own choice of rows or cards. Only the row view can remove a skill, as before.
+- **6.3, Documents.** The table asks for up to 1,000 documents at a time and pages them in the browser. Its usage figures read `90d` as seven days; they now read it as 90.
+- **6.4, Agent page.** What is on comes first, and the rest is one closed card with its count. A switched row stays where it is until Save, so it does not jump from under the pointer. Persona is one card, so it has no Open all. The session tools card starts open when it has a warning.
+- **6.6, LLM & Costs.** The model comparison showed a fraction as a percentage, which is fixed. The OpenRouter balance is a figure for now, whatever period is chosen, and says so.
+- **6.7, Brand kit.** The seven kit cards share one Save bar. AI tools keep their own Save, because they are saved by another route. The board stands beside the cards from 1280 px up, in Studio only.
+- **6.9, Approvals.** Decided approvals are one closed group with its count. The filter by answer is inside it.
+- **7.1, plain words.** An approval leads with what it would do and who asks. The tool's own name, the risk and the stored reason are under Details, closed. "Needs you" titles a tool's approval with the first line of what its card asks, not with the gate's sentence.
+- **7.3, one pair of buttons.** Every approval says Approve and Reject. The stored values (`granted`, `denied`) are unchanged. Rejecting a Mission's plan cancels the Mission, and the card now says so before the press. On a blocked ticket, Move to In Progress and Run Now are under "Other ways".
+- **7.4, cancelling asks.** Dropping a ticket on Cancelled asks first, as the button does.
+- **7.5, one Save.** The switches on Capabilities are part of the agent page's Save. The plugins save first and the skills are read again before theirs, because the server gives an agent a plugin's skills when the plugin is saved.
+- **8.1, titles.** The browser tab takes the page's name from the served menu, or from Settings, and a page about one thing says that thing's name. Each sub-page is headed with its own label, under the name of the whole. `/command-center` is "Summary".
+- **8.2, search.** ⌘K lists every page of the menu and every Settings section the person may open, and the pages inside Assignments and Deliverables. A memory it finds opens Memory with that search filled in.
+- **8.3, Appearance.** Theme and Look are one page under You; Themes and Workspace look are one page under Workspace. Settings has 25 sections in place of 27. The four old addresses open the card that took their place.
+- **8.4, words.** Add and Remove for whatever comes from the Marketplace. Chat for a conversation. Playbook for a recipe or a routine a person made. Ticket for an item on the board. "Task" stays for scheduled work and in the code. The agent page's Capabilities tab keeps its name, because it holds plugins and skills.
+- **8.5, deleting.** A delete or a remove asks through the shared dialog, names what goes and says what the server does. The dialog stays open when the server refuses. These acted on the click and now ask: a plugin, a ticket on the Classic board, a Deliverable, a named model, a brand kit file, a voice example, a widget, a room member, a content bank topic, a post in a campaign, a copy in Knowledge, and "Erase subject". Two stricter questions stay as they are: the Settings one that lists what stops and has a box to tick, and the typed name that erases a workspace. ESLint refuses the browser's own boxes on changed lines (`no-alert`).
+
+**How it is checked.** `page-lengths.spec.ts` also opens LLM & Costs, Marketplace agents, Skills, an agent's Capabilities, Brand kit and the two Appearance pages. `one-name.test.tsx` compares each menu row with the browser tab and ⌘K, and `page-headings.test.ts` with the page's heading.

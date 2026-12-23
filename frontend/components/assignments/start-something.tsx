@@ -33,7 +33,7 @@ export const START_TYPES: ReadonlyArray<StartDef> = [
   {
     id: 'playbook',
     label: 'Playbook',
-    hint: 'A routine to repeat',
+    hint: 'Work to repeat',
     desc: 'Steps you run again and again, by hand or on a schedule.',
     Icon: BookMarked,
   },
@@ -46,14 +46,14 @@ export const START_TYPES: ReadonlyArray<StartDef> = [
   },
   {
     id: 'task',
-    label: 'Task',
+    label: 'Ticket',
     hint: 'One agent, one job',
     desc: 'One quick job for one agent.',
     Icon: Zap,
   },
 ]
 
-/** Plan is a conversation with Auto, not a form. */
+/** Plan is a chat with Auto, not a form. */
 export const PLAN_HREF = '/chat?mode=plan&from=assignments'
 
 const BUTTON = cn(

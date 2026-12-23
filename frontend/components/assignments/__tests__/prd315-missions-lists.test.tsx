@@ -5,6 +5,7 @@
  * - the Missions tab counts what the server counts, not the rows it was handed;
  * - every card says Open, because opening is all it does;
  * - a failed read says so and asks again; a workspace with none gets one card with the button that makes one.
+ * PRD-315 6.8: in Studio, finished work starts closed with its count, and a search never leaves a match hidden.
  */
 import type { ComponentType } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -90,6 +91,7 @@ function group(label: string): HTMLElement {
 }
 
 beforeEach(() => {
+  localStorage.clear()
   answer([mission()])
   list.refetch.mockReset()
   list.asked = []
@@ -204,5 +206,89 @@ describe('a workspace with no Missions (3.7)', () => {
     fireEvent.click(screen.getByRole('button', { name: /Failed only/ }))
     expect(screen.getByText('No missions match this filter.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'New mission' })).toBeNull()
+  })
+})
+
+describe('groups that open and close (6.8)', () => {
+  const ALL_STATES = ['awaiting_approval', 'running', 'paused', 'pending', 'failed', 'completed', 'cancelled']
+  const oneOfEach = () => ALL_STATES.map((state) => mission({ id: `id-${state}`, goal: `Goal ${state}`, state }))
+  const heading = (name: RegExp) => screen.getByRole('button', { name })
+  const manyDone = (count: number) => Array.from({ length: count }, (_, index) => mission({ id: `done-${index}`, goal: `Done ${index}`, state: 'completed' }))
+  const doneRows = () => screen.queryAllByText(/^Done \d+$/).length
+
+  it('starts Completed and Cancelled closed with their counts, and everything else open', () => {
+    answer(oneOfEach())
+    render(<MissionsBody />)
+    for (const name of [/^Needs your call/, /^Running/, /^Paused/, /^Drafts/, /^Failed · 1/]) {
+      expect(heading(name)).toHaveAttribute('aria-expanded', 'true')
+    }
+    expect(heading(/^Completed · 1/)).toHaveAttribute('aria-expanded', 'false')
+    expect(heading(/^Cancelled · 1/)).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByText('Goal awaiting_approval')).toBeInTheDocument()
+    expect(screen.queryByText('Goal completed')).toBeNull()
+    expect(screen.queryByText('Goal cancelled')).toBeNull()
+  })
+
+  it('opens from the heading, and is as it was left when the page is opened again', () => {
+    answer(oneOfEach())
+    const { unmount } = render(<MissionsBody />)
+    fireEvent.click(heading(/^Completed/))
+    fireEvent.click(heading(/^Running/))
+    expect(screen.getByText('Goal completed')).toBeInTheDocument()
+    unmount()
+    render(<MissionsBody />)
+    expect(screen.getByText('Goal completed')).toBeInTheDocument()
+    expect(heading(/^Running/)).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('a search opens the group that holds the match, and leaves the choice as it was', () => {
+    answer(oneOfEach())
+    render(<MissionsBody />)
+    const search = screen.getByPlaceholderText(/owner/)
+    fireEvent.change(search, { target: { value: 'goal completed' } })
+    expect(screen.getByText('Goal completed')).toBeInTheDocument()
+    fireEvent.change(search, { target: { value: '' } })
+    expect(heading(/^Completed/)).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('a group closed for one search opens again for the next one that finds something in it', () => {
+    answer(oneOfEach())
+    render(<MissionsBody />)
+    const search = screen.getByPlaceholderText(/owner/)
+    fireEvent.change(search, { target: { value: 'goal' } })
+    fireEvent.click(heading(/^Completed/))
+    expect(screen.queryByText('Goal completed')).toBeNull()
+    fireEvent.change(search, { target: { value: 'goal completed' } })
+    expect(screen.getByText('Goal completed')).toBeInTheDocument()
+  })
+
+  it('a filter opens the groups it finds something in', () => {
+    answer([mission(), mission({ id: 'bbbb', goal: 'Mine and done', state: 'completed', created_by: 'u-1' })])
+    render(<MissionsBody />)
+    expect(screen.queryByText('Mine and done')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: /^Mine/ }))
+    expect(screen.getByText('Mine and done')).toBeInTheDocument()
+  })
+
+  it('a long group shows its first ten, then more', () => {
+    answer(manyDone(23))
+    render(<MissionsBody />)
+    fireEvent.click(heading(/^Completed · 23/))
+    expect(doneRows()).toBe(10)
+    expect(screen.getByText('10 of 23 shown')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show more' }))
+    expect(doneRows()).toBe(23)
+    expect(screen.queryByRole('button', { name: 'Show more' })).toBeNull()
+  })
+
+  it('says when the workspace has more Missions than the list holds', () => {
+    answer([mission()], 214)
+    render(<MissionsBody />)
+    expect(screen.getByRole('status')).toHaveTextContent('Showing the newest 1 of 214 Missions.')
+    cleanup()
+    answer([mission()])
+    render(<MissionsBody />)
+    expect(screen.queryByRole('status')).toBeNull()
   })
 })

@@ -20,7 +20,7 @@ export const OFFERS_LABEL = 'What Auto can do'
 /** A source kind's noun, singular and plural. */
 const SOURCE_NOUNS: Readonly<Record<CalibrationSource['type'], readonly [string, string]>> = Object.freeze({
   deliverable: ['Deliverable', 'Deliverables'],
-  conversation: ['Conversation', 'Conversations'],
+  conversation: ['Chat', 'Chats'],
   document: ['document', 'documents'],
   skill: ['skill', 'skills'],
 })
@@ -31,7 +31,7 @@ function nounOf(type: string, count: number): string | null {
   return `${count} ${count === 1 ? one : many}`
 }
 
-/** "from 6 Deliverables and 2 Conversations": each kind counted, in the order it first appears; null for none. */
+/** "from 6 Deliverables and 2 Chats": each kind counted, in the order it first appears; null for none. */
 export function sourceCountOf(sources: readonly CalibrationSource[]): string | null {
   const counts = sources.reduce<ReadonlyMap<string, number>>(
     (seen, source) => new Map(seen).set(source.type, (seen.get(source.type) ?? 0) + 1),

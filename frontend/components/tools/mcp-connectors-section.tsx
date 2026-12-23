@@ -74,7 +74,7 @@ export function McpConnectorsSection({ state, opening, onAdd }: McpConnectorsSec
             busy={state.busy}
             onEdit={state.startEdit}
             onRefreshTools={(name) => void state.handleRefreshTools(name)}
-            onRemove={(name) => void state.handleRemove(name)}
+            onRemove={state.handleRemove}
           />
         )}
       </BlockBody>

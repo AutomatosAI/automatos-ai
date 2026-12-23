@@ -421,10 +421,10 @@ def _installed_refusal(db: Session, install: ThemeInstallation) -> ThemeInstallE
     if package is not None and package.owner_type == MARKETPLACE_OWNER:
         return ThemeInstallError(CONFLICT, (
             f"This workspace has {theme} {package.version} installed. "
-            "Update it from Settings → Themes."
+            "Update it from Settings → Workspace → Appearance."
         ))
     return ThemeInstallError(CONFLICT, (
-        f"This workspace runs its own upload of {theme}. Uninstall it first to install the Marketplace version."
+        f"This workspace runs its own upload of {theme}. Remove it first to add the Marketplace version."
     ))
 
 

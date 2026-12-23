@@ -146,7 +146,7 @@ export const HARNESS_MODE_OPTIONS = [
 ] as const
 
 export const HARNESS_HELP_TEXT =
-  'HARNESS runs once a week, on a weekday, and judges only agents with enough Tasks.'
+  'HARNESS runs once a week, on a weekday, and judges only agents with enough tickets.'
 
 /** The option a stored mode shows as: itself when offered, else Report only. */
 export function harnessModeOption(mode?: string) {

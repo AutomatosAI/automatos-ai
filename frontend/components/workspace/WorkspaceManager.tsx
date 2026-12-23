@@ -350,7 +350,7 @@ export function WorkspaceManager({ className }: WorkspaceManagerProps) {
           </h3>
           <p className="text-sm text-muted-foreground max-w-xs">
             Create your first workspace to start organizing widgets, layouts,
-            and conversations.
+            and chats.
           </p>
           <Button
             className="mt-4 gap-1.5"

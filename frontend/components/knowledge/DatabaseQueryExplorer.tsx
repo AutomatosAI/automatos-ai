@@ -10,16 +10,6 @@ import { Badge } from '@/components/ui/badge'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-} from '@/components/ui/alert-dialog'
-import {
   Search,
   Play,
   Database,
@@ -35,12 +25,12 @@ import {
   History,
   FileDown,
   Trash2,
-  RefreshCw,
   ThumbsUp
 } from 'lucide-react'
 import { toast } from 'sonner'
 import apiClient from '@/lib/api-client'
 
+import { DeleteDatabaseQuestion } from './delete-questions'
 // Use simple CSS-based visualization (no SSR issues)
 import { SimpleDataVisualization } from './SimpleDataVisualization'
 
@@ -55,37 +45,29 @@ export function DatabaseQueryExplorer({ selectedSource, sources, onSourceDeleted
   const [generatedSQL, setGeneratedSQL] = useState('')
   const [queryResult, setQueryResult] = useState<any>(null)
   const [isLoading, setIsLoading] = useState(false)
-  const [isDeleting, setIsDeleting] = useState(false)
-  const [showDeleteDialog, setShowDeleteDialog] = useState(false)
+  /** The source whose Delete waits for a yes. */
+  const [sourceToDelete, setSourceToDelete] = useState<{ id: number; name: string } | null>(null)
   const [validationResult, setValidationResult] = useState<any>(null)
   const [queryHistory, setQueryHistory] = useState<any[]>([])
   const [selectedSourceId, setSelectedSourceId] = useState(selectedSource?.id?.toString() || '')
   const [showVisualization, setShowVisualization] = useState(false)
   const [confidence, setConfidence] = useState<any>(null)
 
-  // Get the selected source name for the delete dialog
-  const selectedSourceName = sources.find(s => s.id.toString() === selectedSourceId)?.name || 'this database'
-
   const handleDeleteClick = () => {
-    console.log('[Delete] Button clicked, selectedSourceId:', selectedSourceId)
-    if (!selectedSourceId) {
+    const source = sources.find(s => s.id.toString() === selectedSourceId)
+    if (!source) {
       toast.error('No database selected')
       return
     }
-    setShowDeleteDialog(true)
+    setSourceToDelete(source)
   }
 
-  const handleConfirmDelete = async () => {
-    console.log('[Delete] Confirming delete for source:', selectedSourceId)
-    setShowDeleteDialog(false)
-    setIsDeleting(true)
-    
+  /** Rejects when it was refused, after saying so, which keeps the question open to try again. */
+  const handleConfirmDelete = async ({ id }: { id: number }) => {
     try {
-      const data = await apiClient.request(`/api/knowledge/sources/database/${selectedSourceId}`, {
+      const data = await apiClient.request(`/api/knowledge/sources/database/${id}`, {
         method: 'DELETE'
       })
-
-      console.log('[Delete] Success:', data)
       toast.success((data as any)?.message || 'Database source deleted successfully')
 
       // Clear current selection and results
@@ -98,10 +80,8 @@ export function DatabaseQueryExplorer({ selectedSource, sources, onSourceDeleted
       // Notify parent to refresh sources list
       onSourceDeleted?.()
     } catch (error: any) {
-      console.error('[Delete] Exception:', error)
       toast.error(error?.message || 'Failed to delete database source')
-    } finally {
-      setIsDeleting(false)
+      throw error
     }
   }
 
@@ -230,7 +210,7 @@ export function DatabaseQueryExplorer({ selectedSource, sources, onSourceDeleted
     "From document_usage, summarize daily document search volume and average latency for the past 7 days",
     "Plot hourly CPU and memory utilization from the system_metrics table over the last 24 hours",
     "Highlight the most frequent CodeGraph queries this week based on codegraph_query_logs",
-    "Show chat sessions created per day over the last 14 days from the chats table",
+    "Show chats created per day over the last 14 days from the chats table",
     "Report on the fastest agent task completion times this week using task_assignments",
     "List the documents most frequently searched in the past month from document_usage",
     "Compare average tool execution time by tool name over the last 14 days (tool_usage_logs)"
@@ -276,15 +256,10 @@ export function DatabaseQueryExplorer({ selectedSource, sources, onSourceDeleted
                 variant="ghost"
                 size="icon"
                 onClick={handleDeleteClick}
-                disabled={isDeleting}
                 className="text-destructive hover:text-destructive hover:bg-destructive/10"
                 title="Delete this database source" aria-label="Delete this database source"
               >
-                {isDeleting ? (
-                  <RefreshCw className="h-4 w-4 animate-spin" aria-hidden="true" />
-                ) : (
-                  <Trash2 className="h-4 w-4" aria-hidden="true" />
-                )}
+                <Trash2 className="h-4 w-4" aria-hidden="true" />
               </Button>
             )}
             
@@ -524,50 +499,7 @@ export function DatabaseQueryExplorer({ selectedSource, sources, onSourceDeleted
         data={queryResult || []}
       />
 
-      {/* Delete Confirmation Dialog */}
-      <AlertDialog open={showDeleteDialog} onOpenChange={setShowDeleteDialog}>
-        <AlertDialogContent className="sm:max-w-[425px]">
-          <AlertDialogHeader>
-            <AlertDialogTitle className="flex items-center gap-2 text-destructive">
-              <Trash2 className="h-5 w-5" />
-              Delete Database Source
-            </AlertDialogTitle>
-            <AlertDialogDescription className="space-y-3">
-              <p>
-                Are you sure you want to delete <span className="font-semibold text-foreground">"{selectedSourceName}"</span>?
-              </p>
-              <div className="rounded-md bg-destructive/10 border border-destructive/20 p-3 text-sm">
-                <p className="font-medium text-destructive mb-1">This action cannot be undone.</p>
-                <ul className="text-muted-foreground space-y-1 ml-4 list-disc">
-                  <li>Schema metadata will be permanently removed</li>
-                  <li>Query history will be deleted</li>
-                  <li>Semantic layer definitions will be lost</li>
-                </ul>
-              </div>
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel disabled={isDeleting}>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={handleConfirmDelete}
-              disabled={isDeleting}
-              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-            >
-              {isDeleting ? (
-                <>
-                  <RefreshCw className="h-4 w-4 mr-2 animate-spin" />
-                  Deleting...
-                </>
-              ) : (
-                <>
-                  <Trash2 className="h-4 w-4 mr-2" />
-                  Delete Database
-                </>
-              )}
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      <DeleteDatabaseQuestion target={sourceToDelete} onClose={() => setSourceToDelete(null)} onDelete={handleConfirmDelete} />
     </div>
   )
 }

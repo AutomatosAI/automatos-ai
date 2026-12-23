@@ -6,7 +6,6 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -16,11 +15,11 @@ import {
 } from '@/components/ui/alert-dialog'
 import {
   useMemoryBrowse,
-  useDeleteMemory,
   useConsolidateMemories,
 } from '@/hooks/use-memory-explorer-api'
 import type { MemoryFilters } from '@/hooks/use-memory-explorer-api'
 import { HealthBanner, MemorySidebar, MemoryViewer } from '@/components/activity/memory'
+import { useMemoryDelete } from './use-memory-delete'
 
 type MemoryFilterKey =
   | 'all'
@@ -30,18 +29,23 @@ type MemoryFilterKey =
   | 'retry_recovery'
   | 'facts'
 
-export function MemoryTab() {
-  const [filters, setFilters] = useState<MemoryFilters>({ limit: 50 })
+export interface MemoryTabProps {
+  /** The search the page opens with: what ⌘K found a memory by (lib/documents/memory-link.ts). */
+  readonly initialQuery?: string
+  /** Hears each search made here, '' once it is cleared, so the page's address can hold it. */
+  readonly onSearched?: (query: string) => void
+}
+
+export function MemoryTab({ initialQuery = '', onSearched }: MemoryTabProps) {
+  const [filters, setFilters] = useState<MemoryFilters>({ limit: 50, query: initialQuery || undefined })
   const [activeFilter, setActiveFilter] = useState<MemoryFilterKey>('all')
-  const [searchInput, setSearchInput] = useState('')
+  const [searchInput, setSearchInput] = useState(initialQuery)
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
-  const [deleteTarget, setDeleteTarget] = useState<string | null>(null)
   const [showConsolidate, setShowConsolidate] = useState(false)
   const [mobileShowViewer, setMobileShowViewer] = useState(false)
 
   const { data, isLoading } = useMemoryBrowse(filters)
-  const deleteMemory = useDeleteMemory()
   const consolidate = useConsolidateMemories()
 
   const memories = data?.memories ?? []
@@ -51,14 +55,18 @@ export function MemoryTab() {
     [memories, selectedId]
   )
 
-  const handleSearch = useCallback(() => {
-    setFilters((prev) => ({ ...prev, query: searchInput.trim() || undefined }))
-  }, [searchInput])
+  const searchBy = useCallback((text: string) => {
+    const query = text.trim()
+    setFilters((prev) => ({ ...prev, query: query || undefined }))
+    onSearched?.(query)
+  }, [onSearched])
+
+  const handleSearch = useCallback(() => searchBy(searchInput), [searchBy, searchInput])
 
   const handleClearSearch = useCallback(() => {
     setSearchInput('')
-    setFilters((prev) => ({ ...prev, query: undefined }))
-  }, [])
+    searchBy('')
+  }, [searchBy])
 
   const handleSelectMemory = useCallback((id: string) => {
     setSelectedId(id)
@@ -74,23 +82,11 @@ export function MemoryTab() {
     })
   }, [])
 
-  const handleDeleteConfirm = useCallback(() => {
-    if (!deleteTarget) return
-    deleteMemory.mutate({ memoryId: deleteTarget })
-    setDeleteTarget(null)
-    setSelectedIds((prev) => {
-      const next = new Set(prev)
-      next.delete(deleteTarget)
-      return next
-    })
-    if (selectedId === deleteTarget) setSelectedId(null)
-  }, [deleteTarget, deleteMemory, selectedId])
-
-  const handleBulkDelete = useCallback(() => {
-    selectedIds.forEach((id) => deleteMemory.mutate({ memoryId: id }))
-    if (selectedId && selectedIds.has(selectedId)) setSelectedId(null)
-    setSelectedIds(new Set())
-  }, [selectedIds, deleteMemory, selectedId])
+  const handleDeleted = useCallback((gone: readonly string[]) => {
+    setSelectedIds((prev) => new Set(Array.from(prev).filter((id) => !gone.includes(id))))
+    setSelectedId((prev) => (prev !== null && gone.includes(prev) ? null : prev))
+  }, [])
+  const deleting = useMemoryDelete(handleDeleted)
 
   const handleConsolidate = useCallback(
     (strategy: 'merge' | 'summarise') => {
@@ -159,10 +155,10 @@ export function MemoryTab() {
               memory={activeMemory}
               isSelected={selectedId ? selectedIds.has(selectedId) : false}
               onToggleSelect={handleToggleSelect}
-              onDelete={setDeleteTarget}
+              onDelete={(id) => deleting.ask([id])}
               selectedCount={selectedIds.size}
               onMerge={() => setShowConsolidate(true)}
-              onBulkDelete={handleBulkDelete}
+              onBulkDelete={() => deleting.ask(Array.from(selectedIds))}
             />
           </div>
         </div>
@@ -176,22 +172,7 @@ export function MemoryTab() {
         </div>
       )}
 
-      <AlertDialog open={!!deleteTarget} onOpenChange={() => setDeleteTarget(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Delete Memory</AlertDialogTitle>
-            <AlertDialogDescription>
-              This will permanently remove this memory. Your agents will no longer recall this information.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction onClick={handleDeleteConfirm} className="bg-destructive text-destructive-foreground hover:bg-destructive/90">
-              Delete
-            </AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+      {deleting.question}
 
       <AlertDialog open={showConsolidate} onOpenChange={setShowConsolidate}>
         <AlertDialogContent>

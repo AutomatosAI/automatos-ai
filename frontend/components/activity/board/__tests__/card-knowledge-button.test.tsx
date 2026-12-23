@@ -5,7 +5,7 @@
  * sees it in SaaS (the role GET /api/workspaces/current gives); everyone locally.
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { cleanup, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import React from 'react'
 import type { BoardTask } from '@/types/board'
@@ -74,6 +74,7 @@ describe('CardKnowledgeButton', () => {
 
     expect(screen.getByText('Added to Knowledge')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'Remove from Knowledge' }))
+    fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'Remove' }))
 
     await waitFor(() => expect(request).toHaveBeenCalledWith('/api/v1/tasks/1139/add-to-knowledge', { method: 'DELETE' }))
   })

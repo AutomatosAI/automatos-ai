@@ -84,7 +84,7 @@ describe('WorkspaceAlertsPanel (PRD-309 Wave 3)', () => {
     // Unsafe dashboard_id '..' on alert 102 is suppressed; valid 'dash-9' on alert 101 renders.
     expect(screen.getAllByRole('link', { name: /Open Dashboard/i })).toHaveLength(1)
     expect(screen.getByRole('link', { name: /Open Dashboard/i })).toHaveAttribute('href', '/dashboards/dash-9')
-    expect(screen.getByRole('link', { name: /Board Task #77/i })).toHaveAttribute('href', '/command-center/board?task_id=77')
+    expect(screen.getByRole('link', { name: /Board ticket #77/i })).toHaveAttribute('href', '/command-center/board?task_id=77')
     expect(screen.getByRole('link', { name: /War Room/i })).toHaveAttribute('href', '/rooms?room=room-4')
 
     fireEvent.click(screen.getByRole('button', { name: 'Firing' }))

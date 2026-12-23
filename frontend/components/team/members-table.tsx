@@ -1,10 +1,12 @@
 'use client'
 
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { motion } from 'framer-motion'
 import { RefreshCw } from 'lucide-react'
+import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import { ErrorState } from '@/components/shared/error-state'
 import { MemberRow } from './member-row'
+import { displayName } from './team-format'
 import type { TeamMember } from './team-types'
 
 interface MembersTableProps {
@@ -14,7 +16,8 @@ interface MembersTableProps {
     error?: string | null
     onRetry?: () => void
     onRoleChange: (memberId: number, newRole: string) => void
-    onRemove: (memberId: number) => void
+    /** Rejects when it was refused, after saying so. */
+    onRemove: (memberId: number) => Promise<void>
     /** PRD-277 US-504: more buttons for a row (enterprise install admins); none otherwise. */
     renderActions?: (member: TeamMember) => ReactNode
 }
@@ -22,8 +25,10 @@ interface MembersTableProps {
 /**
  * The members card: the column headings, then a loading line, that they did not load, the
  * "no members found" line, or one row per member (`members` is already filtered by the search box).
+ * Remove asks first, by name (PRD-315 8.5).
  */
 export function MembersTable({ members, loading, error, onRetry, onRoleChange, onRemove, renderActions }: MembersTableProps) {
+    const [removing, setRemoving] = useState<TeamMember | null>(null)
     return (
         <motion.div
             initial={{ opacity: 0, y: 20 }}
@@ -55,11 +60,22 @@ export function MembersTable({ members, loading, error, onRetry, onRoleChange, o
                             key={member.id}
                             member={member}
                             onRoleChange={onRoleChange}
-                            onRemove={onRemove}
+                            onRemove={() => setRemoving(member)}
                             actions={renderActions?.(member)}
                         />
                     ))}
                 </div>
+            )}
+
+            {removing && (
+                <DeleteConfirmation
+                    open
+                    onOpenChange={(next) => !next && setRemoving(null)}
+                    title={`Remove ${displayName(removing)} from this workspace?`}
+                    description={`${removing.email} loses access to this workspace at once. To come back, they have to be added again.`}
+                    confirmLabel="Remove"
+                    onConfirm={() => onRemove(removing.id)}
+                />
             )}
         </motion.div>
     )

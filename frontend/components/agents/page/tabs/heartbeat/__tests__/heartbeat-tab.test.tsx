@@ -149,7 +149,7 @@ describe('the settings part', () => {
 
 describe('Report to', () => {
   const option = (name: string) => screen.getByRole('option', { name })
-  const REPORT_OPTIONS = ['Workspace notifications', 'Auto (assign task)', 'Webhook URL']
+  const REPORT_OPTIONS = ['Workspace notifications', 'Auto (assign ticket)', 'Webhook URL']
 
   it('offers three choices, links the workspace one to its settings, and reads no integrations or channels', async () => {
     renderTab()
@@ -180,7 +180,7 @@ describe('Report to', () => {
     world.config = { ...STORED, report_to: 'slack' }
     renderTab()
     await waitFor(() => expect(prompt().value).toBe('check mail'))
-    fireEvent.click(option('Auto (assign task)'))
+    fireEvent.click(option('Auto (assign ticket)'))
     await waitFor(() => expect(dirty()).toBe('true'))
     await act(async () => { fireEvent.click(screen.getByText('save all')) })
     expect(world.api.put).toHaveBeenLastCalledWith('/api/heartbeat/agents/12/config', { ...STORED, report_to: 'auto' })
@@ -246,7 +246,7 @@ describe('main and side', () => {
     for (const label of ['Interval', 'Active Hours', 'Report To']) {
       expect(within(main()).getByText(label)).toBeInTheDocument()
     }
-    expect(within(main()).getByRole('option', { name: 'Auto (assign task)' })).toBeInTheDocument()
+    expect(within(main()).getByRole('option', { name: 'Auto (assign ticket)' })).toBeInTheDocument()
     expect(within(main()).getByTestId('heartbeat-report-help')).toBeInTheDocument()
     expect(within(side()).getByText('Run Now')).toBeInTheDocument()
     expect(await within(side()).findByTestId('heartbeat-last-result')).toHaveTextContent('All quiet')

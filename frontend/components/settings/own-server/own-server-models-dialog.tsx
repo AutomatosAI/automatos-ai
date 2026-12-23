@@ -6,8 +6,8 @@
  *
  * It shows the host the list came from and the models the server lists, each marked added or
  * with "Add"; a form to add one (or one typed by name) with how much it reads; and the models
- * already added, each with edit and remove. Every refusal (409, 422, 502) is shown exactly as
- * the backend sent it.
+ * already added, each with edit and remove, which asks first (PRD-315 8.5). Every refusal (409,
+ * 422, 502) is shown exactly as the backend sent it, a removal's in the question.
  *
  * The panel that holds the data hooks mounts only while the dialog is open, so the Models
  * page makes no request for it until someone opens it; closing it drops the panel's state.
@@ -26,6 +26,7 @@ import {
 } from '@/components/ui/dialog'
 import type { CatalogModel } from '@/components/models/model-types'
 import type { ApiHttpError } from '@/lib/api-client'
+import { RemoveQuestion } from '../parts/remove-question'
 import { AddedModelList } from './added-model-list'
 import type { OwnServerModelCreate, ServerModel, ServerModelFormTarget } from './own-server-types'
 import { ServerModelForm } from './server-model-form'
@@ -58,10 +59,13 @@ export function OwnServerModelsDialog() {
   )
 }
 
+const REMOVE_MODEL_LINE = 'Agents can no longer be given it. The model stays on your server, and you can add it here again.'
+
 /** The dialog's body: the server's list, the form and the added models, with their data hooks. */
 function OwnServerModelsPanel() {
   const [target, setTarget] = useState<ServerModelFormTarget | null>(null)
   const [refusal, setRefusal] = useState<string | null>(null)
+  const [removing, setRemoving] = useState<CatalogModel | null>(null)
   const available = useAvailableServerModels()
   const added = useAddedServerModels()
   const { add, update, remove } = useOwnServerModelMutations()
@@ -89,12 +93,14 @@ function OwnServerModelsPanel() {
     add.mutate(body, { onSuccess: done(`${body.model_id} added`), onError: showRefusal })
   }
 
-  function handleRemove(model: CatalogModel) {
+  function askRemove(model: CatalogModel) {
     setRefusal(null)
-    remove.mutate(model.id, {
-      onSuccess: () => toast.success(`${model.model_id} removed`),
-      onError: showRefusal,
-    })
+    setRemoving(model)
+  }
+
+  async function removeModel(model: CatalogModel) {
+    await remove.mutateAsync(model.id)
+    toast.success(`${model.model_id} removed`)
   }
 
   return (
@@ -138,10 +144,20 @@ function OwnServerModelsPanel() {
               isLoading={added.isLoading}
               removingId={remove.isPending ? remove.variables ?? null : null}
               onEdit={(model) => openForm({ mode: 'edit', id: model.id, values: addedModelValues(model) })}
-              onRemove={handleRemove}
+              onRemove={askRemove}
             />
           </section>
         </div>
+      )}
+
+      {removing && (
+        <RemoveQuestion
+          title={`Remove ${removing.model_id}?`}
+          description={REMOVE_MODEL_LINE}
+          refusalTestId="own-server-refusal"
+          onRemove={() => removeModel(removing)}
+          onClose={() => setRemoving(null)}
+        />
       )}
     </>
   )

@@ -305,7 +305,7 @@ describe('the AI code read member_view leaves out', () => {
   it('names the AI code read and why it may not have run, and that a private upload installs anyway', () => {
     expect(HIDDEN_AI_REVIEW).toContain('AI code read')
     expect(HIDDEN_AI_REVIEW).toContain('Anthropic API key')
-    expect(HIDDEN_AI_REVIEW).toContain('a private upload installs here whatever the verdict')
+    expect(HIDDEN_AI_REVIEW).toContain('a private upload is added here whatever the verdict')
     // member_view hides exactly the llm check (review_stage.ADMIN_ONLY_CHECKS), which the line stands for.
     expect(pySource('review_stage.py')).toContain('ADMIN_ONLY_CHECKS = frozenset({"llm"})')
   })

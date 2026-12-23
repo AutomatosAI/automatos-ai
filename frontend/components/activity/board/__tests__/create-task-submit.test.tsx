@@ -31,7 +31,7 @@ describe('filing a task now', () => {
 
     await act(() => result.current.submit())
 
-    expect(toast.success).toHaveBeenCalledWith('Task assigned to Words.', expect.anything())
+    expect(toast.success).toHaveBeenCalledWith('Ticket assigned to Words.', expect.anything())
     toast.success.mock.calls[0][1].action.onClick()
     expect(push).toHaveBeenCalledWith('/command-center/board?task_id=1206')   // it was the board alone; PRD-292: Board's own address
     expect(onDone).toHaveBeenCalled()
@@ -52,7 +52,7 @@ describe('filing a task now', () => {
     }
     const { result } = renderHook(() => useCreateTaskSubmit(options))
     await act(() => result.current.submit())
-    expect(toast.success).toHaveBeenCalledWith('Task assigned to Social Media Director.', expect.anything())
+    expect(toast.success).toHaveBeenCalledWith('Ticket assigned to Social Media Director.', expect.anything())
     expect(toast.warning).toHaveBeenCalledWith(warning, expect.anything())
     expect(options.onDone).toHaveBeenCalled()                       // the ticket is filed all the same
 

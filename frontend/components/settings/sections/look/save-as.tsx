@@ -1,7 +1,7 @@
 'use client'
 
 /**
- * PRD-301 §4.8 (US-304) — *Save as…* in the head of You › Look: names the look as the person sees it now (the
+ * PRD-301 §4.8 (US-304) — *Save as…* in the head of Your look: names the look as the person sees it now (the
  * draft, every group, the workspace's where it locked one) and adds it to their saved looks, stored at once. Their
  * look itself, saved or not, does not change. With MAX_SAVED_LOOKS saved, the dialog says the list is full.
  */

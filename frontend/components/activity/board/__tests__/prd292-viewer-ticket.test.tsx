@@ -1,12 +1,12 @@
 /**
  * PRD-292 §4.10 (US-208, D11) — a viewer opens any ticket and reads it, but its viewer draws nothing that changes it.
  *
- * Blocked: an editor gets Approve, Move to In Progress and Run Now; a viewer reads that the ticket waits for an
+ * Blocked: an editor gets Approve, with Move to In Progress and Run Now under "Other ways" (PRD-315 7.3); a viewer reads that the ticket waits for an
  * approval, with the link to Governance. Review: the verdict is an editor's. Done: Re-run is an editor's. The actions
  * row keeps Discuss for everyone and drops Assign and Cancel for a viewer; a pull request's Remove is an editor's.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import type { BoardTask } from '@/types/board'
 import { sectionHref } from '@/lib/command-center/sections'
@@ -82,25 +82,25 @@ afterEach(() => {
 })
 
 describe('a blocked ticket held for an approval', () => {
-  it('an editor reads "Waiting for your approval" and gets Approve, Move to In Progress and Run Now', () => {
+  it('an editor reads "Waiting for your approval" and gets Approve, and the other two under "Other ways"', async () => {
     host.state = as('editor')
     open(ticket({ status: 'blocked', blocked_reason: HELD }))
     expect(screen.getByTestId('blocked-banner')).toHaveTextContent('Waiting for your approval')
     expect(screen.getByTestId('blocked-banner')).not.toHaveTextContent('grant #42')
     expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Move to In Progress' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Run Now/ })).toBeInTheDocument()
-    expect(screen.getByText(/counts as your approval too/)).toBeInTheDocument()
+    fireEvent.keyDown(screen.getByRole('button', { name: 'Other ways' }), { key: 'Enter' })
+    expect(await screen.findByRole('menuitem', { name: /^Move to In Progress/ })).toHaveTextContent('Counts as your approval')
+    expect(screen.getByRole('menuitem', { name: /^Run Now/ })).toHaveTextContent('Counts as your approval')
   })
 
   it('a viewer reads that it waits for an approval, with the link to Governance, and no control', () => {
     host.state = as('viewer')
     open(ticket({ status: 'blocked', blocked_reason: HELD }))
     expect(screen.getByTestId('blocked-banner')).toHaveTextContent('Waiting for an approval')
-    for (const name of ['Approve', 'Move to In Progress', /Run Now/]) {
+    for (const name of ['Approve', 'Other ways', 'Move to In Progress', /Run Now/]) {
       expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
     }
-    expect(screen.queryByText(/counts as your approval too/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/counts as your approval/i)).not.toBeInTheDocument()
     expect(screen.getByText('Open Command Center → Governance').closest('a')).toHaveAttribute('href', sectionHref('governance'))
   })
 })
@@ -117,14 +117,14 @@ describe('review and done', () => {
     expect(screen.queryByTestId('review-verdict')).not.toBeInTheDocument()
   })
 
-  it('Re-run Task is drawn for an editor, not for a viewer', () => {
+  it('Re-run Ticket is drawn for an editor, not for a viewer', () => {
     host.state = as('editor')
     open(ticket({ status: 'done', completed_at: '2026-12-04T10:00:00Z' }))
-    expect(screen.getByRole('button', { name: /Re-run Task/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Re-run Ticket/ })).toBeInTheDocument()
     cleanup()
     host.state = as('viewer')
     open(ticket({ status: 'done', completed_at: '2026-12-04T10:00:00Z' }))
-    expect(screen.queryByRole('button', { name: /Re-run Task/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Re-run Ticket/ })).not.toBeInTheDocument()
   })
 })
 

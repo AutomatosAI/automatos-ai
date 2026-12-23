@@ -20,6 +20,10 @@ import { apiClient } from '@/lib/api-client'
 import { toast } from 'sonner'
 import { useSystemRole } from '@/contexts/role-context'
 import { GitHubImportModal } from './github-import-modal'
+import { RemoveFromWorkspace } from './remove-from-workspace'
+import {
+  ADDED_LABEL, ADDING_LABEL, ADD_LABEL, IN_WORKSPACE, addNamed, addedToast, alreadyAddedToast, removeNamed, removedToast,
+} from './words'
 import { BASELINE_SKILLS_REPO_LABEL, BASELINE_SKILLS_REPO_URL } from '@/lib/baseline-skills'
 
 // ===================================================================
@@ -71,7 +75,7 @@ export function MarketplaceSkillsTab({ searchQuery, workspaceId }: MarketplaceSk
   const [enabled, setEnabled] = useState<EnabledSkill[]>([])
   const [loading, setLoading] = useState(true)
   const [enabling, setEnabling] = useState<number | null>(null)
-  const [disabling, setDisabling] = useState<number | null>(null)
+  const [removing, setRemoving] = useState<EnabledSkill | null>(null)
   // A fresh install has no skills. Admins (the local operator is super_admin)
   // get a one-click import of the free baseline library from the empty state.
   const [showImport, setShowImport] = useState(false)
@@ -115,45 +119,39 @@ export function MarketplaceSkillsTab({ searchQuery, workspaceId }: MarketplaceSk
       await apiClient.post(`/api/workspaces/${workspaceId}/skills`, {
         skill_id: skillId,
       })
-      toast.success('Skill Enabled', {
-        description: `${skillName} has been enabled for your workspace.`,
-      })
+      const added = addedToast('Skill', skillName)
+      toast.success(added.title, { description: added.description })
       await fetchEnabled()
       await fetchAvailable()
     } catch (error: any) {
-      const msg = error?.message || 'Failed to enable skill'
+      const msg = error?.message || 'Try again in a moment.'
+      // The server's own words for a skill that is here already.
       if (msg.includes('already enabled') || msg.includes('409')) {
-        toast.info('Already Enabled', {
-          description: `${skillName} is already enabled for your workspace.`,
-        })
+        const already = alreadyAddedToast(skillName)
+        toast.info(already.title, { description: already.description })
       } else {
-        toast.error('Failed to enable skill', { description: msg })
+        toast.error('The skill was not added', { description: msg })
       }
     } finally {
       setEnabling(null)
     }
   }
 
+  // Once the question is answered. A refusal keeps the question open.
   const disableSkill = async (skillId: number, skillName: string) => {
-    if (!confirm(`Disable ${skillName}? This will also unassign it from agents in this workspace.`)) return
-    setDisabling(skillId)
     try {
       await apiClient.delete(`/api/workspaces/${workspaceId}/skills/${skillId}`)
-      toast.success('Skill Disabled', {
-        description: `${skillName} has been disabled for your workspace.`,
-      })
-      await fetchEnabled()
-      await fetchAvailable()
     } catch (error: any) {
-      toast.error('Failed to disable skill', {
-        description: error?.message || 'Unknown error',
-      })
-    } finally {
-      setDisabling(null)
+      toast.error('The skill was not removed', { description: error?.message || 'Try again in a moment.' })
+      throw error
     }
+    const removed = removedToast('Skill', skillName)
+    toast.success(removed.title, { description: removed.description })
+    await fetchEnabled()
+    await fetchAvailable()
   }
 
-  // The page's search covers both lists: the skills to enable and the enabled ones (PRD-315 4.6).
+  // The page's search covers both lists: the skills to add and the added ones (PRD-315 4.6).
   const query = searchQuery.toLowerCase().trim()
   const filteredAvailable = useMemo(
     () => available.filter((skill) => !skill.is_enabled && matchesSearch(skill, query)),
@@ -209,7 +207,7 @@ export function MarketplaceSkillsTab({ searchQuery, workspaceId }: MarketplaceSk
         </div>
         <div className="flex items-center gap-3">
           <StatusBadge size="sm" status="success" dot>
-            {enabled.length} Enabled
+            {enabled.length} {ADDED_LABEL}
           </StatusBadge>
           <StatusBadge size="sm" status="info">
             {available.length} Available
@@ -236,7 +234,7 @@ export function MarketplaceSkillsTab({ searchQuery, workspaceId }: MarketplaceSk
           <p className="text-muted-foreground mb-4">
             {searchQuery
               ? `No skills match "${searchQuery}"`
-              : `No marketplace skills yet. Start with the free baseline skills at ${BASELINE_SKILLS_REPO_LABEL} — Capabilities › Plugins › Import from GitHub.`}
+              : `No Marketplace skills yet. Start with the free baseline skills at ${BASELINE_SKILLS_REPO_LABEL}: Capabilities › Plugins › Import from GitHub.`}
           </p>
           {isAdmin && !searchQuery && (
             <Button size="sm" onClick={() => setShowImport(true)}>
@@ -276,13 +274,13 @@ export function MarketplaceSkillsTab({ searchQuery, workspaceId }: MarketplaceSk
         </div>
       )}
 
-      {/* Enabled Skills */}
+      {/* The skills of this workspace */}
       {shownEnabled.length > 0 && (
         <div className="space-y-3">
           <div className="flex items-center gap-2">
             <CheckCircle className="w-4 h-4 text-primary" />
             <h4 className="text-sm font-semibold text-primary uppercase tracking-wider">
-              Enabled for Workspace
+              {IN_WORKSPACE}
             </h4>
             <StatusBadge size="sm" status="success">{shownEnabled.length}</StatusBadge>
           </div>
@@ -293,8 +291,7 @@ export function MarketplaceSkillsTab({ searchQuery, workspaceId }: MarketplaceSk
                   key={skill.skill_id}
                   skill={skill}
                   isEnabled
-                  isDisabling={disabling === skill.skill_id}
-                  onDisable={() => disableSkill(skill.skill_id, skill.name)}
+                  onDisable={() => setRemoving(skill)}
                   iconName={(skill.category && iconMappings[skill.category]) || iconMappings['global_skill'] || null}
                 />
               ))}
@@ -308,8 +305,7 @@ export function MarketplaceSkillsTab({ searchQuery, workspaceId }: MarketplaceSk
                     skill={skill}
                     index={index}
                     isEnabled
-                    isDisabling={disabling === skill.skill_id}
-                    onDisable={() => disableSkill(skill.skill_id, skill.name)}
+                    onDisable={() => setRemoving(skill)}
                     onDetails={() => toast.info(skill.name, { description: skill.description || 'No description' })}
                     iconName={(skill.category && iconMappings[skill.category]) || iconMappings['global_skill'] || null}
                   />
@@ -319,6 +315,13 @@ export function MarketplaceSkillsTab({ searchQuery, workspaceId }: MarketplaceSk
           )}
         </div>
       )}
+
+      <RemoveFromWorkspace
+        kind="skill"
+        name={removing?.name ?? null}
+        onClose={() => setRemoving(null)}
+        onRemove={async () => { if (removing) await disableSkill(removing.skill_id, removing.name) }}
+      />
 
       {isAdmin && (
         <GitHubImportModal
@@ -340,13 +343,12 @@ interface SkillListCardProps {
   skill: Skill | EnabledSkill
   isEnabled: boolean
   isEnabling?: boolean
-  isDisabling?: boolean
   onEnable?: () => void
   onDisable?: () => void
   iconName?: string | null
 }
 
-export function SkillListCard({ skill, isEnabled, isEnabling, isDisabling, onEnable, onDisable, iconName }: SkillListCardProps) {
+export function SkillListCard({ skill, isEnabled, isEnabling, onEnable, onDisable, iconName }: SkillListCardProps) {
   const name = skill.name
   const tokens = skill.estimated_tokens
 
@@ -383,20 +385,21 @@ export function SkillListCard({ skill, isEnabled, isEnabling, isDisabling, onEna
               size="sm"
               variant="ghost"
               className="h-8 w-8 p-0 shrink-0 text-destructive hover:text-destructive"
+              aria-label={removeNamed(name)}
               onClick={onDisable}
-              disabled={isDisabling}
             >
-              {isDisabling ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+              <Trash2 className="h-4 w-4" aria-hidden="true" />
             </Button>
           ) : (
             <Button
               variant="ghost"
               size="sm"
               className="h-8 w-8 p-0 shrink-0"
+              aria-label={addNamed(name)}
               onClick={onEnable}
               disabled={isEnabling}
             >
-              {isEnabling ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+              {isEnabling ? <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" /> : <Download className="w-4 h-4" aria-hidden="true" />}
             </Button>
           )}
         </div>
@@ -414,14 +417,13 @@ interface SkillGridCardProps {
   index: number
   isEnabled: boolean
   isEnabling?: boolean
-  isDisabling?: boolean
   onEnable?: () => void
   onDisable?: () => void
   onDetails?: () => void
   iconName?: string | null
 }
 
-export function SkillGridCard({ skill, index, isEnabled, isEnabling, isDisabling, onEnable, onDisable, onDetails, iconName }: SkillGridCardProps) {
+export function SkillGridCard({ skill, index, isEnabled, isEnabling, onEnable, onDisable, onDetails, iconName }: SkillGridCardProps) {
   const name = skill.name
   const tokens = skill.estimated_tokens
   const version = skill.skill_version
@@ -455,7 +457,7 @@ export function SkillGridCard({ skill, index, isEnabled, isEnabling, isDisabling
             {isEnabled && (
               <StatusBadge size="sm" status="success" className="flex-shrink-0">
                 <CheckCircle className="w-2.5 h-2.5 mr-0.5" />
-                Added
+                {ADDED_LABEL}
               </StatusBadge>
             )}
           </div>
@@ -498,13 +500,13 @@ export function SkillGridCard({ skill, index, isEnabled, isEnabling, isDisabling
             <Button size="sm" variant="secondary"
               className="bg-secondary/50 hover:bg-secondary border border-white/10">
               <CheckCircle className="w-3 h-3 mr-2" />
-              Added
+              {ADDED_LABEL}
             </Button>
           ) : (
             <Button size="sm" variant="outline"
               onClick={onEnable}
               disabled={isEnabling}>
-              {isEnabling ? 'Adding...' : 'Add to Workspace'}
+              {isEnabling ? ADDING_LABEL : ADD_LABEL}
             </Button>
           )}
         </div>

@@ -80,6 +80,7 @@ describe('the audit log\'s state', () => {
   it('says what a reader looked for', () => {
     const read = { action: 'audit:read', details: { filters: { thing: { type: 'end_user', id: 'a_13' }, actor_type: 'user' } } } as unknown as AuditLogRow
     expect(detailSummary(read)).toBe('History of end user a_13. Filtered by actor type')
+    expect(detailSummary({ ...read, details: { filters: { thing: { type: 'task', id: '42' } } } })).toBe('History of ticket 42')
     expect(detailSummary({ ...read, details: { filters: {} } })).toBe('')
     expect(detailSummary({ ...read, details: { feed: true } })).toBe('The feed, every entry')
   })

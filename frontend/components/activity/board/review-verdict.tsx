@@ -6,24 +6,28 @@
  * Reject needs the owner's words ("What's wrong?"). They lead the redo's brief
  * (services/ticket_redo.py); the viewer used to send no note, so the agent was
  * told "The owner sent it back without a note." Approve stays one click, with an
- * optional note kept on the ticket (F038: the API threw it away), and its button
- * names its effect from `planning_data.approval_action`. Before, "Approve &
- * Publish" was the only hint that an approval runs anything. Both confirm what
+ * optional note kept on the ticket (F038: the API threw it away). Both confirm what
  * happened in a toast, and say why when they fail (they said nothing). After
  * DISCUSS_AFTER_REJECTS send-backs on one brief, it suggests Discuss (D3).
+ *
+ * PRD-315 7.3: the buttons say Approve and Reject and nothing more. What approving
+ * does (`planning_data.approval_action`: publish, start a post, or close the ticket)
+ * is the line above them, which a screen reader hears with the button.
  */
 
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import Link from 'next/link'
 import { AlertCircle, CheckCircle2 } from 'lucide-react'
 import { toast } from 'sonner'
+import { TOUCH_TARGET } from '@/components/shared/fold/chips'
 import { Button } from '@/components/ui/button'
 import { useApproveTask, useRejectTask } from '@/hooks/use-board-tasks'
 import { DISCUSS_AFTER_REJECTS, discussHref } from '@/lib/discussion'
+import { APPROVE, REJECT } from '@/lib/governance/approval-words'
 import { ticketCalled } from '@/lib/ticket-number'
 import type { BoardTask } from '@/types/board'
 import { approvalIdentity } from '@/lib/ticket-pull-request'
-import { approveEffect, approveLabel, approvedMessage } from './approval-effect'
+import { approveEffect, approvedMessage } from './approval-effect'
 
 // The API's own bounds (api/board_tasks.py): a reject note is read by a model,
 // an approve note on a card.
@@ -32,6 +36,9 @@ const MAX_APPROVE_NOTE_CHARS = 1000
 
 type Mode = 'idle' | 'reject' | 'approve-note'
 
+/** A verdict's button: half the row, and tall enough to press. */
+const VERDICT_BUTTON = `flex-1 ${TOUCH_TARGET}`
+
 function failure(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback
 }
@@ -39,6 +46,7 @@ function failure(err: unknown, fallback: string): string {
 export function ReviewVerdict({ task, onDecided }: { task: BoardTask; onDecided: () => void }) {
   const [mode, setMode] = useState<Mode>('idle')
   const [text, setText] = useState('')
+  const effectId = useId()
   const approve = useApproveTask()
   const reject = useRejectTask()
   const action = task.planning_data?.approval_action
@@ -50,10 +58,10 @@ export function ReviewVerdict({ task, onDecided }: { task: BoardTask; onDecided:
     if (!note) return
     reject.mutate({ taskId: task.id, feedback: note }, {
       onSuccess: () => {
-        toast.success(`Sent back to ${agent}. The redo starts from your note.`)
+        toast.success(`Rejected. It goes back to ${agent}, and the redo starts from your note.`)
         onDecided()
       },
-      onError: (err) => toast.error(failure(err, 'Could not send the ticket back')),
+      onError: (err) => toast.error(failure(err, 'Could not reject the ticket')),
     })
   }
 
@@ -74,7 +82,7 @@ export function ReviewVerdict({ task, onDecided }: { task: BoardTask; onDecided:
   }
 
   return (
-    <div className="space-y-3 pt-2 border-t border-border/30" data-testid="review-verdict">
+    <div className="space-y-3" data-testid="review-verdict">
       {(task.times_sent_back ?? 0) >= DISCUSS_AFTER_REJECTS && (
         <p className="text-xs" data-testid="discuss-hint">
           Sent back {task.times_sent_back} times. Talking it through may be quicker:{' '}
@@ -83,10 +91,12 @@ export function ReviewVerdict({ task, onDecided }: { task: BoardTask; onDecided:
           </Link>
         </p>
       )}
-      <p className="text-xs text-muted-foreground" data-testid="approve-effect">
-        <CheckCircle2 className="inline w-3.5 h-3.5 mr-1 text-primary align-[-2px]" />
-        {approveEffect(action)}
-      </p>
+      {mode !== 'reject' && (
+        <p id={effectId} className="text-xs text-muted-foreground" data-testid="approve-effect">
+          <CheckCircle2 className="inline w-3.5 h-3.5 mr-1 text-primary align-[-2px]" />
+          {approveEffect(action)}
+        </p>
+      )}
 
       {mode !== 'idle' && (
         <VerdictNote mode={mode} value={text} onChange={setText} disabled={busy} />
@@ -94,21 +104,21 @@ export function ReviewVerdict({ task, onDecided }: { task: BoardTask; onDecided:
 
       <div className="flex gap-3">
         {mode === 'idle' ? (
-          <Button variant="outline" className="flex-1" disabled={busy} onClick={() => open('reject')}>
-            <AlertCircle className="w-4 h-4 mr-2" /> Reject
+          <Button variant="outline" className={VERDICT_BUTTON} disabled={busy} onClick={() => open('reject')}>
+            <AlertCircle className="w-4 h-4 mr-2" /> {REJECT}
           </Button>
         ) : (
-          <Button variant="outline" className="flex-1" disabled={busy} onClick={() => open('idle')}>
+          <Button variant="outline" className={VERDICT_BUTTON} disabled={busy} onClick={() => open('idle')}>
             Cancel
           </Button>
         )}
         {mode === 'reject' ? (
-          <Button className="flex-1" disabled={busy || !note} onClick={sendBack}>
-            <AlertCircle className="w-4 h-4 mr-2" /> Send back
+          <Button className={VERDICT_BUTTON} disabled={busy || !note} onClick={sendBack}>
+            <AlertCircle className="w-4 h-4 mr-2" /> {REJECT}
           </Button>
         ) : (
-          <Button className="flex-1" disabled={busy} onClick={approveNow}>
-            <CheckCircle2 className="w-4 h-4 mr-2" /> {approveLabel(action)}
+          <Button className={VERDICT_BUTTON} disabled={busy} onClick={approveNow} aria-describedby={effectId}>
+            <CheckCircle2 className="w-4 h-4 mr-2" /> {APPROVE}
           </Button>
         )}
       </div>
@@ -147,7 +157,7 @@ function VerdictNote({ mode, value, onChange, disabled }: {
         onChange={(e) => onChange(e.target.value)}
         rows={3}
         placeholder={rejecting ? 'Say what to fix. The agent reads this first.' : 'Kept on the ticket. The agent is not told.'}
-        className="w-full resize-y rounded border border-border bg-background px-2 py-1.5 text-sm outline-none focus:border-primary"
+        className="max-h-[30vh] w-full resize-y rounded border border-border bg-background px-2 py-1.5 text-sm outline-none focus:border-primary"
       />
       <span className="block text-[11px] text-muted-foreground">
         {rejecting

@@ -24,7 +24,7 @@ vi.mock('@/hooks/use-deliverables-api', () => ({
     isLoading: false,
     isError: false,
   }),
-  useDeleteDeliverable: () => ({ mutate: vi.fn(), isLoading: false }),
+  useDeleteDeliverable: () => ({ mutateAsync: vi.fn(), isLoading: false }),
 }))
 vi.mock('@/components/widgets/FileWidget/FilePreview', () => ({
   FilePreview: () => <div data-testid="file-preview" />,

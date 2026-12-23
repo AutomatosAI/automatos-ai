@@ -6,7 +6,7 @@
  * drawn to scale (A4) showing the margin, the logo and its clear space.
  */
 import type { BrandKit } from '@/components/documents/blocks/types'
-import { NumberField, SectionTitle } from './brand-kit-inputs'
+import { NumberField } from './brand-kit-inputs'
 
 const A4_WIDTH_MM = 210
 const A4_HEIGHT_MM = 297
@@ -63,7 +63,6 @@ export function BrandKitSpacing({ kit, logoUrl, patch }: BrandKitSpacingProps) {
   const setRule = (change: Partial<LogoRules>) => patch({ logo_rules: { ...rules, ...change } })
   return (
     <section aria-label="Spacing and logo">
-      <SectionTitle title="Spacing and logo">The grid every gap is a multiple of, the page margin, and how the letterhead places the logo.</SectionTitle>
       <div className="flex flex-col gap-4 sm:flex-row">
         <div className="grid flex-1 grid-cols-2 content-start gap-3">
           <NumberField id="brand-spacing-unit" label="Spacing unit" unit="pt" step={PT_STEP} value={kit.spacing_unit_pt} onChange={(spacing_unit_pt) => patch({ spacing_unit_pt })} />

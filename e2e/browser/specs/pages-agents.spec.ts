@@ -49,7 +49,7 @@ const SYSTEM_AGENTS_PARAM = 'include_workspace_system'
 const STATUS_ATTR = 'data-theme-host'
 const FRAME_TEST_ID = 'hello-a12d-frame'
 const PAGE_TEST_ID = 'hello-a12d-page'
-const CORE_HEADING = /^Agent Management$/
+const CORE_HEADING = /^Roster$/
 const OK = 200
 const SHARING_FAILURE = /Invalid hook call|Minified React error|not in this SDK build/i
 

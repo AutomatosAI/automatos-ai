@@ -1,10 +1,10 @@
 /**
  * PRD-289 Wave 1 (US-108, D10) — the members dialog: each member with their room role; the room's owner may remove
  * others (never themselves: that is Leave) and add; a member may only leave. On the one-person edition no person is
- * offered to add, only agents. A refusal shows the backend's sentence.
+ * offered to add, only agents. A refusal shows the backend's sentence. Removing one asks first (PRD-315 8.5).
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import React from 'react'
 import { roomAbilities } from '@/lib/rooms/permissions'
 import type { Room } from '@/lib/rooms/types'
@@ -46,6 +46,8 @@ const ROOM: Room = {
   ],
 }
 
+const onChanged = vi.fn()
+
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
@@ -54,7 +56,7 @@ afterEach(() => {
 function show(myRole: string, onePerson: boolean, room: Room = ROOM) {
   const abilities = roomAbilities({ workspaceRole: 'editor', myRole, onePerson })
   render(
-    <MembersDialog open onOpenChange={vi.fn()} room={room} abilities={abilities} me={5} workspaceId="w1" onChanged={vi.fn()} onLeave={vi.fn()} />,
+    <MembersDialog open onOpenChange={vi.fn()} room={room} abilities={abilities} me={5} workspaceId="w1" onChanged={onChanged} onLeave={vi.fn()} />,
   )
 }
 
@@ -88,11 +90,38 @@ describe('MembersDialog', () => {
     expect(candidatesAsked).toHaveBeenLastCalledWith(expect.objectContaining({ people: false, agents: true }))
   })
 
-  it('shows the backend’s sentence when a removal is refused', async () => {
-    removeRoomMember.mockRejectedValueOnce(Object.assign(new Error('HTTP 409'), { status: 409, body: { detail: 'A room keeps at least one owner.' } }))
+  /** Presses a member's Remove as the room's owner, and hands back the question. */
+  function askToRemove(name: string): HTMLElement {
     show('owner', false)
-    fireEvent.click(screen.getByRole('button', { name: 'Remove Tom' }))
+    fireEvent.click(screen.getByRole('button', { name: `Remove ${name}` }))
+    return screen.getByRole('alertdialog', { name: `Remove ${name} from Launch?` })
+  }
+  const press = (question: HTMLElement, name: string) => fireEvent.click(within(question).getByRole('button', { name }))
+
+  it('asks before one is removed, saying what they lose, and Cancel removes nothing', () => {
+    const question = askToRemove('Tom')
+    expect(question).toHaveTextContent('They no longer see its messages. You can add them again.')
+    press(question, 'Cancel')
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    expect(removeRoomMember).not.toHaveBeenCalled()
+  })
+
+  it('removes an agent on yes, and answers with the room as it now is', async () => {
+    const without = { ...ROOM, members: ROOM.members.slice(0, 2) }
+    removeRoomMember.mockResolvedValueOnce(without)
+    const question = askToRemove('Auto')
+    expect(question).toHaveTextContent('It no longer takes part in the room.')
+    press(question, 'Remove')
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(removeRoomMember).toHaveBeenCalledWith('r1', 'agent', 7)
+    expect(onChanged).toHaveBeenCalledWith(without)
+  })
+
+  it('shows the backend’s sentence when a removal is refused, and the question stays open', async () => {
+    removeRoomMember.mockRejectedValueOnce(Object.assign(new Error('HTTP 409'), { status: 409, body: { detail: 'A room keeps at least one owner.' } }))
+    press(askToRemove('Tom'), 'Remove')
     await waitFor(() => expect(toastError).toHaveBeenCalledWith('A room keeps at least one owner.'))
     expect(removeRoomMember).toHaveBeenCalledWith('r1', 'user', 6)
+    expect(screen.getByRole('alertdialog')).toBeTruthy()
   })
 })

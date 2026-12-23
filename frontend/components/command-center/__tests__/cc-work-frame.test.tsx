@@ -109,7 +109,7 @@ describe('F219 — no server clock in the eyebrow', () => {
   it('renders the eyebrow without a time on the server, so hydration matches', () => {
     activeTab.current = 'summary'
     const html = renderToString(<CommandCenterShell />)
-    expect(html).toContain('>Operations</p>')
-    expect(html).not.toMatch(/Operations · /)
+    expect(html).toContain('>Command Center</p>')
+    expect(html).not.toMatch(/Command Center · /)
   })
 })

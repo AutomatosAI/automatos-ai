@@ -11,7 +11,7 @@
 
 'use client'
 
-import { useCallback, useEffect, useRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { formatDistanceToNow } from 'date-fns'
 import { Download, FileWarning, Loader2, Minimize2 } from 'lucide-react'
@@ -29,11 +29,11 @@ import {
 import { Button } from '@/components/ui/button'
 import {
   useDeliverable,
-  useDeleteDeliverable,
   type Deliverable,
 } from '@/hooks/use-deliverables-api'
 import { useApiFileDownload } from '@/hooks/use-api-file-download'
 import { DEFAULT_FILENAME, deliverableDownloadUrl, deliverableFilename, deliverableFileUrl } from '@/lib/deliverables/download'
+import { DeleteDeliverableQuestion } from './delete-deliverable-question'
 import { DeliverablePreviewActions } from './deliverable-preview-actions'
 import { DeliverableTags } from './deliverable-tags'
 import { usePreviewFullscreen } from './use-preview-fullscreen'
@@ -158,18 +158,19 @@ export function DeliverablePreview({
     open ? deliverableId : null,
     true,
   )
-  const deleteMutation = useDeleteDeliverable()
+  const [askingDelete, setAskingDelete] = useState(false)
   const { download, downloading } = useApiFileDownload()
   const bodyRef = useRef<HTMLDivElement>(null)
   const full = usePreviewFullscreen(bodyRef)
 
   const deliverable = data?.deliverable ?? null
 
-  // Close on Escape — Radix Sheet handles this by default, but we guarantee it.
+  // Close on Escape — Radix Sheet handles this by default, but we guarantee it. An Escape that a question over the
+  // panel already took (PRD-315 8.5) closes that question only.
   useEffect(() => {
     if (!open) return
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onOpenChange(false)
+      if (e.key === 'Escape' && !e.defaultPrevented) onOpenChange(false)
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
@@ -184,13 +185,6 @@ export function DeliverablePreview({
   const handleDownload = useCallback(() => {
     if (downloadUrl) void download(downloadUrl, filename)
   }, [downloadUrl, filename, download])
-
-  const handleDelete = useCallback(() => {
-    if (!deliverable) return
-    deleteMutation.mutate(deliverable.id, {
-      onSuccess: () => onOpenChange(false),
-    })
-  }, [deliverable, deleteMutation, onOpenChange])
 
   const handleOpenInCanvas = () => {
     if (!deliverable) return
@@ -229,10 +223,9 @@ export function DeliverablePreview({
                 deliverable={deliverable}
                 downloadUrl={downloadUrl}
                 downloading={downloading}
-                deleting={deleteMutation.isLoading}
                 onDownload={handleDownload}
                 onOpenInExplorer={handleOpenInCanvas}
-                onDelete={handleDelete}
+                onDelete={() => setAskingDelete(true)}
                 onFullscreen={fillsPanel(deliverable) ? full.enter : undefined}
               />
             </SheetHeader>
@@ -267,6 +260,12 @@ export function DeliverablePreview({
             </div>
 
             {deliverable.summary && <DeliverableSummary summary={deliverable.summary} />}
+            <DeleteDeliverableQuestion
+              deliverable={deliverable}
+              open={askingDelete}
+              onOpenChange={setAskingDelete}
+              onDeleted={() => onOpenChange(false)}
+            />
           </div>
         )}
       </SheetContent>

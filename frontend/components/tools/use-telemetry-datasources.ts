@@ -4,6 +4,7 @@
  * PRD-309 Wave 2 — State & API orchestration hook for Telemetry Datasources on `/tools`.
  */
 import { useCallback, useEffect, useState } from 'react'
+import { toast } from 'sonner'
 
 import type { ApiHttpError } from '@/lib/api-client'
 import { listCredentials, type Credential } from '@/lib/api/credentials'
@@ -20,25 +21,26 @@ import {
 } from '@/lib/api/datasources'
 import { initialFormValues, type DatasourceFormValues } from './telemetry-datasource-form'
 
+/** What a delete is asked about: enough to ask again once the list no longer holds the datasource. */
+type DeleteTarget = Pick<TelemetryDatasource, 'id' | 'name'>
+
 export interface DeleteConflictState {
-  readonly datasourceId: string
-  readonly name: string
-  readonly message: string
+  readonly datasource: DeleteTarget
   readonly dependentDashboards: readonly { id: string; title: string }[]
 }
 
-function parseDeleteConflict(err: unknown, ds: TelemetryDatasource): DeleteConflictState | null {
+/** The dashboards that read the datasource, when that is why the server refused (409); null for any other failure. */
+function parseDeleteConflict(err: unknown, ds: DeleteTarget): DeleteConflictState | null {
   if (!(err instanceof Error)) return null
   const { status, body } = err as ApiHttpError
   if (status !== 409 || !body || typeof body !== 'object') return null
   const detail = (body as Record<string, unknown>).detail
   if (!detail || typeof detail !== 'object') return null
   const rec = detail as Record<string, unknown>
-  const message = typeof rec.message === 'string' ? rec.message : 'Datasource is referenced by active dashboards.'
   const deps = Array.isArray(rec.dependent_dashboards)
     ? (rec.dependent_dashboards as { id: string; title: string }[])
     : []
-  return { datasourceId: ds.id, name: ds.name, message, dependentDashboards: deps }
+  return { datasource: { id: ds.id, name: ds.name }, dependentDashboards: deps }
 }
 
 async function submitDatasourceForm(
@@ -136,16 +138,20 @@ function useDatasourceActions(args: {
     args.setStatusMsg(formatTestStatus(ds.name, res))
   }, `Failed to test "${ds.name}".`)
 
-  const handleDelete = (ds: TelemetryDatasource, force = false) => runBusy(async () => {
+  /** Rejects when it was refused, after saying so in a toast: the question that asked lies over the status line.
+   *  Dashboards that read it are no refusal yet: they are the second question. */
+  const handleDelete = async (ds: DeleteTarget, force = false) => {
+    args.setBusy(true); args.setStatusMsg(null)
     try {
       await deleteTelemetryDatasource(ds.id, force ? { force: true } : undefined)
       args.setDeleteConflict(null); args.setStatusMsg(`Removed datasource "${ds.name}".`); await args.refresh()
     } catch (err) {
       const conflict = parseDeleteConflict(err, ds)
       if (conflict) { args.setDeleteConflict(conflict); return }
+      toast.error(err instanceof Error ? err.message : `Failed to delete "${ds.name}".`)
       throw err
-    }
-  }, `Failed to delete "${ds.name}".`)
+    } finally { args.setBusy(false) }
+  }
 
   return { handleOneClickClusterConnect, handleSave, handleTest, handleDelete }
 }

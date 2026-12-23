@@ -6,7 +6,7 @@
  * no Create Task or New ticket, no card menu (Assign, Cancel), no Delete and no Try again; an editor's draws all of them.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ComponentType, ReactElement, ReactNode } from 'react'
 import type { BoardTask } from '@/types/board'
@@ -18,7 +18,8 @@ type DragChildren = (provided: unknown, snapshot: unknown) => ReactNode
 
 const host = vi.hoisted(() => ({ state: null as WorkspaceState }))
 const dnd = vi.hoisted(() => ({ disabled: {} as Record<string, boolean | undefined>, onDragEnd: null as DropEnd | null }))
-const calls = vi.hoisted(() => ({ status: vi.fn(), runTask: vi.fn(() => Promise.resolve({})) }))
+const calls = vi.hoisted(() => ({ status: vi.fn(), runTask: vi.fn(() => Promise.resolve({})), remove: vi.fn() }))
+const toasts = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }))
 const board = vi.hoisted(() => ({ tasks: [] as BoardTask[] }))
 
 vi.mock('@/components/workspace-provider', () => ({ useWorkspaceOptional: () => host.state }))
@@ -52,7 +53,7 @@ vi.mock('@/hooks/use-missions-api', async (importOriginal) => ({
 vi.mock('@/hooks/use-board-tasks-api', () => ({
   useUpdateTask: () => ({ mutate: vi.fn(), isLoading: false }),
   useCancelTask: () => ({ mutate: vi.fn(), isLoading: false }),
-  useDeleteTask: () => ({ mutate: vi.fn(), isLoading: false }),
+  useDeleteTask: () => ({ mutateAsync: calls.remove, isLoading: false }),
 }))
 vi.mock('@/hooks/use-agent-api', () => ({ useAssignableAgents: () => ({ data: [{ id: 7, name: 'Words' }] }) }))
 vi.mock('@/hooks/use-ticket-deep-link', () => ({ useTicketDeepLink: () => () => {} }))
@@ -76,7 +77,7 @@ vi.mock('@/components/shared', () => ({ PremiumIcon: () => null }))
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: unknown; children: ReactNode }) => <a href={String(href)} {...rest}>{children}</a>,
 }))
-vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
+vi.mock('sonner', () => ({ toast: toasts }))
 
 import { BoardView } from '../board-view'
 import { BoardTab } from '@/components/command-center/board-tab'
@@ -113,6 +114,8 @@ afterEach(() => {
   dnd.disabled = {}
   dnd.onDragEnd = null
   calls.status.mockReset()
+  calls.remove.mockReset()
+  toasts.error.mockReset()
   board.tasks = []
 })
 
@@ -174,18 +177,49 @@ describe('Classic board: create and delete', () => {
     host.state = as('editor')
     board.tasks = [ticket()]
     draw(<BoardView period="7d" />)
-    expect(screen.getByRole('button', { name: /Create Task/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Create Ticket/ })).toBeInTheDocument()
     expect(screen.getByTestId('create-task-dialog')).toBeInTheDocument()
-    expect(screen.getByTitle('Delete task')).toBeInTheDocument()
+    expect(screen.getByTitle('Delete ticket')).toBeInTheDocument()
   })
 
   it('a viewer gets neither Create Task, its dialog nor Delete', () => {
     host.state = as('viewer')
     board.tasks = [ticket()]
     draw(<BoardView period="7d" />)
-    expect(screen.queryByRole('button', { name: /Create Task/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Create Ticket/ })).not.toBeInTheDocument()
     expect(screen.queryByTestId('create-task-dialog')).not.toBeInTheDocument()
-    expect(screen.queryByTitle('Delete task')).not.toBeInTheDocument()
+    expect(screen.queryByTitle('Delete ticket')).not.toBeInTheDocument()
+  })
+
+  /** The question the bin on ticket #1201 asks (PRD-315 8.5). */
+  const askToDelete = () => {
+    host.state = as('editor')
+    board.tasks = [ticket({ number: '#1201' })]
+    draw(<BoardView period="7d" />)
+    fireEvent.click(screen.getByTitle('Delete ticket'))
+    return screen.getByRole('alertdialog', { name: 'Delete ticket #1201?' })
+  }
+
+  it('asks before a ticket is deleted, saying what goes with it, and Cancel deletes nothing', () => {
+    const question = askToDelete()
+    expect(question).toHaveTextContent('"Price list for Tidewater" leaves the board, and its result goes with it. This cannot be undone.')
+    fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+    expect(calls.remove).not.toHaveBeenCalled()
+  })
+
+  it('deletes the ticket on Delete, and the question closes', async () => {
+    calls.remove.mockResolvedValue({ success: true, deleted_id: 1201 })
+    fireEvent.click(within(askToDelete()).getByRole('button', { name: 'Delete' }))
+    expect(calls.remove).toHaveBeenCalledWith('1201')
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument())
+  })
+
+  it('stays open and says why when the server refuses', async () => {
+    calls.remove.mockRejectedValue(new Error('Permission denied: missions:delete'))
+    fireEvent.click(within(askToDelete()).getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(toasts.error).toHaveBeenCalledWith('Permission denied: missions:delete'))
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
   })
 })
 

@@ -48,10 +48,10 @@ describe('RebriefDialog', () => {
     expect(onDone).toHaveBeenCalled()
   })
 
-  it('sends nothing empty, and says when the conversation could not be read', async () => {
+  it('sends nothing empty, and says when the chat could not be read', async () => {
     messages.load.mockRejectedValue(new Error('offline'))
     render(<RebriefDialog discussion={discussion} open onOpenChange={vi.fn()} onDone={vi.fn()} />)
-    await waitFor(() => expect(screen.getByRole('textbox')).toHaveAttribute('placeholder', expect.stringContaining('Could not read the conversation')))
+    await waitFor(() => expect(screen.getByRole('textbox')).toHaveAttribute('placeholder', expect.stringContaining('Could not read the chat')))
     expect(screen.getByRole('button', { name: 'Update and re-queue' })).toBeDisabled()
   })
 })

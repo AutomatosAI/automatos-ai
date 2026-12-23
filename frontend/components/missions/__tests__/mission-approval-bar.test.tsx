@@ -103,19 +103,25 @@ describe('the approval bar', () => {
     expect(server.approve.mock.calls[0][0]).toEqual({ id: 'mission-123', body: { token_budget_override: 250000 } })
   })
 
+  it('says before anyone clicks that rejecting the plan cancels the Mission, which is what the server does', () => {
+    open('awaiting_approval')
+    expect(bar()).toHaveTextContent('Rejecting it cancels the Mission.')
+  })
+
   it('Reject asks why, keeps what was typed while it is closed, and sends it', () => {
     open('awaiting_approval')
-    const reject = within(bar() as HTMLElement).getByRole('button', { name: 'Reject' })
-    fireEvent.click(reject)
-    fireEvent.change(screen.getByPlaceholderText(/Why should this plan be revised/), { target: { value: 'Too broad' } })
-    fireEvent.click(reject)
-    fireEvent.click(reject)
-    fireEvent.click(screen.getByRole('button', { name: 'Send' }))
+    const press = (name: string) => fireEvent.click(within(bar() as HTMLElement).getByRole('button', { name }))
+    press('Reject')
+    fireEvent.change(screen.getByRole('textbox', { name: 'Why reject the plan?' }), { target: { value: 'Too broad' } })
+    press('Keep the plan')
+    expect(screen.queryByRole('textbox', { name: 'Why reject the plan?' })).not.toBeInTheDocument()
+    press('Reject')
+    press('Reject')
     expect(server.reject.mock.calls[0][0]).toEqual({ id: 'mission-123', body: { reason: 'Too broad' } })
 
     const { onError } = server.reject.mock.calls[0][1] as Sent
     onError?.(new Error('The plan has changed'))
     expect(toasts.error).toHaveBeenCalledWith('The plan has changed')
-    expect(screen.getByPlaceholderText(/Why should this plan be revised/)).toHaveValue('Too broad')
+    expect(screen.getByRole('textbox', { name: 'Why reject the plan?' })).toHaveValue('Too broad')
   })
 })

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import React from 'react'
 
@@ -17,8 +17,12 @@ vi.mock('@/lib/api-client', () => ({
   },
 }))
 
+const toastError = vi.hoisted(() => vi.fn())
+vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: toastError }) }))
+
 afterEach(() => {
   cleanup()
+  toastError.mockReset()
   mockGet.mockReset()
   mockDelete.mockReset()
 })
@@ -26,6 +30,12 @@ afterEach(() => {
 /** The block, open, with its state from the hook the page uses. */
 function SandboxesBlock() {
   return <CodingSandboxesSection state={useCodingSandboxes()} opening={OPEN} />
+}
+
+/** The question TASK-101's Destroy asks. */
+async function askToDestroy(): Promise<HTMLElement> {
+  fireEvent.click(await screen.findByRole('button', { name: 'Destroy sandbox TASK-101' }))
+  return screen.findByRole('alertdialog', { name: 'Destroy the sandbox TASK-101?' })
 }
 
 const sampleStatus: SandboxStatusView = {
@@ -85,7 +95,7 @@ describe('CodingSandboxesSection', () => {
     expect(container).toBeEmptyDOMElement()
   })
 
-  it('renders runtime health, active sessions, audit refs/status, and requires inline confirm for Destroy', async () => {
+  it('renders runtime health, active sessions, audit refs/status, and asks before Destroy', async () => {
     mockGet.mockResolvedValueOnce(sampleStatus).mockResolvedValueOnce({ ...sampleStatus, sessions: [] })
     mockDelete.mockResolvedValueOnce({ destroyed: true })
 
@@ -98,17 +108,40 @@ describe('CodingSandboxesSection', () => {
     expect(screen.getByText('HTTP 200')).toBeInTheDocument()
     expect(screen.getByText('(refs/heads/automatos/task-TASK-101-fix)')).toBeInTheDocument()
 
-    // First click opens inline confirmation without firing DELETE yet
-    fireEvent.click(screen.getByRole('button', { name: /Destroy sandbox TASK-101/i }))
+    // Destroy asks, by the sandbox's name, before anything is sent
+    const question = await askToDestroy()
+    expect(question).toHaveTextContent('Work in it that was not pushed is lost.')
     expect(mockDelete).not.toHaveBeenCalled()
 
-    // Confirm click executes DELETE
-    fireEvent.click(screen.getByRole('button', { name: /Confirm destroy sandbox TASK-101/i }))
+    fireEvent.click(within(question).getByRole('button', { name: 'Destroy' }))
 
     await waitFor(() =>
       expect(mockDelete).toHaveBeenCalledWith('/api/sandboxes/11111111-1111-4111-8111-111111111111'),
     )
-    expect(await screen.findByRole('status')).toHaveTextContent(/Destroyed sandbox session 11111111/)
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(screen.getByRole('status')).toHaveTextContent(/Destroyed sandbox session 11111111/)
+  })
+
+  it('Cancel destroys nothing', async () => {
+    mockGet.mockResolvedValue(sampleStatus)
+    render(<SandboxesBlock />)
+    fireEvent.click(within(await askToDestroy()).getByRole('button', { name: 'Cancel' }))
+
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+    expect(mockDelete).not.toHaveBeenCalled()
+  })
+
+  it('keeps the question open and says why when the server refuses, and reads the sessions again', async () => {
+    mockGet.mockResolvedValue(sampleStatus)
+    mockDelete.mockRejectedValue(new Error('Destroy failed; teardown will be retried.'))
+    render(<SandboxesBlock />)
+    const question = await askToDestroy()
+    fireEvent.click(within(question).getByRole('button', { name: 'Destroy' }))
+
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith('Destroy failed; teardown will be retried.'))
+    await waitFor(() => expect(within(question).getByRole('button', { name: 'Destroy' })).toBeEnabled())
+    expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+    expect(mockGet).toHaveBeenCalledTimes(2)
   })
 
   it('shows accurate copy when policy plane is off and allowed_images is enforced by the runner', async () => {

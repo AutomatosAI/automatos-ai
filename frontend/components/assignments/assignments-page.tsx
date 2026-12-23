@@ -282,8 +282,8 @@ export function AssignmentsPage() {
     <div className="space-y-6">
       {/* ── Page Header ──────────────────────────────────────── */}
       <PageHeader
-        title="My"
-        titleAccent="Assignments"
+        title="Assignments"
+        titleAccent=""
         subtitle="Plan, schedule, and orchestrate work for your crew"
       />
 

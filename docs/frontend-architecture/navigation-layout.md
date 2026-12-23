@@ -154,6 +154,10 @@ Sources: [frontend/lib/menu/store.ts:1-14](), [frontend/components/layout/menu-l
 
 Within the active entry, `resolveActiveChildId(menu, pathname)` gives the sub-entry whose `match` is the longest prefix of the path by the same rule, or null when the entry has none or none matches: `/agents`, `/agents/new` and an agent's page give `agents/roster`, `/agents/org-chart` gives `agents/org-chart`. The entry is then drawn as holding the active page, and the sub-entry as the active page. `activeMenuIds(menu, pathname)` returns both ids at once for the shells. [frontend/lib/menu/active.ts]()
 
+### The menu's names in the browser tab and in ⌘K
+
+Two readers take a page's name from the same served menu, so a page renamed there is renamed in both (PRD-315 8.1, 8.2). `PageTitle`, mounted once in the providers, puts the page's name before the product's in the browser tab, or the name of the one thing the page shows once it has loaded (an agent, a Mission, a chat, a room). The server's title stays as the first paint, for someone signed out, and on a page the server titles itself. ⌘K searches every entry and sub-entry, then the Settings sections the person may open. [frontend/components/layout/page-title.tsx](), [frontend/hooks/use-page-name.ts](), [frontend/lib/menu/pages.ts](), [frontend/hooks/use-global-search.ts]()
+
 ---
 
 ## Header & Profile Menu

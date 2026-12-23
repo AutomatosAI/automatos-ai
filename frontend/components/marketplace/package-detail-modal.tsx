@@ -36,8 +36,10 @@ import {
   groupMembersByType,
   memberLabel,
   connectLabel,
+  registrationWord,
   reportLabel,
 } from './package-types'
+import { ADDING_LABEL, ADD_LABEL, addedToast } from './words'
 
 interface PackageDetailModalProps {
   pkg: MarketplacePackage
@@ -55,13 +57,20 @@ const TYPE_ICONS: Record<string, any> = {
   llm: Cpu,
 }
 
+const NOT_ADDED = 'The package was not added'
+
+/** "7 items added to your workspace". */
+function itemsAdded(count: number): string {
+  return `${count} ${count === 1 ? 'item' : 'items'} added to your workspace`
+}
+
 function typeLabel(type: string, count: number): string {
   const labels = MEMBER_TYPE_LABELS[type]
   if (!labels) return `${count} ${type}`
   return `${labels.plural} · ${count}`
 }
 
-/** One member of the package: its name and description; a model member says it installs nothing. */
+/** One member of the package: its name and description; a model member says nothing is added for it. */
 function MemberRow({ member }: { member: PackageMember }) {
   return (
     <div className="bg-secondary/30 border border-border/30 rounded-lg p-3">
@@ -96,22 +105,18 @@ export function PackageDetailModal({ pkg, onClose, onInstalled }: PackageDetailM
       setResult(data)
 
       if (data.success) {
-        sonnerToast.success('Package installed', {
-          description:
-            data.message || `${pkg.name} added — ${data.added_count ?? 0} registered.`,
-        })
+        const added = addedToast('Package', pkg.name)
+        sonnerToast.success(added.title, { description: added.description })
         onInstalled?.(data)
       } else if (data.over_quota) {
         sonnerToast('Let’s pick the right plan', { description: data.message })
       } else if (data.onboarding_restricted) {
         sonnerToast('One package during onboarding', { description: data.message })
       } else {
-        sonnerToast.error('Install failed', { description: data.message || data.error })
+        sonnerToast.error(NOT_ADDED, { description: data.message || data.error })
       }
     } catch (error: any) {
-      sonnerToast.error('Install failed', {
-        description: error?.message || 'Could not install this package. Please try again.',
-      })
+      sonnerToast.error(NOT_ADDED, { description: error?.message || 'Try again in a moment.' })
     } finally {
       setInstalling(false)
     }
@@ -145,7 +150,7 @@ export function PackageDetailModal({ pkg, onClose, onInstalled }: PackageDetailM
               ) : (
                 <Download className="w-4 h-4 mr-2" />
               )}
-              {installing ? 'Installing…' : 'Install package'}
+              {installing ? ADDING_LABEL : ADD_LABEL}
             </Button>
           </div>
         </DialogHeader>
@@ -244,8 +249,7 @@ export function PackageDetailModal({ pkg, onClose, onInstalled }: PackageDetailM
                     <div className="flex items-center gap-2 mb-3 text-sm font-semibold text-[hsl(var(--success))]">
                       <CheckCircle className="w-4 h-4" />
                       <span>
-                        Installed — {result.added_count ?? result.registrations?.length ?? 0}{' '}
-                        registered to your workspace
+                        {itemsAdded(result.added_count ?? result.registrations?.length ?? 0)}
                       </span>
                     </div>
                     {result.registrations && result.registrations.length > 0 && (
@@ -258,7 +262,7 @@ export function PackageDetailModal({ pkg, onClose, onInstalled }: PackageDetailM
                                 <span className="opacity-70">({r.type})</span>
                               </span>
                               <Badge variant="outline" className="text-[10px] px-1.5 py-0">
-                                {r.status}
+                                {registrationWord(r.status)}
                               </Badge>
                             </div>
                             {r.message && <p data-testid="install-registration-message">{r.message}</p>}
@@ -283,7 +287,7 @@ export function PackageDetailModal({ pkg, onClose, onInstalled }: PackageDetailM
                   <div className="flex items-start gap-2 text-sm text-muted-foreground">
                     <AlertCircle className="w-4 h-4 mt-0.5 flex-shrink-0 text-[hsl(var(--warning))]" />
                     <span>
-                      {result.message || result.error || 'Nothing was installed.'}
+                      {result.message || result.error || 'Nothing was added.'}
                       {result.plan_recommendation && (
                         <span className="block mt-1 text-xs">
                           Recommended plan: {result.plan_recommendation}

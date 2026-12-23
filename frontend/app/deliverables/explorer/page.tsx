@@ -47,8 +47,8 @@ export default function ExplorerPage() {
           {/* Header — Back button + title */}
           <div className="px-4 py-2 border-b border-border/30">
             <PageHeader
-              title="Workspace"
-              titleAccent="Explorer"
+              title="Explorer"
+              titleAccent=""
               eyebrow="Outputs · file tree"
               lede="A live view of every file your workforce wrote, in the layout your agents chose. Open, edit, or download from here."
               actions={

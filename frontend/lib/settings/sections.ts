@@ -31,8 +31,8 @@ export const SETTINGS_GROUP_LABELS: Readonly<Record<SettingsGroupId, string>> = 
 
 /** Every section's address segment, in the order the list draws them (§4.1). */
 export const SETTINGS_SECTION_IDS = [
-  'profile', 'notifications', 'phones-devices', 'theme', 'look',
-  'auto', 'models', 'modules', 'themes', 'workspace-look', 'limits', 'billing', 'move-workspace',
+  'profile', 'notifications', 'phones-devices', 'appearance',
+  'auto', 'models', 'modules', 'workspace-appearance', 'limits', 'billing', 'move-workspace',
   'channels', 'credentials', 'voice', 'socials',
   'api-keys', 'webhooks', 'widget',
   'prompts', 'logging', 'blocked-actions', 'icons', 'session-mode', 'cloud-sync', 'about',
@@ -47,7 +47,7 @@ export type SettingsEditionGate = 'all' | 'billing' | 'developer' | 'session-mod
 
 /** The icon a section's row draws, by name (components/settings/shell/settings-icons.ts maps it to Lucide). */
 export type SettingsIconName =
-  | 'user' | 'bell' | 'smartphone' | 'palette' | 'sparkles' | 'brain' | 'package' | 'layout' | 'credit-card'
+  | 'user' | 'bell' | 'smartphone' | 'palette' | 'sparkles' | 'brain' | 'package' | 'credit-card'
   | 'arrow-left-right'
   | 'radio' | 'key' | 'mic' | 'share' | 'key-square' | 'webhook' | 'puzzle' | 'file-text' | 'gauge'
   | 'scroll-text' | 'shield-ban' | 'image' | 'terminal' | 'cloud' | 'info' | 'paintbrush'
@@ -66,6 +66,8 @@ export interface SettingsSection {
   readonly edition: SettingsEditionGate
   /** The section's settings in the register are the install's, so only the operator has rows for them (PRD-307). */
   readonly installSettings?: true
+  /** Other words people look for it by (PRD-315 8.2): the searches find it by these after its name. Lower case. */
+  readonly words?: readonly string[]
 }
 
 const YOURS = { changedBy: 'everyone', readBy: 'everyone' } as const
@@ -75,6 +77,9 @@ const MANAGED = { changedBy: 'manager', readBy: 'everyone' } as const
 const MANAGERS_ONLY = { changedBy: 'manager', readBy: 'manager' } as const
 const OPERATORS = { changedBy: 'operator', readBy: 'operator' } as const
 
+/** What the look is made of: words for both Appearance sections. */
+const LOOK_WORDS = ['style', 'colours', 'colors', 'fonts', 'density', 'motion'] as const
+
 export const SETTINGS_SECTIONS: readonly SettingsSection[] = Object.freeze([
   { id: 'profile', group: 'you', label: 'Profile', icon: 'user', ...YOURS, edition: 'all',
     line: 'Who you are here: your name and your picture.' },
@@ -82,24 +87,22 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = Object.freeze([
     line: 'Which events reach you, and where they are sent.' },
   { id: 'phones-devices', group: 'you', label: 'Phones & devices', icon: 'smartphone', ...YOURS, edition: 'all',
     line: 'The phones and browsers that use Automatos as you.' },
-  { id: 'theme', group: 'you', label: 'Theme', icon: 'palette', ...YOURS, edition: 'all',
-    line: 'How Automatos looks for you in this workspace.' },
-  { id: 'look', group: 'you', label: 'Look', icon: 'paintbrush', ...YOURS, edition: 'all',
-    line: 'How Studio looks for you: colours, fonts, shape, density and motion.' },
+  { id: 'appearance', group: 'you', label: 'Appearance', icon: 'palette', ...YOURS, edition: 'all',
+    line: 'How Automatos looks for you in this workspace: your theme and your look.',
+    words: ['theme', 'look', ...LOOK_WORDS] },
   { id: 'auto', group: 'workspace', label: 'Auto', icon: 'sparkles', ...MANAGED, edition: 'all',
     line: 'The lead agent of this workspace: its model, how it writes, and what it may do on its own.' },
   { id: 'models', group: 'workspace', label: 'Models', icon: 'brain', ...MANAGED, edition: 'all',
-    line: 'The model providers this workspace may use, and the key for each.' },
+    line: 'The model providers this workspace may use, and the key for each.', words: ['keys', 'providers'] },
   { id: 'modules', group: 'workspace', label: 'Modules', icon: 'package', ...MANAGED, edition: 'all',
     line: 'The modules this install offers, switched on or off for this workspace.' },
-  { id: 'themes', group: 'workspace', label: 'Themes', icon: 'layout', ...MANAGED, edition: 'all',
-    line: 'The themes installed in this workspace, their updates and the default.' },
-  { id: 'workspace-look', group: 'workspace', label: 'Workspace look', icon: 'paintbrush', ...MANAGED, edition: 'all',
-    line: 'The look every member starts from, and what they may change.' },
+  { id: 'workspace-appearance', group: 'workspace', label: 'Appearance', icon: 'paintbrush', ...MANAGED, edition: 'all',
+    line: 'The themes in this workspace, and the look every member starts from.',
+    words: ['themes', 'look', 'workspace look', ...LOOK_WORDS] },
   { id: 'limits', group: 'workspace', label: 'Limits', icon: 'gauge', ...MANAGED, edition: 'all', installSettings: true,
-    line: 'What this workspace may spend on models, and what happens at the limit.' },
+    line: 'What this workspace may spend on models, and what happens at the limit.', words: ['budget', 'spending'] },
   { id: 'billing', group: 'workspace', label: 'Billing', icon: 'credit-card', ...MANAGERS_ONLY, edition: 'billing',
-    line: 'The plan, the credits, the payment method and the invoices.' },
+    line: 'The plan, the credits, the payment method and the invoices.', words: ['plans', 'credits', 'payment', 'invoices'] },
   { id: 'move-workspace', group: 'workspace', label: 'Move workspace', icon: 'arrow-left-right', ...MANAGERS_ONLY,
     edition: 'all', line: 'Export this workspace to one file, or import one into a self-hosted install.' },
   { id: 'channels', group: 'connections', label: 'Channels', icon: 'radio', ...MANAGED, edition: 'all',
@@ -273,6 +276,23 @@ export function settingsSectionHref(section: SettingsSectionId, options: Setting
   return addressOf(`${UNDER_SETTINGS}${section}`, new URLSearchParams(options.params ?? {}), options.hash)
 }
 
+/** The cards of the two Appearance pages an address can name (PRD-315 8.3). */
+export const APPEARANCE_ANCHORS = Object.freeze({ theme: 'theme', themes: 'themes', look: 'look' })
+
+/** A section, and the card of it an old address means. */
+interface SectionPlace {
+  readonly section: SettingsSectionId
+  readonly hash?: string
+}
+
+/** PRD-315 8.3: the four sections the two Appearance pages took in, and where each is now. */
+const MOVED_SECTIONS: ReadonlyMap<string, SectionPlace> = new Map([
+  ['theme', { section: 'appearance', hash: APPEARANCE_ANCHORS.theme }],
+  ['look', { section: 'appearance', hash: APPEARANCE_ANCHORS.look }],
+  ['themes', { section: 'workspace-appearance', hash: APPEARANCE_ANCHORS.themes }],
+  ['workspace-look', { section: 'workspace-appearance', hash: APPEARANCE_ANCHORS.look }],
+])
+
 /** The query parameter old links named their tab by. */
 export const LEGACY_TAB_PARAM = 'tab'
 
@@ -296,7 +316,7 @@ const LEGACY_TABS: Readonly<Record<string, SettingsSectionId>> = Object.freeze({
   modules: 'modules',
   'widget-sdk': 'widget',
 })
-/** Appearance split in two: the managers' Themes, everyone's Theme. */
+/** One tab once held both: a manager goes to the workspace's Appearance, anyone else to their own. */
 const LEGACY_APPEARANCE_TAB = 'appearance'
 /** The System Settings container: its sub-tabs are Platform sections now. */
 const LEGACY_SYSTEM_SETTINGS_TAB = 'system-settings'
@@ -307,9 +327,19 @@ function firstPlatformSection(person: SettingsPerson | undefined): SettingsSecti
 }
 
 function sectionOfLegacyTab(tab: string, person: SettingsPerson | undefined): SettingsSectionId | null {
-  if (tab === LEGACY_APPEARANCE_TAB) return person && isWorkspaceManager(person.role) ? 'themes' : 'theme'
+  if (tab === LEGACY_APPEARANCE_TAB) return person && isWorkspaceManager(person.role) ? 'workspace-appearance' : 'appearance'
   if (tab === LEGACY_SYSTEM_SETTINGS_TAB) return firstPlatformSection(person)
   return LEGACY_TABS[tab] ?? (isSettingsSectionId(tab) ? tab : null)
+}
+
+function placeOfLegacyTab(tab: string, person: SettingsPerson | undefined): SectionPlace | null {
+  const section = sectionOfLegacyTab(tab, person)
+  return section === null ? MOVED_SECTIONS.get(tab) ?? null : { section }
+}
+
+/** The place's address, keeping the old address's query, and its hash when it had one. */
+function placeHref(place: SectionPlace, query: URLSearchParams, hash: string | null | undefined): string {
+  return addressOf(`${UNDER_SETTINGS}${place.section}`, query, hashPart(hash) || place.hash)
 }
 
 export interface LegacySettingsOptions {
@@ -328,12 +358,12 @@ export function legacySettingsHref(params: ReadableParams | null | undefined, op
   if (!params) return null
   const tab = params.get(LEGACY_TAB_PARAM)
   if (tab === null) return null
-  const section = sectionOfLegacyTab(tab, options.person)
-  if (section === null) return SETTINGS_HREF
-  if (options.person && settingsAccessOf(SECTION_BY_ID[section], options.person) === null) return SETTINGS_HREF
+  const place = placeOfLegacyTab(tab, options.person)
+  if (place === null) return SETTINGS_HREF
+  if (options.person && settingsAccessOf(SECTION_BY_ID[place.section], options.person) === null) return SETTINGS_HREF
   const rest = new URLSearchParams(params.toString())
   rest.delete(LEGACY_TAB_PARAM)
-  return addressOf(`${UNDER_SETTINGS}${section}`, rest, options.hash)
+  return placeHref(place, rest, options.hash)
 }
 
 /** What an address shows: Settings itself, one section, or another address it must be replaced with. */
@@ -353,8 +383,9 @@ const BACK_HOME: SettingsAddress = { kind: 'replace', href: SETTINGS_HREF }
 
 /**
  * Where the person stands. `/settings` is home, unless it carries an old `?tab=` (replaced with its section's
- * address); `/settings/<section>` is that section when the person has it; any other address under `/settings` (an
- * unknown section, one the person lacks, a deeper path) is replaced with `/settings`.
+ * address); `/settings/<section>` is that section when the person has it; the address of a section that moved into
+ * another is replaced with its card there; any other address under `/settings` (an unknown section, one the person
+ * lacks, a deeper path) is replaced with `/settings`.
  */
 export function settingsAddressOf(location: SettingsLocation, person: SettingsPerson): SettingsAddress {
   const path = (location.pathname ?? '').split(QUERY_OR_HASH)[0].replace(TRAILING_SLASHES, '')
@@ -366,6 +397,10 @@ export function settingsAddressOf(location: SettingsLocation, person: SettingsPe
   const segment = path.slice(UNDER_SETTINGS.length)
   if (isSettingsSectionId(segment) && settingsAccessOf(SECTION_BY_ID[segment], person) !== null) {
     return { kind: 'section', section: segment }
+  }
+  const moved = MOVED_SECTIONS.get(segment)
+  if (moved && settingsAccessOf(SECTION_BY_ID[moved.section], person) !== null) {
+    return { kind: 'replace', href: placeHref(moved, new URLSearchParams(location.params?.toString() ?? ''), location.hash) }
   }
   return BACK_HOME
 }

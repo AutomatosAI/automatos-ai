@@ -1,5 +1,5 @@
 /**
- * PRD-291 §4.9a, US-403 — the Model tab laid out from its own width. Main: where it runs, the model, the
+ * PRD-291 §4.9a, US-403 — the Model tab laid out from its own width. Main: the model, where it runs, the
  * profile. Side: an API agent's five sliders, or a session agent's tools, which say so while they load or
  * when the read failed, and go when there is nothing to draw. The two notices draw no side. The columns are
  * always drawn, so the main card stays mounted when the side comes or goes. Both columns write the one
@@ -78,7 +78,8 @@ describe('an API agent', () => {
     expect(within(main()).getByTestId('runtime-section')).toBeInTheDocument()
     expect(within(main()).getByTestId('model-field-value')).toHaveTextContent('kimi-k3')
     expect(within(main()).getByTestId('agent-profile-fields')).toBeInTheDocument()
-    expect(within(main()).getByTestId('model-main-card')).toHaveTextContent('Where this agent runs and the model it answers with.')
+    expect(within(main()).getByTestId('model-main-card')).toHaveTextContent('The model this agent answers with.')
+    expect(within(main()).getByTestId('model-card-runtime')).toHaveTextContent('Where this agent runs.')
     expect(within(side()).getByTestId('model-side-card')).not.toHaveTextContent('Where this agent runs')
     for (const name of SLIDERS) {
       expect(within(side()).getByRole('slider', { name })).toBeInTheDocument()

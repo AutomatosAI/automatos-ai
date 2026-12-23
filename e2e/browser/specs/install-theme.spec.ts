@@ -3,12 +3,12 @@ import path from 'path'
 import { expect, test, type APIRequestContext, type Locator, type Page } from '@playwright/test'
 import { chooseStyle } from '../support/hello-theme'
 
-// PRD-261 A-07d (@host), PRD-293 US-403 and US-406: Settings → Themes and Settings → Theme, end to
+// PRD-261 A-07d (@host), PRD-293 US-403 and US-406, PRD-315 8.3: the two Appearance pages of Settings, end to
 // end on the local edition, against the real backend and the real files route (no route interception):
 //
-//   Themes: upload hello.autotheme (built by the lane's "Build the test theme packages" step from
+//   Workspace: upload hello.autotheme (built by the lane's "Build the test theme packages" step from
 //   orchestrator/tests/fixtures/themes/build.py) → the scan report and "Private · not reviewed", and
-//   the theme in the installed list → Theme: Use this theme → the opt-in dialog with the server's
+//   the theme in the installed list → You: Use this theme → the opt-in dialog with the server's
 //   wording → opt in → the choice is stored and the page reloads into the theme → reload again →
 //   still active, and the server says so.
 //
@@ -23,10 +23,14 @@ const PACKAGES_DIR = process.env.E2E_THEME_PACKAGES ?? ''
 const HELLO_PACKAGE = 'hello.autotheme'
 const HELLO_THEME_ID = 'automatos-e2e/hello'
 const HELLO_NAME = 'Hello theme'
-const THEMES_PATH = '/settings/themes'
-const THEME_PATH = '/settings/theme'
+// The addresses links outside the app still hold: each lands on its card of an Appearance page, opened.
+const OLD_THEMES_PATH = '/settings/themes'
+const OLD_THEME_PATH = '/settings/theme'
+const WORKSPACE_APPEARANCE = /\/settings\/workspace-appearance#themes$/
+const MY_APPEARANCE = /\/settings\/appearance#theme$/
 const SECTIONS_NAV = 'Settings sections'
-const THEMES_ROW = 'Themes'
+const APPEARANCE_ROW = 'Appearance'
+const INSTALL_CARD = 'themes-install'
 const STATUS_ATTR = 'data-theme-host'
 const STYLE_COOKIE = 'automatos-style'
 const INSTALLED_STYLE_PREFIX = 'theme:install:'
@@ -56,18 +60,26 @@ async function resetHello(request: APIRequestContext): Promise<void> {
   expect((await request.put(`${API_URL}/api/themes/choice`, { data: { choice: STUDIO } })).status()).toBe(200)
 }
 
-/** Settings → Themes, where a manager installs: the installed list and the Install theme card. */
-async function openThemes(page: Page): Promise<void> {
-  await page.goto(THEMES_PATH)
-  const row = page.getByRole('navigation', { name: SECTIONS_NAV }).getByRole('link', { name: THEMES_ROW, exact: true })
-  await expect(row).toHaveAttribute('aria-current', 'page')
-  await expect(page.getByTestId('themes-installed')).toBeVisible()
+/** The first button of a card is its header, which says whether it is open. */
+function cardHeader(page: Page, card: string): Locator {
+  return page.getByTestId(card).getByRole('button').first()
 }
 
-/** Settings → Theme, where a member chooses among the installed themes. */
+/** Settings → Workspace → Appearance, where a manager installs, by its old address: the installed list is open. */
+async function openThemes(page: Page): Promise<void> {
+  await page.goto(OLD_THEMES_PATH)
+  await expect(page).toHaveURL(WORKSPACE_APPEARANCE)
+  const rows = page.getByRole('navigation', { name: SECTIONS_NAV }).getByRole('link', { name: APPEARANCE_ROW, exact: true })
+  await expect(rows).toHaveCount(2)
+  await expect(rows.last()).toHaveAttribute('aria-current', 'page')
+  await expect(cardHeader(page, 'themes-installed')).toHaveAttribute('aria-expanded', 'true')
+}
+
+/** Settings → You → Appearance, where a member chooses among the installed themes, by its old address. */
 async function openTheme(page: Page): Promise<void> {
-  await page.goto(THEME_PATH)
-  await expect(page.getByTestId('theme-choice')).toBeVisible()
+  await page.goto(OLD_THEME_PATH)
+  await expect(page).toHaveURL(MY_APPEARANCE)
+  await expect(cardHeader(page, 'theme-choice')).toHaveAttribute('aria-expanded', 'true')
 }
 
 function helloRow(scope: Page | Locator): Locator {
@@ -79,7 +91,7 @@ async function expectHelloActive(page: Page): Promise<void> {
   await expect(page.getByTestId('hello-theme-frame')).toBeVisible()
 }
 
-test.describe('Settings → Themes and Theme', () => {
+test.describe('Settings → Appearance', () => {
   test.beforeEach(async ({ page, browserName }) => {
     test.skip(browserName !== 'chromium', 'one database per run: the opt-in is proved once (see the header)')
     expect(PACKAGES_DIR, 'E2E_THEME_PACKAGES is set by the lane step that builds the packages').not.toBe('')
@@ -93,6 +105,7 @@ test.describe('Settings → Themes and Theme', () => {
 
   test('upload hello.autotheme, opt in, choose, reload: the theme is active', { tag: '@host' }, async ({ page }) => {
     await openThemes(page)
+    await cardHeader(page, INSTALL_CARD).click()
     await page.getByTestId('install-theme-input').setInputFiles(path.join(PACKAGES_DIR, HELLO_PACKAGE))
 
     const result = page.getByTestId('theme-upload-result')

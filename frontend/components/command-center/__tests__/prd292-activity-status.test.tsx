@@ -123,7 +123,7 @@ describe("Studio's stream in words", () => {
   it('the pill says Tasks, a row reads Playbook, and the stream says how often it updates', () => {
     feed.items = [row({ id: 'recipe-1', type: 'recipe', name: 'Weekly digest' })]
     render(<ActivityTab />)
-    expect(screen.getByText('Tasks')).toBeInTheDocument()
+    expect(screen.getByText('Tickets')).toBeInTheDocument()
     expect(screen.queryByText('Tool calls')).not.toBeInTheDocument()
     expect(screen.getByText(/· Playbook$/)).toBeInTheDocument()
     expect(screen.queryByText(/· recipe$/)).not.toBeInTheDocument()

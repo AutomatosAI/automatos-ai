@@ -97,7 +97,7 @@ export function BoardFiltersBar({
             <SelectItem value="all">All Types</SelectItem>
             <SelectItem value="mission">Mission</SelectItem>
             <SelectItem value="playbook">Playbook</SelectItem>
-            <SelectItem value="task">Task</SelectItem>
+            <SelectItem value="task">Ticket</SelectItem>
           </SelectContent>
         </Select>
 
@@ -140,7 +140,7 @@ export function BoardFiltersBar({
           <Input
             value={searchValue}
             onChange={(e) => handleSearch(e.target.value)}
-            placeholder="Search tasks..."
+            placeholder="Search tickets..."
             className="h-8 text-xs pl-7 w-48 bg-secondary/30"
           />
         </div>
@@ -152,7 +152,7 @@ export function BoardFiltersBar({
           <strong className="text-foreground">{agentCount}</strong> agents active
         </span>
         <span>
-          <strong className="text-foreground">{taskCount}</strong> tasks in queue
+          <strong className="text-foreground">{taskCount}</strong> tickets in queue
         </span>
       </div>
     </div>

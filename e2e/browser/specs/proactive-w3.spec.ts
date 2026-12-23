@@ -93,7 +93,7 @@ const CALIBRATION = {
   offers: ['Draft the monthly update', 'Compare flight options', 'Summarise a document'],
   empty: false,
 }
-const SOURCE_COUNTS = ['from 2 Deliverables', 'from 1 Conversation']
+const SOURCE_COUNTS = ['from 2 Deliverables', 'from 1 Chat']
 
 /** The person's private chat, as GET /api/chat/history lists it. */
 const CHAT = {

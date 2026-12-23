@@ -127,7 +127,7 @@ test.describe("a theme's Command Center page reads its data through the SDK", ()
     await expect(page.getByTestId('hello-a12h-question')).toHaveText(QUESTION)
     await expect(page.getByTestId('hello-a12h-watch')).toHaveText(WATCHED)
     await expect(page.getByTestId('hello-a12h-needs-you')).toHaveText(/^[34]$/)
-    await expect(page.getByRole('heading', { level: 1, name: /^Command Center$/ })).toHaveCount(0)
+    await expect(page.getByRole('heading', { level: 1, name: /^Summary$/ })).toHaveCount(0)
 
     expect(searchOf(asked, STATS_PATH)).toContain('?period=1d')
     expect(searchOf(asked, SCHEDULE_PATH)).toContain('?range=7d')

@@ -101,7 +101,7 @@ function HeartbeatBody() {
       <EmptyState
         icon={Activity}
         title="No heartbeats today or yesterday"
-        description="With a heartbeat, Auto checks on your agents and Tasks by itself. Switch it on to see its runs here."
+        description="With a heartbeat, Auto checks on your agents and tickets by itself. Switch it on to see its runs here."
         action={<Button size="sm" asChild><Link href={HEARTBEAT_SETTINGS_HREF}>Set up a heartbeat</Link></Button>}
       />
     )

@@ -12,11 +12,12 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { CancelMissionConfirm } from './cancel-mission'
 import { MissionRowStatus } from './mission-status-badge'
 import { cn } from '@/lib/utils'
 import type { MissionResponse, RunState } from '@/types/missions'
 import { DONE_TASK_STATES, TERMINAL_RUN_STATES } from '@/types/missions'
-import { usePauseMission, useResumeMission, useCancelMission, useDeleteMission } from '@/hooks/use-missions-api'
+import { usePauseMission, useResumeMission, useDeleteMission } from '@/hooks/use-missions-api'
 import { formatDistance, formatDistanceToNow } from 'date-fns'
 
 interface MissionCardProps {
@@ -29,9 +30,9 @@ export function MissionCard({ mission, index }: MissionCardProps) {
   const prefersReducedMotion = useReducedMotion()
   const pauseMutation = usePauseMission()
   const resumeMutation = useResumeMission()
-  const cancelMutation = useCancelMission()
   const deleteMutation = useDeleteMission()
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
+  const [confirmCancelOpen, setConfirmCancelOpen] = useState(false)
 
   // Parse plan for task stats (plan is JSONB with tasks array)
   const planTasks = (mission.plan as { tasks?: Array<Record<string, unknown>> })?.tasks ?? []
@@ -43,6 +44,7 @@ export function MissionCard({ mission, index }: MissionCardProps) {
       : formatDistanceToNow(new Date(mission.started_at), { addSuffix: false })
     : null
 
+  const name = String((mission.config as Record<string, unknown>)?.name || '') || mission.goal.split(':')[0].slice(0, 80)
   const isTerminal = (TERMINAL_RUN_STATES as readonly string[]).includes(mission.state)
   const needsAction = mission.state === 'awaiting_approval' || mission.state === 'awaiting_human'
 
@@ -92,7 +94,7 @@ export function MissionCard({ mission, index }: MissionCardProps) {
             {!isTerminal && (
               <DropdownMenuItem
                 className="text-destructive"
-                onClick={() => cancelMutation.mutate(mission.id)}
+                onSelect={() => setConfirmCancelOpen(true)}
               >
                 <X className="w-4 h-4 mr-2" /> Cancel
               </DropdownMenuItem>
@@ -111,6 +113,7 @@ export function MissionCard({ mission, index }: MissionCardProps) {
           </DropdownMenuContent>
         </DropdownMenu>
 
+        <CancelMissionConfirm missionId={mission.id} name={name} open={confirmCancelOpen} onOpenChange={setConfirmCancelOpen} />
         <DeleteConfirmation
           open={confirmDeleteOpen}
           onOpenChange={setConfirmDeleteOpen}
@@ -123,7 +126,7 @@ export function MissionCard({ mission, index }: MissionCardProps) {
       {/* Title + description */}
       <div>
         <h3 className="text-sm font-semibold line-clamp-2 leading-snug">
-          {String((mission.config as Record<string, unknown>)?.name || '') || mission.goal.split(':')[0].slice(0, 80)}
+          {name}
         </h3>
       </div>
 

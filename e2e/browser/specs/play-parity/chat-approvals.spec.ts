@@ -27,12 +27,11 @@ const MISSION_TITLE = 'Mission plan — approval needed'
 const APPROVALS_SECTION = 'Approvals'
 const TOOL_CARD = '[data-protected-surface="tool-approval"]'
 const MISSION_CARD = '[data-protected-surface="mission-approval"]'
-const APPROVE = 'Approve & run'
-const DENY = 'Deny'
+const APPROVE = 'Approve'
 const REJECT = 'Reject'
 /** components/widgets/ToolApprovalWidget: the outcome lines. */
 const APPROVED = 'Approved.'
-const DENIED = 'Denied — the action will not run.'
+const REJECTED = 'Rejected. The action will not run.'
 /** The kit's themes/play/src/components/play/chat/caption.ts AWAITING_ANSWER: Auto listens while a card waits. */
 const AWAITING_ANSWER = 'Waiting for your answer on the card.'
 const OK = 200
@@ -75,7 +74,7 @@ async function raiseBothCards(page: Page): Promise<RaisedCards> {
 }
 
 describeParity('approvals in the chat', (variant) => {
-  test('a tool card and a Mission card in the reply: Approve & run, then Reject', { tag: PARITY_TAG }, async ({ page, request }) => {
+  test('a tool card and a Mission card in the reply: Approve, then Reject', { tag: PARITY_TAG }, async ({ page, request }) => {
     const decided = await recordDecisions(page)
     await openPlayChat(page, request, variant, ['approvals'])
     const { tool, mission } = await raiseBothCards(page)
@@ -91,14 +90,14 @@ describeParity('approvals in the chat', (variant) => {
     await expect(autoColumn(page)).not.toContainText(AWAITING_ANSWER)
   })
 
-  test('a tool card and a Mission card in the reply: Deny, then Approve & run', { tag: PARITY_TAG }, async ({ page, request }) => {
+  test('a tool card and a Mission card in the reply: Reject, then Approve', { tag: PARITY_TAG }, async ({ page, request }) => {
     const decided = await recordDecisions(page)
     await openPlayChat(page, request, variant, ['approvals'])
     const { tool, mission } = await raiseBothCards(page)
 
-    await tool.getByRole('button', { name: DENY }).click()
+    await tool.getByRole('button', { name: REJECT }).click()
     await expect.poll(() => decided).toEqual([DENY_PATH])
-    await expect(tool.getByRole('status')).toHaveText(DENIED)
+    await expect(tool.getByRole('status')).toHaveText(REJECTED)
 
     await mission.getByRole('button', { name: APPROVE }).click()
     await expect.poll(() => decided).toEqual([DENY_PATH, MISSION_APPROVE_PATH])

@@ -64,8 +64,8 @@ ORGANISATION_EDITION = (
 #   hosted edition the operator is Automatos staff, so an owner never has it. Session mode is there
 #   where the install runs agents in the operator's own command-line sessions (``session_mode``),
 #   Cloud sync while the install syncs Marketplace themes from Automatos Cloud.
-YOU_SECTIONS = ("Profile", "Notifications", "Phones & devices", "Theme", "Look")
-WORKSPACE_SECTIONS = ("Auto", "Models", "Modules", "Themes", "Workspace look", "Limits", "Move workspace")
+YOU_SECTIONS = ("Profile", "Notifications", "Phones & devices", "Appearance")
+WORKSPACE_SECTIONS = ("Auto", "Models", "Modules", "Appearance", "Limits", "Move workspace")
 BILLING_SECTION = "Billing"
 CONNECTIONS_SECTIONS = ("Channels", "Credentials", "Voice", "Socials")
 API_KEYS_SECTION = "API keys"
@@ -75,6 +75,9 @@ SESSION_MODE_SECTION = "Session mode"
 CLOUD_SYNC_SECTION = "Cloud sync"
 ABOUT_SECTION = "About"
 SECTIONS_SENTENCE = "Settings has these sections: {}."
+# PRD-315 8.3: both groups have a section of this name, so Auto is told which is which.
+APPEARANCE_SENTENCE = ("Appearance is there twice: under You, a person's own theme and look; under Workspace, the "
+                       "installed themes and the look every member starts from.")
 OPERATOR_SENTENCE = "The install's operator also has: {}."
 NO_SUCH_SECTION = "There is no Billing, Plans or Team Management section."
 HOSTED_NO_SUCH_SECTION = ("There is no Plans or Team Management section: the plan, the credits and payments "
@@ -131,7 +134,7 @@ def edition_facts() -> str:
     capabilities = editions.current()
     cloud_sync_on = capabilities.calls_cloud_sync and bool(str(config.AUTOMATOS_CLOUD_URL or "").strip())
     edition, settings = _install_facts(capabilities, cloud_sync_on)
-    return f"{edition} {settings}"
+    return f"{edition} {settings} {APPEARANCE_SENTENCE}"
 
 
 def helper_names(db: Any, workspace_id: Any) -> List[str]:

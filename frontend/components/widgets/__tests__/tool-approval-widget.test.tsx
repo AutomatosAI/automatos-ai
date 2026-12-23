@@ -4,7 +4,7 @@
  * The backend `tool_approval` payload carries the gated action, a params
  * digest, and the AI-Act oversight fields. This pins the widget: it renders
  * the oversight tier + rationale and the params digest, Approve fires the
- * grant mutation (the PRD-181 grant API's first frontend consumer), Deny
+ * grant mutation (the PRD-181 grant API's first frontend consumer), Reject
  * fires the deny mutation and renders the refusal, and a failed resume is
  * reported honestly — never as a fake success.
  *
@@ -62,9 +62,8 @@ describe('ToolApprovalWidget — PRD-193 S3', () => {
   it('renders the action, oversight tier + rationale, and the params digest', () => {
     render(<ToolApprovalWidget id="w1" title="Action approval needed" data={data()} metadata={metadata} />)
 
-    // The action name appears in the card body (WidgetBase also badges the
-    // widget's source name with the same text — hence getAllByText).
-    expect(screen.getAllByText('platform_delete_document').length).toBeGreaterThan(0)
+    // PRD-315 7.1: what it would do, in words.
+    expect(screen.getByTestId('approval-lead')).toHaveTextContent(/^Delete the document$/)
     // Oversight banner (clone of the mission card presentation).
     expect(screen.getByText(/Human approval required/)).toBeInTheDocument()
     expect(screen.getByText(/deletes data/)).toBeInTheDocument()
@@ -85,7 +84,7 @@ describe('ToolApprovalWidget — PRD-193 S3', () => {
     const user = userEvent.setup()
     render(<ToolApprovalWidget id="w2" title="Action approval needed" data={data()} metadata={metadata} />)
 
-    await user.click(screen.getByRole('button', { name: /approve & run/i }))
+    await user.click(screen.getByRole('button', { name: /approve/i }))
 
     expect(grantMutateAsync).toHaveBeenCalledWith(42)
     await waitFor(() =>
@@ -104,19 +103,19 @@ describe('ToolApprovalWidget — PRD-193 S3', () => {
     const user = userEvent.setup()
     render(<ToolApprovalWidget id="w3" title="Action approval needed" data={data()} metadata={metadata} />)
 
-    await user.click(screen.getByRole('button', { name: /approve & run/i }))
+    await user.click(screen.getByRole('button', { name: /approve/i }))
 
     await waitFor(() =>
       expect(screen.getByRole('status')).toHaveTextContent(/execution failed: boom/i),
     )
   })
 
-  it('deny fires the deny mutation and renders the refusal', async () => {
+  it('reject fires the deny mutation and renders the refusal', async () => {
     denyMutateAsync.mockResolvedValue({ grant: { id: 42, status: 'denied' } })
     const user = userEvent.setup()
     render(<ToolApprovalWidget id="w4" title="Action approval needed" data={data()} metadata={metadata} />)
 
-    await user.click(screen.getByRole('button', { name: /deny/i }))
+    await user.click(screen.getByRole('button', { name: /reject/i }))
 
     expect(denyMutateAsync).toHaveBeenCalledWith(42)
     expect(grantMutateAsync).not.toHaveBeenCalled()
@@ -135,6 +134,45 @@ describe('ToolApprovalWidget — PRD-193 S3', () => {
       />,
     )
     expect(screen.queryByRole('note', { name: /human oversight/i })).not.toBeInTheDocument()
+  })
+
+  // PRD-315 7.1, 7.3
+  it("keeps the tool's own name, its permission and the approval's number under Details, closed at first", async () => {
+    const user = userEvent.setup()
+    render(<ToolApprovalWidget id="w5" title="Action approval needed" data={data()} metadata={metadata} />)
+    expect(screen.queryByText('platform_delete_document')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Deleted/)).not.toBeInTheDocument()  // the badge would say it as done
+    await user.click(screen.getByRole('button', { name: 'Details' }))
+    const details = screen.getByTestId('approval-details')
+    for (const kept of ['platform_delete_document', 'destructive', '42']) expect(details).toHaveTextContent(kept)
+  })
+
+  it('leaves out a risk nobody set, never showing it as unknown', () => {
+    render(
+      <ToolApprovalWidget
+        id="w5"
+        title="Action approval needed"
+        data={data({ risk_class: 'unknown', oversight_rationale: 'Unclassified action: treated as requiring human approval.' })}
+        metadata={metadata}
+      />,
+    )
+    expect(screen.queryByRole('note', { name: /human oversight/i })).not.toBeInTheDocument()
+    expect(screen.queryByText(/unknown|Unclassified/i)).not.toBeInTheDocument()
+  })
+
+  it('says Approve and Reject, and no other word for them', () => {
+    render(<ToolApprovalWidget id="w5" title="Action approval needed" data={data()} metadata={metadata} />)
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /grant|deny|run/i })).not.toBeInTheDocument()
+  })
+
+  it("a refused click says which decision stands in the buttons' words", async () => {
+    grantMutateAsync.mockRejectedValue(Object.assign(new Error('Grant is not pending (status: denied)'), { status: 422 }))
+    const user = userEvent.setup()
+    render(<ToolApprovalWidget id="w5" title="Action approval needed" data={data()} metadata={metadata} />)
+    await user.click(screen.getByRole('button', { name: 'Approve' }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('This was already rejected. Nothing changed.'))
   })
 
   it('maps oversight tiers and executed outcomes to honest copy', () => {
@@ -165,14 +203,14 @@ describe('ToolApprovalWidget — PRD-193 S3', () => {
   })
 
   // PRD-260 T-005c: Play's chat renders this card and stops waiting once it is answered.
-  it('tells onDecided once an approve or a deny went through, and never after a failed call', async () => {
+  it('tells onDecided once an approve or a reject went through, and never after a failed call', async () => {
     const user = userEvent.setup()
     const onDecided = vi.fn()
     grantMutateAsync.mockResolvedValue({ grant: { id: 42, status: 'revoked', details: {} } })
     const approved = render(
       <ToolApprovalWidget id="w6" title="Action approval needed" data={data()} metadata={metadata} onDecided={onDecided} />,
     )
-    await user.click(screen.getByRole('button', { name: /approve & run/i }))
+    await user.click(screen.getByRole('button', { name: /approve/i }))
     await waitFor(() => expect(onDecided).toHaveBeenCalledWith('approved'))
     approved.unmount()
 
@@ -180,17 +218,17 @@ describe('ToolApprovalWidget — PRD-193 S3', () => {
     const denied = render(
       <ToolApprovalWidget id="w7" title="Action approval needed" data={data()} metadata={metadata} onDecided={onDecided} />,
     )
-    await user.click(screen.getByRole('button', { name: /deny/i }))
+    await user.click(screen.getByRole('button', { name: /reject/i }))
     await waitFor(() => expect(onDecided).toHaveBeenCalledWith('denied'))
     denied.unmount()
 
     onDecided.mockReset()
     grantMutateAsync.mockRejectedValue(new Error('403'))
     render(<ToolApprovalWidget id="w8" title="Action approval needed" data={data()} metadata={metadata} onDecided={onDecided} />)
-    await user.click(screen.getByRole('button', { name: /approve & run/i }))
+    await user.click(screen.getByRole('button', { name: /approve/i }))
     await waitFor(() => expect(grantMutateAsync).toHaveBeenCalledTimes(2))
     expect(onDecided).not.toHaveBeenCalled()
-    expect(screen.getByRole('button', { name: /approve & run/i })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /approve/i })).toBeInTheDocument()
   })
 })
 
@@ -204,7 +242,7 @@ describe('ToolApprovalWidget — a refused click says why (P256-FIX-N17-3)', () 
     const user = userEvent.setup()
     render(<ToolApprovalWidget id="w6" title="Action approval needed" data={data()} metadata={metadata} />)
 
-    await user.click(screen.getByRole('button', { name: /approve & run/i }))
+    await user.click(screen.getByRole('button', { name: /approve/i }))
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(EXPIRED))
     expect(toast.success).not.toHaveBeenCalled()
@@ -215,7 +253,7 @@ describe('ToolApprovalWidget — a refused click says why (P256-FIX-N17-3)', () 
     const user = userEvent.setup()
     render(<ToolApprovalWidget id="w7" title="Action approval needed" data={data()} metadata={metadata} />)
 
-    await user.click(screen.getByRole('button', { name: /approve & run/i }))
+    await user.click(screen.getByRole('button', { name: /approve/i }))
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Failed to approve the action'))
   })

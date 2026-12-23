@@ -98,8 +98,8 @@ const sectionLinks = (container: HTMLElement) =>
 describe('AgentManagementStudio', () => {
   it('renders the head and the Roster only, with no number cards and no other page body', () => {
     const { container } = render(<AgentManagementStudio />)
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Agent Management')
-    expect(screen.getByText('Workforce · Roster · 0 agents')).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Roster$/)
+    expect(screen.getByText('Agent Management · 0 agents')).toBeInTheDocument()
     expect(screen.getByTestId('agent-roster')).toBeInTheDocument()
     expect(screen.queryByTestId('body-org-chart')).toBeNull()
     expect(screen.queryByTestId('body-skills')).toBeNull()
@@ -137,7 +137,7 @@ describe('AgentManagementStudio', () => {
   it('counts the agents on the head, and each card is a link to its page', () => {
     data.entries = entriesOf([agent(1, 'Invoice Desk'), agent(2, 'Research', { status: 'paused' })])
     render(<AgentManagementStudio />)
-    expect(screen.getByText('Workforce · Roster · 2 agents')).toBeInTheDocument()
+    expect(screen.getByText('Agent Management · 2 agents')).toBeInTheDocument()
     expect(cardHrefs()).toEqual(['/agents/1', '/agents/2'])
   })
 
@@ -189,10 +189,10 @@ describe('AgentsStudioFrame, the head Org Chart and Skills share with the Roster
   it.each([
     ['org-chart', 'Org Chart'],
     ['skills', 'Skills'],
-  ] as const)('draws %s under the Agent Management head, with none of the Roster controls', (section, label) => {
+  ] as const)('draws %s under its own name, with none of the Roster controls', (section, label) => {
     render(<AgentsStudioFrame section={section}><div data-testid="own-body" /></AgentsStudioFrame>)
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Agent Management')
-    expect(screen.getByText(`Workforce · ${label}`)).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: label })).toBeInTheDocument()
+    expect(screen.getByText('Agent Management')).toBeInTheDocument()
     expect(screen.getByTestId('own-body')).toBeInTheDocument()
     expect(screen.queryByTestId('agent-roster')).toBeNull()
     expect(screen.queryByRole('button', { name: /Refresh/ })).toBeNull()

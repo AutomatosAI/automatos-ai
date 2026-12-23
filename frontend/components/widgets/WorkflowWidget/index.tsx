@@ -8,6 +8,7 @@
 
 import { useMemo, useCallback, useState } from 'react'
 import { Workflow, FileJson } from 'lucide-react'
+import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import { WidgetBase } from '../WidgetBase'
 import { registerWidget } from '../registry'
 import { WorkflowStatus } from './WorkflowStatus'
@@ -20,6 +21,12 @@ import type {
 import { toast } from 'sonner'
 
 export type WorkflowActionType = 'pause' | 'resume' | 'cancel'
+
+const REFUSED: Readonly<Record<WorkflowActionType, string>> = {
+  pause: 'The workflow was not paused',
+  resume: 'The workflow was not resumed',
+  cancel: 'The workflow was not cancelled',
+}
 
 export function WorkflowWidget({
   id,
@@ -35,13 +42,14 @@ export function WorkflowWidget({
   onAction,
 }: WidgetBaseProps<WorkflowWidgetData>) {
   const [actionInProgress, setActionInProgress] = useState<WorkflowActionType | null>(null)
+  const [askingCancel, setAskingCancel] = useState(false)
 
   // Find current running step
   const currentStepIndex = useMemo(() => {
     return data.steps.findIndex((step) => step.status === 'running')
   }, [data.steps])
 
-  // Dispatch a workflow control action through the onAction callback
+  // Dispatch a workflow control action through the onAction callback. A refusal is said, then rethrown to the caller.
   const dispatchAction = useCallback(
     async (actionType: WorkflowActionType) => {
       if (actionInProgress) return
@@ -55,8 +63,9 @@ export function WorkflowWidget({
           }
           await onAction(action)
         }
-      } catch {
-        toast.error(`Failed to ${actionType} workflow`)
+      } catch (error) {
+        toast.error(REFUSED[actionType], { description: 'Try again in a moment.' })
+        throw error
       } finally {
         setActionInProgress(null)
       }
@@ -66,17 +75,11 @@ export function WorkflowWidget({
 
   // Control handlers
   const handlePause = useCallback(() => {
-    dispatchAction('pause')
+    dispatchAction('pause').catch(() => undefined) // said in the toast
   }, [dispatchAction])
 
   const handleResume = useCallback(() => {
-    dispatchAction('resume')
-  }, [dispatchAction])
-
-  const handleCancel = useCallback(() => {
-    if (confirm('Are you sure you want to cancel this workflow?')) {
-      dispatchAction('cancel')
-    }
+    dispatchAction('resume').catch(() => undefined) // said in the toast
   }, [dispatchAction])
 
   // Calculate completion percentage
@@ -121,6 +124,16 @@ export function WorkflowWidget({
           : undefined
       }
     >
+      {/* PRD-315 8.5: a refused cancel keeps the question open. */}
+      <DeleteConfirmation
+        open={askingCancel}
+        onOpenChange={setAskingCancel}
+        title={`Cancel ${displayTitle}?`}
+        description="It stops, and the steps that have not run yet do not run. This cannot be undone."
+        confirmLabel="Cancel workflow"
+        cancelLabel="Keep it"
+        onConfirm={() => dispatchAction('cancel')}
+      />
       <div className="flex flex-col h-full">
         {/* Status bar */}
         <WorkflowStatus
@@ -133,7 +146,7 @@ export function WorkflowWidget({
           onResume={data.status === 'paused' ? handleResume : undefined}
           onCancel={
             data.status === 'running' || data.status === 'paused'
-              ? handleCancel
+              ? () => setAskingCancel(true)
               : undefined
           }
           actionInProgress={actionInProgress}

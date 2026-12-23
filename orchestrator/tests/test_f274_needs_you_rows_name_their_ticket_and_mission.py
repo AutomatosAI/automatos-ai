@@ -86,3 +86,21 @@ def test_the_steps_a_failed_mission_left_open_read_as_that_mission(night, new_se
         (night.missions.ended, "#0176", "Mission: prepare the cafés")}       # night: mission_id null on each
     assert all(r["mission_id"] is None and "mission_number" not in r for r in others)
     assert out["counts"]["stuck"] == 6                                      # each step still counts (F246)
+
+
+@pytest.mark.parametrize("asks, title", [
+    ("\nHand a board ticket to **Support Agent**?\n\n**Title:** `Ruth's split bag`", "Hand a board ticket to Support Agent?"),
+    ("## Delete the playbook `Weekly posts`", "Delete the playbook Weekly posts"),
+    ("Close ticket #0192", "Close ticket #0192"),
+    ("  \n", "Confirmation required before running platform_update_task"),
+    (None, "Confirmation required before running platform_update_task"),
+])
+def test_an_approval_of_a_tool_is_titled_with_what_its_card_asks(asks, title):
+    """PRD-315 7.1: the gate's sentence with the tool's raw name only when the card asks nothing."""
+    from core.models.approval_grants import KIND_APPROVAL, SUBJECT_TOOL_CALL
+    from services.needs_you import _grant_title
+
+    grant = NS(kind=KIND_APPROVAL, subject_type=SUBJECT_TOOL_CALL, question_md=asks, tool_name="platform_update_task",
+               reason="Confirmation required before running platform_update_task")
+
+    assert _grant_title(grant, {"title": RUTH}) == title

@@ -65,7 +65,7 @@ describe('the Mission panel of a chat with none', () => {
 describe('the threads panel', () => {
   it('puts Recent between the open chats and the recent ones, outside the list that scrolls', () => {
     const { container } = show(['chat-1'])
-    const open = screen.getByLabelText('Open conversations')
+    const open = screen.getByLabelText('Open chats')
     const recent = screen.getByText('Recent')
 
     expect(within(open).queryByText('Recent')).toBeNull()

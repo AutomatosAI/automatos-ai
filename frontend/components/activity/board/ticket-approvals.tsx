@@ -5,7 +5,7 @@
  *
  * An approval row in Needs you opens the ticket at its approval
  * (`&question=<grant id>`, the one link format), and the card there is the one
- * the Governance inbox shows, with Grant and Deny. A grant the ticket's blocked
+ * the Governance inbox shows, with Approve and Reject. A grant the ticket's blocked
  * reason names already has its Approve button in the Blocked panel, so it is not
  * shown twice. Approvals are an owner's, admin's or editor's to give (PRD-266
  * D16; the API decides): a viewer's list is refused, so a viewer sees nothing here.
@@ -19,7 +19,7 @@ import { useEffect, useRef } from 'react'
 import { ShieldCheck } from 'lucide-react'
 import { useApprovalGrants } from '@/hooks/use-approval-grants'
 import { parseBlockedReason } from './blocked-reason'
-import { GrantCard } from '@/components/command-center/governance/approvals-inbox'
+import { GrantCard } from '@/components/command-center/governance/grant-card'
 import type { ListedGrant } from '@/lib/governance/approval-groups'
 import { questionTicketId } from '@/lib/ticket-links'
 import { cn } from '@/lib/utils'

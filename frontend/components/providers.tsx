@@ -24,6 +24,7 @@ import { StudioLookPainter } from './theme-host/studio-look-painter'
 import { StudioLookMotion } from './theme-host/studio-look-motion'
 import { BriefOnOpen } from './proactive/brief-on-open'
 import { MenuLoader } from './layout/menu-loader'
+import { PageTitle } from './layout/page-title'
 import { DashboardEntriesLoader } from './layout/nav-sub-entries/dashboard-entries-loader'
 import { isSaaS } from '@/lib/auth-edition'
 import { isEnterprise } from '@/lib/edition-name'
@@ -196,6 +197,8 @@ export function Providers({ children, initialUiStyle, initialTone, initialTheme 
               <MenuLoader />
               {/* PRD-300: the saved dashboards, as the side menu's sub-entries under Dashboards. */}
               <DashboardEntriesLoader />
+              {/* PRD-315 8.1: the browser tab says the page's name, as that menu has it. */}
+              <PageTitle />
               <Toaster position="top-right" richColors closeButton />
               <ResumeAfterSignIn />
             </WorkspaceProvider>

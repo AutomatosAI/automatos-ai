@@ -37,7 +37,7 @@ describe('feed card progress line + follow-up action', () => {
     expect(src).toContain('needsAttention')
     expect(src).toContain("item.status === 'failed'")
     expect(src).toContain('last_progress?.requires_attention')
-    expect(src).toContain('Create follow-up task')
+    expect(src).toContain('Create follow-up ticket')
   })
 
   it('creates the board task with activity source references', () => {

@@ -3,7 +3,7 @@
  *
  * Signed in (no provider: the member's access) every card is today's: its counts show and its Add
  * installs through the member route. Signed out, a card shows none of the counts the public reads
- * don't carry (installs, enables, steps). (PRD-287 D4: the LLM route card left with the LLMs tab.)
+ * don't carry (how often it was added, steps). (PRD-287 D4: the LLM route card left with the LLMs tab.)
  */
 import type { ReactNode } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -48,14 +48,13 @@ function renderAs(access: MarketplaceAccess | null, ui: ReactNode) {
 const agentCard = () => (
   <AgentGridCard
     agent={AGENT} iconMappings={{}} isAdmin={false} onOpen={noop}
-    admin={{ approvingId: null, deletingId: null, approve: noop, remove: noop }}
+    admin={{ approvingId: null, deletingId: null, approve: noop, remove: async () => undefined }}
     installState={{ installingId: null, installedIds: new Set(), install: noop }}
   />
 )
 const pluginCard = () => (
   <PluginCard
-    plugin={PLUGIN} index={0} isEnabled={false} isEnabling={false} onEnable={noop} onClick={noop} isAdmin={false}
-    isApproving={false} isDeleting={false} isDeactivating={false} onApprove={noop} onDeactivate={noop} onDelete={noop}
+    plugin={PLUGIN} index={0} isEnabled={false} isEnabling={false} onEnable={noop} onClick={noop}
   />
 )
 const playbookCard = () => (
@@ -71,23 +70,23 @@ beforeEach(() => {
 afterEach(cleanup)
 
 describe('signed in: today’s cards', () => {
-  it('an agent, a plugin and a Playbook show their installs, enables and steps', () => {
+  it('an agent, a plugin and a Playbook show how often they were added, and steps', () => {
     renderAs(null, <>{agentCard()}{pluginCard()}{playbookCard()}</>)
 
-    expect(screen.getByText('42 installs')).toBeInTheDocument()
+    expect(screen.getByText('Added 42 times')).toBeInTheDocument()
     expect(screen.getByText('57')).toBeInTheDocument()
     expect(screen.getByText('3 Steps')).toBeInTheDocument()
     expect(screen.getByText('2 Agents')).toBeInTheDocument()
-    expect(screen.getByText('1.5k installs')).toBeInTheDocument()
+    expect(screen.getByText('Added 1.5k times')).toBeInTheDocument()
   })
 })
 
 describe('signed out: what the public reads carry', () => {
-  it('an agent, a plugin and a Playbook show no installs, enables or steps', () => {
+  it('an agent, a plugin and a Playbook show no such count and no steps', () => {
     renderAs(VISITOR, <>{agentCard()}{pluginCard()}{playbookCard()}</>)
 
     expect(screen.getByText('Research Assistant')).toBeInTheDocument()
-    expect(screen.queryByText(/installs/)).not.toBeInTheDocument()
+    expect(screen.queryByText(/^Added /)).not.toBeInTheDocument()
     expect(screen.queryByText('57')).not.toBeInTheDocument()
     expect(screen.queryByText(/Steps/)).not.toBeInTheDocument()
   })

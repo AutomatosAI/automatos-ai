@@ -88,9 +88,9 @@ interface CompanyFieldsProps {
 
 export function CompanyFields({ company, onChange }: CompanyFieldsProps) {
   return (
-    <div className="rounded-md border p-3">
+    <div>
       <p className="mb-2 flex items-center text-xs font-medium text-muted-foreground">
-        Company contact — fills {'{{company.*}}'} <FieldHelp id="deliverables.brand_kit.company" />
+        Fills {'{{company.*}}'} in a template <FieldHelp id="deliverables.brand_kit.company" />
       </p>
       <div className="grid grid-cols-2 gap-3">
         <Input placeholder="Company name" value={company.name} onChange={(e) => onChange({ name: e.target.value })} />

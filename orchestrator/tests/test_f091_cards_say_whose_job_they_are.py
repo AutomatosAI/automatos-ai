@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from services.grant_owners import grant_owners
 
-_TABLES = ("agents", "board_tasks")
+_TABLES = ("agents", "board_tasks", "workflow_recipes", "orchestration_runs")
 
 
 @pytest.fixture
@@ -68,6 +68,46 @@ def test_another_workspaces_rows_are_never_named(db):
     owners = grant_owners(db, str(uuid4()), [_grant(1, subject_type="board_task", subject_id="612",
                                                     asked_by_agent_id=294)])
     assert owners[1] == {"agent": {"id": 294, "name": None}, "ticket": {"id": 612, "title": None, "number": None}}
+
+
+def _seed_watched_work(db, ws):
+    playbook = db.execute(text(
+        "INSERT INTO workflow_recipes (template_id, name, description, owner_type, template_definition, created_at, "
+        "updated_at, created_by, workspace_id) VALUES (:t, 'Morning digest', '', 'workspace', '{}', now(), now(), "
+        "'prd315', CAST(:ws AS uuid)) RETURNING id"), {"t": f"prd315-{uuid4().hex[:8]}", "ws": ws}).scalar()
+    mission = db.execute(text(
+        "INSERT INTO orchestration_runs (workspace_id, goal, created_by, state, state_type) "
+        "VALUES (CAST(:ws AS uuid), 'Open the second cafe', 'owner', 'running', 'active') RETURNING id"),
+        {"ws": ws}).scalar()
+    return playbook, str(mission)
+
+
+def _watch_grants(playbook, mission):
+    """The two cards a watch raises (services/watch_rerun, services/watch_actions)."""
+    return [
+        _grant(1, subject_type="playbook_run", subject_id="exec-1", details={"recipe_id": playbook}),
+        _grant(2, subject_type="playbook_run", subject_id=mission, details={"mission_id": mission}),
+    ]
+
+
+def test_a_watchs_card_names_its_playbook_or_its_mission(db):
+    """PRD-315 7.1: these said "A Playbook run" and no more, for a Mission too."""
+    ws = str(uuid4())
+    playbook, mission = _seed_watched_work(db, ws)
+    owners = grant_owners(db, ws, _watch_grants(playbook, mission))
+    assert owners[1] == {"agent": None, "ticket": None, "playbook": {"id": playbook, "name": "Morning digest"}}
+    assert owners[2] == {"agent": None, "ticket": None, "mission": {"id": mission, "goal": "Open the second cafe"}}
+
+
+def test_a_watchs_card_never_names_another_workspaces_work_nor_work_that_is_gone(db):
+    playbook, mission = _seed_watched_work(db, str(uuid4()))
+    nobody = {"agent": None, "ticket": None}
+    owners = grant_owners(db, str(uuid4()), _watch_grants(playbook, mission))
+    assert owners[1] == nobody and owners[2] == nobody
+    odd = [_grant(3, subject_type="playbook_run", details={"recipe_id": "x", "mission_id": "y"}),
+           _grant(4, subject_type="playbook_run", details=None)]
+    owners = grant_owners(db, str(uuid4()), odd)
+    assert owners[3] == nobody and owners[4] == nobody
 
 
 def test_the_list_route_carries_the_owner():

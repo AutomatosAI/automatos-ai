@@ -632,7 +632,7 @@ def test_a_workspace_running_its_own_upload_of_the_theme_must_uninstall_it_first
     api.db.commit()
     assert _listings(api)["acme.ink"]["installed"]["fromListing"] is False
     resp = _install(api, "acme.ink")
-    assert resp.status_code == 409 and "Uninstall it first" in resp.json()["detail"]
+    assert resp.status_code == 409 and "Remove it first" in resp.json()["detail"]
     api.ctx = _ctx(WS_B)
     assert _listings(api)["acme.ink"]["installed"] is None
 

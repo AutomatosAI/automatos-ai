@@ -3,11 +3,12 @@
 /**
  * PRD-289 Wave 1 (US-108) — a room's members, each with their room role. The room's owner (or a workspace manager)
  * may add and remove members; a member may leave. Each change answers the room as it now is; a refusal shows the
- * backend's sentence.
+ * backend's sentence. Removing one asks first (PRD-315 8.5).
  */
 import { useState } from 'react'
 import { Bot, LogOut, User, UserMinus } from 'lucide-react'
 import { toast } from 'sonner'
+import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { removeRoomMember } from '@/lib/rooms/api'
@@ -19,6 +20,12 @@ import type { Room, RoomMember } from '@/lib/rooms/types'
 import { AddMemberForm } from './add-member-form'
 
 export const REMOVE_FAILED = 'The member could not be removed.'
+
+/** What a removed person, or agent, loses; either can be added again. */
+const LOSES: Record<RoomMember['type'], string> = {
+  user: 'They no longer see its messages. You can add them again.',
+  agent: 'It no longer takes part in the room. You can add it again.',
+}
 
 export interface MembersDialogProps {
   readonly open: boolean
@@ -59,6 +66,7 @@ function MemberRow({ member, mine, removable, busy, onRemove }: MemberRowProps) 
 
 export function MembersDialog({ open, onOpenChange, room, abilities, me, workspaceId, onChanged, onLeave }: MembersDialogProps) {
   const [busy, setBusy] = useState<string | null>(null)
+  const [asked, setAsked] = useState<RoomMember | null>(null)
   const canAdd = abilities.canAddPeople || abilities.canAddAgents
 
   const remove = async (member: RoomMember) => {
@@ -67,6 +75,7 @@ export function MembersDialog({ open, onOpenChange, room, abilities, me, workspa
       onChanged(await removeRoomMember(room.id, member.type, member.id))
     } catch (failure) {
       toast.error(roomErrorMessage(failure, REMOVE_FAILED))
+      throw failure  // the question stays open, so the owner can try again
     } finally {
       setBusy(null)
     }
@@ -87,7 +96,7 @@ export function MembersDialog({ open, onOpenChange, room, abilities, me, workspa
               mine={isMe(member, me)}
               removable={abilities.canManage && !isMe(member, me)}
               busy={busy === memberKey(member)}
-              onRemove={() => void remove(member)}
+              onRemove={() => setAsked(member)}
             />
           ))}
         </ul>
@@ -109,6 +118,16 @@ export function MembersDialog({ open, onOpenChange, room, abilities, me, workspa
           </div>
         )}
       </DialogContent>
+      {asked && (
+        <DeleteConfirmation
+          open
+          onOpenChange={(next) => !next && setAsked(null)}
+          title={`Remove ${asked.name} from ${room.title}?`}
+          description={LOSES[asked.type]}
+          confirmLabel="Remove"
+          onConfirm={() => remove(asked)}
+        />
+      )}
     </Dialog>
   )
 }

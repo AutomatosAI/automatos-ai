@@ -3,19 +3,27 @@
  * is a Deliverable, counted apart, so the page never calls its figure plain "Documents". Library counts them all.
  *
  * The totals come from `GET /api/documents/analytics`, which counts in the database. The list of documents stops
- * at one page, so it fills the table and nothing else.
+ * at one read, so it fills the table and nothing else. The table sorts what it has read by any of its columns (the
+ * route has no order but newest first), so a workspace with more is read one more batch at a time, on request
+ * (PRD-315 6.3).
  */
-import { useQuery } from '@tanstack/react-query'
+import { useMemo } from 'react'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
+import { toast } from 'sonner'
 
 import { apiClient } from '@/lib/api-client'
+import { withoutRepeats } from '@/lib/without-repeats'
 import { readParts } from './read-parts'
 import { periodFor, unifiedAnalyticsKeys } from './shared'
 
 const FRESH_FOR_MS = 60_000
 const BYTES_PER_MB = 1024 * 1024
-/** The most one page of the documents list may hold. */
+/** The most one read of the documents list may hold. */
 const LISTED_DOCUMENTS = 1000
-const LISTED_DOCUMENTS_PATH = `/api/documents/?exclude_source_type=agent_output&limit=${LISTED_DOCUMENTS}`
+
+function listedDocumentsPath(skip: number): string {
+  return `/api/documents/?exclude_source_type=agent_output&limit=${LISTED_DOCUMENTS}${skip > 0 ? `&skip=${skip}` : ''}`
+}
 
 export const DOCUMENTS_LABEL = 'Documents you added'
 
@@ -92,6 +100,48 @@ function documentRow(document: DocumentAnswerRow) {
   }
 }
 
+export type AnalyticsDocument = ReturnType<typeof documentRow>
+
+/** One batch of the documents people added, newest first, from the `skip`th on. */
+async function readDocumentRows(skip: number): Promise<AnalyticsDocument[]> {
+  const answer = await apiClient.request<DocumentAnswerRow[]>(listedDocumentsPath(skip))
+  return Array.isArray(answer) ? answer.map(documentRow) : []
+}
+
+export interface MoreDocuments {
+  /** The batch the tab read, and every one asked for since, each document once. */
+  readonly documents: readonly AnalyticsDocument[]
+  /** The server holds documents not read yet. */
+  readonly hasMore: boolean
+  readonly busy: boolean
+  readonly readMore: () => void
+}
+
+/**
+ * The table's documents past the first batch. Nothing is read until it is asked for. `total` is the server's count,
+ * which settles whether a full batch was the last one; left out when it could not be read.
+ */
+export function useMoreDocuments(first: readonly AnalyticsDocument[], total?: number): MoreDocuments {
+  const more = useInfiniteQuery({
+    queryKey: unifiedAnalyticsKeys.moreDocuments(),
+    enabled: false,
+    queryFn: ({ pageParam = LISTED_DOCUMENTS }) => readDocumentRows(Number(pageParam)),
+    getNextPageParam: (last, batches) => (last.length === LISTED_DOCUMENTS ? (batches.length + 1) * LISTED_DOCUMENTS : undefined),
+  })
+  const documents = useMemo(() => withoutRepeats([...first, ...(more.data?.pages.flat() ?? [])]), [first, more.data])
+  const lastBatchWasFull = more.data === undefined ? first.length === LISTED_DOCUMENTS : Boolean(more.hasNextPage)
+  return {
+    documents,
+    hasMore: lastBatchWasFull && (total === undefined || documents.length < total),
+    busy: more.isFetching,
+    readMore: () => {
+      void more.fetchNextPage().then((answer) => {
+        if (answer.isError) toast.error('Could not read more documents')
+      })
+    },
+  }
+}
+
 /** The Documents tab: the totals, the latest documents as rows, and the period's searches. */
 export function useDocumentAnalyticsUnified(days: number = 30) {
   return useQuery({
@@ -99,10 +149,10 @@ export function useDocumentAnalyticsUnified(days: number = 30) {
     queryFn: async () => {
       const { data, failed, someFailed } = await readParts({
         totals: readDocumentTotals,
-        documents: () => apiClient.request<DocumentAnswerRow[]>(LISTED_DOCUMENTS_PATH),
+        documents: () => readDocumentRows(0),
         usage: () => apiClient.request<DocumentUsage>(`/api/documents/analytics/usage?period=${periodFor(days)}`),
       })
-      const documents = (Array.isArray(data.documents) ? data.documents : []).map(documentRow)
+      const documents = data.documents ?? []
       const events = data.usage?.event_counts
       return {
         failed,

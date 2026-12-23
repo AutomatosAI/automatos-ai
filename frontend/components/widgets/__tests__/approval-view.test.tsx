@@ -4,8 +4,8 @@
  * A card that carries `approval_view` shows who asked, the action, its target, the exact preview
  * and the rule that asked, with the rule before the buttons and named by the card's
  * aria-describedby. A card without one is exactly today's. While the card, or a control inside
- * it, has focus, key 1 refuses (Deny, Reject) and 3 allows once (Approve & run); 2 does nothing,
- * and nothing answers without focus. The buttons keep today's words and Always allow is nowhere.
+ * it, has focus, key 1 refuses (Reject) and 3 allows once (Approve); 2 does nothing, and nothing
+ * answers without focus. Both cards say Approve and Reject (PRD-315 7.3) and Always allow is nowhere.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
@@ -120,8 +120,8 @@ describe('the approval view on the tool card', () => {
     const rule = within(card).getByText(SEND_RULE)
     expect(card.getAttribute('aria-describedby')).toBe(rule.id)
     expect(card).toHaveAccessibleDescription(SEND_RULE)
-    expectBefore(rule, screen.getByRole('button', { name: /Approve & run/ }))
-    expectBefore(rule, screen.getByRole('button', { name: /Deny/ }))
+    expectBefore(rule, screen.getByRole('button', { name: /Approve/ }))
+    expectBefore(rule, screen.getByRole('button', { name: /Reject/ }))
   })
 
   it('renders the preview as text, never as markup', () => {
@@ -146,10 +146,10 @@ describe('the approval view on the tool card', () => {
     renderTool({ ...TOOL_VIEW, grant_id: '43' })
     expect(screen.queryByRole('group')).toBeNull()
     expect(screen.queryByText(SEND_RULE)).toBeNull()
-    expect(screen.getByRole('button', { name: /Approve & run/ })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /Approve/ })).toBeInTheDocument()
   })
 
-  it('answers 1 with Deny and 3 with Approve & run while the card has focus; 2 does nothing', async () => {
+  it('answers 1 with Reject and 3 with Approve while the card has focus; 2 does nothing', async () => {
     const user = userEvent.setup()
     renderTool(TOOL_VIEW)
     screen.getByRole('group', { name: TOOL_CARD }).focus()
@@ -161,10 +161,10 @@ describe('the approval view on the tool card', () => {
     expect(calls.deny).not.toHaveBeenCalled()
   })
 
-  it('answers 1 with Deny while a button inside the card has focus', async () => {
+  it('answers 1 with Reject while a button inside the card has focus', async () => {
     const user = userEvent.setup()
     renderTool(TOOL_VIEW)
-    screen.getByRole('button', { name: /Approve & run/ }).focus()
+    screen.getByRole('button', { name: /Approve/ }).focus()
     await user.keyboard('1')
     expect(calls.deny).toHaveBeenCalledWith(42)
     expect(calls.grant).not.toHaveBeenCalled()
@@ -190,23 +190,23 @@ describe('the approval view on the tool card', () => {
     await user.keyboard('3')
     expect(calls.grant).not.toHaveBeenCalled()
     expect(calls.deny).not.toHaveBeenCalled()
-    expect(screen.getByRole('button', { name: 'Approve & run' })).not.toHaveAttribute('aria-keyshortcuts')
+    expect(screen.getByRole('button', { name: 'Approve' })).not.toHaveAttribute('aria-keyshortcuts')
   })
 
   it('announces each key on its button with a view, and nothing without one', () => {
     const first = renderTool(TOOL_VIEW)
-    expect(screen.getByRole('button', { name: 'Approve & run' })).toHaveAttribute('aria-keyshortcuts', '3')
-    expect(screen.getByRole('button', { name: 'Deny' })).toHaveAttribute('aria-keyshortcuts', '1')
+    expect(screen.getByRole('button', { name: 'Approve' })).toHaveAttribute('aria-keyshortcuts', '3')
+    expect(screen.getByRole('button', { name: 'Reject' })).toHaveAttribute('aria-keyshortcuts', '1')
     first.unmount()
     renderTool()
-    expect(screen.getByRole('button', { name: 'Approve & run' })).not.toHaveAttribute('aria-keyshortcuts')
-    expect(screen.getByRole('button', { name: 'Deny' })).not.toHaveAttribute('aria-keyshortcuts')
+    expect(screen.getByRole('button', { name: 'Approve' })).not.toHaveAttribute('aria-keyshortcuts')
+    expect(screen.getByRole('button', { name: 'Reject' })).not.toHaveAttribute('aria-keyshortcuts')
   })
 
-  it('keeps the words: Approve & run and Deny, and no Always allow anywhere', () => {
+  it('says Approve and Reject, and no Always allow anywhere', () => {
     renderTool({ ...TOOL_VIEW, answers: ['refuse', 'allow_once'] })
-    expect(screen.getByRole('button', { name: 'Approve & run' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Deny' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Approve' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeInTheDocument()
     expect(screen.getAllByRole('button').filter((button) => ALWAYS_ALLOW.test(button.textContent ?? ''))).toEqual([])
     expect(screen.queryByText(ALWAYS_ALLOW)).toBeNull()
   })
@@ -221,7 +221,7 @@ describe('the approval view on the Mission card', () => {
     expect(card.querySelector('pre')?.textContent).toBe('1. Issue refund\n2. Send email')
     const rule = within(card).getByText(PLAN_RULE)
     expect(card).toHaveAccessibleDescription(PLAN_RULE)
-    expectBefore(rule, screen.getByRole('button', { name: /Approve & run/ }))
+    expectBefore(rule, screen.getByRole('button', { name: /Approve/ }))
     expectBefore(rule, screen.getByRole('button', { name: /Reject/ }))
   })
 
@@ -234,7 +234,7 @@ describe('the approval view on the Mission card', () => {
     expect(screen.getByRole('textbox', { name: 'Agent for task 1' })).toHaveValue('ops')
   })
 
-  it('answers 1 with Reject and 3 with Approve & run while the card has focus', async () => {
+  it('answers 1 with Reject and 3 with Approve while the card has focus', async () => {
     const user = userEvent.setup()
     const first = renderMission(MISSION_VIEW)
     screen.getByRole('group', { name: MISSION_CARD }).focus()
@@ -259,14 +259,14 @@ describe('the approval view on the Mission card', () => {
     expect(screen.getByRole('textbox', { name: 'Agent for task 1' })).toHaveValue('ops13')
   })
 
-  it('answers nothing without focus, and keeps the words Approve & run and Reject', async () => {
+  it('answers nothing without focus, and keeps the words Approve and Reject', async () => {
     const user = userEvent.setup()
     renderMission(MISSION_VIEW)
     await user.keyboard('3')
     await user.keyboard('1')
     expect(calls.approve).not.toHaveBeenCalled()
     expect(calls.reject).not.toHaveBeenCalled()
-    expect(screen.getByRole('button', { name: 'Approve & run' })).toHaveAttribute('aria-keyshortcuts', '3')
+    expect(screen.getByRole('button', { name: 'Approve' })).toHaveAttribute('aria-keyshortcuts', '3')
     expect(screen.getByRole('button', { name: 'Reject' })).toHaveAttribute('aria-keyshortcuts', '1')
     expect(screen.queryByText(ALWAYS_ALLOW)).toBeNull()
   })

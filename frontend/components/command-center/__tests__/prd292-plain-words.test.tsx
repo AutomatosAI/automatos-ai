@@ -61,8 +61,8 @@ const WATCH: WatchRow = vi.hoisted(() => ({
   next_check_at: null, deadline_at: null, created_at: null, closed_at: null,
 }) as unknown as WatchRow)
 
-import { decisionFailedLine, decisionLine, grantAction, grantSubject } from '../governance/grant-words'
-import { GrantCard } from '../governance/approvals-inbox'
+import { GrantCard } from '../governance/grant-card'
+import { approvalLead, decisionFailedLine, decisionLine, grantSubject } from '../governance/grant-words'
 import { QuestionCard } from '../question-card'
 import { NOT_SCORED, WatchlistTab, watchTypeWord } from '../watchlist-tab'
 import { AuditPane } from '../governance/audit-pane'
@@ -94,10 +94,12 @@ afterEach(() => {
 
 describe('a grant in words', () => {
   it('names what it allows without the platform prefix or underscores', () => {
-    expect(grantAction(grant())).toBe('Update task status')
-    expect(grantAction(grant({ tool_name: 'composio_GMAIL_SEND' }))).toBe('Gmail send')
-    expect(grantAction(grant({ tool_name: null, kind: 'question' }))).toBe('An answer')
-    expect(grantAction(grant({ tool_name: null }))).toBe('An action')
+    expect(approvalLead(grant())).toBe('Update a ticket')
+    expect(approvalLead(grant({ tool_name: 'composio_GMAIL_SEND' }))).toBe('Gmail: send')
+    expect(approvalLead(grant({ tool_name: null, kind: 'question', subject_type: 'tool_call' }))).toBe('A question')
+    // PRD-315 7.1: an approval of a ticket was titled "An action".
+    expect(approvalLead(grant({ tool_name: null, owner: NAMED }))).toBe('#0042 Cafe questions')
+    expect(approvalLead(grant({ tool_name: null }))).toBe('Ticket 42')
   })
 
   it('names its ticket by number and title, else "Ticket <id>", never subject_type:id', () => {
@@ -107,17 +109,18 @@ describe('a grant in words', () => {
     expect(grantSubject(grant({ subject_type: 'tool_call', subject_id: 'a1b2c3' }))).toBeNull()
   })
 
-  it('a decided click says what was allowed, never "Grant 2827 granted"', () => {
-    expect(decisionLine(grant({ owner: NAMED }), 'granted')).toBe('Allowed: Update task status (Ticket #0042 · Cafe questions)')
-    expect(decisionLine(grant(), 'denied')).toBe('Denied: Update task status (Ticket 42)')
-    expect(decisionLine(grant({ subject_type: 'tool_call' }), 'revoked')).toBe('No longer allowed: Update task status')
-    expect(decisionFailedLine(grant(), 'granted')).toBe('Could not allow: Update task status')
+  it('a decided click says what was approved, never "Grant 2827 granted"', () => {
+    expect(decisionLine(grant({ owner: NAMED }), 'granted')).toBe('Approved: Update a ticket (#0042 Cafe questions)')
+    expect(decisionLine(grant(), 'denied')).toBe('Rejected: Update a ticket (Ticket 42)')
+    expect(decisionLine(grant({ tool_name: null, owner: NAMED }), 'granted')).toBe('Approved: #0042 Cafe questions')
+    expect(decisionLine(grant({ subject_type: 'tool_call' }), 'revoked')).toBe('No longer approved: Update a ticket')
+    expect(decisionFailedLine(grant(), 'granted')).toBe('Could not approve: Update a ticket')
   })
 
   it('the card shows the action and the ticket, never board_task:42', () => {
     render(<GrantCard grant={grant()} />)
-    expect(screen.getByText('Update task status')).toBeInTheDocument()
-    expect(screen.getByText('· Ticket 42')).toBeInTheDocument()
+    expect(screen.getByText('Update a ticket')).toBeInTheDocument()
+    expect(screen.getByText('Ticket 42')).toBeInTheDocument()
     expect(screen.queryByText(/board_task/)).not.toBeInTheDocument()
     expect(screen.queryByText(/platform_update_task_status/)).not.toBeInTheDocument()
   })
@@ -137,7 +140,7 @@ describe('a watch in words', () => {
     expect(watchTypeWord('playbook_execution')).toBe('Playbook run')
     expect(watchTypeWord('some_new_type')).toBe('some new type')
     render(<WatchlistTab />)
-    expect(screen.getByText('Routine')).toBeInTheDocument()
+    expect(screen.getByText('Playbook')).toBeInTheDocument()
     expect(screen.getByText(NOT_SCORED)).toBeInTheDocument()
     expect(screen.queryByText('scheduled_playbook')).not.toBeInTheDocument()
     expect(screen.queryByText('unscored')).not.toBeInTheDocument()
@@ -163,7 +166,7 @@ describe('the audit log in words', () => {
     render(<AuditPane />)
     const rows = screen.getAllByRole('row').slice(1)
     expect(within(rows[0]).getByText('Agent')).toBeInTheDocument()
-    expect(within(rows[0]).getByText('Board task 42')).toBeInTheDocument()
+    expect(within(rows[0]).getByText('Ticket 42')).toBeInTheDocument()
     expect(within(rows[1]).getByText('User')).toBeInTheDocument()
     expect(within(rows[1]).getByText('Scout')).toBeInTheDocument()
     expect(screen.queryByText(/board_task:42/)).not.toBeInTheDocument()

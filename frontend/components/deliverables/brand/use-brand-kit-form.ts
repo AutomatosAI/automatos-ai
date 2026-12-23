@@ -9,8 +9,10 @@
  * colour role reset): after each, the brand board (PRD-255 US-010) reads the kit's stamp again
  * (F372; changes made elsewhere reach it through the stamp alone). F372 too: every save carries
  * the stamp the page loaded (`sync`, use-kit-sync.ts), and `reload` reads the kit again.
+ * PRD-315 6.7: `stored` is the kit as the server last held it, so each card of the page can say
+ * whether it holds a change not saved yet (brand-kit-card-ids.ts).
  */
-import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 
 import { templateBlocksApi } from '@/components/documents/blocks/api'
@@ -90,7 +92,7 @@ const CONFLICT_STATUS = 409
 function useKitSave(
   kit: BrandKit | null,
   blocked: boolean,
-  setKit: Dispatch<SetStateAction<BrandKit | null>>,
+  showStoredKit: (kit: BrandKit) => void,
   setRoleErrors: (errors: RoleErrors) => void,
   sync: KitSync,
   onSaved: () => void,
@@ -103,9 +105,7 @@ function useKitSave(
       // The stored files (logo_path and its variants, logo_mark_path, font_files) are
       // server-managed; the update route ignores them (validate_brand_kit strips them).
       const body = expected === undefined ? kitToSave(kit) : { ...kitToSave(kit), if_updated_at: expected }
-      const saved = withD5Fields(await templateBlocksApi.updateBrandKit(body))
-      setKit(saved)
-      sync.synced(saved)
+      showStoredKit(withD5Fields(await templateBlocksApi.updateBrandKit(body)))
       setRoleErrors({})
       onSaved()
       toast.success('Brand kit saved')
@@ -121,49 +121,59 @@ function useKitSave(
 }
 
 /** The kit read from the server into the page: on load, and again on Reload (F372). */
-function useKitLoad(
-  setKit: Dispatch<SetStateAction<BrandKit | null>>,
-  showStored: (kit: BrandKit) => void,
-  synced: KitSync['synced'],
-) {
+function useKitLoad(showStoredKit: (kit: BrandKit) => void, showImages: (kit: BrandKit) => void) {
   const [loadError, setLoadError] = useState<string | null>(null)
   // Each load remounts the fields that keep their own typed text (the voice lists).
   const [loads, setLoads] = useState(0)
   const load = useCallback(async () => {
     try {
       const k = withD5Fields(await templateBlocksApi.getBrandKit())
-      setKit(k)
-      synced(k)
+      showStoredKit(k)
       setLoads((n) => n + 1)
-      showStored(k)
+      showImages(k)
     } catch (e: any) {
       setLoadError(e?.message || 'Failed to load brand kit')
     }
-  }, [setKit, showStored, synced])
+  }, [showStoredKit, showImages])
   return { loadError, loads, load }
 }
 
-export function useBrandKitForm() {
+/**
+ * The kit on the page and the kit as the server last held it: the two are the same after a load
+ * or a save, and a change the page stores by itself (an upload, a role reset) goes into both.
+ */
+function useKitCopies(synced: KitSync['synced']) {
   const [kit, setKit] = useState<BrandKit | null>(null)
+  const [stored, setStored] = useState<BrandKit | null>(null)
+  const showStoredKit = useCallback((k: BrandKit) => { setKit(k); setStored(k); synced(k) }, [synced])
+  const changeBoth = useCallback((change: (k: BrandKit) => BrandKit) => {
+    setKit((k) => (k ? change(k) : k))
+    setStored((k) => (k ? change(k) : k))
+  }, [])
+  return { kit, setKit, stored, showStoredKit, changeBoth }
+}
+
+export function useBrandKitForm() {
   const [suggestions, setSuggestions] = useState<BrandSuggestions>({})
   const [boardVersion, setBoardVersion] = useState(0)
   const sync = useKitSync()
   const { markEdited, expectOwnChange } = sync
+  const { kit, setKit, stored, showStoredKit, changeBoth } = useKitCopies(sync.synced)
   const redrawBoard = useCallback(() => setBoardVersion((n) => n + 1), [])
   // A change the page stored itself (an upload, a role reset): its new stamp is the page's own.
   const ownStored = useCallback(() => { expectOwnChange(); redrawBoard() }, [expectOwnChange, redrawBoard])
 
-  const patch = useCallback((p: Partial<BrandKit>) => { setKit((k) => (k ? { ...k, ...p } : k)); markEdited() }, [markEdited])
+  const patch = useCallback((p: Partial<BrandKit>) => { setKit((k) => (k ? { ...k, ...p } : k)); markEdited() }, [setKit, markEdited])
   const patchCompany = (p: Partial<BrandKit['company']>) => {
     setKit((k) => (k ? { ...k, company: { ...k.company, ...p } } : k))
     markEdited()
   }
   // An image or a font file is stored by the server as it is uploaded or removed: the board redraws.
-  const patchStored = useCallback((p: Partial<BrandKit>) => { setKit((k) => (k ? { ...k, ...p } : k)); ownStored() }, [ownStored])
+  const patchStored = useCallback((p: Partial<BrandKit>) => { changeBoth((k) => ({ ...k, ...p })); ownStored() }, [changeBoth, ownStored])
   const images = useBrandImages(patchStored)
-  const palette = useBrandPalette(setKit, ownStored, markEdited)
+  const palette = useBrandPalette(setKit, changeBoth, ownStored, markEdited)
   useUploadedFontFaces(kit?.font_files ?? NO_FONTS)
-  const { loadError, loads, load } = useKitLoad(setKit, images.showStored, sync.synced)
+  const { loadError, loads, load } = useKitLoad(showStoredKit, images.showStored)
 
   useEffect(() => {
     void load()
@@ -179,10 +189,10 @@ export function useBrandKitForm() {
   }
 
   const voiceProblem = kit ? toneWordsProblem(kit.voice.tone) : null
-  const { saving, save, saveOver } = useKitSave(kit, !!voiceProblem, setKit, palette.setRoleErrors, sync, redrawBoard)
+  const { saving, save, saveOver } = useKitSave(kit, !!voiceProblem, showStoredKit, palette.setRoleErrors, sync, redrawBoard)
 
   return {
-    kit, loadError, saving, suggestions, loads, boardVersion, ...images, palette, voiceProblem, sync,
+    kit, stored, loadError, saving, suggestions, loads, boardVersion, ...images, palette, voiceProblem, sync,
     hasSuggestions: Object.keys(suggestions).length > 0,
     patch, patchStored, patchCompany, applySuggestions, save, saveOver, reload: load,
   }

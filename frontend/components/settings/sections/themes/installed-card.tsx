@@ -14,6 +14,7 @@ import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { NO_INSTALLS } from '@/components/settings/themes/theme-labels'
 import { UpdateCompare } from '@/components/settings/themes/update-compare'
 import type { InstalledTheme, ThemeSettings } from '@/lib/api-client'
+import { APPEARANCE_ANCHORS } from '@/lib/settings/sections'
 import { INSTALLED_LINE, INSTALLED_TITLE, installLockedLine, installedSummary } from './copy'
 import { ManageActions } from './manage-actions'
 import { ITEM_LIST_CLASS, LockedLine, ThemeItem } from './theme-item'
@@ -29,7 +30,8 @@ export function InstalledCard({ installs, settings, readOnly, opening }: Install
   const [comparing, setComparing] = useState<InstalledTheme | null>(null)
   return (
     <SettingsCard
-      title={INSTALLED_TITLE} description={INSTALLED_LINE} summary={installedSummary(installs)} testId="themes-installed" {...opening}
+      title={INSTALLED_TITLE} description={INSTALLED_LINE} summary={installedSummary(installs)}
+      id={APPEARANCE_ANCHORS.themes} testId="themes-installed" {...opening}
     >
       {installs.length === 0 ? (
         <p className="m-0 py-4 text-[13px] text-muted-foreground" data-testid="themes-none">{NO_INSTALLS}</p>

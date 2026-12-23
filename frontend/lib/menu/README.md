@@ -74,6 +74,14 @@ field of the served menu: the document and the theme SDK carry no count, so them
 - The code: `components/layout/nav-sub-entries/counts.ts` (the ids and the rules), `use-sub-entry-counts.ts` (the
   hook), `sub-entry-counts.tsx` (where the reads run, and the pill).
 
+## The menu's names everywhere (`pages.ts`, PRD-315 8.1 and 8.2)
+
+`menuPages(menu)` is the menu as one flat list: each entry, its sub-entries, and the few pages inside an entry that are
+a tab or an address of their own (`PAGES_OFF_THE_MENU`: Playbooks, Missions, Blogs, Templates, Explorer). ⌘K searches
+it (`hooks/use-global-search.ts`), so a page is found once it is in the menu, under the name the menu gives it, and a
+page the person is not served is never listed. `menuPageName(menu, pathname, tab)` is the name of one address, which
+the browser tab says (`lib/page-title.ts`, `components/layout/page-title.tsx`).
+
 ## Which one is active (`active.ts`)
 
 ```ts

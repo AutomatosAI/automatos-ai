@@ -28,6 +28,8 @@ vi.mock('sonner', () => {
   return { toast }
 })
 
+import { toast } from 'sonner'
+
 import { MarketplaceItemModal } from '../marketplace-item-modal'
 import { marketplaceItemKey } from '../marketplace-item-ref'
 
@@ -63,6 +65,7 @@ describe('MarketplaceItemModal picks the item by type', () => {
 
     await waitFor(() => expect(installPlaybook).toHaveBeenCalledWith(5))
     expect(post).not.toHaveBeenCalled()
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Playbook added', { description: 'Weekly numbers is now in your workspace.' }))
   })
 
   it('loads an agent with ?type=agent and installs it through the agent route', async () => {
@@ -76,6 +79,8 @@ describe('MarketplaceItemModal picks the item by type', () => {
 
     await waitFor(() => expect(post).toHaveBeenCalledWith('/api/marketplace/items/5/install'))
     expect(installPlaybook).not.toHaveBeenCalled()
+    // An agent's answer says which model it was given, so it is what the toast shows.
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Agent added', { description: 'Installed' }))
   })
 })
 

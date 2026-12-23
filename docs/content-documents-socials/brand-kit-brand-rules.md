@@ -10,7 +10,7 @@ The following files were used as context for generating this wiki page:
 - [frontend/components/deliverables/brand/__tests__/brand-kit-tab.test.tsx](frontend/components/deliverables/brand/__tests__/brand-kit-tab.test.tsx)
 - [frontend/components/deliverables/brand/__tests__/brand-kit-tone-words.test.ts](frontend/components/deliverables/brand/__tests__/brand-kit-tone-words.test.ts)
 - [frontend/components/deliverables/brand/brand-board-preview.tsx](frontend/components/deliverables/brand/brand-board-preview.tsx)
-- [frontend/components/deliverables/brand/brand-kit-basics.tsx](frontend/components/deliverables/brand/brand-kit-basics.tsx)
+- [frontend/components/deliverables/brand/brand-kit-cards.tsx](frontend/components/deliverables/brand/brand-kit-cards.tsx)
 - [frontend/components/deliverables/brand/brand-kit-changed-elsewhere.tsx](frontend/components/deliverables/brand/brand-kit-changed-elsewhere.tsx)
 - [frontend/components/deliverables/brand/brand-kit-fields.tsx](frontend/components/deliverables/brand/brand-kit-fields.tsx)
 - [frontend/components/deliverables/brand/brand-kit-tab.tsx](frontend/components/deliverables/brand/brand-kit-tab.tsx)

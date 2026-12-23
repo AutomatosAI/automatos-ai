@@ -25,7 +25,7 @@ import { refusedLine } from './use-suggestion-card'
 
 export const GO_AHEAD = 'Go ahead'
 export const NOT_NOW = 'Not now'
-export const POSTED_ELSEWHERE = 'Auto answered in your Auto thread.'
+export const POSTED_ELSEWHERE = 'Auto answered in your chat with Auto.'
 export const OPEN_IT = 'Open it'
 const LINE_CLASS = 'flex flex-wrap items-center gap-2 rounded-xl border border-border bg-card px-3 py-2'
 const LOG_PREFIX = '[proactive]'

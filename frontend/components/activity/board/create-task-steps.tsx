@@ -85,7 +85,7 @@ export function QuickCreateForm(props: QuickCreateFormProps) {
           id="task-desc"
           value={props.description}
           onChange={(e) => props.onDescriptionChange(e.target.value)}
-          placeholder="Describe the task or paste a prompt for AI planning..."
+          placeholder="Describe the ticket or paste a prompt for AI planning..."
           className="text-sm min-h-[120px] resize-y"
         />
       </div>
@@ -303,7 +303,7 @@ export function RefinedPreview({ data, onBack, onSubmit, isSubmitting }: Refined
         </Button>
         <Button size="sm" onClick={onSubmit} disabled={isSubmitting} className="text-xs">
           {isSubmitting && <Loader2 className="w-3.5 h-3.5 mr-1.5 animate-spin" />}
-          Create Task
+          Create Ticket
         </Button>
       </div>
     </motion.div>

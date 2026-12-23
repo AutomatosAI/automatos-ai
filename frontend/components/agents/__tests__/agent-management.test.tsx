@@ -43,8 +43,10 @@ vi.mock('react-intersection-observer', () => ({ useInView: () => [() => {}, true
 vi.mock('@/lib/api-client', () => ({ apiClient: { setCurrentPage: vi.fn() } }))
 vi.mock('@/hooks/use-studio-theme', () => ({ useIsStudio: () => false }))
 vi.mock('@/components/shared/page-header', () => ({
-  PageHeader: ({ title, titleAccent, lede, actions }: { title: string; titleAccent: string; lede: string; actions: ReactNode }) => (
-    <header><h1>{title} {titleAccent}</h1><p>{lede}</p>{actions}</header>
+  PageHeader: ({ eyebrow, title, titleAccent, lede, actions }: {
+    eyebrow: string; title: string; titleAccent: string; lede: string; actions: ReactNode
+  }) => (
+    <header><p>{eyebrow}</p><h1>{title} {titleAccent}</h1><p>{lede}</p>{actions}</header>
   ),
 }))
 vi.mock('@/components/agents/roster/use-roster-data', () => ({
@@ -98,7 +100,8 @@ afterEach(cleanup)
 describe('AgentManagement (Classic)', () => {
   it('keeps the head with Refresh and New agent, a link to the New agent form, and no number cards', () => {
     render(<AgentManagement />)
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Agent Management')
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Roster$/)
+    expect(screen.getByText('Agent Management')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: /New agent/ })).toHaveAttribute('href', '/agents/new')
     fireEvent.click(screen.getByRole('button', { name: /Refresh/ }))
     expect(data.refresh).toHaveBeenCalledTimes(1)
@@ -173,9 +176,9 @@ describe('AgentsClassicFrame, the head Org Chart and Skills share with the Roste
   it.each([
     ['org-chart', 'Org Chart'],
     ['skills', 'Skills'],
-  ] as const)('draws %s under the Agent Management head, with none of the Roster controls', (section) => {
+  ] as const)('draws %s under its own name, with none of the Roster controls', (section, label) => {
     render(<AgentsClassicFrame section={section}><div data-testid="own-body" /></AgentsClassicFrame>)
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Agent Management')
+    expect(screen.getByRole('heading', { level: 1, name: label })).toBeInTheDocument()
     expect(screen.getByTestId('own-body')).toBeInTheDocument()
     expect(screen.queryByTestId('agent-roster')).toBeNull()
     expect(screen.queryByRole('button', { name: /Refresh/ })).toBeNull()

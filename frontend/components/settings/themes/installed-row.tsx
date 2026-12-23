@@ -4,7 +4,7 @@
  * PRD-261 A-07d — one installed theme: its badges (PRD §5: "Private · not reviewed", default,
  * update available, "needs update" for a clone whose core page changed, pinned, "Updates itself; pin
  * to hold" for an unpinned Marketplace install (publish contract D1), revoked), "Use
- * this theme" for every member, and the manage actions (default, update, rollback, uninstall)
+ * this theme" for every member, and the manage actions (default, update, rollback, remove)
  * only for `workspace:manage`. The server refuses what the caller may not do; this decides which
  * buttons to show.
  *
@@ -19,9 +19,10 @@ import type { ReactNode } from 'react'
 
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { useRollbackTheme, useSetDefaultTheme, useUninstallTheme } from '@/hooks/use-installed-themes'
+import { useRollbackTheme, useSetDefaultTheme } from '@/hooks/use-installed-themes'
 import type { InstalledTheme } from '@/lib/api-client'
 
+import { RemoveThemeQuestion } from './remove-theme-question'
 import {
   DEFAULT_BADGE,
   IN_USE,
@@ -99,9 +100,8 @@ function MakeDefault({ install, busy, onMake }: { install: InstalledTheme; busy:
 function ManageActions({ install, onReviewUpdate }: { install: InstalledTheme; onReviewUpdate: () => void }) {
   const setDefault = useSetDefaultTheme()
   const rollback = useRollbackTheme()
-  const uninstall = useUninstallTheme()
-  const [confirmingUninstall, setConfirmingUninstall] = useState(false)
-  const busy = setDefault.isLoading || rollback.isLoading || uninstall.isLoading
+  const [removing, setRemoving] = useState(false)
+  const busy = setDefault.isLoading || rollback.isLoading
 
   return (
     <div className="flex flex-wrap gap-2" data-testid="theme-manage-actions">
@@ -122,14 +122,10 @@ function ManageActions({ install, onReviewUpdate }: { install: InstalledTheme; o
           Roll back
         </Button>
       )}
-      <Button
-        size="sm"
-        variant={confirmingUninstall ? 'destructive' : 'ghost'}
-        disabled={busy}
-        onClick={() => (confirmingUninstall ? uninstall.mutate(install.installId) : setConfirmingUninstall(true))}
-      >
-        {confirmingUninstall ? 'Confirm uninstall' : 'Uninstall'}
+      <Button size="sm" variant="ghost" disabled={busy} onClick={() => setRemoving(true)}>
+        Remove
       </Button>
+      <RemoveThemeQuestion install={install} open={removing} onOpenChange={setRemoving} />
     </div>
   )
 }

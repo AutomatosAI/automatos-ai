@@ -173,7 +173,7 @@ export function PlaybookPreviewPanel() {
       {/* Visual Flow Diagram */}
       {steps.length > 0 && (
         <div className="glass-card rounded-2xl p-4 border border-border/20 space-y-1">
-          <div className="text-xs font-medium text-muted-foreground mb-3">Workflow Flow</div>
+          <div className="text-xs font-medium text-muted-foreground mb-3">Order of the steps</div>
           <div className="space-y-0">
             {steps.map((step, index) => {
               const agent = step.agent_id ? stepAgents.get(String(step.agent_id)) : null

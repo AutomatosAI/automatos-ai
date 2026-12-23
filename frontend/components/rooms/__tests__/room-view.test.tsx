@@ -184,7 +184,7 @@ describe('RoomView', () => {
     await waitFor(() => {
       expect(screen.getByTestId('room-approvals')).toBeTruthy()
       expect(screen.getByText('Create python sandbox')).toBeTruthy()
-      expect(screen.getByRole('button', { name: /Approve & run/i })).toBeTruthy()
+      expect(screen.getByRole('button', { name: /^Approve$/ })).toBeTruthy()
     })
 
     state.room = room('member', { id: 'r2', title: 'Other' })

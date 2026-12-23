@@ -10,11 +10,10 @@
  * the web's own families (`STUDIO_WEB_FONTS`, which next/font can reach), not the server's list. Its Light/Dark switch
  * is the Colours card's (`useEditingTone`): the tone edited is the tone shown; the page around it keeps the person's own.
  */
-import { useMemo } from 'react'
+import { useId, useMemo } from 'react'
 import type { CSSProperties } from 'react'
 
 import { SideCard } from '@/components/settings/parts/section-frame'
-import { SettingRow } from '@/components/settings/parts/setting-row'
 import { Choice } from '@/components/settings/sections/auto/controls'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -84,6 +83,23 @@ function FormAndChatSample() {
   )
 }
 
+interface ToneRowProps {
+  readonly tone: StudioTone
+  readonly onTone: (tone: StudioTone) => void
+}
+
+/** The tone shown, on one line: a setting's row would put its switch under the name in this narrow column. */
+function ToneRow({ tone, onTone }: ToneRowProps) {
+  const baseId = useId()
+  const ids = { controlId: `${baseId}-control`, labelId: `${baseId}-label`, helpId: undefined, disabled: false }
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2" data-testid="look-preview-tone">
+      <span id={ids.labelId} className="text-sm font-medium text-foreground">{PREVIEW_TONE}</span>
+      <Choice ids={ids} options={TONE_OPTIONS} value={tone} onChange={(next) => onTone(next as StudioTone)} />
+    </div>
+  )
+}
+
 export function LookPreview() {
   const { draft } = useLookEditor()
   const { tone, setTone } = useEditingTone()
@@ -91,10 +107,7 @@ export function LookPreview() {
   const attributes = useMemo(() => studioLookAttributes(draft.look), [draft.look])
   return (
     <SideCard title={PREVIEW_TITLE} testId="look-preview">
-      <SettingRow
-        label={PREVIEW_TONE} testId="look-preview-tone"
-        control={(ids) => <Choice ids={ids} options={TONE_OPTIONS} value={tone} onChange={(next) => setTone(next as StudioTone)} />}
-      />
+      <ToneRow tone={tone} onTone={setTone} />
       <div
         {...attributes}
         data-look-heading-case={draft.look.fonts.headingCase}

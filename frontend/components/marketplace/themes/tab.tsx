@@ -9,7 +9,7 @@
  *   the Marketplace's search box, ending on "Make your own" (the Design Kit, and C-01b's Publish
  *   theme form in a dialog, for every member: the submit route gates on members:read);
  * - the detail of a listing (Details), with its facts, versions and documents;
- * - **Installed in this workspace**: A-07d's `InstallTheme` (owners and admins) and `InstalledList`,
+ * - **Themes in this workspace**: A-07d's `InstallTheme` (owners and admins) and `InstalledList`,
  *   reused, which is where a listing install is updated, rolled back and uninstalled (the same
  *   A-07b routes as a private one); a private install of a theme with an Official listing can View
  *   it in the hero.

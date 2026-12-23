@@ -44,7 +44,7 @@ function show(over: Partial<StudioChatShellProps> = {}): Handlers {
 }
 
 /** The list under the search box; still there, but hidden from a screen reader, while a dialog is open. */
-const recent = () => screen.getByRole('group', { name: /Recent conversations|Chats found/, hidden: true })
+const recent = () => screen.getByRole('group', { name: /Recent chats|Chats found/, hidden: true })
 const row = async (title: string) => (await within(recent()).findByText(title)).closest('button') as HTMLButtonElement
 const menuOf = (title: string) => within(recent()).getByRole('button', { name: `Options for ${title}` })
 const bar = () => document.querySelector('.sh-chat-bar') as HTMLElement
@@ -74,7 +74,7 @@ describe('finding a chat', () => {
     fireEvent.change(screen.getByRole('textbox', { name: 'Search chats' }), { target: { value: 'budget' } })
     const found = await row('The winter budget')
     expect(within(recent()).queryByText('Chat 20')).toBeNull()
-    expect(screen.queryByLabelText('Open conversations')).toBeNull()
+    expect(screen.queryByLabelText('Open chats')).toBeNull()
     expect(screen.getByText('1 chat found')).toHaveAttribute('role', 'status')
 
     fireEvent.click(found)
@@ -123,7 +123,7 @@ describe('the menu on a chat', () => {
 
     expect(await row('Suppliers')).toBeInTheDocument()
     expect(chatApi.renameChat).toHaveBeenCalledWith('chat-1', 'Suppliers')
-    expect(within(screen.getByLabelText('Open conversations')).getByText('Suppliers')).toBeInTheDocument()
+    expect(within(screen.getByLabelText('Open chats')).getByText('Suppliers')).toBeInTheDocument()
     expect(within(bar()).getByText('Suppliers')).toBeInTheDocument()
     expect(useChatSessionStore.getState().session.titles['chat-1']).toBe('Suppliers')
     await waitFor(() => expect(menuOf('Suppliers')).toHaveFocus())

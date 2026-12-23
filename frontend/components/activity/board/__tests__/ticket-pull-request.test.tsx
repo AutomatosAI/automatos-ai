@@ -45,6 +45,7 @@ const requestMock = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/api-client', () => ({ apiClient: { request: (...args: unknown[]) => requestMock(...args) } }))
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 
+import { toast } from 'sonner'
 import { BoardCard } from '../board-card'
 import { PullRequestChip, TicketPullRequestSection } from '../ticket-pull-request'
 import { useLiveTask } from '../use-live-task'
@@ -81,7 +82,8 @@ function ticket(over: Partial<BoardTask> = {}): BoardTask {
 }
 
 afterEach(() => cleanup())
-beforeEach(() => requestMock.mockReset())
+// In braces: a function handed back to beforeEach is called again as its clean-up, and a mock is one.
+beforeEach(() => { requestMock.mockReset() })
 
 function withQueries() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -224,6 +226,15 @@ describe('what Approve will do, and taking a wrong pull request off', () => {
     expect(requestMock).not.toHaveBeenCalled()
     fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${REMOVE_PULL_REQUEST_CONFIRM}$`) }))
     await waitFor(() => expect(requestMock).toHaveBeenCalledWith('/api/v1/tasks/1559/pull-request', { method: 'DELETE' }))
+  })
+
+  it('keeps the question open when the server refuses, with its words', async () => {
+    requestMock.mockRejectedValue(new Error('Only a person can remove a pull request.'))
+    render(<TicketPullRequestSection pullRequest={pr()} taskId="1559" />, { wrapper: withQueries() })
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${REMOVE_PULL_REQUEST}$`) }))
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(`^${REMOVE_PULL_REQUEST_CONFIRM}$`) }))
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Only a person can remove a pull request.'))
+    expect(screen.getByText(REMOVE_PULL_REQUEST_TITLE)).toBeInTheDocument()
   })
 
   it('has no Remove without a ticket to remove it from', () => {

@@ -1,6 +1,7 @@
 'use client'
 
 import { useCallback, useEffect, useState } from 'react'
+import { toast } from 'sonner'
 
 import { apiClient } from '@/lib/api-client'
 import { testCredential } from '@/lib/api/credentials'
@@ -161,11 +162,12 @@ export function useCustomConnectors(enabled?: boolean | null) {
     } catch (err: unknown) { draft.setStatusMsg(err instanceof Error ? err.message : 'Failed to install pack') }
   })
 
+  /** Rejects when it was refused, after saying so in a toast: the question that asked lies over the status line. */
   const handleRemove = (name: string) => withBusy(async () => {
     try {
       await apiClient.delete(`/api/partner-packs/${encodeURIComponent(name)}`)
       draft.setStatusMsg(`Removed custom connector "${name}".`); await refresh()
-    } catch (err: unknown) { draft.setStatusMsg(err instanceof Error ? err.message : `Failed to remove "${name}"`) }
+    } catch (err: unknown) { toast.error(err instanceof Error ? err.message : `Failed to remove "${name}"`); throw err }
   })
 
   const handleDryRun = (pack: InstalledPackView) => withBusy(async () => {

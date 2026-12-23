@@ -22,7 +22,7 @@ import { AGENT_SECTIONS, AGENT_SECTION_HREFS, AGENT_SECTION_LABELS } from '@/lib
 import type { AgentSection } from '@/lib/agents/tabs'
 import { AgentRoster } from '@/components/agents/agent-roster'
 import {
-  AGENTS_ROUTE_HINT, RETRY, ROSTER_EYEBROW, ROSTER_LEDE, ROSTER_TITLE, SEARCH_ROSTER, SECTIONS_LABEL, agentsCount,
+  AGENTS_ROUTE_HINT, AGENTS_NAME, RETRY, ROSTER_LEDE, SEARCH_ROSTER, SECTIONS_LABEL, agentsCount,
   agentsFailed,
 } from '@/components/agents/roster/roster-copy'
 import { StudioRosterFilters, StudioViewToggle } from '@/components/agents/roster/roster-filters'
@@ -37,10 +37,9 @@ function httpStatusOf(error: unknown): number {
   return (error as { status?: number } | null)?.status ?? FALLBACK_HTTP_STATUS
 }
 
-/** "Workforce · Roster · 6 agents" on the Roster; "Workforce · Org Chart" on a page that does not read the agents. */
-function eyebrowOf(section: AgentSection, count: number | undefined): string {
-  const words = [ROSTER_EYEBROW, AGENT_SECTION_LABELS[section]]
-  return (count === undefined ? words : [...words, agentsCount(count)]).join(EYEBROW_SEPARATOR)
+/** "Agent Management · 6 agents" on the Roster; "Agent Management" on a page that does not read the agents. */
+function eyebrowOf(count: number | undefined): string {
+  return count === undefined ? AGENTS_NAME : `${AGENTS_NAME}${EYEBROW_SEPARATOR}${agentsCount(count)}`
 }
 
 interface SectionLinksProps {
@@ -89,8 +88,8 @@ export function AgentsStudioFrame({ section, count, actions, notice, children }:
     <div className="cc-page">
       <div className="cc-headrow">
         <div className="cc-head">
-          <p className="cc-eyebrow">{eyebrowOf(section, count)}</p>
-          <h1 className="cc-h1">{ROSTER_TITLE}</h1>
+          <p className="cc-eyebrow">{eyebrowOf(count)}</p>
+          <h1 className="cc-h1">{AGENT_SECTION_LABELS[section]}</h1>
           <p className="cc-sub">{ROSTER_LEDE}</p>
         </div>
         {actions}

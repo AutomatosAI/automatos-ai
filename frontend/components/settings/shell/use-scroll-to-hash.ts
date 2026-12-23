@@ -30,26 +30,40 @@ function hashTargetId(hash: string): string | null {
   }
 }
 
-/** Scrolls to the element when it is in the page and no closed card hides it; opens the ones that do. Says whether it scrolled. */
-function scrollToElement(id: string): boolean {
+/** How far a try got: the target is not drawn yet, a closed card was asked to open, or the page went to it. */
+type Reached = 'absent' | 'opening' | 'there'
+
+/** Scrolls to the element when it is in the page and no closed card hides it; asks the ones that do to open. */
+function scrollToElement(id: string): Reached {
   const target = document.getElementById(id)
-  if (!target || openFoldsFor(target)) return false
+  if (!target) return 'absent'
+  if (openFoldsFor(target)) return 'opening'
   target.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
-  return true
+  return 'there'
 }
 
-/** Scrolls to the hash's target once, waiting for it to appear; returns the clean-up. */
+/**
+ * Scrolls to the hash's target once, waiting for it to appear; returns the clean-up. A card seen the moment it is
+ * drawn may not be listening yet, so one that was asked to open is asked again on the next frame until it has.
+ */
 function scrollWhenDrawn(id: string): () => void {
-  if (scrollToElement(id)) return () => {}
-  const observer = new MutationObserver(() => {
-    if (scrollToElement(id)) stop()
-  })
+  let frame = 0
+  const observer = new MutationObserver(() => attempt())
   const timer = window.setTimeout(() => stop(), HASH_WAIT_MS)
   function stop() {
     observer.disconnect()
     window.clearTimeout(timer)
+    window.cancelAnimationFrame(frame)
+  }
+  function attempt() {
+    const reached = scrollToElement(id)
+    if (reached === 'there') stop()
+    if (reached !== 'opening') return
+    window.cancelAnimationFrame(frame)
+    frame = window.requestAnimationFrame(attempt)
   }
   observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden'] })
+  attempt()
   return stop
 }
 

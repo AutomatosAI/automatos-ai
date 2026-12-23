@@ -6,11 +6,11 @@
  * Reads the workspace's modules via `useModules()` and offers only modules whose `state === 'on'`.
  * Changes flow into the shared settings draft (`modules`, saved under `configuration.modules` on Save).
  * Previously selected modules that have since been switched off remain visible only so they can be unchecked.
+ * PRD-315 6.4: a card that opens and closes; closed, its line says how many are on and which.
  */
-import { Boxes } from 'lucide-react'
-
+import { SettingsCard } from '@/components/shared/fold/settings-card'
+import type { CardOpening } from '@/components/shared/fold/use-card-state'
 import { READABLE_CLASS } from '@/components/shared/page/columns'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import { useModulesCatalog } from '@/hooks/use-modules'
 import type { ModuleRow } from '@/lib/modules/types'
@@ -25,6 +25,7 @@ import {
   MODULES_TITLE,
   MODULES_UNAVAILABLE_BADGE,
   modulesLimitNote,
+  onOfNamed,
 } from './tools-copy'
 
 export interface AgentModulesSectionProps {
@@ -32,6 +33,9 @@ export interface AgentModulesSectionProps {
   readonly onChange: (next: string[]) => void
   readonly readOnly: boolean
   readonly isAuto?: boolean
+  readonly opening: CardOpening
+  /** The choice is not as it was last saved. */
+  readonly unsaved?: boolean
 }
 
 function toggleModule(selected: readonly string[], id: string, checked: boolean, limit: number): string[] {
@@ -117,28 +121,37 @@ function ModuleOptionCard({ option, checked, disabled, onToggle }: ModuleOptionC
   )
 }
 
+/** The closed card's line: Auto's rule, the list's state, or how many are on and which. */
+function summaryOf(options: readonly ModuleOption[], selectedIds: readonly string[], isAuto: boolean, state: { isLoading: boolean; isError: boolean }): string {
+  if (isAuto) return MODULES_AUTO_NOTE
+  if (state.isLoading) return MODULES_LOADING
+  if (state.isError) return MODULES_LOAD_ERROR
+  if (options.length === 0) return MODULES_EMPTY
+  return onOfNamed(options.filter((option) => selectedIds.includes(option.id)).map((option) => option.name), options.length)
+}
+
 export function AgentModulesSection({
   selectedIds,
   onChange,
   readOnly,
   isAuto = false,
+  opening,
+  unsaved = false,
 }: AgentModulesSectionProps) {
   const { rows, limit, isLoading, isError } = usePickerModules()
   const options = optionsFrom(rows, selectedIds)
   const atLimit = selectedIds.length >= limit
 
   return (
-    <Card className="bg-secondary/30 border-border/30" data-testid="agent-modules-section">
-      <CardHeader>
-        <CardTitle className="text-base flex items-center gap-2">
-          <Boxes className="h-5 w-5 text-[hsl(var(--info))]" />
-          {MODULES_TITLE}
-        </CardTitle>
-        <p className={`text-sm text-muted-foreground ${READABLE_CLASS}`} data-testid="agent-modules-hint">
-          {MODULES_HINT}
-        </p>
-      </CardHeader>
-      <CardContent className="space-y-3">
+    <SettingsCard
+      title={MODULES_TITLE}
+      description={<span className={`block ${READABLE_CLASS}`} data-testid="agent-modules-hint">{MODULES_HINT}</span>}
+      summary={summaryOf(options, selectedIds, isAuto, { isLoading, isError })}
+      unsaved={unsaved}
+      testId="agent-modules-section"
+      {...opening}
+    >
+      <div className="space-y-3">
         {isAuto && (
           <p className="text-sm text-muted-foreground" data-testid="agent-modules-auto-note">
             {MODULES_AUTO_NOTE}
@@ -174,7 +187,7 @@ export function AgentModulesSection({
             {modulesLimitNote(limit)}
           </p>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </SettingsCard>
   )
 }

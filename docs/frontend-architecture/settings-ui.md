@@ -22,7 +22,7 @@ A section that holds something relied on that cannot work gets a mark beside its
 
 ### Search
 
-"Search settings" sits above the list. It searches two kinds of entry, both built from the sections the person has: sections by name, and settings by their label (the register in `shell/settings-register.ts`). Results are listed under "Sections" and "Settings". A label that contains the whole query ranks first; after that, any word of three letters or more from the query is tried, so "rate limit" finds Limits. Enter opens the selected result and Esc clears the search. A setting's result opens its section with that row in view; a row in the Advanced card opens the card (`shell/settings-search.ts`).
+"Search settings" sits above the list. It searches two kinds of entry, both built from the sections the person has: sections by name, and settings by their label (the register in `shell/settings-register.ts`). Results are listed under "Sections" and "Settings". A label that contains the whole query ranks first; after that, any word of three letters or more from the query is tried, so "rate limit" finds Limits. After that, a section is found by the other words people look for it by (`words` in `lib/settings/sections.ts`): "theme" finds both Appearance pages, "invoices" finds Billing. The app's own search (⌘K) lists the same entries, built by the same functions. Enter opens the selected result and Esc clears the search. A setting's result opens its section with that row in view; a row in the Advanced card opens the card (`shell/settings-search.ts`).
 
 ## Sections
 
@@ -31,11 +31,11 @@ A section that holds something relied on that cannot work gets a mark beside its
 | Profile | You | `/settings/profile` | Everyone | All |
 | Notifications | You | `/settings/notifications` | Everyone | All |
 | Phones & devices | You | `/settings/phones-devices` | Everyone | All |
-| Theme | You | `/settings/theme` | Everyone | All |
+| Appearance | You | `/settings/appearance` | Everyone | All |
 | Auto | Workspace | `/settings/auto` | Everyone reads, managers change | All |
 | Models | Workspace | `/settings/models` | Everyone reads, managers change | All |
 | Modules | Workspace | `/settings/modules` | Everyone reads, managers change | All |
-| Themes | Workspace | `/settings/themes` | Everyone reads, managers change | All |
+| Appearance | Workspace | `/settings/workspace-appearance` | Everyone reads, managers change | All |
 | Limits | Workspace | `/settings/limits` | Everyone reads, managers change | All |
 | Billing | Workspace | `/settings/billing` | Managers | `billing` |
 | Channels | Connections | `/settings/channels` | Everyone reads, managers change | All |
@@ -55,6 +55,17 @@ A section that holds something relied on that cannot work gets a mark beside its
 
 "Managers" are a workspace's owner and admins, the roles that hold `workspace:manage`. The operator is a system admin of the install; on the local edition every person is the operator. The list of sections, their groups and their audiences is one file, `frontend/lib/settings/sections.ts`.
 
+### The two Appearance pages
+
+How Automatos looks is on two pages, both called Appearance (PRD-315 8.3):
+
+| Group | What it holds | Files |
+|---|---|---|
+| You | **Your theme** (a choice among the installed themes) and **Your look** (Studio's colours, fonts, shape and density for this person). Under an installed theme, a link to *Make it yours* (`/looks`) stands in place of the look. | `sections/appearance/appearance-section.tsx` |
+| Workspace | **Themes in this workspace**, **Add a theme**, **Theme settings** and **Pinned versions**, then the **Workspace look** every member starts from, with its locks. | `sections/appearance/workspace-appearance-section.tsx` |
+
+Each is one page of closed cards that come back as they were left. The theme part and the look part read for themselves, so one that failed shows its own Retry and leaves the other in use (`parts/part-state.tsx`). A change to a theme is stored at once; the page's one Save is the look's.
+
 ### Edition gates
 
 What an edition offers comes from the server, never from a test of the build in the browser: `GET /api/settings/edition` answers `billing`, `session_mode`, `cloud_sync`, `developer`, `multi_person` and `profile_editable` (`lib/settings/overview.ts`). Each gated section follows one of those facts, in one function, `editionAllows`. Today that gives Billing on the hosted edition, Webhooks and Widget on the hosted and enterprise editions, API keys on every edition (PRD-293 D37), and Session mode on the local edition. Cloud sync needs both the edition's `cloud_sync` and the Sync status saying the Sync is on.
@@ -66,7 +77,7 @@ The edition read is made once and kept for the page's life. Until it answers, th
 Each section names who may change it and who may open it.
 
 - **Your own sections** (You group): everyone opens and changes them.
-- **Managers change, everyone reads** (Auto, Models, Modules, Themes, Limits, Channels, Voice, Socials): owners and admins change them. Editors and viewers open them read-only.
+- **Managers change, everyone reads** (Auto, Models, Modules, the workspace's Appearance, Limits, Channels, Voice, Socials): owners and admins change them. Editors and viewers open them read-only.
 - **Managers only** (Billing, Credentials and the Developer group): other roles do not see them in the list and cannot open them.
 - **Operator only** (Platform group).
 
@@ -116,12 +127,24 @@ An old `/settings?tab=<name>` link is replaced with its section's address. Every
 | `model-keys` | Models |
 | `automatos-cloud` | Cloud sync |
 | `widget-sdk` | Widget |
-| `appearance` | Themes for a manager, Theme for anyone else |
+| `appearance` | The workspace's Appearance for a manager, the person's own for anyone else |
+| `theme`, `look`, `themes`, `workspace-look` | The card it is now, as below |
 | `system-settings` | The first Platform section the person has |
 | A section's own name | That section |
 | Anything else | `/settings` |
 
 When the person is known and does not have the target section, the link goes to `/settings` instead.
+
+### Sections that moved
+
+The two Appearance pages took in four sections. Their old addresses are replaced with the card that has their place, keeping every query parameter, and the hash when the address had one (`MOVED_SECTIONS`, `lib/settings/sections.ts`).
+
+| Old address | Goes to |
+|---|---|
+| `/settings/theme` | `/settings/appearance#theme` |
+| `/settings/look` | `/settings/appearance#look` |
+| `/settings/themes` | `/settings/workspace-appearance#themes` |
+| `/settings/workspace-look` | `/settings/workspace-appearance#look` |
 
 ## Auto's thinking level
 

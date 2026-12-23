@@ -118,10 +118,10 @@ function missionsCell(read: HealthReads['mission']): NumberCell {
 const FAILURE_WORDS: ReadonlyArray<readonly [FailureKind, string, string]> = [
   ['recipe', 'Playbook run', 'Playbook runs'],
   ['routine', 'routine', 'routines'],
-  ['task', 'task', 'tasks'],
+  ['task', 'ticket', 'tickets'],
 ]
 
-/** What failed, by kind: "2 Playbook runs · 1 task". */
+/** What failed, by kind: "2 Playbook runs · 1 ticket". */
 function failuresDelta(failures: ErrorsMetric['failures']): string {
   const parts = FAILURE_WORDS.map(([kind, one, many]) => {
     const count = failures?.by_type[kind] ?? 0

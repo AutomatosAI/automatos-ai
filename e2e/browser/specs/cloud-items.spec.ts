@@ -75,7 +75,7 @@ const NEEDS_CONNECTION = 'needs a connection'
 const ON_THIS_INSTALL = 'on this install'
 const NOT_ON_THIS_INSTALL = 'not on this install'
 const CLOSED_SENTENCE = 'Nothing was added: you closed the review.'
-const INSTALLED_TOAST = 'Agent installed successfully!'
+const INSTALLED_TOAST = 'Agent added to your workspace'
 const NOTICE_LINE = `${AGENT_NAME} has a newer version on Automatos Cloud. Your copy stays as it is.`
 const REVIEW_NEW_VERSION = 'Review the new version'
 

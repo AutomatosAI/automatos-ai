@@ -3,8 +3,9 @@
 import { useState } from 'react'
 import { Play, Trash2 } from 'lucide-react'
 
+import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import type { InstalledPackView } from './connector-types'
-import { ADD_CONNECTOR, NO_CONNECTORS } from './developer-copy'
+import { ADD_CONNECTOR, NO_CONNECTORS, REMOVE_CONNECTOR_LINE, removeConnectorTitle } from './developer-copy'
 import { NoneYet } from './developer-parts'
 
 interface Props {
@@ -13,7 +14,8 @@ interface Props {
   dryRunArgs: string
   onDryRunArgsChange: (value: string) => void
   onDryRun: (pack: InstalledPackView) => void
-  onRemove: (name: string) => void
+  /** Rejects when it was refused, after saying so. */
+  onRemove: (name: string) => Promise<void>
   /** Opens the form that adds one; null while it is open. */
   onAdd: (() => void) | null
 }
@@ -27,16 +29,7 @@ export function ConnectorInstalledPacks({
   onRemove,
   onAdd,
 }: Props) {
-  const [confirmRemove, setConfirmRemove] = useState<string | null>(null)
-
-  const handleRemoveClick = (name: string) => {
-    if (confirmRemove !== name) {
-      setConfirmRemove(name)
-      return
-    }
-    setConfirmRemove(null)
-    onRemove(name)
-  }
+  const [removing, setRemoving] = useState<InstalledPackView | null>(null)
 
   return (
     <div className="space-y-2">
@@ -88,17 +81,26 @@ export function ConnectorInstalledPacks({
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => handleRemoveClick(pack.name)}
-                  aria-label={confirmRemove === pack.name ? `Confirm remove ${pack.name}` : `Remove ${pack.name}`}
+                  onClick={() => setRemoving(pack)}
+                  aria-label={`Remove ${pack.name}`}
                   className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-1 text-xs text-destructive hover:bg-destructive/10"
                 >
                   <Trash2 className="h-3 w-3" />
-                  {confirmRemove === pack.name ? 'Confirm?' : null}
                 </button>
               </div>
             </div>
           ))}
         </div>
+      )}
+      {removing && (
+        <DeleteConfirmation
+          open
+          onOpenChange={(next) => !next && setRemoving(null)}
+          title={removeConnectorTitle(removing.title)}
+          description={REMOVE_CONNECTOR_LINE}
+          confirmLabel="Remove"
+          onConfirm={() => onRemove(removing.name)}
+        />
       )}
     </div>
   )

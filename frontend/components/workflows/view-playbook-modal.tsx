@@ -1,11 +1,12 @@
 'use client'
 
 import * as React from 'react'
-import { X, Eye, Lightbulb, Bot, Play, Share2, Code, Settings, Calendar, BarChart3, Zap, CheckCircle, ArrowRight, Download, Users, Star, AlertTriangle, Clock, XCircle, Loader2 } from 'lucide-react'
+import { X, Eye, Lightbulb, Bot, Play, Share2, Code, Settings, Calendar, Zap, CheckCircle, ArrowRight, Download, Users, Star, AlertTriangle, Clock, XCircle, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Badge } from '@/components/ui/badge'
 import { PlaybookSuggestionsPanel } from './playbook-suggestions-panel'
+import { PlaybookFigures } from './playbook-figures'
 import { PlaybookStepSummary, type PlaybookStepSummaryStep } from './playbook-step-summary'
 import { scheduleInWords } from './schedule-words'
 import { cn } from '@/lib/utils'
@@ -96,7 +97,7 @@ export function ViewPlaybookModal({
                         size="sm"
                         onClick={onExecute}
                         disabled={isIncomplete}
-                        title={isIncomplete ? 'This playbook needs workflow steps to run' : ''}
+                        title={isIncomplete ? 'This playbook needs steps to run' : ''}
                       >
                         <Play className="w-3 h-3 mr-2" />
                         Run
@@ -117,7 +118,7 @@ export function ViewPlaybookModal({
                 <div className="flex-1">
                   <div className="text-sm font-semibold text-[hsl(var(--warning))]">Incomplete Playbook</div>
                   <div className="text-xs text-[hsl(var(--warning))]/80 mt-1">
-                    This playbook has no workflow steps configured. {!isMarketplaceRecipe && 'Click Edit to add steps and make it functional.'}
+                    This playbook has no steps yet. {!isMarketplaceRecipe && 'Click Edit to add steps and make it functional.'}
                   </div>
                 </div>
               </div>
@@ -186,11 +187,11 @@ export function ViewPlaybookModal({
                   </div>
                 </div>
 
-                {/* Workflow Steps */}
+                {/* Steps */}
                 <div className="glass-card rounded-xl p-6">
                   <h3 className="text-lg font-semibold text-foreground mb-4 flex items-center gap-2">
                     <Bot className="w-5 h-5 text-primary" />
-                    Workflow Steps
+                    Steps
                   </h3>
                   {recipe.steps && recipe.steps.length > 0 ? (
                     <div className="space-y-3">
@@ -200,8 +201,8 @@ export function ViewPlaybookModal({
                     </div>
                   ) : (
                     <div className="text-center py-8 text-muted-foreground">
-                      <p className="text-sm">No workflow steps configured yet.</p>
-                      <p className="text-xs mt-1">This playbook needs to be set up with workflow steps before it can be used.</p>
+                      <p className="text-sm">No steps yet.</p>
+                      <p className="text-xs mt-1">This playbook needs at least one step before it can be used.</p>
                     </div>
                   )}
                 </div>
@@ -215,7 +216,7 @@ export function ViewPlaybookModal({
                   {recipe.steps && recipe.steps.length > 0 ? (
                     <div className="space-y-3">
                       <div className="text-sm text-muted-foreground">
-                        This playbook uses <span className="font-semibold text-foreground">{new Set(recipe.steps.map((s: any) => s.agent_id)).size} AI agent(s)</span> to automate your workflow.
+                        This playbook uses <span className="font-semibold text-foreground">{new Set(recipe.steps.map((s: any) => s.agent_id)).size} AI agent(s)</span> to do the work.
                       </div>
                       {recipe.metadata?.tool_names && recipe.metadata.tool_names.length > 0 && (
                         <div className="pt-3 border-t border-border/50">
@@ -340,43 +341,14 @@ export function ViewPlaybookModal({
                   </div>
                 )}
 
-                {/* Why People Love This (ONLY for Marketplace) */}
+                {/* How often it was added and how its runs went (ONLY for Marketplace) */}
                 {isMarketplaceRecipe && (
                   <div className="glass-card rounded-xl p-4 border border-[hsl(var(--success))]/20 bg-[hsl(var(--success))]/5">
                     <h3 className="text-sm font-semibold text-[hsl(var(--success))] mb-3 flex items-center gap-2">
                       <Star className="w-4 h-4" />
-                      Why People Love This Playbook
+                      How this Playbook is doing
                     </h3>
-                    <div className="grid grid-cols-3 gap-4">
-                      <div className="text-center">
-                        <div className="flex items-center justify-center gap-1 text-muted-foreground text-xs mb-1">
-                          <Users className="w-3 h-3" />
-                          People Using It
-                        </div>
-                        <div className="text-2xl font-semibold text-foreground">{recipe.install_count || 0}</div>
-                        <div className="text-xs text-muted-foreground">successful installs</div>
-                      </div>
-                      <div className="text-center">
-                        <div className="flex items-center justify-center gap-1 text-muted-foreground text-xs mb-1">
-                          <CheckCircle className="w-3 h-3" />
-                          Success Rate
-                        </div>
-                        <div className="text-2xl font-semibold text-[hsl(var(--success))]">{recipe.success_rate != null ? recipe.success_rate : 95}%</div>
-                        <div className="text-xs text-muted-foreground">works every time</div>
-                      </div>
-                      <div className="text-center">
-                        <div className="flex items-center justify-center gap-1 text-muted-foreground text-xs mb-1">
-                          <BarChart3 className="w-3 h-3" />
-                          Quality
-                        </div>
-                        <div className="text-2xl font-semibold text-primary">
-                          {recipe.quality_score ? (recipe.quality_score * 100).toFixed(0) : '85'}
-                        </div>
-                        <div className="text-xs text-muted-foreground">
-                          {recipe.quality_score && recipe.quality_score >= 0.8 ? 'Excellent!' : recipe.quality_score && recipe.quality_score >= 0.6 ? 'Great!' : 'Good'}
-                        </div>
-                      </div>
-                    </div>
+                    <PlaybookFigures addedCount={recipe.install_count} successRate={recipe.success_rate} qualityScore={recipe.quality_score} />
                   </div>
                 )}
 
@@ -515,7 +487,7 @@ export function ViewPlaybookModal({
               // Marketplace: Only "Add to Workspace" button with compelling CTA
               <div className="flex gap-3 justify-between items-center">
                 <div className="flex-1">
-                  <div className="text-sm font-semibold text-foreground">Ready to automate this workflow?</div>
+                  <div className="text-sm font-semibold text-foreground">Ready to use this Playbook?</div>
                   <div className="text-xs text-muted-foreground">
                     {recipe.steps?.length || 0} automated steps • No coding required • Works instantly
                   </div>

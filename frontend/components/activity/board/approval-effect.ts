@@ -5,8 +5,9 @@
  * unless the ticket carries `planning_data.approval_action`, which the approve
  * route runs first (api/board_tasks.py `_run_approval_action`): `publish_blog`
  * publishes a post, `create_blog` starts a blog mission, and any other type is
- * approved without a side effect. The button, the line above it and the toast
- * after it all come from here.
+ * approved without a side effect. The line above the button and the toast after
+ * it come from here; the button itself says Approve, as every approval's does
+ * (PRD-315 7.3).
  */
 import type { ApproveResult } from '@/hooks/use-board-tasks'
 
@@ -14,13 +15,6 @@ export interface ApprovalAction {
   type: string
   topic?: string
   [key: string]: unknown
-}
-
-/** The approve button: Approve and <what it does>. */
-export function approveLabel(action?: ApprovalAction | null): string {
-  if (action?.type === 'publish_blog') return 'Approve and publish'
-  if (action?.type === 'create_blog') return 'Approve and start the post'
-  return 'Approve and mark done'
 }
 
 /** The line above the buttons: what approving does, before anyone clicks. */

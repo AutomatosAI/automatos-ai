@@ -7,6 +7,7 @@ import { Badge } from '@/components/ui/badge'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
 import { Separator } from '@/components/ui/separator'
 import { PremiumIcon } from '@/components/shared'
+import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -19,6 +20,7 @@ import { toast } from 'sonner'
 import { apiClient } from '@/lib/api-client'
 import { CloudItemBadges } from './cloud/cloud-item-badges'
 import { useMarketplaceAccess } from './access/marketplace-access'
+import { ADDED_LABEL, ADDING_LABEL, ADD_LABEL, addNamed, addedTimes } from './words'
 
 const TOOL_PREVIEW_COUNT = 5
 
@@ -46,7 +48,8 @@ export interface AgentAdminActions {
   approvingId: number | null
   deletingId: number | null
   approve: (agentId: number) => void
-  remove: (agentId: number) => void
+  /** Deletes the listing. Rejects when it was refused, after saying so, so what asked can stay open. */
+  remove: (agentId: number) => Promise<void>
 }
 
 export interface AgentInstallState {
@@ -65,12 +68,6 @@ export const normalizeCategory = (category: string | null | undefined): string =
   if (!category) return 'custom'
   if (UNIFIED_CATEGORIES.some(c => c.id === category)) return category
   return LEGACY_CATEGORY_MAP[category] || 'custom'
-}
-
-export const formatInstallCount = (count: number) => {
-  if (count >= 1000000) return `${(count / 1000000).toFixed(1)}M`
-  if (count >= 1000) return `${(count / 1000).toFixed(1)}k`
-  return count.toString()
 }
 
 /** Approve / delete for marketplace agents. The routes need ?type=agent: playbooks share id values. */
@@ -92,14 +89,14 @@ export function useAgentAdminActions(onChanged: () => void): AgentAdminActions {
   }
 
   async function remove(agentId: number) {
-    if (!confirm('Are you sure you want to delete this marketplace agent?')) return
     setDeletingId(agentId)
     try {
       await apiClient.delete(`/api/marketplace/items/${agentId}?type=agent`)
-      toast.success('Agent removed from marketplace')
+      toast.success('Agent deleted from the Marketplace')
       onChanged()
     } catch (error: any) {
-      toast.error('Failed to delete agent', { description: error?.message || 'An error occurred' })
+      toast.error('The agent was not deleted', { description: error?.message || 'Try again in a moment.' })
+      throw error
     } finally {
       setDeletingId(null)
     }
@@ -131,7 +128,7 @@ export function AgentsLoading({ list }: { list: boolean }) {
     )
   }
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
+    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
       {[...Array(8)].map((_, i) => <div key={i} className="h-64 glass-card animate-pulse" />)}
     </div>
   )
@@ -159,11 +156,11 @@ export function AgentListRow({ agent, iconMappings, isAdmin, onOpen }: {
             <div className="flex items-center gap-2 text-xs text-muted-foreground mt-0.5">
               <span>{catDef?.name || agent.category}</span>
               {signedIn && <span>&middot;</span>}
-              {signedIn && <span>{formatInstallCount(agent.install_count)} installs</span>}
+              {signedIn && <span>{addedTimes(agent.install_count)}</span>}
             </div>
             <CloudItemBadges kind="agent" id={agent.id} className="mt-1" />
           </div>
-          <Button aria-label={`Install ${agent.name}`} variant="ghost" size="sm" className="h-8 w-8 p-0 shrink-0"
+          <Button aria-label={addNamed(agent.name)} variant="ghost" size="sm" className="h-8 w-8 p-0 shrink-0"
             onClick={(e) => { e.stopPropagation(); onOpen(agent) }}>
             <Download className="w-4 h-4" aria-hidden="true" />
           </Button>
@@ -173,7 +170,7 @@ export function AgentListRow({ agent, iconMappings, isAdmin, onOpen }: {
   )
 }
 
-function AgentCardAdminMenu({ agent, admin }: { agent: MarketplaceAgent; admin: AgentAdminActions }) {
+function AgentCardAdminMenu({ agent, admin, onDelete }: { agent: MarketplaceAgent; admin: AgentAdminActions; onDelete: () => void }) {
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -194,7 +191,7 @@ function AgentCardAdminMenu({ agent, admin }: { agent: MarketplaceAgent; admin: 
         )}
         <DropdownMenuItem
           className="text-[hsl(var(--destructive))] hover:text-[hsl(var(--destructive))] hover:bg-[hsl(var(--destructive))]/10 focus:text-[hsl(var(--destructive))] focus:bg-[hsl(var(--destructive))]/10"
-          onClick={(e) => { e.stopPropagation(); admin.remove(agent.id) }}
+          onClick={(e) => { e.stopPropagation(); onDelete() }}
           disabled={admin.deletingId === agent.id}
         >
           <Trash2 className="w-4 h-4 mr-2" />
@@ -239,26 +236,28 @@ function AgentCardFooter({ agent, installState, onOpen }: {
       {installState.installedIds.has(agent.id) ? (
         <Button size="sm" variant="secondary" className="bg-secondary/50 hover:bg-secondary border border-white/10">
           <Check className="w-3 h-3 mr-2" />
-          Added
+          {ADDED_LABEL}
         </Button>
       ) : (
         <Button size="sm" variant="outline" disabled={installState.installingId === agent.id}
           onClick={(e) => { e.stopPropagation(); installState.install(agent.id) }}>
-          {installState.installingId === agent.id ? 'Adding...' : 'Add to Workspace'}
+          {installState.installingId === agent.id ? ADDING_LABEL : ADD_LABEL}
         </Button>
       )}
     </div>
   )
 }
 
-export function AgentGridCard({ agent, iconMappings, isAdmin, admin, installState, onOpen }: {
+interface AgentGridCardProps {
   agent: MarketplaceAgent
   iconMappings: IconMappings
   isAdmin: boolean
   admin: AgentAdminActions
   installState: AgentInstallState
   onOpen: (agent: MarketplaceAgent) => void
-}) {
+}
+
+function AgentCard({ agent, iconMappings, isAdmin, admin, installState, onOpen, onDelete }: AgentGridCardProps & { onDelete: () => void }) {
   const categoryName = UNIFIED_CATEGORIES.find(c => c.id === normalizeCategory(agent.category))?.name || agent.category
   const { signedIn } = useMarketplaceAccess()
   return (
@@ -275,14 +274,17 @@ export function AgentGridCard({ agent, iconMappings, isAdmin, admin, installStat
               <p className="text-xs text-muted-foreground">by {agent.creator_name || 'Unknown'}</p>
             </div>
           </div>
-          {isAdmin && <AgentCardAdminMenu agent={agent} admin={admin} />}
+          {isAdmin && <AgentCardAdminMenu agent={agent} admin={admin} onDelete={onDelete} />}
         </div>
       </CardHeader>
 
       <CardContent className="space-y-3">
         <p className="text-sm text-muted-foreground line-clamp-2">{agent.description}</p>
         <div className="flex flex-col gap-2">
-          <Badge variant="outline" className="text-xs border-border text-muted-foreground w-fit">{categoryName}</Badge>
+          <div className="flex items-center justify-between gap-2">
+            <Badge variant="outline" className="text-xs border-border text-muted-foreground w-fit">{categoryName}</Badge>
+            {signedIn && <span className="shrink-0 text-xs text-muted-foreground">{addedTimes(agent.install_count)}</span>}
+          </div>
           <CloudItemBadges kind="agent" id={agent.id} />
           {agent.metadata.model_id && (
             <Badge className="text-xs bg-[hsl(var(--agent))]/10 text-[hsl(var(--agent))] border-[hsl(var(--agent))]/30 w-fit">
@@ -292,10 +294,27 @@ export function AgentGridCard({ agent, iconMappings, isAdmin, admin, installStat
           )}
         </div>
         <AgentToolsPreview agent={agent} />
-        {signedIn && <div className="text-xs text-muted-foreground pb-2">{formatInstallCount(agent.install_count)} installs</div>}
       </CardContent>
       <Separator />
       <AgentCardFooter agent={agent} installState={installState} onOpen={onOpen} />
     </Card>
+  )
+}
+
+/** The card, and beside it the question an admin's Delete asks: in the card, its clicks would open the agent too. */
+export function AgentGridCard(props: AgentGridCardProps) {
+  const { agent, admin } = props
+  const [askingDelete, setAskingDelete] = useState(false)
+  return (
+    <>
+      <AgentCard {...props} onDelete={() => setAskingDelete(true)} />
+      <DeleteConfirmation
+        open={askingDelete}
+        onOpenChange={setAskingDelete}
+        title={`Delete ${agent.name} from the Marketplace?`}
+        description={`This deletes the listing of ${agent.name} for everyone. Agents already added to a workspace stay there. This cannot be undone.`}
+        onConfirm={() => admin.remove(agent.id)}
+      />
+    </>
   )
 }

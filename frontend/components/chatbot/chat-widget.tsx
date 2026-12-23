@@ -183,7 +183,7 @@ function AutoChatTab({ currentPage, onClose }: { currentPage: string; onClose?: 
   const openTabs = sessionTabs(session).filter((tab) => !tab.isDraft).map((tab) => tab.id as string)
   const threadById = new Map(threads.map((row) => [row.id, row]))
   const activeChatId = session.activeChatId
-  const activeTitle = activeChatId ? session.titles[activeChatId] ?? 'Conversation' : 'New conversation'
+  const activeTitle = activeChatId ? session.titles[activeChatId] ?? 'Chat' : 'New chat'
   const hasUnread = session.unreadChatIds.length > 0
   const pageLabel = PAGE_LABELS[currentPage] || currentPage
 
@@ -198,7 +198,7 @@ function AutoChatTab({ currentPage, onClose }: { currentPage: string; onClose?: 
               if (!threadsOpen) refreshThreads().catch(() => {})
             }}
             className="flex min-w-0 flex-1 items-center gap-1 text-xs text-muted-foreground hover:text-foreground transition-colors"
-            title="Conversations"
+            title="Chats"
           >
             <ChevronDown
               className={`w-3 h-3 shrink-0 transition-transform ${threadsOpen ? 'rotate-180' : ''}`}
@@ -216,7 +216,7 @@ function AutoChatTab({ currentPage, onClose }: { currentPage: string; onClose?: 
             size="sm"
             onClick={startNewThread}
             className="h-6 w-6 p-0 shrink-0 text-muted-foreground hover:text-foreground"
-            title="New thread" aria-label="New thread"
+            title="New chat" aria-label="New chat"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
           </Button>
@@ -237,7 +237,7 @@ function AutoChatTab({ currentPage, onClose }: { currentPage: string; onClose?: 
             <button
               type="button"
               tabIndex={-1}
-              aria-label="Close threads menu"
+              aria-label="Close the list of chats"
               className="fixed inset-0 z-10 cursor-default"
               onClick={() => setThreadsOpen(false)}
             />
@@ -247,13 +247,13 @@ function AutoChatTab({ currentPage, onClose }: { currentPage: string; onClose?: 
                 className="flex w-full items-center gap-2 px-3 py-2 text-xs text-foreground hover:bg-secondary/40 transition-colors"
               >
                 <Plus className="w-3 h-3" />
-                New thread
+                New chat
               </button>
               {openTabs.length > 0 && <div className="h-px bg-border/50" />}
               <div className="max-h-56 overflow-y-auto">
                 {openTabs.map((chatId) => {
                   const row = threadById.get(chatId)
-                  const title = session.titles[chatId] ?? row?.title ?? 'Conversation'
+                  const title = session.titles[chatId] ?? row?.title ?? 'Chat'
                   return (
                     <div
                       key={chatId}
@@ -291,8 +291,8 @@ function AutoChatTab({ currentPage, onClose }: { currentPage: string; onClose?: 
                         <button
                           onClick={(e) => closeThread(chatId, e)}
                           className="shrink-0 text-muted-foreground opacity-0 transition-opacity hover:text-foreground group-hover:opacity-100"
-                          title="Close thread"
-                          aria-label={`Close thread ${title}`}
+                          title="Close chat"
+                          aria-label={`Close chat ${title}`}
                         >
                           <X className="w-3 h-3" />
                         </button>
@@ -322,7 +322,7 @@ function AutoChatTab({ currentPage, onClose }: { currentPage: string; onClose?: 
       {!view ? (
         <div className="flex flex-1 flex-col items-center justify-center gap-2 text-muted-foreground">
           <Loader2 className="w-4 h-4 animate-spin" />
-          <p className="text-xs">Continuing conversation…</p>
+          <p className="text-xs">Opening your chat…</p>
         </div>
       ) : (
         <WidgetConversation

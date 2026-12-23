@@ -3,7 +3,7 @@
 /**
  * PRD-255 US-007 — the colour roles on the Brand kit page: each role's swatch and hex, its
  * contrast badge (computed here from the hexes; the save's check is the server's), whether
- * it is set or derived from the kit's four colours, "Reset to derived" for a set role, and
+ * it is set or derived from the kit's colours, "Reset to derived" for a set role, and
  * the save's contrast error under the role it names. Then how far the accent goes.
  */
 import { Loader2, RotateCcw } from 'lucide-react'
@@ -104,9 +104,9 @@ interface BrandKitColoursProps {
 
 export function BrandKitColours({ kit, edits, canEdit, patch }: BrandKitColoursProps) {
   return (
-    <section aria-label="Colours">
-      <SectionTitle title="Colours">
-        Each colour has a job. A derived role follows the four colours above; set one to pin it.
+    <section aria-label="Colour roles">
+      <SectionTitle title="Colour roles">
+        Each colour has a job. A derived role follows the colours above; set one to pin it.
       </SectionTitle>
       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 xl:grid-cols-3">
         {PALETTE_ROLES.map((role) => <RoleRow key={role} kit={kit} role={role} edits={edits} canEdit={canEdit} />)}

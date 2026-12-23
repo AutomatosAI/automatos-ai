@@ -58,7 +58,7 @@ const TYPE_OPTIONS: Array<{ value: string; label: string }> = [
 const SOURCE_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'all', label: 'All sources' },
   { value: 'chat', label: 'Chat' },
-  { value: 'task', label: 'Tasks' },
+  { value: 'task', label: 'Tickets' },
   { value: 'mission', label: 'Missions' },
   { value: 'heartbeat', label: 'Heartbeats' },
   { value: 'playbook', label: 'Playbooks' },

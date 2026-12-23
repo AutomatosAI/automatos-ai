@@ -32,6 +32,8 @@ const GMAIL = {
 const SLACK_ASSIGNED: AgentAssignedTool = { id: 9, name: 'SLACK', description: 'Team chat.', provider: 'Composio', connected: false }
 const SLACK_EXPIRED = { app_name: 'SLACK', reason: 'expired', agents: [] }
 
+const FOLD = { savedIds: [9], opening: { open: false, onOpenChange: () => undefined } }
+
 let workspaceApps: { apps: unknown[]; total: number; needs_connecting: unknown[] }
 
 function answer(path: string): unknown {
@@ -44,7 +46,7 @@ function answer(path: string): unknown {
 function renderPicker() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })
   const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>
-  return render(<AgentToolsPicker selectedIds={[9]} onChange={() => undefined} agentTools={[SLACK_ASSIGNED]} />, { wrapper })
+  return render(<AgentToolsPicker selectedIds={[9]} onChange={() => undefined} fold={FOLD} agentTools={[SLACK_ASSIGNED]} />, { wrapper })
 }
 
 /** Waits for the SLACK row once the workspace's apps are read: GMAIL's row shows they are. */

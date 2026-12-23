@@ -31,6 +31,7 @@ import { questionTicketId, ticketHref } from '@/lib/ticket-links'
 import { CardActions, CARD_ACTION_BUTTON, CARD_ACTION_ICON } from './card-actions'
 import { boardStatusWord } from '@/components/activity/board-status-word'
 import { grantSubject } from './governance/grant-words'
+import { askedText, optionWord, typedAnswer } from './hold-answers'
 import { useCanAnswer } from './use-can-act'
 
 const DISMISS_HINT = 'Answer "use your judgment" to unblock instead.'
@@ -136,7 +137,7 @@ export function QuestionCard({ q, inTicket = false }: { q: ApprovalGrant; inTick
       {/* The ask — markdown, via the shared chat renderer. */}
       <div className="md-view md-view-compact" aria-label="Question">
         <ReactMarkdown remarkPlugins={[remarkGfm]} components={questionMarkdownComponents}>
-          {q.question_md || ''}
+          {askedText(q)}
         </ReactMarkdown>
       </div>
 
@@ -168,7 +169,7 @@ export function QuestionCard({ q, inTicket = false }: { q: ApprovalGrant; inTick
                   onClick={() => submit({ option: opt })}
                   className={`${CARD_ACTION_BUTTON} h-auto min-h-8 max-w-full whitespace-normal py-1.5 text-left`}
                 >
-                  {opt}
+                  {optionWord(q, opt)}
                 </Button>
               ))}
             </div>
@@ -193,7 +194,7 @@ export function QuestionCard({ q, inTicket = false }: { q: ApprovalGrant; inTick
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                   e.preventDefault()
-                  submit({ answer_text: text })
+                  submit({ answer_text: typedAnswer(q, text) })
                 }
               }}
               placeholder="Answer… (⌘/Ctrl-Enter to send)"
@@ -217,7 +218,7 @@ export function QuestionCard({ q, inTicket = false }: { q: ApprovalGrant; inTick
               <Button
                 size="sm"
                 disabled={busy || !text.trim()}
-                onClick={() => submit({ answer_text: text })}
+                onClick={() => submit({ answer_text: typedAnswer(q, text) })}
                 className={CARD_ACTION_BUTTON}
               >
                 <Check className={CARD_ACTION_ICON} /> Answer

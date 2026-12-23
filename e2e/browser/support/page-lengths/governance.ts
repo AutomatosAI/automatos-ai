@@ -1,16 +1,18 @@
 import type { Page } from '@playwright/test'
 import { answerRead, type JsonObject } from './answers'
-import { cycle, hoursFromNow, many, SAMPLE_AGENTS, SAMPLE_TICKET_TITLES } from './sample'
+import { cycle, HOUR_MS, hoursFromNow, many, SAMPLE_AGENTS, SAMPLE_TICKET_TITLES } from './sample'
 
-// PRD-315 fix 2.1: a busy workspace's approvals, for Command Center > Governance: two a person can still
-// act on, and 180 whose time ran out with nobody answering. The store leaves those as "pending"; the list
+// PRD-315 fixes 2.1 and 6.9: a busy workspace's approvals, for Command Center > Governance: two a person can still
+// act on, 180 whose time ran out with nobody answering, and 12 somebody answered. The store leaves those as "pending"; the list
 // says beside it that they stopped waiting (`stopped_waiting`, orchestrator/services/approvals_waiting.py).
 
 export const LIVE_APPROVALS = 2
 export const EXPIRED_APPROVALS = 180
+export const DECIDED_APPROVALS = 12
 
 const PENDING = 'pending'
 const EXPIRED = 'expired'
+const ANSWERS = ['granted', 'denied', 'revoked'] as const
 const APPROVAL = 'approval'
 const HOURS_TO_ANSWER = 24
 /** The newest expired approval was asked this long ago; the rest go back from it. */
@@ -60,6 +62,12 @@ const EXPIRED_ASKS: readonly Ask[] = many(EXPIRED_APPROVALS, (index) => (
   ask(LIVE_APPROVALS + index, NEWEST_EXPIRED_HOURS + index * HOURS_BETWEEN)
 ))
 
+/** Asked before the oldest expired one, and answered an hour later. */
+const OLDEST_EXPIRED_HOURS = NEWEST_EXPIRED_HOURS + EXPIRED_APPROVALS * HOURS_BETWEEN
+const DECIDED_ASKS: readonly Ask[] = many(DECIDED_APPROVALS, (index) => (
+  ask(LIVE_APPROVALS + EXPIRED_APPROVALS + index, OLDEST_EXPIRED_HOURS + index * HOURS_BETWEEN)
+))
+
 /** One row of `GET /api/v1/approval-grants` (`ApprovalGrant`, frontend/lib/api-client.ts). */
 function grantRow(item: Ask, index: number): JsonObject {
   return {
@@ -82,11 +90,23 @@ const GRANTS: readonly JsonObject[] = [
   ...EXPIRED_ASKS.map((item, index) => ({ ...grantRow(item, index), stopped_waiting: EXPIRED })),
 ]
 
-/** The list for the status and the kind asked. There are no questions, so `kind=question` is empty. */
+function decidedRow(item: Ask, index: number): JsonObject {
+  const status = cycle(ANSWERS, index)
+  const answeredAt = new Date(Date.parse(item.askedAt) + HOUR_MS).toISOString()
+  return {
+    ...grantRow(item, index), status, granted_at: answeredAt, granted_by: 'owner',
+    ...(status === 'revoked' ? { revoked_at: answeredAt, revoked_by: 'owner' } : {}),
+  }
+}
+
+const DECIDED: readonly JsonObject[] = DECIDED_ASKS.map(decidedRow)
+
+/** The rows with the status and the kind asked. There are no questions, so `kind=question` is empty. */
 function grantsAnswer(url: URL): JsonObject {
   const status = url.searchParams.get('status')
   const kind = url.searchParams.get('kind')
-  return { grants: (!status || status === PENDING) && (!kind || kind === APPROVAL) ? GRANTS : [] }
+  const rows = kind && kind !== APPROVAL ? [] : [...GRANTS, ...DECIDED]
+  return { grants: rows.filter((row) => !status || row.status === status) }
 }
 
 /** `GET /api/activity/needs-you` counts what can still be answered: the two live approvals. */

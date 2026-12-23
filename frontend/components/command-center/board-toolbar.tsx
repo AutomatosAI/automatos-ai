@@ -103,7 +103,7 @@ function ToolbarSearch({ search, onSearch }: Pick<BoardToolbarProps, 'search' | 
         type="search"
         value={search}
         onChange={(e) => onSearch(e.target.value)}
-        placeholder="Search tasks…"
+        placeholder="Search tickets…"
         style={{
           background: 'transparent',
           border: 0,

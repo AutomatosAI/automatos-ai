@@ -5,6 +5,9 @@
  * address (`components/documents/sections/use-knowledge-section.ts`); nothing holds it in state.
  */
 
+/** What the menu calls the page the sections are in: each section's head says it over its own name (PRD-315 8.1). */
+export const KNOWLEDGE_BASE_NAME = 'Knowledge Base'
+
 /** The Knowledge Base page, which is also the Documents section. */
 export const KNOWLEDGE_BASE_HREF = '/documents'
 

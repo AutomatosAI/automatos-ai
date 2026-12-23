@@ -34,6 +34,7 @@ import { AdminWorkspaceSwitcher } from '@/components/analytics/admin-workspace-s
 import type { MarketplaceItemRef } from './marketplace-item-ref'
 import { ShelfPanel, ShelfToggle } from './shelf/marketplace-shelf'
 import { useMarketplaceShelf } from './shelf/use-marketplace-shelf'
+import { addedTimes } from './words'
 
 export interface MarketplaceItem {
   id: number
@@ -274,9 +275,9 @@ export function MarketplaceHomepage() {
     <div className="space-y-6">
       {/* ── Storefront Header ───────────────────────────────── */}
       <PageHeader
-        title="Community"
-        titleAccent="Marketplace"
-        eyebrow={signedIn ? 'Workspace · what to install' : isEnterprise ? ENTERPRISE_VISITOR_EYEBROW : VISITOR_EYEBROW}
+        title="Marketplace"
+        titleAccent=""
+        eyebrow={signedIn ? 'Workspace · what to add' : isEnterprise ? ENTERPRISE_VISITOR_EYEBROW : VISITOR_EYEBROW}
         lede={signedIn ? MEMBER_LEDE : isEnterprise ? ENTERPRISE_VISITOR_LEDE : VISITOR_LEDE}
         actions={
           <>
@@ -287,12 +288,12 @@ export function MarketplaceHomepage() {
             <Badge variant="outline" className="text-xs px-2.5 py-1 border-border">
               {stats.totalItems} items
             </Badge>
-            <Badge variant="outline" className="text-xs px-2.5 py-1 border-border">
-              <Download className="h-3 w-3 mr-1" />
-              {stats.totalInstalls >= 1000
-                ? `${(stats.totalInstalls / 1000).toFixed(1)}k`
-                : stats.totalInstalls} installs
-            </Badge>
+            {stats.totalInstalls > 0 && (
+              <Badge variant="outline" className="text-xs px-2.5 py-1 border-border">
+                <Download className="h-3 w-3 mr-1" />
+                {addedTimes(stats.totalInstalls)}
+              </Badge>
+            )}
           </>
         }
       />

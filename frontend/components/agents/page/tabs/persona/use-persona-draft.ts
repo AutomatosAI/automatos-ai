@@ -28,6 +28,8 @@ export interface PersonaDraftOptions {
 
 export interface PersonaDraft {
   readonly draft: PersonaChoice
+  /** The predefined persona the agent has, as last loaded or saved; null when it has none. */
+  readonly savedPersonaId: string | null
   readonly dirty: boolean
   chooseMode(mode: PersonaMode): void
   choosePersona(personaId: string): void
@@ -71,5 +73,5 @@ export function usePersonaDraft({ agentId, initial, fetchPrompt, refetch }: Pers
     setDraft((prev) => ({ ...prev, customPrompt: prompt }))
   }, [])
 
-  return { draft, dirty, chooseMode, choosePersona, setCustomPrompt }
+  return { draft, savedPersonaId: saved.mode === 'predefined' ? saved.personaId : null, dirty, chooseMode, choosePersona, setCustomPrompt }
 }

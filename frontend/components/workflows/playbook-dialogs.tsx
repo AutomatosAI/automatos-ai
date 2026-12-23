@@ -8,8 +8,7 @@
 
 import type { ComponentProps } from 'react'
 import { toast } from 'sonner'
-import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription } from '@/components/ui/dialog'
+import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import {
   useDeletePlaybook,
   useSubmitPlaybookToMarketplace,
@@ -184,41 +183,34 @@ interface DeleteDialogProps {
   onChanged?: () => void
 }
 
-/** Asks before deleting a Playbook; deletes it by its address, then closes. */
+/** What the server deletes with the Playbook (orchestrator/api/workflow_recipes.py `delete_workflow_recipe`). */
+const DELETE_LINE = 'Its schedule stops, and its past runs and what it learned from them are deleted. This cannot be undone.'
+
+/** Asks before deleting a Playbook, by its name; deletes it by its address, then closes. */
 function DeletePlaybookDialog({ playbook, onClose, onChanged }: DeleteDialogProps) {
   const deleteMutation = useDeletePlaybook()
+  if (playbook === null) return null
 
+  /** Rejects when it was not deleted, after saying so, which keeps the question open to try again. */
   const confirmDelete = async () => {
-    const address = playbook ? playbookAddress(playbook) : undefined
-    if (!address) return
     try {
+      const address = playbookAddress(playbook)
+      if (!address) throw new Error('This Playbook has no address to delete it by.')
       await deleteMutation.mutateAsync(address)
-      onClose()
       onChanged?.()
     } catch (error) {
-      console.error('Error deleting playbook:', error)
+      toast.error('The Playbook was not deleted', { description: error instanceof Error ? error.message : undefined })
+      throw error
     }
   }
 
   return (
-    <Dialog open={playbook !== null} onOpenChange={(open) => { if (!open) onClose() }}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>Delete Playbook?</DialogTitle>
-          <DialogDescription>
-            Are you sure you want to delete &quot;{playbook?.name}&quot;? This action cannot be undone.
-          </DialogDescription>
-        </DialogHeader>
-
-        <div className="flex justify-end gap-4 mt-6">
-          <Button variant="outline" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button variant="destructive" onClick={confirmDelete} disabled={deleteMutation.isLoading}>
-            {deleteMutation.isLoading ? 'Deleting...' : 'Delete Playbook'}
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
+    <DeleteConfirmation
+      open
+      onOpenChange={(next) => !next && onClose()}
+      title={`Delete the Playbook ${playbook.name ?? ''}?`}
+      description={DELETE_LINE}
+      onConfirm={confirmDelete}
+    />
   )
 }

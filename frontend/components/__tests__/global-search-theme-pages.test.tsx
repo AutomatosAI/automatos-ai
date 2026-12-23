@@ -5,7 +5,7 @@
  * /looks/style); under Classic and Studio, none, so the search never offers a page that shows only the
  * core's note there; under another theme, that theme's own.
  */
-import { describe, it, expect, vi, beforeAll, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeAll, beforeEach, afterEach } from 'vitest'
 import { renderHook, act, render, screen, fireEvent } from '@testing-library/react'
 
 import type { ThemeEntry, ThemeNavItem } from '@/lib/theme-host/registry-types'
@@ -20,6 +20,8 @@ import { apiClient } from '@/lib/api-client'
 import { useGlobalSearch } from '@/hooks/use-global-search'
 import { GlobalSearch } from '@/components/shared/global-search'
 import { GLOBAL_SEARCH_OPEN_EVENT } from '@/lib/global-search-event'
+import { CORE_MENU } from '@/lib/menu/__tests__/menu-fixture'
+import { resetMenu, showMenu } from '@/lib/menu/store'
 import { installedThemeEntry } from '@/lib/theme-host/installed-entry'
 import { INSTALLED_PLAY_STYLE, PLAY_PACKAGE_ENTRY } from '@/lib/theme-host/__tests__/installed-entry-fixture'
 
@@ -52,8 +54,11 @@ function pagesWithNav(text: string, themeNav: readonly ThemeNavItem[] | undefine
   return result.current.pages.map((page) => page.path)
 }
 
+// PRD-315 8.2: the core pages are the served menu's.
+beforeEach(() => showMenu(CORE_MENU))
 afterEach(() => {
   vi.restoreAllMocks()
+  resetMenu()
   nav.push.mockClear()
   nav.theme = null
 })
@@ -77,6 +82,7 @@ describe("global search · the active theme's pages (hook)", () => {
     const themed = pagesFor('', true)
     const studio = pagesFor('', false)
     const own = [CONVERSATIONS, MAKE_IT_YOURS, STYLE_SHEET].map(pathOf)
+    expect(studio).toContain('/command-center')
     expect(themed.slice(-own.length)).toEqual(own)
     expect(themed.slice(0, -own.length)).toEqual(studio)
     expect(studio).not.toContain(pathOf(CONVERSATIONS))

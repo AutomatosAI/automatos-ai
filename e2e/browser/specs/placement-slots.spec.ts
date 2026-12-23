@@ -18,7 +18,7 @@ const ART_SLOT = 'page-header.art@1'
 const FRAME_TEST_ID = 'hello-a12b-live-frame'
 const MASCOT_TEST_ID = 'hello-a12b-live-mascot'
 const PAGE_TITLE_TEST_ID = 'page-title'
-const HEADER_TEXT = 'Knowledge Bases'
+const HEADER_TEXT = 'Documents'
 
 test.describe('placement slots in the browser', () => {
   test('a registered page-header.mascot@1 draws in the PageHeader of a live page', { tag: '@host' }, async ({ page }) => {

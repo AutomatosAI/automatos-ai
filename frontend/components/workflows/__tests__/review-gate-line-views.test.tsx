@@ -67,7 +67,7 @@ describe("the form's preview", () => {
   })
   it('shows no gate line when no step has a gate', () => {
     render(<Preview steps={[step(1), step(2)]} />)
-    expect(screen.getByText('Workflow Flow')).toBeInTheDocument()
+    expect(screen.getByText('Order of the steps')).toBeInTheDocument()
     expect(screen.queryByText(/Sends back to step/)).toBeNull()
   })
 })

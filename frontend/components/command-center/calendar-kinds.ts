@@ -24,7 +24,7 @@ export const KIND_META: Record<ScheduleItemType, KindMeta> = {
   recipe: { label: 'Playbook', plural: 'playbooks', tone: 'hsl(272 30% 45%)' },
   task: { label: 'Scheduled task', plural: 'scheduled tasks', tone: 'hsl(158 44% 35%)' },
   mission: { label: 'Mission SLA', plural: 'mission SLAs', tone: 'hsl(28 70% 45%)' },
-  task_due: { label: 'Task deadline', plural: 'deadlines', tone: 'hsl(345 60% 45%)' },
+  task_due: { label: 'Ticket deadline', plural: 'deadlines', tone: 'hsl(345 60% 45%)' },
   social: { label: 'Social post', plural: 'social posts', tone: 'hsl(221 70% 52%)' },
 }
 

@@ -26,6 +26,8 @@ const clerk = vi.hoisted(() => ({
   answer: 'confirm' as 'confirm' | 'close',
   prompts: 0,
 }))
+const toastError = vi.hoisted(() => vi.fn())
+vi.mock('sonner', () => ({ toast: { error: toastError } }))
 vi.mock('@clerk/nextjs', () => ({ useReverification: clerk.useReverification }))
 vi.mock('@/hooks/use-workspace', () => ({ useWorkspace: () => ({ workspaceId: WS, loading: false }) }))
 vi.mock('@/lib/auth-hooks', () => ({ useAuth: () => ({ orgId: null }) }))
@@ -105,6 +107,7 @@ async function load(edition: 'saas' | 'local') {
 }
 
 beforeEach(() => {
+  toastError.mockReset()
   clerk.useReverification.mockReset()
   clerk.useReverification.mockImplementation(clerkReverification)
   clerk.answer = 'confirm'
@@ -127,37 +130,35 @@ const INVITE = `POST /api/workspaces/${WS}/team/invite`
 
 async function changeSamToAdmin(edition: 'saas' | 'local', roleAnswers: Response[]) {
   const calls = stubBackend({ [MEMBERS]: [json([MEMBER])], [ROLE]: roleAnswers })
-  const alert = vi.fn()
-  vi.stubGlobal('alert', alert)
   const { TeamManagement } = await load(edition)
   render(<TeamManagement />)
   fireEvent.change(await screen.findByDisplayValue('Editor'), { target: { value: 'admin' } })
-  return { calls, alert }
+  return { calls }
 }
 
 describe('TeamManagement role change (saas)', () => {
   it('a step-up 403 shows Clerk\'s prompt and the change is sent once more', async () => {
-    const { calls, alert } = await changeSamToAdmin('saas', [json(STEP_UP_BODY, 403), json({ status: 'success' })])
+    const { calls } = await changeSamToAdmin('saas', [json(STEP_UP_BODY, 403), json({ status: 'success' })])
 
     await waitFor(() => expect(calls.filter((c) => c === ROLE)).toHaveLength(2))
     expect(clerk.prompts).toBe(1)
-    expect(alert).not.toHaveBeenCalled()
+    expect(toastError).not.toHaveBeenCalled()
   })
 
   it('a closed prompt changes nothing and says so', async () => {
     clerk.answer = 'close'
-    const { calls, alert } = await changeSamToAdmin('saas', [json(STEP_UP_BODY, 403)])
+    const { calls } = await changeSamToAdmin('saas', [json(STEP_UP_BODY, 403)])
     const { STEP_UP_CANCELLED_MESSAGE } = await import('@/lib/theme-host/api')
 
-    await waitFor(() => expect(alert).toHaveBeenCalledWith(STEP_UP_CANCELLED_MESSAGE))
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith(STEP_UP_CANCELLED_MESSAGE))
     expect(calls.filter((c) => c === ROLE)).toHaveLength(1)
   })
 
   it('a refusal after the one retry says the confirmation failed (no second prompt)', async () => {
-    const { calls, alert } = await changeSamToAdmin('saas', [json(STEP_UP_BODY, 403)])
+    const { calls } = await changeSamToAdmin('saas', [json(STEP_UP_BODY, 403)])
     const { STEP_UP_FAILED_MESSAGE } = await import('@/lib/theme-host/api')
 
-    await waitFor(() => expect(alert).toHaveBeenCalledWith(STEP_UP_FAILED_MESSAGE))
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith(STEP_UP_FAILED_MESSAGE))
     expect(calls.filter((c) => c === ROLE)).toHaveLength(2)
     expect(clerk.prompts).toBe(1)
   })
@@ -165,11 +166,11 @@ describe('TeamManagement role change (saas)', () => {
 
 describe('TeamManagement role change (local edition)', () => {
   it('sends the change once and never asks Clerk', async () => {
-    const { calls, alert } = await changeSamToAdmin('local', [json({ status: 'success' })])
+    const { calls } = await changeSamToAdmin('local', [json({ status: 'success' })])
 
     await waitFor(() => expect(calls.filter((c) => c === ROLE)).toHaveLength(1))
     expect(clerk.useReverification).not.toHaveBeenCalled()
-    expect(alert).not.toHaveBeenCalled()
+    expect(toastError).not.toHaveBeenCalled()
   })
 })
 

@@ -4,13 +4,15 @@
  * PRD-291 §4.3 — the Tools tab: the PRD-286 picker. A tick changes the page's settings form
  * (`assigned_tools`); the page's Save sends it as `tool_ids` with the agent's update. This tab calls nothing.
  * §4.9a (US-405): no side column; the picker's `wide` lays the apps out as tiles that fill the tab's width.
+ * PRD-315 6.4: the apps the agent has are first; the other apps, the modules and the telemetry sources are in cards
+ * that start closed, each saying in a line what it holds.
  */
 import { useMemo } from 'react'
-import { Wrench } from 'lucide-react'
 
 import { AgentToolsPicker } from '@/components/agents/tools-picker/agent-tools-picker'
 import { agentToolsOf } from '@/components/agents/tools-picker/agent-tool'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { OpenCloseAll, SettingsCard } from '@/components/shared/fold/settings-card'
+import { useCardState } from '@/components/shared/fold/use-card-state'
 import { useAgentPage } from '../agent-page-context'
 import { useSettingsDraft } from '../draft/settings-draft'
 import { READABLE_CLASS } from '@/components/shared/page/columns'
@@ -18,41 +20,54 @@ import { AgentModulesSection } from './tools/agent-modules-section'
 import { AgentTelemetryDatasourcesSection } from './tools/agent-telemetry-datasources-section'
 import { TOOLS_HINT, TOOLS_TITLE } from './tools/tools-copy'
 
+const APPS_CARD = 'apps'
+const MODULES_CARD = 'modules'
+const TELEMETRY_CARD = 'telemetry'
+/** The cards that open and close: the apps the agent does not have, and the two lists below the apps. */
+const CARDS: readonly string[] = [APPS_CARD, MODULES_CARD, TELEMETRY_CARD]
+/** The name their state is kept under in this browser. */
+const KEPT_AS = 'agent.tools'
+
 export default function ToolsTab() {
   const { agent, canEdit } = useAgentPage()
-  const { form, setField, updateToolIds } = useSettingsDraft()
+  const { form, saved, dirtyFields, setField, updateToolIds } = useSettingsDraft()
   const agentTools = useMemo(() => agentToolsOf(agent.raw), [agent.raw])
+  const cards = useCardState(CARDS, 'closed', KEPT_AS)
   return (
     <div data-testid="agent-tab-tools" className="space-y-4">
-      <Card className="bg-secondary/30 border-border/30">
-        <CardHeader>
-          <CardTitle className="text-base flex items-center gap-2">
-            <Wrench className="h-5 w-5 text-[hsl(var(--info))]" />
-            {TOOLS_TITLE}
-          </CardTitle>
-          <p className={`text-sm text-muted-foreground ${READABLE_CLASS}`} data-testid="tools-hint">{TOOLS_HINT}</p>
-        </CardHeader>
-        <CardContent>
+      <OpenCloseAll cards={cards} />
+      <SettingsCard
+        alwaysOpen
+        title={TOOLS_TITLE}
+        description={<span className={`block ${READABLE_CLASS}`} data-testid="tools-hint">{TOOLS_HINT}</span>}
+        unsaved={dirtyFields.includes('assigned_tools')}
+      >
+        <div className="pb-3 pt-2">
           <AgentToolsPicker
             selectedIds={form.assigned_tools}
             onChange={updateToolIds}
             agentTools={agentTools}
+            fold={{ savedIds: saved.assigned_tools, opening: cards.bind(APPS_CARD) }}
             wide
             readOnly={!canEdit}
           />
-        </CardContent>
-      </Card>
+        </div>
+      </SettingsCard>
       <AgentModulesSection
         selectedIds={form.modules ?? []}
         onChange={(next) => setField('modules', next)}
         readOnly={!canEdit}
         isAuto={agent.is_system_agent}
+        opening={cards.bind(MODULES_CARD)}
+        unsaved={dirtyFields.includes('modules')}
       />
       <AgentTelemetryDatasourcesSection
         selectedIds={form.telemetry_datasources ?? []}
         onChange={(next) => setField('telemetry_datasources', next)}
         readOnly={!canEdit}
         isAuto={agent.is_system_agent}
+        opening={cards.bind(TELEMETRY_CARD)}
+        unsaved={dirtyFields.includes('telemetry_datasources')}
       />
     </div>
   )

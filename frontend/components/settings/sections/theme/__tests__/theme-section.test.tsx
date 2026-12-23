@@ -1,6 +1,8 @@
 /**
- * PRD-293 US-403 — Settings → Theme on the section frame: a person's own choice among the installed themes.
+ * PRD-293 US-403, PRD-315 8.3 — the theme part of Settings → You → Appearance: a person's own choice among the
+ * installed themes.
  *
+ * - Its card starts closed and says which theme is in use; the page points at the workspace's Appearance.
  * - The rows come from the reads, with their marks: "Private · not reviewed" on unreviewed code, "Needs update" on
  *   a clone whose core page changed, "Update available" with the pending version, "Updates itself; pin to hold" on
  *   an unpinned Marketplace install, "In use" on the person's choice.
@@ -32,6 +34,7 @@ const api = vi.hoisted(() => ({
   rollbackTheme: vi.fn(),
   uninstallTheme: vi.fn(),
   putThemeSettings: vi.fn(),
+  getStudioLook: vi.fn(),
 }))
 const workspaceState = vi.hoisted(() => ({ role: 'owner' }))
 const setStyle = vi.hoisted(() => vi.fn())
@@ -45,7 +48,7 @@ vi.mock('@clerk/nextjs', () => ({ useReverification: (fetcher: unknown) => fetch
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
 vi.mock('next/navigation', () => ({
   useRouter: () => ({ push: vi.fn(), replace: vi.fn() }),
-  usePathname: () => '/settings/theme',
+  usePathname: () => '/settings/appearance',
 }))
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children: ReactNode; className?: string }) => (
@@ -71,8 +74,9 @@ import {
   themeSettings,
 } from '@/components/settings/themes/__tests__/theme-fixtures'
 import type { InstalledTheme } from '@/lib/api-client'
-import { CHOICE_LOCKED, MANAGE_LINK } from '../copy'
-import { ThemeSection } from '../theme-section'
+import { AppearanceSection } from '../../appearance/appearance-section'
+import { TO_WORKSPACE } from '../../appearance/copy'
+import { CHOICE_LOCKED } from '../copy'
 
 function serve(installs: InstalledTheme[], choice: string | null = 'studio') {
   api.getInstalledThemes.mockResolvedValue({ installs })
@@ -81,12 +85,17 @@ function serve(installs: InstalledTheme[], choice: string | null = 'studio') {
 
 async function renderSection(role = 'member') {
   workspaceState.role = role
-  renderWithQuery(<ThemeSection isOperator={false} readOnly={false} />)
-  return screen.findByTestId(`installed-theme-${INSTALL_ID}`)
+  renderWithQuery(<AppearanceSection isOperator={false} readOnly={false} />)
+  const row = await screen.findByTestId(`installed-theme-${INSTALL_ID}`)
+  fireEvent.click(screen.getByRole('button', { name: 'Open all' }))
+  return row
 }
 
 beforeEach(() => {
+  window.localStorage.clear()
   for (const mock of Object.values(api)) mock.mockReset()
+  // The page's look part is not what these tests are about: its read never answers, so it stays loading.
+  api.getStudioLook.mockReturnValue(new Promise(() => undefined))
   setStyle.mockReset()
   api.getThemeSettings.mockResolvedValue(themeSettings())
   api.putThemeChoice.mockResolvedValue({ choice: INSTALL_ID, theme: null })
@@ -103,28 +112,50 @@ describe('what every role sees', () => {
     const row = await renderSection(role)
 
     expect(within(row).getByRole('button', { name: USE_THEME })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Install theme' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Add theme' })).toBeNull()
     expect(screen.queryByTestId('theme-manage-actions')).toBeNull()
     expect(screen.queryByTestId('theme-settings')).toBeNull()
     expect(screen.getByText(MEMBERS_SEE_ONLY)).toBeInTheDocument()
     expect(screen.queryByTestId(SECTION_SAVE_BAR_TEST_ID)).toBeNull()
   })
 
-  it('takes a manager to Themes, and nobody else', async () => {
-    await renderSection('admin')
-    expect(screen.getByRole('link', { name: MANAGE_LINK })).toHaveAttribute('href', '/settings/themes')
-  })
-
-  it('offers an editor no way to Themes', async () => {
-    await renderSection('editor')
-    expect(screen.queryByRole('link', { name: MANAGE_LINK })).toBeNull()
+  it.each(['admin', 'editor'])('%s: has the way to the workspace page, which everyone may read', async (role) => {
+    await renderSection(role)
+    expect(screen.getByRole('link', { name: TO_WORKSPACE })).toHaveAttribute('href', '/settings/workspace-appearance')
   })
 
   it('says so when no theme is installed, never an empty card', async () => {
     serve([])
     workspaceState.role = 'member'
-    renderWithQuery(<ThemeSection isOperator={false} readOnly={false} />)
-    expect(await screen.findByTestId('theme-none')).toHaveTextContent('No themes are installed in this workspace yet.')
+    renderWithQuery(<AppearanceSection isOperator={false} readOnly={false} />)
+    expect(await screen.findByTestId('theme-none')).toHaveTextContent('No themes have been added to this workspace yet.')
+  })
+})
+
+describe('the card (PRD-315 8.3)', () => {
+  async function summary() {
+    workspaceState.role = 'member'
+    renderWithQuery(<AppearanceSection isOperator={false} readOnly={false} />)
+    const card = await screen.findByTestId('theme-choice')
+    expect(within(card).getAllByRole('button')[0]).toHaveAttribute('aria-expanded', 'false')
+    expect(card).toHaveAttribute('id', 'theme')
+    return within(card).getByTestId('card-summary').textContent
+  }
+
+  it('starts closed and says the theme in use and how many there are', async () => {
+    serve([installRow(), installRow({ installId: 'other-1' })])
+    expect(await summary()).toBe('Studio in use, 2 themes to choose from')
+  })
+
+  it('names an installed theme in use, and says when the workspace set it', async () => {
+    api.getThemeSettings.mockResolvedValue(themeSettings({ membersMayChoose: false }))
+    serve([installRow()], INSTALL_ID)
+    expect(await summary()).toBe('Hello theme in use, set by your workspace')
+  })
+
+  it('says when there is nothing to choose from', async () => {
+    serve([])
+    expect(await summary()).toBe('Studio in use, no themes added')
   })
 })
 
@@ -132,11 +163,11 @@ describe('a failed read', () => {
   it('shows the failed card with Retry and no list, and Retry reads again', async () => {
     api.getInstalledThemes.mockRejectedValueOnce(new Error('offline'))
     workspaceState.role = 'member'
-    renderWithQuery(<ThemeSection isOperator={false} readOnly={false} />)
+    renderWithQuery(<AppearanceSection isOperator={false} readOnly={false} />)
 
     expect(await screen.findByText('Theme did not load')).toBeInTheDocument()
     expect(screen.queryByTestId('theme-choice')).toBeNull()
-    expect(screen.queryByText('No themes are installed in this workspace yet.')).toBeNull()
+    expect(screen.queryByText('No themes have been added to this workspace yet.')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
 
     expect(await screen.findByTestId(`installed-theme-${INSTALL_ID}`)).toBeInTheDocument()

@@ -24,7 +24,7 @@ import { Scale } from 'lucide-react'
 import { approvalViewOf } from '@/lib/chat/approvals'
 import type { ApprovalAnswer, ApprovalView } from '@/lib/proactive/types'
 
-/** The key that refuses (Deny, Reject) and the key that allows once (Approve & run). */
+/** The key that refuses (Reject) and the key that allows once (Approve). */
 export const REFUSE_KEY = '1'
 export const ALLOW_ONCE_KEY = '3'
 /** Who asked, before the name. */

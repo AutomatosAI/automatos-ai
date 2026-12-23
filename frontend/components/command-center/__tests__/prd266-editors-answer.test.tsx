@@ -4,7 +4,7 @@
  * The API decides who answers (`require_workspace_answerer`: owner, admin or editor decide the
  * approvals; PRD-292: every workspace role reads the questions); the web reads its answer. With
  * grants returned (an editor), the Questions tab renders a QuestionCard that answers, and the
- * Governance approvals inbox renders its cards with Grant and Deny. With a 403 (approvals: a
+ * Governance approvals inbox renders its cards with Approve and Reject. With a 403 (approvals: a
  * member or a viewer; questions: someone with no workspace role), each says plainly who may read
  * it; any other failure keeps the surface's load-error line. No copy calls an editor a non-admin.
  *
@@ -35,7 +35,7 @@ const GRANTS = 'GET /api/v1/approval-grants'
 const MISSIONS = 'GET /api/missions'
 const ANSWER = 'POST /api/v1/approval-grants/7/answer'
 const GRANT = 'POST /api/v1/approval-grants/8/grant'
-const APPROVALS_REFUSAL = 'Only owners, admins and editors can grant or deny approvals.'
+const APPROVALS_REFUSAL = 'Only owners, admins and editors can approve or reject approvals.'
 const QUESTIONS_REFUSAL = 'Only people in this workspace can read its questions.'
 const ADMIN_ONLY_COPY = /workspace admin/i
 
@@ -125,13 +125,13 @@ describe('the Questions tab for editors and viewers (PRD-266 US-006b)', () => {
 })
 
 describe('the Governance approvals inbox for editors and viewers (PRD-266 US-006b)', () => {
-  it('an editor sees the approval cards and grants one', async () => {
+  it('an editor sees the approval cards and approves one', async () => {
     const calls = stubApi({ [GRANTS]: ok({ grants: [APPROVAL] }), [MISSIONS]: ok({ missions: [] }) })
     renderSurface(<ApprovalsInbox />)
 
     expect(await screen.findByText('Send the launch email?')).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: /Deny/ })).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Grant/ }))
+    expect(screen.getByRole('button', { name: 'Reject' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
     await waitFor(() => expect(calls).toContain(GRANT))
     expect(screen.queryByText(ADMIN_ONLY_COPY)).not.toBeInTheDocument()
   })
@@ -142,7 +142,7 @@ describe('the Governance approvals inbox for editors and viewers (PRD-266 US-006
 
     expect(await screen.findByText(APPROVALS_REFUSAL)).toBeInTheDocument()
     expect(screen.queryByText(ADMIN_ONLY_COPY)).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /Grant/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument()
   })
 
   it('any other failure keeps the load error', async () => {

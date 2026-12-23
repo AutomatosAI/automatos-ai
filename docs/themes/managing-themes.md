@@ -7,7 +7,7 @@ The following files were used as context for generating this page:
 
 - [frontend/components/settings/themes/installed-row.tsx](../../frontend/components/settings/themes/installed-row.tsx)
 - [frontend/components/settings/themes/update-compare.tsx](../../frontend/components/settings/themes/update-compare.tsx)
-- [frontend/components/settings/sections/themes/themes-section.tsx](../../frontend/components/settings/sections/themes/themes-section.tsx)
+- [frontend/components/settings/sections/themes/workspace-themes.tsx](../../frontend/components/settings/sections/themes/workspace-themes.tsx)
 - [frontend/components/settings/sections/themes/manage-actions.tsx](../../frontend/components/settings/sections/themes/manage-actions.tsx)
 - [frontend/components/settings/sections/themes/settings-cards.tsx](../../frontend/components/settings/sections/themes/settings-cards.tsx)
 - [frontend/components/settings/themes/theme-labels.ts](../../frontend/components/settings/themes/theme-labels.ts)
@@ -43,25 +43,26 @@ The following files were used as context for generating this page:
 
 </details>
 
-This page is for workspace owners and admins. Everything here is in **Settings › Themes**: the installed
-list, with each theme's actions, then the workspace's theme settings and **Pinned versions**; beside them, **Install a
-theme**. Each change there is saved as soon as it is made: the section has no Save button. The Marketplace's **Themes**
-tab shows the same installed list under **Installed in this workspace**.
+This page is for workspace owners and admins. Everything here is in **Settings › Workspace › Appearance**, in cards that
+start closed: **Themes in this workspace**, with each theme's actions, **Add a theme**, **Theme settings** and **Pinned
+versions**. Each change to a theme is saved as soon as it is made; the page's Save bar is for the workspace look,
+further down the same page. The Marketplace's **Themes** tab shows the same list under
+**Themes in this workspace**.
 
-An editor or a viewer can open **Settings › Themes** and read it: the list, its labels and every setting, as words,
-with no button. An admin whom **Who may install themes** leaves out sees no **Review update** or **Roll back**, the
-pins locked, and the sentence saying who installs, updates, rolls back and pins. Only the workspace owner changes
-**Who may install themes**; anyone else sees it locked with "Only the workspace owner can change who may install
+An editor or a viewer can open **Settings › Workspace › Appearance** and read it: the list, its labels and every
+setting, as words, with no button. An admin whom **Who may add themes** leaves out sees no **Review update** or
+**Roll back**, the pins locked, and the sentence saying who adds, updates, rolls back and pins. Only the workspace owner changes
+**Who may add themes**; anyone else sees it locked with "Only the workspace owner can change who may add
 themes."
 
 Who can do what:
 
 | Action | Who | Confirm it's you (hosted edition) |
 |---|---|---|
-| Install, update, roll back, pin | Owners and admins, as **Who may install themes** allows | Yes |
+| Add, update, roll back, pin | Owners and admins, as **Who may add themes** allows | Yes |
 | Make or clear the default | Owners and admins | Yes |
 | Change the theme settings | Owners and admins | Yes |
-| Uninstall | Owners and admins | No |
+| Remove | Owners and admins | No |
 
 ---
 
@@ -133,7 +134,7 @@ A pinned theme stays on that version until it is unpinned."
 - A pinned install shows **Pinned to** *version* on its row, in place of **Updates itself; pin to hold**.
 - A new Marketplace version waits as **Update available**; the server never moves a pinned install by itself.
 - It refuses any update or roll back to another version.
-- Pinning follows **Who may install themes**.
+- Pinning follows **Who may add themes**.
 
 ## Roll back
 
@@ -145,15 +146,15 @@ back twice brings you back. You see "Theme rolled back."
 - The same refusals as an update apply (a pin, the default, a withdrawn version), and "There is no earlier version to
   go back to." when there is none.
 
-## Uninstall
+## Remove a theme
 
-Click **Uninstall**, then **Confirm uninstall**. You see "Theme uninstalled."
+Click **Remove**. Automatos asks, by the theme's name; click **Remove** again. You see "Theme removed."
 
 - Members who chose the theme now see the workspace default, or Studio. Their choice of it is dropped.
 - It stops being the workspace default.
-- Everyone's looks for it stay on the server. Install the same theme again and they come back.
-- A workspace has one install per theme. To swap your own upload of a theme for its Marketplace version, uninstall the
-  upload first: the Marketplace says "This workspace runs its own upload of this theme. Uninstall it below to add the
+- Everyone's looks for it stay on the server. Add the same theme again and they come back.
+- A workspace has one install per theme. To swap your own upload of a theme for its Marketplace version, remove the
+  upload first: the Marketplace says "This workspace runs its own upload of this theme. Remove it below to add the
   Marketplace version."
 
 ## Needs update
@@ -242,7 +243,7 @@ Owners and admins see these under the installed list. Each change saves at once 
 |---|---|---|---|
 | **Private theme uploads** | On, off | Local edition: on. Hosted edition: on in a workspace of one person, off otherwise. | Lets owners and admins upload theme code nobody reviewed. The hint says what applies now and whether it comes from the default or from this workspace. |
 | **Members choose their own theme** | On, off | On | Off: everyone sees the workspace default, and nobody can save a choice. |
-| **Who may install themes** | Owners and admins, the owner only | Owners and admins | Who may install (from a file or the Marketplace), update, roll back and pin. |
+| **Who may add themes** | Owners and admins, the owner only | Owners and admins | Who may add (from a file or the Marketplace), update, roll back and pin. |
 | **Pinned versions** | Not pinned, or a version the install holds | Not pinned | See [Pin a version](#pin-a-version). |
 
 - **The upload default follows the workspace's size.** While a hosted workspace has no setting of its own, it counts

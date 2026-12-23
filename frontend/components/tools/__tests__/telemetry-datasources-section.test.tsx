@@ -1,7 +1,7 @@
 /**
  * PRD-309 Wave 2 — `/tools` TelemetryDatasourcesSection & MCP Credential Picker tests.
  */
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const dsApi = vi.hoisted(() => ({
@@ -18,6 +18,9 @@ const credApi = vi.hoisted(() => ({
   types: vi.fn(),
   create: vi.fn(),
 }))
+
+const toastError = vi.hoisted(() => vi.fn())
+vi.mock('sonner', () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: toastError }) }))
 
 vi.mock('@/lib/api/datasources', () => ({
   listTelemetryDatasources: dsApi.list,
@@ -178,60 +181,107 @@ describe('TelemetryDatasourcesSection (PRD-309 Wave 2)', () => {
     expect(await screen.findByRole('status')).toHaveTextContent(/14 metrics/)
   })
 
-  it('surfaces 409 dependent dashboards on Delete and sends force=true on confirm', async () => {
-    dsApi.list.mockResolvedValue([
-      {
-        id: 'ds-9',
-        workspace_id: '11111111-1111-1111-1111-111111111111',
-        name: 'Cluster Prom',
-        engine: 'prometheus',
-        base_url: 'http://telemetry-proxy.automatos.svc:8090',
-        auth_mode: 'cluster_proxy',
-        credential_id: null,
-        credential_name: null,
-        credential_source_kind: null,
-        has_credential: true,
-        tenant_label: 'namespace',
-        tenant_values: ['automatos'],
-        min_interval_seconds: null,
-        is_enabled: true,
-        allow_agent_read: false,
-        created_at: null,
-        updated_at: null,
-      },
-    ])
-    const conflictErr = Object.assign(new Error('Conflict'), {
-      status: 409,
-      body: {
-        detail: {
-          message: 'Telemetry datasource is referenced by 1 dashboard(s)',
-          dependent_dashboards: [{ id: 'dash-1', title: 'Cluster Health' }],
+  describe('Delete', () => {
+    const CLUSTER_PROM = {
+      id: 'ds-9',
+      workspace_id: '11111111-1111-1111-1111-111111111111',
+      name: 'Cluster Prom',
+      engine: 'prometheus',
+      base_url: 'http://telemetry-proxy.automatos.svc:8090',
+      auth_mode: 'cluster_proxy',
+      credential_id: null,
+      credential_name: null,
+      credential_source_kind: null,
+      has_credential: true,
+      tenant_label: 'namespace',
+      tenant_values: ['automatos'],
+      min_interval_seconds: null,
+      is_enabled: true,
+      allow_agent_read: false,
+      created_at: null,
+      updated_at: null,
+    }
+
+    /** The question the row's Delete asks, by the datasource's name. */
+    async function askToDelete(): Promise<HTMLElement> {
+      dsApi.list.mockResolvedValue([CLUSTER_PROM])
+      render(<DatasourcesBlock />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Delete Cluster Prom' }))
+      return screen.findByRole('alertdialog', { name: 'Delete the datasource Cluster Prom?' })
+    }
+
+    const press = (name: string) => fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name }))
+
+    it('asks first, by name, and Cancel deletes nothing', async () => {
+      const question = await askToDelete()
+      expect(question).toHaveTextContent('If a dashboard reads it, you are asked again first.')
+      press('Cancel')
+
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+      expect(dsApi.del).not.toHaveBeenCalled()
+    })
+
+    it('deletes it once confirmed, closes and says so', async () => {
+      dsApi.del.mockResolvedValue({ deleted: true, id: 'ds-9', affected_feeds: 0 })
+      await askToDelete()
+      press('Delete')
+
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+      expect(dsApi.del).toHaveBeenCalledWith('ds-9', undefined)
+      expect(screen.getByRole('status')).toHaveTextContent('Removed datasource "Cluster Prom".')
+    })
+
+    it('asks again with the dashboards that read it (409), and sends force=true on that yes', async () => {
+      const inUse = Object.assign(new Error('Conflict'), {
+        status: 409,
+        body: {
+          detail: {
+            message: 'Telemetry datasource is referenced by 1 dashboard(s)',
+            dependent_dashboards: [{ id: 'dash-1', title: 'Cluster Health' }],
+          },
         },
-      },
-    })
-    dsApi.del.mockRejectedValueOnce(conflictErr).mockResolvedValueOnce({ deleted: true, id: 'ds-9', affected_feeds: 1 })
+      })
+      dsApi.del.mockRejectedValueOnce(inUse).mockResolvedValueOnce({ deleted: true, id: 'ds-9', affected_feeds: 1 })
+      await askToDelete()
+      press('Delete')
 
-    render(<DatasourcesBlock />)
-    const deleteBtn = await screen.findByRole('button', { name: 'Delete Cluster Prom' })
-    await act(async () => {
-      fireEvent.click(deleteBtn)
-    })
+      const list = await screen.findByTestId('datasource-delete-conflict')
+      expect(within(list).getByText('Cluster Health')).toBeInTheDocument()
+      expect(screen.getByRole('alertdialog', { name: 'Delete the datasource Cluster Prom? 1 dashboard uses it' })).toBeInTheDocument()
+      expect(toastError).not.toHaveBeenCalled()
 
-    // First shows inline confirmation before issuing DELETE
-    expect(await screen.findByTestId('datasource-delete-confirm')).toBeInTheDocument()
-    expect(dsApi.del).not.toHaveBeenCalled()
-
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Confirm delete' }))
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled())
+      press('Delete')
+      await waitFor(() => expect(dsApi.del).toHaveBeenLastCalledWith('ds-9', { force: true }))
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
     })
 
-    expect(await screen.findByTestId('datasource-delete-conflict')).toBeInTheDocument()
-    expect(screen.getByText('Cluster Health')).toBeInTheDocument()
+    it('Cancel on the second question deletes nothing', async () => {
+      dsApi.del.mockRejectedValueOnce(
+        Object.assign(new Error('Conflict'), {
+          status: 409,
+          body: { detail: { message: 'in use', dependent_dashboards: [{ id: 'dash-1', title: 'Cluster Health' }] } },
+        }),
+      )
+      await askToDelete()
+      press('Delete')
+      await screen.findByTestId('datasource-delete-conflict')
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Cancel' })).toBeEnabled())
+      press('Cancel')
 
-    await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Detach feeds and delete' }))
+      await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+      expect(dsApi.del).toHaveBeenCalledTimes(1)
     })
-    await waitFor(() => expect(dsApi.del).toHaveBeenCalledWith('ds-9', { force: true }))
+
+    it('stays open and says why when the server refuses', async () => {
+      dsApi.del.mockRejectedValue(Object.assign(new Error('Only a manager may do that.'), { status: 403, body: {} }))
+      await askToDelete()
+      press('Delete')
+
+      await waitFor(() => expect(toastError).toHaveBeenCalledWith('Only a manager may do that.'))
+      await waitFor(() => expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled())
+      expect(screen.getByRole('alertdialog')).toBeInTheDocument()
+    })
   })
 
   it('groups recommended telemetry credentials separately from unrelated credentials in the picker', async () => {

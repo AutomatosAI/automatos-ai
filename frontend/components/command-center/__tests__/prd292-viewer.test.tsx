@@ -54,7 +54,7 @@ import { useCanAct } from '../use-can-act'
 import { ViewerNotice } from '../viewer-notice'
 import { WatchlistTab } from '../watchlist-tab'
 import { QuestionCard } from '../question-card'
-import { GrantCard } from '../governance/approvals-inbox'
+import { GrantCard } from '../governance/grant-card'
 import { AdminOnly, adminOnlyLine } from '../governance/admin-only'
 
 /** The workspace provider's value for a role, as components/workspace-provider.tsx builds it. */
@@ -146,15 +146,15 @@ describe('a viewer\'s cards draw no control that changes anything', () => {
     expect(screen.queryByRole('button', { name: /Dismiss|Answer/ })).not.toBeInTheDocument()
   })
 
-  it('Governance: an editor gets Grant and Deny (and Revoke on a granted one); a viewer gets none', () => {
+  it('Governance: an editor gets Approve and Reject (and Revoke on an approved one); a viewer only opens the details', () => {
     host.state = as('editor')
     render(<><GrantCard grant={grant()} /><GrantCard grant={grant({ id: 9, status: 'granted' })} /></>)
-    for (const name of [/Grant/, /Deny/, /Revoke/]) expect(screen.getByRole('button', { name })).toBeInTheDocument()
+    for (const name of ['Approve', 'Reject', 'Revoke']) expect(screen.getByRole('button', { name })).toBeInTheDocument()
     cleanup()
     host.state = as('viewer')
     render(<><GrantCard grant={grant()} /><GrantCard grant={grant({ id: 9, status: 'granted' })} /></>)
-    expect(screen.getAllByText('Gmail send')).toHaveLength(2)
-    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.getAllByText('Gmail: send')).toHaveLength(2)
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Details', 'Details'])
   })
 })
 

@@ -1,5 +1,6 @@
 'use client'
 
+import Link from 'next/link'
 import { DollarSign, Loader2, TrendingUp, TrendingDown } from 'lucide-react'
 import {
   ResponsiveContainer,
@@ -8,9 +9,14 @@ import {
   Tooltip,
   XAxis,
 } from 'recharts'
+import { COSTS_HREF } from '@/components/command-center/costs-link'
+import { FOCUS_RING, TOUCH_TARGET } from '@/components/shared/fold/chips'
 import { useCostTracker } from '@/hooks/use-kpi-api'
 import { cn } from '@/lib/utils'
 import { NotLoadedDash, WidgetNotLoaded, readFailed } from './widget-read-state'
+
+/** PRD-315 D7: Analytics breaks the spend down, by agent among the rest; this widget says the total and links there. */
+const ALL_COSTS = 'See every cost in Analytics'
 
 function CustomTooltip({ active, payload, label }: any) {
   if (!active || !payload?.[0]) return null
@@ -59,8 +65,6 @@ export function CostTrackerWidget({ period, className, enabled = true }: CostTra
   const totalCost = data?.total_cost ?? 0
   const changePct = data?.change_pct ?? 0
   const trend = data?.daily_trend ?? []
-  const topAgents = data?.top_agents ?? []
-  const maxAgentCost = Math.max(...topAgents.map((a) => a.cost), 0.01)
 
   return (
     <div className={cn('h-full flex flex-col', className)}>
@@ -79,7 +83,7 @@ export function CostTrackerWidget({ period, className, enabled = true }: CostTra
           </div>
         ) : failed ? (
           <WidgetNotLoaded what="Spend" />
-        ) : totalCost === 0 && trend.length === 0 && topAgents.length === 0 ? (
+        ) : totalCost === 0 && trend.length === 0 ? (
           <div className="flex flex-col items-center justify-center h-full text-muted-foreground gap-2">
             <DollarSign className="w-8 h-8 opacity-40" />
             <p className="text-xs">No cost data yet</p>
@@ -117,26 +121,11 @@ export function CostTrackerWidget({ period, className, enabled = true }: CostTra
               </div>
             )}
 
-            {/* Top agents */}
-            {topAgents.length > 0 && (
-              <div className="space-y-2">
-                <p className="text-[10px] text-muted-foreground font-medium uppercase tracking-wider">Top spenders</p>
-                {topAgents.map((agent) => (
-                  <div key={agent.name} className="flex items-center gap-2">
-                    <span className="text-xs truncate flex-1 min-w-0">{agent.name}</span>
-                    <div className="w-24 h-1.5 bg-secondary/50 rounded-full overflow-hidden">
-                      <div
-                        className="h-full bg-success/60 rounded-full"
-                        style={{ width: `${(agent.cost / maxAgentCost) * 100}%` }}
-                      />
-                    </div>
-                    <span className="text-[10px] text-muted-foreground shrink-0 w-12 text-right">
-                      ${agent.cost.toFixed(2)}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            )}
+            <div className="text-center">
+              <Link href={COSTS_HREF} className={cn('inline-flex items-center text-xs text-primary underline-offset-2 hover:underline', FOCUS_RING, TOUCH_TARGET)}>
+                {ALL_COSTS}
+              </Link>
+            </div>
           </>
         )}
       </div>

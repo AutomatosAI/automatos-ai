@@ -10,11 +10,14 @@
  *   - An install admin can end a member's sessions and deactivate them, each after asking.
  *   - Anyone else sees neither, and no request is sent.
  */
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
 const team = vi.hoisted(() => ({ fetchMembers: vi.fn(async () => {}) }))
+const toastError = vi.hoisted(() => vi.fn())
+
+vi.mock('sonner', () => ({ toast: { error: toastError } }))
 
 vi.mock('@/lib/edition-name', () => ({ isEnterprise: true, resolveEdition: () => 'enterprise' }))
 vi.mock('@/lib/api-client', () => ({ apiClient: { ...api, getBaseUrl: () => '' } }))
@@ -79,6 +82,8 @@ function drawTeam(role: SystemRole = 'admin') {
   return render(<EnterpriseSessionContext.Provider value={session(role)}><TeamManagement /></EnterpriseSessionContext.Provider>)
 }
 
+const answer = async (name: string) => fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name }))
+
 afterEach(() => {
   vi.clearAllMocks()
 })
@@ -123,14 +128,41 @@ describe('the Team page in enterprise', () => {
   it("lets an install admin end a member's sessions and deactivate them, after asking", async () => {
     api.get.mockResolvedValue(page([]))
     api.post.mockResolvedValue({})
-    vi.spyOn(window, 'confirm').mockReturnValue(true)
     drawTeam()
 
     fireEvent.click(screen.getByLabelText("End Grace Example's sessions"))
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('Sign Grace Example out everywhere?')
+    expect(api.post).not.toHaveBeenCalled()
+    await answer('Sign out')
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/api/v1/auth/people/42/sessions/revoke'))
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+
     fireEvent.click(screen.getByLabelText('Deactivate Grace Example'))
+    expect(await screen.findByRole('alertdialog')).toHaveTextContent('Deactivate Grace Example?')
+    await answer('Deactivate')
     await waitFor(() => expect(api.post).toHaveBeenCalledWith('/api/v1/auth/people/42/deactivate'))
-    expect(window.confirm).toHaveBeenCalledTimes(2)
+    await waitFor(() => expect(team.fetchMembers).toHaveBeenCalledTimes(2))
+  })
+
+  it('says when an access change was refused, and keeps the question open (PRD-315 8.5)', async () => {
+    api.get.mockResolvedValue(page([]))
+    api.post.mockRejectedValue(new Error('This person is the last install admin.'))
+    drawTeam()
+
+    fireEvent.click(screen.getByLabelText('Deactivate Grace Example'))
+    await answer('Deactivate')
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith('This person is the last install admin.'))
+    expect(await screen.findByRole('alertdialog')).toBeInTheDocument()
+    expect(team.fetchMembers).not.toHaveBeenCalled()
+  })
+
+  it('says when a person waiting could not be added (PRD-315 8.5)', async () => {
+    api.get.mockResolvedValue(page([WAITING_ONE]))
+    api.post.mockRejectedValue(new Error('This person has a workspace already.'))
+    drawTeam()
+
+    fireEvent.click(await screen.findByText('Add to workspace'))
+    await waitFor(() => expect(toastError).toHaveBeenCalledWith('This person has a workspace already.'))
   })
 
   it('shows neither to someone who is no install admin, and asks the API nothing', () => {

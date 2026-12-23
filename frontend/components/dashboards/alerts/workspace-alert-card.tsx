@@ -125,7 +125,7 @@ export function WorkspaceAlertCard({ alert }: { readonly alert: WorkspaceAlert }
           )}
           {taskId && (
             <Link href={`/command-center/board?task_id=${encodeURIComponent(taskId)}`} className="inline-flex items-center gap-1 text-primary hover:underline">
-              Board Task #{taskId} <ExternalLink className="h-3 w-3" aria-hidden />
+              Board ticket #{taskId} <ExternalLink className="h-3 w-3" aria-hidden />
             </Link>
           )}
           {roomId && (

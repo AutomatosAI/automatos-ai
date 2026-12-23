@@ -29,6 +29,8 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { ErrorState } from '@/components/shared'
+import { FigureLine } from '@/components/shared/figure-line'
+import { folderFigures } from '@/components/knowledge/section-figures'
 import { useCloudFolders, useCloudFiles } from '@/hooks/use-cloud-storage'
 
 interface CloudFile {
@@ -141,13 +143,6 @@ export function ProviderBrowser({
     return matchesSearch && matchesFilter
   })
 
-  const syncStats = {
-    total: files.length,
-    synced: files.filter(f => f.is_synced).length,
-    pending: files.filter(f => !f.is_synced).length,
-    chunks: files.reduce((sum, f) => sum + f.chunk_count, 0)
-  }
-
   return (
     <div className="space-y-6">
       {/* Header */}
@@ -197,33 +192,8 @@ export function ProviderBrowser({
         </div>
       </div>
 
-      {/* Stats Cards */}
-      <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-        <Card className="glass-card">
-          <CardContent className="p-4">
-            <div className="text-2xl font-bold">{syncStats.total}</div>
-            <div className="text-xs text-muted-foreground">Total Files</div>
-          </CardContent>
-        </Card>
-        <Card className="glass-card">
-          <CardContent className="p-4">
-            <div className="text-2xl font-bold text-success">{syncStats.synced}</div>
-            <div className="text-xs text-muted-foreground">Synced</div>
-          </CardContent>
-        </Card>
-        <Card className="glass-card">
-          <CardContent className="p-4">
-            <div className="text-2xl font-bold text-warning">{syncStats.pending}</div>
-            <div className="text-xs text-muted-foreground">Pending</div>
-          </CardContent>
-        </Card>
-        <Card className="glass-card">
-          <CardContent className="p-4">
-            <div className="text-2xl font-bold text-agent">{syncStats.chunks.toLocaleString()}</div>
-            <div className="text-xs text-muted-foreground">Chunks</div>
-          </CardContent>
-        </Card>
-      </div>
+      {/* Nothing is said of a folder not read yet, or that could not be read. */}
+      {!loading && !readError && <FigureLine label="Files in this folder" figures={folderFigures(files)} />}
 
       {/* Folder Selection Notice & Current Path */}
       {!rootFolder || rootFolder === '/' ? (

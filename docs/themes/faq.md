@@ -39,15 +39,15 @@ The questions people ask first, with short answers and a link to the full story.
 On the hosted edition, add it from **Marketplace › Themes**. On the local edition, an owner or admin can press **Sync
 with Automatos Cloud** in the Marketplace header and then add it from **Marketplace › Themes**, or download the
 theme's `.autotheme` and its `.sig.json` from the Design Kit's
-[releases](https://github.com/AutomatosAI/automatos-design-kit/releases) and install both with **Settings › Themes ›
-Install theme**. See [Get Play, HUD, Arcade or Candy](installing-and-choosing.md#get-play-hud-arcade-or-candy) and
+[releases](https://github.com/AutomatosAI/automatos-design-kit/releases) and add both with **Settings › Workspace › Appearance ›
+Add theme**. See [Get Play, HUD, Arcade or Candy](installing-and-choosing.md#get-play-hud-arcade-or-candy) and
 [The open Marketplace](../community-marketplace/open-marketplace.md).
 
 ### I chose a theme, but I see Studio. Why?
 
 | What you saw | Why | What to do |
 |---|---|---|
-| "The theme could not start, so Studio is showing instead." and "You have not opted in to its private code." | The theme is a private upload, and you haven't opted in to this version. | Open **Settings › Theme** and click **Use this theme** to opt in. |
+| "The theme could not start, so Studio is showing instead." and "You have not opted in to its private code." | The theme is a private upload, and you haven't opted in to this version. | Open **Settings › You › Appearance** and click **Use this theme** to opt in. |
 | "The theme could not start, so Studio is showing instead." and "Its theme.json could not be read." | This Automatos can't run the theme's `theme.json`. A theme built on Classic (its `base`) always ends here: this release runs only Studio-based themes. | Ask the theme's author for a Studio-based version, or choose another theme. |
 | "The theme could not start, so Studio is showing instead." with another reason | It failed once; the reason says how. | Reload. |
 | "This theme failed three times in ten minutes, so you are back on Studio." | The theme kept failing in this browser, so your choice was set to Studio. | Choose it again once it is fixed. |
@@ -58,7 +58,7 @@ Install theme**. See [Get Play, HUD, Arcade or Candy](installing-and-choosing.md
 
 See [When a theme fails](managing-themes.md#when-a-theme-fails) and [Safe mode](managing-themes.md#safe-mode).
 
-### Why is "Install theme" greyed?
+### Why is "Add theme" greyed?
 
 The reason is written beside it. Either the workspace lets only its owner install themes, or private uploads are off
 for the workspace or the whole server. See [Who can add a theme](installing-and-choosing.md#who-can-add-a-theme).
@@ -92,7 +92,7 @@ upload can be the default too. See [The workspace default](installing-and-choosi
 
 A theme added from the Marketplace updates itself: when a newer version is listed, the install moves to it and keeps
 your looks. On the local edition this happens after a **Sync with Automatos Cloud** that brings a newer version. To
-stay on a version, an owner or admin pins it under **Settings › Themes › Pinned versions**; **Roll back**
+stay on a version, an owner or admin pins it under **Settings › Workspace › Appearance › Pinned versions**; **Roll back**
 returns to the version before. See [Updates](managing-themes.md#updates) and [Pin a version](managing-themes.md#pin-a-version).
 
 ### I opted in last week. Why does it ask again?

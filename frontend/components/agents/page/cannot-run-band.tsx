@@ -42,7 +42,8 @@ export function CannotRunBand({ agentId, reasons }: CannotRunBandProps) {
       {reasons.map((reason) => (
         <div key={`${reason.source}:${reason.code}`} className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5" data-reason={reason.code}>
           <AlertTriangle className="h-4 w-4 shrink-0 text-destructive" aria-hidden="true" />
-          <span className="min-w-0 flex-1 text-foreground">{reason.message}</span>
+          {/* On a phone the fix goes under the sentence, never beside it in a narrow column. */}
+          <span className="min-w-[14rem] flex-1 text-foreground">{reason.message}</span>
           {reason.fixes.map((fix) => (
             <FixControl key={`${fix.kind}:${fix.label}`} fix={fix} busy={move.movingId !== null}
               moving={move.movingId === agentId} onMove={move.press} />

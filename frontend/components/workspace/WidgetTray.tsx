@@ -7,8 +7,10 @@
  * Allows quick navigation and widget management.
  */
 
+import { useState } from 'react'
 import { useWorkspaceStore } from '@/stores/workspace-store'
 import { getWidget } from '@/components/widgets/registry'
+import { DeleteConfirmation } from '@/components/shared/delete-confirmation'
 import { Button } from '@/components/ui/button'
 import { ScrollArea, ScrollBar } from '@/components/ui/scroll-area'
 import {
@@ -51,12 +53,21 @@ export function WidgetTray() {
   const setActiveWidget = useWorkspaceStore((s) => s.setActiveWidget)
   const removeWidget = useWorkspaceStore((s) => s.removeWidget)
   const clearWidgets = useWorkspaceStore((s) => s.clearWidgets)
+  const [askingClear, setAskingClear] = useState(false)
 
   // Don't render if no widgets
   if (widgetIds.length === 0) return null
 
   return (
     <div className="border-t border-border/50 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80">
+      <DeleteConfirmation
+        open={askingClear}
+        onOpenChange={setAskingClear}
+        title={widgetIds.length === 1 ? 'Clear this widget?' : `Clear all ${widgetIds.length} widgets?`}
+        description="Every widget here closes. This cannot be undone."
+        confirmLabel="Clear"
+        onConfirm={clearWidgets}
+      />
       {/* Header with toggle */}
       <div className="flex items-center justify-between px-4 py-2 border-b border-border/30">
         <div className="flex items-center gap-3">
@@ -75,11 +86,7 @@ export function WidgetTray() {
               variant="ghost"
               size="sm"
               className="h-7 px-2 text-xs text-muted-foreground hover:text-destructive"
-              onClick={() => {
-                if (confirm('Clear all widgets?')) {
-                  clearWidgets()
-                }
-              }}
+              onClick={() => setAskingClear(true)}
             >
               <Trash2 className="h-3.5 w-3.5 mr-1" />
               Clear

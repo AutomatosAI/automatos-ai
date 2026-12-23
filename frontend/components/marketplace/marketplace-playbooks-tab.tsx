@@ -18,6 +18,7 @@ import { MarketplaceItemModal } from './marketplace-item-modal'
 import { NO_ITEM_MATCHES, NO_ITEMS } from './public/copy'
 import { VisitorCatalogError } from './public/visitor-catalog-error'
 import { PlaybookGridCard, PlaybookListRow } from './marketplace-playbook-cards'
+import { addedToast } from './words'
 
 interface MarketplacePlaybooksTabProps {
   searchQuery: string
@@ -64,7 +65,9 @@ export function MarketplacePlaybooksTab({ searchQuery }: MarketplacePlaybooksTab
     try {
       const data = await installMutation.mutateAsync(recipeId)
 
-      toast('Playbook Added to Workspace', { description: data.message || 'Recipe added successfully' })
+      const name = recipes.find((recipe: any) => recipe.id === recipeId)?.name
+      const added = addedToast('Playbook', name || 'The Playbook')
+      toast(added.title, { description: added.description })
 
       // Show warnings for missing dependencies (e.g., agents not found in marketplace)
       if (data.warnings && data.warnings.length > 0) {
@@ -73,10 +76,10 @@ export function MarketplacePlaybooksTab({ searchQuery }: MarketplacePlaybooksTab
         })
       }
 
-      // Also invalidate marketplace queries for updated install counts
+      // Also invalidate marketplace queries for the new count of adds
       queryClient.invalidateQueries({ queryKey: ['marketplacePlaybooks'] })
     } catch (error: any) {
-      toast.error('Installation Failed', { description: error?.message || 'Failed to add playbook to workspace' })
+      toast.error('The Playbook was not added', { description: error?.message || 'Try again in a moment.' })
     } finally {
       setInstallingRecipeId(null)
     }

@@ -22,6 +22,7 @@ import {
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import type { EmailFull, EmailDraft } from '../types'
+import { DiscardDraft } from './discard-draft'
 
 /** Basic email format check — intentionally permissive (user@domain.tld) */
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -77,6 +78,7 @@ export function EmailComposer({
   const [errors, setErrors] = useState<ValidationErrors>({})
   /** True after the first send attempt so we show inline errors immediately */
   const [touched, setTouched] = useState(false)
+  const [askingDiscard, setAskingDiscard] = useState(false)
 
   // ---------------------------------------------------------------------------
   // Helpers
@@ -160,13 +162,8 @@ export function EmailComposer({
       draft.subject.length > 0 ||
       draft.body.length > 0
 
-    if (hasContent) {
-      if (confirm('Discard this draft?')) {
-        onDiscard?.()
-      }
-    } else {
-      onDiscard?.()
-    }
+    if (hasContent) setAskingDiscard(true)
+    else onDiscard?.()
   }, [toInput, draft, onDiscard])
 
   // Clear field-level errors as the user types (only after first submit attempt)
@@ -221,6 +218,7 @@ export function EmailComposer({
   // ---------------------------------------------------------------------------
   return (
     <div className="flex flex-col h-full bg-background">
+      <DiscardDraft open={askingDiscard} subject={draft.subject} onOpenChange={setAskingDiscard} onDiscard={() => onDiscard?.()} />
       {/* Header */}
       <div className="flex items-center justify-between px-3 py-2 border-b border-border/30">
         <span className="text-sm font-medium">

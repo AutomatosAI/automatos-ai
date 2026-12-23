@@ -20,6 +20,8 @@ const START = '/api/v1/auth/oidc/start?step_up=1'
 const clerk = vi.hoisted(() => ({ useReverification: vi.fn() }))
 const signIn = vi.hoisted(() => ({ startUrl: vi.fn((_returnTo: string | null | undefined, _start?: string) => '#signing-in-again') }))
 
+const toastError = vi.hoisted(() => vi.fn())
+vi.mock('sonner', () => ({ toast: { error: toastError } }))
 vi.mock('@clerk/nextjs', () => ({ useReverification: clerk.useReverification }))
 vi.mock('@/lib/enterprise/auth-api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/enterprise/auth-api')>()),
@@ -88,8 +90,6 @@ describe('TeamManagement role change (enterprise)', () => {
     vi.stubEnv('NEXT_PUBLIC_AUTH_EDITION', 'enterprise')
     window.history.replaceState(null, '', '/team?tab=members')
     const calls = stubBackend({ [MEMBERS]: json([MEMBER]), [ROLE]: json(STEP_UP_BODY, 403) })
-    const alert = vi.fn()
-    vi.stubGlobal('alert', alert)
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const { TeamManagement } = await import('@/components/team/team-management')
 
@@ -99,7 +99,7 @@ describe('TeamManagement role change (enterprise)', () => {
     await waitFor(() => expect(signIn.startUrl).toHaveBeenCalledWith('/team?tab=members', START))
     await waitFor(() => expect(window.location.hash).toBe('#signing-in-again'))
     expect(calls.filter((call) => call === ROLE)).toHaveLength(1)
-    expect(alert).not.toHaveBeenCalled()
+    expect(toastError).not.toHaveBeenCalled()
     expect(clerk.useReverification).not.toHaveBeenCalled()
   })
 })

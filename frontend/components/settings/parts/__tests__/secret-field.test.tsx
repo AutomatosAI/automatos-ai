@@ -141,6 +141,28 @@ describe('Remove', () => {
     expect(screen.queryByTestId('remove-secret-warning')).toBeNull()
   })
 
+  it('closes the question once it is removed', async () => {
+    renderSecret()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    fireEvent.click(within(screen.getByTestId('remove-secret-confirm')).getByRole('button', { name: 'Remove' }))
+    await waitFor(() => expect(screen.queryByTestId('remove-secret-confirm')).toBeNull())
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('keeps the question open and says why in it when the server refuses; closed, the refusal is forgotten', async () => {
+    const refused = Object.assign(new Error('Only an owner can remove this key.'), { status: 403 })
+    renderSecret({ onRemove: vi.fn().mockRejectedValue(refused) })
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    const confirm = within(screen.getByTestId('remove-secret-confirm'))
+    fireEvent.click(confirm.getByRole('button', { name: 'Remove' }))
+    expect(await confirm.findByRole('alert')).toHaveTextContent('Only an owner can remove this key.')
+    await waitFor(() => expect(confirm.getByRole('button', { name: 'Cancel' })).toBeEnabled())
+    fireEvent.click(confirm.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByTestId('remove-secret-confirm')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }))
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   it('does nothing when the question is cancelled', () => {
     const { props } = renderSecret()
     fireEvent.click(screen.getByRole('button', { name: 'Remove' }))

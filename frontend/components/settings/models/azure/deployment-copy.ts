@@ -44,3 +44,11 @@ export function deploymentSaved(name: string): string {
 export function deploymentRemoved(name: string): string {
   return `${name} removed`
 }
+
+// The question Remove asks
+export const REMOVE_DEPLOYMENT_LINE =
+  'Agents can no longer be given it. The deployment on Azure is not touched, and you can name it here again.'
+
+export function removeDeploymentTitle(name: string): string {
+  return `Remove ${name}?`
+}

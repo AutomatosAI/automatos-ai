@@ -45,7 +45,7 @@ function errorsItem(errors: Errors): StatItem {
   return {
     label: 'Errors',
     value: errorTotal,
-    change: errorTotal > 0 ? 'Failed runs and tasks · 24h' : 'None · 24h',
+    change: errorTotal > 0 ? 'Failed runs and tickets · 24h' : 'None · 24h',
     icon: AlertTriangle,
     iconColor: errorTotal > 0 ? 'text-destructive' : 'text-[hsl(var(--success))]',
   }

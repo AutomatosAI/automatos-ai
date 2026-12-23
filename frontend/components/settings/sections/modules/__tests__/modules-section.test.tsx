@@ -282,9 +282,9 @@ describe('Request install', () => {
     fireEvent.click(within(row).getByRole('button', { name: REQUEST_INSTALL }))
 
     // The answer's sentence shows first; the reloaded row then says the same in its line.
-    await waitFor(() => expect(screen.getAllByText('Install requested: Task #0042.').length).toBeGreaterThan(0))
+    await waitFor(() => expect(screen.getAllByText('Install requested: Ticket #0042.').length).toBeGreaterThan(0))
     await waitFor(() =>
-      expect(within(screen.getByTestId(ROW_TEST_ID)).getByTestId('module-line')).toHaveTextContent('Install requested: Task #0042.'),
+      expect(within(screen.getByTestId(ROW_TEST_ID)).getByTestId('module-line')).toHaveTextContent('Install requested: Ticket #0042.'),
     )
     expect(api.requestModuleInstall).toHaveBeenCalledTimes(1)
     expect(api.requestModuleInstall).toHaveBeenCalledWith(MODULE_ID)
@@ -295,7 +295,7 @@ describe('Request install', () => {
     serve(moduleRow({ ...ROWS_BY_STATE.not_present, install_request: { task_id: 12, number: '#0042' } }))
     const { row } = await renderSection('owner', { open: true })
 
-    expect(within(row).getByTestId('module-install-request')).toHaveTextContent('Install requested: Task #0042.')
+    expect(within(row).getByTestId('module-install-request')).toHaveTextContent('Install requested: Ticket #0042.')
     expect(buttonsIn(row)).toEqual([])
   })
 

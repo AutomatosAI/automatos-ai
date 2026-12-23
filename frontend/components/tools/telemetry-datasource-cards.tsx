@@ -50,86 +50,19 @@ export function ClusterQuickConnectCard({
   )
 }
 
-export function ConfirmDeleteBanner({
-  datasource,
-  busy,
-  onCancel,
-  onConfirm,
-}: {
-  readonly datasource: TelemetryDatasource
-  readonly busy: boolean
-  readonly onCancel: () => void
-  readonly onConfirm: () => void
-}) {
+/** What the second question lists: the dashboards that read the datasource, which the server names when it refuses. */
+export function DependentDashboards({ dashboards }: { readonly dashboards: DeleteConflictState['dependentDashboards'] }) {
   return (
-    <div
-      role="alertdialog"
-      aria-label={`Confirm delete ${datasource.name}`}
-      data-testid="datasource-delete-confirm"
-      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-destructive/40 bg-destructive/5 p-3.5 text-xs"
-    >
-      <p className="m-0 text-foreground">
-        Delete telemetry datasource <strong>&ldquo;{datasource.name}&rdquo;</strong>? Dashboards referencing it will be checked before removal.
-      </p>
-      <div className="flex items-center gap-2">
-        <button type="button" onClick={onCancel} className="rounded border border-border px-2.5 py-1 text-xs">
-          Cancel
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={onConfirm}
-          className="rounded bg-destructive px-2.5 py-1 text-xs font-medium text-destructive-foreground disabled:opacity-50"
-        >
-          Confirm delete
-        </button>
-      </div>
-    </div>
-  )
-}
-
-export function DeleteConflictBanner({
-  conflict,
-  busy,
-  onCancel,
-  onConfirm,
-}: {
-  readonly conflict: DeleteConflictState
-  readonly busy: boolean
-  readonly onCancel: () => void
-  readonly onConfirm: () => void
-}) {
-  return (
-    <div
+    <ul
       role="alert"
+      aria-label="Dashboards that read it"
       data-testid="datasource-delete-conflict"
-      className="space-y-2 rounded-lg border border-destructive/40 bg-destructive/5 p-3.5 text-xs"
+      className="m-0 max-h-60 list-disc space-y-1 overflow-y-auto pl-5 text-sm text-foreground"
     >
-      <p className="m-0 font-semibold text-foreground">
-        &ldquo;{conflict.name}&rdquo; is used by {conflict.dependentDashboards.length} dashboard(s)
-      </p>
-      <p className="m-0 text-muted-foreground">{conflict.message}</p>
-      {conflict.dependentDashboards.length > 0 && (
-        <ul className="m-0 list-disc pl-4 text-muted-foreground">
-          {conflict.dependentDashboards.map((d) => (
-            <li key={d.id}>{d.title}</li>
-          ))}
-        </ul>
-      )}
-      <div className="flex items-center gap-2 pt-1">
-        <button type="button" onClick={onCancel} className="rounded border border-border px-2.5 py-1 text-xs">
-          Cancel
-        </button>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={onConfirm}
-          className="rounded bg-destructive px-2.5 py-1 text-xs font-medium text-destructive-foreground"
-        >
-          Detach feeds and delete
-        </button>
-      </div>
-    </div>
+      {dashboards.map((d) => (
+        <li key={d.id}>{d.title}</li>
+      ))}
+    </ul>
   )
 }
 

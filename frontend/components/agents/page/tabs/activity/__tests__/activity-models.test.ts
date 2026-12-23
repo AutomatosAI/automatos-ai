@@ -94,7 +94,7 @@ describe('the feed rows', () => {
   it('names a Playbook run "Playbook", never "recipe"', () => {
     expect(feedTypeLabel('recipe')).toBe('Playbook')
     expect(feedTypeLabel('routine')).toBe('Routine')
-    expect(feedTypeLabel('task')).toBe('Task')
+    expect(feedTypeLabel('task')).toBe('Ticket')
     expect(feedTypeLabel('chat')).toBe('Chat')
     expect(feedTypeLabel('something')).toBe('something')
   })

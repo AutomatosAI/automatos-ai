@@ -120,7 +120,7 @@ Three facts the theme-host pages don't spell out:
 | "Start (about 40 credits)" on the card | `est_credits` exists on the row and the web can draw it, but nothing writes it, so it never shows. |
 | The suggestion push ships | It is built and ships off (`SUGGESTION_PUSH_ENABLED=false`). The bell row is still written, and the per-day cap is counted from bell rows. |
 | `report_triage` decides severity and may run live | Severity (`today` or `can_wait`) is set by the check-in's model in the tool call. The PRD-248 triage stays shadow-only. |
-| Always allow; buttons Allow once / Always allow / Refuse | Not built. `answers` is only `refuse` and `allow_once`. The buttons keep "Approve & run" / "Deny" (tool) and "Approve & run" / "Reject" (Mission); key 2 does nothing. |
+| Always allow; buttons Allow once / Always allow / Refuse | Not built. `answers` is only `refuse` and `allow_once`. The buttons say "Approve" and "Reject" on both cards (PRD-315 7.3); key 2 does nothing. |
 | Follow-up caps under a lock per (workspace, person, agent) | One `pg_advisory_xact_lock` per workspace (W3 K9), so the workspace's 100 a day can be bounded. |
 | Chips stored as `reply_chips` in the message's `source` | They are a message part, `{type: 'reply_chips@1', replies}` (W3 K12). |
 | Hide learning, field-memory writes from Hide reasons, Telegram and Slack, Mission and Playbook proposals | Not built (the PRD's W4). |

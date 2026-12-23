@@ -1,6 +1,6 @@
 """A ticket a person files is their approval, on every edition (the owner's decision, 18 Dec 2026).
 
-Under "Ask before a Mission runs, or a task an agent or a key filed" (``always_ask``) a hosted
+Under "Ask before a Mission runs, or a ticket an agent or a key filed" (``always_ask``) a hosted
 workspace held every dispatched ticket for a grant, the owner's own included, so each one he filed
 waited in Governance. Now (``services.board_consent``):
 
@@ -181,6 +181,6 @@ def test_the_rule_says_what_it_holds_in_both_languages():
     from services.board_approval import held_reason
 
     rule = approval_policy_rule(ALWAYS_ASK)
-    assert held_reason(ALWAYS_ASK) == "Ask before a Mission runs, or a task an agent or a key filed"
+    assert held_reason(ALWAYS_ASK) == "Ask before a Mission runs, or a ticket an agent or a key filed"
     assert rule_sentence(rule, "pt-BR") == (
-        "Perguntar antes de uma Missão rodar, ou uma tarefa que um agente ou uma chave criou")
+        "Perguntar antes de uma Missão rodar, ou um ticket que um agente ou uma chave criou")
