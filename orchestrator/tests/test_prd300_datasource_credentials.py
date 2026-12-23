@@ -3,7 +3,11 @@
 * A credential that cannot be read answers one fixed sentence; the source's own words go to the server log only,
   for a stored secret and for one in an outside vault alike.
 * Changing a datasource's address to another server (scheme, host or port) asks for its credential again, stored
-  inline or bound; a new path on the same server, a new credential or clearing it goes through.
+  inline or bound; a new path on the same server, a new credential or clearing it goes through. Sending the bound
+  credential's id again is not a new credential.
+* A credential bound by id is sent only to the servers its binds wrote into its audit history: binding it, on create
+  or update, to another server is refused, also once no datasource uses it any more; a run whose address is not one
+  of them is refused too. A credential with no servers written takes those of the datasources using it.
 * Only a credential made for telemetry may be bound, or one pinned to a host (``allowed_host``), which is then sent
   to that host alone.
 
@@ -20,8 +24,9 @@ import pytest
 
 from core.credentials.encryption import get_encryption_service
 from core.credentials.external_sources import SOURCE_AWS_SM, SOURCE_INTERNAL
-from core.models.credentials import Credential, CredentialType
-from services.dashboards.telemetry import credential_binding, datasources
+from core.models.credentials import Credential, CredentialAuditLog, CredentialType
+from core.models.dashboards import TelemetryDatasource
+from services.dashboards.telemetry import credential_binding, credential_origin, datasources
 from services.dashboards.telemetry.datasources import (
     NewDatasource, create_datasource, load_datasource_target, update_datasource,
 )
@@ -128,9 +133,9 @@ def _credential(db, credential_id: int, type_id: int, fields: dict) -> int:
     return credential_id
 
 
-def _datasource(db, **auth) -> dict:
+def _datasource(db, at: str = "https://prom.example.com", **auth) -> dict:
     return create_datasource(db, _caller(WS_A), NewDatasource(
-        name=f"Prom {uuid.uuid4().hex[:6]}", engine="prometheus", base_url="https://prom.example.com",
+        name=f"Prom {uuid.uuid4().hex[:6]}", engine="prometheus", base_url=at,
         tenant_label="namespace", tenant_values=["prod"], auth_mode="bearer", **auth))
 
 
@@ -212,3 +217,79 @@ def test_a_pinned_credential_is_sent_only_to_its_own_host(db):
 def test_a_telemetry_credential_needs_no_pin(db):
     made = _datasource(db, credential_id=_credential(db, 57, 1, {"token": "tok-telemetry"}))
     assert load_datasource_target(db, WS_A, made["id"]).credential == "tok-telemetry"
+
+
+# ── the servers a bound credential is sent to ───────────────────────────────
+
+ELSEWHERE = "https://elsewhere.example.net"
+
+
+def test_sending_the_bound_credentials_id_again_is_not_a_credential_for_the_new_server(db):
+    bound = _credential(db, 61, 1, {"token": "tok-bound"})
+    made = _datasource(db, credential_id=bound)
+
+    with pytest.raises(PageProblem) as refused:
+        update_datasource(db, _caller(WS_A), made["id"], {"base_url": ELSEWHERE, "credential_id": bound})
+
+    assert refused.value.message == credential_binding.NEW_ADDRESS_NEEDS_CREDENTIAL
+    assert _row(db, made).base_url == "https://prom.example.com"
+
+
+def test_a_telemetry_credential_is_not_bound_to_another_server_on_create(db):
+    bound = _credential(db, 62, 1, {"token": "tok-bound"})
+    _datasource(db, credential_id=bound)
+
+    with pytest.raises(PageProblem) as refused:
+        _datasource(db, at=ELSEWHERE, credential_id=bound)
+    assert refused.value.message == credential_origin.NOT_ITS_SERVER
+
+    assert _datasource(db, at="https://prom.example.com:443/other", credential_id=bound)["credential_id"] == bound
+
+
+def test_a_credential_is_not_bound_to_another_server_on_update(db):
+    bound = _credential(db, 63, 1, {"token": "tok-bound"})
+    _datasource(db, credential_id=bound)
+    other = _datasource(db, at=ELSEWHERE, credential="tok-inline")
+
+    for patch in ({"credential_id": bound}, {"base_url": "https://third.example.net", "credential_id": bound}):
+        with pytest.raises(PageProblem) as refused:
+            update_datasource(db, _caller(WS_A), other["id"], patch)
+        assert refused.value.message == credential_origin.NOT_ITS_SERVER
+
+
+def test_the_written_server_holds_once_no_datasource_uses_the_credential(db):
+    bound = _credential(db, 64, 1, {"token": "tok-bound"})
+    first = _datasource(db, credential_id=bound)
+    update_datasource(db, _caller(WS_A), first["id"], {"credential": "tok-inline"})
+    assert db.query(TelemetryDatasource).filter(TelemetryDatasource.credential_id == bound).count() == 0
+
+    with pytest.raises(PageProblem) as refused:
+        _datasource(db, at=ELSEWHERE, credential_id=bound)
+    assert refused.value.message == credential_origin.NOT_ITS_SERVER
+    assert credential_origin.recorded_servers(db, WS_A, bound) == frozenset({"https://prom.example.com:443"})
+
+
+def test_a_credential_with_no_server_written_takes_those_of_the_datasources_using_it(db):
+    bound = _credential(db, 65, 1, {"token": "tok-bound"})
+    _datasource(db, credential_id=bound)
+    db.query(CredentialAuditLog).delete()
+    db.commit()
+
+    with pytest.raises(PageProblem):
+        _datasource(db, at=ELSEWHERE, credential_id=bound)
+    _datasource(db, credential_id=bound)
+    assert credential_origin.recorded_servers(db, WS_A, bound) == frozenset({"https://prom.example.com:443"})
+
+
+def test_a_run_at_a_server_the_credential_is_not_sent_to_is_refused(db):
+    bound = _credential(db, 66, 1, {"token": "tok-bound"})
+    made = _datasource(db, credential_id=bound)
+    assert load_datasource_target(db, WS_A, made["id"]).credential == "tok-bound"
+
+    db.query(TelemetryDatasource).filter(TelemetryDatasource.credential_id == bound).update(
+        {"base_url": ELSEWHERE})
+    db.commit()
+
+    with pytest.raises(PageProblem) as refused:
+        load_datasource_target(db, WS_A, made["id"])
+    assert refused.value.message == credential_binding.NOT_SENT_HERE

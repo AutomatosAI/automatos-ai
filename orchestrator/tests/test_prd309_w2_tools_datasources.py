@@ -71,6 +71,12 @@ def _make_sqlite_db():
             "created_at DATETIME, updated_at DATETIME, "
             "UNIQUE (workspace_id, name))"
         ))
+        conn.execute(text(
+            "CREATE TABLE credential_audit_logs ("
+            "id INTEGER PRIMARY KEY, credential_id INTEGER, workspace_id TEXT, action TEXT NOT NULL, user_id TEXT, "
+            "actor_hash TEXT, ip_address TEXT, success BOOLEAN, error_message TEXT, metadata JSON, "
+            "created_at DATETIME)"
+        ))
     Session = sessionmaker(bind=engine)
     db = Session()
     db.add_all([
