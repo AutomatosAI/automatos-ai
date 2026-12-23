@@ -661,6 +661,23 @@ def _open_sql_connection(engine, creds: Optional[Dict[str, Any]], dialect: str):
         raise
 
 
+def _run_sql_with_timeout(conn, source: DatabaseKnowledgeSource, dialect: str, validated_sql: str):
+    """Apply per-dialect statement timeout and execute validated SQL on an open connection."""
+    import time
+    from sqlalchemy import text
+
+    if dialect.startswith("postgres") and (source.query_timeout_seconds or 0) > 0:
+        timeout_ms = int((source.query_timeout_seconds or 30) * 1000)
+        conn.execute(text("SET LOCAL statement_timeout = :timeout_ms"), {"timeout_ms": timeout_ms})
+    if dialect.startswith("mysql"):
+        conn.execute(text(DatabaseKnowledgeService._statement_timeout_sql(dialect, source.query_timeout_seconds or 30)))
+    start = time.time()
+    result = conn.execute(text(validated_sql))
+    columns = list(result.keys())
+    rows = [dict(zip(columns, r)) for r in result.fetchall()]
+    return columns, rows, int((time.time() - start) * 1000)
+
+
 def _execute_validated_sql_run(
     db: Session,
     source: DatabaseKnowledgeSource,
@@ -675,7 +692,7 @@ def _execute_validated_sql_run(
 
     Returns (columns, rows, duration_ms).
     """
-    from sqlalchemy import create_engine, text
+    from sqlalchemy import create_engine
     from modules.nl2sql.connection import BlockedDatabaseHostError, DatabaseSSLError
 
     engine = create_engine(
@@ -685,28 +702,11 @@ def _execute_validated_sql_run(
         pool_size=5,
         max_overflow=5,
     )
-
-    # Execute with timeout if supported (Postgres SET LOCAL statement_timeout)
-    rows: List[Dict[str, Any]] = []
-    columns: List[str] = []
     duration_ms = 0
     try:
-        conn_cm = _open_sql_connection(engine, creds, dialect)
-        with recorded_query(source, SQL) as query, conn_cm as conn:
-            # Set timeout for Postgres
-            if dialect.startswith("postgres") and (source.query_timeout_seconds or 0) > 0:
-                timeout_ms = int((source.query_timeout_seconds or 30) * 1000)
-                conn.execute(text("SET LOCAL statement_timeout = :timeout_ms"), {"timeout_ms": timeout_ms})
-            if dialect.startswith("mysql"):
-                conn.execute(text(DatabaseKnowledgeService._statement_timeout_sql(dialect, source.query_timeout_seconds or 30)))
-            import time
-            start = time.time()
-            result = conn.execute(text(validated_sql))
-            columns = list(result.keys())
-            rows = [dict(zip(columns, r)) for r in result.fetchall()]
+        with recorded_query(source, SQL) as query, _open_sql_connection(engine, creds, dialect) as conn:
+            columns, rows, duration_ms = _run_sql_with_timeout(conn, source, dialect, validated_sql)
             query.rows = len(rows)
-            duration_ms = int((time.time() - start) * 1000)
-            # audit success
             _execute_validated_sql_audit(
                 db, source, sql, validated_sql,
                 execution_time_ms=duration_ms, row_count=len(rows), success=True,
@@ -721,7 +721,6 @@ def _execute_validated_sql_run(
         logging.getLogger(__name__).error("SQL query refused for source %s: %s", source_id, e)
         raise HTTPException(status_code=400, detail=str(e)) from e
     except Exception as e:
-        # audit failure
         _execute_validated_sql_audit(
             db, source, sql, validated_sql,
             execution_time_ms=duration_ms, row_count=0, success=False,
