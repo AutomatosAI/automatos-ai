@@ -489,6 +489,7 @@
     {"match": "GET /api/products/{product_id}/workspaces", "reason": "platform-admin"},
     {"match": "POST /api/products/{product_id}/workspaces", "reason": "platform-admin"},
     {"match": "DELETE /api/products/{product_id}/workspaces/{workspace_id}", "reason": "platform-admin"},
+    {"match": "PATCH /api/products/{product_id}/workspaces/{workspace_id}", "reason": "platform-admin"},
     {"match": "POST /api/products/{product_id}/workspaces/{workspace_id}/restore", "reason": "platform-admin"},
     {"match": "GET /api/profile", "reason": "a-person-only"},
     {"match": "PUT /api/profile", "reason": "a-person-only"},

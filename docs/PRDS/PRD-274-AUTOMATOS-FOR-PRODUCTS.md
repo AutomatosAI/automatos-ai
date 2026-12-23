@@ -432,10 +432,10 @@ Each wave is its own branch and PR, opened as a draft and merged after this PRD.
 | Follow-up | Waiting on |
 | --- | --- |
 | Delete `SHOPIFY_INTERNAL_API_KEY` and `BUDSTACKS_INTERNAL_API_KEY`, the seed's key read and the key check's environment fallback (decision 30) | A deploy whose boot has seeded each record; then Gerard removes the Railway variables |
-| A per-workspace spend cap for a product's workspaces: today the owner's balance is their only limit | Gerard, before `PRODUCTS_ENABLED` is turned on: the proposal below |
+| A per-workspace spend cap for a product's workspaces: today the owner's balance is their only limit | Done, except the owner's view of each workspace's month against its cap: built to the proposal below (#1522). Gerard agreed to it on 22 Dec 2026 |
 | Products on in hosted | Gerard: `PRODUCTS_ENABLED`, and an owner for each vertical that becomes a product. Only BudStacks' key is set on Railway, so only BudStacks would |
 
-### Proposal: a spend cap per product workspace (for Gerard to decide)
+### A spend cap per product workspace (agreed 22 Dec 2026)
 
 **The gap.** Since 5d, a product's workspaces spend their owner's credits, and the owner's balance is the only
 limit. One customer's runaway agent, a loop, or a scraper behind a storefront can spend the whole balance, and then
@@ -458,9 +458,8 @@ spend up to N".
 the per-workspace route, the two notices, and the error code; about one PR. It goes before `PRODUCTS_ENABLED` is
 turned on for BudStacks.
 
-**For Gerard:** yes or no to the recommendation; the default when a product sets none (none, or a number); and
-whether the 80% notice should also go to the product (a signed callback, as run callbacks are) as well as to the
-owner.
+**Gerard's answers (22 Dec 2026):** yes to the recommendation; no cap when a product sets none; and both notices go
+to the owner only, not to the product.
 
 ## 7. Rollout
 

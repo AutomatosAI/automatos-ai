@@ -650,7 +650,9 @@ class LLMManager:
         try:
             from services.credits.gate import after_platform_call
 
-            cost, _source = self.call_cost(counts.input_tokens, counts.output_tokens, counts.reported_cost)
+            cost, source = self.call_cost(counts.input_tokens, counts.output_tokens, counts.reported_cost)
+            if source == "estimate":
+                cost -= self._cache_saving(counts)
             after_platform_call(
                 workspace_id=self._credit_workspace(), is_byok=bool(self._tracking_ctx.get("is_byok")),
                 purpose=self._credit_purpose(), cost_usd=cost,
@@ -795,6 +797,18 @@ class LLMManager:
 
         provider = self.config.provider.value if self.config.provider else None
         return estimate_cost_usd(self.config.model, input_tokens, output_tokens) * price_multiplier_for(provider)
+
+    def _cache_saving(self, counts: UsageCounts) -> float:
+        """What the prompt's cached part takes off the estimate, as the usage row the meter charges has it (a
+        cache write can cost more than a plain token: then it is negative)."""
+        from core.llm.usage_tracker import billed_prompt_tokens
+
+        if counts.input_tokens <= 0:
+            return 0.0
+        provider = self.config.provider.value if self.config.provider else None
+        billed = billed_prompt_tokens(self.config.model, provider, counts.input_tokens,
+                                      counts.cache_read_tokens, counts.cache_write_tokens)
+        return self._estimate_cost(counts.input_tokens, 0) * (1 - billed / counts.input_tokens)
 
     def call_cost(self, input_tokens: int, output_tokens: int,
                   reported_cost: Optional[float] = None) -> Tuple[float, str]:

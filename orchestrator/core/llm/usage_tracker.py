@@ -252,6 +252,22 @@ def _route_price(db, model_id: str, provider: Optional[str], workspace_id: Any =
     return {"input_per_1k": 0.0, "output_per_1k": 0.0, "tier": kind, "source": "none", "multiplier": multiplier}
 
 
+def billed_prompt_tokens(model_id: Optional[str], provider: Optional[str], input_tokens: int,
+                         cache_read_tokens: int = 0, cache_write_tokens: int = 0) -> float:
+    """The full-price tokens a prompt of ``input_tokens`` costs: its cached and written parts count at the vendor's
+    cache multipliers, a cache read at the model's own where ``list_prices`` holds one."""
+    from core.llm.providers import normalize_slug
+
+    slug = normalize_slug(provider) or ""
+    read_mult = CACHE_READ_PRICE_MULTIPLIER.get(slug)
+    read_mult = 1.0 if read_mult is None else cache_read_multiplier(model_id, read_mult)
+    write_mult = CACHE_WRITE_PRICE_MULTIPLIER.get(slug, 1.0)
+    cache_read = max(0, min(int(cache_read_tokens or 0), int(input_tokens or 0)))
+    cache_write = max(0, min(int(cache_write_tokens or 0), int(input_tokens or 0) - cache_read))
+    fresh = max(0, int(input_tokens or 0) - cache_read - cache_write)
+    return fresh + cache_read * read_mult + cache_write * write_mult
+
+
 def price_call(
     price: Dict[str, Any],
     *,
@@ -265,20 +281,12 @@ def price_call(
     cached and written parts are re-priced at the vendor's cache multipliers, a
     cache read at the model's own multiplier where ``list_prices`` holds one, and
     the whole call at the model's prompt-length tier (Haiku 5.5 over 100k)."""
-    from core.llm.providers import normalize_slug
-
-    slug = normalize_slug(provider) or ""
     model_id = price.get("model_id")
-    read_mult = CACHE_READ_PRICE_MULTIPLIER.get(slug)
-    read_mult = 1.0 if read_mult is None else cache_read_multiplier(model_id, read_mult)
-    write_mult = CACHE_WRITE_PRICE_MULTIPLIER.get(slug, 1.0)
-    cache_read = max(0, min(int(cache_read_tokens or 0), int(input_tokens or 0)))
-    cache_write = max(0, min(int(cache_write_tokens or 0), int(input_tokens or 0) - cache_read))
-    fresh = max(0, int(input_tokens or 0) - cache_read - cache_write)
+    billed = billed_prompt_tokens(model_id, provider, input_tokens, cache_read_tokens, cache_write_tokens)
     tier_in, tier_out = prompt_tier_factors(model_id, int(input_tokens or 0))
     per_1k_in = float(price.get("input_per_1k") or 0) * float(price.get("multiplier", 1.0)) * tier_in
     per_1k_out = float(price.get("output_per_1k") or 0) * float(price.get("multiplier", 1.0)) * tier_out
-    input_cost = (fresh + cache_read * read_mult + cache_write * write_mult) / 1000.0 * per_1k_in
+    input_cost = billed / 1000.0 * per_1k_in
     output_cost = int(output_tokens or 0) / 1000.0 * per_1k_out
     return input_cost, output_cost
 

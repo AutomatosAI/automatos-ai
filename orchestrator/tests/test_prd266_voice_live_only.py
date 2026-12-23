@@ -164,7 +164,7 @@ def _apply(event: str, row: SimpleNamespace, call: dict) -> str:
     from modules.voice.call_events import apply_call_event
 
     db = MagicMock()
-    db.query.return_value.filter.return_value.first.return_value = row
+    db.query.return_value.filter.return_value.with_for_update.return_value.first.return_value = row
     return apply_call_event(db, event, {"call_id": "call_live_only", **call})
 
 

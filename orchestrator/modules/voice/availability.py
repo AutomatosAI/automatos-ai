@@ -6,7 +6,8 @@ Theme voice: can Auto Live start for this workspace now?
 ``reason``: the first of the mint's gates (``modules/voice/mint.py``) that would refuse,
 in the mint's order, read without refusing. The caller is not a gate here (the status read
 is authenticated already); the gates are the plan (SaaS only, D34), the credits (PRD-265 D-6:
-a call is paid by the minute from credits; ``live_billing.has_credits``), the platform switch,
+a call is paid by the minute from credits; ``live_billing.has_credits``), a product's workspace's
+monthly credit cap (PRD-274; ``live_billing.under_month_cap``), the platform switch,
 the three Retell credentials, the workspace's own toggle and the month's minutes.
 
 A reason is a stable code, never a sentence: the web app says it in the member's words
@@ -21,10 +22,11 @@ from dataclasses import dataclass
 from typing import Optional
 
 from modules.voice.mint import VOICE_LIVE_PLAN_REQUIRED
-from services.credits.routing import CREDITS_EXHAUSTED_CODE
+from services.credits.routing import CREDITS_EXHAUSTED_CODE, WORKSPACE_CAP_CODE
 
 LIVE_REASON_PLAN = VOICE_LIVE_PLAN_REQUIRED
 LIVE_REASON_NO_CREDITS = CREDITS_EXHAUSTED_CODE
+LIVE_REASON_WORKSPACE_CAP = WORKSPACE_CAP_CODE
 LIVE_REASON_PLATFORM_OFF = "voice_live_platform_off"
 LIVE_REASON_NOT_ARMED = "voice_live_not_armed"
 LIVE_REASON_WORKSPACE_OFF = "voice_live_workspace_off"
@@ -37,6 +39,7 @@ class LiveGates:
 
     plan_allows: bool
     credits_allow: bool
+    month_cap_allows: bool
     platform_enabled: bool
     armed: bool
     workspace_enabled: bool
@@ -49,6 +52,7 @@ def live_unavailable_reason(gates: LiveGates) -> Optional[str]:
     ordered = (
         (gates.plan_allows, LIVE_REASON_PLAN),
         (gates.credits_allow, LIVE_REASON_NO_CREDITS),
+        (gates.month_cap_allows, LIVE_REASON_WORKSPACE_CAP),
         (gates.platform_enabled, LIVE_REASON_PLATFORM_OFF),
         (gates.armed, LIVE_REASON_NOT_ARMED),
         (gates.workspace_enabled, LIVE_REASON_WORKSPACE_OFF),
