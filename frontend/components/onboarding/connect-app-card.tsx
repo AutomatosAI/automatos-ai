@@ -97,6 +97,7 @@ function useConnectedElsewhere(canonical: string, idle: boolean, onOutcome: (out
 /** The card's own words for an outcome that is not "connected". */
 function failureOf(outcome: ConnectOutcome, label: string): string | null {
   if (outcome.kind === 'ended') return `${label} didn't finish connecting. Try again.`
+  if (outcome.kind === 'slow') return `Still waiting for the ${label} sign-in. Finish in the sign-in window, or press Connect to try again.`
   if (outcome.kind === 'failed') return `Couldn't start the ${label} connection. Try again.`
   return null
 }
@@ -197,7 +198,7 @@ export function ConnectAppCard({ appName, displayName, onConnected, expired = fa
 
   const control = useConnectApp({ windowMode: 'after-answer', checkConnected, onSettled })
   const settledElsewhere = useCallback((outcome: ConnectOutcome) => onSettled(canonical, outcome), [onSettled, canonical])
-  useConnectedElsewhere(canonical, control.connecting === null && state !== 'connected', settledElsewhere)
+  useConnectedElsewhere(canonical, control.connecting === null && !control.waitingLate && state !== 'connected', settledElsewhere)
 
   const handleConnect = useCallback(() => {
     if (state === 'connected' || control.connecting) return

@@ -36,3 +36,7 @@ export function didNotFinish(label: string): string {
 export function popUpsBlocked(label: string): string {
   return `Your browser blocked the sign-in window for ${label}. Allow pop-ups for this site, then press Connect again.`
 }
+
+export function stillWaiting(label: string): string {
+  return `Still waiting for the ${label} sign-in. Finish in the sign-in window, or press Connect to try again.`
+}

@@ -41,7 +41,7 @@ def route_for(kind: str, caps: MediaCapabilities, prefer: Optional[str] = None) 
     if reasons:
         return "; ".join(reasons)
     connectable = [RECIPES[t].label for t in preferred_toolkits() if t in caps.connectable(KIND_CAPABILITY[kind])]
-    hint = f": connect {' or '.join(connectable)} in Composio" if connectable else ""
+    hint = f": connect {' or '.join(connectable)} on Tools & Integrations" if connectable else ""
     return f"no generation toolkit that makes {KIND_WORDS[kind]} is connected{hint}"
 
 
@@ -54,7 +54,7 @@ def route_named(kind: str, caps: MediaCapabilities, toolkit: str) -> Union[Route
     if recipe is None:
         return f"{toolkit} is not a toolkit Socials makes images or footage with"
     if toolkit not in caps.connected:
-        return f"{recipe.label} is not connected: connect it in Composio"
+        return f"{recipe.label} is not connected: connect it on Tools & Integrations"
     route, why = recipe.route(kind, caps)
     return route if route is not None else str(why)
 

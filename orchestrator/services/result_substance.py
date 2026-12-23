@@ -108,7 +108,7 @@ def _plain_outcome(tool: str, body: str) -> str:
     if app:
         name = app["app"].replace("_", " ").title()
         return (f"{name} is not connected in this workspace, so the agent could not use it: "
-                "connect it in Composio, or ask for the work without it.")
+                "connect it on Tools & Integrations, or ask for the work without it.")
     if is_skip_message(body):
         return f"{tool}: skipped."
     if _FAILED.search(body):

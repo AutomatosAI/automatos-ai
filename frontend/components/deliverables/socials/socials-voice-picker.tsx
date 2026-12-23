@@ -150,7 +150,7 @@ export function SocialsVoicePicker({ post, editable }: SocialsVoicePickerProps) 
         </div>
       )}
       <p className="text-xs text-muted-foreground">
-        Kokoro is free and built into the renderer. A voice toolkit speaks through your own account, connected in Composio.
+        Kokoro is free and built into the renderer. A voice toolkit speaks through your own account, connected on Tools &amp; Integrations.
       </p>
       {chosen && chosen.lists_voices && <VoiceList key={`${post.id}-${chosen.toolkit}`} source={chosen} saved={post.voice} busy={busy} onPick={pick} />}
       {chosen && !chosen.builtin && !chosen.lists_voices && (

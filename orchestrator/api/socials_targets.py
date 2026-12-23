@@ -136,7 +136,7 @@ def _channel_kind(channels: Mapping[str, SocialChannel], toolkit: str, post_kind
     channel = channels.get(toolkit)
     if channel is None:
         raise service.InvalidPost(
-            f"{toolkit} is not a channel connected in this workspace: connect it in Composio, "
+            f"{toolkit} is not a channel connected in this workspace: connect it on Tools & Integrations, "
             "then choose it from the channels GET /api/socials/channels lists"
         )
     kind = next((offered for offered in channel.post_kinds if offered.kind == post_kind), None)

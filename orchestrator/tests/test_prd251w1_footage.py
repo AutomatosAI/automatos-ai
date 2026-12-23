@@ -1147,8 +1147,8 @@ def test_with_no_generation_toolkit_connected_the_footage_slots_fall_back_to_mot
     assert saved.status == "needs_approval"
     fallback = saved.review_log[-1]["report"]["footage"]["motion_graphics"]
     assert fallback == {
-        "hook": "no generation toolkit that makes footage is connected: connect fal.ai or Kie.ai or Higgsfield in Composio",
-        "still": "no generation toolkit that makes a still is connected: connect fal.ai or Kie.ai or Higgsfield in Composio",
+        "hook": "no generation toolkit that makes footage is connected: connect fal.ai or Kie.ai or Higgsfield on Tools & Integrations",
+        "still": "no generation toolkit that makes a still is connected: connect fal.ai or Kie.ai or Higgsfield on Tools & Integrations",
     }
     assert _media_rows(env) == []
 

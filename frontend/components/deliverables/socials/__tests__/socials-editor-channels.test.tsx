@@ -153,14 +153,16 @@ describe('connect a channel from the editor (US-D105)', () => {
   })
 
   it('Connect starts the Composio connect flow in a window of its own', async () => {
-    vi.stubGlobal('open', vi.fn())
+    const popup = { closed: false, close: vi.fn(), location: { href: 'about:blank' } }
+    vi.stubGlobal('open', vi.fn(() => popup))
     renderEditor()
     await screen.findByText('TikTok')
     fireEvent.click(connect('YouTube') as HTMLElement)
     await waitFor(() => expect(api.post).toHaveBeenCalledWith(
       '/api/composio/connect/YOUTUBE', { callback_url: `${window.location.origin}/tools/callback?connected=YOUTUBE` },
     ))
-    await waitFor(() => expect(window.open).toHaveBeenCalledWith(`${CONNECT_URL}/YOUTUBE`, 'Connect YouTube', expect.any(String)))
+    expect(window.open).toHaveBeenCalledWith('about:blank', 'Connect YouTube', expect.any(String))
+    await waitFor(() => expect(popup.location.href).toBe(`${CONNECT_URL}/YOUTUBE`))
   })
 
   it('reads the channels again when the connect window reports back', async () => {
