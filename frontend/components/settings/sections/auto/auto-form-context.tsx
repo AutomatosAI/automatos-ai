@@ -28,6 +28,8 @@ export interface AutoForm {
   pickModel(provider: string, modelId: string): void
   /** The model for dashboards picked: its provider and model together (PRD-300). */
   pickDashboardsModel(provider: string, modelId: string): void
+  /** Drops these rows' edits: their values were changed elsewhere (PRD-307, a version of Auto's words made live). */
+  forget(paths: readonly AutoSettingPath[]): void
   /** Takes the row back to its default and drops its edit; rejects when refused. */
   reset(path: AutoSettingPath): Promise<void>
 }

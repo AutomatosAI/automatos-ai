@@ -7,7 +7,8 @@
   review gate's ask, and the agent's own tools with its connected apps' actions.
 
 As every renderer (``core.services.prompt_renderers``) it calls no model, writes nothing and runs no tool: memory is
-not searched and no message is ranked against the catalogue. A tool call in the answer is shown, never run.
+not searched and no message is ranked against the catalogue. A tool call in the answer is shown, never run. A step's
+``pre_exec`` command is not run either, so the output a run would put in the prompt is not in a test's.
 """
 from __future__ import annotations
 

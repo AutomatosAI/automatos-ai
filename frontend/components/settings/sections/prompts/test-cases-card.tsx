@@ -28,7 +28,10 @@ const NEW_CASE = 'new'
 
 export interface TestCasesCardProps {
   readonly promptId: string
+  /** The names a prompt's first case takes. */
   readonly placeholders: readonly string[]
+  /** The values every case gives, exactly (a workspace's own prompt, PRD-307); undefined: the other cases' names. */
+  readonly caseKeys?: readonly string[]
   readonly readOnly: boolean
   readonly opening: CardOpening
 }
@@ -39,12 +42,12 @@ function summaryOf(cases: ReturnType<typeof usePromptCases>): string | undefined
   return cases.isError ? CASES_FAILED : undefined
 }
 
-export function TestCasesCard({ promptId, placeholders, readOnly, opening }: TestCasesCardProps) {
+export function TestCasesCard({ promptId, placeholders, caseKeys, readOnly, opening }: TestCasesCardProps) {
   const cases = usePromptCases(promptId)
   const [editing, setEditing] = useState<Editing>(null)
   const [changed, setChanged] = useState(false)
   const rows = cases.data ?? []
-  const names = inputNamesFor(rows, placeholders)
+  const names = { inputNames: caseKeys ?? inputNamesFor(rows, placeholders), exactNames: caseKeys !== undefined }
   const close = useCallback(() => { setEditing(null); setChanged(false) }, [])
   const held = editing !== null && changed
   return (
@@ -56,7 +59,7 @@ export function TestCasesCard({ promptId, placeholders, readOnly, opening }: Tes
           {rows.map((testCase) => (editing === testCase.id
             ? (
               <li key={testCase.id} className="py-3">
-                <TestCaseForm promptId={promptId} testCase={testCase} inputNames={names} onDone={close} onChanged={setChanged} />
+                <TestCaseForm promptId={promptId} testCase={testCase} {...names} onDone={close} onChanged={setChanged} />
               </li>
             )
             : (
@@ -68,7 +71,7 @@ export function TestCasesCard({ promptId, placeholders, readOnly, opening }: Tes
           ))}
         </ul>
         {editing === NEW_CASE && (
-          <TestCaseForm promptId={promptId} testCase={null} inputNames={names} onDone={close} onChanged={setChanged} />
+          <TestCaseForm promptId={promptId} testCase={null} {...names} onDone={close} onChanged={setChanged} />
         )}
         {!readOnly && cases.data && editing !== NEW_CASE && (
           <Button type="button" variant="outline" className={cn(OUTLINE_BUTTON, 'w-fit')} disabled={held} onClick={() => setEditing(NEW_CASE)}>{ADD_CASE}</Button>

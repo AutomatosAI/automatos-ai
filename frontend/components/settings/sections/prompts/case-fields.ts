@@ -34,6 +34,14 @@ export function fieldsOf(testCase: PromptTestCase | null, names: readonly string
   return { name: '', input: Object.fromEntries(names.map((name) => [name, ''])), mustContain: '', mustNotContain: '', expectation: '' }
 }
 
+/**
+ * The fields with exactly these input names: one the case has keeps its value, a new one is empty, any other goes.
+ * A workspace's own prompt refuses a case that names more or fewer (PRD-307).
+ */
+export function withNames(fields: CaseFields, names: readonly string[]): CaseFields {
+  return { ...fields, input: Object.fromEntries(names.map((name) => [name, fields.input[name] ?? ''])) }
+}
+
 export function bodyOf(fields: CaseFields): PromptTestCaseInput {
   return {
     name: fields.name.trim(),

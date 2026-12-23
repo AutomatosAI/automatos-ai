@@ -20,6 +20,7 @@ import { PlaybookStepBuilder } from './playbook-step-builder'
 import { PlaybookExecutionConfig } from './playbook-execution-config'
 import { PlaybookScheduleConfig } from './playbook-schedule-config'
 import { PlaybookPreviewPanel } from './playbook-preview-panel'
+import { useStepVersions } from './playbook-step-versions'
 import { usePlaybookForm } from '@/hooks/use-playbook-form'
 import type { ReviewGate } from './review-gate/types'
 
@@ -76,9 +77,15 @@ interface CreatePlaybookModalProps {
   onSave?: (data: PlaybookFormValues) => void
   initialData?: PlaybookFormValues
   recipeId?: string
+  /** The stored Playbook's number, which its steps' versions are kept under (PRD-307). */
+  playbookRowId?: number
+  /** Called as the editor closes when a step's version went live in it: the stored Playbook changed without its Save. */
+  onStepsChanged?: () => void
 }
 
-export function CreatePlaybookModal({ open, onClose, onSave, initialData, recipeId }: CreatePlaybookModalProps) {
+export function CreatePlaybookModal({
+  open, onClose, onSave, initialData, recipeId, playbookRowId, onStepsChanged,
+}: CreatePlaybookModalProps) {
   const [currentStep, setCurrentStep] = React.useState(0)
   const [inputsValid, setInputsValid] = React.useState(true)
   const { isSubmitting, lastSavedWebhookId, submitPlaybook, updatePlaybook } = usePlaybookForm()
@@ -108,6 +115,7 @@ export function CreatePlaybookModal({ open, onClose, onSave, initialData, recipe
     },
   })
 
+  const stepVersions = useStepVersions({ playbookRowId, initialData, methods })
   const currentStepId = STEPS[currentStep].id
 
   // Watch form values to trigger re-renders
@@ -177,6 +185,7 @@ export function CreatePlaybookModal({ open, onClose, onSave, initialData, recipe
     setCurrentStep(0)
     methods.reset()
     onClose()
+    if (stepVersions.changed) onStepsChanged?.()
   }
 
   const isLastStep = currentStep === STEPS.length - 1
@@ -275,7 +284,7 @@ export function CreatePlaybookModal({ open, onClose, onSave, initialData, recipe
                     className="space-y-4"
                   >
                     <div className="glass-card rounded-2xl p-6">
-                      <PlaybookStepBuilder />
+                      <PlaybookStepBuilder versions={stepVersions.source} />
                     </div>
                   </motion.div>
                 </TabsContent>

@@ -40,6 +40,8 @@ CHECK_EVERY_SECONDS = 120
 VERDICT_POLL_SECONDS = 300
 VERDICT_POLLS = 12  # an hour of looks: past RUN_STALE_AFTER, when a run a restart stopped is closed
 
+PLAYBOOKS_PAGE = "/assignments?tab=playbooks"  # where a Playbook is edited; its own address opens its Run dialog
+
 STORED, WORKSPACE = "stored", "workspace"
 _RUNS = {STORED: SystemPromptTestRun, WORKSPACE: WorkspacePromptTestRun}
 
@@ -173,7 +175,7 @@ def _names(db: Session, run: Any) -> Optional[Dict[str, str]]:
     elif target.kind == AGENT_PERSONA:
         name, link = f"{target.name}’s persona", f"/agents/{target.agent_id}/persona"
     else:
-        name, link = target.name, f"/playbooks?id={target.playbook_id}"
+        name, link = target.name, PLAYBOOKS_PAGE
     return {"key": f"{target.kind}:{target.target_id}", "name": name, "link": link}
 
 

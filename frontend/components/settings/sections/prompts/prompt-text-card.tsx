@@ -12,7 +12,7 @@ import { Textarea } from '@/components/ui/textarea'
 import { SettingsCard } from '@/components/shared/fold/settings-card'
 import type { PromptVersion } from '@/lib/api/system-prompts'
 
-import { NOTE_LABEL, STATE_WORDS, TEXT_LABEL, editingFrom } from './copy'
+import { NOTE_LABEL, NO_VERSION_YET_LINE, STATE_WORDS, TEXT_LABEL, editingFrom } from './copy'
 import { PlaceholderChips } from './placeholder-chips'
 import { NOTE_MAX_CHARS } from './prompt-model'
 import type { PromptText } from './use-prompt-text'
@@ -20,19 +20,22 @@ import type { PromptText } from './use-prompt-text'
 const FIELD_CLASS = 'min-h-[320px] font-mono text-[13px] leading-relaxed'
 
 export interface PromptTextCardProps {
-  readonly names: readonly string[]
+  /** null: the names are not said. */
+  readonly names: readonly string[] | null
   /** The version the text on screen starts from: the newest draft, else the live one. */
   readonly from: PromptVersion | undefined
+  /** No version is kept yet: the text is the words in use (a workspace's own prompt nobody has changed since). */
+  readonly noVersionYet?: boolean
   readonly text: PromptText
   readonly readOnly: boolean
   /** The actions row, drawn under the chips for a person who may change the prompt. */
   readonly actions: ReactNode
 }
 
-export function PromptTextCard({ names, from, text, readOnly, actions }: PromptTextCardProps) {
+export function PromptTextCard({ names, from, noVersionYet = false, text, readOnly, actions }: PromptTextCardProps) {
   const fieldId = useId()
   const noteId = useId()
-  const line = from ? editingFrom(from.version_number, STATE_WORDS[from.status]) : undefined
+  const line = from ? editingFrom(from.version_number, STATE_WORDS[from.status]) : noVersionYet ? NO_VERSION_YET_LINE : undefined
   return (
     <SettingsCard alwaysOpen title={TEXT_LABEL} description={line} unsaved={text.dirty} testId="prompt-text-card">
       <div className="flex flex-col gap-4 py-3">

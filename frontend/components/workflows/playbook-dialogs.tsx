@@ -35,7 +35,7 @@ export interface PlaybookDialogsProps {
   onRun: (playbook: DialogPlaybook) => void
   /** Opens one of a Playbook's runs, picked in the details dialog. */
   onViewExecution: (playbook: DialogPlaybook, executionId: string) => void
-  /** Called after a save, a delete and a share, so the library can refresh. */
+  /** Called after a save, a delete, a share and a step's version made live, so the library can refresh. */
   onChanged?: () => void
   /** Called whenever the editor (new or edit) closes. */
   onCreateClosed?: () => void
@@ -87,6 +87,8 @@ function PlaybookEditorDialog({ dialog, onChanged, onCreateClosed }: EditorDialo
       }}
       initialData={editing?.initialData}
       recipeId={editing?.playbookId || undefined}
+      playbookRowId={editing?.playbookRowId}
+      onStepsChanged={onChanged}
     />
   )
 }

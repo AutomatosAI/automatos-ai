@@ -71,6 +71,7 @@ function useAutoDraft({ read, readOnly, onSave, onReset }: AutoMainProps) {
     edit: (path, value) => setEdits((previous) => withEdit(read, previous, path, value)),
     pickModel: (provider, modelId) => setEdits((previous) => withModel(read, previous, provider, modelId)),
     pickDashboardsModel: (provider, modelId) => setEdits((previous) => withDashboardsModel(read, previous, provider, modelId)),
+    forget: (paths) => setEdits((previous) => withoutPaths(previous, paths)),
     reset: async (path) => {
       await onReset(path)
       setEdits((previous) => withoutPaths(previous, resetGroup(path)))

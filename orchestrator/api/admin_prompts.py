@@ -62,6 +62,7 @@ from core.services import prompt_history, prompt_run_reads, prompt_versions
 from core.services.prompt_check import PROMPT_TEXT_MAX_CHARS, placeholders_of
 from services import admin_audit
 from services.rooms.roster import names_of
+from services.workspace_prompts.gate import needs_a_passing_test
 
 router = APIRouter(prefix="/api/admin/prompts", tags=["Admin Prompts"])
 
@@ -141,6 +142,7 @@ def _prompt_to_response(prompt: SystemPrompt) -> PromptResponse:
         active_content=live.content if live else None,
         draft_version_number=_version_number(prompt, VERSION_DRAFT),
         version_count=len(prompt.versions),
+        needs_passing_test=needs_a_passing_test(),
         created_at=prompt.created_at.isoformat(),
         updated_at=prompt.updated_at.isoformat(),
     )

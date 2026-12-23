@@ -8,20 +8,20 @@
  * changes not yet saved, Make live waits and says so: the version it would make live is not the text being edited.
  */
 import { useState } from 'react'
-import Link from 'next/link'
 
 import { Button } from '@/components/ui/button'
-import { OUTLINE_BUTTON, PART_BUTTON } from '@/components/shared/fold/chips'
+import { PART_BUTTON } from '@/components/shared/fold/chips'
 import { SideCard } from '@/components/settings/parts/section-frame'
 import { useDraft } from '@/components/shared/page/draft/draft-registry'
-import type { PromptTestRun, StoredPrompt } from '@/lib/api/system-prompts'
+import type { PromptTestRun } from '@/lib/api/system-prompts'
 
 import {
   BESIDE_FACT, COST_FACT, DRAFT_FACT, ESTIMATE_ROUTE, KEEP_EDITING, MAKE_LIVE, RAN_FACT, STARTED_BY_FACT, THIS_TEST,
   UNSAVED_TEXT_FIRST, VERSION_FACT, WHAT_NEXT, WHAT_NEXT_LINE, besideWords, routeWords, versionWords,
 } from './copy'
 import { FactRow } from './fact-row'
-import { costWords, dayOf, isLiveRetest, promptsHref, startedBy } from './prompt-model'
+import { costWords, dayOf, isLiveRetest, startedBy, type OpenedPrompt } from './prompt-model'
+import { RunButton } from './prompt-place'
 import { usePromptVersions } from './prompt-queries'
 import { ReasonDialog } from './reason-dialog'
 import type { ReasonTarget } from './reason-target'
@@ -56,7 +56,7 @@ function ThisTest({ run }: { readonly run: PromptTestRun }) {
   )
 }
 
-function WhatNext({ prompt, run, readOnly }: { readonly prompt: StoredPrompt; readonly run: PromptTestRun; readonly readOnly: boolean }) {
+function WhatNext({ prompt, run, readOnly }: { readonly prompt: OpenedPrompt; readonly run: PromptTestRun; readonly readOnly: boolean }) {
   const versions = usePromptVersions(prompt.id)
   const [asking, setAsking] = useState<ReasonTarget | null>(null)
   const unsaved = useDraft().dirtyAreas.includes(TEXT_AREA_ID)
@@ -74,15 +74,18 @@ function WhatNext({ prompt, run, readOnly }: { readonly prompt: StoredPrompt; re
             {MAKE_LIVE}
           </Button>
         )}
-        <Button asChild variant="outline" className={OUTLINE_BUTTON}><Link href={promptsHref(prompt.slug)}>{KEEP_EDITING}</Link></Button>
+        <RunButton slug={prompt.slug} runId={null}>{KEEP_EDITING}</RunButton>
       </div>
-      <ReasonDialog promptId={prompt.id} target={asking} liveNumber={prompt.active_version_number} onClose={() => setAsking(null)} />
+      <ReasonDialog
+        promptId={prompt.id} target={asking} liveNumber={prompt.active_version_number}
+        needsPassingTest={prompt.needs_passing_test} onClose={() => setAsking(null)}
+      />
     </SideCard>
   )
 }
 
 export interface RunSideProps {
-  readonly prompt: StoredPrompt
+  readonly prompt: OpenedPrompt
   readonly run: TestRunState
   readonly readOnly: boolean
 }
@@ -91,7 +94,7 @@ export function RunSide({ prompt, run, readOnly }: RunSideProps) {
   if (run.read.kind !== 'ready') {
     return (
       <SideCard title={WHAT_NEXT} testId="test-run-next">
-        <Button asChild variant="outline" className={OUTLINE_BUTTON}><Link href={promptsHref(prompt.slug)}>{KEEP_EDITING}</Link></Button>
+        <RunButton slug={prompt.slug} runId={null}>{KEEP_EDITING}</RunButton>
       </SideCard>
     )
   }

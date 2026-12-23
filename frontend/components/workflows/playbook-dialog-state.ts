@@ -56,7 +56,13 @@ export type PlaybookDialogState =
   | { kind: 'closed' }
   | { kind: 'view'; playbook: DialogPlaybook }
   | { kind: 'create' }
-  | { kind: 'edit'; playbookId: string | undefined; initialData: PlaybookFormValues }
+  | {
+      kind: 'edit'
+      playbookId: string | undefined
+      /** The Playbook's number, which its steps' versions are kept under (PRD-307); undefined when it is not the workspace's own. */
+      playbookRowId: number | undefined
+      initialData: PlaybookFormValues
+    }
   | { kind: 'delete'; playbook: DialogPlaybook }
 
 /** The state and the actions that move it, as `usePlaybookDialogState` returns them. */
@@ -80,6 +86,16 @@ const DEFAULT_TOTAL_TIMEOUT_SECONDS = 600
  */
 export function playbookAddress(playbook: Pick<DialogPlaybook, 'template_id' | 'id'>): string | undefined {
   return playbook.template_id || playbook.id?.toString()
+}
+
+/**
+ * The number of a Playbook of the workspace's own, whose steps have versions (PRD-307): not a system one's, nor one
+ * listed from the marketplace.
+ */
+export function ownPlaybookRowId(playbook: Pick<DialogPlaybook, 'id' | 'is_system' | 'is_marketplace_item'>): number | undefined {
+  if (playbook.is_system || playbook.is_marketplace_item) return undefined
+  const id = Number(playbook.id ?? NaN)
+  return Number.isInteger(id) ? id : undefined
 }
 
 /**
@@ -144,7 +160,10 @@ export function usePlaybookDialogState(): PlaybookDialogControls {
   const view = useCallback((playbook: DialogPlaybook) => setState({ kind: 'view', playbook }), [])
   const create = useCallback(() => setState({ kind: 'create' }), [])
   const edit = useCallback((playbook: DialogPlaybook) => {
-    setState({ kind: 'edit', playbookId: playbookAddress(playbook), initialData: editDataOf(playbook) })
+    setState({
+      kind: 'edit', playbookId: playbookAddress(playbook), playbookRowId: ownPlaybookRowId(playbook),
+      initialData: editDataOf(playbook),
+    })
   }, [])
   const remove = useCallback((playbook: DialogPlaybook) => setState({ kind: 'delete', playbook }), [])
   const close = useCallback(() => setState(CLOSED), [])

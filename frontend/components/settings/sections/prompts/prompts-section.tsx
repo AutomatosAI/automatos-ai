@@ -18,23 +18,17 @@ import { SectionFrame, SideCard } from '@/components/settings/parts/section-fram
 import type { LoadingCards } from '@/components/settings/parts/section-frame'
 import { sectionReadOf } from '@/components/settings/parts/section-read'
 import type { SectionBodyProps } from '@/components/settings/shell/section-bodies'
-import type { DraftArea } from '@/components/shared/page/draft/draft-registry'
 import type { PageKeyRule } from '@/components/shared/page/draft/leave-decision'
 import type { StoredPrompt } from '@/lib/api/system-prompts'
 
-import { CASES_TITLE, FAILED_DETAIL, HOW_LINE, HOW_TITLE, PROMPT_NOT_FOUND, TEXT_AREA } from './copy'
+import { FAILED_DETAIL, HOW_LINE, HOW_TITLE, PROMPT_NOT_FOUND } from './copy'
 import { PromptList } from './prompt-list'
 import { PROMPT_PARAM, RUN_PARAM } from './prompt-model'
-import { PromptOpen } from './prompt-open'
+import { PROMPT_AREAS, PromptOpen } from './prompt-open'
 import { PromptOpenSide } from './prompt-open-side'
 import { NO_FILTERS, usePromptList } from './prompt-queries'
 import { NotFoundLine } from './status-lines'
-import { CASES_AREA_ID } from './test-case-form'
-import { TEXT_AREA_ID } from './use-prompt-text'
 import { useTestRun, type TestRunState } from './use-test-run'
-
-/** The open prompt's draft areas, in the page's order: its text and note, and a test case being written. */
-const AREAS: readonly DraftArea[] = [{ id: TEXT_AREA_ID, label: TEXT_AREA }, { id: CASES_AREA_ID, label: CASES_TITLE }]
 
 /**
  * The prompt the address opens: a move to another prompt or to the list, by any way (the section's row in the
@@ -81,7 +75,7 @@ export function PromptsSection({ readOnly }: SectionBodyProps) {
   const columns = list.data ? columnsOf({ prompt, slug, runId, run, readOnly }) : null
   return (
     <SectionFrame
-      section="prompts" areas={prompt && !readOnly ? AREAS : undefined} readOnly={readOnly} pageKey={openPromptOf}
+      section="prompts" areas={prompt && !readOnly ? PROMPT_AREAS : undefined} readOnly={readOnly} pageKey={openPromptOf}
       read={sectionReadOf([list], FAILED_DETAIL)} loadingCards={LOADING_CARDS}
       main={columns?.main ?? null} side={columns?.side ?? null}
     />
