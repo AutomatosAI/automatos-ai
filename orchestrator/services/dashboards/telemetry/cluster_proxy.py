@@ -32,14 +32,20 @@ from services.module_host.module_pages import UNFIT, PageProblem
 
 logger = logging.getLogger(__name__)
 
+# ``answered``: whether an answer was had (the static list, or a well-formed or refusing reply from the proxy). An
+# answer that allows nothing is ``available`` False and ``answered`` True; nobody answering leaves both False.
 _UNAVAILABLE: Dict[str, Any] = {
     "available": False,
+    "answered": False,
     "engine": "prometheus",
     "base_url": None,
     "tenant_label": None,
     "allowed_tenant_values": [],
 }
 
+
+# The proxy's status for a workspace it refuses: an answer, that the workspace may read no namespace.
+PROXY_REFUSES = 403
 
 NAMESPACES_GONE = ("This datasource reads cluster namespaces this workspace may no longer read, so nothing was read. "
                    "Choose its namespaces again on the Datasources page.")
@@ -83,28 +89,50 @@ def _static_workspace_namespaces(workspace_id: Any) -> Optional[List[str]]:
     return sorted({str(v).strip() for v in values if str(v).strip()})
 
 
-def _parse_proxy_namespaces_response(payload: Any) -> Tuple[str, List[str]]:
+def _parse_proxy_namespaces_response(payload: Any) -> Tuple[str, Optional[List[str]]]:
+    """The proxy's label and namespaces; ``None`` namespaces for a reply that is not the proxy's shape."""
     default_label = (getattr(config, "TELEMETRY_PROXY_TENANT_LABEL", "") or "namespace").strip() or "namespace"
     if not isinstance(payload, dict):
-        return default_label, []
+        return default_label, None
     label = str(payload.get("tenant_label") or default_label).strip() or default_label
-    raw_ns = payload.get("allowed_namespaces") or payload.get("namespaces") or []
+    key = "allowed_namespaces" if "allowed_namespaces" in payload else "namespaces"
+    raw_ns = payload.get(key)
     if not isinstance(raw_ns, list):
-        return label, []
+        return label, None
     cleaned = sorted({str(v).strip() for v in raw_ns if str(v).strip()})
     return label, cleaned
 
 
-def _defaults_payload(label: str, allowed: List[str]) -> Dict[str, Any]:
+def _defaults_payload(label: str, allowed: List[str], *, answered: bool = True) -> Dict[str, Any]:
+    """The defaults of an answer that allows ``allowed``; with nothing allowed, not ``available``."""
     if not allowed:
-        return dict(_UNAVAILABLE)
+        return dict(_UNAVAILABLE, answered=answered)
     return {
         "available": True,
+        "answered": True,
         "engine": "prometheus",
         "base_url": config.TELEMETRY_PROXY_URL.rstrip("/"),
         "tenant_label": label,
         "allowed_tenant_values": allowed,
     }
+
+
+def _proxy_answer(payload: Any) -> Dict[str, Any]:
+    """The defaults of the proxy's reply: an answer when well-formed (an empty list allows nothing), else none."""
+    label, allowed = _parse_proxy_namespaces_response(payload)
+    if allowed is None:
+        logger.warning("The cluster telemetry proxy's namespaces reply is not in its shape; read as no answer")
+        return dict(_UNAVAILABLE)
+    return _defaults_payload(label, allowed)
+
+
+def _failed_answer(label: str, exc: TelemetryHttpError) -> Dict[str, Any]:
+    """The defaults of a request that failed: the proxy refusing the workspace answers that nothing is allowed;
+    any other failure is no answer."""
+    if exc.status_code == PROXY_REFUSES:
+        return _defaults_payload(label, [])
+    logger.debug("Cluster telemetry proxy defaults lookup unavailable: %s", exc)
+    return dict(_UNAVAILABLE)
 
 
 def get_cluster_proxy_defaults_sync(workspace_id: Any) -> Dict[str, Any]:
@@ -126,10 +154,8 @@ def get_cluster_proxy_defaults_sync(workspace_id: Any) -> Dict[str, Any]:
             headers=headers,
         )
     except TelemetryHttpError as exc:
-        logger.debug("Cluster telemetry proxy defaults lookup unavailable: %s", exc)
-        return dict(_UNAVAILABLE)
-    label, allowed = _parse_proxy_namespaces_response(payload)
-    return _defaults_payload(label, allowed)
+        return _failed_answer(default_label, exc)
+    return _proxy_answer(payload)
 
 
 async def get_cluster_proxy_defaults_async(workspace_id: Any) -> Dict[str, Any]:
@@ -151,10 +177,8 @@ async def get_cluster_proxy_defaults_async(workspace_id: Any) -> Dict[str, Any]:
             headers=headers,
         )
     except TelemetryHttpError as exc:
-        logger.debug("Cluster telemetry proxy defaults lookup unavailable: %s", exc)
-        return dict(_UNAVAILABLE)
-    label, allowed = _parse_proxy_namespaces_response(payload)
-    return _defaults_payload(label, allowed)
+        return _failed_answer(default_label, exc)
+    return _proxy_answer(payload)
 
 
 def validate_cluster_proxy_binding(
@@ -211,16 +235,19 @@ def _kept(workspace_id: Any) -> Optional[Dict[str, Any]]:
 
 
 def _keep(workspace_id: Any, defaults: Dict[str, Any]) -> Dict[str, Any]:
-    """Keep an answer that says something (a static list is read anew each time, and costs nothing)."""
-    if defaults.get("available") and _static_workspace_namespaces(workspace_id) is None:
+    """Keep an answer, also one allowing nothing (a static list is read anew each time, and costs nothing)."""
+    if defaults.get("answered") and _static_workspace_namespaces(workspace_id) is None:
         _ANSWERED[str(workspace_id)] = (time.monotonic(), defaults)
     return defaults
 
 
 def _check_against(defaults: Dict[str, Any], tenant_label: str, tenant_values: Sequence[str]) -> None:
-    """Refuse a run whose label or namespaces are not the workspace's now; refuse too when nobody could say."""
-    if not defaults.get("available"):
+    """Refuse a run whose label or namespaces are not the workspace's now (``NamespacesGone``, also when the answer
+    allows none); refuse too when nobody answered (``NAMESPACES_UNKNOWN``)."""
+    if not defaults.get("answered"):
         raise PageProblem(UNFIT, NAMESPACES_UNKNOWN)
+    if not defaults.get("available"):
+        raise NamespacesGone()
     allowed = set(defaults.get("allowed_tenant_values") or ())
     wanted = {str(value).strip() for value in tenant_values}
     if (tenant_label or "").strip() != str(defaults.get("tenant_label")) or not wanted or not wanted <= allowed:

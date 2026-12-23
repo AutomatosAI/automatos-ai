@@ -71,11 +71,13 @@ RETRY_AFTER_MAX_SECONDS = 86400
 
 class TelemetryHttpError(RuntimeError):
     """Raised when outbound validation, transport, or response limits fail. ``retry_after``: the seconds a 429
-    answer's ``Retry-After`` asked for, when it gave a number; the feed's next run waits at least that long."""
+    answer's ``Retry-After`` asked for, when it gave a number; the feed's next run waits at least that long.
+    ``status_code``: the HTTP status of an answer that was an error, when the server answered one."""
 
-    def __init__(self, message: str, retry_after: Optional[int] = None) -> None:
+    def __init__(self, message: str, retry_after: Optional[int] = None, status_code: Optional[int] = None) -> None:
         super().__init__(message)
         self.retry_after = retry_after
+        self.status_code = status_code
 
 
 def retry_after_of(response: httpx.Response) -> Optional[int]:
@@ -353,7 +355,7 @@ def _check_status(response: httpx.Response) -> None:
         raise TelemetryHttpError(f"Telemetry datasource attempted a redirect (HTTP {response.status_code})")
     if response.status_code >= 400:
         raise TelemetryHttpError(f"Telemetry datasource returned HTTP {response.status_code}",
-                                 retry_after=retry_after_of(response))
+                                 retry_after=retry_after_of(response), status_code=response.status_code)
 
 
 async def _read_bounded_async(response: httpx.Response, cap: int) -> bytes:
