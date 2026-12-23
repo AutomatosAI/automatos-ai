@@ -12,6 +12,9 @@ import { UPLOAD_DOCUMENTS, VIEWER_READS_ONLY } from '../library/library-copy'
 import { ADD_DATABASE, IMPORT_GRAPH, INDEX_REPO } from './copy'
 import { useGraphImport } from './use-graph-import'
 
+export const ASK_ADMIN_TO_ADD_DATABASE = 'Ask an owner or admin to add a database.'
+export type DatabaseAddPermission = 'yes' | 'no' | 'unknown'
+
 interface KnowledgeHeadActionsProps {
   /** The section on screen: the head has its one main action, or none. */
   readonly section: KbSection
@@ -19,6 +22,8 @@ interface KnowledgeHeadActionsProps {
   readonly uploading: boolean
   /** False for a viewer: Upload is disabled. */
   readonly canEdit: boolean
+  /** PRD-318 D8: only owners and admins can add a database ('unknown' while workspace role loads). */
+  readonly databaseAddPermission?: DatabaseAddPermission
   /** Opens the section's own dialog: upload, add a database, index a repository. */
   readonly onAdd: () => void
 }
@@ -59,7 +64,13 @@ function ImportGraph() {
  * PRD-315 4.13: the Knowledge Base head's one main button, which adds what the section on screen holds. Memory is
  * written by agents as they work, so it has none.
  */
-export function KnowledgeHeadActions({ section, uploading, canEdit, onAdd }: KnowledgeHeadActionsProps) {
+export function KnowledgeHeadActions({
+  section,
+  uploading,
+  canEdit,
+  databaseAddPermission = 'yes',
+  onAdd,
+}: KnowledgeHeadActionsProps) {
   switch (section) {
     case 'documents':
       return (
@@ -69,7 +80,12 @@ export function KnowledgeHeadActions({ section, uploading, canEdit, onAdd }: Kno
         />
       )
     case 'database':
-      return <HeadButton icon={Database} label={ADD_DATABASE} onClick={onAdd} />
+      if (databaseAddPermission === 'unknown') return null
+      return databaseAddPermission === 'yes' ? (
+        <HeadButton icon={Database} label={ADD_DATABASE} onClick={onAdd} />
+      ) : (
+        <p className="text-sm text-muted-foreground">{ASK_ADMIN_TO_ADD_DATABASE}</p>
+      )
     case 'codegraph':
       return <HeadButton icon={Github} label={INDEX_REPO} onClick={onAdd} />
     case 'knowledge-graph':
