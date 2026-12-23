@@ -37,7 +37,7 @@ export interface ConnectorConnectionView {
   driver: string
   driver_label: string
   pack_compatible?: boolean
-  health: 'connected' | 'expired' | 'needs_test' | 'disabled'
+  health: 'connected' | 'failed' | 'expired' | 'needs_test' | 'disabled'
   test_status?: string | null
   test_message?: string | null
 }
@@ -58,6 +58,7 @@ export const HEALTH_BADGE: Record<
   { label: string; cls: string }
 > = {
   connected: { label: 'Connected', cls: 'bg-success/15 text-success' },
+  failed: { label: 'Failed', cls: 'bg-destructive/15 text-destructive' },
   expired: { label: 'Expired', cls: 'bg-destructive/15 text-destructive' },
   needs_test: { label: 'Not tested', cls: 'bg-warning/15 text-warning' },
   disabled: { label: 'Disabled', cls: 'bg-muted text-muted-foreground' },

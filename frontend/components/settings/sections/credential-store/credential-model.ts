@@ -110,7 +110,7 @@ export interface CredentialState {
 
 /** The state in words: expired first, then the last test's result. */
 export function stateOf(row: Pick<Credential, 'expires_at' | 'test_status'>, now: number = Date.now()): CredentialState {
-  if (isExpired(row, now)) return { word: EXPIRED_WORD, tone: 'bad' }
+  if (isExpired(row, now) || row.test_status === 'expired') return { word: EXPIRED_WORD, tone: 'bad' }
   const status = row.test_status ?? 'not_tested'
   const word = TEST_WORDS[status] ?? TEST_WORDS.not_tested
   if (status === 'passed') return { word, tone: 'good' }

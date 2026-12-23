@@ -522,10 +522,13 @@ async def _refresh_locked(
     if not 200 <= resp.status_code < 300:
         raise OAuth2DriverError(f"OAuth token refresh failed (HTTP {resp.status_code}).")
 
+    from core.credentials.tester import OAUTH_AUTHORIZED_MESSAGE
+
     updated = _apply_token_response(cred_data, resp.json())
     with unrecorded(db, "credentials"):  # nobody changed the credential: _audit_oauth logs the refresh
         credential.encrypted_data = get_encryption_service().encrypt_dict(updated)
         credential.test_status = "passed"
+        credential.test_message = OAUTH_AUTHORIZED_MESSAGE
     db.commit()
     _audit_oauth(
         db, credential.id, action="oauth2_token_refresh", success=True,

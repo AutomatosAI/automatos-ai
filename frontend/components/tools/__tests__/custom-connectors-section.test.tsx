@@ -88,6 +88,7 @@ describe('CustomConnectorsSection (PRD-295 S1.3)', () => {
           connections: [
             { id: 12, name: 'Repo App', driver: 'github_app', driver_label: 'GitHub App', health: 'connected' },
             { id: 13, name: 'Linear OAuth', driver: 'oauth2_app_connection', driver_label: 'OAuth 2.0', health: 'expired' },
+            { id: 14, name: 'Broken API', driver: 'generic_api', driver_label: 'Generic API', health: 'failed' },
           ],
         })
       }
@@ -102,9 +103,11 @@ describe('CustomConnectorsSection (PRD-295 S1.3)', () => {
     await waitFor(() => {
       expect(screen.getByRole('button', { name: 'Custom connectors' })).toBeTruthy()
     })
-    expect(screen.getByText('Repo App')).toBeTruthy()
+    const repoLink = screen.getByRole('link', { name: 'Repo App' })
+    expect(repoLink.getAttribute('href')).toBe('/settings/credentials?open=12')
     expect(screen.getByText('Connected')).toBeTruthy()
     expect(screen.getByText('Expired')).toBeTruthy()
+    expect(screen.getByText('Failed')).toBeTruthy()
     expect(screen.getByText('GitHub PDLC')).toBeTruthy()
 
     fireEvent.click(screen.getByText('Dry-run Read'))

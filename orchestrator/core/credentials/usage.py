@@ -93,7 +93,7 @@ def _db_knowledge_usages(db: Session, cid: int, ws_str: Optional[str]) -> List[C
             text("SELECT id, name FROM database_knowledge_sources WHERE credential_id = :cid"),
             {"cid": cid},
         ).fetchall()
-    return [CredentialUse(kind="database_knowledge", id=str(r[0]), name=str(r[1]), href="/settings/credentials") for r in rows]
+    return [CredentialUse(kind="database_knowledge", id=str(r[0]), name=str(r[1]), href="/documents/database") for r in rows]
 
 
 def _sandbox_and_agent_usages(db: Session, cid: int, ws_str: Optional[str]) -> List[CredentialUse]:
@@ -125,6 +125,53 @@ def _sandbox_and_agent_usages(db: Session, cid: int, ws_str: Optional[str]) -> L
     return out
 
 
+_SSH_TYPES = frozenset({"ssh_credentials", "sshPassword", "sftp"})
+_MODEL_TYPES = frozenset({"openai_api", "anthropic_api", "huggingface_api", "aws_bedrock_api", "xai_api"})
+_TYPE_USE_LABELS = {
+    "github_app": ("Workspace Git (GitHub App)", "/tools"),
+    "shopifyAccessTokenApi": ("Shopify connection", "/tools"),
+    "shopifyOAuth2Api": ("Shopify connection", "/tools"),
+    "linkedInCommunityManagementOAuth2Api": ("LinkedIn image uploads", "/tools"),
+}
+_ADVISORY_USAGE_KINDS = frozenset({"ssh_tool", "type_use"})
+
+
+def is_blocking_usage(use: CredentialUse) -> bool:
+    """True when deleting the credential requires detaching/cascading an FK-backed resource."""
+    return getattr(use, "kind", None) not in _ADVISORY_USAGE_KINDS
+
+
+def _type_based_usages(db: Session, cid: int, ws_str: Optional[str]) -> List[CredentialUse]:
+    """PRD-318 US-104.4: list uses resolved by credential type (GitHub App, Shopify, LinkedIn, SSH, model keys)."""
+    if not _table_has_column(db, "credentials", "credential_type_id"):
+        return []
+    row = db.execute(
+        text(
+            "SELECT ct.name, c.is_active, CAST(c.workspace_id AS TEXT) "
+            "FROM credentials c JOIN credential_types ct ON c.credential_type_id = ct.id "
+            "WHERE c.id = :cid"
+        ),
+        {"cid": cid},
+    ).first()
+    if not row:
+        return []
+    type_name, is_active, cred_ws = str(row[0] or ""), bool(row[1]), (str(row[2]) if row[2] else ws_str)
+    if not is_active:
+        return []
+    if type_name in _SSH_TYPES:
+        return [CredentialUse(kind="ssh_tool", id=type_name, name="Agents may use this", href=None)]
+    if type_name in _TYPE_USE_LABELS:
+        label, href = _TYPE_USE_LABELS[type_name]
+        return [CredentialUse(kind="type_use", id=type_name, name=label, href=href)]
+    if type_name in _MODEL_TYPES:
+        from core.llm.install_credentials import install_workspace_id
+
+        install_ws = install_workspace_id()
+        if cred_ws is None or (install_ws is not None and cred_ws == str(install_ws)):
+            return [CredentialUse(kind="type_use", id=type_name, name="Model calls (install workspace)", href="/settings/models")]
+    return []
+
+
 def list_credential_usages(
     db: Session,
     credential_id: int,
@@ -137,6 +184,7 @@ def list_credential_usages(
         *_tool_config_usages(db, credential_id, ws_str),
         *_db_knowledge_usages(db, credential_id, ws_str),
         *_sandbox_and_agent_usages(db, credential_id, ws_str),
+        *_type_based_usages(db, credential_id, ws_str),
     ]
 
 
@@ -145,29 +193,33 @@ def _detach_telemetry_datasources(db: Session, cid: int, ws_str: Optional[str]) 
         return
     if ws_str:
         rows = db.execute(
-            text("SELECT id FROM telemetry_datasources WHERE credential_id = :cid AND CAST(workspace_id AS TEXT) = :ws"),
+            text(
+                "SELECT id, workspace_id FROM telemetry_datasources "
+                "WHERE credential_id = :cid AND CAST(workspace_id AS TEXT) = :ws"
+            ),
             {"cid": cid, "ws": ws_str},
         ).fetchall()
     else:
         rows = db.execute(
-            text("SELECT id FROM telemetry_datasources WHERE credential_id = :cid"),
+            text("SELECT id, workspace_id FROM telemetry_datasources WHERE credential_id = :cid"),
             {"cid": cid},
         ).fetchall()
     if rows and _table_has_column(db, "dashboard_feed_values", "status"):
-        if ws_str:
-            db.execute(
-                text(
-                    "UPDATE dashboard_feed_values SET status = 'not_connected', data = NULL "
-                    "WHERE feed_kind = 'datasource' AND CAST(workspace_id AS TEXT) = :ws"
-                ),
-                {"ws": ws_str},
-            )
-        else:
-            db.execute(
-                text(
-                    "UPDATE dashboard_feed_values SET status = 'not_connected', data = NULL "
-                    "WHERE feed_kind = 'datasource'"
-                ),
+        # PRD-318 US-104.7: blank ONLY tiles backed by the detached datasource(s), never other datasources.
+        from services.dashboards.feed_rows import utc_now
+        from services.dashboards.feeds.problem import STATUS_NOT_CONNECTED
+        from services.dashboards.telemetry.datasources import _purge_dependent_cache
+
+        now = utc_now()
+        for ds_id, ds_ws in rows:
+            _purge_dependent_cache(
+                db,
+                ds_ws,
+                str(ds_id),
+                now,
+                status_to=STATUS_NOT_CONNECTED,
+                error_msg="The credential used by this telemetry datasource was deleted.",
+                clear_next_run=True,
             )
     with changes_to(db, "telemetry_datasources", credential_id=cid):
         if ws_str:

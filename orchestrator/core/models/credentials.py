@@ -349,6 +349,7 @@ class CredentialTestRequest(BaseModel):
 class CredentialTestResponse(BaseModel):
     """Result of credential test"""
     success: bool
+    status: Optional[str] = Field(default=None, description="passed | failed | not_tested | expired")
     message: str
     details: Optional[Dict[str, Any]] = None
     tested_at: datetime
