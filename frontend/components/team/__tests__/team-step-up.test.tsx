@@ -223,4 +223,27 @@ describe('InviteModal (local edition)', () => {
     expect(calls).toEqual([INVITE])
     expect(clerk.useReverification).not.toHaveBeenCalled()
   })
+
+  it('associates labels with inputs, fixes hover styling, and refuses empty workspaceId submissions', async () => {
+    const calls = stubBackend({ [INVITE]: [json(INVITED)] })
+    const onInvite = vi.fn()
+    const { InviteModal } = await load('local')
+    render(<InviteModal isOpen onClose={() => {}} onInvite={onInvite} workspaceId="" />)
+
+    const emailInput = screen.getByLabelText('Email Address') as HTMLInputElement
+    const roleSelect = screen.getByLabelText('Role') as HTMLSelectElement
+    const submitBtn = screen.getByRole('button', { name: 'Send Invitation' }) as HTMLButtonElement
+
+    expect(emailInput.id).toBeTruthy()
+    expect(roleSelect.id).toBeTruthy()
+    expect(submitBtn.className).toContain('hover:bg-warning/90')
+    expect(submitBtn).toBeDisabled()
+
+    fireEvent.change(emailInput, { target: { value: 'new@example.com' } })
+    fireEvent.submit(emailInput.closest('form')!)
+
+    expect(await screen.findByText('Workspace is not ready yet. Please try again.')).toBeInTheDocument()
+    expect(calls).toEqual([])
+    expect(onInvite).not.toHaveBeenCalled()
+  })
 })

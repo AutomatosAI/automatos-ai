@@ -2,6 +2,7 @@ import { renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const api = vi.hoisted(() => ({ request: vi.fn(), patch: vi.fn() }))
+const workspace = vi.hoisted(() => ({ workspaceId: 'ws-1' as string | null }))
 
 vi.mock('@/lib/api-client', () => ({ apiClient: api }))
 vi.mock('@/lib/theme-host/api', () => ({
@@ -9,7 +10,7 @@ vi.mock('@/lib/theme-host/api', () => ({
   useStepUp: <T,>(fn: T) => fn,
 }))
 vi.mock('@/hooks/use-workspace', () => ({
-  useWorkspace: () => ({ workspaceId: 'ws-1' }),
+  useWorkspace: () => ({ workspaceId: workspace.workspaceId }),
 }))
 
 describe('useTeamMembers (#1825 — real auth-edition rule)', () => {
@@ -18,6 +19,7 @@ describe('useTeamMembers (#1825 — real auth-edition rule)', () => {
   beforeEach(() => {
     vi.resetModules()
     vi.clearAllMocks()
+    workspace.workspaceId = 'ws-1'
     api.request.mockResolvedValue([])
   })
 
@@ -46,5 +48,15 @@ describe('useTeamMembers (#1825 — real auth-edition rule)', () => {
     await waitFor(() => expect(result.current.loadingMembers).toBe(false))
     expect(api.request).toHaveBeenCalledWith('/api/workspaces/ws-1/team/members')
     expect(api.request).toHaveBeenCalledWith('/api/workspaces/ws-1/team/invitations')
+  })
+
+  it('guards handleRevokeInvite and handleRemoveMember when workspaceId is null', async () => {
+    workspace.workspaceId = null
+    const { useTeamMembers } = await import('../use-team-members')
+    const { result } = renderHook(() => useTeamMembers())
+
+    await result.current.handleRevokeInvite(41)
+    await result.current.handleRemoveMember(5)
+    expect(api.request).not.toHaveBeenCalled()
   })
 })

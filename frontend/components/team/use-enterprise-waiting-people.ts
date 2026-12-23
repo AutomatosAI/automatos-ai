@@ -35,7 +35,12 @@ export interface WaitingPeopleState {
   readonly handlePlace: (userId: number, role: PlaceableRole) => Promise<void>
 }
 
-export function useEnterpriseWaitingPeople(workspaceId: string | null, enabled: boolean, onPlaced: () => void): WaitingPeopleState {
+export function useEnterpriseWaitingPeople(
+  workspaceId: string | null,
+  enabled: boolean,
+  onPlaced: () => void,
+  onError?: (message: string | null) => void,
+): WaitingPeopleState {
   const [page, setPage] = useState({ people: [] as readonly WaitingPerson[], total: 0, offset: 0 })
   const [loading, setLoading] = useState(false)
   const place = useEnterpriseStepUp(placeWaitingPerson)
@@ -59,6 +64,7 @@ export function useEnterpriseWaitingPeople(workspaceId: string | null, enabled: 
 
   const handlePlace = async (userId: number, role: PlaceableRole) => {
     if (!workspaceId) return
+    onError?.(null)
     try {
       await place(workspaceId, userId, role)
       // The page they were on, unless it is now past the end.
@@ -67,7 +73,9 @@ export function useEnterpriseWaitingPeople(workspaceId: string | null, enabled: 
       onPlaced()
     } catch (error) {
       console.error('[team] the person could not be added', error)
-      toast.error(actionErrorMessage(error))
+      const message = actionErrorMessage(error)
+      toast.error(message)
+      onError?.(message)
     }
   }
 

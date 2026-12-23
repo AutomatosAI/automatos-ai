@@ -1,7 +1,7 @@
 'use client'
 
 import { useState } from 'react'
-import { Users, UserPlus, RefreshCw } from 'lucide-react'
+import { AlertCircle, Users, UserPlus, RefreshCw, X } from 'lucide-react'
 import { isWithinDays } from '@/lib/format-relative'
 import { InviteModal } from './invite-modal'
 import { MembersTable } from './members-table'
@@ -9,6 +9,7 @@ import { PendingInvitations } from './pending-invitations'
 import { ACTIVE_WITHIN_DAYS } from './team-format'
 import { useTeamMembers } from './use-team-members'
 import { useAuth } from '@/lib/auth-hooks'
+import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import { PageHeader, SearchInput } from '@/components/shared'
@@ -23,6 +24,7 @@ import { EnterpriseWaitingSection } from './enterprise-waiting-section'
  */
 export function TeamManagement() {
     const { orgId } = useAuth()
+    const [actionError, setActionError] = useState<string | null>(null)
     const {
         workspaceId,
         loading,
@@ -34,7 +36,7 @@ export function TeamManagement() {
         handleRemoveMember,
         error,
         retry,
-    } = useTeamMembers()
+    } = useTeamMembers(setActionError)
     const [isInviteOpen, setIsInviteOpen] = useState(false)
     const [searchTerm, setSearchTerm] = useState('')
     // PRD-277 US-504: enterprise has no invitations (people sign in with the organisation's identity
@@ -86,6 +88,7 @@ export function TeamManagement() {
                         {!isEnterprise && (
                             <Button
                                 onClick={() => setIsInviteOpen(true)}
+                                disabled={!workspaceId || loading}
                                 className="bg-brand-primary hover:bg-brand-primary/90"
                             >
                                 <UserPlus className="w-4 h-4 mr-2" />
@@ -103,12 +106,37 @@ export function TeamManagement() {
                 placeholder="Search members by name or email..."
             />
 
+            {/* Inline action error banner */}
+            {actionError && (
+                <Alert
+                    variant="destructive"
+                    className="flex items-center justify-between gap-4 rounded-xl border-destructive/30 bg-destructive/10 px-4 py-3 text-destructive"
+                >
+                    <div className="flex items-center gap-3 min-w-0">
+                        <AlertCircle className="w-5 h-5 shrink-0" aria-hidden="true" />
+                        <AlertDescription className="text-sm text-destructive">{actionError}</AlertDescription>
+                    </div>
+                    <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => setActionError(null)}
+                        aria-label="Dismiss alert"
+                        className="h-8 w-8 shrink-0 text-destructive/80 hover:text-destructive hover:bg-destructive/15"
+                    >
+                        <X className="w-4 h-4" aria-hidden="true" />
+                    </Button>
+                </Alert>
+            )}
+
             {/* Pending invitations */}
             {!isEnterprise && pendingInvites.length > 0 && (
                 <PendingInvitations pendingInvites={pendingInvites} onRevoke={handleRevokeInvite} />
             )}
 
-            {isEnterprise && <EnterpriseWaitingSection workspaceId={workspaceId} onPlaced={fetchMembers} />}
+            {isEnterprise && (
+                <EnterpriseWaitingSection workspaceId={workspaceId} onPlaced={fetchMembers} onError={setActionError} />
+            )}
 
             {/* Members List */}
             <MembersTable
@@ -118,7 +146,17 @@ export function TeamManagement() {
                 onRetry={retry}
                 onRoleChange={handleRoleChange}
                 onRemove={handleRemoveMember}
-                renderActions={isEnterprise ? (member) => <EnterpriseMemberActions member={member} onChanged={fetchMembers} /> : undefined}
+                renderActions={
+                    isEnterprise
+                        ? (member) => (
+                              <EnterpriseMemberActions
+                                  member={member}
+                                  onChanged={fetchMembers}
+                                  onError={setActionError}
+                              />
+                          )
+                        : undefined
+                }
             />
 
             {!isEnterprise && (
@@ -126,7 +164,7 @@ export function TeamManagement() {
                     isOpen={isInviteOpen}
                     onClose={() => setIsInviteOpen(false)}
                     onInvite={() => fetchMembers()}
-                    workspaceId={workspaceId || ""}
+                    workspaceId={workspaceId}
                 />
             )}
         </div>

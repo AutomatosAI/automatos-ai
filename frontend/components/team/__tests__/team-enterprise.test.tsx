@@ -149,11 +149,21 @@ describe('the Team page in enterprise', () => {
     api.post.mockRejectedValue(new Error('This person is the last install admin.'))
     drawTeam()
 
-    fireEvent.click(screen.getByLabelText('Deactivate Grace Example'))
+    const endSessionsBtn = screen.getByLabelText("End Grace Example's sessions")
+    const deactivateBtn = screen.getByLabelText('Deactivate Grace Example')
+    expect(endSessionsBtn.className).not.toContain('opacity-0')
+    expect(deactivateBtn.className).not.toContain('opacity-0')
+
+    fireEvent.click(deactivateBtn)
     await answer('Deactivate')
     await waitFor(() => expect(toastError).toHaveBeenCalledWith('This person is the last install admin.'))
     expect(await screen.findByRole('alertdialog')).toBeInTheDocument()
     expect(team.fetchMembers).not.toHaveBeenCalled()
+
+    await answer('Cancel')
+    expect(await screen.findByRole('alert')).toHaveTextContent('This person is the last install admin.')
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss alert' }))
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('says when a person waiting could not be added (PRD-315 8.5)', async () => {
@@ -163,6 +173,10 @@ describe('the Team page in enterprise', () => {
 
     fireEvent.click(await screen.findByText('Add to workspace'))
     await waitFor(() => expect(toastError).toHaveBeenCalledWith('This person has a workspace already.'))
+    expect(await screen.findByRole('alert')).toHaveTextContent('This person has a workspace already.')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss alert' }))
+    expect(screen.queryByRole('alert')).toBeNull()
   })
 
   it('shows neither to someone who is no install admin, and asks the API nothing', () => {

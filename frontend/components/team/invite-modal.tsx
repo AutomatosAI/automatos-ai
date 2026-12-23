@@ -11,7 +11,8 @@ import {
   DialogTitle,
   DialogFooter,
 } from '@/components/ui/dialog'
-import { Button } from '@/components/ui/button'
+
+const WORKSPACE_NOT_READY = 'Workspace is not ready yet. Please try again.'
 
 /**
  * PRD-261 A-07f (#1157): every invitation grants access, so in SaaS it needs a sign-in from the
@@ -19,6 +20,9 @@ import { Button } from '@/components/ui/button'
  * opens Clerk's "confirm it's you" and the invitation is sent once more; local sends it as is.
  */
 function postInvite(workspaceId: string, email: string, role: string) {
+    if (!workspaceId.trim()) {
+        return Promise.reject(new Error(WORKSPACE_NOT_READY))
+    }
     return apiClient.post(`/api/workspaces/${workspaceId}/team/invite`, { email, role })
 }
 
@@ -26,7 +30,7 @@ interface InviteModalProps {
     isOpen: boolean
     onClose: () => void
     onInvite: () => void
-    workspaceId: string
+    workspaceId: string | null
 }
 
 export function InviteModal({ isOpen, onClose, onInvite, workspaceId }: InviteModalProps) {
@@ -35,14 +39,19 @@ export function InviteModal({ isOpen, onClose, onInvite, workspaceId }: InviteMo
     const [loading, setLoading] = useState(false)
     const [error, setError] = useState<string | null>(null)
     const sendInvite = useStepUp(postInvite)
+    const trimmedWorkspaceId = workspaceId?.trim() ?? ''
 
     const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault()
+        if (!trimmedWorkspaceId) {
+            setError(WORKSPACE_NOT_READY)
+            return
+        }
         setError(null)
         setLoading(true)
 
         try {
-            await sendInvite(workspaceId, email, role)
+            await sendInvite(trimmedWorkspaceId, email, role)
             onInvite()
             onClose()
             setEmail('')
@@ -71,10 +80,13 @@ export function InviteModal({ isOpen, onClose, onInvite, workspaceId }: InviteMo
                     )}
 
                     <div className="space-y-2">
-                        <label className="text-sm font-medium text-muted-foreground">Email Address</label>
+                        <label htmlFor="invite-member-email" className="text-sm font-medium text-muted-foreground">
+                            Email Address
+                        </label>
                         <div className="relative">
                             <Mail className="absolute left-3 top-3 w-4 h-4 text-muted-foreground" />
                             <input
+                                id="invite-member-email"
                                 type="email"
                                 required
                                 value={email}
@@ -89,8 +101,11 @@ export function InviteModal({ isOpen, onClose, onInvite, workspaceId }: InviteMo
                     </div>
 
                     <div className="space-y-2">
-                        <label className="text-sm font-medium text-muted-foreground">Role</label>
+                        <label htmlFor="invite-member-role" className="text-sm font-medium text-muted-foreground">
+                            Role
+                        </label>
                         <select
+                            id="invite-member-role"
                             value={role}
                             onChange={(e) => setRole(e.target.value)}
                             className="w-full bg-secondary/30 border border-white/10 rounded-lg px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-warning/50 max-h-40"
@@ -112,8 +127,8 @@ export function InviteModal({ isOpen, onClose, onInvite, workspaceId }: InviteMo
                         </button>
                         <button
                             type="submit"
-                            disabled={loading}
-                            className="px-4 py-2 bg-warning hover:bg-warning text-white rounded-lg text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                            disabled={loading || !trimmedWorkspaceId}
+                            className="px-4 py-2 bg-warning hover:bg-warning/90 text-white rounded-lg text-sm font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
                         >
                             {loading ? 'Sending...' : 'Send Invitation'}
                         </button>

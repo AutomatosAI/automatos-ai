@@ -37,4 +37,27 @@ describe('MemberRow role select', () => {
             expect(option.className).not.toMatch(/text-(purple|blue|green)-400/)
         }
     })
+
+    it('keeps Remove member visible without hover-only opacity-0 and in a dedicated grid column', () => {
+        const { container } = render(
+            <MemberRow
+                member={member}
+                onRoleChange={vi.fn()}
+                onRemove={vi.fn()}
+                actions={<button type="button">Extra</button>}
+            />,
+        )
+
+        const removeBtn = screen.getByRole('button', { name: 'Remove member' })
+        expect(removeBtn.className).not.toContain('opacity-0')
+        expect(removeBtn.className).toContain('focus-visible:')
+        expect(removeBtn.parentElement?.className).not.toContain('absolute')
+        expect(container.firstElementChild?.className).not.toContain('pr-14')
+        expect(screen.getByRole('button', { name: 'Extra' }).parentElement).toBe(removeBtn.parentElement)
+    })
+
+    it('never renders Remove member for workspace owners', () => {
+        render(<MemberRow member={{ ...member, role: 'owner' }} onRoleChange={vi.fn()} onRemove={vi.fn()} />)
+        expect(screen.queryByRole('button', { name: 'Remove member' })).toBeNull()
+    })
 })
